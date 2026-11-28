@@ -3886,6 +3886,8 @@ pub struct Los {
     pub through_walls: bool,
     pub eject: [f32; 2],
     pub extra: f32,
+    /// The first weapon's ejectZ.
+    pub eject_z: f32,
 }
 
 impl Los {
@@ -3893,7 +3895,8 @@ impl Los {
         // (Attack.CheckFromOffset @0x180dac780: the first WeaponModel's eject, or zero with a
         // CheckTargetsWithoutOffsetsModel.)
         let eject = if a.los_no_offset { [0.0; 2] } else { a.weapons.first().map_or([0.0; 2], |w| [w.eject[0], w.eject[1]]) };
-        Los { through_walls: a.through_walls, eject, extra: a.extra_rotation }
+        let eject_z = a.weapons.first().map_or(0.0, |w| w.eject[2]);
+        Los { through_walls: a.through_walls, eject, extra: a.extra_rotation, eject_z }
     }
 }
 
@@ -10052,7 +10055,11 @@ impl Game {
         if los.through_walls {
             return true;
         }
-        let z = self.stand_z(pos);
+        // (From the throw point's height: Attack.FilterTargetWithLineOfSight (VERIFIED-DECOMP
+        // @0x180dacc30) hands Map.IsTargetLineClear (@0x180f5c3b0: blockers taller than from.z)
+        // a 3D point at the eject height; recording map_mushroomgrotto_dart_205_mk rt 1508, the
+        // Dart's z-9 darts clear the 4-high RemoveableAreaTriggerMushroom_Main.)
+        let z = self.stand_z(pos) + los.eject_z;
         if !self.line_clear(pos, z, q) {
             return false;
         }
@@ -33966,6 +33973,8 @@ mod tests {
                     eprintln!("  rt {rt} clone darts {:?}", g.projectiles.iter().map(|p| (p.pos, p.vel, p.pierce, p.frames_left, p.grot, p.z, g.blocker_hit(p.prev, p.spec.vs_blocker_radius, p.z), p.target.is_some(), p.aim, p.seek, p.seek_t)).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone arrive {:?}", g.projectiles.iter().map(|p| (p.uid, p.arrive_at, p.target, p.spec.arrive.as_ref().map(|a| a.time))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone towerpos {:?}", g.towers.iter().map(|t| (t.pos[0], -t.pos[1])).collect::<Vec<_>>());
+                    // (DBGVIS: tower 0's first attack: its spot, the segments it sees, and which bloons.)
+                    if env_flag!("DBGVIS") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); let r = g.buffs.get(0).map_or(at.range, |b| b.attack_range(&at)); eprintln!("  rt {rt} DBGVIS at {pos:?} range {r} segs {:?} visible {:?}", g.visible_segments(pos, r, false, Los::of(&at)), g.bloons.iter().filter(|b| g.visible_spot(b, pos, r, true, false, &at).is_some()).map(|b| b.id).collect::<Vec<_>>()); } } if env_flag!("DBGVIS2") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); for b in &g.bloons { let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize; let q = g.track_segs[b.path as usize].get(k).copied(); eprintln!("  rt {rt} DBGVIS2 {} path {} k {} q {:?} ok {:?} minr {} angle {} clear {:?} centre {:?} z {} eject {:?} tags {:?}/{:?}", b.id, b.path, k, q, g.track_seg_ok[b.path as usize].get(k), at.min_range, g.target_angle_ok(0, &at, b.pos), q.map(|q| g.seg_line_clear(&at, pos, q)), q.map(|q| g.line_clear(pos, g.stand_z(pos), q)), g.stand_z(pos), Los::of(&at).eject, at.require_tags, at.exclude_tags); } } }
                     eprintln!("  rt {rt} clone towers {:?}", g.towers.iter().enumerate().map(|(i, t)| (t.game_rot, t.base_rot, g.range(i), t.weapons.iter().map(|w| (w.last, w.anim, w.rate_frames)).collect::<Vec<_>>(), t.orbit.as_ref().map(|o| (o.speed, o.angle, o.seen)))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone hits {:?} layers {:?}", g.projectiles.iter().map(|p| (p.hit.small.clone(), p.clear_t, p.clear_hits_next)).collect::<Vec<_>>(), g.bloons.iter().map(|b| (b.id, b.layer, b.lineage.clone())).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone subpos {:?}", g.towers.iter().filter(|t| t.sub.is_some()).map(|t| (t.pos, t.game_rot, t.sub.as_ref().and_then(|s| s.path_index))).collect::<Vec<_>>());
