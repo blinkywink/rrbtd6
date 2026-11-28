@@ -471,9 +471,14 @@ def particles(c):
     index = c.containers()
     paths = []
     for name in sorted(names):
-        matches = [path for path in index if path.endswith(f"/{name}.prefab")]
-        if len(matches) != 1:
-            raise ValueError(f"Effect {name}: expected one original prefab, found {len(matches)}")
+        matches = sorted(path for path in index if path.endswith(f"/{name}.prefab"))
+        # (A BTD6 update can rename or duplicate a prefab: setup carries on without that effect, or
+        # with the first match, rather than stopping; the log names it for fixing.)
+        if not matches:
+            print(f"WARNING effect {name}: no prefab of that name; not exported", flush=True)
+            continue
+        if len(matches) > 1:
+            print(f"WARNING effect {name}: {len(matches)} prefabs of that name; using {matches[0]}", flush=True)
         paths.append(matches[0])
     script, effects = "tools/assets/export_particles.py", c.out / "effects"
     # Separate processes bound UnityPy memory across maps. A process keeps its loaded tower
