@@ -207,12 +207,15 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(sorted(call[-1] for call in ctx.calls if call is not prefabs),
                              ["projectiles", "scene:map_one", "scene:map_two", "tiers:FutureTower"])
 
-    def test_unresolved_effect_stops_before_any_export_is_started(self):
+    def test_unresolved_effect_is_reported_and_left_out(self):
+        # (A BTD6 update can rename an effect's prefab: setup carries on, naming it in the log.)
         with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
             ctx = fixture(Path(folder), {"tower_tiers": {}, "place_fx": ["MissingEffect", 1]})
-            with self.assertRaisesRegex(ValueError, "expected one original prefab"):
+            out = io.StringIO()
+            with redirect_stdout(out):
                 driver.particles(ctx)
-            self.assertEqual(ctx.calls, [])
+            self.assertIn("WARNING effect MissingEffect: no prefab of that name", out.getvalue())
+            self.assertFalse(any("MissingEffect" in str(a) for call in ctx.calls for a in call))
 
     def test_failed_tier_bake_never_publishes_a_successful_index(self):
         with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
