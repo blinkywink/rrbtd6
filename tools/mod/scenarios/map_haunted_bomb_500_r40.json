@@ -1,0 +1,1 @@
+{"name": "map_haunted_bomb_500_r40", "map": "Haunted", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "BombShooter-500", "x": 46.0, "y": -26.0}], "quit": true, "cash": 10000000}
