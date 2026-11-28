@@ -340,6 +340,10 @@ def main():
     # Every referenced prefab's name (catalog_prefabs.json: GUID -> file name), so the game resolves
     # swaps without the whole catalog.
     catalog = json.loads((root / "catalog_prefabs.json").read_text(encoding="utf-8"))
+    # Sounds (audio swaps) by their clip names too (catalog_audio.json: GUID -> file name).
+    audio = root / "catalog_audio.json"
+    if audio.exists():
+        catalog = {**json.loads(audio.read_text(encoding="utf-8")), **catalog}
     names = {}
 
     def collect(value):

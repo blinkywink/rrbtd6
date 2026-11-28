@@ -333,10 +333,29 @@ pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
     // Power skins: the placed items' displays and pile sprites (game.json power_projectiles).
     let powers = power_skins(root);
     let powers: Vec<(&String, &PowerSkin)> = powers.iter().filter(|(_, s)| !s.swaps.is_empty() || s.piles.is_some()).collect();
-    if per_tower.is_empty() && powers.is_empty() {
+    // Tower sounds: audio swaps of the changes each tower keeps, in any slot (Snowflakes' placing
+    // sounds for every monkey), the clips in audio/. Needs the towers' sets, so only looked at when
+    // an enabled change swaps a sound.
+    let sounds = parsed.0.iter().any(|c| c["type"] == "TowerAssetChange" && c["change"]["audioSwaps"].as_array().is_some_and(|a| !a.is_empty()));
+    if per_tower.is_empty() && powers.is_empty() && !sounds {
         return None;
     }
     let mut v: Value = serde_json::from_str(json).ok()?;
+    if sounds {
+        let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
+        let sets: Vec<(String, u32)> = v["shop"].as_array().into_iter().chain(v["heroes"].as_array()).flatten()
+            .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["set"].as_u64()? as u32))).collect();
+        for (id, set) in &sets {
+            let found = slot_audio(&parsed.0, &parsed.1, id, *set, audio);
+            if found.is_empty() {
+                continue;
+            }
+            match per_tower.iter_mut().find(|(t, _)| t == id) {
+                Some((_, swaps)) => swaps.extend(found),
+                None => per_tower.push((id.clone(), found)),
+            }
+        }
+    }
     for (id, swaps) in &per_tower {
         if let Some(tiers) = v.get_mut("tower_tiers").and_then(|t| t.get_mut(id.as_str())) {
             rename(tiers, swaps);
@@ -365,6 +384,46 @@ pub(crate) fn rename(v: &mut Value, swaps: &HashMap<String, String>) {
         Value::Array(a) => a.iter_mut().for_each(|x| rename(x, swaps)),
         Value::Object(o) => o.values_mut().for_each(|x| rename(x, swaps)),
         _ => {}
+    }
+}
+
+/// The audio swaps of every change a tower keeps (any slot), by clip name, where the replacement
+/// clip was exported.
+fn slot_audio(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
+    let mut slots: [Option<&Value>; 4] = [None; 4];
+    for c in changes.iter().filter(|c| c["type"] == "TowerAssetChange") {
+        let change = &c["change"];
+        let slot = change["exclusivity"].as_u64().unwrap_or(9) as usize;
+        if slot < 4 && slots[slot].is_none() && covers(change, id, set) {
+            slots[slot] = Some(change);
+        }
+    }
+    let mut out = HashMap::new();
+    for change in slots.iter().flatten() {
+        for s in change["audioSwaps"].as_array().into_iter().flatten() {
+            let from = s["original"]["guidRef"].as_str().and_then(|g| names.get(g));
+            let to = s["swapToo"]["guidRef"].as_str().and_then(|g| names.get(g));
+            if let (Some(from), Some(to)) = (from, to) {
+                if exported(to) {
+                    out.insert(from.clone(), to.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a TowerAssetChange covers tower `id` in set `set` (AddTowerAssetChange: towerId, for its
+/// default skin here, else applyTowerSets).
+fn covers(change: &Value, id: &str, set: u32) -> bool {
+    let tower = change["towerId"].as_str().unwrap_or("");
+    if !tower.is_empty() {
+        let skin = change["skinId"].as_str().unwrap_or("");
+        tower == id && (skin.is_empty() || skin == id)
+    } else if let Some(sets) = change["applyTowerSets"].as_str().filter(|s| !s.is_empty()) {
+        sets.split(',').any(|s| set_flag(s) & set != 0)
+    } else {
+        false
     }
 }
 
@@ -526,6 +585,17 @@ mod tests {
         let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true);
         assert_eq!(skins["MonkeyBoost"].swaps["MonkeyBoostFullScreen"], "MonkeyBoostSugarRushFullScreen");
         assert_eq!(skins["MonkeyBoost"].swaps["g1"], "g2");
+    }
+    #[test]
+    fn tower_sounds_follow_the_kept_changes_in_any_slot() {
+        let names: HashMap<String, String> = [("m", "PlaceTowerMonkey01"), ("s", "PlaceTowerSnowflakes01"), ("b", "PlaceTowerMonkeyBats01")]
+            .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let set = |to: &str| json!({"type": "TowerAssetChange", "change": {"towerId": "", "applyTowerSets": "Primary,Military", "skinId": "", "exclusivity": 2,
+            "audioSwaps": [{"original": {"guidRef": "m"}, "swapToo": {"guidRef": to}}]}});
+        let changes = [set("s"), set("b")];
+        assert_eq!(slot_audio(&changes, &names, "DartMonkey", 1, |_| true)["PlaceTowerMonkey01"], "PlaceTowerSnowflakes01");
+        assert!(slot_audio(&changes, &names, "Alchemist", 4, |_| true).is_empty());
+        assert!(slot_audio(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {
