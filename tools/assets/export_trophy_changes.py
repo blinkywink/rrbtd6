@@ -262,6 +262,56 @@ def export_pets(game, root, items, names):
                         str(game), str(root / "effects"), *todo], check=True)
 
 
+def export_power_skins(game, root, items, names):
+    """Power skins (PowerAssetChange): replacements of the Powers' placed displays (a GUID the
+    projectile index has: the traps, the mine, the crate), the Road Spikes pile sprites
+    (prefabArraySwaps, swapToos only) through a display plan (display_plans/TrophyPowers.json), and of
+    their effects (where the original is an exported effect) to effects/."""
+    import subprocess
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    index = root / "models/projectiles/index.json"
+    displays = set(json.loads(index.read_text(encoding="utf-8"))) if index.exists() else set()
+    by_name = {}
+    for path in paths:
+        if path.endswith(".prefab"):
+            by_name.setdefault(Path(path).stem, []).append(path)
+    plan, effects = {}, set()
+
+    def display(guid):
+        found = sorted(by_name.get(names.get(guid, ""), []))
+        if found:
+            plan[guid] = {"name": names[guid], "prefab": found[0]}
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "PowerAssetChange" or not c["change"]:
+                continue
+            for swap in c["change"].get("prefabSwaps", []):
+                original, guid = swap["original"]["guidRef"], swap["swapToo"]["guidRef"]
+                if original in displays:
+                    display(guid)
+                elif names.get(original) and (root / "effects" / names[original] / "effect.json").exists():
+                    found = sorted(by_name.get(names.get(guid, ""), []))
+                    if found:
+                        effects.add(found[0])
+            for arr in c["change"].get("prefabArraySwaps", []):
+                for ref in arr.get("swapToos", []):
+                    display(ref["guidRef"])
+    plans = root / "display_plans"
+    plans.mkdir(parents=True, exist_ok=True)
+    (plans / "TrophyPowers.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
+    wanted = sorted({p["name"] for p in plan.values()})
+    todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
+    print(len(wanted), "power skin displays,", len(todo), "to export", flush=True)
+    if todo:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
+                        str(game), *todo], check=True, cwd=str(root.parent))
+    todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
+    print(len(effects), "power skin effects,", len(todo_fx), "to export", flush=True)
+    if todo_fx:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
+                        str(game), str(root / "effects"), *todo_fx], check=True)
+
+
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
     base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
@@ -313,6 +363,7 @@ def main():
     export_tower_effects(game, root, out, names)
     export_projectile_skins(game, root, out, names)
     export_pets(game, root, out, names)
+    export_power_skins(game, root, out, names)
     kinds = {}
     for changes in out.values():
         for c in changes:

@@ -448,8 +448,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   tiers as the game places them) and the placement / upgrade effects (all monkeys' Bats, Ghosts...,
   each hero's own for its default look) and the towers' projectile skins (Snowballs, Pumpkins,
   Candy Canes... the projectiles drawn, and their explosions) and pets (each walks around its
-  tower as the game's Wander does; their sounds aren't played) change the game; the pop effects' own pop sounds, the
-  Pinata BAD's pop, the effects' sounds, hero placement animations, Power skins and the other items don't change anything in game yet. Items for a skin our heroes can't
+  tower as the game's Wander does; their sounds aren't played) and Power skins (the placed traps,
+  mine and crate, the Road Spikes piles and the Powers' effects; not yet the Power towers' looks and
+  icons) change the game; the pop effects' own pop sounds, the
+  Pinata BAD's pop, the effects' sounds, hero placement animations and the other items don't change anything in game yet. Items for a skin our heroes can't
   wear (Cyber Quincy, Biker Bones...) never apply. Where two enabled skins cover
   the same bloon (an all-MOABs skin and a BAD skin), the game uses the one enabled last; here the
   one whose item id sorts last wins.

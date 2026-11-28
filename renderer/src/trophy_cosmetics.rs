@@ -196,6 +196,62 @@ pub fn tower_pets(root: &Path) -> std::sync::Arc<HashMap<String, crate::pets::Pe
     pets
 }
 
+/// A Power's skin: names (its effects) and display GUIDs swapped, and the Road Spikes pile list
+/// replaced (prefabArraySwaps' swapToos).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PowerSkin {
+    pub swaps: HashMap<String, String>,
+    pub piles: Option<Vec<String>>,
+}
+
+/// The enabled Power skins by Power id. CosmeticHelper.AddPowerAssetChange (VERIFIED-DECOMP
+/// @0x18105b030) sets powerAssetChanges[powerId] to the change's id, overwriting: the last enabled
+/// one per Power. Only swaps whose replacement was exported (an effect, or a display the projectile
+/// index has). Cached on the enabled items.
+pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
+    type Skins = std::sync::Arc<HashMap<String, PowerSkin>>;
+    static CACHE: std::sync::Mutex<Option<(Vec<String>, Skins)>> = std::sync::Mutex::new(None);
+    let enabled = crate::local_profile::enabled_trophy_items(root);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, skins)) = cache.as_ref().filter(|(ids, _)| *ids == enabled) {
+        return skins.clone();
+    }
+    let parsed = cached_changes(root);
+    let index: HashMap<String, Value> = std::fs::read_to_string(root.join("models/projectiles/index.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let effect = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    let skins = std::sync::Arc::new(power_skins_of(&parsed.0, &parsed.1, |g| index.contains_key(g), effect));
+    *cache = Some((enabled, skins.clone()));
+    skins
+}
+
+fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: impl Fn(&str) -> bool, effect: impl Fn(&str) -> bool) -> HashMap<String, PowerSkin> {
+    let mut out = HashMap::new();
+    for c in changes.iter().filter(|c| c["type"] == "PowerAssetChange") {
+        let change = &c["change"];
+        let Some(power) = change["powerId"].as_str() else { continue };
+        let mut skin = PowerSkin::default();
+        for s in change["prefabSwaps"].as_array().into_iter().flatten() {
+            let (Some(from), Some(to)) = (s["original"]["guidRef"].as_str(), s["swapToo"]["guidRef"].as_str()) else { continue };
+            if display(from) && display(to) {
+                skin.swaps.insert(from.to_owned(), to.to_owned());
+            } else if let (Some(f), Some(t)) = (names.get(from), names.get(to)) {
+                if effect(f) && effect(t) {
+                    skin.swaps.insert(f.clone(), t.clone());
+                }
+            }
+        }
+        for arr in change["prefabArraySwaps"].as_array().into_iter().flatten() {
+            let piles: Vec<String> = arr["swapToos"].as_array().into_iter().flatten().filter_map(|g| g["guidRef"].as_str().map(str::to_owned)).collect();
+            if !piles.is_empty() && piles.iter().all(|g| display(g)) {
+                skin.piles = Some(piles);
+            }
+        }
+        out.insert(power.to_owned(), skin);
+    }
+    out
+}
+
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.
 fn set_flag(name: &str) -> u32 {
     match name.trim() {
@@ -274,7 +330,10 @@ pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
             per_tower.push((id.to_owned(), swaps));
         }
     }
-    if per_tower.is_empty() {
+    // Power skins: the placed items' displays and pile sprites (game.json power_projectiles).
+    let powers = power_skins(root);
+    let powers: Vec<(&String, &PowerSkin)> = powers.iter().filter(|(_, s)| !s.swaps.is_empty() || s.piles.is_some()).collect();
+    if per_tower.is_empty() && powers.is_empty() {
         return None;
     }
     let mut v: Value = serde_json::from_str(json).ok()?;
@@ -283,10 +342,20 @@ pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
             rename(tiers, swaps);
         }
     }
+    for (id, skin) in powers {
+        if let Some(p) = v.get_mut("power_projectiles").and_then(|t| t.get_mut(id.as_str())) {
+            rename(p, &skin.swaps);
+            if let (Some(piles), Some(list)) = (&skin.piles, p.get_mut("pierce_sprites")) {
+                if list.as_array().is_some_and(|l| l.len() == piles.len()) {
+                    *list = Value::from(piles.clone());
+                }
+            }
+        }
+    }
     serde_json::to_string(&v).ok()
 }
 
-fn rename(v: &mut Value, swaps: &HashMap<String, String>) {
+pub(crate) fn rename(v: &mut Value, swaps: &HashMap<String, String>) {
     match v {
         Value::String(s) => {
             if let Some(to) = swaps.get(s.as_str()) {
@@ -447,6 +516,16 @@ mod tests {
         let mut v = json!({"a": ["ExplosionMedium", {"fx": "ExplosionMedium", "n": 3}], "b": "ExplosionMediumX"});
         rename(&mut v, &swaps);
         assert_eq!(v, json!({"a": ["PupmkinExplosionMedium", {"fx": "PupmkinExplosionMedium", "n": 3}], "b": "ExplosionMediumX"}));
+    }
+    #[test]
+    fn power_skins_keep_exported_swaps_and_the_last_skin() {
+        let names: HashMap<String, String> = [("e", "MonkeyBoostFullScreen"), ("f", "MonkeyBoostFireworksFullScreen"), ("s", "MonkeyBoostSugarRushFullScreen")]
+            .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let skin = |to: &str| json!({"type": "PowerAssetChange", "change": {"powerId": "MonkeyBoost", "prefabArraySwaps": [],
+            "prefabSwaps": [{"original": {"guidRef": "e"}, "swapToo": {"guidRef": to}}, {"original": {"guidRef": "g1"}, "swapToo": {"guidRef": "g2"}}]}});
+        let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true);
+        assert_eq!(skins["MonkeyBoost"].swaps["MonkeyBoostFullScreen"], "MonkeyBoostSugarRushFullScreen");
+        assert_eq!(skins["MonkeyBoost"].swaps["g1"], "g2");
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {

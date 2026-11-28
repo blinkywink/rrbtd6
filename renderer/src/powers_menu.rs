@@ -97,7 +97,11 @@ impl PowersMenu {
                 b.set_active("Button/Selected", false);
                 buttons.push(b);
                 let between_rounds = rules[&id]["between_rounds"] == true;
-                let behaviors = rules[&id]["behaviors"].clone();
+                let mut behaviors = rules[&id]["behaviors"].clone();
+                // An enabled Trophy Store Power skin: its effects (trophy_cosmetics::power_skins).
+                if let Some(skin) = crate::trophy_cosmetics::power_skins(root).get(&id) {
+                    crate::trophy_cosmetics::rename(&mut behaviors, &skin.swaps);
+                }
                 let icon = p["icon"].as_str().and_then(|s| s.strip_suffix(".png")).map(str::to_owned);
                 items.push(Item { id, cost, store, between_rounds, behaviors, icon });
             }
