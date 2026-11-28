@@ -3,6 +3,8 @@
 /local_extracted/
 # Dumps derived from the game's binaries (symbol/type listings). Local only.
 /research/dumps/
+# Game data snapshots of earlier BTD6 versions (tools/version_diff.py): proprietary, local only.
+/research/snapshots/
 # Third-party repositories cloned for review.
 /tools/external/
 __pycache__/
