@@ -1755,6 +1755,7 @@ const VINE_END_FRAMES: i32 = 23;
             if let Err(error)=runtime.update(&mut game,&mut front,get_frame_time()){
                 eprintln!("Co-op stopped: {error}");coop_error=Some(error);front.coop_stop();
             }
+            for (slot,id) in std::mem::take(&mut runtime.replica.emotes){if let Some(h)=hud.as_mut(){h.coop_emote(slot,&id);}}
             for (slot,id) in std::mem::take(&mut runtime.replica.powers_used){
                 if slot==front.coop_slot(){let _=local_profile::update(&root,|p|{if let Some(n)=p.powers.get_mut(&id){*n=n.saturating_sub(1);}});}
             }

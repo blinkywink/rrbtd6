@@ -34,6 +34,9 @@ pub enum Action{
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
+    /// A Trophy Store emote (EmotesManager.EmoteClicked -> SendEmoteAction): shown at the sender's
+    /// spot for everyone; the simulation ignores it.
+    Emote{id:String},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -63,6 +66,7 @@ impl Action{
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
             Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
+            Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             _=>true,
         }
     }

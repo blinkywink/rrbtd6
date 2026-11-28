@@ -719,7 +719,7 @@ STEP_VERSIONS["particles"] = 4  # 3: Geraldo's buff effects and the Genie's shot
 STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
-STEP_VERSIONS["finish"] = 20  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets and Power skins (frontend 5-13).
+STEP_VERSIONS["finish"] = 21  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14).
 for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 2)):
     STEP_VERSIONS[_step] = _version
 # extended_towers 3: Geraldo's shop item models.
@@ -742,7 +742,7 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 STEP_VERSIONS["map_mechanics"] = 4
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
-STEP_VERSIONS["frontend"] = 13  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks.
+STEP_VERSIONS["frontend"] = 14  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes.
 STEP_VERSIONS["gpu_assets"] = 9  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins.
 
 

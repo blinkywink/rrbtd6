@@ -367,10 +367,14 @@ for p in PATHS:
         tree = node(root_obj)
         name = alias or tree["name"]
     else:
-        root = containers[p]
+        # "<prefab path>.prefab=<out>" names the output (two prefabs of one name: the emotes' button
+        # and their gamespace display).
+        path, _, alias = p.partition(".prefab=")
+        path = path + ".prefab" if alias else p
+        root = containers[path]
         root_obj = root.deref() if hasattr(root, "deref") else root
         tree = node(root_obj)
-        name = os.path.splitext(os.path.basename(p))[0]
+        name = alias or os.path.splitext(os.path.basename(path))[0]
     json.dump(tree, open(os.path.join(OUT, name + ".json"), "w"), indent=1)
 
     def count(n):

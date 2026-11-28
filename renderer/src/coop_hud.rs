@@ -2,14 +2,20 @@
 use super::*;
 const GROUP:&str="SliderPanel/SliderGroup";
 const PLAYERS:&str="SliderPanel/SliderGroup/PlayerSlider/Players";
-pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_json::Value,changed:Option<f64>}
+const SORTER:&str="SliderPanel/SliderGroup/EmoteSliderPanel/Emotics/Mask/EmoticSorter";
+/// A canvas emote (game/emotes.json): its id, Trophy Store item and how long it shows.
+struct EmoteDef{id:String,item:String,duration:f32}
+pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_json::Value,changed:Option<f64>,
+    /// Trophy Store emotes (EmotesManager): the canvas emotes, the panel's state and scroll, the
+    /// one each player shows (id, since) and the loaded displays / buttons (with animations).
+    emotes:Vec<EmoteDef>,emotes_open:bool,emote_scroll:f32,shown:[Option<(String,f64)>;4],
+    emote_nodes:std::collections::HashMap<String,Option<(Node,serde_json::Value)>>,buttons:std::collections::HashMap<String,Option<Node>>,dir:std::path::PathBuf}
 impl CoopHud{
     pub fn load(dir:&Path)->Self{
         let mut tree=Node::load(&dir.join("CoopManager.json"));
         if let Some(n)=&mut tree{
             for p in ["AreaIdicators","EmoteManager","CoopPopups","SliderPanel/CoopButton/ButtonGlow","SliderPanel/CoopButton/Notice"]{n.set_active(p,false);}
             n.set_active(&format!("{GROUP}/EmoteSliderPanel"),false);
-            n.set_active(&format!("{GROUP}/EmoticButton"),false);
             n.set_active(&format!("{GROUP}/PlayersButton"),false);
             n.set_active(&format!("{GROUP}/PlayerSlider/CashRequestIndicator"),false);
         }
@@ -21,14 +27,38 @@ impl CoopHud{
                 }
             }
         }
-        Self{tree,open:std::env::var_os("RRBTD6_COOP_PANEL").is_some(),active:false,runtime,changed:None}
+        let emotes=std::fs::read_to_string(dir.join("../../game/emotes.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).unwrap_or_default()
+            .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32})).collect();
+        Self{tree,open:std::env::var_os("RRBTD6_COOP_PANEL").is_some(),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
+            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned()}
     }
     pub fn blocks(&self,p:Vec2)->bool{
         self.active&&self.tree.as_ref().is_some_and(|n|n.rect("SliderPanel/CoopButton/Button").is_some_and(|r|r.contains(p))||
             (self.open&&n.rect(GROUP).is_some_and(|r|r.contains(p))))
     }
+    /// An emote display (ui/prefabs/Emote_<id>.json) and its animations, binding paths made relative
+    /// to it (as the CoopManager's), loaded once.
+    fn emote_node(nodes:&mut std::collections::HashMap<String,Option<(Node,serde_json::Value)>>,dir:&std::path::Path,id:&str)->Option<(Node,serde_json::Value)>{
+        nodes.entry(id.to_owned()).or_insert_with(||{
+            let node=Node::load(&dir.join(format!("Emote_{id}.json")))?;
+            let mut runtime:serde_json::Value=std::fs::read_to_string(dir.join(format!("../runtime/Emote_{id}.json"))).ok().and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+            let prefix=format!("{}/",node.name);
+            for animator in runtime["animators"].as_array_mut().into_iter().flatten(){
+                for clip in animator["clips"].as_array_mut().into_iter().flatten(){
+                    for binding in clip["bindings"].as_array_mut().into_iter().flatten(){
+                        if let Some(path)=binding["path"].as_str().and_then(|p|p.strip_prefix(&prefix)){binding["path"]=path.to_owned().into();}
+                    }
+                }
+            }
+            Some((node,runtime))
+        }).clone()
+    }
 }
 impl Hud{
+    /// EmotesManager.ReceiveMessage: player `slot` sent emote `id`; it replaces what they showed.
+    pub fn coop_emote(&mut self,slot:u8,id:&str){
+        if (slot as usize)<4&&self.coop.emotes.iter().any(|e|e.id==id){self.coop.shown[slot as usize]=Some((id.to_owned(),get_time()));}
+    }
     pub fn coop_blocks(&self,p:Vec2)->bool{self.coop.blocks(p)}
     pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,out:&mut Vec<Action>){
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
@@ -60,6 +90,57 @@ impl Hud{
         }
         let request=format!("{PLAYERS}/RequestActionButton/Button");n.set_text(&format!("{request}/Txt"),"Request Cash");
         if self.coop.open&&n.clicked(&request){out.push(Action::Coop(rrbtd6_coop::Action::RequestCash));}
+        // Emotes (EmotesManager): the emote button opens the panel of the player's bought, enabled
+        // emotes (GetAllPurchasedEmotes(enabledOnly)); one clicked is sent to everyone.
+        let owned:Vec<String>={
+            let enabled=crate::local_profile::enabled_trophy_items(&self.coop.dir.join("../.."));
+            self.coop.emotes.iter().filter(|e|enabled.contains(&e.item)).map(|e|e.id.clone()).collect()
+        };
+        let emotic=format!("{GROUP}/EmoticButton");
+        n.set_active(&emotic,self.coop.open&&!owned.is_empty());
+        if self.coop.open&&!owned.is_empty()&&n.clicked(&emotic){self.coop.emotes_open=!self.coop.emotes_open;self.coop.emote_scroll=0.0;}
+        if !self.coop.open||owned.is_empty(){self.coop.emotes_open=false;}
+        n.set_active(&format!("{GROUP}/EmoteSliderPanel"),self.coop.emotes_open);
+        n.set_active(&format!("{emotic}/Active"),self.coop.emotes_open);n.set_active(&format!("{emotic}/InActive"),!self.coop.emotes_open);
+        if self.coop.emotes_open{
+            let dir=self.coop.dir.clone();
+            let buttons:Vec<Node>=owned.iter().filter_map(|id|{
+                self.coop.buttons.entry(id.clone()).or_insert_with(||Node::load(&dir.join(format!("EmoteButton_{id}.json")))).clone().map(|mut b|{b.name=id.clone();b.active=true;b})
+            }).collect();
+            let rows=buttons.len().div_ceil(3) as f32;
+            if let Some(sorter)=n.find_mut(SORTER){
+                // Three to a row (the grid's constraint); the panel scrolls with the wheel.
+                let max=(25.0+rows*260.0-1495.0).max(0.0);
+                self.coop.emote_scroll=(self.coop.emote_scroll-mouse_wheel().1*0.5).clamp(0.0,max);
+                sorter.rt.pos.y=self.coop.emote_scroll;
+                sorter.children=buttons;
+            }
+            for id in &owned{
+                if n.clicked(&format!("{SORTER}/{id}")){out.push(Action::Coop(rrbtd6_coop::Action::Emote{id:id.clone()}));self.coop.emotes_open=false;}
+            }
+        }
+        // Each player's emote at their spot (EmotePlayerUi.ShowEmote), animated, for its
+        // displayDuration.
+        n.set_active("EmoteManager",true);
+        n.set_active("EmoteManager/FreeForAllEmotePositions",false);
+        for player in 0..4usize{
+            let spot=format!("EmoteManager/EmotePlayerIconPositions/P{}",player+1);
+            n.set_active(&format!("{spot}/PlayerIcon"),false);
+            let showing=self.coop.shown[player].clone().filter(|(id,at)|self.coop.emotes.iter().find(|e|e.id==*id).is_some_and(|e|((get_time()-at) as f32)<e.duration));
+            if showing.is_none(){self.coop.shown[player]=None;}
+            let node=showing.as_ref().and_then(|(id,at)|{
+                let (mut e,runtime)=CoopHud::emote_node(&mut self.coop.emote_nodes,&self.coop.dir,id)?;
+                let elapsed=(get_time()-at) as f32;
+                for animator in runtime["animators"].as_array().into_iter().flatten(){
+                    let (Some(controller),Some(clip))=(animator["controller"].as_str(),animator["clips"][0]["name"].as_str()) else{continue};
+                    let (start,stop)=(animator["clips"][0]["start"].as_f64().unwrap_or(0.0) as f32,animator["clips"][0]["stop"].as_f64().unwrap_or(0.0) as f32);
+                    let t=if animator["clips"][0]["loop"]==true&&stop>start{elapsed%(stop-start)}else{elapsed};
+                    crate::frontend::apply_animation(&mut e,&runtime,controller,clip,Some(t));
+                }
+                Some(e)
+            });
+            if let Some(pos)=n.find_mut(&format!("{spot}/EmotePosition")){pos.children=node.into_iter().collect();}
+        }
         let s=Self::canvas_scale();let canvas=vec2(screen_width()/s,screen_height()/s);
         let map=R{min:Vec2::ZERO,size:vec2(canvas.x-SHOP_W,canvas.y)};
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:None};

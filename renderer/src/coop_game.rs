@@ -27,12 +27,14 @@ pub struct Replica{
     pub powers:BTreeMap<String,serde_json::Value>,
     /// Powers used (player, id), for each player's own profile to pay.
     pub powers_used:Vec<(u8,String)>,
+    /// Emotes sent (player, emote id), for the HUD to show.
+    pub emotes:Vec<(u8,String)>,
 }
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new()})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new()})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
@@ -164,6 +166,7 @@ impl Replica{
                 self.claim(g,before,slot);true
             },
             Action::Leave=>self.leave(g,slot),
+            Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
             // The script's operations act for the player who pressed it (their wallet).
             Action::ModEvent{owner,event}=>{g.mod_event(event,Some(owner));true},
             Action::Power{id,at}=>{
@@ -386,6 +389,15 @@ impl Runtime{
         assert_eq!(after[0],before[0]);assert!(after[1]<before[1]);
         assert_eq!(g.towers.iter().filter(|t|t.sub.is_none()).map(|t|t.id).collect::<Vec<_>>(),vec![ids[2]]);
         assert!(g.towers[0].paragon.is_some());assert!(r.owns(1,ids[2]));assert!(!r.owns(0,ids[0]));
+    }
+    #[test]fn emotes_are_recorded_for_the_hud_and_change_nothing_else(){
+        let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
+        let cash=g.cash;
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Emote{id:"EmoteBeggingMonkey".into()})]}).unwrap(),vec![true]);
+        // An empty or odd id doesn't pass the frame check at all.
+        assert!(r.apply(&mut g,&Frame{number:2,actions:vec![input(0,1,Action::Emote{id:String::new()})]}).is_err());
+        assert_eq!(r.emotes,vec![(1,"EmoteBeggingMonkey".to_string())]);
+        assert_eq!(g.cash,cash);assert!(g.towers.is_empty());
     }
     #[test]fn powers_are_used_by_id_and_recorded_for_the_users_profile(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();

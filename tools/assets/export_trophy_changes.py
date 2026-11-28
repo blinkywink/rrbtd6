@@ -333,6 +333,48 @@ def export_power_skins(game, root, items, names):
                         str(game), str(root / "effects"), *todo_fx], check=True)
 
 
+def export_emotes(game, root, items, names):
+    """The co-op emotes drawn on the UI canvas (Emote.canvasEmote; the full-screen ones are 3D scenes,
+    not done): each emote's gamespace display (ui/prefabs/Emote_<id>.json, shown by the player who
+    sent it) and its button (EmoteButton_<id>.json, the emotes panel), their animations
+    (ui/runtime/Emote_<id>.json) and sprites; game/emotes.json lists them:
+    [{"id", "item", "duration", "text"}] (text: a localisation key, or "")."""
+    import os
+    import subprocess
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    by_name = {}
+    for path in paths:
+        if path.endswith(".prefab") and "/Emotes/" in path:
+            by_name.setdefault(Path(path).stem, []).append(path)
+    emotes, dumps, runtime = [], [], []
+    for item, changes in items.items():
+        for c in changes:
+            e = c["change"]
+            if c["type"] != "CoopEmote" or not e or not e.get("canvasEmote"):
+                continue
+            display = [p for p in by_name.get(names.get(e["prefab"]["guidRef"], ""), []) if "/EmotesGamespace/" in p]
+            button = [p for p in by_name.get(names.get(e["uiPrefab"]["guidRef"], ""), []) if "/EmotesUI/" in p]
+            if not display or not button:
+                print("emote prefab not found:", e["id"], flush=True)
+                continue
+            dumps += [f"{display[0]}=Emote_{e['id']}", f"{button[0]}=EmoteButton_{e['id']}"]
+            runtime.append(f"prefab:{display[0]}=Emote_{e['id']}")
+            emotes.append({"id": e["id"], "item": item, "duration": e.get("displayDuration", 4.0),
+                           "text": e.get("textLocString", "") if e.get("textEmote") else ""})
+    emotes.sort(key=lambda x: x["id"])
+    (root / "game/emotes.json").write_text(json.dumps(emotes, indent=1), encoding="utf-8")
+    print(len(emotes), "canvas emotes", flush=True)
+    if not emotes:
+        return
+    env = dict(os.environ, RRBTD6_UI_BUNDLES="*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle")
+    tools = Path(__file__).resolve().parent
+    run_tool = lambda script, *args: subprocess.run([sys.executable, "-X", "utf8", "-I", str(tools / script), *map(str, args)], env=env, check=True)
+    run_tool("dump_ui_prefab.py", game, root / "ui/prefabs", *dumps)
+    run_tool("export_ui_runtime.py", game, root / "ui/runtime", *runtime)
+    aliases = [d.rsplit("=", 1)[1] for d in dumps]
+    run_tool("resolve_ui_sprites.py", game, root, "asset_references_assets_all_*.bundle", *aliases)
+
+
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
     base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
@@ -389,6 +431,7 @@ def main():
     export_projectile_skins(game, root, out, names)
     export_pets(game, root, out, names)
     export_power_skins(game, root, out, names)
+    export_emotes(game, root, out, names)
     kinds = {}
     for changes in out.values():
         for c in changes:
