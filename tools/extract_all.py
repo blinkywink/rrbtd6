@@ -747,7 +747,7 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 STEP_VERSIONS["map_mechanics"] = 4
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
-STEP_VERSIONS["frontend"] = 14  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes.
+STEP_VERSIONS["frontend"] = 15  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits.
 STEP_VERSIONS["gpu_assets"] = 9  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins.
 
 

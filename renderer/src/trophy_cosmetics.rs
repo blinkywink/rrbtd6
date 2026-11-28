@@ -204,6 +204,8 @@ pub struct PowerSkin {
     pub piles: Option<Vec<String>>,
     /// Every prefab swap by name: the Power tower's model folders (models/<tower>/tiers/<name>).
     pub models: HashMap<String, String>,
+    /// Its Powers menu icon (a spriteSwap of the generic Power icon), in sprites/TrophyPowers.
+    pub icon: Option<String>,
 }
 
 /// The enabled Power skins by Power id. CosmeticHelper.AddPowerAssetChange (VERIFIED-DECOMP
@@ -222,12 +224,13 @@ pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
     let index: HashMap<String, Value> = std::fs::read_to_string(root.join("models/projectiles/index.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let effect = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
-    let skins = std::sync::Arc::new(power_skins_of(&parsed.0, &parsed.1, |g| index.contains_key(g), effect));
+    let sprite = |n: &str| root.join("sprites/TrophyPowers").join(format!("{n}.png")).is_file();
+    let skins = std::sync::Arc::new(power_skins_of(&parsed.0, &parsed.1, |g| index.contains_key(g), effect, sprite));
     *cache = Some((enabled, skins.clone()));
     skins
 }
 
-fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: impl Fn(&str) -> bool, effect: impl Fn(&str) -> bool) -> HashMap<String, PowerSkin> {
+fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: impl Fn(&str) -> bool, effect: impl Fn(&str) -> bool, sprite: impl Fn(&str) -> bool) -> HashMap<String, PowerSkin> {
     let mut out = HashMap::new();
     for c in changes.iter().filter(|c| c["type"] == "PowerAssetChange") {
         let change = &c["change"];
@@ -244,6 +247,17 @@ fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: i
                 if effect(f) && effect(t) {
                     skin.swaps.insert(f.clone(), t.clone());
                 }
+            }
+        }
+        // Sprite swaps: a portrait (the Power tower's, renamed in its data like the displays), or the
+        // Power's own icon (its original, the generic Power icon, isn't a file of its own).
+        for s in change["spriteSwaps"].as_array().into_iter().flatten() {
+            let Some(to) = s["swapToo"]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|t| sprite(t)) else { continue };
+            match s["original"]["guidRef"].as_str().and_then(|g| names.get(g)) {
+                Some(from) => {
+                    skin.swaps.insert(from.clone(), to.clone());
+                }
+                None => skin.icon = Some(to.clone()),
             }
         }
         for arr in change["prefabArraySwaps"].as_array().into_iter().flatten() {
@@ -385,6 +399,10 @@ pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
         }
     }
     for (id, skin) in powers {
+        // (The Power tower's portrait, for one that places a tower.)
+        if let Some(t) = v.get_mut("power_towers").and_then(|t| t.get_mut(id.as_str())) {
+            rename(t, &skin.swaps);
+        }
         if let Some(p) = v.get_mut("power_projectiles").and_then(|t| t.get_mut(id.as_str())) {
             rename(p, &skin.swaps);
             if let (Some(piles), Some(list)) = (&skin.piles, p.get_mut("pierce_sprites")) {
@@ -637,7 +655,7 @@ mod tests {
             .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         let skin = |to: &str| json!({"type": "PowerAssetChange", "change": {"powerId": "MonkeyBoost", "prefabArraySwaps": [],
             "prefabSwaps": [{"original": {"guidRef": "e"}, "swapToo": {"guidRef": to}}, {"original": {"guidRef": "g1"}, "swapToo": {"guidRef": "g2"}}]}});
-        let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true);
+        let skins = power_skins_of(&[skin("f"), skin("s")], &names, |g| g.starts_with('g'), |_| true, |_| true);
         assert_eq!(skins["MonkeyBoost"].swaps["MonkeyBoostFullScreen"], "MonkeyBoostSugarRushFullScreen");
         assert_eq!(skins["MonkeyBoost"].swaps["g1"], "g2");
     }

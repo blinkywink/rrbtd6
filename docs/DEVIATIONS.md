@@ -449,8 +449,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   each hero's own for its default look) and the towers' projectile skins (Snowballs, Pumpkins,
   Candy Canes... the projectiles drawn, and their explosions) and pets (each walks around its
   tower as the game's Wander does, with their place and idle sounds) and Power skins (the placed traps,
-  mine and crate, the Road Spikes piles, the Power towers' looks and the Powers' effects; not yet their
-  icons) the towers' item sounds (Snowflakes' placing and upgrade sounds...) and co-op emotes (the 42 shown on
+  mine and crate, the Road Spikes piles, the Power towers' looks and portraits, the Powers' icons and effects) the towers' item sounds (Snowflakes' placing and upgrade sounds...) and co-op emotes (the 42 shown on
   the screen: the co-op panel's emote button lists the enabled ones, a click shows it at your spot for
   everyone; the 10 full-screen ones aren't done) change the game; the Pinata BAD's pop, hero placement animations and the other items don't change anything in game yet. Items for a skin our heroes can't
   wear (Cyber Quincy, Biker Bones...) never apply. Where two enabled skins cover

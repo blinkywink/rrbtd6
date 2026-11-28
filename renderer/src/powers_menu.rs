@@ -87,7 +87,9 @@ impl PowersMenu {
                 }
                 let mut b = template.clone();
                 b.name = format!("Power{}", items.len());
-                b.set_sprite("Button/Icon", p["icon"].as_str().and_then(|s| s.strip_suffix(".png")));
+                // An enabled Trophy Store Power skin's own icon (sprites/TrophyPowers).
+                let skin_icon = crate::trophy_cosmetics::power_skins(root).get(&id).and_then(|s| s.icon.clone());
+                b.set_sprite("Button/Icon", skin_icon.as_deref().or(p["icon"].as_str().and_then(|s| s.strip_suffix(".png"))));
                 // StandardPowerButton.UpdateIcon (@0x180ae7110): bgPowerPro for a Pro Power, else
                 // bgIAP when it has a storeNavigateToId, else bgPower.
                 let pro = p["pro"] == true;

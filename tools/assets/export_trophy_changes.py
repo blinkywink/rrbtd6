@@ -326,6 +326,17 @@ def export_power_skins(game, root, items, names):
                         jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
     print(len(jobs), "power tower looks", flush=True)
     run(str(game), list(jobs.values()))
+    # Their icons and portraits (spriteSwaps' replacements) to sprites/TrophyPowers, where the UI
+    # finds sprites by name.
+    sprite_paths = json.loads((root / "catalog_sprite_paths.json").read_text(encoding="utf-8")) if (root / "catalog_sprite_paths.json").exists() else {}
+    wanted_sprites = sorted({sprite_paths[s["swapToo"]["guidRef"]] for changes in items.values() for c in changes
+                             if c["type"] == "PowerAssetChange" and c["change"] for s in c["change"].get("spriteSwaps", [])
+                             if s["swapToo"]["guidRef"] in sprite_paths})
+    todo_sprites = [p for p in wanted_sprites if not (root / "sprites/TrophyPowers" / Path(p).name).exists()]
+    print(len(wanted_sprites), "power skin sprites,", len(todo_sprites), "to export", flush=True)
+    if todo_sprites:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_textures.py")),
+                        str(game), str(root / "sprites/TrophyPowers"), *todo_sprites], check=True)
     todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(effects), "power skin effects,", len(todo_fx), "to export", flush=True)
     if todo_fx:
@@ -407,6 +418,10 @@ def main():
     audio = root / "catalog_audio.json"
     if audio.exists():
         catalog = {**json.loads(audio.read_text(encoding="utf-8")), **catalog}
+    # Sprites (Power skins' icon / portrait swaps) by their file names too.
+    sprites = root / "catalog_sprite_paths.json"
+    if sprites.exists():
+        catalog = {**json.loads(sprites.read_text(encoding="utf-8")), **catalog}
     names = {}
 
     def collect(value):
