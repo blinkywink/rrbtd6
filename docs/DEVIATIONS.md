@@ -448,7 +448,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   tiers as the game places them) and the placement / upgrade effects (all monkeys' Bats, Ghosts...,
   each hero's own for its default look) and the towers' projectile skins (Snowballs, Pumpkins,
   Candy Canes... the projectiles drawn, and their explosions) and pets (each walks around its
-  tower as the game's Wander does; their sounds aren't played) and Power skins (the placed traps,
+  tower as the game's Wander does, with their place and idle sounds) and Power skins (the placed traps,
   mine and crate, the Road Spikes piles, the Power towers' looks and the Powers' effects; not yet their
   icons) the towers' item sounds (Snowflakes' placing and upgrade sounds...) and co-op emotes (the 42 shown on
   the screen: the co-op panel's emote button lists the enabled ones, a click shows it at your spot for

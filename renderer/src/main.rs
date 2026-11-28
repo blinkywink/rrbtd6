@@ -3136,6 +3136,7 @@ const VINE_END_FRAMES: i32 = 23;
                 if game.sim_elapsed < pet_frame {
                     pet_states.clear();
                 }
+                let mut pet_sounds: Vec<String> = Vec::new();
                 if !defs.is_empty() || !pet_states.is_empty() {
                     if pet_areas.as_ref().is_none_or(|(m, _)| *m != map_key) {
                         let path = simulation_path(&root, PathBuf::from("maps").join(&map_key).join("map.json"));
@@ -3155,6 +3156,7 @@ const VINE_END_FRAMES: i32 = 23;
                         let pet = pet_states.entry(t.id).or_insert_with(|| {
                             let mut p = pets::Pet::place(&def.wander, t.pos, areas, &mut pet_rng);
                             p.sell_fx = def.sell_fx.clone();
+                            p.start_sounds(def, &mut pet_rng);
                             if let Some(fx) = &def.place_fx {
                                 particles.spawn(fx, [p.pos[0], 0.0, p.pos[1]], 1.0);
                             }
@@ -3162,6 +3164,7 @@ const VINE_END_FRAMES: i32 = 23;
                         });
                         for _ in 0..frames {
                             pet.step(&def.wander, t.pos, areas.area_index_at(t.pos), areas, &mut pet_rng);
+                            pet.step_sounds(def, &mut pet_rng, &mut pet_sounds);
                         }
                         if !pet_models.contains_key(&def.display) {
                             pet_models.insert(def.display.clone(), prefetch.load(&root.join("models").join("pets").join(&def.display)));
@@ -3181,6 +3184,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 pet_frame = game.sim_elapsed;
+                game.sfx.extend(pet_sounds.into_iter().map(|name| game::Sfx { name, group: None }));
             }
             let bloon_viewport = if scaled { None } else { cam.viewport };
             // Overlay prefabs (glue, ice, bleed... and Trophy Store decals) seen for the first time

@@ -69,4 +69,4 @@ models/pets (export_trophy_changes.py export_pets), the place / sell effects in 
 INFERRED: the random stream (the game's unsynced one differs per player anyway), the rotation lerp
 (Mathf.LerpAngle with EaseRotation), the animations (the pet's Animator controller isn't exported:
 DropIn once placed, Walk in state 1, else the idle clip), the map areas as map.json has them (a map
-event switching one doesn't move them). Not done: the pets' sounds, isFlying heights.
+event switching one doesn't move them). Sounds: PetCreateSoundOnPlace (@0x180c23830) and PetCreateSoundOnIdle (@0x180c23590: Next(0, 6), 0..3 sound1..4, 4 and 5 sound1; INFERRED a new delay after each). Not done: isFlying heights.

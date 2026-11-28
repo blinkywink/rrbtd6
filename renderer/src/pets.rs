@@ -41,6 +41,11 @@ pub struct PetDef {
     pub wander: Wander,
     pub place_fx: Option<String>,
     pub sell_fx: Option<String>,
+    /// PetCreateSoundOnPlace: (sound, delay in seconds).
+    pub place_sound: Option<(String, f32)>,
+    /// PetCreateSoundOnIdle: sound1..4 and the idleMin..idleMax frames between them.
+    pub idle_sounds: [Option<String>; 4],
+    pub idle_frames: (i32, i32),
 }
 
 /// A pet's Wander state, as the game keeps it.
@@ -63,6 +68,10 @@ pub struct Pet {
     pub walk_age: u32,
     /// Its PetCreateEffectOnSell effect, played where it is when its tower goes.
     pub sell_fx: Option<String>,
+    /// PetCreateSoundOnIdle: frames waited and to wait; the place sound's frames to go.
+    idle_frame: i32,
+    idle_delay: i32,
+    place_sound_in: Option<i32>,
 }
 
 /// The map's areas as the game holds them for these queries: the base area (the world bounds)
@@ -256,7 +265,8 @@ impl Pet {
     /// on the tower); then Idle.
     pub fn place(w: &Wander, tower: [f32; 2], areas: &MapAreas, rng: &mut Rng) -> Pet {
         let mut pet = Pet { pos: tower, rotation: 0.0, state: State::None, elapsed: 0, total_movement: 0, total_rotation: 0, start: tower,
-            target: tower, start_rotation: 0.0, target_rotation: 0.0, leave_idle_in: 0, age: 0, walk_age: 0, sell_fx: None };
+            target: tower, start_rotation: 0.0, target_rotation: 0.0, leave_idle_in: 0, age: 0, walk_age: 0, sell_fx: None,
+            idle_frame: 0, idle_delay: 0, place_sound_in: None };
         if !w.start_at_tower {
             for _ in 0..100 {
                 if let Some(p) = pet.initial_position(w, tower, areas, rng) {
@@ -267,6 +277,45 @@ impl Pet {
         }
         pet.enter_idle(w, rng);
         pet
+    }
+
+    /// The pet's sounds from placing on (PetCreateSoundOnIdle.Initialise @0x180c23330: the first idle
+    /// sound after Next(idleMin, idleMax) frames; PetCreateSoundOnPlace.OnPlace @0x180c23830: the place
+    /// sound, after its delay).
+    pub fn start_sounds(&mut self, def: &PetDef, rng: &mut Rng) {
+        self.idle_delay = rng.next_range(def.idle_frames.0, def.idle_frames.1);
+        self.idle_frame = 0;
+        self.place_sound_in = def.place_sound.as_ref().map(|(_, d)| (d * 60.0) as i32);
+    }
+
+    /// One frame of the pet's sounds, the ones to play pushed to `out`. PetCreateSoundOnIdle.Process
+    /// (VERIFIED-DECOMP @0x180c23590): while fewer than `delay` frames have passed, count; then
+    /// Next(0, 6) picks sound1..4 for 0..3 and sound1 for 4 and 5. INFERRED: the wait starts again
+    /// with a new delay after each sound (the rest of the method is past the decompiler's view).
+    pub fn step_sounds(&mut self, def: &PetDef, rng: &mut Rng, out: &mut Vec<String>) {
+        if let Some(n) = self.place_sound_in.as_mut() {
+            if *n <= 0 {
+                if let Some((sound, _)) = &def.place_sound {
+                    out.push(sound.clone());
+                }
+                self.place_sound_in = None;
+            } else {
+                *n -= 1;
+            }
+        }
+        if def.idle_sounds.iter().all(Option::is_none) {
+            return;
+        }
+        if self.idle_frame < self.idle_delay {
+            self.idle_frame += 1;
+            return;
+        }
+        let k = rng.next_range(0, 6) as usize;
+        if let Some(sound) = def.idle_sounds.get(if k < 4 { k } else { 0 }).cloned().flatten() {
+            out.push(sound);
+        }
+        self.idle_frame = 0;
+        self.idle_delay = rng.next_range(def.idle_frames.0, def.idle_frames.1);
     }
 
     /// Wander.FindInitialPosition (VERIFIED-DECOMP @0x180c33410).
@@ -392,6 +441,9 @@ pub fn pets_of(changes: &[Value], names: &HashMap<String, String>, exported: imp
             Some([k["time"].as_f64()? as f32, k["value"].as_f64()? as f32, k["inSlope"].as_f64()? as f32, k["outSlope"].as_f64()? as f32])
         }).collect();
         let fx = |class: &str| behaviour(class)["effect"]["guidRef"].as_str().and_then(|g| names.get(g)).cloned();
+        let place = behaviour("PetCreateSoundOnPlace");
+        let idle = behaviour("PetCreateSoundOnIdle");
+        let sound = |v: &Value| v["guidRef"].as_str().and_then(|g| names.get(g)).cloned();
         out.insert(tower.to_owned(), PetDef {
             display: display.clone(),
             flying: p["isFlying"].as_i64().unwrap_or(0) != 0,
@@ -407,6 +459,9 @@ pub fn pets_of(changes: &[Value], names: &HashMap<String, String>, exported: imp
             },
             place_fx: fx("PetCreateEffectOnPlace"),
             sell_fx: fx("PetCreateEffectOnSell"),
+            place_sound: sound(&place["sound"]).map(|s| (s, place["delay"].as_f64().unwrap_or(0.0) as f32)),
+            idle_sounds: [sound(&idle["sound1"]), sound(&idle["sound2"]), sound(&idle["sound3"]), sound(&idle["sound4"])],
+            idle_frames: (idle["idleMin"].as_i64().unwrap_or(1000) as i32, idle["idleMax"].as_i64().unwrap_or(3000) as i32),
         });
     }
     out
@@ -464,6 +519,25 @@ mod tests {
             assert!(!(35.0..45.0).contains(&pet.pos[0]) || !(-5.0..5.0).contains(&pet.pos[1]) || pet.state != State::Idle, "never rests inside another area");
         }
         assert!(walked);
+    }
+
+    #[test]
+    fn idle_sounds_wait_their_frames_and_favour_the_first() {
+        let def = PetDef { display: String::new(), flying: false, wander: Wander { stay_in_area: false, speed: 1.0, inner_radius: 1.0, outer_radius: 2.0,
+            idle_min: 1.0, idle_max: 1.0, curve: Vec::new(), start_at_tower: true }, place_fx: None, sell_fx: None,
+            place_sound: Some(("Place".into(), 0.5)), idle_sounds: [Some("A".into()), Some("B".into()), None, None], idle_frames: (10, 11) };
+        let mut rng = Rng::new(3);
+        let mut pet = Pet::place(&def.wander, [0.0, 0.0], &MapAreas { areas: Vec::new() }, &mut rng);
+        pet.start_sounds(&def, &mut rng);
+        let mut heard = Vec::new();
+        for _ in 0..600 {
+            pet.step_sounds(&def, &mut rng, &mut heard);
+        }
+        assert_eq!(heard.iter().filter(|s| *s == "Place").count(), 1);
+        let idle = heard.iter().filter(|s| *s != "Place").count();
+        // A pick every 11 frames (~54); picks 2 and 3 name empty slots here, so ~4/6 of them sound.
+        assert!((28..=44).contains(&idle), "{idle}");
+        assert!(heard.iter().filter(|s| *s == "A").count() > heard.iter().filter(|s| *s == "B").count());
     }
 
     #[test]
