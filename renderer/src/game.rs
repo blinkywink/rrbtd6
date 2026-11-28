@@ -20549,6 +20549,19 @@ impl Game {
         if pts.is_empty() {
             return None;
         }
+        // TargetTrack.pathsWithBloonsThisRound with onlyTargetPathsWithBloons: no throw while
+        // bloons are out but none on a path it sees (recording map_ravine_obyn_l10_r40: the Totem
+        // throws at rt 1, before any bloon, then never, every bloon taking the other splits).
+        // HYPOTHESIS P-PATHSBLOONS: the paths of the bloons out now stand for the round's.
+        if only_bloons && !self.bloons.is_empty() {
+            let (c, base, no_moab, tw) = self.towers[t].track_sets[k].args;
+            let range = self.buffs.get(t).map_or(base, |b| b.range(base));
+            let los = Los { through_walls: tw, ..Default::default() };
+            let paths: Vec<u8> = self.visible_segments(c, range, no_moab, los).into_iter().map(|x| x.0).collect();
+            if !self.bloons.iter().any(|b| paths.contains(&b.path)) {
+                return None;
+            }
+        }
         self.supplied_track_point_rest(t, k, off)
     }
 
@@ -23645,6 +23658,12 @@ impl Game {
                     if best.is_none() && (self.sandbox || self.round_active || !self.bloons.is_empty()) {
                         best = if attack.track_closest {
                             self.first_visible_track_point(self.towers[t].pos, pos, range, off, no_moab, Los::of(attack))
+                        } else if let Some(k) = self.towers[t].track_sets.iter().position(|x| x.key == attack.model_name && x.supply.as_ref().is_some_and(|s| !s.0.is_empty())) {
+                            // (The next point of its own TrackTargetSupplier list, the one shuffled
+                            // twice at the start: recording map_ravine_obyn_l10_r40 rt 400, Brambles at
+                            // the second shuffle's first point (segment 26), not the segment nearest
+                            // the leak; on Tutorial the two coincide.)
+                            self.supplied_track_point_rest(t, k, off)
                         } else {
                             // (GeneratePoints' visible in-range segments, in First order: the one
                             // with the least distanceUntilLeak. Recording obyn_l10_r40 rt 400.)
