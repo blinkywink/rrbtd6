@@ -819,7 +819,7 @@ fn scroll_regions(data: &serde_json::Value, node: &Node) -> Vec<ScrollRegion> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum MenuPage { CoopLobby,BossRules,BossEliteRules,Profile, Knowledge, KnowledgeTree, Social, Powers, Store, TrophyStore, QuickMatch, JoinMatch, Jukebox, Mods }
+pub enum MenuPage { CoopLobby,BossRules,BossEliteRules,Profile, Knowledge, KnowledgeTree, Social, Powers, Store, TrophyStore, QuickMatch, JoinMatch, Jukebox, Mods, Mailbox }
 
 impl MenuPage {
     /// The boss event whose rules a page shows.
@@ -830,7 +830,7 @@ impl MenuPage {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "boss_rules"=>Self::BossRules,"boss_elite_rules"=>Self::BossEliteRules,
-            "mods"=>Self::Mods,"profile"=>Self::Profile,"jukebox"=>Self::Jukebox,
+            "mods"=>Self::Mods,"profile"=>Self::Profile,"jukebox"=>Self::Jukebox,"mailbox"=>Self::Mailbox,
 
             "coop_lobby"=>Self::CoopLobby,
             "knowledge" => Self::Knowledge, "knowledge_tree" => Self::KnowledgeTree,
@@ -855,6 +855,7 @@ impl MenuPage {
             Self::Powers => ("PowersSelectUI", "PowersSelectScreen", "PowersMenuOpen"),
             Self::Store => ("StoreUI", "StoreAnimation", "StoreOpen"),
             Self::TrophyStore => ("TrophyStoreUI", "TrophyStoreAnimation", "Open"),
+            Self::Mailbox => ("MailboxUI", "SceneBasicAnim", "SceneBasicOpen"),
         }
     }
     pub(super) fn background_key(self)->&'static str {
@@ -1024,6 +1025,7 @@ impl MenuPage {
                     power_items=powers.as_array().cloned().unwrap_or_default();
                 }
             }
+            Self::Mailbox => empty_mailbox(&mut node),
             Self::TrophyStore => {
                 node.set_active("Canvas/SortBy", false);
                 let base="Canvas/TrophyStoreScreen/Container";
@@ -1130,6 +1132,19 @@ mod catalog_tests {
         assert_eq!(regions[0].axes,vec2(0.0,1.0));
     }
     #[test]
+    fn mailbox_opens_empty() {
+        // Needs extracted data; skipped without it.
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/MailboxUI.json").exists() {return;}
+        let data:serde_json::Value=serde_json::from_slice(&std::fs::read(root.join("ui/prefabs/MailboxUI.json")).unwrap()).unwrap();
+        let mut node=scene_node(Node::from_json(&data));
+        empty_mailbox(&mut node);
+        let base="Canvas/Mailbox/Container";
+        assert!(node.find(&format!("{base}/ScrollGroup/Viewport/Content")).unwrap().children.is_empty());
+        assert!(node.find(&format!("{base}/ScrollGroup/Viewport/NoMailItem")).unwrap().active);
+        assert!(!node.find(&format!("{base}/CodeRedeemButton")).unwrap().active);
+    }
+    #[test]
     fn trophy_category_zero_filters_and_switching_selects_a_visible_item() {
         let mut tree=json!({"name":"Content","children":[
             {"name":"Trophy0","children":[{"name":"Selected"}]},
@@ -1170,6 +1185,18 @@ fn knowledge_state(browser:&KnowledgeBrowser,i:usize)->u8 {
     let invested=knowledge_category_learnt(browser,&item["category"])>=item["required"].as_i64().unwrap_or(0);
     // Learnable when its prerequisites are; the point (and any price) is checked on buying.
     if prerequisites&&invested {1} else {2}
+}
+
+/// No mail yet (DEVIATIONS.md): the letter templates go and the inbox shows its empty state, as
+/// MailboxScreen does with no messages. No code redeeming or deleting.
+fn empty_mailbox(node:&mut Node) {
+    let base="Canvas/Mailbox/Container";
+    if let Some(content)=node.find_mut(&format!("{base}/ScrollGroup/Viewport/Content")){content.children.clear();}
+    node.set_active(&format!("{base}/ScrollGroup/Viewport/NoMailItem"),true);
+    for path in ["CodeRedeemButton","BinToggle","ShowDeleteBtn","HideDeleteBtn","BinToggleInfoPopup"] {
+        node.set_active(&format!("{base}/{path}"),false);
+    }
+    node.set_active("Canvas/Mailbox/JewelBar",false);
 }
 
 /// KnowledgeSkillBtn.SetSelected: the selected glow, and the pulse only while available and not selected.

@@ -1250,7 +1250,8 @@ impl Hud {
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
                     if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
-                    for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton",
+                    // The Mailbox stays, empty for now: no new-mail glow or pip.
+                    for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
                         "TopGroup/SocialSeasonsGoalPanel","BottomButtonGroup/CoOp/CoopAnim/Button/SocialBtnPip"] {m.set_active(&format!("{MAIN}/{path}"),false);}
                     let trophy_y = m.find(&format!("{MAIN}/Achievements")).map(|n| n.rt.pos.y);
                     if let (Some(trophy_y), Some(trophy)) = (trophy_y, m.find_mut(&format!("{MAIN}/TrophyStore"))) {trophy.rt.pos.y = trophy_y;}
@@ -1285,6 +1286,7 @@ impl Hud {
                         ("BottomButtonGroup/Powers/PowersAnim/Button", MenuPage::Powers),
                         ("PlayerInfo/PlayerAvatar/Hit", MenuPage::Profile),
                         ("TrophyStore/Button", MenuPage::TrophyStore),
+                        ("PlayerInfo/Group/MailboxButton", MenuPage::Mailbox),
                     ] {
                         if m.clicked(&format!("{MAIN}/{path}")) { next = Some(Screen::Menu(page)); }
                     }

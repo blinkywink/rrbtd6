@@ -36,7 +36,7 @@ places the clone is meant to differ, by the owner's request.
 - The menu UI should be a bit nicer than a plain list (section headers, consistent spacing).
 - The screen's title reads **Advanced Options** (the original says "Accessibility and Advanced Options").
 - **Hide Boss Button** (off by default) hides the boss event button on the right of the main
-  menu. The Legends, Shop, Odyssey and Mailbox buttons no longer exist (see 10), so they have
+  menu. The Legends, Shop and Odyssey buttons no longer exist (see 10), so they have
   no toggles; the Trophy Store sits in the Shop's slot.
 - **Hide Double Cash / Fast Track Button** switches the respective client preference
   off before hiding its control; unhiding does not switch it back on.
@@ -151,10 +151,13 @@ entirely: no buttons, screens, settings, network fetches or game code.
 - **Odyssey** and **daily challenges**: their Home buttons, the Events screen (and the events
   monkey on the island that opened it), the daily challenge pages, rules and challenge limits,
   and their live feeds. Boss events stay reachable from the boss button on the main menu.
-- **Home screen**: the Legends, Shop and Mailbox buttons, and on the island the daily chest,
+- **Home screen**: the Legends and Shop buttons, and on the island the daily chest,
   Patch (quests), the tower gift box and the events and co-op event monkeys, along with the Daily Reward,
-  Quests and Mailbox pages they opened. Their Advanced toggles (Hide Legends / Shop / Odyssey
+  Quests pages they opened. Their Advanced toggles (Hide Legends / Shop / Odyssey
   Button) are gone; Hide Boss Button and Show Mods Button remain.
+- **Mailbox**: kept, but empty for now (RustTD6's patch notes will go there for 1.0, as the game
+  shows its own). It shows "Mailbox Empty", with no new-mail glow or pip on its Home button and no
+  code redeeming or delete toggle.
 - **Twitch**: the pause menu's Twitch button. Hotkeys and Advanced move up a slot in its
   button column, and the side panel loses that slot (a button and its spacing) from its bottom.
 - **Kept**: boss events (Home/Events boss buttons and rules), boss bloons, custom boss matches,
