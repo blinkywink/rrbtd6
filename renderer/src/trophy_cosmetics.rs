@@ -318,6 +318,23 @@ fn effect_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, se
     slot_swaps(changes, names, id, set, &[0, 2], exported)
 }
 
+/// Seconds a newly made tower stays hidden while its placement item's effect plays (Brickell's
+/// Aerial Deployment 4.8 s...). DisplayModel.ApplyTowerAssetChange (VERIFIED-DECOMP @0x18111d2a0)
+/// sets the tower and attack displays' delayedReveal (DisplayModel_TowerDisplay /
+/// DisplayModel_AttackDisplay, unless lockDisplayDelayModification) to the change's;
+/// DisplayBehavior.Initialise (@0x181028850) copies it to the node's delayTillReveal when the display
+/// is made, Scene.PresentModels (@0x18150e410) counts it down by Time.deltaTime and
+/// DisplayNode.get_Active (@0x180fa0940) hides the node while it's above 0. INFERRED: the kept
+/// changes apply in slot order, so the last slot with a change sets it.
+pub fn tower_reveal_delay(root: &Path, id: &str, set: u32) -> f32 {
+    let parsed = cached_changes(root);
+    reveal_delay(&parsed.0, id, set)
+}
+
+fn reveal_delay(changes: &[Value], id: &str, set: u32) -> f32 {
+    kept_slots(changes, id, set).iter().flatten().last().and_then(|c| c["delayedReveal"].as_f64()).unwrap_or(0.0) as f32
+}
+
 /// Projectile skins (the projectile slot, 1): a tower's projectile display names swapped
 /// (Dart -> Snowball...), the replacements in models/projectiles. Built once per frame; each tower
 /// kind's swaps are worked out on first use.
@@ -468,8 +485,8 @@ fn covers(change: &Value, id: &str, set: u32) -> bool {
     }
 }
 
-/// The prefab swaps of the changes a tower keeps in the given exclusivity slots.
-fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, wanted: &[usize], exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
+/// The change a tower keeps in each exclusivity slot (the first enabled one covering it).
+fn kept_slots<'a>(changes: &'a [Value], id: &str, set: u32) -> [Option<&'a Value>; 4] {
     let mut slots: [Option<&Value>; 4] = [None; 4];
     for c in changes.iter().filter(|c| c["type"] == "TowerAssetChange") {
         let change = &c["change"];
@@ -487,6 +504,12 @@ fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set:
             slots[slot] = Some(change);
         }
     }
+    slots
+}
+
+/// The prefab swaps of the changes a tower keeps in the given exclusivity slots.
+fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, wanted: &[usize], exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
+    let slots = kept_slots(changes, id, set);
     let mut out = HashMap::new();
     for change in wanted.iter().filter_map(|&k| slots[k]) {
         for s in change["prefabSwaps"].as_array().into_iter().flatten() {
@@ -631,6 +654,15 @@ mod tests {
         assert!(effect_swaps(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
     }
     #[test]
+    fn a_heros_placement_item_delays_its_reveal() {
+        let change = |tower: &str, sets: &str, slot: u64, delay: f64| json!({"type": "TowerAssetChange", "change": {"towerId": tower,
+            "applyTowerSets": sets, "skinId": "", "exclusivity": slot, "delayedReveal": delay, "prefabSwaps": []}});
+        let changes = [change("AdmiralBrickell", "", 0, 4.817), change("", "Primary,Military,Magic,Support", 2, 0.0)];
+        assert!((reveal_delay(&changes, "AdmiralBrickell", 16) - 4.817).abs() < 1e-6);
+        assert_eq!(reveal_delay(&changes, "Quincy", 16), 0.0);
+        assert_eq!(reveal_delay(&changes, "DartMonkey", 1), 0.0);
+    }
+    #[test]
     fn projectile_skins_use_only_the_projectile_slot() {
         let names: HashMap<String, String> = [("d", "Dart"), ("s", "Snowball"), ("u", "UpgradeEffect"), ("b", "UpgradeEffectBats")]
             .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
@@ -641,6 +673,8 @@ mod tests {
         assert_eq!(proj.len(), 1);
         assert_eq!(proj["Dart"], "Snowball");
         assert!(slot_swaps(&changes, &names, "TackShooter", 1, &[1], |_| true).is_empty());
+        // No placement change with a delay: shown at once.
+        assert_eq!(reveal_delay(&changes, "DartMonkey", 1), 0.0);
     }
     #[test]
     fn effect_names_are_renamed_only_inside_the_tower() {

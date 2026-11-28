@@ -926,6 +926,9 @@ async fn game_main() {
     // Trophy Store pets (pets.rs): each tower's pet by tower id, their random stream, the
     // simulation frame they were stepped to, the map's areas they walk among, and their models.
     let mut pet_states: HashMap<u64, pets::Pet> = HashMap::new();
+    // Placement items' delayedReveal (trophy_cosmetics::tower_reveal_delay): seconds each tower
+    // (id, kind) has left hidden, counted from when it's first seen.
+    let mut reveal_left: HashMap<(u64, usize), f32> = HashMap::new();
     let mut pet_rng = pets::Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64));
     let mut pet_frame: u64 = 0;
     let mut pet_areas: Option<(String, pets::MapAreas)> = None;
@@ -2745,7 +2748,24 @@ const VINE_END_FRAMES: i32 = 23;
             // (recording dart_paragon_fx: scale 0 from the purchase until Finish).
             // LeapingSword.HideTower (@0x180e38a00): the tower's DisplayBehaviors scaled to zero
             // from the jump until Finish (Sauda's Leaping Sword).
+            // A new tower's reveal delay from its placement item (counted down on the clock its
+            // placement effect plays by, as Scene.PresentModels counts it by Time.deltaTime).
+            {
+                let dt = if menu.is_none() { get_frame_time().min(0.1) * speed as f32 } else { 0.0 };
+                reveal_left.retain(|k, _| game.towers.iter().any(|t| (t.id, t.def) == *k));
+                for left in reveal_left.values_mut() {
+                    *left -= dt;
+                }
+                for t in &game.towers {
+                    reveal_left.entry((t.id, t.def)).or_insert_with(|| {
+                        let set = if game.hero_def(t.def).is_some() { 16 } else { game.tier_of(t).map_or(0, |tr| tr.set) };
+                        trophy_cosmetics::tower_reveal_delay(&root, &game.tower_defs[t.def].0, set)
+                    });
+                }
+            }
             let hidden = |t: &game::Tower| (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
+            // (Only the tower and attack displays wait: the shadow is its own display.)
+            let revealing = |t: &game::Tower| reveal_left.get(&(t.id, t.def)).is_some_and(|&left| left > 0.0);
             // Tower ground shadows, under the range circles.
             for t in &game.towers {
                 if hidden(t) {
@@ -2799,7 +2819,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             model_poses.clear();
             for (ti, t) in game.towers.iter().enumerate() {
-                if hidden(t) {
+                if hidden(t) || revealing(t) {
                     continue;
                 }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
