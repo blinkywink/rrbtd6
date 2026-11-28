@@ -1,0 +1,1 @@
+{"name": "map_mesa_churchill_l10_r40", "map": "Mesa", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "CaptainChurchill", "x": -20.0, "y": -10.0, "level": 10}], "quit": true, "cash": 10000000, "ability": 400}
