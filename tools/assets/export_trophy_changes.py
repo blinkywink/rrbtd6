@@ -175,6 +175,39 @@ def export_tower_effects(game, root, items, names):
                         str(game), str(root / "effects"), *todo], check=True)
 
 
+def export_projectile_skins(game, root, items, names):
+    """Projectile skins (TowerAssetChange, projectile slot, exclusivity 1): each swap whose original
+    is a projectile display the game exports (models/projectiles/index.json) gets its replacement
+    exported beside it, through a display plan (display_plans/TrophyProjectiles.json) as the decals."""
+    import subprocess
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    index = root / "models/projectiles/index.json"
+    displays = set(json.loads(index.read_text(encoding="utf-8")).values()) if index.exists() else set()
+    by_name = {}
+    for path in paths:
+        if path.endswith(".prefab"):
+            by_name.setdefault(Path(path).stem, []).append(path)
+    plan = {}
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "TowerAssetChange" or not c["change"] or c["change"].get("exclusivity") != 1:
+                continue
+            for swap in c["change"].get("prefabSwaps", []):
+                original, guid = names.get(swap["original"]["guidRef"]), swap["swapToo"]["guidRef"]
+                found = sorted(by_name.get(names.get(guid, ""), []))
+                if original in displays and found:
+                    plan[guid] = {"name": names[guid], "prefab": found[0]}
+    plans = root / "display_plans"
+    plans.mkdir(parents=True, exist_ok=True)
+    (plans / "TrophyProjectiles.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
+    wanted = sorted({p["name"] for p in plan.values()})
+    todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
+    print(len(wanted), "projectile skin displays,", len(todo), "to export", flush=True)
+    if todo:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
+                        str(game), *todo], check=True, cwd=str(root.parent))
+
+
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
     base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
@@ -224,6 +257,7 @@ def main():
     export_decals(game, root, out, names)
     export_props(game, root, out, names)
     export_tower_effects(game, root, out, names)
+    export_projectile_skins(game, root, out, names)
     kinds = {}
     for changes in out.values():
         for c in changes:

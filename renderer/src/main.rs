@@ -3391,6 +3391,7 @@ const VINE_END_FRAMES: i32 = 23;
                     m.draw_at([h.pos[0], y, h.pos[1] - y * tilt], std::f32::consts::FRAC_PI_2 - heading, &mut scratch);
                 }
             }
+            let proj_skins = trophy_cosmetics::ProjectileSkins::new(&root);
             for p in &game.projectiles {
                 // Display height 10 (HYPOTHESIS), tilt-corrected like bloons.
                 let (x, z) = (p.pos[0], p.pos[1] - 10.0 * tilt);
@@ -3431,6 +3432,24 @@ const VINE_END_FRAMES: i32 = 23;
                         proj_displays.insert(key.clone(), d);
                     }
                 }
+                // A Trophy Store projectile skin of the owner's (Snowballs, Pumpkins...): its display
+                // from models/projectiles (trophy_cosmetics::ProjectileSkins).
+                let skinned = if swapped.is_none() {
+                    display.and_then(|g| proj_index.get(g)).and_then(|n| {
+                        let o = game.towers.iter().find(|o| o.id == p.owner)?;
+                        let set = if game.hero_def(o.def).is_some() { 16 } else { game.tier_of(o).map_or(0, |tr| tr.set) };
+                        proj_skins.get(&game.tower_defs[o.def].0, set, n)
+                    })
+                } else {
+                    None
+                };
+                if let Some(name) = skinned.as_ref().filter(|k| !proj_tried.contains(*k)) {
+                    proj_tried.insert(name.clone());
+                    if let Some(d) = load_work::complete_asset(load_proj(mod_assets::projectile(&root, name))) {
+                        proj_displays.insert(name.clone(), d);
+                    }
+                }
+                let swapped = swapped.or(skinned);
                 let chosen = swapped.as_ref().and_then(|k| proj_displays.get(k));
                 match chosen.or_else(|| display.and_then(|g| proj_index.get(g)).and_then(|n| proj_displays.get(n))) {
                     // A plain sprite is a stand-in for a particle-only prefab: skipped when its

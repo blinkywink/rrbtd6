@@ -207,6 +207,41 @@ pub fn tower_effect_swaps(root: &Path, id: &str, set: u32) -> HashMap<String, St
 }
 
 fn effect_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
+    slot_swaps(changes, names, id, set, &[0, 2], exported)
+}
+
+/// Projectile skins (the projectile slot, 1): a tower's projectile display names swapped
+/// (Dart -> Snowball...), the replacements in models/projectiles. Built once per frame; each tower
+/// kind's swaps are worked out on first use.
+pub struct ProjectileSkins {
+    parsed: std::sync::Arc<(Vec<Value>, HashMap<String, String>)>,
+    root: std::path::PathBuf,
+    any: bool,
+    towers: std::cell::RefCell<HashMap<(String, u32), HashMap<String, String>>>,
+}
+
+impl ProjectileSkins {
+    pub fn new(root: &Path) -> Self {
+        let parsed = cached_changes(root);
+        let any = parsed.0.iter().any(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1));
+        ProjectileSkins { parsed, root: root.to_owned(), any, towers: Default::default() }
+    }
+    /// The display tower `id` (in set `set`) shows instead of projectile display `name`, if any.
+    pub fn get(&self, id: &str, set: u32, name: &str) -> Option<String> {
+        if !self.any {
+            return None;
+        }
+        let mut towers = self.towers.borrow_mut();
+        let swaps = towers.entry((id.to_owned(), set)).or_insert_with(|| {
+            let exported = |n: &str| self.root.join("models/projectiles").join(n).is_dir();
+            slot_swaps(&self.parsed.0, &self.parsed.1, id, set, &[1], exported)
+        });
+        swaps.get(name).cloned()
+    }
+}
+
+/// The prefab swaps of the changes a tower keeps in the given exclusivity slots.
+fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, wanted: &[usize], exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
     let mut slots: [Option<&Value>; 4] = [None; 4];
     for c in changes.iter().filter(|c| c["type"] == "TowerAssetChange") {
         let change = &c["change"];
@@ -225,7 +260,7 @@ fn effect_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, se
         }
     }
     let mut out = HashMap::new();
-    for change in [slots[0], slots[2]].into_iter().flatten() {
+    for change in wanted.iter().filter_map(|&k| slots[k]) {
         for s in change["prefabSwaps"].as_array().into_iter().flatten() {
             let from = s["original"]["guidRef"].as_str().and_then(|g| names.get(g));
             let to = s["swapToo"]["guidRef"].as_str().and_then(|g| names.get(g));
@@ -334,6 +369,18 @@ mod tests {
         assert_eq!(quincy.get("HeroPlacementEffect").map(String::as_str), Some("QuincyFireworks"));
         assert!(!quincy.contains_key("UpgradeEffect"));
         assert!(effect_swaps(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
+    }
+    #[test]
+    fn projectile_skins_use_only_the_projectile_slot() {
+        let names: HashMap<String, String> = [("d", "Dart"), ("s", "Snowball"), ("u", "UpgradeEffect"), ("b", "UpgradeEffectBats")]
+            .into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let change = |slot: u64, tower: &str, from: &str, to: &str| json!({"type": "TowerAssetChange", "change": {"towerId": tower, "applyTowerSets": if tower.is_empty() { "Primary" } else { "" },
+            "skinId": "", "exclusivity": slot, "prefabSwaps": [{"original": {"guidRef": from}, "swapToo": {"guidRef": to}}]}});
+        let changes = [change(1, "DartMonkey", "d", "s"), change(2, "", "u", "b")];
+        let proj = slot_swaps(&changes, &names, "DartMonkey", 1, &[1], |_| true);
+        assert_eq!(proj.len(), 1);
+        assert_eq!(proj["Dart"], "Snowball");
+        assert!(slot_swaps(&changes, &names, "TackShooter", 1, &[1], |_| true).is_empty());
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {

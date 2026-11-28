@@ -1,3 +1,8 @@
 [alias]
 # Build and run the playable prototype with the fast-rebuild profile.
 game = "run -p btd6-game --profile game"
+
+[env]
+# rustc's own stack: compiling renderer/src/main.rs's main loop overflowed the default
+# (STATUS_STACK_BUFFER_OVERRUN, 0xc0000409, in test and release builds). 256 MiB.
+RUST_MIN_STACK = "268435456"
