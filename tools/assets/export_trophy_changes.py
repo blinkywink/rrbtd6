@@ -46,8 +46,6 @@ def resolve_references(tree):
 def export_bloon_skins(game, root, items, names):
     """The MOAB-class skins' models (BloonAssetChange swap targets) to models/bloons/<name>, as
     export_bloon_models.py exports the originals (existing exports are kept)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from model_batch import run
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path, bundle in paths.items():
@@ -68,13 +66,12 @@ def export_bloon_skins(game, root, items, names):
                 out = str(root / "models/bloons" / name)
                 jobs[out] = [out, bundle.rsplit("_", 1)[0], path]
     print(len(jobs), "bloon skin models", flush=True)
-    run(str(game), list(jobs.values()))
+    WORK["models"].update(jobs)
 
 
 def export_pop_effects(game, root, items, names):
     """The pop effects' prefabs (BloonPopFX.popFX: particle systems, not the default Pop flipbook) to
     effects/<name>, as the other effects are exported."""
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     wanted = set()
     for changes in items.values():
@@ -89,15 +86,13 @@ def export_pop_effects(game, root, items, names):
     todo = sorted(p for p in wanted if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(wanted), "pop effects,", len(todo), "to export", flush=True)
     if todo:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
-                        str(game), str(root / "effects"), *todo], check=True)
+        WORK["particles"].update(todo)
 
 
 def export_decals(game, root, items, names):
     """The decals' prefabs (BloonDecal.bloonOverlayLayers[].decal, Assets/Bloons/Graphics/CosmeticOverlays)
     to models/projectiles/<name>, as the bloon overlays (glue, ice...) are: a display plan
     (display_plans/TrophyDecals.json) that export_projectiles.py reads."""
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
@@ -122,16 +117,12 @@ def export_decals(game, root, items, names):
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "decals,", len(todo), "to export", flush=True)
     if todo:
-        # export_projectiles.py works from the folder that holds local_extracted.
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
-                        str(game), *todo], check=True, cwd=str(root.parent))
+        WORK["projectiles"].update(todo)
 
 
 def export_props(game, root, items, names):
     """The tower props' displays (Prop.display: the Monkey Village flags) to models/props/<name>, as
     animated models (the flags wave)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from model_batch import run
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     jobs = {}
     for changes in items.values():
@@ -146,14 +137,13 @@ def export_props(game, root, items, names):
             out = str(root / "models/props" / name)
             jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
     print(len(jobs), "tower props", flush=True)
-    run(str(game), list(jobs.values()))
+    WORK["models"].update(jobs)
 
 
 def export_tower_effects(game, root, items, names):
     """The placement and upgrade effects tower changes swap in (TowerAssetChange prefab swaps in the
     placement and placement-upgrade-fx slots, exclusivity 0 and 2: PlacementEffectBats,
     UpgradeEffectBatsTier5...) to effects/<name>, as the effects they replace are."""
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
@@ -171,15 +161,13 @@ def export_tower_effects(game, root, items, names):
     todo = sorted(p for p in wanted if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(wanted), "tower placement / upgrade effects,", len(todo), "to export", flush=True)
     if todo:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
-                        str(game), str(root / "effects"), *todo], check=True)
+        WORK["particles"].update(todo)
 
 
 def export_projectile_skins(game, root, items, names):
     """Projectile skins (TowerAssetChange, projectile slot, exclusivity 1): each swap whose original
     is a projectile display the game exports (models/projectiles/index.json) gets its replacement
     exported beside it, through a display plan (display_plans/TrophyProjectiles.json) as the decals."""
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     index = root / "models/projectiles/index.json"
     displays = set(json.loads(index.read_text(encoding="utf-8")).values()) if index.exists() else set()
@@ -212,8 +200,7 @@ def export_projectile_skins(game, root, items, names):
     todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(effects), "projectile skin effects,", len(todo_fx), "to export", flush=True)
     if todo_fx:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
-                        str(game), str(root / "effects"), *todo_fx], check=True)
+        WORK["particles"].update(todo_fx)
     plans = root / "display_plans"
     plans.mkdir(parents=True, exist_ok=True)
     (plans / "TrophyProjectiles.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
@@ -221,16 +208,12 @@ def export_projectile_skins(game, root, items, names):
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "projectile skin displays,", len(todo), "to export", flush=True)
     if todo:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
-                        str(game), *todo], check=True, cwd=str(root.parent))
+        WORK["projectiles"].update(todo)
 
 
 def export_pets(game, root, items, names):
     """The pets' displays (Pet.display) to models/pets/<name> as animated models (idle and walk,
     animation states 0 and 1; docs/dev/PETS.md), and their place / sell effects to effects/."""
-    import subprocess
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from model_batch import run
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
@@ -254,12 +237,11 @@ def export_pets(game, root, items, names):
                     if fx:
                         effects.add(fx[0])
     print(len(jobs), "pets", flush=True)
-    run(str(game), list(jobs.values()))
+    WORK["models"].update(jobs)
     todo = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(effects), "pet effects,", len(todo), "to export", flush=True)
     if todo:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
-                        str(game), str(root / "effects"), *todo], check=True)
+        WORK["particles"].update(todo)
 
 
 def export_power_skins(game, root, items, names):
@@ -267,7 +249,6 @@ def export_power_skins(game, root, items, names):
     projectile index has: the traps, the mine, the crate), the Road Spikes pile sprites
     (prefabArraySwaps, swapToos only) through a display plan (display_plans/TrophyPowers.json), and of
     their effects (where the original is an exported effect) to effects/."""
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     index = root / "models/projectiles/index.json"
     displays = set(json.loads(index.read_text(encoding="utf-8"))) if index.exists() else set()
@@ -303,12 +284,9 @@ def export_power_skins(game, root, items, names):
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "power skin displays,", len(todo), "to export", flush=True)
     if todo:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
-                        str(game), *todo], check=True, cwd=str(root.parent))
+        WORK["projectiles"].update(todo)
     # The Power towers' own looks (PlaceableItemBananaFarmer -> ...BananaCostume): beside the model
     # they replace, in that tower's tiers folder.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from model_batch import run
     towers = [p.parent.parent.name for p in (root / "models").glob("*/tiers/index.json")]
     jobs = {}
     for changes in items.values():
@@ -325,7 +303,7 @@ def export_power_skins(game, root, items, names):
                         out = str(root / "models" / tower / "tiers" / target)
                         jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
     print(len(jobs), "power tower looks", flush=True)
-    run(str(game), list(jobs.values()))
+    WORK["models"].update(jobs)
     # Their icons and portraits (spriteSwaps' replacements) to sprites/TrophyPowers, where the UI
     # finds sprites by name.
     sprite_paths = json.loads((root / "catalog_sprite_paths.json").read_text(encoding="utf-8")) if (root / "catalog_sprite_paths.json").exists() else {}
@@ -335,13 +313,11 @@ def export_power_skins(game, root, items, names):
     todo_sprites = [p for p in wanted_sprites if not (root / "sprites/TrophyPowers" / Path(p).name).exists()]
     print(len(wanted_sprites), "power skin sprites,", len(todo_sprites), "to export", flush=True)
     if todo_sprites:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_textures.py")),
-                        str(game), str(root / "sprites/TrophyPowers"), *todo_sprites], check=True)
+        WORK["textures"] += todo_sprites
     todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(effects), "power skin effects,", len(todo_fx), "to export", flush=True)
     if todo_fx:
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
-                        str(game), str(root / "effects"), *todo_fx], check=True)
+        WORK["particles"].update(todo_fx)
 
 
 def export_emotes(game, root, items, names):
@@ -351,7 +327,6 @@ def export_emotes(game, root, items, names):
     (ui/runtime/Emote_<id>.json) and sprites; game/emotes.json lists them:
     [{"id", "item", "duration", "text"}] (text: a localisation key, or "")."""
     import os
-    import subprocess
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
@@ -379,11 +354,48 @@ def export_emotes(game, root, items, names):
         return
     env = dict(os.environ, RRBTD6_UI_BUNDLES="*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle")
     tools = Path(__file__).resolve().parent
-    run_tool = lambda script, *args: subprocess.run([sys.executable, "-X", "utf8", "-I", str(tools / script), *map(str, args)], env=env, check=True)
-    run_tool("dump_ui_prefab.py", game, root / "ui/prefabs", *dumps)
-    run_tool("export_ui_runtime.py", game, root / "ui/runtime", *runtime)
     aliases = [d.rsplit("=", 1)[1] for d in dumps]
-    run_tool("resolve_ui_sprites.py", game, root, "asset_references_assets_all_*.bundle", *aliases)
+    WORK["emotes"] = [(env, [str(tools / "dump_ui_prefab.py"), game, root / "ui/prefabs", *dumps]),
+                      (env, [str(tools / "export_ui_runtime.py"), game, root / "ui/runtime", *runtime]),
+                      (env, [str(tools / "resolve_ui_sprites.py"), game, root, "asset_references_assets_all_*.bundle", *aliases])]
+
+
+# What the exporters above decided to export: run together at the end (run_work), as one model
+# batch, one particles run and one projectiles run. Each exporter only reads earlier steps' files
+# when deciding, so collecting first and running after exports the same.
+WORK = {"models": {}, "particles": set(), "projectiles": set(), "textures": [], "emotes": []}
+
+
+def run_work(game, root):
+    """The collected jobs, side by side as far as free memory allows (one after another with too
+    little): the model batch, the effects, the projectile displays, the Power sprites and the emotes
+    write different files."""
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from model_batch import run, worker_count
+    here = Path(__file__).resolve().parent
+
+    def tool(argv, **kw):
+        subprocess.run([sys.executable, "-X", "utf8", "-I", *map(str, argv)], check=True, **kw)
+    tasks = []
+    if WORK["models"]:
+        tasks.append(lambda: run(str(game), list(WORK["models"].values())))
+    if WORK["particles"]:
+        tasks.append(lambda: tool([here / "export_particles.py", game, root / "effects", *sorted(WORK["particles"])]))
+    if WORK["projectiles"]:
+        # export_projectiles.py works from the folder that holds local_extracted.
+        tasks.append(lambda: tool([here / "export_projectiles.py", game, *sorted(WORK["projectiles"])], cwd=str(root.parent)))
+    if WORK["textures"]:
+        tasks.append(lambda: tool([here / "export_textures.py", game, root / "sprites/TrophyPowers", *WORK["textures"]]))
+    if WORK["emotes"]:
+        tasks.append(lambda: [tool(argv, env=env) for env, argv in WORK["emotes"]])
+    if not tasks:
+        return
+    count = min(len(tasks), worker_count(per_worker=2 << 30, max_workers=len(tasks)))
+    with ThreadPoolExecutor(count) as pool:
+        for future in [pool.submit(t) for t in tasks]:
+            future.result()
 
 
 def main():
@@ -447,6 +459,7 @@ def main():
     export_pets(game, root, out, names)
     export_power_skins(game, root, out, names)
     export_emotes(game, root, out, names)
+    run_work(game, root)
     kinds = {}
     for changes in out.values():
         for c in changes:
