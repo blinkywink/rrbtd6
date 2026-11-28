@@ -4828,6 +4828,12 @@ pub struct Game {
     /// Tower.AreaPlacedOn as Map.areaTowers lists it: the area the tower was made on (the first
     /// holding its centre then), which Map.RotateArea turns it with.
     pub area_of: HashMap<u64, i64>,
+    /// ComancheDefence's helis: where each was made (its info's position, +0x28), which Retreat
+    /// locks it at and HasRetreated measures from.
+    comanche_home: HashMap<u64, [f32; 2]>,
+    /// HeliMovement.canMoveOutsideScreen, set by ComancheDefence.Retreat (VERIFIED-DECOMP
+    /// @0x180d0c6a0): these helis aren't kept on the map.
+    comanche_out: std::collections::HashSet<u64>,
     /// Map.GetTrackEndPoints' paths (see `prep_paths` in Game::new) and their
     /// GetEndDistanceExcludeInvulnerable: SingleEmissionAtTrackExit and PreGamePrep place there.
     /// Empty in Reverse mode (the old rule: every track's leak).
@@ -7731,6 +7737,8 @@ impl Game {
             pet_moves: HashMap::new(),
             point_swaps: HashMap::new(),
             area_of: HashMap::new(),
+            comanche_home: HashMap::new(),
+            comanche_out: Default::default(),
             track_end_pts: Vec::new().into(),
             sacrifices: Vec::new(),
             place_fx: Vec::new(),
@@ -12433,9 +12441,12 @@ impl Game {
             vel = [0.0; 2];
         }
         let mut np = [pos[0] + vel[0] * DT, pos[1] + vel[1] * DT];
-        // Map.GetPointWithinMap (VERIFIED-DECOMP @0x180f5a0c0), border 0.
-        np[0] = np[0].clamp(-WORLD_X, WORLD_X);
-        np[1] = np[1].clamp(-WORLD_Z, WORLD_Z);
+        // Map.GetPointWithinMap (VERIFIED-DECOMP @0x180f5a0c0), border 0, unless
+        // canMoveOutsideScreen.
+        if !self.comanche_out.contains(&self.towers[t].id) {
+            np[0] = np[0].clamp(-WORLD_X, WORLD_X);
+            np[1] = np[1].clamp(-WORLD_Z, WORLD_Z);
+        }
         let a = self.towers[t].air.as_mut().unwrap();
         a.hm_moved = true;
         a.vel = [vel[0], -vel[1]];
@@ -28068,14 +28079,33 @@ impl Game {
             }
             // Retreat once activationTime + durationFrames <= time (VERIFIED-DECOMP Process
             // @0x180d0bdf0): each heli flies to the map edge nearest it and is destroyed when
-            // there (HasRetreated); the minis are made 50 past the edge and stay put, so they go
-            // at once (recording map_rake_heli_204_r40: all three gone at rt 2308, 900 frames
-            // after the round's 75% activation).
+            // there (HasRetreated); a mini made 50 past the edge that stayed put goes at once
+            // (recording map_rake_heli_204_r40: all three gone at rt 2308, 900 frames after the
+            // round's 75% activation).
             // (Whatever the activated flags: recording map_skulltweak_heli_204_r40, the heli made
             // at rt 726 goes at 1625 though round 41's start at 946 cleared them.)
             if self.towers[t].comanche.0 + cm.duration as f32 <= self.sim_elapsed as f32 {
                 let id = self.towers[t].id;
-                retreat.extend(self.towers.iter().filter(|o| o.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.name == cm.tower.name)).map(|o| o.id));
+                // Retreat (VERIFIED-DECOMP @0x180d0c6a0): LockInPlace at the heli's own made-at
+                // position; HasRetreated (@0x180d0b850): its air unit within 5 of it (squared
+                // distance < 25), then destroyed (recording map_rake_heli_204_mk: minis that flew
+                // in head back out first; one that never moved goes at once).
+                let minis: Vec<usize> = (0..self.towers.len()).filter(|&o| self.towers[o].sub.as_ref().is_some_and(|s| s.parent == id && s.spec.name == cm.tower.name)).collect();
+                for o in minis {
+                    let oid = self.towers[o].id;
+                    let Some(&home) = self.comanche_home.get(&oid) else {
+                        retreat.push(oid);
+                        continue;
+                    };
+                    let at = self.towers[o].air.as_ref().map_or(self.towers[o].pos, |a| a.pos);
+                    if (at[0] - home[0]).powi(2) + (at[1] - home[1]).powi(2) < 25.0 {
+                        retreat.push(oid);
+                    } else {
+                        self.towers[o].target = TargetMode::Point;
+                        self.towers[o].point = Some(home);
+                        self.comanche_out.insert(oid);
+                    }
+                }
             }
             // Then, in sandbox only (Simulation.sandbox, +0x2d0), activationTime + cooldownFrames <=
             // time re-arms all three (recording map_rake_heli_204_r40: no re-arm in a game, no
@@ -28113,6 +28143,19 @@ impl Game {
             tw.target = TargetMode::Point;
             tw.point = Some([spot[0], -spot[1]]);
         }
+        // (CreateDefenceHeli @0x180d0a950: Tower.SetTargetType and the parent's settings; the
+        // mini flies as its parent does: recording map_rake_heli_204_mk, the parent in pursuit,
+        // the mini comes in from the edge. HYPOTHESIS P-MINIMODE: the parent's target type, a
+        // Lock parent's leaving the mini locked where it was made.)
+        if !cm.immediate {
+            let pm = self.towers[t].target;
+            let sid = self.towers[s].id;
+            self.comanche_home.insert(sid, [spot[0], -spot[1]]);
+            if pm != TargetMode::Point {
+                self.towers[s].target = pm;
+            }
+        }
+        let tw = &mut self.towers[s];
         if let Some(sub) = tw.sub.as_mut() {
             sub.frames_left = f32::INFINITY;
         }
