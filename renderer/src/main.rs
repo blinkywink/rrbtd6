@@ -82,7 +82,7 @@ const BEAM_HOLD: f32 = 0.25;
 
 type AttackIndex=HashMap<String,Vec<(String,[f32;3],usize)>>;
 fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,String>>,Vec<AttackIndex>){
-    let mut tier_index=Vec::new();let mut attack_index=Vec::new();
+    let mut tier_index=Vec::new();let mut attack_index:Vec<AttackIndex>=Vec::new();
     for name in names {
         let a: serde_json::Value = std::fs::read_to_string(mod_assets::model(root,name).join("tiers").join("attack.json"))
             .ok()
@@ -108,10 +108,29 @@ fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,St
                 })
                 .unwrap_or_default(),
         );
-        let idx = std::fs::read_to_string(mod_assets::model(root,name).join("tiers").join("index.json"))
+        let mut idx: HashMap<String, String> = std::fs::read_to_string(mod_assets::model(root,name).join("tiers").join("index.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        // An enabled Trophy Store Power skin: the Power tower's look (Banana Farmer costumes, the
+        // Retro Tech Bot...), its model folders renamed (trophy_cosmetics::power_tower_models).
+        let looks = trophy_cosmetics::power_tower_models(root, name, &mod_assets::model(root,name).join("tiers"));
+        if !looks.is_empty() {
+            for dir in idx.values_mut() {
+                if let Some(to) = looks.get(dir.as_str()) {
+                    *dir = to.clone();
+                }
+            }
+            if let Some(attacks) = attack_index.last_mut() {
+                for list in attacks.values_mut() {
+                    for (dir, _, _) in list.iter_mut() {
+                        if let Some(to) = looks.get(dir.as_str()) {
+                            *dir = to.clone();
+                        }
+                    }
+                }
+            }
+        }
         tier_index.push(idx);
     }
     (tier_index,attack_index)
@@ -853,6 +872,7 @@ async fn game_main() {
     // Attack displays (export_tower_tiers.py attack.json): per tier key, the models an attack
     // adds on the tower (Dartling guns, Super Monkey arms...): (model dir, offset, scale).
     let mut tower_visual_ids:Vec<_>=game.tower_defs.iter().enumerate().map(|(i,(id,_))|(id.clone(),game.tower_model(i).to_owned())).collect();
+    let mut tower_skin_sig=trophy_cosmetics::power_skin_signature(&root);
     let names:Vec<_>=tower_visual_ids.iter().map(|(_,model)|model.clone()).collect();
     let (mut tier_index,mut attack_index)=tower_metadata(&root,&names);
     overlay_mod_visuals(&game,&mut tier_index,&mut attack_index);
@@ -1135,6 +1155,9 @@ async fn game_main() {
     macro_rules! refresh_mod_models {($front:ident) => {{
         let ids:Vec<_>=game.tower_defs.iter().enumerate().map(|(i,(id,_))|(id.clone(),game.tower_model(i).to_owned())).collect();
         mod_assets::register(&root,&mut proj_index);
+        // A Power skin enabled or disabled since: the towers' visuals load again (tower_metadata).
+        let skin_sig=trophy_cosmetics::power_skin_signature(&root);
+        if skin_sig!=tower_skin_sig{tower_skin_sig=skin_sig;tower_visual_ids.clear();}
         if ids!=tower_visual_ids {
             let names:Vec<_>=ids.iter().map(|(_,model)|model.clone()).collect();let worker_root=root.clone();
             let (tiers,attacks,effects)=loading_task(load_work::spawn(move||{

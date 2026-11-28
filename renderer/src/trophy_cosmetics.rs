@@ -202,6 +202,8 @@ pub fn tower_pets(root: &Path) -> std::sync::Arc<HashMap<String, crate::pets::Pe
 pub struct PowerSkin {
     pub swaps: HashMap<String, String>,
     pub piles: Option<Vec<String>>,
+    /// Every prefab swap by name: the Power tower's model folders (models/<tower>/tiers/<name>).
+    pub models: HashMap<String, String>,
 }
 
 /// The enabled Power skins by Power id. CosmeticHelper.AddPowerAssetChange (VERIFIED-DECOMP
@@ -233,6 +235,9 @@ fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: i
         let mut skin = PowerSkin::default();
         for s in change["prefabSwaps"].as_array().into_iter().flatten() {
             let (Some(from), Some(to)) = (s["original"]["guidRef"].as_str(), s["swapToo"]["guidRef"].as_str()) else { continue };
+            if let (Some(f), Some(t)) = (names.get(from), names.get(to)) {
+                skin.models.insert(f.clone(), t.clone());
+            }
             if display(from) && display(to) {
                 skin.swaps.insert(from.to_owned(), to.to_owned());
             } else if let (Some(f), Some(t)) = (names.get(from), names.get(to)) {
@@ -250,6 +255,24 @@ fn power_skins_of(changes: &[Value], names: &HashMap<String, String>, display: i
         out.insert(power.to_owned(), skin);
     }
     out
+}
+
+/// The model folders a Power tower's skin renames (its tier index and attack displays), for tower
+/// `name` (its Power's id): where the replacement was exported beside the original.
+pub fn power_tower_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
+    power_skins(root).get(name).map(|s| s.models.iter().filter(|(_, to)| tiers.join(to).join("meta.json").is_file())
+        .map(|(f, t)| (f.clone(), t.clone())).collect()).unwrap_or_default()
+}
+
+/// A number that changes when the enabled Power skins do (the tower visuals reload then).
+pub fn power_skin_signature(root: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let skins = power_skins(root);
+    let mut keys: Vec<_> = skins.iter().map(|(k, v)| (k.clone(), { let mut m: Vec<_> = v.models.iter().collect(); m.sort(); format!("{m:?}") })).collect();
+    keys.sort();
+    keys.hash(&mut h);
+    h.finish()
 }
 
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.

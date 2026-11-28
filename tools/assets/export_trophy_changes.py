@@ -305,6 +305,27 @@ def export_power_skins(game, root, items, names):
     if todo:
         subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_projectiles.py")),
                         str(game), *todo], check=True, cwd=str(root.parent))
+    # The Power towers' own looks (PlaceableItemBananaFarmer -> ...BananaCostume): beside the model
+    # they replace, in that tower's tiers folder.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from model_batch import run
+    towers = [p.parent.parent.name for p in (root / "models").glob("*/tiers/index.json")]
+    jobs = {}
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "PowerAssetChange" or not c["change"]:
+                continue
+            for swap in c["change"].get("prefabSwaps", []):
+                original, target = names.get(swap["original"]["guidRef"]), names.get(swap["swapToo"]["guidRef"])
+                found = sorted(by_name.get(target or "", []))
+                if not (original and found):
+                    continue
+                for tower in towers:
+                    if (root / "models" / tower / "tiers" / original / "meta.json").exists():
+                        out = str(root / "models" / tower / "tiers" / target)
+                        jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
+    print(len(jobs), "power tower looks", flush=True)
+    run(str(game), list(jobs.values()))
     todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
     print(len(effects), "power skin effects,", len(todo_fx), "to export", flush=True)
     if todo_fx:
