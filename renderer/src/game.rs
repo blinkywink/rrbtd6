@@ -26669,6 +26669,20 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 if let Some((at, p)) = self.towers[t].shift {
                     if self.sim_elapsed >= at {
                         self.towers[t].shift = None;
+                        // (Map.CanPlace at teleportPos, the tower itself ignored; refused, it
+                        // stays and Ability.RefreshCooldown (@0x180dfb0e0) makes the ability ready:
+                        // recording map_tinkerton_corvus_l10_r40, Spirit Walk to (0, 0) stays at
+                        // (-36, -62).)
+                        let (def, home) = (self.towers[t].def, self.towers[t].pos);
+                        self.towers[t].pos = [1e6, 1e6];
+                        let ok = self.can_place(def, p);
+                        self.towers[t].pos = home;
+                        if !ok {
+                            if let Some(name) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.darkshift.is_some()).map(|a| a.name.clone())) {
+                                self.towers[t].ability_cd.insert(name, 0.0);
+                            }
+                            continue;
+                        }
                         self.towers[t].pos = p;
                         // EndDarkshift (VERIFIED-DECOMP @0x180e214a0, display only): reappearEffect.
                         if let Some((fx, k)) = self.tier(t).and_then(|tr| tr.abilities.iter().find_map(|a| a.darkshift.as_ref().and_then(|d| d.in_fx.clone()))) {
