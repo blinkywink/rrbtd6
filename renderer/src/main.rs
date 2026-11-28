@@ -356,7 +356,9 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
     let compiled=match modding::game_json(root,json,local_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
-    let mut d = with_hero(compiled.as_deref().unwrap_or(json), hero);
+    // Enabled Trophy Store projectile skins' explosions (the skinned towers' effect names).
+    let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
+    let mut d = with_hero(skinned.as_deref().or(compiled.as_deref()).unwrap_or(json), hero);
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     // The difficulty from settings.json ("mode"), Medium by default.

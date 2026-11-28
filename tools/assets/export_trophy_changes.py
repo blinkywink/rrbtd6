@@ -197,6 +197,23 @@ def export_projectile_skins(game, root, items, names):
                 found = sorted(by_name.get(names.get(guid, ""), []))
                 if original in displays and found:
                     plan[guid] = {"name": names[guid], "prefab": found[0]}
+    # Their effect swaps (ExplosionMedium -> PupmkinExplosionMedium): where the original is an exported
+    # effect, the replacement is exported as one too.
+    effects = set()
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "TowerAssetChange" or not c["change"] or c["change"].get("exclusivity") != 1:
+                continue
+            for swap in c["change"].get("prefabSwaps", []):
+                original = names.get(swap["original"]["guidRef"])
+                found = sorted(by_name.get(names.get(swap["swapToo"]["guidRef"], ""), []))
+                if original and found and (root / "effects" / original / "effect.json").exists():
+                    effects.add(found[0])
+    todo_fx = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
+    print(len(effects), "projectile skin effects,", len(todo_fx), "to export", flush=True)
+    if todo_fx:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
+                        str(game), str(root / "effects"), *todo_fx], check=True)
     plans = root / "display_plans"
     plans.mkdir(parents=True, exist_ok=True)
     (plans / "TrophyProjectiles.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")

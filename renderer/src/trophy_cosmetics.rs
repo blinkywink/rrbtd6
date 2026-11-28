@@ -240,6 +240,50 @@ impl ProjectileSkins {
     }
 }
 
+/// The projectile skins' effect swaps (ExplosionMedium -> PupmkinExplosionMedium...) written into the
+/// game data: TowerAssetChange swaps prefab references in the tower's own models (the game's
+/// ApplyCosmeticsToGameModel), so here the effect names in game.json's tower_tiers[tower] that both
+/// sides of a swap name (an exported effect each). None when no enabled skin swaps an effect (the
+/// 70 MB game.json isn't touched then).
+pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
+    let parsed = cached_changes(root);
+    let effect = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    let mut per_tower: Vec<(String, HashMap<String, String>)> = Vec::new();
+    for c in parsed.0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1)) {
+        let Some(id) = c["change"]["towerId"].as_str().filter(|t| !t.is_empty()) else { continue };
+        if per_tower.iter().any(|(t, _)| t == id) {
+            continue;
+        }
+        let swaps: HashMap<String, String> = slot_swaps(&parsed.0, &parsed.1, id, 0, &[1], effect).into_iter().filter(|(from, _)| effect(from)).collect();
+        if !swaps.is_empty() {
+            per_tower.push((id.to_owned(), swaps));
+        }
+    }
+    if per_tower.is_empty() {
+        return None;
+    }
+    let mut v: Value = serde_json::from_str(json).ok()?;
+    for (id, swaps) in &per_tower {
+        if let Some(tiers) = v.get_mut("tower_tiers").and_then(|t| t.get_mut(id.as_str())) {
+            rename(tiers, swaps);
+        }
+    }
+    serde_json::to_string(&v).ok()
+}
+
+fn rename(v: &mut Value, swaps: &HashMap<String, String>) {
+    match v {
+        Value::String(s) => {
+            if let Some(to) = swaps.get(s.as_str()) {
+                *s = to.clone();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| rename(x, swaps)),
+        Value::Object(o) => o.values_mut().for_each(|x| rename(x, swaps)),
+        _ => {}
+    }
+}
+
 /// The prefab swaps of the changes a tower keeps in the given exclusivity slots.
 fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, wanted: &[usize], exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
     let mut slots: [Option<&Value>; 4] = [None; 4];
@@ -381,6 +425,13 @@ mod tests {
         assert_eq!(proj.len(), 1);
         assert_eq!(proj["Dart"], "Snowball");
         assert!(slot_swaps(&changes, &names, "TackShooter", 1, &[1], |_| true).is_empty());
+    }
+    #[test]
+    fn effect_names_are_renamed_only_inside_the_tower() {
+        let swaps: HashMap<String, String> = [("ExplosionMedium".to_owned(), "PupmkinExplosionMedium".to_owned())].into_iter().collect();
+        let mut v = json!({"a": ["ExplosionMedium", {"fx": "ExplosionMedium", "n": 3}], "b": "ExplosionMediumX"});
+        rename(&mut v, &swaps);
+        assert_eq!(v, json!({"a": ["PupmkinExplosionMedium", {"fx": "PupmkinExplosionMedium", "n": 3}], "b": "ExplosionMediumX"}));
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {
