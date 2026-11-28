@@ -59,4 +59,14 @@ Constants read from GameAssembly: 0.5, 1, 60 (frames per second), 5, 100, 4, pi,
   INFERRED Mathf.LerpAngle). After that: state Idle (as Entering Idle).
 - **EaseRotation** (@0x180c332c0): t < 0.5: 2t^2, else (4 - 2t) t - 1.
 
-Not done here yet: the pets themselves (models, the state machine above, effects and sounds).
+## Here
+
+renderer/src/pets.rs has Wander step for step (with Polygon.IntersectsClosest @0x180f22d00,
+Area.IntersectsClosest @0x180f48fd0, Area.Intersects @0x180f494b0 and Math.FindIntersectionLineCircle
+@0x180f1efb0); main.rs steps every tower's pet by simulation frames and draws it. Models in
+models/pets (export_trophy_changes.py export_pets), the place / sell effects in effects/.
+
+INFERRED: the random stream (the game's unsynced one differs per player anyway), the rotation lerp
+(Mathf.LerpAngle with EaseRotation), the animations (the pet's Animator controller isn't exported:
+DropIn once placed, Walk in state 1, else the idle clip), the map areas as map.json has them (a map
+event switching one doesn't move them). Not done: the pets' sounds, isFlying heights.

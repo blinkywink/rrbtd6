@@ -225,6 +225,43 @@ def export_projectile_skins(game, root, items, names):
                         str(game), *todo], check=True, cwd=str(root.parent))
 
 
+def export_pets(game, root, items, names):
+    """The pets' displays (Pet.display) to models/pets/<name> as animated models (idle and walk,
+    animation states 0 and 1; docs/dev/PETS.md), and their place / sell effects to effects/."""
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from model_batch import run
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    by_name = {}
+    for path in paths:
+        if path.endswith(".prefab"):
+            by_name.setdefault(Path(path).stem, []).append(path)
+    jobs, effects = {}, set()
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "TowerPet" or not c["change"]:
+                continue
+            name = names.get(c["change"]["display"]["guidRef"])
+            found = sorted(by_name.get(name or "", []))
+            if found:
+                out = str(root / "models/pets" / name)
+                jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
+            else:
+                print("pet prefab not found:", name, flush=True)
+            for b in c["change"].get("behaviours", []):
+                if b.get("class") in ("PetCreateEffectOnPlace", "PetCreateEffectOnSell"):
+                    fx = sorted(by_name.get(names.get(b["effect"]["guidRef"], ""), []))
+                    if fx:
+                        effects.add(fx[0])
+    print(len(jobs), "pets", flush=True)
+    run(str(game), list(jobs.values()))
+    todo = sorted(p for p in effects if not (root / "effects" / Path(p).stem / "effect.json").exists())
+    print(len(effects), "pet effects,", len(todo), "to export", flush=True)
+    if todo:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
+                        str(game), str(root / "effects"), *todo], check=True)
+
+
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
     base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
@@ -275,6 +312,7 @@ def main():
     export_props(game, root, out, names)
     export_tower_effects(game, root, out, names)
     export_projectile_skins(game, root, out, names)
+    export_pets(game, root, out, names)
     kinds = {}
     for changes in out.values():
         for c in changes:

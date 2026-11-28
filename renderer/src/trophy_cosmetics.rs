@@ -181,6 +181,21 @@ fn cached_changes(root: &Path) -> std::sync::Arc<(Vec<Value>, HashMap<String, St
     parsed
 }
 
+/// The enabled pets by tower id (pets::pets_of), models exported. Cached on the enabled items.
+pub fn tower_pets(root: &Path) -> std::sync::Arc<HashMap<String, crate::pets::PetDef>> {
+    type Pets = std::sync::Arc<HashMap<String, crate::pets::PetDef>>;
+    static CACHE: std::sync::Mutex<Option<(Vec<String>, Pets)>> = std::sync::Mutex::new(None);
+    let enabled = crate::local_profile::enabled_trophy_items(root);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, pets)) = cache.as_ref().filter(|(ids, _)| *ids == enabled) {
+        return pets.clone();
+    }
+    let parsed = cached_changes(root);
+    let pets = std::sync::Arc::new(crate::pets::pets_of(&parsed.0, &parsed.1, |n| root.join("models/pets").join(n).join("meta.json").is_file()));
+    *cache = Some((enabled, pets.clone()));
+    pets
+}
+
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.
 fn set_flag(name: &str) -> u32 {
     match name.trim() {

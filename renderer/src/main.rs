@@ -15,6 +15,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod boss_logic;
 mod trophy_cosmetics;
+mod pets;
 mod mem_guard;
 mod map_routes;
 mod anim;
@@ -901,6 +902,13 @@ async fn game_main() {
     let mut air_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // Trophy Store tower props (the Monkey Village flags) by display name (models/props/<name>).
     let mut prop_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
+    // Trophy Store pets (pets.rs): each tower's pet by tower id, their random stream, the
+    // simulation frame they were stepped to, the map's areas they walk among, and their models.
+    let mut pet_states: HashMap<u64, pets::Pet> = HashMap::new();
+    let mut pet_rng = pets::Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64));
+    let mut pet_frame: u64 = 0;
+    let mut pet_areas: Option<(String, pets::MapAreas)> = None;
+    let mut pet_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // Monkey Fan Club fans by prefab name (models/fans/<name>).
     let mut fan_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // A tier's extra displays with a mesh (models/extra/<name>: Mermonkey's bases, Arctic Wind's
@@ -3094,6 +3102,60 @@ const VINE_END_FRAMES: i32 = 23;
                 for (k, &i) in ms.iter().enumerate() {
                     moab_rank.insert(i, (k + 100).saturating_sub(n) as f32);
                 }
+            }
+            // Trophy Store pets: stepped by simulation frames (Wander runs in the simulation, 60 a
+            // second: paused with the game, faster on fast forward), placed with their tower and
+            // gone with it (the place / sell effects where the pet is), then drawn.
+            {
+                let defs = trophy_cosmetics::tower_pets(&root);
+                if game.sim_elapsed < pet_frame {
+                    pet_states.clear();
+                }
+                if !defs.is_empty() || !pet_states.is_empty() {
+                    if pet_areas.as_ref().is_none_or(|(m, _)| *m != map_key) {
+                        let path = simulation_path(&root, PathBuf::from("maps").join(&map_key).join("map.json"));
+                        pet_areas = Some((map_key.clone(), pets::MapAreas::load(&path)));
+                    }
+                    let areas = &pet_areas.as_ref().unwrap().1;
+                    let live: std::collections::HashSet<u64> = game.towers.iter().filter(|t| t.sub.is_none() && defs.contains_key(&game.tower_defs[t.def].0)).map(|t| t.id).collect();
+                    for pet in pet_states.iter().filter(|(id, _)| !live.contains(id)).map(|(_, p)| p) {
+                        if let Some(fx) = &pet.sell_fx {
+                            particles.spawn(fx, [pet.pos[0], 0.0, pet.pos[1]], 1.0);
+                        }
+                    }
+                    pet_states.retain(|id, _| live.contains(id));
+                    let frames = game.sim_elapsed.saturating_sub(pet_frame).min(600);
+                    for t in game.towers.iter().filter(|t| live.contains(&t.id)) {
+                        let def = &defs[&game.tower_defs[t.def].0];
+                        let pet = pet_states.entry(t.id).or_insert_with(|| {
+                            let mut p = pets::Pet::place(&def.wander, t.pos, areas, &mut pet_rng);
+                            p.sell_fx = def.sell_fx.clone();
+                            if let Some(fx) = &def.place_fx {
+                                particles.spawn(fx, [p.pos[0], 0.0, p.pos[1]], 1.0);
+                            }
+                            p
+                        });
+                        for _ in 0..frames {
+                            pet.step(&def.wander, t.pos, areas.area_index_at(t.pos), areas, &mut pet_rng);
+                        }
+                        if !pet_models.contains_key(&def.display) {
+                            pet_models.insert(def.display.clone(), prefetch.load(&root.join("models").join("pets").join(&def.display)));
+                        }
+                        if let Some(m) = pet_models.get_mut(&def.display).and_then(|m| m.as_mut()) {
+                            // INFERRED (the pet's Animator controller isn't exported): DropIn once
+                            // placed, Walk while moving (animation state 1), else its idle.
+                            let drop_in = m.clip_named("DropIn").filter(|&c| (pet.age as f32 / 60.0) < m.clip_duration(c));
+                            let walk = (pet.state == pets::State::Movement).then(|| m.clip_named("Walk")).flatten();
+                            let (c, at) = match (drop_in, walk) {
+                                (Some(c), _) => (c, pet.age as f32 / 60.0),
+                                (None, Some(c)) => (c, (pet.walk_age as f32 / 60.0) % m.clip_duration(c).max(1e-3)),
+                                _ => (m.idle_clip(), pet.age as f32 / 60.0),
+                            };
+                            m.draw(&shaders, c, at, [pet.pos[0], 0.0, pet.pos[1]], std::f32::consts::FRAC_PI_2 - pet.rotation.to_radians(), outline_scale, false, None);
+                        }
+                    }
+                }
+                pet_frame = game.sim_elapsed;
             }
             let bloon_viewport = if scaled { None } else { cam.viewport };
             // Overlay prefabs (glue, ice, bleed... and Trophy Store decals) seen for the first time

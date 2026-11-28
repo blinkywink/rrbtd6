@@ -1,0 +1,481 @@
+//! Trophy Store pets: the pet a tower shows (TowerPet items) and how it moves around it, the game's
+//! Wander behaviour (Assets.Scripts.Simulation.Towers.Pets.Wander) step for step. docs/dev/PETS.md
+//! has the decoded code; this file names each piece's source.
+//!
+//! Positions are in the game's ground frame (x, z = -sim y). Reflecting y flips every angle and
+//! cross product the same way, so distances, disc sampling and polygon clipping come out the same.
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+/// Wander.WanderState.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    None,
+    Idle,
+    FindTarget,
+    Movement,
+}
+
+/// WanderModel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wander {
+    pub stay_in_area: bool,
+    pub speed: f32,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub idle_min: f32,
+    pub idle_max: f32,
+    /// motionCurve keys (time, value, inSlope, outSlope).
+    pub curve: Vec<[f32; 4]>,
+    pub start_at_tower: bool,
+}
+
+/// One enabled pet: its display (models/pets/<name>), Wander, and the place / sell effects
+/// (effects/<name>).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PetDef {
+    pub display: String,
+    pub flying: bool,
+    pub wander: Wander,
+    pub place_fx: Option<String>,
+    pub sell_fx: Option<String>,
+}
+
+/// A pet's Wander state, as the game keeps it.
+#[derive(Clone, Debug)]
+pub struct Pet {
+    pub pos: [f32; 2],
+    /// Degrees, in the ground frame (atan2 of z, x).
+    pub rotation: f32,
+    pub state: State,
+    elapsed: i32,
+    total_movement: i32,
+    total_rotation: i32,
+    start: [f32; 2],
+    target: [f32; 2],
+    start_rotation: f32,
+    target_rotation: f32,
+    leave_idle_in: i32,
+    /// Frames since it was placed (its drop-in animation) and since it last started walking.
+    pub age: u32,
+    pub walk_age: u32,
+    /// Its PetCreateEffectOnSell effect, played where it is when its tower goes.
+    pub sell_fx: Option<String>,
+}
+
+/// The map's areas as the game holds them for these queries: the base area (the world bounds)
+/// first, then the scene's enabled areas, each with its holes.
+pub struct MapAreas {
+    pub areas: Vec<(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)>,
+}
+
+/// `Constants.worldXMin/Max`, `worldZMin/Max` (game.rs WORLD_X / WORLD_Z).
+const WORLD_X: f32 = 150.0;
+const WORLD_Z: f32 = 116.0;
+
+impl MapAreas {
+    /// maps/<map>/map.json's areas (enabled ones), after the world-bounds base area, as Game::new
+    /// builds them.
+    pub fn load(map_json: &Path) -> MapAreas {
+        let base = (vec![[-WORLD_X, -WORLD_Z], [WORLD_X, -WORLD_Z], [WORLD_X, WORLD_Z], [-WORLD_X, WORLD_Z]], Vec::new());
+        let map: Value = std::fs::read_to_string(map_json).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let pts = |v: &Value| -> Vec<[f32; 2]> {
+            v.as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect()
+        };
+        let scene = map["areas"].as_array().into_iter().flatten().filter(|a| !a["isDisabled"].as_bool().unwrap_or(false))
+            .map(|a| (pts(&a["points"]), a["holes"].as_array().into_iter().flatten().map(pts).collect()));
+        MapAreas { areas: std::iter::once(base).chain(scene).collect() }
+    }
+
+    /// The area a tower stands on (Tower.areaPlacedOn: the area at its spot), as an index.
+    pub fn area_index_at(&self, p: [f32; 2]) -> Option<usize> {
+        self.area_at(p)
+    }
+
+    /// Map.IsPointOnMap (game.rs on_map with no border).
+    fn on_map(p: [f32; 2]) -> bool {
+        p[0].abs() <= WORLD_X && p[1].abs() <= WORLD_Z
+    }
+
+    /// Map.GetAreaAtPoint: the first scene area holding the point, else the base area (game.rs
+    /// area_clear's order). Its index here.
+    fn area_at(&self, p: [f32; 2]) -> Option<usize> {
+        (1..self.areas.len()).find(|&i| in_area(p, &self.areas[i])).or_else(|| self.areas.first().filter(|a| in_area(p, a)).map(|_| 0))
+    }
+}
+
+/// AreaModel.IsPointInside: in the outline, in none of the holes (game.rs in_area / point_in_poly).
+fn in_area(p: [f32; 2], a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)) -> bool {
+    point_in_poly(p, &a.0) && !a.1.iter().any(|h| point_in_poly(p, h))
+}
+
+fn point_in_poly(p: [f32; 2], poly: &[[f32; 2]]) -> bool {
+    if poly.is_empty() {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Polygon.IntersectsClosest (VERIFIED-DECOMP @0x180f22d00): the segment s -> t against each edge;
+/// parallel edges (|denominator| < float.Epsilon) skipped; the hit closest to s.
+fn poly_intersects_closest(poly: &[[f32; 2]], s: [f32; 2], t: [f32; 2]) -> Option<[f32; 2]> {
+    let (dx, dy) = (t[0] - s[0], t[1] - s[1]);
+    let mut best: Option<([f32; 2], f32)> = None;
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (ex, ey) = (q[0] - p[0], q[1] - p[1]);
+        let denom = ey * dx - ex * dy;
+        if denom > -f32::from_bits(1) && denom < f32::from_bits(1) {
+            continue;
+        }
+        let (fx, fy) = (p[0] - s[0], p[1] - s[1]);
+        let edge = (1.0 / denom) * (fx * dy - fy * dx);
+        let along = (1.0 / denom) * (fx * ey - ex * fy);
+        if along < 0.0 || along > 1.0 || edge < 0.0 || edge > 1.0 {
+            continue;
+        }
+        let hit = [along * dx + s[0], along * dy + s[1]];
+        let d2 = (hit[0] - s[0]).powi(2) + (hit[1] - s[1]).powi(2);
+        if best.is_none_or(|(_, b)| d2 < b) {
+            best = Some((hit, d2));
+        }
+    }
+    best.map(|(h, _)| h)
+}
+
+/// Area.IntersectsClosest (VERIFIED-DECOMP @0x180f48fd0): the outline's closest hit, then any hole's
+/// closer one.
+fn area_intersects_closest(a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>), s: [f32; 2], t: [f32; 2]) -> Option<[f32; 2]> {
+    let d2 = |h: [f32; 2]| (h[0] - s[0]).powi(2) + (h[1] - s[1]).powi(2);
+    let mut best = poly_intersects_closest(&a.0, s, t);
+    for hole in &a.1 {
+        if let Some(h) = poly_intersects_closest(hole, s, t) {
+            if best.is_none_or(|b| d2(h) < d2(b)) {
+                best = Some(h);
+            }
+        }
+    }
+    best
+}
+
+/// Area.Intersects (VERIFIED-DECOMP @0x180f494b0): the segment crosses the outline or a hole.
+fn area_intersects(a: &(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>), s: [f32; 2], t: [f32; 2]) -> bool {
+    poly_intersects_closest(&a.0, s, t).is_some() || a.1.iter().any(|h| poly_intersects_closest(h, s, t).is_some())
+}
+
+/// Math.FindIntersectionLineCircle (VERIFIED-DECOMP @0x180f1efb0): (code, first point). Code 1: both
+/// solutions on the segment, 2: only the first, 3: only the second, 0: neither.
+fn line_circle(s: [f32; 2], t: [f32; 2], c: [f32; 2], r: f32) -> (u8, [f32; 2]) {
+    let d = [t[0] - s[0], t[1] - s[1]];
+    let f = [s[0] - c[0], s[1] - c[1]];
+    let a = d[0] * d[0] + d[1] * d[1];
+    let b = 2.0 * (f[0] * d[0] + f[1] * d[1]);
+    let cc = f[0] * f[0] + f[1] * f[1] - r * r;
+    let disc = b * b - cc * a * 4.0;
+    if disc < 0.0 {
+        return (0, [0.0; 2]);
+    }
+    let root = disc.sqrt();
+    let t1 = (-b - root) / (a + a);
+    let t2 = (-b + root) / (a + a);
+    let p1 = [t1 * d[0] + s[0], t1 * d[1] + s[1]];
+    let (in1, in2) = ((0.0..=1.0).contains(&t1), (0.0..=1.0).contains(&t2));
+    (if in1 && in2 { 1 } else if in1 { 2 } else if in2 { 3 } else { 0 }, p1)
+}
+
+/// UnityEngine.AnimationCurve.Evaluate within its keys (cubic Hermite), held at the ends.
+fn curve(keys: &[[f32; 4]], t: f32) -> f32 {
+    let Some(first) = keys.first() else { return t };
+    if keys.len() == 1 || t <= first[0] {
+        return first[1];
+    }
+    let last = keys[keys.len() - 1];
+    if t >= last[0] {
+        return last[1];
+    }
+    let i = keys.windows(2).position(|w| t < w[1][0]).unwrap_or(keys.len() - 2);
+    let (a, b) = (keys[i], keys[i + 1]);
+    let dt = b[0] - a[0];
+    if dt <= 0.0 {
+        return a[1];
+    }
+    let s = (t - a[0]) / dt;
+    let (s2, s3) = (s * s, s * s * s);
+    (2.0 * s3 - 3.0 * s2 + 1.0) * a[1] + (s3 - 2.0 * s2 + s) * dt * a[3] + (-2.0 * s3 + 3.0 * s2) * b[1] + (s3 - s2) * dt * b[2]
+}
+
+/// Wander.EaseRotation (VERIFIED-DECOMP @0x180c332c0).
+fn ease_rotation(t: f32) -> f32 {
+    if t < 0.5 { (t + t) * t } else { (4.0 - (t + t)) * t - 1.0 }
+}
+
+/// Mathf.LerpAngle (degrees): along the shorter way round. INFERRED for the inlined rotation lerp.
+fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
+    let mut d = (b - a).rem_euclid(360.0);
+    if d > 180.0 {
+        d -= 360.0;
+    }
+    a + d * t.clamp(0.0, 1.0)
+}
+
+/// The pets' random numbers: the simulation's unsynced random in the game (useSyncedRandom is
+/// false for every pet), its own stream per player, so any stream behaves the same here.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed | 1)
+    }
+    /// BufferedRandom.NextDouble: [0, 1).
+    fn next_double(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    /// BufferedRandom.Next(min, max): [min, max).
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        if max <= min { min } else { min + (self.next_double() * (max - min) as f32) as i32 }
+    }
+}
+
+impl Pet {
+    /// Wander.OnPlace / StartWander (VERIFIED-DECOMP @0x180c33e80, @0x180c34940): on the tower when
+    /// startAtTower, else at the first of 100 FindInitialPosition tries that works (all failing:
+    /// on the tower); then Idle.
+    pub fn place(w: &Wander, tower: [f32; 2], areas: &MapAreas, rng: &mut Rng) -> Pet {
+        let mut pet = Pet { pos: tower, rotation: 0.0, state: State::None, elapsed: 0, total_movement: 0, total_rotation: 0, start: tower,
+            target: tower, start_rotation: 0.0, target_rotation: 0.0, leave_idle_in: 0, age: 0, walk_age: 0, sell_fx: None };
+        if !w.start_at_tower {
+            for _ in 0..100 {
+                if let Some(p) = pet.initial_position(w, tower, areas, rng) {
+                    pet.pos = p;
+                    break;
+                }
+            }
+        }
+        pet.enter_idle(w, rng);
+        pet
+    }
+
+    /// Wander.FindInitialPosition (VERIFIED-DECOMP @0x180c33410).
+    fn initial_position(&self, w: &Wander, tower: [f32; 2], areas: &MapAreas, rng: &mut Rng) -> Option<[f32; 2]> {
+        let a = rng.next_double() * 2.0 * std::f32::consts::PI;
+        let p = [a.cos() * w.inner_radius + tower[0], a.sin() * w.inner_radius + tower[1]];
+        if !MapAreas::on_map(p) {
+            return None;
+        }
+        if w.stay_in_area && areas.areas.iter().any(|ar| area_intersects(ar, self.pos, p)) {
+            return None;
+        }
+        Some(p)
+    }
+
+    /// Entering Idle (EnteringState 1 / BeginIdle @0x180c32ed0): idle for Next(min * 60, max * 60)
+    /// frames.
+    fn enter_idle(&mut self, w: &Wander, rng: &mut Rng) {
+        self.state = State::Idle;
+        self.leave_idle_in = rng.next_range((w.idle_min * 60.0) as i32, (w.idle_max * 60.0) as i32);
+    }
+
+    /// Wander.FindTargetPosition (VERIFIED-DECOMP @0x180c33730). `tower_area`: the area the tower
+    /// was placed on (Tower.areaPlacedOn) as an index into `areas`.
+    fn find_target(&self, w: &Wander, tower: [f32; 2], tower_area: Option<usize>, areas: &MapAreas, rng: &mut Rng) -> Option<[f32; 2]> {
+        let mut start = self.pos;
+        let r = rng.next_double().max(0.0).sqrt();
+        let a = rng.next_double() * 2.0 * std::f32::consts::PI;
+        let mut target = [a.cos() * r * w.outer_radius + tower[0], a.sin() * r * w.outer_radius + tower[1]];
+        if !MapAreas::on_map(target) {
+            return None;
+        }
+        if w.inner_radius > 0.0 {
+            let (code, hit) = line_circle(start, target, tower, w.inner_radius);
+            if code == 1 || code == 2 {
+                target = hit;
+            }
+        }
+        if w.stay_in_area {
+            if areas.area_at(self.pos) != tower_area {
+                start = tower;
+            }
+            for area in &areas.areas {
+                if let Some(h) = area_intersects_closest(area, start, target) {
+                    target = h;
+                }
+            }
+        }
+        let back = [start[0] - target[0], start[1] - target[1]];
+        let len = (back[0] * back[0] + back[1] * back[1]).sqrt();
+        if len > 0.0 {
+            target = [target[0] + back[0] / len * 5.0, target[1] + back[1] / len * 5.0];
+        }
+        let d = [target[0] - start[0], target[1] - start[1]];
+        (d[0] * d[0] + d[1] * d[1] >= 100.0).then_some(target)
+    }
+
+    /// Entering Movement (EnteringState 3 / BeginMovement @0x180c32fc0).
+    fn enter_movement(&mut self, w: &Wander, target: [f32; 2]) {
+        self.state = State::Movement;
+        self.start = self.pos;
+        self.target = target;
+        self.elapsed = 0;
+        self.walk_age = 0;
+        let d = [target[0] - self.pos[0], target[1] - self.pos[1]];
+        self.total_movement = ((d[0] * d[0] + d[1] * d[1]).sqrt() / w.speed * 60.0) as i32;
+        self.start_rotation = self.rotation;
+        self.target_rotation = d[1].atan2(d[0]).to_degrees();
+        let turn = (self.target_rotation - self.start_rotation).abs();
+        self.total_rotation = ((turn / 720.0 * 60.0) as i32).min(self.total_movement);
+    }
+
+    /// Wander.Process (VERIFIED-DECOMP @0x180c34210): one simulation frame.
+    pub fn step(&mut self, w: &Wander, tower: [f32; 2], tower_area: Option<usize>, areas: &MapAreas, rng: &mut Rng) {
+        self.age = self.age.saturating_add(1);
+        self.walk_age = self.walk_age.saturating_add(1);
+        match self.state {
+            State::None => {}
+            State::Idle => {
+                if self.leave_idle_in >= 0 {
+                    self.leave_idle_in -= 1;
+                    if self.leave_idle_in < 1 {
+                        self.state = State::FindTarget;
+                    }
+                }
+            }
+            State::FindTarget => {
+                if let Some(t) = self.find_target(w, tower, tower_area, areas, rng) {
+                    self.enter_movement(w, t);
+                }
+            }
+            State::Movement => {
+                let old = self.elapsed;
+                self.elapsed += 1;
+                if old <= self.total_movement {
+                    let k = curve(&w.curve, (self.elapsed as f32 / self.total_movement as f32).clamp(0.0, 1.0));
+                    self.pos = [self.start[0] + (self.target[0] - self.start[0]) * k, self.start[1] + (self.target[1] - self.start[1]) * k];
+                    let r = (self.elapsed as f32 / self.total_rotation as f32).clamp(0.0, 1.0);
+                    self.rotation = lerp_angle(self.start_rotation, self.target_rotation, ease_rotation(if r.is_nan() { 1.0 } else { r }));
+                } else {
+                    self.enter_idle(w, rng);
+                }
+            }
+        }
+    }
+}
+
+/// The enabled pets by tower id (TowerCosmetics.pet: one per tower; INFERRED the first enabled, as
+/// the tower slots keep theirs; the pet exclusivity groups allow one per tower anyway). Pets whose
+/// model isn't exported are left out.
+pub fn pets_of(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> HashMap<String, PetDef> {
+    let mut out = HashMap::new();
+    for c in changes.iter().filter(|c| c["type"] == "TowerPet") {
+        let p = &c["change"];
+        let (Some(tower), Some(display)) = (p["towerId"].as_str(), p["display"]["guidRef"].as_str().and_then(|g| names.get(g))) else { continue };
+        if out.contains_key(tower) || !exported(display) {
+            continue;
+        }
+        let behaviour = |class: &str| p["behaviours"].as_array().and_then(|b| b.iter().find(|x| x["class"] == class)).cloned().unwrap_or_default();
+        let wd = behaviour("Wander");
+        let f = |k: &str| wd[k].as_f64().unwrap_or(0.0) as f32;
+        let keys = wd["motionCurve"]["m_Curve"].as_array().into_iter().flatten().filter_map(|k| {
+            Some([k["time"].as_f64()? as f32, k["value"].as_f64()? as f32, k["inSlope"].as_f64()? as f32, k["outSlope"].as_f64()? as f32])
+        }).collect();
+        let fx = |class: &str| behaviour(class)["effect"]["guidRef"].as_str().and_then(|g| names.get(g)).cloned();
+        out.insert(tower.to_owned(), PetDef {
+            display: display.clone(),
+            flying: p["isFlying"].as_i64().unwrap_or(0) != 0,
+            wander: Wander {
+                stay_in_area: wd["stayInArea"].as_i64().unwrap_or(0) != 0,
+                speed: f("speed").max(0.001),
+                inner_radius: f("innerRadius"),
+                outer_radius: f("outerRadius"),
+                idle_min: f("idleTimeMin"),
+                idle_max: f("idleTimeMax"),
+                curve: keys,
+                start_at_tower: wd["startAtTower"].as_i64().unwrap_or(0) != 0,
+            },
+            place_fx: fx("PetCreateEffectOnPlace"),
+            sell_fx: fx("PetCreateEffectOnSell"),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(c: [f32; 2], h: f32) -> Vec<[f32; 2]> {
+        vec![[c[0] - h, c[1] - h], [c[0] + h, c[1] - h], [c[0] + h, c[1] + h], [c[0] - h, c[1] + h]]
+    }
+
+    #[test]
+    fn segment_clips_to_the_closest_edge() {
+        let poly = square([10.0, 0.0], 2.0);
+        let hit = poly_intersects_closest(&poly, [0.0, 0.0], [20.0, 0.0]).unwrap();
+        assert!((hit[0] - 8.0).abs() < 1e-5 && hit[1].abs() < 1e-5, "{hit:?}");
+        assert!(poly_intersects_closest(&poly, [0.0, 5.0], [20.0, 5.0]).is_none());
+    }
+
+    #[test]
+    fn line_circle_reports_which_solutions_lie_on_the_segment() {
+        let (code, p) = line_circle([-10.0, 0.0], [10.0, 0.0], [0.0, 0.0], 5.0);
+        assert_eq!(code, 1);
+        assert!((p[0] + 5.0).abs() < 1e-5);
+        assert_eq!(line_circle([0.0, 0.0], [10.0, 0.0], [0.0, 0.0], 5.0).0, 3);
+        assert_eq!(line_circle([0.0, 10.0], [10.0, 10.0], [0.0, 0.0], 5.0).0, 0);
+    }
+
+    #[test]
+    fn ease_and_angles() {
+        assert_eq!(ease_rotation(0.0), 0.0);
+        assert!((ease_rotation(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(ease_rotation(1.0), 1.0);
+        assert!((lerp_angle(350.0, 10.0, 0.5) - 360.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_pet_idles_then_walks_inside_the_disc_and_stays_on_the_map() {
+        let w = Wander { stay_in_area: true, speed: 30.0, inner_radius: 15.0, outer_radius: 70.0, idle_min: 0.1, idle_max: 0.2,
+            curve: vec![[0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], start_at_tower: false };
+        let areas = MapAreas { areas: vec![(square([0.0, 0.0], 150.0), Vec::new()), (square([40.0, 0.0], 5.0), Vec::new())] };
+        let mut rng = Rng::new(7);
+        let tower = [0.0, 0.0];
+        let mut pet = Pet::place(&w, tower, &areas, &mut rng);
+        let d = (pet.pos[0].powi(2) + pet.pos[1].powi(2)).sqrt();
+        assert!((d - 15.0).abs() < 1e-3, "starts on the inner circle: {d}");
+        let mut walked = false;
+        for _ in 0..5000 {
+            pet.step(&w, tower, areas.area_at(tower), &areas, &mut rng);
+            walked |= pet.state == State::Movement;
+            let r = (pet.pos[0].powi(2) + pet.pos[1].powi(2)).sqrt();
+            assert!(r <= 70.0 + 1e-3, "inside the outer radius: {r}");
+            assert!(!(35.0..45.0).contains(&pet.pos[0]) || !(-5.0..5.0).contains(&pet.pos[1]) || pet.state != State::Idle, "never rests inside another area");
+        }
+        assert!(walked);
+    }
+
+    #[test]
+    fn exported_pets_parse() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/trophy_changes.json");
+        let Some(data) = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return };
+        let names: HashMap<String, String> = serde_json::from_value(data["names"].clone()).unwrap();
+        let changes: Vec<Value> = data["items"].as_object().unwrap().values().flat_map(|v| v.as_array().unwrap().clone()).collect();
+        let pets = pets_of(&changes, &names, |_| true);
+        assert!(pets.len() >= 30, "{}", pets.len());
+        let kangaroo = pets.values().find(|p| p.display == "BoomerangKangarooDisplay").unwrap();
+        assert!(kangaroo.wander.speed > 0.0 && kangaroo.wander.outer_radius > kangaroo.wander.inner_radius);
+        assert!(!kangaroo.wander.curve.is_empty());
+    }
+}
