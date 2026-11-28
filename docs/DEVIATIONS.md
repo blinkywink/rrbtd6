@@ -443,15 +443,14 @@ claimed from the single final capture (concurrent asset work affects timings).
   Time, and quest / Nexus items can be bought too. Prices are the cached store's (50 where it has
   none). Bought items are enabled and can be toggled and favourited; enabling one turns off the
   others of its kind, as the game does. So far MOAB-class bloon skins (the bloons drawn), the
-  all-bloons pop effects (each pop's effect), bloon decals (hats, beards... drawn on the bloons
+  all-bloons pop effects (each pop's effect and, for the items that have them, its sounds), bloon decals (hats, beards... drawn on the bloons
   like the glue and ice overlays) the Monkey Village flags (beside each Village, placed by its
   tiers as the game places them) and the placement / upgrade effects (all monkeys' Bats, Ghosts...,
   each hero's own for its default look) and the towers' projectile skins (Snowballs, Pumpkins,
   Candy Canes... the projectiles drawn, and their explosions) and pets (each walks around its
   tower as the game's Wander does; their sounds aren't played) and Power skins (the placed traps,
   mine and crate, the Road Spikes piles and the Powers' effects; not yet the Power towers' looks and
-  icons) and the towers' item sounds (Snowflakes' placing and upgrade sounds...) change the game; the pop effects' own pop sounds, the
-  Pinata BAD's pop, hero placement animations and the other items don't change anything in game yet. Items for a skin our heroes can't
+  icons) and the towers' item sounds (Snowflakes' placing and upgrade sounds...) change the game; the Pinata BAD's pop, hero placement animations and the other items don't change anything in game yet. Items for a skin our heroes can't
   wear (Cyber Quincy, Biker Bones...) never apply. Where two enabled skins cover
   the same bloon (an all-MOABs skin and a BAD skin), the game uses the one enabled last; here the
   one whose item id sorts last wins.

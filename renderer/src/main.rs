@@ -362,6 +362,7 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     let mut d = with_hero(skinned.as_deref().or(compiled.as_deref()).unwrap_or(json), hero);
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
+    trophy_cosmetics::apply_pop_sounds(root, &mut d);
     // The difficulty from settings.json ("mode"), Medium by default.
     d.mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
     d.map_difficulty = std::fs::read(root.join("ui/mapset.json")).ok()

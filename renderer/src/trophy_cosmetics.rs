@@ -461,6 +461,38 @@ fn slot_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set:
     out
 }
 
+/// The global pop effect's sounds (BloonPopFX.popSound1..4, soundEffectTimeDelay / FF) on every
+/// bloon's pop sounds when the enabled pop item has them (the same item as global_pop_fx: the last
+/// enabled applyGlobal one). A delay of -1 keeps the bloon's own. INFERRED: the item's sounds replace
+/// each bloon's PopEffectModel sounds, as its effect replaces the Pop flipbook.
+pub fn apply_pop_sounds(root: &Path, data: &mut crate::data::GameData) {
+    let parsed = cached_changes(root);
+    let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
+    let Some((names, frames, frames_ff)) = pop_sounds(&parsed.0, &parsed.1, audio) else { return };
+    for b in data.bloons.values_mut() {
+        if let Some(p) = b.pop_sound.as_mut() {
+            p.names = names.clone();
+            if let Some(f) = frames {
+                p.frames = f;
+            }
+            if let Some(f) = frames_ff {
+                p.frames_ff = f;
+            }
+        }
+    }
+}
+
+fn pop_sounds(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<(Vec<String>, Option<u32>, Option<u32>)> {
+    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).last()?;
+    let change = &change["change"];
+    let clips: Vec<String> = (1..=4).filter_map(|i| change[format!("popSound{i}")]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)).cloned()).collect();
+    if clips.is_empty() {
+        return None;
+    }
+    let delay = |k: &str| change[k].as_i64().filter(|d| *d >= 0).map(|d| d as u32);
+    Some((clips, delay("soundEffectTimeDelay"), delay("soundEffectTimeDelayFF")))
+}
+
 /// bloon id -> {original prefab name: skin prefab name}, the last change per bloon winning.
 fn bloon_skins(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> HashMap<String, HashMap<String, String>> {
     let mut per_bloon = HashMap::new();
@@ -596,6 +628,17 @@ mod tests {
         assert_eq!(slot_audio(&changes, &names, "DartMonkey", 1, |_| true)["PlaceTowerMonkey01"], "PlaceTowerSnowflakes01");
         assert!(slot_audio(&changes, &names, "Alchemist", 4, |_| true).is_empty());
         assert!(slot_audio(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
+    }
+    #[test]
+    fn the_last_global_pop_item_brings_its_sounds() {
+        let names: HashMap<String, String> = (1..=4).map(|i| (format!("c{i}"), format!("PopConfetti0{i}"))).collect();
+        let item = |sounds: bool, d: i64| json!({"type": "BloonPopEffect", "change": {"applyGlobal": 1, "soundEffectTimeDelay": d, "soundEffectTimeDelayFF": -1,
+            "popSound1": {"guidRef": if sounds { "c1" } else { "" }}, "popSound2": {"guidRef": if sounds { "c2" } else { "" }},
+            "popSound3": {"guidRef": ""}, "popSound4": {"guidRef": ""}}});
+        let (clips, f, ff) = pop_sounds(&[item(false, -1), item(true, 20)], &names, |_| true).unwrap();
+        assert_eq!(clips, vec!["PopConfetti01", "PopConfetti02"]);
+        assert_eq!((f, ff), (Some(20), None));
+        assert!(pop_sounds(&[item(true, 20), item(false, -1)], &names, |_| true).is_none());
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {
