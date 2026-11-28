@@ -523,6 +523,10 @@ def bloon_models(c):
 
 def frontend(c):
     prefabs = c.out / "ui/prefabs"
+    # What each Trophy Store item changes in game (game/trophy_changes.json, its models, effects,
+    # sprites and emote prefabs): it reads only earlier steps' catalogs and indexes, and nothing
+    # below reads or writes its files, so it runs beside the rest.
+    trophies = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out)
     backgrounds = [k for k in c.containers() if "/Heroes/HeroBackgrounds/" in k and k.endswith(".prefab")]
     c.parallel("Front-end scenes", [
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
@@ -546,9 +550,8 @@ def frontend(c):
          "Assets/UI - New/Prefabs/Store/Loot/SmallInstaTowerLootItem.prefab")
     c.py("tools/assets/export_store_menu.py", c.game, c.out)
     c.py("tools/assets/export_menu_catalogs.py", c.game, c.out, "--images")
-    # What each Trophy Store item changes in game (game/trophy_changes.json).
-    c.py("tools/assets/export_trophy_changes.py", c.game, c.out)
     c.py("tools/assets/export_menu_chrome.py", c.game, c.out)
+    trophies()
 
 
 def startup(c):
