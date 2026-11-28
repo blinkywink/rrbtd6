@@ -114,7 +114,9 @@ fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,St
             .unwrap_or_default();
         // An enabled Trophy Store Power skin: the Power tower's look (Banana Farmer costumes, the
         // Retro Tech Bot...), its model folders renamed (trophy_cosmetics::power_tower_models).
-        let looks = trophy_cosmetics::power_tower_models(root, name, &mod_assets::model(root,name).join("tiers"));
+        let mut looks = trophy_cosmetics::power_tower_models(root, name, &mod_assets::model(root,name).join("tiers"));
+        // A hero's Place & Upgrade item that swaps its clips: each level's model with them.
+        looks.extend(trophy_cosmetics::hero_animation_models(root, name, &mod_assets::model(root,name).join("tiers")));
         if !looks.is_empty() {
             for dir in idx.values_mut() {
                 if let Some(to) = looks.get(dir.as_str()) {

@@ -133,6 +133,30 @@ class StaticClip:
         return {}
 
 
+_containers = {}
+
+
+def container_clip(bundle_name, path):
+    """The AnimationClip an FBX asset holds (Assets/...fbx: one clip each), from its bundle's
+    container entry and preload range."""
+    env = em.env_for_bundle(bundle_name)
+    if bundle_name not in _containers:
+        bundle_obj = next(o for o in env.objects if o.type.name == "AssetBundle")
+        ab = bundle_obj.read_typetree()
+        _containers[bundle_name] = (bundle_obj.assets_file, ab["m_PreloadTable"],
+                                    {p: info for p, info in ab["m_Container"]})
+    af, preload, container = _containers[bundle_name]
+    info = container.get(path)
+    if info is None:
+        return None
+    i, n = info["preloadIndex"], info["preloadSize"]
+    for ptr in [info["asset"]] + preload[i:i + n]:
+        o = em.resolve(af, ptr)
+        if o is not None and o.type.name == "AnimationClip":
+            return o
+    return None
+
+
 def main():
     bundle = glob.glob(os.path.join(AA, BUNDLE + "*.bundle"))[0]
     # Batch runs (export_animated_batch.py) load each bundle once.
@@ -293,6 +317,26 @@ def main():
                 c.role, c.weight = role, weight
     else:
         clips = [StaticClip(T[order[0]]["name"] + "Idle")]
+    # RRBTD6_ANIM_SWAPS (Trophy Store animationSwaps, export_trophy_changes.py): JSON
+    # [[bundle, original clip's FBX, replacement clip's FBX], ...]. Each replacement is baked too and
+    # takes the role (place, upgrade) of the clip it replaces, which loses it: the swapped model plays
+    # it where the game's AnimatorOverrideController would.
+    for bundle_name, original, replacement in json.loads(os.environ.get("RRBTD6_ANIM_SWAPS") or "[]"):
+        if not animator:
+            break
+        o, r = container_clip(bundle_name, original), container_clip(bundle_name, replacement)
+        if o is None or r is None:
+            print("animation swap clip not found:", original if o is None else replacement, flush=True)
+            continue
+        old = by_id.get(o.path_id)
+        if old is None or r.path_id == o.path_id:
+            continue
+        new = by_id.get(r.path_id)
+        if new is None:
+            new = by_id[r.path_id] = _clips.get(r, Clip)
+            clips.append(new)
+        new.role, new.weight = getattr(old, "role", None), getattr(old, "weight", None)
+        old.role = None
     if os.environ.get("RRBTD6_ANIM_CLIP"):
         clips = [c for c in clips if c.name == os.environ["RRBTD6_ANIM_CLIP"]]
         if not clips:

@@ -360,6 +360,79 @@ def export_emotes(game, root, items, names):
                       (env, [str(tools / "resolve_ui_sprites.py"), game, root, "asset_references_assets_all_*.bundle", *aliases])]
 
 
+def asset_names(game, guids):
+    """Addressables file names ("PatHeroPlacement.fbx") of the given GUIDs, from catalog.bin: as
+    catalog_audio.py reads it, but each key's location flag can sit up to 80 bytes before it (the
+    animation FBXs' sit 32 to 36 bytes before, past catalog_audio's window)."""
+    import re
+    import struct
+    d = (Path(game) / "BloonsTD6_Data/StreamingAssets/aa/catalog.bin").read_bytes()
+    u = lambda o: struct.unpack_from("<I", d, o)[0] if 0 <= o <= len(d) - 4 else 0
+
+    def name_at(loc):
+        start = u(loc)
+        if not 4 <= start < len(d):
+            return None
+        n = u(start - 4)
+        name = d[start:start + n] if 0 < n < 300 else b""
+        return name.decode() if re.fullmatch(rb"[\x20-\x7e]+\.[A-Za-z0-9]+", name) else None
+    out = {}
+    for guid in guids:
+        at = d.find(b"\x20\x00\x00\x00" + guid.encode())
+        for k in range(4, 80, 4) if at >= 0 else ():
+            v = u(at - k)
+            if v & 0xC0000000 == 0x40000000 and (name := name_at(v & 0x3FFFFFFF)):
+                out[guid] = name
+                break
+    return out
+
+
+def export_hero_animation_swaps(game, root, items, names):
+    """Heroes' Place & Upgrade items that swap the hero's placement / upgrade clips
+    (TowerAssetChange.animationSwaps: PatFusty@Placement.fbx -> PatHeroPlacement.fbx): each level's
+    model again, to models/<hero>/tiers/<level>@<change id>, with the replacement clips in the
+    originals' roles (export_animated.py RRBTD6_ANIM_SWAPS). Only the hero's own look: a change for
+    another skin (Cyber Quincy) never applies here."""
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    by_file = {}
+    for path, bundle in paths.items():
+        if path.endswith(".fbx"):
+            by_file.setdefault(Path(path).name, []).append((path, bundle))
+    changes = []
+    for changes_of in items.values():
+        for c in changes_of:
+            ch = c["change"]
+            if c["type"] != "TowerAssetChange" or not ch or not ch.get("towerId") or not ch.get("animationSwaps"):
+                continue
+            if ch.get("skinId") not in ("", None, ch["towerId"]):
+                continue
+            pairs = [(a["original"]["guidRef"], a["swapToo"]["guidRef"]) for a in ch["animationSwaps"]]
+            if any(o != n for o, n in pairs):
+                changes.append((ch["towerId"], ch["id"], pairs))
+    files = asset_names(game, sorted({g for _, _, pairs in changes for pair in pairs for g in pair}))
+    count = 0
+    for hero, change_id, pairs in changes:
+        swaps = []
+        for o, n in pairs:
+            found = [sorted(by_file.get(files.get(g, ""), [])) for g in (o, n)]
+            if o != n and all(found):
+                swaps.append([found[1][0][1], found[0][0][0], found[1][0][0]])
+            elif o != n:
+                print("animation swap FBX not found:", files.get(o, o), files.get(n, n), flush=True)
+        plan = root / "display_plans" / f"{hero}.json"
+        if not swaps or not plan.exists():
+            continue
+        levels = {}
+        for tier in json.loads(plan.read_text(encoding="utf-8"))["towers"].values():
+            stem = Path(tier["prefab"]).stem.strip().replace(" ", "_")
+            levels.setdefault(stem, tier)
+        for stem, tier in sorted(levels.items()):
+            out = str(root / "models" / hero / "tiers" / f"{stem}@{change_id}")
+            WORK["models"][out] = [out, tier["bundle"].rsplit("_", 1)[0], tier["prefab"], {"RRBTD6_ANIM_SWAPS": json.dumps(swaps)}]
+            count += 1
+    print(len(changes), "hero animation swap items,", count, "models", flush=True)
+
+
 # What the exporters above decided to export: run together at the end (run_work), as one model
 # batch, one particles run and one projectiles run. Each exporter only reads earlier steps' files
 # when deciding, so collecting first and running after exports the same.
@@ -459,6 +532,7 @@ def main():
     export_pets(game, root, out, names)
     export_power_skins(game, root, out, names)
     export_emotes(game, root, out, names)
+    export_hero_animation_swaps(game, root, out, names)
     run_work(game, root)
     kinds = {}
     for changes in out.values():

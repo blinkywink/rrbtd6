@@ -278,15 +278,51 @@ pub fn power_tower_models(root: &Path, name: &str, tiers: &Path) -> HashMap<Stri
         .map(|(f, t)| (f.clone(), t.clone())).collect()).unwrap_or_default()
 }
 
-/// A number that changes when the enabled Power skins do (the tower visuals reload then).
+/// A number that changes when the enabled Power skins or hero animation swaps do (the tower
+/// visuals reload then).
 pub fn power_skin_signature(root: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
+    static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, u64)>> = std::sync::Mutex::new(None);
+    let enabled = crate::local_profile::enabled_trophy_items(root);
+    if let Some((_, sig)) = CACHE.lock().unwrap().as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
+        return *sig;
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let skins = power_skins(root);
     let mut keys: Vec<_> = skins.iter().map(|(k, v)| (k.clone(), { let mut m: Vec<_> = v.models.iter().collect(); m.sort(); format!("{m:?}") })).collect();
     keys.sort();
     keys.hash(&mut h);
-    h.finish()
+    animation_swap_ids(&cached_changes(root).0).hash(&mut h);
+    let sig = h.finish();
+    *CACHE.lock().unwrap() = Some((enabled, sig));
+    sig
+}
+
+/// The enabled changes that swap a hero's clips (animationSwaps), by id: their models are
+/// exported as <level>@<id> (export_trophy_changes.py).
+fn animation_swap_ids(changes: &[Value]) -> Vec<String> {
+    changes.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["animationSwaps"].as_array().is_some_and(|a| !a.is_empty()))
+        .filter_map(|c| c["change"]["id"].as_str().map(str::to_owned)).collect()
+}
+
+/// A hero's model folders while its kept Place & Upgrade change swaps its placement / upgrade
+/// clips (TowerAssetChange.animationSwaps through the Animator's override controller: Pat's Super
+/// Jump...): each level's folder to the one exported with the swapped clips, where it was.
+pub fn hero_animation_models(root: &Path, name: &str, tiers: &Path) -> HashMap<String, String> {
+    let parsed = cached_changes(root);
+    let Some(id) = animation_swap_change(&parsed.0, name) else { return HashMap::new() };
+    std::fs::read_dir(tiers).into_iter().flatten().flatten().filter_map(|e| {
+        let dir = e.file_name().to_string_lossy().into_owned();
+        let to = format!("{dir}@{id}");
+        (!dir.contains('@') && tiers.join(&to).join("meta.json").is_file()).then_some((dir, to))
+    }).collect()
+}
+
+/// The id of the change hero `name` keeps that swaps its clips (the last kept slot's, as
+/// reveal_delay: INFERRED slot order).
+fn animation_swap_change(changes: &[Value], name: &str) -> Option<String> {
+    kept_slots(changes, name, 16).iter().flatten().filter(|c| c["animationSwaps"].as_array().is_some_and(|a| !a.is_empty()))
+        .last().and_then(|c| c["id"].as_str().map(str::to_owned))
 }
 
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.
@@ -661,6 +697,16 @@ mod tests {
         assert!((reveal_delay(&changes, "AdmiralBrickell", 16) - 4.817).abs() < 1e-6);
         assert_eq!(reveal_delay(&changes, "Quincy", 16), 0.0);
         assert_eq!(reveal_delay(&changes, "DartMonkey", 1), 0.0);
+    }
+    #[test]
+    fn a_heros_clip_swap_names_its_kept_change() {
+        let change = |tower: &str, slot: u64, id: &str, swaps: bool| json!({"type": "TowerAssetChange", "change": {"towerId": tower,
+            "applyTowerSets": "", "skinId": "", "exclusivity": slot, "id": id, "prefabSwaps": [],
+            "animationSwaps": if swaps { json!([{"original": {"guidRef": "a"}, "swapToo": {"guidRef": "b"}}]) } else { json!([]) }}});
+        let changes = [change("PatFusty", 0, "PatFustyPlacementSuperjump", true), change("PatFusty", 0, "Other", true), change("Quincy", 0, "QuincyPlain", false)];
+        assert_eq!(animation_swap_change(&changes, "PatFusty").as_deref(), Some("PatFustyPlacementSuperjump"));
+        assert_eq!(animation_swap_change(&changes, "Quincy"), None);
+        assert_eq!(animation_swap_ids(&changes), ["PatFustyPlacementSuperjump", "Other"]);
     }
     #[test]
     fn projectile_skins_use_only_the_projectile_slot() {
