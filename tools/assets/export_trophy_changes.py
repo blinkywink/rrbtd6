@@ -149,6 +149,32 @@ def export_props(game, root, items, names):
     run(str(game), list(jobs.values()))
 
 
+def export_tower_effects(game, root, items, names):
+    """The placement and upgrade effects tower changes swap in (TowerAssetChange prefab swaps in the
+    placement and placement-upgrade-fx slots, exclusivity 0 and 2: PlacementEffectBats,
+    UpgradeEffectBatsTier5...) to effects/<name>, as the effects they replace are."""
+    import subprocess
+    paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
+    by_name = {}
+    for path in paths:
+        if path.endswith(".prefab"):
+            by_name.setdefault(Path(path).stem, []).append(path)
+    wanted = set()
+    for changes in items.values():
+        for c in changes:
+            if c["type"] != "TowerAssetChange" or not c["change"] or c["change"].get("exclusivity") not in (0, 2):
+                continue
+            for swap in c["change"].get("prefabSwaps", []):
+                found = sorted(by_name.get(names.get(swap["swapToo"]["guidRef"], ""), []))
+                if found:
+                    wanted.add(found[0])
+    todo = sorted(p for p in wanted if not (root / "effects" / Path(p).stem / "effect.json").exists())
+    print(len(wanted), "tower placement / upgrade effects,", len(todo), "to export", flush=True)
+    if todo:
+        subprocess.run([sys.executable, "-X", "utf8", "-I", str(Path(__file__).with_name("export_particles.py")),
+                        str(game), str(root / "effects"), *todo], check=True)
+
+
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
     base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
@@ -197,6 +223,7 @@ def main():
     export_pop_effects(game, root, out, names)
     export_decals(game, root, out, names)
     export_props(game, root, out, names)
+    export_tower_effects(game, root, out, names)
     kinds = {}
     for changes in out.values():
         for c in changes:

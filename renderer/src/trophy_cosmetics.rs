@@ -167,6 +167,78 @@ pub fn prop_offset(offsets: &[(String, [f32; 3])], tiers: [u8; 3]) -> [f32; 3] {
     best.1
 }
 
+/// The enabled changes and the name table, parsed once per set of enabled items.
+fn cached_changes(root: &Path) -> std::sync::Arc<(Vec<Value>, HashMap<String, String>)> {
+    type Parsed = std::sync::Arc<(Vec<Value>, HashMap<String, String>)>;
+    static CACHE: std::sync::Mutex<Option<(Vec<String>, Parsed)>> = std::sync::Mutex::new(None);
+    let enabled = crate::local_profile::enabled_trophy_items(root);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, parsed)) = cache.as_ref().filter(|(ids, _)| *ids == enabled) {
+        return parsed.clone();
+    }
+    let parsed = std::sync::Arc::new(enabled_changes(root));
+    *cache = Some((enabled, parsed.clone()));
+    parsed
+}
+
+/// TowerSet names (TowerSetHelpers) as the game data's set flags.
+fn set_flag(name: &str) -> u32 {
+    match name.trim() {
+        "Primary" => 1,
+        "Military" => 2,
+        "Magic" => 4,
+        "Support" => 8,
+        "Hero" => 16,
+        _ => 0,
+    }
+}
+
+/// The effect prefab names a tower's placement and upgrade effects are swapped to (PlacementEffect
+/// -> PlacementEffectBats...), for tower `id` in set `set` (flags). CosmeticHelper.AddTowerAssetChange
+/// (VERIFIED-DECOMP @0x18105b3e0) files each change under its exclusivity slot (0 placement,
+/// 1 projectile, 2 placement + upgrade effects, 3 cosmetic) of every tower it covers (towerId, else
+/// each tower in applyTowerSets), keeping a slot's first change. Here the placement slots (0, 2).
+/// A change for one skin (skinId) only while the tower shows that skin: INFERRED that our heroes and
+/// towers show their default skin, whose id is the tower's.
+pub fn tower_effect_swaps(root: &Path, id: &str, set: u32) -> HashMap<String, String> {
+    let parsed = cached_changes(root);
+    let exported = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    effect_swaps(&parsed.0, &parsed.1, id, set, exported)
+}
+
+fn effect_swaps(changes: &[Value], names: &HashMap<String, String>, id: &str, set: u32, exported: impl Fn(&str) -> bool) -> HashMap<String, String> {
+    let mut slots: [Option<&Value>; 4] = [None; 4];
+    for c in changes.iter().filter(|c| c["type"] == "TowerAssetChange") {
+        let change = &c["change"];
+        let tower = change["towerId"].as_str().unwrap_or("");
+        let covers = if !tower.is_empty() {
+            let skin = change["skinId"].as_str().unwrap_or("");
+            tower == id && (skin.is_empty() || skin == id)
+        } else if let Some(sets) = change["applyTowerSets"].as_str().filter(|s| !s.is_empty()) {
+            sets.split(',').any(|s| set_flag(s) & set != 0)
+        } else {
+            false
+        };
+        let slot = change["exclusivity"].as_u64().unwrap_or(9) as usize;
+        if covers && slot < 4 && slots[slot].is_none() {
+            slots[slot] = Some(change);
+        }
+    }
+    let mut out = HashMap::new();
+    for change in [slots[0], slots[2]].into_iter().flatten() {
+        for s in change["prefabSwaps"].as_array().into_iter().flatten() {
+            let from = s["original"]["guidRef"].as_str().and_then(|g| names.get(g));
+            let to = s["swapToo"]["guidRef"].as_str().and_then(|g| names.get(g));
+            if let (Some(from), Some(to)) = (from, to) {
+                if exported(to) {
+                    out.insert(from.clone(), to.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// bloon id -> {original prefab name: skin prefab name}, the last change per bloon winning.
 fn bloon_skins(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> HashMap<String, HashMap<String, String>> {
     let mut per_bloon = HashMap::new();
@@ -246,6 +318,22 @@ mod tests {
         let p = props_of(&[c.clone()], &names, |_| true);
         assert_eq!(p["MonkeyVillage"], vec![TowerProp { display: "FlagUK".into(), offsets: vec![("x/x/x".into(), [-10.0, 0.0, -3.0])] }]);
         assert!(props_of(&[c], &names, |_| false).is_empty());
+    }
+    #[test]
+    fn tower_effects_follow_the_first_change_per_slot_and_the_default_skin() {
+        let names: HashMap<String, String> = [("u", "UpgradeEffect"), ("b", "UpgradeEffectBats"), ("g", "UpgradeEffectGhosts"),
+            ("h", "HeroPlacementEffect"), ("q", "QuincyFireworks"), ("c", "CyberFireworks")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let set_change = |to: &str, sets: &str| json!({"type": "TowerAssetChange", "change": {"towerId": "", "applyTowerSets": sets, "skinId": "", "exclusivity": 2,
+            "prefabSwaps": [{"original": {"guidRef": "u"}, "swapToo": {"guidRef": to}}]}});
+        let hero = |to: &str, skin: &str| json!({"type": "TowerAssetChange", "change": {"towerId": "Quincy", "applyTowerSets": "", "skinId": skin, "exclusivity": 0,
+            "prefabSwaps": [{"original": {"guidRef": "h"}, "swapToo": {"guidRef": to}}]}});
+        let changes = [set_change("b", "Primary,Military,Magic,Support"), set_change("g", "Primary"), hero("c", "Cyber Quincy"), hero("q", "Quincy")];
+        let dart = effect_swaps(&changes, &names, "DartMonkey", 1, |_| true);
+        assert_eq!(dart["UpgradeEffect"], "UpgradeEffectBats");
+        let quincy = effect_swaps(&changes, &names, "Quincy", 16, |_| true);
+        assert_eq!(quincy.get("HeroPlacementEffect").map(String::as_str), Some("QuincyFireworks"));
+        assert!(!quincy.contains_key("UpgradeEffect"));
+        assert!(effect_swaps(&changes, &names, "DartMonkey", 1, |_| false).is_empty());
     }
     #[test]
     fn the_exported_sepia_skin_maps_every_moab_class_model() {

@@ -3668,11 +3668,18 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // Particle effects: upgrades. Played at game speed (Unity's timeScale), paused with
             // the game behind a menu.
-            for (p, fx) in game.upgrade_fx.drain(..) {
-                particles.spawn(fx, [p[0], 0.0, p[1]], 1.0);
+            // Trophy Store placement / upgrade effects (Bats, Ghosts, a hero's own...): the tower
+            // at the effect's spot swaps it (trophy_cosmetics::tower_effect_swaps).
+            let swapped = |game: &Game, p: [f32; 2], fx: &str| -> String {
+                let Some(t) = game.towers.iter().find(|t| t.pos == p) else { return fx.to_owned() };
+                let set = if game.hero_def(t.def).is_some() { 16 } else { game.tier_of(t).map_or(0, |tr| tr.set) };
+                trophy_cosmetics::tower_effect_swaps(&root, &game.tower_defs[t.def].0, set).remove(fx).unwrap_or_else(|| fx.to_owned())
+            };
+            for (p, fx) in std::mem::take(&mut game.upgrade_fx) {
+                particles.spawn(&swapped(&game, p, fx), [p[0], 0.0, p[1]], 1.0);
             }
-            for (p, fx, k) in game.place_fx.drain(..) {
-                particles.spawn(&fx, [p[0], 0.0, p[1]], k);
+            for (p, fx, k) in std::mem::take(&mut game.place_fx) {
+                particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k);
             }
             // FreezeNearbyWater (ZoneEnter / ZoneExit): a land tower on water in an Ice Monkey's
             // zone shows its freezeAsset (FrozenPlatform) under it, kept while it stays in the zone.
