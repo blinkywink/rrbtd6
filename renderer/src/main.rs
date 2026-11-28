@@ -1135,6 +1135,8 @@ async fn game_main() {
     let mut crit_texts: Vec<([f32; 2], f32)> = Vec::new();
     // Effect prefabs (Unity particle systems): upgrade effects so far.
     let mut particles = particles::Particles::new(&root);
+    // Full-screen emotes showing: (effect tag, when they end).
+    let mut emote_fx_until: Vec<(u64, f64)> = Vec::new();
     // Paragon purchases in progress (game.sacrifices): the effect data, the Paragon's "during"
     // effect tag, each orb (tag, start, direction, distance, scale), finished.
     let mut sacrifices: Vec<(game::Sacrifice, data::SacrificeFx, u64, Vec<(u64, [f32; 2], [f32; 2], f32, f32)>, bool)> = Vec::new();
@@ -1209,6 +1211,8 @@ const IMMUNE_FX_TAG: u64 = (1 << 53) | 1;
 const SPIRIT_FX_TAG: u64 = 1 << 52;
 /// A projectile's CreateEffectOnExhaustFractionModel effect that ends with it (| its uid).
 const FRACTION_FX_TAG: u64 = 1 << 51;
+/// A player's full-screen co-op emote (| their slot).
+const EMOTE_FX_TAG: u64 = 1 << 50;
 /// The vines' End clips (JungleVineWrapEnd 0.25 s, JungleVineGrowEnd 0.367 s): frames they
 /// stay after the grab ends.
 const VINE_END_FRAMES: i32 = 23;
@@ -1760,7 +1764,17 @@ const VINE_END_FRAMES: i32 = 23;
             if let Err(error)=runtime.update(&mut game,&mut front,get_frame_time()){
                 eprintln!("Co-op stopped: {error}");coop_error=Some(error);front.coop_stop();
             }
-            for (slot,id) in std::mem::take(&mut runtime.replica.emotes){if let Some(h)=hud.as_mut(){h.coop_emote(slot,&id);}}
+            for (slot,id) in std::mem::take(&mut runtime.replica.emotes){
+                // A full-screen emote: its effect in the world emote layer, at the world origin
+                // (the map's middle), until its displayDuration ends (a player's next one replaces it).
+                if let Some((fx,secs))=hud.as_mut().and_then(|h|h.coop_emote(slot,&id)){
+                    let tag=EMOTE_FX_TAG|slot as u64;
+                    particles.kill(tag);
+                    particles.spawn_display(&fx,[0.0,0.0,0.0],1.0,0.0,false,Some(tag));
+                    emote_fx_until.retain(|(t,_)|*t!=tag);
+                    emote_fx_until.push((tag,get_time()+secs as f64));
+                }
+            }
             for (slot,id) in std::mem::take(&mut runtime.replica.powers_used){
                 if slot==front.coop_slot(){let _=local_profile::update(&root,|p|{if let Some(n)=p.powers.get_mut(&id){*n=n.saturating_sub(1);}});}
             }
@@ -4454,6 +4468,7 @@ const VINE_END_FRAMES: i32 = 23;
                     necro_fx = want;
                 }
             }
+            emote_fx_until.retain(|&(tag, end)| get_time() < end || { particles.kill(tag); false });
             if menu.is_none() {
                 particles.update(get_frame_time().min(0.1) * speed as f32);
                 map_motion_clock += get_frame_time().min(0.1) * speed as f32;

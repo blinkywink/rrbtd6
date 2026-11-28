@@ -460,7 +460,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   tower as the game's Wander does, with their place and idle sounds) and Power skins (the placed traps,
   mine and crate, the Road Spikes piles, the Power towers' looks and portraits, the Powers' icons and effects) the towers' item sounds (Snowflakes' placing and upgrade sounds...) and co-op emotes (the 42 shown on
   the screen: the co-op panel's emote button lists the enabled ones, a click shows it at your spot for
-  everyone; the 10 full-screen ones aren't done) and heroes' Place & Upgrade items (their effects and sounds, the hero appearing only once the effect's reveal delay has passed, and their own placement and upgrade animations: Pat's Super Jump, Striker's Paradrop, Quincy's Spec Ops, Ezili's Glyph) change the game; the Pinata BAD's pop and the other items don't change anything in game yet. Items for a skin our heroes can't
+  everyone; the full-screen ones (Disco Ball, Rainbow, Confetti...) play their effect over the map's middle for their duration. Yeehaw shares Happy Holidays' id in the game's data, where it plays Happy Holidays, so here it isn't listed separately) and heroes' Place & Upgrade items (their effects and sounds, the hero appearing only once the effect's reveal delay has passed, and their own placement and upgrade animations: Pat's Super Jump, Striker's Paradrop, Quincy's Spec Ops, Ezili's Glyph) change the game; the Pinata BAD's pop and the other items don't change anything in game yet. Items for a skin our heroes can't
   wear (Cyber Quincy, Biker Bones...) never apply. Where two enabled skins cover
   the same bloon (an all-MOABs skin and a BAD skin), the game uses the one enabled last; here the
   one whose item id sorts last wins.

@@ -3,8 +3,9 @@ use super::*;
 const GROUP:&str="SliderPanel/SliderGroup";
 const PLAYERS:&str="SliderPanel/SliderGroup/PlayerSlider/Players";
 const SORTER:&str="SliderPanel/SliderGroup/EmoteSliderPanel/Emotics/Mask/EmoticSorter";
-/// A canvas emote (game/emotes.json): its id, Trophy Store item and how long it shows.
-struct EmoteDef{id:String,item:String,duration:f32}
+/// An emote (game/emotes.json): its id, Trophy Store item and how long it shows; a full-screen
+/// one's effect (in the world, not on the canvas).
+struct EmoteDef{id:String,item:String,duration:f32,effect:Option<String>}
 pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_json::Value,changed:Option<f64>,
     /// Trophy Store emotes (EmotesManager): the canvas emotes, the panel's state and scroll, the
     /// one each player shows (id, since) and the loaded displays / buttons (with animations).
@@ -28,7 +29,7 @@ impl CoopHud{
             }
         }
         let emotes=std::fs::read_to_string(dir.join("../../game/emotes.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).unwrap_or_default()
-            .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32})).collect();
+            .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32,effect:e["effect"].as_str().map(str::to_owned)})).collect();
         Self{tree,open:std::env::var_os("RRBTD6_COOP_PANEL").is_some(),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
             shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned()}
     }
@@ -56,8 +57,11 @@ impl CoopHud{
 }
 impl Hud{
     /// EmotesManager.ReceiveMessage: player `slot` sent emote `id`; it replaces what they showed.
-    pub fn coop_emote(&mut self,slot:u8,id:&str){
-        if (slot as usize)<4&&self.coop.emotes.iter().any(|e|e.id==id){self.coop.shown[slot as usize]=Some((id.to_owned(),get_time()));}
+    /// A full-screen emote's effect and how long it shows, for the world to play.
+    pub fn coop_emote(&mut self,slot:u8,id:&str)->Option<(String,f32)>{
+        let e=self.coop.emotes.iter().find(|e|e.id==id).filter(|_|(slot as usize)<4)?;
+        self.coop.shown[slot as usize]=Some((id.to_owned(),get_time()));
+        e.effect.clone().map(|fx|(fx,e.duration))
     }
     pub fn coop_blocks(&self,p:Vec2)->bool{self.coop.blocks(p)}
     pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,out:&mut Vec<Action>){

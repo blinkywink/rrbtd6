@@ -321,35 +321,47 @@ def export_power_skins(game, root, items, names):
 
 
 def export_emotes(game, root, items, names):
-    """The co-op emotes drawn on the UI canvas (Emote.canvasEmote; the full-screen ones are 3D scenes,
-    not done): each emote's gamespace display (ui/prefabs/Emote_<id>.json, shown by the player who
-    sent it) and its button (EmoteButton_<id>.json, the emotes panel), their animations
-    (ui/runtime/Emote_<id>.json) and sprites; game/emotes.json lists them:
-    [{"id", "item", "duration", "text"}] (text: a localisation key, or "")."""
+    """The co-op emotes: each one's button (EmoteButton_<id>.json, the emotes panel) and display.
+    A canvas emote (Emote.canvasEmote) shows its gamespace display on the UI canvas at its sender's
+    spot (ui/prefabs/Emote_<id>.json, animations ui/runtime/Emote_<id>.json, and sprites); a
+    full-screen one (fullscreenEmote: particles and animated sprites, EmotePlayerUi.ShowEmote's
+    callback (VERIFIED-DECOMP @0x180aee250) parents it to the world emote layer at its own
+    position) is exported as an effect (effects/<prefab>). game/emotes.json lists them:
+    [{"id", "item", "duration", "text"}] (text: a localisation key, or ""), with "effect" for the
+    full-screen ones. Two items sharing an id (Yeehaw is also "EmoteHappyHolidays" in the game's
+    data, where Emotes.GetEmote finds the first): only the first is listed."""
     import os
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
         if path.endswith(".prefab") and "/Emotes/" in path:
             by_name.setdefault(Path(path).stem, []).append(path)
-    emotes, dumps, runtime = [], [], []
+    emotes, dumps, runtime, seen = [], [], [], set()
     for item, changes in items.items():
         for c in changes:
             e = c["change"]
-            if c["type"] != "CoopEmote" or not e or not e.get("canvasEmote"):
+            if c["type"] != "CoopEmote" or not e or not (e.get("canvasEmote") or e.get("fullscreenEmote")) or e["id"] in seen:
                 continue
             display = [p for p in by_name.get(names.get(e["prefab"]["guidRef"], ""), []) if "/EmotesGamespace/" in p]
             button = [p for p in by_name.get(names.get(e["uiPrefab"]["guidRef"], ""), []) if "/EmotesUI/" in p]
             if not display or not button:
                 print("emote prefab not found:", e["id"], flush=True)
                 continue
-            dumps += [f"{display[0]}=Emote_{e['id']}", f"{button[0]}=EmoteButton_{e['id']}"]
-            runtime.append(f"prefab:{display[0]}=Emote_{e['id']}")
-            emotes.append({"id": e["id"], "item": item, "duration": e.get("displayDuration", 4.0),
-                           "text": e.get("textLocString", "") if e.get("textEmote") else ""})
+            seen.add(e["id"])
+            entry = {"id": e["id"], "item": item, "duration": e.get("displayDuration", 4.0),
+                     "text": e.get("textLocString", "") if e.get("textEmote") else ""}
+            dumps.append(f"{button[0]}=EmoteButton_{e['id']}")
+            if e.get("canvasEmote"):
+                dumps.insert(len(dumps) - 1, f"{display[0]}=Emote_{e['id']}")
+                runtime.append(f"prefab:{display[0]}=Emote_{e['id']}")
+            else:
+                entry["effect"] = Path(display[0]).stem
+                if not (root / "effects" / entry["effect"] / "effect.json").exists():
+                    WORK["particles"].add(display[0])
+            emotes.append(entry)
     emotes.sort(key=lambda x: x["id"])
     (root / "game/emotes.json").write_text(json.dumps(emotes, indent=1), encoding="utf-8")
-    print(len(emotes), "canvas emotes", flush=True)
+    print(len(emotes), "emotes,", sum("effect" in e for e in emotes), "full-screen", flush=True)
     if not emotes:
         return
     env = dict(os.environ, RRBTD6_UI_BUNDLES="*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle")
