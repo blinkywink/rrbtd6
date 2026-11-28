@@ -10,24 +10,38 @@ pub(crate) struct Profile {
     pub visible_stats:std::collections::BTreeMap<String,bool>,
     pub experience:u64, pub maps:Value,
     pub wins:u64,pub losses:u64,pub highest_round:usize,pub revision:u64,
-    /// Trophies to spend in the Trophy Store (DEVIATIONS.md: earned from maps and rank levels).
+    /// Trophies from before Monkey Money replaced them (moved into monkey_money once).
     pub trophies:u64,
-    /// Trophy Store items bought, by wallet id: (enabled, favourite).
+    /// Monkey Money (DEVIATIONS.md): the game's reward for each win, spent on Powers and on Monkey
+    /// Knowledge's prices; money_earned is everything ever won.
+    pub monkey_money:u64,
+    pub money_earned:u64,
+    pub money_migrated:bool,
+    /// Trophy Store items' flags, by wallet id: (enabled, favourite). Every item is owned.
     pub trophy_items:std::collections::BTreeMap<String,(bool,bool)>,
-    /// Powers bought with trophies, and how many are held.
+    /// Powers bought with Monkey Money, and how many are held.
     pub powers:std::collections::BTreeMap<String,u64>,
-    /// Monkey Knowledge bought with trophies.
+    /// Monkey Knowledge learned (a knowledge point each, from rank levels).
     pub knowledge:std::collections::BTreeSet<String>,
 }
 impl Default for Profile {
-    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default()}}
+    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default()}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
 fn load(root:&Path)->Profile {
     for file in ["local-profile.json","local-profile.backup.json"] {
         if let Ok(bytes)=std::fs::read(root.join(file)) {
-            if let Ok(profile)=serde_json::from_slice::<Profile>(&bytes){return profile;}
+            if let Ok(mut profile)=serde_json::from_slice::<Profile>(&bytes){
+                // A profile from when wins gave trophies: their Monkey Money worth, once.
+                if !profile.money_migrated {
+                    let money=(profile.trophies as f64*7.5).round() as u64;
+                    profile.monkey_money=profile.monkey_money.saturating_add(money);
+                    profile.money_earned=profile.money_earned.saturating_add(money);
+                    profile.trophies=0;profile.money_migrated=true;
+                }
+                return profile;
+            }
         }
     }
     let mut profile=Profile::default();
@@ -78,46 +92,39 @@ fn medal_mode(mode:&str)->Option<(&str,&str,&str)> {
         }
     })
 }
-/// Monkey Money in trophies: what makes a first Easy win on a beginner map 10 (DEVIATIONS.md).
-pub(crate) const MONEY_PER_TROPHY:f64=7.5;
-/// A Power's price: its Monkey Money cost in trophies, rounded up.
-pub(crate) fn power_price(cost:i64)->u64{((cost.max(0) as f64/MONEY_PER_TROPHY).ceil() as u64).max(1)}
-/// A Monkey Knowledge's price: its point (a rank level, so TROPHIES_PER_LEVEL) plus any Monkey Money.
-pub(crate) fn knowledge_price(cost:i64)->u64{TROPHIES_PER_LEVEL+(cost.max(0) as f64/MONEY_PER_TROPHY).round() as u64}
+/// A Power's price: its Monkey Money cost, as the game sells it.
+pub(crate) fn power_price(cost:i64)->u64{cost.max(0) as u64}
+/// A Monkey Knowledge's Monkey Money price (most have none; each also takes a knowledge point).
+pub(crate) fn knowledge_price(cost:i64)->u64{cost.max(0) as u64}
+/// Knowledge points to spend: one per rank level gained (the game's), less those spent.
+pub(crate) fn knowledge_points(p:&Profile)->u64{(p.experience/1000).saturating_sub(p.knowledge.len() as u64)}
 pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
-    if get(root).trophies<price{return false;}
-    update(root,|p|{p.trophies-=price;*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
+    if get(root).monkey_money<price{return false;}
+    update(root,|p|{p.monkey_money-=price;*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
 }
 pub(crate) fn buy_knowledge(root:&Path,id:&str,price:u64)->bool{
     let p=get(root);
-    if p.knowledge.contains(id)||p.trophies<price{return false;}
-    update(root,|p|{p.trophies-=price;p.knowledge.insert(id.to_owned());}).is_ok()
+    if p.knowledge.contains(id)||knowledge_points(&p)==0||p.monkey_money<price{return false;}
+    update(root,|p|{p.monkey_money-=price;p.knowledge.insert(id.to_owned());}).is_ok()
 }
-/// Our trophy reward for a win (DEVIATIONS.md): the game's Monkey Money for the difficulty and
-/// mode (MapInfoManager's 75 / 125 / 200, 300 for Impoppable and CHIMPS) times the map tier + 1
-/// (beginner 0 .. expert 3), a fifth on a replay, divided by 7.5: 10 for a beginner map on Easy.
-pub(crate) fn trophy_reward(p:&Profile,map:&str,mode:&str,coop:bool,tier:usize)->u64{
+/// The Monkey Money for a win: the game's for the difficulty and mode (MapInfoManager's 75 / 125 /
+/// 200, 300 for Impoppable and CHIMPS) times the map tier + 1 (beginner 0 .. expert 3), a fifth on a
+/// replay.
+pub(crate) fn money_reward(p:&Profile,map:&str,mode:&str,coop:bool,tier:usize)->u64{
     let Some((difficulty,variant,_))=medal_mode(mode) else{return 0};
     let base=match (difficulty,variant){("Hard","Impoppable"|"Clicks")=>300.0,("Hard",_)=>200.0,("Medium",_)=>125.0,_=>75.0};
     let packed=p.maps[map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][variant].as_u64().unwrap_or(0);
     let first=((packed>>20)&65535)+((packed>>36)&65535)==0;
-    let money=base*(tier.min(3)+1) as f64/if first{1.0}else{5.0};
-    (money/MONEY_PER_TROPHY).round() as u64
+    (base*(tier.min(3)+1) as f64/if first{1.0}else{5.0}).round() as u64
 }
-/// Trophies for each rank level gained (DEVIATIONS.md).
-pub(crate) const TROPHIES_PER_LEVEL:u64=10;
-/// Adds rank XP, with TROPHIES_PER_LEVEL for every level it crosses (a level is 1000 XP).
+/// Adds Monkey Money won (and to the lifetime total).
+pub(crate) fn add_money(p:&mut Profile,money:u64){
+    p.monkey_money=p.monkey_money.saturating_add(money);
+    p.money_earned=p.money_earned.saturating_add(money);
+}
+/// Adds rank XP (a level is 1000 XP; each level gained is a knowledge point).
 pub(crate) fn add_experience(p:&mut Profile,xp:u64){
-    let before=p.experience/1000;
     p.experience=p.experience.saturating_add(xp);
-    p.trophies=p.trophies.saturating_add((p.experience/1000-before)*TROPHIES_PER_LEVEL);
-}
-/// Buys Trophy Store item `id` for `price` trophies (enabled, as a purchase is); false when it's
-/// owned already or not affordable.
-pub(crate) fn buy_trophy_item(root:&Path,id:&str,price:u64)->bool{
-    let p=get(root);
-    if p.trophy_items.contains_key(id)||p.trophies<price{return false;}
-    update(root,|p|{p.trophies-=price;p.trophy_items.insert(id.to_owned(),(true,false));disable_exclusive(root,p,id);}).is_ok()
 }
 /// The enabled Trophy Store items' ids, in profile order. The same shared list until the profile
 /// changes (Profile.revision), so per-frame callers compare it by pointer.
@@ -130,9 +137,9 @@ pub(crate) fn enabled_trophy_items(root:&Path)->std::sync::Arc<Vec<String>>{
     *cache=Some((profile.revision,ids.clone()));
     ids
 }
-/// Sets an owned item's enabled / favourite flags.
+/// Sets an item's enabled / favourite flags (every item is owned).
 pub(crate) fn set_trophy_item(root:&Path,id:&str,enabled:Option<bool>,favourite:Option<bool>){
-    let _=update(root,|p|{if let Some(o)=p.trophy_items.get_mut(id){
+    let _=update(root,|p|{{let o=p.trophy_items.entry(id.to_owned()).or_insert((false,false));
         if let Some(e)=enabled{o.0=e;}if let Some(f)=favourite{o.1=f;}
         if enabled==Some(true){disable_exclusive(root,p,id);}
     }});
@@ -171,9 +178,10 @@ pub(crate) fn preview(root:&Path)->Value {
         .map(|t|t["raw"]["walletIdOverride"].as_str().filter(|s|!s.is_empty()).or(t["id"].as_str()).unwrap_or("").to_owned()).collect());
     v["trophyOwnership"]=order.iter().map(|id|{
         let own=p.trophy_items.get(id);
-        json!({"owned":own.is_some(),"enabled":own.is_some_and(|o|o.0),"favorite":own.is_some_and(|o|o.1),"canEnable":true})
+        // Every item is owned (DEVIATIONS.md).
+        json!({"owned":true,"enabled":own.is_some_and(|o|o.0),"favorite":own.is_some_and(|o|o.1),"canEnable":true})
     }).collect();
-    v["profile"]["trophyStorePurchasedItems"]=p.trophy_items.keys().map(|id|(id.clone(),json!(true))).collect::<serde_json::Map<_,_>>().into();
+    v["profile"]["trophyStorePurchasedItems"]=order.iter().filter(|id|!id.is_empty()).map(|id|(id.clone(),json!(true))).collect::<serde_json::Map<_,_>>().into();
     v
 }
 
@@ -194,7 +202,7 @@ fn preview_of(p:Profile)->Value {
     let level=1+p.experience/1000;
     json!({"schema":1,"localProfile":true,"readOnly":true,"uploadsEnabled":false,
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
-        "profile":{"rank":level,"veteranRank":0,"monkeyMoney":0,"trophies":p.trophies,"knowledgePoints":0,
+        "profile":{"rank":level,"veteranRank":0,"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,"knowledgePoints":knowledge_points(&p),
             "acquiredKnowledge":p.knowledge,
             "powersData":p.powers.iter().map(|(id,n)|(id.clone(),json!({"quantity":n,"isNew":false}))).collect::<serde_json::Map<_,_>>(),
             "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":p.highest_round,
@@ -206,12 +214,23 @@ fn preview_of(p:Profile)->Value {
 
 #[cfg(test)] mod tests {
     use super::*;
-    #[test] fn prices_are_in_trophies(){
-        assert_eq!(power_price(375),50);
-        assert_eq!(power_price(100),14);
-        assert_eq!(power_price(1),1);
-        assert_eq!(knowledge_price(0),10);
-        assert_eq!(knowledge_price(750),110);
+    #[test] fn prices_are_the_games_monkey_money(){
+        assert_eq!(power_price(375),375);
+        assert_eq!(power_price(-5),0);
+        assert_eq!(knowledge_price(0),0);
+        assert_eq!(knowledge_price(750),750);
+        let mut p=Profile::default();p.experience=3500;p.knowledge.insert("A".into());
+        assert_eq!(knowledge_points(&p),2);
+    }
+    #[test] fn trophies_from_before_become_their_monkey_money_once(){
+        let root=std::env::temp_dir().join(format!("rrbtd6-money-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("local-profile.json"),r#"{"trophies":10}"#).unwrap();
+        let p=load(&root);
+        assert_eq!((p.trophies,p.monkey_money,p.money_earned,p.money_migrated),(0,75,75,true));
+        save(&root,&p).unwrap();
+        assert_eq!(load(&root).monkey_money,75);
+        let _=std::fs::remove_dir_all(&root);
     }
     #[test] fn old_profiles_load_with_nothing_bought(){
         let p:Profile=serde_json::from_str(r#"{"trophies":5}"#).unwrap();
@@ -220,11 +239,11 @@ fn preview_of(p:Profile)->Value {
     }
     #[test] fn bought_things_reach_the_screens(){
         let mut p=Profile::default();
-        p.powers.insert("MoabMine".into(),2);p.knowledge.insert("MoreCash".into());p.trophies=9;
+        p.powers.insert("MoabMine".into(),2);p.knowledge.insert("MoreCash".into());p.monkey_money=9;
         let v=preview_of(p);
         assert_eq!(v["profile"]["powersData"]["MoabMine"]["quantity"],2);
         assert_eq!(v["profile"]["acquiredKnowledge"][0],"MoreCash");
-        assert_eq!(v["profile"]["trophies"],9);
+        assert_eq!(v["profile"]["monkeyMoney"],9);
     }
     #[test] fn invalid_names_do_not_touch_the_profile(){
         for name in ["", "   ", "bad\nname", "1234567890123456789012345"]{assert!(rename(Path::new("unused-profile-path"),name).is_err());}

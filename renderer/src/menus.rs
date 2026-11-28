@@ -589,7 +589,7 @@ impl Menus {
             trophy_reward: 0,
             trophy_loot: Node::load(&dir.join("SmallBaseLootItem.json")).map(|mut n| {
                 n.name = "TrophyReward".into();
-                n.set_sprite("Icon", Some("TrophyIcon"));
+                n.set_sprite("Icon", Some("BloonjaminsIcon"));
                 for p in ["AddOne", "Bonus", "LimitedTime"] { n.set_active(p, false); }
                 n
             }),
@@ -829,7 +829,7 @@ impl Hud {
         n.set_active(&format!("{VICTORY}/Container/MonkeyTeamsContainer"), false);
         n.set_active(&format!("{VICTORY}/Container/GoldenBloonContainer"), false);
         if won {
-            // Our trophies in VictoryScreen's rewards (LootPanel), in place of Monkey Money.
+            // The win's Monkey Money in VictoryScreen's rewards (LootPanel).
             let reward = self.menus.trophy_reward;
             if let (Some(template), Some(panel)) = (&self.menus.trophy_loot, n.find_mut(&format!("{VICTORY}/Container/Background/Rewards/LootPanel"))) {
                 panel.children.retain(|c| c.name != "TrophyReward");
@@ -909,9 +909,7 @@ impl Hud {
             n.set_text(&format!("{DEFEAT}/Container/RegularObject/DiedRoundTxt"), &format!("Round {round}"));
             let index = round - 1;
             let cost = match index { 0..=20 => 100, 21..=40 => 200, 41..=60 => 300, 61..=80 => 400, _ => 500 };
-            // In trophies (DEVIATIONS.md).
-            n.set_text(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &crate::local_profile::power_price(cost).to_string());
-            n.set_sprite(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/Icon"), Some("TrophyIcon"));
+            n.set_text(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &cost.to_string());
             // Single player (summary data not matchWon): AnimationIndex 2, title GetText("Defeat").
             n.set_text(&format!("{DEFEAT}/TitleImage/TitleText"), &text("Defeat"));
             // Bloons Leaked: a bloonCauseDeathDisplayPrefab per cause-of-defeat entry in the

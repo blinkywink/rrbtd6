@@ -119,7 +119,8 @@ pub fn bind(root: &Path, node: &mut Node) {
                     let value=if source.is_empty(){0.0}else{data[section][source].as_f64().unwrap_or(0.0)};
                     let mut row=template.clone();row.name=format!("AccountStat_{key}");row.active=true;
                     let loc_key=format!("PlayerStats{stat}");
-                    row.set_text("Name",loc.get(&loc_key).map_or(loc_key.as_str(),String::as_str));row.set_text("Value",&number(value));
+                    let name=if key=="lifetimeTrophies"{"Lifetime Monkey Money"}else{loc.get(&loc_key).map_or(loc_key.as_str(),String::as_str)};
+                    row.set_text("Name",name);row.set_text("Value",&number(value));
                     row.set_active("Toggle/Tick",data["visibleStats"][key]==true);
                     list.children.push(row);
                 }
@@ -153,15 +154,15 @@ pub fn bind(root: &Path, node: &mut Node) {
     }
     const PLAYER: &str = "MainMenuCanvas/MainMenu/PlayerInfo";
     const TROPHY_BASE:&str="Canvas/TrophyStoreScreen/Container";
-    if let Some(quantity)=data["profile"]["trophies"].as_f64(){node.set_text(&format!("{TROPHY_BASE}/TrophiesEarned/TrophiesQtyTxt"),&number(quantity));}
+    // No trophies to show: every item is owned (DEVIATIONS.md).
+    node.set_active(&format!("{TROPHY_BASE}/TrophiesEarned"),false);
     node.set_active("MainMenuCanvas/MainMenu/BottomButtonGroup/Knowledge/KnowledgeAnim/Button/MKindicator",data["profile"]["knowledgeDisabled"]==true);
     node.set_active("Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/BtnOn",data["profile"]["knowledgeDisabled"]!=true);
     if let (Some(owned),Some(total))=(data["heroCollection"]["owned"].as_u64(),data["heroCollection"]["total"].as_u64()) {
         if total>0 {node.set_text("Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount",&format!("{owned}/{total}"));}
     }
-    // The balance is trophies, in Monkey Money's slot (DEVIATIONS.md). CommonForegroundScreen.Update:
-    // knowledge as N0.
-    for (path,key,prefix) in [("Canvas/ForegroundScreen/CashInfo/Layout/CashInfo/Text","trophies",""),
+    // The balance: Monkey Money. CommonForegroundScreen.Update: knowledge as N0.
+    for (path,key,prefix) in [("Canvas/ForegroundScreen/CashInfo/Layout/CashInfo/Text","monkeyMoney",""),
         ("Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt","knowledgePoints","")] {
         if let Some(value)=data["profile"][key].as_f64(){node.set_text(path,&format!("{prefix}{}",number(value)));}
     }
@@ -381,9 +382,9 @@ pub(super) fn difficulty_reward(map:&str,tier:u32,difficulty:&str,coop:bool)->(u
     modes.iter().map(|(mode,amount)|{
         let packed=data.map(|d|d["profile"]["mapInfo"]["maps"][map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][mode].as_u64().unwrap_or(0)).unwrap_or(0);
         let first=((packed>>20)&65535)+((packed>>36)&65535)==0;
-        // As local_profile::trophy_reward.
+        // As local_profile::money_reward.
         let money=f64::from(amount*(tier.min(3)+1))/if first{1.0}else{5.0};
-        ((money/crate::local_profile::MONEY_PER_TROPHY).round() as u32,first)
+        (money.round() as u32,first)
     }).max().unwrap_or((0,false))
 }
 
@@ -407,7 +408,8 @@ const OVERALL_STATS:[(&str,&str,&str,&str);34]=[
     ("totalPowersActivated","PowersUsed","stats","totalPowersActivated"),("instaMonkeysUsed","InstaMonkeysUsed","stats","instaMonkeysUsed"),
     ("dailysOpened","DailysOpened","",""),("challengesCompleted","ChallengesCompleted","",""),
     ("totalCompletedOdysseys","OdysseysCompleted","profile","totalCompletedOdysseys"),
-    ("lifetimeTrophies","LifetimeTrophies","profile","lifetimeTrophies"),("necroBloons","NecroBloons","",""),
+    // Wins pay Monkey Money, not trophies: this row is everything ever won (DEVIATIONS.md).
+    ("lifetimeTrophies","LifetimeTrophies","profile","lifetimeMonkeyMoney"),("necroBloons","NecroBloons","",""),
     ("transformingTonics","TransformingTonics","",""),("bossesPopped","BossesPopped","stats","bossesPopped"),
     ("damageDoneToBosses","DamageDoneToBosses","stats","damageDoneToBosses"),("monkeysUpgraded","MonkeysUpgraded","",""),
 ];

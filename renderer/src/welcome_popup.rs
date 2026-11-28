@@ -1,6 +1,6 @@
 //! Not in BTD6 (see DEVIATIONS.md): the first time the game is ever opened, the home screen
 //! shows a CommonPopup welcoming the player and explaining that everything is owned and maps
-//! earn trophies. settings.json "welcome_seen" remembers it was closed; RRBTD6_WELCOME shows it
+//! earn Monkey Money for Powers. settings.json "welcome_seen" remembers it was closed; RRBTD6_WELCOME shows it
 //! again (screenshots).
 
 use crate::uitree::{block_input, draw_tree, Ctx, Node, R};
@@ -11,8 +11,8 @@ const LAYOUT: &str = "AnimatedObject/Layout";
 /// Popup.TransitionAnim.Scale: seconds the popup takes to scale in (as the support popup).
 const OPEN_SECS: f64 = 0.25;
 const TITLE: &str = "Welcome to RUSTTD6!";
-const BODY: &str = "In RUSTTD6, you own everything! There are no tower unlocks or Monkey Money. \
-However, when you complete maps, you get trophies to buy the cosmetic items.";
+const BODY: &str = "In RUSTTD6, you own everything! Every tower, upgrade and Trophy Store item is \
+yours. Completing maps earns Monkey Money, which you can spend on Powers.";
 const BUTTON: &str = "Let's Go!";
 
 pub struct WelcomePopup {

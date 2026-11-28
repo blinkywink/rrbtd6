@@ -4965,12 +4965,12 @@ const VINE_END_FRAMES: i32 = 23;
                     let mode=game.mode_name.clone();let coop=coop_runtime.is_some();
                     let canonical_map=local_profile::map_id(&root,&map_key);
                     let eligible=true; // Daily challenges are removed (DEVIATIONS.md 10).
-                    // Trophies for the win (DEVIATIONS.md), shown on the victory screen.
+                    // Monkey Money for the win (the game's amount), shown on the victory screen.
                     let tier=game.map_difficulty.unwrap_or(0);
-                    let reward=if won{local_profile::trophy_reward(&local_profile::get(&root),&canonical_map,&mode,coop,tier)}else{0};
+                    let reward=if won{local_profile::money_reward(&local_profile::get(&root),&canonical_map,&mode,coop,tier)}else{0};
                     h.menus.trophy_reward=reward;
                     std::thread::spawn(move||{if local_profile::update(&profile_root,|p|{
-                        if eligible && won {p.trophies=p.trophies.saturating_add(reward);}
+                        if eligible && won {local_profile::add_money(p,reward);}
                         if eligible {local_profile::record_result(p,&canonical_map,&mode,coop,won,completed_round);}
                         else {p.highest_round=p.highest_round.max(completed_round);}
                     }).is_ok(){frontend::account_preview::refresh_local(&profile_root);}});

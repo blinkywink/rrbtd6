@@ -84,13 +84,8 @@ impl Browser {
         }
     }
     /// A Trophy Store cosmetic the player hasn't bought (PopulateAvatarItem's TrophyStoreCost):
-    /// its price; None when it can be equipped (owned, or not a store item).
-    fn locked(&self,banners:usize,index:usize)->Option<i64>{
-        let category=if banners==1{"banners"}else{"avatars"};
-        let id=self.catalog[category][index]["trophyStoreId"].as_str().filter(|s|!s.is_empty())?;
-        if crate::local_profile::get(&self.root).trophy_items.contains_key(id){return None;}
-        Some(super::menu_pages::cached_trophy_prices(&self.root).get(id).copied().unwrap_or(50))
-    }
+    /// never here, as every Trophy Store item is owned (DEVIATIONS.md).
+    fn locked(&self,_banners:usize,_index:usize)->Option<i64>{None}
     fn refresh_cards(&self,node:&mut Node){
         let locks:Vec<Vec<Option<i64>>>=[("avatars",0),("banners",1)].iter().map(|(category,i)|
             (0..self.catalog[*category].as_array().map_or(0,|a|a.len())).map(|j|self.locked(*i,j)).collect()).collect();

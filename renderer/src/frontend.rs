@@ -1744,7 +1744,6 @@ impl Hud {
                             for (group,on) in [("LargeAmount",first),("SmallAmount",!first)]{
                                 m.set_active(&format!("{base}/MMRewardsDifficultyScreen/{group}"),on);
                                 m.set_text(&format!("{base}/MMRewardsDifficultyScreen/{group}/CashReward"),&amount.to_string());
-                                m.set_sprite(&format!("{base}/MMRewardsDifficultyScreen/{group}/CashImage"),Some("TrophyIcon"));
                             }
                         }
                     }
@@ -2049,9 +2048,8 @@ impl Hud {
             }
             if let Screen::Menu(page) = fe.screen {
                 let buttons: &[&str] = match page {
-                    MenuPage::Powers => &["Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/SideInfo/Info/AddButton",
-                        "Canvas/PowersSelectScreen/SafeArea/IapPackButton"],
-                    MenuPage::TrophyStore => &["Canvas/TrophyStoreScreen/Container/BottomInfo/AddButton"],
+                    // (The Powers' own buy button spends Monkey Money; Trophy Store items are owned.)
+                    MenuPage::Powers => &["Canvas/PowersSelectScreen/SafeArea/IapPackButton"],
                     _ => &[],
                 };
                 purchase |= buttons.iter().any(|p| m_click(fe.pages.get(&page).map(|m| &m.node), p));
@@ -2106,8 +2104,8 @@ impl Hud {
             // the same currency / hero controls on every page. Friends and (Social Season) Perks
             // are removed (DEVIATIONS.md), so their buttons stay hidden.
             if let (Some(panel), Some(fore)) = (n.common_panel(), fe.fore.as_mut()) {
-                // The balance is trophies, also where the game shows knowledge points, which we
-                // don't have: Knowledge costs trophies. Nothing to buy with money (DEVIATIONS.md).
+                // The balance is Monkey Money, also where the game shows knowledge points (spent
+                // in the Knowledge screen itself). No buying more with real money (DEVIATIONS.md).
                 for (path,on) in [("CashInfo",panel.money||panel.knowledge),("CashInfo/MoreBtn",false),
                     ("Knowledge",false),("Knowledge/MorePointsBtn",false),
                     ("Back",panel.back),("ChangeHeroButton",panel.change_hero),("Friends",false),
@@ -2115,7 +2113,6 @@ impl Hud {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
-                fore.set_sprite(&format!("{FORE}/CashInfo/Layout/CashInfo/Icon"),Some("TrophyIcon"));
                 // Our Advanced screen is titled "Advanced Options", not "Accessibility and Advanced Options".
                 let heading=if panel.heading=="AccessibilityAdvancedOptions"{"Advanced Options"}else{self.menus.loc.get(&panel.heading).map(String::as_str).unwrap_or(&panel.heading)};
                 fore.set_text(&format!("{FORE}/Heading/Title"),heading);

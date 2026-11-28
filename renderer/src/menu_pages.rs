@@ -357,7 +357,7 @@ impl Page {
         apply_animation(node,&browser.pulse,"CircleVfxAnimation","pulse",Some((now%1.0) as f32));
     }
 
-    /// The panel's button: the selected Knowledge for trophies.
+    /// The panel's button: the selected Knowledge for a knowledge point (and any Monkey Money).
     fn buy_selected_knowledge(&mut self,pointer:Vec2)->bool {
         let Some(browser)=&self.knowledge else {return false};
         let Some(i)=browser.selected.filter(|&i|browser.states[i]==1) else {return false};
@@ -371,7 +371,7 @@ impl Page {
         true
     }
 
-    /// The side panel's button: one of the selected Power for trophies.
+    /// The side panel's button: one of the selected Power for its Monkey Money.
     fn buy_selected_power(&mut self,pointer:Vec2)->bool {
         let Some(browser)=&self.powers else {return false};
         let selected=browser.selected;
@@ -431,8 +431,7 @@ impl Page {
             let data=account.as_ref().and_then(|a|a.data.get(id)).copied();
             // SkuSettings.CanShowPower; offline there is no store, so IsPowerIapInStore is false.
             let store=item["store"].as_str().unwrap_or("");
-            // Store-only powers have no Monkey Money cost: 50 trophies, as the Trophy Store's
-            // unpriced items (DEVIATIONS.md).
+            // Store-only powers have no Monkey Money cost: 375 here (DEVIATIONS.md).
             if cost==0 && !store.is_empty() {cost=375;}
             let shown=item["hidden"]!=true
                 && (cost>0 || store.is_empty() || data.is_some());
@@ -501,7 +500,6 @@ impl Page {
         self.node.set_text(&format!("{info}/Title"),item["title"].as_str().unwrap_or(""));
         self.node.set_text(&format!("{info}/Description"),item["description"].as_str().unwrap_or(""));
         self.node.set_text(&format!("{info}/AddButton/CostContainer/TextCount"),&super::account_preview::number(crate::local_profile::power_price(cost) as f64));
-        self.node.set_sprite(&format!("{info}/AddButton/CostContainer/Image"),Some("TrophyIcon"));
         self.node.set_active(&format!("{info}/AddButton/CostContainer"),cost>0);
         self.node.set_active(&format!("{info}/AddButton"),cost>0);
         self.node.set_active(&format!("{info}/IapStoreButton"),false);
@@ -611,7 +609,8 @@ impl Page {
                 // TrophyStoreItem.get_Id: walletIdOverride when set.
                 let id=raw["walletIdOverride"].as_str().filter(|s|!s.is_empty()).map(str::to_owned).unwrap_or(original.clone());
                 let has=|set:&std::collections::HashSet<String>|set.contains(&id)||set.contains(&original);
-                let [purchased,enabled,favorite,can_enable]=rows.get(i).copied().unwrap_or([false,false,false,true]);
+                // Every item is owned (DEVIATIONS.md).
+                let [_,enabled,favorite,can_enable]=rows.get(i).copied().unwrap_or([true,false,false,true]);let purchased=true;
                 // Nothing is limited-time here (DEVIATIONS.md): no countdown, and every item shows.
                 let _=&limited;let limited_end:Option<u64>=None;
                 // Prices: the live bank's, else the cached one (online/events.json), else 50.
@@ -755,16 +754,14 @@ impl Page {
                     return;
                 }
             }
-            // Buying (our trophies, DEVIATIONS.md) and the owned item's Enable / Favourite ticks.
+            // The item's Enable / Favourite ticks (every item is owned, DEVIATIONS.md).
             if let Some(index)=self.trophy_selected {
                 let card=self.trophy.as_ref().and_then(|t|t.cards.get(index)).cloned();
                 let root=self.trophy.as_ref().map(|t|t.root.clone());
                 let hit=|n:&Node,p:&str|n.find(p).is_some_and(|x|x.active)&&n.rect(p).is_some_and(|r|r.contains(pointer));
                 let bottom=format!("{TROPHY_BASE}/BottomInfo");
                 if let (Some(card),Some(root))=(card,root) {
-                    let changed=if !card.purchased&&hit(&self.node,&format!("{bottom}/AddButton")) {
-                        crate::local_profile::buy_trophy_item(&root,&card.id,card.price.max(0) as u64)
-                    } else if card.purchased&&hit(&self.node,&format!("{bottom}/PurchasedGroup/EnableCheck")) {
+                    let changed=if card.purchased&&hit(&self.node,&format!("{bottom}/PurchasedGroup/EnableCheck")) {
                         crate::local_profile::set_trophy_item(&root,&card.id,Some(!card.enabled),None);true
                     } else if card.purchased&&hit(&self.node,&format!("{bottom}/PurchasedGroup/FavouriteCheck")) {
                         crate::local_profile::set_trophy_item(&root,&card.id,None,Some(!card.favorite));true
@@ -989,7 +986,6 @@ impl MenuPage {
                 }
             }
             Self::KnowledgeTree => {
-                knowledge_lines_in_trophies(&mut node);
                 node.set_active(KNOWLEDGE_PANEL,false);
                 node.set_active("Canvas/KnowledgeSkillTree/JewelBar",false);
             }
@@ -1172,18 +1168,8 @@ fn knowledge_state(browser:&KnowledgeBrowser,i:usize)->u8 {
     if browser.disabled.contains(id) {return 4;}
     let prerequisites=item["prerequisites"].as_array().into_iter().flatten().all(|p|p.as_str().is_some_and(|p|knowledge_learnt(browser,p)));
     let invested=knowledge_category_learnt(browser,&item["category"])>=item["required"].as_i64().unwrap_or(0);
-    // Bought with trophies, not points (DEVIATIONS.md).
+    // Learnable when its prerequisites are; the point (and any price) is checked on buying.
     if prerequisites&&invested {1} else {2}
-}
-
-/// The tree's level lines (MMTxt*) show a tier's Monkey Money cost: its price in trophies instead.
-fn knowledge_lines_in_trophies(n:&mut Node) {
-    if n.name.starts_with("MMTxt") {
-        n.set_sprite("MM",Some("TrophyIcon"));
-        let cost=n.find("CostTxt").and_then(|c|c.txt.as_ref()).and_then(|t|t.text.replace(',',"").parse::<i64>().ok());
-        if let Some(cost)=cost {n.set_text("CostTxt",&crate::local_profile::knowledge_price(cost).to_string());}
-    }
-    for child in &mut n.children {knowledge_lines_in_trophies(child);}
 }
 
 /// KnowledgeSkillBtn.SetSelected: the selected glow, and the pulse only while available and not selected.
@@ -1214,9 +1200,10 @@ fn fill_knowledge_panel(node:&mut Node,browser:&KnowledgeBrowser,i:usize) {
     let cost=item["cost"].as_i64().unwrap_or(0);
     if state==1 {
         let button=format!("{panel}/LayoutGroup/AddPointButton");
-        node.set_active(&format!("{button}/MonkeyMoney"),false);
-        node.set_sprite(&format!("{button}/MKIcon"),Some("TrophyIcon"));
-        node.set_text(&format!("{button}/AddPointTxt"),&crate::local_profile::knowledge_price(cost).to_string());
+        // A knowledge point, plus the Monkey Money price where it has one.
+        node.set_text(&format!("{button}/AddPointTxt"),"1");
+        node.set_active(&format!("{button}/MonkeyMoney"),cost>0);
+        node.set_text(&format!("{button}/MonkeyMoney/TextCount"),&crate::local_profile::knowledge_price(cost).to_string());
     }
     // KnowledgeHelper.IsKnowledgePurchasableReason: missing prerequisites, then investment.
     let reason=if state==2 {

@@ -422,8 +422,8 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## First-run welcome popup (2026-10-31)
 
 - The first time the game is ever opened, the home screen shows a popup (the game's CommonPopup):
-  **Welcome to RUSTTD6!** "In RUSTTD6, you own everything! There are no tower unlocks or Monkey
-  Money. However, when you complete maps, you get trophies to buy the cosmetic items." with one
+  **Welcome to RUSTTD6!** "In RUSTTD6, you own everything! Every tower, upgrade and Trophy Store
+  item is yours. Completing maps earns Monkey Money, which you can spend on Powers." with one
   **Let's Go!** button. settings.json `welcome_seen` remembers it was closed.
 
 ## Owned upgrade description: hold, then release (2026-11-01)
@@ -432,17 +432,23 @@ claimed from the single final capture (concurrent asset work affects timings).
   description in that path's info popup after 0.2 s; releasing the mouse hides it. Those icons have
   no press animation. (The game shows it after hovering 0.2 s and hides it when the pointer leaves.)
 
-## Trophies instead of Monkey Money (2026-10-31)
+## Monkey Money, and everything owned (2026-11-28)
 
-- Winning a map gives **trophies** (there is no Monkey Money): the game's Monkey Money reward for the
-  difficulty and mode (75 Easy, 125 Medium, 200 Hard, 300 Impoppable / CHIMPS) times the map tier
-  + 1 (beginner to expert), a fifth on replays, divided by 7.5. A first Easy win on a beginner map
-  gives 10. The victory screen shows them in its rewards with the trophy icon.
-- Each rank level gained gives 10 trophies.
-- The Trophy Store sells every item, all always available: nothing is hidden, nothing says Limited
-  Time, and quest / Nexus items can be bought too. Prices are the cached store's (50 where it has
-  none). Bought items are enabled and can be toggled and favourited; enabling one turns off the
-  others of its kind, as the game does. So far MOAB-class bloon skins (the bloons drawn), the
+- Winning a map gives the game's **Monkey Money** for it: 75 Easy, 125 Medium, 200 Hard, 300
+  Impoppable / CHIMPS, times the map tier + 1 (beginner to expert), a fifth on replays. The victory
+  screen shows it in its rewards and the difficulty screen shows each difficulty's. There are no
+  trophies; trophies from before became Monkey Money (7.5 each) once.
+- The balance at the top of the menus is Monkey Money, which builds up; the profile's "Lifetime
+  Monkey Money" stat (in Lifetime Trophies' row) is everything ever won.
+- Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
+  for real money) and on Monkey Knowledge's Monkey Money prices. Each rank level gives a knowledge
+  point, as in the game. Bought Powers can't be used in a game yet, and Knowledge doesn't change
+  anything in game yet.
+- No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
+  the support popup (only the real-money shop's packs did).
+- Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,
+  there are no prices or trophy count, and quest / Nexus items are owned too. Items start off and
+  can be enabled and favourited; enabling one turns off the others of its kind, as the game does. So far MOAB-class bloon skins (the bloons drawn), the
   all-bloons pop effects (each pop's effect and, for the items that have them, its sounds), bloon decals (hats, beards... drawn on the bloons
   like the glue and ice overlays) the Monkey Village flags (beside each Village, placed by its
   tiers as the game places them) and the placement / upgrade effects (all monkeys' Bats, Ghosts...,
@@ -457,12 +463,6 @@ claimed from the single final capture (concurrent asset work affects timings).
   one whose item id sorts last wins.
 - Monkey Teams isn't in this game: the victory screen never shows its card.
 - Golden bloons aren't in this game: none spawn, and the victory screen never shows the golden bloon.
-- The balance at the top of the menus is trophies, in Monkey Money's place, and the difficulty screen
-  shows its rewards in trophies. There are no Monkey Knowledge points.
-- Powers cost their Monkey Money price divided by 7.5, rounded up; ones the game only sells for real
-  money cost 50. Monkey Knowledge costs 10 trophies (a rank level's worth, what a point was), plus any
-  Monkey Money price divided by 7.5. Bought Powers can't be used in a game yet, and Knowledge doesn't
-  change anything in game yet.
 
 ## Co-op lobby player info (2026-10-31)
 
@@ -470,8 +470,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   protocol version is now 9). Their info button opens a small popup with their name, rank, hero,
   avatar and banner, rather than the game's full profile screen (other players' stats aren't
   shared).
-- Trophy Store avatars and banners must be bought before they can be equipped; unbought ones show
-  their price in the picker, as the game does.
+- Trophy Store avatars and banners are owned like every Trophy Store item, so the picker never
+  shows a price.
 
 ## Memory failsafe (2026-11-01)
 
