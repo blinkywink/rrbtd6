@@ -432,13 +432,22 @@ impl Game {
         }
     }
 
+    /// The tower is in Map.areaTowers of `area`: the area it was made on (`Game::area_of`), else the
+    /// first holding its centre now.
+    fn on_area(&self, t: usize, area: i64) -> bool {
+        match self.area_of.get(&self.towers[t].id) {
+            Some(&a) => a == area,
+            None => self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(self.towers[t].pos, ar)).is_some_and(|ar| ar.id == area),
+        }
+    }
+
     /// Tower.UpdateThrowCache for the towers on `area` (Map.RotateArea's updateThrowCache, the
     /// spin's last frame): each TrackTargetSupplier's ThrowCacheUpdated (@0x180e09ec0) sets
     /// generatePoints, so its next Process remakes and reshuffles its points (recording
     /// map_geared_spike_204_r40: a 10-point shuffle at the end of each turn of the gear).
     fn logic_throw_cache(&mut self, area: i64) {
         let on: Vec<usize> = (0..self.towers.len())
-            .filter(|&t| self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(self.towers[t].pos, ar)).is_some_and(|ar| ar.id == area))
+            .filter(|&t| self.on_area(t, area))
             .collect();
         for t in on {
             self.towers[t].on_the_move = false;
@@ -467,7 +476,7 @@ impl Game {
                 // Sentries on the gear turn with it.)
                 .filter(|_| towers)
                 // (The clone's base land, id 0, is first in its list; the game's BaseArea is last.)
-                .filter(|&t| self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(self.towers[t].pos, ar)).is_some_and(|ar| ar.id == area))
+                .filter(|&t| self.on_area(t, area))
                 .collect();
             for ar in self.areas.iter_mut().chain(self.logic.pool.iter_mut()).filter(|ar| ar.id == area) {
                 ar.points = ar.points.iter().map(|&p| turn(p)).collect();

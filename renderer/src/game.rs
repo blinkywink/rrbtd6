@@ -4822,6 +4822,9 @@ pub struct Game {
     /// TargetSelectedPointOrDefault.lastSwapAt / ToggleFocusStance.lastSwapAt per tower
     /// (Simulation time; 0 at Initialise).
     pub point_swaps: HashMap<u64, i64>,
+    /// Tower.AreaPlacedOn as Map.areaTowers lists it: the area the tower was made on (the first
+    /// holding its centre then), which Map.RotateArea turns it with.
+    pub area_of: HashMap<u64, i64>,
     /// Map.GetTrackEndPoints' paths (see `prep_paths` in Game::new) and their
     /// GetEndDistanceExcludeInvulnerable: SingleEmissionAtTrackExit and PreGamePrep place there.
     /// Empty in Reverse mode (the old rule: every track's leak).
@@ -7724,6 +7727,7 @@ impl Game {
             fan_leaders: Vec::new(),
             pet_moves: HashMap::new(),
             point_swaps: HashMap::new(),
+            area_of: HashMap::new(),
             track_end_pts: Vec::new().into(),
             sacrifices: Vec::new(),
             place_fx: Vec::new(),
@@ -10679,6 +10683,7 @@ impl Game {
         if placed {
             if let Some(t) = self.towers.iter().rposition(|t| t.sub.is_none() && t.id >= id0) {
                 let id = self.towers[t].id;
+                self.register_area(t);
                 self.logic_placed_on_caught_area(id);
             }
         }
@@ -14372,7 +14377,17 @@ impl Game {
         }
         self.init_air(n);
         self.drone_spawn(n);
+        self.register_area(n);
         self.sound(&place, None);
+    }
+
+    /// Tower.AreaPlacedOn at creation: Map.RotateArea turns the towers in its areaTowers, not
+    /// whatever stands on the area now.
+    fn register_area(&mut self, t: usize) {
+        let pos = self.towers[t].pos;
+        if let Some(a) = self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(pos, ar)).map(|ar| ar.id) {
+            self.area_of.insert(self.towers[t].id, a);
+        }
     }
 
     /// DroneSupport.SpawnDrones (VERIFIED-DECOMP @0x180d1f750) for the drone just made (`n`): at
@@ -33946,7 +33961,7 @@ mod tests {
             }
             if let Some((lo, hi)) = std::env::var("RRBTD6_REC_AT").ok().and_then(|v| v.split_once("..").map(|(a, b)| (a.parse::<i64>().unwrap_or(0), b.parse::<i64>().unwrap_or(0)))) {
                 if (lo..=hi).contains(rt) {
-                    eprintln!("  rt {rt} clone bloons {:?}", g.bloons.iter().map(|b| (b.id, g.names[b.kind].as_str(), b.dist, b.hp, b.rot, g.mrot(b))).collect::<Vec<_>>());
+                    eprintln!("  rt {rt} clone bloons {:?}", g.bloons.iter().map(|b| (b.id, g.names[b.kind].as_str(), b.dist, b.hp, b.rot, g.mrot(b), b.path, b.pos)).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone effects {:?}", g.bloons.iter().map(|b| (b.id, b.effects.iter().map(|e| (e.id.clone(), e.frames_left, if let EffectKind::Dot { tick, .. } = e.kind { tick } else if let EffectKind::Slow { mult, .. } = e.kind { mult * 1000.0 + e.layers as f32 } else { e.layers as f32 })).collect::<Vec<_>>())).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone darts {:?}", g.projectiles.iter().map(|p| (p.pos, p.vel, p.pierce, p.frames_left, p.grot, p.z, g.blocker_hit(p.prev, p.spec.vs_blocker_radius, p.z), p.target.is_some(), p.aim, p.seek, p.seek_t)).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone arrive {:?}", g.projectiles.iter().map(|p| (p.uid, p.arrive_at, p.target, p.spec.arrive.as_ref().map(|a| a.time))).collect::<Vec<_>>());
