@@ -119,9 +119,16 @@ pub(crate) fn buy_trophy_item(root:&Path,id:&str,price:u64)->bool{
     if p.trophy_items.contains_key(id)||p.trophies<price{return false;}
     update(root,|p|{p.trophies-=price;p.trophy_items.insert(id.to_owned(),(true,false));disable_exclusive(root,p,id);}).is_ok()
 }
-/// The enabled Trophy Store items' ids, in profile order (cheap: no profile copy).
-pub(crate) fn enabled_trophy_items(root:&Path)->Vec<String>{
-    state(root).lock().unwrap().trophy_items.iter().filter(|(_,f)|f.0).map(|(id,_)|id.clone()).collect()
+/// The enabled Trophy Store items' ids, in profile order. The same shared list until the profile
+/// changes (Profile.revision), so per-frame callers compare it by pointer.
+pub(crate) fn enabled_trophy_items(root:&Path)->std::sync::Arc<Vec<String>>{
+    static CACHE:Mutex<Option<(u64,std::sync::Arc<Vec<String>>)>>=Mutex::new(None);
+    let profile=state(root).lock().unwrap();
+    let mut cache=CACHE.lock().unwrap();
+    if let Some((revision,ids))=cache.as_ref().filter(|(r,_)|*r==profile.revision){let _=revision;return ids.clone();}
+    let ids=std::sync::Arc::new(profile.trophy_items.iter().filter(|(_,f)|f.0).map(|(id,_)|id.clone()).collect::<Vec<_>>());
+    *cache=Some((profile.revision,ids.clone()));
+    ids
 }
 /// Sets an owned item's enabled / favourite flags.
 pub(crate) fn set_trophy_item(root:&Path,id:&str,enabled:Option<bool>,favourite:Option<bool>){
