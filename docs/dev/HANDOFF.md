@@ -392,6 +392,11 @@ TOWERS.md has the longer per-tower notes.
   frames late. Geared's areas (# area lines): GearArea (1) h 3.4, MiddleUnplacable h 1.9, GearArea
   h 0, PathEdgeStandard, BaseArea. Find which area the game files him under (Map.areaTowers /
   the area at the point by height) - towers placed on Geared's gear in map_geared_dart_205 do turn.
+  The spot is inside map.json's 16-point "GearArea" (index 2; Geared's logic: AfterRound, RotateArea
+  1204 by 108 deg around (-1.83, -48.9) and 1186 by 45 deg around (0, -18.75), 4 s, every round),
+  35.4 from its pivot. Lead: by round 39 the game's gear polygon has turned 38 x 108 deg, so its
+  16 edges sit elsewhere and the spot may fall just outside it; check whether the harness turns
+  the AREA polygons (not only the towers via start_w) for the rounds before the recording opens.
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_alpinerun_adora rt 623, map_quad_dand rt 2685, map_luminouscove_adora
