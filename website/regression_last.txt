@@ -43,6 +43,7 @@
 == mk_t5: 74/75 match
 == mk_up: 94/98 match
 == moab: 5/5 match
+== modes: 9/12 match
 == mortar: 27/27 match
 == ninja: 35/35 match
 == obyn: 3/3 match

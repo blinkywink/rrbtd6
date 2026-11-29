@@ -87,6 +87,19 @@ def finite(o):
     return o
 
 
+def write_effect_json(value, path):
+    """effect.json without indentation: the effects folder is compacted (compact_json.py, whitespace
+    only) before setup ends, so the result is the same, and only an unindented dump uses json's C
+    encoder (the sampled curves made the indented one most of a tower's export). finite() only
+    when a value needs it."""
+    try:
+        text = json.dumps(value, allow_nan=False)
+    except ValueError:
+        text = json.dumps(finite(value))
+    with open(path, "w") as f:
+        f.write(text)
+
+
 def quat(q):
     return [q["x"], q["y"], q["z"], q["w"]]
 
@@ -1243,7 +1256,7 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
     rsr = next((c for c in [(x.read() if hasattr(x, "read") else x.component.read()) for x in root.m_Components]
                 if c.object_reader.type.name == "SpriteRenderer"), None)
     sprite_root = bool(rsr is not None and rsr.object_reader.read_typetree().get("m_Enabled", 1))
-    json.dump(finite({"prefab": prefab or name, "sprite_display": sprite_root, "nodes": systems}), open(os.path.join(out_dir, "effect.json"), "w"), indent=1)
+    write_effect_json({"prefab": prefab or name, "sprite_display": sprite_root, "nodes": systems}, os.path.join(out_dir, "effect.json"))
     unsup = sorted({u for n in systems for u in n.get("system", {}).get("unsupported", [])})
     print(prefab or name, "->", len([n for n in systems if "system" in n]), "systems", "unsupported:", unsup)
     return len([n for n in systems if "system" in n])
