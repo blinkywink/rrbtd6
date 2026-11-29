@@ -196,10 +196,7 @@ TOWERS.md has the longer per-tower notes.
 ### REGRESSIONS ON THE MAC (2026-11-29)
 - Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
   evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
-  .rec files the same way; RRBTD6_JOBS=8). Mac baseline differs from the PC's by 1-ulp float results
-  (macOS libm): maptowers 95/96, mk_maptowers 23/26, mk_t4 73/74, mk_t5 73/75, super 32/35 (super_420_*),
-  t5_maps 23/25, wizard 35/36 (wizard_005) on the Mac where the PC matches. Compare Mac runs against
-  that Mac baseline, not the PC's numbers. The root sets (dart, boomerang) aren't copied.
+  .rec files the same way; RRBTD6_JOBS=8). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
 
 ### HERO LEVELS (2026-11-28, pending/hero_levels: every missing level 1-20 per hero, tools/mod/gen_hero_levels.py)
 - STATE at the app restart (2026-11-29 01:25): recorded so far: Rosalia, Corvus, Etienne, Psi, Adora (all),
