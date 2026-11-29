@@ -11,7 +11,7 @@ pub const CODE_LEN:usize=8;
 /// The website, whose /join?<code> page opens the game into a room (website/public/join.html).
 const SITE:&str="https://rusttd6.com";
 /// The room code service's address (web/rooms, once deployed); empty: rooms show the long invite.
-const SERVICE:&str="";
+const SERVICE:&str="https://rusttd6-rooms.thetrueblue27.workers.dev";
 
 /// The room code service (RRBTD6_ROOM_SERVICE overrides it for testing, https or a local address).
 pub fn service()->Option<String>{

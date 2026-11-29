@@ -9,7 +9,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "rusttd6-rooms"
-database_id = "PASTE_THE_DATABASE_ID_HERE"
+database_id = "3ee7670a-e4d2-4bd7-a8d2-e3de92c8bbcf"
 
 # Per address: 20 code lookups and 10 new rooms a minute.
 [[ratelimits]]
