@@ -223,8 +223,8 @@ material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in
 
 ## Not yet
 
-- The host dropping out (host takeover), and resyncing a player whose simulation diverged (the
-  game's `allowResync`).
+- Resyncing a player whose simulation diverged (the game's `allowResync`): it needs the host's
+  whole state sent over, and there's no full-state serializer yet.
 - Custom maps in rooms.
 - The area overlay's exact colours for other players' areas: the game builds those meshes' UVs into
   the range lookup texture in the simulation (not found); here they're its invalid red.
@@ -269,8 +269,8 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     every player still in it has pressed it (coop_game.rs), and the screen closes then.
   - Per-player session stats: Game::coop_stats (bloon kinds credited to `hit_tower`'s owner, sold
     towers' pops and damage) plus the replica's (actions' placements, spending, abilities, Powers,
-    cash given and received). Not kept per player: eco earned (not kept at all yet), boss damage,
-    Insta Monkeys (none here).
+    cash given and received), each player's eco (their towers' collected cash) and damage to
+    bosses. Insta Monkeys: none here.
   - Defeat (CoopDefeatUI, coop_defeat.rs): title Defeat (Game Over in freeplay), "Round {n}", the
     bloons that leaked, the same stats panels (coop_end::stats_panel), Home / Retry / Review Map /
     Continue. Retry and Continue unlock after ServerEvents.Coop.timerSettings.defeatScreenWait (5 s)
