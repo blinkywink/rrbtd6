@@ -56,7 +56,7 @@ impl Game{
         let mut g=tests_support::game();g.round=40;g.round_active=true;g.lives=0.0;g.game_over=true;g.cash=10.0;
         g.continue_after_defeat();
         assert!(!g.game_over&&!g.round_active&&g.block_auto);
-        assert_eq!(g.round,40);assert_eq!(g.lives,g.start_lives);assert_eq!(g.cash,3010.0);
+        assert_eq!(g.round,40);assert_eq!(g.lives,g.start_lives);assert_eq!(g.cash,2010.0);
         assert!(g.bloons.is_empty()&&g.pending.is_empty()&&g.projectiles.is_empty());
     }
 }
