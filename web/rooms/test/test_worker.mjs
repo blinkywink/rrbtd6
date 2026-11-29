@@ -68,18 +68,8 @@ const create = async (env, invite = INVITE, ip) => call(env, "POST", "/api/rooms
   assert.equal((await call({ DB: env.DB }, "GET", "/api/rooms/ABCDEFGH")).status, 500);
 }
 {
-  // The join page: opens the app, shows the code, runs no scripts.
+  // No pages: only the API.
   const env = environment();
-  const page = await call(env, "GET", "/join/k7qp-m3xd");
-  assert.equal(page.status, 200);
-  const html = await page.text();
-  assert.ok(html.includes("rrbtd6://join/K7QPM3XD") && html.includes("K7QP-M3XD"));
-  assert.ok(!/<script/i.test(html));
-  assert.match(page.headers.get("content-security-policy"), /default-src 'none'/);
-  assert.equal(page.headers.get("x-frame-options"), "DENY");
-  const bad = await call(env, "GET", "/join/%22%3E%3Cscript%3E");
-  assert.equal(bad.status, 404);
-  assert.ok(!(await bad.text()).includes("<script"));
-  assert.equal((await call(env, "GET", "/nothing")).status, 404);
+  for (const path of ["/", "/join/K7QPM3XD", "/nothing"]) assert.equal((await call(env, "GET", path)).status, 404, path);
 }
 console.log("room code worker: all checks passed");

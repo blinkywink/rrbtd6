@@ -163,8 +163,8 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   up there (`Client::join_code`). The code goes when the match starts or the room closes, and
   expires after 6 hours. Without the service, rooms show the long invite as before. Security:
   `web/rooms/README.md`.
-- **Links.** `https://rusttd6.com/join/<code>` (the GitHub Pages site's 404 page, turned into the
-  join page by `website/public/join.js`) opens `rrbtd6://join/<code>`, which opens the game
+- **Links.** `https://rusttd6.com/join?<code>` (`website/public/join.html`: shows nothing but opens
+  the game; it embeds as "Join my game on RustTD6!") opens `rrbtd6://join/<code>`, which opens the game
   into the room from any menu (after a match under way).
   - On Windows the game registers that link type for the player (HKCU) when it starts, once per
     game location.

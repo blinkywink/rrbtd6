@@ -1,4 +1,4 @@
-//! Room links: rusttd6.com/join/<code> opens rrbtd6://join/<code>, which opens the game straight
+//! Room links: rusttd6.com/join?<code> opens rrbtd6://join/<code>, which opens the game straight
 //! into that co-op room. On Windows the link type is registered for this player (HKCU, no admin)
 //! when the game starts. A link opened while the game is running goes to that game instead of
 //! starting a second copy: over a local socket that only the running game listens on, using a key

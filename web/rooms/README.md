@@ -5,9 +5,10 @@ A Cloudflare Worker (`src/worker.js`) with a D1 database, at its own free addres
 
 - **Short room codes.** A host's game lists its room's invite here and gets an 8-character code,
   shown in the lobby as `K7QP-M3XD`. Friends type the code, and their game looks up the invite.
-- **Join links** (`https://rusttd6.com/join/K7QPM3XD`) are pages on the GitHub Pages site
-  (`website/public/join.js`). The page opens RustTD6 (`rrbtd6://join/K7QPM3XD`) into the room. The
-  lobby's Copy Link button copies this link. The Worker has the same page as a spare.
+- **Join links** (`https://rusttd6.com/join?K7QPM3XD`) are on the GitHub Pages site
+  (`website/public/join.html`): the page shows nothing but opens RustTD6 (`rrbtd6://join/K7QPM3XD`)
+  into the room. Shared in Discord and the like, it embeds as "Join my game on RustTD6!". The
+  lobby's Copy Link button copies this link.
 
 Until the Worker is set up and its address is in `SERVICE` in `coop/src/codes.rs`, rooms show the
 long invite, and pasting it still works.
@@ -28,9 +29,7 @@ long invite, and pasting it still works.
   - A wrong secret gets the same answer as a right one.
 - **Only the game can use the API.**
   - No cookies, no CORS headers (other websites can't use the API), and no logging of invites.
-- **The join page runs no scripts.**
-  - Strict Content-Security-Policy, and it can't be framed.
-  - The code is checked against the 32 letters before it's put in the page.
+- **The join page** only reads a code made of the 32 letters before opening the game with it.
 
 ## What you do on Cloudflare (one time)
 

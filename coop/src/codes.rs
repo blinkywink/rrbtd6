@@ -8,7 +8,7 @@ use std::{sync::Arc,time::Duration};
 /// Characters a code is made of: no 0/O, 1/I lookalikes.
 const ALPHABET:&[u8]=b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 pub const CODE_LEN:usize=8;
-/// The website, whose /join/<code> page opens the game into a room (website/public/join.js).
+/// The website, whose /join?<code> page opens the game into a room (website/public/join.html).
 const SITE:&str="https://rusttd6.com";
 /// The room code service's address (web/rooms, once deployed); empty: rooms show the long invite.
 const SERVICE:&str="";
@@ -24,14 +24,15 @@ fn api()->Result<String,String>{service().ok_or_else(||"Room codes aren't availa
 /// A typed or linked room code, normalized (case, spaces and dashes don't matter), if it is one.
 pub fn normalize(text:&str)->Option<String>{
     let t=text.trim();
-    let t=t.strip_prefix("rrbtd6://join/").or_else(||t.find("/join/").map(|i|&t[i+6..])).unwrap_or(t);
+    let t=t.strip_prefix("rrbtd6://join/").or_else(||t.find("/join?").map(|i|&t[i+6..])).or_else(||t.find("/join/").map(|i|&t[i+6..])).unwrap_or(t);
     let code:String=t.trim_end_matches('/').chars().filter(|c|!matches!(c,' '|'-')).map(|c|c.to_ascii_uppercase()).collect();
     (code.len()==CODE_LEN&&code.bytes().all(|b|ALPHABET.contains(&b))).then_some(code)
 }
 /// A code as shown: two groups of four.
 pub fn display(code:&str)->String{if code.len()==CODE_LEN{format!("{}-{}",&code[..4],&code[4..])}else{code.to_owned()}}
-/// The link that opens the game into the room (through the site's join page).
-pub fn link(code:&str)->String{format!("{SITE}/join/{code}")}
+/// The link that opens the game into the room (the site's join page only opens the game; its
+/// social embed says "Join my game on RustTD6!").
+pub fn link(code:&str)->String{format!("{SITE}/join?{code}")}
 
 fn client()->Result<reqwest::Client,String>{
     let roots=rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -83,7 +84,7 @@ pub(crate) async fn unlist(listing:&Listing){
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn codes_are_read_however_they_are_typed_or_linked(){
-        for text in ["K7QPM3XD","k7qp-m3xd"," K7QP M3XD ","rrbtd6://join/K7QPM3XD","https://rusttd6.com/join/k7qpm3xd/"]{assert_eq!(normalize(text).as_deref(),Some("K7QPM3XD"),"{text}");}
+        for text in ["K7QPM3XD","k7qp-m3xd"," K7QP M3XD ","rrbtd6://join/K7QPM3XD","https://rusttd6.com/join/k7qpm3xd/","https://rusttd6.com/join?K7QP-M3XD"]{assert_eq!(normalize(text).as_deref(),Some("K7QPM3XD"),"{text}");}
         for text in ["K7QPM3X","K7QPM3XDD","K7QPM3X0","RR1-abc-def","",&format!("rrbtd6://join/{}","A".repeat(200))]{assert_eq!(normalize(text),None,"{text}");}
         assert_eq!(display("K7QPM3XD"),"K7QP-M3XD");
     }
