@@ -98,6 +98,27 @@ fn medal_mode(mode:&str)->Option<(&str,&str,&str)> {
         }
     })
 }
+/// The best co-op medal and how many (PlayerInfoExtensions.CreatePlayerInfo:
+/// MapInfoManager.GetBestDifficultyReached(coop) and GetCoopIndexForDifficulty): Easy, Medium or
+/// Hard by co-op games completed on that difficulty across maps (each mode's two completion
+/// counts), the last with any; at Hard, black CHIMPS first, then Impoppable
+/// (CheckBestMedalForImpoppableSubModes). Index: 0 Easy .. 3 Impoppable, 5 CHIMPS black.
+pub(crate) fn coop_medal(p:&Profile)->(u8,u32){
+    let maps:Vec<&Value>=p.maps.as_object().into_iter().flatten().map(|(_,m)|m).collect();
+    let coop_modes=|map:&&Value,difficulty:&str|->Vec<u64>{map["difficult"][difficulty]["coopModes"].as_object().into_iter().flatten().filter_map(|(_,v)|v.as_u64()).collect()};
+    let completed=|packed:u64|((packed>>20)&0xffff)+((packed>>36)&0xffff);
+    let count=|difficulty:&str|->u32{maps.iter().map(|m|coop_modes(m,difficulty).into_iter().map(completed).sum::<u64>()).sum::<u64>().min(u32::MAX as u64) as u32};
+    let mut best=(0u8,0u32);
+    for (i,difficulty) in ["Easy","Medium","Hard"].iter().enumerate(){let n=count(difficulty);if n>0{best=(i as u8,n);}}
+    if best.0==2{
+        let modes=|variant:&str|->Vec<u64>{maps.iter().flat_map(|m|m["difficult"].as_object().into_iter().flatten().filter_map(|(_,d)|d["coopModes"][variant].as_u64())).collect()};
+        let black=modes("Clicks").into_iter().filter(|&v|(v>>20)&0xffff>0&&v&8!=0).count() as u32;
+        if black>0{return (5,black);}
+        let impoppable=modes("Impoppable").into_iter().filter(|&v|(v>>20)&0xffff>0).count() as u32;
+        if impoppable>0{return (3,impoppable);}
+    }
+    best
+}
 /// A Power's price: its Monkey Money cost, as the game sells it.
 pub(crate) fn power_price(cost:i64)->u64{cost.max(0) as u64}
 /// A Monkey Knowledge's Monkey Money price (most have none; each also takes a knowledge point).
@@ -336,6 +357,16 @@ fn preview_of(p:Profile)->Value {
 
 #[cfg(test)] mod progression_tests {
     use super::*;
+    #[test] fn the_lobby_medal_is_the_best_coop_difficulty_with_its_count(){
+        let mut p=Profile::default();
+        assert_eq!(coop_medal(&p),(0,0),"bronze with none, as the game");
+        p.maps=json!({"A":{"difficult":{"Easy":{"coopModes":{"Standard":1u64<<20}},"Medium":{"coopModes":{"Standard":(1u64<<20)|(1u64<<36),"Reverse":1u64<<20}}}}});
+        assert_eq!(coop_medal(&p),(1,3),"Medium: both completion counts of every mode");
+        p.maps["B"]=json!({"difficult":{"Hard":{"coopModes":{"Impoppable":1u64<<20}}}});
+        assert_eq!(coop_medal(&p),(3,1));
+        p.maps["C"]=json!({"difficult":{"Hard":{"coopModes":{"Clicks":(1u64<<20)|8}}}});
+        assert_eq!(coop_medal(&p),(5,1),"black CHIMPS first");
+    }
     #[test] fn solo_and_coop_medals_are_independent_and_replays_do_not_duplicate_them(){
         let mut p=Profile::default();
         record_result(&mut p,"MonkeyMeadow","Easy",false,true,40);

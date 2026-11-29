@@ -234,7 +234,8 @@ impl Session{
                 let local=crate::local_profile::get(&root);
                 let hero=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .and_then(|v|v["hero"].as_str().map(str::to_owned)).unwrap_or_default();
-                let profile=PlayerProfile{hero,avatar:local.avatar,banner:local.banner,level:(1+local.experience/1000).min(u32::MAX as u64) as u32};
+                let (medal,medals)=crate::local_profile::coop_medal(&local);
+                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:(1+local.experience/1000).min(u32::MAX as u64) as u32,medal,medals};
                 if self.profile_sent.as_ref()!=Some(&profile){self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);}
             }
         }

@@ -10,7 +10,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=18;
+pub const VERSION:u32=19;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -36,10 +36,13 @@ pub struct Player{pub slot:u8,pub name:String,pub ready:bool,pub connected:bool,
 /// What the lobby shows of a player (CoopPlayerPanel): the hero picked, the profile avatar and
 /// banner, the rank. Sent by each player whenever it changes.
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq)]
-pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub level:u32}
+pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub level:u32,
+    /// The best co-op medal (PlayerInfo.medalIndex: 0 Easy, 1 Medium, 2 Hard, 3 Impoppable, 4 CHIMPS
+    /// red, 5 CHIMPS black) and how many (medalCount), as the lobby's player panel shows.
+    #[serde(default)]pub medal:u8,#[serde(default)]pub medals:u32}
 impl PlayerProfile{
     fn valid(&self)->bool{
-        [&self.hero,&self.avatar,&self.banner].iter().all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
+        self.medal<6&&[&self.hero,&self.avatar,&self.banner].iter().all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]

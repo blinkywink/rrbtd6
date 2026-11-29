@@ -351,8 +351,15 @@ fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_js
         m.set_active(&format!("{path}/HeroIcon"),icon.is_some());
         m.set_sprite(&format!("{path}/HeroIcon"),icon.as_deref());
         m.set_active(&format!("{path}/NoHeroIcon"),icon.is_none());
-        m.set_active(&format!("{path}/LvlStar"),pr.level>0);
+        // CoopPlayerPanel.SetSlotOccupied: rank on regularRankSpr (LvlHolder; no veteran rank here),
+        // and the best co-op medal with its count (CoopDifficuiltyMedalPanel.Initialise).
+        m.set_active(&format!("{path}/LvlStar"),true);
+        m.set_sprite(&format!("{path}/LvlStar"),Some("LvlHolder"));
         m.set_text(&format!("{path}/LvlStar/LvlTxt"),&pr.level.to_string());
+        const MEDALS:[&str;6]=["MedalCoopBronze","MedalCoopSilver","MedalCoopGold","MedalCoopImpoppable","MedalCoopImpoppableRuby","MedalCoopImpoppableHematite"];
+        m.set_active(&format!("{path}/Difficulty"),true);
+        m.set_sprite(&format!("{path}/Difficulty"),Some(MEDALS[(pr.medal as usize).min(5)]));
+        m.set_text(&format!("{path}/Difficulty/BestRound"),&pr.medals.to_string());
         m.set_active(&format!("{path}/CustomBanner"),!pr.banner.is_empty());
         m.set_sprite(&format!("{path}/CustomBanner/Image"),Some(pr.banner.as_str()).filter(|b|!b.is_empty()));
         m.set_active(&format!("{path}/InfoButton"),true);
