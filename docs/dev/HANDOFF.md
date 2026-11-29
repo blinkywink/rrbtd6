@@ -384,6 +384,19 @@ TOWERS.md has the longer per-tower notes.
   Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
 - OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
 
+### HERO MAPS (pending/hero_maps, 2026-11-29): 28/37
+- FIXED map_middleoftheroad_obyn (Wall of Trees' Damage overrides the distribution blocker).
+- OPEN map_geared_churchill rt 802: the game's Churchill stays at (-36, -58) all run (W lines), the
+  clone's turns with a gear (on_area: the first area holding his spot; DBGVIS attack origin
+  (-11.6, 65.2) clone frame at 802), so his shot at Black 1076 (-101.5, -18.5) at 802 comes 60
+  frames late. Geared's areas (# area lines): GearArea (1) h 3.4, MiddleUnplacable h 1.9, GearArea
+  h 0, PathEdgeStandard, BaseArea. Find which area the game files him under (Map.areaTowers /
+  the area at the point by height) - towers placed on Geared's gear in map_geared_dart_205 do turn.
+- OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
+  mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
+  map_blons_dand rt 1620, map_alpinerun_adora rt 623, map_quad_dand rt 2685, map_luminouscove_adora
+  rt 3587 (see ADORA homing).
+
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
   513's step (base 0.1875) is 0.0938 to rt 602 (Ice:Regular:Freeze from 573 + Silas:Rime stacks), -0.24
