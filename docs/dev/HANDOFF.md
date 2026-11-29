@@ -307,8 +307,15 @@ TOWERS.md has the longer per-tower notes.
   the Spirit's target (SM's last field: 570 at 1959 matches, then -1 / 729 / 770 / 941 / 1237 vs
   haunted 654 / 770 / 941 / 1196 / 1306); AT 392 1 holds the previously haunted bloon until the next
   cast (770 at 2520, 941 at 2820). At 3481 Explosion 1728 is made the same frame at (73.27, -34.72)
-  (it then hits 1281 / Green 1720 / 1289); 1306 is 36.8 from it. Next: find the Haunt cast in the
-  decomp (CorvusManager / Haunt attack's weapon) and its target filter.
+  (it then hits 1281 / Green 1720 / 1289); 1306 is 36.8 from it.
+  The cast is AttackModel_Haunt_'s weapon (rate 3 s, LimitByHauntSpell.CanFire: only while no Haunt is
+  active; TargetStrongModel, range 50 from Corvus, who stands at (0, 0) here; AttackFilter: not
+  Moabs / Golden, not camo). Its Projectile (pierce 1, AgeModel 0.05) hits 1306 the frame it's made.
+  Within 50 of Corvus at 3481: Zebras 1637 (36.9, 341.4 along) / 1645 (29.4) and Blacks (1306 44.3,
+  801.7 along; others nearer the start); the game takes Black 1306 though Zebra's danger (7) beats
+  Black's (6); the clone's strong_target_from takes Zebra 1637 (its clone id 514). So this Strong is
+  not "highest danger": 1306 is the furthest-along bloon in range. Check TargetStrong's comparer
+  (and whether the Haunt's 'Strong' really ranks by BloonModel.danger) in the decomp.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
