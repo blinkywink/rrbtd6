@@ -225,6 +225,12 @@ TOWERS.md has the longer per-tower notes.
 - map_quad_dand_l10_r40 rt 2685: a Red and a projectile have each other's spots ((-121.67, -5.23)
   vs (-108.79, -10.39)): which of DanD's spawns puts the Red where.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
+- churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
+  frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
+  non-knowledge churchill recordings match, so look at what knowledge adds to his attacks' order.
+- map_alpinerun_adora rt 623: shot 1311 (made 622) hits 926 / 991 / 88 / 744 / 983 / 975 and keeps
+  pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
+  shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
 
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
