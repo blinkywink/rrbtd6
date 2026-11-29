@@ -17,9 +17,9 @@ TOKENS = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|[ \t\r\n]+')
 
 
 def compact_bytes(raw):
-    value = json.loads(raw)
     result = TOKENS.sub(lambda m: m[0] if m[0].startswith(b'"') else b"", raw)
-    if json.loads(result) != value:
+    # (Already compact: nothing to check or write; the costly parses only for changed files.)
+    if len(result) < len(raw) and json.loads(result) != json.loads(raw):
         raise ValueError("JSON values changed while compacting")
     return result
 
