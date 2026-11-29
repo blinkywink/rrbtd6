@@ -208,6 +208,14 @@ TOWERS.md has the longer per-tower notes.
   in its list (near [35, 2, 33]); 676 / 704 exact. DBGHELI prints HELI / HELIT / HELIR lines.
 - OPEN etienne_l10 rt 1720 (positions), etienne_l20 rt 1308 (positions) / 1481 (bloons).
 
+### ADORA homing and leaks (2026-11-28)
+- The process list runs in creation order, so a bloon made after an AdoraTrackTarget projectile
+  moves (and leaks) after its Process: the projectile still turns for it, at the bloon's spot
+  before the move, and its Target stays that bloon that frame (no new search). Game::leaked_now.
+  map_luminouscove_adora_l10_r40 49 -> 13 position frames. OPEN rt 3587: a search that frame picks
+  Pink 6713 (newer, leaking that frame, so alive at its Process); the clone's searches only see
+  self.bloons. Same family as the general "newer bloons move after older projectiles" rule.
+
 ### OPEN one-frame differences (2026-11-28, small leads)
 - monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
   (steps 0.93, 1.12, 0.75, 0.94: two steps' worth over 401 + 402, so only the logged spot at 401 is

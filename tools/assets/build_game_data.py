@@ -657,13 +657,19 @@ def main():
             if golds:
                 flts = [x for x in items(sf.get("filters")) if x] + ([flt] if flt else [])
                 tags = []
+                # (Unfamiliar game data, e.g. after a game update: warn and leave this effect out
+                # rather than stop the whole build; docs/dev/UPDATE_DAY.md "Known strict spots".)
+                skip = None
                 for x in flts:
                     if x["type"] == "FilterWithTagModel" and (x["f"].get("moabTag") or x["f"].get("tag")):
                         tags.append(("!" if x["f"].get("inclusive") else "") + ("Moabs" if x["f"].get("moabTag") else x["f"]["tag"]))
                     else:
-                        raise SystemExit(f"GiveCashOnPop: unhandled filter {x['type']} on {sf.get('mutationId')}")
-                if len(tags) > 1:
-                    raise SystemExit(f"GiveCashOnPop: several tag filters on {sf.get('mutationId')}")
+                        skip = f"unhandled filter {x['type']}"
+                if skip is None and len(tags) > 1:
+                    skip = "several tag filters"
+                if skip is not None:
+                    print(f"WARNING: GiveCashOnPop: {skip} on {sf.get('mutationId')}; effect left out", file=sys.stderr)
+                    golds = []
                 for g in golds:
                     gf = g["f"]
                     effects.append({"kind": "gold", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
@@ -2471,9 +2477,12 @@ def main():
                                      and any(isinstance(b, dict) and b.get("type") == "DamageModel"
                                              and str(b["f"].get("_name", "")).endswith(target)
                                              for b in (deref(y) for y in items(pm["f"].get("behaviors"))))})
-                    assert len(owners) == 1, (target, owners)
-                    out.setdefault("boosts", []).append({"frames": xf.get("lifespanFrames", 0), "damage": xf.get("damageIncrease", 0),
-                                                         "proj_id": owners[0]})
+                    if len(owners) != 1:
+                        # (Unfamiliar game data: warn and leave this boost out; UPDATE_DAY.md.)
+                        print(f"WARNING: MutateDamageOnAbility: {len(owners)} projectiles own {target!r} ({owners[:5]}); boost left out", file=sys.stderr)
+                    else:
+                        out.setdefault("boosts", []).append({"frames": xf.get("lifespanFrames", 0), "damage": xf.get("damageIncrease", 0),
+                                                             "proj_id": owners[0]})
                 if x["type"] == "MutateProjectileOnAbilityModel":
                     pbm = deref(xf.get("projectileBehaviorModel"))
                     out.setdefault("boosts", []).append({

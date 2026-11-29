@@ -4560,6 +4560,9 @@ pub struct Game {
     /// Helis removed this frame (tower id, last spot): still in the others'
     /// heliPositionsInRepulseRange until their next check.
     heli_ghosts: Vec<(u64, [f32; 2])>,
+    /// Bloons that leaked this step (id, spot before its move, sim_elapsed, born, cseq): a homing
+    /// projectile older than the bloon processes before it moves, so still sees it there.
+    leaked_now: Vec<(u64, [f32; 2], u64, u64, u64)>,
     /// DamageOverTime.OnDestroy's ticks from this frame's zone exits: (bloon id, damage, its tag
     /// modifiers, immunities, owner, distribute), dealt in the tower's turn (`exit_ticks`).
     exit_ticks: Vec<(u64, f32, std::sync::Arc<[TagMod]>, u32, u64, (bool, bool))>,
@@ -7630,6 +7633,7 @@ impl Game {
             lt_shared: Default::default(),
             spirit_in: Default::default(),
             heli_ghosts: Vec::new(),
+            leaked_now: Vec::new(),
             exit_ticks: Vec::new(),
             copies_now: Default::default(),
             copy_root_tick: None,
@@ -9814,10 +9818,24 @@ impl Game {
             let pr = &self.projectiles[p];
             pr.seek.filter(|&id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).is_some_and(|b| self.seek_valid(pr, &synth, b, None)))
         };
-        if keep.is_none() {
-            self.projectiles[p].seek_off = None;
+        // (The process list runs in creation order: a bloon made after the projectile leaks after
+        // its Process, so its Target is still there, at the bloon's spot before the move: recording
+        // map_luminouscove_adora_l10_r40 rt 3522, bolt 6555 turns for Pink 6615 as it leaks.)
+        let leaked_q = if keep.is_none() {
+            let now = self.sim_elapsed;
+            let (pb, pc) = (self.projectiles[p].born, self.projectiles[p].cseq);
+            self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == now && (x.3 > pb || (x.3 == pb && x.4 > pc)))).map(|x| x.1)
+        } else {
+            None
+        };
+        // (Its Target stays that bloon this frame: no new search; recording
+        // map_luminouscove_adora_l10_r40 rt 3583, bolt 6678 still on Yellow 6741.)
+        if leaked_q.is_none() {
+            if keep.is_none() {
+                self.projectiles[p].seek_off = None;
+            }
+            self.projectiles[p].seek = keep;
         }
-        self.projectiles[p].seek = keep;
         let (_, _, _, last) = self.projectiles[p].adora.unwrap();
         if let Some(delay) = sp.after_delay {
             // TrackTargetAfterDelay.Process (VERIFIED-DECOMP @0x180cf02c0): once delayFrames have
@@ -9865,7 +9883,7 @@ impl Game {
         // (Target.Position: the bloon's plus the collision circle it was aimed through; recording
         // adora_l10_r40 rt 33, four bolts turning for a MOAB's front circle, 6.3 ahead.)
         let off = self.projectiles[p].seek_off.unwrap_or([0.0; 2]);
-        let q = self.projectiles[p].seek.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j])).map(|b| if b.born > born || (b.born == born && b.cseq > cseq) { b.prev } else { b.pos }).map(|q| [q[0] + off[0], q[1] + off[1]]);
+        let q = self.projectiles[p].seek.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j])).map(|b| if b.born > born || (b.born == born && b.cseq > cseq) { b.prev } else { b.pos }).or(leaked_q).map(|q| [q[0] + off[0], q[1] + off[1]]);
         let pr = &mut self.projectiles[p];
         let (mut vel, mut acc, mut dir, last) = pr.adora.unwrap();
         // Vector2.AngleBetween (VERIFIED-DECOMP @0x180f45550): -(atan2(b) - atan2(a)), wrapped,
@@ -27375,6 +27393,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             if self.leak_immune <= 0.0 && self.pre_leak_abilities() && !bloon_idx(&self.bloons, &self.bidx, leak_id).is_some() {
                 return true;
             }
+            let now = self.sim_elapsed;
+            self.leaked_now.retain(|x| x.2 == now);
+            self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
             let b = &mut self.bloons[i];
             let tr = &self.tracks[b.path as usize];
             let _ = tr;
