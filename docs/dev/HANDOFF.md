@@ -567,9 +567,12 @@ TOWERS.md has the longer per-tower notes.
 - The process list runs in creation order, so a bloon made after an AdoraTrackTarget projectile
   moves (and leaks) after its Process: the projectile still turns for it, at the bloon's spot
   before the move, and its Target stays that bloon that frame (no new search). Game::leaked_now.
-  map_luminouscove_adora_l10_r40 49 -> 13 position frames. OPEN rt 3587: a search that frame picks
-  Pink 6713 (newer, leaking that frame, so alive at its Process); the clone's searches only see
-  self.bloons. Same family as the general "newer bloons move after older projectiles" rule.
+  map_luminouscove_adora_l10_r40 49 -> 13 position frames.
+- (2026-11-29) HYPOTHESIS P-SEEKLEAKED: a new-target search (seek_pick, GetClosestTarget) also sees a
+  bloon newer than the projectile that leaked this step (Game::leaked_snap, the bloon as it left;
+  it is still on its segment when the older projectile processes), turning for it at its spot
+  before the move. map_ancientportal_adora rt 2873 (bolt 5452 takes Yellow 5478 as it leaks off
+  PathRight at 202.5) and map_luminouscove_adora rt 3587 (Pink 6713) now MATCH. RRBTD6_NO_SEEKLEAKED.
 
 ### OPEN one-frame differences (2026-11-28, small leads)
 - monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
