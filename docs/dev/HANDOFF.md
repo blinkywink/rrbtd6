@@ -291,6 +291,12 @@ TOWERS.md has the longer per-tower notes.
   3468 -> 29); the clone's dart 1425 (made 3468) lives past 29. Lead: Etienne's own Range support
   reaches his pets from a level-up (round 20) until the next round start re-syncs them
   (DroneSupport.SyncMutators); compare with P-ETIENNEBUFF's level <= 7 rule.
+- OPEN corvus_l06 / l07 / l08 (from rt 3542 / 3551): the Spirit body (547, damage 3) takes Black
+  1306 to Blue in the game (deplete 4: Haunt's +1, Haunt.GetModifiedDamage) and to Green in the
+  clone: the game's Haunt went on 1306 at rt 3481 (Projectile 1735, PO and its only hit that frame,
+  no W update on Corvus or the Spirit; 1306 at (40.8, -18.09), 801.7 along), the clone's on a Zebra
+  at (-0.46, -36.92) (DBGDMG rt 3482). Earlier Haunts: 1959, 2139, 2319, 2521, 2821 (the previous
+  haunted bloon 1196 gone at 3429). Find what casts this Haunt and how it picks its bloon.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
