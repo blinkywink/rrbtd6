@@ -25,7 +25,9 @@ pub(super) struct Session{
     root:Option<std::path::PathBuf>,profile_sent:Option<PlayerProfile>,profile_checked:f64,
     /// The room's public profiles by slot (opened from the lobby's player info), and this
     /// player's as last sent and when it was last made.
-    pub public_profiles:std::collections::HashMap<u8,serde_json::Value>,public_sent:Option<String>,public_checked:f64,
+    pub public_profiles:std::collections::HashMap<u8,serde_json::Value>,
+    /// The hosting player's slot (another after a host takeover).
+    pub host_slot:u8,public_sent:Option<String>,public_checked:f64,
     /// Mods picked before creating the room (Create Match (Mods)), sent when it opens.
     pub queued_mods:Vec<String>,
     /// This room's rejoin ticket (saved to TICKET_FILE once its match runs), and the players away.
@@ -204,6 +206,7 @@ impl Session{
                         if let Ok(text)=serde_json::to_vec(ticket){let _=std::fs::write(root.join(TICKET_FILE),text);}
                     }
                 },
+                Event::HostSlot(slot)=>{self.host_slot=slot;continue;},
                 Event::PublicProfile{slot,data}=>{
                     if let Ok(v)=serde_json::from_str::<serde_json::Value>(&data){if v.is_object(){self.public_profiles.insert(slot,v);}}
                     continue;

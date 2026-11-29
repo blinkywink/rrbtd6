@@ -175,6 +175,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,commands:cha
 /// The host's loop: the room until the match starts, then the match's frames.
 async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<Next,String>{
     let Hosting{mut state,token,key:own_key,me,mut flow,mut history,mut listing,mut hold,mut lost}=hosting;
+    emit(events,Event::HostSlot(me));
     // This host's own game gets a frame once another player has it (an acknowledgement, a rejoin
     // past it), so it never plays a frame the others may never see: a host whose network goes
     // can join whoever took over without anything to undo. Alone, frames are its own at once.
@@ -486,7 +487,7 @@ async fn join_host(found:Found,me:u8,key:String,flow:&match_flow::Flow,history:V
     unconfirmed.retain(|(n,_)|*n>sequence);
     for (n,action) in unconfirmed.clone(){write(&mut send,&Wire::Input{sequence:n,action}).await?;}
     let ticket=Ticket{invite:invite.encode(),slot:me,key:key.clone(),hosts:addresses(&start.room)};
-    emit(events,Event::Host(false));emit(events,Event::Ticket(ticket.clone()));emit(events,Event::Reconnected);
+    emit(events,Event::Host(false));emit(events,Event::HostSlot(host));emit(events,Event::Ticket(ticket.clone()));emit(events,Event::Reconnected);
     let st=GuestState{room:start.room.clone(),slot:me,key,prepared:true,running:true,next_frame:published as u64+1,input_sequences,rejoined:false,
         acks:VecDeque::new(),unconfirmed,start:Some(start),history:frames,away:Vec::new(),left,host,host_left:false,ticket};
     Ok(Next::Guest(Box::new(GuestRun{invite,st,conn,send,recv,commands})))
@@ -647,7 +648,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
     let host=hosts.iter().position(|e|*e==invite.endpoint.to_string()).unwrap_or(0) as u8;
     let st=match welcome{
         Wire::Welcome{version,slot,room,key} if version==VERSION&&(slot>0||ticket.is_some())&&slot<MAX_PLAYERS as u8&&slot!=host&&room.valid()&&room.players.iter().any(|p|p.slot==slot)&&ticket.as_ref().is_none_or(|t|t.slot==slot)=>{
-            emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));
+            emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));emit(events,Event::HostSlot(host));
             // What a later rejoin needs (the game saves it while the match runs).
             let ticket=Ticket{invite:invite.encode(),slot,key:key.clone(),hosts};
             emit(events,Event::Ticket(ticket.clone()));
@@ -717,7 +718,7 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,events:&Syn
                 for (n,action) in st.unconfirmed.clone(){write(&mut send,&Wire::Input{sequence:n,action}).await?;}
                 if target_slot!=st.host{
                     // Another player hosts the match now.
-                    st.host=target_slot;st.host_left=false;invite=target;
+                    st.host=target_slot;st.host_left=false;invite=target;emit(events,Event::HostSlot(target_slot));
                     st.ticket.invite=invite.encode();emit(events,Event::Ticket(st.ticket.clone()));
                 }
                 emit(events,Event::Reconnected);

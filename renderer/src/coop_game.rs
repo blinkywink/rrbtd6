@@ -170,6 +170,8 @@ impl Replica{
             Action::Leave=>self.leave(g,slot),
             Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
             Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
+            // (Its Leave follows in the frame.)
+            Action::Remove{..}=>true,
             // The script's operations act for the player who pressed it (their wallet).
             Action::ModEvent{owner,event}=>{g.mod_event(event,Some(owner));true},
             Action::Power{id,at}=>{

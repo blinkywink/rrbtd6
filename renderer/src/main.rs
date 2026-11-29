@@ -4943,7 +4943,7 @@ const VINE_END_FRAMES: i32 = 23;
             macroquad::set_draw_tag("hud");
             let mut actions = h.draw(&game, selected, placing, speed, auto_start);
             if coop_blocked{uitree::block_input(false);actions.clear();}
-            h.draw_coop(&game,coop_config.as_ref(),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),&mut actions);
+            h.draw_coop(&game,coop_config.as_ref(),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),front.coop_away(),front.coop_host_slot(),&mut actions);
             hud_time += get_time() - t0;
             for a in actions {
                 if !matches!(a, hud::Action::Upgrade(_) | hud::Action::Sell | hud::Action::Drag(_)) {

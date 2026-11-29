@@ -50,6 +50,7 @@ fn run()->Result<(),String>{
     loop{
         for event in client.poll(){match event{
             Event::Hosting{invite}=>std::fs::write(dir.join("invite.txt"),invite).map_err(|e|e.to_string())?,
+            Event::HostSlot(_)=>{},
             Event::Joined{slot}=>{own_slot=slot;client.send(Command::PublicProfile(format!("{{\"displayName\":\"Probe {slot}\"}}")))?;},
             // Everyone's public profile reaches everyone (the lobby's player info).
             Event::PublicProfile{slot,data}=>{if slot!=own_slot&&data.contains(&format!("Probe {slot}")){profiles.insert(slot);}},

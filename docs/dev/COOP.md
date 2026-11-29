@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (17: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over).
+`VERSION` (20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
 
 ## Synchronised
 
@@ -224,8 +224,13 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
   - Join Match: a code under five characters shows "Please enter a valid code" (OnGo); otherwise
     "Looking for Game" with Cancel stays up until the room opens (ShowSearchingUi), and a room
     that can't be joined says why in a popup.
-- To do:
-  - Public button (public matchmaking: not in RustTD6).
+  - In the match (CoopInGamePlayerPanel): the host marker on whoever hosts now (ShowHost,
+    `Event::HostSlot`); a mute button per player hiding their emotes (MuteButtonClicked); a
+    disconnected player shows "Disconnected" with Remove (PlayerDisconnected). Remove asks "Are you
+    sure you want to remove {name}?" (RemoveClicked) and sends `Action::Remove`. The host takes it
+    only for a disconnected player, and that player's Leave goes in the same frame: they're out,
+    their towers and cash go to the others (RunRemovePlayer). Protocol 20.
+- Not in RustTD6: the Public button (public matchmaking; the owner decided against it).
   - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private
     lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no
     platform friends).

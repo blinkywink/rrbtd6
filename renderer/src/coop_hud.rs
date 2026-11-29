@@ -10,7 +10,10 @@ pub(super) struct CoopHud{tree:Option<Node>,open:bool,active:bool,runtime:serde_
     /// Trophy Store emotes (EmotesManager): the canvas emotes, the panel's state and scroll, the
     /// one each player shows (id, since) and the loaded displays / buttons (with animations).
     emotes:Vec<EmoteDef>,emotes_open:bool,emote_scroll:f32,shown:[Option<(String,f64)>;4],
-    emote_nodes:std::collections::HashMap<String,Option<(Node,serde_json::Value)>>,buttons:std::collections::HashMap<String,Option<Node>>,dir:std::path::PathBuf}
+    emote_nodes:std::collections::HashMap<String,Option<(Node,serde_json::Value)>>,buttons:std::collections::HashMap<String,Option<Node>>,dir:std::path::PathBuf,
+    /// Players whose emotes are muted here (CoopInGamePlayerPanel.MuteButtonClicked), and the
+    /// disconnected player being asked about removing (RemoveClicked's popup).
+    muted:[bool;4],removing:Option<u8>}
 impl CoopHud{
     pub fn load(dir:&Path)->Self{
         let mut tree=Node::load(&dir.join("CoopManager.json"));
@@ -31,7 +34,7 @@ impl CoopHud{
         let emotes=std::fs::read_to_string(dir.join("../../game/emotes.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).unwrap_or_default()
             .iter().filter_map(|e|Some(EmoteDef{id:e["id"].as_str()?.to_owned(),item:e["item"].as_str()?.to_owned(),duration:e["duration"].as_f64().unwrap_or(4.0) as f32,effect:e["effect"].as_str().map(str::to_owned)})).collect();
         Self{tree,open:std::env::var_os("RRBTD6_COOP_PANEL").is_some(),active:false,runtime,changed:None,emotes,emotes_open:false,emote_scroll:0.0,
-            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned()}
+            shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),muted:[false;4],removing:None}
     }
     pub fn blocks(&self,p:Vec2)->bool{
         self.active&&self.tree.as_ref().is_some_and(|n|n.rect("SliderPanel/CoopButton/Button").is_some_and(|r|r.contains(p))||
@@ -64,7 +67,7 @@ impl Hud{
         e.effect.clone().map(|fx|(fx,e.duration))
     }
     pub fn coop_blocks(&self,p:Vec2)->bool{self.coop.blocks(p)}
-    pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,out:&mut Vec<Action>){
+    pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,out:&mut Vec<Action>){
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
         let Some(n)=&mut self.coop.tree else{return;};
         let was_open=self.coop.open;
@@ -83,14 +86,26 @@ impl Hud{
             n.set_active(&path,entry.is_some()&&player!=slot);let Some(entry)=entry else{continue;};
             n.set_text(&format!("{path}/PlayerName"),&entry.name);
             n.set_sprite(&format!("{path}/PlayerId"),Some(&format!("CoopPlayer{}Icon",player+1)));
-            n.set_active(&format!("{path}/IsHost"),player==0);
-            for child in ["CoopDisconnectedPanel","MuteButton","MonkeysRemaining"]{n.set_active(&format!("{path}/{child}"),false);}
+            // ShowHost: whoever hosts now. The mute button hides this player's emotes here.
+            n.set_active(&format!("{path}/IsHost"),player==host);
+            n.set_active(&format!("{path}/MonkeysRemaining"),false);
+            let mute=format!("{path}/MuteButton");
+            if self.coop.open&&self.coop.removing.is_none()&&n.clicked(&mute){self.coop.muted[player as usize]^=true;}
+            n.set_active(&format!("{mute}/On"),!self.coop.muted[player as usize]);n.set_active(&format!("{mute}/Off"),self.coop.muted[player as usize]);
+            // PlayerDisconnected: "Disconnected" with Remove in place of the cash details.
+            let gone=away.contains(&player);
+            n.set_active(&format!("{path}/CoopDisconnectedPanel"),gone);
+            n.set_active(&format!("{path}/CoopActiveDetail"),!gone);
+            if gone&&self.coop.open&&self.coop.removing.is_none()&&n.clicked(&format!("{path}/CoopDisconnectedPanel/RemoveButton")){
+                self.coop.removing=Some(player);
+                self.remove.ask("Remove Player",&format!("Are you sure you want to remove {}?",entry.name),"Remove","Cancel");
+            }
             let detail=format!("{path}/CoopActiveDetail");
             n.set_text(&format!("{detail}/GoldAmountDetail/Amount"),&money(cash[player as usize]));
             let give=format!("{detail}/GoldGiveBtn");
             n.set_active(&give,player!=slot);n.set_text(&format!("{give}/Txt"),&format!("Give {}",money(amount)));
             n.set_active(&format!("{detail}/Notice"),requests.and_then(|r|r[player as usize]).is_some_and(|at|frame.saturating_sub(at)<50));
-            if self.coop.open&&player!=slot&&amount>0.0&&n.clicked(&give){out.push(Action::Coop(rrbtd6_coop::Action::Donate{to:player,amount}));}
+            if self.coop.open&&!gone&&self.coop.removing.is_none()&&player!=slot&&amount>0.0&&n.clicked(&give){out.push(Action::Coop(rrbtd6_coop::Action::Donate{to:player,amount}));}
         }
         let request=format!("{PLAYERS}/RequestActionButton/Button");n.set_text(&format!("{request}/Txt"),"Request Cash");
         if self.coop.open&&n.clicked(&request){out.push(Action::Coop(rrbtd6_coop::Action::RequestCash));}
@@ -130,7 +145,7 @@ impl Hud{
         for player in 0..4usize{
             let spot=format!("EmoteManager/EmotePlayerIconPositions/P{}",player+1);
             n.set_active(&format!("{spot}/PlayerIcon"),false);
-            let showing=self.coop.shown[player].clone().filter(|(id,at)|self.coop.emotes.iter().find(|e|e.id==*id).is_some_and(|e|((get_time()-at) as f32)<e.duration));
+            let showing=self.coop.shown[player].clone().filter(|_|!self.coop.muted[player]).filter(|(id,at)|self.coop.emotes.iter().find(|e|e.id==*id).is_some_and(|e|((get_time()-at) as f32)<e.duration));
             if showing.is_none(){self.coop.shown[player]=None;}
             let node=showing.as_ref().and_then(|(id,at)|{
                 let (mut e,runtime)=CoopHud::emote_node(&mut self.coop.emote_nodes,&self.coop.dir,id)?;
@@ -149,5 +164,16 @@ impl Hud{
         let map=R{min:Vec2::ZERO,size:vec2(canvas.x-SHOP_W,canvas.y)};
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:None};
         draw_tree(n,map,&mut ctx);
+        // RemoveClicked's popup: Remove sends RunRemovePlayer's action; a player back meanwhile stays.
+        if let Some(player)=self.coop.removing{
+            match self.remove.draw(map,&mut ctx){
+                Some(crate::rejoin_popup::RejoinChoice::Rejoin)=>{
+                    if away.contains(&player){out.push(Action::Coop(rrbtd6_coop::Action::Remove{slot:player}));}
+                    self.coop.removing=None;
+                },
+                Some(crate::rejoin_popup::RejoinChoice::No)=>{self.coop.removing=None;},
+                None=>{},
+            }
+        }
     }
 }

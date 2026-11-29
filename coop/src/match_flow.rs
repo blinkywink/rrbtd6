@@ -41,6 +41,10 @@ pub enum Action{
     /// the sender's PlayerInfo.namedMonkeyNames), sent when renamed and for each name at the start:
     /// their towers with that key show it for everyone. The simulation ignores it.
     MonkeyName{key:String,name:String},
+    /// Removes player `slot`, disconnected (CoopInGamePlayerPanel.RunRemovePlayer, after "Are you
+    /// sure you want to remove {0}?"): they leave the match, their towers and cash going to the
+    /// others (the same frame carries their Leave). The simulation ignores this one.
+    Remove{slot:u8},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -70,6 +74,7 @@ impl Action{
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
             Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
+            Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
@@ -134,7 +139,14 @@ impl Flow{
         if !self.running||!slots.contains(&(slot as usize))||!action.valid()||action==Action::Leave{return Err("Invalid match input".into());}
         if sequence!=self.sequences[slot as usize]+1{return Err("Input sequence is out of order".into());}
         if self.pending.iter().filter(|i|i.slot==slot).count()>=INPUTS_PER_PLAYER{return Err("Too many pending inputs".into());}
-        self.sequences[slot as usize]=sequence;self.pending.push(Input{slot,sequence,action});Ok(())
+        // Only a disconnected player can be removed, by someone else.
+        let removed=match action{Action::Remove{slot:t}=>{
+            if t==slot||!self.is_away(t)||!slots.contains(&(t as usize)){return Err("That player can't be removed".into());}
+            Some(t)
+        },_=>None};
+        self.sequences[slot as usize]=sequence;self.pending.push(Input{slot,sequence,action});
+        if let Some(t)=removed{self.drop_player(t)?;}
+        Ok(())
     }
     pub fn advance(&mut self)->Result<Option<Frame>,String>{
         if !self.running{return Err("Players are still loading".into());}
@@ -328,6 +340,16 @@ name"));
         assert!(g.set_away(1).is_err(),"the new host can't be away");
         g.drop_player(0).unwrap();
         assert_eq!(g.advance().unwrap().unwrap().actions,vec![Input{slot:0,sequence:2,action:Action::Leave}]);
+    }
+    #[test]fn a_disconnected_player_can_be_removed_and_their_leave_goes_in_the_same_frame(){
+        let mut f=running();
+        assert!(f.input(0,1,Action::Remove{slot:1}).is_err(),"only a disconnected player");
+        f.set_away(1).unwrap();
+        assert!(f.input(0,1,Action::Remove{slot:0}).is_err(),"not oneself");
+        f.input(0,1,Action::Remove{slot:1}).unwrap();
+        let frame=f.advance().unwrap().unwrap();
+        assert_eq!(frame.actions,vec![Input{slot:0,sequence:1,action:Action::Remove{slot:1}},Input{slot:1,sequence:1,action:Action::Leave}]);
+        assert!(f.slots_left(1),"they can't rejoin");
     }
     fn room()->Room{let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();s.ready(0,true).unwrap();s.ready(1,true).unwrap();s.room}
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}

@@ -163,6 +163,8 @@ pub struct Hud {
     pub(crate) rejoin: crate::rejoin_popup::RejoinPopup,
     /// A room link opened while playing (links.rs): join it?
     link: crate::rejoin_popup::RejoinPopup,
+    /// Removing a disconnected co-op player: sure? (CoopInGamePlayerPanel.RemoveClicked)
+    pub(crate) remove: crate::rejoin_popup::RejoinPopup,
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
     pub(crate) coop_mods: crate::coop_mods_popup::ModsPopup,
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
@@ -423,6 +425,7 @@ impl Hud {
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
             powers: crate::powers_menu::PowersMenu::load(&dir, root),

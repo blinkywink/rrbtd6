@@ -573,6 +573,8 @@ impl FrontEnd {
     pub fn coop_reconnecting(&self)->bool{self.net.reconnecting}
     /// Other players away (their connection dropped; the match goes on).
     pub fn coop_away(&self)->&[u8]{&self.net.away}
+    /// Who hosts the match now.
+    pub fn coop_host_slot(&self)->u8{self.net.host_slot}
     /// A co-op player's name (the room's).
     pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
     /// Frames received and not yet simulated (a rejoin's catch-up).

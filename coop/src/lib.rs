@@ -10,7 +10,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=19;
+pub const VERSION:u32=20;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -99,6 +99,8 @@ pub enum Event{
     /// it orders the frames from now on), or no longer (false: it lost everyone and joined the
     /// player who took the match over).
     Host(bool),
+    /// The hosting player's slot (CoopInGamePlayerPanel.ShowHost), on joining and whenever it changes.
+    HostSlot(u8),
     /// Player `slot`'s public profile (JSON; untrusted: read only the fields shown).
     PublicProfile{slot:u8,data:String},
 }
