@@ -390,6 +390,14 @@ TOWERS.md has the longer per-tower notes.
   Churchill on the big gear (area 1186, inside its polygon at every turn) stays at (-36, -58) all
   run in the game while the darts / druids / sentries placed on it turn. One recording: it could
   also be Churchill's footprint. RRBTD6_NO_GEARHERO turns it off.
+- OPEN map_blons_dand rt 1620: the level-10 Macaque's Stomp (plain Single from the eject point at
+  this level; at_tower only through level 9) leaves at (-105.86, -65.08) in the game with the tower's
+  W rotation -108.04 (it turns only at throws: -164.02 at 1500, -109.92 at 1560, -108.04 at 1620)
+  and direction (-0.951, -0.310) (-161.96 deg) at Target 1535; the clone's tower turns to -158.48
+  for that throw. Find what the game's turret takes at an alternate's throw.
+- OPEN map_alpinerun_adora rt 623: the Ball of Light line (1311, made 622) takes Green 926, White 991,
+  Blacks 88 / 744 / 983, White 975 in the game; the clone's takes Black 753 instead of one of them
+  (the GetInLine bucket family, see ADORA l15).
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_alpinerun_adora rt 623, map_quad_dand rt 2685, map_luminouscove_adora
