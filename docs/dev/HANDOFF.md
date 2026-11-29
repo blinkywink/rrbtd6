@@ -211,6 +211,18 @@ TOWERS.md has the longer per-tower notes.
   adora_l14_r60, full regression with XRANGEEND=1, then make it default and commit. Don't record during
   a regression or a build (out-of-memory twice).
 - Owner priority: heroes (every level, every ability) and maps before bosses / modes.
+- Adora 18/19 new levels (fixed l11 / l12 / l14: boosts and range-ups end before their last frame's
+  attacks). OPEN l15 rt 887: the Ball of Light tower (840, weapon every 3 frames, pierce 11) makes
+  projectile 4638 at (-93.65, -55.34) whose hits land 90 away, at (-1, -32) (Black 4162, White 4525,
+  five Reds: 7 hits, pierce 11 -> 4); the clone's (same spot, same frame) hits 6 other bloons. A beam /
+  line projectile: compare the clone's line (its target and reach) with the game's.
+- Benjamin 17/17, Psi 17/17.
+- Brickell: l01-l06, l08, l09, l12 exact; OPEN l07 rt 1853 (and l11 rt 1951, likely the same): a
+  SeaMineSeeking seeker (3D, rising, target 300) moves at double speed in the game (2.32 in x a frame,
+  z 6.1), single in the clone (Blast Chain's projectileSpeedMultiplier 2 not applied: the clone's
+  blast_until for the mine had run out; Blast Chain used at 400, 15 s). Giving every mine of the tower
+  the mutator for good at activation breaks l12 / l20: find which mine spawned this seeker and when it
+  got the mutator (BrickellFreezeMinesAbilityBuff / the mutator's lifespan on projectiles).
 - Rosalia 17/17 (with l03 / l10 / l20 already: 20/20). Fixed: Flight Boost lasts lifespanFrames of
   ROUND time from the activation (`rm_boost` = end round clock): rt 1600 whether or not a frame
   between rounds came in between (l16 vs l10_mk); her level-1 weapon (no SwapProjectile) still
