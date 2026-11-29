@@ -71,6 +71,10 @@ def key(name):
 def main():
     prefabs = json.loads((L / "catalog_prefabs.json").read_text(encoding="utf-8"))
     paths = json.loads((L / "all_container_paths.json").read_text(encoding="utf-8"))
+    PREFABS = {}  # prefab file name -> its container paths (a lookup, not a scan of every path)
+    for _p in paths:
+        if "/" in _p:
+            PREFABS.setdefault(_p.rsplit("/", 1)[1], []).append(_p)
     have = set()
     for top in ("models", "effects", "bloon_displays"):
         for parent, _, _ in os.walk(L / top):
@@ -106,7 +110,7 @@ def main():
 
     jobs, missing = [], []
     for name, (kind, _) in sorted(wanted.items()):
-        cand = sorted(p for p in paths if p.endswith(f"/{name}.prefab"))
+        cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
         if cand:
             # Windows folders can't end in a space ("210-NinjaMonkey .prefab").
             out = str(L / "models" / kind / name.strip())
@@ -139,7 +143,7 @@ def main():
     # Effects, a few dozen prefabs a process (each keeps its bundles loaded).
     todo = []
     for name in sorted(effects | meshless):
-        cand = sorted(p for p in paths if p.endswith(f"/{name}.prefab"))
+        cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
         if cand and not (L / "effects" / name / "effect.json").exists():
             todo.append(cand[0])
     print(len(todo), "pending effects to export", flush=True)

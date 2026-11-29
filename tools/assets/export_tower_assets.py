@@ -82,6 +82,10 @@ run("tools/assets/build_display_plan.py", GAME, *TOWERS)
 in_background("tools/assets/export_projectiles.py", GAME)
 run("tools/assets/export_tower_tiers.py", GAME, *TOWERS, span=(0., .65))
 paths = json.loads(Path("local_extracted/all_container_paths.json").read_text(encoding="utf-8"))
+PREFABS = {}  # prefab file name -> its container paths (a lookup, not a scan of every path)
+for _p in paths:
+    if "/" in _p:
+        PREFABS.setdefault(_p.rsplit("/", 1)[1], []).append(_p)
 art_jobs = []
 model_jobs = {}
 model_indices = []
@@ -158,10 +162,10 @@ def export_paragon(t, tt):
     for key, n in wanted:
         if not n:
             continue
-        if not any(p.endswith(f"/{n}.prefab") for p in paths) and not os.path.exists(f"{d}/{n}/meta.json"):
+        if not f"{n}.prefab" in PREFABS and not os.path.exists(f"{d}/{n}/meta.json"):
             continue
         if not os.path.exists(f"{d}/{n}/meta.json"):
-            cand = sorted((p for p in paths if p.endswith(f"/{n}.prefab")), key=lambda p: (f"/{t}/" not in p, p))
+            cand = sorted((p for p in PREFABS.get(f"{n}.prefab", ())), key=lambda p: (f"/{t}/" not in p, p))
             if not cand:
                 print(t, "paragon prefab not found:", n, flush=True)
                 continue
@@ -205,7 +209,7 @@ for t in TOWERS:
         for n in sorted(ns):
             if os.path.exists(f"local_extracted/models/{kind}/{n}/meta.json"):
                 continue
-            cand = sorted((p for p in paths if p.endswith(f"/{n}.prefab")),
+            cand = sorted((p for p in PREFABS.get(f"{n}.prefab", ())),
                           key=lambda p: (f"/Monkeys/{t}/" not in p, p))
             if cand:
                 out = f"local_extracted/models/{kind}/{n}"
@@ -242,7 +246,7 @@ spec_air(game.get("geraldo") or [], shop_air)
 for n in sorted(shop_air):
     out = f"local_extracted/models/air/{n}"
     if not os.path.exists(f"{out}/meta.json"):
-        cand = sorted((p for p in paths if p.endswith(f"/{n}.prefab")), key=lambda p: ("/Monkeys/Geraldo/" not in p, p))
+        cand = sorted((p for p in PREFABS.get(f"{n}.prefab", ())), key=lambda p: ("/Monkeys/Geraldo/" not in p, p))
         if cand:
             model_jobs.setdefault(out, [out, paths[cand[0]].rsplit("_", 1)[0], cand[0]])
         else:
@@ -250,7 +254,7 @@ for n in sorted(shop_air):
 for n in sorted(shop_items):
     out = f"local_extracted/models/subtowers/{n}"
     if not os.path.exists(f"{out}/meta.json"):
-        cand = sorted(p for p in paths if p.endswith(f"/{n}.prefab"))
+        cand = sorted(p for p in PREFABS.get(f"{n}.prefab", ()))
         if cand:
             model_jobs.setdefault(out, [out, paths[cand[0]].rsplit("_", 1)[0], cand[0]])
         else:
