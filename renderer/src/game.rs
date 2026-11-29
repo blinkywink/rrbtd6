@@ -24682,7 +24682,15 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // newest at the end.)
                         // (Across paths by segment, then path: recording map_encrypted_benjamin_l10_r40
                         // rt 2615, Encrypted's paths interleaved.)
-                        cands.sort_by_key(|c| (c.1, c.0, c.2));
+                        if env_flag!("RRBTD6_RANDT_SEG") {
+                            cands.sort_by_key(|c| (c.1, c.0, c.2));
+                        } else {
+                            // (HYPOTHESIS P-RANDTLEAK: by each segment's distance to its path's exit,
+                            // nearest first; recording hero_maps2/map_bloodypuddles_benjamin rt 1419,
+                            // the shorter path 5's segments 43 and 38 before path 0's 40.)
+                            let key = |c: &(u8, i64, u32, u64, [f32; 2])| (self.seg_until_leak(c.0, (-c.1) as usize), c.0, c.2);
+                            cands.sort_by(|a, b| { let (ka, kb) = (key(a), key(b)); ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1)).then(ka.2.cmp(&kb.2)) });
+                        }
                         // (RandomExtensions' pick, VERIFIED-DECOMP @0x1818bc470: reservoir sampling,
                         // the i-th item taken when Next(i) is 0, so the last such; recording
                         // benjamin_l10_r40 rt 2208: Next(1) .. Next(18), the 10th.)

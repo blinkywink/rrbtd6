@@ -417,11 +417,11 @@ TOWERS.md has the longer per-tower notes.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
-- OPEN map_bloodypuddles_benjamin rt 1419 (positions only): the Bloon Trojan (RandomTarget) draws
-  Next(1..14) in both (14 candidates; the 3rd taken: 'R m 3 0' last zero), the game's 3rd is Black
-  560 (clone 33, path 0, segment 40), the clone's (DBGRANDT) order is 30 (path 5, seg 43), 33, 32
-  (path 5, seg 38), ... so its 3rd is 32. Bloody Puddles has paths 0 and 5 interleaved: find the
-  game's order across them (Targetting.GetTargets' segments in range).
+- FIXED map_bloodypuddles_benjamin (HYPOTHESIS P-RANDTLEAK): RandomTarget's candidates go by each
+  segment's distance to its own path's exit, nearest first (Bloody Puddles' shorter path 5's
+  segments before path 0's: the Trojan's 3rd of 14 is Black 560). map_balance_benjamin now to
+  rt 3142. RRBTD6_RANDT_SEG brings back the segment-index order; DBGRANDT prints the list.
+  hero_maps2: 42/65.
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
