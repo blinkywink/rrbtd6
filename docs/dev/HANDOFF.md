@@ -477,6 +477,12 @@ TOWERS.md has the longer per-tower notes.
   (noTargetSlowdownDistance / noTargetVelocityScale near lastDestination) or a destination right by
   the drone. Next: read HeliMovement's pursuit (PursuitSettingCustom.GetTarget for Strong) for when
   it returns none, and back-solve the 688 destination.
+- (2026-11-29) HYPOTHESIS P-AREATRACK: on a map whose logic cycles areas after every round (Midnight Mansion's
+  doors: AfterRound nth 1 + CycleAreas), the round end also remakes the TargetTrackOrDefault ability lists,
+  twice each as when made, before the onlyTargetPathsWithBloons ones (map_midnightmansion_obyn rt 1101: three
+  40-point shuffles, Brambles, Brambles, Totem; on the Tutorial only the Totem's). Applied everywhere it broke
+  obyn l04-l10 / middleoftheroad / mushroomgrotto. map_midnightmansion_obyn MATCHES; hero_maps2 51/65.
+  RRBTD6_NO_AREATRACK. (Muddy Puddles also improved under the unconditional version: 2479 -> 1960.)
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).

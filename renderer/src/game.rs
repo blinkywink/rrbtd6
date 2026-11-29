@@ -33341,6 +33341,14 @@ impl Game {
             for t in 0..self.towers.len() {
                 let Some(tr) = self.tier(t) else { continue };
                 let keys: Vec<String> = tr.attacks.iter().filter(|a| a.track_only_bloons && a.track_target.is_some()).map(|a| a.model_name.clone()).collect();
+                // HYPOTHESIS P-AREATRACK: on a map whose logic cycles areas after every round (Midnight
+                // Mansion's doors), the round end remakes the TargetTrackOrDefault ability lists too, twice
+                // each as when made, before the onlyTargetPathsWithBloons ones (recording
+                // hero_maps2/map_midnightmansion_obyn_l10_r40 rt 1101: three 40-point shuffles, Brambles,
+                // Brambles, Totem; the Tutorial's obyn_l10_r40 rt 1891 only the Totem's).
+                let area_cycle = !env_flag!("RRBTD6_NO_AREATRACK") && self.logic.def.events.iter().any(|e| e.triggers.iter().any(|t| matches!(t, map_logic::Trigger::AfterRound { nth: 1, .. })) && e.actions.iter().any(|a| matches!(a, map_logic::Action::CycleAreas { .. })));
+                let pre: Vec<String> = if area_cycle && !keys.is_empty() { tr.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter()).filter(|a| a.track_fallback && !a.track_closest && a.track_target.is_some()).flat_map(|a| [a.model_name.clone(), a.model_name.clone()]).collect() } else { Vec::new() };
+                let keys: Vec<String> = pre.into_iter().chain(keys).collect();
                 for key in keys {
                     if let Some(k) = self.towers[t].track_sets.iter().position(|x| x.key == key) {
                         self.towers[t].track_sets[k].sig = 0;
