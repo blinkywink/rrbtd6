@@ -215,6 +215,20 @@ TOWERS.md has the longer per-tower notes.
   - FIXED l04 rt 401: one Haunt explosion per hit (a bloon popped through in one hit makes no layer
     objects, so OnBloonDegrade runs once; the clone's virtual layers each looked like the last).
 
+- Etienne 0/17 new levels exact, but bloon-exact at l01-l09, l16, l17, l19 (drone positions only).
+  l11-l15 (1312 bloon frames from rt 2288) and l18 follow from drone drift: etienne_l11 rt 1798, swarm
+  drone 906 lands home (within 14) and is removed; drones 850 / 878 / 934's velocities are off by
+  ~0.04 with the clone's heli_ghosts for it (same residual as etienne_l03 rt 1510). The exact
+  repulsion of a drone removed that frame: FIXED (P-GHOSTORIGIN) - the destroyed drone stays in the
+  others' lists that frame with its AirUnit position read as (0, 0): etienne_l03_r20 exact,
+  hero_new 2/4, mk_hero 46/52.
+- NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
+  reaches his pets in the game at l04 / l05 / l07 (darts living 32 frames, data 28.8: rt 31 / 60)
+  but the clone doesn't buff them; at l16 (rt 90) it's the other way round (the clone's darts outlive
+  the game's). Which drones a support reaches (their tower position vs the air unit, when the game
+  re-checks TowerInRange) is the question; the clone checks the sub-tower's pos against the support's
+  radius every frame (supports_for).
+
 ### ETIENNE (pending/hero_new, 2026-11-28)
 - A drone's First / Last (PursuitSettingCustom.GetTargets -> Targetting.GetTargets): GetGlobalBest's
   leader (frame-start distance, list order on ties, camo the filter refuses left out) first when its

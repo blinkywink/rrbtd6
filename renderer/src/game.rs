@@ -12590,7 +12590,7 @@ impl Game {
                 .iter()
                 .filter_map(|nid| {
                     helis.iter().find(|&&(o, _)| o != t && self.towers[o].id == *nid).map(|&(o, q)| (Some(o), q))
-                        .or_else(|| self.heli_ghosts.iter().find(|g| g.0 == *nid).map(|g| (None, g.1)))
+                        .or_else(|| self.heli_ghosts.iter().find(|g| g.0 == *nid).map(|g| (None, { let _ = g.1; [0.0, 0.0] })))
                 })
                 .collect();
             for &(o, q) in &order {
@@ -15815,8 +15815,9 @@ impl Game {
         for &t in &gone {
             self.fire_on_destroy(t, false);
         }
-        // (A removed drone's spot stays in the others' repulsion lists this frame: recording
-        // etienne_l03_r20 rt 1510, swarm drone 648 still pushed off from 732, gone that frame.)
+        // (A removed drone stays in the others' repulsion lists this frame, its destroyed AirUnit's
+        // position read as (0, 0): recording etienne_l03_r20 rt 1510, exact only so; swarm drone 648
+        // pushed off from 732, gone that frame. INFERRED P-GHOSTORIGIN: the pooled transform reset.)
         for &t in &gone {
             if let Some(a) = self.towers[t].air.as_ref().filter(|_| self.towers[t].sub.as_ref().is_some_and(|s| s.spec.drone.is_some())) {
                 self.heli_ghosts.push((self.towers[t].id, a.pos));
