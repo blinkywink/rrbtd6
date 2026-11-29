@@ -423,6 +423,17 @@ TOWERS.md has the longer per-tower notes.
   (one straight line from (-333.6) to (-19.2), no no_target flags), past the screen edge, while
   167.86 (x -165.74) is nearer. Next: what GetClosestTarget / Path.IsSegmentInRange does with a
   bloon held behind the entrance (dist below the 1.25 x radius clamp), or the segment's on-map test.
+- OPEN map_erosion_etienne rt 152 (9 bloon frames; plane positions from 152): drone 197 idles at
+  (139.18, 109) next to Etienne (143, 109) and IdleMoves at 152. The clone's three tries: (128.37,
+  130.28) off the map, (121.89, 92.5) taken, (129.44, 111.74) taken (last passing wins). The game's
+  drone heads for the second try (its first step (-5.94, -5.03), towards (121.89, 92.5)). Checked against
+  DroneIdle.IdleMove (decomp): IsPointOnMap margin 0, neighbour test DistanceSquared < the drone's
+  TowerModel RadiusSquared (EntityModel +0x44, 36 here) against each DroneSupport drone's
+  CustomMovement.position while isActive, else its Position; all as the clone. Tried "first passing
+  try wins" (the decomp's goto after SetCustomMovement): breaks every Etienne level; the last one
+  is right. So the game's third try must fail: off the map only if worldZMax < 111.74, which
+  Rosalia's on-map pursuit points (y 115.84) rule out; or its third spot differs (draws, or the
+  parent's Position). Next: an RNG probe of the three draws at 152, or the game's Etienne Position.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
