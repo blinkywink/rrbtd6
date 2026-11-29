@@ -120,6 +120,8 @@
 mod coop_state;
 #[path = "game/coop_cash.rs"]
 mod coop_cash;
+#[path = "game/continue_game.rs"]
+mod continue_game;
 pub(crate) mod coop_areas;
 
 use crate::data::{AREA_LAND, AREA_SKIPPED, Area, BloonDef, Brew, Emission, GameData, Proj, TagMod, Tier, TowerDef, TowerTiers};
@@ -4773,6 +4775,10 @@ pub struct Game {
     pub max_shield: f32,
     pub shield_per_round: f32,
     pub took_leak_damage: bool,
+    /// GameModel.startingShield (Simulation.ResetHealth puts the shield back to it on Continue).
+    start_shield: f32,
+    /// Simulation.blockAutoPlay: set by Continue, so auto start waits for the player's Go.
+    pub block_auto: bool,
     rounds: Shared<Vec<Vec<crate::data::Group>>>,
     /// GameModel.freeplayGroups (rounds past the round set) and FreeplayRoundManager's seed.
     freeplay_groups: Shared<Vec<crate::data::FreeplayGroup>>,
@@ -7760,6 +7766,8 @@ impl Game {
             max_shield: if mode.no_mana_shield { 0.0 } else { mk_shield.1 },
             shield_per_round: if mode.no_mana_shield { 0.0 } else { mk_shield.2 },
             took_leak_damage: false,
+            start_shield: if mode.no_mana_shield { 0.0 } else { mk_shield.0 },
+            block_auto: false,
             end_round: mode.end_round.min(d.rounds.len()),
             map_difficulty: d.map_difficulty,
             xp_account: 0.0,
@@ -8262,6 +8270,7 @@ impl Game {
         if self.round_active || self.game_over || self.won || self.round >= self.total_rounds() {
             return;
         }
+        self.block_auto = false;
         self.begin_round(self.round);
     }
 
@@ -19128,7 +19137,13 @@ impl Game {
                     b.rate_mult *= f;
                 }
                 // Ability projectile boosts (Armor Piercing Shells, Frostbite).
-                for (pb, _) in &self.towers[t].boosts {
+                // (A boost on its last counted frame is over for that frame's attacks: recording
+                // adora_l11_r60 / l12, Long Arm of Light used at 400 (600 frames), the shot at rt 1000
+                // without its doubled bolt speed.)
+                for (pb, left) in &self.towers[t].boosts {
+                    if *left <= 1.0 {
+                        continue;
+                    }
                     if let Some(id) = &pb.proj_id {
                         b.pid_boosts.push((id.clone(), pb.damage, pb.tag_mods.clone(), pb.detonate.clone()));
                         continue;
