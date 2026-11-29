@@ -20,34 +20,24 @@ impl<A:Feed,B:Feed,C:Feed,D:Feed> Feed for (A,B,C,D){fn feed(&self,h:&mut blake3
 impl<K:Feed,V:Feed> Feed for std::collections::BTreeMap<K,V>{fn feed(&self,h:&mut blake3::Hasher){self.len().feed(h);for (key,value) in self{key.feed(h);value.feed(h);}}}
 macro_rules! feed{($h:expr,$($value:expr),+)=>{$($value.feed($h);)+};}
 impl Game{
+    /// A player's ability on their tower `t` (index into its tier's abilities): the single-player
+    /// activation for that tower (Game::ability_on_tower_plain / ability_at_tower / ability_tower_on:
+    /// Ability.IsReady, the per-round count, Overclock's tier duration and so on), the input it
+    /// takes checked first.
     pub(crate) fn coop_ability(&mut self,t:usize,index:usize,point:Option<[f32;2]>,target:Option<usize>)->bool{
-        if !self.round_active{return false;}
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
-        if self.towers[t].ability_cd.get(&ability.name).copied().unwrap_or(0.0)>0.0{return false;}
-        if let Some(oc)=&ability.overclock{
-            let Some(other)=target.filter(|&i|i!=t&&i<self.towers.len()&&self.towers[i].sub.is_none())else{return false;};
-            if point.is_some(){return false;}
-            let top=*self.towers[other].tiers.iter().max().unwrap_or(&0) as usize;
-            let mult=oc.tier_mult.get(top).copied().unwrap_or(1.0);let tw=&mut self.towers[other];
-            tw.overclock=Some((oc.rate,oc.village_range,oc.range,oc.frames*mult));
-            if let Some(st)=&oc.permanent{tw.ultra=((tw.ultra.0+1).min(st.max_stacks),st.rate,st.village_range);}
-        }else if let Some(pa)=&ability.place_at{
+        let name=ability.name.clone();
+        if ability.overclock.is_some(){
+            let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
+            if point.is_some()||!self.tap_target_valid(other){return false;}
+            self.ability_tower_on(t,&name,other)
+        }else if ability.place_at.is_some()||ability.darkshift.is_some(){
             let Some(p)=point else{return false;};if target.is_some(){return false;}
-            // (As activate_ability_at: PlaceProjectileAt at the location after its delay.)
-            let _=pa;self.towers[t].place_loc=p;self.place_activate(t,&ability);
-        }else if let Some(ds)=&ability.darkshift{
-            let Some(p)=point else{return false;};if target.is_some(){return false;}
-            let from=self.towers[t].pos;
-            if ds.restrict&&(p[0]-from[0]).hypot(p[1]-from[1])>ds.radius{return false;}
-            self.towers[t].pos=[f32::MAX;2];let ok=self.can_place(self.towers[t].def,p);self.towers[t].pos=from;
-            if !ok{return false;}
-            // (As activate_ability_at: the move waits the ability's delay, Tower.shift.)
-            if ds.delay>0{self.towers[t].shift=Some((self.sim_elapsed+ds.delay as u64,p));}else{self.towers[t].pos=p;}
+            self.ability_at_tower(t,&name,p)
         }else{
             if point.is_some()||target.is_some(){return false;}
-            self.towers[t].ability_cd.insert(ability.name.clone(),ability.cooldown*FPS);self.use_ability(t,&ability);return true;
+            self.ability_on_tower_plain(t,&name)
         }
-        self.towers[t].ability_cd.insert(ability.name.clone(),ability.cooldown*FPS);self.sound(&ability.sounds,None);true
     }
     pub(crate) fn coop_pointer(&self,id:u64)->Option<[f32;2]>{
         if self.coop_pointers.is_empty(){return self.pointer;}
