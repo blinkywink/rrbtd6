@@ -67,7 +67,9 @@ fn a_long_three_player_match_never_diverges(){
     use crate::coop_game::Replica;
     use rrbtd6_coop::TowerChange;
     let frames:u64=std::env::var("RRBTD6_COOP_SOAK_FRAMES").ok().and_then(|s|s.parse().ok()).unwrap_or(1500);
-    let slots=vec![0u8,1,2];
+    // RRBTD6_COOP_SOAK_PLAYERS: 2 to 4 (default 3).
+    let players=std::env::var("RRBTD6_COOP_SOAK_PLAYERS").ok().and_then(|s|s.parse::<u8>().ok()).unwrap_or(3).clamp(2,4);
+    let slots:Vec<u8>=(0..players).collect();
     let (mut ga,mut gb)=(tests_support::game(),tests_support::game());
     // (As a match does: everyone takes the room's seed, main.rs `game.freeplay_seed=config.seed`.)
     ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
@@ -104,7 +106,7 @@ fn a_long_three_player_match_never_diverges(){
                 4=>pick(next(1000)).map(|tower|Action::Target{tower,mode:next(4) as u8}),
                 5=>pick(next(1000)).map(|tower|Action::Ability{tower,index:0,at:None,target:None}),
                 6=>(next(8)==0).then(||pick(next(1000)).map(|tower|Action::Sell{tower})).flatten(),
-                7=>Some(Action::Donate{to:slots[next(3) as usize],amount:(1+next(500)) as f64}),
+                7=>Some(Action::Donate{to:slots[next(slots.len() as u64) as usize],amount:(1+next(500)) as f64}),
                 8=>Some(Action::RequestCash),
                 9=>pick(next(1000)).map(|tower|Action::Tower{tower,change:TowerChange::CamoPriority(next(2)==0)}),
                 10=>Some(Action::Speed{value:if next(2)==0{1}else{3}}),
