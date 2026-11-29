@@ -208,6 +208,16 @@ TOWERS.md has the longer per-tower notes.
   in its list (near [35, 2, 33]); 676 / 704 exact. DBGHELI prints HELI / HELIT / HELIR lines.
 - OPEN etienne_l10 rt 1720 (positions), etienne_l20 rt 1308 (positions) / 1481 (bloons).
 
+### OPEN one-frame differences (2026-11-28, small leads)
+- monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
+  (steps 0.93, 1.12, 0.75, 0.94: two steps' worth over 401 + 402, so only the logged spot at 401 is
+  ahead; the non-knowledge ace_040 / 050 match). Look at what knowledge does at Ground Zero / Tsar.
+- monkeysub_050_mk rt 2205: projectile 3328 (no target at 2204) snaps onto White 3358, a child made
+  that frame, in the game; the clone's takes no target that frame.
+- map_quad_dand_l10_r40 rt 2685: a Red and a projectile have each other's spots ((-121.67, -5.23)
+  vs (-108.79, -10.39)): which of DanD's spawns puts the Red where.
+- combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
+
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
   695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The
