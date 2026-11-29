@@ -659,6 +659,15 @@ TOWERS.md has the longer per-tower notes.
   corvus_l01 2310 -> 2167 bloon frames (first 1263 -> 1324); the body still differs at 1203 (the
   game lists the old one that frame). RRBTD6_NO_SPIRITKEEP / RRBTD6_NO_SPIRITBODY2.
 
+### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
+- The Spirit's path matches to 2223 (clone DBGSPIRIT now = block + 2). Its body's hits match too (pierce
+  spent on Red 907 2210-2220, refreshed at 2221). At the search of block 2223 the clone takes
+  Bloon(125) = Green 950 again (at the top, y ~115.5 before its move, 116.4 after) and steps (-0.31,
+  -0.10); the game's steps (-0.2, -0.2), (-0.1, -0.3): it turns down-left for another target.
+  IsBloonValid (decomp @0x180d96e00): not destroyed, camo, +0x8f (invulnerable), IsPointOnMap(Position,
+  0), as the clone. So the difference is GetTarget (Corvus's First from his spot, BloonManager
+  GetTarget): check which bloon the game's First gives then (950 vs 841 / 959 near y 100-110).
+
 ### OPEN corvus_l03_mk (mk_hero, 2026-11-29): first diff rt 3419 (Spirit 548), bloons 3475
 - The Spirit chases Red 1407 (clone 284) up off the top edge: the Red crosses y 116 at 3411 (116.504),
   the clone drops it then (DBGSPIRIT: Point(-16.58, 116.504), last_search = now 3414), searches again
