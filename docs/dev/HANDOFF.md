@@ -674,6 +674,13 @@ TOWERS.md has the longer per-tower notes.
   within it) and a tower-making one (max_subs) holds its old rateFrames until it next fires (WeaponState
   ::hold_rate). bucc_paragon_r40 still matches, bucc_paragon_mk 1926 -> 1689 bloon frames (first 109 ->
   186); boomerang_paragon_mk shows a non-spawner weapon must NOT hold it. RRBTD6_NO_PARAGONRATE.
+  Next (bucc_paragon_mk from rt 181): the Navarch's ten Grapple attacks (AttackModel_Grapple1_.. _10_, range
+  9999999, Moabs only, rate 0.06 s) are exported as plain attacks: build_game_data only exports MOAB Takedown
+  (TargetGrapplableModel + MoabTakedownModel -> `takedown`) inside ActivateAttackModel (the x-4-x / x-5-x
+  ability), so the clone's grapples throw every 4 frames (11 throws of Grapple1 by 3600; the game's one at 181,
+  MOAB 501 tagged GrappleTagMutator 30 frames at 180, destroyed at 185). Port: export the takedown fields on a
+  tier's own attacks too and run Game::takedown for them (hooks, the tag, its hold), then re-check
+  bucc_paragon_r40 / _mk and map_*_bucc_paragon recordings.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
