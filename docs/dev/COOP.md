@@ -44,6 +44,12 @@ Handler pets, Trophy Store emotes and Named Monkey names.
 - **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
   player's towers use their own Trophy Store items; another player's towers get that player's
   items applied. Not done here yet: every tower uses the local player's.
+- **Per-player limits and discounts.**
+  - `LimitProjectile.IsCounted` (@0x180c7cbd0): with `globalForPlayer` (only Engineer x-x-5's
+    XXXL Trap) every trap of the player counts, from any of their towers: one XXXL Trap per player
+    (in single player too). Without it, only the tower's own.
+  - `DiscountZoneModel.dontAffectOthersInCoop` (only Rosalia's discount on The Anti-Bloon):
+    only the zone tower's owner gets it.
 - **Geraldo.** `GeraldoPurchaseManager.GetGeraldoTower(inputId)` and
   `Simulation.GetGeraldoShopInventory(index)`: each player has their own Geraldo and stock.
   Clone: `game/geraldo.rs` (`geraldo_of`, `geraldo_stock` per slot; the HUD shows the local

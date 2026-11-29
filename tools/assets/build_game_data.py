@@ -1956,6 +1956,9 @@ def main():
                            if x and x["type"] == "LimitProjectileModel"), {})
                 limit_id, limit_delay = lp.get("projectileId") or "", lp.get("delayInFrames", 0)
                 limit_destroyed = bool(lp.get("limitByDestroyedPriorProjectile"))
+                # globalForPlayer (IsCounted @0x180c7cbd0): every projectile of that id the player
+                # owns counts, from any tower (Engineer x-x-5's XXXL Trap).
+                limit_global = bool(lp.get("globalForPlayer"))
                 # JungleVineLimitProjectile (VERIFIED-DECOMP FilterEmission @0x180c7b880, AddLimiter
                 # @0x180c7b790): `limit` slots of until-times; a shot needs one at or before roundTime.
                 vl = next((x["f"] for x in items(w["f"].get("behaviors")) if x and x["type"] == "JungleVineLimitProjectileModel"), None)
@@ -2124,7 +2127,7 @@ def main():
                                 # syncedRandom.NextDouble()) (RandomRate.ProjectilesCreated, VERIFIED-DECOMP
                                 # @0x180c901a0; Benjamin's Bloon Trojan).
                                 "random_rate": next((round(float(x["f"].get("offsetRateFrames") or x["f"].get("offsetRate", 0.0) * 60)) for x in items(w["f"].get("behaviors")) if x and x["type"] == "RandomRateModel"), None),
-                                "limit": limit, "limit_id": limit_id, "limit_delay": limit_delay, "limit_destroyed": limit_destroyed, "vine_limit": vine_limit, "gw_limit": gw_limit, "over_track": over_track, "from_air": from_air, "swap_eject": any(x and x["type"] == "SwapProjectileModel" for x in items(w["f"].get("behaviors"))),
+                                "limit": limit, "limit_id": limit_id, "limit_delay": limit_delay, "limit_destroyed": limit_destroyed, "limit_global": limit_global, "vine_limit": vine_limit, "gw_limit": gw_limit, "over_track": over_track, "from_air": from_air, "swap_eject": any(x and x["type"] == "SwapProjectileModel" for x in items(w["f"].get("behaviors"))),
                                 # LimitByHauntSpellModel: CanFire (VERIFIED-DECOMP @0x180c7c330) only while no
                                 # bloon is haunted (CorvusManager.IsHauntActive).
                                 "haunt_limit": any(x and x["type"] == "LimitByHauntSpellModel" for x in items(w["f"].get("behaviors"))),
@@ -3521,6 +3524,7 @@ def main():
                                     "tier_cap": b["f"].get("tierCap", 0), "tier_min": b["f"].get("tierMin", 0),
                                     "bases": [s for s in (deref(b["f"].get("towerBaseIdList")) or []) if isinstance(s, str)],
                                     "upgrade_id": b["f"].get("upgradeId") or "", "global": bool(b["f"].get("isGlobal")),
+                                    "own_only": bool(b["f"].get("dontAffectOthersInCoop")),
                                     "icon": (b["f"].get("buffIconName") or None)
                                             if (b["f"].get("buffIconName") or b["f"].get("buffLocsName")) else None,
                                     "buff_name": b["f"].get("buffLocsName") or "", "buff_max": b["f"].get("maxStackSize") or 0}

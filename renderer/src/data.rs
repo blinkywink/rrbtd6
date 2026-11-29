@@ -1504,6 +1504,9 @@ pub struct Weapon {
     pub limit_delay: i64,
     #[serde(default)]
     pub limit_destroyed: bool,
+    /// LimitProjectileModel.globalForPlayer: the player's projectiles of that id from any tower count.
+    #[serde(default)]
+    pub limit_global: bool,
     /// JungleVineLimitProjectileModel: [limit, delayInFrames].
     #[serde(default)]
     pub vine_limit: Option<[i64; 2]>,
@@ -1643,6 +1646,9 @@ pub struct DiscountZone {
     pub upgrade_id: String,
     /// isGlobal (+0x81): no range test.
     pub global: bool,
+    /// dontAffectOthersInCoop: only the zone tower's owner's purchases (Rosalia's Anti-Bloon discount).
+    #[serde(default)]
+    pub own_only: bool,
     /// Its BuffIndicatorModel (TowerBehaviorBuffModel.GetBuffIndicatorModel).
     pub icon: Option<String>,
     pub buff_name: String,
