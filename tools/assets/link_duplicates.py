@@ -96,9 +96,16 @@ def main():
     for size, paths in by_size.items():
         if len(paths) < 2:
             continue
-        groups = collections.defaultdict(list)
+        # Names of one file (already hard links of each other) are hashed once.
+        inodes = collections.defaultdict(list)
         for path in paths:
-            groups[digest(path)].append(path)
+            st = os.stat(path)
+            inodes[(st.st_dev, st.st_ino)].append(path)
+        if len(inodes) < 2:
+            continue
+        groups = collections.defaultdict(list)
+        for names in inodes.values():
+            groups[digest(names[0])].extend(names)
         for group in groups.values():
             if len(group) < 2:
                 continue
