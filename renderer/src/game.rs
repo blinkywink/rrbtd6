@@ -18640,7 +18640,10 @@ impl Game {
         // ninja_paragon_r40: the Paragon's own Shinobi Tactics never reaches it, 13 / 90 / 60 / 480
         // frames throughout).
         let paragon_target = skip.is_some_and(|t| self.paragon_rooted(t));
-        let mut by: HashMap<String, Vec<crate::data::Support>> = HashMap::new();
+        // (Grouped by id in the order first met, tower order: a HashMap's order differs between
+        // maps, so two copies of the game applied the same buffs in different orders and their
+        // float products could differ in the last bit, found by the co-op soak test.)
+        let mut by: Vec<(String, Vec<crate::data::Support>)> = Vec::new();
         for (s, src) in self.towers.iter().enumerate() {
             let Some(tier) = self.tier(s) else { continue };
             if first {
@@ -18683,11 +18686,14 @@ impl Game {
                 if !sp.global && (src.pos[0] - p[0]).powi(2) + (src.pos[1] - p[1]).powi(2) > r * r {
                     continue;
                 }
-                by.entry(sp.id.clone()).or_default().push(sp.clone());
+                match by.iter_mut().find(|(id, _)| *id == sp.id) {
+                    Some((_, v)) => v.push(sp.clone()),
+                    None => by.push((sp.id.clone(), vec![sp.clone()])),
+                }
             }
         }
-        by.into_values()
-            .map(|mut v| {
+        by.into_iter()
+            .map(|(_, mut v)| {
                 // Strongest first: lowest interval multiplier, otherwise the largest value.
                 v.sort_by(|a, b| {
                     if a.kind == "rate" { a.mult.total_cmp(&b.mult) } else { (b.mult + b.add).total_cmp(&(a.mult + a.add)) }
@@ -23885,6 +23891,7 @@ impl Game {
                     } else {
                         (false, 0, 0)
                     };
+                    if env_flag!("DBGELITE") && mode == TargetMode::Elite { eprintln!("ELITE rt {} t {} bloon {} {} path {} dist {} key {} tie {:?} lead {:?}", self.round_clock, t, b.id, self.names[b.kind], b.path, b.dist, key, tie, lead.iter().flatten().next().map(|l| { let lb = &self.bloons[l.0]; (lb.id, self.names[lb.kind].clone(), lb.path, lb.dist, lb.psi.is_some(), lb.held, lb.wind.is_some(), lb.camo(&self.defs[lb.kind])) })); }
                     if best.is_none() || key > best_key || (key == best_key && tie > best_tie) {
                         best_tie = tie;
                         best_key = key;

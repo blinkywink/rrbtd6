@@ -45,6 +45,7 @@ fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
             _=>None,
         };
         let actions=action.map(|(slot,action)|{sequence[slot]+=1;Input{slot:slot as u8,sequence:sequence[slot],action}}).into_iter().collect();
+        let host_dbg=format!("{:?}",actions);
         let host=Frame{number,actions};
         // Actual wire serialization, not a shared object passed to both replicas.
         let guest:Frame=serde_json::from_slice(&serde_json::to_vec(&host).unwrap()).unwrap();
@@ -113,6 +114,7 @@ fn a_long_three_player_match_never_diverges(){
         }
         // Keep rounds coming.
         if number%40==0{sequence[0]+=1;actions.push(Input{slot:0,sequence:sequence[0],action:Action::StartRound});}
+        let host_dbg=format!("{:?}",actions);
         let host=Frame{number,actions};
         let guest:Frame=serde_json::from_slice(&serde_json::to_vec(&host).unwrap()).unwrap();
         let before=ga.towers.len();
@@ -120,6 +122,18 @@ fn a_long_three_player_match_never_diverges(){
         let res_b=rb.apply(&mut gb,&guest).unwrap();
         assert_eq!(res_a,res_b,"accepted actions differ at frame {number}");
         accepted+=res_a.iter().filter(|x|**x).count();placed+=ga.towers.len().saturating_sub(before);
+        if ra.digest(&ga)!=rb.digest(&gb){
+            eprintln!("DIVERGE frame {number}: game digest equal {}, owners equal {}, speed {} {}, auto {} {}, frame {} {}",
+                ga.coop_digest()==gb.coop_digest(),ra.owners==rb.owners,ra.speed,rb.speed,ra.auto_start,rb.auto_start,ra.frame,rb.frame);
+            eprintln!("DIVERGE actions {:?}",host_dbg);
+            eprintln!("DIVERGE projectile counts {} {}",ga.projectiles.len(),gb.projectiles.len());
+            let ua:std::collections::BTreeSet<u64>=ga.projectiles.iter().map(|p|p.uid).collect();let ub:std::collections::BTreeSet<u64>=gb.projectiles.iter().map(|p|p.uid).collect();
+            eprintln!("DIVERGE only a {:?} only b {:?}",ua.difference(&ub).collect::<Vec<_>>(),ub.difference(&ua).collect::<Vec<_>>());
+            for (x,y) in ga.projectiles.iter().zip(&gb.projectiles){if x.uid!=y.uid||x.pos!=y.pos||x.pierce!=y.pierce{eprintln!("DIVERGE first diff a uid {} owner {} pid {} pos {:?} | b uid {} owner {} pid {} pos {:?}",x.uid,x.owner,x.spec.pid,x.pos,y.uid,y.owner,y.spec.pid,y.pos);break;}}
+            let (oa,ob)=(observations(&ga),observations(&gb));
+            if oa!=ob{for (k,(x,y)) in oa.as_array().unwrap().iter().zip(ob.as_array().unwrap()).enumerate(){if x!=y{eprintln!("DIVERGE obs field {k}: {}
+  vs {}",&x.to_string().chars().take(600).collect::<String>(),&y.to_string().chars().take(600).collect::<String>());}}}
+        }
         assert_eq!(ra.digest(&ga),rb.digest(&gb),"replica divergence at frame {number} (round {})",ga.round);
         assert_eq!(observations(&ga),observations(&gb),"combat divergence at frame {number}");
         for g in [&mut ga,&mut gb]{g.pops.clear();g.sfx.clear();g.tracers.clear();g.bursts.clear();g.cash_pops.clear();}
