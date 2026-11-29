@@ -7,7 +7,8 @@ Little JavaScript, none of it needed. The Download buttons link straight to the 
 `RustTD6Setup.exe`, which installs itself. `site.js` marks the header link for the section being read,
 and copies the mod example; and `docs/nav.js` keeps the docs sidebar's scroll between pages (the CSP allows same-origin
 scripts only). Menus are CSS-only `<details>`. No
-analytics, and no game art apart from the hero's silhouettes (also cut up as decorations) and the cursor's shape (see Images).
+analytics, and no game art apart from the hero's silhouettes (also cut up as decorations), the cursor's shape (see Images), and
+the Pleeeease Monkey emote on the room link's preview image (`public/join.png`, made by `build_join_card.py`; the owner's call).
 
 The docs pages are generated from `build_docs.py` and committed as plain HTML; after editing a
 page there, run `python website/build_docs.py`. `/mods/` redirects to `/docs/`; the example
