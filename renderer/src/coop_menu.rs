@@ -28,7 +28,9 @@ pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(div
 pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
-    update_offer:bool}
+    update_offer:bool,
+    /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
+    template_h:[Option<f32>;2]}
 /// A co-op refusal for a different RustTD6 / BTD6 version (coop transport's Hello check).
 fn version_mismatch(status:&str)->bool{status.contains("extracted data differ")}
 /// Start the launcher (it checks for and installs updates, then starts the game again) and quit.
@@ -50,7 +52,7 @@ impl Lobby{
         node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),false);
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;2]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<2);
         lobby.refresh(node);lobby
     }
@@ -67,6 +69,13 @@ impl Lobby{
             let template=node.find(&content).and_then(|n|n.children.first()).cloned();
             if let (Some(template),Some(group))=(template,node.find_mut(&content)){
                 let h=template.rt.size.y.max(1.0);group.rt.size.y=h*choices.len() as f32;
+                // TMP_Dropdown.Show: a list shorter than the template shrinks to its items.
+                let shown=group.rt.size.y;
+                if let Some(list)=node.find_mut(&format!("{path}/Template")){
+                    let full=*self.template_h[which].get_or_insert(list.rt.size.y);
+                    list.rt.size.y=full-(full-shown).max(0.0);
+                }
+                let Some(group)=node.find_mut(&content) else{continue};
                 group.children=choices.iter().enumerate().map(|(i,label)|{
                     let mut row=template.clone();row.name=format!("Option{i}");row.active=true;
                     row.rt.pos.y=-(i as f32)*h;row.set_text("Item Label",label);

@@ -178,6 +178,8 @@ mod mask_graphic_tests {
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
+    /// A CustomRotationAnimator's turn, degrees a second (loading spinners); 0: none.
+    pub spin_rate: f32,
     source_id:Option<i64>,
     selectable:Option<Selectable>,
     pub common: Option<Box<CommonPanel>>,
@@ -232,7 +234,7 @@ impl Node {
     pub fn from_json(v: &Value) -> Node {
         let mut n = Node {
             name: v["name"].as_str().unwrap_or("").to_string(),
-            source_id:v["id"].as_i64(),selectable:None,
+            source_id:v["id"].as_i64(),selectable:None,spin_rate:0.0,
             common: None,
             active: b(&v["active"]),
             rt: Rt::default(),
@@ -346,6 +348,14 @@ impl Node {
                     n.le_flex = vec2(f(&c["m_FlexibleWidth"], -1.0), f(&c["m_FlexibleHeight"], -1.0));
                 }
                 "CanvasGroup" => n.alpha = f(&c["m_Alpha"], 1.0),
+                // NK's CustomRotationAnimator, looping on its own GameObject's z axis with a linear
+                // curve (the spinners): rotationsPerDuration turns every duration / speedMultiplier
+                // seconds of unscaled time; negative turns clockwise.
+                "CustomRotationAnimator" if enabled && b(&c["isPlaying"]) && b(&c["loop"]) && c["axis"].as_i64()==Some(2) => {
+                    let linear=c["curve"]["keys"].as_array().is_some_and(|k|k.len()==2&&k[0][1].as_f64()==Some(0.0)&&k[1][1].as_f64()==Some(1.0)&&k[1][0].as_f64()==Some(1.0));
+                    let duration=f(&c["duration"],1.0);
+                    if linear&&duration>0.0{n.spin_rate=360.0*f(&c["rotationsPerDuration"],1.0)*f(&c["speedMultiplier"],1.0)/duration;}
+                }
                 "Button" if enabled => n.button = true,
                 // Mask (image stencil) clipped to its rect: STAND-IN, rounded corners are lost.
                 "RectMask2D" | "Mask" if enabled => n.clip = true,
@@ -818,7 +828,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     }
     // Half turns are exact as a flip of both axes (children included); other angles only
     // rotate this node's own graphic and hit box.
-    let rot = n.rt.rot.rem_euclid(360.0);
+    let rot = (n.rt.rot + n.spin_rate * get_time() as f32).rem_euclid(360.0);
     let half_turn = (rot - 180.0).abs() < 0.5;
     if half_turn {
         scale = -scale;
