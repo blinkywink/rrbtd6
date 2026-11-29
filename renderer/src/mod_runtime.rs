@@ -60,7 +60,26 @@ fn engine()->Engine {
         .set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
     e.disable_symbol("eval");
     e.on_print(|_|{});e.on_debug(|_,_,_|{});
+    deterministic_math(&mut e);
     e
+}
+/// Scripts run in co-op lockstep, so their float maths gives the same bits on every platform:
+/// rhai's own sin, exp, `**`... call the platform's libm (Apple's, glibc's and Windows' differ in
+/// the last bit now and then); these are the pure-Rust `libm` crate's, the same code everywhere.
+/// (sqrt, floor, round, abs, min / max and `**` with an integer power are exact or the same code
+/// on every platform already.) The fast operator path is off so `**` can be replaced.
+fn deterministic_math(e:&mut Engine){
+    e.set_fast_operators(false);
+    for (name,f) in [("sin",libm::sin as fn(f64)->f64),("cos",libm::cos),("tan",libm::tan),("asin",libm::asin),("acos",libm::acos),
+        ("atan",libm::atan),("sinh",libm::sinh),("cosh",libm::cosh),("tanh",libm::tanh),("asinh",libm::asinh),("acosh",libm::acosh),
+        ("atanh",libm::atanh),("exp",libm::exp),("ln",libm::log),("log",libm::log10)]{
+        e.register_fn(name,f);
+    }
+    e.register_fn("atan",|x:f64,y:f64|libm::atan2(x,y));
+    e.register_fn("hypot",|x:f64,y:f64|libm::hypot(x,y));
+    e.register_fn("log",|x:f64,base:f64|libm::log(x)/libm::log(base));
+    e.register_fn("**",|x:f64,y:f64|libm::pow(x,y));
+    e.register_fn("**=",|x:&mut f64,y:f64|{*x=libm::pow(*x,y);});
 }
 impl Definition {
     pub fn validate(&self)->Result<(),String>{
@@ -295,6 +314,18 @@ mod tests {
         let commands:Vec<Command>=rhai::serde::from_dynamic(&out.into()).unwrap();
         assert!(matches!(commands[0],Command::Cash{amount} if amount==10.0));
         assert_eq!(state.cast::<rhai::Map>()["n"].as_int().unwrap(),5);
+    }
+    #[test]fn script_float_maths_is_the_same_code_everywhere(){
+        let e=engine();
+        let f=|src:&str|e.eval::<f64>(src).unwrap().to_bits();
+        assert_eq!(f("sin(0.7) + cos(0.7) * tan(0.3)"),(libm::sin(0.7)+libm::cos(0.7)*libm::tan(0.3)).to_bits());
+        assert_eq!(f("atan(1.0, 2.0)"),libm::atan2(1.0,2.0).to_bits());
+        assert_eq!(f("2.0 ** 0.37"),libm::pow(2.0,0.37).to_bits());
+        assert_eq!(f("let x = 3.0; x **= 1.7; x"),libm::pow(3.0,1.7).to_bits());
+        assert_eq!(f("exp(1.3) + ln(7.0) + log(1000.0) + log(8.0, 2.0) + hypot(3.0, 4.0)"),
+            (libm::exp(1.3)+libm::log(7.0)+libm::log10(1000.0)+libm::log(8.0)/libm::log(2.0)+libm::hypot(3.0,4.0)).to_bits());
+        assert_eq!(e.eval::<f64>("2.0 ** 3").unwrap(),8.0);
+        assert_eq!(e.eval::<i64>("2 ** 10").unwrap(),1024);
     }
     #[test]fn decisions_are_specific_to_the_interception_phase(){
         assert!(Decision{damage:Some(2.0),..Default::default()}.validate("before_damage").is_ok());
