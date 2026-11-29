@@ -467,6 +467,18 @@ TOWERS.md has the longer per-tower notes.
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
   2903 0 from 2801): the copy takes over the psychic hold. The clone's copy walks on.
+  (2026-11-29) Mechanism, from the recording: held White 2801 runs out at 2799 (its OnDestroy emits
+  2894 with 2801 as Target, Psi damage destroys it whole, so its object goes straight back to the
+  pool, as P-POOLBACK). At 2800 2894's first hit is "HP 2894 0 0 White": on that dead pooled
+  object (id 0), and DestructiveResonance is a PsiEffect, so it puts a new PsiBloonMutator on it
+  (PsiBloonMutator.Mutate @0x1811f6910 mutates the model: adds the behaviour, +0x8f). The next
+  bloon made, 2187's copy 2903, takes that object, mutator and hold with it, and 2894's Target
+  (the object) is now 2903. 55 frames on the hold runs out: its OnDestroy emits resonance 2959,
+  which pops 2903 at 2855 (HP 2959 2903). To model: (1) a bloon destroyed whole by the Psi damage
+  gives its object back at once (extend P-POOLBACK past fresh / childless), (2) a PsiEffect
+  projectile whose Target object is dead still collides with it (Target held by object, see
+  target_obj), leaving the mutator on the object, (3) fact_create's next bloon on that object
+  takes the hold (b.psi with the frames from that hit, psi_destroy too).
 
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
