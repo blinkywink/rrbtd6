@@ -128,10 +128,16 @@ impl Lobby{
             (None,Some(code))=>Some((if code.len()>25{format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()},"Copy Invite")),
             _=>None,
         };
-        if let Some((preview,button))=shown{
-            node.set_text(&format!("{BASE}/BgPanel/Code/Insert/CodeInfo"),&preview);
-            node.set_text(&format!("{BASE}/BgPanel/Code/Code Text"),button);
-            for path in ["Tick","HideCodeToggle","LobbyCodeHidden","SocialShareBtn/IosShareImg","SocialShareBtn/AndroidShareImg"]{node.set_active(&format!("{BASE}/BgPanel/Code/{path}"),false);}
+        if let Some((preview,_))=shown{
+            let code=format!("{BASE}/BgPanel/Code");
+            node.set_text(&format!("{code}/Insert/CodeInfo"),&preview);
+            node.set_text(&format!("{code}/Code Text"),"Copy Code");
+            for path in ["SocialShareBtn/IosShareImg","SocialShareBtn/AndroidShareImg"]{node.set_active(&format!("{code}/{path}"),false);}
+            node.set_active(&format!("{code}/Insert/CodeInfo"),!session.code_hidden());
+            node.set_active(&format!("{code}/LobbyCodeHidden"),session.code_hidden());
+            node.set_active(&format!("{code}/HideCodeToggle"),true);
+            node.set_active(&format!("{code}/HideCodeToggle/Off"),session.code_hidden());
+            node.set_active(&format!("{code}/Tick"),session.copied_at.is_some_and(|t|macroquad::time::get_time()-t<1.0));
         }
         // Ready! once there's someone to play with (CoopLobbyScreen.PlayerCountChanged: two or more
         // players), and once only (OnReadyClicked: the button goes inactive).

@@ -1398,11 +1398,15 @@ impl Hud {
                         }
                         if let Some((title,body))=bind_lobby_players(m,&fe.net,&fe.hero_data,&fe.hero_skins,loc,coop_modal){self.welcome.show(&title,&body);}
                         if m.clicked("Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Button"){fe.net.leave();next=Some(Screen::Menu(MenuPage::Social));}
+                        fe.net.load_code_hidden(&fe.root);
                         if m.clicked("Canvas/CoopLobbyScreen/BgPanel/Code/SocialShareBtn"){
-                            // The room's link when it has a short code (it opens the game into the room), else its invite.
+                            // The room's link when it has a short code (it opens the game into the room), else its invite;
+                            // the tick shows a second.
                             if let Some(code)=&fe.net.room_code{macroquad::miniquad::window::clipboard_set(&rrbtd6_coop::codes::link(code));}
                             else if let Some(invite)=&fe.net.invite{macroquad::miniquad::window::clipboard_set(invite);}
+                            fe.net.copied_at=Some(get_time());
                         }
+                        if m.clicked("Canvas/CoopLobbyScreen/BgPanel/Code/HideCodeToggle"){let root=fe.root.clone();fe.net.toggle_code_hidden(&root);}
                         if !coop_modal&&m.clicked("Canvas/CoopLobbyScreen/SelectionButton/ReadyButton"){fe.net.ready();}
                         if !coop_modal&&(!fe.net.active()||(fe.net.host&&fe.net.room.is_some()))&&!fe.net.error&&m.clicked(base){fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}
                     } else if page==MenuPage::JoinMatch {

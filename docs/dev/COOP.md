@@ -197,3 +197,26 @@ material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in
 - Custom maps in rooms.
 - The area overlay's exact colours for other players' areas: the game builds those meshes' UVs into
   the range lookup texture in the simulation (not found); here they're its invalid red.
+
+## Lobby screens: matching the game (in progress, 2026-11-28)
+
+From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
+
+- Done:
+  - Create Match opens the room at once on the last map (OnCreateGameBtnDown -> Lobby.Create;
+    InitUI takes InGameData's selected map).
+  - Ready only with two or more players, and once (PlayerCountChanged, OnReadyClicked). The match
+    starts by itself once all are ready ("Game starting soon ...", CountdownToGame). No "(Ready)"
+    tags or Start button.
+  - Code box: "Copy Code"; its tick for a second after copying (CopyLobbyCodeAsync); the eye toggle
+    hides the code (LobbyCodeHidden; saved as `coop_code_hidden`).
+- To do:
+  - Clicking a player opens their full profile (PlayerInfoClickedAsync -> PlayerStatsUI with
+    that player's stats): share stats in the room.
+  - Player panels: rank sprite (regular / veteran), difficulty medal panel
+    (CoopDifficuiltyMedalPanel), banner always shown (GameData.AllBanners default), info button
+    for real players only.
+  - Difficulty and mode dropdowns, game type dropdown, Public button, rewards: as the prefab's own
+    dropdowns and UpdateButtonStates.
+  - Slot open/close buttons, invite, loading wheel states.
+

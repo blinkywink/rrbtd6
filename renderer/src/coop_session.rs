@@ -7,6 +7,10 @@ pub(super) struct Session{
     client:Option<Client>,pub room:Option<Room>,pub slot:Option<u8>,pub invite:Option<String>,
     /// The room's short code (rusttd6.com/join/<code>), once listed.
     pub room_code:Option<String>,
+    /// The lobby code box: when the code was last copied (its tick shows a second,
+    /// CopyLobbyCodeAsync), and the eye toggle's hidden code (saved in settings.json, as the game's
+    /// profile flag; read once).
+    pub copied_at:Option<f64>,code_hidden:Option<bool>,
     pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
     /// This player is rejoining after a dropped connection.
     pub reconnecting:bool,
@@ -38,6 +42,20 @@ impl Session{
         options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();options
     }
     pub fn active(&self)->bool{self.client.is_some()}
+    pub fn code_hidden(&self)->bool{self.code_hidden.unwrap_or(false)}
+    /// The eye toggle (CoopLobbyScreen.OnToggleYourLobbyCodeVisibility): hide or show the code.
+    pub fn toggle_code_hidden(&mut self,root:&Path){
+        let hidden=!self.code_hidden_saved(root);self.code_hidden=Some(hidden);
+        let path=root.join("settings.json");
+        let mut v:serde_json::Value=std::fs::read(&path).ok().and_then(|b|serde_json::from_slice(&b).ok()).filter(serde_json::Value::is_object).unwrap_or_else(||serde_json::json!({}));
+        v["coop_code_hidden"]=serde_json::Value::Bool(hidden);
+        if let Ok(text)=serde_json::to_string_pretty(&v){let _=std::fs::write(path,text);}
+    }
+    fn code_hidden_saved(&mut self,root:&Path)->bool{
+        *self.code_hidden.get_or_insert_with(||std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v|v["coop_code_hidden"].as_bool()).unwrap_or(false))
+    }
+    /// Reads the saved eye toggle once.
+    pub fn load_code_hidden(&mut self,root:&Path){let _=self.code_hidden_saved(root);}
     /// The saved rejoin ticket of the last co-op match this player was in, if any.
     pub fn saved_ticket(root:&Path)->Option<Ticket>{
         std::fs::read(root.join(TICKET_FILE)).ok().and_then(|b|serde_json::from_slice(&b).ok())
