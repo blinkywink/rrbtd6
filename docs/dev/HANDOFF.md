@@ -421,12 +421,10 @@ TOWERS.md has the longer per-tower notes.
   segment's distance to its own path's exit, nearest first (Bloody Puddles' shorter path 5's
   segments before path 0's: the Trojan's 3rd of 14 is Black 560). map_balance_benjamin now to
   rt 3142. RRBTD6_RANDT_SEG brings back the segment-index order; DBGRANDT prints the list.
-  OPEN map_balance_benjamin rt 3140: the game draws Next(1..35) (35 candidates), the clone has 34
-  (DBGRANDT, now with each one's exit distance and track distance); the game's pick (index 10) is
-  Black 1056 at 488.30, the clone's index 9 (54, path 8): so the order agrees and the game has one
-  more candidate among its first 10 (exit distance < 200; on Balance's ten paths). Find which
-  bloon the clone leaves out (visible_spot / the filters).
-  hero_maps2: 42/65.
+  FIXED map_balance_benjamin (HYPOTHESIS P-ROUTESEG): a bloon a splitter routes onto its next path
+  is filed on that path's segment for the frame (prev_dist / seg_dist = its new distance): a Black
+  routed onto PathLHEnd at 0.6 was the game's 35th Trojan candidate, the clone's segment index came
+  from the old path (95 of 17). RRBTD6_NO_ROUTESEG. hero_maps2 43/65.
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The

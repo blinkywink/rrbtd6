@@ -27650,6 +27650,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             b.path = next as u8;
             routed = true;
         }
+        // (HYPOTHESIS P-ROUTESEG: on its new path a routed bloon is filed on the new path's segment:
+        // its frame-start distance is the new one, not the old path's; recording
+        // hero_maps2/map_balance_benjamin_l10_r40 rt 3140, a Black routed onto PathLHEnd (123 long) at
+        // 0.6 is among the Trojan's targets.)
+        if routed && !env_flag!("RRBTD6_NO_ROUTESEG") {
+            b.prev_dist = b.dist;
+            b.seg_dist = b.dist;
+        }
         let tr = &self.tracks[b.path as usize];
         // (A bloon in a Gyrfalcon's claws (offTrackCount) is where the bird put it, MoveWithAirUnit
         // in the bird's Process; Bloon.Move doesn't put it back on the track: recording
