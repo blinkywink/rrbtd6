@@ -412,12 +412,17 @@ TOWERS.md has the longer per-tower notes.
   MATCH; hero_maps 30/37, hero_maps2 48/65. Placed towers' lines (desperado / sniper) keep last
   frame's cells. Why is open: the game made the Ball of Light (244, rt 400) before those bloons, so
   process order doesn't explain it. RRBTD6_NO_LINEMOVED.
-- OPEN map_adorastemple_adora rt 622-623: the Ball of Light line (1297, pierce 8) takes White 858,
-  Black 1113 (17.6 / 18.1 from its start, ~1.6 off the line), then Greens 1212 / 1280 / 1204 / 1289
-  / 1196 / 1188; the clone's line (DBGLINE rt 623) has the six Greens and its target Green 775, not
-  858 / 1113. Dropping ggrid.visits for lines changes nothing (here, l15, alpinerun, ascent,
-  anotherbrick), so it's not the bucket walk: check whether the clone's 858 / 1113 are where the
-  game's are at the line's frame (Adora's bolts 1588-1612 hit that area the same frame).
+- map_adorastemple_adora now MATCHES too (P-LINEMOVED).
+- OPEN adora_l15_r60 rt 1070 (first bloon diff 887 -> 1120 with P-LINEMOVED): bolt 6007 (AdoraTrackTarget)
+  hits MOAB 5816 in block 1069 and takes a new Target: the game's is Zebra 6125 (the parent, at
+  173.6 / 174.54), the clone's (DBGADORA) is the newest copy (game 6160) at 154.51 (-179.09), 13.4
+  away against 19.8, so it turns 7.67 deg, the game the full 9. The copies were made by a deplete
+  (Projectile 6133) in block 1069. TRIED P-SEEKNEW (seek_pick skips bloons made this frame): fixes
+  1070 but breaks rt 1078, where the game's bolt 5205 does take copy 6195 (made 1077, at 167.86).
+  So it's not when the copy was made but where it is: 154.5 is on Tutorial's first segment
+  (one straight line from (-333.6) to (-19.2), no no_target flags), past the screen edge, while
+  167.86 (x -165.74) is nearer. Next: what GetClosestTarget / Path.IsSegmentInRange does with a
+  bloon held behind the entrance (dist below the 1.25 x radius clamp), or the segment's on-map test.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
