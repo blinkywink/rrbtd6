@@ -635,13 +635,25 @@ def load_bundle(path):
     return env
 
 
+def container(env):
+    """env.container, built once per set of loaded files (UnityPy rebuilds the whole index on
+    every access), with its keys lowercased in order."""
+    cached = getattr(env, "_rr_container", None)
+    if cached is None or cached[0] != len(env.cabs):
+        table = env.container
+        cached = (len(env.cabs), table, [(k.lower(), v) for k, v in table.items()])
+        env._rr_container = cached
+    return cached[1], cached[2]
+
+
 def find_prefab(env, prefab):
     """The container entry `prefab`, else the one with its file name (a game update moved the
     prefab within its bundle, as Adora's YellowSolarSpark), else None."""
-    if prefab in env.container:
-        return env.container[prefab]
+    table, lowered = container(env)
+    if prefab in table:
+        return table[prefab]
     base = "/" + os.path.basename(prefab).lower()
-    hit = next((v for k, v in env.container.items() if k.lower().endswith(base)), None)
+    hit = next((v for k, v in lowered if k.endswith(base)), None)
     if hit is not None:
         return hit
     # Bundles without a container table (asset_library_assets_all): a root GameObject of that name.
@@ -764,7 +776,7 @@ def export_tiers(tower):
             gc.collect()
             ENVS[b] = load_bundle(bpath(b))
         env = ENVS[b]
-        root = env.container[p["prefab"]].read()
+        root = container(env)[0][p["prefab"]].read()
         name = f"tier_{tower}_{stem}"
         n = export_root(env, root, name, None, p["prefab"], parts=False)
         if n:
