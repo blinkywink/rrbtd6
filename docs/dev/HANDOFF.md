@@ -623,6 +623,18 @@ TOWERS.md has the longer per-tower notes.
   reaches Purple 9878 (at -111.57) a frame early. The spot comes from the shell, whose path already
   drifts from rt 1118 (projectile 2946 starts 0.2 off: the turret angle). Fix the turret angle first
   (see the Churchill turret notes); these follow.
+- mk_up/bucc_paragon_mk (first bloon diff 109, 2026-11-29): the clone's Paragon makes a plane at 62 that
+  the game's doesn't (the game's first comes at 183), and that plane pops a MOAB early. Cause: (1) weapons
+  carry through the upgrade by (name, nth among the tower's weapons); the 5-0-0's Plane Spawner "Weapon" is
+  its 2nd "Weapon" but the Paragon's 1st, so the Paragon's spawner starts fresh (NEVER) and fires at 61;
+  the game keeps it with its Attack (W 232 0 last 59, rate 73, paused to 181, plane at 183). (2) The
+  upgraded tower's OLD model still acts in the purchase frame before the switch: in bucc_paragon_r40 (no
+  MK) the 5-0-0's spawner (rate 60, last 1) fires at 61 and that throw makes the Paragon's plane 807 at
+  62, and the Paragon's spawner shows last 61. The clone switches before rt 61's weapons, which matched
+  r40 only because a fresh spawner also fires at 61. TRIED: keying by (attack, name, nth in attack):
+  bucc_paragon_mk 109 -> 186, but r40 breaks (no plane at 62). Fix both together: let the upgraded
+  tower's old model act in the purchase frame, then rebuild its weapons keyed by attack. (Note: the
+  game's W lines list a kept weapon first: slot numbers in the throw report differ from the clone's.)
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
