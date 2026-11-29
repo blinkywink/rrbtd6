@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--desync", action="store_true", help="Verify different initial simulation checksums stop the match")
     parser.add_argument("--drop", action="store_true", help="With --match: the guest's connection drops at frame 30 and it rejoins")
     parser.add_argument("--crash", action="store_true", help="With --match: the guest's process ends at frame 30; a new one rejoins with its ticket")
+    parser.add_argument("--host-crash", action="store_true", help="With --match: the host's process ends at frame 30; slot 1 takes over and the old host rejoins")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     args = parser.parse_args()
     exe = str(args.executable.resolve(strict=True))
@@ -37,6 +38,8 @@ def main():
             mode.append("--drop")
         if args.crash:
             mode.append("--crash")
+        if args.host_crash:
+            mode.append("--host-crash")
         host = subprocess.Popen([exe, "host", directory, "--relay-only", *mode],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=flags)
@@ -60,13 +63,20 @@ def main():
                 guests.append(guest)
             def join(guest):
                 subprocess.run([exe, "join", str(guest), "--relay-only", *mode],
-                               check=True, timeout=45, creationflags=flags)
+                               check=True, timeout=150 if args.host_crash else 45, creationflags=flags)
                 if args.crash:
                     # A new process, as after restarting the game: back in with the saved ticket.
                     subprocess.run([exe, "rejoin", str(guest), "--relay-only", *mode],
                                    check=True, timeout=90, creationflags=flags)
-            with ThreadPoolExecutor(max_workers=args.players - 1) as pool:
-                list(pool.map(join, guests))
+            with ThreadPoolExecutor(max_workers=args.players) as pool:
+                joined = pool.map(join, guests)
+                if args.host_crash:
+                    # The host's process ends at frame 30; a new one comes back with its ticket.
+                    if host.wait(timeout=90) != 0:
+                        raise RuntimeError("Host verification failed")
+                    subprocess.run([exe, "rejoin", directory, "--relay-only", *mode],
+                                   check=True, timeout=150, creationflags=flags)
+                list(joined)
             if host.wait(timeout=60 if args.crash else 15) != 0:
                 raise RuntimeError("Host verification failed")
             if args.desync:
@@ -76,7 +86,12 @@ def main():
                 print("Relay match: different initial checksums stopped both clients before simulation")
                 return
             if args.match:
-                host_result = json.loads((root / "host-match.json").read_text())
+                host_result = json.loads((root / ("join-match.json" if args.host_crash else "host-match.json")).read_text())
+                if args.host_crash:
+                    # (Guests join at once, so any folder may hold slot 1.)
+                    hosts = [json.loads((g / "join-match.json").read_text())["hosting"] for g in guests]
+                    assert hosts.count(True) == 1, "No single player took over"
+                    assert host_result["reconnected"] is True
                 for guest in guests:
                     guest_result = json.loads((guest / "join-match.json").read_text())
                     same = ("frames", "digest", "settings")
@@ -86,7 +101,8 @@ def main():
                 assert host_result["frames"] == 120
                 print(f"Relay match: {args.players} players, 120 ordered frames with matching command-history checksums"
                       + (" (the guest dropped at frame 30 and rejoined)" if args.drop else "")
-                      + (" (the guest's process ended at frame 30; a new one rejoined and replayed the match)" if args.crash else ""))
+                      + (" (the guest's process ended at frame 30; a new one rejoined and replayed the match)" if args.crash else "")
+                      + (" (the host's process ended at frame 30; slot 1 took over and the old host rejoined)" if args.host_crash else ""))
                 return
             for path in [root / "host-result.json", *(guest / "join-result.json" for guest in guests)]:
                 result = json.loads(path.read_text())

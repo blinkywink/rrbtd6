@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (16: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting).
+`VERSION` (17: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover).
 
 ## Synchronised
 
@@ -109,7 +109,33 @@ others).
 - Tested over the relays: `tools/tests/test_coop_transport.py <coop-probe> --match --drop` (the
   connection drops at frame 30) and `--match --crash` (the guest's process ends at frame 30 and a new
   one rejoins from the ticket; also with 4 players): 120 frames, matching checksums.
-- Not yet: the host's own game closing (the room is the host's; host takeover is next).
+
+## Host takeover
+
+In the game the match runs on NK's servers, so the player who created it can leave or crash and the
+others play on (CoopHostDisconnected). Here the host orders the frames, so another player takes over:
+
+- The room lists every player's address (their endpoint id) and a hash (blake3) of their rejoin
+  key; the host has a key too. Tickets carry every address (`Ticket::hosts`), saved again when the
+  match changes hosts.
+- A running match's host is gone when it says goodbye (`Bye` to everyone: it left on purpose and is
+  removed) or after 3 seconds unreachable (a crashed host's connection isn't seen to close for a
+  while, so 5 seconds without a word from it counts as a drop; it answers pings even when paused).
+- The lowest slot still in the match and not away takes over (`take_over`): `Flow::resume` rebuilds
+  the match order from the frames it has, its own unsent inputs go in, and it hosts with the same
+  invite token from its own address (`Event::Host`: the game advances the frames from then on). The
+  others go there with their rejoin keys, checked against the room's hashes.
+- A frame the old host sent that the new one never got: a rejoining player sends its last
+  `IN_FLIGHT` frames (`Rejoin::ahead`) and the new host adopts the ones it lacks (`Flow::adopt`), only
+  in the first 10 seconds while it holds the frames for the others to come back (so nobody can add
+  frames to a match under way). A player whose frames differ is told the match went on without them.
+- The old host, after a crash, rejoins from its ticket like anyone: its own address is gone, so it
+  tries the others' in slot order.
+- Tested over the relays: `--match --host-crash` (the host's process ends at frame 30; slot 1 takes
+  over, the old host rejoins from its ticket and replays the match; 2, 3 and 4 players): 120 frames,
+  matching checksums.
+- Not handled: a host whose network is out for a while without its game closing goes on alone
+  meanwhile (the others have moved on with a new host).
 
 ## Placement areas overlay
 

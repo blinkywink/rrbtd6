@@ -79,8 +79,8 @@ impl Session{
     }
     pub fn leave(&mut self){
         // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
-        // rejoining it after).
-        if self.running&&!self.host{if let Some(root)=&self.root{Self::forget_ticket(root);}}
+        // rejoining it after); a host's match goes on with another player hosting.
+        if self.running{if let Some(root)=&self.root{Self::forget_ticket(root);}}
         self.ticket=None;self.away.clear();
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
@@ -160,7 +160,7 @@ impl Session{
                 },
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
-                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n}/{})",rrbtd6_coop::RECONNECT_ATTEMPTS);self.error=false;self.reconnecting=true;},
+                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n})");self.error=false;self.reconnecting=true;},
                 Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;self.reconnecting=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{
@@ -170,7 +170,13 @@ impl Session{
                         if let Ok(text)=serde_json::to_vec(ticket){let _=std::fs::write(root.join(TICKET_FILE),text);}
                     }
                 },
-                Event::Ticket(t)=>{self.ticket=Some(t);continue;},
+                Event::Ticket(t)=>{
+                    // (Saved again while the match runs: another player may host it now.)
+                    if self.running{if let Some(root)=&self.root{if let Ok(text)=serde_json::to_vec(&t){let _=std::fs::write(root.join(TICKET_FILE),text);}}}
+                    self.ticket=Some(t);continue;
+                },
+                // The host left or crashed: this player hosts the match now (host takeover).
+                Event::Host=>{self.host=true;self.reconnecting=false;self.status="Private co-op: individual wallets".into();self.error=false;},
                 // Rejoined: this player's inputs go on from the last one the host has.
                 Event::Resumed{sequence}=>{self.sequence=sequence;continue;},
                 Event::Away(slots)=>{self.away=slots;},

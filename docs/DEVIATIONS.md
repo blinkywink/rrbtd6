@@ -442,6 +442,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   No doesn't lose it: the Co-op screen shows a Rejoin Co-op card while that match can be rejoined.
 - The reconnecting, rejoining and "has rejoined the game" messages show in the in-game helper message
   rather than the game's popups.
+- When the player who created the match leaves or crashes, the match goes on as in the game, but
+  with a few seconds' pause while another player takes over hosting it (the game's matches run on
+  NK's servers instead).
 
 ## Named Monkeys (2026-11-28)
 

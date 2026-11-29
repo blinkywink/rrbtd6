@@ -294,9 +294,15 @@ impl Replica{
     }
 }
 
-pub struct Runtime{pub replica:Replica,acc:f32,host_acc:f32}
+pub struct Runtime{pub replica:Replica,acc:f32,host_acc:f32,
+    /// Replaying a backlog of frames (a rejoin's catch-up: the game's CoopSyncingPopup).
+    pub catching_up:bool}
+/// More frames queued than this: replay them as fast as a frame's time allows.
+const CATCH_UP_BACKLOG:usize=2*rrbtd6_coop::IN_FLIGHT;
+/// A render frame's time for replaying (the rest draws the frame).
+const CATCH_UP_BUDGET:std::time::Duration=std::time::Duration::from_millis(40);
 impl Runtime{
-    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,acc:0.0,host_acc:0.0})}
+    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,acc:0.0,host_acc:0.0,catching_up:false})}
     pub fn update(&mut self,g:&mut Game,front:&mut crate::frontend::FrontEnd,dt:f32)->Result<(),String>{
         front.coop_poll();
         if front.coop_failed(){return Err(front.coop_status().to_owned());}
@@ -308,6 +314,23 @@ impl Runtime{
                 front.coop_send(rrbtd6_coop::Command::Advance);
                 self.host_acc-=STEPS_PER_FRAME as f32/crate::game::FPS;
             }
+        }
+        // A rejoin's backlog (the whole match after closing the game) replays as fast as the frame's
+        // time allows, acknowledging as it goes; then the match goes on at its speed.
+        self.catching_up=front.coop_backlog()>CATCH_UP_BACKLOG;
+        if self.catching_up{
+            let began=std::time::Instant::now();
+            while began.elapsed()<CATCH_UP_BUDGET{
+                if !self.replica.active(){
+                    let Some(frame)=front.coop_frame()else{break};
+                    self.replica.begin(g,&frame)?;
+                }
+                if self.replica.step(g){
+                    let digest=self.replica.digest(g);
+                    front.coop_send(rrbtd6_coop::Command::Ack{frame:self.replica.frame,digest});
+                }
+            }
+            self.acc=0.0;g.coop_project_cash(front.coop_slot());return Ok(());
         }
         self.acc+=dt.min(0.25)*self.replica.speed as f32;
         while self.acc>=1.0/crate::game::FPS{

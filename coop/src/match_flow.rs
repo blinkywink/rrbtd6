@@ -101,6 +101,11 @@ pub(crate) struct Flow{
     /// Players whose connection dropped (the game's AWOL peers): still in the match, their towers
     /// still theirs, but frames don't wait for them until they rejoin and catch up.
     away:[bool;MAX_PLAYERS],
+    /// The hosting player's slot (another after a host takeover).
+    host:u8,
+    /// Hosting from a takeover: the first frame ordered here (earlier ones aren't acknowledged
+    /// again), and each player's last input in a frame.
+    base:u64,framed:[u64;MAX_PLAYERS],
 }
 impl Flow{
     pub fn begin(&mut self,room:&Room)->Result<MatchStart,String>{
@@ -135,6 +140,7 @@ impl Flow{
         if !self.running{return Err("Players are still loading".into());}
         if self.receipts.len()>=IN_FLIGHT{return Ok(None);}
         let frame=Frame{number:self.next,actions:std::mem::take(&mut self.pending)};
+        for i in &frame.actions{self.framed[i.slot as usize]=i.sequence;}
         self.next+=1;self.receipts.push_back((frame.number,[None;MAX_PLAYERS]));Ok(Some(frame))
     }
     /// Player `slot` left a running match: the next frame tells everyone (Action::Leave, in
@@ -143,7 +149,7 @@ impl Flow{
     pub fn drop_player(&mut self,slot:u8)->Result<(),String>{
         let slots=self.slots()?;
         if !self.running{return Err("A player disconnected while loading; match stopped".into());}
-        if slot==0||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
+        if slot==self.host||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
         if slots.len()<=1{return Err("Every other player left".into());}
         self.pending.retain(|i|i.slot!=slot);
         let i=slot as usize;self.sequences[i]+=1;
@@ -155,15 +161,6 @@ impl Flow{
     }
     /// The last input sequence received from `slot` (a reconnecting player resends the rest).
     pub fn sequence(&self,slot:u8)->u64{self.sequences.get(slot as usize).copied().unwrap_or(0)}
-    /// A reconnecting player's acknowledgements: the ones still awaited count (a frame no longer
-    /// awaited, or already acknowledged before the drop, is skipped); a different state still
-    /// stops the match.
-    pub fn ack_missing(&mut self,slot:u8,frame:u64,digest:[u8;32])->Result<(),String>{
-        match self.receipts.iter().find(|(n,_)|*n==frame){
-            Some((_,acks)) if acks[slot as usize].is_none()=>self.ack(slot,frame,digest),
-            _=>Ok(()),
-        }
-    }
     /// The players frames wait for: in the match and not away.
     fn awaited(&self)->Result<Vec<usize>,String>{Ok(self.slots()?.into_iter().filter(|&s|!self.away[s]).collect())}
     fn pop_acknowledged(&mut self)->Result<(),String>{
@@ -175,9 +172,49 @@ impl Flow{
     /// peer, not removed): the match goes on without waiting for them.
     pub fn set_away(&mut self,slot:u8)->Result<(),String>{
         let slots=self.slots()?;
-        if !self.running||slot==0||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
+        if !self.running||slot==self.host||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
         self.away[slot as usize]=true;self.progress+=1;self.pop_acknowledged()
     }
+    /// Hosting a running match from its frames so far (host takeover: the host left or crashed):
+    /// player `me` orders the frames from here, the others away until they rejoin and catch up.
+    pub fn resume(start:MatchStart,history:&[Frame],me:u8)->Result<Self,String>{
+        let mut f=Self{start:Some(start),running:true,host:me,..Default::default()};
+        for (i,frame) in history.iter().enumerate(){
+            if frame.number!=i as u64+1{return Err("Match frames are out of order".into());}
+            for input in &frame.actions{
+                let s=input.slot as usize;
+                if s>=MAX_PLAYERS{return Err("Invalid match frame".into());}
+                f.sequences[s]=input.sequence;f.framed[s]=input.sequence;
+                if input.action==Action::Leave{f.left[s]=true;}
+            }
+        }
+        f.next=history.len() as u64+1;f.base=f.next;
+        let slots=f.slots()?;
+        if !slots.contains(&(me as usize)){return Err("This player isn't in the match".into());}
+        for s in slots{if s!=me as usize{f.away[s]=true;}}
+        Ok(f)
+    }
+    /// A frame the last host sent that this one lacked (a rejoining player has it): it is this
+    /// match's next frame, as if ordered here.
+    pub fn adopt(&mut self,frame:&Frame)->Result<(),String>{
+        if !self.running||frame.number!=self.next{return Err("Invalid match frame".into());}
+        let mut framed=self.framed;
+        for input in &frame.actions{
+            let s=input.slot as usize;
+            if s>=MAX_PLAYERS||input.sequence!=framed[s]+1{return Err("Invalid input sequence".into());}
+            framed[s]=input.sequence;
+        }
+        for input in &frame.actions{
+            let s=input.slot as usize;
+            if input.sequence>self.sequences[s]{self.sequences[s]=input.sequence;}
+            self.pending.retain(|i|!(i.slot==input.slot&&i.sequence==input.sequence));
+            if input.action==Action::Leave{self.left[s]=true;}
+        }
+        self.framed=framed;self.next+=1;self.progress+=1;
+        self.receipts.push_back((frame.number,[None;MAX_PLAYERS]));Ok(())
+    }
+    /// The next frame's number.
+    pub fn next_frame(&self)->u64{self.next}
     pub fn is_away(&self,slot:u8)->bool{self.away.get(slot as usize).copied().unwrap_or(false)}
     /// Whether `slot` left the match (or was never in it): it can't be rejoined.
     pub fn slots_left(&self,slot:u8)->bool{self.slots().map_or(true,|s|!s.contains(&(slot as usize)))}
@@ -199,6 +236,8 @@ impl Flow{
             }
             return self.pop_acknowledged();
         }
+        // (Frames before a takeover were acknowledged to the last host.)
+        if frame<self.base{return Ok(());}
         let (_,acks)=self.receipts.iter_mut().find(|(n,_)|*n==frame).ok_or("Unknown simulation frame")?;
         if acks[i].is_some(){return Err("Duplicate frame acknowledgement".into());}
         if acks.iter().flatten().any(|d|*d!=digest){return Err("Simulation diverged; match stopped".into());}
@@ -224,17 +263,11 @@ impl Flow{
         assert!(f.ack(1,fr.number,[1;32]).is_err(),"back to strict acknowledgements");
         assert!(f.set_away(0).is_err(),"the host's leaving ends the room instead");
     }
-    #[test]fn a_reconnecting_player_acknowledges_only_what_is_still_awaited(){
-        let mut f=running();let frame=f.advance().unwrap().unwrap();
-        f.ack(1,frame.number,[1;32]).unwrap();
-        // Already acknowledged before the drop, and an unknown frame: skipped.
-        f.ack_missing(1,frame.number,[1;32]).unwrap();
-        f.ack_missing(1,99,[1;32]).unwrap();
-        let next=f.advance().unwrap().unwrap();
-        f.ack_missing(1,next.number,[1;32]).unwrap();
-        assert!(f.ack_missing(0,next.number,[2;32]).is_err(),"a different state still stops it");
+    #[test]fn a_reconnecting_players_input_sequence_carries_on(){
+        let mut f=running();
         f.input(1,1,Action::StartRound).unwrap();
         assert_eq!(f.sequence(1),1);
+        assert!(f.input(1,1,Action::StartRound).is_err());
     }
     #[test]fn monkey_names_are_short_and_printable(){
         let name=|key:&str,name:&str|Action::MonkeyName{key:key.into(),name:name.into()}.valid();
@@ -267,6 +300,28 @@ name"));
         assert!(Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:None}.valid());
         assert!(Action::Ability{tower:1,index:0,at:None,target:Some(2)}.valid());
         assert!(!Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:Some(2)}.valid());
+    }
+    #[test]fn another_player_takes_over_hosting_from_the_frames_it_has(){
+        let mut f=running();
+        f.input(1,1,Action::StartRound).unwrap();
+        let mut history=Vec::new();
+        for _ in 0..3{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();f.ack(1,fr.number,[1;32]).unwrap();history.push(fr);}
+        f.input(0,1,Action::Sell{tower:2}).unwrap();f.input(1,2,Action::Speed{value:3}).unwrap();
+        let lost=f.advance().unwrap().unwrap();
+        // Slot 1 hosts from frame 3; the old host is away; its acks of old frames are fine.
+        let mut g=Flow::resume(f.start.clone().unwrap(),&history,1).unwrap();
+        assert!(g.is_away(0)&&!g.is_away(1));
+        g.ack(1,3,[1;32]).unwrap();
+        // Its input in flight is pending again; a rejoining player brings the frame it missed.
+        g.input(1,2,Action::Speed{value:3}).unwrap();
+        g.adopt(&lost).unwrap();
+        assert_eq!(g.sequence(0),1);
+        let next=g.advance().unwrap().unwrap();
+        assert_eq!(next.number,5);assert!(next.actions.is_empty(),"its input went in the adopted frame");
+        assert!(g.adopt(&lost).is_err());
+        assert!(g.set_away(1).is_err(),"the new host can't be away");
+        g.drop_player(0).unwrap();
+        assert_eq!(g.advance().unwrap().unwrap().actions,vec![Input{slot:0,sequence:2,action:Action::Leave}]);
     }
     fn room()->Room{let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();s.ready(0,true).unwrap();s.ready(1,true).unwrap();s.room}
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}

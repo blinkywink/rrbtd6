@@ -9,7 +9,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=16;
+pub const VERSION:u32=17;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -28,7 +28,10 @@ impl Settings{
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
-pub struct Player{pub slot:u8,pub name:String,pub ready:bool,pub connected:bool,#[serde(default)]pub profile:PlayerProfile}
+pub struct Player{pub slot:u8,pub name:String,pub ready:bool,pub connected:bool,#[serde(default)]pub profile:PlayerProfile,
+    /// Host takeover: the player's network address (so another can become the host and the rest
+    /// find it) and a hash of their rejoin key (so a new host can check it without knowing it).
+    #[serde(default)]pub endpoint:String,#[serde(default)]pub key_hash:String}
 /// What the lobby shows of a player (CoopPlayerPanel): the hero picked, the profile avatar and
 /// banner, the rank. Sent by each player whenever it changes.
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq)]
@@ -48,6 +51,7 @@ impl Room{
         let mut seen=[false;MAX_PLAYERS];
         for p in &self.players{
             if p.slot as usize>=MAX_PLAYERS||seen[p.slot as usize]||p.name.chars().count()>32||p.name.chars().any(char::is_control)||!p.profile.valid(){return false;}
+            if p.endpoint.len()>80||!p.endpoint.bytes().all(|b|b.is_ascii_alphanumeric())||!(p.key_hash.is_empty()||(p.key_hash.len()==64&&p.key_hash.bytes().all(|b|b.is_ascii_hexdigit()))){return false;}
             seen[p.slot as usize]=true;
         }
         seen[0]
@@ -79,6 +83,9 @@ pub enum Event{
     /// Rejoined after closing the game: the last input the host has from this player (the game's
     /// next one is `sequence + 1`).
     Resumed{sequence:u64},
+    /// The host left the running match and this player now hosts it (host takeover): it orders
+    /// the frames from now on.
+    Host,
 }
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
@@ -95,7 +102,9 @@ enum Wire{
     /// Back into a running match after a drop: the first frame not received, and the frames'
     /// acknowledgements sent (some may not have arrived). The host answers Welcome, Resume (the last
     /// input it has from this player: the rest are sent again) and the missed frames.
-    Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>},
+    Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>,
+        /// The last frames this player has: a new host may lack some the old one sent.
+        #[serde(default)]ahead:Vec<Frame>},
     Resume{sequence:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,
@@ -109,7 +118,11 @@ enum Wire{
 }
 /// A saved way back into a running match: the room's invite, this player's slot and rejoin key.
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
-pub struct Ticket{pub invite:String,pub slot:u8,pub key:String}
+pub struct Ticket{pub invite:String,pub slot:u8,pub key:String,
+    /// Every player's address in slot order: where the match is hosted after a host takeover.
+    #[serde(default)]pub hosts:Vec<String>}
+/// A rejoin key's hash, as players' `key_hash` (a new host checks keys against these).
+pub(crate) fn key_hash(key:&str)->String{blake3::hash(key.as_bytes()).to_hex().to_string()}
 
 #[derive(Clone,Debug)]
 pub struct Invite{pub endpoint:iroh::EndpointId,token:String}
@@ -136,11 +149,13 @@ struct State{room:Room}
 impl State{
     fn new(settings:Settings,host:&str)->Result<Self,String>{
         if !settings.valid(){return Err("Invalid room settings".into());}
-        Ok(Self{room:Room{revision:1,settings,players:vec![Player{slot:0,name:name(host),ready:false,connected:true,profile:Default::default()}],mods:Vec::new()}})
+        Ok(Self{room:Room{revision:1,settings,players:vec![Player{slot:0,name:name(host),ready:false,connected:true,profile:Default::default(),endpoint:String::new(),key_hash:String::new()}],mods:Vec::new()}})
     }
-    fn join(&mut self,player:&str)->Result<u8,String>{
+    #[cfg(test)]fn join(&mut self,player:&str)->Result<u8,String>{self.join_from(player,String::new(),String::new())}
+    /// A player joins from `endpoint` with rejoin key hash `key_hash` (host takeover).
+    fn join_from(&mut self,player:&str,endpoint:String,key_hash:String)->Result<u8,String>{
         let slot=(1..MAX_PLAYERS).find(|&s|!self.room.settings.closed[s]&&!self.room.players.iter().any(|p|p.slot as usize==s)).ok_or("Room is full")?;
-        self.room.players.push(Player{slot:slot as u8,name:name(player),ready:false,connected:true,profile:Default::default()});
+        self.room.players.push(Player{slot:slot as u8,name:name(player),ready:false,connected:true,profile:Default::default(),endpoint,key_hash});
         self.room.revision+=1;Ok(slot as u8)
     }
     fn leave(&mut self,slot:u8){self.room.players.retain(|p|p.slot!=slot);self.room.revision+=1;}
