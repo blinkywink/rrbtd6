@@ -217,12 +217,15 @@ TOWERS.md has the longer per-tower notes.
   five Reds: 7 hits, pierce 11 -> 4); the clone's (same spot, same frame) hits 6 other bloons. A beam /
   line projectile: compare the clone's line (its target and reach) with the game's.
 - Benjamin 17/17, Psi 17/17.
-- Brickell: l01-l06, l08, l09, l12 exact; OPEN l07 rt 1853 (and l11 rt 1951, likely the same): a
-  SeaMineSeeking seeker (3D, rising, target 300) moves at double speed in the game (2.32 in x a frame,
-  z 6.1), single in the clone (Blast Chain's projectileSpeedMultiplier 2 not applied: the clone's
-  blast_until for the mine had run out; Blast Chain used at 400, 15 s). Giving every mine of the tower
-  the mutator for good at activation breaks l12 / l20: find which mine spawned this seeker and when it
-  got the mutator (BrickellFreezeMinesAbilityBuff / the mutator's lifespan on projectiles).
+- Brickell 16/17 (2026-11-29). FIXED l07 (HYPOTHESIS P-BLASTINHERIT): a projectile made from Blast
+  Chain's mutated model keeps the mutator: made by the tower while it lasts, or by a projectile that
+  has it (recording brickell_l07_r40 rt 1306: mine 979 from the SeaMineThrowing 968 thrown at 1284,
+  the ability over at 1300, seeks at double speed). Exhaust::blast / Game::emit_blast;
+  RRBTD6_NO_BLASTINHERIT. OPEN l11 rt 1951: the mine thrown at 1951 leaves from the throw marker at
+  (3.55, 14.97): the game's base turned 0.5 a frame from 1906 (pistol's last throw 1784) to
+  -55.688, the direction of that mine, so ChurchillBaseRotation's turret display follows the mine
+  attack's aim (AT 204 1, a point) too; the clone's base_rotation_step only looks at the pistol's
+  offset_aim and stays at -71.36, so EmissionClosestOffset picks the old marker (-6.2, -4.6).
 - Rosalia 17/17 (with l03 / l10 / l20 already: 20/20). Fixed: Flight Boost lasts lifespanFrames of
   ROUND time from the activation (`rm_boost` = end round clock): rt 1600 whether or not a frame
   between rounds came in between (l16 vs l10_mk); her level-1 weapon (no SwapProjectile) still

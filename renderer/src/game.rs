@@ -4715,6 +4715,8 @@ pub struct Game {
     /// sub-tower fires or a projectile makes children; `emit` gives a new projectile with that
     /// owner the EmittedBy, any other its owner.
     emit_by: Option<(u64, u64)>,
+    /// While spawn_exhausted makes a Blast Chain projectile's children (P-BLASTINHERIT).
+    emit_blast: bool,
     /// The damage being dealt pays no pop cash (MorphBloon's).
     no_pop_cash: bool,
     /// DistributeToChildrenSet on the bloon this hit is on: its own layer passes overkill on.
@@ -6123,7 +6125,7 @@ macro_rules! collide_pass {
             if ring_out || nt_block {
                 dmg = 0.0;
             }
-            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} uid {} at {:?} bloon {} {} hp {} dmg {} bpos {:?} cell {:?}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.projectiles[$p].uid, $s.projectiles[$p].pos, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg, $s.bloons[i].pos, $s.bloons[i].cell_pos); }
+            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} uid {} at {:?} bloon {} {} hp {} dmg {} bpos {:?} cell {:?} spec {}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.projectiles[$p].uid, $s.projectiles[$p].pos, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg, $s.bloons[i].pos, $s.bloons[i].cell_pos, $s.projectiles[$p].spec.damage); }
             // CollideReducePierceForBloonState.Collide (collisionPass -1, before every pass-0
             // behaviour and the immune bounce): one synced draw per hit (recording sky_300 rt 28:
             // bolt 434 draws on Lead 427, then is destroyed by it).
@@ -7869,6 +7871,7 @@ impl Game {
             hit_layers: 0,
             hit_lowest: 0,
             emit_by: None,
+            emit_blast: false,
             no_pop_cash: false,
             dist_set: false,
             next_uid: 0,
@@ -30544,6 +30547,7 @@ impl Game {
                     continue;
                 }
                 let mut ex = ex.clone();
+                ex.blast = pr.blast_until > self.round_clock;
                 // (CreateBonusProjectile on Expired / Exhausted: as above.)
                 if let (Some([b0, _, sps]), Some(cs)) = (pr.spec.scale_over_time, ex.projectile.scale_over_time.as_mut()) {
                     let now = ((pr.scale_t - 1.0).max(0.0) / 60.0) * sps + b0;
@@ -30618,6 +30622,7 @@ impl Game {
     fn spawn_exhausted(&mut self, exhausted: Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>) {
         for (pos, dir, mut ex, tiers, (owner, by), target, (grot, z, dir_rot)) in exhausted {
             self.emit_by = Some((owner, by));
+            self.emit_blast = ex.blast;
             // CreateDistanceProjectileOnExhaustFraction.CheckFraction (VERIFIED-DECOMP @0x180c9d8a0):
             // + n x piercePerInterval / radiusPerInterval, n = (int)(|Target.Position - the emitting
             // tower's position| / distanceInterval), the Target where it is now (recording sky_020 rt
@@ -30753,6 +30758,7 @@ impl Game {
             }
         }
         self.emit_by = None;
+        self.emit_blast = false;
     }
 
     /// LineProjectileEmission.Emit (VERIFIED-DISASM @0x180c43e80) without useLengthSpeed or
@@ -31978,7 +31984,11 @@ impl Game {
                 slap_max: -1,
                 freeze_until: -1,
                 freeze_init: false,
-                blast_until: -1,
+                // (BrickellFreezeMinesAbilityBuff: a projectile made from the mutated model, by the
+                // tower while it lasts or by a mutated projectile, keeps it; recording
+                // brickell_l07_r40 rt 1306, mine 979 from the thrown mine 968 (1284) seeks at
+                // double speed. HYPOTHESIS P-BLASTINHERIT.)
+                blast_until: if !env_flag!("RRBTD6_NO_BLASTINHERIT") && (self.emit_blast || self.towers.iter().any(|t| t.id == owner && t.blast.is_some_and(|b| b.1 > self.round_clock))) { i64::MAX } else { -1 },
                 arrive_at: None,
                 track_segs_shuffled: Vec::new(),
                 arrive_z0: 0.0,

@@ -2222,6 +2222,10 @@ pub struct Exhaust {
     /// when the projectile is made: a child made this frame may have taken it over.
     #[serde(skip)]
     pub stale_target: Option<(u32, [f32; 2])>,
+    /// Runtime: the expiring projectile had Blast Chain's mutator (its children are made from its
+    /// mutated model).
+    #[serde(skip)]
+    pub blast: bool,
     /// Run time: the emitting projectile's Target collision-circle offset (Target.Position).
     #[serde(skip)]
     pub target_off: [f32; 2],
