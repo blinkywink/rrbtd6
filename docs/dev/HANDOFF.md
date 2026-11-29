@@ -439,6 +439,14 @@ TOWERS.md has the longer per-tower notes.
   P-INSTANTCHILD doesn't mark them) and are plain (unplaced false) at 2831. Tried P-INSTANTPASS (any
   InstantDamage shot's hit counts as instant): no change here nor in churchill l11-l13; reverted. The
   copies likely make their first move in that same step: look at the step order for them.
+  More (2026-11-29): the game's copies (M copy in block 2829) don't move in their creation step (B in
+  2830 has them 6.675 apart and the parent 0.9375 further), aren't met in 2830 (Explosion 5524 hits
+  5044 / 5132 / 5204 there) and are in 2831. The clone's copies also hold still, but with in_instant
+  forced true at the MachineGun's Damage call (DBGPOP showed it set) they still read unplaced false at
+  the next pass: they are made outside that call's scope (the virtual-pop path carries vunplaced only
+  as parent_unplaced; the real children get `unplaced` at 20600 only with in_instant), or something
+  clears it. Next: put the flag on the copies where they are materialised and re-test cargo /
+  churchill l11-l13 / candyfalls.
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
