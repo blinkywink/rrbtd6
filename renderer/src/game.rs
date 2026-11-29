@@ -5014,6 +5014,10 @@ pub struct Game {
     /// ComancheDefence helis decided this frame (tower, spot in the game frame), made after the towers.
     comanche_due: Vec<(usize, [f32; 2])>,
     pub(crate) coop_wallets: Option<rrbtd6_coop::economy::Wallets>,
+    /// Co-op: each player's share of the session stats the simulation keeps, for the co-op end
+    /// screens' callouts: the bloon kinds their towers popped (Bloon.UpdateTracking, credited to
+    /// `hit_tower`'s owner) and the pops / damage of their towers since sold.
+    pub(crate) coop_stats: [SessionStats; 4],
     /// Co-op: the local player, for what the HUD shows (their Geraldo's shop); never simulation.
     pub(crate) coop_view: Option<u8>,
     /// Co-op: the division's placement areas (None: Free For All).
@@ -5569,6 +5573,7 @@ macro_rules! collide_pass {
         let frozen = fresh_mine || ($s.projectiles[$p].spec.freeze_others.is_some() && $s.round_clock <= $s.projectiles[$p].freeze_until);
         let flying = frozen || exhaust_wait || ($s.projectiles[$p].line_spent && $only.is_none()) || $s.projectiles[$p].spec.no_hit
             || ($s.projectiles[$p].spec.no_checker && $only.is_none())
+            || ($s.projectiles[$p].spec.sync_tower && $only.is_none() && !env_flag!("XSYNCOLD"))
             // (A CreateProjectileOnExhaustPierce without a gap turns canCollideWithBloons back on
             // in its Process, after ArriveAtTarget's, from the shot's first frame: recording
             // spike_500 rt 227, a Super Mines pile meets a Black in the air, z 44, and its small
@@ -7911,6 +7916,7 @@ impl Game {
             shoved: HashMap::new(),
             comanche_due: Vec::new(),
             coop_wallets: None,
+            coop_stats: [SessionStats::default(); 4],
             coop_view: None,
             coop_areas: None,
             item_buyers: std::collections::BTreeMap::new(),
@@ -18381,6 +18387,12 @@ impl Game {
         if self.no_sell && self.towers[t].deck.is_none() && self.towers.iter().all(|o| o.deck.is_none_or(|(s, _)| s != self.towers[t].id)) {
             return;
         }
+        // (Co-op: a sold tower's pops and damage stay its owner's.)
+        if let Some(slot) = self.coop_wallets.as_ref().and_then(|w| w.owners.get(&self.towers[t].id).copied()).filter(|&s| s < 4) {
+            let st = &mut self.coop_stats[slot as usize];
+            st.pops += self.towers[t].pops;
+            st.damage += self.towers[t].damage;
+        }
         let s = self.tier_sounds(t);
         self.sound(&s.sell, None);
         // CreateEffectOnSellModel: every tower's is SellEffect.
@@ -21221,9 +21233,14 @@ impl Game {
         if n == 0 {
             return;
         }
-        let tags = &self.defs[kind].tags;
+        let owner = self.hit_tower.and_then(|id| self.coop_wallets.as_ref()?.owners.get(&id).copied()).filter(|&s| s < 4);
+        Self::tally_kind(&self.defs[kind].tags, &mut self.stats, camo, n);
+        if let Some(slot) = owner {
+            Self::tally_kind(&self.defs[kind].tags, &mut self.coop_stats[slot as usize], camo, n);
+        }
+    }
+    fn tally_kind(tags: &[String], st: &mut SessionStats, camo: bool, n: u64) {
         let has = |t: &str| tags.iter().any(|x| x == t);
-        let st = &mut self.stats;
         if camo {
             st.camo_pops += n;
         }
@@ -32736,6 +32753,19 @@ impl Game {
                 }
             }
             self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+            // (The synced body collides where it now is, against the bloons where they have moved
+            // to: recording corvus_l07_r40 rt 3550, the Spirit's body on a Black 15.9 away after both
+            // moved, 16.8 before; corvus_l10_r40 rt 2161. INFERRED P-SYNCCOLLIDE: in its Process.)
+            if !env_flag!("XSYNCOLD") {
+                let synced: Vec<u64> = self.projectiles.iter().filter(|pr| pr.spec.sync_tower && pr.born < self.sim_elapsed * 4).map(|pr| pr.uid).collect();
+                if !synced.is_empty() && self.in_step {
+                    let was = self.pop_after_move;
+                    self.pop_after_move = true;
+                    self.instant_hits.extend(synced);
+                    self.instant_pass();
+                    self.pop_after_move = was;
+                }
+            }
             let kcs: Vec<u64> = self.projectiles.iter().filter(|pr| pr.kc.is_some()).map(|pr| pr.uid).collect();
             for u in kcs {
                 self.kinetic_step(u);

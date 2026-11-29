@@ -27,6 +27,10 @@ pub struct Replica{
     pub powers:BTreeMap<String,serde_json::Value>,
     /// Powers used (player, id), for each player's own profile to pay.
     pub powers_used:Vec<(u8,String)>,
+    /// Each player's cash given to the others (CalloutMostGenerous), on top of the simulation's
+    /// per-player stats (Game::coop_stats, which this adds their actions' placements, spending and
+    /// abilities to).
+    pub gifted:[f64;MAX_PLAYERS],
     /// Emotes sent (player, emote id), for the HUD to show.
     pub emotes:Vec<(u8,String)>,
     /// Named Monkey names sent (player, key, name), for the tower panel.
@@ -36,7 +40,7 @@ impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new()})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS]})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
@@ -119,7 +123,21 @@ impl Replica{
         }
     }
     fn action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{
-        g.coop_actor(slot);let accepted=self.apply_action(g,slot,action);g.coop_end_actor();accepted
+        let before=g.stats;
+        g.coop_actor(slot);let accepted=self.apply_action(g,slot,action);g.coop_end_actor();
+        // The acting player's share of what the action added to the session stats.
+        if accepted&&(slot as usize)<4{
+            let (after,st)=(g.stats,&mut g.coop_stats[slot as usize]);
+            st.towers_placed+=after.towers_placed.saturating_sub(before.towers_placed);
+            for k in 0..5{st.sets[k]+=after.sets[k].saturating_sub(before.sets[k]);}
+            st.cash_spent+=(after.cash_spent-before.cash_spent).max(0.0);
+            match action{
+                Action::Ability{..}=>st.abilities+=1,
+                Action::Donate{amount,..}=>self.gifted[slot as usize]+=amount,
+                _=>{},
+            }
+        }
+        accepted
     }
     fn apply_action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{
         match action{
