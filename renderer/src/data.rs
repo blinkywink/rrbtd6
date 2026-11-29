@@ -1957,6 +1957,9 @@ pub struct Alternate {
 #[derive(Deserialize, Clone)]
 pub struct Emission {
     pub kind: String,
+    /// SingleEmissionAtTowerModel: from the tower's own position, z 0, not the eject point.
+    #[serde(default)]
+    pub at_tower: bool,
     /// SingleEmissionAtTrackExitModel.distanceFromEdge: the shot goes at each path's leak point
     /// less this along the path (SingleEmissionAtTrackExit.Emit @0x180c4c320, one per position).
     #[serde(default)]

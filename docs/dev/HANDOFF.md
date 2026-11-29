@@ -329,17 +329,16 @@ TOWERS.md has the longer per-tower notes.
   RRBTD6_NO_PIERCEALL turns it off; the full regression is unchanged.
 
 ### DANDMONKE levels (pending/hero_levels, 2026-11-29)
-- 16/17 exact. FIXED l04: DestroyWhenCollidingWithModel (collisionCount 4) counts the bloons in the
+- FIXED l04: DestroyWhenCollidingWithModel (collisionCount 4) counts the bloons in the
   trap's hit list (ClearHitBloons empties it every 0.1 s), not hits; the raw pierce 9999999 stays
   (rt 145: Black 499 re-hit every 6 frames from 64; the trap goes when a 4th bloon joins three in
   one window). Proj::destroy_count, P-DESTROYCOUNT.
 - FIXED l02: HYPOTHESIS P-ALTRESET, a single AlternateProjectile counts from 0 under a new model
   (rt 2748: level 3 reached mid-round, the first Distraction is the 4th throw after it; the clone
   counted from placement and threw it at 2688). WeaponState::alt_from. RRBTD6_NO_ALTRESET.
-- OPEN l08 rt 2997: the Macaque's StompProjectile (alternates: BasePlusLightning every 3rd, Stomp
-  every 20th) comes at 2996 / 2997 in the game, its first; the clone throws none there. Resetting
-  the multi-alternate counts at level-ups too changed nothing. Find when the game's Stomp count
-  starts (hero level-ups in this recording, the morph at 580).
+- FIXED l08 rt 2997: the Macaque's Stomp alternate emits with SingleEmissionAtTowerModel, at the
+  tower itself at z 0, not the weapon's eject point; now exported as Emission::at_tower. All 17
+  recorded levels exact.
 
 ### ADORA homing and leaks (2026-11-28)
 - The process list runs in creation order, so a bloon made after an AdoraTrackTarget projectile

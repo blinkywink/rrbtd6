@@ -1746,6 +1746,11 @@ def main():
         # each track exit, distanceFromEdge back along the path from its leak point.
         if e["type"] == "SingleEmissionAtTrackExitModel":
             return {"kind": "Single", "count": 1, "track_exit": f.get("distanceFromEdge", 0.0)}
+        # SingleEmissionAtTowerModel (DanDMonke's Stomp): made at the tower itself, z 0, not the
+        # weapon's eject point (recording dand_l08_r40 rt 2997: StompProjectile 1637 at
+        # (-112.82, -30.9), the Macaque's darts from about 13 off).
+        if e["type"] == "SingleEmissionAtTowerModel":
+            return {"kind": "Single", "count": 1, "at_tower": True}
         return {"kind": "Single", "count": 1}
 
     def tap_fx(xf):
