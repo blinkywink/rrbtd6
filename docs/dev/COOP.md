@@ -5,14 +5,15 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (12).
+`VERSION` (15: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names).
 
 ## Synchronised
 
 Place, upgrade, sell, target, point, abilities, start round, speed, auto start, freeplay, cash
 pickup, donations / cash requests, the tower selection menu's settings (camo priority, submerge,
 reverse, hand, second target, default point, stance, bank collect, Collect All), map obstacles,
-heroes, Paragons, Sun Temple upgrades, Geraldo's items, Powers and mod widget buttons.
+heroes, Paragons, Sun Temple upgrades, Geraldo's items, Powers, mod widget buttons, Beast
+Handler pets, Trophy Store emotes and Named Monkey names.
 
 ## Verified rules
 
