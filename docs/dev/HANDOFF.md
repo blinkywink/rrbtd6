@@ -408,6 +408,12 @@ TOWERS.md has the longer per-tower notes.
   moved) is met by a line (GetInLine) at its new spot for a frame; not by the CollisionChecker
   (map_bloonariusprime_dart_205: a Black routed to a path start isn't hit there). Bloon::jumped.
   map_ancientportal_adora first difference 623 -> 2889.
+- OPEN map_adorastemple_adora rt 622-623: the Ball of Light line (1297, pierce 8) takes White 858,
+  Black 1113 (17.6 / 18.1 from its start, ~1.6 off the line), then Greens 1212 / 1280 / 1204 / 1289
+  / 1196 / 1188; the clone's line (DBGLINE rt 623) has the six Greens and its target Green 775, not
+  858 / 1113. Dropping ggrid.visits for lines changes nothing (here, l15, alpinerun, ascent,
+  anotherbrick), so it's not the bucket walk: check whether the clone's 858 / 1113 are where the
+  game's are at the line's frame (Adora's bolts 1588-1612 hit that area the same frame).
 
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
