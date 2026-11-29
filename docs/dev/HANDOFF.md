@@ -425,6 +425,11 @@ TOWERS.md has the longer per-tower notes.
   is filed on that path's segment for the frame (prev_dist / seg_dist = its new distance): a Black
   routed onto PathLHEnd at 0.6 was the game's 35th Trojan candidate, the clone's segment index came
   from the old path (95 of 17). RRBTD6_NO_ROUTESEG. hero_maps2 43/65.
+- OPEN map_candyfalls_churchill rt 488: three Blacks (275.3 / 282.0 / 288.7) left in the game, popped
+  in the clone. At 485 the shell's Explosion 1016 (made 484) pops Whites / Blacks (H ... 0) and
+  depletes Ceramic 867 by 6, which makes 15 copies (1026-1138); the clone's Explosion (uid 59,
+  DBGDMG rt 486) hits Ceramics 5 / 6 for 15. Compare which copies the explosion and the next shots
+  meet (P-YOUNGBLOON family).
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
