@@ -995,7 +995,8 @@ impl Hud {
             // LockTowerModModel / LockTowerSetModModel: SetLocked shows the lock over a grey tile.
             let locked = game.locked.iter().any(|l| *l == item.id);
             // One hero per game: once it's placed its tile is greyed out and can't be picked up.
-            let hero_out = item.hero && game.towers.iter().any(|t| game.hero_def(t.def).is_some());
+            // (Co-op: each player's own hero, UnityToSimulation.IsTowerPlaced(owner).)
+            let hero_out = item.hero && game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id));
             self.shop.set_active(&format!("{b}/Button/Locked"), locked);
             self.shop.set_active(&format!("{b}/Button/Text"), !locked);
             self.shop.set_img_gray(&format!("{b}/Button"), !afford || locked || hero_out);
@@ -1232,7 +1233,8 @@ impl Hud {
                     }
                 }
                 if bank {
-                    let all: f64 = game.towers.iter().map(|o| o.bank as f64).sum();
+                    // (UnityToSimulation.GetTotalBankAmount: the local player's banks.)
+                    let all: f64 = game.towers.iter().filter(|o| game.is_mine(o.id)).map(|o| o.bank as f64).sum();
                     self.tsm.set_text(&format!("{g}/BankCollect/Cost/Text"), &money((tw.bank as f64).floor()));
                     self.tsm.set_text(&format!("{g}/BankCollectAll/Cost/Text"), &money(all.floor()));
                     if self.tsm.clicked(&format!("{g}/BankCollect/BankCollectBtn")) {

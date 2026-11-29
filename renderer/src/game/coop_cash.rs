@@ -32,6 +32,10 @@ impl Game{
             if let Some(s)=w.owners.get(&parent){return Some(*s);}
         }None
     }
+    /// Whether tower `id` is the shown player's (always in single player).
+    pub(crate) fn is_mine(&self,id:u64)->bool{
+        match (&self.coop_wallets,self.coop_view){(Some(_),Some(v))=>self.cash_owner(id)==Some(v),_=>true}
+    }
     /// Tower.owner equal for towers `a` and `b` (always in single player).
     pub(crate) fn same_player(&self,a:u64,b:u64)->bool{self.coop_wallets.is_none()||self.cash_owner(a)==self.cash_owner(b)}
     pub(crate) fn cash_for_tower(&self,id:u64)->f64{
