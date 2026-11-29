@@ -27,6 +27,11 @@ pub const DDT_DESTROYER: u32 = 17;
 pub const ACTIVATOR: u32 = 19;
 pub const POWERED_UP: u32 = 20;
 pub const INSTA_WINNER: u32 = 21;
+pub const ENDLESS_POWER: u32 = 8;
+pub const BOSS_CRUSHER: u32 = 10;
+pub const MOST_GENEROUS: u32 = 18;
+/// GetCalloutForPlayer's fallback: a player with no callout of their own.
+pub const PARTICIPANT_AWARD: u32 = 22;
 
 /// The single-player list as CalloutManager..ctor (@0x1809b2e70) builds it: (callout, weight,
 /// minimum value, Easy too (else Medium and Hard only)).
@@ -86,6 +91,100 @@ pub fn pick(st: &SessionStats, difficulty: &str, seed: i32) -> Option<(u32, f64)
     list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     let k = DotNetRandom::new(seed).next_range(0, list.len() as i32) as usize;
     list.get(k).map(|&(c, _, v)| (c, v))
+}
+
+/// A co-op player's AnalyticsGameSessionInfo, as the co-op callouts read it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CoopSession {
+    pub stats: SessionStats,
+    pub powers: u32,
+    pub instas: u32,
+    /// coopCashSent - coopCashRecieved.
+    pub generous: f64,
+    /// The highest Paragon degree bought (0: none).
+    pub paragon_degree: u32,
+    /// damageDoneToBoss.
+    pub boss_damage: f64,
+}
+
+/// The co-op list, as CalloutManager..ctor (@0x1809b2e70) builds listCalloutTypes, in order:
+/// (callout, weight, minThresholdValue (-1: unset), exclusionRange (-1: none), Medium and Hard
+/// only). The four pairs' low callouts are never assigned (TryAssignLowCallouts, as shipped,
+/// only acts once a low callout is already set), so only their high halves matter here.
+/// research/coop_callouts_spec.md.
+const COOP: [(u32, f32, f64, f64, bool); 18] = [
+    (BUILD_MASTER, 0.85, 10.0, 5.0, false),
+    (POP_MASTER, 0.75, 0.0, 5000.0, false),
+    (MONKEY_FINANCIER, 0.65, 10000.0, 5000.0, true),
+    (BOSS_SKILLZ, 0.55, 10.0, 9.0, true),
+    (BOSS_CRUSHER, 0.8, 50000.0, -1.0, false),
+    (WELL_ROUNDED, 0.44, 5.0, -1.0, false),
+    (ENDLESS_POWER, 0.40, 1.0, -1.0, false),
+    (POWERED_UP, 0.51, 10.0, -1.0, false),
+    (INSTA_WINNER, 0.52, 10.0, -1.0, false),
+    (MOST_GENEROUS, 0.5, 5000.0, -1.0, false),
+    (DDT_DESTROYER, 0.38, 10.0, -1.0, false),
+    (ZOMG_ZAPPER, 0.37, 10.0, -1.0, false),
+    (BFB_BRAWLER, 0.36, 20.0, -1.0, false),
+    (METAL_MUNCHER, 0.35, 500.0, -1.0, false),
+    (FIRED_UP, 0.34, 500.0, -1.0, false),
+    (FUMIGATOR, 0.33, 1000.0, -1.0, false),
+    (HEAD_DETECTIVE, 0.32, 1000.0, -1.0, false),
+    (ACTIVATOR, 0.30, 20.0, 10.0, false),
+];
+
+fn coop_value(callout: u32, s: &CoopSession) -> f64 {
+    match callout {
+        POWERED_UP => s.powers as f64,
+        INSTA_WINNER => s.instas as f64,
+        MOST_GENEROUS => s.generous,
+        ENDLESS_POWER => s.paragon_degree as f64,
+        BOSS_CRUSHER => s.boss_damage,
+        c => value(c, &s.stats),
+    }
+}
+
+/// Each co-op player's callout and its value (players in coopGame.AllPlayers order, by player
+/// number); one without a callout of their own gets ParticipantAward with 0.
+pub fn coop_pick(players: &[(u8, CoopSession)], difficulty: &str, seed: i32) -> Vec<(u8, u32, f64)> {
+    // CalloutType.AssignCalloutToPlayer for each available type, in list order: the player whose
+    // value is above 0, above everyone else's (IsScoreUnique), at least the minimum, and (with an
+    // exclusion range) that far ahead of the second gets it (CalloutManager.AddPlayerCalloutData:
+    // players in the order of their first callout).
+    let mut won: Vec<(u8, Vec<(u32, f32, f64)>)> = Vec::new();
+    for &(callout, weight, min, exclusion, medium_hard) in &COOP {
+        if medium_hard && difficulty == "Easy" {
+            continue;
+        }
+        let mut sorted: Vec<(u8, f64)> = players.iter().map(|(id, s)| (*id, coop_value(callout, s))).collect();
+        sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let Some(&(top, v)) = sorted.first() else { continue };
+        if v <= 0.0 || sorted.iter().any(|&(id, other)| id != top && other == v) {
+            continue;
+        }
+        if min != -1.0 && v < min {
+            continue;
+        }
+        if exclusion > 0.0 && sorted.len() != 1 && !(sorted.len() > 1 && sorted[0].1 - sorted[1].1 >= exclusion) {
+            continue;
+        }
+        match won.iter_mut().find(|(id, _)| *id == top) {
+            Some((_, list)) => list.push((callout, weight, v)),
+            None => won.push((top, vec![(callout, weight, v)])),
+        }
+    }
+    // Each winner's callouts by weight, highest first, and one at Random.Next(0, count), the
+    // winners in that order.
+    let mut random = DotNetRandom::new(seed);
+    let mut assigned: Vec<(u8, u32, f64)> = Vec::new();
+    for (id, mut list) in won {
+        list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let k = random.next_range(0, list.len() as i32) as usize;
+        if let Some(&(c, _, v)) = list.get(k) {
+            assigned.push((id, c, v));
+        }
+    }
+    players.iter().map(|(id, _)| assigned.iter().find(|a| a.0 == *id).copied().unwrap_or((*id, PARTICIPANT_AWARD, 0.0))).collect()
 }
 
 /// System.Random with a seed, as the game's mscorlib has it (Knuth's subtractive generator).
@@ -168,6 +267,20 @@ mod tests {
         let mut r = DotNetRandom::new(0);
         let v: Vec<i32> = (0..3).map(|_| r.next_range(0, 100)).collect();
         assert_eq!(v, [72, 81, 76]);
+    }
+
+    #[test]
+    fn coop_callouts_go_to_the_unique_leaders_and_the_rest_get_participant() {
+        let s = |placed: u32, pops: u64| CoopSession { stats: SessionStats { towers_placed: placed, pops, ..Default::default() }, ..Default::default() };
+        // Build Master needs 10+ and a lead of 5; Pop Master any unique lead of 5000.
+        let picks = coop_pick(&[(1, s(20, 1000)), (2, s(12, 9000))], "Medium", 7);
+        assert_eq!(picks, vec![(1, BUILD_MASTER, 20.0), (2, POP_MASTER, 9000.0)]);
+        // A tie at the top: nobody gets it.
+        let picks = coop_pick(&[(1, s(20, 0)), (2, s(20, 0))], "Medium", 7);
+        assert_eq!(picks, vec![(1, PARTICIPANT_AWARD, 0.0), (2, PARTICIPANT_AWARD, 0.0)]);
+        // Within the exclusion range: no Build Master.
+        let picks = coop_pick(&[(1, s(14, 0)), (2, s(10, 0))], "Medium", 7);
+        assert_eq!(picks[0].1, PARTICIPANT_AWARD);
     }
 
     #[test]
