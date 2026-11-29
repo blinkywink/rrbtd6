@@ -117,6 +117,10 @@ pub(crate) struct Flow{
     /// Hosting from a takeover: the first frame ordered here (earlier ones aren't acknowledged
     /// again), and each player's last input in a frame.
     base:u64,framed:[u64;MAX_PLAYERS],
+    /// Players whose digest for a frame differs from the host's (the host's simulation is the
+    /// match's): the host takes them out (`take_diverged`), rather than one player's bad
+    /// acknowledgement ending everyone's match.
+    diverged:Vec<u8>,
 }
 impl Flow{
     pub fn begin(&mut self,room:&Room)->Result<MatchStart,String>{
@@ -251,8 +255,8 @@ impl Flow{
         if self.away[i]{
             match self.receipts.iter_mut().find(|(n,_)|*n==frame){
                 Some((_,acks)) if acks[i].is_none()=>{
-                    if acks.iter().flatten().any(|d|*d!=digest){return Err("Simulation diverged; match stopped".into());}
                     acks[i]=Some(digest);self.away[i]=false;self.progress+=1;
+                    let acks=*acks;self.check_digests(&acks);
                 },
                 // The latest frame issued, every one before it acknowledged by the rest: caught up too.
                 None if frame+1>=self.next=>{self.away[i]=false;self.progress+=1;},
@@ -264,11 +268,22 @@ impl Flow{
         if frame<self.base{return Ok(());}
         let (_,acks)=self.receipts.iter_mut().find(|(n,_)|*n==frame).ok_or("Unknown simulation frame")?;
         if acks[i].is_some(){return Err("Duplicate frame acknowledgement".into());}
-        if acks.iter().flatten().any(|d|*d!=digest){return Err("Simulation diverged; match stopped".into());}
         acks[i]=Some(digest);
+        let acks=*acks;
         self.progress+=1;
+        self.check_digests(&acks);
         self.pop_acknowledged()
     }
+    /// Once the host's own digest for a frame is in, every other player's that differs marks them
+    /// as diverged (in the order found, once each).
+    fn check_digests(&mut self,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
+        let Some(host)=acks[self.host as usize] else{return};
+        for (s,d) in acks.iter().enumerate(){
+            if d.is_some_and(|d|d!=host)&&!self.diverged.contains(&(s as u8)){self.diverged.push(s as u8);}
+        }
+    }
+    /// The players found diverged since the last call.
+    pub fn take_diverged(&mut self)->Vec<u8>{std::mem::take(&mut self.diverged)}
 }
 
 #[cfg(test)]mod tests{
@@ -361,6 +376,20 @@ name"));
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}
     #[test]fn loading_barrier_and_initial_digest(){let mut f=Flow::default();let mut r=room();r.players[1].ready=false;assert!(f.begin(&r).is_err());r.players[1].ready=true;f.begin(&r).unwrap();assert!(f.advance().is_err());f.loaded(0,[1;32]).unwrap();assert!(f.loaded(1,[2;32]).is_err());assert!(!f.running);assert!(f.loaded(1,[1;32]).unwrap());}
     #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();assert!(f.input(1,1,Action::StartRound).is_err());assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
-    #[test]fn slow_peer_bounds_memory_and_hash_mismatch_stops_progress(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();assert!(f.ack(1,1,[2;32]).is_err());assert!(f.advance().unwrap().is_none());f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());}
+    #[test]fn slow_peer_bounds_memory_and_duplicate_acks_are_refused(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());assert!(f.take_diverged().is_empty());}
+    #[test]fn a_guest_whose_digest_differs_from_the_hosts_is_marked_whoever_acks_first(){
+        // Host first: the guest's different digest marks the guest.
+        let mut f=running();f.advance().unwrap().unwrap();
+        f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![1]);assert!(f.take_diverged().is_empty(),"once");
+        // Guest first (a liar can't blame the host): marked once the host's digest is in.
+        let mut f=running();f.advance().unwrap().unwrap();
+        f.ack(1,1,[9;32]).unwrap();assert!(f.take_diverged().is_empty(),"undecided without the host's");
+        f.ack(0,1,[1;32]).unwrap();assert_eq!(f.take_diverged(),vec![1]);
+        // Agreeing digests mark no one; acks for unknown frames are refused, not fatal.
+        let mut f=running();f.advance().unwrap().unwrap();
+        f.ack(1,1,[1;32]).unwrap();f.ack(0,1,[1;32]).unwrap();assert!(f.take_diverged().is_empty());
+        assert!(f.ack(1,99,[1;32]).is_err());
+    }
     #[test]fn invalid_coordinates_and_per_player_input_cap(){let mut f=running();assert!(f.input(1,1,Action::Pointer{at:[f32::NAN,0.0]}).is_err());for n in 1..=INPUTS_PER_PLAYER{f.input(1,n as u64,Action::StartRound).unwrap();}assert!(f.input(1,33,Action::StartRound).is_err());}
 }

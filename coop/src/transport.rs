@@ -189,6 +189,16 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
     let mut probed_at:Option<Instant>=None;let mut deaf_until:Option<Instant>=None;
     let (incoming,mut inbox)=channel::channel(128);let mut tasks=tokio::task::JoinSet::new();
     let mut peers=Vec::<Peer>::new();let mut generation=0;
+    let handshaking=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // Guests whose frame digest differs from this host's (Flow::take_diverged): out of the match
+    // as a Remove would take them (their Leave in the next frame), told why; the match goes on for
+    // the rest. A two-player match then ends (no one else is left), as before.
+    macro_rules! settle_diverged{()=>{{
+        for s in flow.take_diverged(){
+            if let Some(p)=peers.iter().find(|p|p.slot==s){let _=p.tx.try_send(Wire::Reject("Your game went out of sync with the match".into()));}
+            flow.drop_player(s)?;peers.retain(|p|p.slot!=s);
+        }
+    }}}
     let mut store=AssetStore::new();
     let mut watchdog=tokio::time::interval(Duration::from_secs(1));let mut waiting_since=None;
     // Rejoining (every frame of the match is kept: a player back after closing the game replays
@@ -240,7 +250,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 }}},
                 Some(Command::Loaded(digest))=>{if let Some(w)=game_message(&mut flow,me,Wire::Loaded(digest))?{publish_match(&peers,events,w)?;}},
                 Some(Command::Input{sequence,action})=>{game_message(&mut flow,me,Wire::Input{sequence,action})?;},
-                Some(Command::Ack{frame,digest})=>{game_message(&mut flow,me,Wire::Ack{frame,digest})?;},
+                Some(Command::Ack{frame,digest})=>{game_message(&mut flow,me,Wire::Ack{frame,digest})?;settle_diverged!();},
                 Some(Command::Leave)|None=>{
                     // Leaving a running match on purpose: the others carry it on (one of them hosts).
                     if flow.running{for peer in &peers{let _=peer.tx.try_send(Wire::Bye);}tokio::time::sleep(Duration::from_millis(300)).await;}
@@ -250,11 +260,14 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             incoming_connection=endpoint.accept()=>{
                 let Some(connection)=incoming_connection else{break};
                 // Bound unauthenticated handshake work as well as the room's player count.
-                if tasks.len()>=8||deaf_until.is_some_and(|t|Instant::now()<t){drop(connection);continue;}
+                // At most UNAUTHENTICATED connections still handshaking (so a few stalled ones can't
+                // keep players from joining or rejoining), and a bound on all of them.
+                if handshaking.load(Ordering::Relaxed)>=UNAUTHENTICATED||tasks.len()>=16||deaf_until.is_some_and(|t|Instant::now()<t){drop(connection);continue;}
                 let incoming=incoming.clone();
+                let guard=Handshaking::new(handshaking.clone());
                 tasks.spawn(async move{
                     if let Ok(Ok(conn))=tokio::time::timeout(Duration::from_secs(8),connection).await{
-                        serve_peer(conn,incoming).await;
+                        serve_peer(conn,incoming,guard).await;
                     }
                 });
             },
@@ -304,12 +317,14 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             if next_frame<=1{if let Some(start)=&flow.start{let _=tx.try_send(Wire::Prepare(start.clone()));let _=tx.try_send(Wire::Running);}}
                             // (The frames it has are out there: this host's game may have them.)
                             flush!(acks.iter().map(|a|a.0).max().unwrap_or(0).max(next_frame.saturating_sub(1)));
-                            for (frame,digest) in acks{flow.ack(slot,frame,digest)?;}
+                            // (A bad one is ignored, not the end of the room; a differing digest marks it.)
+                            for (frame,digest) in acks{let _=flow.ack(slot,frame,digest);}
                             peers.push(Peer{slot,generation,tx,cursor:Some(next_frame.max(1)),heard:Instant::now()});
                             Ok((slot,generation,state.room.clone(),key))
                         },_=>Err("Invalid join request".into()),
                     };
                     let _=reply.send(result);
+                    settle_diverged!();
                 },
                 Some(Inbound::Message(slot,id,message))=>{
                     if let Some(peer)=peers.iter_mut().find(|p|p.slot==slot&&p.generation==id){peer.heard=Instant::now();}
@@ -338,15 +353,24 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // A guest's input out of order (or from a match it isn't in) is refused, not
                             // the end of the room.
                             Wire::Input{sequence,action}=>{if let Err(e)=flow.input(slot,sequence,action){let _=peer.tx.try_send(Wire::Reject(e));}},
+                            // A guest's acknowledgement that doesn't fit (before the match, a frame it
+                            // can't have, twice) is refused, not the end of the room.
                             message @ (Wire::Loaded(_)|Wire::Ack{..})=>{
                                 let acked=if let Wire::Ack{frame,..}=&message{Some(*frame)}else{None};
-                                if let Some(w)=game_message(&mut flow,slot,message)?{publish_match(&peers,events,w)?;}
+                                match game_message(&mut flow,slot,message){
+                                    Ok(Some(w))=>publish_match(&peers,events,w)?,
+                                    Ok(None)=>{},
+                                    // (Differing loading states: the match can't start; as before.)
+                                    Err(e) if e.starts_with("Initial simulation states differ")=>return Err(e),
+                                    Err(e)=>{let _=peer.tx.try_send(Wire::Reject(e));},
+                                }
                                 // Another player has this frame: this host's game may have it too.
                                 if let Some(frame)=acked{flush!(frame);}
                             },
                             _=>{let _=peer.tx.try_send(Wire::Reject("Only the host can change room settings".into()));},
                         }
                     }
+                    settle_diverged!();
                 },
                 Some(Inbound::Left(slot,id))=>{
                     if peers.iter().any(|p|p.slot==slot&&p.generation==id){
@@ -408,7 +432,15 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             while let Some(next)=peer.cursor{
                 let from=(next as usize).saturating_sub(1);
                 if from>=history.len(){peer.cursor=None;break;}
-                let batch:Vec<Frame>=history[from..(from+REJOIN_BATCH).min(history.len())].to_vec();
+                // At most REJOIN_BATCH frames, and cut short so the message stays well under
+                // MAX_FRAME (frames full of long actions would otherwise be refused, the rejoin
+                // never finishing); at least one frame.
+                let mut size=16;let mut batch:Vec<Frame>=Vec::new();
+                for frame in &history[from..(from+REJOIN_BATCH).min(history.len())]{
+                    let len=serde_json::to_vec(frame).map_or(MAX_FRAME,|b|b.len()+1);
+                    if !batch.is_empty()&&size+len>MAX_FRAME*3/4{break;}
+                    size+=len;batch.push(frame.clone());
+                }
                 let n=batch.len() as u64;
                 if peer.tx.try_send(Wire::Frames(batch)).is_err(){break;}
                 peer.cursor=Some(next+n);
@@ -519,13 +551,23 @@ fn take_over(endpoint:&Endpoint,st:GuestState,token:String,commands:channel::Rec
     Ok(Next::Host(Box::new(hosting),commands))
 }
 
-async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>){
+/// Connections still handshaking (not yet a player, nor refused).
+const UNAUTHENTICATED:usize=4;
+/// One of them, counted until its join request is answered (or it fails).
+struct Handshaking(Option<Arc<std::sync::atomic::AtomicUsize>>);
+impl Handshaking{
+    fn new(count:Arc<std::sync::atomic::AtomicUsize>)->Self{count.fetch_add(1,Ordering::Relaxed);Self(Some(count))}
+    fn done(&mut self){if let Some(c)=self.0.take(){c.fetch_sub(1,Ordering::Relaxed);}}
+}
+impl Drop for Handshaking{fn drop(&mut self){self.done();}}
+async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handshaking:Handshaking){
     let result=async{
-        let (mut send,mut recv)=tokio::time::timeout(Duration::from_secs(8),conn.accept_bi()).await.map_err(error)?.map_err(error)?;
-        let hello=tokio::time::timeout(Duration::from_secs(8),read(&mut recv)).await.map_err(error)??;
+        let (mut send,mut recv)=tokio::time::timeout(Duration::from_secs(5),conn.accept_bi()).await.map_err(error)?.map_err(error)?;
+        let hello=tokio::time::timeout(Duration::from_secs(5),read(&mut recv)).await.map_err(error)??;
         let (tx,mut messages)=channel::channel(32);let (reply,answer)=oneshot::channel();
         incoming.send(Inbound::Join{hello,peer:conn.remote_id().to_string(),tx,reply}).await.map_err(error)?;
         let accepted=answer.await.map_err(error)?;
+        handshaking.done();
         let (slot,generation,room,key)=match accepted{
             Ok(v)=>v,Err(e)=>{
                 write(&mut send,&Wire::Reject(e)).await?;send.finish().map_err(error)?;
@@ -774,7 +816,8 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(message @ Wire::Prepare(_))=>{
                 let Wire::Prepare(ref setup)=message else{unreachable!()};
                 if st.rejoined&&!st.prepared{st.room=setup.room.clone();}
-                if st.prepared||setup.room!=st.room||setup.steps_per_frame!=STEPS_PER_FRAME||setup.seed<=0||setup.seed==i32::MAX||setup.room.players.iter().any(|p|!p.ready)||setup.room.players.len()<2{return Err("Invalid match start".into());}
+                // (A rejoining player takes the room from the start it's sent: checked as any room.)
+                if st.prepared||!setup.room.valid()||setup.room!=st.room||setup.steps_per_frame!=STEPS_PER_FRAME||setup.seed<=0||setup.seed==i32::MAX||setup.room.players.iter().any(|p|!p.ready)||setup.room.players.len()<2{return Err("Invalid match start".into());}
                 // (A rejoin's match start: players may have gone unready since; the room as it began.)
                 st.prepared=true;st.start=Some(setup.clone());
                 // Everyone's address, for a host takeover.
