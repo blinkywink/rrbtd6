@@ -477,6 +477,10 @@ impl Game {
                 .filter(|_| towers)
                 // (The clone's base land, id 0, is first in its list; the game's BaseArea is last.)
                 .filter(|&t| self.on_area(t, area))
+                // (HYPOTHESIS P-GEARHERO: a hero isn't carried; recording
+                // hero_maps/map_geared_churchill_l10_r40, Churchill on the big gear stays at
+                // (-36, -58) every round.)
+                .filter(|&t| env_flag!("RRBTD6_NO_GEARHERO") || self.towers[t].sub.is_some() || self.hero_def(self.towers[t].def).is_none())
                 .collect();
             for ar in self.areas.iter_mut().chain(self.logic.pool.iter_mut()).filter(|ar| ar.id == area) {
                 ar.points = ar.points.iter().map(|&p| turn(p)).collect();
