@@ -135,12 +135,11 @@ impl Session{
                 }
             }
         }
-        if self.host&&self.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready)){
-            if !self.start_requested{self.send(Command::Start);self.start_requested=true;}return;
-        }
+        // Ready once, with someone to play with (the game's Ready button: inactive alone, and after
+        // it's pressed); the match starts once everyone is (poll).
         if let (Some(slot),Some(room))=(self.slot,&self.room){
             let ready=room.players.iter().find(|p|p.slot==slot).is_some_and(|p|p.ready);
-            self.send(Command::Ready(!ready));
+            if !ready&&room.players.len()>1{self.send(Command::Ready(true));}
         }
     }
     pub fn input(&mut self,action:Action){
@@ -230,8 +229,12 @@ impl Session{
             let players=std::env::var("RRBTD6_COOP_TEST_PLAYERS").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(2).clamp(2,4);
             if self.room.as_ref().is_some_and(|r|r.players.len()==players){
                 if !self.test_readied{self.ready();self.test_readied=true;}
-                else if self.host&&self.room.as_ref().is_some_and(|r|r.players.iter().all(|p|p.ready)){self.ready();}
             }
+        }
+        // Everyone ready (two or more): the host starts the match (CoopLobbyScreen.CountdownToGame).
+        if self.host&&!self.start_requested&&self.prepared.is_none()&&!self.running&&!self.error
+            &&self.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready)){
+            self.send(Command::Start);self.start_requested=true;
         }
     }
 }

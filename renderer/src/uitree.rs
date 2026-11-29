@@ -406,6 +406,11 @@ impl Node {
             else if down{"Pressed"}else if inside{"Highlighted"}else{"Normal"})
     }
 
+    /// Selectable.interactable of the node at `path` (its Disabled look); no Selectable: nothing.
+    pub fn set_interactable(&mut self, path: &str, on: bool) {
+        if let Some(s) = self.find_mut(path).and_then(|n| n.selectable.as_mut()) { s.interactable = on; }
+    }
+
     /// Descendant by '/'-separated child names (first match at each level).
     pub fn find(&self, path: &str) -> Option<&Node> {
         let mut n = self;

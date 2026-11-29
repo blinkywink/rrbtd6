@@ -112,9 +112,13 @@ impl Lobby{
             self.refresh(node);
         }
         let waiting=session.active()&&session.room.is_none();let failed=session.error;
-        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed);
+        // Everyone ready (two or more): the game starts on its own (CountdownToGame: the loading
+        // wheel with CoopPublicGameStart, no button).
+        let starting=!failed&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready));
+        node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting);
         self.update_offer=failed&&version_mismatch(&session.status);
-        let status=if self.update_offer{"You and the host are on different versions. Click here to update RustTD6 (it restarts)."}else{session.status.as_str()};
+        let status=if self.update_offer{"You and the host are on different versions. Click here to update RustTD6 (it restarts)."}
+            else if starting{"Game starting soon ..."}else{session.status.as_str()};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),status);
         node.set_active(&format!("{BASE}/BgPanel/Code"),session.invite.is_some()||session.room_code.is_some());
         // The short code when the room code service listed the room (its button copies the room's
@@ -129,9 +133,12 @@ impl Lobby{
             node.set_text(&format!("{BASE}/BgPanel/Code/Code Text"),button);
             for path in ["Tick","HideCodeToggle","LobbyCodeHidden","SocialShareBtn/IosShareImg","SocialShareBtn/AndroidShareImg"]{node.set_active(&format!("{BASE}/BgPanel/Code/{path}"),false);}
         }
+        // Ready! once there's someone to play with (CoopLobbyScreen.PlayerCountChanged: two or more
+        // players), and once only (OnReadyClicked: the button goes inactive).
         let ready=session.slot.and_then(|slot|session.room.as_ref()?.players.iter().find(|p|p.slot==slot)).is_some_and(|p|p.ready);
-        let can_start=session.host&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready));
-        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),if session.room.is_none(){"Not connected"}else if can_start{"Start!"}else if ready{"Not Ready"}else{"Ready!"});
+        let others=session.room.as_ref().is_some_and(|r|r.players.len()>1);
+        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Ready!");
+        node.set_interactable(&format!("{BASE}/SelectionButton/ReadyButton"),others&&!ready);
         if let Some(room)=&self.network_room{
             for i in 0..4{
                 let path=format!("{BASE}/CoopPlayerInfo/PlayerSlot{}",i+1);
@@ -142,7 +149,7 @@ impl Lobby{
                 node.set_active(&format!("{path}/EmptySlot/CloseSlotBtn"),i>0&&self.editable);
                 node.set_active(&format!("{path}/ClosedSlot/OpenSlotBtn"),self.editable);
                 if let Some(player)=player{
-                    node.set_text(&format!("{path}/OccupiedState/Name"),&format!("{}{}",player.name,if player.ready{" (Ready)"}else{""}));
+                    node.set_text(&format!("{path}/OccupiedState/Name"),&player.name);
                     for child in ["CustomBanner","LvlStar","Difficulty","HeroIcon","NoHeroIcon","InfoButton","HeroIconChangeFx"]{node.set_active(&format!("{path}/OccupiedState/{child}"),false);}
                     node.set_active(&format!("{path}/OccupiedState/Ribbon/HostIndicator"),i==0);
                 }
