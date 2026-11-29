@@ -425,6 +425,10 @@ TOWERS.md has the longer per-tower notes.
   is filed on that path's segment for the frame (prev_dist / seg_dist = its new distance): a Black
   routed onto PathLHEnd at 0.6 was the game's 35th Trojan candidate, the clone's segment index came
   from the old path (95 of 17). RRBTD6_NO_ROUTESEG. hero_maps2 43/65.
+- (2026-11-29) HYPOTHESIS P-INSTANTCOPY: an instant shot's pop marks a copy's own layers unplaced too
+  (parent_unplaced, as P-DOTCHILD): map_candyfalls_churchill 81 -> 3 bloon frames (one Black at 488
+  left). Tried with P-INSTANTPASS (every InstantDamage hit as instant): mortar / sniper / wizard /
+  mk_ab / mk_t5 / mk_up worse; dropped. RRBTD6_NO_INSTANTCOPY.
 - OPEN map_candyfalls_churchill rt 488: three Blacks (275.3 / 282.0 / 288.7) left in the game, popped
   in the clone. At 485 the shell's Explosion 1016 (made 484) pops Whites / Blacks (H ... 0) and
   depletes Ceramic 867 by 6, which makes 15 copies (1026-1138); the clone's Explosion (uid 59,

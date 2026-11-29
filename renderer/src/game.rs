@@ -20597,7 +20597,10 @@ impl Game {
             // HYPOTHESIS P-INSTANTCHILD: new objects made by an instant shot's pop (after the
             // towers act) aren't in the next frame's CollisionGrid until they have moved
             // (recording sniper_500: a MOAB's three new Ceramics are hit on 170, not 169).
-            if self.in_instant && n > 0 {
+            // (HYPOTHESIS P-INSTANTCOPY: a copy's own layers too, as P-DOTCHILD: a bloon depleted
+            // several layers at once makes its copies as the first children of virtual copies;
+            // recording hero_maps2/map_candyfalls_churchill rt 485-488, 81 -> 3 bloon frames.)
+            if self.in_instant && (n > 0 || (parent_unplaced && !env_flag!("RRBTD6_NO_INSTANTCOPY"))) {
                 child.unplaced = true;
             }
             // HYPOTHESIS P-DOTCHILD: so are the new objects a DamageOverTime pop makes in Bloon.Process
