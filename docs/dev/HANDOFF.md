@@ -322,6 +322,12 @@ TOWERS.md has the longer per-tower notes.
   Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
 - OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
 
+### EZILI levels (pending/hero_levels, 2026-11-29)
+- l01-l09, l11-l18 exact. FIXED (HYPOTHESIS P-PIERCEALL): PierceSupport's mutator reaches every
+  ProjectileModel of the tower, sub-projectiles too, as SubCommanderSupport's does: Sacrificial
+  Totem's +1 on Ezili's Splat (recording ezili_l11_r60 rt 901: the Splat at 6, data 5).
+  RRBTD6_NO_PIERCEALL turns it off; the full regression is unchanged.
+
 ### DANDMONKE levels (pending/hero_levels, 2026-11-29)
 - 16/17 exact. FIXED l04: DestroyWhenCollidingWithModel (collisionCount 4) counts the bloons in the
   trap's hit list (ClearHitBloons empties it every 0.1 s), not hits; the raw pierce 9999999 stays

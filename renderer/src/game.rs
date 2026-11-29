@@ -19092,6 +19092,10 @@ impl Game {
                             b.rate_mult /= sp.mult;
                             b.pierce_x *= sp.mult;
                         }
+                        // (HYPOTHESIS P-PIERCEALL: PierceSupport's mutator reaches every
+                        // ProjectileModel of the tower, as SubCommanderSupport's does; recording
+                        // ezili_l11_r60 rt 901, Sacrificial Totem's +1 on her Splat: 6, data 5.)
+                        "pierce" if !env_flag!("RRBTD6_NO_PIERCEALL") => b.pierce_all += sp.add * k,
                         "pierce" => b.pierce_add += sp.add * k,
                         // SupportStackingRange.MutatorTower.Mutate (VERIFIED-DECOMP @0x180d91c50):
                         // range x (1 + rangeMultiplier) per stack (SelfStackingSupportCompounding
