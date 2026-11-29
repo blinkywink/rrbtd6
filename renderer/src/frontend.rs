@@ -276,6 +276,8 @@ pub struct FrontEnd {
     mods_pick:bool,mods_pick_open:bool,
     /// A room link's code to join (links.rs), from any menu; and links opened while the game runs.
     pub pending_join:Option<String>,pub link_inbox:Option<std::sync::mpsc::Receiver<String>>,
+    /// Create Match was pressed: the room opens on the lobby's first frame (create_coop_room).
+    coop_create:bool,
     mod_ui_dirty:bool,custom_modes:Vec<String>,custom_mode:usize,
     settings: Option<Node>,
     /// Where the settings screen goes back to.
@@ -570,6 +572,15 @@ impl FrontEnd {
     pub fn coop_can_rejoin(root:&Path)->bool{coop_session::Session::saved_ticket(root).is_some()}
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.
+    /// Create Match: the room opens at once on the last map picked (Monkey Meadow at first), as the
+    /// game's PlaySocialScreen.OnCreateGameBtnDown -> Lobby.Create and CoopLobbyScreen.InitUI
+    /// (InGameData's selected map); the map is changed from the lobby.
+    pub fn create_coop_room(&mut self){
+        let map=self.list.get(self.map).map(|(m,_)|m.id.clone()).unwrap_or_else(||"Tutorial".into());
+        let settings=self.pages.get(&MenuPage::CoopLobby).map(|p|p.coop_settings(map.clone())).unwrap_or(rrbtd6_coop::Settings{map,..Default::default()});
+        let root=self.root.clone();
+        self.coop_setup=true;self.net.host_or_update(&root,settings);
+    }
     /// Out of the co-op match, keeping it rejoinable (coop_session::Session::suspend).
     pub fn coop_suspend(&mut self){self.net.suspend();}
     pub fn coop_rejoin(&mut self)->bool{let root=self.root.clone();self.net.rejoin(&root)}
@@ -659,7 +670,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1160,6 +1171,7 @@ impl Hud {
         fe.net.poll();
         if let Some(setup)=fe.net.prepared.take(){return Some(FrontAction::Coop(setup));}
         if fe.screen==Screen::Menu(MenuPage::CoopLobby){
+            if std::mem::take(&mut fe.coop_create){fe.create_coop_room();}
             if let Some(room)=&fe.net.room{if let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}}
             if !fe.net.active()&&!fe.net.error&&std::env::var_os("RRBTD6_COOP_HOST").is_some(){
                 let map=fe.list.get(fe.map).map(|(m,_)|m.id.clone()).unwrap_or_else(||"Tutorial".into());
@@ -1357,7 +1369,7 @@ impl Hud {
                             Ok(_)=>{
                                 fe.net.queued_mods=ids;fe.mods_pick=false;fe.mods_pick_open=false;
                                 if let Some(b)=&mut menu.mods{b.end_pick(&mut menu.node);}
-                                fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);
+                                fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));
                             },
                             Err(e)=>{if let Some(b)=&mut menu.mods{b.report_error(&mut menu.node,e);}},
                         }
@@ -1414,7 +1426,7 @@ impl Hud {
                         if let Some(b)=m.find_mut(base){for card in &mut b.children{card.le_pref.x=if can_rejoin{355.0}else{470.0};}}
                         if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
-                        if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}
+                        if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
                         if m.clicked(&format!("{base}/CreateMatchMods")){fe.mods_pick=true;fe.mods_pick_open=false;fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
                     } else if page == MenuPage::Knowledge {
                         for (i,name) in ["Primary", "Military", "Magic", "Support", "Heroes", "Powers"].iter().enumerate() {
@@ -1752,7 +1764,8 @@ impl Hud {
                     m.set_active(&format!("{MAPS}/PageLeftBtn"),fe.page>0 || fe.tier>0);
                 }
                 if back {
-                    next = Some(if fe.coop_setup{Screen::Menu(MenuPage::Social)}else{Screen::Main});
+                    // (Picking a co-op room's map: back to the room.)
+                    next = Some(if fe.coop_setup{Screen::Menu(if fe.net.active(){MenuPage::CoopLobby}else{MenuPage::Social})}else{Screen::Main});
                 }
             }
             Screen::Difficulty => {
