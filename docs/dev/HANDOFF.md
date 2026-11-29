@@ -395,12 +395,9 @@ TOWERS.md has the longer per-tower notes.
   W rotation -108.04 (it turns only at throws: -164.02 at 1500, -109.92 at 1560, -108.04 at 1620)
   and direction (-0.951, -0.310) (-161.96 deg) at Target 1535; the clone's tower turns to -158.48
   for that throw. Find what the game's turret takes at an alternate's throw.
-- OPEN map_alpinerun_adora rt 623: the Ball of Light line (1311, made 622) takes Green 926, White 991,
-  Blacks 88 / 744 / 983, White 975 in the game; the clone's takes Black 753 instead of one of them
-  (the GetInLine bucket family, see ADORA l15).
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
-  map_blons_dand rt 1620, map_alpinerun_adora rt 623, map_quad_dand rt 2685, map_luminouscove_adora
+  map_blons_dand rt 1620, map_quad_dand rt 2685, map_luminouscove_adora
   rt 3587 (see ADORA homing).
 
 ### HERO MAPS 2 (pending/hero_maps2, 2026-11-29: tools/mod/gen_hero_maps.py, 68 scenarios)
@@ -408,6 +405,13 @@ TOWERS.md has the longer per-tower notes.
   moved) is met by a line (GetInLine) at its new spot for a frame; not by the CollisionChecker
   (map_bloonariusprime_dart_205: a Black routed to a path start isn't hit there). Bloon::jumped.
   map_ancientportal_adora first difference 623 -> 2889.
+- (2026-11-29) HYPOTHESIS P-LINEMOVED: the line of a tower made by an ability (Adora's Ball of Light)
+  meets bloons in the CollisionGrid cell of their moved spot, not last frame's; bloons made this
+  frame keep the parent's cell (adora_l20_r80 rt 1070). map_ascent_adora rt 644 (Green 1473 is in
+  the line's cell only by its new spot) and map_alpinerun_adora rt 623 (six bloons, not eight) now
+  MATCH; hero_maps 30/37, hero_maps2 48/65. Placed towers' lines (desperado / sniper) keep last
+  frame's cells. Why is open: the game made the Ball of Light (244, rt 400) before those bloons, so
+  process order doesn't explain it. RRBTD6_NO_LINEMOVED.
 - OPEN map_adorastemple_adora rt 622-623: the Ball of Light line (1297, pierce 8) takes White 858,
   Black 1113 (17.6 / 18.1 from its start, ~1.6 off the line), then Greens 1212 / 1280 / 1204 / 1289
   / 1196 / 1188; the clone's line (DBGLINE rt 623) has the six Greens and its target Green 775, not

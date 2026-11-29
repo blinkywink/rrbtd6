@@ -26465,13 +26465,24 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         ex * ex + ey * ey
                                     };
                                     let cell_reach = 16.0 + 1.5 * r as f64;
+                                    // HYPOTHESIS P-LINEMOVED: a tower made by an ability (Adora's Ball of
+                                    // Light) meets every bloon in the CollisionGrid cell of its moved spot,
+                                    // not last frame's (map_ascent_adora rt 644: Green 1473 is in the line's
+                                    // cell only by its new spot; map_alpinerun_adora rt 623: six bloons by
+                                    // new cells, not eight by old). Placed towers' lines keep last frame's
+                                    // cells (desperado / sniper recordings), as do bloons made this frame
+                                    // (adora_l20_r80 rt 1070: a MOAB's new Ceramics). Why is open: the game made the
+                                    // Ball of Light (244) before those bloons, so it's not process order.
+                                    let moved_cells = self.towers[t].sub.is_some() && !env_flag!("RRBTD6_NO_LINEMOVED");
+                                    let now_step = self.sim_elapsed;
+                                    let line_cell = |b: &Bloon| if moved_cells && b.born / 4 < now_step { b.pos } else { b.cell_pos };
                                     let cand: Vec<usize> = (0..self.bloons.len())
                                         .filter(|&i| {
                                             let b = &self.bloons[i];
                                             let reach = (r as f64 + self.defs[b.kind].radius as f64 + 1.0).max(cell_reach);
-                                            !(b.pos[0].is_finite() && b.pos[1].is_finite() && b.cell_pos[0].is_finite() && b.cell_pos[1].is_finite())
+                                            !(b.pos[0].is_finite() && b.pos[1].is_finite() && line_cell(b)[0].is_finite() && line_cell(b)[1].is_finite())
                                                 || seg_d2(b.pos) <= reach * reach
-                                                || seg_d2(b.cell_pos) <= cell_reach * cell_reach
+                                                || seg_d2(line_cell(b)) <= cell_reach * cell_reach
                                         })
                                         .collect();
                                     let mut taken = vec![false; cand.len()];
@@ -26489,8 +26500,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                             // (recordings adora_l20_r80 rt 1236, adora_l10_r40 rt 653: the
                                             // Ball of Light's line meets the round's new BFB / Black).
                                             let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
-                                            if (grid_hit(c, r, b.pos, b.cell_pos, d.radius)
-                                                && (!self.has_grid_rank || self.ggrid.visits(c, r, i, b.cell_pos))
+                                            if (grid_hit(c, r, b.pos, line_cell(b), d.radius)
+                                                && (!self.has_grid_rank || self.ggrid.visits(c, r, i, line_cell(b)))
                                                 || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                 && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                             {
@@ -26512,8 +26523,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                 }
                                                 let d = &self.defs[b.kind];
                                                 let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
-                                                if (grid_hit(c, r, b.pos, b.cell_pos, d.radius)
-                                                    && (!self.has_grid_rank || self.ggrid.visits(c, r, i, b.cell_pos))
+                                                if (grid_hit(c, r, b.pos, line_cell(b), d.radius)
+                                                    && (!self.has_grid_rank || self.ggrid.visits(c, r, i, line_cell(b)))
                                                     || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                     && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                                 {
