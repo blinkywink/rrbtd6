@@ -231,6 +231,12 @@ TOWERS.md has the longer per-tower notes.
     map). Dropping the reached test altogether breaks every other Corvus recording, so the game's
     'reached' measures differently: try 3D (Spirit z vs bloon z), the bloon's position before its move,
     or the destination point the Spirit steers to rather than the bloon.
+    UpdateTargetingState (@0x180d97cb0, decomp read): a Bloon target stays while not destroyed (+0x21),
+    camo-visible (tower +0x196 / model +0x8a), model +0x8f clear, Map.IsPointOnMap(bloon), and
+    tolerance^2 <= DistanceSquared(tower Position (behaviour +0x60), Target.Position) - the clone's rule.
+    Every alignment of the positions at rt 2218 / 2219 still says reached (0.65-1.40 < 1.41), so check
+    first that the game's target is the clone's Bloon(125): it may be another bloon (log the
+    currentTarget's bloon id in the SM line).
   - The Spirit-body family (l07 rt 3550, l10 rt 2161): the game's body hits a bloon one frame
     before the clone's, and at 3550 only positions after both moved put the Black in reach (15.9 vs
     16.8). TRIED and reverted: colliding sync_tower projectiles after their sync (instant_pass,

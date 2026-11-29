@@ -2074,14 +2074,14 @@ static class SimulatePatch
                     break;
                 }
                 // Corvus's Spirit: "SM tower dirX dirY state speed accelerating nextIdleAt lastSearch
-                // lastBloonValid paused" (SpiritTowerMovement after it ran).
+                // lastBloonValid paused targetBloon" (SpiritTowerMovement after it ran).
                 for (int k = 0; ftb != null && k < ftb.Count; k++)
                 {
                     var sm = ftb[k]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.SpiritTowerMovement>();
                     if (sm == null) continue;
                     try
                     {
-                        w.WriteLine($"SM {t.Id.Id} {Recorder.F(sm.movementDirection.x)} {Recorder.F(sm.movementDirection.y)} {(int)sm.targetingState} {Recorder.F(sm.currentSpeedPerFrame)} {(sm.isAccelerating ? 1 : 0)} {sm.nextIdleMovementAt} {sm.lastTargetSearchElapsed} {sm.timeOfLastBloonTargetValid} {(sm.isPaused ? 1 : 0)}");
+                        w.WriteLine($"SM {t.Id.Id} {Recorder.F(sm.movementDirection.x)} {Recorder.F(sm.movementDirection.y)} {(int)sm.targetingState} {Recorder.F(sm.currentSpeedPerFrame)} {(sm.isAccelerating ? 1 : 0)} {sm.nextIdleMovementAt} {sm.lastTargetSearchElapsed} {sm.timeOfLastBloonTargetValid} {(sm.isPaused ? 1 : 0)} {(sm.currentTarget._bloon == null ? -1 : sm.currentTarget._bloon.Id.Id)}");
                     }
                     catch (Exception) { }
                     break;
