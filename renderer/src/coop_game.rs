@@ -31,6 +31,10 @@ pub struct Replica{
     /// per-player stats (Game::coop_stats, which this adds their actions' placements, spending and
     /// abilities to).
     pub gifted:[f64;MAX_PLAYERS],
+    /// The co-op victory's Freeplay presses (CoopVictoryScreen.FreeplayClick; each player's
+    /// CoopConfirmFreeplayPanel ticks): the match enters freeplay once every player still in it
+    /// has pressed it (NetworkedUnityToSimulation.EnterFreeplay_Impl).
+    pub freeplay_confirmed:[bool;MAX_PLAYERS],
     /// Emotes sent (player, emote id), for the HUD to show.
     pub emotes:Vec<(u8,String)>,
     /// Named Monkey names sent (player, key, name), for the tower panel.
@@ -40,7 +44,7 @@ impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS]})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS]})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
@@ -83,6 +87,8 @@ impl Replica{
     fn leave(&mut self,g:&mut Game,slot:u8)->bool{
         if !self.slots.contains(&slot)||self.slots.len()<2{return false;}
         self.slots.retain(|&s|s!=slot);
+        // (One who left no longer holds up freeplay.)
+        self.freeplay_if_all(g);
         let mut remaining=self.slots.clone();remaining.sort_unstable();
         let (mut at,mut up)=(0usize,true);
         let mut deal=||{let to=remaining[at];
@@ -114,6 +120,10 @@ impl Replica{
         }
         self.pointers[slot as usize]=None;self.requests[slot as usize]=None;
         true
+    }
+    /// Everyone still in the match pressed Freeplay: it starts (for all, at once).
+    fn freeplay_if_all(&mut self,g:&mut Game){
+        if g.won&&!g.freeplay&&self.slots.iter().all(|&s|self.freeplay_confirmed[s as usize]){g.start_freeplay();self.freeplay_confirmed=[false;MAX_PLAYERS];}
     }
     /// Towers made by the player's action (from index `before` on) are theirs.
     fn claim(&mut self,g:&mut Game,before:usize,slot:u8){
@@ -223,7 +233,11 @@ impl Replica{
             Action::Collect{at}=>{g.collect_cash(*at);true},
             Action::Speed{value}=>{self.speed=*value;true},
             Action::AutoStart{value}=>{self.auto_start=*value;true},
-            Action::Freeplay=>{g.start_freeplay();true},
+            Action::Freeplay=>{
+                if !g.won||g.freeplay||self.freeplay_confirmed[slot as usize]{return false;}
+                self.freeplay_confirmed[slot as usize]=true;
+                self.freeplay_if_all(g);true
+            },
             Action::Special{tower}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};g.toggle_stance(t);g.collect_bank(t);true
             },
@@ -380,6 +394,15 @@ impl Runtime{
     use rrbtd6_coop::Input;
     fn input(slot:u8,sequence:u64,action:Action)->Input{Input{slot,sequence,action}}
     fn spots()->[[f32;2];2]{let mut g=tests_support::game();let dart=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();let a=tests_support::place_near(&mut g,dart,180.0);let p=g.towers[a].pos;let b=tests_support::place_near(&mut g,dart,240.0);[p,g.towers[b].pos]}
+    #[test]fn freeplay_starts_once_every_player_has_pressed_it(){
+        let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Freeplay)]}).unwrap(),vec![false],"only after a win");
+        g.won=true;
+        assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(0,2,Action::Freeplay),input(0,3,Action::Freeplay)]}).unwrap(),vec![true,false]);
+        assert!(!g.freeplay&&r.freeplay_confirmed[0]);
+        assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
+        assert!(g.freeplay,"the last press starts it for everyone");
+    }
     #[test]fn ownership_survives_swap_remove_and_unowned_actions_are_rejected(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:(0..2).map(|s|input(s,1,Action::Place{kind:"DartMonkey".into(),at:p[s as usize]})).collect()}).unwrap(),vec![true,true]);
