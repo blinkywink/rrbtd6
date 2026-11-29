@@ -2817,6 +2817,8 @@ pub struct SubTower {
     /// A pet: the merge power its spec was made for (ContributionMutator.power; 0: its model's
     /// own).
     pub power: i32,
+    /// DroneSwarm.isMovingBack: its time is up and it flies back to the parent.
+    pub back: bool,
 }
 
 #[derive(Clone)]
@@ -4555,6 +4557,9 @@ pub struct Game {
     lt_shared: FastMap<u64, Vec<u64>>,
     /// Spirit of the Forest zones' Zoned<Bloon>.inZone by (tower id, zone): the bloons that entered.
     spirit_in: FastMap<(u64, usize), FastSet<u64>>,
+    /// Helis removed this frame (tower id, last spot): still in the others'
+    /// heliPositionsInRepulseRange until their next check.
+    heli_ghosts: Vec<(u64, [f32; 2])>,
     /// DamageOverTime.OnDestroy's ticks from this frame's zone exits: (bloon id, damage, its tag
     /// modifiers, immunities, owner, distribute), dealt in the tower's turn (`exit_ticks`).
     exit_ticks: Vec<(u64, f32, std::sync::Arc<[TagMod]>, u32, u64, (bool, bool))>,
@@ -7624,6 +7629,7 @@ impl Game {
             fm_pending: Vec::new(),
             lt_shared: Default::default(),
             spirit_in: Default::default(),
+            heli_ghosts: Vec::new(),
             exit_ticks: Vec::new(),
             copies_now: Default::default(),
             copy_root_tick: None,
@@ -11583,6 +11589,38 @@ impl Game {
         if mode == TargetMode::Strong {
             return self.strong_target_from(pos, range, ok, full_filter);
         }
+        // A drone's First / Last (PursuitSettingCustom.GetTargets -> BloonManager.GetTargets ->
+        // Targetting.GetTargets @0x180fdbe70): GetGlobalBest's leader first (Path.FindBestBloon by
+        // the distance at the frame's start, ties to the earlier in Path.bloonsList, a camo bloon
+        // the filter refuses left out) when its segment is in range and it passes the filter; then
+        // the brackets (recording etienne_l03_r20 rt 1410: swarm drone 5's Last keeps Yellow 951,
+        // behind Blue 941 though on the same segment, which is listed first).
+        if full_filter && matches!(mode, TargetMode::First | TargetMode::Last) {
+            let mut lead: Option<(f32, u32, usize)> = None;
+            for (i, b) in self.bloons.iter().enumerate() {
+                if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
+                    continue;
+                }
+                let key = (b.prev_dist, rank(b));
+                let better = match lead {
+                    None => true,
+                    Some((d, r, _)) => if mode == TargetMode::Last { key.0 < d || (key.0 == d && key.1 < r) } else { key.0 > d || (key.0 == d && key.1 < r) },
+                };
+                if better {
+                    lead = Some((key.0, key.1, i));
+                }
+            }
+            if let Some((_, _, i)) = lead {
+                let b = &self.bloons[i];
+                let k = (b.seg_dist / 7.0).max(0.0) as usize;
+                let pi = b.path as usize;
+                let seg_in = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false)
+                    && self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_some_and(|q| (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= (range + 2.0) * (range + 2.0));
+                if seg_in && ok(self, b) {
+                    return Some(b.id);
+                }
+            }
+        }
         let mut best: Option<(f32, u32, u64)> = None;
         for (pi, sg) in self.track_segs.iter().enumerate() {
             for (k, q) in sg.iter().enumerate() {
@@ -12489,15 +12527,24 @@ impl Game {
             let near = self.towers[t].air.as_ref().unwrap().hm_near.clone();
             // (In heliPositionsInRepulseRange's order, as they entered: the float sums depend on it;
             // recording etienne_l10_r40 rt 973, drone 481's velocity 1 ulp off in tower order.)
-            let order: Vec<(usize, [f32; 2])> = near.iter().filter_map(|nid| helis.iter().find(|&&(o, _)| o != t && self.towers[o].id == *nid).copied()).collect();
+            let order: Vec<(Option<usize>, [f32; 2])> = near
+                .iter()
+                .filter_map(|nid| {
+                    helis.iter().find(|&&(o, _)| o != t && self.towers[o].id == *nid).map(|&(o, q)| (Some(o), q))
+                        .or_else(|| self.heli_ghosts.iter().find(|g| g.0 == *nid).map(|g| (None, g.1)))
+                })
+                .collect();
             for &(o, q) in &order {
-                let op = self.towers[o].air.as_ref().map_or(q, |x| x.pos);
+                let op = o.and_then(|o| self.towers[o].air.as_ref()).map_or(q, |x| x.pos);
                 let op = [op[0], -op[1]];
                 let e = [pos[0] - op[0], pos[1] - op[1]];
                 let dist = (e[0] * e[0] + e[1] * e[1]).sqrt();
                 total += (range - dist) / range * h.otherHeliRepulsonForce;
                 sum = [sum[0] + e[0], sum[1] + e[1]];
                 n += 1;
+            }
+            if env_flag!("DBGHELI") {
+                eprintln!("HELIR {} {} near {:?} n {} total {} sum {:?}", self.round_clock, t, near, n, total, sum);
             }
             if n > 0 {
                 let l = (sum[0] * sum[0] + sum[1] * sum[1]).sqrt();
@@ -12524,10 +12571,21 @@ impl Game {
             np[0] = np[0].clamp(-WORLD_X, WORLD_X);
             np[1] = np[1].clamp(-WORLD_Z, WORLD_Z);
         }
+        if env_flag!("DBGHELI") {
+            let here = self.towers[t].air.as_ref().map_or([0.0; 2], |a| a.pos);
+            let pt = self.pursuit_target(t, here);
+            let sees: Vec<(u64, bool, f32, f32, f32)> = self.bloons.iter().map(|b| (b.id, self.parent_sees(t, b), b.seg_dist, b.prev_dist, b.dist)).collect();
+            eprintln!("HELIT {} {} {:?} {:?} {:?}", self.round_clock, t, self.drone_ttype(t), pt, sees);
+        }
         let a = self.towers[t].air.as_mut().unwrap();
         a.hm_moved = true;
         a.vel = [vel[0], -vel[1]];
         a.pos = [np[0], -np[1]];
+        // DBGHELI: each heli move as the game's HM line (id, x, y, dest x, y, velocity x, y).
+        if env_flag!("DBGHELI") {
+            let last = a.pursuit_last;
+            eprintln!("HELI {} {} {:?} {:?} {:?} {:?}", self.round_clock, t, np, dest, vel, last);
+        }
         // UpdateRotation (VERIFIED-DECOMP @0x180d2d460): no turn within strafeDistance of the
         // destination or while a RotateToTargetAirUnit has applied; else LerpAngle
         // toward Vector2.get_Rotation (atan2(x, y) in degrees) of the direction it set off in.
@@ -14342,7 +14400,7 @@ impl Game {
             brews: Vec::new(),
             acid_pts: None,
             acid_splashes: 0,
-            sub: Some(SubTower { frames_left: if spec.lifespan > 0.0 { spec.lifespan * FPS } else { f32::INFINITY }, age: 0.0, rounds_left: spec.rounds, pet, spec, parent, path_index: None, z: 250.0, born: self.round_clock, orbit_turns: 0, orbit_dir: [0.0, 1.0], power: 0 }),
+            sub: Some(SubTower { frames_left: if spec.lifespan > 0.0 { spec.lifespan * FPS } else { f32::INFINITY }, age: 0.0, rounds_left: spec.rounds, pet, spec, parent, path_index: None, z: 250.0, born: self.round_clock, orbit_turns: 0, orbit_dir: [0.0, 1.0], power: 0, back: false }),
             air: None,
             ability_cd: HashMap::new(),
             turn_vel: 0.0,
@@ -15627,6 +15685,9 @@ impl Game {
     /// Removes expired sub-towers (indices go to `removed`).
     fn expire_subs(&mut self, round_end: bool) {
         let mut gone = Vec::new();
+        if !round_end {
+            self.heli_ghosts.clear();
+        }
         for t in 0..self.towers.len() {
             let Some(s) = &mut self.towers[t].sub else { continue };
             if !round_end {
@@ -15643,6 +15704,41 @@ impl Game {
             // engineer_520: a Sentry made at 10 goes, firing its BeforeExplosion, at 1510, though
             // a frame between rounds came in between).
             let timed_out = s.spec.lifespan > 0.0 && ((s.spec.lifespan * 60.0) as i64) <= self.round_clock - s.born;
+            // A Drone Swarm drone: DroneSwarm.Process (VERIFIED-DECOMP @0x180e2c420) once activatedAt +
+            // durationFrames has come: StartMovingBack (@0x180e2d470) gives every drone
+            // HeliMovement.SetCustomMovement to the parent's position (ignoreTargeting, dontStrafe)
+            // and DroneIdle.canEndCustomMovement = false; then (that frame too) each drone within
+            // droneEndRadius (14, squared 196) of the parent is removed (recording etienne_l03_r20:
+            // drone 732, 12.7 away, goes at rt 1510; the others as they arrive, 1535 to 1547).
+            // (activatedAt is the ability's frame, the one before the drones' first: INFERRED from
+            // recording etienne_l03_r20, the drones turn for home at rt 1510, made at 401.)
+            let swarm_due = s.spec.drone.is_some() && !s.pet && s.spec.lifespan > 0.0 && ((s.spec.lifespan * 60.0) as i64) <= self.round_clock - s.born + 1;
+            if swarm_due && !round_end {
+                let parent = s.parent;
+                let Some(pp) = self.towers.iter().find(|o| o.id == parent).map(|o| o.pos) else {
+                    gone.push(t);
+                    continue;
+                };
+                let s = self.towers[t].sub.as_mut().unwrap();
+                let first = !s.back;
+                s.back = true;
+                if let Some(a) = self.towers[t].air.as_mut() {
+                    if first {
+                        a.hm_custom = Some(HmCustom { pos: pp, pause: true, dont_strafe: true, only_round: false });
+                        a.drone.can_end = false;
+                    }
+                    if (a.pos[0] - pp[0]).powi(2) + (a.pos[1] - pp[1]).powi(2) < 196.0 {
+                        let air_destroy = self.towers[t].sub.as_ref().and_then(|s| s.spec.air_destroy_fx.clone());
+                        if let Some(fx) = air_destroy {
+                            let p = self.towers[t].air.as_ref().map_or(self.towers[t].pos, |a| a.pos);
+                            self.place_fx.push((p, fx, 1.0));
+                        }
+                        gone.push(t);
+                    }
+                    continue;
+                }
+            }
+            let Some(s) = &mut self.towers[t].sub else { continue };
             if timed_out || (round_end && s.spec.round_end) || rounds_up {
                 let air_destroy = s.spec.air_destroy_fx.clone();
                 if let Some((Some(fx), k)) = s.spec.expire_fx.clone() {
@@ -15659,6 +15755,13 @@ impl Game {
         }
         for &t in &gone {
             self.fire_on_destroy(t, false);
+        }
+        // (A removed drone's spot stays in the others' repulsion lists this frame: recording
+        // etienne_l03_r20 rt 1510, swarm drone 648 still pushed off from 732, gone that frame.)
+        for &t in &gone {
+            if let Some(a) = self.towers[t].air.as_ref().filter(|_| self.towers[t].sub.as_ref().is_some_and(|s| s.spec.drone.is_some())) {
+                self.heli_ghosts.push((self.towers[t].id, a.pos));
+            }
         }
         // UCAV.Deactivate (VERIFIED-DECOMP @0x180e7c190): the UAV made again on the tower, its
         // PathMovement copied from the UCAV, the UCAV destroyed.

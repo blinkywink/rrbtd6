@@ -193,6 +193,31 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+### ETIENNE (pending/hero_new, 2026-11-28)
+- A drone's First / Last (PursuitSettingCustom.GetTargets -> Targetting.GetTargets): GetGlobalBest's
+  leader (frame-start distance, list order on ties, camo the filter refuses left out) first when its
+  segment is in range and the filter passes, then the brackets. etienne_l03 rt 1410 (swarm drone
+  5's Last keeps Yellow 951 behind Blue 941 on the same segment); etienne_l10's bloon frame gone.
+- DroneSwarm.Process / StartMovingBack (VERIFIED-DECOMP @0x180e2c420 / @0x180e2d470): at activatedAt +
+  durationFrames (1110; the ability's frame, one before the drones' born) the swarm drones get a
+  custom movement to Etienne (ignoreTargeting, dontStrafe; canEndCustomMovement off) and each is
+  removed once within droneEndRadius 14 of him (checked that frame too). SubTower::back.
+- A drone removed this frame still repels the others (its spot stays in heliPositionsInRepulseRange
+  till their next check): Game::heli_ghosts. etienne_l03 position frames 721 -> 130.
+- OPEN etienne_l03 rt 1510: swarm drone 648's velocity 0.11 off (pet 442's 5e-4) with 732's ghost
+  in its list (near [35, 2, 33]); 676 / 704 exact. DBGHELI prints HELI / HELIT / HELIR lines.
+- OPEN etienne_l10 rt 1720 (positions), etienne_l20 rt 1308 (positions) / 1481 (bloons).
+
+### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
+- The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
+  695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The
+  clone clears its hit list at frame 2178 after that frame's collisions (clear_t from creation frame 18;
+  ClearHitBloons order per recording boomerang_003). Starting clear_t one frame earlier makes it worse
+  (first diff rt 1981: the frame-1998 re-hits fit the current base), so the 2178 re-hits come from
+  something else: the game re-hits bloons at irregular gaps (4, 9, 13, 16, 34 frames), so also look
+  at the hit list's removals (a bloon leaving the projectile, degrade / child ids, Haunt) around
+  frames 2165-2178 for 794 and 659.
+
 ### GAME MODES + GOLDEN BLOON (2026-11-28, pending/modes: one scenario per mode)
 - Reverse MATCH: the game's own reversed path tables (`import_paths.py --reverse <dump> <key>` ->
   map.json reverse_paths; only Tutorial so far, other maps fall back to the reversed forward tables,
