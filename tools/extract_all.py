@@ -723,7 +723,7 @@ def load_state(path, fp):
 # extended exporter). Other tools changes do not make players re-extract.
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # core_menus 2: the sandbox menu's slide animation (ui/runtime/SandboxBloonsMenu.json).
-STEP_VERSIONS["core_menus"] = 4  # 3: SetNamePopup (Named Monkeys); 4: the co-op end screens.
+STEP_VERSIONS["core_menus"] = 4  # 3: SetNamePopup (Named Monkeys); 4: the co-op end screens (and override controllers' clips).
 # startup 2: the splash and initial loading screens' sprites.
 # startup 4: the title screen's BTD6Logo and the game's window icon.
 # startup 5: its plane model as skin.bin.

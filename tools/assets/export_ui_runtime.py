@@ -173,11 +173,23 @@ for scene in SCENES:
             if not controller:
                 continue
             ctrl = controller.read_typetree()
+            # An AnimatorOverrideController: its base controller's clips (the states), each replaced
+            # by its override where it has one.
+            override, owner, overrides = None, controller, {}
+            if "m_AnimationClips" not in ctrl and "m_Controller" in ctrl:
+                base = resolve(controller, ctrl["m_Controller"])
+                if base:
+                    override, owner = ctrl.get("m_Name"), base
+                    overrides = {pair["m_OriginalClip"]["m_PathID"]: pair["m_OverrideClip"] for pair in ctrl.get("m_Clips", [])
+                                 if pair.get("m_OverrideClip", {}).get("m_PathID")}
+                    ctrl = base.read_typetree()
             prefix = path + "/"
             hashes = {0:path, **{zlib.crc32(p[len(prefix):].encode()):p for _,p in nodes if p.startswith(prefix)}}
             clips = []
             for pointer in ctrl.get("m_AnimationClips",[]):
-                obj = resolve(controller,pointer)
+                original = resolve(owner,pointer)
+                replacement = overrides.get(pointer["m_PathID"])
+                obj = resolve(controller, replacement) if replacement else original
                 if not obj:
                     continue
                 clip = obj.read_typetree()
@@ -195,9 +207,16 @@ for scene in SCENES:
                                      "start":samples[0][index:index+n],"end":samples[1][index:index+n],
                                      "curves":channels[index:index+n]})
                     index += n
-                clips.append({"name":clip["m_Name"], "start":muscle["m_StartTime"],"stop":muscle["m_StopTime"],"loop":bool(muscle["m_LoopTime"]),
-                              "bindings":bindings})
-            result["animators"].append({"path":path,"controller":ctrl.get("m_Name"),"clips":clips})
+                entry = {"name":clip["m_Name"], "start":muscle["m_StartTime"],"stop":muscle["m_StopTime"],"loop":bool(muscle["m_LoopTime"]),
+                         "bindings":bindings}
+                if replacement and original:
+                    entry["replaces"] = original.read_typetree().get("m_Name")
+                clips.append(entry)
+            # (An override keeps its own name, as before; its base controller's name beside it.)
+            animator = {"path":path,"controller":override or ctrl.get("m_Name"),"clips":clips}
+            if override:
+                animator["base"] = ctrl.get("m_Name")
+            result["animators"].append(animator)
     destination = Path(OUT)/(scene+".json")
     destination.write_text(json.dumps(result,indent=1,allow_nan=False),encoding="utf8")
     print(scene,len(result["scripts"]),"controllers;",len(result["animators"]),"animators")
