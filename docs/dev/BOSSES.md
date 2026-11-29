@@ -126,8 +126,15 @@ and write `# boss ...` in the header. First try (`boss_bloonarius_dart_204`, Tut
 round 40): the match loads to InGameUi and the Tutorial scene, then stays on the loading screen; the
 bridge / Simulation never appear and the log shows no exception. A real boss game is started from the
 boss event screen, which likely also sets the event id, the boss's asset bundles and the event's
-rules. Next: decompile what BossEventScreen / the boss play button does to InGameData before
-`InGame` loads (and what InGame waits for), then copy that.
+rules. The real flow (BossEventScreenPlayPanel.StartNewSinglePlayerGame @0x1809be890):
+InGameData.CreateNewInstance, then InGameData.SetupBoss(eventId, bossType, ranked, elite,
+spawnRounds, DailyChallengeModel, scoringType) (@0x180a9c010: gameType 4, subGameType 0 / 12 / 11 by
+scoring type, checkpointRounds = DefaultCheckpointRounds, selectedMap / Mode / Difficulty and
+selectedMapDifficulty from the DailyChallengeModel, dcModel = its clone with some flags forced in elite),
+then UI.LoadGame. So a boss game needs a DailyChallengeModel (towers, map, mode, difficulty, startRules,
+roundSets...): the event's, from the server. Next: build one in the recorder (DailyChallengeModel ctor,
+every tower allowed, Tutorial / Medium / Standard, startRules round 40) and call SetupBoss + UI.LoadGame
+instead of the mode screen.
 
 ## Not known yet
 
