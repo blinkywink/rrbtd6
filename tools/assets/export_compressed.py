@@ -106,7 +106,7 @@ def half(px: np.ndarray) -> np.ndarray:
     """The next mip of an RGBA image: each texel the rounded mean of a 2x2 block."""
     h, w = max(1, px.shape[0] // 2), max(1, px.shape[1] // 2)
     # (A side already 1 texel counts its texel twice.)
-    a = px.astype(np.uint32)
+    a = px.astype(np.uint16)  # four texels sum to at most 1020
     if a.shape[0] > 1:
         a = a[0:h * 2:2] + a[1:h * 2:2]
     else:
@@ -138,8 +138,9 @@ def blocks_of(px: np.ndarray) -> np.ndarray:
 
 def encode_color(b: np.ndarray) -> np.ndarray:
     """BC1 colour blocks (4-colour mode) for (n, 16, 3+) pixels: (n, 8) bytes."""
-    rgb = b[..., :3].astype(np.int32)
-    lo, hi = rgb.min(1), rgb.max(1)
+    # Channel planes (3, n, 16), contiguous: the per-block min / max and distances run along rows.
+    planes = np.ascontiguousarray(b[..., :3].transpose(2, 0, 1)).astype(np.int32)
+    lo, hi = planes.min(2).T, planes.max(2).T
     c0, c1 = to565(hi), to565(lo)
     swap = c0 < c1
     c0, c1 = np.where(swap, c1, c0), np.where(swap, c0, c1)
@@ -147,22 +148,22 @@ def encode_color(b: np.ndarray) -> np.ndarray:
     pal = (e0, e1, (2 * e0 + e1) // 3, (e0 + 2 * e1) // 3)
     # Nearest palette entry, the first on a tie (argmin's choice): squared distance per entry
     # from the channel planes (no reduction over a 3-wide axis, the slow part).
-    r, g, b_ = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    r, g, b_ = planes
     idx = best = None
     for k, p in enumerate(pal):
         d = (r - p[:, 0:1]) ** 2 + (g - p[:, 1:2]) ** 2 + (b_ - p[:, 2:3]) ** 2
         if best is None:
-            best, idx = d, np.zeros(d.shape, np.uint32)
+            best, idx = d, np.zeros(d.shape, np.uint8)
         else:
             closer = d < best
             idx[closer] = k
             best = np.minimum(best, d)
     idx[c0 == c1] = 0
-    bits = (idx << (2 * np.arange(16, dtype=np.uint32))).sum(1, dtype=np.uint64).astype(np.uint32)
     out = np.zeros((len(b), 8), np.uint8)
     out[:, 0:2] = c0.astype("<u2").view(np.uint8).reshape(-1, 2)
     out[:, 2:4] = c1.astype("<u2").view(np.uint8).reshape(-1, 2)
-    out[:, 4:8] = bits.astype("<u4").view(np.uint8).reshape(-1, 4)
+    # Pixel i's 2 bits at bit 2i of the little-endian u32: byte j holds pixels 4j..4j+3.
+    out[:, 4:8] = idx[:, 0::4] | idx[:, 1::4] << 2 | idx[:, 2::4] << 4 | idx[:, 3::4] << 6
     return out
 
 
