@@ -705,7 +705,7 @@ pub(crate) fn crt_atan2(y: f32, x: f32) -> f32 {
 /// Windows' sinf / cosf, the same bits on the Mac); atan2 and asin in f64 rounded to f32 (the
 /// game's Mathf route; asin's ring inputs equal Windows' asinf); hypot as sqrt(x^2 + y^2) in f64
 /// (equal to Windows' hypotf on 20M inputs); powf a copy of Windows' (`crt_powf`). f64: the standard
-/// functions (in f64 the libms agree once a result is rounded to f32: 120M samples hashed equal).
+/// functions from the libm crate (below).
 /// tools: scratch checks in the 2026-11-29 session (mathcheck / sincheck / sitecheck).
 pub(crate) trait DetMath: Sized {
     fn dsin(self) -> Self;
@@ -725,14 +725,17 @@ impl DetMath for f32 {
     fn dasin(self) -> f32 { f64::asin(self as f64) as f32 }
     fn dpowf(self, e: f32) -> f32 { crt_powf(self, e) }
 }
+/// f64: the pure-Rust libm crate, the same code on every platform. Rounded to f32 as the sim uses
+/// them it equals Windows' own: asin on every f32 in [-1, 1], sin / cos on every f32 past the UCRT
+/// copies' range (|x| >= 1.6e7), atan2 on 200M pairs (2026-11-29, scratch check libmcheck).
 impl DetMath for f64 {
-    fn dsin(self) -> f64 { f64::sin(self) }
-    fn dcos(self) -> f64 { f64::cos(self) }
-    fn dsin_cos(self) -> (f64, f64) { f64::sin_cos(self) }
-    fn datan2(self, x: f64) -> f64 { f64::atan2(self, x) }
-    fn dhypot(self, other: f64) -> f64 { f64::hypot(self, other) }
-    fn dasin(self) -> f64 { f64::asin(self) }
-    fn dpowf(self, e: f64) -> f64 { f64::powf(self, e) }
+    fn dsin(self) -> f64 { libm::sin(self) }
+    fn dcos(self) -> f64 { libm::cos(self) }
+    fn dsin_cos(self) -> (f64, f64) { (libm::sin(self), libm::cos(self)) }
+    fn datan2(self, x: f64) -> f64 { libm::atan2(self, x) }
+    fn dhypot(self, other: f64) -> f64 { libm::hypot(self, other) }
+    fn dasin(self) -> f64 { libm::asin(self) }
+    fn dpowf(self, e: f64) -> f64 { libm::pow(self, e) }
 }
 
 /// Math.MoveTowardsAngle (Unity's): by at most `max` the short way round, landing on `target`.
