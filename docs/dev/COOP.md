@@ -43,7 +43,10 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   against a real co-op match.
 - **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
   player's towers use their own Trophy Store items; another player's towers get that player's
-  items applied. Not done here yet: every tower uses the local player's.
+  items applied. Here: each player's profile carries their enabled tower items
+  (`PlayerProfile.trophies`, props and pets only, protocol 22) and each tower draws its owner's
+  props and pets (`trophy_cosmetics::player_tower_cosmetics`). Tower effect swaps
+  (TowerAssetChange) stay the local player's: they're baked into the game data.
 - **Per-player limits and discounts.**
   - `LimitProjectile.IsCounted` (@0x180c7cbd0): with `globalForPlayer` (only Engineer x-x-5's
     XXXL Trap) every trap of the player counts, from any of their towers: one XXXL Trap per player

@@ -2949,6 +2949,17 @@ const VINE_END_FRAMES: i32 = 23;
                 render3d::flat_sprite(tx, q[0], 0.4, q[1], MARKER_SIZE, MARKER_SIZE, [0.5, 0.5], [0.0, 1.0]);
             }
             model_poses.clear();
+            // Co-op: another player's towers wear their props and pets
+            // (CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel; coop PlayerProfile.trophies).
+            let other_looks: Vec<(u8, std::sync::Arc<HashMap<String, Vec<trophy_cosmetics::TowerProp>>>, std::sync::Arc<HashMap<String, pets::PetDef>>)> =
+                match (&coop_runtime, &coop_config) {
+                    (Some(_), Some(cfg)) => cfg.room.players.iter().filter(|p| p.slot != front.coop_slot())
+                        .map(|p| { let (a, b) = trophy_cosmetics::player_tower_cosmetics(&root, &p.profile.trophies); (p.slot, a, b) }).collect(),
+                    _ => Vec::new(),
+                };
+            let tower_owner: HashMap<u64, u8> = coop_runtime.as_ref().map(|r| r.replica.owners.iter().map(|(k, v)| (*k, *v)).collect()).unwrap_or_default();
+            let local_props = trophy_cosmetics::tower_props(&root);
+            let props_for = |id: u64| tower_owner.get(&id).and_then(|s| other_looks.iter().find(|l| l.0 == *s)).map_or(local_props.clone(), |l| l.1.clone());
             for (ti, t) in game.towers.iter().enumerate() {
                 if hidden(t) || revealing(t) {
                     continue;
@@ -3130,7 +3141,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // offset its tiers pick (PropAssetChange.FindOffset; DisplayBehavior position
                 // offset, Unity space, not turned with the tower), idling. INFERRED: facing as
                 // placed.
-                if let Some(props) = trophy_cosmetics::tower_props(&root).get(&game.tower_defs[t.def].0) {
+                if let Some(props) = props_for(t.id).get(&game.tower_defs[t.def].0) {
                     for prop in props {
                         if !prop_models.contains_key(&prop.display) {
                             prop_models.insert(prop.display.clone(), prefetch.load(&root.join("models").join("props").join(&prop.display)));
@@ -3283,18 +3294,20 @@ const VINE_END_FRAMES: i32 = 23;
             // second: paused with the game, faster on fast forward), placed with their tower and
             // gone with it (the place / sell effects where the pet is), then drawn.
             {
-                let defs = trophy_cosmetics::tower_pets(&root);
+                let local_defs = trophy_cosmetics::tower_pets(&root);
+                let defs_for = |id: u64| tower_owner.get(&id).and_then(|s| other_looks.iter().find(|l| l.0 == *s)).map_or(local_defs.clone(), |l| l.2.clone());
+                let any_pets = !local_defs.is_empty() || other_looks.iter().any(|l| !l.2.is_empty());
                 if game.sim_elapsed < pet_frame {
                     pet_states.clear();
                 }
                 let mut pet_sounds: Vec<String> = Vec::new();
-                if !defs.is_empty() || !pet_states.is_empty() {
+                if any_pets || !pet_states.is_empty() {
                     if pet_areas.as_ref().is_none_or(|(m, _)| *m != map_key) {
                         let path = simulation_path(&root, PathBuf::from("maps").join(&map_key).join("map.json"));
                         pet_areas = Some((map_key.clone(), pets::MapAreas::load(&path)));
                     }
                     let areas = &pet_areas.as_ref().unwrap().1;
-                    let live: std::collections::HashSet<u64> = game.towers.iter().filter(|t| t.sub.is_none() && defs.contains_key(&game.tower_defs[t.def].0)).map(|t| t.id).collect();
+                    let live: std::collections::HashSet<u64> = game.towers.iter().filter(|t| t.sub.is_none() && defs_for(t.id).contains_key(&game.tower_defs[t.def].0)).map(|t| t.id).collect();
                     for pet in pet_states.iter().filter(|(id, _)| !live.contains(id)).map(|(_, p)| p) {
                         if let Some(fx) = &pet.sell_fx {
                             particles.spawn(fx, [pet.pos[0], 0.0, pet.pos[1]], 1.0);
@@ -3303,6 +3316,7 @@ const VINE_END_FRAMES: i32 = 23;
                     pet_states.retain(|id, _| live.contains(id));
                     let frames = game.sim_elapsed.saturating_sub(pet_frame).min(600);
                     for t in game.towers.iter().filter(|t| live.contains(&t.id)) {
+                        let defs = defs_for(t.id);
                         let def = &defs[&game.tower_defs[t.def].0];
                         let pet = pet_states.entry(t.id).or_insert_with(|| {
                             let mut p = pets::Pet::place(&def.wander, t.pos, areas, &mut pet_rng);

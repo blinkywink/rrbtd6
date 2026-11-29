@@ -265,7 +265,12 @@ TOWERS.md has the longer per-tower notes.
   repulsion of a drone removed that frame: FIXED (P-GHOSTORIGIN) - the destroyed drone stays in the
   others' lists that frame with its AirUnit position read as (0, 0): etienne_l03_r20 exact,
   hero_new 2/4, mk_hero 46/52.
-- NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
+- P-ETIENNEBUFF (2026-11-29): darts mapped to their drone (nearest HM at creation): pets' darts 32
+  frames at l01-l07, 29 from l08; swarm drones' 32 at l03-l09, 29 from l10. The clone now keeps
+  Etienne's own support on pets to level 7 and on swarm drones to level 9: etienne_l04-l09 exact,
+  l16 / l17 better, nothing worse. The game mechanism (DroneSupport.SyncMutators vs the support's
+  re-application per upgrade) is still to be read in the decomp.
+- (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
   reaches his pets in the game at l04 / l05 / l07 (darts living 32 frames, data 28.8: rt 31 / 60)
   but the clone doesn't buff them; at l16 (rt 90) it's the other way round (the clone's darts outlive
   the game's). Which drones a support reaches (their tower position vs the air unit, when the game

@@ -18958,7 +18958,16 @@ impl Game {
                         Some((w.rate.to_bits(), w.projectile.damage.to_bits(), w.projectile.pierce.to_bits()))
                     };
                     let unchanged = |from: u8| (from..=sync).all(|lv| sig(lv) == sig(from));
-                    sups.retain(|(sp, _)| ps.iter().any(|(x, _)| x.id == sp.id) || (own.contains(&sp.id) && intro(&sp.id).is_some_and(unchanged)));
+                    // HYPOTHESIS P-ETIENNEBUFF (replaces P-DRONESYNC's model-unchanged test, kept as
+                    // `unchanged` for reference): Etienne's own support stays on his pets through
+                    // level 7 and on his swarm drones through level 9. Recordings pending/hero_levels
+                    // etienne_l01-l20: pets' darts live 32 frames (x 1.1) to l7, 29 from l8; the
+                    // swarm's 32 to l9, 29 from l10 (l04-l09 exact with it).
+                    let _ = (&intro, &unchanged);
+                    let lv = self.towers[pt].tiers[0];
+                    let pet = self.towers[t].sub.as_ref().is_some_and(|s| s.pet);
+                    let keep_own = if pet { lv <= 7 } else { lv <= 9 };
+                    sups.retain(|(sp, _)| ps.iter().any(|(x, _)| x.id == sp.id) || (own.contains(&sp.id) && keep_own));
                 }
                 // Tower.AddMutatorIncludeSubTowers (VERIFIED-DECOMP @0x180c0a1c0): a support's
                 // mutator on a tower goes on its child towers too (TowerManager.GetChildTowers),

@@ -10,7 +10,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=21;
+pub const VERSION:u32=22;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -39,10 +39,13 @@ pub struct Player{pub slot:u8,pub name:String,pub ready:bool,pub connected:bool,
 pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub level:u32,
     /// The best co-op medal (PlayerInfo.medalIndex: 0 Easy, 1 Medium, 2 Hard, 3 Impoppable, 4 CHIMPS
     /// red, 5 CHIMPS black) and how many (medalCount), as the lobby's player panel shows.
-    #[serde(default)]pub medal:u8,#[serde(default)]pub medals:u32}
+    #[serde(default)]pub medal:u8,#[serde(default)]pub medals:u32,
+    /// The Trophy Store items they have on (CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel:
+    /// their towers wear their own props and pets for everyone).
+    #[serde(default)]pub trophies:Vec<String>}
 impl PlayerProfile{
     fn valid(&self)->bool{
-        self.medal<6&&[&self.hero,&self.avatar,&self.banner].iter().all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
+        self.medal<6&&self.trophies.len()<=256&&[&self.hero,&self.avatar,&self.banner].into_iter().chain(&self.trophies).all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]

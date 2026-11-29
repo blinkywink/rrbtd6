@@ -245,7 +245,8 @@ impl Session{
                 let hero=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .and_then(|v|v["hero"].as_str().map(str::to_owned)).unwrap_or_default();
                 let (medal,medals)=crate::local_profile::coop_medal(&local);
-                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:(1+local.experience/1000).min(u32::MAX as u64) as u32,medal,medals};
+                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:(1+local.experience/1000).min(u32::MAX as u64) as u32,medal,medals,
+                    trophies:crate::trophy_cosmetics::tower_item_ids(&root)};
                 if self.profile_sent.as_ref()!=Some(&profile){self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);}
                 // The public profile: on joining, then every ten seconds if it changed.
                 if self.public_sent.is_none()||now-self.public_checked>=10.0{

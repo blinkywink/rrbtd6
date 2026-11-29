@@ -9,15 +9,55 @@ use serde_json::Value;
 /// The enabled items' changes, in profile order (the game gathers the profile's enabled item ids;
 /// later ones overwrite earlier ones where they change the same thing).
 fn enabled_changes(root: &Path) -> (Vec<Value>, HashMap<String, String>) {
+    let profile = crate::local_profile::get(root);
+    let ids: Vec<String> = profile.trophy_items.iter().filter(|(_, flags)| flags.0).map(|(id, _)| id.clone()).collect();
+    changes_of(root, &ids)
+}
+
+/// The changes of items `ids`, in that order (another co-op player's enabled items).
+fn changes_of(root: &Path, ids: &[String]) -> (Vec<Value>, HashMap<String, String>) {
     let Some(data) = std::fs::read_to_string(root.join("game/trophy_changes.json")).ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return (Vec::new(), HashMap::new()) };
     let names = data["names"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
         .unwrap_or_default();
-    let profile = crate::local_profile::get(root);
-    let changes = profile.trophy_items.iter().filter(|(_, flags)| flags.0)
-        .filter_map(|(id, _)| data["items"][id.as_str()].as_array().cloned())
-        .flatten().collect();
+    let changes = ids.iter().filter_map(|id| data["items"][id.as_str()].as_array().cloned()).flatten().collect();
     (changes, names)
+}
+
+/// The local player's enabled items that change towers (props, pets), for their co-op profile.
+pub fn tower_item_ids(root: &Path) -> Vec<String> {
+    static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Vec<String>)>> = std::sync::Mutex::new(None);
+    let enabled = crate::local_profile::enabled_trophy_items(root);
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, ids)) = cache.as_ref().filter(|(e, _)| **e == *enabled) {
+        return ids.clone();
+    }
+    let Some(data) = std::fs::read_to_string(root.join("game/trophy_changes.json")).ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return Vec::new() };
+    let ids: Vec<String> = enabled.iter().filter(|id| data["items"][id.as_str()].as_array().is_some_and(|v| v.iter().any(|c| c["type"] == "Prop" || c["type"] == "TowerPet")))
+        .take(256).cloned().collect();
+    *cache = Some((enabled, ids.clone()));
+    ids
+}
+
+/// Another co-op player's tower props and pets, from the items they enabled
+/// (CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel @0x18105eff0: a tower the local player
+/// doesn't own gets its owner's cosmetics). Cached per item list.
+pub fn player_tower_cosmetics(root: &Path, ids: &[String]) -> (std::sync::Arc<HashMap<String, Vec<TowerProp>>>, std::sync::Arc<HashMap<String, crate::pets::PetDef>>) {
+    type Entry = (std::sync::Arc<HashMap<String, Vec<TowerProp>>>, std::sync::Arc<HashMap<String, crate::pets::PetDef>>);
+    static CACHE: std::sync::Mutex<Vec<(Vec<String>, Entry)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, e)) = cache.iter().find(|(k, _)| k.as_slice() == ids) {
+        return e.clone();
+    }
+    let (changes, names) = changes_of(root, ids);
+    let props = std::sync::Arc::new(props_of(&changes, &names, |n| root.join("models/props").join(n).join("meta.json").is_file()));
+    let pets = std::sync::Arc::new(crate::pets::pets_of(&changes, &names, |n| root.join("models/pets").join(n).join("meta.json").is_file()));
+    if cache.len() >= 8 {
+        cache.remove(0);
+    }
+    cache.push((ids.to_vec(), (props.clone(), pets.clone())));
+    (props, pets)
 }
 
 /// Bloon skins: CosmeticHelper.AddBloonAssetChange (VERIFIED-DECOMP @0x18105a850) keeps one change
