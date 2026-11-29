@@ -314,8 +314,13 @@ TOWERS.md has the longer per-tower notes.
   Within 50 of Corvus at 3481: Zebras 1637 (36.9, 341.4 along) / 1645 (29.4) and Blacks (1306 44.3,
   801.7 along; others nearer the start); the game takes Black 1306 though Zebra's danger (7) beats
   Black's (6); the clone's strong_target_from takes Zebra 1637 (its clone id 514). So this Strong is
-  not "highest danger": 1306 is the furthest-along bloon in range. Check TargetStrong's comparer
-  (and whether the Haunt's 'Strong' really ranks by BloonModel.danger) in the decomp.
+  not "highest danger": 1306 is the furthest-along bloon in range. TargetStrong.GetTarget
+  (decomp/TargetStrong/GetTarget@180def490.c) does rank Attack.GetVisibleTargets by BloonModel +0xac
+  (danger, field_offsets), strictly greater keeps the first; so in the game Zebras 1637 / 1645 were
+  not among the Haunt attack's visible targets at 3481 (map Tutorial: no tunnels; its ATP has been
+  near (-0.4, -41) at other times). AT 392 1 at 3480 / 3481 is Green 1720 (valid 0). Next: what
+  GetVisibleTargets returns for this attack then (its range from Corvus at (0, 0), the shared
+  grid, framesBeforeRetarget 0), or whether the Haunt projectile's bloon isn't the attack's target.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
