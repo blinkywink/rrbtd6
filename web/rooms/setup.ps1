@@ -9,7 +9,10 @@ function Invoke-Wrangler {
     if ($LASTEXITCODE -ne 0) { throw "wrangler $($args -join ' ') failed (see above)" }
 }
 
-Write-Host "`n[1/4] Logging in to Cloudflare. A browser opens: click Allow, then come back here.`n" -ForegroundColor Cyan
+Write-Host "`n[1/4] Logging in to Cloudflare." -ForegroundColor Cyan
+Write-Host "The first time, Cloudflare's tool downloads first: this can sit quiet for a minute or two." -ForegroundColor Cyan
+Write-Host "Then a browser opens: log in and click Allow, then come back here." -ForegroundColor Cyan
+Write-Host "No browser? Copy the long https://dash.cloudflare.com/oauth2/... link it prints into your browser.`n" -ForegroundColor Cyan
 Invoke-Wrangler login
 
 $toml = [IO.File]::ReadAllText("$PSScriptRoot\wrangler.toml")
