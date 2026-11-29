@@ -6138,7 +6138,7 @@ macro_rules! collide_pass {
             if ring_out || nt_block {
                 dmg = 0.0;
             }
-            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} uid {} at {:?} bloon {} {} hp {} dmg {} bpos {:?} cell {:?} spec {}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.projectiles[$p].uid, $s.projectiles[$p].pos, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg, $s.bloons[i].pos, $s.bloons[i].cell_pos, $s.projectiles[$p].spec.damage); }
+            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} uid {} at {:?} bloon {} {} hp {} dmg {} bpos {:?} cell {:?} spec {} unplaced {} fresh {} first_move {} born {}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.projectiles[$p].uid, $s.projectiles[$p].pos, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg, $s.bloons[i].pos, $s.bloons[i].cell_pos, $s.projectiles[$p].spec.damage, $s.bloons[i].unplaced, $s.bloons[i].fresh, $s.bloons[i].first_move, $s.bloons[i].born); }
             // CollideReducePierceForBloonState.Collide (collisionPass -1, before every pass-0
             // behaviour and the immune bounce): one synced draw per hit (recording sky_300 rt 28:
             // bolt 434 draws on Lead 427, then is destroyed by it).

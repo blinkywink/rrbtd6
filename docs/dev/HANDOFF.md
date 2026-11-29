@@ -434,7 +434,11 @@ TOWERS.md has the longer per-tower notes.
   MachineGun deplete) are met by Explosion 5517 in block 2831 in the game (not in 2830, though it
   hits 5044 itself then); the clone's Explosion (uid 390) pops them a frame earlier (DBGDMG rt 2831,
   their cell_pos already = pos). Same family as CHURCHILL l11 (fresh copies of an instant pop and
-  the CollisionGrid).
+  the CollisionGrid). DBGDMG (now with unplaced / fresh / first_move / born): the clone's copies are
+  born at rt 2830 phase 1 (the MachineGun hits in the main collision pass, not instant_hits, so
+  P-INSTANTCHILD doesn't mark them) and are plain (unplaced false) at 2831. Tried P-INSTANTPASS (any
+  InstantDamage shot's hit counts as instant): no change here nor in churchill l11-l13; reverted. The
+  copies likely make their first move in that same step: look at the step order for them.
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
