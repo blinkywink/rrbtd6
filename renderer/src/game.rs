@@ -24701,7 +24701,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             }
                         }
                         if env_flag!("DBGRANDT") {
-                            eprintln!("DBGRANDT rt {} sel {:?} cands {:?}", self.round_clock, sel, cands.iter().map(|c| (c.3, c.0, c.1, c.2)).collect::<Vec<_>>());
+                            eprintln!("DBGRANDT rt {} sel {:?} cands {:?}", self.round_clock, sel, cands.iter().map(|c| (c.3, c.0, c.1, c.2, self.seg_until_leak(c.0, (-c.1) as usize), bloon_idx(&self.bloons, &self.bidx, c.3).map(|j| self.bloons[j].dist))).collect::<Vec<_>>());
                         }
                         if let Some(k) = sel {
                             let c = cands[k];
