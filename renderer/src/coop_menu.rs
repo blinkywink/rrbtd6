@@ -116,11 +116,17 @@ impl Lobby{
         self.update_offer=failed&&version_mismatch(&session.status);
         let status=if self.update_offer{"You and the host are on different versions. Click here to update RustTD6 (it restarts)."}else{session.status.as_str()};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),status);
-        node.set_active(&format!("{BASE}/BgPanel/Code"),session.invite.is_some());
-        if let Some(code)=&session.invite{
-            let preview=if code.len()>25{format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()};
+        node.set_active(&format!("{BASE}/BgPanel/Code"),session.invite.is_some()||session.room_code.is_some());
+        // The short code when the room code service listed the room (its button copies the room's
+        // link), else the long invite.
+        let shown=match (&session.room_code,&session.invite){
+            (Some(code),_)=>Some((rrbtd6_coop::codes::display(code),"Copy Link")),
+            (None,Some(code))=>Some((if code.len()>25{format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()},"Copy Invite")),
+            _=>None,
+        };
+        if let Some((preview,button))=shown{
             node.set_text(&format!("{BASE}/BgPanel/Code/Insert/CodeInfo"),&preview);
-            node.set_text(&format!("{BASE}/BgPanel/Code/Code Text"),"Copy Invite");
+            node.set_text(&format!("{BASE}/BgPanel/Code/Code Text"),button);
             for path in ["Tick","HideCodeToggle","LobbyCodeHidden","SocialShareBtn/IosShareImg","SocialShareBtn/AndroidShareImg"]{node.set_active(&format!("{BASE}/BgPanel/Code/{path}"),false);}
         }
         let ready=session.slot.and_then(|slot|session.room.as_ref()?.players.iter().find(|p|p.slot==slot)).is_some_and(|p|p.ready);

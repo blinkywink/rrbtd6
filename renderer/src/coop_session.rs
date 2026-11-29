@@ -5,6 +5,8 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Session{
     client:Option<Client>,pub room:Option<Room>,pub slot:Option<u8>,pub invite:Option<String>,
+    /// The room's short code (rusttd6.com/join/<code>), once listed.
+    pub room_code:Option<String>,
     pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
     /// This player is rejoining after a dropped connection.
     pub reconnecting:bool,
@@ -72,8 +74,13 @@ impl Session{
         }
 
     }
+    /// Joins a room by its invite, short code or link.
     pub fn join(&mut self,root:&Path,code:&str)->bool{
-        let invite=match Invite::parse(code){Ok(i)=>i,Err(e)=>{self.status=e;self.error=true;return false;}};
+        if let Some(short)=rrbtd6_coop::codes::normalize(code){
+            self.leave();self.root=Some(root.to_owned());self.room_code=Some(short.clone());self.status="Connecting to private room...".into();self.error=false;
+            self.client=Some(Client::join_code(Self::options(root),short));self.revision+=1;return true;
+        }
+        let invite=match Invite::parse(code){Ok(i)=>i,Err(_)=>{self.status="That isn't a room code. Enter the 8-character code, or paste the host's invite.".into();self.error=true;return false;}};
         self.leave();self.root=Some(root.to_owned());self.invite=Some(invite.encode());self.status="Connecting to private room...".into();self.error=false;
         self.client=Some(Client::join(Self::options(root),invite));self.revision+=1;true
     }
@@ -82,7 +89,7 @@ impl Session{
         // rejoining it after); a host's match goes on with another player hosting.
         if self.running{if let Some(root)=&self.root{Self::forget_ticket(root);}}
         self.ticket=None;self.away.clear();
-        self.client=None;self.room=None;self.slot=None;self.invite=None;self.host=false;
+        self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;
         self.start_requested=false;self.test_readied=false;self.mod_job=None;self.mod_next=None;
@@ -150,6 +157,7 @@ impl Session{
                     if let Some(path)=std::env::var_os("RRBTD6_COOP_INVITE_OUT"){let _=std::fs::write(path,&invite);}
                     self.invite=Some(invite);
                 },
+                Event::RoomCode(code)=>{self.room_code=Some(code);},
                 Event::Joined{slot}=>{self.slot=Some(slot);self.status="Connected".into();self.error=false;},
                 Event::Room(room)=>{self.room=Some(room);self.status="Connected".into();self.error=false;},
                 Event::Error(e)=>{self.status=e;self.error=true;},
@@ -175,8 +183,9 @@ impl Session{
                     if self.running{if let Some(root)=&self.root{if let Ok(text)=serde_json::to_vec(&t){let _=std::fs::write(root.join(TICKET_FILE),text);}}}
                     self.ticket=Some(t);continue;
                 },
-                // The host left or crashed: this player hosts the match now (host takeover).
-                Event::Host=>{self.host=true;self.reconnecting=false;self.status="Private co-op: individual wallets".into();self.error=false;},
+                // The host left or crashed: this player hosts the match now (host takeover); or this
+                // host lost everyone and joined the player who took over.
+                Event::Host(hosting)=>{self.host=hosting;self.reconnecting=false;self.status="Private co-op: individual wallets".into();self.error=false;},
                 // Rejoined: this player's inputs go on from the last one the host has.
                 Event::Resumed{sequence}=>{self.sequence=sequence;continue;},
                 Event::Away(slots)=>{self.away=slots;},

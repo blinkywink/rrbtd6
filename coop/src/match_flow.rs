@@ -215,6 +215,12 @@ impl Flow{
     }
     /// The next frame's number.
     pub fn next_frame(&self)->u64{self.next}
+    /// Another player is still in the match (not left).
+    pub fn others_in_match(&self)->bool{self.slots().is_ok_and(|s|s.iter().any(|&s|s!=self.host as usize))}
+    /// Another player's acknowledgements are awaited (in the match and connected).
+    pub fn others_awaited(&self)->bool{self.awaited().is_ok_and(|s|s.iter().any(|&s|s!=self.host as usize))}
+    /// Player `slot`'s inputs not yet in a frame.
+    pub fn pending_of(&self,slot:u8)->Vec<(u64,Action)>{self.pending.iter().filter(|i|i.slot==slot).map(|i|(i.sequence,i.action.clone())).collect()}
     pub fn is_away(&self,slot:u8)->bool{self.away.get(slot as usize).copied().unwrap_or(false)}
     /// Whether `slot` left the match (or was never in it): it can't be rejoined.
     pub fn slots_left(&self,slot:u8)->bool{self.slots().map_or(true,|s|!s.contains(&(slot as usize)))}

@@ -1,0 +1,26 @@
+# RustTD6 room codes and join links. Setup steps: README.md.
+name = "rusttd6-rooms"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = false
+# The whole rusttd6.com site (Cloudflare makes its DNS record).
+routes = [{ pattern = "rusttd6.com", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rusttd6-rooms"
+database_id = "PASTE_THE_DATABASE_ID_HERE"
+
+# Per address: 20 code lookups and 10 new rooms a minute.
+[[ratelimits]]
+name = "LOOKUPS"
+namespace_id = "6101"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "CREATES"
+namespace_id = "6102"
+simple = { limit = 10, period = 60 }
+
+[triggers]
+crons = ["17 * * * *"]

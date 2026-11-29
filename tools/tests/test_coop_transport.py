@@ -22,6 +22,8 @@ def main():
     parser.add_argument("--drop", action="store_true", help="With --match: the guest's connection drops at frame 30 and it rejoins")
     parser.add_argument("--crash", action="store_true", help="With --match: the guest's process ends at frame 30; a new one rejoins with its ticket")
     parser.add_argument("--host-crash", action="store_true", help="With --match: the host's process ends at frame 30; slot 1 takes over and the old host rejoins")
+    parser.add_argument("--host-outage", action="store_true", help="With --match: the host's network goes for 6 s at frame 30; the others take over and the old host joins them")
+    parser.add_argument("--codes", action="store_true", help="Guests join by the host's short room code (RRBTD6_ROOM_SERVICE: the room code service, e.g. wrangler dev)")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     args = parser.parse_args()
     exe = str(args.executable.resolve(strict=True))
@@ -40,6 +42,10 @@ def main():
             mode.append("--crash")
         if args.host_crash:
             mode.append("--host-crash")
+        if args.codes:
+            mode.append("--codes")
+        if args.host_outage:
+            mode.append("--host-outage")
         host = subprocess.Popen([exe, "host", directory, "--relay-only", *mode],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=flags)
@@ -60,10 +66,17 @@ def main():
                 guest = root / f"guest-{slot}"
                 guest.mkdir()
                 shutil.copyfile(root / "invite.txt", guest / "invite.txt")
+                if args.codes:
+                    deadline = time.monotonic() + 30
+                    while not (root / "code.txt").exists():
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("The host never got a room code")
+                        time.sleep(0.1)
+                    shutil.copyfile(root / "code.txt", guest / "code.txt")
                 guests.append(guest)
             def join(guest):
                 subprocess.run([exe, "join", str(guest), "--relay-only", *mode],
-                               check=True, timeout=150 if args.host_crash else 45, creationflags=flags)
+                               check=True, timeout=150 if args.host_crash or args.host_outage else 45, creationflags=flags)
                 if args.crash:
                     # A new process, as after restarting the game: back in with the saved ticket.
                     subprocess.run([exe, "rejoin", str(guest), "--relay-only", *mode],
@@ -77,7 +90,7 @@ def main():
                     subprocess.run([exe, "rejoin", directory, "--relay-only", *mode],
                                    check=True, timeout=150, creationflags=flags)
                 list(joined)
-            if host.wait(timeout=60 if args.crash else 15) != 0:
+            if host.wait(timeout=60 if args.crash or args.host_outage else 15) != 0:
                 raise RuntimeError("Host verification failed")
             if args.desync:
                 assert json.loads((root / "host-desync.json").read_text())["stopped"] is True
@@ -102,7 +115,8 @@ def main():
                 print(f"Relay match: {args.players} players, 120 ordered frames with matching command-history checksums"
                       + (" (the guest dropped at frame 30 and rejoined)" if args.drop else "")
                       + (" (the guest's process ended at frame 30; a new one rejoined and replayed the match)" if args.crash else "")
-                      + (" (the host's process ended at frame 30; slot 1 took over and the old host rejoined)" if args.host_crash else ""))
+                      + (" (the host's process ended at frame 30; slot 1 took over and the old host rejoined)" if args.host_crash else "")
+                      + (f" (the host's network went at frame 30; {'it' if host_result.get('hosting') else 'another player'} hosted the rest, nothing replayed)" if args.host_outage else ""))
                 return
             for path in [root / "host-result.json", *(guest / "join-result.json" for guest in guests)]:
                 result = json.loads(path.read_text())

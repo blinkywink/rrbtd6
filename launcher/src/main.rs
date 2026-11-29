@@ -362,7 +362,10 @@ fn run(dir: &Path) -> Result<()> {
         ui::stage("Starting RustTD6");
     }
     let mut game_process=Command::new(dir.join(GAME));
-    game_process.arg("--from-launcher").current_dir(dir)
+    // A room link the game was opened with (rrbtd6://join/...) goes on to it.
+    let link = std::env::args().skip(1).find(|a| a.starts_with("rrbtd6://join/") && a.len() <= 200
+        && a["rrbtd6://join/".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/'));
+    game_process.arg("--from-launcher").args(link).current_dir(dir)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     game_process.spawn().map_err(|e| format!("Couldn't start {GAME} ({e})"))?;
     Ok(())

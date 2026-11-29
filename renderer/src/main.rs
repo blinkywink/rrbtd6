@@ -14,6 +14,7 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod boss_logic;
+mod links;
 mod trophy_cosmetics;
 mod pets;
 mod named_monkeys;
@@ -456,13 +457,16 @@ fn conf() -> macroquad::conf::Conf {
             Err(error)=>{eprintln!("animation migration failed: {error}");std::process::exit(1)}
         }
     }
+    // A room link opened while the game is running goes to that game; this copy stops.
+    let link=links::from_args();
+    if let Some(link)=&link{if links::forward(&root(),link){std::process::exit(0);}}
     // Installed builds enter through the updater even when their EXE is opened directly. After the
     // tool modes above: setup runs this EXE as a tool (--canonicalize-anims) and must get the tool.
     if std::env::var_os("RRBTD6_AUTOTEST").is_none()&&!std::env::args().any(|a|a=="--from-launcher") {
         if let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) {
             let launcher=dir.join("rrbtd6-launcher.exe");
             if dir.join("version.json").is_file()&&launcher.is_file(){
-                if std::process::Command::new(launcher).current_dir(dir).spawn().is_ok(){std::process::exit(0);}
+                if std::process::Command::new(launcher).args(link.iter()).current_dir(dir).spawn().is_ok(){std::process::exit(0);}
             }
         }
     }
@@ -1359,6 +1363,12 @@ const VINE_END_FRAMES: i32 = 23;
     let mut pause_options_test=if std::env::var_os("RRBTD6_AUTOTEST").is_some(){std::env::var("RRBTD6_PAUSE_OPTIONS").ok()}else{None};
     let mut options_back_test=if std::env::var_os("RRBTD6_AUTOTEST").is_some(){std::env::var("RRBTD6_OPTIONS_BACK_FRAME").ok().and_then(|s|s.parse::<u32>().ok())}else{None};
     let mut front = frontend::FrontEnd::new(&root);
+    // Room links (rrbtd6://join/...): this run's, and any opened while it runs.
+    if std::env::var_os("RRBTD6_AUTOTEST").is_none() {
+        links::register(&root);
+        front.link_inbox = links::listen(&root);
+        front.pending_join = links::from_args().and_then(|l| links::join_code(&l));
+    }
     boot!(8,"Trimming the Gardens...",async{menus::warm_menu_snapshot();});
     if startup.is_some() {
         let mut names=boot!(8,"Trimming the Gardens...",front.prepare_home_entry());

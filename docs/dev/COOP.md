@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (17: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover).
+`VERSION` (17: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over).
 
 ## Synchronised
 
@@ -134,8 +134,45 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
 - Tested over the relays: `--match --host-crash` (the host's process ends at frame 30; slot 1 takes
   over, the old host rejoins from its ticket and replays the match; 2, 3 and 4 players): 120 frames,
   matching checksums.
-- Not handled: a host whose network is out for a while without its game closing goes on alone
-  meanwhile (the others have moved on with a new host).
+- A host whose network goes while its game stays open never splits the match in two:
+  - Players silent for 5 seconds are away (players ping every second; a dropped connection isn't
+    seen to close for a while).
+  - The host's own game gets a frame only once another player has it (an acknowledgement, or a
+    rejoin past it). So it never plays a frame the others may never see: it has nothing to undo.
+    Alone, frames are its own at once. Hosting so costs the host's game a round trip of delay.
+  - A host left with no player connected (it lost them all, or just took over) holds the frames
+    for 10 seconds (`ALONE_HOLD`). Meanwhile it tries the players' addresses every 2 seconds
+    (`Rejoin` with `host: true`). If one of them hosts the match, it joins them as a guest: its
+    game carries on, and its inputs not in a frame go again (`Event::Host(false)`).
+  - Two hosts that both lost everyone: the lower slot's match goes on (the other gets `YIELD`, and
+    joins it).
+  - A host that played on alone past the hold and then finds another host whose match went on
+    differently stops with "The match went on without you". The Co-op screen's Rejoin Co-op then
+    replays that match.
+- Tested over the relays:
+  - `--match --host-outage` (the host's network goes for 6 seconds at frame 30, its game open), with
+    2, 3 and 4 players: everyone ends with the same 120 frames and nothing replayed.
+  - With 2 players, the takeover host joins the old one back; with more, the old host joins the
+    takeover host.
+
+## Room codes and links
+
+- **Codes.** The host's game lists its invite with the room code service (`web/rooms`, a
+  Cloudflare Worker at rusttd6.com; `codes.rs`) and gets an 8-character code, `K7QP-M3XD`, shown in
+  the lobby. Its button copies the room's link. Typed codes (any case, dashes or spaces) are looked
+  up there (`Client::join_code`). The code goes when the match starts or the room closes, and
+  expires after 6 hours. Without the service, rooms show the long invite as before. Security:
+  `web/rooms/README.md`.
+- **Links.** `https://rusttd6.com/join/<code>` opens `rrbtd6://join/<code>`, which opens the game
+  into the room from any menu (after a match under way).
+  - On Windows the game registers that link type for the player (HKCU) when it starts, once per
+    game location.
+  - A link opened while the game runs goes to it over a local socket (`links.rs`: 127.0.0.1, a
+    random key in `instance.json` in the data folder) instead of starting a second copy.
+  - The launcher passes a link on to the game.
+  - Not yet on macOS: links arrive there as Apple Events.
+- Tested: `node web/rooms/test/test_worker.mjs` (the Worker's rules, on a local stand-in), and
+  `--match --codes` over the relays against that stand-in (`RRBTD6_ROOM_SERVICE`).
 
 ## Placement areas overlay
 

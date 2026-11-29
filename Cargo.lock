@@ -2769,9 +2769,12 @@ dependencies = [
  "blake3",
  "getrandom 0.3.4",
  "iroh",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]

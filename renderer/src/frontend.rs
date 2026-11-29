@@ -274,6 +274,8 @@ pub struct FrontEnd {
     mods_room:bool,
     /// Create Match (Mods): the Mods page picks the room's mods before the map select.
     mods_pick:bool,mods_pick_open:bool,
+    /// A room link's code to join (links.rs), from any menu; and links opened while the game runs.
+    pub pending_join:Option<String>,pub link_inbox:Option<std::sync::mpsc::Receiver<String>>,
     mod_ui_dirty:bool,custom_modes:Vec<String>,custom_mode:usize,
     settings: Option<Node>,
     /// Where the settings screen goes back to.
@@ -655,7 +657,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_pick:false,mods_pick_open:false,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1258,6 +1260,14 @@ impl Hud {
         crate::uitree::block_input(support);
         let back = fe.screen != Screen::Main && !support
             && (std::mem::take(&mut fe.back_requested) || is_key_pressed(KeyCode::Escape) || fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back"))));
+        // A room link (links.rs): into its lobby from any menu screen (not out of a match under
+        // way, nor over a popup: after them).
+        if let Some(inbox)=&fe.link_inbox{while let Ok(link)=inbox.try_recv(){if let Some(code)=crate::links::join_code(&link){fe.pending_join=Some(code);}}}
+        if !support&&!fe.net.running{
+            if let Some(code)=fe.pending_join.take(){
+                next=Some(Screen::Menu(if fe.net.join(&fe.root,&code){self.coop_mods.reset();MenuPage::CoopLobby}else{MenuPage::JoinMatch}));
+            }
+        }
         match fe.screen {
             Screen::Main => {
                 if let Some(m) = fe.main.as_mut() {
@@ -1375,7 +1385,9 @@ impl Hud {
                         if let Some((title,body))=bind_lobby_players(m,&fe.net,&fe.hero_data,&fe.hero_skins,loc,coop_modal){self.welcome.show(&title,&body);}
                         if m.clicked("Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Button"){fe.net.leave();next=Some(Screen::Menu(MenuPage::Social));}
                         if m.clicked("Canvas/CoopLobbyScreen/BgPanel/Code/SocialShareBtn"){
-                            if let Some(invite)=&fe.net.invite{macroquad::miniquad::window::clipboard_set(invite);}
+                            // The room's link when it has a short code (it opens the game into the room), else its invite.
+                            if let Some(code)=&fe.net.room_code{macroquad::miniquad::window::clipboard_set(&rrbtd6_coop::codes::link(code));}
+                            else if let Some(invite)=&fe.net.invite{macroquad::miniquad::window::clipboard_set(invite);}
                         }
                         if !coop_modal&&m.clicked("Canvas/CoopLobbyScreen/SelectionButton/ReadyButton"){fe.net.ready();}
                         if !coop_modal&&(!fe.net.active()||(fe.net.host&&fe.net.room.is_some()))&&!fe.net.error&&m.clicked(base){fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}

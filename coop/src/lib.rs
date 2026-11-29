@@ -2,6 +2,7 @@
 //! Network work starts explicitly, off the renderer thread. No official account credentials.
 mod transport;
 pub mod mods;
+pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;
@@ -9,7 +10,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=17;
+pub const VERSION:u32=18;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -67,7 +68,10 @@ pub enum Command{Profile(PlayerProfile),Settings(Settings),Mods(Vec<ModPackage>)
     DropConnection}
 #[derive(Clone,Debug)]
 pub enum Event{
-    Hosting{invite:String},Joined{slot:u8},Room(Room),Error(String),Disconnected(String),
+    Hosting{invite:String},
+    /// The room's short code (rusttd6.com/join/<code>), once the room code service lists it.
+    RoomCode(String),
+    Joined{slot:u8},Room(Room),Error(String),Disconnected(String),
     Latency(u32),
     Prepare(MatchStart),Running,Frame(Frame),
     /// A room mod art file arrived complete and matching its hash; then the bytes so far.
@@ -83,9 +87,10 @@ pub enum Event{
     /// Rejoined after closing the game: the last input the host has from this player (the game's
     /// next one is `sequence + 1`).
     Resumed{sequence:u64},
-    /// The host left the running match and this player now hosts it (host takeover): it orders
-    /// the frames from now on.
-    Host,
+    /// This player hosts the running match now (true: the host left or crashed, a host takeover;
+    /// it orders the frames from now on), or no longer (false: it lost everyone and joined the
+    /// player who took the match over).
+    Host(bool),
 }
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
@@ -104,7 +109,9 @@ enum Wire{
     /// input it has from this player: the rest are sent again) and the missed frames.
     Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>,
         /// The last frames this player has: a new host may lack some the old one sent.
-        #[serde(default)]ahead:Vec<Frame>},
+        #[serde(default)]ahead:Vec<Frame>,
+        /// Sent by a host that lost every player, looking for one who took the match over.
+        #[serde(default)]host:bool},
     Resume{sequence:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,

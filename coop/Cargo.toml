@@ -13,3 +13,7 @@ serde_json = "1"
 getrandom = "0.3"
 blake3 = "1"
 base64 = "0.22"
+# Short room codes (codes.rs): HTTPS to the room code service, as iroh's own relay client does.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
