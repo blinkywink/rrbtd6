@@ -349,6 +349,8 @@ pub struct Bloon {
     /// rt 3457: a Yellow a lightning bolt took to Red after its move is still in the cell of its
     /// frame-start spot, a thorn there takes it though 9.8 away).
     pub cell_next: Option<[f32; 2]>,
+    /// The frame (sim_elapsed + 1) a route jumped it to another spot (Ancient Portal), 0 never.
+    pub jumped: u64,
     /// Bloon.trackSpeedMultiplier: the path's speed multiplier where it was last processed.
     pub track_mult: f32,
     /// Its place in the bloon list a collision grid bucket fills from (creation order; a
@@ -8811,7 +8813,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -26468,7 +26470,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                             // emitted on an earlier frame though it hasn't moved yet
                                             // (recordings adora_l20_r80 rt 1236, adora_l10_r40 rt 653: the
                                             // Ball of Light's line meets the round's new BFB / Black).
-                                            let spawn_seen = b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed;
+                                            let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
                                             if (grid_hit(c, r, b.pos, b.cell_pos, d.radius)
                                                 && (!self.has_grid_rank || self.ggrid.visits(c, r, i, b.cell_pos))
                                                 || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
@@ -26491,7 +26493,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                     continue;
                                                 }
                                                 let d = &self.defs[b.kind];
-                                                let spawn_seen = b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed;
+                                                let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
                                                 if (grid_hit(c, r, b.pos, b.cell_pos, d.radius)
                                                     && (!self.has_grid_rank || self.ggrid.visits(c, r, i, b.cell_pos))
                                                     || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
@@ -27614,6 +27616,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         }
         // At its track's end, a bloon with an exit splitter goes on to the splitter's next
         // path (Splitter.Rout: round-robin, counter per splitter), keeping the overflow.
+        let mut routed = false;
         loop {
             let k = b.path as usize;
             let len = self.tracks[k].length();
@@ -27630,6 +27633,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             b.dist -= len;
             b.base += len;
             b.path = next as u8;
+            routed = true;
         }
         let tr = &self.tracks[b.path as usize];
         // (A bloon in a Gyrfalcon's claws (offTrackCount) is where the bird put it, MoveWithAirUnit
@@ -27638,6 +27642,16 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // bird, not the Pink's track spot.)
         if !b.held {
             b.pos = tr.bloon_pos(b.dist);
+        }
+        // (HYPOTHESIS P-ROUTCELL: a bloon a route jumps onto another path (Ancient Portal's portal)
+        // is met by a line (GetInLine) at its new spot the next frame; recording
+        // hero_maps2/map_ancientportal_adora rt 622-623, the Ball of Light's line meets a Black
+        // that came out of the portal. Not by the CollisionChecker: map_bloonariusprime_dart_205,
+        // a Black routed to a path's start isn't hit there.)
+        // (Only a jump: Bloonarius Prime's paths join end to start and keep the usual lag, recording
+        // map_bloonariusprime_dart_205_r40.)
+        if routed && !env_flag!("RRBTD6_NO_ROUTCELL") && (b.pos[0] - b.prev[0]).hypot(b.pos[1] - b.prev[1]) > 10.0 {
+            b.jumped = self.sim_elapsed + 1;
         }
         // (Bloon.Move sets the whole Position, z from the new distance, as track_height:
         // recording map_threeminesaround_alch_204_r40 rt 449, a MOAB at 217.7077 is at z

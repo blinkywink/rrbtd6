@@ -403,6 +403,12 @@ TOWERS.md has the longer per-tower notes.
   map_blons_dand rt 1620, map_alpinerun_adora rt 623, map_quad_dand rt 2685, map_luminouscove_adora
   rt 3587 (see ADORA homing).
 
+### HERO MAPS 2 (pending/hero_maps2, 2026-11-29: tools/mod/gen_hero_maps.py, 68 scenarios)
+- HYPOTHESIS P-ROUTCELL: a bloon a route jumps to another path (Ancient Portal's portal, more than 10
+  moved) is met by a line (GetInLine) at its new spot for a frame; not by the CollisionChecker
+  (map_bloonariusprime_dart_205: a Black routed to a path start isn't hit there). Bloon::jumped.
+  map_ancientportal_adora first difference 623 -> 2889.
+
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
   513's step (base 0.1875) is 0.0938 to rt 602 (Ice:Regular:Freeze from 573 + Silas:Rime stacks), -0.24
