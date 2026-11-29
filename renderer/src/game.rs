@@ -15082,6 +15082,10 @@ impl Game {
         if src == dst || self.towers[dst].sub.is_some() || self.towers[dst].def != self.towers[src].def {
             return false;
         }
+        // IsTowerValidForMerge (VERIFIED-DECOMP @0x180cfdc70): the same owner (co-op).
+        if !self.same_player(self.towers[src].id, self.towers[dst].id) {
+            return false;
+        }
         let Some(pet) = self.tier(src).and_then(|x| x.pets.get(slot)).cloned() else { return false };
         let Some(pp) = pet.power.clone() else { return false };
         if self.matching_pet(src, &pet.id).is_none() {
@@ -17444,6 +17448,8 @@ impl Game {
         (0..self.towers.len())
             .filter(|&o| o != t && self.towers[o].sub.is_none() && self.towers[o].paragon.is_none())
             .filter(|&o| self.tower_defs[self.towers[o].def].0 == filter && self.towers[o].tiers.iter().all(|&x| x < 5))
+            // (Co-op: Tower.get_owner equal, VERIFIED-DECOMP in both.)
+            .filter(|&o| self.same_player(self.towers[o].id, self.towers[t].id))
             .filter(|&o| {
                 let q = self.towers[o].pos;
                 (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) < range * range

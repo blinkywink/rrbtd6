@@ -50,6 +50,17 @@ Handler pets, Trophy Store emotes and Named Monkey names.
     (in single player too). Without it, only the tower's own.
   - `DiscountZoneModel.dontAffectOthersInCoop` (only Rosalia's discount on The Anti-Bloon):
     only the zone tower's owner gets it.
+- **Owner-only picks** (Tower.get_owner compared):
+  - Done: Monkeyopolis takes and prices only its owner's farms (`Monkeyopolis.Process`,
+    `MonkeyopolisUpgradeCost.GetUpgradeCost`); a Beast Handler's beast merges only into its owner's
+    handlers (`BeastHandlerLeash.IsTowerValidForMerge`). `Game::same_player`.
+  - For when they're made (not in RustTD6 yet): Adora's Blood Sacrifice only the owner's towers
+    (`BloodSacrifice.IsBanned`); the Support Chinook's Redeploy and the Tech Bot's link likewise
+    (`Redeploy.IsBanned`, `TechBotLink.IsBanned`, `DoorGunner.IsBanned`); Striker Jones's
+    Artillery Command and Silas's level 13+ support only buff the owner's towers
+    (`FilterInOwnedByModel`, the only 22 uses).
+  - Not owner-only: Overclock (any tower), Banana Central (`BananaCentralBuff.TestTower`), Sun
+    Temple and Paragon sacrifices.
 - **Geraldo.** `GeraldoPurchaseManager.GetGeraldoTower(inputId)` and
   `Simulation.GetGeraldoShopInventory(index)`: each player has their own Geraldo and stock.
   Clone: `game/geraldo.rs` (`geraldo_of`, `geraldo_stock` per slot; the HUD shows the local

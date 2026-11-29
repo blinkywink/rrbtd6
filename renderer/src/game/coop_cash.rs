@@ -28,6 +28,8 @@ impl Game{
             if let Some(s)=w.owners.get(&parent){return Some(*s);}
         }None
     }
+    /// Tower.owner equal for towers `a` and `b` (always in single player).
+    pub(crate) fn same_player(&self,a:u64,b:u64)->bool{self.coop_wallets.is_none()||self.cash_owner(a)==self.cash_owner(b)}
     pub(crate) fn cash_for_tower(&self,id:u64)->f64{
         self.cash_owner(id).and_then(|s|self.coop_wallets.as_ref().map(|w|w.balances[s as usize])).unwrap_or(self.cash)
     }
