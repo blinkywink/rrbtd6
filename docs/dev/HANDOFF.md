@@ -613,6 +613,14 @@ TOWERS.md has the longer per-tower notes.
   (5.01, 12.09)); no W line threw at 3584 (an ability / sub-tower shot). Heli 420's HM rotation
   turns -113.87 -> -111.09 over 3580-3584, then jumps to -127.06 at 3585, so the eject offset's
   rotation is the suspect. Next: which behaviour fires 8624, and its origin.
+- etienne_l03_mk rt 3199 (first bloon diff 3270, 2026-11-29): drone 473's BaseProjectile 1949 (made 3169,
+  speed 250, lifespan 0.48 s) expires after 29 frames in the game; the clone's lives 32 (0.5333 s),
+  because the drone carries Etienne's own RangeSupport "Range:Etienne" (x1.1, range_life; inherited
+  from the parent's supports in buff_for). The game's drone has it too (ATR 473 66 from rt 1) but
+  loses it at the round start of 3168 (ATR 66 -> 60), not at the one of 1249; Etienne doesn't level
+  (DBGXP: level 3 both times) and the drone stays ~22 from him (range 62). Find what removes the
+  BiggerRadiusBuff from a drone at a round start (SyncMutators? the swarm drones of 401 gone by
+  then?) and drop the inherited support then.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
