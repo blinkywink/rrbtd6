@@ -114,6 +114,42 @@ def target(owner, pointer, paths):
     return data.get("m_Name")
 
 
+CONDITION_MODES = {1: "If", 2: "IfNot", 3: "Greater", 4: "Less", 6: "Equals", 7: "NotEqual"}
+
+
+def state_machine(ctrl, clip_names):
+    """The controller's first layer: its default state, each state's clips (by the controller's
+    m_AnimationClips index, override names applied) and the transitions with their conditions
+    (parameter, mode, threshold), hasExitTime and exitTime; "any" for the Any State's."""
+    tos = {int(k): v for k, v in ctrl.get("m_TOS", [])}
+    machines = ctrl.get("m_Controller", {}).get("m_StateMachineArray", [])
+    if not machines:
+        return None
+    d = machines[0]["data"]
+    states = d["m_StateConstantArray"]
+    names = [tos.get(st["data"]["m_NameID"], str(st["data"]["m_NameID"])) for st in states]
+
+    def transition(tr):
+        x = tr["data"]
+        dst = x["m_DestinationState"]
+        return {"to": names[dst] if dst < len(names) else None,
+                "conds": [[tos.get(c["data"]["m_EventID"], str(c["data"]["m_EventID"])),
+                           CONDITION_MODES.get(c["data"]["m_ConditionMode"], c["data"]["m_ConditionMode"]),
+                           c["data"]["m_EventThreshold"]] for c in x["m_ConditionConstantArray"]],
+                "exit": bool(x.get("m_HasExitTime")), "at": x.get("m_ExitTime", 0.0)}
+
+    out = []
+    for st, name in zip(states, names):
+        clips = [clip_names[n["data"]["m_ClipID"]] for bt in st["data"].get("m_BlendTreeConstantArray", [])
+                 for n in bt["data"]["m_NodeArray"]
+                 if n["data"].get("m_ClipID") is not None and n["data"]["m_ClipID"] < len(clip_names)]
+        out.append({"name": name, "clips": clips, "speed": st["data"].get("m_Speed", 1.0),
+                    "transitions": [transition(tr) for tr in st["data"]["m_TransitionConstantArray"]]})
+    default = d.get("m_DefaultState", 0)
+    return {"default": names[default] if default < len(names) else None, "states": out,
+            "any": [transition(tr) for tr in d.get("m_AnyStateTransitionConstantArray", [])]}
+
+
 PROPERTY_NAMES = ["m_AnchoredPosition.x", "m_AnchoredPosition.y", "m_SizeDelta.x", "m_SizeDelta.y",
                   "m_Pivot.x", "m_Pivot.y", "m_AnchorMin.x", "m_AnchorMin.y", "m_AnchorMax.x", "m_AnchorMax.y",
                   "m_fontColor.r", "m_fontColor.g", "m_fontColor.b", "m_fontColor.a", "m_Alpha", "m_IsActive", "m_Enabled", "m_Color.r", "m_Color.g", "m_Color.b", "m_Color.a"]
@@ -216,6 +252,15 @@ for scene in SCENES:
             animator = {"path":path,"controller":override or ctrl.get("m_Name"),"clips":clips}
             if override:
                 animator["base"] = ctrl.get("m_Name")
+            # The state machine (which clip plays when): clip names by m_AnimationClips index.
+            clip_names = []
+            for pointer in ctrl.get("m_AnimationClips",[]):
+                replacement = overrides.get(pointer["m_PathID"])
+                obj = resolve(controller, replacement) if replacement else resolve(owner, pointer)
+                clip_names.append(obj.read_typetree().get("m_Name") if obj else None)
+            machine = state_machine(ctrl, clip_names)
+            if machine:
+                animator["states"] = machine
             result["animators"].append(animator)
     destination = Path(OUT)/(scene+".json")
     destination.write_text(json.dumps(result,indent=1,allow_nan=False),encoding="utf8")
