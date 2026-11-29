@@ -193,7 +193,23 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+### REGRESSIONS ON THE MAC (2026-11-29)
+- Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
+  evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
+  .rec files the same way; RRBTD6_JOBS=8). Mac baseline differs from the PC's by 1-ulp float results
+  (macOS libm): maptowers 95/96, mk_maptowers 23/26, mk_t4 73/74, mk_t5 73/75, super 32/35 (super_420_*),
+  t5_maps 23/25, wizard 35/36 (wizard_005) on the Mac where the PC matches. Compare Mac runs against
+  that Mac baseline, not the PC's numbers. The root sets (dart, boomerang) aren't copied.
+
 ### HERO LEVELS (2026-11-28, pending/hero_levels: every missing level 1-20 per hero, tools/mod/gen_hero_levels.py)
+- STATE at the app restart (2026-11-29 01:25): recorded so far: Rosalia, Corvus, Etienne, Psi, Adora (all),
+  Benjamin l01 / l02 / l04 / l05. Next: Benjamin l06-l19, Corvus l02 again (the SM lines), then
+  brickell, churchill, dand, ezili, geraldo, gwen, jones, obyn, pat, sauda, silas (scenario names:
+  names: tools/mod/scenarios/<hero>_lNN_rRR.json for every level 1-20; skip any .rec already in pending/hero_levels).
+  Uncommitted: XRANGEEND (env-gated) in game.rs: Long Arm of Light's range_up ends before its last
+  frame's attacks (adora_l14 rt 1000: the game aims at the MOAB's front circle). Build, check
+  adora_l14_r60, full regression with XRANGEEND=1, then make it default and commit. Don't record during
+  a regression or a build (out-of-memory twice).
 - Owner priority: heroes (every level, every ability) and maps before bosses / modes.
 - Rosalia 17/17 (with l03 / l10 / l20 already: 20/20). Fixed: Flight Boost lasts lifespanFrames of
   ROUND time from the activation (`rm_boost` = end round clock): rt 1600 whether or not a frame
@@ -232,6 +248,11 @@ TOWERS.md has the longer per-tower notes.
   the game's). Which drones a support reaches (their tower position vs the air unit, when the game
   re-checks TowerInRange) is the question; the clone checks the sub-tower's pos against the support's
   radius every frame (supports_for).
+  Data so far (most common lifetime of 4.17-a-frame darts per recording, frames): l01-l07 32,
+  l08 / l09 both 29 and 32, l10-l20 29. The drone weapon's lifespan is 0.48 s (28.8) at every level
+  and Range:Etienne only comes at level 2, yet l01 shows 32: so 32 isn't (only) the range buff -
+  first map each dart to the tower that fired it (W lastEmission + the P line's start) before
+  changing P-DRONESYNC (`sync_level` / `sig`, which the l03 / l10 / l20 recordings fit).
 
 ### ETIENNE (pending/hero_new, 2026-11-28)
 - A drone's First / Last (PursuitSettingCustom.GetTargets -> Targetting.GetTargets): GetGlobalBest's

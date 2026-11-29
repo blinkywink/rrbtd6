@@ -19095,7 +19095,9 @@ impl Game {
                         b.range_mult += vr - 1.0;
                     }
                 }
-                if let Some((mult, add, _)) = self.towers[t].range_up.filter(|r| !(env_flag!("XRANGEEND") && r.2 <= 1.0)) {
+                // (Like the boosts, over for its last counted frame's attacks: recording adora_l14_r60 rt
+                // 1000, Long Arm of Light's doubled range gone, the shot at the MOAB's front circle.)
+                if let Some((mult, add, _)) = self.towers[t].range_up.filter(|r| r.2 > 1.0) {
                     b.range_mult += mult - 1.0;
                     b.range_add += add;
                 }
@@ -19274,6 +19276,15 @@ impl Game {
                 }
                 if !z.upgrade_id.is_empty() && z.upgrade_id != upgrade {
                     continue;
+                }
+                // dontAffectOthersInCoop: the buyer (the acting player, or the one the HUD shows)
+                // must own the zone's tower.
+                if z.own_only {
+                    if let Some(w) = &self.coop_wallets {
+                        if w.owners.get(&tw.id).copied() != w.actor.or(self.coop_view) {
+                            continue;
+                        }
+                    }
                 }
                 if !z.bases.is_empty() && !z.bases.iter().any(|b| b == name) {
                     continue;
@@ -24366,7 +24377,14 @@ impl Game {
                     let haunt_held = weapon.haunt_limit && self.bloons.iter().any(|b| b.haunt.is_some());
                     let at_limit = haunt_held || weapon.limit.is_some_and(|n| {
                         let id = self.towers[t].id;
-                        let out = self.projectiles.iter().filter(|pr| (pr.owner == id || pr.emitted_by == id) && (if weapon.limit_id.is_empty() { pr.spec.eat.is_some() } else { pr.spec.pid == weapon.limit_id }) && !(pr.spec.eat.is_some() && pr.spec.cash.is_some())).count();
+                        // globalForPlayer (IsCounted @0x180c7cbd0): every projectile of that id whose
+                        // owner (Projectile.owner, the player) is this tower's, from any tower.
+                        let out = if weapon.limit_global {
+                            let me = self.cash_owner(id);
+                            self.projectiles.iter().filter(|pr| pr.spec.pid == weapon.limit_id && self.cash_owner(pr.owner) == me).count()
+                        } else {
+                            self.projectiles.iter().filter(|pr| (pr.owner == id || pr.emitted_by == id) && (if weapon.limit_id.is_empty() { pr.spec.eat.is_some() } else { pr.spec.pid == weapon.limit_id }) && !(pr.spec.eat.is_some() && pr.spec.cash.is_some())).count()
+                        };
                         let now = self.sim_elapsed as i64;
                         if out >= n as usize && !weapon.limit_destroyed {
                             self.towers[t].weapons[wi].limit_until = now + weapon.limit_delay;
