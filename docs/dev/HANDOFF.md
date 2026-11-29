@@ -484,6 +484,11 @@ TOWERS.md has the longer per-tower notes.
   the bloons out now (SpawnRoute::paths_for_round). map_spillway_silas (Ice Wall every 600 frames from rt 1)
   MATCHES; Ravine's Totem still never throws after rt 1 (it sees only split paths). hero_maps2 52/65.
   RRBTD6_NO_SPAWNPATHS.
+  The gate still only applies while bloons are out: applying it at rt 1 too (no bloons yet) stops
+  Muddy Puddles' extra rt-1 Totem (the clone throws one the game doesn't) but breaks Ravine, where the game
+  does throw at rt 1. Both are AlternateRoundSplitter maps: likely the list is made for another round at
+  rt 1 (GeneratePoints before the round is set). map_muddypuddles_obyn's bloons (from 1105) are the Totem
+  zone lead, unchanged.
 - (2026-11-29) HYPOTHESIS P-AREATRACK: on a map whose logic cycles areas after every round (Midnight Mansion's
   doors: AfterRound nth 1 + CycleAreas), the round end also remakes the TargetTrackOrDefault ability lists,
   twice each as when made, before the onlyTargetPathsWithBloons ones (map_midnightmansion_obyn rt 1101: three
