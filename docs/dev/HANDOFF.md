@@ -417,6 +417,13 @@ TOWERS.md has the longer per-tower notes.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
+- OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
+  1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
+  135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
+  clone's totems go at rt 4 and 1084, both to (-32.81, 105.43). On Tutorial / Mushroom Grotto /
+  Midnight Mansion the game throws one before rt 1, then 399 / 1080 (as the clone): on Muddy
+  Puddles (Obyn at (2, 108), the paths come in from y ~281) the game's TotemAttack (range 43,
+  track_only_bloons) has nothing at the start; find what the clone's attack 1 takes at rt 4.
 - OPEN map_sanctuary_rosalia (and map_ravine_rosalia rt 743 likely): RosaliaMovement (RM lines, not
   compared by the harness) drifts from rt 598, where she flies past the map's top edge (y 123.55,
   then 124.3 / 125.0; the clone 0.03 / 0.07 behind and growing); by 794 she sees a Black the game's
