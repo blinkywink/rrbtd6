@@ -218,6 +218,10 @@ jobs:
             <key>CFBundleVersion</key><string>${{ github.run_number }}</string>
             <key>LSMinimumSystemVersion</key><string>12.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleURLTypes</key><array><dict>
+              <key>CFBundleURLName</key><string>RustTD6 room link</string>
+              <key>CFBundleURLSchemes</key><array><string>rrbtd6</string></array>
+            </dict></array>
           </dict></plist>
           EOF
           sed -i '' 's/^          //' "$app/Contents/Info.plist"

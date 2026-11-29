@@ -18,6 +18,8 @@ mod transaction;
 mod compatibility;
 mod system;
 mod ui;
+#[cfg(target_os = "macos")]
+mod macos_link;
 
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -108,7 +110,13 @@ fn attach_console() {
     }
 }
 
+/// The room link this run was opened with (rrbtd6://join/...): an argument, or on macOS the
+/// browser's Apple Event.
+static LINK: OnceLock<Option<String>> = OnceLock::new();
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    let _ = LINK.set(macos_link::launch_link(Duration::from_secs(2)));
     // macOS / Linux: windows belong to the main thread, so the work runs on another one.
     #[cfg(not(windows))]
     {
@@ -363,8 +371,9 @@ fn run(dir: &Path) -> Result<()> {
     }
     let mut game_process=Command::new(dir.join(GAME));
     // A room link the game was opened with (rrbtd6://join/...) goes on to it.
-    let link = std::env::args().skip(1).find(|a| a.starts_with("rrbtd6://join/") && a.len() <= 200
-        && a["rrbtd6://join/".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/'));
+    let room = |a: &String| a.starts_with("rrbtd6://join/") && a.len() <= 200
+        && a["rrbtd6://join/".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/');
+    let link = std::env::args().skip(1).find(room).or_else(|| LINK.get().cloned().flatten().filter(room));
     game_process.arg("--from-launcher").args(link).current_dir(dir)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     game_process.spawn().map_err(|e| format!("Couldn't start {GAME} ({e})"))?;
