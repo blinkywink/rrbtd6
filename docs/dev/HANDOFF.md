@@ -667,6 +667,12 @@ TOWERS.md has the longer per-tower notes.
   IsBloonValid (decomp @0x180d96e00): not destroyed, camo, +0x8f (invulnerable), IsPointOnMap(Position,
   0), as the clone. So the difference is GetTarget (Corvus's First from his spot, BloonManager
   GetTarget): check which bloon the game's First gives then (950 vs 841 / 959 near y 100-110).
+  SM lines (this recording has them): the game's target stays valid 2216-2221 (field 10) and ends as Red
+  907 pops at 2221, so its search at 2215 took Red 907 (1071.7 along), not Green 950 (1074.1, which the
+  Spirit reaches by 2218); both are on segment 153, 907 listed first. TRIED: GetTarget's bracket order
+  (segment, then list order, as MoabShoveZone): breaks corvus l03 / l04 / l05 / tinkerton / winterpark
+  (all exact before), so no. Something else rules 950 out at 2215 (it is newer than the Spirit; the
+  ok filter: camo, on the map, nonTargetable).
 
 ### OPEN corvus_l03_mk (mk_hero, 2026-11-29): first diff rt 3419 (Spirit 548), bloons 3475
 - The Spirit chases Red 1407 (clone 284) up off the top edge: the Red crosses y 116 at 3411 (116.504),
