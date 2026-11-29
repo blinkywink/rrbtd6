@@ -414,9 +414,14 @@ TOWERS.md has the longer per-tower notes.
   858 / 1113. Dropping ggrid.visits for lines changes nothing (here, l15, alpinerun, ascent,
   anotherbrick), so it's not the bucket walk: check whether the clone's 858 / 1113 are where the
   game's are at the line's frame (Adora's bolts 1588-1612 hit that area the same frame).
-- Batch status (47 of 68 compared): exact Benjamin (2/4), Churchill (2/3), DanD (3/4), Ezili 4/4,
-  Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 2/2. Corvus: the Haunt
-  lead; Etienne: drone drift; Adora: lines.
+- Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
+  4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
+  4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
+- OPEN map_sanctuary_rosalia (and map_ravine_rosalia rt 743 likely): RosaliaMovement (RM lines, not
+  compared by the harness) drifts from rt 598, where she flies past the map's top edge (y 123.55,
+  then 124.3 / 125.0; the clone 0.03 / 0.07 behind and growing); by 794 she sees a Black the game's
+  doesn't (game throws at 662 and 816, the clone at 794). Look at her pursuit destination / clamp
+  off the map edge (DBGROSA prints the clone's spot one frame ahead of the RM line).
 - OPEN map_peninsula_psi rt 2802 (map_patspond_psi rt 2861 likely the same): Psi's
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
