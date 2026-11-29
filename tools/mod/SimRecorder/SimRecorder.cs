@@ -349,23 +349,61 @@ public class Recorder : MelonMod
                         if (items[k] != null && string.Equals(items[k].id, Sc.map, StringComparison.OrdinalIgnoreCase)) { Sc.map = items[k].id; break; }
                 }
                 catch (Exception e) { LoggerInstance.Msg("map id lookup: " + e.Message); }
+                if (!string.IsNullOrEmpty(Sc.boss))
+                {
+                    // A boss event game as BossEventScreenPlayPanel.StartNewSinglePlayerGame (@0x1809be890)
+                    // starts one: InGameData.CreateNewInstance, SetupBoss(eventId, bossType, elite,
+                    // ranked, spawnRounds, DailyChallengeModel, scoringType) (@0x180a9c010), UI.LoadGame.
+                    // The event's DailyChallengeModel comes from the server; here
+                    // DailyChallengeModel.CreateDefaultEditorModel (every tower, no limits) with the
+                    // scenario's map, difficulty and mode.
+                    try
+                    {
+                        InGameData.CreateNewInstance();
+                        var dc = Il2CppAssets.Scripts.Models.ServerEvents.DailyChallengeModel.CreateDefaultEditorModel();
+                        dc.map = Sc.map;
+                        dc.difficulty = Sc.difficulty;
+                        dc.mode = Sc.mode;
+                        var bt = (Il2CppAssets.Scripts.Data.Boss.BossType)Enum.Parse(typeof(Il2CppAssets.Scripts.Data.Boss.BossType), Sc.boss, true);
+                        var setup = typeof(InGameData).GetMethod("SetupBoss");
+                        var ps = setup.GetParameters();
+                        LoggerInstance.Msg("SetupBoss(" + string.Join(", ", ps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+                        var args = new object[ps.Length];
+                        int bools = 0;
+                        for (int k = 0; k < ps.Length; k++)
+                        {
+                            var t = ps[k].ParameterType;
+                            if (t == typeof(string)) args[k] = "rrbtd6";
+                            else if (t == typeof(Il2CppAssets.Scripts.Data.Boss.BossType)) args[k] = bt;
+                            // (elite first, then ranked: BossGameData +0x14 / +0x15.)
+                            else if (t == typeof(bool)) args[k] = bools++ == 0 ? Sc.boss_elite : false;
+                            else if (t == dc.GetType()) args[k] = dc;
+                            else if (t.Name.Contains("Int32") || t.Name.Contains("StructArray")) args[k] = Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData.DefaultSpawnRounds;
+                            else if (t.IsEnum) args[k] = Enum.ToObject(t, 0);
+                            else args[k] = t.IsValueType ? Activator.CreateInstance(t) : null;
+                        }
+                        setup.Invoke(InGameData.Editable, args);
+                        var load = typeof(UI).GetMethod("LoadGame");
+                        var lps = load.GetParameters();
+                        LoggerInstance.Msg("LoadGame(" + string.Join(", ", lps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+                        var largs = new object[lps.Length];
+                        for (int k = 0; k < lps.Length; k++)
+                        {
+                            var t = lps[k].ParameterType;
+                            // (StartNewSinglePlayerGame passes 0, 0, 0, false, true, 0.)
+                            largs[k] = t == typeof(bool) ? (object)(k == 4) : (t.IsValueType ? Activator.CreateInstance(t) : null);
+                        }
+                        LoggerInstance.Msg($"boss game: {bt} elite {Sc.boss_elite} on {Sc.map} {Sc.difficulty} {Sc.mode}");
+                        load.Invoke(UI.instance, largs);
+                        phase = 1;
+                        wait = 0;
+                        break;
+                    }
+                    catch (Exception e) { Done("boss setup: " + e); return; }
+                }
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
-                if (!string.IsNullOrEmpty(Sc.boss))
-                {
-                    try
-                    {
-                        var bd = new Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData();
-                        bd.bossBloon = (Il2CppAssets.Scripts.Data.Boss.BossType)Enum.Parse(typeof(Il2CppAssets.Scripts.Data.Boss.BossType), Sc.boss, true);
-                        bd.bossEliteMode = Sc.boss_elite;
-                        bd.spawnRounds = Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData.DefaultSpawnRounds;
-                        d.bossData = bd;
-                        d.gameType = Il2CppAssets.Scripts.Models.GameType.BossBloon;
-                        LoggerInstance.Msg($"boss game: {bd.bossBloon} elite {bd.bossEliteMode}");
-                    }
-                    catch (Exception e) { LoggerInstance.Msg("boss setup: " + e); }
-                }
                 LoggerInstance.Msg("opening ModeSelectUI for " + Sc.map + " " + Sc.difficulty);
                 mm.OpenMenu("ModeSelectUI", null, false);
                 phase = 5;

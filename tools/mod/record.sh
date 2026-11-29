@@ -123,7 +123,20 @@ if [ "${RECORD_MONITOR:-second}" != primary ]; then
   MON_OLD=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$MONPS" move 2>/dev/null | tr -d '\r')
   [ -n "$MON_OLD" ] && echo "recording on the second screen (was: $MON_OLD)"
 fi
+# MelonLoader's console window stays hidden during the batch (RECORD_CONSOLE=show keeps it): its
+# Loader.cfg `hide_console`, put back afterwards (the recorder reads MelonLoader/Latest.log, not the
+# console).
+LCFG="$GAME/UserData/Loader.cfg"
+CON_OLD=""
+if [ "${RECORD_CONSOLE:-hide}" != show ] && [ -f "$LCFG" ]; then
+  CON_OLD=$(sed -n 's/^hide_console = \(true\|false\)\r\{0,1\}$/\1/p' "$LCFG" | head -1)
+  [ -n "$CON_OLD" ] && sed -i 's/^hide_console = \(true\|false\)/hide_console = true/' "$LCFG"
+fi
 restore_monitor() {
+  if [ -n "$CON_OLD" ]; then
+    sed -i "s/^hide_console = \(true\|false\)/hide_console = $CON_OLD/" "$LCFG"
+    CON_OLD=""
+  fi
   [ -n "$MON_OLD" ] || return 0
   powershell -NoProfile -ExecutionPolicy Bypass -File "$MONPS" restore "$MON_OLD" 2>/dev/null || true
   MON_OLD=""

@@ -118,7 +118,9 @@ reacts to towers being sold, and makes its pops worth 35%. It reaches into tower
 
 Each needs its own recording before it counts as matching, as towers do.
 
-## Recording a boss (2026-11-28, not working yet)
+## Recording a boss (2026-11-28, WORKS)
+
+Recorded: pending/boss/boss_bloonarius_dart_204 (Bloonarius tier 1 out for all 3600 frames; header `# boss Bloonarius 0 39,59,79,99,119 gameType BossBloon`). The recorder now calls InGameData.CreateNewInstance, SetupBoss with DailyChallengeModel.CreateDefaultEditorModel (map / difficulty / mode from the scenario) and UI.LoadGame(null, null, null, false, true) by reflection, then sets the round as usual. History of the first try below.
 
 SimRecorder's scenario keys `boss` (BossType name) and `boss_elite` set `InGameData.gameType = BossBloon`
 and a `BossGameData` (bossBloon, bossEliteMode, spawnRounds = DefaultSpawnRounds) before the mode screen,
