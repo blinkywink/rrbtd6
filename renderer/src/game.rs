@@ -4592,6 +4592,11 @@ pub struct Game {
     /// Helis removed this frame (tower id, last spot): still in the others'
     /// heliPositionsInRepulseRange until their next check.
     heli_ghosts: Vec<(u64, [f32; 2])>,
+    /// The drones' HeliGroupOffset idsOfHelisUsingOffset (tower ids, in tower order): Update
+    /// refills it only when a drone is added (needsUpdate), not when one goes (recording
+    /// etienne_l11_r60: the 7 slots made with the swarm at rt 401 stay after it dies; at rt 2254
+    /// drone 509 is back on slot 2's (12.99, 7.5)).
+    drone_offset_ids: Vec<u64>,
     /// Bloons that leaked this step (id, spot before its move, sim_elapsed, born, cseq): a homing
     /// projectile older than the bloon processes before it moves, so still sees it there.
     leaked_now: Vec<(u64, [f32; 2], u64, u64, u64)>,
@@ -7679,6 +7684,7 @@ impl Game {
             lt_shared: Default::default(),
             spirit_in: Default::default(),
             heli_ghosts: Vec::new(),
+            drone_offset_ids: Vec::new(),
             leaked_now: Vec::new(),
             exit_ticks: Vec::new(),
             copies_now: Default::default(),
@@ -11926,6 +11932,9 @@ impl Game {
         let r = self.tier(pi).map_or(0.0, |tr| tr.range);
         let rr = r * r;
         let d2 = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+        if env_flag!("DBGHELI") {
+            eprintln!("HELIF {} {} p {:?} parent {:?} r {} d {} inside {:?}", self.round_clock, t, p, pp, r, d2(p, pp).sqrt(), self.towers[t].air.as_ref().unwrap().pursuit_inside);
+        }
         if d2(p, pp) < rr {
             self.towers[t].air.as_mut().unwrap().pursuit_inside = Some(p);
             return p;
@@ -12424,6 +12433,14 @@ impl Game {
     /// first frame with a target turns it from where it was before moving, and FollowTouch has
     /// read the cursor before the first move).
     fn move_helis(&mut self) {
+        // (The Spawner runs before the towers in the process list: a drone's PursuitSetting sees
+        // this frame's emissions; recording etienne_l11_r60 rt 2263, the Last drone takes the Pink
+        // sent that frame. HYPOTHESIS P-DRONESPAWN.)
+        if !self.frame_spawns.is_empty() && !env_flag!("RRBTD6_NO_DRONESPAWN") && self.towers.iter().any(|t| t.sub.as_ref().is_some_and(|s| s.spec.drone.is_some())) {
+            for (k, path) in std::mem::take(&mut self.frame_spawns) {
+                self.emit_frame_spawn(k, path);
+            }
+        }
         let helis: Vec<(usize, [f32; 2])> = (0..self.towers.len())
             .filter(|&t| self.tier(t).and_then(|tr| tr.air.as_ref()).is_some_and(|a| a.heli.is_some()))
             .filter_map(|t| self.towers[t].air.as_ref().map(|a| (t, a.pos)))
@@ -12531,8 +12548,18 @@ impl Game {
             let group: Vec<usize> = (0..self.towers.len())
                 .filter(|&o| if is_drone { is_drone_o(self, o) && self.towers[o].air.is_some() } else { !is_drone_o(self, o) && self.towers[o].target == mode && self.towers[o].air.is_some() && self.tier(o).and_then(|tr| tr.air.as_ref()).is_some_and(|x| x.heli.is_some()) })
                 .collect();
-            let slot = group.iter().position(|&o| o == t).unwrap_or(0);
-            heli_group_offsets(group.len()).get(slot).copied().unwrap_or([0.0; 2])
+            if is_drone && !env_flag!("RRBTD6_NO_DRONEKEEP") {
+                // (P-DRONEKEEP: needsUpdate on a drone's creation only.)
+                if group.iter().any(|&o| !self.drone_offset_ids.contains(&self.towers[o].id)) {
+                    self.drone_offset_ids = group.iter().map(|&o| self.towers[o].id).collect();
+                }
+                let tid = self.towers[t].id;
+                let slot = self.drone_offset_ids.iter().position(|&x| x == tid).unwrap_or(0);
+                heli_group_offsets(self.drone_offset_ids.len()).get(slot).copied().unwrap_or([0.0; 2])
+            } else {
+                let slot = group.iter().position(|&o| o == t).unwrap_or(0);
+                heli_group_offsets(group.len()).get(slot).copied().unwrap_or([0.0; 2])
+            }
         } else {
             let tid = self.towers[t].id;
             match self.touch_group.iter().position(|&x| x == tid) {
@@ -15989,8 +16016,13 @@ impl Game {
     /// Abilities on the map grouped by name, in first-gained order, for the ability buttons.
     pub fn ability_groups(&self) -> Vec<AbilityGroup> {
         let mut out: Vec<AbilityGroup> = Vec::new();
+        // (Co-op: UnityToSimulation.GetAllAbilities takes the local player's towers only.)
+        let me = self.coop_wallets.as_ref().and(self.coop_view);
         for t in 0..self.towers.len() {
             let Some(tier) = self.tier(t) else { continue };
+            if me.is_some() && self.cash_owner(self.towers[t].id) != me {
+                continue;
+            }
             for a in &tier.abilities {
                 let left = self.towers[t].ability_cd.get(&a.name).copied().unwrap_or(0.0);
                 let frac = if a.cooldown > 0.0 { left / (a.cooldown * FPS) } else { 0.0 };
