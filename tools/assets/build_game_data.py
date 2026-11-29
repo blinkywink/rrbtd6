@@ -1511,7 +1511,9 @@ def main():
                                               # (Collide: with destroyProjectile, the shot Expires once
                                               # creationCount reaches count; recording churchill_l03_r20
                                               # rt 393, a shell gone with its third explosion.)
-                                              "destroy_at_count": bool(cf.get("destroyProjectile"))})
+                                              "destroy_at_count": bool(cf.get("destroyProjectile")),
+                                              # (Its model name: CPOEPMutator's targetCPOEPId.)
+                                              "cpoep_name": str(cf.get("_name") or "")})
         # CreateTowerModel / CreateTypedTowerModel (Engineer sentries): a sub-tower where it lands.
         subs = []
         for ct in pb.get("CreateTowerModel", []):
@@ -2486,6 +2488,13 @@ def main():
                     else:
                         out.setdefault("boosts", []).append({"frames": xf.get("lifespanFrames", 0), "damage": xf.get("damageIncrease", 0),
                                                              "proj_id": owners[0]})
+                # MutateCreateProjectileOnExhaustPierceOnAbilityModel (Armor Piercing Shells):
+                # its CPOEPMutator raises the count of the CreateProjectileOnExhaustPierceModel named
+                # targetCPOEPId by countIncrease for lifespanFrames (recording churchill_l05_r40 rt
+                # 809: a shell fired in the ability keeps flying after its third explosion).
+                if x["type"] == "MutateCreateProjectileOnExhaustPierceOnAbilityModel":
+                    out.setdefault("boosts", []).append({"frames": xf.get("lifespanFrames", 0),
+                                                         "cpoep": [xf.get("countIncrease", 0), xf.get("targetCPOEPId") or ""]})
                 if x["type"] == "MutateProjectileOnAbilityModel":
                     pbm = deref(xf.get("projectileBehaviorModel"))
                     out.setdefault("boosts", []).append({

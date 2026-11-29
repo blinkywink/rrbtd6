@@ -3779,6 +3779,8 @@ pub struct Buff {
     pub tag_mods: Vec<TagMod>,
     /// Ability boosts naming one projectile (`ProjBoost::proj_id`): (id, damage, tag modifiers).
     pub pid_boosts: Vec<(String, f32, Vec<TagMod>, Option<crate::data::Detonate>)>,
+    /// CPOEPMutators on the tower (ProjBoost::cpoep): (targetCPOEPId, countIncrease).
+    pub cpoep: Vec<(String, u32)>,
     /// An acid brew's DamageModifierForTag models (AddAcidicMixtureToProjectileMutator), which
     /// also go on the tower's DamageOverTime models and the projectiles of its effects (recording
     /// combo7_lotus rt 753: the Master Bomber's sticky ticks 3001 on a Zomg, its splash 601 on a
@@ -3806,7 +3808,7 @@ impl Buff {
             || self.pierce_x != 1.0 || self.sub_paragon.is_some() || self.pierce_add != 0.0 || self.pierce_pct.is_some() || self.speed_mult != 0.0
             || self.speed_add != 0.0 || self.ricochet.is_some() || self.camo || self.immune.is_some() || self.acid || self.cash_mult != 1.0
             || self.income_mult != 1.0 || self.cash_add != 0.0 || self.ability_cd_mult != 1.0 || self.unfilter || self.damage_add != 0.0
-            || !self.tag_mods.is_empty() || !self.pid_boosts.is_empty() || self.fan.is_some()
+            || !self.tag_mods.is_empty() || !self.pid_boosts.is_empty() || self.fan.is_some() || !self.cpoep.is_empty()
     }
 }
 
@@ -3845,6 +3847,7 @@ impl Default for Buff {
             damage_add: 0.0,
             tag_mods: Vec::new(),
             pid_boosts: Vec::new(),
+            cpoep: Vec::new(),
             acid_mods: Vec::new(),
             fan: None,
             te_cash: 0.0,
@@ -3977,7 +3980,7 @@ impl Buff {
     /// The projectile as fired under these buffs (None if unchanged). Damage-type support reaches
     /// sub-projectiles too (explosions); pierce and speed only the shot itself.
     fn projectile(&self, p: &Proj) -> Option<Proj> {
-        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() {
+        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() && self.cpoep.is_empty() {
             return None;
         }
         let mut q = p.clone();
@@ -4162,6 +4165,23 @@ impl Buff {
                 }
             }
             named(&mut q, id, *add, mods, det);
+        }
+        // CPOEPMutator: the CreateProjectileOnExhaustPierceModel named targetCPOEPId gets
+        // count + countIncrease (recording churchill_l05_r40 rt 809: a shell fired during Armor
+        // Piercing Shells keeps flying after its third explosion).
+        for (name, n) in &self.cpoep {
+            fn counted(p: &mut Proj, name: &str, n: u32) {
+                for c in &mut p.on_contact {
+                    if c.cpoep_name == name && c.gap > 0.0 {
+                        c.max_count = c.max_count.saturating_add(n);
+                    }
+                    counted(&mut c.projectile, name, n);
+                }
+                for e in &mut p.on_exhaust {
+                    counted(&mut e.projectile, name, n);
+                }
+            }
+            counted(&mut q, name, *n);
         }
         if !self.acid_mods.is_empty() {
             fn deep(p: &mut Proj, mods: &[TagMod]) {
@@ -6096,7 +6116,7 @@ macro_rules! collide_pass {
             if ring_out || nt_block {
                 dmg = 0.0;
             }
-            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} bloon {} {} hp {} dmg {}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg); }
+            if env_flag!("DBGDMG") { eprintln!("DBGDMG rt {} pid {} uid {} at {:?} bloon {} {} hp {} dmg {} bpos {:?} cell {:?}", $s.round_clock, $s.projectiles[$p].spec.pid, $s.projectiles[$p].uid, $s.projectiles[$p].pos, $s.bloons[i].id, $s.names[$s.bloons[i].kind], $s.bloons[i].hp, dmg, $s.bloons[i].pos, $s.bloons[i].cell_pos); }
             // CollideReducePierceForBloonState.Collide (collisionPass -1, before every pass-0
             // behaviour and the immune bounce): one synced draw per hit (recording sky_300 rt 28:
             // bolt 434 draws on Lead 427, then is destroyed by it).
@@ -16064,9 +16084,18 @@ impl Game {
     /// radius, a valid spot for it) moves there.
     pub fn activate_ability_at(&mut self, name: &str, p: [f32; 2]) -> bool {
         for t in 0..self.towers.len() {
-            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { continue };
+            if self.ability_at_tower(t, name, p) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One tower's point ability `name` at `p` (activate_ability_at's; co-op uses it per tower).
+    pub(crate) fn ability_at_tower(&mut self, t: usize, name: &str, p: [f32; 2]) -> bool {
+            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
             if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, &a) {
-                continue;
+                return false;
             }
             // Mega Mine: ApplyCustomInputData sets the location, then Activate (STAND-IN: any
             // point; the game wants water).
@@ -16077,17 +16106,17 @@ impl Game {
                 self.sound(&a.sounds, None);
                 return true;
             }
-            let Some(ds) = &a.darkshift else { continue };
+            let Some(ds) = &a.darkshift else { return false };
             let from = self.towers[t].pos;
             if ds.restrict && (p[0] - from[0]).hypot(p[1] - from[1]) > ds.radius {
-                continue;
+                return false;
             }
             // Checked as if the tower weren't standing where it is now.
             self.towers[t].pos = [f32::MAX, f32::MAX];
             let ok = self.can_place(self.towers[t].def, p);
             self.towers[t].pos = from;
             if !ok {
-                continue;
+                return false;
             }
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
             if ds.delay > 0 {
@@ -16101,7 +16130,6 @@ impl Game {
             }
             self.sound(&a.sounds, None);
             return true;
-        }
         false
     }
 
@@ -16165,10 +16193,20 @@ impl Game {
             return false;
         }
         for t in 0..self.towers.len() {
-            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { continue };
-            let Some(oc) = &a.overclock else { continue };
+            if self.ability_tower_on(t, name, target) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One tower's tower-targeted ability `name` on `target` (activate_ability_on's, past
+    /// tap_target_valid; co-op uses it per tower).
+    pub(crate) fn ability_tower_on(&mut self, t: usize, name: &str, target: usize) -> bool {
+            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
+            let Some(oc) = &a.overclock else { return false };
             if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, &a) {
-                continue;
+                return false;
             }
             *self.towers[t].ability_round.entry(name.to_string()).or_insert(0) += 1;
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
@@ -16204,7 +16242,6 @@ impl Game {
             }
             self.sound(&a.sounds, None);
             return true;
-        }
         false
     }
 
@@ -16308,12 +16345,21 @@ impl Game {
 
     pub fn activate_ability(&mut self, name: &str) -> bool {
         for t in 0..self.towers.len() {
-            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { continue };
+            if self.ability_on_tower_plain(t, name) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One tower's ability `name` (activate_ability's check and use; co-op uses it per tower).
+    pub(crate) fn ability_on_tower_plain(&mut self, t: usize, name: &str) -> bool {
+            let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
             if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 {
-                continue;
+                return false;
             }
             if !a.between_rounds && !self.rounds_active() {
-                continue;
+                return false;
             }
             // (Ability.IsReady, VERIFIED-DISASM @0xdf9e80: Simulation.AreRoundsActive, so any time
             // in sandbox or while bloons are out; the clone's round_active alone left sandbox
@@ -16323,22 +16369,21 @@ impl Game {
             // Activate(true) on both abilities drops only Supply Drop's crate). HYPOTHESIS
             // P-TOGGLE: the toggle stays as it started (switching it isn't modelled).
             if a.toggled_off || !self.leap_can_use(t, &a) {
-                continue;
+                return false;
             }
             // IsReady: at most maxActivationsPerRound a round; Activate counts it.
             if a.per_round > 0 && self.towers[t].ability_round.get(name).copied().unwrap_or(0) as i32 >= a.per_round {
-                continue;
+                return false;
             }
             // IsReady: not while it's active (recording spike_050: Activate(true) at 120 does
             // nothing, the storm from 2 still going).
             if self.ability_active(t, &a) {
-                continue;
+                return false;
             }
             *self.towers[t].ability_round.entry(name.to_string()).or_insert(0) += 1;
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
             self.use_ability(t, &a);
             return true;
-        }
         false
     }
 
@@ -16760,7 +16805,7 @@ impl Game {
                 for k in 0..self.towers.len() {
                     let child = self.towers[k].sub.as_ref().is_some_and(|s| s.parent == pid && !s.spec.no_parent_mutators);
                     if k == o || child {
-                        let boost = crate::data::ProjBoost { frames: life, immune: None, damage: bh.damage, tag_mods: Vec::new(), radius_mult: 1.0, adora_mult: 1.0, pierce_mult: 1.0, proj_id: None, detonate: None };
+                        let boost = crate::data::ProjBoost { frames: life, immune: None, damage: bh.damage, tag_mods: Vec::new(), radius_mult: 1.0, adora_mult: 1.0, pierce_mult: 1.0, proj_id: None, detonate: None, cpoep: None };
                         self.towers[k].boosts.push((boost, life));
                         self.towers[k].biohacked = self.towers[k].biohacked.max(hacked);
                     }
@@ -19200,6 +19245,10 @@ impl Game {
                 // without its doubled bolt speed.)
                 for (pb, left) in &self.towers[t].boosts {
                     if *left <= 1.0 {
+                        continue;
+                    }
+                    if let Some((n, name)) = &pb.cpoep {
+                        b.cpoep.push((name.clone(), *n));
                         continue;
                     }
                     if let Some(id) = &pb.proj_id {

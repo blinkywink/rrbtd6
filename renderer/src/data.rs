@@ -1745,6 +1745,10 @@ pub struct ProjBoost {
     /// Its projectileBehaviorModel when a DetonateEffectModel (Silas's Frostbite).
     #[serde(default)]
     pub detonate: Option<Detonate>,
+    /// MutateCreateProjectileOnExhaustPierceOnAbilityModel (Armor Piercing Shells): (countIncrease,
+    /// targetCPOEPId), the CPOEPMutator raising that CreateProjectileOnExhaustPierceModel's count.
+    #[serde(default)]
+    pub cpoep: Option<(u32, String)>,
 }
 
 /// DetonateEffectModel (DetonateEffect.Collide, VERIFIED-DECOMP @0x180cb8d70): on a bloon with a
@@ -2261,6 +2265,9 @@ pub struct Contact {
     /// have been made (Collide @0x180ca4050).
     #[serde(default)]
     pub destroy_at_count: bool,
+    /// The CreateProjectileOnExhaustPierceModel's name (a CPOEPMutator's targetCPOEPId).
+    #[serde(default)]
+    pub cpoep_name: String,
     /// Runs after the hit's damage (a later collisionPass than the DamageModel, or after it in
     /// the same pass): made where the shot is when that destroyed the bloon.
     #[serde(default)]

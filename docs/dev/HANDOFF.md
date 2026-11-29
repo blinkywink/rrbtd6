@@ -309,6 +309,19 @@ TOWERS.md has the longer per-tower notes.
   in its list (near [35, 2, 33]); 676 / 704 exact. DBGHELI prints HELI / HELIT / HELIR lines.
 - OPEN etienne_l10 rt 1720 (positions), etienne_l20 rt 1308 (positions) / 1481 (bloons).
 
+### CHURCHILL levels (pending/hero_levels, 2026-11-29)
+- 11/17 exact. FIXED l05 / l06: Armor Piercing Shells' MutateCreateProjectileOnExhaustPierceOnAbility
+  (countIncrease 2 on CreateProjectileOnExhaustPierceModel_MainProjectileCPOEP for 600 frames) is now
+  exported (boost `cpoep`, contact `cpoep_name`) and raises max_count on shells fired while it runs
+  (rt 809: a shell keeps flying after its third explosion).
+- OPEN l11 rt 1525 (l12 rt 1665, l13 rt 1519 look alike): Explosion 5149 (the game's, born 1518)
+  on its last frame (X expire in block 1524) re-collides only with bloons it already hit; it doesn't
+  meet Zebra 4506's three Green copies (M copy in block 1523, made by a MachineGun pop) though they
+  are within 18 + 8. The clone's Explosion (uid 250) pops them. Tried: leaving bloons on their first
+  move (newer than the projectile) out of its candidates - l11 unchanged, l12 / l13 worse; reverted.
+  Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
+- OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
+
 ### ADORA homing and leaks (2026-11-28)
 - The process list runs in creation order, so a bloon made after an AdoraTrackTarget projectile
   moves (and leaks) after its Process: the projectile still turns for it, at the bloon's spot
