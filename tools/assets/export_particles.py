@@ -1067,13 +1067,19 @@ def _sample_clip(clip, clip_obj, out_tex):
                         fl.append(None)
                 frames[path] = fl
     generic = any(k[1] in (5, 6) for k in tracks)
+    # Clip.pose's {path: {attr: values}} layout once (a path's attrs in first-seen order, the last
+    # entry's channels winning), its track lists made in that order; then each frame's values are
+    # computed once and copied straight in (as pose() + values() did, without the dicts).
+    layout = {}
+    for path, attribute, ci, w in clip.pose_layout:
+        layout.setdefault(path, {})[attribute] = (ci, w)
+    order = [(tracks.setdefault((ph, a), []), ci, w) for ph, attrs in layout.items() for a, (ci, w) in attrs.items()]
     for f in range(n + 1):
         t = clip.start + f / 60
-        for ph, attrs in clip.pose(t).items():
-            for a, val in attrs.items():
-                tracks.setdefault((ph, a), []).append([float(x) for x in val])
+        vals = clip.values(t)
+        for lst, ci, w in order:
+            lst.append([float(x) for x in vals[ci:ci + w]])
         if generic:
-            vals = clip.values(t)
             for path, attr, tid, pptr, ci, w in clip.generic_layout:
                 if tid == 1 and attr == M_ISACTIVE:
                     tracks[(path, 5)].append([1.0 if vals[ci] > 0.5 else 0.0])
