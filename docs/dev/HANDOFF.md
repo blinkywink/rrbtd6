@@ -339,6 +339,22 @@ TOWERS.md has the longer per-tower notes.
   near (-0.4, -41) at other times). AT 392 1 at 3480 / 3481 is Green 1720 (valid 0). Next: what
   GetVisibleTargets returns for this attack then (its range from Corvus at (0, 0), the shared
   grid, framesBeforeRetarget 0), or whether the Haunt projectile's bloon isn't the attack's target.
+  (2026-11-29) Every cast in pending/hero_rerec/corvus_l07_r40 (Corvus at (0, 0), Spirit 547; data: Haunt
+  is Strong, range 50, not MOABs; BloonModel +0xac is danger: Black / White 6, Zebra / Lead 7):
+    cast  haunted        from Corvus  from Spirit  SM target  AT 392 1 (held)
+    1959  570 Green      52.7         10.0         570        -1
+    2139  654 Black      27.0         17.2         -1         0
+    2319  770 Black      51.0         51.8         729        923
+    2521  941 Black      43.5         90.5         770        770
+    2821  1196 Black     38.8         132.0        941        941
+    3481  1306 Black     44.3         35.6         1237       1720
+  Strong within 50 of Corvus explains 2139 / 2521 / 2821 (the haunted one is among the best); 3481 fits
+  Strong within 50 of the SPIRIT (only Blacks 1306 / 1289 / 1281 / 1340 there, 1306 picked; from
+  Corvus the Zebras 1637 / 1645 would win); 1959 is the Spirit's own target; 1959 and 2319 are just
+  past 50 from Corvus at the frame before. So the cast's target isn't one plain search: check
+  LimitByHauntSpell / the Haunt weapon's emission for a target source other than the Attack (the
+  Spirit's target when it has one? a search from the Spirit otherwise?), with the bloons' spots at
+  the cast's own process time (not the frame before).
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
