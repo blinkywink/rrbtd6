@@ -35,13 +35,24 @@ def slots(meta):
                 yield texture, "file"
 
 
+_resolved = {}
+
+
 def texture_path(root, directory, name):
+    # Cached by the lexical path: rglob doesn't enter linked folders, so a ".." in a name only
+    # cancels a real folder and every spelling of one lexical path resolves alike (a reference to a
+    # shared texture from thousands of models resolves once).
+    key = (root, os.path.normpath(os.path.join(directory, name)))
+    hit = _resolved.get(key)
+    if hit is not None:
+        return hit
     path = directory / name
     if path.is_symlink():
         raise ValueError("refusing linked texture")
     resolved = path.resolve()
     if not resolved.is_relative_to(root):
         raise ValueError("texture path leaves model directory")
+    _resolved[key] = resolved
     return resolved
 
 
