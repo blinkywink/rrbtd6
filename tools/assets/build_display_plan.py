@@ -238,6 +238,7 @@ def projectiles(proj, depth=0):
 
 
 os.makedirs("local_extracted/display_plans", exist_ok=True)
+GAME_TIERS = None
 for tower in TOWERS:
     plan = {"towers": {}, "projectiles": {}}
     missing, unknown = [], set()
@@ -375,7 +376,9 @@ for tower in TOWERS:
     # the catalog's prefab name, preferring the tower's own folder.
     game_json = "local_extracted/game/game.json"
     if os.path.exists(game_json):
-        tt = (json.load(open(game_json, encoding="utf-8")).get("tower_tiers") or {}).get(tower)
+        if GAME_TIERS is None:  # 40 MB: parsed once, not once per tower
+            GAME_TIERS = json.load(open(game_json, encoding="utf-8")).get("tower_tiers") or {}
+        tt = GAME_TIERS.get(tower)
         found = set()
 
         def walk_disp(o):
