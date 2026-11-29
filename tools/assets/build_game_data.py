@@ -532,7 +532,9 @@ def main():
             flt = deref(sf.get("filter"))
             n0 = len(effects)
             for d in items(sf.get("behaviors")):
-                if d and d["type"] == "DamageOverTimeModel":
+                # (DamageOverTimeForTagModel: the same ticks, only on bloons with its tag; Gwen's
+                # Cocktail of Fire MoabDot, 5 a second on MOAB-class: recording gwen_l15_r60.)
+                if d and d["type"] in ("DamageOverTimeModel", "DamageOverTimeForTagModel"):
                     df = d["f"]
                     effects.append({"kind": "dot", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
                                     "layers": sf.get("layers", 1), "damage": df["damage"], "interval": df["interval"],
@@ -554,7 +556,8 @@ def main():
                                     # FilterWithTag.FilterBloon (VERIFIED-DISASM @0xc5fbc0): the
                                     # tag (moabTag: MOAB-class) passes, or with inclusive fails.
                                     "tags": ([("!" if flt["f"].get("inclusive") else "") + ("Moabs" if flt["f"].get("moabTag") else flt["f"].get("tag"))]
-                                             if flt and flt["type"] == "FilterWithTagModel" and (flt["f"].get("moabTag") or flt["f"].get("tag")) else []),
+                                             if flt and flt["type"] == "FilterWithTagModel" and (flt["f"].get("moabTag") or flt["f"].get("tag"))
+                                             else [df["tag"]] if d["type"] == "DamageOverTimeForTagModel" and df.get("tag") else []),
                                     # BehaviorMutator.dontRemoveOnBloonDegrade: kept when a MOAB-class
                                     # bloon pops (Bloon.RemoveAllMutators).
                                     "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})

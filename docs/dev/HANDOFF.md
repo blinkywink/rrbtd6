@@ -346,6 +346,11 @@ TOWERS.md has the longer per-tower notes.
   Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
 - OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
 
+### GERALDO / GWEN levels (pending/hero_levels, 2026-11-29)
+- Geraldo 17/17 exact on the first compare. Gwen 14/14: FIXED l15, DamageOverTimeForTagModel (her
+  Cocktail of Fire's GwendolinCocktailMoabDot, 5 a second on MOAB-class) is now exported as a dot
+  with its tag (it was a plain mark: the BFB at rt 1207 had 64 health left in the clone, 4 in the game).
+
 ### EZILI levels (pending/hero_levels, 2026-11-29)
 - l01-l09, l11-l18 exact. FIXED (HYPOTHESIS P-PIERCEALL): PierceSupport's mutator reaches every
   ProjectileModel of the tower, sub-projectiles too, as SubCommanderSupport's does: Sacrificial
