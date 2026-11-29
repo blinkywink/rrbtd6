@@ -1709,6 +1709,8 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 front.coop_send(rrbtd6_coop::Command::Loaded(runtime.replica.digest(&game)));
                 coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=false;acc=0.0;
+                // Each match: the names go again (the HUD, with the others' names, is new).
+                monkey_names_sent=false;
             }
             // Behind the loading screen, load what the first seconds of play would otherwise load
             // on the fly (a hitch as the map appears): every tower's base model, each shop tower's
