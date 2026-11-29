@@ -1,13 +1,16 @@
-# rusttd6.com: room codes and join links
+# Room code service (Cloudflare Worker)
 
-A Cloudflare Worker (`src/worker.js`) with a D1 database. It does two things:
+A Cloudflare Worker (`src/worker.js`) with a D1 database, at its own free address
+(`https://rusttd6-rooms.<your account>.workers.dev`). The website stays on GitHub Pages.
 
 - **Short room codes.** A host's game lists its room's invite here and gets an 8-character code,
   shown in the lobby as `K7QP-M3XD`. Friends type the code, and their game looks up the invite.
-- **Join links.** `https://rusttd6.com/join/K7QPM3XD` shows a page that opens RustTD6
-  (`rrbtd6://join/K7QPM3XD`) straight into the room. The lobby's Copy Link button copies this link.
+- **Join links** (`https://rusttd6.com/join/K7QPM3XD`) are pages on the GitHub Pages site
+  (`website/public/join.js`). The page opens RustTD6 (`rrbtd6://join/K7QPM3XD`) into the room. The
+  lobby's Copy Link button copies this link. The Worker has the same page as a spare.
 
-Without the Worker, games still work: rooms show the long invite instead, and pasting it still works.
+Until the Worker is set up and its address is in `SERVICE` in `coop/src/codes.rs`, rooms show the
+long invite, and pasting it still works.
 
 ## Security
 
@@ -31,36 +34,29 @@ Without the Worker, games still work: rooms show the long invite instead, and pa
 
 ## What you do on Cloudflare (one time)
 
-You need the `rusttd6.com` domain in your Cloudflare account, and Node.js on your computer. For a
-different domain, change `rusttd6.com` in `wrangler.toml` and `SITE` in `coop/src/codes.rs`.
+Nothing about the website or the domain changes: rusttd6.com stays on GitHub. You need a free
+Cloudflare account and Node.js. Run these in a terminal in this folder (`web/rooms`):
 
-1. **Add the domain to Cloudflare.**
-   - Dashboard → **Add a domain** → `rusttd6.com` → Free plan.
-   - At your registrar, set the domain's nameservers to the two that Cloudflare shows.
-   - Skip this step if you bought the domain through Cloudflare.
-   - Wait until the domain shows **Active**.
-2. **Log in from a terminal** in this folder (`web/rooms`). A browser opens; allow it.
+1. **Log in.** A browser opens; allow it.
    ```
    npx wrangler login
    ```
-3. **Create the database.**
+2. **Create the database.**
    ```
    npx wrangler d1 create rusttd6-rooms
    ```
    It prints a `database_id`. Paste it into `wrangler.toml` in place of
    `PASTE_THE_DATABASE_ID_HERE`.
-4. **Create the table.**
+3. **Create the table.**
    ```
    npx wrangler d1 execute rusttd6-rooms --remote --file schema.sql
    ```
-5. **Deploy.**
+4. **Deploy.**
    ```
    npx wrangler deploy
    ```
-   This also sets up `rusttd6.com` to point at the Worker, and the hourly cleanup.
-6. **Check it.** Each of these should show a page or a 404 reply, not an error:
-   - Open `https://rusttd6.com/join/ABCD2345`: a "Join a RustTD6 room" page.
-   - Open `https://rusttd6.com/api/rooms/ABCD2345`: `{"error":"not found"}`.
+   It prints the Worker's address, `https://rusttd6-rooms.<something>.workers.dev`. That address
+   goes in `SERVICE` in `coop/src/codes.rs`, and the next build has room codes.
 
 To update the Worker later, run `npx wrangler deploy` again.
 

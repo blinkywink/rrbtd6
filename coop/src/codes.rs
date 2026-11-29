@@ -1,6 +1,6 @@
-//! Short room codes and links (rusttd6.com/join/<code>): the host lists its invite with the room
-//! code service (the Cloudflare Worker in web/rooms) and gets a short code; joining by code looks
-//! the invite up there. The invite stays the secret that lets players in: a code only stands in for
+//! Short room codes and links (rusttd6.com/join/<code>, a page of the GitHub Pages site): the host
+//! lists its invite with the room code service (the Cloudflare Worker in web/rooms, at its own
+//! workers.dev address) and gets a short code; joining by code looks the invite up there. The invite stays the secret that lets players in: a code only stands in for
 //! it while the room waits for players. Codes expire on their own and are taken down when the match
 //! starts or the room closes. Without the service (offline, or not set up) rooms show the long code.
 use std::{sync::Arc,time::Duration};
@@ -8,14 +8,19 @@ use std::{sync::Arc,time::Duration};
 /// Characters a code is made of: no 0/O, 1/I lookalikes.
 const ALPHABET:&[u8]=b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 pub const CODE_LEN:usize=8;
+/// The website, whose /join/<code> page opens the game into a room (website/public/join.js).
 const SITE:&str="https://rusttd6.com";
+/// The room code service's address (web/rooms, once deployed); empty: rooms show the long invite.
+const SERVICE:&str="";
 
 /// The room code service (RRBTD6_ROOM_SERVICE overrides it for testing, https or a local address).
-pub fn service()->String{
+pub fn service()->Option<String>{
     std::env::var("RRBTD6_ROOM_SERVICE").ok()
         .filter(|s|s.starts_with("https://")||s.starts_with("http://127.0.0.1:")||s.starts_with("http://localhost:"))
-        .map(|s|s.trim_end_matches('/').to_owned()).unwrap_or_else(||SITE.into())
+        .or_else(||(!SERVICE.is_empty()).then(||SERVICE.to_owned()))
+        .map(|s|s.trim_end_matches('/').to_owned())
 }
+fn api()->Result<String,String>{service().ok_or_else(||"Room codes aren't available yet. Paste the host's full invite code instead.".to_owned())}
 /// A typed or linked room code, normalized (case, spaces and dashes don't matter), if it is one.
 pub fn normalize(text:&str)->Option<String>{
     let t=text.trim();
@@ -26,7 +31,7 @@ pub fn normalize(text:&str)->Option<String>{
 /// A code as shown: two groups of four.
 pub fn display(code:&str)->String{if code.len()==CODE_LEN{format!("{}-{}",&code[..4],&code[4..])}else{code.to_owned()}}
 /// The link that opens the game into the room (through the site's join page).
-pub fn link(code:&str)->String{format!("{}/join/{code}",service())}
+pub fn link(code:&str)->String{format!("{SITE}/join/{code}")}
 
 fn client()->Result<reqwest::Client,String>{
     let roots=rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -47,7 +52,7 @@ pub(crate) struct Listing{pub code:String,secret:String}
 /// Lists a room's invite for a short code.
 pub(crate) async fn list(invite:&str)->Result<Listing,String>{
     let body=serde_json::to_vec(&serde_json::json!({"invite":invite})).map_err(|e|e.to_string())?;
-    let response=client()?.post(format!("{}/api/rooms",service())).header("content-type","application/json").body(body)
+    let response=client()?.post(format!("{}/api/rooms",api()?)).header("content-type","application/json").body(body)
         .send().await.map_err(|_|"The room code service couldn't be reached".to_owned())?;
     if !response.status().is_success(){return Err(format!("The room code service refused the room ({})",response.status().as_u16()));}
     let v=json(response).await?;
@@ -57,7 +62,7 @@ pub(crate) async fn list(invite:&str)->Result<Listing,String>{
 }
 /// The invite a room code stands for.
 pub(crate) async fn lookup(code:&str)->Result<String,String>{
-    let response=client()?.get(format!("{}/api/rooms/{code}",service())).send().await
+    let response=client()?.get(format!("{}/api/rooms/{code}",api()?)).send().await
         .map_err(|_|"The room code service couldn't be reached. Paste the host's full invite code instead.".to_owned())?;
     match response.status().as_u16(){
         200=>{},
@@ -70,8 +75,8 @@ pub(crate) async fn lookup(code:&str)->Result<String,String>{
 }
 /// Takes a listed room down (the match started, or the room closed).
 pub(crate) async fn unlist(listing:&Listing){
-    if let Ok(c)=client(){
-        let _=tokio::time::timeout(Duration::from_secs(4),c.delete(format!("{}/api/rooms/{}",service(),listing.code)).bearer_auth(&listing.secret).send()).await;
+    if let (Ok(c),Ok(api))=(client(),api()){
+        let _=tokio::time::timeout(Duration::from_secs(4),c.delete(format!("{api}/api/rooms/{}",listing.code)).bearer_auth(&listing.secret).send()).await;
     }
 }
 

@@ -2,9 +2,9 @@
 name = "rusttd6-rooms"
 main = "src/worker.js"
 compatibility_date = "2025-09-01"
-workers_dev = false
-# The whole rusttd6.com site (Cloudflare makes its DNS record).
-routes = [{ pattern = "rusttd6.com", custom_domain = true }]
+# Its own free address (https://rusttd6-rooms.<your account>.workers.dev): the website stays on
+# GitHub Pages, which serves the rusttd6.com/join/<code> pages (website/public/join.js).
+workers_dev = true
 
 [[d1_databases]]
 binding = "DB"
