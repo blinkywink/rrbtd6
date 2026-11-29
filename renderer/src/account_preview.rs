@@ -363,6 +363,31 @@ pub fn bind_map_mode(node:&mut Node,path:&str,id:&str,coop:bool)->Option<u8> {
     Some(level)
 }
 
+/// The co-op lobby's map pane (MapInfoPane.ShowMedals): this player's co-op medals on map `id`,
+/// and its background regular, gold (every medal) or black (every medal with black CHIMPS).
+pub fn bind_lobby_medals(node:&mut Node,pane:&str,id:&str){
+    let Some(state)=PREVIEW.get().and_then(|p|p.try_lock().ok()) else{return};
+    let Some(data)=state.data.as_ref() else{return};
+    let map=&data["profile"]["mapInfo"]["maps"][id]["difficult"];
+    node.set_active(&format!("{pane}/MedalContainer"),true);
+    for difficulty in ["Easy","Medium","Hard"] {
+        if let Some(row)=node.find_mut(&format!("{pane}/MedalContainer/CoopMedals/{difficulty}")) {
+            row.active=true;
+            for medal in &mut row.children {
+                let mode=if medal.name=="SpecialClicks" {"Clicks"}else{&medal.name};
+                let packed=map[difficulty]["coopModes"][mode].as_u64().unwrap_or(0);
+                let completed=((packed>>20)&65535)+((packed>>36)&65535)>0;
+                medal.active=completed && match medal.name.as_str(){"Clicks"=>packed&8==0,"SpecialClicks"=>packed&8!=0,_=>true};
+            }
+        }
+    }
+    let border=map_border(map,"coopModes");
+    let (all,black)=(matches!(border,"MainBGPanelYellow"|"MainBgPanelHematite"),border=="MainBgPanelHematite");
+    node.set_active(&format!("{pane}/RegularBackground"),!all);
+    node.set_active(&format!("{pane}/ChimpsGlintsFxGold"),all&&!black);
+    node.set_active(&format!("{pane}/ChimpsSparklesFxHematite"),all&&black);
+}
+
 // MapButton's five native background assets; completion is cumulative by difficulty.
 fn map_border(map:&serde_json::Value,mode_key:&str)->&'static str {
     let won=|difficulty:&str,mode:&str| {

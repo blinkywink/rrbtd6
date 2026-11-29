@@ -39,14 +39,14 @@ fn update_through_launcher(){
 impl Lobby{
     pub fn new(node:&mut Node)->Self{
         node.hide_named(&["LoadingObject","DebugStartGame","DebugReadyPanel","CoopLobbyReconnectingPanel","BossSelectPanel","BossChallengeMapSelect","Jewel","HeroIconChangeFx","CopyCodeTick","GoldenBloon","MonkeyTeams","CollectionEventIcon","ChimpsGlintsFxGold","ChimpsSparklesFxHematite"]);
-        for path in ["BgPanel/BossMatchUI","BgPanel/Code","BgPanel/StandardMatchUI/Rewards","SelectionButton/PublicButton","Hotkeys","BgPanel/TopRightButtonGroup/BossSelectButton","BgPanel/TopRightButtonGroup/ChallengeRules","BgPanel/MapGroup/MapInfoPane/MedalContainer","BgPanel/MapGroup/MapInfoPane/BronzeBg","BgPanel/MapGroup/MapInfoPane/SilverBg","BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"]{node.set_active(&format!("{BASE}/{path}"),false);}
+        for path in ["BgPanel/BossMatchUI","BgPanel/Code","SelectionButton/PublicButton","Hotkeys","BgPanel/TopRightButtonGroup/BossSelectButton","BgPanel/TopRightButtonGroup/ChallengeRules","BgPanel/MapGroup/MapInfoPane/BronzeBg","BgPanel/MapGroup/MapInfoPane/SilverBg"]{node.set_active(&format!("{BASE}/{path}"),false);}
         node.set_active(&format!("{BASE}/BgPanel/StandardMatchUI"),true);
+        // The game type dropdown: Standard only (no boss or ranked games here), so not interactable
+        // (UpdateButtonStates: two or more valid types); its caption GetCoopGameTypeLocKey's.
         node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"),"Standard");
+        node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),false);
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
-        if let Some(label)=node.find_mut(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text")){
-            label.rt.amin=vec2(0.5,0.5);label.rt.amax=label.rt.amin;label.rt.size=vec2(1850.0,162.0);label.rt.pos=vec2(-340.0,7.0);
-        }
         let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<2);
         lobby.refresh(node);lobby

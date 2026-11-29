@@ -217,8 +217,11 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     shares a public profile (`Command::PublicProfile`, at most 24 KB, relayed by the host to
     everyone and to later joiners; tested by the room relay test). Their profile shows the Others
     group and their public stats only. Back returns to the lobby.
+  - Rewards: the Monkey Money a co-op win pays (SetMap / SetGameMode -> LootPanel.Bind
+    (GetVictoryLoot)). The game type dropdown is shown, not interactable, with only Standard
+    (UpdateButtonStates). The map pane shows this player's co-op medals for the map, on a gold or
+    black background once all are earned (MapInfoPane.ShowMedals).
 - To do:
-  - Difficulty and mode dropdowns, game type dropdown, Public button, rewards: as the prefab's own
-    dropdowns and UpdateButtonStates.
+  - Public button (public matchmaking: not in RustTD6).
   - Slot open/close buttons, invite, loading wheel states.
 

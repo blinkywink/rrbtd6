@@ -281,6 +281,9 @@ pub struct FrontEnd {
     /// A profile opened from the co-op lobby (None: this player's own): shown on the next frame,
     /// and Back returns to the lobby.
     lobby_profile:Option<Option<serde_json::Value>>,from_lobby:bool,drop_profile:bool,
+    /// The lobby's Rewards (GetVictoryLoot: the Monkey Money a co-op win pays) for its map,
+    /// difficulty and mode.
+    lobby_reward:Option<((String,u8,u8),Option<u64>)>,
     mod_ui_dirty:bool,custom_modes:Vec<String>,custom_mode:usize,
     settings: Option<Node>,
     /// Where the settings screen goes back to.
@@ -676,7 +679,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1403,7 +1406,22 @@ impl Hud {
                     if page==MenuPage::Profile && m.clicked("Canvas/PlayerStatsScreen/Stats/Own/SettingsBtn") {self.account_ui.open(&fe.root);}
                     if page==MenuPage::CoopLobby {
                         let base="Canvas/CoopLobbyScreen/BgPanel/MapGroup/MapInfoPane";
+                        // Rewards (CoopLobbyScreen.SetMap / SetGameMode -> LootPanel.Bind(GetVictoryLoot)):
+                        // the Monkey Money a co-op win pays on this map, difficulty and mode.
+                        if let (Some((entry,_)),Some(room))=(fe.list.get(fe.map),&fe.net.room){
+                            let key=(entry.id.clone(),room.settings.difficulty,room.settings.mode);
+                            if fe.lobby_reward.as_ref().is_none_or(|(k,_)|*k!=key){
+                                let reward=room.settings.custom_mode.is_none().then(||coop_menu::mode_name(room.settings.difficulty,room.settings.mode)).flatten()
+                                    .map(|mode:String|crate::local_profile::money_reward(&crate::local_profile::get(&fe.root),&crate::local_profile::map_id(&fe.root,&entry.id),&mode,true,entry.difficulty));
+                                fe.lobby_reward=Some((key,reward));
+                            }
+                        }
+                        let rewards="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/Rewards";
+                        let reward=fe.lobby_reward.as_ref().and_then(|(_,r)|*r);
+                        m.set_active(rewards,reward.is_some());
+                        if let Some(reward)=reward{m.set_text(&format!("{rewards}/LootPanel/BaseLootItem (1)/Description"),&reward.to_string());}
                         if let Some((entry,_))=fe.list.get(fe.map){
+                            account_preview::bind_lobby_medals(m,base,&entry.id);
                             m.set_sprite(&format!("{base}/MapMask/MapImage"),entry.sprite.as_deref());
                             m.set_text(&format!("{base}/MapName"),&loc.get(&entry.id).cloned().unwrap_or_else(||crate::spaced(&entry.id)));
                         }
