@@ -414,6 +414,13 @@ TOWERS.md has the longer per-tower notes.
   858 / 1113. Dropping ggrid.visits for lines changes nothing (here, l15, alpinerun, ascent,
   anotherbrick), so it's not the bucket walk: check whether the clone's 858 / 1113 are where the
   game's are at the line's frame (Adora's bolts 1588-1612 hit that area the same frame).
+- Batch status (47 of 68 compared): exact Benjamin (2/4), Churchill (2/3), DanD (3/4), Ezili 4/4,
+  Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 2/2. Corvus: the Haunt
+  lead; Etienne: drone drift; Adora: lines.
+- OPEN map_peninsula_psi rt 2802 (map_patspond_psi rt 2861 likely the same): Psi's
+  DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
+  never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
+  2903 0 from 2801): the copy takes over the psychic hold. The clone's copy walks on.
 
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
