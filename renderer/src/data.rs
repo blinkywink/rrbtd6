@@ -2616,6 +2616,12 @@ pub struct Proj {
     /// ClearHitBloonsModel.interval: the hit list is forgotten every this many seconds.
     #[serde(default)]
     pub clear_hits: Option<f32>,
+    /// DestroyWhenCollidingWithModel.collisionCount (DanDMonke's net trap): it goes (as pierce
+    /// running out) once its hit list, which ClearHitBloons empties, holds this many bloons
+    /// (recording dand_l04_r20 rt 145: Black 499 re-hit every 6 frames from 64, the trap goes
+    /// when a fourth bloon joins three in one window). 0: none.
+    #[serde(default)]
+    pub destroy_count: u32,
     /// ClearHitBloonsWhenNoLongerCollidingModel: forgets bloons that stop touching it.
     #[serde(default)]
     pub clear_off: bool,

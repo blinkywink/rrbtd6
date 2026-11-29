@@ -1454,7 +1454,8 @@ def main():
             for ce in pb.get("DestroyWhenCollidingWithModel", []):
                 cf = ce["f"]
                 if cf.get("collisionCount"):
-                    out["pierce"] = min(out.get("pierce") or cf["collisionCount"], cf["collisionCount"])
+                    # (Counts the bloons in its hit list, not hits: recording dand_l04_r20 rt 145.)
+                    out["destroy_count"] = int(cf["collisionCount"])
                 if deref(cf.get("subProjectile")):
                     out["on_exhaust"] += [{"projectile": projectile(deref(cf["subProjectile"]), depth + 1),
                                            "emission": emission(deref(cf.get("projectileEmission"))),

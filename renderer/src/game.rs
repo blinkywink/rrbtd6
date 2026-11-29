@@ -1787,6 +1787,9 @@ pub struct WeaponState {
     pub emits: u32,
     /// Each AlternateProjectile's own count (Weapon::alternates).
     pub alt_counts: Vec<u32>,
+    /// The single AlternateProjectile's count starts over when the tower's model changes
+    /// (P-ALTRESET): (the tiers it counts under, `emits` before its first throw there).
+    pub alt_from: Option<([u8; 3], u32)>,
     /// CritMultiplier: (current, nextCritAt); (0, 0) until the weapon has a crit.
     pub crit: (u32, u32),
     /// Weapon.fractionalPierce: the projectiles' fractional pierce adds up here.
@@ -1823,6 +1826,7 @@ impl WeaponState {
             aim_obj: None,
             emits: 0,
             alt_counts: Vec::new(),
+            alt_from: None,
             rate_frames: 1,
             missed: 0.0,
             bonus_count: 0,
@@ -3206,6 +3210,9 @@ pub struct HitSet {
 impl HitSet {
     pub fn contains(&self, id: &u64) -> bool {
         if self.big.is_empty() { self.small.contains(id) } else { self.big.contains(id) }
+    }
+    pub fn len(&self) -> usize {
+        if self.big.is_empty() { self.small.len() } else { self.big.len() }
     }
     pub fn push(&mut self, id: u64) {
         if self.big.is_empty() {
@@ -6982,6 +6989,10 @@ macro_rules! collide_pass {
             // lineage.
             if env_flag!("DBGE") { eprintln!("DBGAIM hit rt {} proj {} bloon {} layer {} pierce {} rad {} ppos {:?} bp {:?} pid {}", $s.round_clock, pr.uid, id, layer, pr.pierce, pr.spec.radius, pr.pos, bp, pr.spec.pid); }
             pr.hit.push(layer);
+            // DestroyWhenCollidingWith: the hit list full, it goes as if spent (P-DESTROYCOUNT).
+            if pr.spec.destroy_count > 0 && pr.hit.len() >= pr.spec.destroy_count as usize {
+                pr.pierce = 0.0;
+            }
             pr.ignore_first = false;
             // CollideBloon: timeSinceLastCollisionCheck = 0.
             pr.check_t = 0;
@@ -25531,7 +25542,19 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     None => (&weapon.projectile, &weapon.emission),
                                 }
                             } else {
-                                match weapon.alternate.as_ref().filter(|a| a.interval > 0 && emits % a.interval == 0) {
+                                // (HYPOTHESIS P-ALTRESET: the AlternateProjectile made with a new model
+                                // counts from 0; recording dand_l02_r20, DanD reaching level 3 mid-round
+                                // throws his first Distraction on the 4th throw after it, rt 2748.)
+                                let n = if env_flag!("RRBTD6_NO_ALTRESET") {
+                                    emits
+                                } else {
+                                    let st = &mut self.towers[t].weapons[w];
+                                    if st.alt_from.is_none_or(|(k, _)| k != tiers) {
+                                        st.alt_from = Some((tiers, emits.saturating_sub(1)));
+                                    }
+                                    emits - st.alt_from.unwrap().1
+                                };
+                                match weapon.alternate.as_ref().filter(|a| a.interval > 0 && n % a.interval == 0) {
                                     Some(a) => (&a.projectile, &a.emission),
                                     None => (&weapon.projectile, &weapon.emission),
                                 }
@@ -27545,6 +27568,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             if let Some(sd) = self.track_ends.get(b.path as usize).and_then(|e| e.0) {
                 let m = sd - self.defs[b.kind].radius * 1.25;
                 if b.dist <= m {
+                    if env_flag!("DBGCLAMP") {
+                        eprintln!("DBGCLAMP bloon {} dist {} seg {} step {} -> {}", b.id, b.dist, b.seg_dist, step, m);
+                    }
                     b.dist = m;
                     // (Its segment follows the clamp at once: recording etienne_l11_r60 rt 2263, a
                     // Pink clamped 160.14 -> 173.6 isn't on segment 22 for the Last drone.
