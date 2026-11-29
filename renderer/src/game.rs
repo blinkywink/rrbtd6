@@ -33069,10 +33069,14 @@ impl Game {
             // Simulation.RoundEnd -> DistributeXp(completed round index): heroes get the round's
             // XP (DistributeXpToHeroes), the towers' share it (InputManager.DistributeXp).
             let xp = Self::xp_for_round(self.round as i32) * self.map_difficulty.map_or(1.0, |m| TRACK_DIFFICULTY_XP_SCALE[m.min(3)]);
+            // DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): without
+            // GameModel.equalHeroXpDistribution (false: no mode sets it) each Hero gets the XP
+            // divided by the number of Heroes in the game (co-op: every player's hero).
+            let heroes = self.towers.iter().filter(|o| self.hero_def(o.def).is_some()).count().max(1) as f32;
             for t in 0..self.towers.len() {
                 if self.hero_def(self.towers[t].def).is_some() {
                     let scale = self.submerged_scale(self.towers[t].pos, |s| (s.hero_xp, 1.0));
-                    self.add_hero_xp(t, xp * scale);
+                    self.add_hero_xp(t, xp / heroes * scale);
                 }
             }
             self.distribute_tower_xp(self.round, xp);

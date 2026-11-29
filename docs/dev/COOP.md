@@ -35,6 +35,15 @@ Handler pets, Trophy Store emotes and Named Monkey names.
 - **Sun Temple.** `MonkeyTemple.StartSacrifice` (@0x180d43510): the towers in range come from
   `TowerManager.GetTowersInRange` with no owner check; each is destroyed for its own owner
   (`Simulation.DestroyTower(tower, tower.owner)`). The temple popup then sends `Action::Upgrade`.
+- **Hero XP.** `Simulation.DistributeXpToHeroes` (@0x180b45920): without
+  `GameModel.equalHeroXpDistribution` (no mode sets it) each Hero gets the round's XP divided by
+  the number of Heroes in the game, so co-op heroes level slower with more heroes out.
+- **Monkey Knowledge.** Off in co-op: the co-op match carries no knowledge (only
+  `SinglePlayerReplay` has an `ActiveKnowledge`; the GameModel is one for all players). UNVERIFIED
+  against a real co-op match.
+- **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
+  player's towers use their own Trophy Store items; another player's towers get that player's
+  items applied. Not done here yet: every tower uses the local player's.
 - **Geraldo.** `GeraldoPurchaseManager.GetGeraldoTower(inputId)` and
   `Simulation.GetGeraldoShopInventory(index)`: each player has their own Geraldo and stock.
   Clone: `game/geraldo.rs` (`geraldo_of`, `geraldo_stock` per slot; the HUD shows the local
