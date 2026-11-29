@@ -8,10 +8,11 @@ const DROPS:[&str;2]=["DiffDropdown","GameModeDropdown"];
 const WAITING_FOR_PLAYER:&str="Waiting for player...";
 const DIVISIONS:[&str;7]=["Horizontal","Vertical","DiagonalLR","DiagonalRL","FreeForAll","RadioActive","Stairs"];
 const DIFFICULTIES:[&str;3]=["Easy","Medium","Hard"];
+/// The mode dropdown's labels (CoopLobbyScreen.SetDifficulty: English.xml "Mode <id>").
 const MODES:[&[&str];3]=[
     &["Standard","Primary Only","Deflation"],
     &["Standard","Military Only","Apopalypse","Reverse"],
-    &["Standard","Magic Only","Double HP MOABs","Half Cash","Alternate Bloons Rounds","Impoppable","CHIMPS"],
+    &["Standard","Magic Monkeys Only","Double HP MOABs","Half Cash","Alternate Bloons Rounds","Impoppable","CHIMPS"],
 ];
 /// game.json's mode name for the lobby's difficulty and mode (as frontend.rs MODE_BUTTONS).
 pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
