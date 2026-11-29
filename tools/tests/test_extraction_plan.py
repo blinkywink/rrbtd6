@@ -204,7 +204,8 @@ class PlanTests(unittest.TestCase):
                 driver.particles(ctx)
             # The jobs run in parallel: compare what was exported, not the order.
             prefabs = next(call for call in ctx.calls if set(call[3:]) == set(ctx.index))
-            self.assertEqual(sorted(call[-1] for call in ctx.calls if call is not prefabs),
+            # (Maps share processes, four to one: every target, wherever it runs.)
+            self.assertEqual(sorted(arg for call in ctx.calls if call is not prefabs for arg in call[3:]),
                              ["projectiles", "scene:map_one", "scene:map_two", "tiers:FutureTower"])
 
     def test_unresolved_effect_is_reported_and_left_out(self):

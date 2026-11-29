@@ -490,7 +490,10 @@ def particles(c):
     groups = max(1, min(12, len(towers)))
     jobs = [[script, c.game, effects, *paths], [script, c.game, effects, "projectiles"]]
     jobs += [[script, c.game, effects, *(f"tiers:{t}" for t in towers[i::groups])] for i in range(groups)]
-    jobs += [[script, c.game, effects, f"scene:{m.parent.name}"] for m in sorted((c.out / "maps").glob("*/map.json"))]
+    # Maps four to a process: most maps' effects take about a second, about what starting a
+    # process (Python, UnityPy) costs; each map's bundles are freed before the next.
+    maps = [f"scene:{m.parent.name}" for m in sorted((c.out / "maps").glob("*/map.json"))]
+    jobs += [[script, c.game, effects, *maps[i:i + 4]] for i in range(0, len(maps), 4)]
     # Measured 0.94-1.09 GiB peak for tier and projectile processes.
     c.parallel("Effects", jobs, UI_WORKER)
 

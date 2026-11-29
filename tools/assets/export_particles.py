@@ -851,6 +851,10 @@ def export(prefab):
         return
     if prefab.startswith("scene:"):
         export_scene(prefab[6:])
+        # (Several maps share a process: each map's bundles go before the next loads, with the
+        # file-name index that holds them.)
+        _named_files.clear()
+        gc.collect()
         return
     if prefab.startswith("tiers:"):
         export_tiers(prefab[6:])
