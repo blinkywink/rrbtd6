@@ -470,15 +470,17 @@ TOWERS.md has the longer per-tower notes.
   (2026-11-29) Mechanism, from the recording: held White 2801 runs out at 2799 (its OnDestroy emits
   2894 with 2801 as Target, Psi damage destroys it whole, so its object goes straight back to the
   pool, as P-POOLBACK). At 2800 2894's first hit is "HP 2894 0 0 White": on that dead pooled
-  object (id 0), and DestructiveResonance is a PsiEffect, so it puts a new PsiBloonMutator on it
-  (PsiBloonMutator.Mutate @0x1811f6910 mutates the model: adds the behaviour, +0x8f). The next
-  bloon made, 2187's copy 2903, takes that object, mutator and hold with it, and 2894's Target
-  (the object) is now 2903. 55 frames on the hold runs out: its OnDestroy emits resonance 2959,
-  which pops 2903 at 2855 (HP 2959 2903). To model: (1) a bloon destroyed whole by the Psi damage
-  gives its object back at once (extend P-POOLBACK past fresh / childless), (2) a PsiEffect
-  projectile whose Target object is dead still collides with it (Target held by object, see
-  target_obj), leaving the mutator on the object, (3) fact_create's next bloon on that object
-  takes the hold (b.psi with the frames from that hit, psi_destroy too).
+  object (id 0). DestructiveResonance has no psi spec, so the hold 2903 carries isn't 2894's: Psi's
+  splash 2861 (BaseProjectileSplash, psi [1, 0.15, 0, 900]) hits 2801 at 2797, 2798 and 2799, each
+  a PsiEffect.Collide (RemoveAllMutators, then a new PsiBloonMutator; Mutate @0x1811f6910 mutates
+  the model). A White's hold is total 6 x 0.15 x 60 = 54 frames: on at 2800, out at 2854, and its
+  OnDestroy resonance 2959 pops 2903 at 2855 (HP 2959 2903), as recorded. So the 2799 / 2800
+  mutator landed on 2801's object after 2801 was destroyed (its old hold's OnDestroy damage, or
+  RemoveAllMutators firing it), and the next bloon made on that object, copy 2903, took it with
+  the model. Open: the exact order (why the 2797 / 2798 hits don't kill it). To model: a bloon
+  destroyed whole by its Psi damage gives its object back at once (P-POOLBACK past fresh /
+  childless); a Psi hold put on in the same pass after that stays with the object; fact_create's
+  next bloon on it takes b.psi / psi_destroy. RemoveAllMutators: PsiEffect.Collide @0x180cd3850.
 
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
 - Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
