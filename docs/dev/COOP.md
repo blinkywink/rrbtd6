@@ -58,6 +58,10 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   swapped in as that player acts). Round-end bounties (`CashPerTowerInRange.Activate`) pay the
   owner (`AddCash(.., owner)`). Corvus's mana and spells are per player in the game
   (`GetCorvusManager(owner)`); here there's one manager, which only matters with two Corvus.
+- **A teammate's tower selected.** The tower menu shows its owner's player icon
+  (TSMThemeDefault.TowerInfoChanged: `TSMCoopPlayerID/PlayerIcon{n}`), its upgrades show locked
+  (TowerManager.CanUpgradeTower: owner only) and its buttons do nothing (Hud::coop_selected_owner).
+  UNVERIFIED: whether the game greys the Sell button too.
 - **Owner-only picks** (Tower.get_owner compared):
   - Done: Monkeyopolis takes and prices only its owner's farms (`Monkeyopolis.Process`,
     `MonkeyopolisUpgradeCost.GetUpgradeCost`); a Beast Handler's beast merges only into its owner's

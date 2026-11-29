@@ -152,6 +152,10 @@ pub struct Hud {
     pub(crate) menus: crate::menus::Menus,
     /// The co-op victory screen's players this frame (set by the main loop while it's open).
     pub coop_end_view: Option<crate::coop_end::CoopEndView>,
+    /// Co-op: the selected tower's owner (slot) and whether it's the local player's
+    /// (TSMThemeDefault.TowerInfoChanged's coopPlayerIcons; TowerManager.CanUpgradeTower and
+    /// SellTower only for the owner).
+    pub coop_selected_owner: Option<(u8, bool)>,
     /// Ability buttons drawn this frame (screen px).
     ability_rects: Vec<Rect>,
     paragon_portraits: HashMap<String, String>,
@@ -428,6 +432,7 @@ impl Hud {
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_end_view: None,
+            coop_selected_owner: None,
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
@@ -1067,6 +1072,14 @@ impl Hud {
                     c.active = th.ends_with(&format!("/{}", c.name));
                 }
             }
+            // TSMThemeDefault.TowerInfoChanged (VERIFIED-DECOMP @0x180b8fa60): in co-op the owner's
+            // PlayerIcon (player number slot + 1) is the one shown.
+            let owner = self.coop_selected_owner;
+            self.tsm.set_active(&format!("{th}/TSMCoopPlayerID"), owner.is_some());
+            for k in 0..4u8 {
+                self.tsm.set_active(&format!("{th}/TSMCoopPlayerID/PlayerIcon{}", k + 1), owner.is_some_and(|(o, _)| o == k));
+            }
+            let not_mine = owner.is_some_and(|(_, mine)| !mine);
             // TSMThemeDefault.Selected (0x180b8f680): LocalizationManager.GetText(TowerModel.baseId), a
             // Paragon's too ("Wizard Monkey"; its own name is ParagonDetails' title).
             let display = self.menus.loc.get(name).cloned().unwrap_or_else(|| crate::spaced(name));
@@ -1553,7 +1566,8 @@ impl Hud {
                 first_names[path] = name_at(0);
 
                 let next = game.next_upgrade(t, path);
-                let afford = next.as_ref().is_some_and(|(_, c)| game.cash >= *c);
+                // (A teammate's tower: CanUpgradeTower is false for anyone but its owner.)
+                let afford = !not_mine && next.as_ref().is_some_and(|(_, c)| game.cash >= *c);
                 // UpgradeButton.UpdateSpecialLockUI (@0x180b9bca0): an upgrade a behaviour blocks
                 // shows its blockId's image (MonkeyVillageRequirement: "Requires Banana Farm") on the
                 // inactive background, with no name, cost, icon or locked text.
@@ -1626,7 +1640,7 @@ impl Hud {
             }
             let sell = game.sale_value(t);
             self.tsm.set_text("Ratio/Scaler/TowerElements/SelectedTowerWorth/SellTxt", &money(sell));
-            if self.tsm.clicked("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell") {
+            if self.tsm.clicked("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell") && !not_mine {
                 out.push(Action::Sell);
             }
             if self.tsm.clicked(&format!("{th}/TargetType/ForwardsButton")) {

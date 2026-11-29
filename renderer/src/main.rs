@@ -4994,7 +4994,17 @@ const VINE_END_FRAMES: i32 = 23;
                 h.named.other_owner = selected.and_then(|i| game.towers.get(i)).and_then(|t| owners.and_then(|o| o.get(&t.id).copied())).filter(|&slot| slot != me);
             }
             macroquad::set_draw_tag("hud");
+            h.coop_selected_owner = coop_runtime.as_ref().zip(selected.and_then(|t| game.towers.get(t)))
+                .and_then(|(r, tw)| r.replica.owners.get(&tw.id).copied()).map(|o| (o, o == front.coop_slot()));
             let mut actions = h.draw(&game, selected, placing, speed, auto_start);
+            // A teammate's tower: its menu's buttons act only for the owner (TSMButton without
+            // ignoreOwnerCheck; the simulation refuses them anyway).
+            if h.coop_selected_owner.is_some_and(|(_, mine)| !mine) {
+                actions.retain(|a| !matches!(a, hud::Action::Upgrade(_) | hud::Action::Sell | hud::Action::Target(_) | hud::Action::SetPoint
+                    | hud::Action::MovePet(_) | hud::Action::MergeBeast(_) | hud::Action::DefaultPoint | hud::Action::TempleUpgrade(..)
+                    | hud::Action::CamoPrio | hud::Action::Hand(_) | hud::Action::Submerge | hud::Action::Reverse | hud::Action::Stance
+                    | hud::Action::LeftTarget(_) | hud::Action::BankCollect(_) | hud::Action::BankDeposit));
+            }
             if coop_blocked{uitree::block_input(false);actions.clear();}
             h.draw_coop(&game,coop_config.as_ref(),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),front.coop_away(),front.coop_host_slot(),&mut actions);
             hud_time += get_time() - t0;
