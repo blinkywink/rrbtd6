@@ -193,6 +193,25 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+### GAME MODES + GOLDEN BLOON (2026-11-28, pending/modes: one scenario per mode)
+- Reverse MATCH: the game's own reversed path tables (`import_paths.py --reverse <dump> <key>` ->
+  map.json reverse_paths; only Tutorial so far, other maps fall back to the reversed forward tables,
+  STAND-IN), and ReverseModel.Mutate (@0x18112d0c0): with M the round's latest group end, each group's
+  start = M - end, end = M - start (list order kept). Impoppable MATCH (mode key without difficulty).
+- Apopalypse MATCH: Spawner.IsRoundOver (@0x180f74180) ends a round only when it has no emissions left,
+  isn't blocked, and no live bloon has it as spawnRound (Bloon+0x178). The next round's emissions start
+  once the emitted round's are done (Game::emit_round = spawnedRound, begin_round), and the current
+  round (RoundEnd: list flush, XP, round += 1) ends when its own bloons are gone (rt 2250, not 2202).
+  P-APOP retired. Not ported: CheckForRoundEnd ending rounds out of order (a later round's bloons all
+  gone first) and the tag 0x80 bloons IsRoundOver skips. Modes 12/12.
+- Golden Bloon: Spawner.Init makes a GoldenBloonManager when GameModel.goldenBloonActive (the
+  profile's Golden Bloon map for the difficulty; it rotates). GoldenBloonManager.Init (@0x180f4f410)
+  draws spawnOnRounds = synced Next(20,30), Next(30,40) .. Next(90,100), the sim's first 8 draws.
+  This was the Bazaar Standard "8 hidden draws". SimRecorder writes `# golden` and buffers pre-.rec
+  draws (`RES` synced, `REU` unsynced, `RE` other); Game::golden_init. map_bazaar_ninja_204_std MATCH
+  (pending/maptowers). NOT PORTED: the golden bloon itself (OnRoundStart spawn on spawnOnRounds,
+  BloonSpawned / Degrade / Leaked, rewards) and the profile's golden map choice in the player game.
+
 ### IN PROGRESS (2026-11-26): Monkey Knowledge
 - The owner's profile has every knowledge item, switched off (knowledgeDisabled). SimRecorder scenario
   keys: `mk` (ProfileModel.get_ActiveKnowledge postfix, armed after the mode pick: a new

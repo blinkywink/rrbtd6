@@ -4753,6 +4753,14 @@ pub struct Game {
     /// (UI.ApplyExtraNotInSimModelSettings installs FreeplayRoundManager from round 1) and the
     /// next one is sent as soon as the last has emitted everything.
     pub apopalypse: bool,
+    /// ReverseModel.Mutate (VERIFIED-DECOMP @0x18112d0c0): every round's groups mirrored in time.
+    pub reverse_rounds: bool,
+    /// GoldenBloonManager.spawnOnRounds (GameModel.goldenBloonActive: the player's Golden Bloon
+    /// map for this difficulty).
+    pub golden_rounds: Vec<i32>,
+    /// Spawner.spawnedRound: the round whose emissions run (Apopalypse: ahead of `round`, the
+    /// current round, which ends only when its bloons are gone).
+    pub emit_round: usize,
     round_scale: f32,
     pub bloons: Vec<Bloon>,
     pub towers: Vec<Tower>,
@@ -7289,12 +7297,65 @@ impl Game {
         // Reverse mode (ReverseModel): bloons run every track end to start, so each track is
         // flipped and its splitters swap roles; the old end tracks become the spawn tracks.
         if d.modes.get(&d.mode).is_some_and(|m| m.reverse) {
+            let rev = d.map.reverse_paths.clone();
             for t in &mut tracks {
+                // (The game's own reversed tables when dumped: recording mode_medium_reverse_dart_204.)
+                if let Some(r) = rev.iter().find(|r| r.name == t.name && r.points.len() == t.points.len()) {
+                    (t.points, t.dists, t.speeds, t.quick, t.quick_rot, t.quick_z) = (r.points.clone(), r.dists.clone(), r.speeds.clone(), r.quick.clone(), r.quick_rot.clone(), r.quick_z.clone());
+                    (t.spawn, t.leak, t.until_leak) = (r.spawn, r.leak, r.until_leak);
+                    (t.invuln, t.moab_invuln, t.no_target) = (r.invuln.clone(), r.moab_invuln.clone(), r.no_target.clone());
+                    std::mem::swap(&mut t.entry, &mut t.exit);
+                    std::mem::swap(&mut t.entry_splitter, &mut t.exit_splitter);
+                    continue;
+                }
                 // (The imported spawn / leak distances are the forward path's.)
                 (t.spawn, t.leak, t.until_leak) = (None, None, None);
                 // (STAND-IN: the forward quick table's heights don't fit the reversed path.)
                 t.quick_z.clear();
                 t.points.reverse();
+                // Path.pointInfos for the reversed points: the point every CacheDistance along it,
+                // the per-point distances turned round (L - d) and the speeds with them; INFERRED
+                // P-REVERSECACHE: linear between points (recording mode_medium_reverse_dart_204: a
+                // MOAB at 172.86 on Tutorial's reversed track at (-16.73, -138.24)).
+                if !t.quick.is_empty() || !t.dists.is_empty() {
+                    let total = t.dists.last().copied();
+                    if let Some(total) = total.filter(|_| t.dists.len() == t.points.len()) {
+                        // (Summed from the reversed start, segment by segment, as Path.CalcPointInfo
+                        // adds its totalPathLength.)
+                        let fwd = t.dists.clone();
+                        let n = fwd.len();
+                        let mut acc = 0.0f32;
+                        t.dists = (0..n).map(|i| {
+                            if i > 0 {
+                                acc += fwd[n - i] - fwd[n - i - 1];
+                            }
+                            acc
+                        }).collect();
+                        let _ = total;
+                        t.speeds.reverse();
+                    } else {
+                        t.dists.clear();
+                        t.speeds.clear();
+                    }
+                    t.quick.clear();
+                    t.quick_rot.clear();
+                    if t.dists.len() == t.points.len() && t.points.len() > 1 {
+                        let total = *t.dists.last().unwrap();
+                        let n = (total / CACHE_DISTANCE) as usize + 1;
+                        let mut k = 0usize;
+                        for q in 0..n {
+                            let d = q as f32 * CACHE_DISTANCE;
+                            while k + 2 < t.points.len() && t.dists[k + 1] <= d {
+                                k += 1;
+                            }
+                            let seg = t.dists[k + 1] - t.dists[k];
+                            let f = if seg > 0.0 { ((d - t.dists[k]) / seg).clamp(0.0, 1.0) } else { 0.0 };
+                            let (a, b) = (t.points[k], t.points[k + 1]);
+                            t.quick.push(a[0] + (b[0] - a[0]) * f);
+                            t.quick.push(a[1] + (b[1] - a[1]) * f);
+                        }
+                    }
+                }
                 std::mem::swap(&mut t.entry, &mut t.exit);
                 std::mem::swap(&mut t.entry_splitter, &mut t.exit_splitter);
             }
@@ -7662,6 +7723,9 @@ impl Game {
             freeplay: false,
             rounds: (d.rounds).into(),
             apopalypse: mode.apopalypse && !d.freeplay.is_empty(),
+            reverse_rounds: mode.reverse,
+            golden_rounds: Vec::new(),
+            emit_round: 0,
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
             power_tower_defs: (HashMap::new()).into(),
@@ -8151,6 +8215,13 @@ impl Game {
         if self.round_active || self.game_over || self.won || self.round >= self.total_rounds() {
             return;
         }
+        self.begin_round(self.round);
+    }
+
+    /// Spawner.StartRound for round index `r` (the emitted round: Apopalypse sends the next one
+    /// while the current one's bloons are still out).
+    fn begin_round(&mut self, r: usize) {
+        self.emit_round = r;
         self.voice_warned.clear();
         // Spawner.StartRound (VERIFIED-DECOMP @0x180f753e0): Splitter.Reset on the spawn junction,
         // then PathManager.Reset (@0x180f6c840): every path's entry and exit router's
@@ -8173,17 +8244,23 @@ impl Game {
             tw.comanche.1 = 0;
         }
         self.pending.clear();
-        self.progressive_difficulty(self.round as i32 + 1);
+        self.progressive_difficulty(r as i32 + 1);
         let mut round_duration = 0.0f32;
-        let groups = match self.rounds.get(self.round).filter(|_| !self.apopalypse) {
+        let groups = match self.rounds.get(r).filter(|_| !self.apopalypse) {
             Some(r) => r.clone(),
-            None => self.freeplay_round(self.round as i32 + 1),
+            None => self.freeplay_round(r as i32 + 1),
         };
+        // ReverseModel.Mutate (VERIFIED-DECOMP @0x18112d0c0): with M the round's latest group end,
+        // each group's start = M - end and end = M - start (list order kept; recording
+        // mode_medium_reverse_dart_204: round 41's Zebras come before its Blacks).
+        let scale = self.round_scale;
+        let span_of = move |start: f32, duration: f32| ((scale * start) * FPS, (scale * (duration + start)) * FPS);
+        let latest = groups.iter().map(|g| span_of(g.start, g.duration).1).fold(0.0f32, f32::max);
         for g in &groups {
             let Some(&k) = self.by_name.get(&g.bloon) else { continue };
             // VERIFIED-DISASM (RoundData.GetRoundDef + BloonGroupModel.GetEmissions).
-            let end_s = g.duration + g.start;
-            let (start, end) = ((self.round_scale * g.start) * FPS, (self.round_scale * end_s) * FPS);
+            let (start, end) = span_of(g.start, g.duration);
+            let (start, end) = if self.reverse_rounds && !self.apopalypse { (latest - end, latest - start) } else { (start, end) };
             let span = end - start;
             let (step, offset) = if g.count == 1 { (span, span * 0.5) } else { (span / (g.count.max(2) - 1) as f32, 0.0) };
             for i in 0..g.count {
@@ -8615,7 +8692,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: self.round as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false });
+        self.bloons.push(Bloon { barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -27846,6 +27923,13 @@ impl Game {
         self.bloons.swap_remove(i);
     }
 
+    /// GoldenBloonManager.Init (VERIFIED-DECOMP @0x180f4f410, from Spawner.Init when
+    /// GameModel.goldenBloonActive): one synced Next(10k + 20, 10k + 30) per band up to 100, the
+    /// sim's first draws (recording map_bazaar_ninja_204_std: RES r 20 30 .. r 90 100).
+    pub fn golden_init(&mut self) {
+        self.golden_rounds = (2..10).map(|k| self.synced_range(k * 10, k * 10 + 10)).collect();
+    }
+
     /// Uniform in [0, 1).
     /// A uniform 0..1 draw from the sim's own generator.
     /// Simulation.syncedRandom.NextDouble().
@@ -32412,16 +32496,24 @@ impl Game {
             }
         }
         // Grow ticks in Bloon.Process, after the frame's collisions.
-        // Round end. Apopalypse: once the round has emitted everything (the last round still
-        // waits for the bloons, for the win). STAND-IN P-APOP: our rounds don't overlap, so the
-        // next round's emissions start then rather than running alongside.
-        let last = self.round + 1 >= self.total_rounds();
-        let emitted = self.apopalypse && !last;
+        // Round end: Spawner.CheckForRoundEnd -> IsRoundOver (VERIFIED-DECOMP @0x180f74180): the
+        // round has no emissions left, isn't blocked, and no live bloon has it as spawnRound.
+        // Apopalypse: the next round's emissions start as soon as the emitted round's are done,
+        // and the current round still ends only when its own bloons are gone (recording
+        // mode_medium_apopalypse_dart_204: round 40's bloons from rt 2202, round 39 ends at 2250
+        // with the path list's flush).
+        if self.apopalypse && self.round_active && self.pending.is_empty() && self.emit_round + 1 < self.total_rounds() && !self.game_over && !self.won {
+            self.begin_round(self.emit_round + 1);
+        }
+        let emitting = !self.pending.is_empty() && self.emit_round == self.round;
+        let cur = self.round as u32;
+        let mine_out = if self.apopalypse { self.bloons.iter().any(|b| b.spawn_round == cur) } else { !self.bloons.is_empty() };
         // (MoabTakedown.Collide: Spawner.BlockRoundEnding until its hook is back; recording bucc_040,
         // round 41 starts at 184, the frame after the hook goes.)
         // (GreatWhiteEffect.SetGrabbedBloon: Spawner.BlockRoundEnding until the grabbed bloon pops.)
-        if self.round_active && self.pending.is_empty() && (self.bloons.is_empty() || emitted) && self.hooks.iter().all(|h| !h.back) && self.gw_effects.iter().all(|e| !e.blocking) {
-            self.round_active = false;
+        if self.round_active && !emitting && !mine_out && self.hooks.iter().all(|h| !h.back) && self.gw_effects.iter().all(|e| !e.blocking) {
+            // (Apopalypse: rounds stay active while a later round is out.)
+            self.round_active = self.apopalypse && self.emit_round > self.round;
             // CreateProjectilesOnTrackOnExhaustFraction.GeneratePoints (VERIFIED-DECOMP
             // @0x180ca9c40) for every live pile as the round ends, in list order: the path segments
             // within range of where it is (its Target's position now), shuffled. INFERRED from
@@ -32679,8 +32771,6 @@ impl Game {
             if self.round == self.end_round && !self.freeplay {
                 self.won = true;
                 self.sound(&["VictoryCampaign".to_string()], None);
-            } else if self.apopalypse {
-                self.start_round();
             }
     }
 
@@ -33579,6 +33669,9 @@ mod tests {
         let mut ability_auto = false;
         // `# seed`: GameModel.randomSeed (freeplay rounds, the end screens' callout pick).
         let mut seed: Option<i32> = None;
+        // SimRecorder's `# golden` (GameModel.goldenBloonActive), or, in older recordings, its
+        // buffered GoldenBloonManager.Init draws (`RES r 20 30 ...`).
+        let mut golden = false;
         let mut map_difficulty: Option<usize> = None;
         // SimRecorder's `# camo k` (camo priority on) and `# upgrade k path frame`.
         let mut camos: Vec<usize> = Vec::new();
@@ -33648,6 +33741,8 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"power") => powers_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"ability_auto") => ability_auto = true,
                 Some("#") if f.get(1) == Some(&"seed") => seed = f[2].parse().ok(),
+                Some("#") if f.get(1) == Some(&"golden") => golden = true,
+                Some("RES") if f.get(1..4) == Some(&["r", "20", "30"][..]) => golden = true,
                 // `# xpscale <scales> map <mapDifficulty> ...`: the map's XP tier.
                 Some("#") if f.get(1) == Some(&"xpscale") => map_difficulty = f.iter().position(|x| *x == "map").and_then(|i| f.get(i + 1)?.parse().ok()),
                 Some("#") if f.get(1) == Some(&"camo") => camos.push(f[2].parse().unwrap()),
@@ -33713,12 +33808,18 @@ mod tests {
         d.mode = match mode.as_str() {
             "Clicks" => "CHIMPS".into(),
             "Standard" => diff.clone(),
+            // ("Impoppable" is its own key, no difficulty in front: recording
+            // mode_hard_impoppable_dart_204.)
+            m if !d.modes.contains_key(&format!("{diff} {m}")) && d.modes.contains_key(m) => m.to_string(),
             m => format!("{diff} {m}"),
         };
         let mut g = Game::new(d);
         g.cash = 1e9;
         if let Some(s) = seed {
             g.freeplay_seed = s;
+        }
+        if golden {
+            g.golden_init();
         }
         g.map_difficulty = map_difficulty;
         // The recorder raises the lives cap so leaks don't end the run (SimRecorder).
@@ -35866,7 +35967,8 @@ mod beast_tests {
         g.sync_abilities(t);
         g.towers[t].ability_cd.clear();
         assert!(g.activate_ability("MOAB Barrage"));
-        assert!(g.bloons[0].has_effect("MoabBarrage"));
+        // (MoabBarrageBloonBehavior state, not an effect.)
+        assert!(!g.bloons[0].barrage.is_empty());
         g.sell(t);
         let bj = g.tower_defs.iter().position(|(x, _)| x == "Benjamin").unwrap();
         let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();

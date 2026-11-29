@@ -431,6 +431,10 @@ pub struct MapData {
     /// Every track (one per entrySplitter) with its active flag; empty in older exports.
     #[serde(default)]
     pub paths: Vec<MapPath>,
+    /// The game's own reversed paths (a Reverse-mode SimRecorder dump, import_paths.py --reverse),
+    /// by forward path name: their points, distances and point cache for Reverse mode.
+    #[serde(default)]
+    pub reverse_paths: Vec<MapPath>,
     pub areas: Vec<Area>,
     /// The terrain mesh's extent; some maps' exports have none (their ground is part of the
     /// scene model).

@@ -157,7 +157,36 @@ def patch(m, dumped):
         m["path"] = m["paths"][0]["points"]
 
 
+def main_reverse(dump, key):
+    """--reverse: a dump made in Reverse mode (the game's reversed paths: points, distances, the
+    point cache) stored as map["reverse_paths"], each under its forward path's name, for the
+    clone's Reverse mode (recording mode_medium_reverse_dart_204)."""
+    import copy
+    dumped = load_dump(dump)
+    targets = []
+    mp = os.path.join(ROOT, "local_extracted", "maps", key, "map.json")
+    if os.path.exists(mp):
+        targets.append((mp, None))
+    gp = os.path.join(ROOT, "local_extracted", "game", "game.json")
+    targets.append((gp, "map"))
+    for path, sub in targets:
+        doc = json.load(open(path, encoding="utf-8"))
+        m = doc[sub] if sub else doc
+        if sub and m.get("key") != key:
+            continue
+        rev = copy.deepcopy(m)
+        # (Reversed, each path's first point is its forward last one.)
+        for p in rev["paths"]:
+            p["points"] = list(reversed(p["points"]))
+        patch(rev, dumped)
+        m["reverse_paths"] = [{k: p[k] for k in ("name", "points", "dists", "speeds", "quick", "quick_rot", "quick_z", "spawn", "leak", "until_leak", "invuln", "moab_invuln", "no_target", "hidden") if k in p} for p in rev["paths"]]
+        json.dump(doc, open(path, "w", encoding="utf-8"), indent=1 if sub else None)
+        print("reverse paths", path)
+
+
 def main():
+    if sys.argv[1] == "--reverse":
+        return main_reverse(sys.argv[2], sys.argv[3])
     dump, key = sys.argv[1], sys.argv[2]
     dumped = load_dump(dump)
     mp = os.path.join(ROOT, "local_extracted", "maps", key, "map.json")

@@ -472,6 +472,8 @@ public class Recorder : MelonMod
                 // GameModel.randomSeed seeds Simulation.syncedRandom / unsyncedRandom
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
+                if (sim.model.goldenBloonActive) Out.WriteLine("# golden");
+                SyncedRandomLog.Flush(sim);
                 // Simulation.DistributeXp's inputs: the map difficulty's XP scale and the rating.
                 var xs = Simulation.trackDifficultyXpScale;
                 var xsl = new List<string>();
@@ -2190,6 +2192,43 @@ static class SimulatePatch
 // m = Next(max), r = Next(min, max)), written before the frame's F line, in draw order.
 static class SyncedRandomLog
 {
+    // Draws before the first frame from any BufferedRandom that isn't (yet) the Simulation's
+    // syncedRandom (map setup): "RE kind value @callers" (recording map_bazaar_ninja_204_std: 8 draws
+    // the clone doesn't make).
+    internal static void Early(Il2CppNinjaKiwi.Common.BufferedRandom r, string what)
+    {
+        try
+        {
+            if (Recorder.Sc == null || Recorder.Recorded > 0 || IsSynced(r)) return;
+            // Before the .rec opens (towers placed): kept, with the generator, until Flush.
+            if (Recorder.Out == null)
+            {
+                Buffer.Add((r.Pointer, $"{what} @{HitStack.Callers()}"));
+                if (Buffer.Count > 400) Buffer.RemoveAt(0);
+                return;
+            }
+            Recorder.Out.WriteLine($"RE {what} @{HitStack.Callers()}");
+        }
+        catch (Exception) { }
+    }
+
+    static readonly List<(IntPtr, string)> Buffer = new List<(IntPtr, string)>();
+
+    // "RES" for a buffered draw from the generator that is now Simulation.syncedRandom, "REU"
+    // for unsyncedRandom, "RE" for any other.
+    internal static void Flush(Simulation sim)
+    {
+        try
+        {
+            var sp = sim?.syncedRandom?.Pointer ?? IntPtr.Zero;
+            var up = sim?.unsyncedRandom?.Pointer ?? IntPtr.Zero;
+            foreach (var (ptr, line) in Buffer)
+                Recorder.Out.WriteLine($"{(ptr == sp ? "RES" : ptr == up ? "REU" : "RE")} {line}");
+        }
+        catch (Exception) { }
+        Buffer.Clear();
+    }
+
     internal static bool IsSynced(Il2CppNinjaKiwi.Common.BufferedRandom r)
     {
         if (Recorder.Out == null || Recorder.Sc == null || Recorder.Recorded >= Recorder.Sc.frames) return false;
@@ -2207,7 +2246,7 @@ static class SyncedNextDoublePatch
 {
     static void Postfix(Il2CppNinjaKiwi.Common.BufferedRandom __instance, double __result)
     {
-        if (!SyncedRandomLog.IsSynced(__instance)) return;
+        if (!SyncedRandomLog.IsSynced(__instance)) { SyncedRandomLog.Early(__instance, "d " + __result.ToString("R", CultureInfo.InvariantCulture)); return; }
         var rs = Recorder.Sc?.rstack;
         var extra = rs != null && Recorder.Recorded >= rs[0] && Recorder.Recorded <= rs[1] ? " @" + HitStack.Callers() : "";
         Recorder.Out.WriteLine($"R d {__result.ToString("R", CultureInfo.InvariantCulture)}{extra}");
@@ -2220,6 +2259,7 @@ static class SyncedNextPatch
     static void Postfix(Il2CppNinjaKiwi.Common.BufferedRandom __instance, int __result)
     {
         if (SyncedRandomLog.IsSynced(__instance)) Recorder.Out.WriteLine($"R n {__result}");
+        else SyncedRandomLog.Early(__instance, $"n {__result}");
     }
 }
 
@@ -2229,6 +2269,7 @@ static class SyncedNextMaxPatch
     static void Postfix(Il2CppNinjaKiwi.Common.BufferedRandom __instance, int __0, int __result)
     {
         if (SyncedRandomLog.IsSynced(__instance)) Recorder.Out.WriteLine($"R m {__0} {__result}");
+        else SyncedRandomLog.Early(__instance, $"m {__0} {__result}");
     }
 }
 
@@ -2238,6 +2279,7 @@ static class SyncedNextRangePatch
     static void Postfix(Il2CppNinjaKiwi.Common.BufferedRandom __instance, int __0, int __1, int __result)
     {
         if (SyncedRandomLog.IsSynced(__instance)) Recorder.Out.WriteLine($"R r {__0} {__1} {__result}");
+        else SyncedRandomLog.Early(__instance, $"r {__0} {__1} {__result}");
     }
 }
 
