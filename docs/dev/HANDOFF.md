@@ -648,6 +648,8 @@ TOWERS.md has the longer per-tower notes.
   vs the clone's (-19.5, 111.4)). Its projectile also hits the off-map Red at 3414 (HP 548 1407,
   pierce 1 -> 0). Next: whether that hit (or IsBloonValid's on-map test on the bloon's spot before
   its move) makes the game search a frame earlier.
+  TRIED (reverted): last_search = now - 1 when the bloon is lost (any reason, or only off the map):
+  breaks most Corvus recordings, so the clock itself is right.
 
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
