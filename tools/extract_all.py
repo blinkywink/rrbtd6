@@ -191,8 +191,11 @@ class Ctx:
 # ---- steps ---------------------------------------------------------------------------------
 
 # Budget for an exporter process in a parallel group: a UI dump opening five bundles measured
-# 0.77 GiB at peak. Jobs in a group write separate files; what reads them runs after the group.
-UI_WORKER = 2 << 30
+# 0.77 GiB at peak, an effects process 1.06 GiB. 1.5 GiB (with worker_count's 2 GiB kept free):
+# on a 24 GB Mac 11 effects workers instead of 7, setup 557 s -> 538 s with the whole run's peak
+# memory 11.6 -> 11.8 GiB; a job that still fails is retried one at a time. Jobs in a group write
+# separate files; what reads them runs after the group.
+UI_WORKER = 3 << 29
 
 
 def metadata(c):

@@ -91,9 +91,10 @@ def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=
         return
     requested = workers if workers is not None else int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))
     # Measured 32 mixed generated models at 1.12 GiB peak commit and 60 asset_references models
-    # at 0.86 GiB (its files are mapped, not loaded). Keep ~2x headroom; a batch that still runs
-    # out of memory is retried with one worker below.
-    capacity = worker_count(per_worker=2 << 30, max_workers=12)
+    # at 0.86 GiB (its files are mapped, not loaded). 1.5 GiB each, with worker_count's 2 GiB kept
+    # free (see extract_all.UI_WORKER); a batch that still runs out of memory is retried with one
+    # worker below.
+    capacity = worker_count(per_worker=3 << 29, max_workers=12)
     count = min(len(groups), capacity, max(1, requested))
     print(f"Model preparation: {count} parallel worker(s), {total} models (memory bounded)", flush=True)
     completed = [0] * len(groups)

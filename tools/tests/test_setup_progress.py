@@ -147,7 +147,7 @@ class BatchTests(unittest.TestCase):
         output=io.StringIO()
         with patch("model_batch.complete",return_value=False), patch("model_batch.worker_count",return_value=2) as budget, patch("model_batch.subprocess.Popen",serve_child(lambda: [])), redirect_stdout(output):
             run_models("game",jobs,size=1)
-        self.assertEqual(budget.call_args_list,[unittest.mock.call(per_worker=2 << 30,max_workers=12)]*2)
+        self.assertEqual(budget.call_args_list,[unittest.mock.call(per_worker=3 << 29,max_workers=12)]*2)
         records=[json.loads(l[len(PREFIX):]) for l in output.getvalue().splitlines() if l.startswith(PREFIX)]
         self.assertEqual({r["total"] for r in records},{6})
         self.assertEqual([r["done"] for r in records],list(range(1,7)))
