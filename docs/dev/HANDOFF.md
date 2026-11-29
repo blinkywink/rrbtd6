@@ -621,6 +621,11 @@ TOWERS.md has the longer per-tower notes.
   (DBGXP: level 3 both times) and the drone stays ~22 from him (range 62). Find what removes the
   BiggerRadiusBuff from a drone at a round start (SyncMutators? the swarm drones of 401 gone by
   then?) and drop the inherited support then.
+- churchill_l14_r60 / l15 rt 3287 (1 bloon frame each, 2026-11-29): the clone's lingering Explosion
+  (uid 612) sits at (-87.58, 32.56), the game's 9958 at (-87.32, 34.11), 1.6 nearer the track, so it
+  reaches Purple 9878 (at -111.57) a frame early. The spot comes from the shell, whose path already
+  drifts from rt 1118 (projectile 2946 starts 0.2 off: the turret angle). Fix the turret angle first
+  (see the Churchill turret notes); these follow.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
