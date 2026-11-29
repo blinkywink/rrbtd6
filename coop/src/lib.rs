@@ -10,7 +10,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=22;
+pub const VERSION:u32=23;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -143,6 +143,10 @@ enum Wire{
 /// A saved way back into a running match: the room's invite, this player's slot and rejoin key.
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct Ticket{pub invite:String,pub slot:u8,pub key:String,
+    /// This player's network identity (its endpoint's secret key, hex), so a restarted game comes
+    /// back as the same endpoint: a host takes a rejoin only from the slot's own endpoint (TLS
+    /// proves it), so a rejoin key another player saw is no use to them. Kept only on this device.
+    #[serde(default)]pub secret:String,
     /// Every player's address in slot order: where the match is hosted after a host takeover.
     #[serde(default)]pub hosts:Vec<String>}
 /// A rejoin key's hash, as players' `key_hash` (a new host checks keys against these).

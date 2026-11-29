@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
+`VERSION` (23; 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
 
 ## Synchronised
 
@@ -229,6 +229,27 @@ While a tower is placed, the division's areas show on the ground (InGameUi.unity
 (and unclaimed) areas in `CoopYourArea` green (49, 255, 101, 153/255), the others' with the range
 material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in over 0.25 s
 (`MPB_LerpFloatOnEnable` on `_Alpha`). `main.rs` draws them with `render3d::ground_polygon`.
+
+## Security (reviewed 2026-11-29)
+
+- Transport: iroh (QUIC + TLS) end to end; each peer is its endpoint's public key, taken from the
+  invite, so relays only forward ciphertext. Messages are length-capped (64 KiB) and rate-limited
+  (64 a second per connection); the sender's slot comes from its connection, never the message.
+- A guest's acknowledgement that doesn't fit (before the match, an unknown frame, twice) is refused,
+  not the end of the room. A guest whose frame digest differs from the host's is taken out of the
+  match (`Flow::take_diverged`), so one player's bad or lying acknowledgement doesn't stop everyone.
+- Rejoining needs the slot's rejoin key AND its own endpoint (the connection's id, proven by TLS):
+  the ticket keeps the endpoint's secret key on the device (`Ticket::secret`) so a restarted game
+  is the same endpoint, and a key another player saw (it goes to whoever hosts) can't take the slot.
+  Protocol 23.
+- Connections still handshaking are capped at 4 on their own (5 s per step), so stalled strangers
+  can't block joins or rejoins; rejoin catch-up batches are sized under the message cap; a rejoining
+  player checks the room it's sent like any room.
+- Room mods: art paths are three plain segments under assets/ with no Windows device names or
+  trailing dots; a player can only trigger mod script events a widget of that mod binds to a button.
+- Known limits (design): the host orders every frame, so a malicious host can forge other players'
+  inputs (signing inputs per player would close it); for 10 s after a takeover a rejoiner's frames
+  the new host lacks are adopted by sequence order only.
 
 ## Not yet
 

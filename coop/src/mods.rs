@@ -27,10 +27,18 @@ impl ModPackage{
         validate(std::slice::from_ref(&package))?;Ok(package)
     }
 }
-/// assets/<asset>/<file>, each segment plain (no dots-only names, separators or drive letters).
+/// assets/<asset>/<file>, each segment plain (no dots-only names, separators or drive letters),
+/// and nothing Windows treats specially: no trailing dot, no device name (CON, NUL, COM1...,
+/// with or without an extension), so a file lands where its name says on every system.
 pub fn asset_path_ok(path:&str)->bool{
     let parts:Vec<&str>=path.split('/').collect();
-    parts.len()==3&&parts[0]=="assets"&&parts[1..].iter().all(|s|!s.is_empty()&&s.len()<=64&&!s.bytes().all(|b|b==b'.')&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))
+    parts.len()==3&&parts[0]=="assets"&&parts[1..].iter().all(|s|!s.is_empty()&&s.len()<=64&&!s.bytes().all(|b|b==b'.')&&!s.ends_with('.')
+        &&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&!windows_device(s))
+}
+fn windows_device(segment:&str)->bool{
+    let stem=segment.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$")
+        ||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&stem.as_bytes()[3].is_ascii_digit())
 }
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
     if mods.len()>16||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>24*1024{return Err("Room mods exceed the current 16-mod / 24 KiB data limit".into());}
@@ -78,5 +86,14 @@ mod tests{
         assert!(ModPackage::with_assets(m.clone(),vec![file("assets/robot/meta.json")]).is_ok());
         assert!(ModPackage::with_assets(m.clone(),vec![file("assets/robot/meta.json"),file("assets/robot/meta.json")]).is_err());
         assert!(ModPackage::with_assets(m,vec![file("../evil/x")]).is_err());
+    }
+}
+
+#[cfg(test)]mod path_tests{
+    use super::asset_path_ok;
+    #[test]fn art_paths_refuse_windows_device_names_and_trailing_dots(){
+        assert!(asset_path_ok("assets/tower/body.png"));
+        for bad in ["assets/tower/CON","assets/tower/nul.json","assets/aux/x.png","assets/tower/a.","assets/tower/COM1.png","assets/lpt9/a.png","assets/tower/..","assets/../x"]{assert!(!asset_path_ok(bad),"{bad}");}
+        assert!(asset_path_ok("assets/tower/COM10.png"),"only COM0-9 are devices");
     }
 }

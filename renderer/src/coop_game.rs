@@ -247,7 +247,12 @@ impl Replica{
                 self.restart(g,(**start).clone());true
             },
             // The script's operations act for the player who pressed it (their wallet).
-            Action::ModEvent{owner,event}=>{g.mod_event(event,Some(owner));true},
+            // Only an event one of that mod's widgets binds to a button (its widget actions): a
+            // player can't call any other function of the mod's script.
+            Action::ModEvent{owner,event}=>{
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.actions.values().any(|e|e==event)){return false;}
+                g.mod_event(event,Some(owner));true
+            },
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};
                 if !g.power_usable(id,&behaviors){return false;}

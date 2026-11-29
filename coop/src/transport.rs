@@ -74,6 +74,10 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
         options.identity=hash.finalize().to_hex().to_string();
     }
     let mut builder=Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
+    // Rejoining: the same network identity as before (Ticket::secret).
+    if let Role::Rejoin(_,ticket)=&role{
+        if let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
+    }
     if options.force_relay{builder=builder.clear_ip_transports();}
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
     let work=async{
@@ -137,6 +141,14 @@ fn game_message(flow:&mut match_flow::Flow,slot:u8,message:Wire)->Result<Option<
 fn secret()->Result<String,String>{
     let mut bytes=[0;16];getrandom::fill(&mut bytes).map_err(|_|"Secure invite generation failed")?;
     Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
+}
+/// This endpoint's secret key as hex, for a ticket.
+fn endpoint_secret(endpoint:&Endpoint)->String{endpoint.secret_key().to_bytes().iter().map(|b|format!("{b:02x}")).collect()}
+fn decode_secret(hex:&str)->Option<[u8;32]>{
+    if hex.len()!=64{return None;}
+    let mut out=[0u8;32];
+    for (i,b) in out.iter_mut().enumerate(){*b=u8::from_str_radix(hex.get(i*2..i*2+2)?,16).ok()?;}
+    Some(out)
 }
 fn same_token(a:&str,b:&str)->bool{a.len()==b.len()&&a.as_bytes().iter().zip(b.as_bytes()).fold(0u8,|n,(a,b)|n|(a^b))==0}
 
@@ -236,7 +248,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 Some(Command::Start)=>{match flow.begin(&state.room){
                     Ok(start)=>{
                         // What rejoining this match needs, with everyone's address (a host takeover).
-                        emit(events,Event::Ticket(Ticket{invite:Invite{endpoint:endpoint.id(),token:token.clone()}.encode(),slot:me,key:own_key.clone(),hosts:addresses(&start.room)}));
+                        emit(events,Event::Ticket(Ticket{invite:Invite{endpoint:endpoint.id(),token:token.clone()}.encode(),slot:me,key:own_key.clone(),hosts:addresses(&start.room),secret:endpoint_secret(endpoint)}));
                         // No one joins a match under way: its short code goes.
                         unlist(&mut listing,false).await;
                         publish_match(&peers,events,Wire::Prepare(start))?
@@ -293,7 +305,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                         // follow, after what this player's inputs the host has.
                         Wire::Rejoin{version,token:provided,identity,slot,key,next_frame,acks,ahead,host:probing}=>'rejoin:{
                             // Keys are checked against the room's hashes (a new host never knew them).
-                            let listed=flow.start.as_ref().and_then(|s|s.room.players.iter().find(|p|p.slot==slot)).is_some_and(|p|!p.key_hash.is_empty()&&same_token(&p.key_hash,&key_hash(&key)));
+                            // ...and only from that slot's own endpoint (the connection's id, proven by
+                            // TLS): a key another player has seen can't take the slot.
+                            let listed=flow.start.as_ref().and_then(|s|s.room.players.iter().find(|p|p.slot==slot)).is_some_and(|p|!p.key_hash.is_empty()&&same_token(&p.key_hash,&key_hash(&key))&&!p.endpoint.is_empty()&&p.endpoint==peer);
                             if version!=VERSION{break 'rejoin Err("Client protocol versions differ".into());}
                             if !same_token(&token,&provided){break 'rejoin Err("Invite is invalid or has expired".into());}
                             if identity!=options.identity{break 'rejoin Err("You and the host are on different versions".into());}
@@ -392,7 +406,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                     // Another player hosts the match: this one joins it, its game carrying on.
                     Ok(Ok(Some(found)))=>{
                         tasks.abort_all();unlist(&mut listing,false).await;
-                        return join_host(found,me,own_key,&flow,history,published,commands,events).await;
+                        return join_host(found,me,own_key,endpoint_secret(endpoint),&flow,history,published,commands,events).await;
                     },
                     // Another host's match went on differently: this one stops (the Co-op screen
                     // rejoins that one, replaying it).
@@ -505,7 +519,7 @@ async fn find_host(endpoint:Endpoint,candidates:Vec<(u8,Invite)>,hello:Wire,me:u
 /// A host that lost every player joins the one who took the match over: its game keeps the frames
 /// it has (all of them out there: see `published`), and its inputs not in them go again.
 #[allow(clippy::too_many_arguments)]
-async fn join_host(found:Found,me:u8,key:String,flow:&match_flow::Flow,history:Vec<Frame>,published:usize,commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<Next,String>{
+async fn join_host(found:Found,me:u8,key:String,secret:String,flow:&match_flow::Flow,history:Vec<Frame>,published:usize,commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<Next,String>{
     let (conn,mut send,mut recv,invite,host)=found;
     let start=flow.start.clone().ok_or("Match has not started")?;
     let mut unconfirmed:VecDeque<(u64,Action)>=history[published..].iter().flat_map(|f|f.actions.iter()).filter(|i|i.slot==me).map(|i|(i.sequence,i.action.clone())).collect();
@@ -518,7 +532,7 @@ async fn join_host(found:Found,me:u8,key:String,flow:&match_flow::Flow,history:V
     };
     unconfirmed.retain(|(n,_)|*n>sequence);
     for (n,action) in unconfirmed.clone(){write(&mut send,&Wire::Input{sequence:n,action}).await?;}
-    let ticket=Ticket{invite:invite.encode(),slot:me,key:key.clone(),hosts:addresses(&start.room)};
+    let ticket=Ticket{invite:invite.encode(),slot:me,key:key.clone(),hosts:addresses(&start.room),secret};
     emit(events,Event::Host(false));emit(events,Event::HostSlot(host));emit(events,Event::Ticket(ticket.clone()));emit(events,Event::Reconnected);
     let st=GuestState{room:start.room.clone(),slot:me,key,prepared:true,running:true,next_frame:published as u64+1,input_sequences,rejoined:false,
         acks:VecDeque::new(),unconfirmed,start:Some(start),history:frames,away:Vec::new(),left,host,host_left:false,ticket};
@@ -692,7 +706,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
         Wire::Welcome{version,slot,room,key} if version==VERSION&&(slot>0||ticket.is_some())&&slot<MAX_PLAYERS as u8&&slot!=host&&room.valid()&&room.players.iter().any(|p|p.slot==slot)&&ticket.as_ref().is_none_or(|t|t.slot==slot)=>{
             emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));emit(events,Event::HostSlot(host));
             // What a later rejoin needs (the game saves it while the match runs).
-            let ticket=Ticket{invite:invite.encode(),slot,key:key.clone(),hosts};
+            let ticket=Ticket{invite:invite.encode(),slot,key:key.clone(),hosts,secret:endpoint_secret(endpoint)};
             emit(events,Event::Ticket(ticket.clone()));
             GuestState{room,slot,key,prepared:false,running:false,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:ticket_given(&hello),acks:VecDeque::new(),unconfirmed:VecDeque::new(),
                 start:None,history:Vec::new(),away:Vec::new(),left:[false;MAX_PLAYERS],host,host_left:false,ticket}
