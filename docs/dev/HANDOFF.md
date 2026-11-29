@@ -363,6 +363,12 @@ TOWERS.md has the longer per-tower notes.
   Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
 - OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
 
+### JONES / OBYN levels (pending/hero_levels, 2026-11-29)
+- Jones 17/17 on the first compare. Obyn 17/17: FIXED l11-l15, WallOfTrees.FilterCollision
+  (VERIFIED-DECOMP @0x180cf7890): a MOAB-class bloon whose total leak damage takes the wall's
+  rbeCollected past rbeCapacity (2500) is refused; Collide adds GetModifiedTotalLeakDamage
+  (Proj::wall_cap, Projectile::wall_rbe; rt 401, a BFB walks through the wall).
+
 ### GERALDO / GWEN levels (pending/hero_levels, 2026-11-29)
 - Geraldo 17/17 exact on the first compare. Gwen 14/14: FIXED l15, DamageOverTimeForTagModel (her
   Cocktail of Fire's GwendolinCocktailMoabDot, 5 a second on MOAB-class) is now exported as a dot

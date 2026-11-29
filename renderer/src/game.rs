@@ -3464,6 +3464,8 @@ pub struct Projectile {
     freeze_until: i64,
     freeze_init: bool,
     blast_until: i64,
+    /// WallOfTrees.rbeCollected.
+    wall_rbe: f32,
     /// ArriveAtTarget: (startFrame, origPos, targetPos).
     arrive_at: Option<(u64, [f32; 2], [f32; 2])>,
     /// CreateProjectilesOnTrackOnExhaustFraction.targetPathSegments, shuffled.
@@ -5777,6 +5779,8 @@ macro_rules! collide_pass {
                 // (An `unplaced` bloon isn't in the grid at all: recording desperado_040 rt 678, a MOAB's
                 // new Ceramic popped out by a line shot isn't met by the mark shot until it has moved.)
                 || (!direct && $s.has_grid_rank && b.unplaced)
+                // (WallOfTrees.FilterCollision: a MOAB-class bloon past rbeCapacity is refused.)
+                || pr.spec.wall_cap.is_some_and(|c| $s.total_leak(b.kind) + pr.wall_rbe > c && d.is_moab)
                 // HYPOTHESIS P-INSTANTFRESH: nor, for an instant shot, a new object popped out earlier
                 // this collision pass (recording mortar_005 rt 995: Wall of Fire meets a Black's
                 // second Pink the frame after the blast; glue_400 rt 2805: a moving Linger does
@@ -5975,6 +5979,13 @@ macro_rules! collide_pass {
                 }
                 continue;
             }
+            // WallOfTrees.Collide (VERIFIED-DECOMP @0x180cf7240): rbeCollected += the bloon's
+            // GetModifiedTotalLeakDamage before the hit.
+            if pr.spec.wall_cap.is_some() {
+                let add = $s.total_leak($s.bloons[i].kind);
+                $s.projectiles[$p].wall_rbe += add;
+            }
+            let pr = &$s.projectiles[$p];
             // (CreateProjectileOnExhaustPierce.Collide then sets canCollideWithBloons from the gap,
             // false right after making one: the shot's later hits that frame are refused, H lines
             // with its pierce unchanged; recording dartling_030 rt 127, 733 after 725.)
@@ -31988,6 +31999,7 @@ impl Game {
                 // tower while it lasts or by a mutated projectile, keeps it; recording
                 // brickell_l07_r40 rt 1306, mine 979 from the thrown mine 968 (1284) seeks at
                 // double speed. HYPOTHESIS P-BLASTINHERIT.)
+                wall_rbe: 0.0,
                 blast_until: if !env_flag!("RRBTD6_NO_BLASTINHERIT") && (self.emit_blast || self.towers.iter().any(|t| t.id == owner && t.blast.is_some_and(|b| b.1 > self.round_clock))) { i64::MAX } else { -1 },
                 arrive_at: None,
                 track_segs_shuffled: Vec::new(),

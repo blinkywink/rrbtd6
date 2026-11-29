@@ -2808,6 +2808,10 @@ pub struct Proj {
     pub create_proj_rot: bool,
     #[serde(default)]
     pub eat: Option<Eat>,
+    /// WallOfTreesModel.rbeCapacity (Obyn's Wall of Trees): FilterCollision skips a MOAB-class
+    /// bloon whose total leak damage would take the wall's eaten RBE past it.
+    #[serde(default)]
+    pub wall_cap: Option<f32>,
     /// ScaleDamageWithTimeModel [baseDamage, scalePerSecond, maxDamage].
     #[serde(default)]
     pub scale_damage: Option<[f32; 3]>,

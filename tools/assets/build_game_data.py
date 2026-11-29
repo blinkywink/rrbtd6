@@ -369,6 +369,9 @@ def main():
         # rbeCapacity (EmitCash) and FilterCollision's MOAB rule past it aren't ported.
         if pb.get("WallOfTreesModel") and not pb.get("DamageModel"):
             dmg = {"damage": 9999999.0, "immuneBloonProperties": 0, "distributeToChildren": True}
+        # WallOfTrees.FilterCollision (VERIFIED-DECOMP @0x180cf7890): past rbeCapacity a MOAB-class
+        # bloon is refused (recording obyn_l11_r60 rt 401: a BFB walks through the wall).
+        wall_cap = pb["WallOfTreesModel"][0]["f"].get("rbeCapacity") if pb.get("WallOfTreesModel") else None
         ts = (pb.get("TravelStraitModel") or [{"f": {}}])[0]["f"]
         age = (pb.get("AgeModel") or [{"f": {}}])[0]["f"]
         if not age and pb.get("AgeRandomModel"):
@@ -1538,6 +1541,7 @@ def main():
         # EatBloonModel (Bloon Trap): swallows bloons up to rbeCapacity, then pays out.
         eat = (pb.get("EatBloonModel") or [None])[0]
         out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"]} if eat else None
+        out["wall_cap"] = wall_cap
         # EatBloon.PlayEffect (VERIFIED-DECOMP @0x180cba040): effectOnEatModel at the trap on each eat
         # that doesn't fill it (visual).
         if eat:
