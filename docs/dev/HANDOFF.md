@@ -608,6 +608,11 @@ TOWERS.md has the longer per-tower notes.
   [202]: a sibling bolt of the family claimed another layer in the game (1740, likely one of 1503's
   copies 1736 / 1743 / 1750 made 2681) that the clone's family never claims. Next: list the family's
   bolts and splits at 2683-2684 in both.
+- helipilot_040_ab_mk rt 3585 (3 bloon frames from 3588, 2026-11-29): Projectile 8624 (PO 3584, speed
+  256.8, D (-0.798, -0.603), PT 7061) and a second one start 0.3 off ((5.30, 12.00) vs the clone's
+  (5.01, 12.09)); no W line threw at 3584 (an ability / sub-tower shot). Heli 420's HM rotation
+  turns -113.87 -> -111.09 over 3580-3584, then jumps to -127.06 at 3585, so the eject offset's
+  rotation is the suspect. Next: which behaviour fires 8624, and its origin.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
