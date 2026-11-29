@@ -54,6 +54,8 @@ pub struct Advanced {
     pub hide_double_cash:bool,
     pub hide_fast_track:bool,
     pub show_mods:bool,
+    /// Main menu: hide the Mailbox button.
+    pub hide_mailbox:bool,
     pub double_cash_enabled:bool,
     pub fast_track_enabled:bool,
     /// Fill the current monitor without changing its display mode (also toggled with F11).
@@ -73,7 +75,7 @@ impl Default for Advanced {
             memory_opt: false,
             show_fps: false, fps_cap: 0, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4, full_textures: false,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
-            show_mods:false,double_cash_enabled:false,fast_track_enabled:false,
+            show_mods:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false }
     }
 }
@@ -145,6 +147,7 @@ impl Advanced {
             Row::Toggle("Fullscreen", self.fullscreen,
                 "Fill the screen. You can also press F11 to switch fullscreen on or off."),
             Row::Toggle("Show Mods Button",self.show_mods,"Shows the local mod manager on the main menu. Hiding the button does not disable installed mods."),
+            Row::Toggle("Hide Mailbox Button",self.hide_mailbox,"Hides the Mailbox button on the main menu."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -164,6 +167,7 @@ impl Advanced {
             10 => self.hide_fast_track=!self.hide_fast_track,
             11 => self.fullscreen = !self.fullscreen,
             12 => self.show_mods = !self.show_mods,
+            13 => self.hide_mailbox = !self.hide_mailbox,
             _ => {}
         }
         self.disable_hidden_features();
@@ -184,6 +188,13 @@ impl Advanced {
 #[cfg(test)]
 mod hidden_features_tests{
     use super::*;
+    #[test]
+    fn mailbox_button_shows_by_default_and_hiding_roundtrips(){
+        let mut settings=Advanced::default();assert!(!settings.hide_mailbox);
+        settings.toggle(13 - ROW_OFFSET);assert!(settings.hide_mailbox);
+        assert!(Advanced::load(&serde_json::json!({"advanced":settings})).hide_mailbox);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":{}})).hide_mailbox);
+    }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){
         let mut settings=Advanced::default();assert!(!settings.show_mods);

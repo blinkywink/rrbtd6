@@ -155,7 +155,7 @@ entirely: no buttons, screens, settings, network fetches or game code.
   Patch (quests), the tower gift box and the events and co-op event monkeys, along with the Daily Reward,
   Quests pages they opened. Their Advanced toggles (Hide Legends / Shop / Odyssey
   Button) are gone; Hide Boss Button and Show Mods Button remain.
-- **Mailbox**: kept, but empty for now (RustTD6's patch notes will go there for 1.0, as the game
+- **Mailbox**: kept (Advanced > UI's Hide Mailbox Button, off by default, hides it), but empty for now (RustTD6's patch notes will go there for 1.0, as the game
   shows its own). It shows "Mailbox Empty", with no new-mail glow or pip on its Home button and no
   code redeeming or delete toggle.
 - **Twitch**: the pause menu's Twitch button. Hotkeys and Advanced move up a slot in its

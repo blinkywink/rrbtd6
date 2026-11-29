@@ -1248,6 +1248,7 @@ impl Hud {
                 if let Some(m) = fe.main.as_mut() {
                     // Our main menu toggles (Advanced settings, see DEVIATIONS.md).
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
+                    m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton"),!fe.adv.hide_mailbox);
                     if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
                     // The Mailbox stays, empty for now: no new-mail glow or pip.
