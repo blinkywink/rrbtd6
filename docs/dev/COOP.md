@@ -221,6 +221,9 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     (GetVictoryLoot)). The game type dropdown is shown, not interactable, with only Standard
     (UpdateButtonStates). The map pane shows this player's co-op medals for the map, on a gold or
     black background once all are earned (MapInfoPane.ShowMedals).
+  - Join Match: a code under five characters shows "Please enter a valid code" (OnGo); otherwise
+    "Looking for Game" with Cancel stays up until the room opens (ShowSearchingUi), and a room
+    that can't be joined says why in a popup.
 - To do:
   - Public button (public matchmaking: not in RustTD6).
   - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private

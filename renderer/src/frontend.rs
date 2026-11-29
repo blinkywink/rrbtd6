@@ -1443,13 +1443,24 @@ impl Hud {
                         if !coop_modal&&m.clicked("Canvas/CoopLobbyScreen/SelectionButton/ReadyButton"){fe.net.ready();}
                         if !coop_modal&&(!fe.net.active()||(fe.net.host&&fe.net.room.is_some()))&&!fe.net.error&&m.clicked(base){fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}
                     } else if page==MenuPage::JoinMatch {
-                        if join_submit||m.clicked("CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/GoButton"){
-                            if fe.net.join(&fe.root,join_text.as_deref().unwrap_or("")){self.coop_mods.reset();next=Some(Screen::Menu(MenuPage::CoopLobby));}
-                        }
+                        // CoopJoinMatchScreen.OnGo: a code under five characters is InvalidCode (a popup);
+                        // else ShowSearchingUi ("Looking for Game", Cancel) until the room opens.
                         let popup="CoopJoinMatchCanvas/CoopJoinScreen/LoadingObject";
-                        m.set_active(popup,fe.net.error);
-                        if fe.net.error{m.set_text(&format!("{popup}/LoadingGame/Text"),&fe.net.status);}
-                        if m.clicked(&format!("{popup}/LoadingGame/Button")){fe.net.error=false;fe.net.status.clear();m.set_active(popup,false);}
+                        let searching=fe.net.active()&&!fe.net.error&&fe.net.room.is_none();
+                        if !searching&&(join_submit||m.clicked("CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/GoButton")){
+                            let code=join_text.unwrap_or_default();
+                            if code.chars().filter(|c|!c.is_whitespace()).count()<5{self.welcome.show("","Please enter a valid code");}
+                            else if fe.net.join(&fe.root,&code){self.coop_mods.reset();}
+                        }
+                        if fe.net.active()&&!fe.net.error&&fe.net.room.is_some(){next=Some(Screen::Menu(MenuPage::CoopLobby));}
+                        m.set_active(popup,searching);
+                        m.set_text(&format!("{popup}/LoadingGame/Text"),"Looking for Game");
+                        if searching&&m.clicked(&format!("{popup}/LoadingGame/Button")){fe.net.leave();}
+                        // A room that couldn't be joined says why (JoinLobbyAsync's popup).
+                        if fe.net.error&&!fe.net.status.is_empty(){
+                            let reason=std::mem::take(&mut fe.net.status);fe.net.error=false;fe.net.leave();
+                            self.welcome.show("",&reason);
+                        }
                     } else if page == MenuPage::QuickMatch {
                         let base="CoopQuickMatchCanvas/CoopQuickMatchScreen/BgPanel";
                         for (path,key) in [("TrackText/InfoText","AnyMap"),("DifficultyText/InfoText","AnyDifficulty"),("ModeText/InfoText","AnyMode")] {
