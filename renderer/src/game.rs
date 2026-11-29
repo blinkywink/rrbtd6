@@ -1759,6 +1759,9 @@ pub struct WeaponState {
     /// The attack's Target's factory object.
     pub aim_obj: Option<u32>,
     pub rate_frames: i64,
+    /// P-PARAGONRATE: kept through a Paragon purchase, the old rateFrames holds until it next fires
+    /// (its lastEmission then).
+    pub hold_rate: Option<i64>,
     pub missed: f32,
     /// BonusProjectileAfterInterval: emissions counted, and the round time of the last bonus.
     pub bonus_count: u32,
@@ -1840,6 +1843,7 @@ pub struct WeaponState {
 impl WeaponState {
     fn new(key: (String, u32), w: &crate::data::Weapon, clock: i64) -> Self {
         let mut s = WeaponState {
+            hold_rate: None,
             attack: String::new(),
             fov_last: (i64::MIN / 2, false),
             line_mag: (-1.0, -1.0),
@@ -23044,8 +23048,19 @@ impl Game {
                     .map(|(i, w)| {
                         let k = key(i, w);
                         let an = &anames[i];
-                        match old.iter().position(|o| o.key == k && (o.attack.is_empty() || o.attack == *an)) {
-                            Some(j) => { let mut st = old.swap_remove(j); st.attack = an.clone(); st }
+                        // HYPOTHESIS P-PARAGONRATE: on the Paragon purchase a weapon goes with its Attack (same
+                        // attack and weapon name, nth within it) and keeps its old rateFrames until it fires
+                        // (Weapon.UpdatedModel @0x180c51b50 leaves +0xa0 alone; recordings bucc_paragon_r40 /
+                        // mk_up/bucc_paragon_mk: the 5-0-0's Plane Spawner, last 1 / 59 at rate 60 / 58, fires
+                        // at 61 (the purchase frame) / after the pause, the Paragon's plane at 62 / 183).
+                        // (Only the tower-making weapons hold the rate: recording boomerang_paragon_mk, the
+                        // boomerang's kept weapon doesn't throw at the purchase.)
+                        let para = !env_flag!("RRBTD6_NO_PARAGONRATE") && self.towers[t].paragon.is_some() && self.towers[t].paragon_first == self.sim_elapsed;
+                        let nth_in = |list: &Vec<WeaponState>, j: usize| list[..j].iter().filter(|o| o.attack == list[j].attack && o.key.0 == list[j].key.0).count();
+                        let mine_nth = all().take(i).zip(anames.iter()).filter(|(o, a)| o.name == w.name && **a == *an).count();
+                        let by_attack = if !para { None } else { (0..old.len()).find(|&j| !old[j].attack.is_empty() && old[j].attack == *an && old[j].key.0 == w.name && nth_in(&old, j) == mine_nth) };
+                        match by_attack.or_else(|| old.iter().position(|o| o.key == k && (o.attack.is_empty() || o.attack == *an))) {
+                            Some(j) => { let mut st = old.swap_remove(j); st.attack = an.clone(); if para && by_attack.is_some() && w.max_subs.is_some() { st.hold_rate = Some(st.last); } st }
                             None => {
                                 let mut st = WeaponState::new(k, w, if w.between_rounds { steps } else { rc });
                                 if i >= base_weapons {
@@ -23270,7 +23285,11 @@ impl Game {
                         life_changed = true;
                     }
                 }
-                if st.buff_rate != br || st.brew_up != buff.brew_up || st.model_rate != w.rate || model_changed || life_changed {
+                let held = st.hold_rate.is_some_and(|l| l == st.last);
+                if !held && st.hold_rate.take().is_some() {
+                    st.model_rate = f32::NAN;
+                }
+                if !held && (st.buff_rate != br || st.brew_up != buff.brew_up || st.model_rate != w.rate || model_changed || life_changed) {
                     // (LeakDangerAttackSpeed.GetRate (VERIFIED-DECOMP @0x180c7bd00) reads the first
                     // bloon's PercThroughMap whenever the rate is worked out: recording combo7_lotus
                     // rt 120, Retaliation's x0.25 on a Sniper yet to fire, a Zomg at -0.0325: 1.007

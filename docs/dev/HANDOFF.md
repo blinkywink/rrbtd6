@@ -644,6 +644,11 @@ TOWERS.md has the longer per-tower notes.
   game's Weapon keeps a separate cooldown / next-fire time through Weapon.UpdatedModel. Next: decompile
   Weapon.UpdatedModel / Weapon.Process for the field it counts down; then keep weapons by attack and
   carry that.
+  (2026-11-29) HYPOTHESIS P-PARAGONRATE, in: Weapon.UpdatedModel (@0x180c51b50) leaves rateFrames
+  (+0xa0) alone, so on the Paragon purchase a weapon is kept with its Attack (attack + weapon name, nth
+  within it) and a tower-making one (max_subs) holds its old rateFrames until it next fires (WeaponState
+  ::hold_rate). bucc_paragon_r40 still matches, bucc_paragon_mk 1926 -> 1689 bloon frames (first 109 ->
+  186); boomerang_paragon_mk shows a non-spawner weapon must NOT hold it. RRBTD6_NO_PARAGONRATE.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
