@@ -196,7 +196,7 @@ TOWERS.md has the longer per-tower notes.
 ### REGRESSIONS ON THE MAC (2026-11-29)
 - Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
   evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
-  .rec files the same way; RRBTD6_JOBS=8). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
+  .rec files the same way; RRBTD6_JOBS=8). After a tools/assets/build_game_data.py change, rebuild game_mk_all.json too (the harness uses it for recordings with knowledge): `python -I tools/assets/mk_mutate.py local_extracted local_extracted/decoded_mk_engine` then `RRBTD6_DECODED=local_extracted/decoded_mk_engine RRBTD6_GAME_JSON=game_mk_all.json python -I tools/assets/build_game_data.py local_extracted tutorial <root>`, compact it, and copy it (and game.json) to the Mac's local_extracted/game (refreshed 2026-11-29; the Mac's was from 11-28; MK counts unchanged). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
 
 ### HERO LEVELS (2026-11-28, pending/hero_levels: every missing level 1-20 per hero, tools/mod/gen_hero_levels.py)
 - STATE at the app restart (2026-11-29 01:25): recorded so far: Rosalia, Corvus, Etienne, Psi, Adora (all),
