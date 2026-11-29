@@ -26,6 +26,7 @@ destination=root/'sprites/MenuChrome';destination.mkdir(parents=True,exist_ok=Tr
 meta=destination/'_borders.json'
 borders=json.loads(meta.read_text()) if meta.exists() else {}
 for bundle in glob.glob(str(Path(game)/'BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full'/pattern)):
+    if not wanted:break  # (nothing left to resolve: the bundle needn't be loaded)
     env=UnityPy.load(bundle)
     for obj in env.objects:
         if obj.path_id not in wanted or obj.type.name!='Sprite':continue
