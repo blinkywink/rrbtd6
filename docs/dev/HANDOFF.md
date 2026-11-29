@@ -302,8 +302,13 @@ TOWERS.md has the longer per-tower notes.
   haunted bloon 1196 gone at 3429). The clone casts at the same frames (RRBTD6_DBGHAUNT: 1960 ...
   3482, its +1) but picks Zebra 514, 112 from Corvus and 77 from the Spirit; the game's 1306 is 35.5
   from the Spirit at (75.86, -22.72) (1289, 35.1 away, not taken; all Blacks). Corvus's Haunt
-  attack (AT 392 1, Strong) holds Green 1720 at that time, so the cast doesn't use it. Re-record with
-  the new SM lines (Spirit's target) to see whether the Haunt goes to the Spirit's target.
+  attack (AT 392 1, Strong) holds Green 1720 at that time, so the cast doesn't use it.
+  Re-recorded with SM lines (pending/hero_rerec/corvus_l07_r40, 2026-11-29): the Haunt does NOT go to
+  the Spirit's target (SM's last field: 570 at 1959 matches, then -1 / 729 / 770 / 941 / 1237 vs
+  haunted 654 / 770 / 941 / 1196 / 1306); AT 392 1 holds the previously haunted bloon until the next
+  cast (770 at 2520, 941 at 2820). At 3481 Explosion 1728 is made the same frame at (73.27, -34.72)
+  (it then hits 1281 / Green 1720 / 1289); 1306 is 36.8 from it. Next: find the Haunt cast in the
+  decomp (CorvusManager / Haunt attack's weapon) and its target filter.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
