@@ -59,6 +59,7 @@
 == spike: 29/29 match
 == sub: 35/35 match
 == super: 35/35 match
+== t5_maps: 24/25 match
 == tack: 26/26 match
 == village: 25/25 match
 == village_std: 4/4 match
