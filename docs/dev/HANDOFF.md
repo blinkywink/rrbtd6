@@ -488,7 +488,11 @@ TOWERS.md has the longer per-tower notes.
   origin differs (Bloon Position via vtable +0x828 vs the path point; Path.DistanceToPoint near
   the edge). Tried and reverted: edges at 178 / 144 (WRAPX / WRAPZ), the nearer direction
   (WRAPNEAR): all worse or no better.
-- OPEN map_peninsula_psi rt 2802 (map_patspond_psi rt 2861 likely the same): Psi's
+- (2026-11-29) HYPOTHESIS P-ELITEPATH: Elite's equal keys go path by path in PathManager order, then
+  segment (map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32; the global leader, a
+  White past BottomPath's leak, isn't a candidate, so Attack2 takes TopPath's Yellow 2920 (seg 81) over
+  BottomPath's Black 2584 (seg 85)). map_patspond_psi MATCHES; hero_maps2 49/65. RRBTD6_NO_ELITEPATH.
+- OPEN map_peninsula_psi rt 2802 (map_patspond_psi was a different case, see P-ELITEPATH): Psi's
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
   2903 0 from 2801): the copy takes over the psychic hold. The clone's copy walks on.

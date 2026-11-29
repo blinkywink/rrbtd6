@@ -23547,7 +23547,7 @@ impl Game {
                     };
                 }
                 let mut best_key = f64::NEG_INFINITY;
-                let mut best_tie = (false, i64::MIN, i64::MIN);
+                let mut best_tie = (false, i64::MIN, i64::MIN, i64::MIN);
                 if use_segment_cache && !shared_any {
                     self.target_index_mut();
                 }
@@ -23886,12 +23886,15 @@ impl Game {
                     // sort keeps: GetGlobalBest's (TargetType First) leader, then the visible segments
                     // front to back, each in its own list order. Recorded with SimRecorder's ES lines,
                     // sniper_052 rt 3295: 15108, Yellow 15249 on segment 28, Pinks 15369, 15361, 15353 on 27.)
+                    // HYPOTHESIS P-ELITEPATH: the segments path by path in PathManager order (recording
+                    // hero_maps2/map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32, and the
+                    // leader is past the leak; the game's Attack2 takes TopPath's Yellow 2920 at seg 81 over
+                    // BottomPath's Black 2584 at seg 85).
                     let tie = if mode == TargetMode::Elite {
-                        (lead[b.path as usize].is_some_and(|(l, _, _)| l == bi), seg_idx as i64, -self.path_rank.get(&b.id).map_or(i64::MAX / 2, |r| r.1 as i64))
+                        (lead[b.path as usize].is_some_and(|(l, _, _)| l == bi), if env_flag!("RRBTD6_NO_ELITEPATH") { 0 } else { -(b.path as i64) }, seg_idx as i64, -self.path_rank.get(&b.id).map_or(i64::MAX / 2, |r| r.1 as i64))
                     } else {
-                        (false, 0, 0)
+                        (false, 0, 0, 0)
                     };
-                    if env_flag!("DBGELITE") && mode == TargetMode::Elite { eprintln!("ELITE rt {} t {} bloon {} {} path {} dist {} key {} tie {:?} lead {:?}", self.round_clock, t, b.id, self.names[b.kind], b.path, b.dist, key, tie, lead.iter().flatten().next().map(|l| { let lb = &self.bloons[l.0]; (lb.id, self.names[lb.kind].clone(), lb.path, lb.dist, lb.psi.is_some(), lb.held, lb.wind.is_some(), lb.camo(&self.defs[lb.kind])) })); }
                     if best.is_none() || key > best_key || (key == best_key && tie > best_tie) {
                         best_tie = tie;
                         best_key = key;
