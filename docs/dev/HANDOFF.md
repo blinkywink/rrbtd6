@@ -216,6 +216,10 @@ TOWERS.md has the longer per-tower notes.
   projectile 4638 at (-93.65, -55.34) whose hits land 90 away, at (-1, -32) (Black 4162, White 4525,
   five Reds: 7 hits, pierce 11 -> 4); the clone's (same spot, same frame) hits 6 other bloons. A beam /
   line projectile: compare the clone's line (its target and reach) with the game's.
+  2026-11-29: the clone's line hits the same White target and the same five Reds; it only misses Black
+  4162, which the game meets first (no damage, pierce 11 -> 10). The Black (-3.03, -28.17) is 94.1
+  along the line to the White (94.9 long) and 9.8 off it; radius 1 + Black 8 = 9, so only the grid's
+  bucket walk can take it (CollisionGrid.GetInLine: bloons by bucket, as adora_l20_mk's Yellows).
 - Benjamin 17/17, Psi 17/17.
 - Brickell 16/17 (2026-11-29). FIXED l07 (HYPOTHESIS P-BLASTINHERIT): a projectile made from Blast
   Chain's mutated model keeps the mutator: made by the tower while it lasts, or by a projectile that
