@@ -635,6 +635,15 @@ TOWERS.md has the longer per-tower notes.
   bucc_paragon_mk 109 -> 186, but r40 breaks (no plane at 62). Fix both together: let the upgraded
   tower's old model act in the purchase frame, then rebuild its weapons keyed by attack. (Note: the
   game's W lines list a kept weapon first: slot numbers in the throw report differ from the clone's.)
+  (later 2026-11-29) TRIED P-PARAGONLATE (old model acts in the purchase frame, its subs removed at that
+  frame's start, weapons kept by attack): engineer / tack / wizard / kartsndarts paragons (exact) break
+  and bucc r40 still lacks the plane, so the old model does NOT act. A rule fitting both bucc recordings:
+  the kept Plane Spawner keeps its old READY time (last + the old rate): r40 1 + 60 = 61 = the purchase
+  frame (not paused), so it fires and plane 807 comes at 62; MK 59 + 58 = 117, inside the pause, so it
+  fires at 181 and the plane comes at 183. The W line still shows lastEmission 59 at 61 (MK), so the
+  game's Weapon keeps a separate cooldown / next-fire time through Weapon.UpdatedModel. Next: decompile
+  Weapon.UpdatedModel / Weapon.Process for the field it counts down; then keep weapons by attack and
+  carry that.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
