@@ -230,6 +230,18 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     sure you want to remove {name}?" (RemoveClicked) and sends `Action::Remove`. The host takes it
     only for a disconnected player, and that player's Leave goes in the same frame: they're out,
     their towers and cash go to the others (RunRemovePlayer). Protocol 20.
+- End screens:
+  - Victory (CoopVictoryUI, coop_end.rs): each player's stats panel with their callout
+    (callouts::coop_pick, as CalloutManager: research/coop_callouts_spec.md), Next to the freeplay
+    page (player panels, ribbons, confirm panels, rewards), Home / Review Map / Freeplay. Freeplay
+    can be pressed after ServerEvents.Coop.freeplayTimer (5 s). The match enters freeplay once
+    every player still in it has pressed it (coop_game.rs), and the screen closes then.
+  - Per-player session stats: Game::coop_stats (bloon kinds credited to `hit_tower`'s owner, sold
+    towers' pops and damage) plus the replica's (actions' placements, spending, abilities, Powers,
+    cash given and received). Not kept per player: eco earned (not kept at all yet), boss damage,
+    Insta Monkeys (none here).
+  - To do: the co-op Defeat screen (CoopDefeatUI: the same stats panels; Continue pays Monkey Money
+    and Restart asks, each sent to everyone, with a "Continue game?" timer).
 - Not in RustTD6: the Public button (public matchmaking; the owner decided against it).
   - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private
     lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no
