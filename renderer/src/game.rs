@@ -4447,7 +4447,8 @@ pub struct Game {
     come_on_everybody: Option<(f32, f32)>,
     /// Powers used between frames, applied at the start of the next step (UnityToSimulation
     /// .ActivatePower queues them for the simulation; HYPOTHESIS P-POWERQUEUE).
-    pub queued_powers: Vec<(String, serde_json::Value, [f32; 2])>,
+    /// The last field: the co-op player who used it (they act, and own what it makes).
+    pub queued_powers: Vec<(String, serde_json::Value, [f32; 2], Option<u8>)>,
     /// HeroXpInjectionModModel: (levels, amount).
     mk_hero_injection: Option<(u8, f32)>,
     /// Whether a hero has had it (once a game).
@@ -32017,8 +32018,25 @@ impl Game {
         self.boss_step();
         self.in_step = true;
         // (Powers queued since the last step: they act now, inside it; recordings pending/powers.)
-        for (id, b, at) in std::mem::take(&mut self.queued_powers) {
-            self.use_power(&id, &b, at);
+        for (id, b, at, slot) in std::mem::take(&mut self.queued_powers) {
+            match slot {
+                // (Co-op: as that player, a Power tower theirs.)
+                Some(s) => {
+                    self.coop_actor(s);
+                    let before = self.towers.len();
+                    self.use_power(&id, &b, at);
+                    let made: Vec<u64> = self.towers[before.min(self.towers.len())..].iter().filter(|t| t.sub.is_none()).map(|t| t.id).collect();
+                    if let Some(w) = self.coop_wallets.as_mut() {
+                        for t in made {
+                            w.owners.insert(t, s);
+                        }
+                    }
+                    self.coop_end_actor();
+                }
+                None => {
+                    self.use_power(&id, &b, at);
+                }
+            }
         }
         self.step_first_id = self.next_id;
         self.moved_early.clear();
@@ -34604,7 +34622,7 @@ mod tests {
                     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/powers.json");
                     let all: serde_json::Value = serde_json::from_slice(&std::fs::read(&root).expect("powers.json")).expect("powers.json");
                     let b = all[id.as_str()]["behaviors"].clone();
-                    g.queued_powers.push((id.clone(), b, [*x, -*y]));
+                    g.queued_powers.push((id.clone(), b, [*x, -*y], None));
                 }
             }
             // SimRecorder activates after its `ability`-th frame and before writing that frame's

@@ -85,8 +85,10 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   `Map.CanPlace`, which takes no player, plus "within the buyer's Geraldo's range" (also in
   single player).
 - **Powers.** `Action::Power{id, at}`; the power's behaviours come from game/powers.json on every
-  client; the user's own profile pays once the match used it (`Replica::powers_used`). A Cash Drop
-  crate pays the player who used it (`Game::power_owner`).
+  client; the user's own profile pays once the match used it (`Replica::powers_used`). As in single
+  player it acts at the start of the next step (`Game::queue_power`, P-POWERQUEUE), as the player who
+  used it: a Cash Drop crate pays them (`Game::power_owner`) and a Power tower is theirs (the wallet's
+  owners, picked up by `Replica::step`).
 - **Modes and divisions.** Every Standard-match mode works. The divisions' areas are the same
   for every map (`tools/assets/export_coop_areas.py` -> game/coop_areas.json, from
   `Game.coopLayouts`; `game/coop_areas.rs`):

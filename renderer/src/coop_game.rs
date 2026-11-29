@@ -248,9 +248,9 @@ impl Replica{
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};
                 if !g.power_usable(id,&behaviors){return false;}
-                let before=g.towers.len();
-                if !g.use_power(id,&behaviors,*at){return false;}
-                self.claim(g,before,slot);
+                // (As single player: UnityToSimulation.ActivatePower acts at the next step's start;
+                // a Power tower is registered to the player then, `step` claims it.)
+                if !g.queue_power(id,&behaviors,*at){return false;}
                 self.powers_used.push((slot,id.clone()));self.powers_count[slot as usize]+=1;true
             },
             Action::Sell{tower}=>{
@@ -352,6 +352,8 @@ impl Replica{
         if !self.active(){return false;}
         g.coop_restore_cash();
         g.step();if self.auto_start&&g.round>0&&!g.block_auto{g.start_round();}
+        // (A queued Power's tower: its player, from the wallet's owners.)
+        if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id){if let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}}
         self.remaining-=1;
         if self.remaining==0{self.frame+=1;self.inherit(g);return true;}false
     }
@@ -445,6 +447,17 @@ impl Runtime{
         assert!(!g.freeplay&&r.freeplay_confirmed[0]);
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
         assert!(g.freeplay,"the last press starts it for everyone");
+    }
+    #[test]fn a_power_tower_acts_at_the_next_step_and_belongs_to_its_user(){
+        let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        assert!(g.power_usable("BananaFarmer",&serde_json::Value::Null));
+        r.powers.insert("BananaFarmer".into(),serde_json::Value::Null);
+        let [a,_]=spots();
+        assert!(r.begin(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Power{id:"BananaFarmer".into(),at:a})]}).unwrap()[0]);
+        assert!(g.towers.is_empty(),"queued until the step");
+        while r.active(){r.step(&mut g);}
+        let t=g.towers.iter().find(|t|t.sub.is_none()).expect("the farmer");
+        assert!(r.owns(1,t.id));assert_eq!(g.coop_wallets.as_ref().unwrap().owners.get(&t.id),Some(&1));
     }
     #[test]fn free_towers_belong_to_their_player(){
         let mut g=tests_support::game();g.cash=2000.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();

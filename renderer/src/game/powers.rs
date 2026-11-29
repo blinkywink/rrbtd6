@@ -55,7 +55,8 @@ impl Game {
         if !self.power_ok(id, behaviors, at) {
             return false;
         }
-        self.queued_powers.push((id.to_string(), behaviors.clone(), at));
+        let slot = self.coop_wallets.as_ref().and_then(|w| w.actor);
+        self.queued_powers.push((id.to_string(), behaviors.clone(), at, slot));
         true
     }
 
