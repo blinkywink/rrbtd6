@@ -14726,6 +14726,12 @@ impl Game {
             let cur = self.synced_range(ds.idle_min, ds.idle_max);
             if let Some(a) = self.towers[n].air.as_mut() {
                 a.drone.cur_idle = cur;
+                // HYPOTHESIS P-IDLESTART: the drone's DroneIdle counts from the frame after it is made
+                // (hero_maps2/map_endoftheroad_etienne: R r 120 300 draws 151 / 201 at rt 1, first idle
+                // moves at 153 / 203).
+                if !env_flag!("RRBTD6_NO_IDLESTART") {
+                    a.drone.fsir = -1;
+                }
             }
         }
         let Some(pi) = self.towers.iter().position(|o| o.id == parent) else { return };

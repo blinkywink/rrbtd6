@@ -434,6 +434,14 @@ TOWERS.md has the longer per-tower notes.
   is right. So the game's third try must fail: off the map only if worldZMax < 111.74, which
   Rosalia's on-map pursuit points (y 115.84) rule out; or its third spot differs (draws, or the
   parent's Position). Next: an RNG probe of the three draws at 152, or the game's Etienne Position.
+- (2026-11-29) HYPOTHESIS P-IDLESTART: a drone's DroneIdle counts from the frame after it is made
+  (map_endoftheroad_etienne: the two pets' R r 120 300 draws 151 / 201 at rt 1, their first idle moves
+  at 153 / 203; the clone's were one frame early, and on Erosion the late IdleMove draws other
+  numbers, so its spot differed too). Position frames: endoftheroad 1526 -> 1043 (first 152 -> 688),
+  erosion 1191 -> 563 (first 754), resort 1103 -> 736, firingrange 2844 -> 2119. RRBTD6_NO_IDLESTART.
+  (The erosion note above about IdleMove's third try was this one-frame shift.)
+- OPEN map_endoftheroad_etienne rt 688: all six drones (pets 100 / 132, swarm 221 / 249 / 277 / 305,
+  pursuing) differ together: a shared target / destination question.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
