@@ -368,7 +368,10 @@ def main():
         # eaten (recording obyn_l10_r40 rt 1995: a Blue at 0 health). STAND-IN: the cash payout at
         # rbeCapacity (EmitCash) and FilterCollision's MOAB rule past it aren't ported.
         if pb.get("WallOfTreesModel") and not pb.get("DamageModel"):
-            dmg = {"damage": 9999999.0, "immuneBloonProperties": 0, "distributeToChildren": True}
+            # (Collide's Bloon.Damage passes distributeToChildren and overrideDistributeBlocker true,
+            # VERIFIED-DECOMP @0x180cf7240 against the Damage signature: a MOAB walks in and is gone
+            # with its children; recording map_middleoftheroad_obyn_l10_r40 rt 1269.)
+            dmg = {"damage": 9999999.0, "immuneBloonProperties": 0, "distributeToChildren": True, "overrideDistributeBlocker": True}
         # WallOfTrees.FilterCollision (VERIFIED-DECOMP @0x180cf7890): past rbeCapacity a MOAB-class
         # bloon is refused (recording obyn_l11_r60 rt 401: a BFB walks through the wall).
         wall_cap = pb["WallOfTreesModel"][0]["f"].get("rbeCapacity") if pb.get("WallOfTreesModel") else None

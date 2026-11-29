@@ -392,6 +392,20 @@ TOWERS.md has the longer per-tower notes.
   clone's BFB returns to 0.0937 when its Silas freeze goes (rt 658, right after the Ice freeze's
   refresh at 657). Find what holds the game's BFB at 0.32x after 608 (Rime's slow per stack on a
   MOAB? the Ice freeze's own slow for MOAB-class?).
+  Simpler case, hero_maps/map_cargo_silas_l10_r40 rt 480-481: MOAB 374 has Silas:Regular:Freeze
+  (added 448, again 452; 100 frames left in the clone at 480) when Rime re-applies
+  Ice:Regular:Freeze at 480. The game keeps Silas's freeze (step 0.0792 on) and its Silas shot 428
+  takes the MOAB 136 -> 110 that frame (26; the clone's: 1, spec damage 0 + Rime's 1); the clone's
+  Silas freeze is gone at 481 (not removed by silas_rime_hit, which only drops the Ice freeze id).
+  Find which clone path drops it (a layer depletion on the MOAB's hit?) and where the game's 26
+  comes from (a frozen-bloon bonus).
+  Later: the 26 is Frostbite's DetonateEffect (dps x 100 frames left / 60; it then removes the freeze),
+  so the freeze going is right. The difference is the MOAB's speed after: the game's step stays
+  0.0792 (as since well before 448: not the Silas freeze), the clone's jumps to ~0.49 at 481 (more
+  than a plain MOAB's 0.4167). Look at frozen_speed / speed_mult for a MOAB with Rime stacks and
+  the Ice freeze's x1 slow once the Silas freeze is detonated. (Base step on Cargo: 0.4948; Silas's
+  ability freeze from 400, 180 frames, holds it at 0.0792 = freeze speed 5 x 0.95.) Tried P-DETONATEMOAB
+  (a MOAB keeps the detonated freeze): silas l11-l19 broke, reverted.
 
 ### JONES / OBYN levels (pending/hero_levels, 2026-11-29)
 - Jones 17/17 on the first compare. Obyn 17/17: FIXED l11-l15, WallOfTrees.FilterCollision
