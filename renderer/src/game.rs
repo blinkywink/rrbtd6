@@ -5573,7 +5573,6 @@ macro_rules! collide_pass {
         let frozen = fresh_mine || ($s.projectiles[$p].spec.freeze_others.is_some() && $s.round_clock <= $s.projectiles[$p].freeze_until);
         let flying = frozen || exhaust_wait || ($s.projectiles[$p].line_spent && $only.is_none()) || $s.projectiles[$p].spec.no_hit
             || ($s.projectiles[$p].spec.no_checker && $only.is_none())
-            || ($s.projectiles[$p].spec.sync_tower && $only.is_none() && !env_flag!("XSYNCOLD"))
             // (A CreateProjectileOnExhaustPierce without a gap turns canCollideWithBloons back on
             // in its Process, after ArriveAtTarget's, from the shot's first frame: recording
             // spike_500 rt 227, a Super Mines pile meets a Black in the air, z 44, and its small
@@ -32753,19 +32752,6 @@ impl Game {
                 }
             }
             self.projectiles.retain(|pr| !gone.contains(&pr.uid));
-            // (The synced body collides where it now is, against the bloons where they have moved
-            // to: recording corvus_l07_r40 rt 3550, the Spirit's body on a Black 15.9 away after both
-            // moved, 16.8 before; corvus_l10_r40 rt 2161. INFERRED P-SYNCCOLLIDE: in its Process.)
-            if !env_flag!("XSYNCOLD") {
-                let synced: Vec<u64> = self.projectiles.iter().filter(|pr| pr.spec.sync_tower && pr.born < self.sim_elapsed * 4).map(|pr| pr.uid).collect();
-                if !synced.is_empty() && self.in_step {
-                    let was = self.pop_after_move;
-                    self.pop_after_move = true;
-                    self.instant_hits.extend(synced);
-                    self.instant_pass();
-                    self.pop_after_move = was;
-                }
-            }
             let kcs: Vec<u64> = self.projectiles.iter().filter(|pr| pr.kc.is_some()).map(|pr| pr.uid).collect();
             for u in kcs {
                 self.kinetic_step(u);

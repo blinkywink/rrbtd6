@@ -206,6 +206,12 @@ TOWERS.md has the longer per-tower notes.
     and holds the Spirit. l03_r20 keeps one body all run. What removes it at round end?
   - l02 (1240 bloon frames), l09 (1438, the l10 Spirit re-hit family), l14 / l15 (620+), l06-l08
     (~50 bloon frames from rt ~3542).
+  - The Spirit-body family (l07 rt 3550, l10 rt 2161): the game's body hits a bloon one frame
+    before the clone's, and at 3550 only positions after both moved put the Black in reach (15.9 vs
+    16.8). TRIED and reverted: colliding sync_tower projectiles after their sync (instant_pass,
+    after-move) instead of in the frame-start pass: l07's first difference moved to rt 1954, worse.
+    Next idea: the body's own radius / the Spirit's offset from the tower, or the body's collision
+    using the Spirit tower's position this frame rather than the truncated sync position.
   - FIXED l04 rt 401: one Haunt explosion per hit (a bloon popped through in one hit makes no layer
     objects, so OnBloonDegrade runs once; the clone's virtual layers each looked like the last).
 
