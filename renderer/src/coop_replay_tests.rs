@@ -56,3 +56,74 @@ fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
     }
     assert!(saw_bloons&&saw_projectiles&&a.popped>0,"Replay must exercise real combat");
 }
+
+/// A long three-player match through two whole Replicas (as two clients run it): random but
+/// seeded actions of every common kind, each frame sent through the wire format, and both
+/// clients' state digests compared every frame. Any order- or float-dependent nondeterminism in
+/// the simulation or the replica shows up as a divergence here.
+#[test]
+fn a_long_three_player_match_never_diverges(){
+    use crate::coop_game::Replica;
+    use rrbtd6_coop::TowerChange;
+    let frames:u64=std::env::var("RRBTD6_COOP_SOAK_FRAMES").ok().and_then(|s|s.parse().ok()).unwrap_or(1500);
+    let slots=vec![0u8,1,2];
+    let (mut ga,mut gb)=(tests_support::game(),tests_support::game());
+    // (As a match does: everyone takes the room's seed, main.rs `game.freeplay_seed=config.seed`.)
+    ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
+    let (mut ra,mut rb)=(Replica::new(slots.clone()).unwrap(),Replica::new(slots.clone()).unwrap());
+    ra.prepare(&mut ga).unwrap();rb.prepare(&mut gb).unwrap();
+    // Places that take a tower: probed on a scratch game around the track.
+    let kinds:Vec<String>=ga.shop.iter().filter(|s|!s.hero).map(|s|s.id.clone()).collect();
+    let probe=tests_support::game();
+    let dart=probe.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
+    let mut spots:Vec<[f32;2]>=Vec::new();
+    let len=probe.track.length();
+    for k in 0..60{
+        let c=probe.track.pos(len*(k as f32+0.5)/60.0);
+        for (dx,dy) in [(26.0f32,0.0f32),(-26.0,0.0),(0.0,26.0),(0.0,-26.0),(38.0,38.0),(-38.0,-38.0)]{
+            let p=[c[0]+dx,c[1]+dy];
+            if probe.can_place(dart,p)&&spots.iter().all(|q|(q[0]-p[0]).hypot(q[1]-p[1])>=20.0){spots.push(p);}
+        }
+    }
+    assert!(spots.len()>=20,"enough tower spots");
+    // RRBTD6_COOP_SOAK_SEED / _FRAMES: other matches, longer ones.
+    let mut seed:u64=std::env::var("RRBTD6_COOP_SOAK_SEED").ok().and_then(|s|s.parse().ok()).unwrap_or(0x9e3779b97f4a7c15).max(1);
+    let mut next=move|n:u64|->u64{seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;seed%n.max(1)};
+    let mut sequence=[0u64;4];
+    let (mut accepted,mut placed)=(0usize,0usize);
+    for number in 1..=frames{
+        let mut actions=Vec::new();
+        for _ in 0..next(3){
+            let slot=slots[next(slots.len() as u64) as usize];
+            let mine:Vec<u64>=ga.towers.iter().filter(|t|t.sub.is_none()&&ra.owns(slot,t.id)).map(|t|t.id).collect();
+            let pick=|r:u64|mine.get(r as usize%mine.len().max(1)).copied();
+            let action=match next(12){
+                0|1=>Some(Action::Place{kind:kinds[next(kinds.len() as u64) as usize].clone(),at:spots[next(spots.len() as u64) as usize]}),
+                2|3=>pick(next(1000)).map(|tower|Action::Upgrade{tower,path:next(3) as u8}),
+                4=>pick(next(1000)).map(|tower|Action::Target{tower,mode:next(4) as u8}),
+                5=>pick(next(1000)).map(|tower|Action::Ability{tower,index:0,at:None,target:None}),
+                6=>(next(8)==0).then(||pick(next(1000)).map(|tower|Action::Sell{tower})).flatten(),
+                7=>Some(Action::Donate{to:slots[next(3) as usize],amount:(1+next(500)) as f64}),
+                8=>Some(Action::RequestCash),
+                9=>pick(next(1000)).map(|tower|Action::Tower{tower,change:TowerChange::CamoPriority(next(2)==0)}),
+                10=>Some(Action::Speed{value:if next(2)==0{1}else{3}}),
+                _=>Some(Action::StartRound),
+            };
+            if let Some(action)=action{sequence[slot as usize]+=1;actions.push(Input{slot,sequence:sequence[slot as usize],action});}
+        }
+        // Keep rounds coming.
+        if number%40==0{sequence[0]+=1;actions.push(Input{slot:0,sequence:sequence[0],action:Action::StartRound});}
+        let host=Frame{number,actions};
+        let guest:Frame=serde_json::from_slice(&serde_json::to_vec(&host).unwrap()).unwrap();
+        let before=ga.towers.len();
+        let res_a=ra.apply(&mut ga,&host).unwrap();
+        let res_b=rb.apply(&mut gb,&guest).unwrap();
+        assert_eq!(res_a,res_b,"accepted actions differ at frame {number}");
+        accepted+=res_a.iter().filter(|x|**x).count();placed+=ga.towers.len().saturating_sub(before);
+        assert_eq!(ra.digest(&ga),rb.digest(&gb),"replica divergence at frame {number} (round {})",ga.round);
+        assert_eq!(observations(&ga),observations(&gb),"combat divergence at frame {number}");
+        for g in [&mut ga,&mut gb]{g.pops.clear();g.sfx.clear();g.tracers.clear();g.bursts.clear();g.cash_pops.clear();}
+        if ga.game_over{break;}
+    }
+    assert!(placed>=10&&accepted>=100&&ga.popped>0,"the match must exercise real play: placed {placed}, accepted {accepted}");
+}
