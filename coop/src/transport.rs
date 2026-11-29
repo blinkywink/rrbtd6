@@ -12,7 +12,9 @@ pub struct Options{
     pub identity_files:Vec<PathBuf>,
 }
 impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),force_relay:false,room_codes:true,identity_files:Vec::new()}}}
-pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicBool>}
+pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicBool>,
+    /// Closed without leaving the match (suspend).
+    quiet:bool}
 impl Client{
     pub fn host(options:Options,settings:Settings)->Self{Self::spawn(options,Role::Host(settings))}
     pub fn join(options:Options,invite:Invite)->Self{Self::spawn(options,Role::Join(invite))}
@@ -31,13 +33,15 @@ impl Client{
                 Err(_)=>emit(&events,Event::Error("Could not start networking".into())),
             }
         }).is_err(){emit(&failed,Event::Error("Could not start the connection worker".into()));}
-        Self{tx,rx,stop}
+        Self{tx,rx,stop,quiet:false}
     }
     pub fn send(&self,command:Command)->Result<(),String>{self.tx.try_send(command).map_err(|_|"Connection is busy or closed".into())}
     pub fn is_closed(&self)->bool{self.tx.is_closed()}
+    /// Closes the connection without leaving the match: as closing the game, it can be rejoined.
+    pub fn suspend(mut self){self.quiet=true;}
     pub fn poll(&self)->impl Iterator<Item=Event>+'_ {self.rx.try_iter()}
 }
-impl Drop for Client{fn drop(&mut self){self.stop.store(true,Ordering::Relaxed);let _=self.tx.try_send(Command::Leave);}}
+impl Drop for Client{fn drop(&mut self){self.stop.store(true,Ordering::Relaxed);if !self.quiet{let _=self.tx.try_send(Command::Leave);}}}
 fn emit(events:&SyncSender<Event>,event:Event){let _=events.try_send(event);}
 fn error(e:impl std::fmt::Display)->String{format!("{e}")}
 async fn read(recv:&mut RecvStream)->Result<Wire,String>{

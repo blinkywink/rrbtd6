@@ -570,6 +570,8 @@ impl FrontEnd {
     pub fn coop_can_rejoin(root:&Path)->bool{coop_session::Session::saved_ticket(root).is_some()}
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.
+    /// Out of the co-op match, keeping it rejoinable (coop_session::Session::suspend).
+    pub fn coop_suspend(&mut self){self.net.suspend();}
     pub fn coop_rejoin(&mut self)->bool{let root=self.root.clone();self.net.rejoin(&root)}
     pub fn coop_failed(&self)->bool{self.net.error||!self.net.active()}
     pub fn coop_stop(&mut self){self.net.leave();}

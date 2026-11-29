@@ -170,6 +170,9 @@ others play on (CoopHostDisconnected). Here the host orders the frames, so anoth
   - A link opened while the game runs goes to it over a local socket (`links.rs`: 127.0.0.1, a
     random key in `instance.json` in the data folder) instead of starting a second copy.
   - The launcher passes a link on to the game.
+  - Opened while playing, the game pauses and asks "Join Co-op" (Join / Not Now). Join leaves for
+    the room. A co-op match is closed without leaving it, so it can be rejoined later from the
+    Co-op screen (`Client::suspend`). A game on your own ends, as games in progress aren't saved.
   - Not yet on macOS: links arrive there as Apple Events.
 - Tested: `node web/rooms/test/test_worker.mjs` (the Worker's rules, on a local stand-in), and
   `--match --codes` over the relays against that stand-in (`RRBTD6_ROOM_SERVICE`).

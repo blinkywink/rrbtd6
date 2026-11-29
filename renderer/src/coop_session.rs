@@ -84,6 +84,12 @@ impl Session{
         self.leave();self.root=Some(root.to_owned());self.invite=Some(invite.encode());self.status="Connecting to private room...".into();self.error=false;
         self.client=Some(Client::join(Self::options(root),invite));self.revision+=1;true
     }
+    /// Out of the match without leaving it (a room link joined mid-match): as closing the game, it
+    /// can be rejoined from the Co-op screen.
+    pub fn suspend(&mut self){
+        if let Some(client)=self.client.take(){client.suspend();}
+        self.running=false;self.leave();
+    }
     pub fn leave(&mut self){
         // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
         // rejoining it after); a host's match goes on with another player hosting.

@@ -161,6 +161,8 @@ pub struct Hud {
     pub(crate) welcome: crate::welcome_popup::WelcomePopup,
     /// Rejoin the last co-op match (after closing the game), asked on the home screen.
     pub(crate) rejoin: crate::rejoin_popup::RejoinPopup,
+    /// A room link opened while playing (links.rs): join it?
+    link: crate::rejoin_popup::RejoinPopup,
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
     pub(crate) coop_mods: crate::coop_mods_popup::ModsPopup,
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
@@ -420,6 +422,7 @@ impl Hud {
             named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
             powers: crate::powers_menu::PowersMenu::load(&dir, root),
@@ -805,6 +808,28 @@ impl Hud {
         if self.sandbox.open {
             *selected = None;
         }
+    }
+
+    /// A room link opened while playing: asks whether to join it (this co-op match stays
+    /// rejoinable; a game on your own ends, as there's no saving games in progress).
+    pub fn offer_link(&mut self, code: &str, coop: bool) {
+        let room = rrbtd6_coop::codes::normalize(code).map(|c| format!(" {}", rrbtd6_coop::codes::display(&c))).unwrap_or_default();
+        let body = if coop {
+            format!("Join your friend's co-op room{room}? You can come back to this match later from the Co-op screen.")
+        } else {
+            format!("Join your friend's co-op room{room}? This game ends (games in progress can't be saved yet).")
+        };
+        self.link.ask("Join Co-op", &body, "Join", "Not Now");
+    }
+    /// The room link offer over the paused game: the answer on the frame it closes.
+    pub fn draw_link_offer(&mut self) -> Option<crate::rejoin_popup::RejoinChoice> {
+        if !self.link.is_open() { return None; }
+        let l = Self::layout();
+        let s = l.scale;
+        let canvas = vec2(screen_width() / s, screen_height() / s);
+        let full = R { min: vec2(l.ui.x / s, canvas.y - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
+        let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+        self.link.draw(full, &mut ctx)
     }
 
     pub fn draw(&mut self, game: &Game, mut selected: Option<usize>, placing: Option<usize>, speed: u32, auto_start: bool) -> Vec<Action> {

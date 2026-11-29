@@ -55,6 +55,18 @@ impl RejoinPopup {
         }
     }
 
+    /// Opens it now with other words (a room link while playing: links.rs).
+    pub fn ask(&mut self, title: &str, body: &str, confirm: &str, cancel: &str) {
+        if let Some(n) = self.node.as_mut() {
+            n.set_text(&format!("{LAYOUT}/Banner/Title"), title);
+            n.set_text(&format!("{LAYOUT}/Body"), body);
+            n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), confirm);
+            n.set_text(&format!("{LAYOUT}/Buttons/CancelButton/CancelText"), cancel);
+        }
+        self.decided = true;
+        self.opened_at = Some(get_time());
+    }
+
     pub fn is_open(&self) -> bool {
         self.opened_at.is_some() && self.node.is_some()
     }

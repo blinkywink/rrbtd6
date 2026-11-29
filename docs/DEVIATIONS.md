@@ -446,7 +446,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   with a few seconds' pause while another player takes over hosting it (the game's matches run on
   NK's servers instead).
 - Room codes are 8 characters (the game's are 6) from our own room code service at rusttd6.com.
-  The lobby's button copies a rusttd6.com/join link that opens the game into the room.
+  The lobby's button copies a rusttd6.com/join link that opens the game into the room. Opened
+  while playing, the game pauses and asks whether to join (a co-op match left that way can be
+  rejoined later).
 
 ## Named Monkeys (2026-11-28)
 

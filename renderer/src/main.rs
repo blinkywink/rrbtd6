@@ -1346,6 +1346,8 @@ const VINE_END_FRAMES: i32 = 23;
     // An open full-screen menu (the game is paused behind it) and one requested this frame.
     let mut menu: Option<(menus::Menu, menus::Backdrop)> = None;
     let mut open_menu: Option<menus::Menu> = None;
+    // A room link opened while playing (links.rs): its code while the game asks about it.
+    let mut link_offer: Option<String> = None;
     // RRBTD6_MENU=pause|upgrades: autotest opens that menu shortly before its screenshot.
     let autotest_menu = match std::env::var("RRBTD6_MENU").as_deref() {
         Ok("pause") => Some(menus::Menu::Pause),
@@ -2013,6 +2015,14 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
         }
+        // A room link opened while playing: the game pauses and asks whether to join it.
+        if !in_front && link_offer.is_none() {
+            if let Some(code) = front.link_inbox.as_ref().and_then(|i| i.try_recv().ok()).and_then(|l| links::join_code(&l)) {
+                if let Some(h) = hud.as_mut() { h.offer_link(&code, coop_runtime.is_some()); }
+                link_offer = Some(code);
+                if menu.is_none() { open_menu = Some(menus::Menu::Pause); }
+            }
+        }
         if let Some((kind, backdrop)) = &menu {
             let kind = *kind;
             clear_background(BLACK);
@@ -2034,7 +2044,23 @@ const VINE_END_FRAMES: i32 = 23;
                 h.menus.loop_on = audio.loop_track;
                 h.menus.shuffle_on = audio.shuffle;
                 h.menus.private_coop(coop_runtime.is_some());
+                if link_offer.is_some(){uitree::block_input(true);}
                 let mut actions=h.draw_menu(kind, &game, auto_start);
+                if link_offer.is_some(){
+                    // (The menu under it takes nothing meanwhile.)
+                    actions.clear();close=false;
+                    match h.draw_link_offer(){
+                        Some(rejoin_popup::RejoinChoice::Rejoin)=>{
+                            // Out of this game (a co-op match stays rejoinable), into the room from home.
+                            front.coop_suspend();
+                            front.pending_join=link_offer.take();
+                            actions.push(menus::MenuAction::Home);
+                        },
+                        Some(rejoin_popup::RejoinChoice::No)=>{link_offer=None;},
+                        None=>{},
+                    }
+                    uitree::block_input(false);
+                }
                 if kind==menus::Menu::Pause {
                     if let Some(name)=pause_options_test.take() {
                         actions.push(if name=="hotkeys" {menus::MenuAction::Hotkeys}else{menus::MenuAction::Advanced});
