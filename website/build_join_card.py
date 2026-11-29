@@ -1,5 +1,6 @@
 """Make the room link's preview image (public/join.png, 1200x630): the game's Pleeeease Monkey
-co-op emote with "Pleeeease join me!", in the site's blue.
+co-op emote with "Pleeeease join me!", in the site's blue; and the join page's monkey
+(public/join-monkey.png).
 
 Usage (from the repository root):
     tools/.venv/Scripts/python.exe website/build_join_card.py
@@ -36,6 +37,9 @@ for line in lines:
     draw.text((x, y), line, font=heading, fill=WHITE)
     y += 118
 draw.text((x + 4, y + 30), "Click to join my co-op game.", font=small, fill=WHITE)
+
+# The join page's own copy of the emote (its 300px icon as is).
+Image.open(root.parent / "local_extracted/ui/menu_icons/BeggingMonkeyIcon.png").save(root / "public" / "join-monkey.png", optimize=True)
 
 out = root / "public" / "join.png"
 card.save(out, optimize=True)
