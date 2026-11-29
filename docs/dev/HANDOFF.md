@@ -640,6 +640,15 @@ TOWERS.md has the longer per-tower notes.
   Custom.GetTarget for Close (from which point, how often it re-picks) and back-solve the 1308
   destination from the HM velocities.
 
+### OPEN corvus_l03_mk (mk_hero, 2026-11-29): first diff rt 3419 (Spirit 548), bloons 3475
+- The Spirit chases Red 1407 (clone 284) up off the top edge: the Red crosses y 116 at 3411 (116.504),
+  the clone drops it then (DBGSPIRIT: Point(-16.58, 116.504), last_search = now 3414), searches again
+  6 frames on (now 3420) and takes Bloon 300, speed 0.33 -> 0.5 -> 0.67. The game's Spirit speeds up
+  about a frame earlier (P steps 0.28 / 0.36 / 0.36 / 0.5 / 0.64 from 3414; (-19.6, 111.3) at 3419
+  vs the clone's (-19.5, 111.4)). Its projectile also hits the off-map Red at 3414 (HP 548 1407,
+  pierce 1 -> 0). Next: whether that hit (or IsBloonValid's on-map test on the bloon's spot before
+  its move) makes the game search a frame earlier.
+
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
   695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The
