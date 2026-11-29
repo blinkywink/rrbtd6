@@ -10872,6 +10872,9 @@ impl Game {
             self.towers[t].tiers[0] += 1;
             leveled = true;
         }
+        if env_flag!("DBGXP") {
+            eprintln!("DBGXP rt {} tower {} xp {} level {} leveled {}", self.round_clock, t, self.towers[t].xp, self.towers[t].tiers[0], leveled);
+        }
         if leveled {
             self.towers[t].show = Some((crate::anim::UPGRADE_CLIP.into(), 0.0));
             self.init_point(t);
@@ -33278,9 +33281,11 @@ impl Game {
             // DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): without
             // GameModel.equalHeroXpDistribution (false: no mode sets it) each Hero gets the XP
             // divided by the number of Heroes in the game (co-op: every player's hero).
-            let heroes = self.towers.iter().filter(|o| self.hero_def(o.def).is_some()).count().max(1) as f32;
+            // (Sub-towers aren't Heroes: Corvus's Spirit shares his def; recording corvus_l01_r20
+            // HX at rt 1202: the whole 420 to Corvus.)
+            let heroes = self.towers.iter().filter(|o| o.sub.is_none() && self.hero_def(o.def).is_some()).count().max(1) as f32;
             for t in 0..self.towers.len() {
-                if self.hero_def(self.towers[t].def).is_some() {
+                if self.towers[t].sub.is_none() && self.hero_def(self.towers[t].def).is_some() {
                     let scale = self.submerged_scale(self.towers[t].pos, |s| (s.hero_xp, 1.0));
                     self.add_hero_xp(t, xp / heroes * scale);
                 }

@@ -245,6 +245,17 @@ TOWERS.md has the longer per-tower notes.
     (472, SyncProjectileMovementToTower, AgeModel rounds 9999999) and its weapon makes a new one (664)
     at rt 1204 at the Spirit's exact spot; the Spirit also moves on that frame. The clone keeps 472
     and holds the Spirit. l03_r20 keeps one body all run. What removes it at round end?
+    2026-11-29: corvus_l02_r20 does the same at rt 2792 (round 20 -> 21, body 484 -> 1263); l05 / l09
+    never. Tried P-SPIRITBODY (drop the body and refire on a hero level-up): no effect, the clone's
+    Corvus levels at different frames (DBGXP: l01 210 xp at rt 1203, level 2 only at 2793; l02 no
+    level-up by 2793) and the game's replacements don't line up with that XP either way (per-level vs
+    cumulative thresholds 257 / 656 / 1425). Reverted.
+    FIXED (2026-11-29): the clone split each round's XP over Corvus AND his Spirit (a sub-tower with
+    his def; the co-op DistributeXpToHeroes change): HX lines (l01 rt 1202: +420, level-up, 0 -> 163;
+    l02 rt 2792: +460 -> level-up) say all of it goes to Corvus. Sub-towers are no longer counted.
+    The bodies are replaced on those level-up frames; dropping the body and refiring the Spirit's
+    weapon on a level-up (P-SPIRITBODY) still leaves a clone body at rt 1203 and moved l01's first
+    bloon difference to 1263: reverted, open.
   - l02 (1240 bloon frames), l09 (1438, the l10 Spirit re-hit family), l14 / l15 (620+), l06-l08
     (~50 bloon frames from rt ~3542).
   - l02 rt 2224: the idle Spirit (no target, no draws) near the map's bottom edge (y 111.4-111.9)
