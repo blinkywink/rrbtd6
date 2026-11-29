@@ -81,9 +81,17 @@ folder marked `ROOM`, Leave leaves; a joiner can't ready up until every file is 
   `AssetChunk`, paced under the host's 64-messages-a-second limit) and check the hash. A mod
   with art must be in a folder named after its ID.
 
+## Placement areas overlay
+
+While a tower is placed, the division's areas show on the ground (InGameUi.unity's
+`CoopAreaProject` / `CoopAreaProjectYours` meshes and `CoopAreaLineRenderers`): the player's own
+(and unclaimed) areas in `CoopYourArea` green (49, 255, 101, 153/255), the others' with the range
+material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in over 0.25 s
+(`MPB_LerpFloatOnEnable` on `_Alpha`). `main.rs` draws them with `render3d::ground_polygon`.
+
 ## Not yet
 
 - Rejoining a running match (needs a full state transfer).
 - Custom maps in rooms.
-- The player's area overlay while placing (`ShowOverlays(inputId, highlightPlayerArea)`); the
-  placement ring already turns red outside the player's areas.
+- The area overlay's exact colours for other players' areas: the game builds those meshes' UVs into
+  the range lookup texture in the simulation (not found); here they're its invalid red.

@@ -1295,6 +1295,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut coop_runtime:Option<coop_game::Runtime>=None;
     // This player's Named Monkey names were sent to the current co-op match.
     let mut monkey_names_sent=false;
+    // Co-op placement areas: when the current placement began (their fade-in).
+    let mut coop_area_fade: Option<f64> = None;
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
     let mut coop_test_stage=0u8;
@@ -2833,6 +2835,25 @@ const VINE_END_FRAMES: i32 = 23;
                 let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
                 if let Some(m) = model.or(tower_anims[def].as_ref()) {
                     m.draw_shadow([place_at[0], 0.0, place_at[1]], std::f32::consts::PI);
+                }
+            }
+            // Co-op: while a tower is being placed, the division's placement areas lie on the
+            // ground (Scene's CoopAreaProjectYours: the CoopYourArea texture's green at 153/255;
+            // the others' CoopAreaProject: the range lookup's invalid red, INFERRED from the
+            // material; CoopWhiteLine edges, LineRenderer width 2.468, texture alpha 128 times
+            // _Color 0.6745), fading in over MPB_LerpFloatOnEnable's 0.25 s (_Alpha).
+            coop_area_fade = placing.map(|_| coop_area_fade.unwrap_or_else(get_time));
+            if let (Some(since), Some(areas)) = (coop_area_fade, game.coop_areas.as_ref().filter(|_| coop_runtime.is_some())) {
+                let k = ((get_time() - since) / 0.25).clamp(0.0, 1.0) as f32;
+                let me = front.coop_slot();
+                for a in &areas.areas {
+                    let Some(poly) = a.polygons.first() else { continue };
+                    let fill = if a.owner.is_none_or(|o| o == me) { Color::from_rgba(49, 255, 101, 153) } else { Color::from_rgba(255, 9, 8, 89) };
+                    render3d::ground_polygon(poly, 0.55, Color::new(fill.r, fill.g, fill.b, fill.a * k));
+                    let line = Color::new(1.0, 1.0, 1.0, 128.0 / 255.0 * 0.6745 * k);
+                    for i in 0..poly.len() {
+                        render3d::flat_segment(poly[i], poly[(i + 1) % poly.len()], 0.58, 2.468, line, line);
+                    }
                 }
             }
             // Range circles lie on the ground, under towers and bloons.

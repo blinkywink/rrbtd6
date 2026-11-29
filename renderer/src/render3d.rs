@@ -1271,6 +1271,18 @@ pub fn flat_segment(a: [f32; 2], b: [f32; 2], y: f32, w: f32, ca: Color, cb: Col
     draw_sprite_geometry(&v,&[0,1,2,0,2,3],None);
 }
 
+/// A co-op placement area on the ground (Scene's CoopAreaProject / CoopAreaProjectYours meshes):
+/// its convex polygon filled with `fill` (sim coordinates; every division's areas are convex
+/// triangles and quads with no holes, so a fan covers them).
+pub fn ground_polygon(poly: &[[f32; 2]], y: f32, fill: Color) {
+    if poly.len() < 3 {
+        return;
+    }
+    let v: Vec<Vertex> = poly.iter().map(|p| Vertex { position: gl(p[0], y, p[1]), uv: Vec2::ZERO, color: fill.into(), normal: Vec4::ZERO }).collect();
+    let idx: Vec<u16> = (1..poly.len() as u16 - 1).flat_map(|i| [0, i, i + 1]).collect();
+    draw_sprite_geometry(&v, &idx, None);
+}
+
 /// Flat band on the ground from radius `r - w` (colour `inner`) to `r` (colour `outer`).
 pub fn ground_band(x: f32, z: f32, r: f32, w: f32, inner: Color, outer: Color) {
     let n = 72u16;
