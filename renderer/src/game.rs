@@ -24692,6 +24692,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 sel = Some(i - 1);
                             }
                         }
+                        if env_flag!("DBGRANDT") {
+                            eprintln!("DBGRANDT rt {} sel {:?} cands {:?}", self.round_clock, sel, cands.iter().map(|c| (c.3, c.0, c.1, c.2)).collect::<Vec<_>>());
+                        }
                         if let Some(k) = sel {
                             let c = cands[k];
                             best = Some((0.0, c.4, c.3));
