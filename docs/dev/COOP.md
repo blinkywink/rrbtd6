@@ -223,5 +223,7 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     black background once all are earned (MapInfoPane.ShowMedals).
 - To do:
   - Public button (public matchmaking: not in RustTD6).
-  - Slot open/close buttons, invite, loading wheel states.
+  - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private
+    lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no
+    platform friends).
 

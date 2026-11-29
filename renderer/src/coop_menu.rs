@@ -4,6 +4,8 @@ use macroquad::prelude::*;
 pub(super) const BASE:&str="Canvas/CoopLobbyScreen";
 const SETTINGS:&str="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI";
 const DROPS:[&str;2]=["DiffDropdown","GameModeDropdown"];
+/// English.xml WaitingForPlayer.
+const WAITING_FOR_PLAYER:&str="Waiting for player...";
 const DIVISIONS:[&str;7]=["Horizontal","Vertical","DiagonalLR","DiagonalRL","FreeForAll","RadioActive","Stairs"];
 const DIFFICULTIES:[&str;3]=["Easy","Medium","Hard"];
 const MODES:[&[&str];3]=[
@@ -93,9 +95,11 @@ impl Lobby{
             node.set_active(&format!("{path}/OccupiedState"),false);
             node.set_active(&format!("{path}/EmptySlot"),!self.closed[i]);
             node.set_active(&format!("{path}/ClosedSlot"),self.closed[i]);
-            node.set_active(&format!("{path}/EmptySlot/LoadingIcon"),false);
+            // CoopPlayerPanel.SetSlotOpen: the spinner and WaitingForPlayer (a private lobby); no
+            // platform friends to invite (ShowInviteButton).
+            node.set_active(&format!("{path}/EmptySlot/LoadingIcon"),true);
             node.set_active(&format!("{path}/EmptySlot/InviteFriend"),false);
-            node.set_text(&format!("{path}/EmptySlot/Text"),if i==0{"Local setup"}else{"Empty Slot"});
+            node.set_text(&format!("{path}/EmptySlot/Text"),WAITING_FOR_PLAYER);
             node.set_active(&format!("{path}/EmptySlot/CloseSlotBtn"),i>0);
         }
     }
