@@ -4840,15 +4840,17 @@ const VINE_END_FRAMES: i32 = 23;
                 let msg = h.menus.loc.get("CannotMergeToTower").cloned().unwrap_or_else(|| "Cannot merge to this tower".into());
                 h.helper.set(&msg, -1.0);
             }
-            // Co-op: rejoining the host after a dropped connection (the match waits meanwhile), in the
-            // helper message until it's back (the game shows its CoopReconnectingPopup).
-            let reconnecting = coop_runtime.is_some() && front.coop_status().starts_with("Reconnecting");
-            if reconnecting {
-                h.helper.set(front.coop_status(), -1.0);
+            // Co-op: a dropped connection rejoining (CoopReconnectMessage, "Reconnecting to your game
+            // ..."), or another player's while the match waits for them (CoopWaitingMessage), in the
+            // helper message until it's over (the game shows its reconnecting / blue popups).
+            let wait = if coop_runtime.is_none() { None } else if front.coop_reconnecting() { Some("CoopReconnectMessage") } else if front.coop_waiting() { Some("CoopWaitingMessage") } else { None };
+            if let Some(key) = wait {
+                let msg = h.menus.loc.get(key).cloned().unwrap_or_else(|| key.to_owned());
+                h.helper.set(&msg, -1.0);
             } else if std::mem::take(&mut coop_reconnect_shown) {
                 h.helper.set("", -1.0);
             }
-            coop_reconnect_shown |= reconnecting;
+            coop_reconnect_shown |= wait.is_some();
             // A pet move's DeployCIData.helperMsg ("Select Point In Range"), localized, while it lasts.
             if pet_pick.is_some() != pet_pick_was {
                 pet_pick_was = pet_pick.is_some();

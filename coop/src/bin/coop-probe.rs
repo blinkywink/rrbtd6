@@ -23,7 +23,7 @@ fn run()->Result<(),String>{
     let match_test=args.iter().any(|a|a=="--match");let mut started=false;let mut running=false;
     let desync=args.iter().any(|a|a=="--desync");
     // --drop: the guest's connection drops at frame 30 and it rejoins; an input sent meanwhile must still arrive.
-    let drop_test=args.iter().any(|a|a=="--drop");let mut dropped=false;let mut reconnected=false;let mut held_input=false;let mut done_at:Option<Instant>=None;let mut held_seen=false;
+    let drop_test=args.iter().any(|a|a=="--drop");let mut dropped=false;let mut reconnected=false;let mut held_input=false;let mut done_at:Option<Instant>=None;let mut held_seen=false;let mut waiting_seen=false;
     let mut frames=0u64;let mut checksum=[7u8;32];let mut advance_at=Instant::now();
     loop{
         for event in client.poll(){match event{
@@ -62,6 +62,7 @@ fn run()->Result<(),String>{
                 if !drop_test||!dropped{return Err("Unexpected reconnect".into());}
                 if !held_input{held_input=true;client.send(Command::Input{sequence:2,action:Action::StartRound})?;}
             },
+            Event::Waiting(w)=>{if w{waiting_seen=true;}},
             Event::Reconnected=>{if !drop_test||!dropped{return Err("Unexpected reconnect".into());}reconnected=true;},
             Event::Prepare(setup)=>{
                 if !match_test||setup.room.settings.map!="MonkeyMeadow"{return Err("Unexpected match configuration".into());}
@@ -109,7 +110,10 @@ fn run()->Result<(),String>{
         }}
         if match_test&&role=="host"&&running&&frames<120&&advance_at.elapsed()>Duration::from_millis(100){client.send(Command::Advance)?;advance_at=Instant::now();}
         // (A guest leaving no longer ends the match: the host stops once it has served every frame.)
-        if match_test&&role=="host"&&frames==120{done_at.get_or_insert(Instant::now());}
+        if match_test&&role=="host"&&frames==120{
+            if drop_test&&!waiting_seen{return Err("The host never announced the match waiting".into());}
+            done_at.get_or_insert(Instant::now());
+        }
         if done_at.is_some_and(|t|t.elapsed()>Duration::from_secs(2)){return Ok(());}
         if !match_test&&role!="host"&&ready&&ready_at.is_some_and(|t|t.elapsed()>Duration::from_secs(3)){
             let body=serde_json::json!({"connected":true,"settings":changed,"ready":ready,"rttMs":rtt});

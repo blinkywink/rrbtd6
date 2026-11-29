@@ -71,6 +71,9 @@ pub enum Event{
     /// The connection to the host dropped during the match: rejoin attempt `n` of RECONNECT_ATTEMPTS
     /// (the game's ConnectionSettings.reconnect: 20, a second apart); then Reconnected or Disconnected.
     Reconnecting(u32),Reconnected,
+    /// Another player's connection dropped and the match waits for them to rejoin (true), or no
+    /// longer (false).
+    Waiting(bool),
 }
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart; the host
 /// holds a dropped player's slot as long, and a little more.
@@ -87,7 +90,9 @@ enum Wire{
     Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>},
     Resume{sequence:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
-    Bye,Settings(Settings),Ready(bool),Profile(PlayerProfile),
+    Bye,
+    /// Host: players whose connection dropped, the match waiting for them.
+    Away(Vec<u8>),Settings(Settings),Ready(bool),Profile(PlayerProfile),
     Ping(u64),Pong(u64),Reject(String),
     Prepare(MatchStart),Loaded([u8;32]),Running,Input{sequence:u64,action:Action},Frame(Frame),Ack{frame:u64,digest:[u8;32]},
     AssetRequest{digest:String,offset:u64},AssetChunk{digest:String,offset:u64,data:String},

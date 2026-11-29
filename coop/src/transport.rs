@@ -115,7 +115,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
     // Reconnecting: each player's rejoin key, the players dropped mid-match (held for
     // RECONNECT_ATTEMPTS seconds; the match waits for them) and the frames sent lately.
     let mut keys:HashMap<u8,String>=HashMap::new();let mut away:HashMap<u8,Instant>=HashMap::new();
-    let mut history:VecDeque<Frame>=VecDeque::new();let mut leaving:Vec<u8>=Vec::new();
+    let mut history:VecDeque<Frame>=VecDeque::new();let mut leaving:Vec<u8>=Vec::new();let mut announced_away:Vec<u8>=Vec::new();
     loop{
         let before=state.room.revision;
         let progress=flow.progress;
@@ -218,6 +218,11 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
         }
         let expired:Vec<u8>=away.iter().filter(|(_,t)|t.elapsed()>Duration::from_secs(RECONNECT_ATTEMPTS as u64+5)).map(|(s,_)|*s).collect();
         for slot in expired{away.remove(&slot);flow.drop_player(slot)?;}
+        let mut now_away:Vec<u8>=away.keys().copied().collect();now_away.sort();
+        if now_away!=announced_away{
+            for peer in &peers{let _=peer.tx.try_send(Wire::Away(now_away.clone()));}
+            emit(events,Event::Waiting(!now_away.is_empty()));announced_away=now_away;
+        }
         if flow.waiting()&&away.is_empty(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
             if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(30)){return Err("A player stopped loading or acknowledging simulation frames".into());}
@@ -425,6 +430,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
                 let mine=st.input_sequences[st.slot as usize];st.unconfirmed.retain(|(n,_)|*n>mine);
                 st.next_frame+=1;match_event(events,&Wire::Frame(frame))?;
             },
+            Some(Wire::Away(slots))=>emit(events,Event::Waiting(slots.iter().any(|s|*s!=st.slot))),
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),
             Some(Wire::Reject(e))=>emit(events,Event::Error(e)),
             Some(Wire::AssetChunk{digest,offset,data})=>{

@@ -554,6 +554,9 @@ impl FrontEnd {
     pub fn coop_host(&self)->bool{self.net.host}
     pub fn coop_slot(&self)->u8{self.net.slot.unwrap_or(0)}
     pub fn coop_status(&self)->&str{&self.net.status}
+    /// Rejoining after a dropped connection; another player is, and the match waits.
+    pub fn coop_reconnecting(&self)->bool{self.net.reconnecting}
+    pub fn coop_waiting(&self)->bool{self.net.waiting}
     pub fn coop_failed(&self)->bool{self.net.error||!self.net.active()}
     pub fn coop_stop(&mut self){self.net.leave();}
     /// The map list: the game's maps with a map.json, then enabled mods' maps.

@@ -6,6 +6,8 @@ use std::path::Path;
 pub(super) struct Session{
     client:Option<Client>,pub room:Option<Room>,pub slot:Option<u8>,pub invite:Option<String>,
     pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
+    /// This player is rejoining after a dropped connection; another player is (the match waits).
+    pub reconnecting:bool,pub waiting:bool,
     pub prepared:Option<MatchStart>,pub running:bool,pub frames:std::collections::VecDeque<Frame>,sequence:u64,
     start_requested:bool,test_readied:bool,
     mod_job:Option<std::sync::mpsc::Receiver<Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>>>,
@@ -127,11 +129,12 @@ impl Session{
                 Event::Joined{slot}=>{self.slot=Some(slot);self.status="Connected".into();self.error=false;},
                 Event::Room(room)=>{self.room=Some(room);self.status="Connected".into();self.error=false;},
                 Event::Error(e)=>{self.status=e;self.error=true;},
-                Event::Disconnected(e)=>{self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;},
+                Event::Disconnected(e)=>{self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;self.reconnecting=false;self.waiting=false;},
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
-                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n}/{})",rrbtd6_coop::RECONNECT_ATTEMPTS);self.error=false;},
-                Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;},
+                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n}/{})",rrbtd6_coop::RECONNECT_ATTEMPTS);self.error=false;self.reconnecting=true;},
+                Event::Waiting(w)=>{self.waiting=w;},
+                Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;self.reconnecting=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{self.running=true;self.status="Private co-op: individual wallets".into();},
                 Event::Frame(frame)=>{self.frames.push_back(frame);},
