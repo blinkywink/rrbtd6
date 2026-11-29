@@ -120,7 +120,9 @@ def main():
                 return
             for path in [root / "host-result.json", *(guest / "join-result.json" for guest in guests)]:
                 result = json.loads(path.read_text())
-                assert all(value is True for key, value in result.items() if key != "rttMs"), result
+                assert all(value is True for key, value in result.items() if key not in ("rttMs", "profiles")), result
+                if "profiles" in result:
+                    assert result["profiles"] == args.players - 1, f"public profiles seen: {result}" 
                 print(path.name, result)
         finally:
             if host.poll() is None:

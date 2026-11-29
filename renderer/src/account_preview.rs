@@ -14,11 +14,37 @@ fn preview_state(root: &Path) -> &'static Mutex<Preview> {
 
 pub(crate) fn ensure(root:&Path){let _=preview_state(root);}
 
+/// Another player's public profile on the profile screen (opened from the co-op lobby,
+/// CoopLobbyScreen.PlayerInfoClicked -> PlayerStatsUI): None shows this player's own.
+static VIEWING:Mutex<Option<serde_json::Value>>=Mutex::new(None);
+/// Shows `other` (a public profile) on the profile screen, or this player's own again.
+pub(crate) fn view_other(other:Option<serde_json::Value>){
+    if let Ok(mut v)=VIEWING.lock(){*v=other;}
+    if let Some(state)=PREVIEW.get(){if let Ok(mut s)=state.lock(){s.bound.clear();}}
+}
+pub(crate) fn viewing_other()->bool{VIEWING.lock().is_ok_and(|v|v.is_some())}
+/// What the others see of this player's profile: name, artwork, rank, medals, top towers and
+/// heroes, Named Monkeys, and only the stats chosen to be shared (visibleStats), as the game's
+/// public stats.
+pub(crate) fn public_profile(data:&serde_json::Value)->serde_json::Value{
+    let mut profile=serde_json::json!({"rank":data["profile"]["rank"],"veteranRank":data["profile"]["veteranRank"],
+        "profileAvatar":data["profile"]["profileAvatar"],"profileBanner":data["profile"]["profileBanner"]});
+    let mut stats=serde_json::Map::new();
+    for (key,_,section,source) in OVERALL_STATS{
+        if data["visibleStats"][key]!=true||source.is_empty(){continue;}
+        match section{"profile"=>{profile[source]=data["profile"][source].clone();},_=>{stats.insert(source.to_owned(),data[section][source].clone());}}
+    }
+    serde_json::json!({"displayName":data["displayName"],"profileArtwork":data["profileArtwork"],"profile":profile,"stats":stats,
+        "rankProgress":data["rankProgress"],"medals":data["medals"],"top":data["top"],"namedMonkeys":data["namedMonkeys"],"visibleStats":data["visibleStats"]})
+}
+
 pub fn bind(root: &Path, node: &mut Node) {
     let Ok(mut state) = preview_state(root).try_lock() else { return };
     if state.data.is_none(){return;}
     let initializing=state.bound.insert(node.name.clone());
-    let data=state.data.as_ref().unwrap();
+    let other=VIEWING.lock().ok().and_then(|v|v.clone());
+    let own=state.data.as_ref().unwrap();
+    let data=own;
     if initializing {
         // KnowledgeHelper.GetCategoryProgressString: "{active}/{total}", active = owned and not
         // disabled, 0 while all knowledge is off. KnowledgeMain.CheckDisabledKnowledge colours it
@@ -45,6 +71,8 @@ pub fn bind(root: &Path, node: &mut Node) {
     }
     const STATS: &str = "Canvas/PlayerStatsScreen/Stats";
     if node.find(STATS).is_some() {
+        // (Another player's profile from the co-op lobby, else this player's.)
+        let data=other.as_ref().unwrap_or(own);
         if let Some(banner)=data["profileArtwork"]["profileBanner"].as_str().or_else(||data["profile"]["profileBanner"].as_str()) {
             node.set_sprite(&format!("{STATS}/TopInfo/CustomBanner/Image"),Some(banner));
         }
@@ -59,8 +87,11 @@ pub fn bind(root: &Path, node: &mut Node) {
         if let Some(position)=node.find(&format!("{STATS}/TopInfo/PlayerRank")).map(|n|n.rt.pos){
             if let Some(rank)=node.find_mut(&format!("{STATS}/TopInfo/VeteranPlayerRank")){rank.rt.pos=position;}
         }
-        node.set_active(&format!("{STATS}/Own"),true);
-        node.set_active(&format!("{STATS}/Others"),false);
+        // Others: the Others group instead of Own; its follow, friend and team buttons need NK
+        // accounts, which RustTD6 has none of (DEVIATIONS.md).
+        node.set_active(&format!("{STATS}/Own"),other.is_none());
+        node.set_active(&format!("{STATS}/Others"),other.is_some());
+        for path in ["FollowBtn","FollowingImg","FriendAdded","AddedToTeam","InviteToTeamBtn","InviteFriendBtn"]{node.set_active(&format!("{STATS}/Others/{path}"),false);}
         node.set_active(&format!("{STATS}/Own/OnlineStatus"),false);
         node.set_active(&format!("{STATS}/Own/PublicSwapButton"),true);
         node.set_active(&format!("{STATS}/FollowerCount"),false);

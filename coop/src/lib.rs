@@ -68,7 +68,12 @@ pub enum Command{Profile(PlayerProfile),Settings(Settings),Mods(Vec<ModPackage>)
     Assets(AssetStore),Fetch(Vec<AssetFile>),
     Ready(bool),Leave,Start,Loaded([u8;32]),Input{sequence:u64,action:Action},Advance,Ack{frame:u64,digest:[u8;32]},
     /// Tests (coop-probe --drop): end the guest's connection as if the network failed, so it rejoins.
-    DropConnection}
+    DropConnection,
+    /// This player's public profile (JSON, at most MAX_PUBLIC_PROFILE bytes): what the others see
+    /// when they open it from the lobby (CoopLobbyScreen.PlayerInfoClicked -> PlayerStatsUI).
+    PublicProfile(String)}
+/// The largest public profile a player may share.
+pub const MAX_PUBLIC_PROFILE:usize=24*1024;
 #[derive(Clone,Debug)]
 pub enum Event{
     Hosting{invite:String},
@@ -94,6 +99,8 @@ pub enum Event{
     /// it orders the frames from now on), or no longer (false: it lost everyone and joined the
     /// player who took the match over).
     Host(bool),
+    /// Player `slot`'s public profile (JSON; untrusted: read only the fields shown).
+    PublicProfile{slot:u8,data:String},
 }
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
@@ -122,6 +129,8 @@ enum Wire{
     Away(Vec<u8>),
     /// A batch of frames for a player catching up after a rejoin.
     Frames(Vec<Frame>),Settings(Settings),Ready(bool),Profile(PlayerProfile),
+    /// A player's public profile: to the host (`slot` ignored), and from it to everyone.
+    PublicProfile{slot:u8,data:String},
     Ping(u64),Pong(u64),Reject(String),
     Prepare(MatchStart),Loaded([u8;32]),Running,Input{sequence:u64,action:Action},Frame(Frame),Ack{frame:u64,digest:[u8;32]},
     AssetRequest{digest:String,offset:u64},AssetChunk{digest:String,offset:u64,data:String},

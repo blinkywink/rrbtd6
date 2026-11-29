@@ -29,6 +29,8 @@ impl Browser {
         }
         node.set_active(&format!("{DROPDOWN}/Arrow"),CATEGORIES.len()>1);
         let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false};
+        // Another player's profile: their public stats only (PlayerStatsScreen for others).
+        if super::account_preview::viewing_other(){browser.public_stats=true;browser.stats_view(node);}
         if let Ok(tab)=std::env::var("RRBTD6_PROFILE_PICKER"){
             browser.open=true;node.set_active(MODAL,true);browser.tab(node,tab=="banners");
         }
@@ -222,6 +224,7 @@ impl Browser {
             let selected=node.find(&path).and_then(|list|list.children.iter().enumerate().find(|(_,row)|hit(node,&format!("{path}/{}",row.name))).map(|(i,_)|i));
             if let Some(index)=selected{self.select_named(node,index);return true;}
         }
+        if super::account_preview::viewing_other(){return false;}
         if !self.open && hit(node,&format!("{BASE}/Stats/Own/PublicSwapButton")) {
             self.public_stats=!self.public_stats;self.stats_view(node);return true;
         }

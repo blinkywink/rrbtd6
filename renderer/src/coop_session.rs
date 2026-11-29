@@ -23,6 +23,9 @@ pub(super) struct Session{
     /// The data folder (where the hero and the local profile live) and what was last sent of
     /// this player's profile (PlayerProfile), checked once a second.
     root:Option<std::path::PathBuf>,profile_sent:Option<PlayerProfile>,profile_checked:f64,
+    /// The room's public profiles by slot (opened from the lobby's player info), and this
+    /// player's as last sent and when it was last made.
+    pub public_profiles:std::collections::HashMap<u8,serde_json::Value>,public_sent:Option<String>,public_checked:f64,
     /// Mods picked before creating the room (Create Match (Mods)), sent when it opens.
     pub queued_mods:Vec<String>,
     /// This room's rejoin ticket (saved to TICKET_FILE once its match runs), and the players away.
@@ -112,7 +115,7 @@ impl Session{
         // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
         // rejoining it after); a host's match goes on with another player hosting.
         if self.running{if let Some(root)=&self.root{Self::forget_ticket(root);}}
-        self.ticket=None;self.away.clear();
+        self.ticket=None;self.away.clear();self.public_profiles.clear();self.public_sent=None;self.public_checked=0.0;
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;
@@ -201,6 +204,10 @@ impl Session{
                         if let Ok(text)=serde_json::to_vec(ticket){let _=std::fs::write(root.join(TICKET_FILE),text);}
                     }
                 },
+                Event::PublicProfile{slot,data}=>{
+                    if let Ok(v)=serde_json::from_str::<serde_json::Value>(&data){if v.is_object(){self.public_profiles.insert(slot,v);}}
+                    continue;
+                },
                 Event::Ticket(t)=>{
                     // (Saved again while the match runs: another player may host it now.)
                     if self.running{if let Some(root)=&self.root{if let Ok(text)=serde_json::to_vec(&t){let _=std::fs::write(root.join(TICKET_FILE),text);}}}
@@ -237,6 +244,14 @@ impl Session{
                 let (medal,medals)=crate::local_profile::coop_medal(&local);
                 let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:(1+local.experience/1000).min(u32::MAX as u64) as u32,medal,medals};
                 if self.profile_sent.as_ref()!=Some(&profile){self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);}
+                // The public profile: on joining, then every ten seconds if it changed.
+                if self.public_sent.is_none()||now-self.public_checked>=10.0{
+                    self.public_checked=now;
+                    let public=super::account_preview::public_profile(&crate::local_profile::preview(&root)).to_string();
+                    if public.len()<=rrbtd6_coop::MAX_PUBLIC_PROFILE&&self.public_sent.as_ref()!=Some(&public){
+                        self.send(Command::PublicProfile(public.clone()));self.public_sent=Some(public);
+                    }
+                }
             }
         }
         if self.client.as_ref().is_some_and(Client::is_closed){

@@ -449,6 +449,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   The lobby's button copies a rusttd6.com/join link that opens the game into the room (its embed: "Join my game on RustTD6!"). Opened
   while playing, the game pauses and asks whether to join (a co-op match left that way can be
   rejoined later).
+- A co-op lobby player's info opens their profile screen, as in the game. It shows the public
+  profile they share with the room (name, artwork, rank, medals, top towers and heroes, Named
+  Monkeys and the stats they chose to share). The profile has no Follow, Add Friend or Team
+  buttons, because RustTD6 has no NK accounts.
 
 ## Named Monkeys (2026-11-28)
 

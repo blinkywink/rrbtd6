@@ -1,6 +1,6 @@
 use super::*;
 use iroh::{Endpoint,endpoint::{Connection,RecvStream,SendStream,presets}};
-use std::{collections::VecDeque,path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
 use tokio::sync::{mpsc as channel,oneshot};
 
 #[derive(Clone)]
@@ -193,6 +193,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
     // Rejoining (every frame of the match is kept: a player back after closing the game replays
     // them all; rejoin keys are checked against the room's hashes): players leaving on purpose,
     // and who was last announced away.
+    // Each player's public profile, for everyone in the room (and anyone joining later).
+    let mut public:HashMap<u8,String>=HashMap::new();
     let mut leaving:Vec<u8>=Vec::new();let mut announced_away:Vec<u8>=Vec::new();
     let mut pump=tokio::time::interval(Duration::from_millis(20));
     loop{
@@ -214,6 +216,12 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 Some(Command::Settings(settings))=>{if flow.start.is_some(){emit(events,Event::Error("Match settings are locked".into()));}else if let Err(e)=state.settings(me,settings){emit(events,Event::Error(e));}},
                 Some(Command::Ready(ready))=>{if flow.start.is_none(){state.ready(me,ready)?;}},
                 Some(Command::Profile(profile))=>{if flow.start.is_none(){let _=state.profile(me,profile);}},
+                Some(Command::PublicProfile(data))=>{
+                    if data.len()<=MAX_PUBLIC_PROFILE&&public.get(&me)!=Some(&data){
+                        for peer in &peers{let _=peer.tx.try_send(Wire::PublicProfile{slot:me,data:data.clone()});}
+                        public.insert(me,data);
+                    }
+                },
                 Some(Command::Start)=>{match flow.begin(&state.room){
                     Ok(start)=>{
                         // What rejoining this match needs, with everyone's address (a host takeover).
@@ -259,7 +267,12 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             else if flow.start.is_some(){Err("Match is already in progress".into())}
                             else{
                                 let key=secret()?;
-                                state.join_from(&name,peer,key_hash(&key)).map(|slot|{generation+=1;peers.push(Peer{slot,generation,tx,cursor:None,heard:Instant::now()});(slot,generation,state.room.clone(),key)})
+                                state.join_from(&name,peer,key_hash(&key)).map(|slot|{
+                                    generation+=1;
+                                    // (After the welcome: the others' public profiles.)
+                                    for (&s,data) in &public{let _=tx.try_send(Wire::PublicProfile{slot:s,data:data.clone()});}
+                                    peers.push(Peer{slot,generation,tx,cursor:None,heard:Instant::now()});(slot,generation,state.room.clone(),key)
+                                })
                             }
                         },
                         // A player dropped mid-match, back with their key: the frames they missed
@@ -303,6 +316,12 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                         match message{
                             Wire::Ready(ready)=>{if flow.start.is_none(){let _=state.ready(slot,ready);}},
                             Wire::Profile(profile)=>{if flow.start.is_none(){let _=state.profile(slot,profile);}},
+                            Wire::PublicProfile{data,..}=>{
+                                if data.len()<=MAX_PUBLIC_PROFILE&&public.get(&slot)!=Some(&data){
+                                    for p in &peers{let _=p.tx.try_send(Wire::PublicProfile{slot,data:data.clone()});}
+                                    emit(events,Event::PublicProfile{slot,data:data.clone()});public.insert(slot,data);
+                                }
+                            },
                             Wire::Ping(n)=>{let _=peer.tx.try_send(Wire::Pong(n));},
                             Wire::Bye=>{leaving.push(slot);},
                             // Only files the room lists, a chunk at a time.
@@ -731,6 +750,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
         command=commands.recv()=>match command{
             Some(Command::Ready(ready))=>send!(Wire::Ready(ready)),
             Some(Command::Profile(profile))=>{if !st.prepared{send!(Wire::Profile(profile));}},
+            Some(Command::PublicProfile(data))=>{if data.len()<=MAX_PUBLIC_PROFILE{send!(Wire::PublicProfile{slot:st.slot,data});}},
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
                 for f in files{if st.room.mods.iter().flat_map(|m|&m.assets).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
@@ -764,6 +784,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(Wire::Frame(frame))=>guest_frame(st,events,frame)?,
             Some(Wire::Frames(frames))=>{for frame in frames{guest_frame(st,events,frame)?;}},
             Some(Wire::Away(slots))=>{st.away=slots.clone();emit(events,Event::Away(slots));},
+            Some(Wire::PublicProfile{slot,data})=>{if data.len()<=MAX_PUBLIC_PROFILE&&slot<MAX_PLAYERS as u8{emit(events,Event::PublicProfile{slot,data});}},
             // The host left the running match on purpose: another player takes it over.
             Some(Wire::Bye)=>{st.host_left=true;},
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),

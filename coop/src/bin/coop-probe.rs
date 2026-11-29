@@ -30,6 +30,7 @@ fn run()->Result<(),String>{
         }
         Client::join(options,Invite::parse(&code)?)
     };
+    let mut profiles=std::collections::HashSet::new();
     let start=Instant::now();let mut changed=false;let mut ready=false;let mut ready_at=None;let mut rtt=None;
     let mods_test=args.iter().any(|a|a=="--mods");let mut mods_sent=false;
     let match_test=args.iter().any(|a|a=="--match");let mut started=false;let mut running=false;
@@ -49,7 +50,9 @@ fn run()->Result<(),String>{
     loop{
         for event in client.poll(){match event{
             Event::Hosting{invite}=>std::fs::write(dir.join("invite.txt"),invite).map_err(|e|e.to_string())?,
-            Event::Joined{slot}=>own_slot=slot,
+            Event::Joined{slot}=>{own_slot=slot;client.send(Command::PublicProfile(format!("{{\"displayName\":\"Probe {slot}\"}}")))?;},
+            // Everyone's public profile reaches everyone (the lobby's player info).
+            Event::PublicProfile{slot,data}=>{if slot!=own_slot&&data.contains(&format!("Probe {slot}")){profiles.insert(slot);}},
             Event::RoomCode(code)=>{if !by_code{return Err("Unexpected room code".into());}std::fs::write(dir.join("code.txt"),rrbtd6_coop::codes::display(&code)).map_err(|e|e.to_string())?;},
             Event::Room(room)=>{
                 if role=="host"{
@@ -156,7 +159,7 @@ fn run()->Result<(),String>{
         }
         if done_at.is_some_and(|t|t.elapsed()>Duration::from_secs(2)){return Ok(());}
         if !match_test&&role!="host"&&ready&&ready_at.is_some_and(|t|t.elapsed()>Duration::from_secs(3)){
-            let body=serde_json::json!({"connected":true,"settings":changed,"ready":ready,"rttMs":rtt});
+            let body=serde_json::json!({"connected":true,"settings":changed,"ready":ready,"rttMs":rtt,"profiles":profiles.len()});
             std::fs::write(dir.join("join-result.json"),body.to_string()).map_err(|e|e.to_string())?;
             client.send(Command::Leave)?;std::thread::sleep(Duration::from_millis(250));return Ok(());
         }

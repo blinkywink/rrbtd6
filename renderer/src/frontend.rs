@@ -278,6 +278,9 @@ pub struct FrontEnd {
     pub pending_join:Option<String>,pub link_inbox:Option<std::sync::mpsc::Receiver<String>>,
     /// Create Match was pressed: the room opens on the lobby's first frame (create_coop_room).
     coop_create:bool,
+    /// A profile opened from the co-op lobby (None: this player's own): shown on the next frame,
+    /// and Back returns to the lobby.
+    lobby_profile:Option<Option<serde_json::Value>>,from_lobby:bool,drop_profile:bool,
     mod_ui_dirty:bool,custom_modes:Vec<String>,custom_mode:usize,
     settings: Option<Node>,
     /// Where the settings screen goes back to.
@@ -338,8 +341,9 @@ fn scene_node(mut n: Node) -> Node {
 /// profile they sent (PlayerProfile). Returns the info popup to show when one was clicked.
 /// (Its own function: inlined, the front end's draw grows past LLVM's stack.)
 #[inline(never)]
+/// The lobby's player panels; the slot whose info button was clicked.
 fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_json::Value,hero_skins:&std::collections::HashMap<String,String>,
-    loc:&std::collections::HashMap<String,String>,modal:bool)->Option<(String,String)>{
+    modal:bool)->Option<u8>{
     let room=net.room.as_ref()?;
     let mut popup=None;
     for player in &room.players{
@@ -363,13 +367,8 @@ fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_js
         m.set_active(&format!("{path}/CustomBanner"),!pr.banner.is_empty());
         m.set_sprite(&format!("{path}/CustomBanner/Image"),Some(pr.banner.as_str()).filter(|b|!b.is_empty()));
         m.set_active(&format!("{path}/InfoButton"),true);
-        if !modal&&m.clicked(&format!("{path}/InfoButton")){
-            let hero=if pr.hero.is_empty(){"None".to_owned()}else{loc.get(&pr.hero).cloned().unwrap_or_else(||crate::spaced(&pr.hero))};
-            popup=Some((player.name.clone(),format!("Rank {}
-Hero: {}
-Avatar: {}
-Banner: {}",pr.level,hero,crate::spaced(&pr.avatar),crate::spaced(&pr.banner))));
-        }
+        // (CoopLobbyScreen.PlayerInfoClicked: the player's profile, PlayerStatsUI.)
+        if !modal&&m.clicked(&format!("{path}/InfoButton")){popup=Some(player.slot);}
     }
     popup
 }
@@ -677,7 +676,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1177,6 +1176,11 @@ impl Hud {
         }
         fe.net.poll();
         if let Some(setup)=fe.net.prepared.take(){return Some(FrontAction::Coop(setup));}
+        // A profile opened from the co-op lobby: the profile page made afresh for it.
+        if std::mem::take(&mut fe.drop_profile){fe.pages.remove(&MenuPage::Profile);}
+        if let Some(other)=fe.lobby_profile.take(){
+            account_preview::view_other(other);fe.pages.remove(&MenuPage::Profile);fe.from_lobby=true;
+        }
         if fe.screen==Screen::Menu(MenuPage::CoopLobby){
             if std::mem::take(&mut fe.coop_create){fe.create_coop_room();}
             if let Some(room)=&fe.net.room{if let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}}
@@ -1403,7 +1407,11 @@ impl Hud {
                             m.set_sprite(&format!("{base}/MapMask/MapImage"),entry.sprite.as_deref());
                             m.set_text(&format!("{base}/MapName"),&loc.get(&entry.id).cloned().unwrap_or_else(||crate::spaced(&entry.id)));
                         }
-                        if let Some((title,body))=bind_lobby_players(m,&fe.net,&fe.hero_data,&fe.hero_skins,loc,coop_modal){self.welcome.show(&title,&body);}
+                        // A player's info: their profile (this player's own, or the public profile they shared).
+                        if let Some(slot)=bind_lobby_players(m,&fe.net,&fe.hero_data,&fe.hero_skins,coop_modal){
+                            let other=if fe.net.slot==Some(slot){Some(None)}else{fe.net.public_profiles.get(&slot).cloned().map(Some)};
+                            if let Some(other)=other{fe.lobby_profile=Some(other);next=Some(Screen::Menu(MenuPage::Profile));}
+                        }
                         if m.clicked("Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Button"){fe.net.leave();next=Some(Screen::Menu(MenuPage::Social));}
                         fe.net.load_code_hidden(&fe.root);
                         if m.clicked("Canvas/CoopLobbyScreen/BgPanel/Code/SocialShareBtn"){
@@ -1486,7 +1494,11 @@ impl Hud {
                     fe.mods_pick=false;fe.mods_pick_open=false;
                     if let Some(menu)=fe.pages.get_mut(&page){if let Some(b)=&mut menu.mods{b.end_pick(&mut menu.node);}}
                 }
-                if back {if page==MenuPage::CoopLobby{fe.net.leave();} next = Some(match page {
+                if back&&page==MenuPage::Profile&&fe.from_lobby{
+                    // Back from a profile opened in the lobby: to the lobby; the own profile next time.
+                    fe.from_lobby=false;account_preview::view_other(None);fe.lobby_profile=None;fe.drop_profile=true;
+                    next=Some(Screen::Menu(MenuPage::CoopLobby));
+                } else if back {if page==MenuPage::CoopLobby{fe.net.leave();} next = Some(match page {
                     MenuPage::KnowledgeTree=>Screen::Menu(MenuPage::Knowledge),
                     MenuPage::CoopLobby|MenuPage::QuickMatch|MenuPage::JoinMatch=>Screen::Menu(MenuPage::Social),
                     MenuPage::Jukebox=>Screen::Settings,

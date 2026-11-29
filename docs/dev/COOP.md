@@ -210,12 +210,14 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     tags or Start button.
   - Code box: "Copy Code"; its tick for a second after copying (CopyLobbyCodeAsync); the eye toggle
     hides the code (LobbyCodeHidden; saved as `coop_code_hidden`).
+  - Player panels: LvlHolder rank badge, the best co-op medal and its count
+    (PlayerInfo.medalIndex/medalCount from MapInfoManager.GetBestDifficultyReached(coop);
+    CoopDifficuiltyMedalPanel's sprites MedalCoopBronze .. MedalCoopImpoppableHematite).
+  - A player's info opens their profile (PlayerInfoClickedAsync -> PlayerStatsUI): each player
+    shares a public profile (`Command::PublicProfile`, at most 24 KB, relayed by the host to
+    everyone and to later joiners; tested by the room relay test). Their profile shows the Others
+    group and their public stats only. Back returns to the lobby.
 - To do:
-  - Clicking a player opens their full profile (PlayerInfoClickedAsync -> PlayerStatsUI with
-    that player's stats): share stats in the room.
-  - Player panels: rank sprite (regular / veteran), difficulty medal panel
-    (CoopDifficuiltyMedalPanel), banner always shown (GameData.AllBanners default), info button
-    for real players only.
   - Difficulty and mode dropdowns, game type dropdown, Public button, rewards: as the prefab's own
     dropdowns and UpdateButtonStates.
   - Slot open/close buttons, invite, loading wheel states.
