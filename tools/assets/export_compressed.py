@@ -55,15 +55,14 @@ def flip_color(b: np.ndarray, rows: int) -> None:
 
 def flip_alpha(b: np.ndarray, rows: int) -> None:
     """BC3 alpha blocks (n x 8 bytes): 2 endpoints, then 16 3-bit indices (12 bits a row)."""
-    bits = np.zeros(len(b), dtype=np.uint64)
-    for k in range(6):
-        bits |= b[:, 2 + k].astype(np.uint64) << np.uint64(8 * k)
+    # The block as one little-endian u64: endpoints in the low 16 bits, the indices above.
+    whole = np.ascontiguousarray(b).view("<u8")[:, 0]
+    bits = whole >> np.uint64(16)
     out = bits & ~np.uint64((1 << (12 * rows)) - 1)
     for r in range(rows):
         row = (bits >> np.uint64(12 * (rows - 1 - r))) & np.uint64(0xFFF)
         out |= row << np.uint64(12 * r)
-    for k in range(6):
-        b[:, 2 + k] = ((out >> np.uint64(8 * k)) & np.uint64(0xFF)).astype(np.uint8)
+    b[:] = ((whole & np.uint64(0xFFFF)) | (out << np.uint64(16))).astype("<u8").view(np.uint8).reshape(-1, 8)
 
 
 def flip_level(data: bytes, fmt: int, w: int, h: int) -> bytes:
