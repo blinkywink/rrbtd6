@@ -56,9 +56,9 @@ if '--images' in sys.argv:
         path=sorted(candidates,key=lambda p:('/TrophyStoreIcons/' not in p,p))[0]
         bundles[index[path]].append((path,name))
     for bundle,paths in bundles.items():
-        images=UnityPy.load(str(base/bundle))
+        images=UnityPy.load(str(base/bundle));table=images.container  # (built once: UnityPy rebuilds it per access)
         for path,name in paths:
-            source=images.container[path].read();im=full_rect(source) if hasattr(source,'m_Rect') else source.image
+            source=table[path].read();im=full_rect(source) if hasattr(source,'m_Rect') else source.image
             im.save(dest/name)
             for f in images.files.values():
                 for sf in getattr(f,'files',{}).values():

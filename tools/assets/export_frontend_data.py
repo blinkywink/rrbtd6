@@ -229,8 +229,9 @@ if "--images" in sys.argv:
     dest.mkdir(exist_ok=True)
     for bundle, paths in bundles.items():
         images = UnityPy.load(str(base/bundle))
+        table = images.container  # (built once: UnityPy rebuilds it on every access)
         for path, output_name in paths:
-            source = images.container[path].read()
+            source = table[path].read()
             image = full_rect(source) if hasattr(source,"m_Rect") else source.image
             image.save(dest/output_name)
             # UnityPy retains every decoded atlas in the serialized-file cache. Bound the

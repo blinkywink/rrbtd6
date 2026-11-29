@@ -39,9 +39,9 @@ dest=root/'ui/menu_icons';dest.mkdir(exist_ok=True);groups=defaultdict(list)
 for name,path in images.items():
     if not (dest/name).exists():groups[bundles[path]].append((name,path))
 for bundle,entries in groups.items():
-    env=UnityPy.load(str(base/bundle))
+    env=UnityPy.load(str(base/bundle));table=env.container  # (built once: UnityPy rebuilds it per access)
     for name,path in entries:
-        sprite=env.container[path].read();full_rect(sprite).save(dest/name)
+        sprite=table[path].read();full_rect(sprite).save(dest/name)
         for bf in env.files.values():
             for sf in getattr(bf,'files',{}).values():
                 if hasattr(sf,'_cache'):sf._cache.clear()
