@@ -446,6 +446,15 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
         assert!(g.freeplay,"the last press starts it for everyone");
     }
+    #[test]fn free_towers_belong_to_their_player(){
+        let mut g=tests_support::game();g.cash=2000.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        g.coop_free[1].push(("DartMonkey".into(),1));
+        let [a,b]=spots();
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"DartMonkey".into(),at:a}),input(1,1,Action::Place{kind:"DartMonkey".into(),at:b})]}).unwrap(),vec![true,true]);
+        let w=g.coop_wallets.as_ref().unwrap();
+        assert!(w.balances[0]<1000.0,"player 1 pays");assert_eq!(w.balances[1],1000.0,"player 2's free Dart");
+        assert!(g.coop_free[1].iter().all(|(_,n)|*n==0));
+    }
     #[test]fn a_restart_puts_everyone_back_at_the_start(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         r.start=Some(Box::new(g.clone()));let start=g.coop_digest();

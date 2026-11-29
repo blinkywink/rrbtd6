@@ -50,6 +50,11 @@ Handler pets, Trophy Store emotes and Named Monkey names.
     (in single player too). Without it, only the tower's own.
   - `DiscountZoneModel.dontAffectOthersInCoop` (only Rosalia's discount on The Anti-Bloon):
     only the zone tower's owner gets it.
+- **Owner's inventory and cash.** Monkey City's free Dart Monkeys go to its owner's
+  TowerInventory (`MonkeyCity.OnRoundPassed`: `GetTowerInventory(owner)`; `Game::coop_free`,
+  swapped in as that player acts). Round-end bounties (`CashPerTowerInRange.Activate`) pay the
+  owner (`AddCash(.., owner)`). Corvus's mana and spells are per player in the game
+  (`GetCorvusManager(owner)`); here there's one manager, which only matters with two Corvus.
 - **Owner-only picks** (Tower.get_owner compared):
   - Done: Monkeyopolis takes and prices only its owner's farms (`Monkeyopolis.Process`,
     `MonkeyopolisUpgradeCost.GetUpgradeCost`); a Beast Handler's beast merges only into its owner's

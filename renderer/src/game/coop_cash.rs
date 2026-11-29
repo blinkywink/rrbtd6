@@ -14,11 +14,15 @@ impl Game{
             else{self.cash=w.total();self.debt=w.debt();self.debt_rate=0.0;}
         }
     }
-    pub(crate) fn coop_project_cash(&mut self,slot:u8){self.coop_view=Some(slot);if let Some(w)=&self.coop_wallets{self.cash=w.balances[slot as usize];}}
+    pub(crate) fn coop_project_cash(&mut self,slot:u8){self.coop_view=Some(slot);if let Some(w)=&self.coop_wallets{self.cash=w.balances[slot as usize];self.free_towers=self.coop_free[slot as usize%4].clone();}}
     pub(crate) fn coop_actor(&mut self,slot:u8){
-        if let Some(w)=&mut self.coop_wallets{w.actor=Some(slot);}self.coop_restore_cash();
+        if let Some(w)=&mut self.coop_wallets{w.actor=Some(slot);self.free_towers=self.coop_free[slot as usize%4].clone();}self.coop_restore_cash();
     }
-    pub(crate) fn coop_end_actor(&mut self){self.coop_save_actor();if let Some(w)=&mut self.coop_wallets{w.actor=None;}self.coop_restore_cash();}
+    pub(crate) fn coop_end_actor(&mut self){
+        self.coop_save_actor();
+        if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor.take(){self.coop_free[s as usize%4]=std::mem::take(&mut self.free_towers);}}
+        self.coop_restore_cash();
+    }
     pub(super) fn cash_owner(&self,id:u64)->Option<u8>{
         let w=self.coop_wallets.as_ref()?;
         if let Some(s)=w.owners.get(&id){return Some(*s);}

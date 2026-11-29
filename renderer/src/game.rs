@@ -5028,6 +5028,9 @@ pub struct Game {
     pub(crate) coop_stats: [SessionStats; 4],
     /// Co-op: the local player, for what the HUD shows (their Geraldo's shop); never simulation.
     pub(crate) coop_view: Option<u8>,
+    /// Co-op: each player's TowerInventory free towers (Simulation.GetTowerInventory(owner));
+    /// `free_towers` holds the acting (or shown) player's while an action runs.
+    pub(crate) coop_free: [Vec<(String, i32)>; 4],
     /// Co-op: the division's placement areas (None: Free For All).
     pub(crate) coop_areas: Option<coop_areas::CoopAreas>,
     /// Co-op: who bought each Geraldo item on a tower ((tower id, item) -> player), for its level.
@@ -7927,6 +7930,7 @@ impl Game {
             coop_wallets: None,
             coop_stats: [SessionStats::default(); 4],
             coop_view: None,
+            coop_free: Default::default(),
             coop_areas: None,
             item_buyers: std::collections::BTreeMap::new(),
             removed: Vec::new(),
@@ -10711,9 +10715,12 @@ impl Game {
             if self.towers[t].city_rounds < ft.rounds {
                 continue;
             }
-            match self.free_towers.iter_mut().find(|(n, _)| *n == ft.tower) {
+            // (Co-op: Simulation.GetTowerInventory(tower owner).)
+            let owner = self.coop_wallets.as_ref().and(self.cash_owner(self.towers[t].id));
+            let list = match owner { Some(s) => &mut self.coop_free[s as usize % 4], None => &mut self.free_towers };
+            match list.iter_mut().find(|(n, _)| *n == ft.tower) {
                 Some(e) => e.1 += 1,
-                None => self.free_towers.push((ft.tower.clone(), 1)),
+                None => list.push((ft.tower.clone(), 1)),
             }
         }
     }
@@ -33188,7 +33195,8 @@ impl Game {
                                 }
                             }
                             let v = cash.min(b.max) as f64;
-                            self.earn(v);
+                            // (Simulation.AddCash(.., tower owner): co-op pays the owner.)
+                            self.earn_for(self.towers[t].id, v);
                             self.towers[t].cash_earned += v;
                             self.cash_pops.push((self.towers[t].pos, v));
                         }
