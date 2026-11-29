@@ -37,6 +37,10 @@ pub enum Action{
     /// A Trophy Store emote (EmotesManager.EmoteClicked -> SendEmoteAction): shown at the sender's
     /// spot for everyone; the simulation ignores it.
     Emote{id:String},
+    /// A Named Monkey's name (InGame.OnSetNamedMonkeyName -> UnityToSimulation.UpdateMonkeyName:
+    /// the sender's PlayerInfo.namedMonkeyNames), sent when renamed and for each name at the start:
+    /// their towers with that key show it for everyone. The simulation ignores it.
+    MonkeyName{key:String,name:String},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -67,6 +71,9 @@ impl Action{
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
             Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
+            // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
+            Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
+                &&!name.trim().is_empty()&&name.chars().count()<=20&&!name.chars().any(char::is_control),
             _=>true,
         }
     }
@@ -158,6 +165,16 @@ impl Flow{
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn monkey_names_are_short_and_printable(){
+        let name=|key:&str,name:&str|Action::MonkeyName{key:key.into(),name:name.into()}.valid();
+        assert!(name("DartMonkey1","Sir Pops A Lot"));
+        assert!(!name("DartMonkey1",""));
+        assert!(!name("DartMonkey1","   "));
+        assert!(!name("DartMonkey1","This name is far too long"));
+        assert!(!name("DartMonkey1","bad
+name"));
+        assert!(!name("","Pops"));
+    }
     #[test]fn a_guest_leaving_a_running_match_is_announced_and_no_longer_awaited(){
         let mut f=running();let frame=f.advance().unwrap().unwrap();
         f.ack(0,frame.number,[1;32]).unwrap();

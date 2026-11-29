@@ -44,6 +44,8 @@ const ADV_STATS: usize = 7;
 
 pub enum Action {
     ModEvent(String,String),
+    /// A Named Monkey renamed (key, name): already saved; co-op rooms hear of it.
+    MonkeyName(String,String),
     ModDismiss,
     Coop(rrbtd6_coop::Action),
     Buy(usize),
@@ -152,6 +154,8 @@ pub struct Hud {
     ability_rects: Vec<Rect>,
     paragon_portraits: HashMap<String, String>,
     pub(crate) sandbox: crate::sandbox::SandboxUi,
+    /// Named Monkeys: each tower's key, the panel's name banner and the SetNamePopup.
+    pub(crate) named: crate::named_monkeys::NamedUi,
     pub(crate) temple: crate::temple_popup::TemplePopup,
     pub(crate) support: crate::support_popup::SupportPopup,
     pub(crate) welcome: crate::welcome_popup::WelcomePopup,
@@ -411,6 +415,7 @@ impl Hud {
             crate::support_popup::SupportPopup::load(&worker_dir),crate::geraldo_shop::GeraldoShop::load(&worker_dir)
         )).await;
         Some(Hud {
+            named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
@@ -548,6 +553,7 @@ impl Hud {
             || self.sandbox_blocks(p)
             || self.temple_blocks()
             || self.sandbox.typing()
+            || self.named.editing()
             || self.geraldo_blocks(p)
             || self.coop.blocks(p)
             || self.placement_button_blocks(p)
@@ -1032,6 +1038,31 @@ impl Hud {
             let display = self.menus.loc.get(name).cloned().unwrap_or_else(|| crate::spaced(name));
             self.tsm.set_text(&format!("{th}/TowerNameText"), &display);
             self.tsm.set_text(&format!("{th}/TowerNameText/Text"), &display);
+            // Named Monkeys (TSMThemeDefault.UpdateName, VERIFIED-DECOMP @0x180b90300): the banner
+            // (namedMonkeyInput) shows the tower's name when its key has one, the pencil
+            // (namedMonkeyButton, TSMButton "NameMonkey") when the player can rename it. Only a base
+            // tower's named monkey ("<id>1", crate::named_monkeys) has a name to edit; another
+            // co-op player's shows theirs and no pencil (INFERRED: canName is the owner's own).
+            {
+                let hero = game.hero_def(tw.def).is_some();
+                let key = self.named.key(tw.id).filter(|k| crate::named_monkeys::is_base_key(k, name, hero)).map(str::to_owned);
+                let shown = key.as_deref().map(|k| match self.named.other_owner {
+                    None => crate::local_profile::monkey_name_at(&self.named.root, k, &display),
+                    Some(slot) => self.named.player_names.get(&slot).and_then(|n| n.get(k).cloned()).unwrap_or_else(|| display.clone()),
+                });
+                let banner = format!("{th}/TSMNamedMonkeysInput");
+                self.tsm.set_active(&banner, shown.is_some());
+                if let Some(shown) = &shown {
+                    self.tsm.set_text(&format!("{banner}/Text"), shown);
+                }
+                let can_name = key.is_some() && self.named.other_owner.is_none();
+                self.tsm.set_active(&format!("{banner}/EditButton"), can_name);
+                if can_name && self.tsm.clicked(&format!("{banner}/EditButton")) {
+                    if let (Some(k), Some(current)) = (key.as_deref(), shown.as_deref()) {
+                        self.named.edit(k, current);
+                    }
+                }
+            }
             // TowerSelectionMenu.UpdatePopInfo: Damage, or Pops with the player's setting;
             // TSMThemeDefault.HideDamagePopsStatsCheck: neither for a tower that doesn't attack.
             let peaceful = game.tier(t).is_none_or(|x| x.attacks.is_empty());
@@ -1717,6 +1748,16 @@ impl Hud {
         self.draw_abilities(game, &mut out);
         self.draw_temple(full, canvas.y, s, &mut out);
         self.draw_set_value(full, canvas.y, s, &mut out);
+        // The Named Monkey's SetNamePopup over everything (modal: other HUD actions this frame are
+        // dropped). OK names the key in the profile (InGame.OnSetNamedMonkeyName ->
+        // ProfileModel.SetMonkeyName) and tells the co-op room.
+        if self.named.editing() {
+            out.clear();
+            if let Some((key, name)) = self.named.draw_popup(&self.menus.loc, &mut self.sprites, &self.fonts, full, canvas.y, s) {
+                crate::local_profile::set_monkey_name(&self.named.root, &key, &name);
+                out.push(Action::MonkeyName(key, name));
+            }
+        }
         // IMF Loan: what's still owed, in red under the cash.
         if game.debt > 0.0 {
             if let Some(r) = self.left.rect(&format!("{lg}/CashGroup/Cash")) {

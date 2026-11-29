@@ -29,12 +29,14 @@ pub struct Replica{
     pub powers_used:Vec<(u8,String)>,
     /// Emotes sent (player, emote id), for the HUD to show.
     pub emotes:Vec<(u8,String)>,
+    /// Named Monkey names sent (player, key, name), for the tower panel.
+    pub monkey_names:Vec<(u8,String,String)>,
 }
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new()})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new()})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
@@ -167,6 +169,7 @@ impl Replica{
             },
             Action::Leave=>self.leave(g,slot),
             Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
+            Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
             // The script's operations act for the player who pressed it (their wallet).
             Action::ModEvent{owner,event}=>{g.mod_event(event,Some(owner));true},
             Action::Power{id,at}=>{

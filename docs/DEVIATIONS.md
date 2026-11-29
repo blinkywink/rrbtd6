@@ -435,6 +435,20 @@ claimed from the single final capture (concurrent asset work affects timings).
   description in that path's info popup after 0.2 s; releasing the mouse hides it. Those icons have
   no press animation. (The game shows it after hovering 0.2 s and hides it when the pointer leaves.)
 
+## Named Monkeys (2026-11-28)
+
+- Everyone has Named Monkeys (every Trophy Store item is owned). As in the game: the first monkey
+  of each base tower type placed (while its owner has no other of that type) is the named one; its
+  upgrade panel shows its name with a pencil, which opens the Edit Monkey Name popup (20
+  characters). Its name and stats show on the profile, on the right; clicking the selected one again
+  renames it there too. Heroes keep their own name. In co-op each player's named monkeys show their
+  owner's names.
+- No profanity filter (the game rejects some names with "Please choose a more appropriate Monkey
+  name"); Enter also confirms the popup.
+- The stats recorded so far are times placed, bloons popped (co-op pops in co-op), cash
+  generated, times upgraded, games won and highest round; the per-bloon-type pops, abilities
+  used, times sacrificed and boss damage stay 0 until the towers count them.
+
 ## Monkey Money, and everything owned (2026-11-28)
 
 - Winning a map gives the game's **Monkey Money** for it: 75 Easy, 125 Medium, 200 Hard, 300

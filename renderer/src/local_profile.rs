@@ -23,9 +23,15 @@ pub(crate) struct Profile {
     pub powers:std::collections::BTreeMap<String,u64>,
     /// Monkey Knowledge learned (a knowledge point each, from rank levels).
     pub knowledge:std::collections::BTreeSet<String>,
+    /// Named Monkeys (docs/dev/NAMED_MONKEYS.md, ProfileModel.namedMonkeyNames): the names given,
+    /// by key ("DartMonkey1"); a base tower's key without one is its own name.
+    pub monkey_names:std::collections::BTreeMap<String,String>,
+    /// Each named monkey's lifetime stats (NamedMonkeyStats' fields: timesPlaced, totalPopCount...),
+    /// by key (base towers' "DartMonkey1", heroes' English skin name).
+    pub named_stats:std::collections::BTreeMap<String,std::collections::BTreeMap<String,u64>>,
 }
 impl Default for Profile {
-    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default()}}
+    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default()}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
@@ -122,6 +128,31 @@ pub(crate) fn add_money(p:&mut Profile,money:u64){
     p.monkey_money=p.monkey_money.saturating_add(money);
     p.money_earned=p.money_earned.saturating_add(money);
 }
+/// Named Monkeys' longest name (InputField m_CharacterLimit, Constants.namedMonkeyMaxLength;
+/// MonkeyNameInstruction: 20 characters).
+pub(crate) const MONKEY_NAME_MAX:usize=20;
+/// ProfileModel.SetMonkeyName: a name for a base tower's key; an empty one changes nothing.
+pub(crate) fn set_monkey_name(root:&Path,key:&str,name:&str){
+    let name:String=name.chars().take(MONKEY_NAME_MAX).collect();
+    if name.is_empty(){return;}
+    let _=update(root,|p|{p.monkey_names.insert(key.to_owned(),name);});
+}
+/// The name shown for `key`: the one given, else `default` (the tower's own name).
+pub(crate) fn monkey_name(p:&Profile,key:&str,default:&str)->String{
+    p.monkey_names.get(key).cloned().unwrap_or_else(||default.to_owned())
+}
+/// monkey_name from the loaded profile, without copying it (the tower panel asks every frame).
+pub(crate) fn monkey_name_at(root:&Path,key:&str,default:&str)->String{
+    monkey_name(&state(root).lock().unwrap(),key,default)
+}
+/// Adds a game's stats to named monkey `key` (sums; "highestRound" keeps the most).
+pub(crate) fn add_named_stats(p:&mut Profile,key:&str,stats:&[(&str,u64)]){
+    let entry=p.named_stats.entry(key.to_owned()).or_default();
+    for &(stat,value) in stats {
+        let v=entry.entry(stat.to_owned()).or_insert(0);
+        *v=if stat=="highestRound"{(*v).max(value)}else{v.saturating_add(value)};
+    }
+}
 /// Adds rank XP (a level is 1000 XP; each level gained is a knowledge point).
 pub(crate) fn add_experience(p:&mut Profile,xp:u64){
     p.experience=p.experience.saturating_add(xp);
@@ -181,8 +212,42 @@ pub(crate) fn preview(root:&Path)->Value {
         // Every item is owned (DEVIATIONS.md).
         json!({"owned":true,"enabled":own.is_some_and(|o|o.0),"favorite":own.is_some_and(|o|o.1),"canEnable":true})
     }).collect();
+    v["namedMonkeys"]=named_monkeys(root,&p).into();
     v["profile"]["trophyStorePurchasedItems"]=order.iter().filter(|id|!id.is_empty()).map(|id|(id.clone(),json!(true))).collect::<serde_json::Map<_,_>>().into();
     v
+}
+
+/// NamedMonkeyStats' fields (PublicNamedMonkeyStats.GetStatNames' order).
+pub(crate) const NAMED_STAT_KEYS:[&str;22]=["gamesWon","highestRound","timesPlaced","totalPopCount","totalCoopPopCount",
+    "camoBloonsPopped","leadBloonsPopped","goldenBloonsPopped","purpleBloonsPopped","regrowBloonsPopped","ceramicBloonsPopped",
+    "moabsPopped","bfbsPopped","zomgsPopped","ddtsPopped","badsPopped","bossesPopped","cashGenerated","abilitiesUsed",
+    "timesUpgraded","timesSacrificed","damageDoneToBosses"];
+
+/// The profile screen's named monkeys (ProfileModel.ValidateNamedMonkeys): every base tower in the
+/// shop's order as "<id>1" with its name (the given one, else the tower's own) and stats (NamedMonkeyStats
+/// .Default: all 0), then each hero (keyed by its English name, with the default skin here) that has
+/// stats. INFERRED: the game lists a hero once it has any.
+fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
+    static SHOP:OnceLock<Vec<(String,bool,String)>>=OnceLock::new();
+    static LOC:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
+    let shop=SHOP.get_or_init(||std::fs::read(root.join("game/game.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|g|g["shop"].as_array().map(|a|a.iter().filter_map(|i|Some((i["id"].as_str()?.to_owned(),i["hero"]==true,i["icon"].as_str().unwrap_or("").to_owned()))).collect()))
+        .unwrap_or_default());
+    let loc=LOC.get_or_init(||crate::menus::load_loc(&root.join("text/English.xml")));
+    let stats=|key:&str|{
+        let saved=p.named_stats.get(key);
+        NAMED_STAT_KEYS.iter().map(|k|(k.to_string(),json!(saved.and_then(|s|s.get(*k)).copied().unwrap_or(0)))).collect::<serde_json::Map<_,_>>()
+    };
+    let own=|id:&str|loc.get(id).cloned().unwrap_or_else(||id.to_owned());
+    let mut out:Vec<Value>=shop.iter().filter(|(_,hero,_)|!hero).map(|(id,_,icon)|{
+        let key=format!("{id}1");
+        json!({"key":key,"base":id,"name":monkey_name(p,&key,&own(id)),"icon":icon,"stats":stats(&key),"visible":{},"renamable":true})
+    }).collect();
+    out.extend(shop.iter().filter(|(_,hero,_)|*hero).filter_map(|(id,_,icon)|{
+        let key=own(id);
+        p.named_stats.contains_key(&key).then(||json!({"key":key,"base":id,"name":key,"icon":icon,"stats":stats(&key),"visible":{},"renamable":false}))
+    }));
+    out
 }
 
 fn preview_of(p:Profile)->Value {

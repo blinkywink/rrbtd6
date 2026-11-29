@@ -427,6 +427,8 @@ def core_menus(c):
          "Assets/UI - New/Popups/Prefabs/ParagonConfirmationPopup.prefab",
          # PopupScreen.setValuePopup: sandbox Set Cash / Set Health (InGame.CheatSetCash).
          "Assets/UI - New/Popups/Prefabs/SetValuePopup.prefab",
+         # PopupScreen.setNamePopup: a Named Monkey's name (InGame.SetNamedMonkeyName).
+         "Assets/UI - New/Popups/Prefabs/SetNamePopup.prefab",
          "Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab",
          "Assets/UI - New/InGameUi/Prefabs/BuffManager.prefab",
          "Assets/UI - New/InGameUi/Prefabs/GeraldoShop.prefab",
@@ -439,7 +441,7 @@ def core_menus(c):
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
          "prefab:Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab=SandboxBloonsMenu"]], UI_WORKER)
     c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, "asset_references_assets_all_*.bundle",
-         *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
+         *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SetNamePopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
          "BloonCauseDeathDisplay")
 
 
@@ -720,7 +722,7 @@ def load_state(path, fp):
 # extended exporter). Other tools changes do not make players re-extract.
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # core_menus 2: the sandbox menu's slide animation (ui/runtime/SandboxBloonsMenu.json).
-STEP_VERSIONS["core_menus"] = 2
+STEP_VERSIONS["core_menus"] = 3  # 3: SetNamePopup (Named Monkeys).
 # startup 2: the splash and initial loading screens' sprites.
 # startup 4: the title screen's BTD6Logo and the game's window icon.
 # startup 5: its plane model as skin.bin.

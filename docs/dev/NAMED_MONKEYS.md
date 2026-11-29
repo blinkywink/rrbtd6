@@ -1,7 +1,7 @@
 # Named Monkeys (Trophy Store item `GameUIUpgradesDisplayNamedMonkeys`)
 
-Not built yet. Everything is owned here, so this is a feature every player has. What the game does
-(decompiled, Steam build, 2026-11-28):
+Built (renderer/src/named_monkeys.rs, DEVIATIONS.md "Named Monkeys"). Everything is owned here, so
+every player has it. What the game does (decompiled, Steam build, 2026-11-28):
 
 ## Behaviour
 
@@ -24,19 +24,22 @@ Not built yet. Everything is owned here, so this is a feature every player has. 
   .PopulateNamedMonkeyStats`, `OnSelectNamedMonkey`, `OnSetNamedMonkeyName`) lists them
   (`account_preview::bind_named_monkeys` already lays the menu out).
 
-## Still to find before building
+## Keys (TowerManager.CreateTower, VERIFIED-DISASM @0x180c27b54)
 
-- Which towers `Selected` passes `canName` for (heroes? Paragons? sub-towers?) and how "first placed
-  of a type" is decided (the caller of `TowerSelectionMenuThemeManager.UpdateName`).
-- The `SetNamePopup` prefab (`PopupScreen.setNamePopup`): extract it as `SetValuePopup` is
-  (`core_menus` in `tools/extract_all.py`); text entry as `sandbox.rs` does for Set Cash.
-- `NamedMonkeyStats` fields, for the profile screen and what to record per game.
+- A hero: its skin's English name (LocalizationManager.GetTextEnglish of the skin's name).
+- Any other tower that isn't a sub-tower, Power or Geraldo item: its base id followed by its owner's
+  TowerInventory count of that base id after it was counted (TowerInventory.CreatedTower adds one,
+  DestroyedTower takes one away): "DartMonkey1" while it's the owner's only Dart Monkey.
+- ProfileModel.ValidateNamedMonkeys gives every base tower (GameModel's list) "<id>1" with its
+  localised name and NamedMonkeyStats.Default, and every hero skin its English name; SetMonkeyName
+  only changes a key it already has, and not to an empty name. So only "<id>1" towers have a name
+  to show and edit.
+- The profile screen: clicking the selected named monkey again (own stats) opens the same popup
+  (PlayerStatsScreen.OnSelectNamedMonkey).
 
-## Pieces
+## Not done
 
-1. Profile: names and stats by tower type (`local_profile.rs`).
-2. In game: the first placed tower of each type, its name on the tower panel, the Edit button and
-   the popup (`hud.rs`, renderer-side state keyed by tower id; `game.rs` is the tower-matching
-   session's).
-3. Co-op: a `coop` action carrying the name, so other players see it.
-4. The profile screen's Named Monkeys stats.
+- Which towers the theme passes `canName` for wasn't found in the code (TSMThemeDefault.UpdateName's
+  caller is a virtual call); here: the named monkey's owner (a base tower; heroes keep their name).
+- Stats per bloon type, abilities used, times sacrificed, boss damage (need the towers to count them).
+- The profanity check (PlayerStatsScreen.CheckForProfanity).

@@ -16,6 +16,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod boss_logic;
 mod trophy_cosmetics;
 mod pets;
+mod named_monkeys;
 mod mem_guard;
 mod map_routes;
 mod anim;
@@ -1292,6 +1293,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut speed = 1u32;
     let mut coop_config:Option<rrbtd6_coop::MatchStart>=None;
     let mut coop_runtime:Option<coop_game::Runtime>=None;
+    // This player's Named Monkey names were sent to the current co-op match.
+    let mut monkey_names_sent=false;
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
     let mut coop_test_stage=0u8;
@@ -1775,6 +1778,15 @@ const VINE_END_FRAMES: i32 = 23;
                     emote_fx_until.push((tag,get_time()+secs as f64));
                 }
             }
+            // Named Monkeys: this player's names go to the room once the match runs; the others'
+            // are kept for their towers' panels.
+            if !monkey_names_sent{
+                monkey_names_sent=true;
+                for (key,name) in local_profile::get(&root).monkey_names{front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}
+            }
+            for (slot,key,name) in std::mem::take(&mut runtime.replica.monkey_names){
+                if let Some(h)=hud.as_mut(){h.named.player_names.entry(slot).or_default().insert(key,name);}
+            }
             for (slot,id) in std::mem::take(&mut runtime.replica.powers_used){
                 if slot==front.coop_slot(){let _=local_profile::update(&root,|p|{if let Some(n)=p.powers.get_mut(&id){*n=n.saturating_sub(1);}});}
             }
@@ -1850,11 +1862,11 @@ const VINE_END_FRAMES: i32 = 23;
                 Some(frontend::FrontAction::Coop(config))=>{
                     (placing,selected,picking,ability_pick)=(None,None,None,None);
                     front.begin_loading();pending_map=Some(config.room.settings.map.clone());
-                    coop_config=Some(config);coop_runtime=None;coop_error=None;
+                    coop_config=Some(config);coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     (end_shown,reviewing,menu)=(false,false,None);speed=1;auto_start=false;acc=0.0;in_front=false;
                 }
                 Some(frontend::FrontAction::Play { map, mode }) => {
-                    front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;
+                    front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     front.begin_loading();
                     save_setting(&root, "mode", serde_json::json!(mode));
                     pending_map = Some(map);
@@ -2127,7 +2139,7 @@ const VINE_END_FRAMES: i32 = 23;
         // field is being typed in.
         if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
-        binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing());
+        binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing());
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -2242,7 +2254,7 @@ const VINE_END_FRAMES: i32 = 23;
                 selected = None;
             }
         }
-        if !mod_modal && !hud.as_ref().is_some_and(|h|h.sandbox.typing()) && is_key_pressed(KeyCode::Escape) && placing.is_none() && selected.is_none()&&ability_pick.is_none()&&picking.is_none()&&item_pick.is_none()&&power_pick.is_none() {
+        if !mod_modal && !hud.as_ref().is_some_and(|h|h.sandbox.typing()||h.named.editing()) && is_key_pressed(KeyCode::Escape) && placing.is_none() && selected.is_none()&&ability_pick.is_none()&&picking.is_none()&&item_pick.is_none()&&power_pick.is_none() {
             open_menu = Some(menus::Menu::Pause);
         }
         if is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) {
@@ -4817,6 +4829,27 @@ const VINE_END_FRAMES: i32 = 23;
             h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some(), placing.is_some() && !h.menus.drag_and_drop);
             if selected.is_some() || placing.is_some() { selected_removeable = None; }
             h.removeable = selected_removeable.and_then(|i| game.removeable(i)).map(|r| (r.cost, game.cash >= r.cost as f64));
+            // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
+            // tower is in co-op (another player's shows their name and no pencil).
+            {
+                let owners = coop_runtime.as_ref().map(|r| &r.replica.owners);
+                let me = front.coop_slot();
+                let towers: Vec<named_monkeys::Seen> = game.towers.iter().filter(|t| t.sub.is_none()).map(|t| {
+                    let base = game.tower_defs[t.def].0.as_str();
+                    named_monkeys::Seen {
+                        id: t.id,
+                        base,
+                        owner: owners.and_then(|o| o.get(&t.id).copied()).unwrap_or(me),
+                        // A hero's key: its skin's English name (the default skin here).
+                        hero: game.hero_def(t.def).map(|_| h.menus.loc.get(base).map(String::as_str).unwrap_or(base)),
+                        pops: t.pops,
+                        cash: t.cash_earned,
+                        tiers: t.tiers.iter().map(|&x| x as u32).sum(),
+                    }
+                }).collect();
+                h.named.track(&towers, me);
+                h.named.other_owner = selected.and_then(|i| game.towers.get(i)).and_then(|t| owners.and_then(|o| o.get(&t.id).copied())).filter(|&slot| slot != me);
+            }
             macroquad::set_draw_tag("hud");
             let mut actions = h.draw(&game, selected, placing, speed, auto_start);
             if coop_blocked{uitree::block_input(false);actions.clear();}
@@ -4829,6 +4862,8 @@ const VINE_END_FRAMES: i32 = 23;
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},
                     hud::Action::ModDismiss=>{game.mod_runtime.popup=None;game.mod_runtime.revision+=1;},
+                    // A Named Monkey renamed (saved by the HUD): the co-op room hears of it.
+                    hud::Action::MonkeyName(key,name)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}},
                     hud::Action::Coop(action)=>{if coop_runtime.is_some(){front.coop_input(action);}},
                     // A tap only selects the shop tower (its name shows); towers are dragged out
                     // of the shop to place them (or picked up with their hotkey).
@@ -5006,7 +5041,14 @@ const VINE_END_FRAMES: i32 = 23;
                     let tier=game.map_difficulty.unwrap_or(0);
                     let reward=if won{local_profile::money_reward(&local_profile::get(&root),&canonical_map,&mode,coop,tier)}else{0};
                     h.menus.trophy_reward=reward;
+                    // Named Monkeys: this game's stats for each of this player's named monkeys
+                    // (NamedMonkeyStats: placed, popped, cash, upgrades, a win, the round reached).
+                    let named=h.named.game_stats();
                     std::thread::spawn(move||{if local_profile::update(&profile_root,|p|{
+                        for (key,s) in &named {
+                            local_profile::add_named_stats(p,key,&[("timesPlaced",s.placed),(if coop{"totalCoopPopCount"}else{"totalPopCount"},s.pops),
+                                ("cashGenerated",s.cash.max(0.0) as u64),("timesUpgraded",s.upgrades),("gamesWon",won as u64),("highestRound",completed_round as u64)]);
+                        }
                         if eligible && won {local_profile::add_money(p,reward);}
                         if eligible {local_profile::record_result(p,&canonical_map,&mode,coop,won,completed_round);}
                         else {p.highest_round=p.highest_round.max(completed_round);}
