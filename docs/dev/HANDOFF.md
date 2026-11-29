@@ -424,6 +424,8 @@ TOWERS.md has the longer per-tower notes.
   Midnight Mansion the game throws one before rt 1, then 399 / 1080 (as the clone): on Muddy
   Puddles (Obyn at (2, 108), the paths come in from y ~281) the game's TotemAttack (range 43,
   track_only_bloons) has nothing at the start; find what the clone's attack 1 takes at rt 4.
+  Tried P-PATHSONMAP (only on-map bloons count for P-PATHSBLOONS): no change, the clone's rt-4 throw
+  isn't decided there (the fresh-placement refresh / an empty bloon list lets it through). Reverted.
 - OPEN map_sanctuary_rosalia (and map_ravine_rosalia rt 743 likely): RosaliaMovement (RM lines, not
   compared by the harness) drifts from rt 598, where she flies past the map's top edge (y 123.55,
   then 124.3 / 125.0; the clone 0.03 / 0.07 behind and growing); by 794 she sees a Black the game's
