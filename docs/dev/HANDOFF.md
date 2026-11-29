@@ -355,6 +355,15 @@ TOWERS.md has the longer per-tower notes.
   LimitByHauntSpell / the Haunt weapon's emission for a target source other than the Attack (the
   Spirit's target when it has one? a search from the Spirit otherwise?), with the bloons' spots at
   the cast's own process time (not the frame before).
+  At 2821 and 3481 an Explosion is made the same frame just before the Haunt projectile (1313 / 1728;
+  1728 at (73.27, -34.72) by the attack's held target Green 1720, ATP (66.4, -40.2)); Strong within 50
+  of that ATP fits 2139 / 3481 but not 2319 / 2521 / 2821. No single origin (Corvus, Spirit, attack
+  target) explains all six: likely needs the Haunt weapon's emission / LimitByHauntSpell.CanFire
+  (@0x180c7c330) / Haunt.EmitProjectile (@0x180ff6030) read, or a probe recording that logs the
+  cast's candidate list.
+  Haunt.EmitProjectile (decomp @0x180ff6030) emits the hauntModel's Explosion at the HAUNTED bloon's Position:
+  so 1313 / 1728 are the old Haunt ending (its bloon's explosion), and the weapon (free again, LimitByHauntSpell)
+  casts the same frame. That fixes the cast timing; the target pick is still the open part.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
