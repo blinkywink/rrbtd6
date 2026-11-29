@@ -1,13 +1,13 @@
 //! UI-owned connection lifetime. No sockets, hashing or relay lookups on render frames.
-use rrbtd6_coop::{Client,Command,Event,Invite,Options,Room,Settings,Action,Frame,MatchStart,PlayerProfile};
+use rrbtd6_coop::{Ticket,Client,Command,Event,Invite,Options,Room,Settings,Action,Frame,MatchStart,PlayerProfile};
 use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Session{
     client:Option<Client>,pub room:Option<Room>,pub slot:Option<u8>,pub invite:Option<String>,
     pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
-    /// This player is rejoining after a dropped connection; another player is (the match waits).
-    pub reconnecting:bool,pub waiting:bool,
+    /// This player is rejoining after a dropped connection.
+    pub reconnecting:bool,
     pub prepared:Option<MatchStart>,pub running:bool,pub frames:std::collections::VecDeque<Frame>,sequence:u64,
     start_requested:bool,test_readied:bool,
     mod_job:Option<std::sync::mpsc::Receiver<Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>>>,
@@ -19,7 +19,11 @@ pub(super) struct Session{
     root:Option<std::path::PathBuf>,profile_sent:Option<PlayerProfile>,profile_checked:f64,
     /// Mods picked before creating the room (Create Match (Mods)), sent when it opens.
     pub queued_mods:Vec<String>,
+    /// This room's rejoin ticket (saved to TICKET_FILE once its match runs), and the players away.
+    ticket:Option<Ticket>,pub away:Vec<u8>,
 }
+/// The saved way back into the last co-op match (rrbtd6_coop::Ticket), in the data folder.
+const TICKET_FILE:&str="coop-rejoin.json";
 impl Session{
     fn options(root:&Path)->Options{
         let mut options=Options::new(crate::local_profile::get(root).name,"rrbtd6-private-coop-1");
@@ -32,6 +36,22 @@ impl Session{
         options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();options
     }
     pub fn active(&self)->bool{self.client.is_some()}
+    /// The saved rejoin ticket of the last co-op match this player was in, if any.
+    pub fn saved_ticket(root:&Path)->Option<Ticket>{
+        std::fs::read(root.join(TICKET_FILE)).ok().and_then(|b|serde_json::from_slice(&b).ok())
+    }
+    /// That match is over for this player (left on purpose, ended, or can't be rejoined).
+    pub fn forget_ticket(root:&Path){let _=std::fs::remove_file(root.join(TICKET_FILE));}
+    /// Back into the saved match (Rejoin Co-op): it replays from its start, then goes on live.
+    pub fn rejoin(&mut self,root:&Path)->bool{
+        let Some(ticket)=Self::saved_ticket(root) else{return false};
+        self.leave();self.root=Some(root.to_owned());self.invite=Some(ticket.invite.clone());
+        self.status="Rejoining...".into();self.error=false;
+        match Client::rejoin(Self::options(root),ticket){
+            Ok(client)=>{self.client=Some(client);self.revision+=1;true},
+            Err(e)=>{self.status=e;self.error=true;Self::forget_ticket(root);false},
+        }
+    }
     pub fn host_or_update(&mut self,root:&Path,settings:Settings){
         if self.active()&&self.host{self.send(Command::Settings(settings));return;}
         let queued=std::mem::take(&mut self.queued_mods);
@@ -58,6 +78,10 @@ impl Session{
         self.client=Some(Client::join(Self::options(root),invite));self.revision+=1;true
     }
     pub fn leave(&mut self){
+        // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
+        // rejoining it after).
+        if self.running&&!self.host{if let Some(root)=&self.root{Self::forget_ticket(root);}}
+        self.ticket=None;self.away.clear();
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;
@@ -129,14 +153,27 @@ impl Session{
                 Event::Joined{slot}=>{self.slot=Some(slot);self.status="Connected".into();self.error=false;},
                 Event::Room(room)=>{self.room=Some(room);self.status="Connected".into();self.error=false;},
                 Event::Error(e)=>{self.status=e;self.error=true;},
-                Event::Disconnected(e)=>{self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;self.reconnecting=false;self.waiting=false;},
+                Event::Disconnected(e)=>{
+                    // The host says this slot is gone: nothing left to rejoin.
+                    if e.contains("unable to rejoin"){if let Some(root)=&self.root{Self::forget_ticket(root);}}
+                    self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;self.reconnecting=false;self.away.clear();
+                },
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
                 Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n}/{})",rrbtd6_coop::RECONNECT_ATTEMPTS);self.error=false;self.reconnecting=true;},
-                Event::Waiting(w)=>{self.waiting=w;},
                 Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;self.reconnecting=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
-                Event::Running=>{self.running=true;self.status="Private co-op: individual wallets".into();},
+                Event::Running=>{
+                    self.running=true;self.status="Private co-op: individual wallets".into();
+                    // From now this match can be rejoined after closing the game.
+                    if let (Some(root),Some(ticket))=(&self.root,&self.ticket){
+                        if let Ok(text)=serde_json::to_vec(ticket){let _=std::fs::write(root.join(TICKET_FILE),text);}
+                    }
+                },
+                Event::Ticket(t)=>{self.ticket=Some(t);continue;},
+                // Rejoined: this player's inputs go on from the last one the host has.
+                Event::Resumed{sequence}=>{self.sequence=sequence;continue;},
+                Event::Away(slots)=>{self.away=slots;},
                 Event::Frame(frame)=>{self.frames.push_back(frame);},
                 Event::Asset{digest,bytes}=>{
                     if let (Some(root),Some(room))=(&self.root,&self.room){

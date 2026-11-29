@@ -929,6 +929,13 @@ impl MenuPage {
                         if let Some(img)=&mut mods.img{img.sprite=Some("MenuChrome/GameEditorBtn".into());img.preserve=true;}
                         buttons.children.insert(i+1,mods);
                     }
+                    // Rejoin Co-op: back into the last co-op match after closing the game, shown while
+                    // one can be rejoined (the home screen's question can be answered No by mistake).
+                    if let Some(i)=buttons.children.iter().position(|n|n.name=="JoinMatch") {
+                        let mut rejoin=buttons.children[i].clone();rejoin.name="RejoinMatch".into();
+                        rejoin.set_text("Type","REJOIN CO-OP");rejoin.active=false;
+                        buttons.children.insert(i+1,rejoin);
+                    }
                     for card in &mut buttons.children {card.le_flex.x=0.0;card.le_pref.x=470.0;}
                 }
             }

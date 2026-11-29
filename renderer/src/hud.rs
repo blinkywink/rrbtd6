@@ -159,6 +159,8 @@ pub struct Hud {
     pub(crate) temple: crate::temple_popup::TemplePopup,
     pub(crate) support: crate::support_popup::SupportPopup,
     pub(crate) welcome: crate::welcome_popup::WelcomePopup,
+    /// Rejoin the last co-op match (after closing the game), asked on the home screen.
+    pub(crate) rejoin: crate::rejoin_popup::RejoinPopup,
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
     pub(crate) coop_mods: crate::coop_mods_popup::ModsPopup,
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
@@ -417,6 +419,7 @@ impl Hud {
         Some(Hud {
             named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
+            rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
             powers: crate::powers_menu::PowersMenu::load(&dir, root),

@@ -17,6 +17,7 @@ mod boss_logic;
 mod trophy_cosmetics;
 mod pets;
 mod named_monkeys;
+mod rejoin_popup;
 mod mem_guard;
 mod map_routes;
 mod anim;
@@ -1299,6 +1300,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut coop_area_fade: Option<f64> = None;
     // The co-op "Reconnecting..." helper message is showing.
     let mut coop_reconnect_shown = false;
+    // The co-op players last seen away (to say who dropped or came back).
+    let mut coop_away_seen: Vec<u8> = Vec::new();
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
     let mut coop_test_stage=0u8;
@@ -4843,7 +4846,9 @@ const VINE_END_FRAMES: i32 = 23;
             // Co-op: a dropped connection rejoining (CoopReconnectMessage, "Reconnecting to your game
             // ..."), or another player's while the match waits for them (CoopWaitingMessage), in the
             // helper message until it's over (the game shows its reconnecting / blue popups).
-            let wait = if coop_runtime.is_none() { None } else if front.coop_reconnecting() { Some("CoopReconnectMessage") } else if front.coop_waiting() { Some("CoopWaitingMessage") } else { None };
+            // ("Rejoining..." while a rejoin replays the match.)
+            let wait = match &coop_runtime { None => None, Some(_) if front.coop_reconnecting() => Some("CoopReconnectMessage"),
+                Some(r) if r.catching_up => Some("Rejoining"), _ => None };
             if let Some(key) = wait {
                 let msg = h.menus.loc.get(key).cloned().unwrap_or_else(|| key.to_owned());
                 h.helper.set(&msg, -1.0);
@@ -4851,6 +4856,19 @@ const VINE_END_FRAMES: i32 = 23;
                 h.helper.set("", -1.0);
             }
             coop_reconnect_shown |= wait.is_some();
+            // Another player dropped (the match goes on; their towers still theirs) or rejoined: for
+            // a few seconds (NetworkedUnityToSimulation.CoopShowPopUpForOtherPlayers, PlayerRejoinedGame).
+            if coop_runtime.is_some() && wait.is_none() && front.coop_away() != coop_away_seen.as_slice() {
+                let now: Vec<u8> = front.coop_away().to_vec();
+                let gone = now.iter().find(|s| !coop_away_seen.contains(s)).map(|&s| (s, "CoopDisconnected", "Disconnected"));
+                let back = coop_away_seen.iter().find(|s| !now.contains(s)).map(|&s| (s, "PlayerRejoinedGame", "has rejoined the game"));
+                if let Some((slot, key, fallback)) = gone.or(back) {
+                    let name = front.coop_player_name(slot).unwrap_or_else(|| format!("Player {}", slot + 1));
+                    let text = h.menus.loc.get(key).cloned().unwrap_or_else(|| fallback.to_owned());
+                    h.helper.set(&format!("{name} {}", text.to_lowercase()), 3.0);
+                }
+                coop_away_seen = now;
+            }
             // A pet move's DeployCIData.helperMsg ("Select Point In Range"), localized, while it lasts.
             if pet_pick.is_some() != pet_pick_was {
                 pet_pick_was = pet_pick.is_some();
@@ -5067,6 +5085,10 @@ const VINE_END_FRAMES: i32 = 23;
             // The end screens (VictoryScreen / DefeatScreen) open once the game ends; after
             // Review Map a click brings them back.
             let ended = game.won || game.game_over;
+            // A co-op match over: nothing left to rejoin.
+            if ended && !end_shown && coop_runtime.is_some() {
+                frontend::FrontEnd::coop_forget_rejoin(&root);
+            }
             if ended && (!end_shown || (reviewing && is_mouse_button_pressed(MouseButton::Left))) {
                 if !end_shown && !game.sandbox && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
                     let profile_root=root.clone();let won=game.won;let completed_round=game.round;

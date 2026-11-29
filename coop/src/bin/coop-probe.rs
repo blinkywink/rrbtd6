@@ -11,7 +11,10 @@ fn run()->Result<(),String>{
     let dir=PathBuf::from(args.get(2).ok_or("Expected output directory")?);std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
     let mut options=Options::new(if role=="host"{"Probe Host"}else{"Probe Guest"},if args.iter().any(|a|a=="--mismatch"){ "wrong-build"}else{"probe-1"});
     options.force_relay=args.iter().any(|a|a=="--relay-only");
-    let client=if role=="host"{Client::host(options,Settings::default())}else{
+    let client=if role=="host"{Client::host(options,Settings::default())}else if role=="rejoin"{
+        let saved=std::fs::read_to_string(dir.join("ticket.json")).map_err(|e|e.to_string())?;
+        Client::rejoin(options,serde_json::from_str(&saved).map_err(|e|e.to_string())?)?
+    }else{
         let mut code=std::fs::read_to_string(dir.join("invite.txt")).map_err(|e|e.to_string())?;
         if args.iter().any(|a|a=="--wrong-token"){
             let last=code.pop().ok_or("Empty code")?;code.push(if last=='0'{'1'}else{'0'});
@@ -24,6 +27,9 @@ fn run()->Result<(),String>{
     let desync=args.iter().any(|a|a=="--desync");
     // --drop: the guest's connection drops at frame 30 and it rejoins; an input sent meanwhile must still arrive.
     let drop_test=args.iter().any(|a|a=="--drop");let mut dropped=false;let mut reconnected=false;let mut held_input=false;let mut done_at:Option<Instant>=None;let mut held_seen=false;let mut waiting_seen=false;
+    // --crash: the guest saves its rejoin ticket and its process ends at frame 30 (no goodbye); a new
+    // process (role "rejoin") comes back with the ticket, replays the match and finishes it.
+    let crash_test=args.iter().any(|a|a=="--crash");let mut ticket:Option<rrbtd6_coop::Ticket>=None;let mut resumed:Option<u64>=None;let mut back_seen=false;
     let mut frames=0u64;let mut checksum=[7u8;32];let mut advance_at=Instant::now();
     loop{
         for event in client.poll(){match event{
@@ -62,7 +68,9 @@ fn run()->Result<(),String>{
                 if !drop_test||!dropped{return Err("Unexpected reconnect".into());}
                 if !held_input{held_input=true;client.send(Command::Input{sequence:2,action:Action::StartRound})?;}
             },
-            Event::Waiting(w)=>{if w{waiting_seen=true;}},
+            Event::Away(slots)=>{if !slots.is_empty(){waiting_seen=true;}else if waiting_seen{back_seen=true;}},
+            Event::Ticket(t)=>{ticket=Some(t);},
+            Event::Resumed{sequence}=>{resumed=Some(sequence);},
             Event::Reconnected=>{if !drop_test||!dropped{return Err("Unexpected reconnect".into());}reconnected=true;},
             Event::Prepare(setup)=>{
                 if !match_test||setup.room.settings.map!="MonkeyMeadow"{return Err("Unexpected match configuration".into());}
@@ -72,6 +80,7 @@ fn run()->Result<(),String>{
             Event::Asset{..}|Event::AssetProgress{..}=>{},
             Event::Running=>{
                 running=true;
+                if role=="rejoin"{if resumed!=Some(1){return Err(format!("Expected to resume after input 1, got {resumed:?}"));}continue;}
                 client.send(Command::Input{sequence:1,action:if role=="host"{Action::Place{kind:"DartMonkey".into(),at:[12.0,20.0]}}else{Action::StartRound}})?;
             },
             Event::Frame(frame)=>{
@@ -80,10 +89,15 @@ fn run()->Result<(),String>{
                 let mut hash=blake3::Hasher::new();hash.update(&checksum);hash.update(&serde_json::to_vec(&frame).map_err(|e|e.to_string())?);checksum=*hash.finalize().as_bytes();
                 frames=frame.number;client.send(Command::Ack{frame:frames,digest:checksum})?;
                 if drop_test&&role!="host"&&frames==30&&!dropped{dropped=true;client.send(Command::DropConnection)?;}
+                if crash_test&&role=="join"&&frames==30{
+                    let t=ticket.clone().ok_or("No rejoin ticket")?;
+                    std::fs::write(dir.join("ticket.json"),serde_json::to_string(&t).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                    std::process::exit(0);
+                }
                 if drop_test&&role!="host"&&frames==120&&!reconnected{return Err("Never reconnected".into());}
                 if drop_test&&role!="host"&&frames==120&&!held_seen{return Err("The input sent while reconnecting never arrived".into());}
                 if frames==120{
-                    let body=serde_json::json!({"frames":frames,"digest":checksum,"settings":true,"reconnected":reconnected});
+                    let body=serde_json::json!({"frames":frames,"digest":checksum,"settings":true,"reconnected":reconnected||role=="rejoin"});
                     std::fs::write(dir.join(if role=="host"{"host-match.json"}else{"join-match.json"}),body.to_string()).map_err(|e|e.to_string())?;
                     if role!="host"{std::thread::sleep(Duration::from_millis(300));client.send(Command::Leave)?;std::thread::sleep(Duration::from_millis(250));return Ok(());}
                 }
@@ -111,8 +125,9 @@ fn run()->Result<(),String>{
         if match_test&&role=="host"&&running&&frames<120&&advance_at.elapsed()>Duration::from_millis(100){client.send(Command::Advance)?;advance_at=Instant::now();}
         // (A guest leaving no longer ends the match: the host stops once it has served every frame.)
         if match_test&&role=="host"&&frames==120{
-            if drop_test&&!waiting_seen{return Err("The host never announced the match waiting".into());}
-            done_at.get_or_insert(Instant::now());
+            if drop_test&&!waiting_seen{return Err("The host never announced the player away".into());}
+            // --crash: the host waits for the rejoined player to catch up before it stops.
+            if !crash_test||back_seen{done_at.get_or_insert(Instant::now());}
         }
         if done_at.is_some_and(|t|t.elapsed()>Duration::from_secs(2)){return Ok(());}
         if !match_test&&role!="host"&&ready&&ready_at.is_some_and(|t|t.elapsed()>Duration::from_secs(3)){
@@ -120,7 +135,7 @@ fn run()->Result<(),String>{
             std::fs::write(dir.join("join-result.json"),body.to_string()).map_err(|e|e.to_string())?;
             client.send(Command::Leave)?;std::thread::sleep(Duration::from_millis(250));return Ok(());
         }
-        if start.elapsed()>Duration::from_secs(65){return Err("Transport verification timed out".into());}
+        if start.elapsed()>Duration::from_secs(if crash_test{120}else{65}){return Err("Transport verification timed out".into());}
         std::thread::sleep(Duration::from_millis(10));
     }
 }

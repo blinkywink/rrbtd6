@@ -98,6 +98,9 @@ pub(crate) struct Flow{
     pub progress:u64,
     /// Players who left a running match.
     left:[bool;MAX_PLAYERS],
+    /// Players whose connection dropped (the game's AWOL peers): still in the match, their towers
+    /// still theirs, but frames don't wait for them until they rejoin and catch up.
+    away:[bool;MAX_PLAYERS],
 }
 impl Flow{
     pub fn begin(&mut self,room:&Room)->Result<MatchStart,String>{
@@ -161,21 +164,66 @@ impl Flow{
             _=>Ok(()),
         }
     }
+    /// The players frames wait for: in the match and not away.
+    fn awaited(&self)->Result<Vec<usize>,String>{Ok(self.slots()?.into_iter().filter(|&s|!self.away[s]).collect())}
+    fn pop_acknowledged(&mut self)->Result<(),String>{
+        let slots=self.awaited()?;
+        while self.receipts.front().is_some_and(|(_,a)|slots.iter().all(|&s|a[s].is_some())){self.receipts.pop_front();}
+        Ok(())
+    }
+    /// Player `slot`'s connection dropped (NetworkedUnityToSimulation.OnOtherPlayerLeft: an AWOL
+    /// peer, not removed): the match goes on without waiting for them.
+    pub fn set_away(&mut self,slot:u8)->Result<(),String>{
+        let slots=self.slots()?;
+        if !self.running||slot==0||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
+        self.away[slot as usize]=true;self.progress+=1;self.pop_acknowledged()
+    }
+    pub fn is_away(&self,slot:u8)->bool{self.away.get(slot as usize).copied().unwrap_or(false)}
+    /// Whether `slot` left the match (or was never in it): it can't be rejoined.
+    pub fn slots_left(&self,slot:u8)->bool{self.slots().map_or(true,|s|!s.contains(&(slot as usize)))}
     pub fn ack(&mut self,slot:u8,frame:u64,digest:[u8;32])->Result<(),String>{
         let slots=self.slots()?;
         if !self.running||!slots.contains(&(slot as usize)){return Err("Invalid frame acknowledgement".into());}
+        let i=slot as usize;
+        // A rejoining player replays the frames it missed: those no longer awaited are skipped,
+        // and its first one still awaited means it has caught up (FinishRejoining).
+        if self.away[i]{
+            match self.receipts.iter_mut().find(|(n,_)|*n==frame){
+                Some((_,acks)) if acks[i].is_none()=>{
+                    if acks.iter().flatten().any(|d|*d!=digest){return Err("Simulation diverged; match stopped".into());}
+                    acks[i]=Some(digest);self.away[i]=false;self.progress+=1;
+                },
+                // The latest frame issued, every one before it acknowledged by the rest: caught up too.
+                None if frame+1>=self.next=>{self.away[i]=false;self.progress+=1;},
+                _=>{},
+            }
+            return self.pop_acknowledged();
+        }
         let (_,acks)=self.receipts.iter_mut().find(|(n,_)|*n==frame).ok_or("Unknown simulation frame")?;
-        if acks[slot as usize].is_some(){return Err("Duplicate frame acknowledgement".into());}
+        if acks[i].is_some(){return Err("Duplicate frame acknowledgement".into());}
         if acks.iter().flatten().any(|d|*d!=digest){return Err("Simulation diverged; match stopped".into());}
-        acks[slot as usize]=Some(digest);
+        acks[i]=Some(digest);
         self.progress+=1;
-        while self.receipts.front().is_some_and(|(_,a)|slots.iter().all(|&s|a[s].is_some())){self.receipts.pop_front();}
-        Ok(())
+        self.pop_acknowledged()
     }
 }
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn an_away_player_holds_nothing_up_and_counts_again_once_caught_up(){
+        let mut f=running();
+        for _ in 0..IN_FLIGHT{let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();}
+        assert!(f.advance().unwrap().is_none(),"waits for player 1");
+        f.set_away(1).unwrap();
+        // Player 1 away: frames go on with the host's acknowledgements alone.
+        for _ in 0..3*IN_FLIGHT{let fr=f.advance().unwrap().expect("not held up");f.ack(0,fr.number,[1;32]).unwrap();}
+        // Rejoining, it replays: old frames are skipped, the first awaited one brings it back.
+        f.ack(1,1,[1;32]).unwrap();assert!(f.is_away(1));
+        let fr=f.advance().unwrap().unwrap();
+        f.ack(1,fr.number,[1;32]).unwrap();assert!(!f.is_away(1));
+        assert!(f.ack(1,fr.number,[1;32]).is_err(),"back to strict acknowledgements");
+        assert!(f.set_away(0).is_err(),"the host's leaving ends the room instead");
+    }
     #[test]fn a_reconnecting_player_acknowledges_only_what_is_still_awaited(){
         let mut f=running();let frame=f.advance().unwrap().unwrap();
         f.ack(1,frame.number,[1;32]).unwrap();

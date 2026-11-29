@@ -435,6 +435,14 @@ claimed from the single final capture (concurrent asset work affects timings).
   description in that path's info popup after 0.2 s; releasing the mouse hides it. Those icons have
   no press animation. (The game shows it after hovering 0.2 s and hides it when the pointer leaves.)
 
+## Co-op rejoining (2026-11-28)
+
+- As the game, a co-op player whose connection drops or whose game closes can rejoin the running
+  match; the home screen asks "Connection lost. Rejoin your co-op game?". Unlike the game, answering
+  No doesn't lose it: the Co-op screen shows a Rejoin Co-op card while that match can be rejoined.
+- The reconnecting, rejoining and "has rejoined the game" messages show in the in-game helper message
+  rather than the game's popups.
+
 ## Named Monkeys (2026-11-28)
 
 - Everyone has Named Monkeys (every Trophy Store item is owned). As in the game: the first monkey

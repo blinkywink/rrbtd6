@@ -113,8 +113,27 @@ record_one() {
   grep "SimRecorder" "$GAME/MelonLoader/Latest.log" 2>/dev/null | tail -5
   return 1
 }
+# With a second screen connected, the game opens there (RECORD_MONITOR=primary keeps it on the
+# main one): Unity picks its monitor from the UnitySelectMonitor PlayerPrefs value (0-based display
+# index; 1 is the first screen after the primary). The owner's own value is put back once the batch
+# is over (the game writes the monitor it was on when it quits), so normal play is unchanged.
+PREFS='HKCU:\Software\Ninja Kiwi\BloonsTD6'
+MON_OLD=""
+if [ "${RECORD_MONITOR:-second}" != primary ]; then
+  MON_OLD=$(powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.Screen]::AllScreens.Count -gt 1) { \$k = Get-Item '$PREFS' -ErrorAction SilentlyContinue; if (\$k) { \$n = \$k.GetValueNames() | Where-Object { \$_ -like 'UnitySelectMonitor_h*' } | Select-Object -First 1; if (\$n) { Write-Output (\"\$n=\" + \$k.GetValue(\$n)); Set-ItemProperty -Path '$PREFS' -Name \$n -Value 1 -Type DWord } } }" 2>/dev/null | tr -d '\r')
+  [ -n "$MON_OLD" ] && echo "recording on the second screen (${MON_OLD%%=*} was ${MON_OLD#*=})"
+fi
+restore_monitor() {
+  [ -n "$MON_OLD" ] || return 0
+  powershell -NoProfile -Command "Set-ItemProperty -Path '$PREFS' -Name '${MON_OLD%%=*}' -Value ${MON_OLD#*=} -Type DWord" 2>/dev/null || true
+  MON_OLD=""
+}
+trap 'kill_game; restore_monitor' INT TERM
 for sc in "$@"; do
   # A failed or frozen launch gets one more try.
   record_one "$sc" || { echo "$(basename "$sc" .json): retrying"; record_one "$sc" || true; }
 done
 kill_game
+# (After the game has gone: it saves its monitor as it quits.)
+for i in $(seq 1 20); do running || break; sleep 1; done
+restore_monitor

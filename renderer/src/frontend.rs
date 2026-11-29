@@ -287,6 +287,8 @@ pub struct FrontEnd {
     page: usize,
     map: usize,
     coop_setup:bool,
+    /// Rejoin Co-op was asked for and hasn't got back in (or failed) yet.
+    pub rejoining:bool,
     net:coop_session::Session,
     difficulty: usize,
     /// The MainMenuWorld island (models/mainmenu), loaded with the menu.
@@ -556,7 +558,17 @@ impl FrontEnd {
     pub fn coop_status(&self)->&str{&self.net.status}
     /// Rejoining after a dropped connection; another player is, and the match waits.
     pub fn coop_reconnecting(&self)->bool{self.net.reconnecting}
-    pub fn coop_waiting(&self)->bool{self.net.waiting}
+    /// Other players away (their connection dropped; the match goes on).
+    pub fn coop_away(&self)->&[u8]{&self.net.away}
+    /// A co-op player's name (the room's).
+    pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
+    /// Frames received and not yet simulated (a rejoin's catch-up).
+    pub fn coop_backlog(&self)->usize{self.net.frames.len()}
+    /// The saved co-op rejoin ticket exists; forget it (its match is over).
+    pub fn coop_can_rejoin(root:&Path)->bool{coop_session::Session::saved_ticket(root).is_some()}
+    pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
+    /// Rejoin Co-op: back into the saved match.
+    pub fn coop_rejoin(&mut self)->bool{let root=self.root.clone();self.net.rejoin(&root)}
     pub fn coop_failed(&self)->bool{self.net.error||!self.net.active()}
     pub fn coop_stop(&mut self){self.net.leave();}
     /// The map list: the game's maps with a map.json, then enabled mods' maps.
@@ -653,7 +665,7 @@ impl FrontEnd {
             tier: 0,
             page: 0,
             map: 0,
-            coop_setup:std::env::var_os("RRBTD6_COOP_SETUP").is_some(),
+            coop_setup:std::env::var_os("RRBTD6_COOP_SETUP").is_some(),rejoining:false,
             net:Default::default(),
             difficulty: 1,
             world: None,
@@ -1242,7 +1254,7 @@ impl Hud {
         let mut browse = None;
         let options_can_close=fe.rebinding.is_none();
         // The support popup (see support_popup.rs) leaves the screen behind it inert.
-        let support = self.support_open()||fe.save_warning.is_open();
+        let support = self.support_open()||fe.save_warning.is_open()||self.rejoin.is_open();
         crate::uitree::block_input(support);
         let back = fe.screen != Screen::Main && !support
             && (std::mem::take(&mut fe.back_requested) || is_key_pressed(KeyCode::Escape) || fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back"))));
@@ -1382,6 +1394,11 @@ impl Hud {
                         }
                     } else if page == MenuPage::Social {
                         let base="PlaySocialCanvas/PlaySocialScreen/TopGroup/Social/Buttons";
+                        // Rejoin Co-op, while the last match can be rejoined; four cards narrow to fit.
+                        let can_rejoin=FrontEnd::coop_can_rejoin(&fe.root)&&!fe.net.active();
+                        m.set_active(&format!("{base}/RejoinMatch"),can_rejoin);
+                        if let Some(b)=m.find_mut(base){for card in &mut b.children{card.le_pref.x=if can_rejoin{355.0}else{470.0};}}
+                        if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_setup=true;fe.maps=None;next=Some(Screen::Maps);}
                         if m.clicked(&format!("{base}/CreateMatchMods")){fe.mods_pick=true;fe.mods_pick_open=false;fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
@@ -2198,8 +2215,22 @@ impl Hud {
         if self.welcome.is_welcome() && self.welcome.draw(full, &mut ctx) { crate::welcome_popup::WelcomePopup::mark_seen(&fe.root); }
         else if !self.welcome.is_welcome() { self.welcome.draw(full, &mut ctx); }
         if let Some(choice) = self.coop_mods.draw(full, &mut ctx) { self.coop_mods_choice = Some(choice); }
+        // The last co-op match can be rejoined (after closing the game): asked once on the home
+        // screen, after the welcome.
+        if fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() { self.rejoin.maybe_open(&fe.root); }
+        if self.rejoin.draw(full, &mut ctx) == Some(crate::rejoin_popup::RejoinChoice::Rejoin) { fe.rejoining = fe.coop_rejoin(); }
+        // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
+        if fe.rejoining {
+            if fe.net.error {
+                let title = self.menus.loc.get("ErrorRejoining").cloned().unwrap_or_else(|| "An error occurred while rejoining".into());
+                self.welcome.show(&title, &fe.net.status.clone());
+                fe.rejoining = false;
+            } else if fe.net.running || fe.net.prepared.is_some() {
+                fe.rejoining = false;
+            }
+        }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open());
+        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {

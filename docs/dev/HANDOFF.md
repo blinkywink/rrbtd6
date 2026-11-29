@@ -258,8 +258,9 @@ TOWERS.md has the longer per-tower notes.
   draws spawnOnRounds = synced Next(20,30), Next(30,40) .. Next(90,100), the sim's first 8 draws.
   This was the Bazaar Standard "8 hidden draws". SimRecorder writes `# golden` and buffers pre-.rec
   draws (`RES` synced, `REU` unsynced, `RE` other); Game::golden_init. map_bazaar_ninja_204_std MATCH
-  (pending/maptowers). NOT PORTED: the golden bloon itself (OnRoundStart spawn on spawnOnRounds,
-  BloonSpawned / Degrade / Leaked, rewards) and the profile's golden map choice in the player game.
+  (pending/maptowers). OUT OF SCOPE (owner, 2026-11-28): Golden Bloons and Monkey Teams are not in
+  this version; keep their data and textures, don't implement the features. The draws stay only so
+  Golden-map recordings replay exactly.
 
 ### IN PROGRESS (2026-11-26): Monkey Knowledge
 - The owner's profile has every knowledge item, switched off (knowledgeDisabled). SimRecorder scenario

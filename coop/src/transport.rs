@@ -12,15 +12,18 @@ pub struct Options{
 impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),force_relay:false,identity_files:Vec::new()}}}
 pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicBool>}
 impl Client{
-    pub fn host(options:Options,settings:Settings)->Self{Self::spawn(options,Some(settings),None)}
-    pub fn join(options:Options,invite:Invite)->Self{Self::spawn(options,None,Some(invite))}
-    fn spawn(options:Options,settings:Option<Settings>,invite:Option<Invite>)->Self{
+    pub fn host(options:Options,settings:Settings)->Self{Self::spawn(options,Some(settings),None,None)}
+    pub fn join(options:Options,invite:Invite)->Self{Self::spawn(options,None,Some(invite),None)}
+    /// Back into a running match after closing the game (a saved Ticket): the match replays
+    /// from its start, then goes on live.
+    pub fn rejoin(options:Options,ticket:Ticket)->Result<Self,String>{let invite=Invite::parse(&ticket.invite)?;Ok(Self::spawn(options,None,Some(invite),Some(ticket)))}
+    fn spawn(options:Options,settings:Option<Settings>,invite:Option<Invite>,ticket:Option<Ticket>)->Self{
         let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
         let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let failed=events.clone();
         if std::thread::Builder::new().name("private-coop".into()).spawn(move||{
             let result=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
             match result{
-                Ok(runtime)=>{if let Err(error)=runtime.block_on(run(options,settings,invite,commands,&events,shutdown)){emit(&events,Event::Error(error));}},
+                Ok(runtime)=>{if let Err(error)=runtime.block_on(run(options,settings,invite,ticket,commands,&events,shutdown)){emit(&events,Event::Error(error));}},
                 Err(_)=>emit(&events,Event::Error("Could not start networking".into())),
             }
         }).is_err(){emit(&failed,Event::Error("Could not start the connection worker".into()));}
@@ -48,7 +51,7 @@ async fn write(send:&mut SendStream,message:&Wire)->Result<(),String>{
         send.write_all(&body).await.map_err(error)
     }).await.map_err(|_|"Connection timed out".to_owned())?
 }
-async fn run(mut options:Options,settings:Option<Settings>,invite:Option<Invite>,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicBool>)->Result<(),String>{
+async fn run(mut options:Options,settings:Option<Settings>,invite:Option<Invite>,ticket:Option<Ticket>,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicBool>)->Result<(),String>{
     if !options.identity_files.is_empty(){
         use std::io::Read;
         let mut hash=blake3::Hasher::new();hash.update(options.identity.as_bytes());
@@ -66,7 +69,7 @@ async fn run(mut options:Options,settings:Option<Settings>,invite:Option<Invite>
     let work=async{
         tokio::time::timeout(Duration::from_secs(25),endpoint.online()).await.map_err(|_|"Relay service could not be reached. Check your internet connection.".to_owned())?;
         if let Some(settings)=settings{host(&endpoint,&options,settings,commands,events).await}
-        else{guest(&endpoint,&options,invite.ok_or("Invite is missing")?,commands,events).await}
+        else{guest(&endpoint,&options,invite.ok_or("Invite is missing")?,ticket,commands,events).await}
     };
     let cancelled=async{while !stop.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(50)).await;}};
     let result=tokio::select!{result=work=>result,_=cancelled=>Ok(())};
@@ -78,13 +81,15 @@ enum Inbound{
     Join{hello:Wire,tx:channel::Sender<Wire>,reply:oneshot::Sender<Result<(u8,u64,Room,String),String>>},
     Message(u8,u64,Wire),Left(u8,u64),
 }
-struct Peer{slot:u8,generation:u64,tx:channel::Sender<Wire>}
+/// A connected guest. `cursor`: catching up after a rejoin, the next history frame to send (live
+/// frames reach it once it has them all).
+struct Peer{slot:u8,generation:u64,tx:channel::Sender<Wire>,cursor:Option<u64>}
 fn match_event(events:&SyncSender<Event>,message:&Wire)->Result<(),String>{
     let event=match message{Wire::Prepare(start)=>Event::Prepare(start.clone()),Wire::Running=>Event::Running,Wire::Frame(frame)=>Event::Frame(frame.clone()),_=>return Ok(())};
     events.try_send(event).map_err(|_|"Simulation consumer stopped reading; match closed".into())
 }
 fn publish_match(peers:&[Peer],events:&SyncSender<Event>,message:Wire)->Result<(),String>{
-    for peer in peers{peer.tx.try_send(message.clone()).map_err(|_|"A player stopped receiving match data".to_owned())?;}
+    for peer in peers.iter().filter(|p|p.cursor.is_none()){peer.tx.try_send(message.clone()).map_err(|_|"A player stopped receiving match data".to_owned())?;}
     match_event(events,&message)
 }
 fn game_message(flow:&mut match_flow::Flow,slot:u8,message:Wire)->Result<Option<Wire>,String>{
@@ -114,8 +119,11 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
     let mut watchdog=tokio::time::interval(Duration::from_secs(1));let mut waiting_since=None;
     // Reconnecting: each player's rejoin key, the players dropped mid-match (held for
     // RECONNECT_ATTEMPTS seconds; the match waits for them) and the frames sent lately.
-    let mut keys:HashMap<u8,String>=HashMap::new();let mut away:HashMap<u8,Instant>=HashMap::new();
-    let mut history:VecDeque<Frame>=VecDeque::new();let mut leaving:Vec<u8>=Vec::new();let mut announced_away:Vec<u8>=Vec::new();
+    // Rejoining: each player's rejoin key, every frame of the match (a player back after closing
+    // the game replays them all), players leaving on purpose, and who was last announced away.
+    let mut keys:HashMap<u8,String>=HashMap::new();
+    let mut history:Vec<Frame>=Vec::new();let mut leaving:Vec<u8>=Vec::new();let mut announced_away:Vec<u8>=Vec::new();
+    let mut pump=tokio::time::interval(Duration::from_millis(20));
     loop{
         let before=state.room.revision;
         let progress=flow.progress;
@@ -129,7 +137,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                 Some(Command::Profile(profile))=>{if flow.start.is_none(){let _=state.profile(0,profile);}},
                 Some(Command::Start)=>{match flow.begin(&state.room){Ok(start)=>publish_match(&peers,events,Wire::Prepare(start))?,Err(e)=>emit(events,Event::Error(e))}},
                 Some(Command::Advance)=>{if let Some(frame)=flow.advance()?{
-                    history.push_back(frame.clone());while history.len()>64{history.pop_front();}
+                    history.push(frame.clone());
                     publish_match(&peers,events,Wire::Frame(frame))?;
                 }},
                 Some(Command::Loaded(digest))=>{if let Some(w)=game_message(&mut flow,0,Wire::Loaded(digest))?{publish_match(&peers,events,w)?;}},
@@ -158,7 +166,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                             else if flow.start.is_some(){Err("Match is already in progress".into())}
                             else{
                                 let key=secret()?;
-                                state.join(&name).map(|slot|{generation+=1;peers.push(Peer{slot,generation,tx});keys.insert(slot,key.clone());(slot,generation,state.room.clone(),key)})
+                                state.join(&name).map(|slot|{generation+=1;peers.push(Peer{slot,generation,tx,cursor:None});keys.insert(slot,key.clone());(slot,generation,state.room.clone(),key)})
                             }
                         },
                         // A player dropped mid-match, back with their key: the frames they missed
@@ -167,13 +175,17 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                             if version!=VERSION{Err("Client protocol versions differ".into())}
                             else if !same_token(&token,&provided){Err("Invite is invalid or has expired".into())}
                             else if identity!=options.identity{Err("You and the host are on different versions".into())}
-                            else if !away.contains_key(&slot)||!keys.get(&slot).is_some_and(|k|same_token(k,&key)){Err("That match can't be rejoined".into())}
+                            else if !flow.running||flow.slots_left(slot)||!keys.get(&slot).is_some_and(|k|same_token(k,&key)){Err(YOU_WERE_REMOVED.into())}
                             else{
-                                away.remove(&slot);generation+=1;
+                                // Its old connection may not have been seen to drop yet (a closed game
+                                // doesn't say goodbye): the key wins, and that one is let go.
+                                if !flow.is_away(slot){peers.retain(|p|p.slot!=slot);flow.set_away(slot)?;}
+                                generation+=1;
                                 let _=tx.try_send(Wire::Resume{sequence:flow.sequence(slot)});
-                                for (frame,digest) in acks{flow.ack_missing(slot,frame,digest)?;}
-                                for frame in history.iter().filter(|f|f.number>=next_frame){let _=tx.try_send(Wire::Frame(frame.clone()));}
-                                peers.push(Peer{slot,generation,tx});
+                                // Back after closing the game: the match's start first (the frames follow).
+                                if next_frame<=1{if let Some(start)=&flow.start{let _=tx.try_send(Wire::Prepare(start.clone()));let _=tx.try_send(Wire::Running);}}
+                                for (frame,digest) in acks{flow.ack(slot,frame,digest)?;}
+                                peers.push(Peer{slot,generation,tx,cursor:Some(next_frame.max(1))});
                                 Ok((slot,generation,state.room.clone(),key))
                             }
                         },_=>Err("Invalid join request".into()),
@@ -197,7 +209,10 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                                     let _=peer.tx.try_send(Wire::AssetChunk{digest,offset:start as u64,data});
                                 }else{let _=peer.tx.try_send(Wire::Reject("That mod file isn't in this room".into()));}
                             },
-                            message @ (Wire::Loaded(_)|Wire::Input{..}|Wire::Ack{..})=>{if let Some(w)=game_message(&mut flow,slot,message)?{publish_match(&peers,events,w)?;}},
+                            // A guest's input out of order (or from a match it isn't in) is refused, not
+                            // the end of the room.
+                            Wire::Input{sequence,action}=>{if let Err(e)=flow.input(slot,sequence,action){let _=peer.tx.try_send(Wire::Reject(e));}},
+                            message @ (Wire::Loaded(_)|Wire::Ack{..})=>{if let Some(w)=game_message(&mut flow,slot,message)?{publish_match(&peers,events,w)?;}},
                             _=>{let _=peer.tx.try_send(Wire::Reject("Only the host can change room settings".into()));},
                         }
                     }
@@ -207,7 +222,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                         // A running match waits RECONNECT_ATTEMPTS seconds for them to rejoin, then goes
                         // on without them (their towers and cash go to the others).
                         let on_purpose=leaving.contains(&slot);leaving.retain(|s|*s!=slot);
-                        if flow.running&&slot!=0&&!on_purpose{peers.retain(|p|!(p.slot==slot&&p.generation==id));away.insert(slot,Instant::now());continue;}
+                        if flow.running&&slot!=0&&!on_purpose{peers.retain(|p|!(p.slot==slot&&p.generation==id));flow.set_away(slot)?;continue;}
                         if flow.start.is_some(){flow.drop_player(slot)?;peers.retain(|p|p.slot!=slot);continue;}
                         peers.retain(|p|p.slot!=slot);state.leave(slot);
                     }
@@ -215,15 +230,26 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
             },
             _=tasks.join_next(),if !tasks.is_empty()=>{},
             _=watchdog.tick()=>{},
+            _=pump.tick(),if peers.iter().any(|p|p.cursor.is_some())=>{},
         }
-        let expired:Vec<u8>=away.iter().filter(|(_,t)|t.elapsed()>Duration::from_secs(RECONNECT_ATTEMPTS as u64+5)).map(|(s,_)|*s).collect();
-        for slot in expired{away.remove(&slot);flow.drop_player(slot)?;}
-        let mut now_away:Vec<u8>=away.keys().copied().collect();now_away.sort();
+        // Catching-up players: the history, a batch at a time, then live.
+        for peer in peers.iter_mut(){
+            while let Some(next)=peer.cursor{
+                let from=(next as usize).saturating_sub(1);
+                if from>=history.len(){peer.cursor=None;break;}
+                let batch:Vec<Frame>=history[from..(from+REJOIN_BATCH).min(history.len())].to_vec();
+                let n=batch.len() as u64;
+                if peer.tx.try_send(Wire::Frames(batch)).is_err(){break;}
+                peer.cursor=Some(next+n);
+            }
+        }
+        // Who is away, for everyone's screens (NetworkedUnityToSimulation.CoopShowPopUpForOtherPlayers).
+        let now_away:Vec<u8>=(1..MAX_PLAYERS as u8).filter(|&s|flow.running&&flow.is_away(s)).collect();
         if now_away!=announced_away{
             for peer in &peers{let _=peer.tx.try_send(Wire::Away(now_away.clone()));}
-            emit(events,Event::Waiting(!now_away.is_empty()));announced_away=now_away;
+            emit(events,Event::Away(now_away.clone()));announced_away=now_away;
         }
-        if flow.waiting()&&away.is_empty(){
+        if flow.waiting(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
             if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(30)){return Err("A player stopped loading or acknowledging simulation frames".into());}
         }else{waiting_since=None;}
@@ -314,6 +340,9 @@ impl Fetch{
 /// A guest's room and match state, kept across a reconnect.
 struct GuestState{
     room:Room,slot:u8,key:String,prepared:bool,running:bool,next_frame:u64,input_sequences:[u64;MAX_PLAYERS],
+    /// Rejoined after closing the game: the match start comes from the host, and the host doesn't
+    /// want a loading acknowledgement.
+    rejoined:bool,
     /// Acknowledgements sent lately (frame, digest): a rejoin sends them again, as some may not
     /// have reached the host.
     acks:VecDeque<(u64,[u8;32])>,
@@ -335,16 +364,28 @@ async fn open(endpoint:&Endpoint,invite:&Invite,hello:&Wire,timeout:u64)->Result
     Ok((conn,send,recv,welcome))
 }
 
-async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<(),String>{
-    let hello=Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name)};
+async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<Ticket>,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<(),String>{
+    let hello=match &ticket{
+        Some(t)=>Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:t.slot,key:t.key.clone(),next_frame:1,acks:Vec::new()},
+        None=>Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name)},
+    };
     let (mut conn,mut send,mut recv,welcome)=open(endpoint,&invite,&hello,25).await?;
     let mut st=match welcome{
-        Wire::Welcome{version,slot,room,key} if version==VERSION&&slot>0&&slot<MAX_PLAYERS as u8&&room.valid()&&room.players.iter().any(|p|p.slot==slot)=>{
+        Wire::Welcome{version,slot,room,key} if version==VERSION&&slot>0&&slot<MAX_PLAYERS as u8&&room.valid()&&room.players.iter().any(|p|p.slot==slot)&&ticket.as_ref().is_none_or(|t|t.slot==slot)=>{
             emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));
-            GuestState{room,slot,key,prepared:false,running:false,next_frame:1,input_sequences:[0;MAX_PLAYERS],acks:VecDeque::new(),unconfirmed:VecDeque::new()}
+            // What a later rejoin needs (the game saves it while the match runs).
+            emit(events,Event::Ticket(Ticket{invite:invite.encode(),slot,key:key.clone()}));
+            GuestState{room,slot,key,prepared:false,running:false,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:ticket.is_some(),acks:VecDeque::new(),unconfirmed:VecDeque::new()}
         },
         Wire::Reject(reason)=>return Err(reason),_=>return Err("Invalid room response".into()),
     };
+    if st.rejoined{
+        match tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??{
+            // The game's own inputs carry on from the last one the host has.
+            Wire::Resume{sequence}=>emit(events,Event::Resumed{sequence}),
+            _=>return Err("Invalid rejoin response".into()),
+        }
+    }
     let mut fetch=Fetch::default();
     loop{
         match guest_session(&mut send,&mut recv,&mut st,&mut fetch,&mut commands,events).await?{
@@ -388,6 +429,14 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,mut commands:ch
     }
 }
 
+/// A frame from the host, in order: its inputs' sequences checked, this player's own confirmed.
+fn guest_frame(st:&mut GuestState,events:&SyncSender<Event>,frame:Frame)->Result<(),String>{
+    if !st.running||frame.number!=st.next_frame||!frame.valid(&st.room){return Err("Invalid simulation frame".into());}
+    for input in &frame.actions{let seq=&mut st.input_sequences[input.slot as usize];if input.sequence!=*seq+1{return Err("Invalid input sequence".into());}*seq=input.sequence;}
+    let mine=st.input_sequences[st.slot as usize];st.unconfirmed.retain(|(n,_)|*n>mine);
+    st.next_frame+=1;match_event(events,&Wire::Frame(frame))
+}
+
 /// One connection's messages until the player leaves or it drops.
 async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestState,fetch:&mut Fetch,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
     let (tx,mut inbox)=channel::channel(64);
@@ -407,7 +456,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
                 if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             Some(Command::Start|Command::Advance)=>emit(events,Event::Error("Only the host can start or advance the match".into())),
-            Some(Command::Loaded(digest))=>send!(Wire::Loaded(digest)),
+            Some(Command::Loaded(digest))=>{if !st.rejoined{send!(Wire::Loaded(digest));}},
             Some(Command::Input{sequence,action})=>{st.unconfirmed.push_back((sequence,action.clone()));send!(Wire::Input{sequence,action});},
             Some(Command::Ack{frame,digest})=>{st.ack(frame,digest);send!(Wire::Ack{frame,digest});},
             Some(Command::DropConnection)=>return Ok(SessionEnd::Dropped("Connection dropped (test)".into())),
@@ -420,17 +469,15 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             },
             Some(message @ Wire::Prepare(_))=>{
                 let Wire::Prepare(ref setup)=message else{unreachable!()};
+                if st.rejoined&&!st.prepared{st.room=setup.room.clone();}
                 if st.prepared||setup.room!=st.room||setup.steps_per_frame!=STEPS_PER_FRAME||setup.seed<=0||setup.seed==i32::MAX||setup.room.players.iter().any(|p|!p.ready)||setup.room.players.len()<2{return Err("Invalid match start".into());}
+                // (A rejoin's match start: players may have gone unready since; the room as it began.)
                 st.prepared=true;match_event(events,&message)?;
             },
             Some(Wire::Running)=>{if !st.prepared||st.running{return Err("Invalid simulation start".into());}st.running=true;match_event(events,&Wire::Running)?;},
-            Some(Wire::Frame(frame))=>{
-                if !st.running||frame.number!=st.next_frame||!frame.valid(&st.room){return Err("Invalid simulation frame".into());}
-                for input in &frame.actions{let seq=&mut st.input_sequences[input.slot as usize];if input.sequence!=*seq+1{return Err("Invalid input sequence".into());}*seq=input.sequence;}
-                let mine=st.input_sequences[st.slot as usize];st.unconfirmed.retain(|(n,_)|*n>mine);
-                st.next_frame+=1;match_event(events,&Wire::Frame(frame))?;
-            },
-            Some(Wire::Away(slots))=>emit(events,Event::Waiting(slots.iter().any(|s|*s!=st.slot))),
+            Some(Wire::Frame(frame))=>guest_frame(st,events,frame)?,
+            Some(Wire::Frames(frames))=>{for frame in frames{guest_frame(st,events,frame)?;}},
+            Some(Wire::Away(slots))=>emit(events,Event::Away(slots)),
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),
             Some(Wire::Reject(e))=>emit(events,Event::Error(e)),
             Some(Wire::AssetChunk{digest,offset,data})=>{

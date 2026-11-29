@@ -71,13 +71,21 @@ pub enum Event{
     /// The connection to the host dropped during the match: rejoin attempt `n` of RECONNECT_ATTEMPTS
     /// (the game's ConnectionSettings.reconnect: 20, a second apart); then Reconnected or Disconnected.
     Reconnecting(u32),Reconnected,
-    /// Another player's connection dropped and the match waits for them to rejoin (true), or no
-    /// longer (false).
-    Waiting(bool),
+    /// The players away (their connection dropped; the match goes on, their towers still theirs)
+    /// whenever that changes; a player who is no longer listed has rejoined.
+    Away(Vec<u8>),
+    /// Joined a room: what rejoining it later needs (saved while its match runs).
+    Ticket(Ticket),
+    /// Rejoined after closing the game: the last input the host has from this player (the game's
+    /// next one is `sequence + 1`).
+    Resumed{sequence:u64},
 }
-/// ConnectionSettings.reconnect (the live server settings): attempts, a second apart; the host
-/// holds a dropped player's slot as long, and a little more.
+/// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
+/// Frames per message while a rejoining player catches up.
+pub(crate) const REJOIN_BATCH:usize=100;
+/// The game's YouWereRemoved: the slot can't be rejoined (left, removed, or the match is over).
+pub(crate) const YOU_WERE_REMOVED:&str="Your co-op position was closed in your last game, unable to rejoin.";
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 enum Wire{
@@ -91,12 +99,18 @@ enum Wire{
     Resume{sequence:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,
-    /// Host: players whose connection dropped, the match waiting for them.
-    Away(Vec<u8>),Settings(Settings),Ready(bool),Profile(PlayerProfile),
+    /// Host: the players away (their connection dropped).
+    Away(Vec<u8>),
+    /// A batch of frames for a player catching up after a rejoin.
+    Frames(Vec<Frame>),Settings(Settings),Ready(bool),Profile(PlayerProfile),
     Ping(u64),Pong(u64),Reject(String),
     Prepare(MatchStart),Loaded([u8;32]),Running,Input{sequence:u64,action:Action},Frame(Frame),Ack{frame:u64,digest:[u8;32]},
     AssetRequest{digest:String,offset:u64},AssetChunk{digest:String,offset:u64,data:String},
 }
+/// A saved way back into a running match: the room's invite, this player's slot and rejoin key.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub struct Ticket{pub invite:String,pub slot:u8,pub key:String}
+
 #[derive(Clone,Debug)]
 pub struct Invite{pub endpoint:iroh::EndpointId,token:String}
 impl Invite{

@@ -118,6 +118,17 @@ reacts to towers being sold, and makes its pops worth 35%. It reaches into tower
 
 Each needs its own recording before it counts as matching, as towers do.
 
+## Recording a boss (2026-11-28, not working yet)
+
+SimRecorder's scenario keys `boss` (BossType name) and `boss_elite` set `InGameData.gameType = BossBloon`
+and a `BossGameData` (bossBloon, bossEliteMode, spawnRounds = DefaultSpawnRounds) before the mode screen,
+and write `# boss ...` in the header. First try (`boss_bloonarius_dart_204`, Tutorial Medium Standard
+round 40): the match loads to InGameUi and the Tutorial scene, then stays on the loading screen; the
+bridge / Simulation never appear and the log shows no exception. A real boss game is started from the
+boss event screen, which likely also sets the event id, the boss's asset bundles and the event's
+rules. Next: decompile what BossEventScreen / the boss play button does to InGameData before
+`InGame` loads (and what InGame waits for), then copy that.
+
 ## Not known yet
 
 - `BossGameData.DefaultSpawnRounds` looks like `39, 59, 79, 99, 119` (rounds 40 to 120) and

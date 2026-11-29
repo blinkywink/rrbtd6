@@ -108,6 +108,11 @@ public class Scenario
     public bool mk { get; set; } = false;
     /// A tower the placement UI refuses (CHIMPS: Banana Farm) is made by TowerManager.CreateTower.
     public bool forcePlace { get; set; } = true;
+    /// A boss event game: BossType name (Bloonarius, Lych, Vortex, Dreadbloon, Phayze,
+    /// Blastapopoulos), empty for none. InGameData.gameType = BossBloon with a BossGameData whose
+    /// spawnRounds are BossGameData.DefaultSpawnRounds (Spawner.Init makes the BossBloonManager).
+    public string boss { get; set; } = "";
+    public bool boss_elite { get; set; } = false;
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
     public int ability { get; set; } = -1;
@@ -347,6 +352,20 @@ public class Recorder : MelonMod
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
+                if (!string.IsNullOrEmpty(Sc.boss))
+                {
+                    try
+                    {
+                        var bd = new Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData();
+                        bd.bossBloon = (Il2CppAssets.Scripts.Data.Boss.BossType)Enum.Parse(typeof(Il2CppAssets.Scripts.Data.Boss.BossType), Sc.boss, true);
+                        bd.bossEliteMode = Sc.boss_elite;
+                        bd.spawnRounds = Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData.DefaultSpawnRounds;
+                        d.bossData = bd;
+                        d.gameType = Il2CppAssets.Scripts.Models.GameType.BossBloon;
+                        LoggerInstance.Msg($"boss game: {bd.bossBloon} elite {bd.bossEliteMode}");
+                    }
+                    catch (Exception e) { LoggerInstance.Msg("boss setup: " + e); }
+                }
                 LoggerInstance.Msg("opening ModeSelectUI for " + Sc.map + " " + Sc.difficulty);
                 mm.OpenMenu("ModeSelectUI", null, false);
                 phase = 5;
@@ -473,6 +492,18 @@ public class Recorder : MelonMod
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
                 if (sim.model.goldenBloonActive) Out.WriteLine("# golden");
+                // A boss game: "# boss type elite spawnRounds" (InGameData.bossData as the match has it).
+                try
+                {
+                    var bd = InGameData.CurrentGame?.bossData;
+                    if (bd != null)
+                    {
+                        var sr = new List<string>();
+                        for (int k = 0; bd.spawnRounds != null && k < bd.spawnRounds.Length; k++) sr.Add(bd.spawnRounds[k].ToString());
+                        Out.WriteLine($"# boss {bd.bossBloon} {(bd.bossEliteMode ? 1 : 0)} {string.Join(",", sr)} gameType {sim.model.gameType}");
+                    }
+                }
+                catch (Exception e) { LoggerInstance.Msg("boss header: " + e.Message); }
                 SyncedRandomLog.Flush(sim);
                 // Simulation.DistributeXp's inputs: the map difficulty's XP scale and the rating.
                 var xs = Simulation.trackDifficultyXpScale;
