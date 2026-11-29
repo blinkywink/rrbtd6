@@ -534,8 +534,13 @@ TOWERS.md has the longer per-tower notes.
   ahead; the non-knowledge ace_040 / 050 match). Look at what knowledge does at Ground Zero / Tsar.
 - monkeysub_050_mk rt 2205: projectile 3328 (no target at 2204) snaps onto White 3358, a child made
   that frame, in the game; the clone's takes no target that frame.
-- map_quad_dand_l10_r40 rt 2685: a Red and a projectile have each other's spots ((-121.67, -5.23)
-  vs (-108.79, -10.39)): which of DanD's spawns puts the Red where.
+- map_quad_dand_l10_r40 rt 2685 (2026-11-29): LightningProj 1757 (made 2683, PT Red 1503, 1 bounce
+  left) hits 1503 at 2684 and sits at its spot at 2685; the clone's bolt (uid 67, DBGE "DBGAIM
+  bounce rt 2684") bounces on to copy 1743 (clone 444) instead, so the Red and the bolt swap spots.
+  The game's LG line has the family's shared list as 1740, 1755 (two layers); the clone's has only
+  [202]: a sibling bolt of the family claimed another layer in the game (1740, likely one of 1503's
+  copies 1736 / 1743 / 1750 made 2681) that the clone's family never claims. Next: list the family's
+  bolts and splits at 2683-2684 in both.
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
