@@ -270,6 +270,18 @@ TOWERS.md has the longer per-tower notes.
   Etienne's own support on pets to level 7 and on swarm drones to level 9: etienne_l04-l09 exact,
   l16 / l17 better, nothing worse. The game mechanism (DroneSupport.SyncMutators vs the support's
   re-application per upgrade) is still to be read in the decomp.
+- P-DRONEKEEP (2026-11-29): HeliGroupOffset (Update @0x18102e330) refills idsOfHelisUsingOffset /
+  availableOffsets only when needsUpdate is set, which a drone's creation does and its removal
+  doesn't: the 7 slots made with the swarm at rt 401 stay after the swarm dies (etienne_l11_r60
+  rt 2254: drone 509 is back on slot 2's (12.99, 7.5); the HM line's 8th / 9th columns are the
+  drone's lastGroupOffset). Game::drone_offset_ids. l16-l18 exact.
+- P-ENTRYSEG (2026-11-29): a bloon Bloon.Move clamps to 1.25 x radius behind the entrance is on
+  its new path segment at once (the segment lists otherwise trail a move behind, seg_dist):
+  etienne_l11_r60 rt 2263, a Pink clamped 160.14 -> 173.6 was still on segment 22 for the Last
+  drone. l12-l14 exact. RRBTD6_NO_ENTRYSEG turns it off.
+- OPEN etienne_l11_r60 rt 2264 (drone 481, 7e-4), etienne_l15_r60 rt 1380 (three drones),
+  etienne_l19_r80 rt 1975 (a drone's missile pair from a different drone: game (-30.38, -25.93),
+  clone (-17.12, -19.40); projectiles 9792-9813 made at 1974, homing on the Bfbs).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
   reaches his pets in the game at l04 / l05 / l07 (darts living 32 frames, data 28.8: rt 31 / 60)
   but the clone doesn't buff them; at l16 (rt 90) it's the other way round (the clone's darts outlive

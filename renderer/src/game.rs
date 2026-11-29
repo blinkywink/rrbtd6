@@ -11853,6 +11853,7 @@ impl Game {
         }
     }
 
+
     /// A drone's PursuitSettingCustom.currentTargetType. A pet's is DroneSupport.UpdateDroneTargetTypes
     /// (VERIFIED-DECOMP @0x180d20770) by Etienne's target type and its index in the pets: First all
     /// First; DivideAndConquer odd First, even Strong; ZoneDefense index % 4 First, Strong, Last,
@@ -12433,14 +12434,6 @@ impl Game {
     /// first frame with a target turns it from where it was before moving, and FollowTouch has
     /// read the cursor before the first move).
     fn move_helis(&mut self) {
-        // (The Spawner runs before the towers in the process list: a drone's PursuitSetting sees
-        // this frame's emissions; recording etienne_l11_r60 rt 2263, the Last drone takes the Pink
-        // sent that frame. HYPOTHESIS P-DRONESPAWN.)
-        if !self.frame_spawns.is_empty() && !env_flag!("RRBTD6_NO_DRONESPAWN") && self.towers.iter().any(|t| t.sub.as_ref().is_some_and(|s| s.spec.drone.is_some())) {
-            for (k, path) in std::mem::take(&mut self.frame_spawns) {
-                self.emit_frame_spawn(k, path);
-            }
-        }
         let helis: Vec<(usize, [f32; 2])> = (0..self.towers.len())
             .filter(|&t| self.tier(t).and_then(|tr| tr.air.as_ref()).is_some_and(|a| a.heli.is_some()))
             .filter_map(|t| self.towers[t].air.as_ref().map(|a| (t, a.pos)))
@@ -12452,7 +12445,6 @@ impl Game {
             }
             self.move_one_heli(t, &helis);
         }
-
     }
 
     /// One heli's HeliMovement this frame (and its repulsion list after).
@@ -27500,6 +27492,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 let m = sd - self.defs[b.kind].radius * 1.25;
                 if b.dist <= m {
                     b.dist = m;
+                    // (Its segment follows the clamp at once: recording etienne_l11_r60 rt 2263, a
+                    // Pink clamped 160.14 -> 173.6 isn't on segment 22 for the Last drone.
+                    // HYPOTHESIS P-ENTRYSEG.)
+                    if !env_flag!("RRBTD6_NO_ENTRYSEG") {
+                        b.seg_dist = m;
+                    }
                 }
             }
         }
