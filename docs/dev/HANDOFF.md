@@ -645,6 +645,17 @@ TOWERS.md has the longer per-tower notes.
   Custom.GetTarget for Close (from which point, how often it re-picks) and back-solve the 1308
   destination from the HM velocities.
 
+### OPEN corvus_l01_r20 / l02 (2026-11-29): the Spirit across Corvus's level-up
+- Corvus reaches level 2 at the round start of 1203 (DBGXP). The game removes Spirit projectile 472
+  (XO 1203, at (-17.9, 55.8)) and makes 664 (PO 1203), which carries on the chase from there:
+  (-17.981, 56.522) at 1204, (-17.9, 56.8), (-17.7, 57.1). The clone's sync_pets remakes the Spirit
+  with a fresh SpiritState (Initialise: state 3, dir (0, 1)) and it idles off to (-124.7, -32.8).
+  TRIED: keeping the old air.sp and spot on the remade pet (as drones keep air): corvus_l01 position
+  frames 2397 -> 2320, bloons unchanged (first 1263 -> 1282), nothing else changes; the clone's kept
+  Spirit still steps once more in the doubled round-start frame ((-18.0, 56.1) at 1203). Next: what
+  the game's SpiritTowerMovement keeps on UpdatedModel (state, target, direction, speed) and when
+  the new projectile moves first; then keep that state (reverted for now).
+
 ### OPEN corvus_l03_mk (mk_hero, 2026-11-29): first diff rt 3419 (Spirit 548), bloons 3475
 - The Spirit chases Red 1407 (clone 284) up off the top edge: the Red crosses y 116 at 3411 (116.504),
   the clone drops it then (DBGSPIRIT: Point(-16.58, 116.504), last_search = now 3414), searches again
