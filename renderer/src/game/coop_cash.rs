@@ -5,7 +5,7 @@ impl Game{
     pub(crate) fn coop_init_cash(&mut self,players:Vec<u8>)->Result<(),String>{
         if self.coop_wallets.is_none(){self.coop_wallets=Some(Wallets::new(self.cash as f32,players)?);self.coop_restore_cash();}Ok(())
     }
-    fn coop_save_actor(&mut self){
+    pub(super) fn coop_save_actor(&mut self){
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor{let i=s as usize;w.balances[i]=self.cash;w.debts[i]=self.debt;w.repayment[i]=self.debt_rate;}}
     }
     pub(crate) fn coop_restore_cash(&mut self){

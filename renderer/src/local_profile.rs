@@ -29,9 +29,11 @@ pub(crate) struct Profile {
     /// Each named monkey's lifetime stats (NamedMonkeyStats' fields: timesPlaced, totalPopCount...),
     /// by key (base towers' "DartMonkey1", heroes' English skin name).
     pub named_stats:std::collections::BTreeMap<String,std::collections::BTreeMap<String,u64>>,
+    /// ProfileModel.continuesUsed: the first Continue ever is free.
+    pub continues_used:u64,
 }
 impl Default for Profile {
-    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default()}}
+    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
 }
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
@@ -129,6 +131,16 @@ pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
     if get(root).monkey_money<price{return false;}
     update(root,|p|{p.monkey_money-=price;*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
 }
+/// The Defeat screen's Continue (UnityToSimulation.ContinueAction_Impl, the presser's side): free
+/// when continuesUsed is 0, else Btd6Player.SpendMonkeyMoney(price); continuesUsed += 1.
+/// False (nothing paid) without the Monkey Money.
+pub(crate) fn pay_continue(root:&Path,price:u64)->bool{
+    let p=get(root);let price=if p.continues_used==0{0}else{price};
+    if p.monkey_money<price{return false;}
+    update(root,|p|{p.monkey_money-=price;p.continues_used+=1;}).is_ok()
+}
+/// Whether the next Continue is the free first one (its popup says so: FirstTimeContinue).
+pub(crate) fn free_continue(root:&Path)->bool{get(root).continues_used==0}
 pub(crate) fn buy_knowledge(root:&Path,id:&str,price:u64)->bool{
     let p=get(root);
     if p.knowledge.contains(id)||knowledge_points(&p)==0||p.monkey_money<price{return false;}

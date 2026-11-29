@@ -55,7 +55,7 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
         stats.1 += 1;
         stats.2 = stats.2.max(dt_step);
         // Like the BTD6 setting: the first round is started by hand.
-        if job.auto_start && !game.sandbox && game.round > 0 {
+        if job.auto_start && !game.sandbox && game.round > 0 && !game.block_auto {
             game.start_round();
         }
         acc -= 1.0 / FPS;

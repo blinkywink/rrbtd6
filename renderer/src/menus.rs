@@ -42,6 +42,8 @@ pub enum Menu {
     Paragon,
     /// CoopVictoryUI: a co-op match won (coop_end.rs).
     CoopVictory,
+    /// CoopDefeatUI: a co-op match lost (coop_defeat.rs).
+    CoopDefeat,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +56,8 @@ pub enum MenuAction {
     Freeplay,
     /// Back to the main menu.
     Home,
+    /// Defeat: Continue, paid for (Game::continue_after_defeat).
+    Continue,
     /// Buy the Paragon of tower `menus.paragon_tower` with this much extra cash.
     BuyParagon(f64),
     /// Victory / defeat: hide the screen to look at the map.
@@ -397,6 +401,10 @@ pub struct Menus {
     pub(crate) trophy_loot: Option<Node>,
     /// The co-op victory screen (coop_end.rs).
     pub(crate) coop_end: crate::coop_end::CoopEndScreen,
+    /// The co-op defeat screen (coop_defeat.rs).
+    pub(crate) coop_defeat: crate::coop_defeat::CoopDefeatScreen,
+    /// The Defeat screens' Continue / Restart popups (continue_popup.rs).
+    pub(crate) continue_popup: crate::continue_popup::ContinuePopup,
     pause: Option<Node>,
     paragon: Option<Node>,
     /// The tower the Paragon popup is for, and its investment slider (0..=1).
@@ -413,7 +421,7 @@ pub struct Menus {
     /// VictoryUI's CalloutUiData by callout id: header and sub-text keys and the sprite.
     callout_ui: HashMap<u32, (String, String, Option<String>)>,
     /// DefeatScreen.bloonCauseDeathDisplayPrefab (a leaked bloon: its icon, "-damage").
-    leak_entry: Option<Node>,
+    pub(crate) leak_entry: Option<Node>,
     /// PauseScreenUI's Animator clips (the jukebox's EQ, the Drag & Drop radio).
     pause_runtime: serde_json::Value,
     /// When the pause screen was last drawn: a gap means it opened again (its Animators restart).
@@ -432,7 +440,7 @@ pub struct Menus {
     pub loc: HashMap<String, String>,
     /// MenuBackgrounds.TowerUpgradesUI (image, colour, tiles, vignette) and the asset root.
     upgrade_bg: serde_json::Value,
-    root: std::path::PathBuf,
+    pub(crate) root: std::path::PathBuf,
     /// Upgrades screen: shop index of the shown tower and the picked upgrade.
     tower: usize,
     pick: Option<Pick>,
@@ -612,6 +620,8 @@ impl Menus {
             end_state: ("", 0.0, None),
             callout_ui: callout_ui(&dir.join("VictoryUI.json"), false),
             coop_end: crate::coop_end::CoopEndScreen::load(root, &dir),
+            coop_defeat: crate::coop_defeat::CoopDefeatScreen::load(root, &dir),
+            continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &load_loc(&root.join("text").join("English.xml"))),
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
             pause_runtime: std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -681,6 +691,7 @@ impl Menus {
             Menu::Paragon => self.paragon.is_some(),
             Menu::Defeat => self.defeat.is_some(),
             Menu::CoopVictory => self.coop_end.available(),
+            Menu::CoopDefeat => self.coop_defeat.available(),
         }
     }
 
@@ -734,6 +745,7 @@ impl Hud {
             Menu::Victory | Menu::Defeat => self.draw_end(menu, game, full, canvas.y, s),
             Menu::Paragon => self.draw_paragon(game, full, canvas.y, s),
             Menu::CoopVictory => self.draw_coop_victory(game, full, canvas.y, s),
+            Menu::CoopDefeat => self.draw_coop_defeat(game, full, canvas.y, s),
         }
     }
 
@@ -801,6 +813,11 @@ impl Hud {
         let mut out = Vec::new();
         let won = menu == Menu::Victory;
         let k = if won { 0 } else { 1 };
+        // (The screen under the Continue popup takes nothing meanwhile.)
+        let popup_open = self.menus.continue_popup.is_open();
+        if popup_open {
+            crate::uitree::block_input(true);
+        }
         let controller = if won { "Victory" } else { "Defeat" };
         if self.menus.end_state.0.is_empty() {
             self.menus.open_end(won, false);
@@ -827,6 +844,7 @@ impl Hud {
         let player_icon = self.menus.end_pristine[0].as_ref()
             .and_then(|p| p.find(&format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player/TowerIcon")))
             .and_then(|t| t.img.as_ref()).and_then(|i| i.sprite.clone());
+        let mut continue_clicked = false;
         let sprites = &mut self.sprites;
         let Some(n) = (if won { self.menus.victory.as_mut() } else { self.menus.defeat.as_mut() }) else { return out };
         if let Some(pristine) = &self.menus.end_pristine[k] {
@@ -912,15 +930,17 @@ impl Hud {
                 }
             }
         } else {
-            // finalRoundTxt: the round lost on; continuePrice by that round (InGame.Lose: round
-            // index < 21: 100, < 41: 200, < 61: 300, < 81: 400, else 500).
-            let round = game.round.max(1);
-            n.set_text(&format!("{DEFEAT}/Container/RegularObject/DiedRoundTxt"), &format!("Round {round}"));
-            let index = round - 1;
-            let cost = match index { 0..=20 => 100, 21..=40 => 200, 41..=60 => 300, 61..=80 => 400, _ => 500 };
-            n.set_text(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &cost.to_string());
-            // Single player (summary data not matchWon): AnimationIndex 2, title GetText("Defeat").
-            n.set_text(&format!("{DEFEAT}/TitleImage/TitleText"), &text("Defeat"));
+            // finalRoundTxt: the round lost on; continuePrice by that round (InGame.Lose:
+            // Game::continue_cost).
+            // (SummaryScreenData.finalRound is the round index: shown + 1, as CoopDefeatScreen.Open
+            // formats "Game Over Round".)
+            n.set_text(&format!("{DEFEAT}/Container/RegularObject/DiedRoundTxt"), &text("Game Over Round").replace("{0}", &(game.round + 1).to_string()));
+            // continuePrice: 0 while the profile's continuesUsed is 0, shown as "Free".
+            let cost = if crate::local_profile::free_continue(&self.menus.root) { text("Free") } else { game.continue_cost().to_string() };
+            n.set_text(&format!("{DEFEAT}/Container/Buttons/ContinueButton/ContinueCost/CostValue"), &cost);
+            // Not in freeplay (SummaryScreenData.isFreeplay false): AnimationIndex 2, title
+            // GetText("Defeat"); in freeplay GetText("GameOverScreen").
+            n.set_text(&format!("{DEFEAT}/TitleImage/TitleText"), &text(if game.freeplay { "GameOverScreen" } else { "Defeat" }));
             // Bloons Leaked: a bloonCauseDeathDisplayPrefab per cause-of-defeat entry in the
             // bloonCoDContainer, its icon GameModel.GetBloon(id less "Reanimated").icon, its text
             // "-" + damage, shown when 0 < damage <= 50000.
@@ -949,16 +969,33 @@ impl Hud {
                 if n.clicked(&format!("{DEFEAT}/Container/Buttons/ReviewMapBtn")) {
                     state = ("DefeatOut", now, Some(MenuAction::ReviewMap));
                 }
+                if game.continue_enabled() && n.clicked(&format!("{DEFEAT}/Container/Buttons/ContinueButton")) {
+                    continue_clicked = true;
+                }
             }
+            // GameModel.continueEnabled (DisableContinueModModel: CHIMPS, Deflation): ContinueClick
+            // does nothing without it; the button is left out.
+            n.set_active(&format!("{DEFEAT}/Container/Buttons/ContinueButton"), game.continue_enabled());
         }
         self.menus.end_state = state;
         // The screen's CommonPanel picks the foreground's parts (DefeatUI: the Monkey Money
         // counter; VictoryUI: none), with the account's values. Its buy button is removed
         // (DEVIATIONS.md 1).
-        let panel = n.common_panel().map(|p| p.money);
+        let panel = n.common_panel().map(|p| p.money) == Some(true);
         let mut ctx = Ctx { sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
         draw_tree(n, full, &mut ctx);
-        if let (Some(true), Some(f)) = (panel, self.menus.fore.as_mut()) {
+        self.end_overlays(panel, game, full, canvas_h, s, if continue_clicked { Some(false) } else { None }, popup_open, &mut out);
+        out
+    }
+
+    /// After a Defeat screen's tree: the foreground's Monkey Money counter (when the screen's
+    /// CommonPanel asks for it, with the account's values; its buy button is removed, DEVIATIONS.md
+    /// 1) and the Continue / Restart popups. `ask`: Some(false) Continue was pressed, Some(true)
+    /// Restart; `popup_open`: one was open as the frame began (the screen took no input).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn end_overlays(&mut self, money_panel: bool, game: &Game, full: R, canvas_h: f32, s: f32, ask: Option<bool>, popup_open: bool, out: &mut Vec<MenuAction>) {
+        let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
+        if let (true, Some(f)) = (money_panel, self.menus.fore.as_mut()) {
             for (path, on) in [("CashInfo", true), ("CashInfo/MoreBtn", false), ("CashInfo/DEBUGBtn", false), ("Back", false)] {
                 f.set_active(&format!("{FORE}/{path}"), on);
             }
@@ -968,7 +1005,33 @@ impl Hud {
                 f.set_active(&format!("{FORE}/{path}"), path == "Back");
             }
         }
-        out
+        let root = self.menus.root.clone();
+        match ask {
+            Some(false) => {
+                let money = crate::local_profile::get(&root).monkey_money;
+                self.menus.continue_popup.open(game.continue_cost(), crate::local_profile::free_continue(&root), money);
+            }
+            Some(true) => self.menus.continue_popup.restart(),
+            None => {}
+        }
+        if popup_open {
+            match self.menus.continue_popup.draw(full, &mut ctx) {
+                // (The presser pays: ContinueAction_Impl, the local player's side.)
+                Some(crate::continue_popup::Answer::Continue) => {
+                    if crate::local_profile::pay_continue(&root, game.continue_cost() as u64) {
+                        out.push(MenuAction::Continue);
+                    } else {
+                        let money = crate::local_profile::get(&root).monkey_money;
+                        self.menus.continue_popup.open(game.continue_cost(), false, money);
+                    }
+                }
+                Some(crate::continue_popup::Answer::Restart) => out.push(MenuAction::Restart),
+                _ => {}
+            }
+            if !self.menus.continue_popup.is_open() {
+                crate::uitree::block_input(false);
+            }
+        }
     }
 
     fn draw_pause(&mut self, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {

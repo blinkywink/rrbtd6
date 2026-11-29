@@ -19093,7 +19093,7 @@ impl Game {
                         b.range_mult += vr - 1.0;
                     }
                 }
-                if let Some((mult, add, _)) = self.towers[t].range_up {
+                if let Some((mult, add, _)) = self.towers[t].range_up.filter(|r| !(env_flag!("XRANGEEND") && r.2 <= 1.0)) {
                     b.range_mult += mult - 1.0;
                     b.range_add += add;
                 }

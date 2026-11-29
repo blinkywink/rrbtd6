@@ -45,6 +45,12 @@ pub enum Action{
     /// sure you want to remove {0}?"): they leave the match, their towers and cash going to the
     /// others (the same frame carries their Leave). The simulation ignores this one.
     Remove{slot:u8},
+    /// The Defeat screen's Continue (NetworkedUnityToSimulation.ContinueAction): the sender's
+    /// profile has paid; the lost round is played again for everyone.
+    Continue,
+    /// The co-op Defeat screen's Retry, after "Restart?" (CoopDefeatScreen.OnRestartClicked ->
+    /// RestartAction): the match starts again for everyone.
+    Restart,
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{

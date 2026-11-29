@@ -240,8 +240,20 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     towers' pops and damage) plus the replica's (actions' placements, spending, abilities, Powers,
     cash given and received). Not kept per player: eco earned (not kept at all yet), boss damage,
     Insta Monkeys (none here).
-  - To do: the co-op Defeat screen (CoopDefeatUI: the same stats panels; Continue pays Monkey Money
-    and Restart asks, each sent to everyone, with a "Continue game?" timer).
+  - Defeat (CoopDefeatUI, coop_defeat.rs): title Defeat (Game Over in freeplay), "Round {n}", the
+    bloons that leaked, the same stats panels (coop_end::stats_panel), Home / Retry / Review Map /
+    Continue. Retry and Continue unlock after ServerEvents.Coop.timerSettings.defeatScreenWait (5 s)
+    with their Timer images filling. Which clip opens (stats first in freeplay, else DefeatIn) is
+    HYPOTHESIS P-COOPDEFEATANIM. The unused "Continue game?" Timer panel stays off (no
+    CoopDefeatScreen field uses it).
+  - Continue (`Action::Continue`, protocol 21): the presser pays Monkey Money from their own
+    profile (the first Continue ever is free: continuesUsed), then everyone's match replays the lost
+    round (Game::continue_after_defeat: cost x 10 cash split over the players, x 5 in Half Cash; lives
+    and shield back to the start; bloons, projectiles and cooldowns cleared; auto start held until
+    Go). Not in CHIMPS or Deflation (DisableContinueModModel). The Defeat screen closes for all.
+  - Restart (`Action::Restart`, after "Restart?"): everyone's game goes back to the copy kept as the
+    match began (Replica::start), the frames carry on; with a player gone, the starting cash is split
+    over those left.
 - Not in RustTD6: the Public button (public matchmaking; the owner decided against it).
   - Empty slots: the spinner and "Waiting for player..." (SetSlotOpen / SetLobbyPublic, a private
     lobby); open/close slot buttons for the host only (RefreshOpenCloseButtons); no Invite (no

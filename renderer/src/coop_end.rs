@@ -152,47 +152,7 @@ impl Hud {
             let (callout, value) = callout_of(i);
             let enabled = callout != PARTICIPANT_AWARD;
             let ui = sc.callout_ui.get(&callout).cloned();
-            n.set_text(&format!("{panel}/PlayerName"), &p.name);
-            n.set_active(&format!("{panel}/Glow"), p.slot == view.me);
-            for part in ["FeaturedTowerDetail/Ribbon", "FeaturedTowerDetail/MainInfoText", "FeaturedTowerDetail/SubInfoText"] {
-                n.set_active(&format!("{panel}/{part}"), enabled);
-            }
-            if let Some((header, sub, sprite)) = ui.as_ref().filter(|_| enabled) {
-                n.set_text(&format!("{panel}/FeaturedTowerDetail/MainInfoText"), &text(header));
-                n.set_text(&format!("{panel}/FeaturedTowerDetail/SubInfoText"), &text(sub).replace("{0}", &(value as i32).to_string()));
-                if let Some(sp) = sprite.as_deref().filter(|sp| sprites.has(sp)) {
-                    n.set_sprite(&format!("{panel}/TowerIcon"), Some(sp));
-                }
-            }
-            let st = p.session.stats;
-            for (row, v) in [("GameObject/TowersPlacedValue", st.towers_placed as f64), ("GameObject (1)/DamageValue", st.damage as f64),
-                ("GameObject (2)/EcoValue", st.eco), ("GameObject (3)/MoabsValue", st.moabs() as f64), ("GameObject (4)/PowersValue", p.session.powers as f64),
-                ("GameObject (5)/InstasValue", p.session.instas as f64), ("GameObject (6)/AbilitiesValue", st.abilities as f64),
-                ("GameObject (7)/PopsValue", st.pops as f64), ("GameObject (8)/Value", st.cash_spent)] {
-                n.set_text(&format!("{panel}/StatsDetail/Layout/{row}"), &n0(v));
-            }
-            // The Monkey Star: their tower with the most damage (the first of equals), its count
-            // in the pop panel (the cash panel shows the same field, for cash towers).
-            let star = game.towers.iter().filter(|t| t.sub.is_none() && p.towers.contains(&t.id)).fold(None::<&crate::game::Tower>, |best, t| {
-                if best.is_none_or(|b| b.damage < t.damage) && t.damage > 0 { Some(t) } else { best }
-            });
-            for part in ["MonkeyStarDetail", "MonkeyStarDetail/PopInfo"] {
-                n.set_active(&format!("{panel}/{part}"), star.is_some());
-            }
-            n.set_active(&format!("{panel}/MonkeyStarDetail/CashInfo"), false);
-            if let Some(t) = star {
-                n.set_text(&format!("{panel}/MonkeyStarDetail/PopInfo/PopCount"), &n0(t.damage as f64));
-                let id = &game.tower_defs[t.def].0;
-                let info_text = if game.hero_def(t.def).is_some() { text("Loot.InstaRank.Description").replace("{0}", &t.tiers[0].to_string()) }
-                    else if t.paragon.is_some() { "5-5-5".to_string() } else { format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]) };
-                n.set_text(&format!("{panel}/MonkeyStarDetail/InstaTower/TowerInfo"), &info_text);
-                let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
-                let mut key = [b'0'; 3];
-                key[top] = b'0' + t.tiers[top].min(5);
-                let icon = crate::menus::portrait_name(sprites, id, std::str::from_utf8(&key).unwrap_or("000"), None);
-                n.set_sprite(&format!("{panel}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
-            }
-            n.set_active(&format!("{panel}/PlayerDisconnected"), p.away && !enabled);
+            stats_panel(n, &panel, p, view.me, enabled, ui.as_ref(), value, game, sprites, &text);
             // The freeplay page's player panel: name, rank, their best co-op medal, hero, banner.
             n.set_text(&format!("{info}/Name"), &p.name);
             n.set_text(&format!("{info}/LvlStar/LvlTxt"), &p.level.to_string());
@@ -270,4 +230,53 @@ impl Hud {
         draw_tree(n, full, &mut ctx);
         out
     }
+}
+
+/// CoopPlayerStatsPanel.Initialise (both end screens): name, own-slot glow, the callout (its
+/// header, text and icon) when there is one, the session's stats, the Monkey Star (their tower with
+/// the most damage, the first of equals; its count in the pop panel) and Disconnected.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stats_panel(n: &mut Node, panel: &str, p: &CoopEndPlayer, me: u8, enabled: bool, ui: Option<&(String, String, Option<String>)>, value: f64,
+    game: &Game, sprites: &mut crate::ui::Sprites, text: &dyn Fn(&str) -> String) {
+    n.set_text(&format!("{panel}/PlayerName"), &p.name);
+    n.set_active(&format!("{panel}/Glow"), p.slot == me);
+    for part in ["FeaturedTowerDetail/Ribbon", "FeaturedTowerDetail/MainInfoText", "FeaturedTowerDetail/SubInfoText"] {
+        n.set_active(&format!("{panel}/{part}"), enabled);
+    }
+    if let Some((header, sub, sprite)) = ui.filter(|_| enabled) {
+        n.set_text(&format!("{panel}/FeaturedTowerDetail/MainInfoText"), &text(header));
+        n.set_text(&format!("{panel}/FeaturedTowerDetail/SubInfoText"), &text(sub).replace("{0}", &(value as i32).to_string()));
+        if let Some(sp) = sprite.as_deref().filter(|sp| sprites.has(sp)) {
+            n.set_sprite(&format!("{panel}/TowerIcon"), Some(sp));
+        }
+    }
+    let st = p.session.stats;
+    for (row, v) in [("GameObject/TowersPlacedValue", st.towers_placed as f64), ("GameObject (1)/DamageValue", st.damage as f64),
+        ("GameObject (2)/EcoValue", st.eco), ("GameObject (3)/MoabsValue", st.moabs() as f64), ("GameObject (4)/PowersValue", p.session.powers as f64),
+        ("GameObject (5)/InstasValue", p.session.instas as f64), ("GameObject (6)/AbilitiesValue", st.abilities as f64),
+        ("GameObject (7)/PopsValue", st.pops as f64), ("GameObject (8)/Value", st.cash_spent)] {
+        n.set_text(&format!("{panel}/StatsDetail/Layout/{row}"), &n0(v));
+    }
+    // The Monkey Star: their tower with the most damage (the first of equals), its count
+    // in the pop panel (the cash panel shows the same field, for cash towers).
+    let star = game.towers.iter().filter(|t| t.sub.is_none() && p.towers.contains(&t.id)).fold(None::<&crate::game::Tower>, |best, t| {
+        if best.is_none_or(|b| b.damage < t.damage) && t.damage > 0 { Some(t) } else { best }
+    });
+    for part in ["MonkeyStarDetail", "MonkeyStarDetail/PopInfo"] {
+        n.set_active(&format!("{panel}/{part}"), star.is_some());
+    }
+    n.set_active(&format!("{panel}/MonkeyStarDetail/CashInfo"), false);
+    if let Some(t) = star {
+        n.set_text(&format!("{panel}/MonkeyStarDetail/PopInfo/PopCount"), &n0(t.damage as f64));
+        let id = &game.tower_defs[t.def].0;
+        let info_text = if game.hero_def(t.def).is_some() { text("Loot.InstaRank.Description").replace("{0}", &t.tiers[0].to_string()) }
+            else if t.paragon.is_some() { "5-5-5".to_string() } else { format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]) };
+        n.set_text(&format!("{panel}/MonkeyStarDetail/InstaTower/TowerInfo"), &info_text);
+        let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
+        let mut key = [b'0'; 3];
+        key[top] = b'0' + t.tiers[top].min(5);
+        let icon = crate::menus::portrait_name(sprites, id, std::str::from_utf8(&key).unwrap_or("000"), None);
+        n.set_sprite(&format!("{panel}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
+    }
+    n.set_active(&format!("{panel}/PlayerDisconnected"), p.away && !enabled);
 }

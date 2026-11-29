@@ -39,14 +39,28 @@ pub struct Replica{
     pub emotes:Vec<(u8,String)>,
     /// Named Monkey names sent (player, key, name), for the tower panel.
     pub monkey_names:Vec<(u8,String,String)>,
+    /// The game as the match began (before any frame), for Action::Restart; and whether a
+    /// restart happened (for the main loop to drop what it holds of the old game).
+    pub start:Option<Box<Game>>,pub restarted:bool,
 }
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS]})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
+    /// RestartAction: the game as the match began, for the players still in it (their wallets
+    /// split the starting cash again when one has left), nothing owned, the speed back to 1.
+    fn restart(&mut self,g:&mut Game,start:Game){
+        let players=start.coop_wallets.as_ref().map(|w|w.players.clone()).unwrap_or_default();
+        *g=start;
+        if players!=self.slots{g.coop_wallets=None;}
+        self.owners.clear();self.pointers=[None;MAX_PLAYERS];self.placed.clear();self.requests=[None;MAX_PLAYERS];
+        self.gifted=[0.0;MAX_PLAYERS];self.received=[0.0;MAX_PLAYERS];self.freeplay_confirmed=[false;MAX_PLAYERS];
+        self.speed=1;self.restarted=true;
+        let _=self.prepare(g);
+    }
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
         if g.coop_wallets.is_none(){g.coop_init_cash(self.slots.clone())?;}
         if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none(){if let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}}
@@ -218,6 +232,15 @@ impl Replica{
             Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
             // (Its Leave follows in the frame.)
             Action::Remove{..}=>true,
+            Action::Continue=>{
+                if !g.game_over||!g.continue_enabled(){return false;}
+                g.continue_after_defeat();true
+            },
+            Action::Restart=>{
+                if !g.game_over{return false;}
+                let Some(start)=self.start.as_ref()else{return false;};
+                self.restart(g,(**start).clone());true
+            },
             // The script's operations act for the player who pressed it (their wallet).
             Action::ModEvent{owner,event}=>{g.mod_event(event,Some(owner));true},
             Action::Power{id,at}=>{
@@ -326,7 +349,7 @@ impl Replica{
     pub fn step(&mut self,g:&mut Game)->bool{
         if !self.active(){return false;}
         g.coop_restore_cash();
-        g.step();if self.auto_start&&g.round>0{g.start_round();}
+        g.step();if self.auto_start&&g.round>0&&!g.block_auto{g.start_round();}
         self.remaining-=1;
         if self.remaining==0{self.frame+=1;self.inherit(g);return true;}false
     }
@@ -420,6 +443,27 @@ impl Runtime{
         assert!(!g.freeplay&&r.freeplay_confirmed[0]);
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
         assert!(g.freeplay,"the last press starts it for everyone");
+    }
+    #[test]fn a_restart_puts_everyone_back_at_the_start(){
+        let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        r.start=Some(Box::new(g.clone()));let start=g.coop_digest();
+        let [a,_]=spots();
+        r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"DartMonkey".into(),at:a})]}).unwrap();
+        assert_eq!(g.towers.len(),1);
+        assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(1,1,Action::Restart)]}).unwrap(),vec![false],"only after a defeat");
+        g.game_over=true;
+        assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,2,Action::Restart)]}).unwrap(),vec![true]);
+        assert!(g.towers.is_empty()&&!g.game_over&&r.owners.is_empty()&&r.restarted);
+        assert_ne!(g.coop_digest(),start,"the frame's steps ran on the new game");
+        assert_eq!(r.frame,3,"the frames go on");
+    }
+    #[test]fn a_continue_replays_the_lost_round_for_everyone_and_splits_its_cash(){
+        let mut g=tests_support::game();g.cash=0.0;g.coop_init_cash(vec![0,1]).unwrap();let mut r=Replica::new(vec![0,1]).unwrap();
+        assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Continue)]}).unwrap(),vec![false],"only after a defeat");
+        g.round=30;g.round_active=true;g.lives=0.0;g.game_over=true;
+        assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(1,2,Action::Continue),input(0,1,Action::Continue)]}).unwrap(),vec![true,false]);
+        assert!(!g.game_over&&!g.round_active&&g.round==30);
+        assert_eq!(g.coop_wallets.as_ref().unwrap().balances[..2],[1000.0,1000.0],"200 x 10, shared");
     }
     #[test]fn ownership_survives_swap_remove_and_unowned_actions_are_rejected(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();

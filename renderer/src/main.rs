@@ -69,6 +69,8 @@ mod ui;
 mod uitree;
 mod callouts;
 mod coop_end;
+mod continue_popup;
+mod coop_defeat;
 mod tower_xp;
 
 use game::{FPS, Game};
@@ -1727,6 +1729,8 @@ const VINE_END_FRAMES: i32 = 23;
                     Ok(a)=>game.coop_areas=Some(a),
                     Err(e)=>{eprintln!("Co-op areas: {e}");if division!="FreeForAll"{area_error=Some(format!("Co-op areas: {e}"));}}
                 }
+                // The match as it begins, for a Restart (coop_game.rs).
+                runtime.replica.start=Some(Box::new(game.clone()));
                 front.coop_send(rrbtd6_coop::Command::Loaded(runtime.replica.digest(&game)));
                 coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=false;acc=0.0;
                 // Each match: the names go again (the HUD, with the others' names, is new).
@@ -1816,6 +1820,12 @@ const VINE_END_FRAMES: i32 = 23;
             selected=created.or(selected_id).and_then(|id|game.towers.iter().position(|t|t.id==id));
             picking=picking_id.and_then(|id|game.towers.iter().position(|t|t.id==id));
             if created.is_some(){if let Some(t)=selected{if game.target_modes(t)==[game::TargetMode::Point]{picking=Some(t);}}}
+            // Restarted: nothing held of the old game stays (selection, end screen, effects).
+            if std::mem::take(&mut runtime.replica.restarted){
+                (placing,selected,picking,ability_pick)=(None,None,None,None);
+                pops.clear();(end_shown,reviewing)=(false,false);
+                refresh_models_after_menu=true;
+            }
             game.removed.clear();speed=runtime.replica.speed as u32;auto_start=runtime.replica.auto_start;
             if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&autotest.is_some()&&front.coop_running(){
                 let slot=front.coop_slot();let own=game.towers.iter().find(|t|runtime.replica.owns(slot,t.id)&&t.sub.is_none()).map(|t|t.id);
@@ -2032,7 +2042,7 @@ const VINE_END_FRAMES: i32 = 23;
             // The end screens show the HUD as it is, sharp over the blurred map and under the
             // screen's Lightbox (the real VictoryUI / DefeatUI frames: the HUD unchanged there).
             // The co-op victory screen's players, this frame.
-            if kind == menus::Menu::CoopVictory {
+            if matches!(kind, menus::Menu::CoopVictory | menus::Menu::CoopDefeat) {
                 if let Some(h) = hud.as_mut() {
                     h.coop_end_view = coop_runtime.as_ref().zip(coop_config.as_ref()).map(|(r, cfg)| r.replica.end_view(&game, cfg, front.coop_slot(), front.coop_away(),
                         h.menus.trophy_reward, |s, hero| front.coop_hero_icon(s, hero)));
@@ -2043,7 +2053,12 @@ const VINE_END_FRAMES: i32 = 23;
                     (end_shown, reviewing) = (false, false);
                 }
             }
-            if matches!(kind, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory) {
+            // A co-op partner continued (or restarted) the match: the Defeat screen goes for everyone.
+            if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over {
+                close = true;
+                (end_shown, reviewing) = (false, false);
+            }
+            if matches!(kind, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat) {
                 if let Some(h) = hud.as_mut() {
                     uitree::block_input(true);
                     let _ = h.draw(&game, None, None, speed, auto_start);
@@ -2110,6 +2125,8 @@ const VINE_END_FRAMES: i32 = 23;
                             close = true;
                         }
                         menus::MenuAction::Restart => {
+                            // Co-op: everyone's match restarts in the frame it lands (coop_game.rs).
+                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Restart);}
                             if coop_runtime.is_none(){
                             game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,coop_config.is_none()));
             refresh_models_after_menu=true;
@@ -2136,6 +2153,12 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                         menus::MenuAction::ReviewMap => {
                             reviewing = true;
+                            close = true;
+                        }
+                        menus::MenuAction::Continue => {
+                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Continue);}
+                            else{game.continue_after_defeat();}
+                            (end_shown, reviewing) = (false, false);
                             close = true;
                         }
                     }
@@ -4848,7 +4871,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // An end screen opening this frame: its background is the map alone, blurred
             // (Backdrop::capture_map_blur), so it's taken before the HUD draws.
-            let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory))
+            let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat))
                 || ((game.won || game.game_over) && (!end_shown || (reviewing && is_mouse_button_pressed(MouseButton::Left))));
             let mut end_map = end_opening.then(menus::Backdrop::capture_map_blur);
             // EnterCustomMode (VERIFIED-DECOMP @0x180a60e70): the selected tower is kept and
@@ -5137,6 +5160,10 @@ const VINE_END_FRAMES: i32 = 23;
             // The end screens (VictoryScreen / DefeatScreen) open once the game ends; after
             // Review Map a click brings them back.
             let ended = game.won || game.game_over;
+            // Continued (a co-op partner's Continue too): the next end shows its screen again.
+            if !ended && end_shown {
+                (end_shown, reviewing) = (false, false);
+            }
             // A co-op match over: nothing left to rejoin.
             if ended && !end_shown && coop_runtime.is_some() {
                 frontend::FrontEnd::coop_forget_rejoin(&root);
@@ -5169,9 +5196,12 @@ const VINE_END_FRAMES: i32 = 23;
                 // A co-op win: CoopVictoryUI (coop_end.rs).
                 let coop_win = game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
                 if coop_win { h.menus.coop_end.open(end_shown); }
+                // A co-op loss: CoopDefeatUI (coop_defeat.rs).
+                let coop_loss = !game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
+                if coop_loss { h.menus.coop_defeat.open(end_shown, game.freeplay); }
                 end_shown = true;
                 reviewing = false;
-                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
+                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
             }
             // Snapshot the finished game frame (before the cursor) as the menu backdrop.
             if let Some(m) = open_menu.take().filter(|&m| h.menus.available(m)) {
@@ -5179,7 +5209,7 @@ const VINE_END_FRAMES: i32 = 23;
                 placing = None;
                 let back = match m {
                     // The end screens: the blurred map, the HUD drawn over it each frame.
-                    menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory => end_map.take().unwrap_or_else(menus::Backdrop::capture_map_blur),
+                    menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat => end_map.take().unwrap_or_else(menus::Backdrop::capture_map_blur),
                     menus::Menu::Paragon => menus::Backdrop::capture_sharp(),
                     _ => menus::Backdrop::capture(),
                 };
