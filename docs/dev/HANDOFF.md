@@ -384,6 +384,15 @@ TOWERS.md has the longer per-tower notes.
   Look at how a MachineGun (InstantDamage) pop's copies enter the CollisionGrid.
 - OPEN l14 / l15 rt 1118 (one projectile 0.2 off), l17 rt 2398 (a projectile 0.5 off).
 
+### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
+- Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
+  513's step (base 0.1875) is 0.0938 to rt 602 (Ice:Regular:Freeze from 573 + Silas:Rime stacks), -0.24
+  at 603-607 and 612 (pushed back), then 0.06 from 608 on through 668 in the game, though Silas's
+  own Silas:Regular:Freeze (added 602, 60 frames; again at 611, not refreshed) is over by 662. The
+  clone's BFB returns to 0.0937 when its Silas freeze goes (rt 658, right after the Ice freeze's
+  refresh at 657). Find what holds the game's BFB at 0.32x after 608 (Rime's slow per stack on a
+  MOAB? the Ice freeze's own slow for MOAB-class?).
+
 ### JONES / OBYN levels (pending/hero_levels, 2026-11-29)
 - Jones 17/17 on the first compare. Obyn 17/17: FIXED l11-l15, WallOfTrees.FilterCollision
   (VERIFIED-DECOMP @0x180cf7890): a MOAB-class bloon whose total leak damage takes the wall's
