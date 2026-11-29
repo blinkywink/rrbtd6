@@ -26496,12 +26496,16 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     // not last frame's (map_ascent_adora rt 644: Green 1473 is in the line's
                                     // cell only by its new spot; map_alpinerun_adora rt 623: six bloons by
                                     // new cells, not eight by old). Placed towers' lines keep last frame's
-                                    // cells (desperado / sniper recordings), as do bloons made this frame
-                                    // (adora_l20_r80 rt 1070: a MOAB's new Ceramics). Why is open: the game made the
+                                    // cells (desperado / sniper recordings). Bloons made this frame too, at their
+                                    // own spot, without the BloonGrid's slot test (that holds the parent's cell:
+                                    // mk_hero/adora_l20_mk rt 998, three Yellow copies made that frame off the line
+                                    // aren't met; RRBTD6_NO_LINENEW keeps the parent's cell for them)
+                                    // (adora_l20_r80 rt 1070 still matches). Why is open: the game made the
                                     // Ball of Light (244) before those bloons, so it's not process order.
                                     let moved_cells = self.towers[t].sub.is_some() && !env_flag!("RRBTD6_NO_LINEMOVED");
                                     let now_step = self.sim_elapsed;
-                                    let line_cell = |b: &Bloon| if moved_cells && b.born / 4 < now_step { b.pos } else { b.cell_pos };
+                                    let line_new = !env_flag!("RRBTD6_NO_LINENEW");
+                                    let line_cell = |b: &Bloon| if moved_cells && (line_new || b.born / 4 < now_step) { b.pos } else { b.cell_pos };
                                     let cand: Vec<usize> = (0..self.bloons.len())
                                         .filter(|&i| {
                                             let b = &self.bloons[i];
@@ -26527,7 +26531,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                             // Ball of Light's line meets the round's new BFB / Black).
                                             let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
                                             if (grid_hit(c, r, b.pos, line_cell(b), d.radius)
-                                                && (!self.has_grid_rank || self.ggrid.visits(c, r, i, line_cell(b)))
+                                                && (!self.has_grid_rank || ((moved_cells && line_new) || self.ggrid.visits(c, r, i, line_cell(b))))
                                                 || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                 && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                             {
@@ -26550,7 +26554,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                 let d = &self.defs[b.kind];
                                                 let spawn_seen = (b.unplaced && b.spawner && b.born / 4 < self.sim_elapsed) || (b.jumped > 0 && b.jumped + 1 >= self.sim_elapsed);
                                                 if (grid_hit(c, r, b.pos, line_cell(b), d.radius)
-                                                    && (!self.has_grid_rank || self.ggrid.visits(c, r, i, line_cell(b)))
+                                                    && (!self.has_grid_rank || ((moved_cells && line_new) || self.ggrid.visits(c, r, i, line_cell(b))))
                                                     || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                     && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                                 {

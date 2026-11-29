@@ -412,6 +412,11 @@ TOWERS.md has the longer per-tower notes.
   MATCH; hero_maps 30/37, hero_maps2 48/65. Placed towers' lines (desperado / sniper) keep last
   frame's cells. Why is open: the game made the Ball of Light (244, rt 400) before those bloons, so
   process order doesn't explain it. RRBTD6_NO_LINEMOVED.
+  (2026-11-29) Bloons made this frame too (P-LINENEW): at their own spot, without the BloonGrid slot
+  test (which holds the parent's cell). mk_hero/adora_l20_mk rt 998: Yellow copies 5490 / 5498 / 5506
+  of 3876, made in block 997 off the line, aren't met by line 5514; adora_l20_r80 rt 1070 still
+  matches (that case had failed only through ggrid.visits). Every Adora recording matches except
+  adora_l15 (its retarget lead). RRBTD6_NO_LINENEW.
 - map_adorastemple_adora now MATCHES too (P-LINEMOVED).
 - OPEN adora_l15_r60 rt 1070 (first bloon diff 887 -> 1120 with P-LINEMOVED): bolt 6007 (AdoraTrackTarget)
   hits MOAB 5816 in block 1069 and takes a new Target: the game's is Zebra 6125 (the parent, at
