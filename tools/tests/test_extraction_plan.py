@@ -189,6 +189,12 @@ class PlanTests(unittest.TestCase):
                 ("tools/assets/export_hero_portraits.py", "game-fixture", "FutureHero"),
             ])
 
+    def test_geraldo_plan_is_built_once_when_listed(self):
+        with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
+            ctx = fixture(Path(folder), {"tower_tiers": {"Geraldo": {"hero": {}}}})
+            driver.extended_towers(ctx)
+            self.assertEqual([c for c in ctx.calls if c[0] == "tools/assets/build_display_plan.py"], [])
+
     def test_dynamic_effects_and_every_actor_and_map_are_included(self):
         with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
             root = Path(folder)

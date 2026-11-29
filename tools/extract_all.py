@@ -412,7 +412,9 @@ def extended_towers(c):
     game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
     towers = game["tower_tiers"]
     # Installs from before the Genie's shots were planned; tower_models doesn't run again for them.
-    c.py("tools/assets/build_display_plan.py", c.game, "Geraldo")
+    # (export_tower_assets rebuilds every listed tower's plan first, so only when Geraldo isn't listed.)
+    if "Geraldo" not in towers:
+        c.py("tools/assets/build_display_plan.py", c.game, "Geraldo")
     c.py("tools/assets/export_tower_assets.py", c.game, *towers)
     heroes = [name for name, definition in towers.items() if definition.get("hero") is not None]
     if heroes:
