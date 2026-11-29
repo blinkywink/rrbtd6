@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (15: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names).
+`VERSION` (16: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting).
 
 ## Synchronised
 
@@ -81,6 +81,20 @@ folder marked `ROOM`, Leave leaves; a joiner can't ready up until every file is 
   `AssetChunk`, paced under the host's 64-messages-a-second limit) and check the hash. A mod
   with art must be in a folder named after its ID.
 
+## Reconnecting
+
+A guest whose connection drops during the match rejoins it (the live server settings'
+`ConnectionSettings.reconnect`: 20 attempts, a second apart; `RECONNECT_ATTEMPTS`). The host holds
+their slot that long (and 5 s more): the match waits, as lockstep can't run more than `IN_FLIGHT`
+frames past anyone's acknowledgements. Each guest gets a secret rejoin key in `Welcome`; `Rejoin`
+carries it with the first frame not received and the acknowledgements sent lately (some may not
+have arrived: `Flow::ack_missing` takes the ones still awaited). The host answers `Resume` (the last
+input it has from them: the rest are sent again) and the frames they missed. A guest leaving on
+purpose says `Bye` first, so their slot isn't held. Not as the game: the game shows its
+CoopReconnectingPopup; here the co-op status line says "Reconnecting... (n/20)".
+Tested over the relays: `tools/tests/test_coop_transport.py <coop-probe> --match --drop` (the guest's
+connection drops at frame 30, an input sent meanwhile still arrives, 120 frames match).
+
 ## Placement areas overlay
 
 While a tower is placed, the division's areas show on the ground (InGameUi.unity's
@@ -91,7 +105,8 @@ material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in
 
 ## Not yet
 
-- Rejoining a running match (needs a full state transfer).
+- Rejoining a match after closing the game (needs a full state transfer; a dropped connection
+  rejoins, above), and resyncing a player whose simulation diverged (the game's `allowResync`).
 - Custom maps in rooms.
 - The area overlay's exact colours for other players' areas: the game builds those meshes' UVs into
   the range lookup texture in the simulation (not found); here they're its invalid red.

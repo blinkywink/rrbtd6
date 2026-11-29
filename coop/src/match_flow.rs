@@ -150,6 +150,17 @@ impl Flow{
         while self.receipts.front().is_some_and(|(_,a)|slots.iter().all(|&s|a[s].is_some())){self.receipts.pop_front();}
         Ok(())
     }
+    /// The last input sequence received from `slot` (a reconnecting player resends the rest).
+    pub fn sequence(&self,slot:u8)->u64{self.sequences.get(slot as usize).copied().unwrap_or(0)}
+    /// A reconnecting player's acknowledgements: the ones still awaited count (a frame no longer
+    /// awaited, or already acknowledged before the drop, is skipped); a different state still
+    /// stops the match.
+    pub fn ack_missing(&mut self,slot:u8,frame:u64,digest:[u8;32])->Result<(),String>{
+        match self.receipts.iter().find(|(n,_)|*n==frame){
+            Some((_,acks)) if acks[slot as usize].is_none()=>self.ack(slot,frame,digest),
+            _=>Ok(()),
+        }
+    }
     pub fn ack(&mut self,slot:u8,frame:u64,digest:[u8;32])->Result<(),String>{
         let slots=self.slots()?;
         if !self.running||!slots.contains(&(slot as usize)){return Err("Invalid frame acknowledgement".into());}
@@ -165,6 +176,18 @@ impl Flow{
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn a_reconnecting_player_acknowledges_only_what_is_still_awaited(){
+        let mut f=running();let frame=f.advance().unwrap().unwrap();
+        f.ack(1,frame.number,[1;32]).unwrap();
+        // Already acknowledged before the drop, and an unknown frame: skipped.
+        f.ack_missing(1,frame.number,[1;32]).unwrap();
+        f.ack_missing(1,99,[1;32]).unwrap();
+        let next=f.advance().unwrap().unwrap();
+        f.ack_missing(1,next.number,[1;32]).unwrap();
+        assert!(f.ack_missing(0,next.number,[2;32]).is_err(),"a different state still stops it");
+        f.input(1,1,Action::StartRound).unwrap();
+        assert_eq!(f.sequence(1),1);
+    }
     #[test]fn monkey_names_are_short_and_printable(){
         let name=|key:&str,name:&str|Action::MonkeyName{key:key.into(),name:name.into()}.valid();
         assert!(name("DartMonkey1","Sir Pops A Lot"));

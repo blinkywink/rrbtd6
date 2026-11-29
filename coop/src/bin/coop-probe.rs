@@ -22,6 +22,8 @@ fn run()->Result<(),String>{
     let mods_test=args.iter().any(|a|a=="--mods");let mut mods_sent=false;
     let match_test=args.iter().any(|a|a=="--match");let mut started=false;let mut running=false;
     let desync=args.iter().any(|a|a=="--desync");
+    // --drop: the guest's connection drops at frame 30 and it rejoins; an input sent meanwhile must still arrive.
+    let drop_test=args.iter().any(|a|a=="--drop");let mut dropped=false;let mut reconnected=false;let mut held_input=false;let mut done_at:Option<Instant>=None;let mut held_seen=false;
     let mut frames=0u64;let mut checksum=[7u8;32];let mut advance_at=Instant::now();
     loop{
         for event in client.poll(){match event{
@@ -56,6 +58,11 @@ fn run()->Result<(),String>{
                 }
             },
             Event::Latency(ms)=>rtt=Some(ms),
+            Event::Reconnecting(_)=>{
+                if !drop_test||!dropped{return Err("Unexpected reconnect".into());}
+                if !held_input{held_input=true;client.send(Command::Input{sequence:2,action:Action::StartRound})?;}
+            },
+            Event::Reconnected=>{if !drop_test||!dropped{return Err("Unexpected reconnect".into());}reconnected=true;},
             Event::Prepare(setup)=>{
                 if !match_test||setup.room.settings.map!="MonkeyMeadow"{return Err("Unexpected match configuration".into());}
                 if mods_test&&(setup.room.mods.len()!=1||setup.room.mods[0].id!="relay-test"){return Err("Match lost selected mods".into());}
@@ -68,10 +75,14 @@ fn run()->Result<(),String>{
             },
             Event::Frame(frame)=>{
                 if frame.number!=frames+1{return Err("Frame order differs".into());}
+                if frame.actions.iter().any(|i|i.slot==own_slot&&i.sequence==2){held_seen=true;}
                 let mut hash=blake3::Hasher::new();hash.update(&checksum);hash.update(&serde_json::to_vec(&frame).map_err(|e|e.to_string())?);checksum=*hash.finalize().as_bytes();
                 frames=frame.number;client.send(Command::Ack{frame:frames,digest:checksum})?;
+                if drop_test&&role!="host"&&frames==30&&!dropped{dropped=true;client.send(Command::DropConnection)?;}
+                if drop_test&&role!="host"&&frames==120&&!reconnected{return Err("Never reconnected".into());}
+                if drop_test&&role!="host"&&frames==120&&!held_seen{return Err("The input sent while reconnecting never arrived".into());}
                 if frames==120{
-                    let body=serde_json::json!({"frames":frames,"digest":checksum,"settings":true});
+                    let body=serde_json::json!({"frames":frames,"digest":checksum,"settings":true,"reconnected":reconnected});
                     std::fs::write(dir.join(if role=="host"{"host-match.json"}else{"join-match.json"}),body.to_string()).map_err(|e|e.to_string())?;
                     if role!="host"{std::thread::sleep(Duration::from_millis(300));client.send(Command::Leave)?;std::thread::sleep(Duration::from_millis(250));return Ok(());}
                 }
@@ -97,6 +108,9 @@ fn run()->Result<(),String>{
             },
         }}
         if match_test&&role=="host"&&running&&frames<120&&advance_at.elapsed()>Duration::from_millis(100){client.send(Command::Advance)?;advance_at=Instant::now();}
+        // (A guest leaving no longer ends the match: the host stops once it has served every frame.)
+        if match_test&&role=="host"&&frames==120{done_at.get_or_insert(Instant::now());}
+        if done_at.is_some_and(|t|t.elapsed()>Duration::from_secs(2)){return Ok(());}
         if !match_test&&role!="host"&&ready&&ready_at.is_some_and(|t|t.elapsed()>Duration::from_secs(3)){
             let body=serde_json::json!({"connected":true,"settings":changed,"ready":ready,"rttMs":rtt});
             std::fs::write(dir.join("join-result.json"),body.to_string()).map_err(|e|e.to_string())?;

@@ -129,6 +129,9 @@ impl Session{
                 Event::Error(e)=>{self.status=e;self.error=true;},
                 Event::Disconnected(e)=>{self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;},
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
+                // A dropped connection mid-match: rejoining (the match waits), then back.
+                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n}/{})",rrbtd6_coop::RECONNECT_ATTEMPTS);self.error=false;},
+                Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{self.running=true;self.status="Private co-op: individual wallets".into();},
                 Event::Frame(frame)=>{self.frames.push_back(frame);},

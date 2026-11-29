@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--mods", action="store_true", help="Transfer a host-selected data mod before room readiness")
     parser.add_argument("--match", action="store_true", help="Verify match loading and 120 ordered command batches")
     parser.add_argument("--desync", action="store_true", help="Verify different initial simulation checksums stop the match")
+    parser.add_argument("--drop", action="store_true", help="With --match: the guest's connection drops at frame 30 and it rejoins")
     parser.add_argument("--players", type=int, choices=(2, 3, 4), default=2)
     args = parser.parse_args()
     exe = str(args.executable.resolve(strict=True))
@@ -31,6 +32,8 @@ def main():
         mode.append(f"--players={args.players}")
         if args.mods:
             mode.append("--mods")
+        if args.drop:
+            mode.append("--drop")
         host = subprocess.Popen([exe, "host", directory, "--relay-only", *mode],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=flags)
@@ -69,9 +72,13 @@ def main():
                 host_result = json.loads((root / "host-match.json").read_text())
                 for guest in guests:
                     guest_result = json.loads((guest / "join-match.json").read_text())
-                    assert host_result == guest_result, "Client command histories differ"
+                    same = ("frames", "digest", "settings")
+                    assert [host_result[k] for k in same] == [guest_result[k] for k in same], "Client command histories differ"
+                    if args.drop:
+                        assert guest_result["reconnected"] is True, "The guest never rejoined"
                 assert host_result["frames"] == 120
-                print(f"Relay match: {args.players} players, 120 ordered frames with matching command-history checksums")
+                print(f"Relay match: {args.players} players, 120 ordered frames with matching command-history checksums"
+                      + (" (the guest dropped at frame 30 and rejoined)" if args.drop else ""))
                 return
             for path in [root / "host-result.json", *(guest / "join-result.json" for guest in guests)]:
                 result = json.loads(path.read_text())

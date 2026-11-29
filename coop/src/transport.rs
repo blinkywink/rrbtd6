@@ -1,6 +1,6 @@
 use super::*;
 use iroh::{Endpoint,endpoint::{Connection,RecvStream,SendStream,presets}};
-use std::{path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
 use tokio::sync::{mpsc as channel,oneshot};
 
 #[derive(Clone)]
@@ -75,7 +75,7 @@ async fn run(mut options:Options,settings:Option<Settings>,invite:Option<Invite>
 }
 
 enum Inbound{
-    Join{hello:Wire,tx:channel::Sender<Wire>,reply:oneshot::Sender<Result<(u8,u64,Room),String>>},
+    Join{hello:Wire,tx:channel::Sender<Wire>,reply:oneshot::Sender<Result<(u8,u64,Room,String),String>>},
     Message(u8,u64,Wire),Left(u8,u64),
 }
 struct Peer{slot:u8,generation:u64,tx:channel::Sender<Wire>}
@@ -95,12 +95,16 @@ fn game_message(flow:&mut match_flow::Flow,slot:u8,message:Wire)->Result<Option<
         _=>Err("Invalid match request".into()),
     }
 }
+/// A fresh random secret (hex), for invites and rejoin keys.
+fn secret()->Result<String,String>{
+    let mut bytes=[0;16];getrandom::fill(&mut bytes).map_err(|_|"Secure invite generation failed")?;
+    Ok(bytes.iter().map(|b|format!("{b:02x}")).collect())
+}
 fn same_token(a:&str,b:&str)->bool{a.len()==b.len()&&a.as_bytes().iter().zip(b.as_bytes()).fold(0u8,|n,(a,b)|n|(a^b))==0}
 
 async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<(),String>{
     let mut state=State::new(settings,&options.name)?;
-    let mut bytes=[0;16];getrandom::fill(&mut bytes).map_err(|_|"Secure invite generation failed")?;
-    let token=bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let token=secret()?;
     let invite=Invite{endpoint:endpoint.id(),token:token.clone()};
     emit(events,Event::Hosting{invite:invite.encode()});emit(events,Event::Joined{slot:0});emit(events,Event::Room(state.room.clone()));
     let (incoming,mut inbox)=channel::channel(128);let mut tasks=tokio::task::JoinSet::new();
@@ -108,19 +112,26 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
     let mut flow=match_flow::Flow::default();
     let mut store=AssetStore::new();
     let mut watchdog=tokio::time::interval(Duration::from_secs(1));let mut waiting_since=None;
+    // Reconnecting: each player's rejoin key, the players dropped mid-match (held for
+    // RECONNECT_ATTEMPTS seconds; the match waits for them) and the frames sent lately.
+    let mut keys:HashMap<u8,String>=HashMap::new();let mut away:HashMap<u8,Instant>=HashMap::new();
+    let mut history:VecDeque<Frame>=VecDeque::new();let mut leaving:Vec<u8>=Vec::new();
     loop{
         let before=state.room.revision;
         let progress=flow.progress;
         tokio::select!{
             command=commands.recv()=>match command{
                 Some(Command::Assets(assets))=>{store=assets;},
-                Some(Command::Fetch(_))=>{},
+                Some(Command::Fetch(_)|Command::DropConnection)=>{},
                 Some(Command::Mods(mods))=>{if flow.start.is_some(){emit(events,Event::Error("Match mods are locked".into()));}else if let Err(e)=state.mods(0,mods){emit(events,Event::Error(e));}},
                 Some(Command::Settings(settings))=>{if flow.start.is_some(){emit(events,Event::Error("Match settings are locked".into()));}else if let Err(e)=state.settings(0,settings){emit(events,Event::Error(e));}},
                 Some(Command::Ready(ready))=>{if flow.start.is_none(){state.ready(0,ready)?;}},
                 Some(Command::Profile(profile))=>{if flow.start.is_none(){let _=state.profile(0,profile);}},
                 Some(Command::Start)=>{match flow.begin(&state.room){Ok(start)=>publish_match(&peers,events,Wire::Prepare(start))?,Err(e)=>emit(events,Event::Error(e))}},
-                Some(Command::Advance)=>{if let Some(frame)=flow.advance()?{publish_match(&peers,events,Wire::Frame(frame))?;}},
+                Some(Command::Advance)=>{if let Some(frame)=flow.advance()?{
+                    history.push_back(frame.clone());while history.len()>64{history.pop_front();}
+                    publish_match(&peers,events,Wire::Frame(frame))?;
+                }},
                 Some(Command::Loaded(digest))=>{if let Some(w)=game_message(&mut flow,0,Wire::Loaded(digest))?{publish_match(&peers,events,w)?;}},
                 Some(Command::Input{sequence,action})=>{game_message(&mut flow,0,Wire::Input{sequence,action})?;},
                 Some(Command::Ack{frame,digest})=>{game_message(&mut flow,0,Wire::Ack{frame,digest})?;},
@@ -145,7 +156,26 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                             else if !same_token(&token,&provided){Err("Invite is invalid or has expired".into())}
                             else if identity!=options.identity{Err("You and the host are on different versions (game builds or extracted data differ). Close RustTD6 and open it again to update it, and keep BTD6 updated in Steam or Epic.".into())}
                             else if flow.start.is_some(){Err("Match is already in progress".into())}
-                            else{state.join(&name).map(|slot|{generation+=1;peers.push(Peer{slot,generation,tx});(slot,generation,state.room.clone())})}
+                            else{
+                                let key=secret()?;
+                                state.join(&name).map(|slot|{generation+=1;peers.push(Peer{slot,generation,tx});keys.insert(slot,key.clone());(slot,generation,state.room.clone(),key)})
+                            }
+                        },
+                        // A player dropped mid-match, back with their key: the frames they missed
+                        // follow, after what this player's inputs the host has.
+                        Wire::Rejoin{version,token:provided,identity,slot,key,next_frame,acks}=>{
+                            if version!=VERSION{Err("Client protocol versions differ".into())}
+                            else if !same_token(&token,&provided){Err("Invite is invalid or has expired".into())}
+                            else if identity!=options.identity{Err("You and the host are on different versions".into())}
+                            else if !away.contains_key(&slot)||!keys.get(&slot).is_some_and(|k|same_token(k,&key)){Err("That match can't be rejoined".into())}
+                            else{
+                                away.remove(&slot);generation+=1;
+                                let _=tx.try_send(Wire::Resume{sequence:flow.sequence(slot)});
+                                for (frame,digest) in acks{flow.ack_missing(slot,frame,digest)?;}
+                                for frame in history.iter().filter(|f|f.number>=next_frame){let _=tx.try_send(Wire::Frame(frame.clone()));}
+                                peers.push(Peer{slot,generation,tx});
+                                Ok((slot,generation,state.room.clone(),key))
+                            }
                         },_=>Err("Invalid join request".into()),
                     };
                     let _=reply.send(result);
@@ -156,6 +186,7 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                             Wire::Ready(ready)=>{if flow.start.is_none(){let _=state.ready(slot,ready);}},
                             Wire::Profile(profile)=>{if flow.start.is_none(){let _=state.profile(slot,profile);}},
                             Wire::Ping(n)=>{let _=peer.tx.try_send(Wire::Pong(n));},
+                            Wire::Bye=>{leaving.push(slot);},
                             // Only files the room lists, a chunk at a time.
                             Wire::AssetRequest{digest,offset}=>{
                                 let listed=state.room.mods.iter().flat_map(|m|&m.assets).any(|f|f.digest==digest);
@@ -173,7 +204,10 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
                 },
                 Some(Inbound::Left(slot,id))=>{
                     if peers.iter().any(|p|p.slot==slot&&p.generation==id){
-                        // A running match goes on without them (their towers and cash go to the others).
+                        // A running match waits RECONNECT_ATTEMPTS seconds for them to rejoin, then goes
+                        // on without them (their towers and cash go to the others).
+                        let on_purpose=leaving.contains(&slot);leaving.retain(|s|*s!=slot);
+                        if flow.running&&slot!=0&&!on_purpose{peers.retain(|p|!(p.slot==slot&&p.generation==id));away.insert(slot,Instant::now());continue;}
                         if flow.start.is_some(){flow.drop_player(slot)?;peers.retain(|p|p.slot!=slot);continue;}
                         peers.retain(|p|p.slot!=slot);state.leave(slot);
                     }
@@ -182,7 +216,9 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,mut commands
             _=tasks.join_next(),if !tasks.is_empty()=>{},
             _=watchdog.tick()=>{},
         }
-        if flow.waiting(){
+        let expired:Vec<u8>=away.iter().filter(|(_,t)|t.elapsed()>Duration::from_secs(RECONNECT_ATTEMPTS as u64+5)).map(|(s,_)|*s).collect();
+        for slot in expired{away.remove(&slot);flow.drop_player(slot)?;}
+        if flow.waiting()&&away.is_empty(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
             if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(30)){return Err("A player stopped loading or acknowledging simulation frames".into());}
         }else{waiting_since=None;}
@@ -208,14 +244,14 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>){
         let (tx,mut messages)=channel::channel(32);let (reply,answer)=oneshot::channel();
         incoming.send(Inbound::Join{hello,tx,reply}).await.map_err(error)?;
         let accepted=answer.await.map_err(error)?;
-        let (slot,generation,room)=match accepted{
+        let (slot,generation,room,key)=match accepted{
             Ok(v)=>v,Err(e)=>{
                 write(&mut send,&Wire::Reject(e)).await?;send.finish().map_err(error)?;
                 let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
                 return Ok::<(),String>(());
             },
         };
-        if write(&mut send,&Wire::Welcome{version:VERSION,slot,room}).await.is_err(){let _=incoming.send(Inbound::Left(slot,generation)).await;return Ok(());}
+        if write(&mut send,&Wire::Welcome{version:VERSION,slot,room,key}).await.is_err(){let _=incoming.send(Inbound::Left(slot,generation)).await;return Ok(());}
         let reader=async{
             let mut window=Instant::now();let mut count=0;
             loop{
@@ -270,52 +306,124 @@ impl Fetch{
     }
 }
 
-async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<(),String>{
-    let conn=tokio::time::timeout(Duration::from_secs(25),endpoint.connect(invite.endpoint,ALPN)).await.map_err(|_|"Could not reach this room. The invite may have expired.".to_owned())?.map_err(|_|"Could not connect to the host".to_owned())?;
+/// A guest's room and match state, kept across a reconnect.
+struct GuestState{
+    room:Room,slot:u8,key:String,prepared:bool,running:bool,next_frame:u64,input_sequences:[u64;MAX_PLAYERS],
+    /// Acknowledgements sent lately (frame, digest): a rejoin sends them again, as some may not
+    /// have reached the host.
+    acks:VecDeque<(u64,[u8;32])>,
+    /// This player's inputs not yet seen in a frame (sequence, action): resent after a rejoin
+    /// past what the host says it has.
+    unconfirmed:VecDeque<(u64,Action)>,
+}
+impl GuestState{
+    fn ack(&mut self,frame:u64,digest:[u8;32]){self.acks.push_back((frame,digest));while self.acks.len()>4*IN_FLIGHT{self.acks.pop_front();}}
+}
+/// How a connection's session ended: the player left, or the connection dropped (why).
+enum SessionEnd{Left,Dropped(String)}
+
+async fn open(endpoint:&Endpoint,invite:&Invite,hello:&Wire,timeout:u64)->Result<(Connection,SendStream,RecvStream,Wire),String>{
+    let conn=tokio::time::timeout(Duration::from_secs(timeout),endpoint.connect(invite.endpoint,ALPN)).await.map_err(|_|"Could not reach this room. The invite may have expired.".to_owned())?.map_err(|_|"Could not connect to the host".to_owned())?;
     let (mut send,mut recv)=conn.open_bi().await.map_err(error)?;
-    write(&mut send,&Wire::Hello{version:VERSION,token:invite.token,identity:options.identity.clone(),name:name(&options.name)}).await?;
+    write(&mut send,hello).await?;
     let welcome=tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the join request".to_owned())??;
-    let mut current_room=match welcome{
-        Wire::Welcome{version,slot,room} if version==VERSION&&slot>0&&slot<MAX_PLAYERS as u8&&room.valid()&&room.players.iter().any(|p|p.slot==slot)=>{emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));room},
+    Ok((conn,send,recv,welcome))
+}
+
+async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,mut commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<(),String>{
+    let hello=Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name)};
+    let (mut conn,mut send,mut recv,welcome)=open(endpoint,&invite,&hello,25).await?;
+    let mut st=match welcome{
+        Wire::Welcome{version,slot,room,key} if version==VERSION&&slot>0&&slot<MAX_PLAYERS as u8&&room.valid()&&room.players.iter().any(|p|p.slot==slot)=>{
+            emit(events,Event::Joined{slot});emit(events,Event::Room(room.clone()));
+            GuestState{room,slot,key,prepared:false,running:false,next_frame:1,input_sequences:[0;MAX_PLAYERS],acks:VecDeque::new(),unconfirmed:VecDeque::new()}
+        },
         Wire::Reject(reason)=>return Err(reason),_=>return Err("Invalid room response".into()),
     };
+    let mut fetch=Fetch::default();
+    loop{
+        match guest_session(&mut send,&mut recv,&mut st,&mut fetch,&mut commands,events).await?{
+            SessionEnd::Left=>{conn.close(0u32.into(),b"left room");return Ok(());},
+            SessionEnd::Dropped(reason)=>{
+                conn.close(0u32.into(),b"reconnecting");
+                // Only a running match is rejoined (ConnectionSettings.reconnect: 20 tries, a second
+                // apart); the match waits for this player meanwhile.
+                if !st.running{emit(events,Event::Disconnected(reason));return Ok(());}
+                let mut back=None;
+                for attempt in 1..=RECONNECT_ATTEMPTS{
+                    emit(events,Event::Reconnecting(attempt));
+                    // The game's inputs and acknowledgements keep coming meanwhile: kept for the rejoin.
+                    while let Ok(command)=commands.try_recv(){
+                        match command{
+                            Command::Input{sequence,action}=>st.unconfirmed.push_back((sequence,action)),
+                            Command::Ack{frame,digest}=>st.ack(frame,digest),
+                            Command::Leave=>return Ok(()),
+                            _=>{},
+                        }
+                    }
+                    let rejoin=Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:st.slot,key:st.key.clone(),
+                        next_frame:st.next_frame,acks:st.acks.iter().copied().collect()};
+                    match open(endpoint,&invite,&rejoin,5).await{
+                        Ok((c,s,r,Wire::Welcome{version,slot,..})) if version==VERSION&&slot==st.slot=>{back=Some((c,s,r));break;},
+                        Ok((_,_,_,Wire::Reject(reason)))=>{emit(events,Event::Disconnected(reason));return Ok(());},
+                        _=>tokio::time::sleep(Duration::from_secs(1)).await,
+                    }
+                }
+                let Some((c,s,mut r))=back else{emit(events,Event::Disconnected(reason));return Ok(());};
+                // Resume: the inputs past what the host has go again; the missed frames follow.
+                let sequence=match tokio::time::timeout(Duration::from_secs(12),read(&mut r)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??{
+                    Wire::Resume{sequence}=>sequence,_=>return Err("Invalid rejoin response".into()),
+                };
+                (conn,send,recv)=(c,s,r);
+                st.unconfirmed.retain(|(n,_)|*n>sequence);
+                for (n,action) in st.unconfirmed.clone(){write(&mut send,&Wire::Input{sequence:n,action}).await?;}
+                emit(events,Event::Reconnected);
+            },
+        }
+    }
+}
+
+/// One connection's messages until the player leaves or it drops.
+async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestState,fetch:&mut Fetch,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
     let (tx,mut inbox)=channel::channel(64);
-    let receiver=async{loop{tx.send(read(&mut recv).await?).await.map_err(error)?;}#[allow(unreachable_code)]Ok::<(),String>(())};
+    let receiver=async{loop{tx.send(read(recv).await?).await.map_err(error)?;}#[allow(unreachable_code)]Ok::<(),String>(())};
     tokio::pin!(receiver);
     let start=Instant::now();let mut ping=tokio::time::interval(Duration::from_secs(2));
-    let mut prepared=false;let mut running=false;let mut next_frame=1;let mut input_sequences=[0u64;MAX_PLAYERS];
-    let mut fetch=Fetch::default();let mut fetch_tick=tokio::time::interval(Duration::from_millis(250));
+    let mut fetch_tick=tokio::time::interval(Duration::from_millis(250));
+    macro_rules! send{($w:expr)=>{if let Err(e)=write(send,&$w).await{return Ok(SessionEnd::Dropped(e));}}}
     loop{tokio::select!{
-        result=&mut receiver=>{let _=result;emit(events,Event::Disconnected("Host disconnected".into()));break;},
+        result=&mut receiver=>{let _=result;return Ok(SessionEnd::Dropped("Host disconnected".into()));},
         command=commands.recv()=>match command{
-            Some(Command::Ready(ready))=>write(&mut send,&Wire::Ready(ready)).await?,
-            Some(Command::Profile(profile))=>{if !prepared{write(&mut send,&Wire::Profile(profile)).await?;}},
+            Some(Command::Ready(ready))=>send!(Wire::Ready(ready)),
+            Some(Command::Profile(profile))=>{if !st.prepared{send!(Wire::Profile(profile));}},
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
-                for f in files{if current_room.mods.iter().flat_map(|m|&m.assets).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
-                fetch.pump(&mut send).await?;
+                for f in files{if st.room.mods.iter().flat_map(|m|&m.assets).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
+                if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             Some(Command::Start|Command::Advance)=>emit(events,Event::Error("Only the host can start or advance the match".into())),
-            Some(Command::Loaded(digest))=>write(&mut send,&Wire::Loaded(digest)).await?,
-            Some(Command::Input{sequence,action})=>write(&mut send,&Wire::Input{sequence,action}).await?,
-            Some(Command::Ack{frame,digest})=>write(&mut send,&Wire::Ack{frame,digest}).await?,
-            Some(Command::Leave)|None=>break,
+            Some(Command::Loaded(digest))=>send!(Wire::Loaded(digest)),
+            Some(Command::Input{sequence,action})=>{st.unconfirmed.push_back((sequence,action.clone()));send!(Wire::Input{sequence,action});},
+            Some(Command::Ack{frame,digest})=>{st.ack(frame,digest);send!(Wire::Ack{frame,digest});},
+            Some(Command::DropConnection)=>return Ok(SessionEnd::Dropped("Connection dropped (test)".into())),
+            Some(Command::Leave)|None=>{let _=write(send,&Wire::Bye).await;return Ok(SessionEnd::Left);},
         },
         message=inbox.recv()=>match message{
             Some(Wire::Room(room))=>{
-                if prepared||!room.valid()||room.revision<current_room.revision{return Err("Invalid room update".into());}
-                current_room=room.clone();emit(events,Event::Room(room));
+                if st.prepared||!room.valid()||room.revision<st.room.revision{return Err("Invalid room update".into());}
+                st.room=room.clone();emit(events,Event::Room(room));
             },
             Some(message @ Wire::Prepare(_))=>{
                 let Wire::Prepare(ref setup)=message else{unreachable!()};
-                if prepared||setup.room!=current_room||setup.steps_per_frame!=STEPS_PER_FRAME||setup.seed<=0||setup.seed==i32::MAX||setup.room.players.iter().any(|p|!p.ready)||setup.room.players.len()<2{return Err("Invalid match start".into());}
-                prepared=true;match_event(events,&message)?;
+                if st.prepared||setup.room!=st.room||setup.steps_per_frame!=STEPS_PER_FRAME||setup.seed<=0||setup.seed==i32::MAX||setup.room.players.iter().any(|p|!p.ready)||setup.room.players.len()<2{return Err("Invalid match start".into());}
+                st.prepared=true;match_event(events,&message)?;
             },
-            Some(Wire::Running)=>{if !prepared||running{return Err("Invalid simulation start".into());}running=true;match_event(events,&Wire::Running)?;},
+            Some(Wire::Running)=>{if !st.prepared||st.running{return Err("Invalid simulation start".into());}st.running=true;match_event(events,&Wire::Running)?;},
             Some(Wire::Frame(frame))=>{
-                if !running||frame.number!=next_frame||!frame.valid(&current_room){return Err("Invalid simulation frame".into());}
-                for input in &frame.actions{let seq=&mut input_sequences[input.slot as usize];if input.sequence!=*seq+1{return Err("Invalid input sequence".into());}*seq=input.sequence;}
-                next_frame+=1;match_event(events,&Wire::Frame(frame))?;
+                if !st.running||frame.number!=st.next_frame||!frame.valid(&st.room){return Err("Invalid simulation frame".into());}
+                for input in &frame.actions{let seq=&mut st.input_sequences[input.slot as usize];if input.sequence!=*seq+1{return Err("Invalid input sequence".into());}*seq=input.sequence;}
+                let mine=st.input_sequences[st.slot as usize];st.unconfirmed.retain(|(n,_)|*n>mine);
+                st.next_frame+=1;match_event(events,&Wire::Frame(frame))?;
             },
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),
             Some(Wire::Reject(e))=>emit(events,Event::Error(e)),
@@ -327,12 +435,11 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,mut commands:ch
                     emit(events,Event::Asset{digest,bytes:done});
                 }
                 emit(events,Event::AssetProgress{done:fetch.received(),total:fetch.total});
-                fetch.pump(&mut send).await?;
+                if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             _=>{},
         },
-        _=fetch_tick.tick()=>{fetch.window.clear();fetch.pump(&mut send).await?;},
-        _=ping.tick()=>write(&mut send,&Wire::Ping(start.elapsed().as_millis() as u64)).await?,
+        _=fetch_tick.tick()=>{fetch.window.clear();if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}},
+        _=ping.tick()=>send!(Wire::Ping(start.elapsed().as_millis() as u64)),
     }}
-    conn.close(0u32.into(),b"left room");Ok(())
 }

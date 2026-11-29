@@ -9,7 +9,7 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=15;
+pub const VERSION:u32=16;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -58,7 +58,9 @@ impl Room{
 pub enum Command{Profile(PlayerProfile),Settings(Settings),Mods(Vec<ModPackage>),
     /// Host: the room mods' art files, served on request. Guest: fetch these files from the host.
     Assets(AssetStore),Fetch(Vec<AssetFile>),
-    Ready(bool),Leave,Start,Loaded([u8;32]),Input{sequence:u64,action:Action},Advance,Ack{frame:u64,digest:[u8;32]}}
+    Ready(bool),Leave,Start,Loaded([u8;32]),Input{sequence:u64,action:Action},Advance,Ack{frame:u64,digest:[u8;32]},
+    /// Tests (coop-probe --drop): end the guest's connection as if the network failed, so it rejoins.
+    DropConnection}
 #[derive(Clone,Debug)]
 pub enum Event{
     Hosting{invite:String},Joined{slot:u8},Room(Room),Error(String),Disconnected(String),
@@ -66,12 +68,26 @@ pub enum Event{
     Prepare(MatchStart),Running,Frame(Frame),
     /// A room mod art file arrived complete and matching its hash; then the bytes so far.
     Asset{digest:String,bytes:Vec<u8>},AssetProgress{done:u64,total:u64},
+    /// The connection to the host dropped during the match: rejoin attempt `n` of RECONNECT_ATTEMPTS
+    /// (the game's ConnectionSettings.reconnect: 20, a second apart); then Reconnected or Disconnected.
+    Reconnecting(u32),Reconnected,
 }
+/// ConnectionSettings.reconnect (the live server settings): attempts, a second apart; the host
+/// holds a dropped player's slot as long, and a little more.
+pub const RECONNECT_ATTEMPTS:u32=20;
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 enum Wire{
     Hello{version:u32,token:String,identity:String,name:String},
-    Welcome{version:u32,slot:u8,room:Room},Room(Room),Settings(Settings),Ready(bool),Profile(PlayerProfile),
+    /// `key`: the secret a dropped player rejoins this slot with.
+    Welcome{version:u32,slot:u8,room:Room,key:String},Room(Room),
+    /// Back into a running match after a drop: the first frame not received, and the frames'
+    /// acknowledgements sent (some may not have arrived). The host answers Welcome, Resume (the last
+    /// input it has from this player: the rest are sent again) and the missed frames.
+    Rejoin{version:u32,token:String,identity:String,slot:u8,key:String,next_frame:u64,acks:Vec<(u64,[u8;32])>},
+    Resume{sequence:u64},
+    /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
+    Bye,Settings(Settings),Ready(bool),Profile(PlayerProfile),
     Ping(u64),Pong(u64),Reject(String),
     Prepare(MatchStart),Loaded([u8;32]),Running,Input{sequence:u64,action:Action},Frame(Frame),Ack{frame:u64,digest:[u8;32]},
     AssetRequest{digest:String,offset:u64},AssetChunk{digest:String,offset:u64,data:String},
