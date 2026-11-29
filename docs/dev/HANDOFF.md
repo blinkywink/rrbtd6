@@ -441,7 +441,15 @@ TOWERS.md has the longer per-tower notes.
   erosion 1191 -> 563 (first 754), resort 1103 -> 736, firingrange 2844 -> 2119. RRBTD6_NO_IDLESTART.
   (The erosion note above about IdleMove's third try was this one-frame shift.)
 - OPEN map_endoftheroad_etienne rt 688: all six drones (pets 100 / 132, swarm 221 / 249 / 277 / 305,
-  pursuing) differ together: a shared target / destination question.
+  pursuing) differ: the First ones (pet 132, swarm 277) still match; the Strong ones (pet
+  100, swarm 221 / 249) and the Last one (305) don't. HM velocities: pet 100 (16.09, -28.90) at 687 ->
+  (9.40, -17.05) at 688 -> (13.08, -19.59) at 689 (221 / 249 the same shape): a one-frame near-halving,
+  ~x0.584 / x0.590 per axis (not a pure scale), then speeding up again. The clone's (DBGHELI) eases
+  to (15.47, -25.22) heading for (103.15, -6.05) as its Strong pick moves 7 -> 14 (687) -> 18 (688);
+  the AT lines (attack targets) stay 185. Likely the game's pursuit had no target for that frame
+  (noTargetSlowdownDistance / noTargetVelocityScale near lastDestination) or a destination right by
+  the drone. Next: read HeliMovement's pursuit (PursuitSettingCustom.GetTarget for Strong) for when
+  it returns none, and back-solve the 688 destination.
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
