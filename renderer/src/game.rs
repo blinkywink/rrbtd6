@@ -3042,7 +3042,8 @@ impl GameGrid {
         // Ceramics filed at their spawn spot 12 left of the grid's edge aren't met by shurikens
         // beside the entrance, though the paragon's global Sabotage reaches them.)
         let (x, y) = grid_cell(p);
-        (y * self.w + x).clamp(0, self.w * self.h - 1) as usize
+        // (int arithmetic wraps, as IL2CPP's does.)
+        y.wrapping_mul(self.w).wrapping_add(x).clamp(0, self.w * self.h - 1) as usize
     }
 
     /// CollisionGrid.Fill: the bloons in the factory's list order (`key`), all but those made
@@ -3179,8 +3180,11 @@ impl GameGrid {
     fn query(&self, q: [f32; 2], radius: f32, margin: f32, offsets: &[i32], out: &mut Vec<u32>) {
         out.clear();
         let (qx, qy) = grid_cell(q);
-        let side = ((margin + 5.0 + radius) / GAME_GRID_CELL) as i32 * 2 + 1;
-        let n = ((side * side) as usize).min(offsets.len() / 2);
+        // (int arithmetic wraps, as IL2CPP's does: a huge radius makes n's side 2n+1 wrap. The
+        // game's (int) of an out-of-range float is int.MinValue and side 1; here it saturates and
+        // side wraps to -1: either way one cell.)
+        let side = (((margin + 5.0 + radius) / GAME_GRID_CELL) as i32).wrapping_mul(2).wrapping_add(1);
+        let n = (side.wrapping_mul(side) as usize).min(offsets.len() / 2);
         for w in offsets.chunks(2).take(n) {
             let (x, y) = (qx + w[0], qy + w[1]);
             if x < 0 || y < 0 || x >= self.w || y >= self.h {
