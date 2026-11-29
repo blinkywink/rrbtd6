@@ -439,9 +439,9 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - Everyone has Named Monkeys (every Trophy Store item is owned). As in the game: the first monkey
   of each base tower type placed (while its owner has no other of that type) is the named one; its
-  upgrade panel shows its name with a pencil, which opens the Edit Monkey Name popup (20
-  characters). Its name and stats show on the profile, on the right; clicking the selected one again
-  renames it there too. Heroes keep their own name. In co-op each player's named monkeys show their
+  upgrade panel shows its name (in place of the tower's) with a pencil, which opens the Edit Monkey
+  Name popup (20 characters); names are only changed in game. Its name and stats show on the
+  profile, on the right. Heroes keep their own name. In co-op each player's named monkeys show their
   owner's names.
 - No profanity filter (the game rejects some names with "Please choose a more appropriate Monkey
   name"); Enter also confirms the popup.

@@ -152,10 +152,6 @@ impl Page {
         if self.first_presentation{super::button_motion::warm_visible(&self.node,sprites);}
 
     }
-    /// The profile's named monkey to rename (key, current name), once.
-    pub(super) fn take_rename(&mut self)->Option<(String,String)>{self.profile.as_mut()?.rename.take()}
-    /// The profile's selected named monkey was renamed: its row and title show `name`.
-    pub(super) fn profile_renamed(&mut self,name:&str){if let Some(p)=self.profile.as_mut(){p.renamed(&mut self.node,name);}}
     pub(super) fn presented(&mut self){if let Some(profile)=&mut self.profile{profile.presented();}if self.first_presentation{self.first_presentation=false;if let Some(animation)=&mut self.animation{animation.began=Some(get_time());}}}
     pub(super) fn reopen(&mut self) {
         if !self.first_presentation{if let Some(mods)=&mut self.mods{mods.reopen(&mut self.node);}}

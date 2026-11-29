@@ -1240,7 +1240,7 @@ impl Hud {
         let options_can_close=fe.rebinding.is_none();
         // The support popup (see support_popup.rs) leaves the screen behind it inert.
         let support = self.support_open()||fe.save_warning.is_open();
-        crate::uitree::block_input(support||self.named.editing());
+        crate::uitree::block_input(support);
         let back = fe.screen != Screen::Main && !support
             && (std::mem::take(&mut fe.back_requested) || is_key_pressed(KeyCode::Escape) || fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back"))));
         match fe.screen {
@@ -2195,7 +2195,7 @@ impl Hud {
         else if !self.welcome.is_welcome() { self.welcome.draw(full, &mut ctx); }
         if let Some(choice) = self.coop_mods.draw(full, &mut ctx) { self.coop_mods_choice = Some(choice); }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.named.editing());
+        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {
@@ -2207,19 +2207,6 @@ impl Hud {
         }
         if fe.screen!=Screen::Main && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ChangeHeroButton"))) {
             fe.hero_from=fe.screen;next=Some(Screen::Heroes);
-        }
-        // Named Monkeys: renaming from the profile (PlayerStatsScreen.OnSelectNamedMonkey on the
-        // selected named monkey: ShowSetNamePopup, then SetMonkeyName).
-        if let Some((key,name))=fe.pages.get_mut(&MenuPage::Profile).and_then(|p|p.take_rename()){self.named.edit(&key,&name);}
-        if self.named.editing(){
-            crate::uitree::block_input(false);
-            let renamed=self.named.draw_popup(&self.menus.loc,&mut self.sprites,&self.fonts,full,canvas.y,s);
-            crate::uitree::block_input(self.named.editing());
-            if let Some((key,name))=renamed{
-                crate::local_profile::set_monkey_name(&fe.root,&key,&name);
-                account_preview::refresh_local(&fe.root);
-                if let Some(p)=fe.pages.get_mut(&MenuPage::Profile){p.profile_renamed(&name);}
-            }
         }
         if let Some(n) = next {
             if let Screen::Menu(page)=n {if let Some(page)=fe.pages.get_mut(&page){page.reopen();}}

@@ -10,9 +10,7 @@ const OPTIONS:&str="Canvas/StatsCategoryOptions";
 /// (DEVIATIONS.md): Overall Stats is the only one, so the dropdown is a plain title.
 const CATEGORIES:[&str;1]=["Overall Stats"];
 pub(super) const MODAL:&str="Canvas/PlayerStatsScreen/SettingsMenu";
-pub(super) struct Browser {category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool,
-    /// A named monkey to rename (key, current name), for the front end's SetNamePopup.
-    pub rename:Option<(String,String)>}
+pub(super) struct Browser {category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool}
 impl Browser {
     pub fn load(root:&Path,node:&mut Node)->Option<Self>{
         let catalog:Value=serde_json::from_str(&std::fs::read_to_string(root.join("ui/runtime/profile_cosmetics.json")).ok()?).ok()?;
@@ -30,7 +28,7 @@ impl Browser {
             }
         }
         node.set_active(&format!("{DROPDOWN}/Arrow"),CATEGORIES.len()>1);
-        let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,rename:None};
+        let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false};
         if let Ok(tab)=std::env::var("RRBTD6_PROFILE_PICKER"){
             browser.open=true;node.set_active(MODAL,true);browser.tab(node,tab=="banners");
         }
@@ -120,12 +118,6 @@ impl Browser {
         }
         node.set_active(&format!("{MODAL}/Panel/Container/ScrollAvatar"),!banners);
         node.set_active(&format!("{MODAL}/Panel/Container/ScrollBanner"),banners);
-    }
-    /// The selected named monkey renamed: its row and the stats title show the new name.
-    pub fn renamed(&mut self,node:&mut Node,name:&str){
-        let Some(i)=self.named else{return};
-        node.set_text(&format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll/Content/Named{}/NamedMonkeyPanel/Text",i+1),name);
-        node.set_text(&format!("{BASE}/Stats/OverallStats/StatCategoryDropdown/Text"),name);
     }
     fn select_named(&mut self,node:&mut Node,index:usize){
         self.category=0;
@@ -228,19 +220,7 @@ impl Browser {
         if !self.open{
             let path=format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll/Content");
             let selected=node.find(&path).and_then(|list|list.children.iter().enumerate().find(|(_,row)|hit(node,&format!("{path}/{}",row.name))).map(|(i,_)|i));
-            if let Some(index)=selected{
-                // PlayerStatsScreen.OnSelectNamedMonkey: the selected one clicked again, on the
-                // player's own stats, opens the SetNamePopup for it (a base tower's; heroes keep
-                // their name).
-                let item=(index>0).then(||super::account_preview::named_monkey(index-1)).flatten();
-                if index>0 && self.named==Some(index-1) && super::account_preview::is_local(){
-                    if let Some(item)=item.filter(|i|i["renamable"]==true){
-                        self.rename=Some((item["key"].as_str().unwrap_or("").to_owned(),item["name"].as_str().unwrap_or("").to_owned()));
-                    }
-                    return true;
-                }
-                self.select_named(node,index);return true;
-            }
+            if let Some(index)=selected{self.select_named(node,index);return true;}
         }
         if !self.open && hit(node,&format!("{BASE}/Stats/Own/PublicSwapButton")) {
             self.public_stats=!self.public_stats;self.stats_view(node);return true;
@@ -307,7 +287,7 @@ mod tests {
     use super::*;
     #[test]
     fn closing_picker_keeps_modal_input_capture_during_native_close_animation(){
-        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,rename:None};
+        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false};
         let mut node=Node::from_json(&serde_json::json!({"name":"Scene","children":[{"name":"Canvas","children":[
             {"name":"PlayerStatsScreen","children":[{"name":"SettingsMenu","active":true}]}]}]}));
         assert_eq!(browser.modal(),Some(MODAL));

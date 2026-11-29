@@ -1052,6 +1052,9 @@ impl Hud {
                 });
                 let banner = format!("{th}/TSMNamedMonkeysInput");
                 self.tsm.set_active(&banner, shown.is_some());
+                // The banner lies exactly over TowerNameText (same rect in every theme): a named
+                // monkey's name takes the place of its tower name (INFERRED from the layout).
+                self.tsm.set_active(&format!("{th}/TowerNameText"), shown.is_none());
                 if let Some(shown) = &shown {
                     self.tsm.set_text(&format!("{banner}/Text"), shown);
                 }
@@ -1755,6 +1758,8 @@ impl Hud {
             out.clear();
             if let Some((key, name)) = self.named.draw_popup(&self.menus.loc, &mut self.sprites, &self.fonts, full, canvas.y, s) {
                 crate::local_profile::set_monkey_name(&self.named.root, &key, &name);
+                // The profile's Named Monkeys list shows it next time.
+                crate::frontend::account_preview::refresh_local(&self.named.root);
                 out.push(Action::MonkeyName(key, name));
             }
         }

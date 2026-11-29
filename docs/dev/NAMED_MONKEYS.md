@@ -34,8 +34,9 @@ every player has it. What the game does (decompiled, Steam build, 2026-11-28):
   localised name and NamedMonkeyStats.Default, and every hero skin its English name; SetMonkeyName
   only changes a key it already has, and not to an empty name. So only "<id>1" towers have a name
   to show and edit.
-- The profile screen: clicking the selected named monkey again (own stats) opens the same popup
-  (PlayerStatsScreen.OnSelectNamedMonkey).
+- Names are changed only in game (the profile only lists them; PlayerStatsScreen.OnSelectNamedMonkey
+  has a rename branch, but the player doesn't see one there). The banner lies exactly over
+  TowerNameText, so it replaces the tower name while shown.
 
 ## Not done
 
