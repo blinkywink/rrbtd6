@@ -287,7 +287,9 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
     to DefeatIn) after a freeplay game over: the CoopDefeat controller's state machine. The unused "Continue game?" Timer panel stays off (no
     CoopDefeatScreen field uses it).
   - Continue (`Action::Continue`, protocol 21): the presser pays Monkey Money from their own
-    profile (the first Continue ever is free: continuesUsed), then everyone's match replays the lost
+    profile once the match applies it (ContinueAction_Impl; `Replica::continues`: a second press
+    in the same frame is refused and costs nothing; the first Continue ever is free:
+    continuesUsed), then everyone's match replays the lost
     round (Game::continue_after_defeat: cost x 10 cash split over the players, x 5 in Half Cash; lives
     and shield back to the start; bloons, projectiles and cooldowns cleared; auto start held until
     Go). Not in CHIMPS or Deflation (DisableContinueModModel). The Defeat screen closes for all.

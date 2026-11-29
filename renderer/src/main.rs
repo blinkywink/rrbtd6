@@ -1813,6 +1813,9 @@ const VINE_END_FRAMES: i32 = 23;
             for (slot,key,name) in std::mem::take(&mut runtime.replica.monkey_names){
                 if let Some(h)=hud.as_mut(){h.named.player_names.entry(slot).or_default().insert(key,name);}
             }
+            for (slot,cost) in std::mem::take(&mut runtime.replica.continues){
+                if slot==front.coop_slot(){let _=local_profile::pay_continue(&root,cost as u64);}
+            }
             for (slot,id) in std::mem::take(&mut runtime.replica.powers_used){
                 if slot==front.coop_slot(){let _=local_profile::update(&root,|p|{if let Some(n)=p.powers.get_mut(&id){*n=n.saturating_sub(1);}});}
             }

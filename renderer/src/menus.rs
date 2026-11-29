@@ -403,6 +403,8 @@ pub struct Menus {
     pub(crate) coop_end: crate::coop_end::CoopEndScreen,
     /// The co-op defeat screen (coop_defeat.rs).
     pub(crate) coop_defeat: crate::coop_defeat::CoopDefeatScreen,
+    /// In a co-op match (a Continue is paid once the match applies it: Replica::continues).
+    pub(crate) coop: bool,
     /// The Defeat screens' Continue / Restart popups (continue_popup.rs).
     pub(crate) continue_popup: crate::continue_popup::ContinuePopup,
     pause: Option<Node>,
@@ -500,6 +502,7 @@ impl Menus {
     }
 
     pub fn private_coop(&mut self,enabled:bool){
+        self.coop=enabled;
         if let Some(p)=&mut self.pause{p.set_active("Canvas/PauseMenuPanel/Bg/Buttons/Restart",!enabled);}
         if let Some(p)=&mut self.defeat{p.set_active("Canvas/DefeatPanel/Container/Buttons/RetryButton",!enabled);}
     }
@@ -626,6 +629,7 @@ impl Menus {
             callout_ui: callout_ui(&dir.join("VictoryUI.json"), false),
             coop_end: crate::coop_end::CoopEndScreen::load(root, &dir),
             coop_defeat: crate::coop_defeat::CoopDefeatScreen::load(root, &dir),
+            coop: false,
             continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &load_loc(&root.join("text").join("English.xml"))),
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
             pause_runtime: std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).ok()
@@ -1032,7 +1036,10 @@ impl Hud {
             match self.menus.continue_popup.draw(full, &mut ctx) {
                 // (The presser pays: ContinueAction_Impl, the local player's side.)
                 Some(crate::continue_popup::Answer::Continue) => {
-                    if crate::local_profile::pay_continue(&root, game.continue_cost() as u64) {
+                    // (Co-op: ContinueAction_Impl charges the presser when the match applies it, so
+                    // a press that comes second, refused, costs nothing: only checked here.)
+                    let affordable = || crate::local_profile::free_continue(&root) || crate::local_profile::get(&root).monkey_money >= game.continue_cost() as u64;
+                    if if self.menus.coop { affordable() } else { crate::local_profile::pay_continue(&root, game.continue_cost() as u64) } {
                         out.push(MenuAction::Continue);
                     } else {
                         let money = crate::local_profile::get(&root).monkey_money;

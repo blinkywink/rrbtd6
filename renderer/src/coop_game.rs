@@ -25,6 +25,9 @@ pub struct Replica{
     pub heroes:[Option<String>;MAX_PLAYERS],
     /// The Powers' behaviours (game/powers.json), by id, for Action::Power.
     pub powers:BTreeMap<String,serde_json::Value>,
+    /// Continues applied (player, Monkey Money price), for the presser's own profile to pay
+    /// (UnityToSimulation.ContinueAction_Impl: the local player's SpendMonkeyMoney).
+    pub continues:Vec<(u8,u32)>,
     /// Powers used (player, id), for each player's own profile to pay.
     pub powers_used:Vec<(u8,String)>,
     /// Powers each player has used this match (CalloutPoweredUp; powers_used is drained each frame).
@@ -49,7 +52,7 @@ impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
+            heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     /// RestartAction: the game as the match began, for the players still in it (their wallets
@@ -236,7 +239,7 @@ impl Replica{
             Action::Remove{..}=>true,
             Action::Continue=>{
                 if !g.game_over||!g.continue_enabled(){return false;}
-                g.continue_after_defeat();true
+                let cost=g.continue_cost();g.continue_after_defeat();self.continues.push((slot,cost));true
             },
             Action::Restart=>{
                 if !g.game_over{return false;}
@@ -488,6 +491,7 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(1,2,Action::Continue),input(0,1,Action::Continue)]}).unwrap(),vec![true,false]);
         assert!(!g.game_over&&!g.round_active&&g.round==30);
         assert_eq!(g.coop_wallets.as_ref().unwrap().balances[..2],[1000.0,1000.0],"200 x 10, shared");
+        assert_eq!(r.continues,vec![(1,200)],"only the applied Continue's presser pays");
     }
     #[test]fn ownership_survives_swap_remove_and_unowned_actions_are_rejected(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
