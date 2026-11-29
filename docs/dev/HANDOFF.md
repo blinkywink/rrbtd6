@@ -280,8 +280,19 @@ TOWERS.md has the longer per-tower notes.
   etienne_l11_r60 rt 2263, a Pink clamped 160.14 -> 173.6 was still on segment 22 for the Last
   drone. l12-l14 exact. RRBTD6_NO_ENTRYSEG turns it off.
 - OPEN etienne_l11_r60 rt 2264 (drone 481, 7e-4), etienne_l15_r60 rt 1380 (three drones),
-  etienne_l19_r80 rt 1975 (a drone's missile pair from a different drone: game (-30.38, -25.93),
-  clone (-17.12, -19.40); projectiles 9792-9813 made at 1974, homing on the Bfbs).
+  etienne_l19_r80 rt 1975: drones 452 / 484 / 512 / 540 all fire at 1975 at Bfb 593 (AT ... 593 1)
+  and the game snaps each to face it (RotateToTargetAirUnit; HM rotation 540: 19.54 -> -73.88), so
+  shot 9813 leaves 540 at (-30.38, -25.93). The clone snaps 452 / 484 / 512 (105.56 / 142.91 /
+  -121.47, exact) but not 540 (21.41), whose shot leaves at (-17.12, -19.40); 540's rotation is
+  already off at 1974 (clone -39.52, game 19.54) though its position is exact. Look at why
+  air_rotate_to gets no target for drone 540 (game_rot vs hm_rot, its hm_target / `best`).
+- OPEN etienne_l01_r20 rt 3498 / etienne_l02_r20 rt 3501 (3 position frames each): pet darts live
+  29 frames in rounds 19 and 21 but 32 in round 20 (l01: made at 1-471 -> 29, 1091-2657 -> 32,
+  3468 -> 29); the clone's dart 1425 (made 3468) lives past 29. Lead: Etienne's own Range support
+  reaches his pets from a level-up (round 20) until the next round start re-syncs them
+  (DroneSupport.SyncMutators); compare with P-ETIENNEBUFF's level <= 7 rule.
+- hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
+  l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
   reaches his pets in the game at l04 / l05 / l07 (darts living 32 frames, data 28.8: rt 31 / 60)
   but the clone doesn't buff them; at l16 (rt 90) it's the other way round (the clone's darts outlive
