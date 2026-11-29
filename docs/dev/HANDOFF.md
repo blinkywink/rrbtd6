@@ -655,6 +655,12 @@ TOWERS.md has the longer per-tower notes.
   Spirit still steps once more in the doubled round-start frame ((-18.0, 56.1) at 1203). Next: what
   the game's SpiritTowerMovement keeps on UpdatedModel (state, target, direction, speed) and when
   the new projectile moves first; then keep that state (reverted for now).
+- (2026-11-29) HYPOTHESIS P-SPIRITKEEP, done in sync_pets: the remade Spirit keeps air.sp and its spot,
+  and the old body (speed 0, lifespan 9999999, emitted by the Spirit) goes so the new tier's attack
+  makes one with the new model (level 2: radius 8, pierce 6; the game's 664 hits Yellow 678 at 1281).
+  The path then matches the game's to the 0.1 (1204 (-17.981, 56.522), 1205 (-17.907, 56.843)).
+  corvus_l01 2310 -> 2167 bloon frames (first 1263 -> 1324); the body still differs at 1203 (the
+  game lists the old one that frame). RRBTD6_NO_SPIRITKEEP / RRBTD6_NO_SPIRITBODY2.
 
 ### OPEN corvus_l03_mk (mk_hero, 2026-11-29): first diff rt 3419 (Spirit 548), bloons 3475
 - The Spirit chases Red 1407 (clone 284) up off the top edge: the Red crosses y 116 at 3411 (116.504),

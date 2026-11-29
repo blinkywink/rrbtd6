@@ -1,7 +1,7 @@
 //! Bounded snapshots and edits by stable ID. No live references escape into scripts.
 use serde::{Deserialize,Serialize};
 use serde_json::{Value,json};
-use crate::game::{Game,TargetMode};
+use crate::game::{DetMath,Game,TargetMode};
 #[derive(Clone,Copy,Debug,Deserialize,Serialize,PartialEq)]
 #[serde(rename_all="snake_case")]
 pub enum Kind {Towers,Bloons,Projectiles}
@@ -84,7 +84,7 @@ impl Patch {
                 if let Some(damage)=f.damage{std::sync::Arc::make_mut(&mut p.spec).damage=damage;}
                 if let Some(pierce)=f.pierce{p.pierce=pierce;}
                 if let Some(velocity)=f.velocity{
-                    p.vel=velocity;let length=velocity[0].hypot(velocity[1]);
+                    p.vel=velocity;let length=velocity[0].dhypot(velocity[1]);
                     p.dir=(length>0.0).then(||[velocity[0]/length,velocity[1]/length]);
                 }
                 if let Some(seconds)=f.remaining{p.frames_left=seconds*60.0;}

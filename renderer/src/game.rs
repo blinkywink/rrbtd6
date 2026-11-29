@@ -138,6 +138,8 @@ use std::collections::HashMap;
 
 mod geraldo;
 mod powers;
+mod crt_powf;
+use crt_powf::crt_powf;
 
 pub const FPS: f32 = 60.0;
 /// `Constants.worldXMin/Max`, `worldZMin/Max` (the wide-screen flag that adds 28 to X is
@@ -625,7 +627,7 @@ fn ucrt_sinf(a: f32) -> f32 {
         return ucrt_sin_poly(x) as f32;
     }
     if bits >= 0x4b80_0456 {
-        return x.sin() as f32;
+        return x.dsin() as f32;
     }
     let (region, r) = ucrt_reduce(x.abs());
     let v = if region & 1 == 1 { ucrt_cos_poly(r * r, (r * r).mul_add(-0.5, 1.0)) } else { ucrt_sin_poly(r) };
@@ -649,7 +651,7 @@ fn ucrt_cosf(a: f32) -> f32 {
         return ucrt_cos_poly(x2, 1.0 - x2 * 0.5) as f32;
     }
     if bits >= 0x4f49_0fdb {
-        return x.cos() as f32;
+        return x.dcos() as f32;
     }
     let (region, r) = ucrt_reduce(x.abs());
     let v = if region & 1 == 1 { ucrt_sin_poly(r) } else { let x2 = r * r; ucrt_cos_poly(x2, 1.0 - x2 * 0.5) };
@@ -693,7 +695,44 @@ fn smooth_damp_angle(cur: f32, target: f32, vel: &mut f32, smooth: f32, max_spee
 }
 
 pub(crate) fn crt_atan2(y: f32, x: f32) -> f32 {
-    (y as f64).atan2(x as f64) as f32
+    (y as f64).datan2(x as f64) as f32
+}
+
+/// The simulation's maths functions, the same bits on every platform: Windows' C runtime is the
+/// reference (the game runs there), and Mac / Linux / iOS libms differ from it in the last bit
+/// often enough (Apple's atan2f: 1.16M of 20M random inputs) that a co-op match between them drifts.
+/// f32: sin / cos are the UCRT copies (`ucrt_sinf` / `ucrt_cosf`: every f32 below 1.6e7 equal to
+/// Windows' sinf / cosf, the same bits on the Mac); atan2 and asin in f64 rounded to f32 (the
+/// game's Mathf route; asin's ring inputs equal Windows' asinf); hypot as sqrt(x^2 + y^2) in f64
+/// (equal to Windows' hypotf on 20M inputs); powf a copy of Windows' (`crt_powf`). f64: the standard
+/// functions (in f64 the libms agree once a result is rounded to f32: 120M samples hashed equal).
+/// tools: scratch checks in the 2026-11-29 session (mathcheck / sincheck / sitecheck).
+pub(crate) trait DetMath: Sized {
+    fn dsin(self) -> Self;
+    fn dcos(self) -> Self;
+    fn dsin_cos(self) -> (Self, Self);
+    fn datan2(self, x: Self) -> Self;
+    fn dhypot(self, other: Self) -> Self;
+    fn dasin(self) -> Self;
+    fn dpowf(self, e: Self) -> Self;
+}
+impl DetMath for f32 {
+    fn dsin(self) -> f32 { ucrt_sinf(self) }
+    fn dcos(self) -> f32 { ucrt_cosf(self) }
+    fn dsin_cos(self) -> (f32, f32) { (ucrt_sinf(self), ucrt_cosf(self)) }
+    fn datan2(self, x: f32) -> f32 { crt_atan2(self, x) }
+    fn dhypot(self, other: f32) -> f32 { ((self as f64) * (self as f64) + (other as f64) * (other as f64)).sqrt() as f32 }
+    fn dasin(self) -> f32 { f64::asin(self as f64) as f32 }
+    fn dpowf(self, e: f32) -> f32 { crt_powf(self, e) }
+}
+impl DetMath for f64 {
+    fn dsin(self) -> f64 { f64::sin(self) }
+    fn dcos(self) -> f64 { f64::cos(self) }
+    fn dsin_cos(self) -> (f64, f64) { f64::sin_cos(self) }
+    fn datan2(self, x: f64) -> f64 { f64::atan2(self, x) }
+    fn dhypot(self, other: f64) -> f64 { f64::hypot(self, other) }
+    fn dasin(self) -> f64 { f64::asin(self) }
+    fn dpowf(self, e: f64) -> f64 { f64::powf(self, e) }
 }
 
 /// Math.MoveTowardsAngle (Unity's): by at most `max` the short way round, landing on `target`.
@@ -797,7 +836,7 @@ fn heli_group_offsets(n: usize) -> Vec<[f32; 2]> {
         let mut min = 90.0f32;
         let q = 7.5 / rad;
         if q >= 0.0 && 1.0 >= q {
-            min = RAD2DEG * q.asin();
+            min = RAD2DEG * q.dasin();
             min += min;
         }
         let left = n as i32 - out.len() as i32;
@@ -1046,7 +1085,7 @@ fn rand_pos_offsets(m: &crate::data::RandomPos) -> Vec<[f32; 2]> {
         let x = (m.point * 0.5) / r;
         let mut step = 90.0f32;
         if (0.0..=1.0).contains(&x) {
-            let a = (x as f64).asin() as f32;
+            let a = (x as f64).dasin() as f32;
             step = RAD2DEG * a + RAD2DEG * a;
         }
         let limit = (360.0 - step) + 0.01;
@@ -2895,7 +2934,7 @@ impl Tower {
         if middle {
             let ts: Vec<[f32; 2]> = self.aims.iter().filter_map(|a| a.1).collect();
             let m = [ts.iter().map(|t| t[0]).sum::<f32>() / ts.len() as f32, ts.iter().map(|t| t[1]).sum::<f32>() / ts.len() as f32];
-            self.angle = (m[1] - pos[1]).atan2(m[0] - pos[0]);
+            self.angle = (m[1] - pos[1]).datan2(m[0] - pos[0]);
         } else if turn_body {
             self.angle = aim;
         }
@@ -5208,7 +5247,7 @@ macro_rules! collide_pass {
                 // move is at the model's speed; recording bucc_400 rt 32, the missile's first step
                 // 0.41667.)
                 if let (Some([a, max, tc, tmax]), true) = (pr.spec.accel, pr.age > 0.0) {
-                    let sp = pr.vel[0].hypot(pr.vel[1]);
+                    let sp = pr.vel[0].dhypot(pr.vel[1]);
                     if let (Some(_), Some(d)) = (pr.spec.seek.as_ref(), pr.dir) {
                         // Accelerate.Process: speedFrames + accelerationFrames (a x (1/60)^2), up to
                         // maxSpeedFrames; a tracking shot keeps it as TrackTarget turns it (recording
@@ -6184,7 +6223,7 @@ macro_rules! collide_pass {
             // three Shrapnel draw 18 synced randoms, then its crit roll.)
             if !immune && $s.projectiles[$p].spec.on_contact.iter().any(|c| c.on_damage && !c.on_pop) {
                 let pr = &$s.projectiles[$p];
-                let heading = if pr.spec.instant && pr.target.is_some() { (bp[1] - pr.origin[1]).atan2(bp[0] - pr.origin[0]) } else { pr.vel[1].atan2(pr.vel[0]) };
+                let heading = if pr.spec.instant && pr.target.is_some() { (bp[1] - pr.origin[1]).datan2(bp[0] - pr.origin[0]) } else { pr.vel[1].datan2(pr.vel[0]) };
                 let (tiers, owner, by) = (pr.tiers, pr.owner, pr.emitted_by);
                 let grot = pr.grot.or_else(|| $s.towers.iter().find(|t| t.id == owner).and_then(|t| t.game_rot).map(|r| { let d = game_dir(r); RAD2DEG * crt_atan2(d[0], -d[1]) }));
                 let early: Vec<_> = pr.spec.on_contact.iter().filter(|c| c.on_damage && !c.on_pop).cloned().collect();
@@ -6240,7 +6279,7 @@ macro_rules! collide_pass {
             // before the splat its popped Pink leaves, and pops the Reds first).
             if $s.projectiles[$p].spec.on_contact.iter().any(|c| !c.on_damage && !c.on_pop && !c.after_damage && !c.map_only && !c.after_retarget) {
                 let pr = &$s.projectiles[$p];
-                let heading = if pr.spec.instant && pr.target.is_some() { (bp[1] - pr.origin[1]).atan2(bp[0] - pr.origin[0]) } else { pr.vel[1].atan2(pr.vel[0]) };
+                let heading = if pr.spec.instant && pr.target.is_some() { (bp[1] - pr.origin[1]).datan2(bp[0] - pr.origin[0]) } else { pr.vel[1].datan2(pr.vel[0]) };
                 // CreateProjectileOnExhaustPierce.Collide (VERIFIED-DISASM @0xca4050): at most
                 // `count` made, minimumTimeDifferenceInFrames apart (recording dartling_030 rt 39:
                 // one for a shot's two hits that frame).
@@ -7057,11 +7096,11 @@ macro_rules! collide_pass {
                     $s.tracers.push((pr.origin, bp));
                 }
                 pr.tracer_hits += 1;
-                let h = (bp[1] - pr.origin[1]).atan2(bp[0] - pr.origin[0]);
+                let h = (bp[1] - pr.origin[1]).datan2(bp[0] - pr.origin[0]);
                 pr.origin = bp;
                 h
             } else {
-                pr.vel[1].atan2(pr.vel[0])
+                pr.vel[1].datan2(pr.vel[0])
             };
             let mut now_after = Vec::new();
             let mut deferred = Vec::new();
@@ -7248,7 +7287,7 @@ macro_rules! collide_pass {
             // @0xcc1150) makes its projectile where the shot is (recording glue_500: a Bloon
             // Solver glob into the map's edge leaves its splat there).
             let pr = &$s.projectiles[$p];
-            let heading = pr.vel[1].atan2(pr.vel[0]);
+            let heading = pr.vel[1].datan2(pr.vel[0]);
             // (Not CreateProjectileOnExhaustPierce: only its Collide, on bloons, makes anything.)
             for c in pr.spec.on_contact.iter().filter(|c| !c.on_damage && !c.on_pop && c.gap == 0.0) {
                 // (Position + Direction x back x -1, game frame: Vector3Boxed.op_Multiply then
@@ -7356,7 +7395,7 @@ macro_rules! collide_pass {
                 // is the Target passed on, else the shot's own (inst_off); recording dand_l20_r80
                 // rt 1479, a bolt on the ZOMG's front circle its parent was thrown at.)
                 ex.target_off = if pr.aim.is_some() && pr.inst_off == [0.0; 2] { pr.aim_off } else { pr.inst_off };
-                $exhausted.push((at, pr.vel[1].atan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), pr.aim.or(pr.target), (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
+                $exhausted.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), pr.aim.or(pr.target), (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
             }
         }
         if std::mem::take(&mut $s.projectiles[$p].refresh_due) {
@@ -8277,7 +8316,7 @@ impl Game {
         }
         let mult = rng.next_float();
         let r = round as f64;
-        let curve = || 5e-11 * (round as f32).powf(7.7) as f64 + (round as f32).powf(1.75) as f64 + 20.0;
+        let curve = || 5e-11 * (round as f32).dpowf(7.7) as f64 + (round as f32).dpowf(1.75) as f64 + 20.0;
         let mut budget = if round > 100 {
             round as f64 * 4000.0 - 225000.0
         } else if round > 50 {
@@ -8700,7 +8739,7 @@ impl Game {
         let s = if tt.reverse { -0.5 } else { 0.5 };
         let len = tr.length();
         let (a, b) = (tr.pos((d - s).clamp(0.0, len)), tr.pos((d + s).clamp(0.0, len)));
-        Some((b[1] - a[1]).atan2(b[0] - a[0]))
+        Some((b[1] - a[1]).datan2(b[0] - a[0]))
     }
 
     /// Sandbox: every ability ready (each entry at 0, not removed: a missing entry is a newly
@@ -9050,7 +9089,7 @@ impl Game {
                 if d.exclude.iter().any(|x| name == x || name.ends_with(x.as_str())) {
                     continue;
                 }
-                let (sn, cs) = tw.angle.sin_cos();
+                let (sn, cs) = tw.angle.dsin_cos();
                 let poly: Vec<[f32; 2]> = d.points.iter().map(|q| [tw.pos[0] + cs * q[1] + sn * q[0], tw.pos[1] + sn * q[1] - cs * q[0]]).collect();
                 if Self::point_in_poly(p, &poly) {
                     return Some((s, d.height));
@@ -9207,7 +9246,7 @@ impl Game {
             None => {
                 let tr = &self.tracks[b.path as usize];
                 let (a, z) = (tr.pos((b.dist - 0.5).max(0.0)), tr.pos(b.dist + 0.5));
-                let l = (z[0] - a[0]).hypot(z[1] - a[1]).max(1e-6);
+                let l = (z[0] - a[0]).dhypot(z[1] - a[1]).max(1e-6);
                 let fwd = [(z[0] - a[0]) / l, (z[1] - a[1]) / l];
                 [fwd[0] * c[1] - fwd[1] * c[0], fwd[1] * c[1] + fwd[0] * c[0]]
             }
@@ -9758,7 +9797,7 @@ impl Game {
                 [at[0] + off[0], at[1] + off[1]]
             });
             let pr = &mut self.projectiles[p];
-            let heading = pr.vel[1].atan2(pr.vel[0]);
+            let heading = pr.vel[1].datan2(pr.vel[0]);
             if let (Some(q), Some(d), false, true) = (q, pr.dir, pr.spec.speed == 0.0, pr.seek_moved) {
                 // TrackTarget.CalculateDirection (VERIFIED-DISASM @0xd127b0), game frame:
                 // Vector2.AngleBetween(direction, target - position) (@0xf64060: the
@@ -9806,9 +9845,9 @@ impl Game {
                 }
             } else if let (Some(q), None) = (q, pr.dir) {
                 let max = (sk.turn_rate / FPS).to_radians();
-                let h = heading + angle_diff((q[1] - pr.pos[1]).atan2(q[0] - pr.pos[0]), heading).clamp(-max, max);
-                let sp = pr.vel[0].hypot(pr.vel[1]);
-                pr.vel = [h.cos() * sp, h.sin() * sp];
+                let h = heading + angle_diff((q[1] - pr.pos[1]).datan2(q[0] - pr.pos[0]), heading).clamp(-max, max);
+                let sp = pr.vel[0].dhypot(pr.vel[1]);
+                pr.vel = [h.dcos() * sp, h.dsin() * sp];
                 pr.grot = None;
             }
         }
@@ -10152,7 +10191,7 @@ impl Game {
         // previous spot; recording ninja_502_last rt 482, a White 142.7 degrees off, not 144.02.)
         let bp = if b.born > pr.born { b.prev } else { b.pos };
         let (dx, dy) = (bp[0] - pr.pos[0], bp[1] - pr.pos[1]);
-        if sk.max_angle < 360.0 && angle_diff(dy.atan2(dx), pr.vel[1].atan2(pr.vel[0])).abs().to_degrees() > sk.max_angle {
+        if sk.max_angle < 360.0 && angle_diff(dy.datan2(dx), pr.vel[1].datan2(pr.vel[0])).abs().to_degrees() > sk.max_angle {
             return false;
         }
         // (Map.IsTargetLineClear @0x180f5c3b0 from the bloon's Position: only blockers taller
@@ -10419,7 +10458,7 @@ impl Game {
                         (None, Some(pv)) => (*pv, *q),
                         _ => (*q, *q),
                     };
-                    (*q, (-(b[1] - a[1])).atan2(b[0] - a[0]).to_degrees())
+                    (*q, (-(b[1] - a[1])).datan2(b[0] - a[0]).to_degrees())
                 })
             })
             .collect();
@@ -11436,7 +11475,7 @@ impl Game {
         let rt = [trunc3(r[0]), trunc3(r[1])];
         a.fp_rot = RAD2DEG * crt_atan2(rt[0], -rt[1]);
         a.angle = (a.fp_rot - 90.0) * DEG2RAD;
-        let dist = (old[0] - tgt[0]).hypot(old[1] - tgt[1]);
+        let dist = (old[0] - tgt[0]).dhypot(old[1] - tgt[1]);
         if dist <= near {
             if a.fp_flyover.is_none() {
                 let g = game_dir(a.fp_rot);
@@ -11593,28 +11632,28 @@ impl Game {
             };
             let a = self.towers[t].air.as_mut().unwrap();
             let d = [goal[0] - a.pos[0], goal[1] - a.pos[1]];
-            let len = d[0].hypot(d[1]);
+            let len = d[0].dhypot(d[1]);
             let want = spec.speed * (len / spec.slowdown.max(1.0)).min(1.0);
             let mut desired = if len > 1e-3 { [d[0] / len * want, d[1] / len * want] } else { [0.0; 2] };
             // HeliMovementModel.otherHeliRepulsionRange (30): Helis closer than that push apart,
             // harder the closer they are (STAND-IN strength).
             for &(o, q) in &helis {
                 let e = [a.pos[0] - q[0], a.pos[1] - q[1]];
-                let el = e[0].hypot(e[1]);
+                let el = e[0].dhypot(e[1]);
                 if o != t && el < 30.0 {
-                    let (ux, uy) = if el > 1e-3 { (e[0] / el, e[1] / el) } else { (((t * 7) as f32).cos(), ((t * 7) as f32).sin()) };
+                    let (ux, uy) = if el > 1e-3 { (e[0] / el, e[1] / el) } else { (((t * 7) as f32).dcos(), ((t * 7) as f32).dsin()) };
                     let k = spec.speed * (1.0 - el / 30.0);
                     desired = [desired[0] + ux * k, desired[1] + uy * k];
                 }
             }
             let dv = [desired[0] - a.vel[0], desired[1] - a.vel[1]];
-            let dl = dv[0].hypot(dv[1]);
+            let dl = dv[0].dhypot(dv[1]);
             let max_dv = spec.accel / FPS;
             let k = if dl > max_dv { max_dv / dl } else { 1.0 };
             a.vel = [a.vel[0] + dv[0] * k, a.vel[1] + dv[1] * k];
             a.pos = [a.pos[0] + a.vel[0] / FPS, a.pos[1] + a.vel[1] / FPS];
-            if a.vel[0].hypot(a.vel[1]) > 5.0 {
-                a.angle = a.vel[1].atan2(a.vel[0]);
+            if a.vel[0].dhypot(a.vel[1]) > 5.0 {
+                a.angle = a.vel[1].datan2(a.vel[0]);
             }
         }
     }
@@ -12072,7 +12111,7 @@ impl Game {
         }
         let mut st = *self.towers[t].air.as_ref().unwrap().sp.clone().unwrap();
         if env_flag!("DBGSPIRIT") {
-            eprintln!("SPIRIT rt {} now {} state {} target {:?} dir {:?} speed {} search {} valid {} next_idle {}", self.round_clock, now, st.state, st.target, st.dir, st.speed, st.last_search, st.last_valid, st.next_idle);
+            eprintln!("SPIRIT rt {} now {} state {} target {:?} dir {:?} speed {} search {} valid {} next_idle {} pos {:?} tpos {:?}", self.round_clock, now, st.state, st.target, st.dir, st.speed, st.last_search, st.last_valid, st.next_idle, self.towers[t].air.as_ref().map(|a| a.pos), self.towers[t].pos);
         }
         let pos_c = self.towers[t].air.as_ref().unwrap().pos;
         let pos = [pos_c[0], -pos_c[1]];
@@ -12921,14 +12960,14 @@ impl Game {
             // and hovering, it stays too.)
             let early = in_cooldown || (!self.gyr_valid(&st) && st.hover);
             let mut stay = early;
-            if !matches!(st.target, GyrTarget::Point(..)) && (st.hover || st.cd_start >= 0) && (dest[0] - pos[0]).hypot(dest[1] - pos[1]) <= snap {
+            if !matches!(st.target, GyrTarget::Point(..)) && (st.hover || st.cd_start >= 0) && (dest[0] - pos[0]).dhypot(dest[1] - pos[1]) <= snap {
                 stay = true;
             }
             // (The idle move's Target is the hovered tower: on the frame it starts, still hovering,
             // UpdateMovement's check is against the tower's position, so within snapDistance of it
             // the bird waits a frame; recording map_winterpark_beast_204_r40 rt 820, 4.16 from the
             // handler.)
-            if idle_started && (hov_pos[0] - pos[0]).hypot(hov_pos[1] - pos[1]) <= snap {
+            if idle_started && (hov_pos[0] - pos[0]).dhypot(hov_pos[1] - pos[1]) <= snap {
                 stay = true;
             }
             if st.cd_start >= 0 && !in_cooldown {
@@ -13699,7 +13738,7 @@ impl Game {
                         && (!self.has_grid_rank || !b.cell_pos[0].is_finite() || self.ggrid.visits(c, r, i, b.cell_pos))
                         && circles_hit(c, r, b.pos, self.mrot(b), &df.circles)
                     {
-                        found.push(((b.pos[0] - from[0]).hypot(b.pos[1] - from[1]), b.id));
+                        found.push(((b.pos[0] - from[0]).dhypot(b.pos[1] - from[1]), b.id));
                     }
                 }
                 d = r + r + d;
@@ -14418,9 +14457,9 @@ impl Game {
             if a.tt >= 1.0 {
                 a.tt = 1.0;
             }
-            let x = a.tt.powf(to.scale_exp);
+            let x = a.tt.dpowf(to.scale_exp);
             a.scale = ((crt_sin_cos((x - 0.25) * pi).0 + 1.0) * 0.5 * (1.0 - to.scale)) + to.scale;
-            let y = a.tt.powf(to.pitch_exp);
+            let y = a.tt.dpowf(to.pitch_exp);
             a.pitch = (crt_sin_cos(((y - 0.25) + (y - 0.25)) * pi).0 + 1.0) * 0.5 * to.pitch;
         }
         let pat = usize::try_from(a.pm_cur).ok().map(|i| &spec.patterns[i]);
@@ -14429,7 +14468,7 @@ impl Game {
             None => {
                 let to = spec.takeoff.as_ref();
                 let l = spec.speed * 0.5 * to.map_or(0.0, |x| x.time);
-                let f = tt.powf(to.map_or(1.0, |x| x.exp));
+                let f = tt.dpowf(to.map_or(1.0, |x| x.exp));
                 [l * f, 0.0 * f]
             }
             Some(p) => match TargetMode::parse(&p.mode) {
@@ -15012,7 +15051,7 @@ impl Game {
             let rr = r * ring as f32 / 8.0;
             for k in 0..24 {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                let q = [h[0] + rr * a.cos(), h[1] + rr * a.sin()];
+                let q = [h[0] + rr * a.dcos(), h[1] + rr * a.dsin()];
                 if ok(q) {
                     let d = track_d(q);
                     if best.is_none_or(|(_, b)| d < b) {
@@ -15631,6 +15670,21 @@ impl Game {
                         a.drone.sync_level = lv;
                     }
                 }
+                // HYPOTHESIS P-SPIRITKEEP: Corvus's Spirit keeps its SpiritTowerMovement state and spot
+                // through his level-up (recording corvus_l01_r20 rt 1203: the new body carries on the
+                // chase from where the old one was).
+                if !nt.sub.as_ref().is_some_and(|s| s.spec.drone.is_some()) && !env_flag!("RRBTD6_NO_SPIRITKEEP") && self.towers[oi].air.as_ref().is_some_and(|a| a.sp.is_some()) {
+                    let (sp, pos) = { let a = self.towers[oi].air.as_ref().unwrap(); (a.sp.clone(), a.pos) };
+                    if let Some(a) = nt.air.as_mut() {
+                        a.sp = sp;
+                        a.pos = pos;
+                    }
+                    // (The body, Projectile 472, goes and the new tier's attack makes 664 (radius 8, pierce 6
+                    // at level 2): the old one is the old model's.)
+                    if !env_flag!("RRBTD6_NO_SPIRITBODY2") {
+                        self.projectiles.retain(|pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
+                    }
+                }
                 if let Some(s) = nt.sub.as_mut() {
                     s.age = age;
                     s.born = born;
@@ -16158,7 +16212,7 @@ impl Game {
             }
             let Some(ds) = &a.darkshift else { return false };
             let from = self.towers[t].pos;
-            if ds.restrict && (p[0] - from[0]).hypot(p[1] - from[1]) > ds.radius {
+            if ds.restrict && (p[0] - from[0]).dhypot(p[1] - from[1]) > ds.radius {
                 return false;
             }
             // Checked as if the tower weren't standing where it is now.
@@ -17379,7 +17433,7 @@ impl Game {
             if let (Some(cur), true) = (cursor, !c.pickup_camo) {
                 let age = now.saturating_sub(pr.made_at) as f32;
                 let r = c.pickup.unwrap_or(0.0);
-                if age >= c.pickup_delay && (cur[0] - pr.pos[0]).hypot(cur[1] - pr.pos[1]) < r {
+                if age >= c.pickup_delay && (cur[0] - pr.pos[0]).dhypot(cur[1] - pr.pos[1]) < r {
                     self.projectiles[i].cursor_point = Some(cur);
                 }
             }
@@ -17389,7 +17443,7 @@ impl Game {
                 continue;
             };
             pr.collect_frames += 1;
-            let d = (cp[0] - pr.pos[0]).hypot(cp[1] - pr.pos[1]);
+            let d = (cp[0] - pr.pos[0]).dhypot(cp[1] - pr.pos[1]);
             if d < 10.0 || pr.collect_frames >= 120 {
                 let pr = self.projectiles.remove(i);
                 self.collect_projectile_cash(&pr);
@@ -21195,7 +21249,7 @@ impl Game {
             let p = self.tracks[k].pos(d);
             if (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) <= range * range && on_map(p, 0.0) {
                 let (a, r) = (self.rand() * std::f32::consts::TAU, self.rand() * off);
-                return Some((0.0, [p[0] + r * a.cos(), p[1] + r * a.sin()], 0));
+                return Some((0.0, [p[0] + r * a.dcos(), p[1] + r * a.dsin()], 0));
             }
         }
         None
@@ -23145,7 +23199,7 @@ impl Game {
                     let ap = self.attack_pos(t);
                     for w in &attack.weapons {
                         let dk = w.dist_rate.map(|(per, max)| {
-                            let d = self.visible_close(ap, range, camo, no_moab, attack).map_or(max, |q| (q[0] - ap[0]).hypot(q[1] - ap[1]).min(max));
+                            let d = self.visible_close(ap, range, camo, no_moab, attack).map_or(max, |q| (q[0] - ap[0]).dhypot(q[1] - ap[1]).min(max));
                             1.0 + max * per * (d / max.max(1.0))
                         });
                         let sk = w.standoff.map(|[max, per]| {
@@ -23712,7 +23766,7 @@ impl Game {
                         let rot = self.path_rot(b.path, 0.0).map(|_| self.mrot_target(b));
                         let tr = &self.tracks[b.path as usize];
                         let (a, z) = (tr.pos((b.dist - 0.5).max(0.0)), tr.pos(b.dist + 0.5));
-                        let l = (z[0] - a[0]).hypot(z[1] - a[1]).max(1e-6);
+                        let l = (z[0] - a[0]).dhypot(z[1] - a[1]).max(1e-6);
                         let fwd = [(z[0] - a[0]) / l, (z[1] - a[1]) / l];
                         d.circles
                             .iter()
@@ -24293,7 +24347,7 @@ impl Game {
                         for _ in 0..if attack.random_basic.is_some() { 0 } else if attack.random_land.is_some() { 20 } else { 1 } {
                             let (a, r) = (self.rand() * std::f32::consts::TAU, lo + (hi - lo) * self.rand());
                             let (b0, b1) = self.bounds;
-                            let q = [(pos[0] + a.cos() * r).clamp(b0[0] + 7.0, b1[0] - 7.0), (pos[1] + a.sin() * r).clamp(b0[1] + 7.0, b1[1] - 7.0)];
+                            let q = [(pos[0] + a.dcos() * r).clamp(b0[0] + 7.0, b1[0] - 7.0), (pos[1] + a.dsin() * r).clamp(b0[1] + 7.0, b1[1] - 7.0)];
                             if attack.random_land.map_or(true, |rr| self.land_clear(q, rr)) {
                                 found = Some((0.0, q, 0));                                break;
                             }
@@ -24314,7 +24368,7 @@ impl Game {
                     }
                     aim_z = self.towers[t].point_z;
                     let tw = &self.towers[t];
-                    let fwd = [pos[0] + tw.angle.cos() * 40.0, pos[1] + tw.angle.sin() * 40.0];
+                    let fwd = [pos[0] + tw.angle.dcos() * 40.0, pos[1] + tw.angle.dsin() * 40.0];
                     let aim = match mode {
                         // (No cursor yet: a Dartling Emergency Unlock switched from Locked keeps aiming at its
                         // locked point (recording dartling_400_unlock_mk, the cursor never active).)
@@ -25005,7 +25059,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     }
                     if let (Some(p), false) = (started, ambient) {
                         if attack.rotate && !turning {
-                            tw.aim = (p[1] - pos[1]).atan2(p[0] - pos[0]) - extra_rot;
+                            tw.aim = (p[1] - pos[1]).datan2(p[0] - pos[0]) - extra_rot;
                             tw.set_attack_aim(ai, tw.aim, p, pos, middle, attack.turn_body);
                         }
                         tw.attack_t = 0.0;
@@ -25144,7 +25198,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // BloonDistanceRateBonus.GetRate (VERIFIED-DISASM @0xc742f0): rate / (1 +
                         // rangeMax x rateBonusPerRange x min(distance, rangeMax) / rangeMax).
                         let dist_k = weapon.dist_rate.map_or(1.0, |(per, max)| {
-                            let d = (target[0] - pos[0]).hypot(target[1] - pos[1]).min(max);
+                            let d = (target[0] - pos[0]).dhypot(target[1] - pos[1]).min(max);
                             1.0 + max * per * (d / max.max(1.0))
                         });
                         // (Its own attack's range: recording desperado_005 rt 73 with Q lines, the pistol
@@ -25212,7 +25266,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // the tower.)
                             let held = (attack_w0..w).any(|k| tw.weapons.get(k).is_some_and(|x| x.anim >= 0));
                             let held_rot = if held && attack.rotate && !turning && weapon.aim_offset.is_none() && extra_rot == 0.0 { tw.game_rot } else { None };
-                            let mut dir = if let Some(r) = held_rot { (r - 90.0) * DEG2RAD } else if attack.rotate && !turning { (target[1] - aim_from[1]).atan2(target[0] - aim_from[0]) } else { tw.angle };
+                            let mut dir = if let Some(r) = held_rot { (r - 90.0) * DEG2RAD } else if attack.rotate && !turning { (target[1] - aim_from[1]).datan2(target[0] - aim_from[0]) } else { tw.angle };
                             // The game's own rotation: Rad2Deg x atan2f(x, y) of target - aim point in its
                             // frame (Vector2.get_Rotation); the eject point and the shots' directions are
                             // turned from it (Vector2.Rotate by -rotation).
@@ -25828,7 +25882,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             }
                             // Launch from the weapon's eject point. HYPOTHESIS P-EJECT: x is to the
                             // tower's right and y forward, as for sprites facing +y.
-                            let (s, c) = if weapon.aim_offset.is_some() { face.sin_cos() } else { dir.sin_cos() };
+                            let (s, c) = if weapon.aim_offset.is_some() { face.dsin_cos() } else { dir.dsin_cos() };
                             // EmissionWithOffsetsModel: each shot from the next throw marker in turn.
                             let n = emission.markers.len();
                             let na = weapon.abs_markers.len();
@@ -26386,7 +26440,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // of chance + CritChanceOffset; CritRollWithDistance's (@0xc71790) is the
                             // tower-to-Target distance, rounded half to even, x bonusPerDistance.
                             if let Some([add, mult, chance, per]) = weapon.crit_roll {
-                                let d = ((target[0] - pos[0]).hypot(target[1] - pos[1])).round_ties_even();
+                                let d = ((target[0] - pos[0]).dhypot(target[1] - pos[1])).round_ties_even();
                                 for pr in &mut self.projectiles[start..] {
                                     pr.crit_roll = Some([chance + d * per, mult, add, 0.0, 0.0]);
                                     pr.crit_roll_text = weapon.crit_roll_text;
@@ -26465,8 +26519,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // up to its pierce. The projectile itself stays at the start for its
                                 // lifespan (recording desperado_050 rt 73: the rifle pops the MOAB the frame
                                 // it fires).
-                                let a = if emission.line_tower_rot { dir } else { (target[1] - from[1]).atan2(target[0] - from[0]) };
-                                let (ls, lc) = a.sin_cos();
+                                let a = if emission.line_tower_rot { dir } else { (target[1] - from[1]).datan2(target[0] - from[0]) };
+                                let (ls, lc) = a.dsin_cos();
                                 let r = proj.radius;
                                 // (emitFromTarget, VERIFIED-DISASM: from the Target's position, emitFromTargetLength
                                 // long; recording desperado_040 rt 73, the rifle's shot stays at the barrel.)
@@ -26535,7 +26589,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                 || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                 && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                             {
-                                                found.push(((b.pos[0] - line_start[0]).hypot(b.pos[1] - line_start[1]), b.id));
+                                                found.push(((b.pos[0] - line_start[0]).dhypot(b.pos[1] - line_start[1]), b.id));
                                                 taken[k] = true;
                                             }
                                         }
@@ -26558,7 +26612,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                     || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                     && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                                 {
-                                                    all.push(((b.pos[0] - line_start[0]).hypot(b.pos[1] - line_start[1]), b.id));
+                                                    all.push(((b.pos[0] - line_start[0]).dhypot(b.pos[1] - line_start[1]), b.id));
                                                 }
                                             }
                                             t = r + r + t;
@@ -26617,7 +26671,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // dartling_400 rt 4 and 16, 1.0 then 17.4848, the previous shot's target).
                                 let rot = self.towers[t].game_rot.unwrap_or(0.0);
                                 let gd = game_dir(rot);
-                                let tgt = (target[0] - from[0]).hypot(target[1] - from[1]);
+                                let tgt = (target[0] - from[0]).dhypot(target[1] - from[1]);
                                 // (Without useTargetAsEndPoint Emit sets no target length and draws the
                                 // constant 400 @0x183e5005c: Ray of Doom; recording dartling_500, its first
                                 // hit on the MOAB at rt 52.)
@@ -26634,7 +26688,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         end = q;
                                     }
                                 }
-                                let len = if len < 0.0 { len } else { (end[0] - from[0]).hypot(end[1] - from[1]) };
+                                let len = if len < 0.0 { len } else { (end[0] - from[0]).dhypot(end[1] - from[1]) };
                                 // LineEffectModel (Plasma Accelerator, Ray of Doom): its beam along the line
                                 // and, every few frames while it fires, its start / end effects (visual
                                 // only, as the swept lines below).
@@ -26648,8 +26702,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     }
                                     self.beams.push((from, end, lf.clone()));
                                 }
-                                let a = (end[1] - from[1]).atan2(end[0] - from[0]);
-                                let (ls, lc) = a.sin_cos();
+                                let a = (end[1] - from[1]).datan2(end[0] - from[0]);
+                                let (ls, lc) = a.dsin_cos();
                                 let r = proj.radius;
                                 let span = len.abs();
                                 // CollisionGrid.GetInLine, ordered by distance from the start: a lazy
@@ -26673,7 +26727,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                     && (!g.has_grid_rank || g.ggrid.visits(c, r, i, b.cell_pos))
                                                     && circles_hit(c, r, b.pos, g.mrot(b), &d.circles)
                                                 {
-                                                    found.push(((b.pos[0] - from[0]).hypot(b.pos[1] - from[1]), b.id));
+                                                    found.push(((b.pos[0] - from[0]).dhypot(b.pos[1] - from[1]), b.id));
                                                 }
                                             }
                                             tt = r + r + tt;
@@ -26707,7 +26761,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         let (tiers_now, owner_now) = (self.towers[t].tiers, self.towers[t].id);
                                         let s0 = self.projectiles.len();
                                         self.emit_rot = Some(rot);
-                                        self.emit(bp, gd[1].atan2(gd[0]), &single, &ip, None, tiers_now, owner_now);
+                                        self.emit(bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers_now, owner_now);
                                         self.emit_rot = None;
                                         for pr in &mut self.projectiles[s0..] {
                                             pr.pos = bp;
@@ -26751,7 +26805,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let s0 = self.projectiles.len();
                                     self.emit_rot = Some(rot);
                                     let (tiers_now, owner_now) = (self.towers[t].tiers, self.towers[t].id);
-                                    self.emit(end, gd[1].atan2(gd[0]), &single, &ep, None, tiers_now, owner_now);
+                                    self.emit(end, gd[1].datan2(gd[0]), &single, &ep, None, tiers_now, owner_now);
                                     self.emit_rot = None;
                                     for pr in &mut self.projectiles[s0..] {
                                         pr.pos = end;
@@ -26764,10 +26818,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     self.instant_pass();
                                 }
                             } else if emission.kind == "Line" {
-                                let (ls, lc) = dir.sin_cos();
+                                let (ls, lc) = dir.dsin_cos();
                                 // Map-wide lines (Ray of Doom) reach across the map, not 9999999.
                                 let (b0, b1) = self.bounds;
-                                let range = range.min((b1[0] - b0[0]).hypot(b1[1] - b0[1]));
+                                let range = range.min((b1[0] - b0[0]).dhypot(b1[1] - b0[1]));
                                 let step = range / (proj.lifespan * FPS).max(1.0);
                                 for pr in &mut self.projectiles[start..] {
                                     pr.vel = [lc * step, ls * step];
@@ -26890,7 +26944,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let n = if ar.time > 0.0 {
                                         ar.time * FPS
                                     } else {
-                                        ((target[0] - pr.pos[0]).hypot(target[1] - pr.pos[1]) / (ar.alt_speed / FPS)).max(1.0)
+                                        ((target[0] - pr.pos[0]).dhypot(target[1] - pr.pos[1]) / (ar.alt_speed / FPS)).max(1.0)
                                     };
                                     pr.vel = [(target[0] - pr.pos[0]) / n, (target[1] - pr.pos[1]) / n];
                                     // Expiring ones still count as moving so filterCollisionWhileMoving
@@ -27021,7 +27075,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // BloonDistanceRateBonus.GetRate (VERIFIED-DISASM @0xc6b080), from CalcRateFrames
                             // after the Emit: Attack.GetVisibleTarget with TargetType Close; none: rangeMax.
                             let dist_k = weapon.dist_rate.map_or(dist_k, |(per, max)| {
-                                let d = self.visible_close(pos, range, camo, no_moab, attack).map_or(max, |q| (q[0] - pos[0]).hypot(q[1] - pos[1]).min(max));
+                                let d = self.visible_close(pos, range, camo, no_moab, attack).map_or(max, |q| (q[0] - pos[0]).dhypot(q[1] - pos[1]).min(max));
                                 1.0 + max * per * (d / max.max(1.0))
                             });
                             // Standoff.GetRate (VERIFIED-DISASM @0xc92df0): rate / (x + 1), x = maxRateIncrease
@@ -27717,7 +27771,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // a Black routed to a path's start isn't hit there.)
         // (Only a jump: Bloonarius Prime's paths join end to start and keep the usual lag, recording
         // map_bloonariusprime_dart_205_r40.)
-        if routed && !env_flag!("RRBTD6_NO_ROUTCELL") && (b.pos[0] - b.prev[0]).hypot(b.pos[1] - b.prev[1]) > 10.0 {
+        if routed && !env_flag!("RRBTD6_NO_ROUTCELL") && (b.pos[0] - b.prev[0]).dhypot(b.pos[1] - b.prev[1]) > 10.0 {
             b.jumped = self.sim_elapsed + 1;
         }
         // (Bloon.Move sets the whole Position, z from the new distance, as track_height:
@@ -27859,7 +27913,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
     }
 
     fn vagrant_counts_in(&self, t: usize, pos: [f32; 2], range: f32) -> (u32, u32) {
-        let dist = |q: [f32; 2]| (q[0] - pos[0]).hypot(q[1] - pos[1]);
+        let dist = |q: [f32; 2]| (q[0] - pos[0]).dhypot(q[1] - pos[1]);
         let towers = (0..self.towers.len())
             // (A hero counts as a tower: recording combo4_quincy, a Desperado beside Quincy, a
             // village and an Alchemist at 22 frames (3 towers), not 20.)
@@ -29419,7 +29473,7 @@ impl Game {
             // Vector3.GetOffsetFromRadius: NextDouble x radius, then NextDouble x 360 degrees.
             let rad = g.synced_double() as f32 * if prince { nc.prince_offset } else { nc.path_offset };
             let ang = -(g.synced_double() as f32 * 360.0).to_radians();
-            let off = [rad * ang.cos(), 4.0 - rad * ang.sin()];
+            let off = [rad * ang.dcos(), 4.0 - rad * ang.dsin()];
             let at = [p0[0] + off[0], p0[1] + off[1]];
             for pr in &mut g.projectiles[start..] {
                 pr.pos = at;
@@ -30691,7 +30745,7 @@ impl Game {
                         tgt = Some(b.id);
                     }
                 }
-                out.push((at, pr.vel[1].atan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), tgt, (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
+                out.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), tgt, (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
             }
             // CreateTypedTower.Exhausted: the towerModelToMake chosen when it was fired.
             let n = pr.spec.create_tower.len();
@@ -30735,7 +30789,7 @@ impl Game {
                     Some(id) => bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| [b.pos[0] + ex.target_off[0], b.pos[1] + ex.target_off[1]]),
                     None => Some(pos),
                 };
-                let dist = match (tpos, at) { (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]), _ => 0.0 };
+                let dist = match (tpos, at) { (Some(a), Some(b)) => (b[0] - a[0]).dhypot(b[1] - a[1]), _ => 0.0 };
                 let n = if dist > 0.0 { (dist / interval).floor() } else { 0.0 };
                 ex.projectile.pierce += n * pierce;
                 ex.projectile.radius += n * radius;
@@ -30875,9 +30929,9 @@ impl Game {
                 end = q;
             }
         }
-        let span = (end[0] - from[0]).hypot(end[1] - from[1]);
-        let a = (end[1] - from[1]).atan2(end[0] - from[0]);
-        let (ls, lc) = a.sin_cos();
+        let span = (end[0] - from[0]).dhypot(end[1] - from[1]);
+        let a = (end[1] - from[1]).datan2(end[0] - from[0]);
+        let (ls, lc) = a.dsin_cos();
         let r = proj.radius;
         let scan = |g: &Self| -> Vec<u64> {
             let mut found: Vec<(f32, u64)> = Vec::new();
@@ -30896,7 +30950,7 @@ impl Game {
                             && (!g.has_grid_rank || g.ggrid.visits(c, r, i, b.cell_pos))
                             && circles_hit(c, r, b.pos, g.mrot(b), &d.circles)
                         {
-                            found.push(((b.pos[0] - key_from[0]).hypot(b.pos[1] - key_from[1]), b.id));
+                            found.push(((b.pos[0] - key_from[0]).dhypot(b.pos[1] - key_from[1]), b.id));
                         }
                     }
                     tt = r + r + tt;
@@ -30915,7 +30969,7 @@ impl Game {
         single.markers = Vec::new();
         let start = self.projectiles.len();
         self.emit_rot = Some(rot);
-        self.emit(from, gd[1].atan2(gd[0]), &single, proj, None, tiers, owner);
+        self.emit(from, gd[1].datan2(gd[0]), &single, proj, None, tiers, owner);
         self.emit_rot = None;
         let n_line = self.projectiles.len() - start;
         let mut ids = scan(self);
@@ -30928,7 +30982,7 @@ impl Game {
             if let Some(bp) = bloon_idx(&self.bloons, &self.bidx, first).map(|j| &self.bloons[j]).map(|b| b.pos) {
                 let s0 = self.projectiles.len();
                 self.emit_rot = Some(rot);
-                self.emit(bp, gd[1].atan2(gd[0]), &single, &ip, None, tiers, owner);
+                self.emit(bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers, owner);
                 self.emit_rot = None;
                 for pr in &mut self.projectiles[s0..] {
                     pr.pos = bp;
@@ -31029,7 +31083,7 @@ impl Game {
             let saved = (self.emit_z, self.emit_target);
             self.emit_z = z;
             self.emit_target = target;
-            self.emit(pos, g[1].atan2(g[0]) * -1.0, single, &spec, None, tiers, owner);
+            self.emit(pos, g[1].datan2(g[0]) * -1.0, single, &spec, None, tiers, owner);
             (self.emit_z, self.emit_target) = saved;
             let sf = spec.speed * FRAME_TIME;
             for pr in &mut self.projectiles[s0..] {
@@ -31280,8 +31334,8 @@ impl Game {
             // (Without a target the emission turns from the emitting projectile's heading:
             // recording druid_500 rt 496, a Superstorm heading 57.56 degrees throws its ball at
             // 1.53, the RandomEmission's -56.03 from it.)
-            let heading = self.projectiles[p].vel[1].atan2(self.projectiles[p].vel[0]);
-            let dir = pick.map_or(heading, |(_, q)| (q[1] - pos[1]).atan2(q[0] - pos[0]));
+            let heading = self.projectiles[p].vel[1].datan2(self.projectiles[p].vel[0]);
+            let dir = pick.map_or(heading, |(_, q)| (q[1] - pos[1]).datan2(q[0] - pos[0]));
             if oi.once {
                 self.projectiles[p].interval_t = f32::MIN;
             }
@@ -31699,7 +31753,7 @@ impl Game {
                     // (useMainAttackRotation: the main attack's rotation as stored, the tower's here,
                     // not rebuilt from radians: recording dartling_250, -29.30096 not -29.300962.)
                     let main = if em.main_rot { self.towers.iter().find(|t| t.id == owner).and_then(|t| t.game_rot) } else { None };
-                    let base = main.or(self.emit_rot).unwrap_or_else(|| RAD2DEG * crt_atan2(dir.cos(), -dir.sin()));
+                    let base = main.or(self.emit_rot).unwrap_or_else(|| RAD2DEG * crt_atan2(dir.dcos(), -dir.dsin()));
                     // (Emission.BaseEmit makes the projectile before the rotation draw: its
                     // TravelCurvy.Initialise Next() comes first; recording dartling_250, rotation =
                     // the rocket's fourth draw x 36 + the tower's - 18.)
@@ -31716,7 +31770,7 @@ impl Game {
                 }
                 _ => {}
             }
-            let (s, c) = a.sin_cos();
+            let (s, c) = a.dsin_cos();
             // The game's direction (SingleEmission / ArcEmission.GetDirection: rotation - offsetStart
             // + offset + k x sliceSize degrees, Vector2.Rotate of (0, 1)).
             // EmissionRotationOffProjectileDirection.OnGetDirection (VERIFIED-DISASM @0xc5b290),
@@ -33448,7 +33502,7 @@ impl Game {
                             let mut cash = b.base;
                             for o in 0..self.towers.len() {
                                 let ot = &self.towers[o];
-                                let d = (ot.pos[0] - pos[0]).hypot(ot.pos[1] - pos[1]);
+                                let d = (ot.pos[0] - pos[0]).dhypot(ot.pos[1] - pos[1]);
                                 if d <= range && b.towers.iter().any(|id| *id == self.tower_defs[ot.def].0) {
                                     let tier = *ot.tiers.iter().max().unwrap_or(&0) as usize;
                                     cash += b.per_tier.get(tier).copied().unwrap_or(0.0);
@@ -33611,7 +33665,7 @@ pub(crate) mod tests_support {
         for r in [24.0f32, 34.0, 44.0] {
             for k in 0..24 {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                if g.place(def, [c[0] + r * a.cos(), c[1] + r * a.sin()]) {
+                if g.place(def, [c[0] + r * a.dcos(), c[1] + r * a.dsin()]) {
                     // Pets / drones are spawned after the tower itself.
                     return g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
                 }
@@ -33798,7 +33852,7 @@ mod tests {
             'spot: for r in [24.0f32, 34.0, 44.0, 60.0] {
                 for a in 0..24 {
                     let a = a as f32 / 24.0 * std::f32::consts::TAU;
-                    if g.place(def, [c[0] + r * a.cos(), c[1] + r * a.sin()]) {
+                    if g.place(def, [c[0] + r * a.dcos(), c[1] + r * a.dsin()]) {
                         let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
                         g.towers[t].tiers = tiers;
                         k += 1;
@@ -33973,7 +34027,7 @@ mod tests {
             let t0 = g.track.pos(d);
             let Some(c) = [40.0f32, 50.0, 60.0].iter().flat_map(|&r| (0..24).map(move |k| {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                [t0[0] + r * a.cos(), t0[1] + r * a.sin()]
+                [t0[0] + r * a.dcos(), t0[1] + r * a.dsin()]
             })).find(|&q| g.can_place(farm, q)) else { continue };
             assert!(g.place(farm, c));
             let f = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
@@ -34002,7 +34056,7 @@ mod tests {
         let d = (0..48)
             .find_map(|k| {
                 let a = k as f32 / 48.0 * std::f32::consts::TAU;
-                g.place(dart, [c[0] + 30.0 * a.cos(), c[1] + 30.0 * a.sin()]).then(|| g.towers.len() - 1)
+                g.place(dart, [c[0] + 30.0 * a.dcos(), c[1] + 30.0 * a.dsin()]).then(|| g.towers.len() - 1)
             })
             .expect("dart spot");
         while g.upgrade(d, 0) {}
@@ -34044,7 +34098,7 @@ mod tests {
                 .find_map(|k| {
                     let r = 20.0 + (k / 24) as f32 * 8.0;
                     let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                    g.place(d, [c[0] + r * a.cos(), c[1] + r * a.sin()]).then(|| g.towers.len() - 1)
+                    g.place(d, [c[0] + r * a.dcos(), c[1] + r * a.dsin()]).then(|| g.towers.len() - 1)
                 })
                 .expect("spot");
             g.towers[i].invested = worth;
@@ -34077,7 +34131,7 @@ mod tests {
             let i = (0..96).find_map(|k| {
                 let r = 20.0 + (k / 24) as f32 * 10.0;
                 let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                g.place(d, [c[0] + r * a.cos(), c[1] + r * a.sin()]).then(|| g.towers.len() - 1)
+                g.place(d, [c[0] + r * a.dcos(), c[1] + r * a.dsin()]).then(|| g.towers.len() - 1)
             });
             if let Some(i) = i {
                 let i = g.towers.iter().rposition(|x| x.sub.is_none() && x.def == d).unwrap_or(i);
@@ -34262,7 +34316,7 @@ mod tests {
         let d = (0..48)
             .find_map(|k| {
                 let ang = k as f32 / 48.0 * std::f32::consts::TAU;
-                g.place(dart, [c[0] + 25.0 * ang.cos(), c[1] + 25.0 * ang.sin()]).then(|| g.towers.len() - 1)
+                g.place(dart, [c[0] + 25.0 * ang.dcos(), c[1] + 25.0 * ang.dsin()]).then(|| g.towers.len() - 1)
             })
             .expect("dart spot");
         let dart_id = g.towers[d].id;
@@ -34270,7 +34324,7 @@ mod tests {
         let mut band = |lo: f32, hi: f32| {
             (0..61 * 47).find_map(|k| {
                 let q = [-150.0 + (k % 61) as f32 * 5.0, -116.0 + (k / 61) as f32 * 5.0];
-                let d = (q[0] - c[0]).hypot(q[1] - c[1]);
+                let d = (q[0] - c[0]).dhypot(q[1] - c[1]);
                 (d > lo && d < hi && g.place(dart, q)).then(|| g.towers[g.towers.len() - 1].id)
             })
         };
@@ -34353,7 +34407,7 @@ mod tests {
         for r in [16.0f32, 20.0, 24.0, 28.0] {
             for k in 0..16 {
                 let a = k as f32 / 16.0 * std::f32::consts::TAU;
-                let q = [base[0] + r * a.cos(), base[1] + r * a.sin()];
+                let q = [base[0] + r * a.dcos(), base[1] + r * a.dsin()];
                 if found.len() < 3 && g.place(dart, q) {
                     found.push([q[0], -q[1]]);
                 }
@@ -35062,7 +35116,7 @@ mod tests {
             'f: for r in [24.0f32, 34.0, 44.0, 60.0] {
                 for k in 0..24 {
                     let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                    let q = [c[0] + r * a.cos(), c[1] + r * a.sin()];
+                    let q = [c[0] + r * a.dcos(), c[1] + r * a.dsin()];
                     if g.place(def, q) {
                         found = Some(q);
                         break 'f;
@@ -35264,7 +35318,7 @@ mod tests {
             .map(|k| {
                 let a = k as f32 / 24.0 * std::f32::consts::TAU / 4.0;
                 let r = 30.0 + (k / 24) as f32 * 12.0;
-                [spot[0] + r * a.cos(), spot[1] + r * a.sin()]
+                [spot[0] + r * a.dcos(), spot[1] + r * a.dsin()]
             })
             .find(|&q| g.can_place(dart, q))
             .expect("free spot");
@@ -35514,7 +35568,7 @@ mod beast_tests {
         let mut farms = 0;
         for k in 0..16 {
             let a = k as f32 * std::f32::consts::TAU / 16.0;
-            let p = [pos[0] + a.cos() * (r - 2.0), pos[1] + a.sin() * (r - 2.0)];
+            let p = [pos[0] + a.dcos() * (r - 2.0), pos[1] + a.dsin() * (r - 2.0)];
             if farms < 2 && g.can_place(farm, p) && g.place(farm, p) {
                 farms += 1;
             }
@@ -35539,7 +35593,7 @@ mod beast_tests {
         let mut n = 0;
         for k in 0..24 {
             let a = k as f32 * std::f32::consts::TAU / 24.0;
-            let p = [pos[0] + a.cos() * (r - 4.0), pos[1] + a.sin() * (r - 4.0)];
+            let p = [pos[0] + a.dcos() * (r - 4.0), pos[1] + a.dsin() * (r - 4.0)];
             if n < 5 && g.can_place(dart, p) && g.place(dart, p) {
                 n += 1;
             }
@@ -35622,7 +35676,7 @@ mod beast_tests {
         assert!(zone.use_range && zone.collect == 10.0 && zone.lerp == 0.25);
         let f = place_near(&mut g, farm, 300.0);
         let (wp, fid) = (g.towers[w].pos, g.towers[f].id);
-        assert!(((g.towers[f].pos[0] - wp[0]).hypot(g.towers[f].pos[1] - wp[1])) < g.range(w));
+        assert!(((g.towers[f].pos[0] - wp[0]).dhypot(g.towers[f].pos[1] - wp[1])) < g.range(w));
         g.start_round();
         let mut last: Option<(u64, f32)> = None;
         let mut pulled = 0;
@@ -35632,7 +35686,7 @@ mod beast_tests {
             let banana = g.projectiles.iter().find(|p| p.owner == fid && p.spec.cash.is_some());
             match (banana, last) {
                 (Some(b), Some((uid, d0))) if b.uid == uid => {
-                    let d = (b.pos[0] - wp[0]).hypot(b.pos[1] - wp[1]);
+                    let d = (b.pos[0] - wp[0]).dhypot(b.pos[1] - wp[1]);
                     assert!((d - d0 * 0.75).abs() < 1e-3, "lerped 0.25 toward the tower: {d0} -> {d}");
                     assert!(b.arrive_at.is_none() && b.moving <= 0.0);
                     pulled += 1;
@@ -35646,7 +35700,7 @@ mod beast_tests {
                     return;
                 }
                 (Some(b), _) => {
-                    let d = (b.pos[0] - wp[0]).hypot(b.pos[1] - wp[1]);
+                    let d = (b.pos[0] - wp[0]).dhypot(b.pos[1] - wp[1]);
                     last = (b.farmer_pickup || b.arrive_at.is_none()).then_some((b.uid, d)).or(last.filter(|l| l.0 == b.uid));
                 }
                 _ => {}
@@ -35670,7 +35724,7 @@ mod beast_tests {
         let mut farms = 0;
         for k in 0..16 {
             let a = k as f32 * std::f32::consts::TAU / 16.0;
-            let p = [pos[0] + a.cos() * (r - 2.0), pos[1] + a.sin() * (r - 2.0)];
+            let p = [pos[0] + a.dcos() * (r - 2.0), pos[1] + a.dsin() * (r - 2.0)];
             if farms < 2 && g.can_place(farm, p) && g.place(farm, p) {
                 farms += 1;
             }
@@ -35736,7 +35790,7 @@ mod beast_tests {
         let spot = (1..40).flat_map(|i| (0..16).map(move |k| (i, k))).map(|(i, k)| {
             let a = k as f32 / 16.0 * std::f32::consts::TAU;
             let d = r * i as f32 / 40.0;
-            [h[0] + d * a.cos(), h[1] + d * a.sin()]
+            [h[0] + d * a.dcos(), h[1] + d * a.dsin()]
         }).find(|&q| g.pet_move_ok(t, 0, q)).expect("a valid spot");
         assert!(g.move_pet(t, 0, spot));
         let pi = g.leashed_pet(t, 0).unwrap();
@@ -35854,7 +35908,7 @@ mod beast_tests {
         let spot = (0..48)
             .map(|k| {
                 let a = k as f32 / 48.0 * std::f32::consts::TAU;
-                [from[0] + 30.0 * a.cos(), from[1] + 30.0 * a.sin()]
+                [from[0] + 30.0 * a.dcos(), from[1] + 30.0 * a.dsin()]
             })
             .find(|&q| {
                 let saved = g.towers[t].pos;
@@ -36008,7 +36062,7 @@ mod beast_tests {
                 } else if by_pond {
                     let spot = (1..12).flat_map(|r| (0..24).map(move |k| (r, k))).map(|(r, k)| {
                         let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                        [pond[0] + 8.0 * r as f32 * a.cos(), pond[1] + 8.0 * r as f32 * a.sin()]
+                        [pond[0] + 8.0 * r as f32 * a.dcos(), pond[1] + 8.0 * r as f32 * a.dsin()]
                     }).find(|&q| g.can_place(def, q));
                     match spot {
                         Some(q) if g.place(def, q) => g.towers.iter().rposition(|t| t.sub.is_none()).unwrap(),
@@ -36547,7 +36601,7 @@ mod beast_tests {
         let spot = (0..400).map(|k| {
             let a = k as f32 * 0.37;
             let r = 12.0 + (k / 20) as f32 * 1.5;
-            [p[0] + r * a.cos(), p[1] + r * a.sin()]
+            [p[0] + r * a.dcos(), p[1] + r * a.dsin()]
         }).find(|&q| g.can_place(dart, q)).expect("spot");
         assert!(g.place(dart, spot));
         let d = g.towers.len() - 1;
@@ -36588,7 +36642,7 @@ mod beast_tests {
         let spot = (0..400).map(|k| {
             let a = k as f32 * 0.37;
             let r = 15.0 + (k / 20) as f32 * 2.0;
-            [pp[0] + r * a.cos(), pp[1] + r * a.sin()]
+            [pp[0] + r * a.dcos(), pp[1] + r * a.dsin()]
         }).find(|&q| g.can_place(sub, q)).expect("spot");
         assert!(g.place(sub, spot));
         placed.push(g.towers[g.towers.len() - 1].id);
@@ -36668,7 +36722,7 @@ mod beast_tests {
         g.towers[0].tiers = [5, 0, 0];
         let tw = &g.towers[0];
         let d = g.tier_of(tw).unwrap().decks[0].clone();
-        let (sn, cs) = tw.angle.sin_cos();
+        let (sn, cs) = tw.angle.dsin_cos();
         let m = [d.points.iter().map(|q| q[0]).sum::<f32>() / d.points.len() as f32, d.points.iter().map(|q| q[1]).sum::<f32>() / d.points.len() as f32];
         let p = [tw.pos[0] + cs * m[1] + sn * m[0], tw.pos[1] + sn * m[1] - cs * m[0]];
         let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();

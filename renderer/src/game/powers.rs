@@ -292,7 +292,7 @@ mod tests {
         g.cash = 0.0;
         let n = g.towers.len();
         let c = g.track.pos(300.0);
-        let spot = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 40.0 * a.cos(), c[1] + 40.0 * a.sin()] })
+        let spot = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 40.0 * a.dcos(), c[1] + 40.0 * a.dsin()] })
             .find(|p| g.can_place(def, *p)).unwrap();
         assert!(g.use_power("CaveMonkey", &serde_json::json!([]), spot));
         assert_eq!(g.towers.len(), n + 1);

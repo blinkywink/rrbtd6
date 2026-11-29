@@ -7,6 +7,12 @@ digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an a
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
 `VERSION` (23; 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
 
+Clients on different platforms agree because the simulation's maths never calls the platform
+libm for floats: `game.rs` `DetMath` (`dsin`, `dcos`, `datan2`, `dhypot`, `dasin`, `dpowf`) gives
+Windows' C runtime bits everywhere (sinf / cosf / powf are copies of ucrtbase's, `game/crt_powf.rs`;
+atan2 / asin / hypot go through f64 and round, where the libms agree). Iteration order never
+depends on a `HashMap` (its order is random per map). A new sim maths call uses `DetMath`.
+
 ## Synchronised
 
 Place, upgrade, sell, target, point, abilities, start round, speed, auto start, freeplay, cash
