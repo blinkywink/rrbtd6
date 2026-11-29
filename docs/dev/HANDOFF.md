@@ -477,6 +477,13 @@ TOWERS.md has the longer per-tower notes.
   (noTargetSlowdownDistance / noTargetVelocityScale near lastDestination) or a destination right by
   the drone. Next: read HeliMovement's pursuit (PursuitSettingCustom.GetTarget for Strong) for when
   it returns none, and back-solve the 688 destination.
+- (2026-11-29) HYPOTHESIS P-SPAWNPATHS, replaces P-PATHSBLOONS: TargetTrack.pathsWithBloonsThisRound is
+  Spawner.GetAllPathsForRound (GeneratePoints @0x180e07b10 -> Spawner @0x180f73320 -> the junction's
+  PossibleRoutsForRound: the base Splitter's is its Paths, same code as get_Paths @0x18055dee0;
+  AlternateRoundSplitter / the multi-path one that round's, INFERRED as their SpawnRout), not the paths of
+  the bloons out now (SpawnRoute::paths_for_round). map_spillway_silas (Ice Wall every 600 frames from rt 1)
+  MATCHES; Ravine's Totem still never throws after rt 1 (it sees only split paths). hero_maps2 52/65.
+  RRBTD6_NO_SPAWNPATHS.
 - (2026-11-29) HYPOTHESIS P-AREATRACK: on a map whose logic cycles areas after every round (Midnight Mansion's
   doors: AfterRound nth 1 + CycleAreas), the round end also remakes the TargetTrackOrDefault ability lists,
   twice each as when made, before the onlyTargetPathsWithBloons ones (map_midnightmansion_obyn rt 1101: three

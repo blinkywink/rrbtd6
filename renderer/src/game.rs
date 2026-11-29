@@ -21096,7 +21096,16 @@ impl Game {
             let range = self.buffs.get(t).map_or(base, |b| b.range(base));
             let los = Los { through_walls: tw, ..Default::default() };
             let paths: Vec<u8> = self.visible_segments(c, range, no_moab, los).into_iter().map(|x| x.0).collect();
-            if !self.bloons.iter().any(|b| paths.contains(&b.path)) {
+            if !env_flag!("RRBTD6_NO_SPAWNPATHS") {
+                // HYPOTHESIS P-SPAWNPATHS: pathsWithBloonsThisRound is Spawner.GetAllPathsForRound (TargetTrack
+                // .GeneratePoints @0x180e07b10), not where bloons are now (recording
+                // hero_maps2/map_spillway_silas_l10_r40: the Ice Wall every 600 frames from rt 1; Ravine's
+                // Totem sees only split paths, never a spawn path).
+                let allowed: Vec<usize> = match &self.spawn_route { Some(r) => r.paths_for_round(self.round as i32), None => (0..self.tracks.len()).collect() };
+                if !paths.iter().any(|&p| allowed.contains(&(p as usize))) {
+                    return None;
+                }
+            } else if !self.bloons.iter().any(|b| paths.contains(&b.path)) {
                 return None;
             }
         }

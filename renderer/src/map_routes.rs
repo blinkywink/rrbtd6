@@ -105,6 +105,18 @@ impl SpawnRoute {
         })
     }
 
+    /// Spawner.GetAllPathsForRound (@0x180f73320) -> the junction's PossibleRoutsForRound: the base
+    /// Splitter's is its Paths (the same code as get_Paths, @0x18055dee0); AlternateRoundSplitter
+    /// (@0x180f63f50) and the multi-path one give that round's. INFERRED for the overrides: the path
+    /// SpawnRout gives the round (not decompiled: the decompiler misses both).
+    pub fn paths_for_round(&self, round: i32) -> Vec<usize> {
+        match self {
+            SpawnRoute::Alternate { .. } => self.route(0, round, &[]).into_iter().collect(),
+            SpawnRoute::Multi { groups } => groups.get(round.rem_euclid(groups.len().max(1) as i32) as usize).cloned().unwrap_or_default(),
+            SpawnRoute::Moab { active, .. } | SpawnRoute::Tag { active, .. } | SpawnRoute::Plain { active } | SpawnRoute::AnyTag { active, .. } | SpawnRoute::Rule { active, .. } => active.clone(),
+        }
+    }
+
     /// Splitter.SpawnRout(emissionIndex, round (0-based), bloon). None: nothing to route on.
     pub fn route(&self, emission: i32, round: i32, bloon_tags: &[String]) -> Option<usize> {
         let at = |list: &[usize], i: i32| (!list.is_empty()).then(|| list[i.rem_euclid(list.len() as i32) as usize]);
