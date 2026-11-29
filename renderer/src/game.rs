@@ -20333,7 +20333,7 @@ impl Game {
                 }
                 let vkeep = self.child_effects(&inherited, n, c, src_is_copy, parent_tick);
                 let vfresh = self.grid_on && !self.pop_in_process && !self.pop_after_move && (!first || parent_fresh);
-                let vunplaced = (self.in_instant && !first) || ((self.pop_after_move || self.pop_in_process) && (!first || parent_unplaced));
+                let vunplaced = (self.in_instant && (!first || (parent_unplaced && !env_flag!("RRBTD6_NO_INSTANTCOPY")))) || ((self.pop_after_move || self.pop_in_process) && (!first || parent_unplaced));
                 let (mut vceil, mut vgrow_t) = (ml, self.grow_kinds[c].map_or(0, |g| g.1));
                 if regrow {
                     vceil = vceil.max(ceiling);
