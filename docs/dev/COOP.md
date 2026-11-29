@@ -91,7 +91,8 @@ carries it with the first frame not received and the acknowledgements sent latel
 have arrived: `Flow::ack_missing` takes the ones still awaited). The host answers `Resume` (the last
 input it has from them: the rest are sent again) and the frames they missed. A guest leaving on
 purpose says `Bye` first, so their slot isn't held. Not as the game: the game shows its
-CoopReconnectingPopup; here the co-op status line says "Reconnecting... (n/20)".
+CoopReconnectingPopup; here the helper message says "Reconnecting... (n/20)". The other players see
+the match pause without a message yet (the game warns with its blue popup).
 Tested over the relays: `tools/tests/test_coop_transport.py <coop-probe> --match --drop` (the guest's
 connection drops at frame 30, an input sent meanwhile still arrives, 120 frames match).
 
