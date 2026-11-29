@@ -5216,7 +5216,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }).is_ok(){frontend::account_preview::refresh_local(&profile_root);}});
 
                 }
-                h.menus.open_end(game.won, end_shown);
+                h.menus.open_end(game.won, end_shown, game.freeplay);
                 // A co-op win: CoopVictoryUI (coop_end.rs).
                 let coop_win = game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
                 if coop_win { h.menus.coop_end.open(end_shown); }
@@ -5328,7 +5328,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     if let Some(h) = hud.as_mut() {
-                        h.menus.open_end(m == menus::Menu::Victory, std::env::var_os("RRBTD6_END_REOPEN").is_some());
+                        h.menus.open_end(m == menus::Menu::Victory, std::env::var_os("RRBTD6_END_REOPEN").is_some(), game.freeplay);
                         h.menus.end_rewind(std::env::var("RRBTD6_END_T").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
                     }
                 }

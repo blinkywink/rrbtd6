@@ -281,8 +281,8 @@ From the game's code (CoopLobbyScreen, CoopPlayerPanel, PlaySocialScreen):
   - Defeat (CoopDefeatUI, coop_defeat.rs): title Defeat (Game Over in freeplay), "Round {n}", the
     bloons that leaked, the same stats panels (coop_end::stats_panel), Home / Retry / Review Map /
     Continue. Retry and Continue unlock after ServerEvents.Coop.timerSettings.defeatScreenWait (5 s)
-    with their Timer images filling. Which clip opens (stats first in freeplay, else DefeatIn) is
-    HYPOTHESIS P-COOPDEFEATANIM. The unused "Continue game?" Timer panel stays off (no
+    with their Timer images filling. It opens on DefeatIn, or on the stats (Next
+    to DefeatIn) after a freeplay game over: the CoopDefeat controller's state machine. The unused "Continue game?" Timer panel stays off (no
     CoopDefeatScreen field uses it).
   - Continue (`Action::Continue`, protocol 21): the presser pays Monkey Money from their own
     profile (the first Continue ever is free: continuesUsed), then everyone's match replays the lost

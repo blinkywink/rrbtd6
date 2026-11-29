@@ -7,10 +7,11 @@
 //! Retry and Continue start disabled, their Timer images filling over
 //! ServerEvents.Coop.timerSettings.defeatScreenWait (5 s); then Retry turns on (its Timer stays
 //! full) and Continue with canUseContinue (its Timer emptied; full without).
-//! HYPOTHESIS P-COOPDEFEATANIM: the CoopDefeat controller's states as the victory's: a freeplay
-//! game over opens on the stats (CoopDefeatStatsIn) and Next (CoopDefeatStatsOut) leads to the
-//! buttons (DefeatInStats); a defeat before freeplay (AnimationIndex 2, as DefeatUI's) opens on
-//! DefeatIn; back from Review Map DefeatIn.
+//! The CoopDefeat controller (its state machine, read from the AnimatorController): AnimationIndex 0
+//! plays CoopCalloutsIn (CoopDefeatStatsIn), 3 (Next) CoopCalloutsOut (CoopDefeatStatsOut), which
+//! leads on at its end to CoopSummaryIn (DefeatIn); 2 is CoopSummaryIn, 1 CoopSummaryOut (DefeatOut).
+//! Open sets 2 unless the game was in freeplay (SummaryScreenData.isFreeplay), so a freeplay game
+//! over opens on the stats; back from Review Map, DefeatIn. (DefeatInStats is no state's way in.)
 
 use crate::callouts::{CoopSession, PARTICIPANT_AWARD};
 use crate::coop_end::stats_panel;
@@ -91,7 +92,7 @@ impl Hud {
         let len = |clip: &str| crate::menus::end_clip_len(&sc.runtime, CONTROLLER, clip) as f64;
         let (clip, began, then) = sc.state;
         if clip == "CoopDefeatStatsOut" && now - began >= len(clip) {
-            sc.state = ("DefeatInStats", began + len(clip), None);
+            sc.state = ("DefeatIn", began + len(clip), None);
         } else if clip == "DefeatOut" && now - began >= len(clip) {
             if let Some(a) = then {
                 out.push(a);
@@ -158,7 +159,7 @@ impl Hud {
             if n.clicked(&format!("{SCREEN}/StatsContainer/NextButton/NextButton")) {
                 state = ("CoopDefeatStatsOut", now, None);
             }
-        } else if matches!(clip, "DefeatIn" | "DefeatInStats") {
+        } else if clip == "DefeatIn" {
             if n.clicked(&format!("{SCREEN}/Container/Buttons/HomeButton")) {
                 out.push(MenuAction::Home);
             }

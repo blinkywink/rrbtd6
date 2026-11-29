@@ -480,10 +480,15 @@ pub(crate) fn set_slider(p: &mut Node, sl: &str, v: f32) {
 impl Menus {
     /// An end screen opens: VictoryScreen on its stats (Callouts In), DefeatScreen at Defeat In;
     /// SummaryScreen.ReOpen (back from Review Map) at Summary In.
-    pub fn open_end(&mut self, won: bool, reopen: bool) {
+    /// The Defeat controller (its AnimatorController state machine): AnimationIndex 2 is Defeat In,
+    /// 0 Callouts In (DefeatStatsIn), whose Next (3) runs Callouts Out (DefeatStatsOut) into Defeat
+    /// In; Open sets 2 unless the game was in freeplay (SummaryScreenData.isFreeplay, as
+    /// CoopDefeatScreen.Open @0x1808580e0), so a freeplay game over opens on the stats.
+    pub fn open_end(&mut self, won: bool, reopen: bool, freeplay: bool) {
         let clip = match (won, reopen) {
             (true, false) => "VictoryStatsIn",
             (true, true) => "VictoryIn",
+            (false, false) if freeplay => "DefeatStatsIn",
             (false, _) => "DefeatIn",
         };
         self.end_state = (clip, get_time(), None);
@@ -820,7 +825,7 @@ impl Hud {
         }
         let controller = if won { "Victory" } else { "Defeat" };
         if self.menus.end_state.0.is_empty() {
-            self.menus.open_end(won, false);
+            self.menus.open_end(won, false, game.freeplay);
         }
         let now = get_time();
         let data = &self.menus.end_runtime[k];
@@ -830,6 +835,8 @@ impl Hud {
         let (clip, began, then) = self.menus.end_state;
         if clip == "VictoryStatsOut" && now - began >= len(clip) as f64 {
             self.menus.end_state = ("VictoryIn", began + len(clip) as f64, None);
+        } else if clip == "DefeatStatsOut" && now - began >= len(clip) as f64 {
+            self.menus.end_state = ("DefeatIn", began + len(clip) as f64, None);
         } else if matches!(clip, "VictoryOut" | "DefeatOut") && now - began >= len(clip) as f64 {
             if let Some(a) = then {
                 out.push(a);
@@ -868,16 +875,14 @@ impl Hud {
             }
             n.set_active(&format!("{VICTORY}/Container/Background/Rewards"), reward > 0);
         }
-        let summary = matches!(clip, "VictoryIn" | "DefeatIn");
-        let mut state = self.menus.end_state;
-        if won {
-            // "Victory Body" with the difficulty's text (ReadonlyInGameData.selectedDifficulty).
-            n.set_text(&format!("{VICTORY}/Container/Background/Body"), &text("Victory Body").replace("{0}", &text(&game.difficulty)));
-            n.set_text(&format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player/PlayerName"), &profile_name);
+        // SinglePlayerStatsPanel (VictoryUI's, and DefeatUI's for a freeplay game over: the same
+        // panel under StatsContainer).
+        if won || game.freeplay {
+            let player = if won { format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player") } else { format!("{DEFEAT}/StatsContainer/StatsBackground/PlayerStats/Player") };
+            n.set_text(&format!("{player}/PlayerName"), &profile_name);
             // SinglePlayerStatsPanel: the session's stats (LocalizationManager.FormatLong), the
             // Monkey Star (the player's tower with the most pops: portrait, tiers, pops) and no
             // featured-tower callout.
-            const PLAYER: &str = "Container/StatsBackground/PlayerStats/Player";
             let count = |v: u64| money(v as f64).trim_start_matches('$').to_string();
             // Powers and Insta Monkeys don't exist in the clone: always 0.
             let st = game.stats;
@@ -885,36 +890,42 @@ impl Hud {
                 ("GameObject (1)/DamageValue", st.damage), ("GameObject (2)/EcoValue", st.eco.floor() as u64), ("GameObject (3)/MoabsValue", st.moabs()),
                 ("GameObject (4)/PowersValue", 0), ("GameObject (5)/InstasValue", 0), ("GameObject (6)/AbilitiesValue", st.abilities as u64),
                 ("GameObject (8)/Value", st.cash_spent.floor() as u64)] {
-                n.set_text(&format!("{VICTORY}/{PLAYER}/StatsDetail/Layout/{row}"), &count(v));
+                n.set_text(&format!("{player}/StatsDetail/Layout/{row}"), &count(v));
             }
             // The featured callout (CalloutManager): its ribbon, header, "{0} ..." sub-text and its
             // portrait in place of the player's; none: the ribbon and texts off.
             let callout = crate::callouts::pick(&game.stats, &game.difficulty, game.freeplay_seed)
                 .and_then(|(id, v)| callouts.get(&id).map(|ui| (ui.clone(), v)));
             for p in ["FeaturedTowerDetail/Ribbon", "FeaturedTowerDetail/MainInfoText", "FeaturedTowerDetail/SubInfoText"] {
-                n.set_active(&format!("{VICTORY}/{PLAYER}/{p}"), callout.is_some());
+                n.set_active(&format!("{player}/{p}"), callout.is_some());
             }
             if let Some(((header, sub, _), v)) = &callout {
-                n.set_text(&format!("{VICTORY}/{PLAYER}/FeaturedTowerDetail/MainInfoText"), &text(header));
-                n.set_text(&format!("{VICTORY}/{PLAYER}/FeaturedTowerDetail/SubInfoText"), &text(sub).replace("{0}", &(*v as u32).to_string()));
+                n.set_text(&format!("{player}/FeaturedTowerDetail/MainInfoText"), &text(header));
+                n.set_text(&format!("{player}/FeaturedTowerDetail/SubInfoText"), &text(sub).replace("{0}", &(*v as u32).to_string()));
             }
             let icon = callout.as_ref().and_then(|((_, _, sp), _)| sp.clone()).filter(|s| sprites.has(s)).or(player_icon);
-            n.set_sprite(&format!("{VICTORY}/{PLAYER}/TowerIcon"), icon.as_deref());
+            n.set_sprite(&format!("{player}/TowerIcon"), icon.as_deref());
             let star = game.towers.iter().filter(|t| t.sub.is_none()).max_by_key(|t| t.pops);
-            n.set_active(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail"), star.is_some());
+            n.set_active(&format!("{player}/MonkeyStarDetail"), star.is_some());
             if let Some(t) = star {
-                n.set_active(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail/PopInfo"), true);
-                n.set_active(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail/CashInfo"), false);
-                n.set_text(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail/PopInfo/PopCount"), &count(t.pops));
-                n.set_text(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail/InstaTower/TowerInfo"), &format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]));
+                n.set_active(&format!("{player}/MonkeyStarDetail/PopInfo"), true);
+                n.set_active(&format!("{player}/MonkeyStarDetail/CashInfo"), false);
+                n.set_text(&format!("{player}/MonkeyStarDetail/PopInfo/PopCount"), &count(t.pops));
+                n.set_text(&format!("{player}/MonkeyStarDetail/InstaTower/TowerInfo"), &format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]));
                 // Its portrait: the tiers of its highest path ("200" for a 2-1-0).
                 let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
                 let mut key = [b'0'; 3];
                 key[top] = b'0' + t.tiers[top];
                 let id = &game.tower_defs[t.def].0;
                 let icon = portrait_name(sprites, id, std::str::from_utf8(&key).unwrap_or("000"), None);
-                n.set_sprite(&format!("{VICTORY}/{PLAYER}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
+                n.set_sprite(&format!("{player}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
             }
+        }
+        let summary = matches!(clip, "VictoryIn" | "DefeatIn");
+        let mut state = self.menus.end_state;
+        if won {
+            // "Victory Body" with the difficulty's text (ReadonlyInGameData.selectedDifficulty).
+            n.set_text(&format!("{VICTORY}/Container/Background/Body"), &text("Victory Body").replace("{0}", &text(&game.difficulty)));
             if clip == "VictoryStatsIn" && n.clicked(&format!("{VICTORY}/Container/NextButton/NextButton")) {
                 state = ("VictoryStatsOut", now, None);
             }
@@ -941,6 +952,9 @@ impl Hud {
             // Not in freeplay (SummaryScreenData.isFreeplay false): AnimationIndex 2, title
             // GetText("Defeat"); in freeplay GetText("GameOverScreen").
             n.set_text(&format!("{DEFEAT}/TitleImage/TitleText"), &text(if game.freeplay { "GameOverScreen" } else { "Defeat" }));
+            if clip == "DefeatStatsIn" && n.clicked(&format!("{DEFEAT}/StatsContainer/NextButton/NextButton")) {
+                state = ("DefeatStatsOut", now, None);
+            }
             // Bloons Leaked: a bloonCauseDeathDisplayPrefab per cause-of-defeat entry in the
             // bloonCoDContainer, its icon GameModel.GetBloon(id less "Reanimated").icon, its text
             // "-" + damage, shown when 0 < damage <= 50000.
