@@ -2727,7 +2727,8 @@ pub struct AirUnit {
     pub rm_jump: i32,
     pub rm_jump_at: i64,
     pub rm_z: f32,
-    pub rm_boost: Option<u32>,
+    /// Flight Boost's end: the round clock its lifespan runs out at.
+    pub rm_boost: Option<i64>,
     /// SwapProjectile.emitBoth on her weapon (FlightBoostAbility.Activate sets it, Deactivate clears it).
     pub rm_emit_both: bool,
     /// SpiritTowerMovement's state (Corvus's Spirit).
@@ -4418,6 +4419,8 @@ pub struct Game {
     corvus_balance: Option<[f32; 4]>,
     /// CorvusManager.hauntedBloonMana (-1: none).
     corvus_haunt_mana: i32,
+    /// Within one top-level hit: whether its pops have emitted the Haunt's explosion yet.
+    haunt_in_hit: Option<bool>,
     /// emit's nesting (AddCorvusMana.OnEmit counted once).
     emit_depth: u32,
     /// Bloons removed for good (popped with no children) so far, and by the last `damage` call:
@@ -7554,6 +7557,7 @@ impl Game {
             corvus_attune: None,
             corvus_balance: None,
             corvus_haunt_mana: -1,
+            haunt_in_hit: None,
             emit_depth: 0,
             destroyed_tally: 0,
             last_destroyed: 0,
@@ -12202,16 +12206,8 @@ impl Game {
         // toggles pursuit off, a jump home; after her RosaliaMovement.Process that frame
         // (recording rosalia_l10_mk rt 1600: one more pursuit step, -55.17 -> -56.18, then the
         // jump from there). HYPOTHESIS P-BOOSTENDORDER.)
-        let ended = {
-            let a = self.towers[t].air.as_mut().unwrap();
-            match a.rm_boost.as_mut() {
-                Some(n) => {
-                    *n = n.saturating_sub(1);
-                    *n == 0
-                }
-                None => false,
-            }
-        };
+        let rc = self.round_clock;
+        let ended = self.towers[t].air.as_ref().unwrap().rm_boost.is_some_and(|end| rc >= end);
         self.move_rosalia_step(t);
         if ended {
             let a = self.towers[t].air.as_mut().unwrap();
@@ -12235,6 +12231,10 @@ impl Game {
         }
         // UpdateJump (VERIFIED-DECOMP @0x180d85880).
         let jump = self.towers[t].air.as_ref().unwrap().rm_jump;
+        if env_flag!("DBGROSA") {
+            let a = self.towers[t].air.as_ref().unwrap();
+            eprintln!("ROSA rt {} steps {} jump {} at {} pursuit {} boost {:?} pos {:?}", self.round_clock, now, a.rm_jump, a.rm_jump_at, a.rm_pursuit, a.rm_boost, a.pos);
+        }
         if jump != 0 {
             let a = self.towers[t].air.as_mut().unwrap();
             let since = (now - a.rm_jump_at) as f32;
@@ -16615,8 +16615,10 @@ impl Game {
             self.init_air(t);
             self.rosalia_toggle(t, true);
             if let Some(air) = self.towers[t].air.as_mut() {
-                // (Counted from the next frame: recording rosalia_l10_r40, used at 400, the jump home at 1600.)
-                air.rm_boost = Some(n + 1);
+                // (lifespanFrames of round time from the activation: recordings rosalia_l10_r40 /
+                // rosalia_l10_mk / rosalia_l16_r80, used at 400, the jump home at rt 1600 whether or
+                // not a frame between rounds came in between.)
+                air.rm_boost = Some(self.round_clock + n as i64);
                 air.rm_emit_both = true;
             }
         }
@@ -19347,7 +19349,17 @@ impl Game {
         // ezili_l10_r40 rt 463: the hexed MOAB popped by a DoT tick, no Ceramics).
         let hexed = self.pop_depth == 0 && dmg >= self.bloons[i].hp as i32 && self.bloons[i].effects.iter().any(|e| *e.id == *"EziliHex");
         let k0 = out_children.len();
+        // (One Haunt explosion per hit: a bloon popped through in one hit makes no objects for its
+        // layers (BloonDegradeStepper), so CorvusManager.OnBloonDegrade runs once for it; recording
+        // corvus_l04_r20 rt 401, Soul Harvest through a haunted Black: one explosion where it was.)
+        let haunt_top = self.haunt_in_hit.is_none();
+        if haunt_top {
+            self.haunt_in_hit = Some(false);
+        }
         let n = self.damage_body(i, dmg, out_children);
+        if haunt_top {
+            self.haunt_in_hit = None;
+        }
         if hexed && n > 0 {
             let gone: Vec<u64> = out_children.drain(k0..).collect();
             self.bloons.retain(|b| !gone.contains(&b.id));
@@ -22242,8 +22254,11 @@ impl Game {
         if std::env::var("RRBTD6_DBGHAUNT").is_ok() {
             eprintln!("DBGAIM haunt_destroyed rt {} id {} others {:?}", self.round_clock, id, self.bloons.iter().filter(|b| b.id != id && b.haunt.is_some()).map(|b| (b.id, b.hp, b.kind)).collect::<Vec<_>>());
         }
-        if self.bloons.iter().any(|b| b.id != id && b.haunt.is_some()) {
+        if self.bloons.iter().any(|b| b.id != id && b.haunt.is_some()) || self.haunt_in_hit == Some(true) {
             return;
+        }
+        if self.haunt_in_hit.is_some() {
+            self.haunt_in_hit = Some(true);
         }
         // (hauntedBloonMana to Corvus first, then -1 after the emit.)
         let m = self.corvus_haunt_mana;
@@ -25009,10 +25024,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // missiles start along 90).
                                 grot = Some(pr);
                                 dir = (pr - 90.0) * DEG2RAD;
-                            } else if let Some(pr) = tw.air.as_ref().filter(|_| weapon.swap_eject).map(|a| a.hm_rot) {
+                            } else if let Some(pr) = tw.air.as_ref().filter(|_| weapon.swap_eject || (weapon.from_air && tier.air.as_ref().is_some_and(|x| x.rosalia.is_some()))).map(|a| a.hm_rot) {
                                 // SwapProjectile.GetEmitPositionForProjectile (VERIFIED-DECOMP @0x180c93e10):
                                 // the eject turns by AirUnit.Rotation (recording rosalia_l03_r20 rt 15: her
-                                // laser from (-124.31, -35.89), the AirUnit at -77.13).
+                                // laser from (-124.31, -35.89), the AirUnit at -77.13). Her level 1 weapon has
+                                // no SwapProjectile, but its FireFromAirUnit does the same (recording
+                                // rosalia_l01_r20 rt 15, the same shot).
                                 grot = Some(pr);
                             } else if tier.air.as_ref().is_some_and(|x| x.fighter.is_some()) && weapon.emission.kind != "Arc" {
                                 // (The plane tower's own Rotation stays 0: W lines.)

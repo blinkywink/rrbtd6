@@ -193,6 +193,22 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+### HERO LEVELS (2026-11-28, pending/hero_levels: every missing level 1-20 per hero, tools/mod/gen_hero_levels.py)
+- Owner priority: heroes (every level, every ability) and maps before bosses / modes.
+- Rosalia 17/17 (with l03 / l10 / l20 already: 20/20). Fixed: Flight Boost lasts lifespanFrames of
+  ROUND time from the activation (`rm_boost` = end round clock): rt 1600 whether or not a frame
+  between rounds came in between (l16 vs l10_mk); her level-1 weapon (no SwapProjectile) still
+  ejects by the AirUnit rotation (FireFromAirUnit). P-BOOSTENDORDER holds (one more pursuit step).
+- Corvus 8/16 (l12 to re-record). Open:
+  - l01 rt 1203: on the frame between rounds 20 and 21 the game destroys the Spirit's body projectile
+    (472, SyncProjectileMovementToTower, AgeModel rounds 9999999) and its weapon makes a new one (664)
+    at rt 1204 at the Spirit's exact spot; the Spirit also moves on that frame. The clone keeps 472
+    and holds the Spirit. l03_r20 keeps one body all run. What removes it at round end?
+  - l02 (1240 bloon frames), l09 (1438, the l10 Spirit re-hit family), l14 / l15 (620+), l06-l08
+    (~50 bloon frames from rt ~3542).
+  - FIXED l04 rt 401: one Haunt explosion per hit (a bloon popped through in one hit makes no layer
+    objects, so OnBloonDegrade runs once; the clone's virtual layers each looked like the last).
+
 ### ETIENNE (pending/hero_new, 2026-11-28)
 - A drone's First / Last (PursuitSettingCustom.GetTargets -> Targetting.GetTargets): GetGlobalBest's
   leader (frame-start distance, list order on ties, camo the filter refuses left out) first when its
