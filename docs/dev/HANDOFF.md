@@ -463,6 +463,20 @@ TOWERS.md has the longer per-tower notes.
   116 is the wrap's) and no wrap (the off-map path point: worse, from much earlier). So the game's
   wrapped point differs near the corner: compare wrap_line_around_map_edge with the decomp
   (Map.WrapLineAroundMapEdge) for a line leaving through the top edge.
+  (2026-11-29) Compared: the clone's wrap is the decomp's (WrapLineAroundMapEdge @0x180f61540: edges
+  bottom (worldZMin -116), right, top (worldZMax), left; directions (1, 0) / (-1, 0) and (0, -1) /
+  (0, 1); WrapLineAroundMapEdgeIntersect @0x180f613f0: hit + way x (Distance(from, to) -
+  Distance(from, hit)), way by signed AngleBetween), and GetPursuitDestination / UpdateMovement
+  match (GetPointWithinMap margin 0, then TruncateVector2(2)). worldXMin/Max are 150 + 28 under a
+  runtime flag (Constants @0x18149c290 / c250); worldZMax's value is set at runtime (unread).
+  Back-solved from the RM velocities (direction of the change, uncapped): the game's destination
+  is on y = 116 at x 62.00 (597), 62.03 (598), 62.06 (599). The clone's pre-wrap points are
+  (62.42, 116.31) / (62.25, 116.99) / (62.49, 117.45) from bloon (39.30, 73.67) / (39.55, 74.13),
+  crossing y 116 at x 62.25 / 61.73 with leftovers 0.35 / 1.12, wrapped left to 61.91 / 60.61 /
+  60.09. The game's x is neither the crossing nor crossing +/- leftover, so its pre-wrap point or
+  origin differs (Bloon Position via vtable +0x828 vs the path point; Path.DistanceToPoint near
+  the edge). Tried and reverted: edges at 178 / 144 (WRAPX / WRAPZ), the nearer direction
+  (WRAPNEAR): all worse or no better.
 - OPEN map_peninsula_psi rt 2802 (map_patspond_psi rt 2861 likely the same): Psi's
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
