@@ -118,6 +118,38 @@ reacts to towers being sold, and makes its pops worth 35%. It reaches into tower
 
 Each needs its own recording before it counts as matching, as towers do.
 
+## In the clone (2026-11-28): Bloonarius tier 1, bloon-exact
+
+pending/boss/boss_bloonarius_dart_204: 3600 frames, bloon frames 0, list order 0, weapons same; only
+projectile positions differ (from rt 358, see Open). What `Game` does (`BossGame`, harness `# boss`):
+
+- Spawn: BossBloonManager.OnRoundStart / SpawnBoss (@0x180f4ac50 / @0x180f4b920): at round start, before
+  the round's emissions, at the path's spawnDist + 40 (bossSpawnDistanceOverride unset: 40, also
+  BossGameData's default). Spawn round -1 (Spawner.Emit(model, -1, ...)).
+- Entrance (SpawnDeathAnim, spawnAnimLength 3 s): offTrackCount for 180 frames (`Bloon::boss_off`),
+  not moved until rt 182, hits land (pierce spent) for no damage until 180; not a target (visible_spot
+  and the off-track target pass skip it).
+- Health triggers (boss_logic::HealthTrigger) on each hit; SpawnBloonsAction (PerformAction /
+  Process / SpawnBloon @0x180fda490 / @0x180fda5f0 / @0x180fda6e0): spawnTimes now -
+  (int)(i x spawnOverTime x -60) + 1; at a due time, on the boss's path at a synced NextDouble x (max -
+  min) x (MaxDistUntilSpawn + MaxDistUntilLeak) + min x the same (Tutorial: -183.6 + 1077.22),
+  redrawn while past MaxDistUntilLeak x max; the spawn copies the boss's spawnRound (-1).
+- A spawn flies from the boss + its curve's offset (BleedRight (-5, -15), BleedLeft (0, 16), BleedRear
+  (24, 0.2) clone frame, boss heading +x: INFERRED P-BOSSCURVE, the AnimationCurves aren't exported) to
+  its track spot, Lerp over animationLength (90 frames), off-track and invulnerable; on the track at
+  frame 90, moving from 91. animIndex cycles the action's animCurveIds.
+- Rounds: a boss (spawnRound -1) doesn't hold a round open; with a boss out the next round is sent
+  once the round's own bloons are gone (AutoStartNextRound -> CanSendNextRound: no round active), but
+  without the round-end work (no list flush, XP: the game's current round stays 39 all run).
+  STAND-IN P-BOSSROUNDEND: when that work happens is open. The harness auto-starts ignoring
+  spawnRound -1 bloons.
+
+Open: rt 358, the Dart's first throw at the boss leaves at rotation 26.427 in the game, 26.494 in the
+clone (Target at the boss's centre, z 180, ATP (-105.95, -22.9)); the 75 / 50 / 25 % skull actions (spew
+animation 2.5 s pause, Ceramic StrongSpawn with spawnDistAhead 45), the damage cap, other families,
+elite, the boss HUD, the player game's boss events (rules screen, BossGameData), defeat / leak.
+Next recordings: a stronger tower set so Bloonarius reaches 75 % in 3600 frames; each family.
+
 ## Recording a boss (2026-11-28, WORKS)
 
 Recorded: pending/boss/boss_bloonarius_dart_204 (Bloonarius tier 1 out for all 3600 frames; header `# boss Bloonarius 0 39,59,79,99,119 gameType BossBloon`). The recorder now calls InGameData.CreateNewInstance, SetupBoss with DailyChallengeModel.CreateDefaultEditorModel (map / difficulty / mode from the scenario) and UI.LoadGame(null, null, null, false, true) by reflection, then sets the round as usual. History of the first try below.
