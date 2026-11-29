@@ -206,6 +206,10 @@ TOWERS.md has the longer per-tower notes.
     and holds the Spirit. l03_r20 keeps one body all run. What removes it at round end?
   - l02 (1240 bloon frames), l09 (1438, the l10 Spirit re-hit family), l14 / l15 (620+), l06-l08
     (~50 bloon frames from rt ~3542).
+  - l02 rt 2224: the idle Spirit (no target, no draws) near the map's bottom edge (y 111.4-111.9)
+    turns harder in the game ((-17.769, 111.398) vs the clone's (-17.817, 111.49)); exact to 2223.
+    The recorder has no SpiritTowerMovement line: add one (targetingState, destination, velocity)
+    and re-record corvus_l02_r20, then compare the idle / edge logic.
   - The Spirit-body family (l07 rt 3550, l10 rt 2161): the game's body hits a bloon one frame
     before the clone's, and at 3550 only positions after both moved put the Black in reach (15.9 vs
     16.8). TRIED and reverted: colliding sync_tower projectiles after their sync (instant_pass,

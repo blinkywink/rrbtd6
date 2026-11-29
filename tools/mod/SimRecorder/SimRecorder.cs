@@ -2073,8 +2073,21 @@ static class SimulatePatch
                     catch (Exception) { }
                     break;
                 }
+                // Corvus's Spirit: "SM tower dirX dirY state speed accelerating nextIdleAt lastSearch
+                // lastBloonValid paused" (SpiritTowerMovement after it ran).
+                for (int k = 0; ftb != null && k < ftb.Count; k++)
+                {
+                    var sm = ftb[k]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.SpiritTowerMovement>();
+                    if (sm == null) continue;
+                    try
+                    {
+                        w.WriteLine($"SM {t.Id.Id} {Recorder.F(sm.movementDirection.x)} {Recorder.F(sm.movementDirection.y)} {(int)sm.targetingState} {Recorder.F(sm.currentSpeedPerFrame)} {(sm.isAccelerating ? 1 : 0)} {sm.nextIdleMovementAt} {sm.lastTargetSearchElapsed} {sm.timeOfLastBloonTargetValid} {(sm.isPaused ? 1 : 0)}");
+                    }
+                    catch (Exception) { }
+                    break;
+                }
                 if (fm != null)
-                    w.WriteLine($"FM {t.Id.Id} {Recorder.F(fm.transformPosition.x)} {Recorder.F(fm.transformPosition.y)} {Recorder.F(fm.rotation.x)} {Recorder.F(fm.rotation.y)} {Recorder.F(fm.targetPosition.x)} {Recorder.F(fm.targetPosition.y)} {fm.timer} {(fm.flyoverEngaged ? 1 : 0)}");
+                    w.WriteLine($"FM {t.Id.Id}{Recorder.F(fm.transformPosition.x)} {Recorder.F(fm.transformPosition.y)} {Recorder.F(fm.rotation.x)} {Recorder.F(fm.rotation.y)} {Recorder.F(fm.targetPosition.x)} {Recorder.F(fm.targetPosition.y)} {fm.timer} {(fm.flyoverEngaged ? 1 : 0)}");
                 // "TD tower damageDealt cashEarned": what ParagonTower.GetTowerInvestment reads.
                 try { w.WriteLine($"TD {t.Id.Id} {t.damageDealt} {Recorder.F((float)t.cashEarned)}"); } catch (Exception) { }
                 int i = 0;
