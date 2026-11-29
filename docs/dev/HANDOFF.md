@@ -224,8 +224,13 @@ TOWERS.md has the longer per-tower notes.
     (~50 bloon frames from rt ~3542).
   - l02 rt 2224: the idle Spirit (no target, no draws) near the map's bottom edge (y 111.4-111.9)
     turns harder in the game ((-17.769, 111.398) vs the clone's (-17.817, 111.49)); exact to 2223.
-    The recorder has no SpiritTowerMovement line: add one (targetingState, destination, velocity)
-    and re-record corvus_l02_r20, then compare the idle / edge logic.
+    Re-recorded with SM lines (SimRecorder: dir, state, speed, accelerating, nextIdle, lastSearch,
+    lastBloonValid, paused) and DBGSPIRIT in the clone: at rt 2219 the clone drops its Bloon target
+    (Green 950, 0.79 away in 2D, tolerance 1.41) as reached and turns to a point; the game keeps the
+    bloon valid until rt 2223 (SM lastBloonValid frame 2241 = rt 2223, when 950 crosses y 116 off the
+    map). Dropping the reached test altogether breaks every other Corvus recording, so the game's
+    'reached' measures differently: try 3D (Spirit z vs bloon z), the bloon's position before its move,
+    or the destination point the Spirit steers to rather than the bloon.
   - The Spirit-body family (l07 rt 3550, l10 rt 2161): the game's body hits a bloon one frame
     before the clone's, and at 3550 only positions after both moved put the Black in reach (15.9 vs
     16.8). TRIED and reverted: colliding sync_tower projectiles after their sync (instant_pass,

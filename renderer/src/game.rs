@@ -11989,6 +11989,9 @@ impl Game {
             return;
         }
         let mut st = *self.towers[t].air.as_ref().unwrap().sp.clone().unwrap();
+        if env_flag!("DBGSPIRIT") {
+            eprintln!("SPIRIT rt {} now {} state {} target {:?} dir {:?} speed {} search {} valid {} next_idle {}", self.round_clock, now, st.state, st.target, st.dir, st.speed, st.last_search, st.last_valid, st.next_idle);
+        }
         let pos_c = self.towers[t].air.as_ref().unwrap().pos;
         let pos = [pos_c[0], -pos_c[1]];
         let tol2 = sm.tolerance * sm.tolerance;
