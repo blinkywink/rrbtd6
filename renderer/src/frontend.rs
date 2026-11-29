@@ -576,6 +576,12 @@ impl FrontEnd {
     /// Who hosts the match now.
     pub fn coop_host_slot(&self)->u8{self.net.host_slot}
     /// A co-op player's name (the room's).
+    /// A co-op player's hero icon: their chosen skin's for this player, the hero's own for others.
+    pub fn coop_hero_icon(&self,slot:u8,hero:&str)->Option<String>{
+        let none=std::collections::HashMap::new();
+        let skins=if self.net.slot==Some(slot){&self.hero_skins}else{&none};
+        selected_skin(&self.hero_data,skins,hero)["icon"].as_str().map(|s|s.strip_suffix(".png").unwrap_or(s).to_owned())
+    }
     pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
     /// Frames received and not yet simulated (a rejoin's catch-up).
     pub fn coop_backlog(&self)->usize{self.net.frames.len()}

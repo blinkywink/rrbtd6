@@ -150,6 +150,8 @@ pub struct Hud {
     green: TmpStyle,
     brown: TmpStyle,
     pub(crate) menus: crate::menus::Menus,
+    /// The co-op victory screen's players this frame (set by the main loop while it's open).
+    pub coop_end_view: Option<crate::coop_end::CoopEndView>,
     /// Ability buttons drawn this frame (screen px).
     ability_rects: Vec<Rect>,
     paragon_portraits: HashMap<String, String>,
@@ -425,6 +427,7 @@ impl Hud {
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            coop_end_view: None,
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,

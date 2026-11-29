@@ -40,6 +40,8 @@ pub enum Menu {
     Defeat,
     /// ParagonConfirmationPopup: buy the selected tower's Paragon, investing extra cash.
     Paragon,
+    /// CoopVictoryUI: a co-op match won (coop_end.rs).
+    CoopVictory,
 }
 
 #[derive(Clone, Copy)]
@@ -318,27 +320,29 @@ pub(crate) fn load_loc(path: &Path) -> HashMap<String, String> {
 
 /// CalloutUiData components (VictoryPanel/CalloutData/Data/*): calloutId -> (headerLoc,
 /// subTextLoc, sprite); the first of an id (InitialisePlayerStatsPanel looks the id up).
-fn callout_ui(path: &Path) -> HashMap<u32, (String, String, Option<String>)> {
-    fn walk(n: &serde_json::Value, out: &mut HashMap<u32, (String, String, Option<String>)>) {
+/// CalloutUiData by calloutId: the first of each, or the last (`last`: GetComponentsInChildren
+/// searched to the end, as the co-op screens do).
+pub(crate) fn callout_ui(path: &Path, last: bool) -> HashMap<u32, (String, String, Option<String>)> {
+    fn walk(n: &serde_json::Value, out: &mut HashMap<u32, (String, String, Option<String>)>, last: bool) {
         for c in n["comps"].as_array().into_iter().flatten().filter(|c| c["type"] == "CalloutUiData") {
             if let Some(id) = c["calloutId"].as_u64() {
-                out.entry(id as u32).or_insert_with(|| (c["headerLoc"].as_str().unwrap_or("").into(), c["subTextLoc"].as_str().unwrap_or("").into(),
-                    c["sprite_name"].as_str().map(String::from)));
+                let entry = (c["headerLoc"].as_str().unwrap_or("").into(), c["subTextLoc"].as_str().unwrap_or("").into(), c["sprite_name"].as_str().map(String::from));
+                if last { out.insert(id as u32, entry); } else { out.entry(id as u32).or_insert(entry); }
             }
         }
         for ch in n["children"].as_array().into_iter().flatten() {
-            walk(ch, out);
+            walk(ch, out, last);
         }
     }
     let mut out = HashMap::new();
     if let Some(v) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
-        walk(&v, &mut out);
+        walk(&v, &mut out, last);
     }
     out
 }
 
 /// Seconds of an Animator clip (its stop - start).
-fn end_clip_len(data: &serde_json::Value, controller: &str, clip: &str) -> f32 {
+pub(crate) fn end_clip_len(data: &serde_json::Value, controller: &str, clip: &str) -> f32 {
     data["animators"].as_array().into_iter().flatten()
         .filter(|a| a["controller"].as_str() == Some(controller))
         .flat_map(|a| a["clips"].as_array().into_iter().flatten())
@@ -348,7 +352,7 @@ fn end_clip_len(data: &serde_json::Value, controller: &str, clip: &str) -> f32 {
 
 /// Write Defaults: whatever the controller's clips animate returns to its loaded value before the
 /// playing state's clip writes its own.
-fn reset_animated(n: &mut Node, pristine: &Node, data: &serde_json::Value, controller: &str) {
+pub(crate) fn reset_animated(n: &mut Node, pristine: &Node, data: &serde_json::Value, controller: &str) {
     for animator in data["animators"].as_array().into_iter().flatten().filter(|a| a["controller"].as_str() == Some(controller)) {
         for clip in animator["clips"].as_array().into_iter().flatten() {
             for b in clip["bindings"].as_array().into_iter().flatten() {
@@ -369,7 +373,7 @@ fn reset_animated(n: &mut Node, pristine: &Node, data: &serde_json::Value, contr
 }
 
 /// Scene dumps wrap the Canvas, whose RectTransform the Canvas component sizes to the screen.
-fn scene(path: &Path) -> Option<Node> {
+pub(crate) fn scene(path: &Path) -> Option<Node> {
     let mut n = Node::load(path)?;
     for c in &mut n.children {
         c.rt = Rt::default();
@@ -390,7 +394,9 @@ pub struct Menus {
     /// Trophies the game just won earned (DEVIATIONS.md), shown in the victory screen's
     /// rewards as a SmallBaseLootItem with the trophy icon.
     pub trophy_reward: u64,
-    trophy_loot: Option<Node>,
+    pub(crate) trophy_loot: Option<Node>,
+    /// The co-op victory screen (coop_end.rs).
+    pub(crate) coop_end: crate::coop_end::CoopEndScreen,
     pause: Option<Node>,
     paragon: Option<Node>,
     /// The tower the Paragon popup is for, and its investment slider (0..=1).
@@ -604,7 +610,8 @@ impl Menus {
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),
             end_pristine: [victory.clone(), defeat.clone()],
             end_state: ("", 0.0, None),
-            callout_ui: callout_ui(&dir.join("VictoryUI.json")),
+            callout_ui: callout_ui(&dir.join("VictoryUI.json"), false),
+            coop_end: crate::coop_end::CoopEndScreen::load(root, &dir),
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
             pause_runtime: std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -673,6 +680,7 @@ impl Menus {
             Menu::Victory => self.victory.is_some(),
             Menu::Paragon => self.paragon.is_some(),
             Menu::Defeat => self.defeat.is_some(),
+            Menu::CoopVictory => self.coop_end.available(),
         }
     }
 
@@ -725,6 +733,7 @@ impl Hud {
             Menu::Upgrades => self.draw_upgrades(game, full, canvas.y, s),
             Menu::Victory | Menu::Defeat => self.draw_end(menu, game, full, canvas.y, s),
             Menu::Paragon => self.draw_paragon(game, full, canvas.y, s),
+            Menu::CoopVictory => self.draw_coop_victory(game, full, canvas.y, s),
         }
     }
 

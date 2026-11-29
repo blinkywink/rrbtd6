@@ -30,7 +30,7 @@ pub struct Replica{
     /// Each player's cash given to the others (CalloutMostGenerous), on top of the simulation's
     /// per-player stats (Game::coop_stats, which this adds their actions' placements, spending and
     /// abilities to).
-    pub gifted:[f64;MAX_PLAYERS],
+    pub gifted:[f64;MAX_PLAYERS],pub received:[f64;MAX_PLAYERS],
     /// The co-op victory's Freeplay presses (CoopVictoryScreen.FreeplayClick; each player's
     /// CoopConfirmFreeplayPanel ticks): the match enters freeplay once every player still in it
     /// has pressed it (NetworkedUnityToSimulation.EnterFreeplay_Impl).
@@ -44,7 +44,7 @@ impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS]})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS]})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
@@ -121,6 +121,24 @@ impl Replica{
         self.pointers[slot as usize]=None;self.requests[slot as usize]=None;
         true
     }
+    /// The co-op victory screen's players: names and lobby profiles from the match start, each
+    /// one's session (the simulation's per-player stats with their towers' pops and damage now,
+    /// Powers used, cash given less received, their best Paragon's degree) and their towers.
+    pub fn end_view(&self,g:&Game,setup:&rrbtd6_coop::MatchStart,me:u8,away:&[u8],reward:u64,hero_icon:impl Fn(u8,&str)->Option<String>)->crate::coop_end::CoopEndView{
+        let players=setup.room.players.iter().filter(|p|self.slots.contains(&p.slot)).map(|p|{
+            let i=p.slot as usize;
+            let towers:Vec<u64>=self.owners.iter().filter(|(_,o)|**o==p.slot).map(|(id,_)|*id).collect();
+            let mut stats=g.coop_stats.get(i).copied().unwrap_or_default();
+            for t in g.towers.iter().filter(|t|towers.contains(&t.id)){stats.pops+=t.pops;stats.damage+=t.damage;}
+            let paragon_degree=g.towers.iter().filter(|t|towers.contains(&t.id)).filter_map(|t|t.paragon.as_ref().map(|p|p.0)).max().unwrap_or(0);
+            let session=crate::callouts::CoopSession{stats,powers:self.powers_used.iter().filter(|(s,_)|*s==p.slot).count() as u32,instas:0,
+                generous:self.gifted[i]-self.received[i],paragon_degree,boss_damage:0.0};
+            crate::coop_end::CoopEndPlayer{slot:p.slot,name:p.name.clone(),level:p.profile.level,medal:p.profile.medal,medals:p.profile.medals,
+                hero_icon:(!p.profile.hero.is_empty()).then(||hero_icon(p.slot,&p.profile.hero)).flatten(),
+                banner:Some(p.profile.banner.clone()).filter(|b|!b.is_empty()),session,towers,away:away.contains(&p.slot),confirmed:self.freeplay_confirmed[i]}
+        }).collect();
+        crate::coop_end::CoopEndView{me,players,reward}
+    }
     /// Everyone still in the match pressed Freeplay: it starts (for all, at once).
     fn freeplay_if_all(&mut self,g:&mut Game){
         if g.won&&!g.freeplay&&self.slots.iter().all(|&s|self.freeplay_confirmed[s as usize]){g.start_freeplay();self.freeplay_confirmed=[false;MAX_PLAYERS];}
@@ -143,7 +161,7 @@ impl Replica{
             st.cash_spent+=(after.cash_spent-before.cash_spent).max(0.0);
             match action{
                 Action::Ability{..}=>st.abilities+=1,
-                Action::Donate{amount,..}=>self.gifted[slot as usize]+=amount,
+                Action::Donate{to,amount}=>{self.gifted[slot as usize]+=amount;if let Some(r)=self.received.get_mut(*to as usize){*r+=amount;}},
                 _=>{},
             }
         }

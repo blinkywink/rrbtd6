@@ -68,6 +68,7 @@ mod helper_message;
 mod ui;
 mod uitree;
 mod callouts;
+mod coop_end;
 mod tower_xp;
 
 use game::{FPS, Game};
@@ -2030,7 +2031,19 @@ const VINE_END_FRAMES: i32 = 23;
             let mut close = is_key_pressed(KeyCode::Escape);
             // The end screens show the HUD as it is, sharp over the blurred map and under the
             // screen's Lightbox (the real VictoryUI / DefeatUI frames: the HUD unchanged there).
-            if matches!(kind, menus::Menu::Victory | menus::Menu::Defeat) {
+            // The co-op victory screen's players, this frame.
+            if kind == menus::Menu::CoopVictory {
+                if let Some(h) = hud.as_mut() {
+                    h.coop_end_view = coop_runtime.as_ref().zip(coop_config.as_ref()).map(|(r, cfg)| r.replica.end_view(&game, cfg, front.coop_slot(), front.coop_away(),
+                        h.menus.trophy_reward, |s, hero| front.coop_hero_icon(s, hero)));
+                }
+                // Freeplay started (everyone pressed it): the screen goes.
+                if game.freeplay && !game.won {
+                    close = true;
+                    (end_shown, reviewing) = (false, false);
+                }
+            }
+            if matches!(kind, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory) {
                 if let Some(h) = hud.as_mut() {
                     uitree::block_input(true);
                     let _ = h.draw(&game, None, None, speed, auto_start);
@@ -2115,8 +2128,11 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                         menus::MenuAction::Freeplay => {
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Freeplay);}else{game.start_freeplay();}
-                            (end_shown, reviewing) = (false, false);
-                            close = true;
+                            // (The co-op screen stays until everyone has pressed it.)
+                            if kind != menus::Menu::CoopVictory {
+                                (end_shown, reviewing) = (false, false);
+                                close = true;
+                            }
                         }
                         menus::MenuAction::ReviewMap => {
                             reviewing = true;
@@ -4832,7 +4848,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // An end screen opening this frame: its background is the map alone, blurred
             // (Backdrop::capture_map_blur), so it's taken before the HUD draws.
-            let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat))
+            let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory))
                 || ((game.won || game.game_over) && (!end_shown || (reviewing && is_mouse_button_pressed(MouseButton::Left))));
             let mut end_map = end_opening.then(menus::Backdrop::capture_map_blur);
             // EnterCustomMode (VERIFIED-DECOMP @0x180a60e70): the selected tower is kept and
@@ -5150,9 +5166,12 @@ const VINE_END_FRAMES: i32 = 23;
 
                 }
                 h.menus.open_end(game.won, end_shown);
+                // A co-op win: CoopVictoryUI (coop_end.rs).
+                let coop_win = game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
+                if coop_win { h.menus.coop_end.open(end_shown); }
                 end_shown = true;
                 reviewing = false;
-                open_menu = Some(if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
+                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
             }
             // Snapshot the finished game frame (before the cursor) as the menu backdrop.
             if let Some(m) = open_menu.take().filter(|&m| h.menus.available(m)) {
@@ -5160,7 +5179,7 @@ const VINE_END_FRAMES: i32 = 23;
                 placing = None;
                 let back = match m {
                     // The end screens: the blurred map, the HUD drawn over it each frame.
-                    menus::Menu::Victory | menus::Menu::Defeat => end_map.take().unwrap_or_else(menus::Backdrop::capture_map_blur),
+                    menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory => end_map.take().unwrap_or_else(menus::Backdrop::capture_map_blur),
                     menus::Menu::Paragon => menus::Backdrop::capture_sharp(),
                     _ => menus::Backdrop::capture(),
                 };
