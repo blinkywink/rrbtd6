@@ -611,6 +611,17 @@ TOWERS.md has the longer per-tower notes.
   pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
 
+### OPEN etienne_l20_r80 (pending/hero_new, 2026-11-29): first diff rt 1308 (planes), bloons 1481
+- Swarm drone 540 (Close, group offset (12.99, -7.5)) reverses at 1308 in the game (HM x velocity
+  -7.05 -> +2.80 -> +12.78), its twin 512 (Last, same offset y +7.5) keeps easing as in the clone.
+  The clone's Close and Last drones both pursue BFB 8696 (clone 18, 230.9 along; DBGHELI p
+  (-42.82, 18.9), dest (-29.83, -26.40)). Only four BFBs are out (599 / 8678 / 8687 / 8696, x -82 to
+  -103) and none is made or popped then; AT 540 is 599 throughout. Measured from Etienne
+  (-112.8, 30.9) 8696 is the nearest (54.7 vs 61.7); from the drone 599 is (53.7 vs 74). So the
+  game's Close pursuit switched at 1308 (to 599?) while the clone's stays. Next: PursuitSetting
+  Custom.GetTarget for Close (from which point, how often it re-picks) and back-solve the 1308
+  destination from the HM velocities.
+
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
   695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The
