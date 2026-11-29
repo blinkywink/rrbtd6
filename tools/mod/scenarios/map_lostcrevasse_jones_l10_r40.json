@@ -1,0 +1,1 @@
+{"name": "map_lostcrevasse_jones_l10_r40", "map": "LostCrevasse", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "StrikerJones", "x": -12.0, "y": -48.0, "level": 10}], "quit": true, "cash": 10000000, "ability": 400}
