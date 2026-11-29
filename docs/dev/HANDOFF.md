@@ -430,6 +430,11 @@ TOWERS.md has the longer per-tower notes.
   depletes Ceramic 867 by 6, which makes 15 copies (1026-1138); the clone's Explosion (uid 59,
   DBGDMG rt 486) hits Ceramics 5 / 6 for 15. Compare which copies the explosion and the next shots
   meet (P-YOUNGBLOON family).
+- OPEN map_cargo_churchill rt 2831 (1 bloon frame): Zebra 5044's three copies (made in block 2829 by a
+  MachineGun deplete) are met by Explosion 5517 in block 2831 in the game (not in 2830, though it
+  hits 5044 itself then); the clone's Explosion (uid 390) pops them a frame earlier (DBGDMG rt 2831,
+  their cell_pos already = pos). Same family as CHURCHILL l11 (fresh copies of an instant pop and
+  the CollisionGrid).
 - OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
