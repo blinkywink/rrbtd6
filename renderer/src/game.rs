@@ -12413,6 +12413,10 @@ impl Game {
             dest
         };
         let tgt_pos = target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map(|j| self.bloons[j].pos);
+        if env_flag!("DBGROSA") {
+            let a = self.towers[t].air.as_ref().unwrap();
+            eprintln!("ROSAD rt {} target {:?} tpos {:?} dest {:?} vel {:?}", self.round_clock, target, tgt_pos, dest, a.vel);
+        }
         // ApplyMovement, game frame.
         const DT: f32 = 1.0 / 60.0;
         let a = self.towers[t].air.as_mut().unwrap();

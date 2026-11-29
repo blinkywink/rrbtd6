@@ -422,6 +422,12 @@ TOWERS.md has the longer per-tower notes.
   then 124.3 / 125.0; the clone 0.03 / 0.07 behind and growing); by 794 she sees a Black the game's
   doesn't (game throws at 662 and 816, the clone at 794). Look at her pursuit destination / clamp
   off the map edge (DBGROSA prints the clone's spot one frame ahead of the RM line).
+  DBGROSA's ROSAD line (target, dest, velocity): the clone's velocity matches the RM line's to rt
+  596 and is 0.02 off from 597, the frame its destination reaches the map edge (dest y 115.84 ->
+  116.0 from WrapLineAroundMapEdge; its x 61.9 then 60.61 / 60.09). Tried: no clamp (no change: the
+  116 is the wrap's) and no wrap (the off-map path point: worse, from much earlier). So the game's
+  wrapped point differs near the corner: compare wrap_line_around_map_edge with the decomp
+  (Map.WrapLineAroundMapEdge) for a line leaving through the top edge.
 - OPEN map_peninsula_psi rt 2802 (map_patspond_psi rt 2861 likely the same): Psi's
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
