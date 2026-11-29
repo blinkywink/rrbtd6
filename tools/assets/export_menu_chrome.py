@@ -38,7 +38,11 @@ def main():
     metadata = {}
     base = game/'BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full'
     images = SpriteImages(base)
+    # Names a dump couldn't resolve ("?<path id>") are no sprite's m_Name: with only those left
+    # there's nothing to look for, and the two big bundles aren't loaded at all.
     for pattern in ('ui_scenes_all_*.bundle', 'asset_references_assets_all_*.bundle'):
+        if not any(not name.startswith('?') for name in wanted):
+            break
         env = UnityPy.load(glob.glob(str(base/pattern))[0])
         for obj in env.objects:
             if obj.type.name != 'Sprite':
