@@ -2074,6 +2074,8 @@ pub struct SessionStats {
     pub boss: u32,
     /// towersPlacedByTowerSet: placements per set (Primary, Military, Magic, Support, Hero).
     pub sets: [u32; 5],
+    /// damageDoneToBoss (co-op CalloutBossCrusher): damage dealt to boss bloons.
+    pub boss_damage: u64,
 }
 
 impl SessionStats {
@@ -19619,8 +19621,15 @@ impl Game {
         }
         let src_is_copy = self.copies_now.contains(&self.bloons[i].id);
         let b = &mut self.bloons[i];
-        self.damage_tally += dmg.clamp(0, b.hp.max(0)) as u64;
+        let dealt = dmg.clamp(0, b.hp.max(0)) as u64;
+        self.damage_tally += dealt;
         b.hp -= dmg;
+        // (Co-op: damageDoneToBoss for the hitting tower's owner.)
+        if self.coop_wallets.is_some() && dealt > 0 && self.defs[b.kind].tags.iter().any(|t| t == "Boss") {
+            if let Some(slot) = self.hit_tower.and_then(|id| self.coop_wallets.as_ref()?.owners.get(&id).copied()).filter(|&s| s < 4) {
+                self.coop_stats[slot as usize].boss_damage += dealt;
+            }
+        }
         let kind = b.kind;
         if b.hp > 0 {
             if dmg > 0 && !self.defs[kind].hit_sounds.is_empty() && self.sound_room(&self.defs[kind].hit_sounds[0], None) {

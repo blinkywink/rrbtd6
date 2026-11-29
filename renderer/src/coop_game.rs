@@ -27,6 +27,8 @@ pub struct Replica{
     pub powers:BTreeMap<String,serde_json::Value>,
     /// Powers used (player, id), for each player's own profile to pay.
     pub powers_used:Vec<(u8,String)>,
+    /// Powers each player has used this match (CalloutPoweredUp; powers_used is drained each frame).
+    pub powers_count:[u32;MAX_PLAYERS],
     /// Each player's cash given to the others (CalloutMostGenerous), on top of the simulation's
     /// per-player stats (Game::coop_stats, which this adds their actions' placements, spending and
     /// abilities to).
@@ -47,7 +49,7 @@ impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
         Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
-            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
+            heroes:Default::default(),powers:BTreeMap::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
     /// RestartAction: the game as the match began, for the players still in it (their wallets
@@ -57,7 +59,7 @@ impl Replica{
         *g=start;
         if players!=self.slots{g.coop_wallets=None;}
         self.owners.clear();self.pointers=[None;MAX_PLAYERS];self.placed.clear();self.requests=[None;MAX_PLAYERS];
-        self.gifted=[0.0;MAX_PLAYERS];self.received=[0.0;MAX_PLAYERS];self.freeplay_confirmed=[false;MAX_PLAYERS];
+        self.gifted=[0.0;MAX_PLAYERS];self.received=[0.0;MAX_PLAYERS];self.freeplay_confirmed=[false;MAX_PLAYERS];self.powers_count=[0;MAX_PLAYERS];
         self.speed=1;self.restarted=true;
         let _=self.prepare(g);
     }
@@ -145,8 +147,8 @@ impl Replica{
             let mut stats=g.coop_stats.get(i).copied().unwrap_or_default();
             for t in g.towers.iter().filter(|t|towers.contains(&t.id)){stats.pops+=t.pops;stats.damage+=t.damage;}
             let paragon_degree=g.towers.iter().filter(|t|towers.contains(&t.id)).filter_map(|t|t.paragon.as_ref().map(|p|p.0)).max().unwrap_or(0);
-            let session=crate::callouts::CoopSession{stats,powers:self.powers_used.iter().filter(|(s,_)|*s==p.slot).count() as u32,instas:0,
-                generous:self.gifted[i]-self.received[i],paragon_degree,boss_damage:0.0};
+            let session=crate::callouts::CoopSession{stats,powers:self.powers_count[i],instas:0,
+                generous:self.gifted[i]-self.received[i],paragon_degree,boss_damage:stats.boss_damage as f64};
             crate::coop_end::CoopEndPlayer{slot:p.slot,name:p.name.clone(),level:p.profile.level,medal:p.profile.medal,medals:p.profile.medals,
                 hero_icon:(!p.profile.hero.is_empty()).then(||hero_icon(p.slot,&p.profile.hero)).flatten(),
                 banner:Some(p.profile.banner.clone()).filter(|b|!b.is_empty()),session,towers,away:away.contains(&p.slot),confirmed:self.freeplay_confirmed[i]}
@@ -249,7 +251,7 @@ impl Replica{
                 let before=g.towers.len();
                 if !g.use_power(id,&behaviors,*at){return false;}
                 self.claim(g,before,slot);
-                self.powers_used.push((slot,id.clone()));true
+                self.powers_used.push((slot,id.clone()));self.powers_count[slot as usize]+=1;true
             },
             Action::Sell{tower}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
@@ -535,7 +537,7 @@ impl Runtime{
         r.powers.insert("Thrive".into(),serde_json::json!([{"type":"ThriveModel","cashScale":1.25}]));
         let at=g.track.pos(100.0);
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Power{id:"Thrive".into(),at}),input(0,1,Action::Power{id:"Nope".into(),at})]}).unwrap(),vec![true,false]);
-        assert_eq!(r.powers_used,vec![(1,"Thrive".to_string())]);
+        assert_eq!(r.powers_used,vec![(1,"Thrive".to_string())]);assert_eq!(r.powers_count,[0,1,0,0],"kept for the end screens");
     }
     #[test]fn a_leaving_players_towers_and_cash_go_to_the_others(){
         let mut g=tests_support::game();g.cash=3000.0;let mut r=Replica::new(vec![0,1,2]).unwrap();
