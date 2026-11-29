@@ -144,9 +144,19 @@ def encode_color(b: np.ndarray) -> np.ndarray:
     swap = c0 < c1
     c0, c1 = np.where(swap, c1, c0), np.where(swap, c0, c1)
     e0, e1 = from565(c0), from565(c1)
-    pal = np.stack([e0, e1, (2 * e0 + e1) // 3, (e0 + 2 * e1) // 3], 1)
-    d = ((rgb[:, :, None, :] - pal[:, None, :, :]) ** 2).sum(-1)
-    idx = d.argmin(-1).astype(np.uint32)
+    pal = (e0, e1, (2 * e0 + e1) // 3, (e0 + 2 * e1) // 3)
+    # Nearest palette entry, the first on a tie (argmin's choice): squared distance per entry
+    # from the channel planes (no reduction over a 3-wide axis, the slow part).
+    r, g, b_ = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    idx = best = None
+    for k, p in enumerate(pal):
+        d = (r - p[:, 0:1]) ** 2 + (g - p[:, 1:2]) ** 2 + (b_ - p[:, 2:3]) ** 2
+        if best is None:
+            best, idx = d, np.zeros(d.shape, np.uint32)
+        else:
+            closer = d < best
+            idx[closer] = k
+            best = np.minimum(best, d)
     idx[c0 == c1] = 0
     bits = (idx << (2 * np.arange(16, dtype=np.uint32))).sum(1, dtype=np.uint64).astype(np.uint32)
     out = np.zeros((len(b), 8), np.uint8)
