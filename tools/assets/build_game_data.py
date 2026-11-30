@@ -1560,6 +1560,8 @@ def main():
             # Its CashModel / PickupModel; EmitCash sets min = max = (rbeCashMultiplier - 1) x
             # cashCollected (the eaten bloons' layers x the round's income multiplier).
             out["eat"]["full_cash"] = fp.get("cash")
+            # Its own pierce (a new projectile; recording engineer_004 rt 3586: 500).
+            out["eat"]["full_pierce"] = fp.get("pierce")
             out["eat"]["full_behaviors"] = sorted({b["type"] for b in items(deref(eat["f"]["projectile"])["f"]["behaviors"]) if b})
         # CollideExtraPierceReductionModel: each hit uses this much more pierce.
         # (By tag when one is given: each hit on a bloon with that tag uses extraAmount more.)

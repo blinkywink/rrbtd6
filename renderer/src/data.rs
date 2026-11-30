@@ -2846,6 +2846,9 @@ pub struct Eat {
     /// The Full trap's CashModel / PickupModel (EmitCash overwrites its min / max).
     #[serde(default)]
     pub full_cash: Option<Cash>,
+    /// The Full trap's own pierce (a new projectile).
+    #[serde(default)]
+    pub full_pierce: Option<f32>,
     /// effectOnEatModel (prefab, scale), played at the trap on each eat (visual).
     #[serde(default)]
     pub fx: Option<(String, f32)>,
