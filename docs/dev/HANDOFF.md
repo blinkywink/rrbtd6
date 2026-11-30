@@ -368,6 +368,11 @@ TOWERS.md has the longer per-tower notes.
   haunts Blue 502 (488.9 along, at (-19.31, -16.69); Corvus at (12, -6)); the clone haunts a Black 51 behind (its
   id 92, 438). Nothing differs until the Spirit's body (307) pops 502 through at 2761 (Haunt +1) and its Explosion
   821 comes at 502's spot (first position difference 2762). Not a leak (tried P-HAUNTLEAK: no leak there).
+  SOLVED (2026-11-29, HYPOTHESIS P-HAUNTFIRST): the cast goes to the First bloon in the Haunt attack's range, not
+  the Strong one its model lists: cracked / cornfield / corvus_l10 MATCH, chutes 1281 -> 694, coveredgarden 1952 ->
+  13, erosion 1509 -> 413; hero_levels 264 -> 268, hero_maps2 54 -> 56, hero_new 2 -> 3, mk_hero 47 -> 48, no
+  losses. (Whether it is First or the tower's selected mode is untested: every recording keeps First.)
+  RRBTD6_NO_HAUNTFIRST.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)

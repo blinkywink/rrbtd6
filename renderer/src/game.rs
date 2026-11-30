@@ -23535,6 +23535,11 @@ impl Game {
                 let modes: Vec<TargetMode> = attack.targets.iter().filter_map(|s| TargetMode::parse(s)).collect();
                 let drone_mode = self.drone_ttype(t);
                 let mode = match modes.as_slice() {
+                    // HYPOTHESIS P-HAUNTFIRST: Corvus's Haunt cast goes to the First bloon in its range, not the
+                    // Strong one its model lists (recordings map_cracked_corvus_l10_r40 rt 2737: Blue 502, 488.9 along,
+                    // over a Black 51 behind; corvus_l07 rt 3481: Black 1306, the furthest along, over Zebras).
+                    // RRBTD6_NO_HAUNTFIRST.
+                    _ if !env_flag!("RRBTD6_NO_HAUNTFIRST") && attack.model_name == "AttackModel_Haunt_" => TargetMode::First,
                     _ if drone_mode.is_some() => drone_mode.unwrap(),
                     [only] => *only,
                     // (A TargetSelectedPoint with startWithClosestTrackPoint has its point from the
