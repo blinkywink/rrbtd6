@@ -953,6 +953,11 @@ TOWERS.md has the longer per-tower notes.
   so the hold is unexplained; frame 157 has a repeat CollideBloon of 2480 on BFB 2577 (H 619 -> 619, pierce stays 21)
   right after its real hit at 156. Check whether a no-damage repeat collision changes the frame's Process (e.g. the
   TravelStrait move uses the speed from before UpdateVelocity on a collision frame).
+  FIXED long_mixed_r1_mk rt 1 (0.712 P-RECPOINTER): its first frame has the InputManager cursor active at (58.02,
+  96.65) (IN line; inactive after). The Dartling 2-0-4 (Normal = TargetPointer, BADS guns turning on their own) turns
+  for it at rt 1, then holds: RotateToPointer.Process (@0x180dd6270) returns while the cursor is inactive / ignored
+  (unless positionOverride). The harness now sets `pointer` from an active on-map cursor (None when inactive), and
+  per-gun turners with no pointer / point hold. Now rt 61, as long_mixed_r1.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's

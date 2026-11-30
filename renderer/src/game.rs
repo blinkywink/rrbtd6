@@ -24569,6 +24569,15 @@ impl Game {
                         self.towers[t].point_z = 2.0;
                     }
                     aim_z = self.towers[t].point_z;
+                    // HYPOTHESIS P-RECPOINTER: RotateToPointer.Process (@0x180dd6270) returns without
+                    // turning while the InputManager's cursor is inactive or ignored, unless its
+                    // positionOverride is set: per-gun turners (rotateTower off) with no cursor and
+                    // no point hold their angle and fire along it (recording long_mixed_r1_mk: the
+                    // cursor active on the first frame only; BADS's rt-18 volley leaves along the
+                    // rt-1 turn). The tower-turning branch keeps turning for its forward point
+                    // (recording map_sanctuary_dartling_500_r40 needs it: who sets positionOverride
+                    // isn't found).
+                    let hold = mode == TargetMode::Pointer && !env_flag!("RRBTD6_NO_RECPOINTER") && self.coop_pointer(self.towers[t].id).is_none() && self.towers[t].point.is_none();
                     let tw = &self.towers[t];
                     let fwd = [pos[0] + tw.angle.dcos() * 40.0, pos[1] + tw.angle.dsin() * 40.0];
                     let aim = match mode {
@@ -24596,9 +24605,11 @@ impl Game {
                         let to = [aim[0] - tw.pos[0], aim[1] - attack.turn_eject_z / TAN60 - tw.pos[1]];
                         let want = RAD2DEG * crt_atan2(to[0], -to[1]);
                         let (cur, mut vel) = tw.aim_rots[ai];
-                        let left = round_angle(want - cur).abs();
-                        let new = smooth_damp_angle(cur, want, &mut vel, left / rate, f32::MAX, FRAME_TIME);
-                        tw.aim_rots[ai] = (if new.is_finite() { round_angle(new) } else { cur }, vel);
+                        if !hold {
+                            let left = round_angle(want - cur).abs();
+                            let new = smooth_damp_angle(cur, want, &mut vel, left / rate, f32::MAX, FRAME_TIME);
+                            tw.aim_rots[ai] = (if new.is_finite() { round_angle(new) } else { cur }, vel);
+                        }
                         attack_rot = Some(tw.aim_rots[ai].0);
                         turning = true;
                     } else if let Some(rate) = attack.turn_rate.map(|r| r * swivel) {
@@ -35205,6 +35216,15 @@ mod tests {
             }
             let mut guard = 0;
             g.cursor = cursors[fi];
+            // HYPOTHESIS P-RECPOINTER: TargetPointer reads the InputManager's cursor while it is
+            // active (an off-map one keeps the last, DartlingMaintainLastPos); inactive, none.
+            if !env_flag!("RRBTD6_NO_RECPOINTER") {
+                match g.cursor {
+                    Some(c) if on_map(c, 0.0) => g.pointer = Some(c),
+                    Some(_) => {}
+                    None => g.pointer = None,
+                }
+            }
             // Frame by frame on the game's own count (roundTime repeats on the frame between
             // rounds, which the next round starts at the end of: Simulation.Simulate,
             // BossBloonManager.AutoStartNextRound).
