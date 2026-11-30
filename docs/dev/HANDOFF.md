@@ -3477,6 +3477,12 @@ seek / closest, which skip carried bloons anyway.)
   first valid one in the grid walk from the shooter, where 6234 (nearer) should come before 4776, so check whether the
   clone's 6234 is off_track / passes the filters at that frame (DBGHR HRF prints only 4776). TRIED: off-track range
   without the radius for wind bloons: no change here.
+  FOUND (DBGOFF, Mac copy): both are in the same grid cell from the Heli's query (grid_query_key rank 52; cell_pos
+  28.22 / 30.61, the frame-before spots), and the tie goes by place in the cell's list: the clone has 4776 at 0,
+  6234 at 1; the game takes 6234, so its bucket list has 6234 first. Both carried by Downdraft (wind), moving -x
+  0.73 a frame, 6234 entering that cell more recently. So it is the bucket's insertion / removal order for carried
+  bloons (CollisionGrid add / remove as a bloon changes cell). Next: the game's bucket list update rule (append vs
+  insert, swap-remove on leaving), e.g. from a BF-style probe of the bucket lists, or the CollisionGrid decomp.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
