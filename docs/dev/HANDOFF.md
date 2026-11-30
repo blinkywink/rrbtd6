@@ -851,6 +851,16 @@ TOWERS.md has the longer per-tower notes.
   IceShards (5864 / 5873 from (-69.04, -22.9), rotation -90) in the game; the clone makes a third, at (-72.17, -16.09)
   by 921 (heading ~114 deg): one more bloon within shrapnelRange of the projectile in the clone (or the hit one not
   left out). Check the range test (<= vs <, centre vs radius) against the shard targets.
+### LONG RECORDINGS (2026-11-29, pending/long, tools/mod/scenarios/long_*.json)
+- Full games for late-round drift: Tutorial Hard, seeded, abilities auto, 19 towers (Dart Paragon, Adora l20, Village
+  2-2-0, Alchemist 4-0-1, 15 mixed tier 4/5). long_mixed_r1 rounds 1-80 (127000 frames, 2.84 GB); long_mixed_r1_mk the
+  same with all knowledge; long_freeplay_r75 from 75 through the round-80 victory into freeplay (SimRecorder
+  `freeplay`: StartFreePlay at the blocked victory). The harness streams the file (BufReader): 127000 frames compare
+  in 22.6 s / 752 MB on the Mac. Not in the regular regression yet (size); copy with scp to the Mac's pending/long.
+- OPEN long_mixed_r1: first position diff rt 1, Engineer 2-0-4's sentry-deploy projectile 1118 (z 9.43, rotation -84.51)
+  lands at another random point: the synced RNG is already apart at the start. The game draws 19 `R d` before
+  frame 1, then `r 0..k 32` (a 32-shuffle). First bloon diff 1055. RRBTD6_RNG_LOG gave no lines here (check which
+  draw path is used before frame 1), then line the draws up tower by tower.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
