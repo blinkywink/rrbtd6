@@ -865,10 +865,14 @@ TOWERS.md has the longer per-tower notes.
   same with all knowledge; long_freeplay_r75 from 75 through the round-80 victory into freeplay (SimRecorder
   `freeplay`: StartFreePlay at the blocked victory). The harness streams the file (BufReader): 127000 frames compare
   in 22.6 s / 752 MB on the Mac. Not in the regular regression yet (size); copy with scp to the Mac's pending/long.
-- OPEN long_mixed_r1: first position diff rt 1, Engineer 2-0-4's sentry-deploy projectile 1118 (z 9.43, rotation -84.51)
-  lands at another random point: the synced RNG is already apart at the start. The game draws 19 `R d` before
-  frame 1, then `r 0..k 32` (a 32-shuffle). First bloon diff 1055. RRBTD6_RNG_LOG gave no lines here (check which
-  draw path is used before frame 1), then line the draws up tower by tower.
+- OPEN long_mixed_r1: the synced RNG IS in step (RRBTD6_RNG_LOG: the clone's 201 setup draws at rt 0 are before the
+  recording's first R line; from there all 3799 draws, d and r alike, match through ~rt 1692). The first difference
+  is Engineer 2-0-4's sentry-deploy throw at rt 1: projectile 1118 leaves from offset (-11.04, -1.29) of the Engineer
+  (-62.8, 4.47) in the game, (-11.77, -2.62) in the clone (~6 deg and 0.9 longer), so its random target point (and
+  the sentry it makes) differs. Lead: the point's radius from the Engineer's range, buffed by Village 2-2-0 placed
+  before it: is the buff on at rt 1 in the clone? The first bloon diff (rt 1055, Red 7259 at x -158) follows: the
+  clone's sentry shot (uid 544, at (-168.84, 29.02)) pops it; the game's sentry sits at (-116.37, -49.15) and its
+  8-way shots fly off far away.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
