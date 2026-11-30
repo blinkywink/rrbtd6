@@ -102,7 +102,11 @@ impl Replica{
     /// 0, ..); each tower's sub towers and its projectiles go with it, and the rest of their
     /// projectiles (cash left lying, here their wallet's sold-tower entries) carry on the same
     /// deal. Towers with destroyTowerOnRedistribution are destroyed (only RareQuincyActionFigure,
-    /// not in the clone). Their cash and debt: Wallets::remove (HYPOTHESIS P-COOPLEAVECASH).
+    /// not in the clone). Their cash: Simulation.RemovePlayer (VERIFIED-DECOMP @0x180b4c1e0) drops
+    /// their CashManager and, when it isActivePlayer (always, a playing slot), adds cash / n (f64)
+    /// to each of the n remaining players' (Wallets::remove); RedistributePlayerInventory
+    /// (@0x180b4a110) counts each dealt tower in its new owner's TowerInventory (the clone's
+    /// per-player tier limits count towers by owner, so they follow).
     fn leave(&mut self,g:&mut Game,slot:u8)->bool{
         if !self.slots.contains(&slot)||self.slots.len()<2{return false;}
         self.slots.retain(|&s|s!=slot);
