@@ -736,6 +736,11 @@ TOWERS.md has the longer per-tower notes.
   (5.01, 12.09)); no W line threw at 3584 (an ability / sub-tower shot). Heli 420's HM rotation
   turns -113.87 -> -111.09 over 3580-3584, then jumps to -127.06 at 3585, so the eject offset's
   rotation is the suspect. Next: which behaviour fires 8624, and its origin.
+  (2026-11-29) It is weapon 0 (W 420 0 last 3585, rate 33; PO 3584): two shots, 8617 from (-7.96, 29.55) and 8624 from
+  (5.30, 12.00), both D (-0.798, -0.603) at 7061, heli at (11.28, 34.28). The clone's 8617 matches; its 8624 is
+  (5.01, 12.09): same 23.07 from the heli, 0.8 deg round (-105.8 vs -105.0). So the second emission's eject offset
+  is turned by another rotation than the first's (the heli snapping toward its target between them? HM -111.09
+  -> -127.06 that frame). Next: print the clone's rotation per emission of that throw.
 - etienne_l03_mk rt 3199 (first bloon diff 3270, 2026-11-29): drone 473's BaseProjectile 1949 (made 3169,
   speed 250, lifespan 0.48 s) expires after 29 frames in the game; the clone's lives 32 (0.5333 s),
   because the drone carries Etienne's own RangeSupport "Range:Etienne" (x1.1, range_life; inherited
