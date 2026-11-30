@@ -3535,6 +3535,10 @@ seek / closest, which skip carried bloons anyway.)
   dropped: reordering the shot's bloon-hit contacts within `$contacts` and an after-damage-kids rule (neither path
   makes it). Fix to try next: for a shot that both exhausted and met the map this pass, emit its map contact before
   its exhaust spawn (or the contacts loop before spawn_exhausted, with a full regression: it reorders every pair).
+  TRIED: the whole contacts loop before spawn_exhausted (CONTACTFIRST): no change, so uid 87 isn't made in either
+  post-pass batch either. Note the two Explosions come from DIFFERENT Fireballs (clone uid 79 meets the map, uid 80 hits
+  the Black; game 1874 / 1886). PARKED: next, log every Explosion creation in frame 238 with a backtrace
+  (RRBTD6_RNG_BT-style) to find the clone path that makes 87, then order the two by their shots' process order.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
