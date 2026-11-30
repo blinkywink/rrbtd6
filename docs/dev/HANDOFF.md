@@ -820,6 +820,10 @@ TOWERS.md has the longer per-tower notes.
   3041: the game's freeze lets the popped Red make one more move. In the clone, zap 251 hits its 715 at -155
   (frame start) and that Red stays at 178.6; zap 252 hits 718 already moved (-153.34). Check the freeze-on-pop
   timing (applyAfterDamage freeze put on the degraded Red: held from its next Process?) against the ice sets.
+  More likely: 251 is a bounce (it hit 651 at 3036, jumps again at 3040) and the clone lands that jump on 715's
+  frame-start spot (-155), while the new zap 252 lands after the move (-153.34); in the game both Yellows are
+  hit and both Reds sit at the moved 180.27, so the game's bounce lands after the bloons move too. Look at
+  where the clone resolves a delayed BallLightningProj bounce (before vs after movement) in lightning_phase.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
