@@ -72,6 +72,11 @@ record_one() {
     running || break
     sleep 1
   done
+  # (A long run's recording that a stall or a closed game ended is kept aside, not deleted by the retry:
+  # <name>.partial.rec in $OUT.)
+  if [ -f "$UD/$name.rec" ] && [ "$(stat -c %s "$UD/$name.rec" 2>/dev/null || echo 0)" -gt 50000000 ]; then
+    mv -f "$UD/$name.rec" "$OUT/$name.partial.rec" 2>/dev/null && echo "$name: kept the previous attempt as $name.partial.rec"
+  fi
   for i in $(seq 1 20); do
     rm -f "$UD/$name.rec" "$UD/$name.fx" "$UD/$name.perf" "$UD/${name}_"*.png "$GAME/MelonLoader/Latest.log" 2>/dev/null && break
     sleep 1
