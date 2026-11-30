@@ -85,7 +85,8 @@ record_one() {
     sleep 3
   done
   ok=""; last=-1; still=0
-  for i in $(seq 1 400); do
+  # (No cap: a long recording (a full game) runs as long as it writes; STALL ends a frozen one.)
+  while :; do
     [ -n "$started" ] || break
     if grep -q "SimRecorder done" "$GAME/MelonLoader/Latest.log" 2>/dev/null; then ok=1; break; fi
     running || break
