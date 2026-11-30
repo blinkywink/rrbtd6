@@ -3471,6 +3471,12 @@ seek / closest, which skip carried bloons anyway.)
   via RotateToTargetAirUnit). So the eject offset is turned by the rotation before vs after that jump in one of the
   two; thousands of earlier throws match, so it's specific to a turning throw. Check the clone's heli rot at 3203-3204
   and which one Weapon.Emit uses.
+  (later) Not the rotation timing: a different TARGET. At 3204 the game's Heli takes Blue 6234 (dist 647.13, carried by
+  Downdraft, at (29.16, 4.56), 41.7 from the Heli); the clone takes Black 4776 (dist 664.5, also carried, aim at its
+  pre-move (27.29, 4.89), 44.3 away; range 42, so in only by range + radius, P-OFFTRACKRANGE). The off-track pick is the
+  first valid one in the grid walk from the shooter, where 6234 (nearer) should come before 4776, so check whether the
+  clone's 6234 is off_track / passes the filters at that frame (DBGHR HRF prints only 4776). TRIED: off-track range
+  without the radius for wind bloons: no change here.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
