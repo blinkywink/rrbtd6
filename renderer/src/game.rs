@@ -16808,6 +16808,11 @@ impl Game {
 
     /// What using ability `a` of tower `t` does (its cooldown is the caller's business).
     fn use_ability(&mut self, t: usize, a: &crate::data::Ability) {
+        // AbilityModel.livesCost comes off the lives as it goes on (recording ezili_l10_r40 rt 400,
+        // Sacrificial Totem: 1000000 -> 999990).
+        if a.lives_cost > 0.0 && !env_flag!("RRBTD6_NO_LIVESCOST") {
+            self.lives -= a.lives_cost;
+        }
         self.use_ability_effects(t, a);
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {

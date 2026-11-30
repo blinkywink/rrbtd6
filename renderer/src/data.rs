@@ -2862,6 +2862,9 @@ pub struct Eat {
 /// AbilityModel: a button that, off cooldown, turns on extra attacks and / or a rate boost.
 #[derive(Deserialize, Clone)]
 pub struct Ability {
+    /// AbilityModel.livesCost: lives the activation takes (Sacrificial Totem 10).
+    #[serde(default)]
+    pub lives_cost: f64,
     /// ToggleEffectWhileAbilityActiveModel: (effect while active, effect otherwise), display only.
     #[serde(default)]
     pub toggle_fx: Option<(Option<String>, Option<String>)>,

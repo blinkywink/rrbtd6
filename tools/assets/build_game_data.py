@@ -2368,6 +2368,8 @@ def main():
                    # activateOnPreLeak (Bomb Blitz), maxActivationsPerRound, resetCooldownOnTierUpgrade.
                    "pre_leak": bool(bf.get("activateOnPreLeak")), "on_lives_lost": bool(bf.get("activateOnLivesLost")), "per_round": bf.get("maxActivationsPerRound", 0),
                    "full_start": bool(bf.get("resetCooldownOnTierUpgrade")),
+                   # AbilityModel.livesCost (Sacrificial Totem: 10; recording ezili_l10_r40 rt 400).
+                   "lives_cost": bf.get("livesCost", 0) or 0,
                    # DetectCamoOnAbilityModel (Monkey Knowledge's GrantCamoDetectForAbility):
                    # lifespanFrames of camo detection on the tower and its sub-towers per activation.
                    # EmergencyUnlockModel (Monkey Knowledge's Dartling ability): [swivelSpeedMultiplier,

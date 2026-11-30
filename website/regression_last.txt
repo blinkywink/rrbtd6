@@ -30,6 +30,7 @@
 == hero_open: 1/1 match
 == ice: 26/26 match
 == jones: 3/3 match
+== lives: 33/33 match
 == logs: 3/3 match
 == maps: 82/82 match
 == maptowers: 95/96 match
