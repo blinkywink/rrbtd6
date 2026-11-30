@@ -2754,7 +2754,8 @@ def main():
                         "ActivateProjectileSpeedSupportZoneModel": "speed",
                         "ActivateDamageBypassSupportZoneModel": "immune",
                         "ActivateRicochetSupportZoneModel": "ricochet",
-                        "ActivateTowerDamageSupportZoneModel": "damage"}.get(x["type"])
+                        "ActivateTowerDamageSupportZoneModel": "damage",
+                        "ActivateDamageModifierSupportZoneModel": "tag_damage"}.get(x["type"])
                 if kind:
                     mult, add = 0.0, 0.0
                     if x["type"] == "ActivateRateSupportZoneModel":
@@ -2780,6 +2781,13 @@ def main():
                         add = float(0xFFFF & ~bypass)
                     if kind == "damage":
                         add = xf.get("damageIncrease", 0.0)
+                    # ActivateDamageModifierSupportZoneModel: its DamageModifierForTagModel on every
+                    # tower it buffs (Grand Sabotage: +2 vs Moabs; recording ninja_050 rt 142, a
+                    # shuriken takes 3 off a MOAB).
+                    zone_tag_mod = None
+                    zdmm = deref(xf.get("damageModifierModel")) if kind == "tag_damage" else None
+                    if zdmm and zdmm["type"] == "DamageModifierForTagModel":
+                        zone_tag_mod = tag_mod(zdmm)
                     sets, bases, area_types = [], [], []
                     for flt in items(xf.get("filters")):
                         if flt and flt["type"] == "FilterInSetModel":
@@ -2806,7 +2814,7 @@ def main():
                     # ThundersDecreeAbilityOnTowers; visual).
                     zdm = deref(xf.get("displayModel"))
                     zone_fx = prefab_name(zdm["f"].get("display")) if zdm else None
-                    out["supports"].append({"kind": kind, "mult": mult, "add": add, "retarget": ric, "display": zone_fx,
+                    out["supports"].append({"kind": kind, "mult": mult, "add": add, "retarget": ric, "display": zone_fx, "tag_mod": zone_tag_mod,
                                             "id": xf.get("mutatorId") or x["type"], "global": glob,
                                             "radius": None if glob or use_tower else rng,
                                             "self": x["type"] != "CallToArmsModel" and bool(xf.get("canEffectThisTower", xf.get("canAffectThisTower", True))),

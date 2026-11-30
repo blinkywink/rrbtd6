@@ -976,6 +976,10 @@ pub struct Support {
     /// The ricochet zone's RetargetOnContactModel (kind "ricochet").
     #[serde(default)]
     pub retarget: Option<Retarget>,
+    /// ActivateDamageModifierSupportZoneModel's DamageModifierForTagModel (kind "tag_damage": Grand
+    /// Sabotage's +2 vs Moabs on every Ninja).
+    #[serde(default)]
+    pub tag_mod: Option<TagMod>,
     pub mult: f32,
     pub add: f32,
     pub id: String,

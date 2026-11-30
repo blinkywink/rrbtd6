@@ -19403,6 +19403,10 @@ impl Game {
                         "ability_cd" => b.ability_cd_mult += (sp.mult - 1.0) * k,
                         "unfilter" => b.unfilter = true,
                         "damage" => b.damage_add += sp.add * k,
+                        // ActivateDamageModifierSupportZoneModel: its DamageModifierForTagModel on the
+                        // tower's projectiles while it runs (Grand Sabotage +2 vs Moabs; recording
+                        // ninja_050 rt 142, a shuriken takes a MOAB 198 -> 195).
+                        "tag_damage" => b.tag_mods.extend(sp.tag_mod.iter().cloned()),
                         // SubCommanderSupport (VERIFIED-DISASM @0x180d910d0): +pierceIncrease on every
                         // ProjectileModel of the tower, its sub-projectiles too (recording sub_005:
                         // Airburst's splits at 9).
