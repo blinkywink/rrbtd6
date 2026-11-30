@@ -4522,14 +4522,19 @@ pub struct Game {
     type_bonus: Shared<HashMap<String, crate::data::TypeBonus>>,
     /// Monkey Knowledge's ComeOnEverybody (rateMultiplier, discountMultiplier).
     come_on_everybody: Option<(f32, f32)>,
+    /// GameModel.towerTierRestrictions from knowledge (Master Double Cross's
+    /// TierFiveCountModModel, VERIFIED-DECOMP Mutate @0x1812b1eb0): (towerBaseId, path, tier,
+    /// maxCountAdditive), each the more of that tier a player may have beyond the one.
+    tier_extra: Vec<(String, usize, u8, u32)>,
     /// Powers used between frames, applied at the start of the next step (UnityToSimulation
     /// .ActivatePower queues them for the simulation; HYPOTHESIS P-POWERQUEUE).
     /// The last field: the co-op player who used it (they act, and own what it makes).
     pub queued_powers: Vec<(String, serde_json::Value, [f32; 2], Option<u8>)>,
     /// HeroXpInjectionModModel: (levels, amount).
     mk_hero_injection: Option<(u8, f32)>,
-    /// Whether a hero has had it (once a game).
-    pub hero_injected: bool,
+    /// The players whose hero has had it (bit = slot; once a game each: the game keeps the owners
+    /// it raised a hero for, HeroXpInjection.OnTowerCreated checks the new hero's Tower.owner).
+    pub hero_injected: u8,
     /// HeroXPBonusModModel's percentMultiplier.
     hero_xp_bonus: Option<f32>,
     /// TowerInventory.towerDiscounts from Monkey Knowledge's SimTowerDiscountModModels: (base ids,
@@ -5123,6 +5128,10 @@ pub struct Game {
     /// Co-op: each player's TowerInventory free towers (Simulation.GetTowerInventory(owner));
     /// `free_towers` holds the acting (or shown) player's while an action runs.
     pub(crate) coop_free: [Vec<(String, i32)>; 4],
+    /// Each co-op player's first-buy discounts (their TowerInventory.towerDiscounts: each player's
+    /// inventory is stocked with its own, Simulation.StockStandardTowerInventory @0x180b500d0 ->
+    /// AddTowerDiscount), swapped into `sim_discounts` while that player acts, as `coop_free`.
+    pub(crate) coop_discounts: [Vec<(Vec<String>, bool, f32, f32, i32)>; 4],
     /// Co-op: the division's placement areas (None: Free For All).
     pub(crate) coop_areas: Option<coop_areas::CoopAreas>,
     /// Co-op: who bought each Geraldo item on a tower ((tower id, item) -> player), for its level.
@@ -7722,11 +7731,14 @@ impl Game {
             queued_powers: Vec::new(),
             mk_hero_injection: d.mk_sim.iter().find(|x| x["type"] == "HeroXpInjectionModModel")
                 .map(|x| (x["levels"].as_i64().unwrap_or(0) as u8, x["amount"].as_f64().unwrap_or(0.0) as f32)),
-            hero_injected: false,
+            hero_injected: 0,
             hero_xp_bonus: d.mk_sim.iter().find(|x| x["type"] == "HeroXPBonusModModel")
                 .and_then(|x| x["percentMultiplier"].as_f64()).map(|m| m as f32),
             come_on_everybody: d.mk_sim.iter().find(|x| x["type"] == "ComeOnEverybodyModModel")
                 .map(|x| (x["rateMultiplier"].as_f64().unwrap_or(1.0) as f32, x["discountMultiplier"].as_f64().unwrap_or(0.0) as f32)),
+            tier_extra: d.mk_sim.iter().filter(|x| x["type"] == "TierFiveCountModModel")
+                .filter_map(|x| Some((x["towerBaseId"].as_str()?.to_string(), x["path"].as_u64()? as usize, x["tier"].as_u64()? as u8, x["maxCountAdditive"].as_u64().unwrap_or(0) as u32)))
+                .collect(),
             mutator_data: (d.bloon_mutator_data.clone()).into(),
             ggrid: GameGrid::default(),
             grid_rank: {
@@ -8057,6 +8069,7 @@ impl Game {
             coop_stats: [SessionStats::default(); 4],
             coop_view: None,
             coop_free: Default::default(),
+            coop_discounts: Default::default(),
             coop_areas: None,
             item_buyers: std::collections::BTreeMap::new(),
             removed: Vec::new(),
@@ -10823,7 +10836,11 @@ impl Game {
         if !primary_def {
             return 0.0;
         }
+        // (GetDiscount @0x180e6c2d0: only the buyer's Primary towers, Tower.owner equal; in co-op
+        // the acting player, or the one the HUD shows.)
+        let buyer = self.coop_wallets.as_ref().and_then(|w| w.actor).or(self.coop_view);
         let ok = (0..self.towers.len()).filter(|&o| self.towers[o].sub.is_none() && self.tier(o).is_some_and(|x| x.set & 1 != 0))
+            .filter(|&o| self.coop_wallets.is_none() || self.cash_owner(self.towers[o].id) == buyer)
             .all(|o| { let m = *self.towers[o].tiers.iter().max().unwrap_or(&0); m == 3 || m == 4 });
         if ok { dm } else { 0.0 }
     }
@@ -11224,9 +11241,11 @@ impl Game {
             // HeroXpInjection.OnTowerCreated (Monkey Knowledge's EmpoweredHeroes, VERIFIED-DECOMP
             // @0x180e71a90): the player's first hero placed goes straight up `levels` levels
             // (Hero.UpgradeToLevel), plus `amount` xp.
-            if !self.hero_injected {
+            // (Per player in co-op: the placing player.)
+            let owner = 1u8 << (self.coop_wallets.as_ref().and_then(|w| w.actor).unwrap_or(0) & 7);
+            if self.hero_injected & owner == 0 {
                 if let Some(x) = self.mk_sim_hero_injection() {
-                    self.hero_injected = true;
+                    self.hero_injected |= owner;
                     let max = self.hero_def(def).map_or(20, |h| h.levels.iter().map(|l| l.level).max().unwrap_or(20));
                     self.towers[t].tiers[0] = (1 + x.0).min(max);
                     self.towers[t].xp += x.1;
@@ -17795,8 +17814,15 @@ impl Game {
         // TowerManager.IsTowerPathTierLocked (VERIFIED-DECOMP @0x180c2c9f0) asks the buyer's own
         // TowerInventory (Simulation.GetTowerInventory(inputId)), whose CreatedTower (@0x180fa9740)
         // counts towerTierCounts per inventory: in co-op each player may have one.
-        if next[path] == 5 && self.towers.iter().any(|o| o.def == tw.def && o.tiers[path] == 5 && self.same_player(o.id, tw.id)) {
-            return None;
+        // Master Double Cross: a TowerTierRestrictionModel for (baseId, path, 5) raises that count
+        // by its maxCountAdditive (one Crossbow Master more).
+        if next[path] == 5 {
+            let base = &self.tower_defs[tw.def].0;
+            let allowed = 1 + self.tier_extra.iter().filter(|(b, p, t, _)| b == base && *p == path && *t == 5).map(|x| x.3).sum::<u32>();
+            let have = self.towers.iter().filter(|o| o.def == tw.def && o.tiers[path] == 5 && self.same_player(o.id, tw.id)).count() as u32;
+            if have >= allowed {
+                return None;
+            }
         }
         if let Some(h) = &tt.hero {
             // Buying a level: Hero.GetCostToLevelUp (VERIFIED-DISASM @0xd47da0):
@@ -19138,11 +19164,13 @@ impl Game {
                         }
                     }
                 }
-                // ComeOnEverybody (Monkey Knowledge; ComeOnEverybody.CheckBuffs, VERIFIED-DECOMP): a
-                // Primary tower's rate x rateMultiplier while every Primary tower is below tier 3.
+                // ComeOnEverybody (Monkey Knowledge; ComeOnEverybody.CheckBuffs, VERIFIED-DECOMP
+                // @0x180e6bee0): a Primary tower's rate x rateMultiplier while every Primary tower of
+                // its owner (Tower.owner equal: per player in co-op) is below tier 3.
                 if let Some((rm, _)) = self.come_on_everybody {
+                    let id = self.towers[t].id;
                     let primary = |o: usize| self.towers[o].sub.is_none() && self.tier(o).is_some_and(|x| x.set & 1 != 0);
-                    if primary(t) && (0..self.towers.len()).filter(|&o| primary(o)).all(|o| self.towers[o].tiers.iter().all(|&x| x < 3)) {
+                    if primary(t) && (0..self.towers.len()).filter(|&o| primary(o) && self.same_player(self.towers[o].id, id)).all(|o| self.towers[o].tiers.iter().all(|&x| x < 3)) {
                         b.rate_mult *= rm;
                     }
                 }
@@ -33819,6 +33847,89 @@ mod sim_profile {
 #[cfg(test)]
 mod tests {
     use super::tests_support::*;
+    /// Game-level Monkey Knowledge in co-op, per player as the game stocks each player's own
+    /// inventory (Simulation.StockStandardTowerInventory @0x180b500d0: AddFreeTowers,
+    /// AddTowerDiscount) and keys these on Tower.owner: a free Dart Monkey and a first-buy discount
+    /// each, Empowered Heroes (HeroXpInjection: the owners it raised a hero for) on each player's
+    /// first hero, ComeOnEverybody's buff by the owner's own Primary towers.
+    #[test]
+    fn coop_game_level_knowledge_is_per_player() {
+        use crate::coop_game::Replica;
+        use rrbtd6_coop::{Action, Frame, Input};
+        let mut g = game();
+        g.freeplay_seed = 1234567;
+        g.free_towers = vec![("DartMonkey".into(), 1)];
+        g.sim_discounts = vec![(vec!["TackShooter".into()], false, 0.5, 0.0, 1)];
+        g.mk_hero_injection = Some((2, 0.0));
+        g.come_on_everybody = Some((0.5, 0.0));
+        let mut r = Replica::new(vec![0, 1]).unwrap();
+        r.heroes = [Some("Quincy".into()), Some("Quincy".into()), None, None];
+        r.prepare(&mut g).unwrap();
+        if let Some(w) = g.coop_wallets.as_mut() {
+            w.balances = [1e6; 4];
+        }
+        let (mut frame, mut seq) = (0u64, [0u64; 2]);
+        let mut act = |g: &mut Game, slot: u8, a: Action| {
+            frame += 1;
+            seq[slot as usize] += 1;
+            r.apply(g, &Frame { number: frame, actions: vec![Input { slot, sequence: seq[slot as usize], action: a }] }).unwrap()[0]
+        };
+        let spot = |g: &Game, kind: &str, d: f32| {
+            let def = g.tower_defs.iter().position(|(n, _)| n == kind).unwrap();
+            (0..40).map(|k| g.track.pos((d + 25.0 * k as f32) % g.track.length()))
+                .flat_map(|c| [24.0f32, 34.0, 44.0, 60.0].into_iter().flat_map(move |r| (0..24).map(move |k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; [c[0] + r * a.cos(), c[1] + r * a.sin()] })))
+                .find(|&p| g.can_place(def, p)).unwrap()
+        };
+        let bal = |g: &Game, s: usize| g.coop_wallets.as_ref().unwrap().balances[s];
+        let mut paid = |g: &mut Game, slot: u8, kind: &str, d: f32| {
+            let at = spot(g, kind, d);
+            let b = bal(g, slot as usize);
+            assert!(act(g, slot, Action::Place { kind: kind.into(), at }), "{kind} for {slot}");
+            b - bal(g, slot as usize)
+        };
+        // A free Dart Monkey each; the second costs.
+        assert_eq!(paid(&mut g, 0, "DartMonkey", 100.0), 0.0);
+        assert_eq!(paid(&mut g, 1, "DartMonkey", 160.0), 0.0);
+        assert!(paid(&mut g, 0, "DartMonkey", 220.0) > 0.0);
+        // A first-buy Tack Shooter discount each.
+        let full = {
+            let t0 = paid(&mut g, 0, "TackShooter", 280.0);
+            let t1 = paid(&mut g, 1, "TackShooter", 340.0);
+            let t2 = paid(&mut g, 0, "TackShooter", 400.0);
+            assert_eq!(t0, t1, "both players' first Tack is discounted");
+            assert!(t0 < t2, "the second isn't: {t0} {t2}");
+            t2
+        };
+        assert!(full > 0.0);
+        // Each player's first hero starts raised.
+        paid(&mut g, 0, "Quincy", 460.0);
+        paid(&mut g, 1, "Quincy", 520.0);
+        let levels: Vec<u8> = g.towers.iter().filter(|t| g.hero_def(t.def).is_some()).map(|t| t.tiers[0]).collect();
+        assert_eq!(levels, vec![3, 3], "Empowered Heroes on both players' heroes");
+    }
+
+    /// Master Double Cross (TierFiveCountModModel: + maxCountAdditive on DartMonkey path 3 tier
+    /// 5): two Crossbow Masters, not a third; without it, one.
+    #[test]
+    fn master_double_cross_allows_a_second_crossbow_master() {
+        for (extra, allowed) in [(None, 1), (Some(1u32), 2)] {
+            let mut g = game();
+            g.cash = 1e7;
+            if let Some(a) = extra {
+                g.tier_extra = vec![("DartMonkey".into(), 2, 5, a)];
+            }
+            let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+            let mut made = 0;
+            for k in 0..3 {
+                let t = place_near(&mut g, dart, 180.0 + 150.0 * k as f32);
+                g.towers[t].tiers = [0, 0, 4];
+                if g.upgrade(t, 2) {
+                    made += 1;
+                }
+            }
+            assert_eq!(made, allowed, "Crossbow Masters with maxCountAdditive {extra:?}");
+        }
+    }
 
     /// Late-game sim load, headless: ~20 tier-5 towers along the track and a flood of Ceramics
     /// (4 a frame up to `RRBTD6_BENCH_BLOONS`, default 6000). Prints the average and worst

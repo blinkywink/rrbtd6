@@ -60,8 +60,29 @@ Handler pets, Trophy Store emotes and Named Monkey names.
   `match_knowledge` (every player's, once, sorted) and the loader waits for game_mk built from that
   set (main.rs `knowledge_json_wait`, build_mk.py) so every client starts from the same models; a
   client that can't build it starts on the base models and the initial-state check stops the match.
-  CHIMPS keeps knowledge off as single player does (INFERRED for co-op). Not yet: Master Double
-  Cross itself (TierFiveCountModModel isn't ported, single player either).
+  No knowledge at all (co-op's merge included) when the selected mode is "Clicks" (CHIMPS), the
+  game type is FeaturedMap (15), or a daily challenge turns it off (DailyChallengeModel.PreApplyDC's
+  out flag): those three checks come before the co-op branch (VERIFIED-DISASM, the mode literal
+  resolved by tools/il2cpp/literal.py 0x184f5eea8).
+  How each kind acts in co-op (the shared GameModel holds everyone's; per-player state is keyed
+  as the game keys it):
+  - Tower / bloon / power model mutators (most items): on everyone's towers alike (one model).
+  - Free towers (FreeTowerModModel: Bonus Monkey...) and first-buy discounts
+    (SimTowerDiscountModModel): each player's own, with their own charges.
+    `Simulation.StockStandardTowerInventory` (@0x180b500d0) stocks every player's inventory
+    (AddFreeTowers, AddTowerDiscount). Clone: `coop_free` / `coop_discounts`, seeded for each
+    player by `coop_init_cash`.
+  - Tier-5 limits (Master Double Cross's TierFiveCountModModel: towerTierRestrictions, per
+    inventory via SetTowerTierRestrictions): 1 + maxCountAdditive per player.
+  - Empowered Heroes (HeroXpInjection.OnTowerCreated @0x180e71a90: it keeps the owners it raised a
+    hero for): each player's first hero. Clone: `hero_injected` bitmask by the placing player.
+  - ComeOnEverybody (CheckBuffs @0x180e6bee0 / GetDiscount @0x180e6c2d0 compare Tower.owner):
+    the buff and the discount look at the owner's / buyer's own Primary towers only.
+  - Match-wide: starting cash (every wallet starts from it), Mana Shield (the shared lives),
+    PreGamePrep (its spikes once), CrossTheStreams (any two Dartlings: no owner check),
+    HeroXPBonus (every hero placed counts), Healthy Bananas (farm lives into the shared lives).
+  - ParagonOfPower isn't applied (P-POPOFF; it compares owners, to do with it).
+  - Profile-side (Monkey Money earned, the Monkey Money knowledge): each player's own profile.
 - **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
   player's towers use their own Trophy Store items; another player's towers get that player's
   items applied. Here: each player's profile carries their enabled tower items

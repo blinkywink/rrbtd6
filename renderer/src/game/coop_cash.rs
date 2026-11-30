@@ -3,7 +3,12 @@ use super::*;
 use rrbtd6_coop::economy::Wallets;
 impl Game{
     pub(crate) fn coop_init_cash(&mut self,players:Vec<u8>)->Result<(),String>{
-        if self.coop_wallets.is_none(){self.coop_wallets=Some(Wallets::new(self.cash as f32,players)?);self.coop_restore_cash();}Ok(())
+        if self.coop_wallets.is_none(){
+            // Every player's inventory stocked alike (StockStandardTowerInventory runs for each):
+            // the knowledge's free towers and first-buy discounts, each player their own.
+            for &p in &players{self.coop_free[p as usize%4]=self.free_towers.clone();self.coop_discounts[p as usize%4]=self.sim_discounts.clone();}
+            self.coop_wallets=Some(Wallets::new(self.cash as f32,players)?);self.coop_restore_cash();
+        }Ok(())
     }
     pub(super) fn coop_save_actor(&mut self){
         if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor{let i=s as usize;w.balances[i]=self.cash;w.debts[i]=self.debt;w.repayment[i]=self.debt_rate;}}
@@ -14,13 +19,13 @@ impl Game{
             else{self.cash=w.total();self.debt=w.debt();self.debt_rate=0.0;}
         }
     }
-    pub(crate) fn coop_project_cash(&mut self,slot:u8){self.coop_view=Some(slot);if let Some(w)=&self.coop_wallets{self.cash=w.balances[slot as usize];self.free_towers=self.coop_free[slot as usize%4].clone();}}
+    pub(crate) fn coop_project_cash(&mut self,slot:u8){self.coop_view=Some(slot);if let Some(w)=&self.coop_wallets{self.cash=w.balances[slot as usize];self.free_towers=self.coop_free[slot as usize%4].clone();self.sim_discounts=self.coop_discounts[slot as usize%4].clone();}}
     pub(crate) fn coop_actor(&mut self,slot:u8){
-        if let Some(w)=&mut self.coop_wallets{w.actor=Some(slot);self.free_towers=self.coop_free[slot as usize%4].clone();}self.coop_restore_cash();
+        if let Some(w)=&mut self.coop_wallets{w.actor=Some(slot);self.free_towers=self.coop_free[slot as usize%4].clone();self.sim_discounts=self.coop_discounts[slot as usize%4].clone();}self.coop_restore_cash();
     }
     pub(crate) fn coop_end_actor(&mut self){
         self.coop_save_actor();
-        if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor.take(){self.coop_free[s as usize%4]=std::mem::take(&mut self.free_towers);}}
+        if let Some(w)=&mut self.coop_wallets{if let Some(s)=w.actor.take(){self.coop_free[s as usize%4]=std::mem::take(&mut self.free_towers);self.coop_discounts[s as usize%4]=std::mem::take(&mut self.sim_discounts);}}
         self.coop_restore_cash();
     }
     pub(super) fn cash_owner(&self,id:u64)->Option<u8>{
