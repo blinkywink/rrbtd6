@@ -3344,7 +3344,11 @@ off-track ones after the segments' targets (P-OFFTRACKRANGE: within range + radi
 P-OFFTRACKORDER: newest factory object first). (The wind_seg filing above now only matters for
 seek / closest, which skip carried bloons anyway.)
 
-### OPEN map_geared_spike_204_mk (pending/mk_maptowers; not a platform split: the PC gives the same)
+### FIXED map_geared_spike_204_mk (0.714, HYPOTHESIS P-THROWCACHEPOS; not a platform split)
+- At a gear turn's end (logic_throw_cache) the supplier's centre is the tower's spot now (its stored args.0 was
+  from the last on-the-move pick, rt 1096, 18 units back: 3 points instead of 8), and GeneratePoints runs at once
+  as well as at the next Process (the game's two 8-point shuffles, 1158 and 1159). MATCH; full Mac set +1, no
+  losses. RRBTD6_NO_THROWCACHEPOS. The analysis that led there:
 - Spike 290 thrown at 1198 lands elsewhere because the synced stream is shifted, not because of the aim maths. The
   game's TrackTargetSupplier shuffles (R r lines) come at 1070 (Next(1)), 1095 (3), 1099 (3), 1158 (8 x Next(8)) and
   1159 (8 more). The clone (RNG log; its round_clock labels run one later) shuffles 1, 3, 3 at 1071 / 1096 / 1100,

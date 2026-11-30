@@ -451,10 +451,33 @@ impl Game {
             .collect();
         for t in on {
             self.towers[t].on_the_move = false;
+            // HYPOTHESIS P-THROWCACHEPOS: GeneratePoints measures from where the tower is now; the
+            // supplier's stored centre (`args.0`, from its last pick) is stale after the gear has
+            // carried the tower (recording map_geared_spike_204_mk rt 1158: 8 points from
+            // (-86.7, -27.3), not 3 from the rt-1096 spot; its on-the-move picks between turns were
+            // all under 8). RRBTD6_NO_THROWCACHEPOS.
+            let here = self.towers[t].pos;
+            let keep = env_flag!("RRBTD6_NO_THROWCACHEPOS");
             for set in self.towers[t].track_sets.iter_mut() {
+                if !keep {
+                    set.args.0 = here;
+                }
                 set.sig = 0;
                 if let Some(sp) = set.supply.as_mut() {
                     sp.2 = [9; 3];
+                }
+            }
+            // (And GeneratePoints runs at once, in that frame, as well as at the next Process: the
+            // game's two 8-point shuffles at 1158 and 1159.)
+            if !keep {
+                for k in 0..self.towers[t].track_sets.len() {
+                    if self.towers[t].track_sets[k].supply.is_some() {
+                        self.track_supply_refresh_one(t, k);
+                        self.towers[t].track_sets[k].sig = 0;
+                        if let Some(sp) = self.towers[t].track_sets[k].supply.as_mut() {
+                            sp.2 = [9; 3];
+                        }
+                    }
                 }
             }
         }
