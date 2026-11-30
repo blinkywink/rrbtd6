@@ -204,10 +204,17 @@ impl Game {
                 _ => false,
             },
             // BottleHotSauceBehavior: a fire-breathing creature orbits the tower for 5 rounds
-            // (pops credited to it). HYPOTHESIS P-SAUCE: one sauce per tower at a time.
+            // (pops credited to it). CheckLocation (VERIFIED-DECOMP @0x180f92d00): not a tower
+            // already mutated by "BottleHotSauce" (one sauce at a time), not Paragon-based, and
+            // BottleHotSauceBehaviorModel.IsTowerModelValid (VERIFIED-DISASM @0x181117b70):
+            // TechBot / GenieBottle yes; a Paragon, a Beast Handler pet, DungeonStatue,
+            // Spirit-Tower, TranceTotem no (pets and the Spirit are sub-towers here); else
+            // without one behaviour type (unresolved; STAND-IN: any other tower).
             "sauce" => match (self.tower_at(p), self.for_level(&it.towers)) {
                 (Some(t), Some(spec))
                     if self.towers[t].sub.is_none()
+                        && !self.paragon_rooted(t)
+                        && !matches!(self.tower_defs[self.towers[t].def].0.as_str(), "DungeonStatue" | "TranceTotem")
                         && !self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == self.towers[t].id && s.spec.name == spec.name)) =>
                 {
                     let (pos, id) = (self.towers[t].pos, self.towers[t].id);

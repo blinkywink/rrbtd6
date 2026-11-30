@@ -46,7 +46,7 @@ impl Game {
         }
         let track = behaviors.as_array().into_iter().flatten()
             .any(|b| matches!(b["type"].as_str(), Some("RoadSpikesModel" | "GlueTrapModel" | "MoabMineModel" | "CamoTrapModel")));
-        !track || self.track_within(at, 5.0)
+        !track || self.track_power_spot(at)
     }
 
     /// UnityToSimulation.ActivatePower: the Power waits for the next step and acts at its start
@@ -70,12 +70,9 @@ impl Game {
         if !Self::power_supported(behaviors) {
             return false;
         }
-        // TrackPower.CheckLocation (@0x180f43250): a track Power needs a path segment within 5 of the
-        // spot (PathManager.GetPathSegmentsInRange). HYPOTHESIS P-TRACKPOWERRANGE: as the clone's
-        // track_within (the distance to the path line).
         let track = behaviors.as_array().into_iter().flatten()
             .any(|b| matches!(b["type"].as_str(), Some("RoadSpikesModel" | "GlueTrapModel" | "MoabMineModel" | "CamoTrapModel")));
-        if track && !self.track_within(at, 5.0) {
+        if track && !self.track_power_spot(at) {
             return false;
         }
         for b in behaviors.as_array().into_iter().flatten() {
@@ -128,6 +125,28 @@ impl Game {
         for id in ids {
             self.mod_damage_bloon(id, None, amount as i32);
         }
+    }
+
+    /// TrackPower.CheckLocation (VERIFIED-DECOMP @0x180f43250): PathManager.GetPathSegmentsInRange
+    /// (@0x180f6ba10, radius 5.0 from .rdata 0x183e4fd48, its 4th argument true) finds a segment:
+    /// every path but a hidden inactive one, each segment that Path.IsSegmentInRange
+    /// (@0x180f6fa50) passes: canTargetSegment, not bloonsInvulnerable (nor both invulnerable
+    /// flags), and its `point` closer than the radius (DistanceSquared < r^2: the segment's
+    /// point, not the line between points). Inactive paths' segments (`idle_segs`) carry no
+    /// invulnerable flags here (none on the maps that have them).
+    pub(super) fn track_power_spot(&self, c: [f32; 2]) -> bool {
+        let r2 = 5.0f32 * 5.0;
+        let near = |p: &[f32; 2]| { let (dx, dy) = (p[0] - c[0], p[1] - c[1]); dx * dx + dy * dy < r2 };
+        for (pi, segs) in self.track_segs.iter().enumerate() {
+            for (k, p) in segs.iter().enumerate() {
+                let ok = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(true);
+                let inv = self.track_seg_inv.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(0);
+                if ok && inv & 1 == 0 && near(p) {
+                    return true;
+                }
+            }
+        }
+        self.idle_segs.iter().any(|(_, segs, ok)| segs.iter().enumerate().any(|(k, p)| ok.get(k).copied().unwrap_or(true) && near(p)))
     }
 
     /// MonkeyBoost.Activate (@0x180f34c60): every tower gets the MonkeyBoost mutator, sub-towers
@@ -266,6 +285,19 @@ mod tests {
         assert!(g.use_power("RoadSpikes", &spikes, on));
         assert_eq!(g.projectiles.len(), n + 1);
         assert_eq!(g.projectiles.last().unwrap().pierce, 20.0);
+        // The segment's point, not the line (Path.IsSegmentInRange): 4.5 off the track beside a
+        // segment's point is in; 4.5 off halfway between two points (~5.7 from each) is out.
+        let off = |d: f32| {
+            let (a, b) = (g.track.pos(d - 0.5), g.track.pos(d + 0.5));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = (dx * dx + dy * dy).sqrt();
+            let c = g.track.pos(d);
+            [c[0] - dy / l * 4.5, c[1] + dx / l * 4.5]
+        };
+        let (beside, between) = (off(7.0 * 29.0 + 3.5), off(7.0 * 29.0 + 7.0));
+        assert!(g.track_within(between, 5.0), "the line is within 5 there");
+        assert!(g.power_ok("RoadSpikes", &spikes, beside));
+        assert!(!g.power_ok("RoadSpikes", &spikes, between));
     }
 
     /// Dart Time: bloons at 0.3 speed and towers' rate x 1 / 0.7 for 600 frames, new bloons too.
