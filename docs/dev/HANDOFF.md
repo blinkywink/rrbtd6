@@ -785,6 +785,12 @@ TOWERS.md has the longer per-tower notes.
   (Raw model: AttackModel_Grapple1_ (object 210181) has its TargetGrapplableModel as the attack's targetProvider,
   hooks 1, zomgHooksRequired 2, badHooksRequired 9999999; the export's ability path looks in behaviors.)
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
+- MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
+  1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
+  the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
+  spot after 1109 is moved back 232.8 -> 157.5 at 1403 (-105.35, -22.69); the clone's is at (-63.07, -6.71) (its
+  trident 1879 hits 890 / 1109 / 1738 as the game's). combo3_engineer_sniper_mk rt 1760, combo3_druid_spike_mk rt
+  1590: one projectile 0.5-0.9 off, not looked at.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
   non-knowledge churchill recordings match, so look at what knowledge adds to his attacks' order.
