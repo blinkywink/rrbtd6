@@ -425,6 +425,12 @@ TOWERS.md has the longer per-tower notes.
   along its path (its 0.9375 a frame x 10); blons' Yellow is held (still), and the turn is 13.4 deg off
   too. Next: the Macaque's RotateToTarget / turret model for an alternate (a lead along the path by the
   projectile's travel time? the target's PathMovement prediction?), from the decomp.
+  SOLVED the angle (2026-11-29): the rotation is atan2(dx, dy) from the tower's spot raised by 5.8 in y (10 /
+  tan 60 = DISPLAY_TOWER_HEIGHT's lift, aim_origin_y): blons -107.98 vs -108.04, dark dungeons 121.69 vs 121.75
+  (target at its spot one frame before the throw); no lead. The clone's turn-toward-target block already lifts
+  the origin, but DanD's Macaque throws don't pass through it (DBGROT never printed for tower 0), and the
+  throw-start `tw.aim = atan2(p - pos)` isn't it either (lifting it changed nothing). Next: find where the
+  morphed Macaque's alternate Stomp gets its game_rot / emission angle, and lift that origin.
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_quad_dand rt 2685, map_luminouscove_adora
