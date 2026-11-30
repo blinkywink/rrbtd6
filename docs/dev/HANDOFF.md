@@ -3383,6 +3383,12 @@ seek / closest, which skip carried bloons anyway.)
 
 ## Log (newest first; one entry per checkpoint)
 
+- 2026-11-30 (0.715, P-KCPIERCE timing): a flying Kinetic Charge's collisions are found where its own Process left it
+  and the bloons this frame, taken at the next frame's start (rosalia_l10_r40 rt 479: the start-of-step check from
+  the rt-477 spot met the MOAB 20.85 away through its circles at 478; the game's hit is at 479). Deploying or attached
+  it keeps the start-of-step check (rosalia_l11-l15, map_resort_rosalia need it). Full Mac set: rosalia_l10_r40 and
+  rosalia_l10_mk MATCH, no losses.
+
 - 2026-11-30 (0.713, HYPOTHESIS P-KCPIERCE): Rosalia's Kinetic Charge meets the CollisionChecker before its Process,
   from where the last frame left it, at every stage (deploying, no Target, attached): CollideBloon takes 1 pierce per
   bloon not yet in its collidedWith, no damage. AttachToBloon's own CollideBloon (the frame after the clone sees the
