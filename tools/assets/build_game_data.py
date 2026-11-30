@@ -4161,6 +4161,10 @@ def main():
             for b in items(pf.get("behaviors")):
                 if b and b["type"] in ("CashDropModel", "RoadSpikesModel", "GlueTrapModel", "MoabMineModel", "CamoTrapModel"):
                     res[pid] = projectile(deref(b["f"]["projectileModel"]))
+                    # A Power's crate pays its cash when it expires uncollected (recording
+                    # powers/power_cashdrop rt 1020: +2500 at age 900); the clone's `cash.power`.
+                    if b["type"] == "CashDropModel" and isinstance(res[pid].get("cash"), dict):
+                        res[pid]["cash"]["power"] = True
         return res
 
     def power_towers():

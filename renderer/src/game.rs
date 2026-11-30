@@ -4830,6 +4830,11 @@ pub struct Game {
     in_step: bool,
     /// Set while towers_phase runs one attack put off to its place in the process list.
     deferred_attack: Option<usize>,
+    /// The born stamp of each exhaust entry the collision pass's retire_projectile made, in order.
+    retire_born: Vec<u64>,
+    /// P-EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass, with their projectile's
+    /// born stamp, made in towers_phase before the first tower newer than it.
+    expire_queue: Vec<(([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32)), u64)>,
     /// instant_pass's outputs (children, sub-towers, contact spawns, exhaust spawns) for the step.
     instant_out: (Vec<u64>, Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>, Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)>, Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>),
     /// Simulation.time.elapsed: frames simulated (the factory flush runs when it is a multiple
@@ -5709,7 +5714,13 @@ macro_rules! collide_pass {
                 continue;
             } else if $s.projectiles[$p].frames_left <= 0.0 {
                 // (An uncollected pickup's cash goes with it: the Full trap's AgeModel, 5 s.)
-                $s.projectiles.remove($p);
+                // HYPOTHESIS P-POWERCRATE: a Power's Cash Drop crate pays on expiry (recording
+                // powers/power_cashdrop rt 1020: +2500 as it goes at age 900, the cursor far away;
+                // the Sniper's Supply Drop crates and bananas don't). RRBTD6_NO_POWERCRATE.
+                let pr = $s.projectiles.remove($p);
+                if pr.spec.cash.as_ref().is_some_and(|c| c.power) && !env_flag!("RRBTD6_NO_POWERCRATE") {
+                    $s.collect_projectile_cash(&pr);
+                }
                 continue;
             } else if env_flag!("RRBTD6_NO_PICKUPHIT") {
                 $p += 1;
@@ -6090,7 +6101,7 @@ macro_rules! collide_pass {
                     // 100, its cash overwritten. INFERRED: eating pays no pop cash here, so its value
                     // carries the whole RBE x rbeCashMultiplier; the game pops the bloons (their pop
                     // cash) and pays (multiplier - 1) x the eaten layers.)
-                    std::sync::Arc::make_mut(&mut pr.spec).cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0 }));
+                    std::sync::Arc::make_mut(&mut pr.spec).cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0, power: false }));
                     std::sync::Arc::make_mut(&mut pr.spec).no_hit = true;
                     // (EmitCash makes the Full trap in its place, gone after its AgeModel
                     // lifespan: recording map_geared_engineer_204_r40, full at rt 2169, gone at 2470.)
@@ -7564,6 +7575,9 @@ macro_rules! collide_pass {
         if (pr.pierce <= 0.0 && !pr.spec.keep_spent) || (pr.frames_left <= 0.0 && !later) {
             let pr = $s.projectiles.remove($p);
             let (mut ex, sub) = $s.retire_projectile(&pr);
+            for _ in 0..ex.len() {
+                $s.retire_born.push(pr.born);
+            }
             $exhausted.append(&mut ex);
             $subs.extend(sub);
         } else {
@@ -7960,6 +7974,8 @@ impl Game {
             phase: 0,
             in_step: false,
             deferred_attack: None,
+            retire_born: Vec::new(),
+            expire_queue: Vec::new(),
             instant_out: Default::default(),
             sim_elapsed: 0,
             by_name: by_name.into(),
@@ -23019,6 +23035,15 @@ impl Game {
                     self.drone_turn_move(pt);
                 }
             }
+            // (P-EXPIREORDER: the expiries of projectiles older than this tower, first.)
+            if only_temp.is_none() && !self.expire_queue.is_empty() {
+                let stamp = self.towers[t].attack_born.values().copied().min().unwrap_or(u64::MAX);
+                if self.expire_queue.iter().any(|e| e.1 < stamp) {
+                    let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.expire_queue).into_iter().partition(|e| e.1 < stamp);
+                    self.expire_queue = keep;
+                    self.spawn_exhausted(due.into_iter().map(|e| e.0).collect());
+                }
+            }
             if absorbed.contains(&self.towers[t].id) {
                 continue;
             }
@@ -33105,7 +33130,9 @@ impl Game {
         self.pickup_cursor_step();
         // The collision pass (CollisionChecker.Process), as a macro so InstantDamageEmission can run it
         // again for its own projectiles after the towers act.
+        self.retire_born.clear();
         collide_pass!(None::<&[u64]>, self, p, kids, exhausted, subs, contacts, cand, sim_now);
+        let retire_born = std::mem::take(&mut self.retire_born);
         self.proj_cursor = usize::MAX;
         self.grid_on = false;
         self.grid_cand = cand;
@@ -33120,8 +33147,22 @@ impl Game {
         // its projectiles are made then, before any tower acts, and come before that frame's
         // throws (recording boomerang_paragon_r98: a MOAB Press blast gets a lower id than the
         // paragon's pulse thrown that frame, and collides first).
-        let (now, later): (Vec<_>, Vec<_>) = exhausted.into_iter().partition(|e| e.7);
-        let mut exhausted: Vec<_> = later.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)).collect();
+        // HYPOTHESIS P-EXPIREORDER: a projectile whose lifespan runs out expires in its own Process,
+        // in the creation-ordered process list: its expire projectiles come before the shots of
+        // towers newer than it (recording mk_t5/engineermonkey_500_mk rt 3507: a Sentry Champion
+        // sentry's fuse makes ExplosionOnDestroy 8428 before a newer sentry's shot 8435, and it
+        // pops Yellow 8349 first at 3510). The rest still after the towers. RRBTD6_NO_EXPIREORDER.
+        let order_on = !env_flag!("RRBTD6_NO_EXPIREORDER") && retire_born.len() == exhausted.len();
+        let (now, later): (Vec<_>, Vec<_>) = exhausted.into_iter().zip(retire_born.into_iter().chain(std::iter::repeat(0))).partition(|e| e.0.7);
+        let mut exhausted: Vec<_> = Vec::new();
+        for ((a, b, c, d, e, f, g, _), born) in later {
+            if order_on {
+                self.expire_queue.push(((a, b, c, d, e, f, g), born));
+            } else {
+                exhausted.push((a, b, c, d, e, f, g));
+            }
+        }
+        let now: Vec<_> = now.into_iter().map(|e| e.0).collect();
         // EmitOnPop.PreDegrade emits at the pop (VERIFIED-DISASM @0x100bcd0; recording ice_520:
         // the shards are out where the bloons popped on that frame), so this pass's pops come out
         // now. INFERRED: before the pass's exhaust projectiles.
@@ -33204,6 +33245,11 @@ impl Game {
             }
         }
         self.towers_phase(None, &cd_speed, &mut early, round_clock, &mut dots, &mut emits, &zones, &shoves, &mut leak_voice);
+        if !self.expire_queue.is_empty() {
+            let mut rest: Vec<_> = std::mem::take(&mut self.expire_queue).into_iter().map(|e| e.0).collect();
+            rest.append(&mut exhausted);
+            exhausted = rest;
+        }
         // (Only the towers' targeting sees the Spawner's rotations early: the projectiles'
         // collisions read what the game's CollisionChecker, before the Spawner, does; recording
         // bucc_050_danger_r102 rt 1148.)

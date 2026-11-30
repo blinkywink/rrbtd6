@@ -3549,7 +3549,7 @@ seek / closest, which skip carried bloons anyway.)
   post-pass batch either. Note the two Explosions come from DIFFERENT Fireballs (clone uid 79 meets the map, uid 80 hits
   the Black; game 1874 / 1886). PARKED: next, log every Explosion creation in frame 238 with a backtrace
   (RRBTD6_RNG_BT-style) to find the clone path that makes 87, then order the two by their shots' process order.
-- OPEN mk_t5/engineermonkey_500_mk (state only, pierce 5 vs 4 at rt 3510): Sentry Champion. A sentry's on-destroy
+- FIXED 0.721 (P-EXPIREORDER, RRBTD6_NO_EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass wait in expire_queue and are made in towers_phase before the first tower whose oldest attack is newer than the projectile; the rest after the towers as before; no other change) mk_t5/engineermonkey_500_mk (state only, pierce 5 vs 4 at rt 3510): Sentry Champion. A sentry's on-destroy
   BeforeExplosion expires into ExplosionOnDestroy 8428 (pierce 50, at (-95.72, -3.84)) in frame 3507, made BEFORE shot
   8435 (same frame, PO order 8428 < 8435); in frame 3510 8428 kills Yellow 8349 first and 8435 meets Yellow 8443 only
   in 3511. The clone makes its blast (uid 608) AFTER the shot (uid 607), so 607 takes 8349 (clone 2113) at 3510. Cause:
@@ -3561,7 +3561,7 @@ seek / closest, which skip carried bloons anyway.)
   takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
   The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
   moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
-- OPEN powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
+- FIXED 0.721 (P-POWERCRATE, RRBTD6_NO_POWERCRATE: exporter sets cash.power on CashDropModel projectiles; the pickup-expiry branch pays them; powers 14/14, no other change) powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
   CashDrop, lifespan 15 s, PickupModel) dropped at frame 120 expires uncollected at age 900 (X expire 429 900) and the
   game pays its 2500 then; the clone removes an uncollected pickup without paying (game.rs ~5711, right for bananas:
   farm sets match under the strict compare). Cursor active far away (65.1, 104.6), not a round end. Not

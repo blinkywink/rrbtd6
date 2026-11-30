@@ -3903,6 +3903,9 @@ pub struct Cash {
     pub lives: f32,
     #[serde(default)]
     pub lives_max: f32,
+    /// A Power's crate (CashDropModel): paid when it expires uncollected (HYPOTHESIS P-POWERCRATE).
+    #[serde(default)]
+    pub power: bool,
 }
 
 /// BankModel (Monkey Bank): income is stored up to `capacity` and grows by `interest` each round.
