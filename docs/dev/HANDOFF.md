@@ -898,6 +898,12 @@ TOWERS.md has the longer per-tower notes.
   The path then matches the game's to the 0.1 (1204 (-17.981, 56.522), 1205 (-17.907, 56.843)).
   corvus_l01 2310 -> 2167 bloon frames (first 1263 -> 1324); the body still differs at 1203 (the
   game lists the old one that frame). RRBTD6_NO_SPIRITKEEP / RRBTD6_NO_SPIRITBODY2.
+  (2026-11-29) The first bloon diff (1324) is the new body's RefreshPierce (60 frames): the game's 664 refreshes at
+  1324 / 1384 / 1444 (H lines: 678 hit again with pierce 5 at 1324), the clone's at its rt 1324, one frame earlier
+  than its other hits' offset (game 1281 / 1284 / 1317 = clone 1282 / 1285 / 1318). So the new body's lastRefresh
+  (creation sim time) is one frame early in the clone: the level-up is at a round start (round time held, sim
+  time on), so look at which of the two frames the new body is made in. Tried (reverted): old body kept one more
+  frame and the body weapon ready a round-clock frame later: no change to the hits.
 
 ### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
 - The Spirit's path matches to 2223 (clone DBGSPIRIT now = block + 2). Its body's hits match too (pierce
