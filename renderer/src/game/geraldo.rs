@@ -252,7 +252,7 @@ impl Game {
                 _ => false,
             },
             "rejuv" => {
-                self.lives += self.param(i, "lives") as f64;
+                self.add_lives(self.param(i, "lives") as f64);
                 true
             }
             "cape" => match self.tower_at(p) {

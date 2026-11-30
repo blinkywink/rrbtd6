@@ -4985,6 +4985,8 @@ pub struct Game {
     pub lives: f64,
     /// The mode's starting lives (BonusLivesPerRoundModel's cap is relative to it).
     start_lives: f64,
+    /// Simulation.maxHealth when something set one (the recorder's 1e6): AddHealth stops there.
+    pub(crate) lives_max: Option<f64>,
     /// How far along its track the furthest bloon is, 0..1 (LeakDangerAttackSpeedModel).
     danger: f32,
     /// Lives were lost this frame (AbilityReduceCooldownOnLivesLostModel).
@@ -8062,6 +8064,7 @@ impl Game {
             debt_rate: 0.0,
             lives: mode.lives,
             start_lives: mode.lives,
+            lives_max: None,
             danger: 0.0,
             leaked: false,
             popped: 0,
@@ -29069,6 +29072,14 @@ impl Game {
     /// Bloon.ExecuteDamageTask's rounding (VERIFIED-DECOMP @0x180fb29a0): the integer part, plus
     /// one when a synced NextDouble is at most the fraction (any fraction above float.Epsilon
     /// draws; recording silas_l03_r20 rt 468 / 473).
+    /// Simulation.AddHealth: at most maxHealth when one is set (`lives_max`).
+    pub(crate) fn add_lives(&mut self, n: f64) {
+        self.lives = match self.lives_max {
+            Some(m) if n > 0.0 => (self.lives + n).dmin(m.dmax(self.lives)),
+            _ => self.lives + n,
+        };
+    }
+
     fn round_damage(&mut self, f: f32) -> i32 {
         let whole = f as i32;
         let frac = f - whole as f32;
@@ -33948,14 +33959,15 @@ impl Game {
             for t in 0..self.towers.len() {
                 let n = self.tier(t).map_or(0.0, |tr| tr.round_lives);
                 if n > 0.0 {
-                    self.lives += n;
+                    self.add_lives(n);
                     self.towers[t].lives_gained += n;
                 }
             }
             // BonusLivesPerRoundModel: lives back each round, up to a share above the start.
             for t in 0..self.towers.len() {
                 if let Some((n, cap)) = self.tier(t).and_then(|tr| tr.bonus_lives) {
-                    let cap = (self.start_lives * cap).floor();
+                    // (A set maximum health (the recorder's) is the cap there: set_Health.)
+                    let cap = self.lives_max.unwrap_or((self.start_lives * cap).floor());
                     if self.lives < cap {
                         let before = self.lives;
                         self.lives = (self.lives + n).dmin(cap);
@@ -33994,7 +34006,7 @@ impl Game {
                         }
                     }
                     if a.lives != 0.0 {
-                        self.lives += a.lives;
+                        self.add_lives(a.lives);
                         self.towers[t].lives_gained += a.lives;
                     }
                 }
@@ -35205,6 +35217,13 @@ mod tests {
         g.map_difficulty = map_difficulty;
         // The recorder raises the lives cap so leaks don't end the run (SimRecorder).
         g.lives = 1e6;
+        // (With MaxHealth / MaxSoftcapHealth 1e6: Simulation.AddHealth is set_Health(health + amount)
+        // (VERIFIED-DISASM @0x180b434b0), capped there: recording druid_050_mk rt 175, a lives crate at the
+        // maximum adds nothing; bananafarm_005_mk rt 1837, the farm's 15 under it go in. The starting health
+        // stays the mode's: Heart of Vengeance counts lives lost below it, druid_002 etc.)
+        if !env_flag!("RRBTD6_NO_RECLIVESMAX") {
+            g.lives_max = Some(1e6);
+        }
         // "DartMonkey-205": base tower and tiers.
         // Where the game's first W lines have the towers (in placement order), when that isn't the
         // scenario's spot: map logic moved it before the recording opened (recording
