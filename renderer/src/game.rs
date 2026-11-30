@@ -7404,6 +7404,12 @@ macro_rules! collide_pass {
             // Solver glob into the map's edge leaves its splat there).
             let pr = &$s.projectiles[$p];
             let heading = pr.vel[1].datan2(pr.vel[0]);
+            // HYPOTHESIS P-MAPNOW: CreateProjectileOnContact.CollideMap makes its projectile then, in
+            // the CollisionChecker's pass, in the shot's process-list turn, as the bloon hits' do
+            // (recording mk_t5/wizardmonkey_050_mk rt 238: Fireball 1874's map Explosion 1968 is made
+            // before Fireball 1886's at the Black, 1976). RRBTD6_NO_MAPNOW.
+            let map_now_on = !env_flag!("RRBTD6_NO_MAPNOW");
+            let mut map_now: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), f32)> = Vec::new();
             // (Not CreateProjectileOnExhaustPierce: only its Collide, on bloons, makes anything.)
             for c in pr.spec.on_contact.iter().filter(|c| !c.on_damage && !c.on_pop && c.gap == 0.0) {
                 // (Position + Direction x back x -1, game frame: Vector3Boxed.op_Multiply then
@@ -7440,7 +7446,28 @@ macro_rules! collide_pass {
                     let now = ((pr.scale_t - 1.0).dmax(0.0) / 60.0) * sps + b0;
                     cs[0] = if now <= cs[1] { now } else { cs[1] };
                 }
+                if map_now_on {
+                    map_now.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), pr.z));
+                    continue;
+                }
                 $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), None, pr.z, None));
+            }
+            for (at, heading, c, tiers, (owner, by), z) in map_now {
+                let start = $s.projectiles.len();
+                $s.emit_by = Some((owner, by));
+                $s.emit_z = z;
+                let saved = $s.emit_rot;
+                if c.rot.is_some() {
+                    $s.emit_rot = c.rot;
+                }
+                $s.emit(at, heading, &c.emission, &c.projectile, None, tiers, owner);
+                $s.emit_by = None;
+                $s.emit_rot = saved;
+                $s.emit_z = 0.0;
+                $s.contact_seek(start, None);
+                if c.pass_dir {
+                    $s.contact_dir(start, None);
+                }
             }
             // CollisionChecker.Process (VERIFIED-DISASM @0xf31590): CollideMap, then
             // RootObject.Destroy: no Expire, so no expire projectiles (recording sub_005: an
