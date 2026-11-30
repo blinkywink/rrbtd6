@@ -3399,6 +3399,12 @@ seek / closest, which skip carried bloons anyway.)
   inside tick_bloon_effects, before the move. TRIED (reverted): keeping the bloon held to the end of that frame
   (psi = now + 1): a bloon survives from rt 1153, much worse. Also patspond_psi rt 2257 / polyphemus_psi rt 2663 are
   the 0-health re-hit pierce family (handed to the co-op session).
+- OPEN etienne_l18_r80 (hero_levels, one state frame): projectile 9694 (pierce 9, z 254, heading -175 deg) hits Bfbs
+  565 and 9711 in frame 3087 in the game (565 first). The clone hits 9711 (clone 17) at 3086, from (-42.10, 54.40)
+  against its pre-move spot (-31.45, 74.1), 22.3 away, then 565 at 3087. So the clone's Bfb circles reach about 3
+  further that frame. Suspect the shared CollisionGroupData offset (mrot / kind_rot): 565 is on the corner (y -72.9,
+  turning), 9711 / 9720 straight on y -74.1. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
+  (plane) / projectile spot drifts, the known pet movement family.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
