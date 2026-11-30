@@ -882,6 +882,13 @@ pub struct Tier {
     /// loseLifeBuffDurationFrames, loseLifeBuffCooldownFrames.
     #[serde(default)]
     pub vigilante: Option<[f32; 4]>,
+    /// VigilanteTowerBehaviorModel.bloonLeakValueModifier: a leaked bloon's worth x this while the buff runs.
+    #[serde(default)]
+    pub vigilante_leak: f32,
+    /// VigilanteTowerBehaviorModel.oneHealthHighestBloon: while the buff runs, bloons up to this one's
+    /// layer leak for at most 1 life.
+    #[serde(default)]
+    pub vigilante_one_hp: Option<String>,
     /// VigilanteTowerBehaviorModel.buffDisplay (effect prefab): on the tower while it runs (display only).
     #[serde(default)]
     pub vigilante_fx: Option<String>,

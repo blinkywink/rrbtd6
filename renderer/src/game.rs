@@ -28119,6 +28119,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
             self.leaked_snap.retain(|x| x.0 == now);
             self.leaked_snap.push((now, self.bloons[i].clone()));
+            // VigilanteTowerBehavior.GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while a
+            // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
+            // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
+            let leak_kind = self.bloons[i].kind;
+            let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || self.defs[leak_kind].is_boss { false } else {
+                (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
+            };
             let b = &mut self.bloons[i];
             let tr = &self.tracks[b.path as usize];
             let _ = tr;
@@ -28127,6 +28134,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
                 // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
                 let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
+                let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
                 // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
                 // first, only what it can't hold reaches health (extraShield is never set here); with a
                 // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
@@ -28143,8 +28151,29 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 let kind = b.kind;
                 self.record_leak(kind);
                 *leak_voice = true;
-                self.vigilante_lives_lost();
-                self.lives_lost_abilities();
+                // (Simulation.OnLivesLost only when lives go: a leak the Mana Shield holds whole starts
+                // no Vigilante buff (recording desperado_004_mk rt 1185, a Zebra under the shield).)
+                if lost > 0.0 || env_flag!("RRBTD6_NO_SHIELDLIVES") {
+                    self.vigilante_lives_lost();
+                    self.lives_lost_abilities();
+                }
+            }
+            // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
+            // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
+            // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
+            // bloonLeakValueModifier x the sim cash modifier, as shared cash, once (recordings
+            // desperado_004_mk rt 1186 +190, desperado_022_mk rt 1837 +762). Not a boss (INFERRED for
+            // the TypedTagsBitmask 0x80 / 0x8000 tests).
+            if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
+                let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
+                let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
+                if let Some(m) = m.filter(|_| !self.defs[k].is_boss) {
+                    let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
+                    let v = v * self.sim_cash_modifier() as f32;
+                    if v > 0.0 {
+                        self.earn(v as f64);
+                    }
+                }
             }
             let (id, at, z) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].height);
             if let Some(w) = self.bloons[i].wl.take() {

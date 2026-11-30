@@ -3449,7 +3449,15 @@ def main():
                 "reload_prio": [[b["f"].get("targetType"), b["f"].get("multiplier", 0.0)] for b in items(f["behaviors"])
                                 if b and b["type"] == "WeaponReloadPercentageOnTargetPrioModel"],
                 "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "temple": temple,
-                "round_start_rate": round_start_rate, "vigilante": vigilante, "vigilante_fx": vigilante_fx, "bank": bank, "supports": supports,
+                "round_start_rate": round_start_rate, "vigilante": vigilante, "vigilante_fx": vigilante_fx,
+                # VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while the buff runs,
+                # a leaked bloon pays GetCashForLayers x income multiplier x bloonLeakValueModifier.
+                "vigilante_leak": next((b["f"].get("bloonLeakValueModifier", 0.0) for b in items(f["behaviors"])
+                                        if b and b["type"] == "VigilanteTowerBehaviorModel"), 0.0),
+                # GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while the buff runs, a bloon whose
+                # layerNumber is at most oneHealthHighestBloon's costs at most 1 life.
+                "vigilante_one_hp": next((b["f"].get("oneHealthHighestBloon") or None for b in items(f["behaviors"])
+                                          if b and b["type"] == "VigilanteTowerBehaviorModel"), None), "bank": bank, "supports": supports,
                 # PerRoundCashBonusTowerModel (Merchantman, Favored Trades...): cash each round end.
                 # SpiritOfTheForestModel (Druid x-x-4+): vines along the track; each zone's
                 # DamageOverTimeCustomModel by distance from the Druid (close / middle / far).
