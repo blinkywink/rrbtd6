@@ -29,6 +29,7 @@ pub struct Manifest {
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
     ("infinite_monkey_money","Infinite Monkey Money","Powers, Continues and Monkey Knowledge cost nothing."),
     ("infinite_powers","Infinite Powers","Every Power is available and none are used up."),
+    ("all_knowledge","All Monkey Knowledge","Single-player games: every Monkey Knowledge, learned or not."),
     ("unlimited_knowledge","Unlimited Knowledge Points","Learn any Monkey Knowledge without points."),
     ("free_continues","Free Continues","Continuing after a defeat costs nothing."),
     ("infinite_cash","Infinite Cash","Single-player games: cash never runs out."),
@@ -67,7 +68,12 @@ pub fn refresh_utility(root:&Path){
 pub const BUNDLED_UTILITY:&[u8]=include_bytes!("../../mods/rusttd6-utility/mod.json");
 pub fn install_bundled(root:&Path){
     let dir=directory(root).join("rusttd6-utility");
-    if dir.join("mod.json").exists(){return;}
+    // (An installed copy from an older client version is replaced, so new switches appear; one with
+    // the same version is left as it is.)
+    if let Ok(bytes)=std::fs::read(dir.join("mod.json")) {
+        let bundled=Manifest::parse(BUNDLED_UTILITY).map(|m|m.version).ok();
+        if Manifest::parse(&bytes).ok().map(|m|m.version)==bundled{return;}
+    }
     if std::fs::create_dir_all(&dir).is_ok(){let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);}
 }
 #[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
@@ -366,6 +372,22 @@ mod tests{
         assert!(on["infinite_powers"]);assert!(!on["infinite_cash"]);
         let mut bad=manifest("odd");bad["utility"]=json!({"fly":true});
         assert!(Manifest::parse(bad.to_string().as_bytes()).unwrap_err().contains("Unknown utility switch"));
+    }
+    #[test]
+    fn bundled_utility_replaces_an_older_install_and_keeps_a_current_one(){
+        let base=std::env::temp_dir().join(format!("rusttd6-bundled-{}",std::process::id()));
+        let root=base.join("local_extracted");let file=directory(&root).join("rusttd6-utility/mod.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut old:serde_json::Value=serde_json::from_slice(BUNDLED_UTILITY).unwrap();
+        old["version"]=json!("1.0.0");old["utility"].as_object_mut().unwrap().remove("all_knowledge");
+        std::fs::write(&file,old.to_string()).unwrap();
+        install_bundled(&root);
+        assert_eq!(std::fs::read(&file).unwrap(),BUNDLED_UTILITY);
+        let mut same:serde_json::Value=serde_json::from_slice(BUNDLED_UTILITY).unwrap();same["name"]=json!("Mine");
+        std::fs::write(&file,same.to_string()).unwrap();
+        install_bundled(&root);
+        assert!(String::from_utf8(std::fs::read(&file).unwrap()).unwrap().contains("Mine"));
+        let _=std::fs::remove_dir_all(&base);
     }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){

@@ -75,6 +75,17 @@ fn starter_gift(profile:&mut Profile){
         profile.starter_money=true;
     }
 }
+/// Every Monkey Knowledge item (ui/runtime/knowledge_items.json).
+pub(crate) fn all_knowledge(root:&Path)->std::collections::BTreeSet<String>{
+    std::fs::read_to_string(root.join("ui/runtime/knowledge_items.json")).ok()
+        .and_then(|t|serde_json::from_str::<Vec<Value>>(&t).ok()).unwrap_or_default()
+        .iter().filter_map(|v|v["id"].as_str().map(str::to_owned)).collect()
+}
+/// The knowledge a single-player game plays with: the learned items, or every item with RustTD6
+/// Utility's All Monkey Knowledge.
+pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
+    if crate::modding::utility_on("all_knowledge"){all_knowledge(root)}else{get(root).knowledge}
+}
 pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap().clone()}
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
     let mut current=state(root).lock().unwrap();

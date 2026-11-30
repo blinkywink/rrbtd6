@@ -399,7 +399,8 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     // Monkey Knowledge: the profile's owned items, in every mode but CHIMPS (as the game's knowledge
     // works); co-op's models come in `json` already (every player's knowledge, the loader above).
     let mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
-    let owned = local_profile::get(root).knowledge;
+    // (RustTD6 Utility's All Monkey Knowledge: every item, local games only.)
+    let owned = if local_mods { local_profile::playing_knowledge(root) } else { local_profile::get(root).knowledge };
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
     let compiled=match modding::game_json(root,json,local_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};

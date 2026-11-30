@@ -526,6 +526,9 @@
         "infinite_powers": {
           "type": "boolean"
         },
+        "all_knowledge": {
+          "type": "boolean"
+        },
         "unlimited_knowledge": {
           "type": "boolean"
         },
