@@ -5184,6 +5184,15 @@ macro_rules! collide_pass {
             $p += 1;
             continue;
         }
+        // HYPOTHESIS P-PASSBORNSKIP: a steered (TrackTargetAfterDelay) projectile made in the last frame's
+        // collision pass has its first collisions after its first move (recording mk_up/sniper_paragon_mk
+        // rt 1472: a bounced bullet's Shrapnel miss Black 1748, 5.9 from the hit). RRBTD6_NO_PASSBORNSKIP.
+        if $only.is_none() && !env_flag!("RRBTD6_NO_PASSBORNSKIP") && $s.projectiles[$p].spec.adora.as_ref().is_some_and(|a| a.after_delay.is_some()) && $s.projectiles[$p].born == ($s.sim_elapsed.saturating_sub(1)) * 4 && $s.projectiles[$p].vel == [0.0, 0.0] {
+            $s.projectiles[$p].frames_left -= 1.0;
+            $s.projectiles[$p].age += 1.0;
+            $p += 1;
+            continue;
+        }
         $s.projectiles[$p].prev = $s.projectiles[$p].pos;
         // Pickup.Process (VERIFIED-DECOMP @0x180ccf400): farmerPickup = false each Process.
         if $only.is_none() {

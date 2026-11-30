@@ -802,6 +802,10 @@ TOWERS.md has the longer per-tower notes.
   step that frame: both sniper_paragon_mk (first 614) and sniper_paragon_r40 (662) much worse. Next: whether
   the Shrapnel's first collision is skipped (Projectile created during the CollisionChecker not checked until
   after its first move) rather than moved.
+  SOLVED (HYPOTHESIS P-PASSBORNSKIP): a TrackTargetAfterDelay projectile made in the last frame's collision pass
+  (born == (now - 1) x 4, vel still 0) skips this pass's collisions but ages (frames_left / age). sniper_paragon_mk
+  MATCH (mk_up 94 -> 95), nothing else changes (paragon_probe 8/10 as before: its r40 / _pool 60 position frames
+  are older). RRBTD6_NO_PASSBORNSKIP.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
