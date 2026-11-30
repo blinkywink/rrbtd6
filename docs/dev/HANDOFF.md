@@ -3495,6 +3495,14 @@ seek / closest, which skip carried bloons anyway.)
   the clone at 784 but the restart is then a frame late, 1026 vs 1025). Likely: the game re-reads the turret display
   rotation each frame (the turret's AT 1 lost its target around 782), so the turn ends when the display stops leading,
   not at the latched target. Check ChurchillBaseRotation.Process @0x180d07d20 for when it latches / re-reads.
+  (later) Process @0x180d07d20 latches rotationTargetAngle (rotateToTarget) and pauses after its step when it reaches
+  the target OR BloonManager.GetGlobalBest(pos, 99999, First-ish static TargetType) is null. GetGlobalBest
+  (@0x180fca710) is a TryGetValue on a cached best per TargetType key, null when not cached or the cached bloon is
+  destroyed (+0x21). So frame 783's pause is a null GetGlobalBest with bloons out. TRIED P-BASEBEST (null when the
+  frame-start leader by prev_dist was popped this frame): far worse (l14 bloons from rt 693, l17 from 1148), so the
+  cache is refreshed after pops. Next: find who fills that dictionary (BloonManager field +0x18 -> +0x2a0 -> +0x98 ->
+  +0x60) and when it is cleared; at 783 maybe nothing was filed for that key (e.g. filled only by towers that asked
+  this frame, and the turret stopped asking when its target went).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
