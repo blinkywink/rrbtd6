@@ -847,6 +847,10 @@ TOWERS.md has the longer per-tower notes.
   missing health was HYPOTHESIS P-ACIDDOT: the Acidic Mixture dip's lead-popping reaches the shot's DamageOverTime
   (LaserShock1, immune 1) too, so its 2 + 1 ticks land on the DDTs (rt 834). mk_combo 14 -> 15, no losses.
   RRBTD6_NO_BREWLASTSHOT / RRBTD6_NO_ACIDDOT.
+- combo_open/combo4_dartling_sky (no MK; 4 position frames, 2026-11-29): at rt 919 Chilled.EmitIceShrapnel gives two
+  IceShards (5864 / 5873 from (-69.04, -22.9), rotation -90) in the game; the clone makes a third, at (-72.17, -16.09)
+  by 921 (heading ~114 deg): one more bloon within shrapnelRange of the projectile in the clone (or the hit one not
+  left out). Check the range test (<= vs <, centre vs radius) against the shard targets.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
