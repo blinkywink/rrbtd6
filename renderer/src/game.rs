@@ -5671,20 +5671,27 @@ macro_rules! collide_pass {
                 $s.charge_path_changed(owner, old, new);
             }
         }
-        // Cash never hits bloons. Without a PickupModel (Marketplace) it pays out at once.
+        // Without a PickupModel (Marketplace) cash pays out at once.
+        // A pickup (banana, crate, drop) still meets bloons: Projectile.CollideBloon (VERIFIED-DECOMP
+        // @0x180caa480) adds the bloon to collidedWith and takes 1 pierce, its behaviours doing
+        // nothing (recording farm_200 rt 49: banana 471, H 471 437 at 9999998, again on 437 free,
+        // then 463 at 9999997). So it goes through the collisions below, and nothing after them.
+        let pickup = $s.projectiles[$p].spec.cash.as_ref().is_some_and(|c| c.pickup.is_some());
         if let Some(c) = &$s.projectiles[$p].spec.cash {
             if c.pickup.is_none() {
                 let pr = $s.projectiles.remove($p);
                 $s.collect_projectile_cash(&pr);
                 $s.sound(&pr.spec.pickup_sounds, None);
                 $s.cash_pops.push((pr.pos, pr.value));
+                continue;
             } else if $s.projectiles[$p].frames_left <= 0.0 {
                 // (An uncollected pickup's cash goes with it: the Full trap's AgeModel, 5 s.)
                 $s.projectiles.remove($p);
-            } else {
+                continue;
+            } else if env_flag!("RRBTD6_NO_PICKUPHIT") {
                 $p += 1;
+                continue;
             }
-            continue;
         }
         // CollisionChecker.Process (VERIFIED-DISASM @0x180f31590) skips a projectile whose
         // model has dontUseCollisionChecker (recording bomb_005: Bomb Blitz's Cluster
@@ -6043,7 +6050,12 @@ macro_rules! collide_pass {
                 let pr = &mut $s.projectiles[$p];
                 pr.value += rbe;
                 pr.eat_cash += inc_e * layers_e;
+                // (Projectile.CollideBloon takes its pierce after the behaviours: recording
+                // engineer_005 rt 90, H 429 445 at 9999998.)
+                pr.pierce -= pr.spec.pierce_cost;
                 if pr.value >= eat.capacity as f64 {
+                    // (EmitCash's Full trap is a new projectile: its model's whole pierce.)
+                    pr.pierce = pr.spec.pierce;
                     // EatBloon.EmitCash (VERIFIED-DECOMP @0x180cb98d0): the full trap is worth
                     // (rbeCashMultiplier - 1) x cashCollected (ChimpsModModel: multiplier 1, so 0).
                     let m = if eat_chimps { 1.0 } else { eat.cash_mult };
@@ -7324,6 +7336,10 @@ macro_rules! collide_pass {
                 remap_moved(&mut $cand, k, i, len0);
             }
             k += 1;
+        }
+        if pickup {
+            $p += 1;
+            continue;
         }
         // CollisionChecker.Process, after bloons: a projectile touching a MapBlocker taller
         // than it (VsBlockerRadius, from where it began the frame) is destroyed, unless its
@@ -10064,7 +10080,6 @@ impl Game {
             }
             self.projectiles[p].seek = keep;
         }
-        if std::env::var_os("DBGAD").is_some() && (59..=62).contains(&self.round_clock) { eprintln!("DBGAD rt {} uid {} seek {:?} keep {:?} leaked {:?} pos {:?} alive {:?}", self.round_clock, self.projectiles[p].uid, self.projectiles[p].seek, keep, leaked_q, self.projectiles[p].pos, self.projectiles[p].seek.map(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.bloons[j].hp, self.bloons[j].pos)))); }
         let (_, _, _, last) = self.projectiles[p].adora.unwrap();
         if let Some(delay) = sp.after_delay {
             // TrackTargetAfterDelay.Process (VERIFIED-DECOMP @0x180cf02c0): once delayFrames have
