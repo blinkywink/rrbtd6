@@ -229,6 +229,8 @@ public class Recorder : MelonMod
     }
 
     internal static Scenario Sc;
+    /// Set at the blocked victory of a `freeplay` scenario: the next frame starts the next round.
+    internal static bool FreeplayKick;
     /// Set once the mode is picked: ActiveKnowledgePatch replaces only the in-game knowledge.
     internal static bool MkArmed;
     internal static StreamWriter Out;
@@ -625,6 +627,12 @@ public class Recorder : MelonMod
                 phase = 2;
                 break;
             case 2:
+                if (FreeplayKick && InGame.instance != null)
+                {
+                    FreeplayKick = false;
+                    InGame.instance.bridge.StartRound();
+                    LoggerInstance.Msg("SimRecorder: freeplay StartRound");
+                }
                 if (Sc.perf && Recorded >= Sc.perf_after)
                 {
                     PerfFrame();
@@ -1314,6 +1322,7 @@ static class NoVictoryPatch
         {
             InGame.instance.StartFreePlay();
             MelonLogger.Msg("SimRecorder: StartFreePlay (scenario freeplay)");
+            Recorder.FreeplayKick = true;
         }
         return false;
     }
