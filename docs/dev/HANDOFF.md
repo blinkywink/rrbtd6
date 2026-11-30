@@ -501,6 +501,11 @@ TOWERS.md has the longer per-tower notes.
   40-point shuffles, Brambles, Brambles, Totem; on the Tutorial only the Totem's). Applied everywhere it broke
   obyn l04-l10 / middleoftheroad / mushroomgrotto. map_midnightmansion_obyn MATCHES; hero_maps2 51/65.
   RRBTD6_NO_AREATRACK. (Muddy Puddles also improved under the unconditional version: 2479 -> 1960.)
+- OPEN map_firingrange_etienne rt 930 (bloons from 2577): swarm drone 668 (HELI t 7, group offset (-14.27, 4.64))
+  matches through 929, where its pursuit destination jumps (-86.25 -> -94.95, the pursuit point p from
+  (-71.98, 34) to (-80.68, 34): a new target). At 930 the clone's destination is (-94.85, -29.36) (p +0.10,
+  its target moving) and its velocity (23.236, -35.809) vs the game's HM (23.288, -35.781): the game's
+  destination moved differently that frame (its new target's spot before / after the move, or seg_dist).
 - Batch (65 recorded, 3 failed to record): 39 exact: Benjamin 2/4, Churchill 2/3, DanD 3/4, Ezili
   4/4, Geraldo 4/4, Gwen 4/4, Jones 4/4, Obyn 1/3, Pat 3/3, Psi 2/4, Quincy 3/3, Rosalia 2/4, Sauda
   4/4, Silas 3/4. Corvus 0/4 (the Haunt lead), Etienne 0/4 (drone drift), Adora 0/4 (lines / bolts).
