@@ -1142,7 +1142,10 @@ def main():
                     continue
                 fn = MUTATORS.get(mm["type"])
                 if fn is None:
-                    missing[mm["type"]] += 1
+                    # (Game-level ones run in the sim (mk_sim), UpgradeCost on GameModel.upgrades
+                    # below, OnMonkeyKnowledgePurchase is profile-side: not tower mutators.)
+                    if mm["type"] not in GAME_LEVEL and mm["type"] not in ("UpgradeCostModModel", "OnMonkeyKnowledgePurchaseModModel"):
+                        missing[mm["type"]] += 1
                     continue
                 if mm["type"] in DEFERRED:
                     deferred.append((fn, mm["f"], a["f"].get("target") or ""))
