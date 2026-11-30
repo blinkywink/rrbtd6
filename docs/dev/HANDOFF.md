@@ -3411,6 +3411,12 @@ seek / closest, which skip carried bloons anyway.)
   lists date from their last moves (into formation, 15 from 420). TRIED (Mac copy): symmetric HeliEnter / HeliExit
   (a heli's move also updates the others' lists): no change here, rake_heli worse from rt 599. Next: what the game's
   list holds for a heli that sat in a group offset (cleared while grouped? range 15 exactly?).
+  (2026-11-30) Range is 30 (otherHeliRepulsionRange, every model), so 15 is well inside. 655 is made at rt 511 198
+  away, enters 420's range at 636 by its own move, stays inside till 2526; 420 never moves (the cursor is still). So
+  under the clone's rule (a heli's check after its own move lists the others inside) 655 lists 420 from 636, and
+  the game evidently doesn't. TRIED: the swapped rule (a mover adds itself to the others' lists): no fix, heli
+  27 -> 24. Next idea: membership cleared while a heli follows the touch with a group offset (FollowTouchSetting /
+  HeliGroupOffset.Update), i.e. grouped helis don't repel; check heli_005's Comanches (grouped, yet listing the Heli).
 - FIXED (0.716, HYPOTHESIS P-PSIENDHOLD: the bloon stays put the frame its hold ends, one frame only, so the queued
   OnDestroy damage lands first; full Mac set +1, no losses) map_protecttheyacht_psi_l10_r40 (cash 5 short from 2056). A Pink (game 1844,
   clone 257) held by Psi at dist 473.6, at the exit, health 1. Its hold ends in frame 2056 in both. In the game
