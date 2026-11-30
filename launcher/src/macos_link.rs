@@ -11,7 +11,7 @@ type Sel = *mut c_void;
 
 #[link(name = "AppKit", kind = "framework")]
 #[link(name = "Foundation", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
     fn sel_registerName(name: *const c_char) -> Sel;
     fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;

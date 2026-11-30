@@ -3516,6 +3516,11 @@ seek / closest, which skip carried bloons anyway.)
   the game has the shot-spot one first (1968, index 0) and the bloon one second (1976, index 1). In frame 239, 87
   destroys Pink 430 and 88's candidate list is empty. Fix direction: the map-contact emission for a shot that also
   hit a bloon that frame comes first (or both from one emission, shot spot index 0).
+  CollisionChecker.Process (@0x180f31590): per shot CollideBloons, then (if not destroyed, +0x21) CollideCollideables,
+  then the MapBlockerGrid query -> CollideMap -> RootObject.Destroy. So the game's Fireball was still alive after its
+  Black hit, and the bloon-spot Explosion (index 1) is made AFTER CollideMap's (index 0): i.e. at the shot's
+  Destroy / expire, not in the bloon pass. Next: which behaviour makes the bloon-spot Explosion (the clone's P-CONTACT
+  `after_damage` contact, line ~7219) and move it to the shot's destroy when it also meets the map that frame.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
