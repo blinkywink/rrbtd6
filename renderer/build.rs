@@ -13,5 +13,8 @@ fn main() {
         // Switchable-graphics laptops: the drivers read these exports (src/platform.rs).
         println!("cargo:rustc-link-arg-bins=/EXPORT:NvOptimusEnablement");
         println!("cargo:rustc-link-arg-bins=/EXPORT:AmdPowerXpressRequestHighPerformance");
+        // The main thread's stack (Windows' default 1 MiB): the game's state and the sim's deep
+        // calls outgrew it ("thread 'main' has overflowed its stack" at start). 64 MiB reserved.
+        println!("cargo:rustc-link-arg-bins=/STACK:67108864");
     }
 }
