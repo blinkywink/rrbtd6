@@ -794,6 +794,14 @@ TOWERS.md has the longer per-tower notes.
   0.05889, 6.8704 s, 412 frames. The clone now calls compute_danger at the rate calc. First bloon diff 593 -> 1473
   (2988 -> 1981 frames), nothing else changes. RRBTD6_NO_DANGERLIVE. Next there: rt 1471, the shot that makes six
   Shrapnel leaves Black 1748 (509.2) whole in the game; the clone pops it.
+  Detail: bullet 2201 (not instant, speed 48.27) bounces at 1470 to Black 1578 (rotation -90) and pops it at 1471;
+  its six Shrapnel fan -112.5..-67.5 as the clone's (heading 180, grots the same) and move 6 a frame from 1472->1473
+  (P lines). Black 1748 is 5.86 from the hit (radius 8 + 0.2), yet no hit in the game: the game's Shrapnel are
+  already out when it collides. The clone's have vel 0 at their first collision (rt 1472, their adora step skips
+  born-this-frame projectiles) and hit it at the origin. Tried (reverted): letting collision-pass births (phase 0)
+  step that frame: both sniper_paragon_mk (first 614) and sniper_paragon_r40 (662) much worse. Next: whether
+  the Shrapnel's first collision is skipped (Projectile created during the CollisionChecker not checked until
+  after its first move) rather than moved.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
