@@ -19186,8 +19186,12 @@ impl Game {
                 // Paragons while no tower of their base id is tier 5): no rate change shows in
                 // recordings bomb / ninja_paragon_mk (exact without it, also after a tier-5 Bomb is
                 // placed at 1500), so it isn't applied here. HYPOTHESIS P-POPOFF.
-                // Dart Time's TowerTimeSlowMutator: the rate x 1 / towerAttackSpeed.
-                b.rate_mult *= self.dart_time_rate();
+                // Dart Time's TowerTimeSlowMutator: the rate x 1 / towerAttackSpeed; not on a
+                // Paragon or its sub-towers (DartTime.Activate uses AddMutatorIncludeSubTowers,
+                // VERIFIED-DECOMP @0x180c0a1c0: artifact mutators only there).
+                if !self.paragon_rooted(t) {
+                    b.rate_mult *= self.dart_time_rate();
+                }
                 // OverrideCamoDetection (VERIFIED-DISASM @0xd4fbd0): a camo-detection mutator on the
                 // tower and its sub-towers (recording wizard_052: Monkey Sense's Phoenix takes a
                 // Rainbow Camo at rt 3316).
