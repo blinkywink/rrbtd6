@@ -3414,7 +3414,13 @@ seek / closest, which skip carried bloons anyway.)
   MATCH, but brickell_l16-l20, churchill_l20, quincy_l19, ace_205 / super_250_village_r102 lose one Bfb-hit frame
   (brickell_l16 rt 3439: a Bfb at 682 in the clone, 700 in the game). So children do set the family offsets
   sometimes; next: where in the frame each pop happens (collision pass before the moves, or towers after) and
-  whether a child's SetRotation takes the parent's rotation or the path's. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
+  whether a child's SetRotation takes the parent's rotation or the path's.
+  Also TRIED (Mac copy): fresh MOAB-class bloons made this step writing kind_rot in the move loop (their process-list
+  turn, no move; P-FRESHROT): etienne_l18 MATCH, brickell_l16 still loses. brickell_l16 is the same shape (Zomg 308
+  pops at frame 3438 into 308 / 1720 on the corner and 1729 / 1738 straight), yet at 3439 the game's
+  BaseProjectileAOE 1754 (z 120, (-14.80, 65.86)) hits 308 and 1720 but NOT 1729: the game's offsets there are not the
+  straight 270. etienne_l18's hitter is a plain BaseProjectile (z 254). Next: whether explosion / AOE collisions read
+  the shared offsets differently from plain projectiles (Targetting.CanHitMoab vs CollisionChecker), before any rule. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
   (plane) / projectile spot drifts, the known pet movement family.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
