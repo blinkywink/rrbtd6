@@ -3359,6 +3359,12 @@ seek / closest, which skip carried bloons anyway.)
   clone's tower spot on the gear at 1158 vs ATE (-86.70, 27.32), its in-range segments there, and what remakes the
   points at 1158 (the non-MK recording reshuffles 10 points every 26 frames from rt 26; this one has none before 1070:
   mode Standard vs Clicks, and the factory's MK rate 1.6975).
+- OPEN map_rake_heli_204_mk (mk_maptowers): first diff 2253 (planes). That frame the game's off-map heli 3914
+  (at (200, 43.39), a BallisticMissile attack) is gone, the Comanches 645 / 1658 drop their group offsets (+-15 -> 0)
+  and start moving (645: velocity (-5.738, 4.386)). The clone's 645 (DBGHELI index 1) gets repulsion from "near
+  [1, 232]" (total 380, sum (0.002, 33.66)), y velocity 7.557: a heli at index 232 the game doesn't have then (made
+  or removed a frame apart). Caveat: this run's cursor is active and MOVES (IN lines rt 2-1026, 3293-3336), so the
+  user may have touched it; the clone replays IN lines, so it stays comparable.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
