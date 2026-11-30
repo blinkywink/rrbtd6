@@ -6969,6 +6969,15 @@ macro_rules! collide_pass {
                                 b.dist = lim;
                             }
                         }
+                        // HYPOTHESIS P-PUSHSEG: a knockback's Bloon.Move files the bloon on its new segment at once, so
+                        // the paths' leaders and First's brackets that frame see it there (recording
+                        // map_darkdungeons_dand_l10_r40 rt 3146: a Stomp sends the leading Red from 282.0 to 242.0, and
+                        // the Macaque's next throw goes to the Zebra at 274.3). RRBTD6_NO_PUSHSEG.
+                        if !env_flag!("RRBTD6_NO_PUSHSEG") && $s.bloons[i].wind.is_none() {
+                            let b = &mut $s.bloons[i];
+                            b.prev_dist = b.dist;
+                            b.seg_dist = b.dist;
+                        }
                     }
                 }
             }

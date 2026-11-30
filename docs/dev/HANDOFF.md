@@ -431,6 +431,13 @@ TOWERS.md has the longer per-tower notes.
   the origin, but DanD's Macaque throws don't pass through it (DBGROT never printed for tower 0), and the
   throw-start `tw.aim = atan2(p - pos)` isn't it either (lifting it changed nothing). Next: find where the
   morphed Macaque's alternate Stomp gets its game_rot / emission angle, and lift that origin.
+  FIXED map_darkdungeons_dand (2026-11-29, HYPOTHESIS P-PUSHSEG): the angle was right; the TARGET differed.
+  The previous Stomp (3469, made 3145) knocks the leading Red from 282.0 to 242.0 in rt 3146's collision pass,
+  and the Macaque's throw that frame goes to Zebra 3243 (274.3): the knockback's Bloon.Move files the bloon on
+  its new segment at once, so Path.Process's leader and First's brackets see it there. The clone kept the
+  frame-start prev_dist / seg_dist, so the Red still led. Now set at the PushBack site (not wind).
+  RRBTD6_NO_PUSHSEG. (Setting the position there as well, P-PUSHPOS, isn't it: the Red stays in range.)
+  map_blons_dand rt 1620 (Yellow 1535) is still open: check it for the same knockback.
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_quad_dand rt 2685, map_luminouscove_adora
