@@ -239,7 +239,7 @@ impl Game {
                         let rabbits: Vec<usize> = (0..self.towers.len())
                             .filter(|&t| self.towers[t].sub.as_ref().is_some_and(|s| s.parent == gid && s.spec.name == name))
                             .collect();
-                        if rabbits.len() as u32 >= n.max(1) {
+                        if rabbits.len() as u32 >= n.dmax(1) {
                             for &t in rabbits.iter().rev() {
                                 self.towers.remove(t);
                                 self.removed.push((t, usize::MAX));
@@ -264,7 +264,7 @@ impl Game {
                     let to = it.params.get("resultingTowerName").and_then(|v| v.as_str()).unwrap_or("SuperMonkey").to_string();
                     match self.tower_defs.iter().position(|(n, _)| *n == to) {
                         Some(def) => {
-                            let cap = self.param(i, "resultingPath1TierMax").max(1.0) as u8;
+                            let cap = self.param(i, "resultingPath1TierMax").dmax(1.0) as u8;
                             let tw = &mut self.towers[t];
                             tw.def = def;
                             tw.tier_cap = cap;
@@ -279,10 +279,10 @@ impl Game {
             },
             "pickles" | "stone" | "potion" | "fertilizer" => match self.tower_at(p) {
                 Some(t) if self.towers[t].sub.is_none() => {
-                    let mut rounds = self.param(i, "rounds").max(1.0);
+                    let mut rounds = self.param(i, "rounds").dmax(1.0);
                     // See Invisibility Potion: lasts roundsUpgradedTo from upgradeV2At.
                     if it.kind == "potion" && self.geraldo_level() as f32 >= self.param(i, "upgradeV2At") && self.param(i, "upgradeV2At") > 0.0 {
-                        rounds = self.param(i, "roundsUpgradedTo").max(rounds);
+                        rounds = self.param(i, "roundsUpgradedTo").dmax(rounds);
                     }
                     let tw = &mut self.towers[t];
                     tw.items.retain(|(k, _)| *k != i);
@@ -321,7 +321,7 @@ impl Game {
             match it.kind.as_str() {
                 // JarOfPicklesBehaviorModel: attack interval x attackSpeedScale, +damageIncrease.
                 "pickles" => {
-                    b.rate_mult *= self.param(i, "attackSpeedScale").max(0.01);
+                    b.rate_mult *= self.param(i, "attackSpeedScale").dmax(0.01);
                     b.damage_add += self.param(i, "damageIncrease");
                 }
                 // SharpeningStoneBehaviorModel: +pierceIncrease (+bonusPierce from bonusPierceAtLevel).
@@ -340,7 +340,7 @@ impl Game {
                     }
                 }
                 // FertilizerBehaviorModel: income x cashScale.
-                "fertilizer" => b.income_mult *= self.param(i, "cashScale").max(0.0),
+                "fertilizer" => b.income_mult *= self.param(i, "cashScale").dmax(0.0),
                 _ => {}
             }
         }
@@ -357,8 +357,8 @@ impl Game {
         for (i, s) in theirs.iter().enumerate() {
             let max = self.geraldo_items[i].max;
             let mine = &mut self.geraldo_stock[t][i];
-            mine.qty = (mine.qty + s.qty).min(max);
-            mine.rounds = mine.rounds.max(s.rounds);
+            mine.qty = (mine.qty + s.qty).dmin(max);
+            mine.rounds = mine.rounds.dmax(s.rounds);
         }
         self.geraldo_stock[f].clear();
     }
@@ -387,13 +387,13 @@ impl Game {
                 // Co-op: only that player's own item towers count.
                 let placed = it.only_if_none
                     && self.towers.iter().any(|t| t.sub.as_ref().is_some_and(|s| (player.is_none() || s.parent == gid) && it.towers.iter().any(|(_, sp)| sp.name == s.spec.name)));
-                let (every, amount, max) = (it.every.max(1), it.amount, it.max);
+                let (every, amount, max) = (it.every.dmax(1), it.amount, it.max);
                 let s = &mut self.geraldo_stock[slot][i];
                 s.rounds += 1;
                 if s.rounds >= every {
                     s.rounds = 0;
                     if !placed {
-                        s.qty = (s.qty + amount).min(max);
+                        s.qty = (s.qty + amount).dmin(max);
                     }
                 }
             }

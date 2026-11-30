@@ -1,4 +1,6 @@
 //! Bounded snapshots and edits by stable ID. No live references escape into scripts.
+#[allow(unused_imports)]
+use crate::game::DetMinMax;
 use serde::{Deserialize,Serialize};
 use serde_json::{Value,json};
 use crate::game::{DetMath,Game,TargetMode};
@@ -17,7 +19,7 @@ impl Query {
     }
     pub fn snapshot(&self,g:&Game)->Value{
         let total=match self.kind{Kind::Towers=>g.towers.len(),Kind::Bloons=>g.bloons.len(),Kind::Projectiles=>g.projectiles.len()};
-        let items:Vec<_>=(self.offset.min(total)..self.offset.saturating_add(self.limit).min(total)).map(|i|match self.kind{
+        let items:Vec<_>=(self.offset.dmin(total)..self.offset.saturating_add(self.limit).dmin(total)).map(|i|match self.kind{
             Kind::Towers=>tower(g,i),Kind::Bloons=>bloon(g,i),Kind::Projectiles=>projectile(g,i),
         }).collect();
         json!({"kind":self.kind,"tag":self.tag,"offset":self.offset,"total":total,"items":items})

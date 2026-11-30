@@ -140,6 +140,8 @@ mod geraldo;
 mod powers;
 mod crt_powf;
 use crt_powf::crt_powf;
+mod det_minmax;
+pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
 /// `Constants.worldXMin/Max`, `worldZMin/Max` (the wide-screen flag that adds 28 to X is
@@ -194,7 +196,7 @@ impl Track {
             t.dists = dists.to_vec();
             t.speeds = speeds.to_vec();
             if let Some(&last) = t.dists.last() {
-                let n = ((last / CACHE_DISTANCE).max(0.0) as usize + 2).min(1 << 22);
+                let n = ((last / CACHE_DISTANCE).dmax(0.0) as usize + 2).dmin(1 << 22);
                 // (Entry q is quick_point's own search at q x CACHE_DISTANCE, the distance it rounds to.)
                 t.seg_of = (0..n).map(|q| t.dists.partition_point(|&d| d <= q as u32 as f32 * CACHE_DISTANCE).saturating_sub(1) as u32).collect::<Vec<_>>().into();
             }
@@ -274,12 +276,12 @@ impl Track {
         // Path.DistanceToPointInfo (VERIFIED-DISASM @0xf8cbe0): pointInfos[(uint)(d / CacheDistance)],
         // the last one past the end, the first below 0.
         if !self.quick.is_empty() {
-            return self.quick[((d / CACHE_DISTANCE) as u32 as usize).min(self.quick.len() - 1)];
+            return self.quick[((d / CACHE_DISTANCE) as u32 as usize).dmin(self.quick.len() - 1)];
         }
         let d = d.clamp(0.0, self.length());
         let i = match self.cum.binary_search_by(|c| c.total_cmp(&d)) {
-            Ok(i) => i.min(self.pts.len() - 2),
-            Err(i) => i.saturating_sub(1).min(self.pts.len() - 2),
+            Ok(i) => i.dmin(self.pts.len() - 2),
+            Err(i) => i.saturating_sub(1).dmin(self.pts.len() - 2),
         };
         let seg = self.cum[i + 1] - self.cum[i];
         let t = if seg > 0.0 { (d - self.cum[i]) / seg } else { 0.0 };
@@ -676,7 +678,7 @@ fn smooth_damp_angle(cur: f32, target: f32, vel: &mut f32, smooth: f32, max_spee
         d -= 360.0;
     }
     let target = d + cur;
-    let smooth = smooth.max(0.0001);
+    let smooth = smooth.dmax(0.0001);
     let omega = 2.0 / smooth;
     let x = omega * dt;
     let e = 1.0 / ((x * 0.48 * x + (x + 1.0)) + x * 0.235 * x * x);
@@ -715,6 +717,10 @@ pub(crate) trait DetMath: Sized {
     fn dhypot(self, other: Self) -> Self;
     fn dasin(self) -> Self;
     fn dpowf(self, e: Self) -> Self;
+    /// powi with a run-time exponent: on Windows (MSVC) Rust lowers it to powf(x, n as float)
+    /// (scratch check fmacheck: 0 differences from f32::powf over 5M), elsewhere repeated
+    /// multiplication; this is Windows' everywhere (`crt_powf`).
+    fn dpowi(self, n: i32) -> Self;
 }
 impl DetMath for f32 {
     fn dsin(self) -> f32 { ucrt_sinf(self) }
@@ -724,6 +730,7 @@ impl DetMath for f32 {
     fn dhypot(self, other: f32) -> f32 { ((self as f64) * (self as f64) + (other as f64) * (other as f64)).sqrt() as f32 }
     fn dasin(self) -> f32 { f64::asin(self as f64) as f32 }
     fn dpowf(self, e: f32) -> f32 { crt_powf(self, e) }
+    fn dpowi(self, n: i32) -> f32 { crt_powf(self, n as f32) }
 }
 /// f64: the pure-Rust libm crate, the same code on every platform. Rounded to f32 as the sim uses
 /// them it equals Windows' own: asin on every f32 in [-1, 1], sin / cos on every f32 past the UCRT
@@ -736,6 +743,7 @@ impl DetMath for f64 {
     fn dhypot(self, other: f64) -> f64 { libm::hypot(self, other) }
     fn dasin(self) -> f64 { libm::asin(self) }
     fn dpowf(self, e: f64) -> f64 { libm::pow(self, e) }
+    fn dpowi(self, n: i32) -> f64 { libm::pow(self, n as f64) }
 }
 
 /// Math.MoveTowardsAngle (Unity's): by at most `max` the short way round, landing on `target`.
@@ -1122,7 +1130,7 @@ fn inherit_effects(effects: &[Effect], moab_pop: bool) -> Vec<Effect> {
         // (A Trance outlasts its layer count: recording map_peninsula_mermonkey_204_r40 rt
         // 1584, a tranced Green's two Yellows both orbit on, the copy a frame behind.)
         .filter(|e| (e.layers > 1 || matches!(e.kind, EffectKind::Trance(_))) && (!moab_pop || e.keep || KEPT_ON_MOAB_POP.contains(&&*e.id)))
-        .map(|e| Effect { layers: e.layers.saturating_sub(1).max(1), ..e.clone() })
+        .map(|e| Effect { layers: e.layers.saturating_sub(1).dmax(1), ..e.clone() })
         .collect()
 }
 
@@ -1390,7 +1398,7 @@ fn tier_weapons_before_ability(tier: &Tier, slot: usize) -> usize {
     for a in &tier.abilities {
         let n: usize = a.activate.iter().flat_map(|x| x.attacks.iter()).map(|x| x.weapons.len()).sum();
         if slot < seen + n || (n == 0 && slot == seen) {
-            let pos = a.attack_pos.min(tier.attacks.len());
+            let pos = a.attack_pos.dmin(tier.attacks.len());
             return tier.attacks.iter().enumerate().filter(|(j, x)| x.unlock < a.unlock || (x.unlock == a.unlock && *j < pos)).map(|(_, x)| x.weapons.len()).sum();
         }
         seen += n;
@@ -1596,7 +1604,7 @@ const FRAME_TIME: f32 = 0.016666668;
 fn trim_pool(pool: &mut Vec<u32>, created: u32, force: bool) {
     let free = pool.len();
     let c = if force { 1.0f32 } else { 0.1f32 };
-    let keep = ((((1.0f32 - c) * free as f32) as i32) as usize).max((created as usize).min(free));
+    let keep = ((((1.0f32 - c) * free as f32) as i32) as usize).dmax((created as usize).dmin(free));
     if keep < free {
         pool.drain(0..free - keep);
     }
@@ -1868,7 +1876,7 @@ impl WeaponState {
             aim_z0: 0.0,
             aim_id: 0,
             limit_until: 0,
-            vine_until: vec![-999_999_999; w.vine_limit.map_or(0, |v| v[0].max(0) as usize)],
+            vine_until: vec![-999_999_999; w.vine_limit.map_or(0, |v| v[0].dmax(0) as usize)],
             aim_off: [0.0; 2],
             aim_circle: None,
             aim_obj: None,
@@ -1940,10 +1948,10 @@ impl WeaponState {
         // maxBloonAttackSpeedBuff) + 1), each only when its two values aren't both 0.
         if let Some([a, b, c, d]) = w.vagrant {
             if a != 0.0 || b != 0.0 {
-                r /= (a - self.vagrant_n.0 as f32 * b).max(0.0) + 1.0;
+                r /= (a - self.vagrant_n.0 as f32 * b).dmax(0.0) + 1.0;
             }
             if c != 0.0 || d != 0.0 {
-                r /= (self.vagrant_n.1 as f32 * c).min(d) + 1.0;
+                r /= (self.vagrant_n.1 as f32 * c).dmin(d) + 1.0;
             }
         }
         // TheBlazingSun.GetRate (VERIFIED-DISASM @0x180c95dd0), after Standoff in the behaviour
@@ -1965,16 +1973,16 @@ impl WeaponState {
 /// Weapon.CalcRateFrames (VERIFIED-DISASM @0xc6d860): at least 1/120 s; up to 0.1 s rounds the
 /// frames up, longer rounds half to even (Mathf.RoundToInt); at least one frame.
 fn rate_frames(rate: f32) -> i64 {
-    let rate = rate.max(1.0 / 120.0);
+    let rate = rate.dmax(1.0 / 120.0);
     let x = rate * 60.0;
     let f = if rate <= 0.1 { (x as f64).ceil() as i64 } else { x.round_ties_even() as i64 };
-    f.max(1)
+    f.dmax(1)
 }
 
 /// Weapon.UpdateMissedFrames (VERIFIED-DISASM @0xc70ab0): what rounding up a fast weapon's
 /// frames loses, as a fraction of a shot.
 fn missed_rate(rate: f32) -> f32 {
-    let rate = rate.max(1.0 / 120.0);
+    let rate = rate.dmax(1.0 / 120.0);
     if rate > 0.1 {
         return 0.0;
     }
@@ -2928,7 +2936,7 @@ impl Tower {
         }
         for st in &mut self.weapons {
             if st.sun_stacks > 0 {
-                st.sun_stacks = (st.sun_stacks - n as i32).max(0);
+                st.sun_stacks = (st.sun_stacks - n as i32).dmax(0);
             }
         }
     }
@@ -2998,8 +3006,8 @@ impl BloonGrid {
     fn build(&mut self, bloons: &[Bloon], lo: [f32; 2], hi: [f32; 2]) {
         let m = 300.0;
         self.origin = [lo[0] - m, lo[1] - m];
-        self.w = (((hi[0] - lo[0] + 2.0 * m) / GRID_CELL).ceil() as usize).max(1);
-        self.h = (((hi[1] - lo[1] + 2.0 * m) / GRID_CELL).ceil() as usize).max(1);
+        self.w = (((hi[0] - lo[0] + 2.0 * m) / GRID_CELL).ceil() as usize).dmax(1);
+        self.h = (((hi[1] - lo[1] + 2.0 * m) / GRID_CELL).ceil() as usize).dmax(1);
         self.cells.resize_with(self.w * self.h, Vec::new);
         for c in &mut self.cells {
             c.clear();
@@ -3168,7 +3176,7 @@ impl GameGrid {
         let (qx, qy) = grid_cell(q);
         let (bx, by) = ((c as i32) % self.w, (c as i32) / self.w);
         let span = self.span[c];
-        let over = (bx - qx).max(by - qy) - ((radius / GAME_GRID_CELL) as f64 + 0.5) as i32;
+        let over = (bx - qx).dmax(by - qy) - ((radius / GAME_GRID_CELL) as f64 + 0.5) as i32;
         span > 0 && (over <= 0 || over <= span)
     }
 
@@ -3239,7 +3247,7 @@ impl GameGrid {
         // game's (int) of an out-of-range float is int.MinValue and side 1; here it saturates and
         // side wraps to -1: either way one cell.)
         let side = (((margin + 5.0 + radius) / GAME_GRID_CELL) as i32).wrapping_mul(2).wrapping_add(1);
-        let n = (side.wrapping_mul(side) as usize).min(offsets.len() / 2);
+        let n = (side.wrapping_mul(side) as usize).dmin(offsets.len() / 2);
         for w in offsets.chunks(2).take(n) {
             let (x, y) = (qx + w[0], qy + w[1]);
             if x < 0 || y < 0 || x >= self.w || y >= self.h {
@@ -3579,13 +3587,13 @@ fn ramp(round: i32, table: &[(i32, f32)], bonus: &[(i32, f32)]) -> f32 {
             continue;
         }
         let n = match table.get(i + 1) {
-            Some(&(next, _)) => (next - from - 1).min(round - from) + 1,
+            Some(&(next, _)) => (next - from - 1).dmin(round - from) + 1,
             None => round - from + 1,
         };
         sum += n as f32 * inc;
     }
     sum += bonus.iter().filter(|b| round >= b.0).map(|b| b.1).sum::<f32>();
-    sum.min(99999.0) + 1.0
+    sum.dmin(99999.0) + 1.0
 }
 
 fn progressive_health(round: i32) -> f32 {
@@ -3688,7 +3696,7 @@ impl NkRandom {
 
     /// Range(min, max) for ints: min + seed mod (max - min); no draw when they're equal.
     fn range(&mut self, a: i32, b: i32) -> i32 {
-        let (lo, hi) = (a.min(b), a.max(b));
+        let (lo, hi) = (a.dmin(b), a.dmax(b));
         if lo == hi {
             return lo;
         }
@@ -4032,7 +4040,7 @@ impl Buff {
         }
         let r = r * self.range_x * self.range_m * (1.0 + self.range_mult) + self.range_add + vig;
         match &self.fan {
-            Some(fc) => r.max(fc.range),
+            Some(fc) => r.dmax(fc.range),
             None => r,
         }
     }
@@ -5294,7 +5302,7 @@ macro_rules! collide_pass {
                         pr.speed_pf = if cap <= next { cap } else { next };
                         pr.vel = [d[0] * pr.speed_pf, -d[1] * pr.speed_pf];
                     } else if sp > 0.0 {
-                        let k = (sp + a / FPS / FPS).min(max / FPS) / sp;
+                        let k = (sp + a / FPS / FPS).dmin(max / FPS) / sp;
                         pr.vel = [pr.vel[0] * k, pr.vel[1] * k];
                     }
                     // Accelerate.Process (VERIFIED-DISASM @0x180c80890): TrackTarget's turnRatePerFrame
@@ -5346,7 +5354,7 @@ macro_rules! collide_pass {
                         (true, Some(b)) if $s.defs[b.kind].is_moab => Some(121.0f32),
                         _ => None,
                     };
-                    let perc = ((($sim_now - t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).min(1.0);
+                    let perc = ((($sim_now - t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).dmin(1.0);
                     let e = curve_eval(&ar.samples, perc);
                     let np = [o[0] + (tg[0] - o[0]) * e, o[1] + (tg[1] - o[1]) * e];
                     pr.vel = [np[0] - pr.pos[0], np[1] - pr.pos[1]];
@@ -5611,7 +5619,7 @@ macro_rules! collide_pass {
                 }
             }
             // Frames before it can hit (burst shots, bounce delays, Mega Mine's arming).
-            pr.wait = (pr.wait - 1.0).max(0.0);
+            pr.wait = (pr.wait - 1.0).dmax(0.0);
             // (CollideOnlyWithTarget shots keep their Target as it is: no homing.)
             if let Some(id) = pr.target.filter(|_| pr.spec.instant || !pr.spec.only_target) {
                 let at = bloon_idx(&$s.bloons, &$s.bidx, id).map(|j| &$s.bloons[j]).map(|b| b.pos);
@@ -5645,7 +5653,7 @@ macro_rules! collide_pass {
                     // at their own speed and fly on straight if it is gone.
                     (Some(q), false) => {
                         let (dx, dy) = (q[0] - pr.pos[0], q[1] - pr.pos[1]);
-                        let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+                        let l = (dx * dx + dy * dy).sqrt().dmax(1e-3);
                         let v = pr.spec.speed / FPS;
                         pr.vel = [dx / l * v, dy / l * v];
                     }
@@ -5744,7 +5752,7 @@ macro_rules! collide_pass {
                 $s.ggrid.query(at, pr.spec.radius, margin, &$s.grid_offsets, &mut $cand);
             } else {
                 // A bloon in the projectile's own 10-unit cell can be up to ~14 away.
-                $s.grid.query(at, (pr.spec.radius + $s.max_bloon_radius).max(GAME_GRID_CELL * std::f32::consts::SQRT_2) + $s.max_bloon_step, &mut $cand);
+                $s.grid.query(at, (pr.spec.radius + $s.max_bloon_radius).dmax(GAME_GRID_CELL * std::f32::consts::SQRT_2) + $s.max_bloon_step, &mut $cand);
             }
         }
         // HYPOTHESIS P-YOUNGBLOON: a projectile's first pass (the frame after it was made) doesn't meet
@@ -6153,7 +6161,7 @@ macro_rules! collide_pass {
             // HYPOTHESIS P-SCALEDMG: ScaleDamageWithTimeModel multiplies the damage by
             // min(maxDamage, baseDamage + scalePerSecond x seconds flown) / baseDamage.
             if let Some([base, per, max]) = pr.spec.scale_damage.filter(|s| s[0] > 0.0) {
-                dmg *= (base + per * pr.age / FPS).min(max) / base;
+                dmg *= (base + per * pr.age / FPS).dmin(max) / base;
             }
             if pr.spec.damage > 0.0 {
                 dmg += b.bonus_damage();
@@ -6248,7 +6256,7 @@ macro_rules! collide_pass {
                 for at in tags {
                     b.effects.retain(|e| !(*e.id == *at.id && matches!(e.kind, EffectKind::Tag { .. })));
                     let f = at.frames as f32;
-                    b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.max(1), owner: 0, distribute: (true, false), keep: false });
+                    b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.dmax(1), owner: 0, distribute: (true, false), keep: false });
                 }
             }
             // EmitOnDamage.Collide (VERIFIED-DISASM @0xcbb8c0) asks Bloon.WillDamageBloon rather
@@ -6536,7 +6544,7 @@ macro_rules! collide_pass {
                         // (MorphBloon.Collide @0x180ccec80: lowestLayerNumber = min(it, 1) first.
                         // INFERRED from recording alch_005 rt 65 (no cash that frame): its
                         // Bloon.Damage pays nothing, the blocked children's worth included.)
-                        $s.bloons[i].lowest = $s.bloons[i].lowest.min(1);
+                        $s.bloons[i].lowest = $s.bloons[i].lowest.dmin(1);
                         $s.block_children = true;
                         $s.no_pop_cash = true;
                         $s.damage(i, total - 1, &mut $kids);
@@ -6840,7 +6848,7 @@ macro_rules! collide_pass {
                         b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
                         if b.dist != b.prev_dist {
                             let s = speed_frames(b.model_speed(&$s.defs[b.kind], b.frozen_speed(&$s.defs[b.kind], $s.defs[b.kind].speed)));
-                            b.dist = (b.prev_dist + s * b.track_mult * $s.map_speed * b.mult).max(0.0);
+                            b.dist = (b.prev_dist + s * b.track_mult * $s.map_speed * b.mult).dmax(0.0);
                             b.pos = $s.tracks[b.path as usize].bloon_pos(b.dist);
                         }
                     }
@@ -6870,7 +6878,7 @@ macro_rules! collide_pass {
                     // down the hit bloon's own line (first child each time), not what the copies took
                     // (recording druid_005 rt 931-963: a 4 on a Black counts 4, on a Blue 2).
                     if self_tally_dealt > 0 {
-                        $s.rage_add(ti, dmg.round().min(own_chain));
+                        $s.rage_add(ti, dmg.round().dmin(own_chain));
                         $s.state_pierce_hit(ti, &pre_ids);
                     }
                 }
@@ -7033,7 +7041,7 @@ macro_rules! collide_pass {
             if let Some(vf) = $s.projectiles[$p].spec.vine_frames {
                 let tags = &$s.defs[hit_kind].tags;
                 if !tags.iter().any(|t| t == "Moabs") {
-                    let mut dur = $s.total_leak(hit_kind).max(0.0).sqrt() + 1.0;
+                    let mut dur = $s.total_leak(hit_kind).dmax(0.0).sqrt() + 1.0;
                     if tags.iter().any(|t| t == "Lead") {
                         dur += 5.0;
                     }
@@ -7054,8 +7062,8 @@ macro_rules! collide_pass {
                             let st = &mut $s.towers[t].weapons;
                             if let Some(st) = st.get_mut(wi) {
                                 // UpdateLimits: a changed limit makes `limit` fresh slots.
-                                if st.vine_until.len() != lim.max(0) as usize {
-                                    st.vine_until = vec![-999_999_999; lim.max(0) as usize];
+                                if st.vine_until.len() != lim.dmax(0) as usize {
+                                    st.vine_until = vec![-999_999_999; lim.dmax(0) as usize];
                                 }
                             }
                             if let Some(st) = $s.towers[t].weapons.get_mut(wi) {
@@ -7366,7 +7374,7 @@ macro_rules! collide_pass {
                 // maxScale).)
                 if let (Some([b0, _, sps]), Some(cs)) = (pr.spec.scale_over_time, c.projectile.scale_over_time.as_mut()) {
                     // (The collision pass comes before this frame's Process: timePassed is a frame back.)
-                    let now = ((pr.scale_t - 1.0).max(0.0) / 60.0) * sps + b0;
+                    let now = ((pr.scale_t - 1.0).dmax(0.0) / 60.0) * sps + b0;
                     cs[0] = if now <= cs[1] { now } else { cs[1] };
                 }
                 $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), None, pr.z, None));
@@ -7392,7 +7400,7 @@ macro_rules! collide_pass {
                 // it at its own lifespan from the pooling: recording alchemist_202_mk, knowledge's
                 // 11.95 s pool gone 420 frames after it formed.)
                 if let Some(age) = pr.spec.age_lifespan.map(|l| (l * FPS).round()).filter(|f| f.is_finite()) {
-                    pr.frames_left = pr.frames_left.min(age);
+                    pr.frames_left = pr.frames_left.dmin(age);
                 }
                 std::sync::Arc::make_mut(&mut pr.spec).radius = ap.radius;
                 pr.pierce = ap.pierce;
@@ -7427,7 +7435,7 @@ macro_rules! collide_pass {
                 // baseScale = min(this one's scale, its maxScale), timePassed as of the last Process
                 // (expiry and exhaustion come before this frame's).
                 if let (Some([b0, _, sps]), Some(cs)) = (pr.spec.scale_over_time, ex.projectile.scale_over_time.as_mut()) {
-                    let now = ((pr.scale_t - 1.0).max(0.0) / 60.0) * sps + b0;
+                    let now = ((pr.scale_t - 1.0).dmax(0.0) / 60.0) * sps + b0;
                     cs[0] = if now <= cs[1] { now } else { cs[1] };
                 }
                 // (Out of pierce, it was exhausted in Projectile.CollideBloon, before this
@@ -7571,7 +7579,7 @@ impl Game {
         };
         let track_exit: Vec<(Vec<usize>, usize)> = tracks.iter().map(|p| route(&p.exit, p.exit_splitter)).collect();
         let track_entry: Vec<(Vec<usize>, usize)> = tracks.iter().map(|p| route(&p.entry, p.entry_splitter)).collect();
-        let n_splitters = splitter_ids.len().max(1);
+        let n_splitters = splitter_ids.len().dmax(1);
         let mut spawn_tracks: Vec<usize> = (0..tracks.len()).filter(|&i| tracks[i].entry.is_empty() && !tracks[i].name.contains("Boss")).collect();
         if spawn_tracks.is_empty() {
             spawn_tracks.push(0);
@@ -7757,7 +7765,7 @@ impl Game {
                 for (k, w) in d.grid_offsets.chunks(2).enumerate() {
                     if let [dx, dy] = w {
                         if dx.abs() <= 64 && dy.abs() <= 64 {
-                            r[((dx + 64) * 129 + (dy + 64)) as usize] = k.min(u16::MAX as usize - 1) as u16;
+                            r[((dx + 64) * 129 + (dy + 64)) as usize] = k.dmin(u16::MAX as usize - 1) as u16;
                         }
                     }
                 }
@@ -7921,7 +7929,7 @@ impl Game {
             took_leak_damage: false,
             start_shield: if mode.no_mana_shield { 0.0 } else { mk_shield.0 },
             block_auto: false,
-            end_round: mode.end_round.min(d.rounds.len()),
+            end_round: mode.end_round.dmin(d.rounds.len()),
             map_difficulty: d.map_difficulty,
             xp_account: 0.0,
             xp_towers: Vec::new(),
@@ -8446,7 +8454,7 @@ impl Game {
         // adds shieldPerRound unless the last round took leak damage, set_Shield caps it at maxShield;
         // then hasTakenLeakDamage = false.
         if self.shield_per_round > 0.0 && !self.took_leak_damage {
-            self.shield = (self.shield + self.shield_per_round).min(self.max_shield);
+            self.shield = (self.shield + self.shield_per_round).dmin(self.max_shield);
         }
         self.took_leak_damage = false;
         // Ability.OnRoundStartSim (VERIFIED-DISASM @0x180dfacd0): activationsThisRound = 0.
@@ -8475,7 +8483,7 @@ impl Game {
             let (start, end) = span_of(g.start, g.duration);
             let (start, end) = if self.reverse_rounds && !self.apopalypse { (latest - end, latest - start) } else { (start, end) };
             let span = end - start;
-            let (step, offset) = if g.count == 1 { (span, span * 0.5) } else { (span / (g.count.max(2) - 1) as f32, 0.0) };
+            let (step, offset) = if g.count == 1 { (span, span * 0.5) } else { (span / (g.count.dmax(2) - 1) as f32, 0.0) };
             for i in 0..g.count {
                 let t = (i as f32 * step + start) + offset;
                 // RoundData.roundDuration (Spawner.AddEmissions @0x180f71bf0): the latest time.
@@ -8484,7 +8492,7 @@ impl Game {
                 }
                 // Spawner.AddEmissions numbers the emissions in list order (emissionIndex).
                 let idx = self.pending.len() as u32;
-                self.pending.push((t.ceil().max(0.0) as u32, k, idx));
+                self.pending.push((t.ceil().dmax(0.0) as u32, k, idx));
             }
         }
         // Popped from the end: earliest frame first, and within a frame in list order (as
@@ -8555,7 +8563,7 @@ impl Game {
             tries.push(format!("{name}{}{}{}", if r { "Regrow" } else { "" }, if f { "Fortified" } else { "" }, if c { "Camo" } else { "" }));
         }
         let Some(&k) = tries.iter().find_map(|n| self.by_name.get(n)) else { return false };
-        let gap = (spacing.max(0.0) * FPS).round() as u64;
+        let gap = (spacing.dmax(0.0) * FPS).round() as u64;
         for i in 0..count as u64 {
             self.sandbox_queue.push((self.steps + i * gap, k));
         }
@@ -8584,7 +8592,7 @@ impl Game {
         let list = &mut self.path_lists[p];
         if list.last().map(|e| e.0) != Some(id) || mark >= list.len() - 1 {
             if let Some(m) = self.plist_mark.get_mut(p) {
-                *m = (*m).max(list.len());
+                *m = (*m).dmax(list.len());
             }
             return;
         }
@@ -8693,7 +8701,7 @@ impl Game {
     fn fact_move_to_mark(&mut self, obj: u32) {
         let mark = self.fact_mark;
         if self.fact.last().map(|e| e.0) != Some(obj) || mark >= self.fact.len() - 1 {
-            self.fact_mark = mark.max(self.fact.len());
+            self.fact_mark = mark.dmax(self.fact.len());
             return;
         }
         let e = self.fact.pop().unwrap();
@@ -8824,7 +8832,7 @@ impl Game {
         }
         // Generated freeplay rounds are not bounded by the exported fixed round set.
         // The generator and progressive difficulty take a one-based signed round.
-        let last = if self.freeplay_groups.is_empty() { self.rounds.len().max(1) } else { i32::MAX as usize };
+        let last = if self.freeplay_groups.is_empty() { self.rounds.len().dmax(1) } else { i32::MAX as usize };
         let round=n.clamp(1,last);
         self.round = round - 1;
         self.logic_round_set();
@@ -8836,7 +8844,7 @@ impl Game {
     pub fn debug_spawn(&mut self, name: &str, count: usize, spread: f32) -> bool {
         let Some(&k) = self.by_name.get(name) else { return false };
         for i in 0..count {
-            self.spawn(k, spread * i as f32 / count.max(1) as f32);
+            self.spawn(k, spread * i as f32 / count.dmax(1) as f32);
         }
         true
     }
@@ -8890,7 +8898,7 @@ impl Game {
     /// Path.DistanceToPointInfoBloon's rotation: the quick point at (int)(dist / 0.01); None
     /// for a path without them.
     pub(crate) fn path_rot(&self, path: u8, dist: f32) -> Option<f32> {
-        self.track_rot.get(path as usize).filter(|v| !v.is_empty()).map(|v| v[((dist / 0.01).max(0.0) as usize).min(v.len() - 1)])
+        self.track_rot.get(path as usize).filter(|v| !v.is_empty()).map(|v| v[((dist / 0.01).dmax(0.0) as usize).dmin(v.len() - 1)])
     }
 
     /// A bloon at exactly `dist`. Children made by a pop (SpawnChildren) sit where they're spaced,
@@ -8972,7 +8980,7 @@ impl Game {
     /// map_mesa_sky_024_r40: a Black at 69.3 on Mesa's 49.3 track).
     fn track_height(&self, path: u8, dist: f32, base: f32) -> f32 {
         let Some(qz) = self.track_qz.get(path as usize).filter(|v| !v.is_empty()) else { return base };
-        base + qz[((dist / CACHE_DISTANCE) as u32 as usize).min(qz.len() - 1)]
+        base + qz[((dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]
     }
 
     fn bloon_nontarget(&self, b: &Bloon) -> bool {
@@ -9050,7 +9058,7 @@ impl Game {
     pub(crate) fn path_seg_invs(p: &crate::data::MapPath) -> Vec<u8> {
         let tr = Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick);
         let len = tr.length();
-        (0..tr.segments().len()).map(|i| { let lo = i as f32 * 7.0; Game::path_seg_inv(p, lo + ((len.min(lo + 7.0)) - lo) * 0.5) }).collect()
+        (0..tr.segments().len()).map(|i| { let lo = i as f32 * 7.0; Game::path_seg_inv(p, lo + ((len.dmin(lo + 7.0)) - lo) * 0.5) }).collect()
     }
 
     /// A path's 7-long segments that can be targeted (`track_seg_ok`).
@@ -9061,7 +9069,7 @@ impl Game {
         (0..n)
             .map(|i| {
                 let lo = i as f32 * 7.0;
-                let centre = lo + ((len.min(lo + 7.0)) - lo) * 0.5;
+                let centre = lo + ((len.dmin(lo + 7.0)) - lo) * 0.5;
                 // PathSegment.GatherPathInfoData (VERIFIED-DECOMP @0x180f6ce20): its flags from
                 // DistanceToExtraPointInfoBloon at the centre; Path.IsSegmentInRange
                 // (@0x180f6fa50) never lists one invulnerable to bloons and MOABs both (recording
@@ -9159,7 +9167,7 @@ impl Game {
             (0..poly.len()).any(|i| {
                 let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
                 let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
-                let l2 = (dx * dx + dy * dy).max(1e-9);
+                let l2 = (dx * dx + dy * dy).dmax(1e-9);
                 let t = (((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / l2).clamp(0.0, 1.0);
                 let (x, y) = (p[0] + t * dx - c[0], p[1] + t * dy - c[1]);
                 x * x + y * y <= r * r
@@ -9294,8 +9302,8 @@ impl Game {
             }
             None => {
                 let tr = &self.tracks[b.path as usize];
-                let (a, z) = (tr.pos((b.dist - 0.5).max(0.0)), tr.pos(b.dist + 0.5));
-                let l = (z[0] - a[0]).dhypot(z[1] - a[1]).max(1e-6);
+                let (a, z) = (tr.pos((b.dist - 0.5).dmax(0.0)), tr.pos(b.dist + 0.5));
+                let l = (z[0] - a[0]).dhypot(z[1] - a[1]).dmax(1e-6);
                 let fwd = [(z[0] - a[0]) / l, (z[1] - a[1]) / l];
                 [fwd[0] * c[1] - fwd[1] * c[0], fwd[1] * c[1] + fwd[0] * c[0]]
             }
@@ -9383,13 +9391,13 @@ impl Game {
             // structs, none 0, first 0x18, last 0x30, ..., random 0xa8; so it is Last too (VERIFIED
             // field layout; recording sky_galv_dart rt 1926, the chain on to the Black behind two
             // Yellows).)
-            let (range, n, last) = (ls[0], ls[1].max(1.0) as usize, true);
+            let (range, n, last) = (ls[0], ls[1].dmax(1.0) as usize, true);
             let (from, camo) = (self.projectiles[k].pos, self.projectiles[k].camo);
             let filters_camo = self.projectiles[k].spec.filters.iter().any(|f| f == "FilterInvisibleModel") && !self.projectiles[k].buff_camo;
             let firsts = self.path_leads(last, true, false);
             let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
             let seg = |b: &Bloon| {
-                let kk = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+                let kk = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
                 self.seg_until_leak(b.path, kk)
             };
             // (Its own collidedWith and the family's sharedCollidedWith: the layers its bounce
@@ -9435,7 +9443,7 @@ impl Game {
                         let rr = range + d.radius;
                         return (b.pos[0] - from[0]).powi(2) + (b.pos[1] - from[1]).powi(2) <= rr * rr;
                     }
-                    let kk = (b.prev_dist / 7.0).max(0.0) as usize;
+                    let kk = (b.prev_dist / 7.0).dmax(0.0) as usize;
                     // (PathManager.GetPathSegmentsInRange lists only targetable segments.)
                     let ok = self.track_seg_ok.get(b.path as usize).and_then(|v| v.get(kk)).copied().unwrap_or(false);
                     let seg_in = ok && self.track_segs.get(b.path as usize).and_then(|sg| sg.get(kk)).is_some_and(|sp| (sp[0] - from[0]).powi(2) + (sp[1] - from[1]).powi(2) <= r2);
@@ -9496,13 +9504,13 @@ impl Game {
                     // on the first path over Black 888 on the fourth, further from its exit.)
                     _ => {
                         let _ = (last, sx, sy);
-                        let kx = (x.wind_seg.unwrap_or(x.prev_dist) / 7.0).max(0.0) as usize;
-                        let ky = (y.wind_seg.unwrap_or(y.prev_dist) / 7.0).max(0.0) as usize;
+                        let kx = (x.wind_seg.unwrap_or(x.prev_dist) / 7.0).dmax(0.0) as usize;
+                        let ky = (y.wind_seg.unwrap_or(y.prev_dist) / 7.0).dmax(0.0) as usize;
                         (x.path, kx).cmp(&(y.path, ky)).then(rank(x).cmp(&rank(y)))
                     }
                 }
             });
-            if env_flag!("DBGE") { eprintln!("DBGAIM bounce rt {} uid {} from {:?} shared {:?} cands {:?}", self.round_clock, self.projectiles[k].uid, from, (shared.small.clone(), shared.big.len()), cands.iter().map(|(_, b)| { let kk = (b.prev_dist / 7.0).max(0.0) as usize; let sp = self.track_segs.get(b.path as usize).and_then(|sg| sg.get(kk)).copied().unwrap_or([0.0; 2]); (b.id, b.pos[0], b.wind.is_some(), b.prev_dist, ((sp[0] - from[0]).powi(2) + (sp[1] - from[1]).powi(2)).sqrt(), range, b.path, seg(b)) }).collect::<Vec<_>>()); }
+            if env_flag!("DBGE") { eprintln!("DBGAIM bounce rt {} uid {} from {:?} shared {:?} cands {:?}", self.round_clock, self.projectiles[k].uid, from, (shared.small.clone(), shared.big.len()), cands.iter().map(|(_, b)| { let kk = (b.prev_dist / 7.0).dmax(0.0) as usize; let sp = self.track_segs.get(b.path as usize).and_then(|sg| sg.get(kk)).copied().unwrap_or([0.0; 2]); (b.id, b.pos[0], b.wind.is_some(), b.prev_dist, ((sp[0] - from[0]).powi(2) + (sp[1] - from[1]).powi(2)).sqrt(), range, b.path, seg(b)) }).collect::<Vec<_>>()); }
             let ids: Vec<u64> = cands.iter().take(n).map(|(_, b)| b.id).collect();
             let layers: Vec<u64> = cands.iter().take(n).map(|(_, b)| b.layer).collect();
             if ids.is_empty() {
@@ -9549,7 +9557,7 @@ impl Game {
                     if !d.is_moab || d.circles.is_empty() || b.off_track() {
                         return [0.0; 2];
                     }
-                    let kk = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+                    let kk = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
                     if let Some(q) = self.track_segs.get(b.path as usize).and_then(|sg| sg.get(kk)) {
                         if (q[0] - from[0]).powi(2) + (q[1] - from[1]).powi(2) <= (range + 2.0) * (range + 2.0) {
                             return [0.0; 2];
@@ -9761,7 +9769,7 @@ impl Game {
                 }
             }
             if ar.keep_update {
-                let perc = (((now - t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).min(1.0);
+                let perc = (((now - t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).dmin(1.0);
                 let e = curve_eval(&ar.samples, perc);
                 let np = [o[0] + (tg[0] - o[0]) * e, o[1] + (tg[1] - o[1]) * e];
                 pr.vel = [np[0] - pr.prev[0], np[1] - pr.prev[1]];
@@ -10303,7 +10311,7 @@ impl Game {
                     .bloons
                     .iter()
                     .chain(leaked_newer.iter().copied())
-                    .filter(|b| b.path as usize == pi && (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize == k)
+                    .filter(|b| b.path as usize == pi && (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize == k)
                     // (A tranced one is on no segment: see closest_target.)
                     .filter(|b| !b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)))
                     .filter_map(|b| valid(b, near).map(|c| (b, c)))
@@ -10467,7 +10475,7 @@ impl Game {
             let n = offs.len();
             // (The buffer starts at 200: recording engineer_upgrades_r30's Next(102) x 200, then
             // Next(239) x 239; a model with the same fields isn't shuffled again.)
-            let buf = self.towers[t].randpos[k].1.buf.max(n).max(200);
+            let buf = self.towers[t].randpos[k].1.buf.dmax(n).dmax(200);
             let rnd: Vec<usize> = (0..buf).map(|_| (self.synced_double() * n as f64) as usize).collect();
             let mut i = n;
             while i >= 2 {
@@ -10587,7 +10595,7 @@ impl Game {
                 let d2 = (p[0] - tp[0]).powi(2) + (p[1] - tp[1]).powi(2);
                 let band = if d2 < sp.close * sp.close { 0 } else if d2 < sp.middle * sp.middle { 1 } else { 2 };
                 if let Some(list) = sp.objects.get(band).filter(|l| !l.is_empty()) {
-                    let k = ((list.len() as f64 * d_obj) as usize).min(list.len() - 1);
+                    let k = ((list.len() as f64 * d_obj) as usize).dmin(list.len() - 1);
                     if let Some(name) = list[k].clone() {
                         // (The Spike Paragon's: its position's segment rotation, @0x180d8dd10.)
                         let rot = if sp.pos_rot { seg_rot } else { d_rot as f32 * (sp.rot[1] - sp.rot[0]) + sp.rot[0] };
@@ -10788,11 +10796,11 @@ impl Game {
         if self.grid_offsets.is_empty() {
             return false;
         }
-        let r = vsr.min(99999.0);
+        let r = vsr.dmin(99999.0);
         let (qx, qy) = grid_cell(q);
         let reach = cell_span(r);
         let side = ((35.0 + 5.0 + r) / GAME_GRID_CELL) as i32 * 2 + 1;
-        let n = ((side * side) as usize).min(self.grid_offsets.len() / 2);
+        let n = ((side * side) as usize).dmin(self.grid_offsets.len() / 2);
         let (gx, gy) = (q[0], -q[1]);
         for (k, w) in self.grid_offsets.chunks(2).take(n).enumerate() {
             let (x, y) = (qx + w[0], qy + w[1]);
@@ -10800,7 +10808,7 @@ impl Game {
                 continue;
             }
             let (span, list) = &self.blocker_grid[(y * 40 + x) as usize];
-            let m = w[0].max(w[1]) - reach;
+            let m = w[0].dmax(w[1]) - reach;
             if *span <= 0 || !(m as f32 <= 0.0 || m <= *span) {
                 continue;
             }
@@ -10895,8 +10903,8 @@ impl Game {
     /// `GameModel.selectedDifficultyRating` (1, recorded on Medium) and, by the caller, the map
     /// difficulty's `TRACK_DIFFICULTY_XP_SCALE`.
     pub fn xp_for_round(r: i32) -> f32 {
-        let a = r + 2 + (r - 19).max(0);
-        (20 * a + 50 * (r - 49).max(0)) as f32
+        let a = r + 2 + (r - 19).dmax(0);
+        (20 * a + 50 * (r - 49).dmax(0)) as f32
     }
 
     /// The towers' part of `Simulation.DistributeXp` (round index `r`, its XP `xp`) when the game
@@ -10917,7 +10925,7 @@ impl Game {
         } else if r < 100 {
             xp * 0.3
         } else {
-            (xp * 0.1).min(3000.0)
+            (xp * 0.1).dmin(3000.0)
         };
         self.xp_account += xp;
         let standard = |g: &Self, t: &Tower| t.sub.is_none() && g.hero_def(t.def).is_none();
@@ -11258,7 +11266,7 @@ impl Game {
                 if let Some(x) = self.mk_sim_hero_injection() {
                     self.hero_injected |= owner;
                     let max = self.hero_def(def).map_or(20, |h| h.levels.iter().map(|l| l.level).max().unwrap_or(20));
-                    self.towers[t].tiers[0] = (1 + x.0).min(max);
+                    self.towers[t].tiers[0] = (1 + x.0).dmin(max);
                     self.towers[t].xp += x.1;
                 }
             }
@@ -11301,7 +11309,7 @@ impl Game {
             let steps = self.steps;
             let tw = &mut self.towers[t];
             tw.air_reverse = !tw.air_reverse;
-            tw.reverse_at = steps.max(1);
+            tw.reverse_at = steps.dmax(1);
         }
     }
 
@@ -11392,7 +11400,7 @@ impl Game {
             m => parent.and_then(|p| self.towers.iter().find(|x| x.id == p)).map_or(m, |x| x.target),
         };
         let seg = |b: &Bloon| {
-            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
             self.seg_until_leak(b.path, k)
         };
         let key = |b: &Bloon| match mode {
@@ -11430,7 +11438,7 @@ impl Game {
                     if let Some(b) = self
                         .bloons
                         .iter()
-                        .filter(|b| b.path as usize == pi && (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize == k)
+                        .filter(|b| b.path as usize == pi && (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize == k)
                         .filter(|b| !b.off_track() && (camo || !b.camo(&self.defs[b.kind])))
                         .min_by_key(|b| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1))
                     {
@@ -11688,7 +11696,7 @@ impl Game {
             let a = self.towers[t].air.as_mut().unwrap();
             let d = [goal[0] - a.pos[0], goal[1] - a.pos[1]];
             let len = d[0].dhypot(d[1]);
-            let want = spec.speed * (len / spec.slowdown.max(1.0)).min(1.0);
+            let want = spec.speed * (len / spec.slowdown.dmax(1.0)).dmin(1.0);
             let mut desired = if len > 1e-3 { [d[0] / len * want, d[1] / len * want] } else { [0.0; 2] };
             // HeliMovementModel.otherHeliRepulsionRange (30): Helis closer than that push apart,
             // harder the closer they are (STAND-IN strength).
@@ -11804,7 +11812,7 @@ impl Game {
                     continue;
                 }
                 let near = dd <= (range + 2.0) * (range + 2.0);
-                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && (b.prev_dist / 7.0).max(0.0) as usize == k) {
+                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && (b.prev_dist / 7.0).dmax(0.0) as usize == k) {
                     let d = &self.defs[b.kind];
                     let reached = near
                         || (d.is_moab
@@ -11858,7 +11866,7 @@ impl Game {
             }
             if let Some((_, _, i)) = lead {
                 let b = &self.bloons[i];
-                let k = (b.seg_dist / 7.0).max(0.0) as usize;
+                let k = (b.seg_dist / 7.0).dmax(0.0) as usize;
                 let pi = b.path as usize;
                 let seg_in = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false)
                     && self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_some_and(|q| (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= (range + 2.0) * (range + 2.0));
@@ -11881,7 +11889,7 @@ impl Game {
                 // (A drone's PursuitSettingCustom.GetTargets reads the segment lists, a move behind
                 // (seg_dist): recording etienne_l20_r80 rt 1308, Last keeps a Bfb that has just crossed
                 // into the segment of one listed before it.)
-                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && ((if full_filter { b.seg_dist } else { b.prev_dist }) / 7.0).max(0.0) as usize == k) {
+                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && ((if full_filter { b.seg_dist } else { b.prev_dist }) / 7.0).dmax(0.0) as usize == k) {
                     let d = &self.defs[b.kind];
                     let reached = near
                         || (d.is_moab
@@ -11938,7 +11946,7 @@ impl Game {
         let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
         let reached = |b: &Bloon| -> bool {
             let pi = b.path as usize;
-            let k = (b.prev_dist / 7.0).max(0.0) as usize;
+            let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
             if !self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) {
                 return false;
             }
@@ -11957,7 +11965,7 @@ impl Game {
                     }))
         };
         let mut order: Vec<&Bloon> = self.bloons.iter().filter(|b| !b.off_track()).collect();
-        order.sort_by_key(|b| (b.path, (b.prev_dist / 7.0).max(0.0) as usize, rank(b)));
+        order.sort_by_key(|b| (b.path, (b.prev_dist / 7.0).dmax(0.0) as usize, rank(b)));
         // (The global best is kept per camo flag: a camo bloon the filter refuses isn't it.)
         let mut best: Option<(f32, f32, u64)> = None;
         let mut by_rank = order.clone();
@@ -13361,7 +13369,7 @@ impl Game {
         // Targetting.GetTargets' order for the handler's target type (parent tower, its position):
         // by path segment, the first of a segment's bloons in the path's list (recording beast_502).
         let seg_leak = |b: &Bloon| {
-            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
             self.seg_until_leak(b.path, k)
         };
         // Targetting.GetGlobalBest @0xffa100: Path.bestFirst / bestLast (FindBestBloon, as they were
@@ -13375,7 +13383,7 @@ impl Game {
             TargetMode::Last => -seg_leak(b),
             // (BloonManager.CompareBracketClose @0xfc9650: its segment's point.)
             TargetMode::Close => {
-                let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+                let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
                 self.track_segs.get(b.path as usize).and_then(|s| s.get(k)).map_or(f32::MAX, |q| (q[0] - home[0]).powi(2) + (q[1] - home[1]).powi(2))
             }
             TargetMode::Strong => -(self.rbe[b.kind] as f32 * 1e4 + b.progress()),
@@ -13453,7 +13461,7 @@ impl Game {
                 self.towers[t].state_pierce = None;
             }
         }
-        let now = self.round_clock.max(0) as u32;
+        let now = self.round_clock.dmax(0) as u32;
         for t in 0..self.towers.len() {
             let Some(ds) = self.tier(t).and_then(|tr| tr.damage_speed.clone()) else { continue };
             let tw = &mut self.towers[t];
@@ -13558,7 +13566,7 @@ impl Game {
             }
         }
         if let Some(k) = bloon_idx(&self.bloons, &self.bidx, id) {
-            let v = (stage.min(2) + 1, now + dur);
+            let v = (stage.dmin(2) + 1, now + dur);
             self.bloons[k].galv = v;
             self.bloons[k].galv_zone.clear();
             self.bloons[k].galv_zone_skip = 1;
@@ -13897,8 +13905,8 @@ impl Game {
                     let rot = pr.grot.unwrap_or_else(|| pr.dir_rot());
                     let (tiers, owner, by) = (pr.tiers, pr.owner, pr.emitted_by);
                     let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
-                    for n in 0..(cnt.max(1.0) as usize) {
-                        let d0 = (centre - n as f32 * spacing).max(0.0);
+                    for n in 0..(cnt.dmax(1.0) as usize) {
+                        let d0 = (centre - n as f32 * spacing).dmax(0.0);
                         // (Made at the bloon: it joins its track spot on its first move; recording
                         // sky_400 rt 176-177: (-100.73, -22.9), then (-94.1, -18.9).)
                         let at = bp;
@@ -13921,7 +13929,7 @@ impl Game {
                 }
             }
         }
-        let stage = old.map_or(1, |v| v.min(2) + 1);
+        let stage = old.map_or(1, |v| v.dmin(2) + 1);
         // (Made in this frame's collisions, it doesn't process until the next frame: recording
         // sky_500 rt 747, a Ceramic pushed 16.11 stays at its spot; an older one does, even on a
         // bloon a WindModel just blew back: sky_320 rt 2081, its step back 0.9375.)
@@ -14120,7 +14128,7 @@ impl Game {
         }
         let spare = self.wlf_pool.len() - self.wlf_fp;
         let c = if force { 1.0f32 } else { 0.1f32 };
-        let keep = ((((1.0f32 - c) * spare as f32) as i32) as usize).max((self.wlf_created as usize).min(spare));
+        let keep = ((((1.0f32 - c) * spare as f32) as i32) as usize).dmax((self.wlf_created as usize).dmin(spare));
         if keep < spare {
             self.wlf_pool.truncate(self.wlf_fp + keep);
         }
@@ -14179,7 +14187,7 @@ impl Game {
             if !self.bird_filter(b, g) || b.id == skip || held.contains(&b.id) || !(b.born <= stamp || b.born / 4 + 1 <= self.sim_elapsed || (b.born % 4 == 0 && b.lineage.is_some())) {
                 continue;
             }
-            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+            let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
             let Some(q) = self.track_segs.get(b.path as usize).and_then(|s| s.get(k)) else { continue };
             let dd = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
             // (Else a MOAB-class one on a segment within radius + 40 through Targetting.CanHitMoab:
@@ -14354,7 +14362,7 @@ impl Game {
                         pr.arrive_z0 = pr.z;
                         pr.arrive_tz = 2.0;
                         pr.arrive_time = t_take;
-                        let mut k = (t_take * FPS).floor().max(1.0);
+                        let mut k = (t_take * FPS).floor().dmax(1.0);
                         while (k * (1.0f32 / 60.0)) / t_take < 1.0 {
                             k += 1.0;
                         }
@@ -14939,8 +14947,8 @@ impl Game {
         let Some(mut st) = self.towers[t].air.as_ref().map(|a| a.drone) else { return };
         if st.inactive > 0 || st.ignore > 0 {
             if self.rounds_active() {
-                st.inactive = (st.inactive - 1).max(0);
-                st.ignore = (st.ignore - 1).max(0);
+                st.inactive = (st.inactive - 1).dmax(0);
+                st.ignore = (st.ignore - 1).dmax(0);
             }
             self.towers[t].air.as_mut().unwrap().drone = st;
             return;
@@ -15111,7 +15119,7 @@ impl Game {
                 let mut d = 0.0;
                 while d < tr.length() {
                     let p = tr.pos(d);
-                    best = best.min((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2));
+                    best = best.dmin((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2));
                     d += 8.0;
                 }
             }
@@ -15407,7 +15415,7 @@ impl Game {
                 self.text_fx.push((at, fx.clone(), "Merged".into(), 2.0, z));
             }
             let max = self.towers[pi].sub.as_ref().and_then(|s| s.spec.power.as_ref()).map_or(i32::MAX, |p| p.max);
-            let power = self.beast_power(did, &beast).min(max);
+            let power = self.beast_power(did, &beast).dmin(max);
             if let Some(fx) = &tr.power_fx {
                 self.text_fx.push((at, fx.clone(), crate::tower_xp::format_n0(power as f64), 2.0, z));
             }
@@ -15495,7 +15503,7 @@ impl Game {
                 }
                 let Some(pi) = self.matching_pet(t, &base.id) else { continue };
                 let Some(pp) = self.tier(t).and_then(|x| x.leash_power.get(&base.id)).cloned() else { continue };
-                let power = self.beast_power(id, &base.id).min(pp.max);
+                let power = self.beast_power(id, &base.id).dmin(pp.max);
                 if self.towers[pi].sub.as_ref().is_some_and(|s| s.power == power || (s.power == 0 && power == pp.base)) {
                     continue;
                 }
@@ -16115,9 +16123,9 @@ impl Game {
             let (near, global) = pick(sm);
             let r = self.range(s);
             let in_range = (tw.pos[0] - p[0]).powi(2) + (tw.pos[1] - p[1]).powi(2) <= r * r;
-            best = best.max(global);
+            best = best.dmax(global);
             if in_range {
-                best = best.max(near);
+                best = best.dmax(near);
             }
         }
         best
@@ -16388,14 +16396,14 @@ impl Game {
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
             // (TowerModel.tier, clamped to the list; IsHero: the last.)
             let last = oc.tier_mult.len().saturating_sub(1);
-            let top = if self.hero_def(self.towers[target].def).is_some() { last } else { (*self.towers[target].tiers.iter().max().unwrap_or(&0) as usize).min(last) };
+            let top = if self.hero_def(self.towers[target].def).is_some() { last } else { (*self.towers[target].tiers.iter().max().unwrap_or(&0) as usize).dmin(last) };
             let mult = oc.tier_mult.get(top).copied().unwrap_or(1.0);
             let tw = &mut self.towers[target];
             tw.overclock = Some((oc.rate, oc.village_range, oc.range, ((oc.frames * mult) as i32) as f32));
             tw.overclock_fx = oc.buff_fx.clone();
             tw.overclock_icon = oc.buff_icon.clone().map(|i| (i, oc.buff_name.clone()));
             if let Some(st) = &oc.permanent {
-                tw.ultra = ((tw.ultra.0 + 1).min(st.max_stacks), st.rate, st.village_range);
+                tw.ultra = ((tw.ultra.0 + 1).dmin(st.max_stacks), st.rate, st.village_range);
                 tw.ultra_icon = st.buff_icon.clone().map(|i| (i, st.buff_name.clone(), st.buff_max));
             }
             // Tower.AddMutatorIncludeSubTowers (VERIFIED-DECOMP @0x180c0a1c0): every child tower
@@ -16884,7 +16892,7 @@ impl Game {
             let id = self.towers[t].id;
             self.towers[t].blast = Some((fm, until));
             for pr in self.projectiles.iter_mut().filter(|p| p.owner == id) {
-                pr.blast_until = pr.blast_until.max(until);
+                pr.blast_until = pr.blast_until.dmax(until);
                 if let Some(fz) = pr.spec.freeze_others {
                     pr.freeze_until = now + ((fz * fm[0]) * 60.0) as i64;
                 }
@@ -16925,8 +16933,8 @@ impl Game {
             // HYPOTHESIS P-MUTEFRAME: MutateRemoveAllAttacksOnAbilityActivate's timed mutator
             // lets the attacks back a frame after lifespan x 60 (recording wizard_050: Summon
             // Phoenix at 120, the Wall of Fire again at 1320); `mute` counts down before attacks.
-            tw.mute = tw.mute.max(a.mute * FPS + if a.mute > 0.0 { 1.0 } else { 0.0 });
-            self.leak_immune = self.leak_immune.max(a.immunity * FPS);
+            tw.mute = tw.mute.dmax(a.mute * FPS + if a.mute > 0.0 { 1.0 } else { 0.0 });
+            self.leak_immune = self.leak_immune.dmax(a.immunity * FPS);
             let tw = &mut self.towers[t];
             if let Some(r) = &a.range_up {
                 tw.range_up = Some((r.mult, r.add, r.frames));
@@ -16983,7 +16991,7 @@ impl Game {
                     if k == o || child {
                         let boost = crate::data::ProjBoost { frames: life, immune: None, damage: bh.damage, tag_mods: Vec::new(), radius_mult: 1.0, adora_mult: 1.0, pierce_mult: 1.0, proj_id: None, detonate: None, cpoep: None };
                         self.towers[k].boosts.push((boost, life));
-                        self.towers[k].biohacked = self.towers[k].biohacked.max(hacked);
+                        self.towers[k].biohacked = self.towers[k].biohacked.dmax(hacked);
                     }
                 }
             }
@@ -17051,7 +17059,7 @@ impl Game {
             st.active = true;
         }
         if a.syphon > 0.0 {
-            self.syphon = self.syphon.max(a.syphon * FPS);
+            self.syphon = self.syphon.dmax(a.syphon * FPS);
         }
         let (pos, id) = (self.towers[t].pos, self.towers[t].id);
         for spec in &a.create_tower {
@@ -17123,7 +17131,7 @@ impl Game {
         // HYPOTHESIS P-BURIALINV: the segment's invulnerable flag as track_seg_ok.
         if let Some(fb) = a.burial.clone() {
             let p = self.towers[t].pos;
-            let step = (fb.spacing % 7).max(1) as usize;
+            let step = (fb.spacing % 7).dmax(1) as usize;
             let mut found: Vec<[f32; 2]> = Vec::new();
             for (pi, segs) in self.track_segs.iter().enumerate() {
                 let mut k = 0;
@@ -17199,7 +17207,7 @@ impl Game {
             let near: Vec<(f32, usize)> = order.into_iter().map(|i| near[i]).collect();
             let mut fans = vec![t];
             for (_, o) in near {
-                if o == t || fans.len() >= fc.count.max(1) as usize {
+                if o == t || fans.len() >= fc.count.dmax(1) as usize {
                     continue;
                 }
                 let x = &self.towers[o];
@@ -17297,13 +17305,13 @@ impl Game {
     /// any loan first.
     /// Returns what was added (Simulation.AddCash's result, which GiveCashOnPop shows).
     fn earn(&mut self, v: f64) -> f64 {
-        if self.coop_wallets.is_some(){self.coop_credit(None,v);return v.max(0.0);}
+        if self.coop_wallets.is_some(){self.coop_credit(None,v);return v.dmax(0.0);}
         // ModifyAllCashModModel (Half Cash, Deflation).
         let v = v * self.cash_mult;
-        let pay = (v * self.debt_rate).min(self.debt).max(0.0);
+        let pay = (v * self.debt_rate).dmin(self.debt).dmax(0.0);
         self.debt -= pay;
         self.cash += v - pay;
-        (v - pay).max(0.0)
+        (v - pay).dmax(0.0)
     }
 
     /// The end of a hit (the outermost `damage`): DistributeCash.PostDegrade (VERIFIED-DECOMP
@@ -17395,7 +17403,7 @@ impl Game {
         for t in 0..self.towers.len() {
             let v = std::mem::take(&mut self.towers[t].staged_cash);
             if v > 0.0 {
-                let inc = self.buffs.get(t).map_or(0.0, |b| b.cash_add).max(1.0);
+                let inc = self.buffs.get(t).map_or(0.0, |b| b.cash_add).dmax(1.0);
                 sum += (v * inc) as f64;
             }
         }
@@ -17440,7 +17448,7 @@ impl Game {
         self.cash -= v as f64;
         let tw = &mut self.towers[t];
         let before = tw.bank;
-        tw.bank = (before + v).min(cap);
+        tw.bank = (before + v).dmin(cap);
         tw.bank_deposited += tw.bank - before;
         let pos = tw.pos;
         // (Its text effect: "+$" + the amount at the tower.)
@@ -17757,10 +17765,10 @@ impl Game {
             self.towers[t].invested += w as f64;
             gone.push(self.towers[o].id);
         }
-        let crates = (total / m.value.max(1)).max(1);
+        let crates = (total / m.value.dmax(1)).dmax(1);
         // (ChimpsModModel: MonkeyopolisModel.cashFromCrate 0.)
         let crate_cash = if self.chimps() { 0.0 } else { m.crate_cash };
-        let per = (crates as f32 * crate_cash + m.base as f32) / m.crates.max(1) as f32;
+        let per = (crates as f32 * crate_cash + m.base as f32) / m.crates.dmax(1) as f32;
         let tw = &mut self.towers[t];
         tw.mopolis_cash = Some(per);
         tw.mopolis_done = true;
@@ -17844,7 +17852,7 @@ impl Game {
                 return None;
             }
             let lvl = h.levels.iter().find(|l| l.level == tw.tiers[0] + 1)?;
-            return Some((lvl.name.clone(), (((lvl.xp - tw.xp) * h.cost_per_xp).max(11.0)) as f64));
+            return Some((lvl.name.clone(), (((lvl.xp - tw.xp) * h.cost_per_xp).dmax(11.0)) as f64));
         }
         let up_name = tt.upgrades.iter().find(|u| u.path == path && u.tier == cur).map_or("", |u| u.name.as_str());
         let d = self.discount(tw.def, tw.pos, Some(t), Some(path), next[path] as u32, up_name);
@@ -17868,10 +17876,10 @@ impl Game {
     /// degree / (degree count / levels), at most the last level.
     pub fn paragon_level(&self, tw: &Tower) -> Option<usize> {
         let (degree, _) = tw.paragon.as_ref()?;
-        let levels = self.tower_tiers[tw.def].as_ref()?.paragon.as_ref()?.levels.max(1);
-        let count = self.paragon_degree.as_ref().map_or(100, |p| p.requirements.len()).max(1);
-        let per = (count / levels).max(1);
-        Some((*degree as usize / per).min(levels - 1) + 1)
+        let levels = self.tower_tiers[tw.def].as_ref()?.paragon.as_ref()?.levels.dmax(1);
+        let count = self.paragon_degree.as_ref().map_or(100, |p| p.requirements.len()).dmax(1);
+        let per = (count / levels).dmax(1);
+        Some((*degree as usize / per).dmin(levels - 1) + 1)
     }
 
     /// A display `name` as a Paragon at its display level shows it (ParagonAssetSwapModel: the
@@ -17923,10 +17931,10 @@ impl Game {
             .collect();
         let max = self.paragon_degree.as_ref().map_or(0.0, |pd| {
             let (_, money) = self.paragon_power(&all, pdef.cost, 0.0);
-            let room = (pd.max_power_from_money_spent - money.min(pd.max_power_from_money_spent)).max(0.0);
+            let room = (pd.max_power_from_money_spent - money.dmin(pd.max_power_from_money_spent)).dmax(0.0);
             (room * pdef.cost as f32 / pd.money_spent_over_x) as f64
         });
-        Some((cost, max.max(0.0).floor(), all))
+        Some((cost, max.dmax(0.0).floor(), all))
     }
 
     /// The degree tower `t`'s Paragon would have with `extra` cash invested.
@@ -17965,15 +17973,15 @@ impl Game {
         }
         // ParagonConfirmationPopup: extra cash counts as money spent.
         money += extra as f32 / (cost as f32 / pd.money_spent_over_x);
-        let total = pops.min(pd.max_power_from_pops) + money.min(pd.max_power_from_money_spent)
-            + non5.min(pd.max_power_from_non_tier5_count) + t5.min(pd.max_power_from_tier5_count);
+        let total = pops.dmin(pd.max_power_from_pops) + money.dmin(pd.max_power_from_money_spent)
+            + non5.dmin(pd.max_power_from_non_tier5_count) + t5.dmin(pd.max_power_from_tier5_count);
         (total, money)
     }
 
     fn paragon_degree_ex(&self, sacrificed: &[usize], cost: f64, extra: f64) -> u32 {
         let Some(pd) = &self.paragon_degree else { return 1 };
         let (total, _) = self.paragon_power(sacrificed, cost, extra);
-        (pd.requirements.iter().take_while(|&&r| r <= total).count() as u32).max(1)
+        (pd.requirements.iter().take_while(|&&r| r <= total).count() as u32).dmax(1)
     }
 
     /// The Paragon tier with degree `d`'s changes (research: ParagonTower.GetDegreeMutator,
@@ -17985,7 +17993,7 @@ impl Game {
     pub fn paragon_tier(&self, base: &Tier, d: u32) -> Tier {
         let Some(pd) = &self.paragon_degree else { return base.clone() };
         let e = d.saturating_sub(1) as f32;
-        let x = (e * pd.attack_cooldown_reduction_x).max(0.0).sqrt() * 10.0;
+        let x = (e * pd.attack_cooldown_reduction_x).dmax(0.0).sqrt() * 10.0;
         // Math.Round away from zero, to 0.1.
         let cdr = (if x.fract() == 0.5 { x.trunc() + 1.0 } else { (x + 0.5).floor() }) / 10.0;
         let (mut pp, mut pa, mut dp) = (e * pd.pierce_percent_per_degree, e * pd.pierce_increase_per_degree, e * pd.damage_percent_per_degree);
@@ -18048,7 +18056,7 @@ impl Game {
             let def = self.towers[t].def;
             let Some(pdef) = self.tower_tiers[def].as_ref().and_then(|x| x.paragon.clone()) else { return false };
             let cost = upgrade_cost(pdef.cost, self.cost_mult, 0.0);
-            let extra = extra.max(0.0);
+            let extra = extra.dmax(0.0);
             if self.cash < cost + extra || self.paragon_quote(t).is_none() {
                 return false;
             }
@@ -18383,7 +18391,7 @@ impl Game {
                 }
                 // OrderByDescending (a stable sort) and the first towerGroupCount sets.
                 sums.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                sums.truncate(tp.group_count.max(1) as usize);
+                sums.truncate(tp.group_count.dmax(1) as usize);
                 let worth: HashMap<u32, f32> = sums.into_iter().collect();
                 // MonkeyTempleModel.towerEffectModel on each tower consumed, effectModel on the temple.
                         // (Each tier's own: True Sun God 5xx / 420 / 401 / 402 have their transformations.)
@@ -18392,7 +18400,7 @@ impl Game {
                 }
                 self.place_fx.push((c, tp.fx.clone().unwrap_or_else(|| "SunTempleTransformationFx".into()), 1.0));
                 // CheckTempleCanFireModel / MonkeyTemple.CanFire: no shots for weaponDelay.
-                self.towers[t].mute = self.towers[t].mute.max(tp.delay * FPS);
+                self.towers[t].mute = self.towers[t].mute.dmax(tp.delay * FPS);
                 // MonkeyTempleModel.animation: the SunTemple controller's SunTempleUpgrade state
                 // (TempleBaseUpgrade: the temple opens), SunTempleUpgradeTier5 for True Sun God
                 // (TrueSunGodUpgrade: it opens and the god rises out).
@@ -18648,8 +18656,8 @@ impl Game {
         let transforms = self.tier(t).map_or(0.0, |x| x.sell_transforms.iter().fold(0.0f32, |a, m| a + m));
         let f = self.sell_fraction(t) + transforms;
         let worth = self.towers[t].invested as f32;
-        let v = if self.tier(t).is_some_and(|x| x.ignore_max_sell) { worth * f } else { worth.min(f.min(0.95) * worth) };
-        let v = ((0.0 + v) * 1.0f32).min(10_000_000.0);
+        let v = if self.tier(t).is_some_and(|x| x.ignore_max_sell) { worth * f } else { worth.dmin(f.dmin(0.95) * worth) };
+        let v = ((0.0 + v) * 1.0f32).dmin(10_000_000.0);
         (v as f64).ceil() as i32 as f64
     }
 
@@ -18733,7 +18741,7 @@ impl Game {
         let n = segs.len();
         for i in 0..n {
             let j = i + (self.synced_double() * (n - i) as f64) as usize;
-            segs.swap(i, j.min(n - 1));
+            segs.swap(i, j.dmin(n - 1));
         }
         self.projectiles[p].track_segs_shuffled = segs;
     }
@@ -18850,7 +18858,7 @@ impl Game {
                 v.sort_by(|a, b| {
                     if a.kind == "rate" { a.mult.total_cmp(&b.mult) } else { (b.mult + b.add).total_cmp(&(a.mult + a.add)) }
                 });
-                let n = (v.len() as u32).min(v[0].stacks.max(1));
+                let n = (v.len() as u32).dmin(v[0].stacks.dmax(1));
                 (v.swap_remove(0), n)
             })
             .collect()
@@ -19001,7 +19009,7 @@ impl Game {
                 let (Some(v), Some((icon, name))) = (w.vagrant, w.vagrant_icon.as_ref()) else { continue };
                 let towers = self.towers[t].vagrant_zone.map_or_else(|| self.vagrant_counts(t, self.towers[t].pos).0, |z| z.0) as i32;
                 let n = ((v[0] / v[1]) as f64).round_ties_even() as i32 - towers;
-                let n = n.max(0) as u32;
+                let n = n.dmax(0) as u32;
                 queries.push((icon.clone(), name.clone(), 0, 1, n, n > 0));
             }
         }
@@ -19043,7 +19051,7 @@ impl Game {
             };
             if max > 1 && avail == 0 {
                 for _ in 0..copies {
-                    groups[k].3 = (groups[k].3 + 1).min(groups[k].2.max(0) as u32);
+                    groups[k].3 = (groups[k].3 + 1).dmin(groups[k].2.dmax(0) as u32);
                 }
             }
         }
@@ -19283,7 +19291,7 @@ impl Game {
                                 b.range_life_add += sp.add * k;
                             }
                         }
-                        "rate" => b.rate_mult *= sp.mult.powi(n as i32),
+                        "rate" => b.rate_mult *= sp.mult.dpowi(n as i32),
                         // CallToArmsMutator.Mutate (VERIFIED-DECOMP @0x181274ad0): rate /
                         // multiplier on every weapon, pierce x multiplier on every projectile
                         // (recording village_040 rt 120: 57 frames -> 38, the dart's pierce 3).
@@ -19312,11 +19320,11 @@ impl Game {
                         "camo" => b.camo = true,
                         "immune" => b.immune = Some(b.immune.unwrap_or(u32::MAX) & sp.add as u32),
                         "cash" => {
-                            b.cash_mult *= sp.mult.powi(n as i32);
+                            b.cash_mult *= sp.mult.dpowi(n as i32);
                             b.cash_add += sp.add * k;
                         }
                         "income" => {
-                            b.income_mult *= sp.mult.powi(n as i32);
+                            b.income_mult *= sp.mult.dpowi(n as i32);
                             b.income_n += n as u32;
                         }
                         // (Each adds scale - 1 to the abilities' cooldownSpeedScale: see Ability.Process.)
@@ -19328,7 +19336,7 @@ impl Game {
                         // Airburst's splits at 9).
                         "pierce_all" => b.pierce_all += sp.add * k,
                         "damage_mult" => {
-                            b.damage_mult *= sp.mult.powi(n as i32);
+                            b.damage_mult *= sp.mult.dpowi(n as i32);
                             b.damage_add += sp.add * k;
                         }
                         _ => {}
@@ -19416,9 +19424,9 @@ impl Game {
                 }
                 let (n, rate, vr) = self.towers[t].ultra;
                 if n > 0 {
-                    b.rate_mult *= rate.powi(n as i32);
+                    b.rate_mult *= rate.dpowi(n as i32);
                     if village {
-                        b.range_mult += vr.powi(n as i32) - 1.0;
+                        b.range_mult += vr.dpowi(n as i32) - 1.0;
                     }
                 }
                 // TradeEmpireBuffMutator.Mutate (VERIFIED-DECOMP @0x180dbacf0) on each selected ship:
@@ -19520,7 +19528,7 @@ impl Game {
                 d += z.mult;
             }
         }
-        d.min(1.0) as f64
+        d.dmin(1.0) as f64
     }
 
     /// TowerManager.GetFreeUpgrade (VERIFIED-DECOMP @0x180c294e0): some FreeUpgradeSupport (Primary
@@ -19623,7 +19631,7 @@ impl Game {
             .filter(|(_, v)| !v.is_empty())
             .map(|(k, mut v)| {
                 v.sort_by(|a, b| b.1.mult.total_cmp(&a.1.mult));
-                let keep = v[0].1.stack_limit.max(0) as usize;
+                let keep = v[0].1.stack_limit.dmax(0) as usize;
                 v.truncate(keep);
                 (k, v)
             })
@@ -19949,7 +19957,7 @@ impl Game {
         }
         let src_is_copy = self.copies_now.contains(&self.bloons[i].id);
         let b = &mut self.bloons[i];
-        let dealt = dmg.clamp(0, b.hp.max(0)) as u64;
+        let dealt = dmg.clamp(0, b.hp.dmax(0)) as u64;
         self.damage_tally += dealt;
         b.hp -= dmg;
         // (Co-op: damageDoneToBoss for the hitting tower's owner.)
@@ -20319,11 +20327,11 @@ impl Game {
                 .map(|k| (self.bloons[k].id, k))
                 .collect();
             let finals: Vec<usize> = ids.iter().filter_map(|id| at.get(id).copied()).collect();
-            let sp = (26.7f32 / finals.len().max(1) as f32).min(8.6);
+            let sp = (26.7f32 / finals.len().dmax(1) as f32).dmin(8.6);
             for (k, &j) in finals.iter().enumerate() {
                 let c = self.bloons[j].kind;
-                let d0 = (start_dist - k as f32 * sp).max(0.0);
-                let d1 = if moved && k == 0 { (d0 + speed_frames(self.defs[c].speed) * parent_tm * self.map_speed * mult).max(0.0) } else { d0 };
+                let d0 = (start_dist - k as f32 * sp).dmax(0.0);
+                let d1 = if moved && k == 0 { (d0 + speed_frames(self.defs[c].speed) * parent_tm * self.map_speed * mult).dmax(0.0) } else { d0 };
                 // Not held at the entrance: that waits for the child's first Bloon.Move
                 // (recording dart_400: a Lead's fourth Pink at 169.2, then 173.6).
                 let dist = d1;
@@ -20433,11 +20441,11 @@ impl Game {
     fn spawn_children(&mut self, p: PopParent, out_children: &mut Vec<u64>) -> u64 {
         let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
         let mut popped = 0u64;
-        let spacing = (26.7f32 / n_kids.max(1) as f32).min(8.6);
+        let spacing = (26.7f32 / n_kids.dmax(1) as f32).dmin(8.6);
         for n in 0..n_kids {
             let c = self.child_kinds[kind][n];
-            let d0 = (start_dist - n as f32 * spacing).max(0.0);
-            let d1 = if moved && n == 0 { (d0 + speed_frames(self.defs[c].speed) * parent_tm * self.map_speed * mult).max(0.0) } else { d0 };
+            let d0 = (start_dist - n as f32 * spacing).dmax(0.0);
+            let d1 = if moved && n == 0 { (d0 + speed_frames(self.defs[c].speed) * parent_tm * self.map_speed * mult).dmax(0.0) } else { d0 };
             // Speed only: a child this hit pops straight through (the damage left reaches it and
             // it would carry nothing on) is never stored; `pop_virtual` leaves every counter, list
             // and pool as making and destroying it would (RRBTD6_NO_VIRTUAL_POP: make it anyway).
@@ -20488,7 +20496,7 @@ impl Game {
                 // The child's fields as the loop below sets them.
                 let vid = if first { parent_id } else { fresh_id };
                 let ml = self.defs[c].layer_number;
-                let vlowest = if first { parent_lowest.min(ml) } else if parent_regrown { 0 } else { ml };
+                let vlowest = if first { parent_lowest.dmin(ml) } else if parent_regrown { 0 } else { ml };
                 let vheld = if first { parent_held } else { (0, pos1) };
                 let vgalv_zone = if first { parent_galv_zone.clone() } else { (Vec::new(), 1, self.create_seq) };
                 let vgrave = if first { parent_grave } else { (false, false) };
@@ -20512,7 +20520,7 @@ impl Game {
                 let vunplaced = (self.in_instant && (!first || (parent_unplaced && !env_flag!("RRBTD6_NO_INSTANTCOPY")))) || ((self.pop_after_move || self.pop_in_process) && (!first || parent_unplaced));
                 let (mut vceil, mut vgrow_t) = (ml, self.grow_kinds[c].map_or(0, |g| g.1));
                 if regrow {
-                    vceil = vceil.max(ceiling);
+                    vceil = vceil.dmax(ceiling);
                     if let Some(t) = parent_grow {
                         vgrow_t = t;
                     }
@@ -20523,7 +20531,7 @@ impl Game {
                 // Its Damage (damage_inner, not the top layer): popped through.
                 let src_v = self.copies_now.contains(&vid);
                 let hp = self.defs[c].max_health;
-                self.damage_tally += overflow.clamp(0, hp.max(0)) as u64;
+                self.damage_tally += overflow.clamp(0, hp.dmax(0)) as u64;
                 self.pop_sounds(c);
                 self.pop_nested = true;
                 self.pop_depth += 1;
@@ -20648,7 +20656,7 @@ impl Game {
                 ch.spawn_round = parent_round;
                 // (The first child is the parent object: UpdatedModel's min; the others are new
                 // bloons at their model's layer, or 0 under a regrown parent.)
-                ch.lowest = if n == 0 { parent_lowest.min(ch.lowest) } else if parent_regrown { 0 } else { ch.lowest };
+                ch.lowest = if n == 0 { parent_lowest.dmin(ch.lowest) } else if parent_regrown { 0 } else { ch.lowest };
                 // (IgnoreDmgImmunity is a behaviour of the bloon object: the first child keeps its
                 // addedMutator and checkedProjectiles; new children start without.)
                 if n == 0 {
@@ -20820,7 +20828,7 @@ impl Game {
                     // (Spaced behind the parent as any child, from where the wind left it, then
                     // its own draw: recording heli_250 rt 2412, a carried Pink's three copies at
                     // 596.33 - 6.675 k - their pushes.)
-                    child.dist = (dist - n as f32 * spacing).max(0.0);
+                    child.dist = (dist - n as f32 * spacing).dmax(0.0);
                     copy_draw = parent_wind_model.clone();
                 }
             }
@@ -20874,7 +20882,7 @@ impl Game {
             // HYPOTHESIS P-GROWCHILD: children of a regrow bloon grow back up to its ceiling
             // (starting a fresh timer).
             if regrow {
-                child.grow_ceiling = child.grow_ceiling.max(ceiling);
+                child.grow_ceiling = child.grow_ceiling.dmax(ceiling);
                 if let Some(t) = parent_grow {
                     child.grow_t = t;
                 }
@@ -20949,7 +20957,7 @@ impl Game {
         for (t, owner, sp, gnr) in druids {
             let c = self.towers[t].pos;
             // (zones: close, middle, far; a Spike Paragon's one, as far.)
-            let nz = sp.zones.len().min(3);
+            let nz = sp.zones.len().dmin(3);
             for k in 0..nz {
                 let r = match k {
                     0 => gnr,
@@ -21336,7 +21344,7 @@ impl Game {
             if env_flag!("DBGE") { eprintln!("DBGSUP rt {} key {} pts {:?}", self.round_clock, key, pts); }
             for i in 0..n {
                 let j = i + (self.synced_double() * (n - i) as f64) as usize;
-                pts.swap(i, j.min(n - 1));
+                pts.swap(i, j.dmin(n - 1));
             }
             // HYPOTHESIS P-TRACKCURSOR: the cursor carries on into the new points (recording
             // ninja_032 rt 216: the second Caltrops go to the remade list's second point).
@@ -21550,7 +21558,7 @@ impl Game {
         }
         match group {
             Some((g, limit)) => {
-                self.sfx.iter().filter(|s| s.group.as_ref().is_some_and(|x| x.0 == g)).count() < limit.max(1) as usize
+                self.sfx.iter().filter(|s| s.group.as_ref().is_some_and(|x| x.0 == g)).count() < limit.dmax(1) as usize
             }
             None => {
                 let fam = name.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -21742,7 +21750,7 @@ impl Game {
             g.child_kinds[k].iter().map(|&c| g.defs[c].max_health as i64 + below(g, c)).sum()
         }
         let b = &self.bloons[i];
-        (b.hp as i64 + below(self, b.kind)).min(i32::MAX as i64) as i32
+        (b.hp as i64 + below(self, b.kind)).dmin(i32::MAX as i64) as i32
     }
 
     /// CreateGreatWhiteEffect.Collide (VERIFIED-DECOMP @0x180ca0a30) for projectile `p` meeting
@@ -21805,7 +21813,7 @@ impl Game {
         let b = &self.bloons[i];
         let is_moab = tags.iter().any(|x| x == "Moabs");
         let mut f = if !is_moab {
-            let mut v = self.total_leak(b.kind).max(0.0).sqrt() + 1.0;
+            let mut v = self.total_leak(b.kind).dmax(0.0).sqrt() + 1.0;
             if tags.iter().any(|x| x == "Lead") {
                 v += 2.0;
             }
@@ -21813,10 +21821,10 @@ impl Game {
         } else if gw.moab_pct > 0.0 {
             // (min(maxHealth x percent, health / moabDamagePerSecond), capped by
             // maxMoabGrabTimeMegalodon (+0x6c) unless Tag Bad (0x1000).)
-            let a = (d.max_health as f32 * gw.moab_pct).min(b.hp as f32 / gw.moab_dps as f32);
-            if tags.iter().any(|x| x == "Bad") { a } else { a.min(gw.max_moab_time_mega) }
+            let a = (d.max_health as f32 * gw.moab_pct).dmin(b.hp as f32 / gw.moab_dps as f32);
+            if tags.iter().any(|x| x == "Bad") { a } else { a.dmin(gw.max_moab_time_mega) }
         } else {
-            (b.hp as f32 / gw.moab_dps as f32).min(gw.max_moab_time)
+            (b.hp as f32 / gw.moab_dps as f32).dmin(gw.max_moab_time)
         };
         f = f.clamp(1.0, 30.0);
         let total_frames = (f * 60.0) as i64 - 4;
@@ -21985,8 +21993,8 @@ impl Game {
             if e.created + e.total <= now {
                 self.gw_effects[k].blocking = false;
             }
-            let span = ((e.spec.post_drag_frames - e.spec.exit_frames) as i64).max(e.total) as f32;
-            let frac = ((now - e.created) as f32 / span).min(1.0);
+            let span = ((e.spec.post_drag_frames - e.spec.exit_frames) as i64).dmax(e.total) as f32;
+            let frac = ((now - e.created) as f32 / span).dmin(1.0);
             let pos = [e.from[0] + (e.to[0] - e.from[0]) * frac, e.from[1] + (e.to[1] - e.from[1]) * frac];
             self.gw_effects[k].pos = pos;
             if frac >= 1.0 && !e.exited {
@@ -22678,7 +22686,7 @@ impl Game {
                 // its DDT died lands a frame later than first timed, 31 frames from its throw. The
                 // countdown keeps its place: it moves by the change in arrival frames.)
                 let arrive_frames = |t: f32| {
-                    let mut k = (t * FPS).floor().max(1.0);
+                    let mut k = (t * FPS).floor().dmax(1.0);
                     while (k * (1.0f32 / 60.0)) / t < 1.0 {
                         k += 1.0;
                     }
@@ -22688,13 +22696,13 @@ impl Game {
                 let (dx, dy, dz) = (at[0] - o[0], at[1] - o[1], z - pr.arrive_z0);
                 pr.arrive_time = (dx * dx + dy * dy + dz * dz).sqrt() / ar.alt_speed;
                 if let (Some(k_old), true, true) = (k_old, pr.arrive_time > 0.0, ar.expire) {
-                    pr.frames_left = (pr.frames_left + arrive_frames(pr.arrive_time) - k_old).max(0.0);
+                    pr.frames_left = (pr.frames_left + arrive_frames(pr.arrive_time) - k_old).dmax(0.0);
                 }
             }
             // (One that has already moved this frame is placed again from the new Target, as
             // its Process would: recording boomerang_paragon_r63, the same frame.)
             if let (true, Some(ar)) = (cursor == usize::MAX || q <= cursor, pr.spec.arrive.as_ref()) {
-                let perc = (((now - *t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).min(1.0);
+                let perc = (((now - *t0) as f32) * (1.0f32 / 60.0) / pr.arrive_time).dmin(1.0);
                 let e = curve_eval(&ar.samples, perc);
                 let np = [o[0] + (at[0] - o[0]) * e, o[1] + (at[1] - o[1]) * e];
                 pr.vel = [np[0] - pr.pos[0], np[1] - pr.pos[1]];
@@ -22792,7 +22800,7 @@ impl Game {
         if only_temp.is_none() {
             for t in (0..self.towers.len()).rev() {
                 let own = self.tier(t).map_or(u64::MAX, |tr| tr.attacks.iter().filter_map(|a| self.towers[t].attack_born.get(&a.model_name).copied()).min().unwrap_or(u64::MAX));
-                later_stamp[t] = later_stamp[t + 1].min(own);
+                later_stamp[t] = later_stamp[t + 1].dmin(own);
             }
         }
         let mut deferred: Vec<(u64, u64, usize)> = Vec::new();
@@ -22880,7 +22888,7 @@ impl Game {
                         self.towers[t].paragon_tower_made = true;
                         let list = self.tier(t).map(|tr| tr.paragon_towers.clone()).unwrap_or_default();
                         let k = if degree < 100 { degree as usize / 20 } else { 4 };
-                        if let Some(spec) = list.get(k.min(list.len().saturating_sub(1))).cloned() {
+                        if let Some(spec) = list.get(k.dmin(list.len().saturating_sub(1))).cloned() {
                             let (pos, id) = (self.towers[t].pos, self.towers[t].id);
                             // (Made in the paragon's Process: it acts from the next frame; recording
                             // wizard_paragon_r40, Dark Phoenix 855 there at 181, first shot at 182.)
@@ -23006,7 +23014,7 @@ impl Game {
                     for (name, cd) in tw.ability_cd.iter_mut() {
                         let own = ab_scales.iter().find(|x| &x.0 == name).map_or(0.0, |x| x.1);
                         let speed = 1.0 / (1.0 - (own + extra));
-                        *cd = (*cd - speed).max(0.0);
+                        *cd = (*cd - speed).dmax(0.0);
                     }
                 }
                 for (_, f, _) in &mut tw.temp_supports {
@@ -23026,12 +23034,12 @@ impl Game {
                         tw.turbo = None;
                     }
                 }
-                tw.mute = (tw.mute - 1.0).max(0.0);
+                tw.mute = (tw.mute - 1.0).dmax(0.0);
                 for b in &mut tw.boosts {
                     b.1 -= 1.0;
                 }
                 tw.boosts.retain(|b| b.1 > 0.0);
-                tw.biohacked = (tw.biohacked - 1.0).max(0.0);
+                tw.biohacked = (tw.biohacked - 1.0).dmax(0.0);
                 if let Some((_, _, _, f)) = &mut tw.overclock {
                     *f -= 1.0;
                     if *f <= 0.0 {
@@ -23319,8 +23327,8 @@ impl Game {
                     let ap = self.attack_pos(t);
                     for w in &attack.weapons {
                         let dk = w.dist_rate.map(|(per, max)| {
-                            let d = self.visible_close(ap, range, camo, no_moab, attack).map_or(max, |q| (q[0] - ap[0]).dhypot(q[1] - ap[1]).min(max));
-                            1.0 + max * per * (d / max.max(1.0))
+                            let d = self.visible_close(ap, range, camo, no_moab, attack).map_or(max, |q| (q[0] - ap[0]).dhypot(q[1] - ap[1]).dmin(max));
+                            1.0 + max * per * (d / max.dmax(1.0))
                         });
                         let sk = w.standoff.map(|[max, per]| {
                             let n = self.visible_count(ap, range, camo, no_moab, attack);
@@ -23381,7 +23389,7 @@ impl Game {
                 let mut life_changed = false;
                 if let Some([per, cap, base]) = w.life_speed {
                     if st.life_from == i32::MIN {
-                        st.life_from = lives_now.clamp(0, start_cap.max(0));
+                        st.life_from = lives_now.clamp(0, start_cap.dmax(0));
                     }
                     let lost = st.life_from as f32 - lives_now as f32;
                     let div = if lost <= 0.0 { base + 1.0 } else if lost > cap { cap * per + 1.0 + base } else { lost * per + 1.0 + base };
@@ -23826,7 +23834,7 @@ impl Game {
                     // the segment's point within range; Path.AddBloon: a bloon is on segment
                     // (int)(distance / 7)), not by the bloon's own distance.
                     // (Filed by the distance it had when the frame began: see target_index_mut.)
-                    let seg_idx = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+                    let seg_idx = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
                     // (With cantTargetMoab a bloon-invulnerable segment isn't listed: Path.IsSegmentInRange.)
                     let seg_ok = self.track_seg_ok.get(b.path as usize).and_then(|v| v.get(seg_idx)).copied().unwrap_or(false)
                         && !(no_moab && self.track_seg_inv.get(b.path as usize).and_then(|v| v.get(seg_idx)).is_some_and(|f| f & 1 != 0));
@@ -23895,8 +23903,8 @@ impl Game {
                         // measured with MOAB 2380's -128.13; recording quincy_l12_r60 rt 3036.)
                         let rot = self.path_rot(b.path, 0.0).map(|_| self.mrot_target(b));
                         let tr = &self.tracks[b.path as usize];
-                        let (a, z) = (tr.pos((b.dist - 0.5).max(0.0)), tr.pos(b.dist + 0.5));
-                        let l = (z[0] - a[0]).dhypot(z[1] - a[1]).max(1e-6);
+                        let (a, z) = (tr.pos((b.dist - 0.5).dmax(0.0)), tr.pos(b.dist + 0.5));
+                        let l = (z[0] - a[0]).dhypot(z[1] - a[1]).dmax(1e-6);
                         let fwd = [(z[0] - a[0]) / l, (z[1] - a[1]) / l];
                         d.circles
                             .iter()
@@ -24048,7 +24056,7 @@ impl Game {
                     }
                     let key = if mode == TargetMode::Close && (seg_in || supplier) {
                         let rank = close_rank.get(&(b.path, seg_idx)).map_or(1e6, |&r| r as f64);
-                        prio * 1e12 - rank * 1e3 - self.path_rank.get(&b.id).map_or(999.0, |r| r.1 as f64).min(999.0)
+                        prio * 1e12 - rank * 1e3 - self.path_rank.get(&b.id).map_or(999.0, |r| r.1 as f64).dmin(999.0)
                     } else if mode == TargetMode::Strong && (seg_in || supplier) && attack.air_target {
                         let rank = self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64);
                         prio * 1e12 + if air_strong == Some(b.id) { 1e10 } else { -(b.path as f64) * 1e8 - seg_idx as f64 * 1e4 - rank * 1e-3 }
@@ -25264,7 +25272,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // (recording desperado_502's Q lines: 7 stacks at rt 91 after a doubled throw).
                         if let (Some([max, ..]), false) = (weapon.blazing_sun, double) {
                             let st = &mut self.towers[t].weapons[w];
-                            st.sun_stacks = (st.sun_stacks + 1).min(max as i32);
+                            st.sun_stacks = (st.sun_stacks + 1).dmin(max as i32);
                             st.sun_last = self.round_clock;
                         }
                         // A burst's ProjectilesCreated, applied after the shot's CalcRateFrames.
@@ -25328,8 +25336,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // BloonDistanceRateBonus.GetRate (VERIFIED-DISASM @0xc742f0): rate / (1 +
                         // rangeMax x rateBonusPerRange x min(distance, rangeMax) / rangeMax).
                         let dist_k = weapon.dist_rate.map_or(1.0, |(per, max)| {
-                            let d = (target[0] - pos[0]).dhypot(target[1] - pos[1]).min(max);
-                            1.0 + max * per * (d / max.max(1.0))
+                            let d = (target[0] - pos[0]).dhypot(target[1] - pos[1]).dmin(max);
+                            1.0 + max * per * (d / max.dmax(1.0))
                         });
                         // (Its own attack's range: recording desperado_005 rt 73 with Q lines, the pistol
                         // (range 60) counts the MOAB 42 away, the shotgun (36) doesn't.)
@@ -25346,7 +25354,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             let c = self.towers[t].air.as_ref().map_or(pos, |a| a.pos);
                             let r = range + 1.0;
                             let n = self.bir_snap.0.iter().filter(|(_, q)| (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) <= r * r).count() as i32;
-                            (n / per.max(1)).min(max)
+                            (n / per.dmax(1)).dmin(max)
                         });
                         let vagrant_n = vagrant_n.map(|(tw, b)| (tw, self.towers[t].weapons[w].zone_in.as_ref().map_or(b, |z| z.len() as u32)));
                         if !double {
@@ -25958,7 +25966,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             {
                                 let mr = self.towers[t].weapons[w].brew_up.iter().fold(weapon.rate * self.towers[t].weapons[w].buff_rate, |r, x| r - r * x);
                                 if 1.0f32 / 120.0 > mr {
-                                    let r = mr.max(0.001);
+                                    let r = mr.dmax(0.001);
                                     let st = &mut self.towers[t].weapons[w];
                                     let mut c = (1.0f32 / 120.0 - r) + st.dmg_carry;
                                     let mut n = 0u32;
@@ -26288,7 +26296,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let changed = weapon.change_emit.as_ref().filter(|c| c.orig.as_deref() == Some(proj.pid.as_str())).and_then(|c| {
                                         let st = &mut self.towers[t].weapons[w];
                                         st.change_n += 1;
-                                        (st.change_n % c.every.max(1) == 0).then(|| c.proj.clone())
+                                        (st.change_n % c.every.dmax(1) == 0).then(|| c.proj.clone())
                                     });
                                     // (SingleEmissionAtTowerModel: at the tower itself, z 0.)
                                     let from = if emission.at_tower {
@@ -26567,7 +26575,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                 self.magus_switch(o, 1, &m);
                                             }
                                         } else {
-                                            self.towers[o].magus_pool = (self.towers[o].magus_pool + need).min(m.max as f32);
+                                            self.towers[o].magus_pool = (self.towers[o].magus_pool + need).dmin(m.max as f32);
                                         }
                                     }
                                 }
@@ -26634,7 +26642,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                             pr.target = (target_id != 0).then_some(target_id);
                                             pr.pos = target;
                                             pr.wait = k as f32 * bf.frames;
-                                            pr.frames_left = pr.frames_left.max(pr.wait + 2.0);
+                                            pr.frames_left = pr.frames_left.dmax(pr.wait + 2.0);
                                         }
                                     }
                                 }
@@ -26699,7 +26707,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let cand: Vec<usize> = (0..self.bloons.len())
                                         .filter(|&i| {
                                             let b = &self.bloons[i];
-                                            let reach = (r as f64 + self.defs[b.kind].radius as f64 + 1.0).max(cell_reach);
+                                            let reach = (r as f64 + self.defs[b.kind].radius as f64 + 1.0).dmax(cell_reach);
                                             !(b.pos[0].is_finite() && b.pos[1].is_finite() && line_cell(b)[0].is_finite() && line_cell(b)[1].is_finite())
                                                 || seg_d2(b.pos) <= reach * reach
                                                 || seg_d2(line_cell(b)) <= cell_reach * cell_reach
@@ -26775,7 +26783,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         }
                                     }
                                     if let Some((fx, k)) = &lf.hit {
-                                        for id in ids.iter().take(lf.max_hits.max(0) as usize) {
+                                        for id in ids.iter().take(lf.max_hits.dmax(0) as usize) {
                                             if let Some(b) = bloon_idx(&self.bloons, &self.bidx, *id).map(|j| &self.bloons[j]) {
                                                 self.place_fx.push((b.pos, fx.clone(), *k));
                                             }
@@ -26957,12 +26965,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 let (ls, lc) = dir.dsin_cos();
                                 // Map-wide lines (Ray of Doom) reach across the map, not 9999999.
                                 let (b0, b1) = self.bounds;
-                                let range = range.min((b1[0] - b0[0]).dhypot(b1[1] - b0[1]));
-                                let step = range / (proj.lifespan * FPS).max(1.0);
+                                let range = range.dmin((b1[0] - b0[0]).dhypot(b1[1] - b0[1]));
+                                let step = range / (proj.lifespan * FPS).dmax(1.0);
                                 for pr in &mut self.projectiles[start..] {
                                     pr.vel = [lc * step, ls * step];
-                                    std::sync::Arc::make_mut(&mut pr.spec).radius = pr.spec.radius.max(step * 0.5);
-                                    pr.frames_left = pr.frames_left.max(1.0);
+                                    std::sync::Arc::make_mut(&mut pr.spec).radius = pr.spec.radius.dmax(step * 0.5);
+                                    pr.frames_left = pr.frames_left.dmax(1.0);
                                 }
                                 let to = [from[0] + lc * range, from[1] + ls * range];
                                 match &weapon.line_fx {
@@ -27063,7 +27071,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         pr.arrive_z0 = pr.z;
                                         pr.arrive_tz = if target_id != 0 { bheight.unwrap_or(aim_z) } else { aim_z };
                                         pr.arrive_time = t_take;
-                                        let mut k = (t_take * FPS).floor().max(1.0);
+                                        let mut k = (t_take * FPS).floor().dmax(1.0);
                                         while (k * (1.0f32 / 60.0)) / t_take < 1.0 {
                                             k += 1.0;
                                         }
@@ -27080,7 +27088,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let n = if ar.time > 0.0 {
                                         ar.time * FPS
                                     } else {
-                                        ((target[0] - pr.pos[0]).dhypot(target[1] - pr.pos[1]) / (ar.alt_speed / FPS)).max(1.0)
+                                        ((target[0] - pr.pos[0]).dhypot(target[1] - pr.pos[1]) / (ar.alt_speed / FPS)).dmax(1.0)
                                     };
                                     pr.vel = [(target[0] - pr.pos[0]) / n, (target[1] - pr.pos[1]) / n];
                                     // Expiring ones still count as moving so filterCollisionWhileMoving
@@ -27217,8 +27225,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // BloonDistanceRateBonus.GetRate (VERIFIED-DISASM @0xc6b080), from CalcRateFrames
                             // after the Emit: Attack.GetVisibleTarget with TargetType Close; none: rangeMax.
                             let dist_k = weapon.dist_rate.map_or(dist_k, |(per, max)| {
-                                let d = self.visible_close(pos, range, camo, no_moab, attack).map_or(max, |q| (q[0] - pos[0]).dhypot(q[1] - pos[1]).min(max));
-                                1.0 + max * per * (d / max.max(1.0))
+                                let d = self.visible_close(pos, range, camo, no_moab, attack).map_or(max, |q| (q[0] - pos[0]).dhypot(q[1] - pos[1]).dmin(max));
+                                1.0 + max * per * (d / max.dmax(1.0))
                             });
                             // Standoff.GetRate (VERIFIED-DISASM @0xc92df0): rate / (x + 1), x = maxRateIncrease
                             // less rateDecreasePerBloon for each of Attack.GetVisibleTargets after the
@@ -27451,7 +27459,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // (Its segment as of the frame's start: a tower processed after the bloons moved
                 // still finds them where Path filed them; recording engineer_100, every Sentry
                 // fires the frame after a bloon came in range, aimed at where it is now.)
-                let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+                let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
                 let Some(path) = segs.get_mut(b.path as usize) else { continue };
                 if path.len() <= k {
                     path.resize(k + 1, Vec::new());
@@ -27508,7 +27516,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // recording map_quad_ace_204_r40 rt 2534, Red 14259 on BottomtoTop segment 29 (288.74)
         // leads Yellow 13949 on TopToBottom segment 34 (289.63), though the Yellow's own
         // distance until leak is less.)
-        let until = |i: usize| -> f32 { let b = &self.bloons[i]; self.seg_until_leak(b.path, (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize) };
+        let until = |i: usize| -> f32 { let b = &self.bloons[i]; self.seg_until_leak(b.path, (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize) };
         let mut best: Option<usize> = None;
         for (p, l) in lead.iter().enumerate() {
             if let Some((bi, _, _)) = *l {
@@ -27849,7 +27857,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let step = speed_frames(b.model_speed(&self.defs[b.kind], b.frozen_speed(&self.defs[b.kind], self.defs[b.kind].speed)) * mult) * b.track_mult * self.map_speed;
             moved = Some(step);
             b.seg_dist = b.dist;
-            b.dist = (b.dist + step).max(0.0);
+            b.dist = (b.dist + step).dmax(0.0);
             // Bloon.Move keeps a moving bloon from trailing the entrance by more than
             // 1.25 x its radius; a child made behind it this frame stays put until it moves
             // (recording dart_400: a Lead's fourth Pink sits at 169.2, then 173.6).
@@ -27920,13 +27928,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // recording map_threeminesaround_alch_204_r40 rt 449, a MOAB at 217.7077 is at z
         // 121.842, the height there, not the 121.897 of the distance it moved from.)
         let base = { let d = &self.defs[b.kind]; if d.is_boss || d.tags.iter().any(|t| t == "Boss") { 180.0 } else if d.is_moab { 120.0 } else { 20.0 } };
-        b.height = self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(base, |qz| base + qz[((b.dist / CACHE_DISTANCE) as u32 as usize).min(qz.len() - 1)]);
+        b.height = self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(base, |qz| base + qz[((b.dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]);
         b.track_mult = tr.speed_mult(b.dist);
         // Bloon.UpdatePositionAlongTrack (VERIFIED-DISASM @0xfd5e80, inlined in Process): a
         // rotateToFollowPath bloon turns Math.LerpAngle(prevRot, the point's rotation,
         // TotalSpeedFrames x 0.5) of the way to the path's heading.
         if let Some(tsf) = moved.filter(|_| self.defs[b.kind].rotate_to_follow_path) {
-            if let Some(r) = self.track_rot.get(b.path as usize).filter(|v| !v.is_empty()).map(|v| v[((b.dist / 0.01).max(0.0) as usize).min(v.len() - 1)]) {
+            if let Some(r) = self.track_rot.get(b.path as usize).filter(|v| !v.is_empty()).map(|v| v[((b.dist / 0.01).dmax(0.0) as usize).dmin(v.len() - 1)]) {
                 b.rot = lerp_angle(b.rot, r, tsf * 0.5);
                 let (k, rr, cs) = (b.kind, b.rot, b.cseq);
                 // (The process list runs the bloons in creation order, so the family's offsets end
@@ -28097,7 +28105,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let wfirst: Vec<usize> = self.tier(t).map(|tr| tr.attacks.iter().scan(0usize, |acc, a| { let s = *acc; *acc += a.weapons.len(); Some(s) }).collect()).unwrap_or_default();
             let first_zone = main_attack.and_then(|ai| wfirst.get(ai).copied()).and_then(|wi| self.towers[t].weapons.get(wi)).and_then(|st| st.zone_in.as_ref().map(|z| z.len() as u32));
             for (k, st) in self.towers[t].weapons.iter_mut().enumerate() {
-                if let Some(w) = ws.iter().filter(|w| w.name == st.key.0).nth(st.key.1.max(1) as usize - 1) {
+                if let Some(w) = ws.iter().filter(|w| w.name == st.key.0).nth(st.key.1.dmax(1) as usize - 1) {
                     st.buff_rate *= rate;
                     if w.vagrant.is_some() {
                         let own = st.zone_in.as_ref().map_or(n.1, |z| z.len() as u32);
@@ -28305,7 +28313,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // bloon is still on the segment of its distance before its latest move; later in the
             // frame, on its frame-start one (recordings quincy_r04 rt 649 / boomerang_500).)
             let sd = if self.phase == 0 { b.seg_dist } else { b.prev_dist };
-            let k = (b.wind_seg.unwrap_or(sd) / 7.0).max(0.0) as usize;
+            let k = (b.wind_seg.unwrap_or(sd) / 7.0).dmax(0.0) as usize;
             if near(b.path as usize, k) {
                 on_seg.entry((b.path as usize, k)).or_default().push(i);
             }
@@ -28739,10 +28747,10 @@ impl Game {
                             break;
                         }
                     }
-                    dist = dist.min(l_until * mx);
+                    dist = dist.dmin(l_until * mx);
                 }
                 let id = self.spawn_on(kind, dist, bpath);
-                let curves = a["animCurveIds"].as_array().map_or(0, |c| c.len()).max(1);
+                let curves = a["animCurveIds"].as_array().map_or(0, |c| c.len()).dmax(1);
                 let bg = self.boss_game.as_mut().unwrap();
                 let ix = bg.anim_index.entry(ai).or_insert(0);
                 let curve = *ix % curves;
@@ -28774,7 +28782,7 @@ impl Game {
         let mut keep = Vec::new();
         for (id, start, end, t0, frames) in flights {
             let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
-            let t = (rc - t0) as f32 / frames.max(1) as f32;
+            let t = (rc - t0) as f32 / frames.dmax(1) as f32;
             if rc - t0 >= frames {
                 self.bloons[j].pos = end;
                 self.bloons[j].boss_off = false;
@@ -29199,7 +29207,7 @@ impl Game {
         let round = self.round;
         let tw = &mut self.towers[t];
         let pool = tw.grave.iter().map(|g| g.1).sum::<f32>() as i64;
-        let left = (pool - max as i64 + rbe).max(0);
+        let left = (pool - max as i64 + rbe).dmax(0);
         let add = (rbe - left) as f32;
         if add != 0.0 {
             match tw.grave.last_mut() {
@@ -29473,7 +29481,7 @@ impl Game {
             let rr = range + d.radius;
             return ((b.pos[0] - pos[0]).powi(2) + (b.pos[1] - pos[1]).powi(2) <= rr * rr).then_some((f32::MAX, b.pos));
         }
-        let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize;
+        let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize;
         if !self.track_seg_ok.get(b.path as usize).and_then(|v| v.get(k)).copied().unwrap_or(false) {
             return None;
         }
@@ -29541,23 +29549,23 @@ impl Game {
         for a in &tier.attacks {
             for w in &a.weapons {
                 if let (Some(nc), false) = (&a.necro, w.prince) {
-                    slots.push((wi, w.clone(), nc.rate_rbe_per_stack.max(1.0) as i64, nc.rate_stack_max as i64));
+                    slots.push((wi, w.clone(), nc.rate_rbe_per_stack.dmax(1.0) as i64, nc.rate_stack_max as i64));
                 }
                 wi += 1;
             }
         }
         let pool = self.towers[t].grave.iter().map(|g| g.1).sum::<f32>() as i64;
         // currentDamageBonus = min(pool / damageRbePerStack, damageStackMax), on at once.
-        let dmg = tier.attacks.iter().find_map(|a| a.necro.as_ref()).map(|nc| (nc.damage_rbe_per_stack.max(1.0) as i64, nc.damage_stack_max as i64));
+        let dmg = tier.attacks.iter().find_map(|a| a.necro.as_ref()).map(|nc| (nc.damage_rbe_per_stack.dmax(1.0) as i64, nc.damage_stack_max as i64));
         if let Some((per, max)) = dmg {
-            let k = (pool / per).min(max) as f32;
+            let k = (pool / per).dmin(max) as f32;
             let old = std::mem::replace(&mut self.towers[t].necro_dmg, k);
             if let Some(b) = self.buffs.get_mut(t) {
                 b.damage_add += k - old;
             }
         }
         for (wi, weapon, per, max) in slots {
-            let k = (pool / per).min(max);
+            let k = (pool / per).dmin(max);
             let Some(st) = self.towers[t].weapons.get_mut(wi) else { continue };
             let m = 1.0 - 0.1 * k as f32;
             if st.necro != m {
@@ -29589,7 +29597,7 @@ impl Game {
             .towers
             .iter()
             .filter_map(|o| self.tier_of(o).and_then(|tr| tr.zombie_buff))
-            .fold((0.0f32, 1.0f32), |(d, m), z| (d.max(z[0]), m.max(z[1])));
+            .fold((0.0f32, 1.0f32), |(d, m), z| (d.dmax(z[0]), m.dmax(z[1])));
         // HYPOTHESIS P-NECRORATEBUFF: the rate stack mutator (CheckAfterChangingStoredRbe) remakes
         // the emission weapon's TravelAlongPath without the zombie buff's lifespan; its damage
         // stays (recording wizard_005: undead live 630 frames up to the first stack at rt 2473,
@@ -29624,7 +29632,7 @@ impl Game {
             sp.damage += dmg_add + dmg_stacks;
             let mut d0 = centre;
             if !selected {
-                let r = if prince { nc.prince_range } else { nc.path_range }.max(0.0) as i64;
+                let r = if prince { nc.prince_range } else { nc.path_range }.dmax(0.0) as i64;
                 let back = range(g, 0, r) + r / 2;
                 d0 -= back as f32;
             }
@@ -29669,7 +29677,7 @@ impl Game {
             spawn(self, sp.clone(), 0.0);
             let tw = &mut self.towers[t];
             for g in tw.grave.iter_mut() {
-                let k = g.1.min(spent);
+                let k = g.1.dmin(spent);
                 g.1 -= k;
                 spent -= k;
             }
@@ -29678,17 +29686,17 @@ impl Game {
             return;
         }
         if pool >= min && pool > 0 {
-            let lim = pool.min(nc.rbe_per_second as i64);
-            let mut count = lim.min(max_wave);
+            let lim = pool.dmin(nc.rbe_per_second as i64);
+            let mut count = lim.dmin(max_wave);
             if min < count {
                 count = range(self, min, count);
             }
-            let mut extra = (lim - count).max(0);
+            let mut extra = (lim - count).dmax(0);
             let mut spent = 0.0f32;
-            for _ in 0..count.max(0) {
+            for _ in 0..count.dmax(0) {
                 let mut pierce = 1;
                 if extra > 0 {
-                    let k = range(self, 1, extra.min(nc.max_pierce as i64));
+                    let k = range(self, 1, extra.dmin(nc.max_pierce as i64));
                     extra -= k;
                     pierce = k + 1;
                 }
@@ -29698,7 +29706,7 @@ impl Game {
             // The RBE taken leaves the graveyard, oldest rounds first.
             let tw = &mut self.towers[t];
             for g in tw.grave.iter_mut() {
-                let k = g.1.min(spent);
+                let k = g.1.dmin(spent);
                 g.1 -= k;
                 spent -= k;
             }
@@ -29850,7 +29858,7 @@ impl Game {
     /// equals); none when no segment is in range.
     pub fn necro_select(&mut self, t: usize, at: [f32; 2]) {
         let Some(attack) = self.tier(t).and_then(|tr| tr.attacks.iter().find(|a| a.necro.is_some())).cloned() else { return };
-        let range = self.range(t).max(attack.range);
+        let range = self.range(t).dmax(attack.range);
         let pos = self.attack_pos(t);
         let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
         let mut best: Option<((u8, usize), f32)> = None;
@@ -29963,7 +29971,7 @@ impl Game {
         let total = (b.hp - d.max_health as i32 + self.total_health_model(b.kind)) as f64;
         // (Bloon.HasTag(0x20000): the super-ceramic tag; superCeramicPenalty is 0 on every Psi.)
         let per = if penalty > 0.0 && d.tags.iter().any(|t| t == "Super") { dpt - penalty } else { dpt };
-        let frames = (((total / ((1.0f32 / tick) * per) as f64) * 60.0) as i32).min(max_frames as i32).max(0);
+        let frames = (((total / ((1.0f32 / tick) * per) as f64) * 60.0) as i32).dmin(max_frames as i32).dmax(0);
         let owner = self.projectiles[p].emitted_by;
         let now = self.sim_elapsed;
         // (The PsiLimitProjectile of the weapon that fired it, + Weapon.rateFrames: Projectile +0x1e0
@@ -30032,7 +30040,7 @@ impl Game {
         let d = &self.defs[b.kind];
         let total = (b.hp - d.max_health as i32 + self.total_health_model(b.kind)) as f64;
         let per = if penalty > 0.0 && d.tags.iter().any(|t| t == "Super") { dpt - penalty } else { dpt };
-        let frames = (((total / ((1.0f32 / tick) * per) as f64) * 60.0) as i32).min(max_frames as i32).max(0);
+        let frames = (((total / ((1.0f32 / tick) * per) as f64) * 60.0) as i32).dmin(max_frames as i32).dmax(0);
         let b = &mut self.bloons[i];
         b.psi = Some(((now + frames as u64).saturating_sub(1), owner));
         b.psi_destroy = sc.psi_destroy.clone();
@@ -30081,7 +30089,7 @@ impl Game {
             // ability goes off (recording ninja_040: Sabotage halves a MOAB's speed).
             let age = self.projectiles[p].age;
             for e in spec.effects.iter_mut().filter(|e| e.minus_age) {
-                e.lifespan = (e.lifespan - age / FPS).max(0.0);
+                e.lifespan = (e.lifespan - age / FPS).dmax(0.0);
             }
             // Chilled.Collide (VERIFIED-DECOMP @0x180c99c50): only once Bloon.WillDamageBloon, and
             // its slow only on the projectile's first such hit (hitBloon), not over one already on
@@ -30167,7 +30175,7 @@ impl Game {
                             }
                         }
                     }
-                    let stage = if v == 0 || until < now { 1 } else { v.min(2) + 1 };
+                    let stage = if v == 0 || until < now { 1 } else { v.dmin(2) + 1 };
                     self.bloons[i].chill = (stage, now + (cd * 60.0) as u64);
                 }
             }
@@ -30539,7 +30547,7 @@ impl Game {
                 // the refresh did; recording glue_upgrades_r30.)
                 if let EffectKind::Slow { glue: g, .. } = eff.kind {
                     if let Some(EffectKind::Slow { glue, .. }) = b.effects.iter_mut().find(|x| x.id == eff.id).map(|x| &mut x.kind) {
-                        *glue = (*glue).max(g);
+                        *glue = (*glue).dmax(g);
                     }
                 }
                 let mut e = eff;
@@ -30592,7 +30600,7 @@ impl Game {
                     // upgrade, the glob then skips that Lead; glue_250, Glue Storm's level 1 keeps
                     // the attack's level 2 going).
                     if let (EffectKind::Slow { glue, .. }, EffectKind::Slow { glue: g, .. }) = (&mut x.kind, &eff.kind) {
-                        *glue = (*glue).max(*g);
+                        *glue = (*glue).dmax(*g);
                     }
                     if x.frames_left < eff.frames_left {
                         x.frames_left = x.total;
@@ -30749,10 +30757,10 @@ impl Game {
         let Some(o) = self.towers.iter().position(|t| t.id == tid) else { return };
         let to = self.towers[o].pos;
         let now = self.sim_elapsed;
-        let first = brew.max_count.max(1);
+        let first = brew.max_count.dmax(1);
         let ot = &mut self.towers[o];
         if let Some(ab) = ot.brews.iter_mut().find(|a| a.brew.id == brew.id) {
-            ab.shots_left = (ab.shots_left + first).min(brew.shots.max(1));
+            ab.shots_left = (ab.shots_left + first).dmin(brew.shots.dmax(1));
             if brew.lifespan > 0.0 {
                 ab.frames_left = brew.lifespan * FPS;
                 ab.added = now;
@@ -30880,7 +30888,7 @@ impl Game {
                 ex.blast = pr.blast_until > self.round_clock;
                 // (CreateBonusProjectile on Expired / Exhausted: as above.)
                 if let (Some([b0, _, sps]), Some(cs)) = (pr.spec.scale_over_time, ex.projectile.scale_over_time.as_mut()) {
-                    let now = ((pr.scale_t - 1.0).max(0.0) / 60.0) * sps + b0;
+                    let now = ((pr.scale_t - 1.0).dmax(0.0) / 60.0) * sps + b0;
                     cs[0] = if now <= cs[1] { now } else { cs[1] };
                 }
                 // (Out of pierce, it was exhausted in Projectile.CollideBloon, before this
@@ -30929,7 +30937,7 @@ impl Game {
             // CreateTypedTower.Exhausted: the towerModelToMake chosen when it was fired.
             let n = pr.spec.create_tower.len();
             if n > 0 {
-                let spec = pr.spec.create_tower[pr.typed.unwrap_or(0).min(n - 1)].clone();
+                let spec = pr.spec.create_tower[pr.typed.unwrap_or(0).dmin(n - 1)].clone();
                 // CreateTower.Exhausted: positionAtTarget puts it on the projectile's Target
                 // (recording engineer_200: a Sentry on its point (-101.07, -1.13), not the
                 // arrive lerp's float off it).
@@ -31068,7 +31076,7 @@ impl Game {
             for pr in &mut self.projectiles[start..] {
                 pr.src_born = ex.src_born;
                 if pr.spec.great_white.is_some() {
-                    pr.frames_left = pr.frames_left.min(1.0);
+                    pr.frames_left = pr.frames_left.dmin(1.0);
                 }
             }
             if ex.collide_sub && self.in_step {
@@ -31295,7 +31303,7 @@ impl Game {
         let Some(k) = self.projectiles[p].spec.kinetic.clone() else { return };
         let mut ex = k.explosion.clone();
         if add > 0 && ex.damage > 0.0 {
-            ex.damage += add.min(k.max_add) as f32;
+            ex.damage += add.dmin(k.max_add) as f32;
         }
         let pr = &self.projectiles[p];
         let (pos, z, camo, tiers, owner, by) = (pr.pos, pr.z, pr.camo, pr.tiers, pr.owner, pr.emitted_by);
@@ -31345,7 +31353,7 @@ impl Game {
         } else if !st.flying {
             let since = now - st.born;
             if since < k.deploy_frames {
-                let t = (since as f32 / k.deploy_frames as f32).min(1.0);
+                let t = (since as f32 / k.deploy_frames as f32).dmin(1.0);
                 let (e, _) = crt_sin_cos(t * 1.570_796_4);
                 let (a, b) = ([st.start[0], -st.start[1]], [st.to[0], -st.to[1]]);
                 let q = [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e];
@@ -31574,7 +31582,7 @@ impl Game {
                 let found = self
                     .bloons
                     .iter()
-                    .filter(|b| !b.off_track() && b.path as usize == pi && (b.prev_dist / 7.0).max(0.0) as usize == k)
+                    .filter(|b| !b.off_track() && b.path as usize == pi && (b.prev_dist / 7.0).dmax(0.0) as usize == k)
                     .filter(|b| pr.camo || !b.camo(&self.defs[b.kind]))
                     .filter(|b| {
                         near || {
@@ -31695,7 +31703,7 @@ impl Game {
             None => n,
         };
         if self.corvus_mana < 800 {
-            self.corvus_mana = (self.corvus_mana + n).min(800);
+            self.corvus_mana = (self.corvus_mana + n).dmin(800);
         }
     }
 
@@ -31892,7 +31900,7 @@ impl Game {
             let ice = spec.effects.iter().any(|e| e.kind == "freeze");
             self.bursts.push(Burst { pos: from, radius: spec.radius, fire: spec.link_radius && !ice, ice });
         }
-        let n = em.count.max(1);
+        let n = em.count.dmax(1);
         // RandomArcEmission.Emit (VERIFIED-DECOMP @0x180c49d20): two synced NextDoubles (an
         // offset vector the shots' start doesn't use: recording super_000 rt 14, the dart on
         // the eject point).
@@ -32220,7 +32228,7 @@ impl Game {
                         let ts_frames = |l: f32| ((l * FPS + 0.5) as i32) as f32;
                         let age_frames = |a: f32| ((a * FPS) as f64).round_ties_even() as f32;
                         let f = match spec.age_lifespan.filter(|a| *a > 0.0) {
-                            Some(a) if spec.lifespan > 0.0 => ts_frames(spec.lifespan).min(age_frames(a)),
+                            Some(a) if spec.lifespan > 0.0 => ts_frames(spec.lifespan).dmin(age_frames(a)),
                             Some(a) => age_frames(a),
                             // (An Instant shot with neither has no lifespan: it stays till its target goes,
                             // destroyIfInvalid, or its pierce does; recording desperado_050 rt 105, the mark
@@ -32240,7 +32248,7 @@ impl Game {
                 // Projectile.Initialise (VERIFIED-DISASM @0xcac15d): ProjectileModel
                 // .get_CappedPierce (pierce, or maxPierce when that's set and lower), at least 1
                 // (recording glue_020: Corrosive Glue's pierce-4 glob with maxPierce 1 hits once).
-                pierce: if spec.max_pierce > 0.0 && spec.max_pierce <= spec.pierce { spec.max_pierce } else { spec.pierce }.max(1.0),
+                pierce: if spec.max_pierce > 0.0 && spec.max_pierce <= spec.pierce { spec.max_pierce } else { spec.pierce }.dmax(1.0),
                 spec: {
                     let mut sp = spec.clone();
                     // SupportRemoveFilterOutTagModel: a buffed tower's shots skip their tag filters.
@@ -32465,7 +32473,7 @@ impl Game {
                     self.coop_actor(s);
                     let before = self.towers.len();
                     self.use_power(&id, &b, at);
-                    let made: Vec<u64> = self.towers[before.min(self.towers.len())..].iter().filter(|t| t.sub.is_none()).map(|t| t.id).collect();
+                    let made: Vec<u64> = self.towers[before.dmin(self.towers.len())..].iter().filter(|t| t.sub.is_none()).map(|t| t.id).collect();
                     if let Some(w) = self.coop_wallets.as_mut() {
                         for t in made {
                             w.owners.insert(t, s);
@@ -32505,7 +32513,7 @@ impl Game {
         self.active_rbe = self
             .bloons
             .iter()
-            .map(|b| (self.rbe[b.kind] - (self.defs[b.kind].max_health - b.hp).max(0) as f32).max(1.0))
+            .map(|b| (self.rbe[b.kind] - (self.defs[b.kind].max_health - b.hp).dmax(0) as f32).dmax(1.0))
             .sum();
         // Emissions: due now, made after this frame's collisions (the process list has the
         // CollisionChecker before the Spawner: recording dart_500, a pop's Red gets its id before
@@ -32625,7 +32633,7 @@ impl Game {
                         continue;
                     }
                     if let Some(v) = cd.get_mut(&name) {
-                        *v = (*v - cut * FPS).max(0.0);
+                        *v = (*v - cut * FPS).dmax(0.0);
                     }
                     cd.insert(key, wait * FPS);
                 }
@@ -32633,7 +32641,7 @@ impl Game {
         }
         let e = p0.elapsed().as_secs_f64();
         self.prof[0] += e;
-        self.prof_max[0] = self.prof_max[0].max(e);
+        self.prof_max[0] = self.prof_max[0].dmax(e);
         self.ignore_zone = (0..self.towers.len()).find_map(|t| self.tier(t).and_then(|tr| tr.ignore_zone));
         // Simulation.Simulate runs the process list in creation order, the CollisionChecker
         // first: this frame's hits (and pops) land before any tower acts (recording
@@ -32754,7 +32762,7 @@ impl Game {
         self.spawn_exhausted(now.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)).collect());
         let e = p2.elapsed().as_secs_f64();
         self.prof[2] += e;
-        self.prof_max[2] = self.prof_max[2].max(e);
+        self.prof_max[2] = self.prof_max[2].dmax(e);
         self.plist_mark = self.path_lists.iter().map(Vec::len).collect();
         self.fact_mark = self.fact.len();
         self.phase = 1;
@@ -32803,8 +32811,8 @@ impl Game {
         // pets (recording beast_merge_002 rt 301: the lost bird's Green let go where the bird was).)
         self.leash_step();
         self.expire_subs(false);
-        self.leak_immune = (self.leak_immune - 1.0).max(0.0);
-        self.syphon = (self.syphon - 1.0).max(0.0);
+        self.leak_immune = (self.leak_immune - 1.0).dmax(0.0);
+        self.syphon = (self.syphon - 1.0).dmax(0.0);
         self.circle_subs();
         self.move_air();
         self.buffs = self.compute_buffs();
@@ -32899,7 +32907,7 @@ impl Game {
         }
         let e = p1.elapsed().as_secs_f64();
         self.prof[1] += e;
-        self.prof_max[1] = self.prof_max[1].max(e);
+        self.prof_max[1] = self.prof_max[1].dmax(e);
         // Simulation.Simulate runs the process list in creation order: towers placed before a
         // bloon act on where it was last frame, then it moves (the recordings show a tower
         // throwing the frame after a bloon reaches its range).
@@ -33611,13 +33619,13 @@ impl Game {
             self.plist_flush();
             // Simulation.RoundEnd -> DistributeXp(completed round index): heroes get the round's
             // XP (DistributeXpToHeroes), the towers' share it (InputManager.DistributeXp).
-            let xp = Self::xp_for_round(self.round as i32) * self.map_difficulty.map_or(1.0, |m| TRACK_DIFFICULTY_XP_SCALE[m.min(3)]);
+            let xp = Self::xp_for_round(self.round as i32) * self.map_difficulty.map_or(1.0, |m| TRACK_DIFFICULTY_XP_SCALE[m.dmin(3)]);
             // DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): without
             // GameModel.equalHeroXpDistribution (false: no mode sets it) each Hero gets the XP
             // divided by the number of Heroes in the game (co-op: every player's hero).
             // (Sub-towers aren't Heroes: Corvus's Spirit shares his def; recording corvus_l01_r20
             // HX at rt 1202: the whole 420 to Corvus.)
-            let heroes = self.towers.iter().filter(|o| o.sub.is_none() && self.hero_def(o.def).is_some()).count().max(1) as f32;
+            let heroes = self.towers.iter().filter(|o| o.sub.is_none() && self.hero_def(o.def).is_some()).count().dmax(1) as f32;
             for t in 0..self.towers.len() {
                 if self.towers[t].sub.is_none() && self.hero_def(self.towers[t].def).is_some() {
                     let scale = self.submerged_scale(self.towers[t].pos, |s| (s.hero_xp, 1.0));
@@ -33677,7 +33685,7 @@ impl Game {
                     let cap = (self.start_lives * cap).floor();
                     if self.lives < cap {
                         let before = self.lives;
-                        self.lives = (self.lives + n).min(cap);
+                        self.lives = (self.lives + n).dmin(cap);
                         self.towers[t].lives_gained += self.lives - before;
                     }
                 }
@@ -33705,7 +33713,7 @@ impl Game {
                                     cash += b.per_tier.get(tier).copied().unwrap_or(0.0);
                                 }
                             }
-                            let v = cash.min(b.max) as f64;
+                            let v = cash.dmin(b.max) as f64;
                             // (Simulation.AddCash(.., tower owner): co-op pays the owner.)
                             self.earn_for(self.towers[t].id, v);
                             self.towers[t].cash_earned += v;
@@ -34035,7 +34043,7 @@ mod tests {
                 let v = g.view();
                 let e = t.elapsed().as_secs_f64();
                 clone_t.0 += e;
-                clone_t.1 = clone_t.1.max(e);
+                clone_t.1 = clone_t.1.dmax(e);
                 if v.bloons.len() >= 8000 && clone_t.3 == 0.0 { clone_t.3 = e; eprintln!("view at {} bloons: {:.3} ms", v.bloons.len(), e * 1e3); }
                 v
             });
@@ -34048,7 +34056,7 @@ mod tests {
             worst_steps.sort_by(|a, b| b.0.total_cmp(&a.0));
             worst_steps.truncate(5);
             total += dt;
-            worst = worst.max(dt);
+            worst = worst.dmax(dt);
             steps += 1;
             // RRBTD6_BENCH_DIGEST: a hash of the sim state after every step, to compare two runs
             // (RRBTD6_NO_VIRTUAL_POP on and off must print the same lines).
@@ -34185,7 +34193,7 @@ mod tests {
             g.step();
             let dt = t0.elapsed().as_secs_f64();
             sum += dt;
-            worst = worst.max(dt);
+            worst = worst.dmax(dt);
             if (f + 1) % 100 == 0 {
                 let d = super::sim_profile::TIMES.with(|v| v.get());
                 eprintln!("frames {}..{}: step avg {:.2} ms worst {:.2} ms, bloons {}, projectiles {}, pops {} | towers {:.0} ms (target {:.0}) projectiles {:.0} ms (closest {:.0} damage {:.0})",
@@ -34255,6 +34263,9 @@ mod tests {
     fn late_game_load(rate: usize, cap: usize, frames: usize, print: bool) -> (f64, f64) {
         let native_step=env_flag!("RRBTD6_NATIVE_STEP");
         let (mut g,k)=late_game_scenario();
+        // (A fixed seed: Game::new takes the clock's, so runs differed and A/B comparisons meant
+        // nothing.)
+        g.freeplay_seed = 1234567;
         super::sim_profile::TIMES.with(|v|v.set([0.0;10]));
         g.reference_targeting=env_flag!("RRBTD6_REFERENCE_TARGETING");
         let (mut total, mut worst, mut n, mut peak) = (0.0f64, 0.0f64, 0u32, 0usize);
@@ -34276,10 +34287,10 @@ mod tests {
             }
             if f >= 600 {
                 total += dt;
-                worst = worst.max(dt);
+                worst = worst.dmax(dt);
                 n += 1;
             }
-            peak = peak.max(g.bloons.len());
+            peak = peak.dmax(g.bloons.len());
         }
         if print {
             let pops: u64 = g.towers.iter().map(|t| t.pops).sum();
@@ -34651,19 +34662,19 @@ mod tests {
             let c = &g.blocker_grid[((qy + dy) * 40 + qx + dx) as usize];
             eprintln!("cell {},{} span {} {:?}", qx + dx, qy + dy, c.0, c.1);
         }
-        eprintln!("first offsets {:?}", &g.grid_offsets[..g.grid_offsets.len().min(20)]);
+        eprintln!("first offsets {:?}", &g.grid_offsets[..g.grid_offsets.len().dmin(20)]);
         eprintln!("hit {}", g.blocker_hit(q, 0.0, 0.0));
         // Which blocker: the same walk as blocker_hit (radius 0).
         let reach = cell_span(0.0);
         let side = ((35.0 + 5.0) / GAME_GRID_CELL) as i32 * 2 + 1;
-        let n = ((side * side) as usize).min(g.grid_offsets.len() / 2);
+        let n = ((side * side) as usize).dmin(g.grid_offsets.len() / 2);
         for (k, w) in g.grid_offsets.chunks(2).take(n).enumerate() {
             let (x, y) = (qx + w[0], qy + w[1]);
             if x < 0 || y < 0 || x >= 40 || y >= 33 {
                 continue;
             }
             let (span, list) = &g.blocker_grid[(y * 40 + x) as usize];
-            let m = w[0].max(w[1]) - reach;
+            let m = w[0].dmax(w[1]) - reach;
             if *span <= 0 || !(m as f32 <= 0.0 || m <= *span) {
                 continue;
             }
@@ -34978,7 +34989,7 @@ mod tests {
             if let Some(d) = g.tier(t).and_then(|x| x.temple.as_ref()).map(|tp| tp.delay) {
                 // (The recording's first frame number is Simulation.time then: F 16 at rt 1.)
                 let made_at = first_time.unwrap_or(1) - frames.first().map_or(1, |f| f.0 as i64);
-                g.towers[t].mute = g.towers[t].mute.max(d * FPS - made_at as f32);
+                g.towers[t].mute = g.towers[t].mute.dmax(d * FPS - made_at as f32);
             }
             if let Some(m) = g.tier(t).and_then(|x| x.switch_target.as_deref()).and_then(TargetMode::parse) {
                 g.towers[t].target = m;
@@ -35037,7 +35048,7 @@ mod tests {
         g.start_round();
         // The game's frame count when the recording starts (its flush every 60 frames keys off it).
         if let (Some(t0), Some((rt0, _, _))) = (first_time, frames.first()) {
-            g.sim_elapsed = (t0 - rt0).max(0) as u64;
+            g.sim_elapsed = (t0 - rt0).dmax(0) as u64;
         }
         if verbose {
             eprintln!("    clone track ends (spawnDist, leakDist): {:?}, lengths {:?}", g.track_ends, g.tracks.iter().map(|t| t.length()).collect::<Vec<_>>());
@@ -35248,7 +35259,7 @@ mod tests {
                     eprintln!("  rt {rt} clone arrive {:?}", g.projectiles.iter().map(|p| (p.uid, p.arrive_at, p.target, p.spec.arrive.as_ref().map(|a| a.time))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone towerpos {:?}", g.towers.iter().map(|t| (t.pos[0], -t.pos[1])).collect::<Vec<_>>());
                     // (DBGVIS: tower 0's first attack: its spot, the segments it sees, and which bloons.)
-                    if env_flag!("DBGVIS") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); let r = g.buffs.get(0).map_or(at.range, |b| b.attack_range(&at)); eprintln!("  rt {rt} DBGVIS mode {:?} aims {:?}", g.towers[0].target, g.towers[0].aims); eprintln!("  rt {rt} DBGVIS at {pos:?} z {} areas {:?} range {r} segs {:?} visible {:?}", g.stand_z(pos), g.areas.iter().enumerate().filter(|(_, ar)| Game::in_area(pos, ar)).map(|(i, ar)| (i, ar.kind, ar.height, ar.is_blocker)).collect::<Vec<_>>(), g.visible_segments(pos, r, false, Los::of(&at)), g.bloons.iter().filter(|b| g.visible_spot(b, pos, r, true, false, &at).is_some()).map(|b| b.id).collect::<Vec<_>>()); } } if env_flag!("DBGVIS2") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); for b in &g.bloons { let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).max(0.0) as usize; let q = g.track_segs[b.path as usize].get(k).copied(); eprintln!("  rt {rt} DBGVIS2 {} path {} k {} q {:?} ok {:?} minr {} angle {} clear {:?} centre {:?} z {} eject {:?} tags {:?}/{:?}", b.id, b.path, k, q, g.track_seg_ok[b.path as usize].get(k), at.min_range, g.target_angle_ok(0, &at, b.pos), q.map(|q| g.seg_line_clear(&at, pos, q)), q.map(|q| g.line_clear(pos, g.stand_z(pos), q)), g.stand_z(pos), Los::of(&at).eject, at.require_tags, at.exclude_tags); } } }
+                    if env_flag!("DBGVIS") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); let r = g.buffs.get(0).map_or(at.range, |b| b.attack_range(&at)); eprintln!("  rt {rt} DBGVIS mode {:?} aims {:?}", g.towers[0].target, g.towers[0].aims); eprintln!("  rt {rt} DBGVIS at {pos:?} z {} areas {:?} range {r} segs {:?} visible {:?}", g.stand_z(pos), g.areas.iter().enumerate().filter(|(_, ar)| Game::in_area(pos, ar)).map(|(i, ar)| (i, ar.kind, ar.height, ar.is_blocker)).collect::<Vec<_>>(), g.visible_segments(pos, r, false, Los::of(&at)), g.bloons.iter().filter(|b| g.visible_spot(b, pos, r, true, false, &at).is_some()).map(|b| b.id).collect::<Vec<_>>()); } } if env_flag!("DBGVIS2") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); for b in &g.bloons { let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize; let q = g.track_segs[b.path as usize].get(k).copied(); eprintln!("  rt {rt} DBGVIS2 {} path {} k {} q {:?} ok {:?} minr {} angle {} clear {:?} centre {:?} z {} eject {:?} tags {:?}/{:?}", b.id, b.path, k, q, g.track_seg_ok[b.path as usize].get(k), at.min_range, g.target_angle_ok(0, &at, b.pos), q.map(|q| g.seg_line_clear(&at, pos, q)), q.map(|q| g.line_clear(pos, g.stand_z(pos), q)), g.stand_z(pos), Los::of(&at).eject, at.require_tags, at.exclude_tags); } } }
                     eprintln!("  rt {rt} clone towers {:?}", g.towers.iter().enumerate().map(|(i, t)| (t.game_rot, t.base_rot, g.range(i), t.weapons.iter().map(|w| (w.last, w.anim, w.rate_frames)).collect::<Vec<_>>(), t.orbit.as_ref().map(|o| (o.speed, o.angle, o.seen)))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone hits {:?} layers {:?}", g.projectiles.iter().map(|p| (p.hit.small.clone(), p.clear_t, p.clear_hits_next)).collect::<Vec<_>>(), g.bloons.iter().map(|b| (b.id, b.layer, b.lineage.clone())).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone subpos {:?}", g.towers.iter().filter(|t| t.sub.is_some()).map(|t| (t.pos, t.game_rot, t.sub.as_ref().and_then(|s| s.path_index))).collect::<Vec<_>>());
@@ -35351,7 +35362,7 @@ mod tests {
         let mut throws_ok = true;
         for k in keys {
             let (a, b) = (throws_game.get(&k).cloned().unwrap_or_default(), throws_clone.get(&k).cloned().unwrap_or_default());
-            let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i));
+            let first = (0..a.len().dmax(b.len())).find(|&i| a.get(i) != b.get(i));
             if let Some(i) = first {
                 throws_ok = false;
                 throw_report.push(format!("tower {} weapon {}: {} vs {} throws, #{i} game {:?} clone {:?}", k.0, k.1, a.len(), b.len(), a.get(i), b.get(i)));
@@ -35524,7 +35535,7 @@ mod tests {
         let mut minis = 0;
         for _ in 0..120 {
             g.step();
-            minis = minis.max(g.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.name == "ComancheDefenceHeli")).count());
+            minis = minis.dmax(g.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.name == "ComancheDefenceHeli")).count());
         }
         assert_eq!(minis, 3, "three mini Comanches");
     }
@@ -35553,7 +35564,7 @@ mod tests {
         let mut undead = false;
         for _ in 0..3000 {
             g.step();
-            stored = stored.max(g.towers[w].grave.iter().map(|x| x.1).sum());
+            stored = stored.dmax(g.towers[w].grave.iter().map(|x| x.1).sum());
             undead |= g.projectiles.iter().any(|p| p.owner == id && p.on_track.is_some());
         }
         assert!(stored > 0.0, "graveyard filled");
@@ -35575,7 +35586,7 @@ mod tests {
                 let (pi, k) = g.towers[w].necro_emit.or(aim).expect("a target segment");
                 assert_eq!(path, pi);
                 let (centre, _) = g.seg_span(pi as usize, k).unwrap();
-                assert!(d0 <= centre && d0 >= (centre - r * 1.5).max(0.0) - 1e-3, "{d0} from {centre}");
+                assert!(d0 <= centre && d0 >= (centre - r * 1.5).dmax(0.0) - 1e-3, "{d0} from {centre}");
             }
         }
         assert!(!seen.is_empty(), "undead spawned");
@@ -35652,7 +35663,7 @@ mod tests {
         let rabbit = idx(&g, "PetRabbit");
         for k in 0..4 {
             if let Some(s) = g.geraldo_stock.get_mut(0).and_then(|v| v.get_mut(rabbit)) {
-                s.qty = s.qty.max(1);
+                s.qty = s.qty.dmax(1);
             }
             // On the track within Geraldo's range (PetRabbitBehavior.CheckLocation).
             let p = g.track.pos(285.0 + 10.0 * k as f32);
@@ -35723,7 +35734,7 @@ mod beast_tests {
         let mut most = 0;
         for _ in 0..1500 {
             g.step();
-            most = most.max(g.towers[t].rage.2);
+            most = most.dmax(g.towers[t].rage.2);
         }
         assert!(g.towers[t].pops > 0, "Skywarden pops");
         assert!(most > 0, "damage-based attack speed stacks");
@@ -36037,7 +36048,7 @@ mod beast_tests {
         }
         assert!(g.towers.iter().all(|o| o.def != farm), "farms absorbed");
         let tw = g.towers.iter().find(|o| o.id == id).unwrap();
-        let crates = ((worth as i32) / 2000).max(1);
+        let crates = ((worth as i32) / 2000).dmax(1);
         assert_eq!(tw.mopolis_cash, Some((crates as f32 * 200.0 + 1000.0) / 10.0));
     }
 
@@ -36703,7 +36714,7 @@ mod beast_tests {
         let mut most = 0;
         for _ in 0..1800 {
             g.step();
-            most = most.max(g.towers.iter().filter(|t| t.sub.is_some()).count());
+            most = most.dmax(g.towers.iter().filter(|t| t.sub.is_some()).count());
         }
         assert_eq!(most, 3, "three planes");
         let planes: u64 = g.towers.iter().filter(|t| t.sub.is_some()).map(|t| t.pops).sum();
@@ -36813,7 +36824,7 @@ mod beast_tests {
             if g.bloons.iter().any(|b| g.names[b.kind] == "Moab" && !g.outside_track.contains(&b.id)) {
                 seen = true;
                 life += 1;
-                longest = longest.max(life);
+                longest = longest.dmax(life);
             } else {
                 life = 0;
             }

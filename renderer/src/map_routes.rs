@@ -8,6 +8,8 @@
 //! AlternateRoundMultiPathSplitter.SpawnRout. Not run against a recording of these maps.
 //! Paths a map event turns on join later (map_logic.rs).
 
+#[allow(unused_imports)]
+use crate::game::DetMinMax;
 use serde::Deserialize;
 
 /// A spawner's forward splitter as exported.
@@ -59,7 +61,7 @@ impl SpawnRoute {
         let active: Vec<usize> = def.paths.iter().filter_map(|&id| track_of(id)).collect();
         Some(match def.kind.as_str() {
             "AlternateRoundSplitter" => {
-                SpawnRoute::Alternate { active, per: def.rounds_per_path.max(1), offset: def.round_offset, no_loop: def.does_not_loop }
+                SpawnRoute::Alternate { active, per: def.rounds_per_path.dmax(1), offset: def.round_offset, no_loop: def.does_not_loop }
             }
             // UpdateActivePaths: the flags are indexed by position in the *active* paths.
             "MoabOnlySplitter" => {
@@ -79,7 +81,7 @@ impl SpawnRoute {
                 let mut rest = def.paths.as_slice();
                 let mut groups = Vec::new();
                 for &n in &def.groups {
-                    let (group, tail) = rest.split_at(n.min(rest.len()));
+                    let (group, tail) = rest.split_at(n.dmin(rest.len()));
                     groups.push(group.iter().filter_map(|&id| track_of(id)).collect());
                     rest = tail;
                 }
@@ -112,7 +114,7 @@ impl SpawnRoute {
     pub fn paths_for_round(&self, round: i32) -> Vec<usize> {
         match self {
             SpawnRoute::Alternate { .. } => self.route(0, round, &[]).into_iter().collect(),
-            SpawnRoute::Multi { groups } => groups.get(round.rem_euclid(groups.len().max(1) as i32) as usize).cloned().unwrap_or_default(),
+            SpawnRoute::Multi { groups } => groups.get(round.rem_euclid(groups.len().dmax(1) as i32) as usize).cloned().unwrap_or_default(),
             SpawnRoute::Moab { active, .. } | SpawnRoute::Tag { active, .. } | SpawnRoute::Plain { active } | SpawnRoute::AnyTag { active, .. } | SpawnRoute::Rule { active, .. } => active.clone(),
         }
     }
@@ -127,7 +129,7 @@ impl SpawnRoute {
                 let index = (offset + round) / per;
                 if *no_loop {
                     let last = active.len().checked_sub(1)?;
-                    active.get((index as usize).min(last)).copied()
+                    active.get((index as usize).dmin(last)).copied()
                 } else {
                     at(active, index)
                 }
@@ -141,7 +143,7 @@ impl SpawnRoute {
                 or_active(if has { tagged } else { others }, active)
             }
             SpawnRoute::Multi { groups } => {
-                let group = groups.get(round.rem_euclid(groups.len().max(1) as i32) as usize)?;
+                let group = groups.get(round.rem_euclid(groups.len().dmax(1) as i32) as usize)?;
                 at(group, emission)
             }
             SpawnRoute::Plain { active } => at(active, emission),

@@ -6,6 +6,8 @@
 //! recording. DEFAULT_SPAWN_ROUNDS is read from the game's metadata by its shape, not through the field.
 #![allow(dead_code)]
 
+#[allow(unused_imports)]
+use crate::game::DetMinMax;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -104,13 +106,13 @@ impl HealthTrigger {
         }
         let max = self.max as f32;
         let previous = self.lowest as f32 / max;
-        let low = after.max(0);
+        let low = after.dmax(0);
         self.lowest = low;
         if self.repeat_first {
             // Every whole step of the first value between the health before and after.
             let Some(&step) = self.percentages.first() else { return 0 };
             let steps = |h: f32| ((1.0 - h / max) / step) as i32;
-            return (steps(low as f32) - steps(health as f32)).max(0) as u32;
+            return (steps(low as f32) - steps(health as f32)).dmax(0) as u32;
         }
         let new = low as f32 / max;
         let mut fired = 0;

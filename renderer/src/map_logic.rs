@@ -615,7 +615,7 @@ impl Game {
                 // (At a round's end GetCurrentRound is already the next round's index.)
                 let cur = self.round as i32 + self.logic.in_round_end as i32;
                 let r = cur + if from_start { 1 - self.start_round as i32 } else { 0 };
-                let idx = r / per.max(1);
+                let idx = r / per.dmax(1);
                 let key = ids[0];
                 match self.logic.cycle_last.iter_mut().find(|c| c.0 == key) {
                     Some(c) if c.1 == idx => return,
@@ -780,7 +780,7 @@ impl Game {
         };
         self.track_exit = paths.iter().map(|q| route(&q.exit, q.exit_splitter)).collect();
         self.track_entry = paths.iter().map(|q| route(&q.entry, q.entry_splitter)).collect();
-        self.routs.resize(ids.len().max(self.routs.len()), 0);
+        self.routs.resize(ids.len().dmax(self.routs.len()), 0);
         self.logic_rebuild_spawn_route();
     }
 

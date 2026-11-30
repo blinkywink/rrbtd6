@@ -28,7 +28,7 @@ impl Game{
             self.coop_restore_cash();
         }else{
             // (Simulation.AddCash: the IMF loan takes its share of any income first.)
-            let pay=(cash*self.debt_rate).min(self.debt).max(0.0);
+            let pay=(cash*self.debt_rate).dmin(self.debt).dmax(0.0);
             self.debt-=pay;self.cash+=cash-pay;
         }
         self.block_auto=true;
