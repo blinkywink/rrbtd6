@@ -477,6 +477,12 @@ TOWERS.md has the longer per-tower notes.
   (noTargetSlowdownDistance / noTargetVelocityScale near lastDestination) or a destination right by
   the drone. Next: read HeliMovement's pursuit (PursuitSettingCustom.GetTarget for Strong) for when
   it returns none, and back-solve the 688 destination.
+- (2026-11-29) HYPOTHESIS P-PRELEAKCD (harness only): SimRecorder's forced `# ability` activation starts an
+  activateOnPreLeak ability's cooldown (Magic Barrier forced at 399, its pre-leak casts at 1129 / 1902 / 2681 /
+  3432; the clone's cooldown from placement made it fire at 1016 on a Black the game lets leak; the 399
+  barriers end at 633, so it isn't IsActive). Not for Bomb Blitz (activateOnLivesLost too, once a round:
+  bomb 35 -> 32 with it). map_darkdungeons_dand 1847 -> 152 bloon frames, first diff 1027 -> 3448 (a
+  projectile 2 off at 3146). RRBTD6_NO_PRELEAKCD.
 - (2026-11-29) HYPOTHESIS P-SPAWNPATHS, replaces P-PATHSBLOONS: TargetTrack.pathsWithBloonsThisRound is
   Spawner.GetAllPathsForRound (GeneratePoints @0x180e07b10 -> Spawner @0x180f73320 -> the junction's
   PossibleRoutsForRound: the base Splitter's is its Paths, same code as get_Paths @0x18055dee0;

@@ -34941,6 +34941,19 @@ mod tests {
                 for (tw, cd) in g.towers.iter_mut().zip(saved) {
                     tw.ability_cd = cd;
                 }
+                // HYPOTHESIS P-PRELEAKCD: an activateOnPreLeak ability's forced activation does start its
+                // cooldown (recording hero_maps2/map_darkdungeons_dand_l10_r40: Magic Barrier forced at 399,
+                // then pre-leak at 1129 = 399 + 12 s + the next leak, not at 1016 where a Black leaks
+                // unbarred; the barriers of 399 are gone at 633). Not Bomb Blitz (also activateOnLivesLost,
+                // once a round): bomb_* break with it. RRBTD6_NO_PRELEAKCD.
+                if !env_flag!("RRBTD6_NO_PRELEAKCD") {
+                    for t in 0..g.towers.len() {
+                        let pl: Vec<(String, f32)> = g.tier(t).map(|tr| tr.abilities.iter().filter(|a| a.pre_leak && !a.on_lives_lost).map(|a| (a.name.clone(), a.cooldown * FPS)).collect()).unwrap_or_default();
+                        for (n, c) in pl {
+                            g.towers[t].ability_cd.insert(n, c);
+                        }
+                    }
+                }
                 // The ability's one-shot weapons fire now and are gone after the next frame:
                 // their throws count here.
                 for tw in g.towers.iter().filter(|tw| !tw.weapons.is_empty()) {
