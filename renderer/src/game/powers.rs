@@ -134,11 +134,16 @@ impl Game {
     /// included (Tower.AddMutatorIncludeSubTowers), for durationFrames: its weapons' rate x
     /// rateScale. Towers placed later don't get it. Timed like Vigilante's TimedMutator
     /// (`round_clock` - start < durationFrames). HYPOTHESIS P-BOOSTREPLACE: a second boost
-    /// replaces the first (one mutator id).
+    /// replaces the first (one mutator id). Not on Paragons nor their sub-towers:
+    /// Tower.AddMutatorIncludeSubTowers / AddMutator (VERIFIED-DECOMP @0x180c0a1c0 / @0x180c0a530)
+    /// return for a tower IsParentTowerAParagonRecursive unless the mutator isArtifactMutator.
     fn monkey_boost(&mut self, scale: f32, frames: i64) {
         let at = self.round_clock;
         self.power_boosts.retain(|b| at - b.1 < b.2);
         for t in 0..self.towers.len() {
+            if self.paragon_rooted(t) {
+                continue;
+            }
             let id = self.towers[t].id;
             self.power_boosts.retain(|b| b.0 != id);
             self.power_boosts.push((id, at, frames, scale));
@@ -223,6 +228,13 @@ mod tests {
         assert_eq!(g.power_boost(t), 0.5);
         let later = place_near(&mut g, dart, 500.0);
         assert_eq!(g.power_boost(later), 1.0);
+        // A Paragon takes no Monkey Boost (Tower.AddMutatorIncludeSubTowers: artifact mutators only).
+        let para = place_near(&mut g, dart, 700.0);
+        let tier = g.tier(para).unwrap().clone();
+        g.towers[para].paragon = Some((1, std::sync::Arc::new(tier)));
+        assert!(g.use_power("MonkeyBoost", &boost, [0.0, 0.0]));
+        assert_eq!(g.power_boost(para), 1.0, "Paragons aren't boosted");
+        assert_eq!(g.power_boost(t), 0.5);
         g.round_clock += 899;
         assert_eq!(g.power_boost(t), 0.5);
         g.round_clock += 1;
