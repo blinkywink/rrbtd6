@@ -30409,6 +30409,7 @@ impl Game {
         }
         let kind = self.bloons[i].kind;
         add.retain(|(e, _, _)| !self.bad_immune_to(kind, &e.id));
+        let moab_now = self.defs[self.bloons[i].kind].is_moab;
         let mut next_seq = self.effect_seq;
         let b = &mut self.bloons[i];
         // The same model's mutator: a slow is told by its multiplier, glue level and lifespan.
@@ -30438,6 +30439,19 @@ impl Game {
             // cascadeMutators; without, a slow put on again is a second TimedMutator at the
             // binary-search slot (recording engineer_032's S lines: Cleansing Foam's two puddles
             // leave [Slow, Stun, Slow]). Only the first with an id applies (speed_mult).
+            // HYPOTHESIS P-MOABFREEZEDUP: a freeze put again on a MOAB-class bloon that has it is a
+            // second timed mutator behind the first, which keeps its own time (recording silas_l12_r60
+            // rt 611: "Silas:Regular:Freeze ... before 51 after 51", the BFB slowed to 671; Frostbite at
+            // 658 detonates the first, 5 frames left, 1 damage). RRBTD6_NO_MOABFREEZEDUP.
+            if moab_now && matches!(eff.kind, EffectKind::Freeze { .. }) && !env_flag!("RRBTD6_NO_MOABFREEZEDUP") {
+                if let Some(k) = b.effects.iter().rposition(|x| x.id == eff.id) {
+                    let mut e = eff;
+                    e.seq = next_seq;
+                    next_seq += 1;
+                    b.effects.insert(k + 1, e);
+                    continue;
+                }
+            }
             if dup_slow && b.effects.iter().any(|x| x.id == eff.id) {
                 // (Mutable.highestGlueLevel still rises: the glue level stays on the first one, as
                 // the refresh did; recording glue_upgrades_r30.)

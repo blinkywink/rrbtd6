@@ -610,6 +610,11 @@ TOWERS.md has the longer per-tower notes.
   origin differs (Bloon Position via vtable +0x828 vs the path point; Path.DistanceToPoint near
   the edge). Tried and reverted: edges at 178 / 144 (WRAPX / WRAPZ), the nearer direction
   (WRAPNEAR): all worse or no better.
+- FIXED silas_l12 / l13 / l15 (2026-11-29, HYPOTHESIS P-MOABFREEZEDUP): Silas's Freeze (moabs true) put again on a
+  MOAB-class bloon that has it is a second timed mutator behind the first, which keeps its time (rt 611 "before 51
+  after 51"; the BFB slowed to 671). Frostbite (DetonateEffect) at 658 takes the first, 5 left, 1 damage; the clone
+  had refreshed it to 60 (14 left, 3 damage, and the slow gone). Levels 12-15 only because the Rime explosion's 5
+  damage shows it. hero_levels 268 -> 271, no losses. RRBTD6_NO_MOABFREEZEDUP.
 - (2026-11-29) HYPOTHESIS P-PERCROUTE: Bloon.PercThroughMap's MaxDistUntilSpawn / MaxDistUntilLeak count the routed
   paths before (the longest way in) and after (maximumDistanceUntilLeak) (map_ravine_rosalia rt 670: Rosalia keeps
   Black 1217, routed onto path 5 at 0.1, over a bloon 53 along the 71-long entry path 3; her velocity change fits only
