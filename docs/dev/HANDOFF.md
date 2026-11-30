@@ -3504,6 +3504,12 @@ seek / closest, which skip carried bloons anyway.)
   i.e. in its own Process after the move; the copy is probably `unplaced` (out of the grid till it moves:
   desperado_040's rule for a line-shot pop) in the clone, while the game's grid at 239 has it. Check unplaced /
   grid build for children of a DoT pop (popped after the moves).
+  CORRECTION (DBGDMG): the clone DOES meet the Pink at 239, with ANOTHER Explosion (clone uid 87, at the Black's spot
+  (-159.07, -22.9)), which destroys it first. The game made two Explosions together (PO 1968 emission index 0, at
+  Fireball 1874's spot (-152.52, -34.91), z 7; PO 1976 index 1, at the Black, z 20); 1968 goes first and takes the
+  Pink (1976 keeps 15). The clone's pair is made / processed the other way round. Find which shot makes 1976 (index 1
+  of the same emission, at the bloon, z 20: the Fireball's contact emission with two, or a second on-contact) and
+  emit the pair in index order.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
