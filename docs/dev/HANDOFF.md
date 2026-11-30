@@ -3529,6 +3529,12 @@ seek / closest, which skip carried bloons anyway.)
   Black hit, and the bloon-spot Explosion (index 1) is made AFTER CollideMap's (index 0): i.e. at the shot's
   Destroy / expire, not in the bloon pass. Next: which behaviour makes the bloon-spot Explosion (the clone's P-CONTACT
   `after_damage` contact, line ~7219) and move it to the shot's destroy when it also meets the map that frame.
+  PINNED (DBGX XE, Mac copy): the clone's bloon-spot Explosion (uid 87) comes from `spawn_exhausted` (the Fireball's
+  exhaust list), the map one (uid 88) from `$contacts`; after the pass `spawn_exhausted` runs before the contacts loop
+  (step_native ~33681 vs ~33699), so the exhaust one is first. The game has the map one first (index 0). Tried and
+  dropped: reordering the shot's bloon-hit contacts within `$contacts` and an after-damage-kids rule (neither path
+  makes it). Fix to try next: for a shot that both exhausted and met the map this pass, emit its map contact before
+  its exhaust spawn (or the contacts loop before spawn_exhausted, with a full regression: it reorders every pair).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
