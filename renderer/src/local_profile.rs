@@ -17,6 +17,9 @@ pub(crate) struct Profile {
     pub monkey_money:u64,
     pub money_earned:u64,
     pub money_migrated:bool,
+    /// The starting gift (DEVIATIONS.md): STARTER_MONEY Monkey Money, given once (a new profile
+    /// starts with it, an older one gets it on its next load). Not counted in money_earned.
+    pub starter_money:bool,
     /// Trophy Store items' flags, by wallet id: (enabled, favourite). Every item is owned.
     pub trophy_items:std::collections::BTreeMap<String,(bool,bool)>,
     /// Powers bought with Monkey Money, and how many are held.
@@ -33,8 +36,10 @@ pub(crate) struct Profile {
     pub continues_used:u64,
 }
 impl Default for Profile {
-    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
+    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
 }
+/// Monkey Money every player starts with (DEVIATIONS.md).
+pub(crate) const STARTER_MONEY:u64=5000;
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
 fn load(root:&Path)->Profile {
@@ -48,17 +53,27 @@ fn load(root:&Path)->Profile {
                     profile.money_earned=profile.money_earned.saturating_add(money);
                     profile.trophies=0;profile.money_migrated=true;
                 }
+                starter_gift(&mut profile);
                 return profile;
             }
         }
     }
     let mut profile=Profile::default();
+    starter_gift(&mut profile);
     if let Ok(bytes)=std::fs::read(root.join("player-name.json")) {
         if let Ok(seed)=serde_json::from_slice::<Value>(&bytes) {
             if let Some(name)=seed["name"].as_str().filter(|n|valid_name(n)){profile.name=name.trim().to_owned();}
         }
     }
     profile
+}
+/// The starting gift, once per profile (a new one, or one made before the gift existed). The flag
+/// defaults to false, so an older file without it gets the gift.
+fn starter_gift(profile:&mut Profile){
+    if !profile.starter_money {
+        profile.monkey_money=profile.monkey_money.saturating_add(STARTER_MONEY);
+        profile.starter_money=true;
+    }
 }
 pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap().clone()}
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
@@ -325,9 +340,9 @@ fn preview_of(p:Profile)->Value {
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("local-profile.json"),r#"{"trophies":10}"#).unwrap();
         let p=load(&root);
-        assert_eq!((p.trophies,p.monkey_money,p.money_earned,p.money_migrated),(0,75,75,true));
+        assert_eq!((p.trophies,p.monkey_money,p.money_earned,p.money_migrated,p.starter_money),(0,75+STARTER_MONEY,75,true,true));
         save(&root,&p).unwrap();
-        assert_eq!(load(&root).monkey_money,75);
+        assert_eq!(load(&root).monkey_money,75+STARTER_MONEY);
         let _=std::fs::remove_dir_all(&root);
     }
     #[test] fn old_profiles_load_with_nothing_bought(){

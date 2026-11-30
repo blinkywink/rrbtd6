@@ -475,7 +475,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   screen shows it in its rewards and the difficulty screen shows each difficulty's. There are no
   trophies; trophies from before became Monkey Money (7.5 each) once.
 - The balance at the top of the menus is Monkey Money, which builds up; the profile's "Lifetime
-  Monkey Money" stat (in Lifetime Trophies' row) is everything ever won.
+  Monkey Money" stat (in Lifetime Trophies' row) is everything ever won. The main menu shows it too,
+  as the game's MainMenuUI does.
+- Every player starts with 5,000 Monkey Money (a profile made before this gets it once). It isn't
+  counted in Lifetime Monkey Money.
 - Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
   for real money) and on Monkey Knowledge's Monkey Money prices. Each rank level gives a knowledge
   point, as in the game. Bought Powers can't be used in a game yet, and Knowledge doesn't change

@@ -970,7 +970,7 @@ impl FrontEnd {
             }
             _ => {}
         }
-        if self.screen != Screen::Main && self.fore.is_none() {
+        if self.fore.is_none() {
             self.fore = scene(&d.join("CommonForeground.json"));
             if let Some(f) = self.fore.as_mut() {
                 for n in ["Heading", "CashInfo", "Knowledge", "ChangeHeroButton", "PerksButton", "ExtraSettings"] {
@@ -2213,7 +2213,11 @@ impl Hud {
             // CommonPanel flags are exported from the original scene, rather than hiding
             // the same currency / hero controls on every page. Friends and (Social Season) Perks
             // are removed (DEVIATIONS.md), so their buttons stay hidden.
-            if let (Some(panel), Some(fore)) = (n.common_panel(), fe.fore.as_mut()) {
+            // (The main menu's tree is the runtime export, without the scene's CommonPanel: the game's
+            // MainMenuUI CommonPanel shows Monkey Money (showMonkeyMoney 1) and nothing else.)
+            let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false};
+            let panel=n.common_panel().cloned().or_else(||(fe.screen==Screen::Main).then_some(main_panel));
+            if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
                 // The balance is Monkey Money, also where the game shows knowledge points (spent
                 // in the Knowledge screen itself). No buying more with real money (DEVIATIONS.md).
                 for (path,on) in [("CashInfo",panel.money||panel.knowledge),("CashInfo/MoreBtn",false),
@@ -2280,11 +2284,9 @@ impl Hud {
             f.set_active(&format!("{FORE}/ChangeHeroButton/HeroIcon"),icon.is_some());
             f.set_active(&format!("{FORE}/ChangeHeroButton/NoHeroIcon"),icon.is_none());
         }
-        if fe.screen != Screen::Main {
-            if let Some(f) = fe.fore.as_mut() {
-                account_preview::bind(&fe.root,f);
-                draw_tree(f, full, &mut ctx);
-            }
+        if let Some(f) = fe.fore.as_mut() {
+            account_preview::bind(&fe.root,f);
+            draw_tree(f, full, &mut ctx);
         }
         if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
             static PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
