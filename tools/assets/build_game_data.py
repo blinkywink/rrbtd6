@@ -3532,6 +3532,10 @@ def main():
                                    if b and b["type"] == "BonusLivesPerRoundModel" and "amount" in b["f"]),
                 "round_cash": sum(b["f"].get("cashPerRound", 0.0) for b in items(tobj["f"]["behaviors"])
                                   if b and b["type"] == "PerRoundCashBonusTowerModel"),
+                # SkimBloons.OnBloonCreate (VERIFIED-DISASM @0x180d8c320): AddCash(skimAmount) and
+                # tower cashEarned += it for each bloon the Spawner makes (Benjamin).
+                "skim": sum(b["f"].get("skimAmount", 0.0) for b in items(tobj["f"]["behaviors"])
+                            if b and b["type"] == "SkimBloonsModel"),
                 "round_cash_shared": sum(b["f"].get("cashPerRound", 0.0) for b in items(tobj["f"]["behaviors"])
                                           if b and b["type"] == "PerRoundCashBonusTowerModel" and b["f"].get("distributeCash", False)),
                 # Buccaneer economy: MerchantShipModel marks a merchant ship, TradeEmpireBuffModel

@@ -888,6 +888,9 @@ pub struct Tier {
     /// PerRoundCashBonusTowerModel.cashPerRound: paid at each round end.
     #[serde(default)]
     pub round_cash: f64,
+    /// SkimBloonsModel.skimAmount: cash for each bloon the Spawner makes (Benjamin).
+    #[serde(default)]
+    pub skim: f32,
     /// Monkey Knowledge Healthy Bananas: lives each round end (BonusLivesPerRound.OnRoundEnd).
     #[serde(default)]
     pub round_lives: f64,

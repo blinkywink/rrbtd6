@@ -16529,6 +16529,17 @@ impl Game {
             b.unplaced = true;
             b.spawner = true;
         }
+        // SkimBloons.OnBloonCreate (VERIFIED-DISASM @0x180d8c320): each such tower AddCash(skimAmount)
+        // and cashEarned += it (recording benjamin_l10_mk: +1 a spawn; CHIMPS strips it).
+        if !self.chimps() && !env_flag!("RRBTD6_NO_SKIM") {
+            for t in 0..self.towers.len() {
+                let s = self.tier(t).map_or(0.0, |tr| tr.skim);
+                if s > 0.0 {
+                    self.earn(s as f64);
+                    self.towers[t].cash_earned += s as f64;
+                }
+            }
+        }
         // In the path's list it goes before what the towers and the bloons' own processes
         // added this frame (recording glue_250: a round's Black listed before a Pink a
         // Corrosive Glue tick popped out the same frame).
@@ -28105,6 +28116,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let _ = tr;
             if self.leak_immune <= 0.0 {
                 let lost = self.rbe[b.kind] as f64; // P-LEAK
+                // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
+                // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
+                let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
                 // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
                 // first, only what it can't hold reaches health (extraShield is never set here); with a
                 // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
