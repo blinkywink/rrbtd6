@@ -1,0 +1,1 @@
+{"name": "mortarmonkey_400_mks0", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 3600, "quit": true, "round": 40, "seed": 699336078, "towers": [{"id": "MortarMonkey-400", "x": -112.815414, "y": -30.9, "point": [-130.0, -22.9]}], "cash": 10000000, "mk": true, "mk_masks": "7b44ec27,3a9497be,3f73b4,27912f,1a09,7d27"}

@@ -1,0 +1,1 @@
+{"name": "bombshooter_400_mks3", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 3600, "quit": true, "round": 40, "seed": 699336078, "towers": [{"id": "BombShooter-400", "x": -112.815414, "y": -30.9}], "cash": 10000000, "mk": true, "mk_masks": "ba330a4c,a9daa7a,253d7e,12b901,10f9,4d33"}

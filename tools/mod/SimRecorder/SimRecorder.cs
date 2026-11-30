@@ -109,6 +109,9 @@ public class Scenario
     /// Play with the owner's acquired Monkey Knowledge even while the profile has it switched off
     /// (`ActiveKnowledgePatch`; the profile is never changed).
     public bool mk { get; set; } = false;
+    /// With `mk`: the knowledge masks to play with (six hex masks, comma-separated, one per
+    /// category; KnowledgeModel idx is the bit; tools/rec/mk_subset.py), instead of the owner's set.
+    public string mk_masks { get; set; } = null;
     /// A tower the placement UI refuses (CHIMPS: Banana Farm) is made by TowerManager.CreateTower.
     public bool forcePlace { get; set; } = true;
     /// A boss event game: BossType name (Bloonarius, Lych, Vortex, Dreadbloon, Phayze,
@@ -3048,6 +3051,8 @@ static class ActiveKnowledgePatch
         if (Recorder.Sc == null || !Recorder.Sc.mk || !Recorder.MkArmed || value == null) return;
         var ak = new Il2CppAssets.Scripts.Data.Knowledge.ActiveKnowledge();
         var m = new ulong[] { 0xffffffff, 0x3fffffff, 0x3fffff, 0x1fffff, 0x1fff, 0x7fff };
+        if (!string.IsNullOrEmpty(Recorder.Sc.mk_masks))
+            m = System.Array.ConvertAll(Recorder.Sc.mk_masks.Split(','), x => System.Convert.ToUInt64(x.Trim(), 16));
         ak.masks = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<ulong>(m);
         if (value != null) ak.version = value.version;
         __result = ak;

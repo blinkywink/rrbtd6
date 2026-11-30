@@ -19407,7 +19407,9 @@ impl Game {
                 // ParagonOfPower (Monkey Knowledge; CheckBuffs @0x180e73ed0 puts a rate mutator on
                 // Paragons while no tower of their base id is tier 5): no rate change shows in
                 // recordings bomb / ninja_paragon_mk (exact without it, also after a tier-5 Bomb is
-                // placed at 1500), so it isn't applied here. HYPOTHESIS P-POPOFF.
+                // placed at 1500), so it isn't applied here: those recordings' knowledge masks lack
+                // it (Support bit 21; the owner's set is 1fffff). HYPOTHESIS P-POPOFF; the mk_sub
+                // set's *_paragon_pop recordings play with it.
                 // Dart Time's TowerTimeSlowMutator: the rate x 1 / towerAttackSpeed; not on a
                 // Paragon or its sub-towers (DartTime.Activate uses AddMutatorIncludeSubTowers,
                 // VERIFIED-DECOMP @0x180c0a1c0: artifact mutators only there).
@@ -35230,6 +35232,7 @@ mod tests {
         let mut meta = std::collections::HashMap::new();
         let mut towers: Vec<(String, f32, f32)> = Vec::new();
         let mut knowledge = false;
+        let mut knowledge_masks = String::new();
         let mut targets: Vec<(usize, String)> = Vec::new();
         // SimRecorder's `# herolevel k level model xp` (Hero.UpgradeToLevel after placing).
         let mut hero_levels: Vec<(usize, u8, f32)> = Vec::new();
@@ -35312,7 +35315,10 @@ mod tests {
                 }
                 Some("#") if f.get(1) == Some(&"tower") => towers.push((f[2].into(), f[3].parse().unwrap(), f[4].parse().unwrap())),
                 // "# knowledge masks": with any bit set, the game played with Monkey Knowledge.
-                Some("#") if f.get(1) == Some(&"knowledge") => knowledge = f.get(2).is_some_and(|m| m.split(',').any(|x| u64::from_str_radix(x, 16).is_ok_and(|v| v != 0))),
+                Some("#") if f.get(1) == Some(&"knowledge") => {
+                    knowledge = f.get(2).is_some_and(|m| m.split(',').any(|x| u64::from_str_radix(x, 16).is_ok_and(|v| v != 0)));
+                    knowledge_masks = f.get(2).map(|m| m.to_lowercase()).unwrap_or_default();
+                }
                 // SimRecorder inputs: a tower's targeting mode, and the frame abilities go off after.
                 Some("#") if f.get(1) == Some(&"target") => targets.push((f[2].parse().unwrap(), f[3].to_string())),
                 Some("#") if f.get(1) == Some(&"herolevel") => hero_levels.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f.get(6).and_then(|x| x.parse().ok()).unwrap_or(0.0))),
@@ -35397,8 +35403,17 @@ mod tests {
             }
         }
         // (Monkey Knowledge on: game_mk_all.json, mk_mutate.py with every item: the recorder plays the owner's full set.)
-        let p = if knowledge { concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game_mk_all.json") } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json") };
-        let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        // Another set (scenario mk_masks): game/mk/<masks, "_" for ",">.json, from
+        // tools/rec/mk_subset.py build <masks>.
+        let subset = (knowledge && knowledge_masks != "ffffffff,3fffffff,3fffff,1fffff,1fff,7fff")
+            .then(|| format!("{}/../local_extracted/game/mk/{}.json", env!("CARGO_MANIFEST_DIR"), knowledge_masks.replace(',', "_")));
+        let p = match &subset {
+            Some(s) => s.as_str(),
+            None if knowledge => concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game_mk_all.json"),
+            None => concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json"),
+        };
+        let text = std::fs::read_to_string(p).unwrap_or_else(|_| panic!("{p}: python -I tools/rec/mk_subset.py build {knowledge_masks}"));
+        let mut d: crate::data::GameData = serde_json::from_str(&text).unwrap();
         // Another map than the exported one (water towers on Logs): its own map.json.
         if let Some(m) = meta.get("map").filter(|m| !m.eq_ignore_ascii_case("Tutorial")) {
             let mp = format!("{}/../local_extracted/maps/{}/map.json", env!("CARGO_MANIFEST_DIR"), m.to_lowercase());
