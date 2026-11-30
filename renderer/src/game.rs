@@ -2853,11 +2853,14 @@ pub struct DroneIdleState {
     /// The parent's level at the drone's last DroneSupport.SyncMutators (spawn or the parent's
     /// upgrade).
     pub sync_level: u8,
+    /// The level of the sync before (0: none, the drone new): Etienne's own support goes back on
+    /// only when it is new or changed between the two (P-SYNCFROM).
+    pub sync_from: u8,
 }
 
 impl Default for DroneIdleState {
     fn default() -> Self {
-        Self { inactive: 0, ignore: 0, fsor: 0, fsvt: 0, fsir: 0, force: false, cur_idle: 0, can_end: true, ttype: TargetMode::First, sync_level: 0 }
+        Self { inactive: 0, ignore: 0, fsor: 0, fsvt: 0, fsir: 0, force: false, cur_idle: 0, can_end: true, ttype: TargetMode::First, sync_level: 0, sync_from: 0 }
     }
 }
 
@@ -14873,6 +14876,7 @@ impl Game {
         a.drone.inactive = ds.delay_frames;
         a.drone.ignore = ds.ignore_frames;
         a.drone.sync_level = plevel;
+        a.drone.sync_from = 0;
         // DroneSwarm.Process (VERIFIED-DECOMP @0x180e2c420), hasSetTargetTypes: its drones 0 and 1
         // Strong, 2 First, 3 Last. (The pets: DroneSupport.UpdateDroneTargetTypes by Etienne's own
         // type; First keeps First.)
@@ -15734,6 +15738,7 @@ impl Game {
                     // (OnUpgrade: spawnAndUpdateDrones, so SyncMutators at this level.)
                     let lv = self.towers[t].tiers[0];
                     if let Some(a) = nt.air.as_mut() {
+                        a.drone.sync_from = a.drone.sync_level;
                         a.drone.sync_level = lv;
                     }
                 }
@@ -19233,7 +19238,19 @@ impl Game {
                     let _ = (&intro, &unchanged);
                     let lv = self.towers[pt].tiers[0];
                     let pet = self.towers[t].sub.as_ref().is_some_and(|s| s.pet);
-                    let keep_own = if pet { lv <= 7 } else { lv <= 9 };
+                    let keep_cap = if pet { lv <= 7 } else { lv <= 9 };
+                    // HYPOTHESIS P-SYNCFROM: each upgrade's SyncMutators strips the parent's own support from
+                    // the drones (Support has no Process: it puts its mutator on only as it is made or its
+                    // model changes), so it is back on only when the support is new or changed since the
+                    // last sync (recording etienne_l01_r20: placed at 1, darts 29; levelled to 2 (Range:
+                    // Etienne new) 32; to 3 (the same) 29). RRBTD6_NO_SYNCFROM.
+                    let from = self.towers[t].air.as_ref().map_or(0, |a| a.drone.sync_from);
+                    let sup_sig = |lv: u8| -> Vec<(String, u32, u32, String)> {
+                        if lv == 0 { return Vec::new(); }
+                        self.tower_tiers[def].as_ref().and_then(|tt| tt.tiers.get(&format!("{}00", lv))).map(|tr| tr.supports.iter().map(|x| (x.id.clone(), x.mult.to_bits(), x.add.to_bits(), x.kind.clone())).collect()).unwrap_or_default()
+                    };
+                    let fresh_sup = env_flag!("RRBTD6_NO_SYNCFROM") || sup_sig(from) != sup_sig(sync);
+                    let keep_own = keep_cap && fresh_sup;
                     sups.retain(|(sp, _)| ps.iter().any(|(x, _)| x.id == sp.id) || (own.contains(&sp.id) && keep_own));
                 }
                 // Tower.AddMutatorIncludeSubTowers (VERIFIED-DECOMP @0x180c0a1c0): a support's

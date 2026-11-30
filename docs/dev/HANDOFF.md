@@ -316,6 +316,12 @@ TOWERS.md has the longer per-tower notes.
   the pets' darts are buffed (32) only while he is level 2: placed at 1 -> 29, levelled to 2 -> 32, to 3 -> 29.
   Neither P-ETIENNEBUFF's level <= 7 nor a plain round-start re-sync gives that; check what the 1 -> 2 and
   2 -> 3 upgrades do to the pets (remade or only synced: sig(1) vs sig(2) vs sig(3) in P-DRONESYNC).
+  FIXED (0.710, HYPOTHESIS P-SYNCFROM, diagnosis by the co-op session from the decomp): DroneSupport's
+  spawnAndUpdateDrones runs SyncMutators once per upgrade, stripping the parent's own support (Etienne's support
+  doesn't buff himself); Support has no Process, so its mutator goes back on only when it is new or its model
+  changed. DroneState.sync_from (0 at spawn, else the previous sync level): keep_own needs the support's signature
+  to differ between sync_from and sync_level, under P-ETIENNEBUFF's cap (the support is identical 2-15, so the
+  l8 cut stays empirical). etienne_l01 / l02 MATCH; hero_levels 271 -> 273, no losses. RRBTD6_NO_SYNCFROM.
 - OPEN corvus_l06 / l07 / l08 (from rt 3542 / 3551): the Spirit body (547, damage 3) takes Black
   1306 to Blue in the game (deplete 4: Haunt's +1, Haunt.GetModifiedDamage) and to Green in the
   clone: the game's Haunt went on 1306 at rt 3481 (Projectile 1735, PO and its only hit that frame,
