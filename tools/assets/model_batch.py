@@ -39,7 +39,13 @@ def available_memory():
             out = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True).stdout
             page = int(re.search(r"page size of (\d+) bytes", out).group(1))
             pages = lambda name: int(re.search(rf"{name}:\s+(\d+)", out).group(1)) if re.search(rf"{name}:\s+(\d+)", out) else 0
-            return page * sum(pages(n) for n in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"))
+            idle = sum(pages(n) for n in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"))
+            # Recently read files (the game's bundles, a fresh copy of them) sit in *active*
+            # file-backed pages, which macOS also drops on demand (Activity Monitor's Cached
+            # Files): free + file-backed + purgeable. Without it a warm cache after a copy or a
+            # previous run left ~2.5 of 24 GB 'free' and setup ran 7 workers for 10 (+100 s).
+            cached = sum(pages(n) for n in ("Pages free", "File-backed pages", "Pages purgeable"))
+            return page * max(idle, cached)
         else:
             # Linux: the kernel's estimate of memory available without swapping, page cache included.
             with open("/proc/meminfo", encoding="ascii") as info:
