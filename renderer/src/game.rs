@@ -6248,7 +6248,16 @@ macro_rules! collide_pass {
             // without a DamageModel has none, so knowledge's +1 Ceramic on Brickell's SeaMineSet does
             // nothing; recording brickell_l10_mk rt 643.)
             if pr.spec.damage_model {
+                // HYPOTHESIS P-DECAMOFIRST: a shot that strips camo (RemoveBloonModifiers) does so
+                // before its damage, so its own +Camo modifier doesn't count (recording combo2_big rt
+                // 1196: the 0-2-4 Ninja's flash bomb, 3 + 1 and +4 Camo, takes 4 off a DdtFortifiedCamo
+                // that is a DdtFortified from then). RRBTD6_NO_DECAMOFIRST.
+                let strips = pr.spec.decamo && !env_flag!("RRBTD6_NO_DECAMOFIRST")
+                    && !pr.spec.cleanse_exclude.iter().any(|t| d.tags.contains(t)) && pr.spec.cleanse_require.iter().all(|t| d.tags.contains(t));
                 for m in &pr.spec.tag_mods {
+                    if strips && m.tag == "Camo" {
+                        continue;
+                    }
                     if tag_match(&d.tags, m) {
                         dmg = dmg * m.mult + m.add;
                     }

@@ -3522,6 +3522,10 @@ seek / closest, which skip carried bloons anyway.)
   not the old beat. The clone's same-id, different-model path (`Some(x) if Dot`, from boomerang_paragon_r98, where a
   paragon's burn over a 0-0-5 burn KEEPS the old beat) inserts the new one behind / keeps the tick. Find what differs
   (mutator priority slot? the old one replaced vs both kept; Mutable.AddMutator @0x180f34f20) before changing it.
+- FIXED 0.728 (P-DECAMOFIRST, RRBTD6_NO_DECAMOFIRST) combo2_big / combo2_big_mk (DdtFortified health 1196 vs 1192 at rt
+  1197): a shot that strips camo (RemoveBloonModifiers, decamo) does it before its damage, so its own +Camo
+  DamageModifierForTag doesn't count: the 0-2-4 Ninja's flash bomb Explosion (3, +1 village, +4 Camo) takes 4 off a
+  DdtFortifiedCamo, a DdtFortified from then. +2, no losses.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
