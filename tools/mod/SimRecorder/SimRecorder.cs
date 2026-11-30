@@ -99,6 +99,9 @@ public class Scenario
     public List<PowerSpec> powers { get; set; } = new();
     public bool quit { get; set; } = true;
     public bool fast { get; set; } = true;
+    /// A long recording past the last round: at the blocked victory, InGame.StartFreePlay (as the
+    /// victory screen's Freeplay button, NetworkedUnityToSimulation.EnterFreeplay_Impl) so rounds go on.
+    public bool freeplay { get; set; } = false;
     /// Monkey Knowledge: write every field where the game's modded tower models (Simulation.model,
     /// GameModel.CreateModded with this game's knowledge) differ from Game.instance.model's, to
     /// <name>.mkdump ("MD tower path base modded" / "MS tower path baseCount moddedCount").
@@ -1307,6 +1310,11 @@ static class NoVictoryPatch
     {
         if (Recorder.Sc == null) return true;
         MelonLogger.Msg("SimRecorder: blocked InGame.OnVictory (no rewards or profile changes)");
+        if (Recorder.Sc.freeplay && InGame.instance != null)
+        {
+            InGame.instance.StartFreePlay();
+            MelonLogger.Msg("SimRecorder: StartFreePlay (scenario freeplay)");
+        }
         return false;
     }
 }
