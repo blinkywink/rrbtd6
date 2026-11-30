@@ -554,6 +554,66 @@ impl Runtime{
         assert_eq!(g.towers.iter().filter(|t|t.sub.is_none()).map(|t|t.id).collect::<Vec<_>>(),vec![ids[2]]);
         assert!(g.towers[0].paragon.is_some());assert!(r.owns(1,ids[2]));assert!(!r.owns(0,ids[0]));
     }
+    /// MonkeyTemple.StartSacrifice (VERIFIED-DECOMP @0x180d43510): the towers in range go whoever
+    /// owns them (each destroyed as its owner's, Simulation.DestroyTower(tower, tower.owner)), so a
+    /// teammate's tower is sacrificed too; the ownership map drops it and two clients agree.
+    #[test]fn a_sun_temple_sacrifices_a_teammates_tower_in_range_and_clients_agree(){
+        let mut ga=tests_support::game();let mut gb=tests_support::game();
+        // (As a match does: the room's seed, and each client's prepare.)
+        ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
+        let (mut ra,mut rb)=(Replica::new(vec![0,1]).unwrap(),Replica::new(vec![0,1]).unwrap());
+        ra.prepare(&mut ga).unwrap();rb.prepare(&mut gb).unwrap();
+        let mut frame=0;let mut seq=[0u64;2];
+        let mut act=|ga:&mut Game,gb:&mut Game,ra:&mut Replica,rb:&mut Replica,slot:u8,a:Action|{
+            frame+=1;seq[slot as usize]+=1;let f=Frame{number:frame,actions:vec![input(slot,seq[slot as usize],a)]};
+            let (x,y)=(ra.apply(ga,&f).unwrap()[0],rb.apply(gb,&f).unwrap()[0]);assert_eq!(x,y);
+            assert_eq!(ra.digest(ga),rb.digest(gb),"clients disagree at frame {frame}");x};
+        let sm=free_spot(&ga,"SuperMonkey",200.0);
+        assert!(act(&mut ga,&mut gb,&mut ra,&mut rb,0,Action::Place{kind:"SuperMonkey".into(),at:sm}));
+        let temple=ga.towers[0].id;
+        for g in [&mut ga,&mut gb]{g.towers[0].tiers=[3,0,0];}
+        // Player 1's Dart Monkey right beside it (well inside the temple's range).
+        let dart_def=ga.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();
+        let at=(0..24).map(|k|{let a=k as f32/24.0*std::f32::consts::TAU;[sm[0]+22.0*a.cos(),sm[1]+22.0*a.sin()]}).find(|&p|ga.can_place(dart_def,p)).expect("a spot beside the Super Monkey");
+        assert!(act(&mut ga,&mut gb,&mut ra,&mut rb,1,Action::Place{kind:"DartMonkey".into(),at}));
+        let dart=ga.towers.iter().find(|t|t.def==dart_def).unwrap().id;
+        assert!(ra.owns(1,dart));
+        for g in [&mut ga,&mut gb]{if let Some(w)=g.coop_wallets.as_mut(){w.balances[0]=1e6;}}
+        assert!(act(&mut ga,&mut gb,&mut ra,&mut rb,0,Action::Upgrade{tower:temple,path:0}),"the Sun Temple upgrade");
+        assert_eq!(ga.towers.iter().find(|t|t.id==temple).map(|t|t.tiers),Some([4,0,0]));
+        assert!(ga.towers.iter().all(|t|t.id!=dart),"the teammate's Dart Monkey was sacrificed");
+        assert!(!ra.owns(1,dart)&&!rb.owns(1,dart),"and is gone from the ownership map");
+        assert!(ra.owns(0,temple));
+        // Play on: both clients stay together.
+        assert!(act(&mut ga,&mut gb,&mut ra,&mut rb,1,Action::StartRound));
+        for _ in 0..60{act(&mut ga,&mut gb,&mut ra,&mut rb,0,Action::Speed{value:1});}
+    }
+    /// DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): each Hero gets the round's XP divided
+    /// by the number of Heroes in the game, every player's counted. Two players' Quincys each get
+    /// half of what one Quincy (the other player heroless) does for the same round.
+    #[test]fn the_round_xp_is_split_between_every_players_hero(){
+        fn quincy_xp(players:&[u8])->Vec<f32>{
+            let mut g=tests_support::game();g.freeplay_seed=1234567;
+            // (Always a two-player match; `players` are those who place a hero.)
+            let mut r=Replica::new(vec![0,1]).unwrap();
+            for &s in players{r.heroes[s as usize]=Some("Quincy".into());}
+            r.prepare(&mut g).unwrap();
+            let mut frame=0;let mut seq=[0u64;2];
+            for (k,&slot) in players.iter().enumerate(){
+                let at=free_spot(&g,"Quincy",120.0+150.0*k as f32);
+                frame+=1;seq[slot as usize]+=1;
+                assert_eq!(r.apply(&mut g,&Frame{number:frame,actions:vec![input(slot,seq[slot as usize],Action::Place{kind:"Quincy".into(),at})]}).unwrap(),vec![true]);
+            }
+            frame+=1;seq[0]+=1;r.apply(&mut g,&Frame{number:frame,actions:vec![input(0,seq[0],Action::StartRound)]}).unwrap();
+            while g.round==0&&frame<20_000{frame+=1;r.apply(&mut g,&Frame{number:frame,actions:Vec::new()}).unwrap();}
+            assert_eq!(g.round,1,"the first round ended");
+            g.towers.iter().filter(|t|t.sub.is_none()).map(|t|t.xp).collect()
+        }
+        let solo=quincy_xp(&[0]);let pair=quincy_xp(&[0,1]);
+        assert_eq!(solo.len(),1);assert_eq!(pair.len(),2);
+        assert!(solo[0]>0.0,"the round gave XP");
+        for x in pair{assert_eq!(x.to_bits(),(solo[0]/2.0).to_bits(),"each of two heroes gets half: {x} vs {}",solo[0]);}
+    }
     #[test]fn emotes_are_recorded_for_the_hud_and_change_nothing_else(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         let cash=g.cash;
