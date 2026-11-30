@@ -240,7 +240,13 @@ TOWERS.md has the longer per-tower notes.
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
   (TakeDamage / ShieldPerRound inline) or the leak value; next: xrefs on Simulation's shield field.
-- Round-end cash family (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
+- FIXED round-end / leak cash family (2026-11-30): Desperado's Vigilante (OnBloonLeaked pays 2x worth,
+  GetModifiedLeakLivesLost caps Rainbow-and-under leaks at 1, lives-lost hooks only on a real loss).
+- Mermonkey damage multiplier (mermonkey_040_mk rt 623, mermonkey_050_mk rt 607): no statuses on the MOAB
+  (BM), base 8 + Moabs 8 (040) / 15 + 15 (050); the clone's hit is 17.6 = 16 x 1.1 / 33.75 = 30 x 1.125, the
+  game's 18 < d <= 19 / 37.5 (= 30 x 1.25). Look at the Mermonkey damage scaling the clone applies (where the
+  1.1 / 1.125 come from) against the game's.
+- Round-end cash family (older notes) (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
   the leak point) leaks; the clone pays nothing (no staged cash), the game 762 = 2 x 381. Lead:
