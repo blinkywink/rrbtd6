@@ -1004,6 +1004,12 @@ TOWERS.md has the longer per-tower notes.
   that frame (moving between the bracket lists), so 8687 is the nearest; Last keeps it (the 2026-11-25 entry).
   TRIED (Mac-only, not committed): skipping such a bloon in a drone's Close (full_filter): first diff 1308 -> 130
   (another pet, plane at -142.2), so not as a blanket rule.
+  Decomp (PursuitSettingCustom.GetTargets @0x180dd0b40): currentTargetType Strong (TargetType +0x78) ->
+  BloonManager.GetTargets then a List.Sort with a comparer; Close (+0x48) with the model's +0x40 (useParentForClose)
+  -> BloonManager.GetTargets from parentTower's position; else from the drone. Targetting.GetTargets puts
+  GetGlobalBest first, but Path.FindBestBloon keeps only bestFirst / bestLast / bestStrong (All / NonMoab), so Close
+  has no leader. Still unexplained; next: BloonManager.GetTargets' Close bracket walk (which segments it lists from
+  the point and in what order) against the clone's typed_target_from_ex.
 
 ### OPEN corvus_l01_r20 / l02 (2026-11-29): the Spirit across Corvus's level-up
 - Corvus reaches level 2 at the round start of 1203 (DBGXP). The game removes Spirit projectile 472
