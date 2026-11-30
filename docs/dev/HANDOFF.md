@@ -3344,6 +3344,21 @@ off-track ones after the segments' targets (P-OFFTRACKRANGE: within range + radi
 P-OFFTRACKORDER: newest factory object first). (The wind_seg filing above now only matters for
 seek / closest, which skip carried bloons anyway.)
 
+### OPEN map_geared_spike_204_mk (pending/mk_maptowers; not a platform split: the PC gives the same)
+- Spike 290 thrown at 1198 lands elsewhere because the synced stream is shifted, not because of the aim maths. The
+  game's TrackTargetSupplier shuffles (R r lines) come at 1070 (Next(1)), 1095 (3), 1099 (3), 1158 (8 x Next(8)) and
+  1159 (8 more). The clone (RNG log; its round_clock labels run one later) shuffles 1, 3, 3 at 1071 / 1096 / 1100,
+  then only its 3 points again at 1160, and DBGSUP shows its list stuck at 3 points (around (-110, -15)) from 1096 on.
+  So the clone misses the game's 1158 regeneration and has 3 points where the game has 8. The factory sits on gear
+  area 0 (ATE moves every frame, OM 0 throughout); gear area 2 ends a turn at 1159 (its first point reaches x 0).
+  TRIED: refreshing every tower's points at any spin's end (not only towers on that area): no change. Next: the
+  clone's tower spot on the gear at 1158 vs ATE (-86.70, 27.32), its in-range segments there, and what remakes the
+  points at 1158 (the non-MK recording reshuffles 10 points every 26 frames from rt 26; this one has none before 1070:
+  mode Standard vs Clicks, and the factory's MK rate 1.6975).
+- map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
+  is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
+  at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
+
 ## Log (newest first; one entry per checkpoint)
 
 - 2026-11-30 (0.713, HYPOTHESIS P-KCPIERCE): Rosalia's Kinetic Charge meets the CollisionChecker before its Process,
