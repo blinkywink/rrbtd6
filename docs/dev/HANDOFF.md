@@ -245,7 +245,12 @@ TOWERS.md has the longer per-tower notes.
 - Mermonkey damage multiplier (mermonkey_040_mk rt 623, mermonkey_050_mk rt 607): no statuses on the MOAB
   (BM), base 8 + Moabs 8 (040) / 15 + 15 (050); the clone's hit is 17.6 = 16 x 1.1 / 33.75 = 30 x 1.125, the
   game's 18 < d <= 19 / 37.5 (= 30 x 1.25). Look at the Mermonkey damage scaling the clone applies (where the
-  1.1 / 1.125 come from) against the game's.
+  1.1 / 1.125 come from) against the game's. Found: ScaleDamageWithTime (scale_damage [1, 0.75, 3]):
+  GetDamageMultiplier (VERIFIED-DISASM @0x180cd98c0) = clamp(base + (Simulation.time - startedAt + 1) x
+  scalePerSecond / 60, low, max); Initialise (@0x180cd9a10) sets startedAt = Simulation.time and base = the
+  model's +0x38. The game's multiplier fits 20 frames (050) / 10-15 (040) where the clone's pr.age gives 10 / 8;
+  adding just the +1 breaks mermonkey_032, so the clone's age start differs (a pooled object's Initialise, a
+  returning trident's restart?).
 - Round-end cash family (older notes) (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
