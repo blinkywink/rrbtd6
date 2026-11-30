@@ -220,6 +220,18 @@ TOWERS.md has the longer per-tower notes.
     in dand_l11-l14, left unported.
   - map_sanctuary_rosalia (hero_maps_bm) rt 474: Kinetic Charge 212 spends its pierce a frame early in
     the clone (bloons agree).
+- Lives set pending/lives (2026-11-30, 41 recordings, one late-round scenario per tower set, F lines with
+  lives + BM lines): 41/41 strict after two fixes it found: abilities' livesCost (Sacrificial Totem 10)
+  and Hex pops paying every layer (ezili_l10 rt 464). Add `lives` to the regression run.
+- Round-end cash family (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
+  druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
+  round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
+  the leak point) leaks; the clone pays nothing (no staged cash), the game 762 = 2 x 381. Lead:
+  AbilityCancelLeakModel / ActivateNearbyOnLeakAbilitiesOnAbilityModel (45 / 22 with all knowledge vs
+  18 / 11 base): a knowledge pre-leak ability cancelling the leak and paying the bloon's worth.
+  supermonkey_500_mk rt 292: the clone stages 380 for the four Ceramics popped that frame, the game 570.
+- Mac-only DIFFs are gone: the PC gives the Mac's results (mk_maptowers, t5_maps, mk_t5); RRBTD6_REC_FD
+  prints a per-frame sim digest for future platform diffs.
 - Game self-nondeterminism: same-seed re-records (pending/hero_maps_bm) of 14 hero_maps DIFFs: the
   game's own bloon states part between launches in 7 (peninsula_psi 2802, cargo_silas 2030,
   erosion_corvus 2462, fourcircles_etienne 1000, resort_etienne 763, encrypted_etienne 829,
