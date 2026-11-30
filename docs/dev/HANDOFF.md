@@ -654,7 +654,10 @@ TOWERS.md has the longer per-tower notes.
   segment (map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32; the global leader, a
   White past BottomPath's leak, isn't a candidate, so Attack2 takes TopPath's Yellow 2920 (seg 81) over
   BottomPath's Black 2584 (seg 85)). map_patspond_psi MATCHES; hero_maps2 49/65. RRBTD6_NO_ELITEPATH.
-- OPEN map_peninsula_psi rt 2802 (map_patspond_psi was a different case, see P-ELITEPATH): Psi's
+- RESOLVED 2026-11-30, game-side, not a clone rule: re-recorded with the same seed (pending/hero_maps_bm/,
+  recorder with F lives + BM mutator lines), the game's own run parts from the old one at rt 2802 (the White
+  copy walks on, as in the clone) and the clone MATCHes it. The old run's held copy was that launch's pool
+  state; don't model it. Old notes kept below. map_peninsula_psi rt 2802 (map_patspond_psi was a different case, see P-ELITEPATH): Psi's
   DestructiveResonance 2894 pops Zebra 2187 at 2800; its copy White 2903 (8.6 behind, 475.8025)
   never moves again in the game until destroyed at 2855, and 2894's Target becomes 2903 (PT 2894
   2903 0 from 2801): the copy takes over the psychic hold. The clone's copy walks on.
