@@ -228,7 +228,7 @@ TOWERS.md has the longer per-tower notes.
   only (benjamin_l10_mk). lives 72/75 + those. OPEN dand_l10_mk rt 3062: Green 963 (a Black's copy, last
   hit at 2422 by LightningProj 1271, no BM statuses at all) leaks for 2 lives in the game, 3 in the clone;
   later Green leaks cost 3 on both sides. Look at GetModifiedTotalLeakDamage for a copy (its lowestLayer /
-  layer bookkeeping). Not ReduceLeakDamage (the Taunt's 0.5 mark isn't on it); a draft for that mark
+  layer bookkeeping; 2026-11-30 later: likely 1 extra shield point instead, see below). Not ReduceLeakDamage (the Taunt's 0.5 mark isn't on it); a draft for that mark
   (half, ceil) changed nothing here and was dropped.
   (2026-11-30, LEAKDBG on a Mac copy) The clone's Green has lowest 3 = its layer (no regrow), so a leak counted to
   lowest (as cash_in_paid) changes nothing. Likelier the shield: the MOAB at rt 1898 (the round 39 -> 40 frame) costs
@@ -236,6 +236,10 @@ TOWERS.md has the longer per-tower notes.
   had 1 shield point again by 3062. ShieldPerRound.OnRoundStart (@0x180f29c40) is the clone's rule (skip when
   Simulation +0x260 hasTakenLeakDamage). So check which round the 1898 leak counts for in the game (before or after
   RoundStart in that frame) and the MK shield numbers (mk_shield: starting / max / perRound).
+- dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
+  MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
+  GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
+  (TakeDamage / ShieldPerRound inline) or the leak value; next: xrefs on Simulation's shield field.
 - Round-end cash family (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
