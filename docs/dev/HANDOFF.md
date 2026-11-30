@@ -824,6 +824,14 @@ TOWERS.md has the longer per-tower notes.
   frame-start spot (-155), while the new zap 252 lands after the move (-153.34); in the game both Yellows are
   hit and both Reds sit at the moved 180.27, so the game's bounce lands after the bloons move too. Look at
   where the clone resolves a delayed BallLightningProj bounce (before vs after movement) in lightning_phase.
+- OPEN mk_combo/combo4_dartling_sky_mk (first bloon diff 942, 2026-11-29): DDTs 4180 / 4830 have 6 more health in the
+  clone at 940 (139 vs 133, 29 vs 23): one Dartling bullet hit (damage 6) missing. First position diff 533: bullet
+  3682 (clone uid 270, made 512 at (-123.87, -24.84), Dartling 2-0-4 Projectile, lifespan 99999, no edge expire)
+  flies on to (-244.6, 129.7) at 534 in the game; the clone's is destroyed at rt 517 by blocker_hit from its frame
+  start (-141.12, -2.76 game). No Tutorial tree circle is within its radius of that point (nearest: Entrance
+  (-155.1, -7.26) r 3.98 at 14.7), so it is the `k == 0` rule (any blocker listed in the projectile's own cell).
+  The game's bullets heading straight left do end at x -150..-160 and the up-left ones at ~(-240, 130) (hits or
+  none), so the game's cell rule is narrower. Next: print which blocker / cell blocker_hit takes there.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
