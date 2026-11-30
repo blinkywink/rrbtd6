@@ -3346,6 +3346,13 @@ seek / closest, which skip carried bloons anyway.)
 
 ## Log (newest first; one entry per checkpoint)
 
+- 2026-11-30 (0.713, HYPOTHESIS P-KCPIERCE): Rosalia's Kinetic Charge meets the CollisionChecker before its Process,
+  from where the last frame left it, at every stage (deploying, no Target, attached): CollideBloon takes 1 pierce per
+  bloon not yet in its collidedWith, no damage. AttachToBloon's own CollideBloon (the frame after the clone sees the
+  touch) takes 1 more only when that bloon was already collided with (rosalia_l11_r60 rt 461: the Bfb it deployed
+  over). hero_levels 254 -> 263, rosalia 1 -> 2, hero_maps 27 -> 30, hero_maps2 46 -> 49 (strict compare), no losses
+  in the full Mac set. RRBTD6_NO_KCPIERCE.
+
 - 2026-11-25: HeliMovement.GetRepulsionVector sums the helis in heliPositionsInRepulseRange's order (as they entered;
   recording etienne_l10_r40 rt 973, a 1-ulp velocity in tower order, all 120 orders tried in float32: only the entry
   orders give the game's). UCAV.Deactivate's UAV doesn't move in the frame it is made (rt 1480). etienne l10 first

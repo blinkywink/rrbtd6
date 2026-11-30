@@ -3687,6 +3687,8 @@ pub struct KcState {
     attached_at: i64,
     health_at: i32,
     explode_next: bool,
+    /// AttachToBloon's own pierce - 1, taken in the next frame's collision (P-KCPIERCE).
+    attach_pierce: bool,
 }
 
 /// NinjaKiwi.Common.SeededRandom (VERIFIED-DISASM): Lehmer, seed = |seed x 16807 mod (2^31 - 1)|.
@@ -31436,6 +31438,36 @@ impl Game {
         let Some(mut st) = self.projectiles[p].kc.clone().map(|b| *b) else { return };
         let now = self.steps as i64;
         let bloon_at = |g: &Self, id: u64| bloon_idx(&g.bloons, &g.bidx, id);
+        // HYPOTHESIS P-KCPIERCE: the CollisionChecker meets the charge before its Process, from
+        // where the last frame left it, at every stage (deploying too, no Target): Projectile.
+        // CollideBloon takes 1 pierce for each bloon not yet in its collidedWith (repeats free), no
+        // damage (recording rosalia_l11_r60 rt 401: a Bfb under it as it deploys, 9999998, and
+        // map_sanctuary_rosalia_l10_r40 rt 475: the Black it attached to the frame before).
+        let kc_pierce = !env_flag!("RRBTD6_NO_KCPIERCE");
+        if kc_pierce {
+            let attach_pierce = std::mem::take(&mut st.attach_pierce);
+            let pp = self.projectiles[p].pos;
+            let mut newly = Vec::new();
+            for b in &self.bloons {
+                let d = &self.defs[b.kind];
+                let r = 2.0 + d.radius;
+                let e = [b.pos[0] - pp[0], b.pos[1] - pp[1]];
+                if b.hp > 0 && e[0] * e[0] + e[1] * e[1] <= r * r && circles_hit(pp, 2.0, b.pos, self.mrot(b), &d.circles) && !b.hit_by(&self.projectiles[p].hit) && !newly.contains(&b.layer) {
+                    newly.push(b.layer);
+                }
+            }
+            // (AttachToBloon's CollideBloon on a bloon already collided with still takes its 1;
+            // on a new one the collision's own 1 is all: recordings rosalia_l11_r60 rt 461 (the Bfb
+            // it deployed over) and rosalia_l16_r80 / map_ravine_rosalia.)
+            let att_layer = st.attached.and_then(|id| bloon_at(self, id)).map(|i| self.bloons[i].layer);
+            if attach_pierce && !att_layer.is_some_and(|l| newly.contains(&l)) {
+                self.projectiles[p].pierce -= 1.0;
+            }
+            for l in newly {
+                self.projectiles[p].hit.push(l);
+                self.projectiles[p].pierce -= 1.0;
+            }
+        }
         if let Some(id) = st.attached {
             match bloon_at(self, id) {
                 None => {
@@ -31518,7 +31550,11 @@ impl Game {
                 // (The game's collision is the next frame's pass: attachedAt one later; recording
                 // rosalia_l20_r80, attached at 464, exploding at 1064 after durationFrames.)
                 st.attached_at = now + 1;
-                self.projectiles[p].pierce -= 1.0;
+                if kc_pierce {
+                    st.attach_pierce = true;
+                } else {
+                    self.projectiles[p].pierce -= 1.0;
+                }
             }
         }
         if let Some(b) = self.projectiles[p].kc.as_mut() {
