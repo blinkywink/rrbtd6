@@ -3480,6 +3480,21 @@ seek / closest, which skip carried bloons anyway.)
   projectile type isn't the split either. Parked; a SimRecorder probe of CollisionGroupData's precalculatedOffset per
   frame (or the SR lines: SetRotation on MOAB-class, already recorded in newer recordings) would settle the order. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
   (plane) / projectile spot drifts, the known pet movement family.
+- OPEN hero_maps2/map_patspond_psi_l10_r40 (1 state frame, pierce 8 vs 7 at rt 2257) and map_polyphemus_psi_l10_r40
+  (4 state frames, pierce 1 vs 2 at rt 2663): Psi's DestructiveResonance. The game's first H is on its dead Target (health
+  0, pierce unchanged: CollideBloon on a popped bloon costs nothing); then per frame it re-touches bloons with no damage
+  and no pierce (H health unchanged, e.g. 2337 / 2360 at 2257: same lineage, collidedWith), paying 1 only for new
+  lineages (2337 at 2256, 2370 at 2257) -> 8. The clone pays 415 (2256), 423 and 425 (2257, layers 422 / 424) -> 7: it
+  treats one of those as a new lineage where the game's 2360 is not (check 2360's parent and the clone's layer ids
+  for children made by the pop that spawned the Resonance; DBGE "DBGAIM hit" on the Mac).
+- OPEN hero_levels/churchill_l14_r60 / l15 (positions from rt 1118, a Purple at 3287) and likely l17_r80: the base
+  (ChurchillBaseRotation) turns at 0.5/frame; by frame (sim, = F) the clone's pre-move base_rot equals the game's W
+  rotation exactly from 256 to 783. At 784 the game stops at 5.6704636 (rests there to 1025) while the clone, latched on
+  target 78.62 (base_state.3), takes one more step to 6.17, so every later turn is 0.5 off and the shell's eject point
+  ~0.1-0.2 off (rt 1118). Bloons are present at 783/784 (BL lines), so not !any_bloon (TRIED P-BASENOBLOON: it stops
+  the clone at 784 but the restart is then a frame late, 1026 vs 1025). Likely: the game re-reads the turret display
+  rotation each frame (the turret's AT 1 lost its target around 782), so the turn ends when the display stops leading,
+  not at the latched target. Check ChurchillBaseRotation.Process @0x180d07d20 for when it latches / re-reads.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
