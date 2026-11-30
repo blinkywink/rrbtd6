@@ -3420,7 +3420,12 @@ seek / closest, which skip carried bloons anyway.)
   pops at frame 3438 into 308 / 1720 on the corner and 1729 / 1738 straight), yet at 3439 the game's
   BaseProjectileAOE 1754 (z 120, (-14.80, 65.86)) hits 308 and 1720 but NOT 1729: the game's offsets there are not the
   straight 270. etienne_l18's hitter is a plain BaseProjectile (z 254). Next: whether explosion / AOE collisions read
-  the shared offsets differently from plain projectiles (Targetting.CanHitMoab vs CollisionChecker), before any rule. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
+  the shared offsets differently from plain projectiles (Targetting.CanHitMoab vs CollisionChecker), before any rule.
+  TRIED (Mac copy): P-FRESHROT plus explosions (pid with "AOE" / "Explosion") reading a move-only kind_rot: etienne_l18 and
+  brickell_l16 both MATCH, but ace_205 / super_250_village_r102, churchill_l20, quincy_l19 lose a MOAB-hit frame with
+  plain projectiles (quincy_l19 rt 2895 BaseProjectile 11465, super_250_village rt 1285 Projectile 12725). So the
+  projectile type isn't the split either. Parked; a SimRecorder probe of CollisionGroupData's precalculatedOffset per
+  frame (or the SR lines: SetRotation on MOAB-class, already recorded in newer recordings) would settle the order. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
   (plane) / projectile spot drifts, the known pet movement family.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
