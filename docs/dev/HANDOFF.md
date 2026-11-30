@@ -851,7 +851,11 @@ TOWERS.md has the longer per-tower notes.
   1590: LightningProj 3494's split onto DdtFortifiedCamo 3105 (at (-49.75, -67.90)) carries the front circle (0, 10.4)
   turned to (-10.40, 0) in the game, the clone the rear (0, -9.6) at (-9.60, 0): the family's shared rotation `mrot`
   (kind_rot, the model's last SetRotation) is 180 off at the bolt's turn, i.e. another DDT of the family set it last.
-  combo3_engineer_sniper_mk rt 1760: not looked at. combo3_mortar_heli_mk: 1e-5 float only.
+  combo3_engineer_sniper_mk rt 1760 (1 position frame): sentry 9774 at (-101.21, -7.63) (W rot 21.78, last 1760, rate
+  57) throws two shots at 9702 (D (0.730, 0.683), rot 46.91, z 7.78) from (-96.46, -9.73) / (-98.51, -7.54): offsets
+  (4.75, -2.10) / (2.70, 0.09) in the game, (4.20, -1.23) / (1.76, 0.52) in the clone, so their lengths differ too
+  (5.19 / 2.70 vs 4.38 / 1.84), not only the turn: check the MK sentry's eject points. combo3_mortar_heli_mk: 1e-5
+  float only.
 - churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
   frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
   non-knowledge churchill recordings match, so look at what knowledge adds to his attacks' order.
