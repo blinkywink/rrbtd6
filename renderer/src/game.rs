@@ -12346,6 +12346,21 @@ impl Game {
         let ok = |g: &Self, b: &Bloon| b.hp > 0 && (camo || !b.camo(&g.defs[b.kind])) && !g.bloon_nontarget(b);
         let from = self.towers[t].pos;
         match self.towers[t].target {
+            // HYPOTHESIS P-ROSAUNTIL: her First goes by the distance until leak (the path's leak, through
+            // its exit routers, less the distance), not PercThroughMap: recording map_ravine_rosalia_l10_r40
+            // rt 744, she takes Black 1266 on path 5 (299.8 to go, perc 0.167) over 1236 on path 4 (327.8,
+            // perc 0.192); one path alone orders them the same. RRBTD6_NO_ROSAUNTIL.
+            TargetMode::First if !env_flag!("RRBTD6_NO_ROSAUNTIL") => {
+                let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+                let mut best: Option<(f32, u32, u64)> = None;
+                for b in self.bloons.iter().filter(|b| !b.off_track() && ok(self, b)) {
+                    let key = (self.leak_dist(b.path as usize) - b.dist, rank(b), b.id);
+                    if best.is_none_or(|x| key.0 < x.0 || (key.0 == x.0 && key.1 < x.1)) {
+                        best = Some(key);
+                    }
+                }
+                best.map(|x| x.2)
+            }
             TargetMode::First => self.first_target_from(from, 99999.0, &ok),
             m => self.typed_target_from_ex(from, 99999.0, m, &ok, false, false),
         }

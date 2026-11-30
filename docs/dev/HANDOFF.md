@@ -590,7 +590,12 @@ TOWERS.md has the longer per-tower notes.
   Black 1217, routed onto path 5 at 0.1, over a bloon 53 along the 71-long entry path 3; her velocity change fits only
   1217's pursuit point (72.44, -65.99)). Ravine first diff 738 -> 798 (2638 -> 2540 bloon frames), nothing else
   changes. Tried first: her First by distanceUntilLeak brackets (P-ROSABRACKET): ravine fine, rosalia 3 -> 1,
-  hero_levels 264 -> 256. Next on Ravine: rt 798, her throw at (20.83, -61.71) in the game, (71.40, -62.84) in the clone.
+  hero_levels 264 -> 256.
+- FIXED map_ravine_rosalia (2026-11-29, HYPOTHESIS P-ROSAUNTIL): her pursuit First goes by the distance until leak
+  (leak_dist through exit routers - dist), not PercThroughMap: rt 744 (Red 1413 just destroyed) she takes Black 1266
+  on path 5 (299.8 to go, perc 0.167; its pursuit point (40.24, -57.97) fits the velocity change at -82.4 deg) over
+  1236 on path 4 (327.8, perc 0.192). One path alone orders them the same; rosalia 3/3, hero_maps2 54/65.
+  RRBTD6_NO_ROSAUNTIL. (Other First users on routed maps may want the same; untested.)
 - (2026-11-29) HYPOTHESIS P-ELITEPATH: Elite's equal keys go path by path in PathManager order, then
   segment (map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32; the global leader, a
   White past BottomPath's leak, isn't a candidate, so Attack2 takes TopPath's Yellow 2920 (seg 81) over
