@@ -312,6 +312,10 @@ TOWERS.md has the longer per-tower notes.
   3468 -> 29); the clone's dart 1425 (made 3468) lives past 29. Lead: Etienne's own Range support
   reaches his pets from a level-up (round 20) until the next round start re-syncs them
   (DroneSupport.SyncMutators); compare with P-ETIENNEBUFF's level <= 7 rule.
+  (2026-11-29) Levels in l01 (DBGXP): 1 to rt 1085, 2 from 1085 (the round-21 start), 3 from 3467 (round 22). So
+  the pets' darts are buffed (32) only while he is level 2: placed at 1 -> 29, levelled to 2 -> 32, to 3 -> 29.
+  Neither P-ETIENNEBUFF's level <= 7 nor a plain round-start re-sync gives that; check what the 1 -> 2 and
+  2 -> 3 upgrades do to the pets (remade or only synced: sig(1) vs sig(2) vs sig(3) in P-DRONESYNC).
 - OPEN corvus_l06 / l07 / l08 (from rt 3542 / 3551): the Spirit body (547, damage 3) takes Black
   1306 to Blue in the game (deplete 4: Haunt's +1, Haunt.GetModifiedDamage) and to Green in the
   clone: the game's Haunt went on 1306 at rt 3481 (Projectile 1735, PO and its only hit that frame,
