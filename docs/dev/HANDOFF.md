@@ -294,6 +294,10 @@ TOWERS.md has the longer per-tower notes.
   offset_aim and stays at -71.36, so EmissionClosestOffset picks the old marker (-6.2, -4.6).
   More: the mines leave along the base (rot -71.3561 at 1801 = the base then; -55.688 at 1951 = the
   base after its turn); the base reached -71.3561 at 1664, so 1906 is its 240-frame pause ending
+  (2026-11-30) TRIED (Mac copy): past ignoreParentRotationFrames the display = base + turret_rel (the turret riding
+  the base with its old offset): no effect, the clone's pistol aim at 1784 is -71.3561 (DBGBASE offset_aim), the
+  base's own angle, so turret_rel is 0. The -55.688 has to come from the mine attack (AT 204 1, a point target),
+  not the pistol: find what sets the turret display's rotation from AttackSeaMine before its 1951 throw.
   (1664 + 240 + 2) and it turns to the turret display's angle then. The pistol's last throw was at
   1784 (ATP (-80.30, 40.20), offset (0, -11.6)): its angle from the tower doesn't come to -55.688
   by atan2(x, y) from (-9, 9) (-66.4) or from the offset origin (-59.0 / -74.6). Where -55.688
