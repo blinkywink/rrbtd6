@@ -2277,6 +2277,10 @@ pub struct Tower {
     /// An ability attack's weapons' CritMultiplier.nextCritAt by (attack, weapon index): rolled
     /// with the tower (its ActivateAttack attacks are made then), used when the ability goes on.
     pub temp_crit: HashMap<(String, usize), u32>,
+    /// CritMultiplier.Initialise rolls made with the tower (`crit_preroll`), in weapon order,
+    /// for its first weapons; `crit_rolled` once made.
+    pub pre_crit: std::collections::VecDeque<u32>,
+    pub crit_rolled: bool,
     pub turbo: Option<ActiveTurbo>,
     /// Blast Chain's BrickellFreezeMinesMutator on the tower: ([multiplier, speed multiplier,
     /// lifespan], until (round clock)).
@@ -9197,13 +9201,19 @@ impl Game {
         if my_foot.ignore_overlap {
             return true;
         }
+        !self.overlaps_towers(p, r, &my_foot, deck)
+    }
+
+    /// Map.CanPlace's tower half (Map.OverlapsOtherEntity, see `can_place`): a footprint
+    /// `my_foot` of radius `r` at `p` overlaps a tower other than `skip`.
+    fn overlaps_towers(&self, p: [f32; 2], r: f32, my_foot: &crate::data::Footprint, skip: Option<usize>) -> bool {
         let aabb = |c: [f32; 2], wh: [f32; 2]| ([c[0] - wh[0] * 0.5, c[1] - wh[1] * 0.5], [c[0] + wh[0] * 0.5, c[1] + wh[1] * 0.5]);
         let box_circle = |b: ([f32; 2], [f32; 2]), c: [f32; 2], rr: f32| {
             let (x, y) = (c[0].clamp(b.0[0], b.1[0]), c[1].clamp(b.0[1], b.1[1]));
             (x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]) < rr * rr
         };
         for (i, t) in self.towers.iter().enumerate() {
-            if Some(i) == deck {
+            if Some(i) == skip {
                 continue;
             }
             let (er, ef) = match t.sub.as_ref() {
@@ -9226,10 +9236,10 @@ impl Game {
                 }
             };
             if hit {
-                return false;
+                return true;
             }
         }
-        true
+        false
     }
 
     /// FreezeNearbyWater.FilterTower (VERIFIED-DECOMP @0x180d24fd0) / ZoneEnter (display only):
@@ -10621,6 +10631,31 @@ impl Game {
         (r, self.ggrid.place_of(i).1, b.order)
     }
 
+    /// CritMultiplier.Initialise (VERIFIED-DECOMP @0x180c71590) runs as the weapon is made, with
+    /// the tower: nextCritAt = syncedRandom.Next(lower, upper + 1) for its weapons in order, then
+    /// its abilities' ActivateAttack weapons. Rolled here, at the making, so the draws come before
+    /// a later-made tower's RandomPosition shuffle (recording long_mixed_r1: the game's
+    /// Next(5, 6) precedes the Engineer's 200 shuffle draws; the clone's weapons are built at
+    /// their first towers phase). HYPOTHESIS P-CRITATMAKE; flag RRBTD6_NO_CRITATMAKE.
+    fn crit_preroll(&mut self, t: usize) {
+        if env_flag!("RRBTD6_NO_CRITATMAKE") || !self.towers[t].weapons.is_empty() {
+            return;
+        }
+        let Some(tier) = self.tier(t).cloned() else { return };
+        let mut pre = std::collections::VecDeque::new();
+        for c in tier.attacks.iter().flat_map(|a| a.weapons.iter()).filter_map(|w| w.crit.clone()) {
+            pre.push_back(c.lower + (self.synced_double() * (c.upper + 1 - c.lower) as f64) as u32);
+        }
+        let abil: Vec<(String, usize, crate::data::Crit)> = tier.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter())
+            .flat_map(|a| a.weapons.iter().enumerate().filter_map(move |(j, w)| w.crit.clone().map(|c| (a.model_name.clone(), j, c)))).collect();
+        for (name, j, c) in abil {
+            let n = c.lower + (self.synced_double() * (c.upper + 1 - c.lower) as f64) as u32;
+            self.towers[t].temp_crit.insert((name, j), n);
+        }
+        self.towers[t].pre_crit = pre;
+        self.towers[t].crit_rolled = true;
+    }
+
     fn random_pos_init(&mut self, t: usize) {
         if let Some(tr) = self.tier(t) {
             let rps: Vec<_> = tr.attacks.iter().filter_map(|a| a.random_pos.map(|m| (a.model_name.clone(), m))).collect();
@@ -10685,11 +10720,18 @@ impl Game {
                 if !placeable {
                     continue;
                 }
-                // (Towers whose footprint doesntBlockTowerPlacement, the Sentries, don't count.)
-                let clear = self.towers.iter().filter(|o| o.sub.is_none()).all(|o| {
-                    let rr = m.radius + self.tower_defs[o.def].1.radius;
-                    rr * rr <= (o.pos[0] - pc[0]).powi(2) + (o.pos[1] - pc[1]).powi(2)
-                });
+                // RandomPosition.CheckPositions (@0x180dd27f0): Map.CanPlace with a circle
+                // footprint of the model's radius, so the full tower overlap rule (sub-towers,
+                // rectangles, doesntBlockTowerPlacement). HYPOTHESIS P-RANDPOSCANPLACE; flag
+                // RRBTD6_NO_RANDPOSCANPLACE restores the old circle rule over main towers.
+                let clear = if env_flag!("RRBTD6_NO_RANDPOSCANPLACE") {
+                    self.towers.iter().filter(|o| o.sub.is_none()).all(|o| {
+                        let rr = m.radius + self.tower_defs[o.def].1.radius;
+                        rr * rr <= (o.pos[0] - pc[0]).powi(2) + (o.pos[1] - pc[1]).powi(2)
+                    })
+                } else {
+                    !self.overlaps_towers(pc, m.radius, &crate::data::Footprint::default(), None)
+                };
                 lists[if near { 0 } else { 2 } + if clear { 0 } else { 1 }].push(pc);
             }
             let st = &mut self.towers[t].randpos[k].1;
@@ -11170,6 +11212,8 @@ impl Game {
             smart_idx: 0,
             rod_cd: 0.0,
             temp_crit: HashMap::new(),
+            pre_crit: Default::default(),
+            crit_rolled: false,
             turbo: None,
             blast: None,
             place_loc: [0.0; 2],
@@ -11273,6 +11317,7 @@ impl Game {
         }
         self.init_air(t);
         self.sync_abilities(t);
+        self.crit_preroll(t);
         // RandomPosition.Initialise: every spawner attack shuffles when the tower is made.
         self.random_pos_init(t);
         self.spirit_init(t);
@@ -14712,6 +14757,8 @@ impl Game {
             smart_idx: 0,
             rod_cd: 0.0,
             temp_crit: HashMap::new(),
+            pre_crit: Default::default(),
+            crit_rolled: false,
             turbo: None,
             blast: None,
             place_loc: [0.0; 2],
@@ -23208,6 +23255,7 @@ impl Game {
                                             r
                                         })
                                     }).flatten().and_then(|k| self.towers[t].temp_crit.get(&k).copied());
+                                    let stored = stored.or_else(|| if i < base_weapons && first { self.towers[t].pre_crit.pop_front() } else { None });
                                     let n = stored.unwrap_or_else(|| c.lower + (self.synced_double() * (c.upper + 1 - c.lower) as f64) as u32);
                                     st.crit = (0, n);
                                 }
@@ -23230,7 +23278,7 @@ impl Game {
                 // (The tower's abilities' ActivateAttack attacks are made with it, after its own:
                 // their weapons' CritMultiplier.Initialise rolls come next; recording super_040,
                 // Tech Terror's blast after the two arms.)
-                if first {
+                if first && !self.towers[t].crit_rolled {
                     let abil: Vec<(String, usize, crate::data::Crit)> = tier.abilities.iter().flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter())
                         .flat_map(|a| a.weapons.iter().enumerate().filter_map(move |(j, w)| w.crit.clone().map(|c| (a.model_name.clone(), j, c)))).collect();
                     for (name, j, c) in abil {
@@ -34968,6 +35016,10 @@ mod tests {
             }
             g.towers[t].randpos.clear();
             g.towers[t].track_sets.clear();
+            g.towers[t].pre_crit.clear();
+            g.towers[t].temp_crit.clear();
+            g.towers[t].crit_rolled = false;
+            g.crit_preroll(t);
             g.random_pos_init(t);
             g.spirit_init(t);
             // (The tier's permanent sub-towers, as an upgrade makes them: Lord Phoenix.)

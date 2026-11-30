@@ -898,6 +898,16 @@ TOWERS.md has the longer per-tower notes.
   differs (another tower's footprint, the Paragon's, the forced Adora's no-area, the track): print the clone's
   valid offsets and the pick at rt 1 against the game's (-82.41, 0.58). long_imp_r81 (Impoppable 81-98, 736 MB)
   starts with the same rt-1 difference (first bloon diff 547).
+  SOLVED (2026-11-30, 0.711 P-CRITATMAKE): the valid set was right (13 unblocked near spots, the same as the game's:
+  its sentries from rt 1 to 3901 visit all 13 once, in order, and the order is the clone's shuffle). The shuffle was
+  one draw off. The game's first setup draw, `RES r 5 6 5`, is CritMultiplier.Initialise (@0x180c71590, a crit
+  weapon on a tower made before the Engineer) and comes BEFORE the 200 `m 102` draws. The clone rolled crits when it
+  first built weapons (rt-1 towers phase), so its shuffle took that draw. Now crit_preroll rolls each tower's crit
+  weapons (then its ability weapons') when the tower is made, before its RandomPosition shuffle. Also
+  P-RANDPOSCANPLACE: CheckPositions' "blocked" uses can_place's tower rule (overlaps_towers: sub-towers,
+  rectangles, doesntBlockTowerPlacement); no change in these recordings. Now: long_mixed_r1 positions first differ at
+  rt 61 (the Paragon purchase at frame 60), long_imp_r81 at rt 158, long_mixed_r1_mk still at rt 1 (Dartling-area
+  projectiles near (-25, 7), an MK path). Full Mac regression unchanged.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
