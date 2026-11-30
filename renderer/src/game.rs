@@ -27131,6 +27131,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // Weapon.SpawnDart after Emit: CalcRateFrames and UpdateMissedFrames;
                         // each whole missed frame is another shot now.
                         if !double {
+                            // HYPOTHESIS P-DANGERLIVE: GetRate works PercThroughMap out as it runs, from where the bloons are
+                            // then: a tower newer than them (a Paragon) sees this frame's moves (recording mk_up/sniper_paragon_mk
+                            // rt 181: the leading MOAB's Ceramic at 235.995, danger 0.05889, 412 frames). RRBTD6_NO_DANGERLIVE.
+                            if weapon.leak_danger != 0.0 && !env_flag!("RRBTD6_NO_DANGERLIVE") {
+                                self.compute_danger();
+                            }
                             let danger = self.danger;
                             // BloonDistanceRateBonus.GetRate (VERIFIED-DISASM @0xc6b080), from CalcRateFrames
                             // after the Emit: Attack.GetVisibleTarget with TargetType Close; none: rangeMax.

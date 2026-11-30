@@ -788,7 +788,12 @@ TOWERS.md has the longer per-tower notes.
 - OPEN mk_up/sniper_paragon_mk rt 593 (2026-11-29): the Paragon's weapon 0 fired at 181 (rate 7.275, leakDanger 1)
   waits 412 frames in the game, 413 in the clone: its danger at 181 is 0.05805 (r 6.8759 s); 412 needs >= 0.05947.
   That frame the leading MOAB 553 (235.47 at 180) pops into Ceramics (553 at 235.995, 742 at 229.32); even the
-  Ceramic's next-frame 237.3 gives only ~0.0585, so the danger's bloon or formula differs (compute_danger, P-LEAKDANGER).
+  Ceramic's next-frame 237.3 gives only ~0.0585.
+  SOLVED (HYPOTHESIS P-DANGERLIVE): Tutorial's spawn 183.6 / leak 1077.22; GetRate works PercThroughMap out live, and
+  the Paragon, newer than the bloons in the process list, sees this frame's moves: the Ceramic at 235.995 gives
+  0.05889, 6.8704 s, 412 frames. The clone now calls compute_danger at the rate calc. First bloon diff 593 -> 1473
+  (2988 -> 1981 frames), nothing else changes. RRBTD6_NO_DANGERLIVE. Next there: rt 1471, the shot that makes six
+  Shrapnel leaves Black 1748 (509.2) whole in the game; the clone pops it.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
