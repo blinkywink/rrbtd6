@@ -4288,7 +4288,8 @@ impl Buff {
                     if e.kind == "dot" {
                         e.tag_mods.extend(mods.iter().cloned());
                     }
-                    if let Some(ep) = e.projectile.as_mut() {
+                    // (P-EFFECTBUFF: an EmitOnTime effect's projectile takes the tower's buffs as it is made.)
+                    if let Some(ep) = e.projectile.as_mut().filter(|_| !(e.kind == "emit" && !env_flag!("RRBTD6_NO_EFFECTBUFF"))) {
                         let ep = std::sync::Arc::make_mut(ep);
                         if ep.damage > 0.0 {
                             ep.tag_mods.extend(mods.iter().cloned());
@@ -33398,8 +33399,22 @@ impl Game {
         }
         let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
         let mut emitted: Vec<(std::ops::Range<usize>, u64)> = Vec::new();
-        for (pos, proj, owner, from, layer) in emits {
+        for (pos, mut proj, owner, from, layer) in emits {
             let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
+            // HYPOTHESIS P-EFFECTBUFF: a bloon effect's projectile (EmitOnTime: Master Bomber's
+            // StickyBombExplosion) is the tower's model as it is now, with its current brews: pierce
+            // (recording combo7_lotus_mk rt 1047, stuck before the berserker brew: 13, the model's
+            // 10 + 3), damage (rt 1429: 601 on a DDT, berserk +1 only) and acid (rt 753: 601 on a
+            // ZomgFortified, acid only), not the brews of the throw. RRBTD6_NO_EFFECTBUFF.
+            if !env_flag!("RRBTD6_NO_EFFECTBUFF") {
+                if let Some(b) = self.towers.iter().position(|t| t.id == owner).and_then(|t| self.buffs.get(t)) {
+                    proj.pierce += b.pierce_all;
+                    if proj.damage > 0.0 {
+                        proj.damage = proj.damage * b.damage_mult + b.damage_add;
+                        proj.tag_mods.extend(b.tag_mods.iter().cloned());
+                    }
+                }
+            }
             let start = self.projectiles.len();
             self.emit(pos, 0.0, &single, &proj, None, tiers, owner);
             // (Its bloon is in the splash's collidedWith, its children by lineage: recording

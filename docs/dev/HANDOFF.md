@@ -3510,6 +3510,11 @@ seek / closest, which skip carried bloons anyway.)
   243): towers_phase copied the tower's buffs once per turn (`buff`), so after a brew went on one attack's shot the
   refresh (buffs_stale) reached self.buffs but not the later attacks' shots. The acid's last shot is the 0-4-0 Super
   Monkey's main attack (774, 3 damage); its off-hand attack's 786 that frame has 2. `buff` is now re-read at the refresh.
+- FIXED 0.727 (P-EFFECTBUFF, RRBTD6_NO_EFFECTBUFF) combo7_lotus / combo7_lotus_mk: an EmitOnTime effect's projectile
+  (Master Bomber's StickyBombExplosion, the bomb stuck long before) takes the tower's buffs as it is made: pierce_all
+  (rt 1047: 13 = 10 + the berserker brew's 3), damage (rt 1429: 601 on a DDT under berserk alone) and tag mods (acid,
+  rt 753), and no longer the throw's acid. +2; combo2_big / _mk first difference 410 -> 1197 / 1213 (DdtFortified
+  health 1196 vs 1192 next).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
