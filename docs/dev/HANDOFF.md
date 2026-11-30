@@ -3510,6 +3510,12 @@ seek / closest, which skip carried bloons anyway.)
   Pink (1976 keeps 15). The clone's pair is made / processed the other way round. Find which shot makes 1976 (index 1
   of the same emission, at the bloon, z 20: the Fireball's contact emission with two, or a second on-contact) and
   emit the pair in index order.
+  (DBGX trace, Mac copy) In the clone the Fireball (uid 79) in frame 238 both hits the Black (its on-contact
+  Explosion, uid 87, at the bloon, made in the collision pass) and goes through the CollideMap path (line ~7408:
+  `$contacts`, an Explosion at its prev spot, emitted after the pass: uid 88). So 87 is made and processed before 88;
+  the game has the shot-spot one first (1968, index 0) and the bloon one second (1976, index 1). In frame 239, 87
+  destroys Pink 430 and 88's candidate list is empty. Fix direction: the map-contact emission for a shot that also
+  hit a bloon that frame comes first (or both from one emission, shot spot index 0).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
