@@ -958,6 +958,15 @@ TOWERS.md has the longer per-tower notes.
   for it at rt 1, then holds: RotateToPointer.Process (@0x180dd6270) returns while the cursor is inactive / ignored
   (unless positionOverride). The harness now sets `pointer` from an active on-map cursor (None when inactive), and
   per-gun turners with no pointer / point hold. Now rt 61, as long_mixed_r1.
+- (2026-11-30) hero_maps_bm re-recordings (same seeds), first differences on the reproducible ones (HEAD 522fcb96):
+  chutes_corvus 2502 / coveredgarden_corvus 3472 (the Spirit's 1-decimal spot 0.1 off at the map edge: the known
+  Spirit edge-target lead), erosion_etienne 754, endoftheroad_etienne 688 (drone HM spots), firingrange_etienne 930:
+  drone 7 (HM 668) matches to 929 and its velocity is (23.236, -35.809) vs the game's (23.288, -35.781) at 930. Its
+  pursuit point (DBGHELI HELIF) jumps (-71.98, 34) -> (-80.68, 34) at 929 and moves to (-80.58, 34) at 930 (the target
+  bloon 0.1 a frame along y = 34); the game's point at 930 is a little further on. Try the bloon's frame-end spot vs
+  prev for the drone's pursuit point, or a different target that frame. sanctuary_rosalia re-record: rt 602 (her
+  map-edge destination, above), and a state diff at rt 474 (pierce 9999999 vs the clone's 9999998 at (-11.71, 11.71),
+  from the new pickup-pierce rule).
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
