@@ -3567,6 +3567,11 @@ seek / closest, which skip carried bloons anyway.)
   farm sets match under the strict compare). Cursor active far away (65.1, 104.6), not a round end. Not
   AddCashOnProjectileExpireModel (that one is cashToAdd 150), not CashModel.isPowerCash (the four are 80s). Find what
   pays a Collectable on expire (Projectile.Expire -> Cash / Pickup path for power projectiles) before adding a rule.
+  (later) The crate model is ProjectileModel_Collectable 229662 (via CashDropModel 354125); the decoded behaviour list
+  isn't directly readable. Sniper Supply Drop Collectables match under the strict cash compare, so plain pickups
+  don't pay on expiry: the likely rule is a Power's crate paying its cash on expire (HYPOTHESIS, one recording).
+  Needs an exporter flag on power_projectiles' cash (e.g. cash.power = true) and the clone's pickup-expiry branch
+  (game.rs ~5711) to collect_projectile_cash for it. Do it when data.rs / the exporter / game.rs are free.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
