@@ -499,6 +499,10 @@ TOWERS.md has the longer per-tower notes.
   (one straight line from (-333.6) to (-19.2), no no_target flags), past the screen edge, while
   167.86 (x -165.74) is nearer. Next: what GetClosestTarget / Path.IsSegmentInRange does with a
   bloon held behind the entrance (dist below the 1.25 x radius clamp), or the segment's on-map test.
+  (2026-11-29) Tried (reverted): no seek candidates past x +-178 (worldXMin / Max + 28): adora_l15 0 bloon frames (34
+  position), but ace 26 -> 24, combo 17 -> 13, mk_combo 15 -> 12, wizard 36 -> 34, ninja / mermonkey / adora /
+  rosalia -1: other seekers do take bloons out there. So the rule is narrower than x alone (only this copy's state:
+  made this frame by a deplete, behind the spawn clamp?).
 - OPEN map_erosion_etienne rt 152 (9 bloon frames; plane positions from 152): drone 197 idles at
   (139.18, 109) next to Etienne (143, 109) and IdleMoves at 152. The clone's three tries: (128.37,
   130.28) off the map, (121.89, 92.5) taken, (129.44, 111.74) taken (last passing wins). The game's
