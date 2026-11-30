@@ -11,7 +11,10 @@ Clients on different platforms agree because the simulation's maths never calls 
 libm for floats: `game.rs` `DetMath` (`dsin`, `dcos`, `datan2`, `dhypot`, `dasin`, `dpowf`) gives
 Windows' C runtime bits everywhere (sinf / cosf / powf are copies of ucrtbase's, `game/crt_powf.rs`;
 atan2 / asin / hypot go through f64 and round, where the libms agree). Iteration order never
-depends on a `HashMap` (its order is random per map). A new sim maths call uses `DetMath`.
+depends on a `HashMap` (its order is random per map). Float `max` / `min` are `dmax` / `dmin`
+(`game/det_minmax.rs`: Windows' rule for an equal zero's sign, which aarch64 gives the other way)
+and a run-time `powi` is `dpowi` (Windows lowers it to powf). A new sim maths call uses `DetMath` /
+`DetMinMax`.
 
 ## Synchronised
 
