@@ -656,7 +656,7 @@ TOWERS.md has the longer per-tower notes.
   next bloon on it takes b.psi / psi_destroy. RemoveAllMutators: PsiEffect.Collide @0x180cd3850.
 
 ### PAT / SAUDA / SILAS levels (pending/hero_levels, 2026-11-29)
-- Pat 17/17, Sauda 17/17 exact on the first compare. Silas 15/18: OPEN l12 / l13 / l15 rt 658: BFB
+- Pat 17/17, Sauda 17/17 exact on the first compare. Silas 18/18 since 0.705 (P-MOABFREEZEDUP, below). Was OPEN l12 / l13 / l15 rt 658: BFB
   513's step (base 0.1875) is 0.0938 to rt 602 (Ice:Regular:Freeze from 573 + Silas:Rime stacks), -0.24
   at 603-607 and 612 (pushed back), then 0.06 from 608 on through 668 in the game, though Silas's
   own Silas:Regular:Freeze (added 602, 60 frames; again at 611, not refreshed) is over by 662. The
