@@ -3340,6 +3340,9 @@ def main():
                     bs = [x for x in items(mf.get("behaviors")) if x]
                     mu["supports"] = supports_of(bs)
                     mu["round_cash"] = sum(x["f"].get("cashPerRound", 0.0) for x in bs if x["type"] == "PerRoundCashBonusTowerModel")
+                    # BonusCashZoneModel (the Support groups): x multiplier on pop cash in the tower's
+                    # range (BonusCashZone.GetRange @0x180c36130: towerModel.range), one per stackName.
+                    mu["cash_zones"] = [[x["f"].get("multiplier", 1.0), x["f"].get("stackName") or ""] for x in bs if x["type"] == "BonusCashZoneModel"]
                 g["muts"].append(mu)
                 if m["type"] == "AddAttackTowerMutatorModel" and deref(mf.get("attackModel")):
                     am = deref(mf["attackModel"])

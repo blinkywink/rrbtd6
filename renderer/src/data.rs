@@ -898,6 +898,9 @@ pub struct Tier {
     /// SkimBloonsModel.skimAmount: cash for each bloon the Spawner makes (Benjamin).
     #[serde(default)]
     pub skim: f32,
+    /// BonusCashZoneModel: (multiplier, stackName) for bloons within the tower's range (a temple group's).
+    #[serde(default)]
+    pub cash_zones: Vec<(f32, String)>,
     /// Monkey Knowledge Healthy Bananas: lives each round end (BonusLivesPerRound.OnRoundEnd).
     #[serde(default)]
     pub round_lives: f64,
@@ -3815,6 +3818,9 @@ pub struct TempleMut {
     pub supports: Vec<Support>,
     #[serde(default)]
     pub round_cash: f32,
+    /// AddBehaviorToTowerMutator's BonusCashZoneModels: (multiplier, stackName).
+    #[serde(default)]
+    pub cash_zones: Vec<(f32, String)>,
 }
 
 /// DamageModifierWrath.GetDamageAdditive (VERIFIED-DISASM @0xcd45f0): + active bloons' total

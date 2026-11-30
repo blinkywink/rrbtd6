@@ -4733,6 +4733,10 @@ pub struct Game {
     exit_ticks: Vec<(u64, f32, std::sync::Arc<[TagMod]>, u32, u64, (bool, bool))>,
     /// The copies (degrade children past the first) made in the current top-level Damage.
     copies_now: FastSet<u64>,
+    /// BonusCashZone membership by bloon object (entered and not yet left), and the BonusCash
+    /// multiplier each bloon carries (`cash_zone_tick`).
+    cash_zone_in: FastSet<u32>,
+    cash_zone_mult: HashMap<u64, f32>,
     /// The PostDegrade lastTick of the bloon the current Damage first hit (see `copies_now`).
     copy_root_tick: Option<f32>,
     fm_pool: Vec<i32>,
@@ -7928,6 +7932,8 @@ impl Game {
             leaked_snap: Vec::new(),
             exit_ticks: Vec::new(),
             copies_now: Default::default(),
+            cash_zone_in: Default::default(),
+            cash_zone_mult: Default::default(),
             copy_root_tick: None,
             fm_pool: Vec::new(),
             single_free: Vec::new(),
@@ -18692,6 +18698,7 @@ impl Game {
                 "AddBehaviorTo" => {
                     t.supports.extend(m.supports.iter().cloned());
                     t.round_cash += m.round_cash as f64;
+                    t.cash_zones.extend(m.cash_zones.iter().cloned());
                 }
                 // ReloadTimeTowerMutator.Mutator.Mutate (VERIFIED-DECOMP @0x180c225f0):
                 // rate - rate x multiplier.
@@ -19932,7 +19939,10 @@ impl Game {
                     _ => {}
                 }
             }
-            (mark, worth)
+            // BonusCash (`cash_zone_tick`): only for a hit that destroys the bloon's object; a degrade that
+            // keeps it drops the mutator first (supermonkey_500_mk rt 289: the MOAB layer pays 1).
+            let zone = self.cash_zone_mult.get(&b.id).copied().unwrap_or(1.0);
+            (mark, worth, zone, b.id)
         });
         if top {
             self.hit_acc = (0.0, 0.0, 1.0);
@@ -19946,8 +19956,13 @@ impl Game {
             // children are made, then DistributeCash.PostDegrade (`pay_hit`).
             if n > 0 {
                 // (INFERRED: the mark's PreDegrade before GiveCashOnPop's.)
-                if let Some((mark, worth)) = top_cash {
-                    self.hit_mark = mark;
+                if let Some((mark, worth, zone, zid)) = top_cash {
+                    self.hit_mark = if self.last_destroyed > 0 { mark * zone } else { mark };
+                    // (The degrade's first child keeps the bloon (its object and here its id): the
+                    // BonusCash mutator goes with the degrade.)
+                    if self.last_destroyed == 0 {
+                        self.cash_zone_mult.remove(&zid);
+                    }
                     if !self.no_pop_cash {
                         self.hit_acc.1 = worth;
                     }
@@ -29107,6 +29122,49 @@ impl Game {
         };
     }
 
+    /// BonusCashZone (a True Sun God's Support group): each frame after the collisions, a bloon object
+    /// entering a zone tower's towerModel.range gets the BonusCash mutator (x multiplier, one per
+    /// stackName); leaving (or gone) drops it. A degrade that keeps the object drops the mutator but not
+    /// the membership, so that object doesn't get it back while it stays in; its new children do, here
+    /// (recording supermonkey_500_mk rt 289-290, BM lines). INFERRED: the bloon's centre against the range.
+    fn cash_zone_tick(&mut self) {
+        if self.chimps() || env_flag!("RRBTD6_NO_CASHZONE") {
+            return;
+        }
+        let zones: Vec<([f32; 2], f32, Vec<(f32, String)>)> = (0..self.towers.len())
+            .filter_map(|t| self.tier(t).filter(|tr| !tr.cash_zones.is_empty()).map(|tr| (self.towers[t].pos, tr.range, tr.cash_zones.clone())))
+            .collect();
+        if zones.is_empty() && self.cash_zone_in.is_empty() {
+            return;
+        }
+        let mut now_in: FastSet<u32> = Default::default();
+        let live: FastSet<u64> = self.bloons.iter().map(|b| b.id).collect();
+        self.cash_zone_mult.retain(|id, _| live.contains(id));
+        for b in &self.bloons {
+            let mut seen: Vec<&str> = Vec::new();
+            let mut m = 1.0f32;
+            for (p, r, cz) in &zones {
+                if (b.pos[0] - p[0]).powi(2) + (b.pos[1] - p[1]).powi(2) <= r * r {
+                    for (mm, st) in cz {
+                        if !seen.contains(&st.as_str()) {
+                            seen.push(st.as_str());
+                            m *= *mm;
+                        }
+                    }
+                }
+            }
+            if seen.is_empty() {
+                self.cash_zone_mult.remove(&b.id);
+                continue;
+            }
+            now_in.insert(b.obj);
+            if !self.cash_zone_in.contains(&b.obj) {
+                self.cash_zone_mult.insert(b.id, m);
+            }
+        }
+        self.cash_zone_in = now_in;
+    }
+
     fn round_damage(&mut self, f: f32) -> i32 {
         let whole = f as i32;
         let frac = f - whole as f32;
@@ -33854,6 +33912,7 @@ impl Game {
             self.latch_release(false);
         }
         self.remove_sacrificed();
+        self.cash_zone_tick();
         self.pay_staged_cash();
         self.in_step = false;
     }
