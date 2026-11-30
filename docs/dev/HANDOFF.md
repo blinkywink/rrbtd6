@@ -3506,6 +3506,10 @@ seek / closest, which skip carried bloons anyway.)
 - FIXED 0.725 (P-TAKEDOWNWORTH, RRBTD6_NO_TAKEDOWNWORTH) mk_ab/monkeybuccaneer_040_ab_mk (cash 381 vs 762 at rt 404,
   Standard): MoabTakedownModel.increaseMoabBloonWorth is false on some models (the 0-4-0's), true on others (0-5-0); the
   exporter now carries it as takedown.increase and the hook pays cash x mult + add only with it (and not in CHIMPS).
+- FIXED 0.726 (P-BREWATTACK, RRBTD6_NO_BREWATTACK) combo_abilities / combo_abilities_mk (ZOMG health 2759 vs 2758 at rt
+  243): towers_phase copied the tower's buffs once per turn (`buff`), so after a brew went on one attack's shot the
+  refresh (buffs_stale) reached self.buffs but not the later attacks' shots. The acid's last shot is the 0-4-0 Super
+  Monkey's main attack (774, 3 damage); its off-hand attack's 786 that frame has 2. `buff` is now re-read at the refresh.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target

@@ -23190,7 +23190,7 @@ impl Game {
                     self.over_time_step(t, wi);
                 }
             }
-            let buff = self.buffs[t].clone();
+            let mut buff = self.buffs[t].clone();
             // ParagonTower.Finish (@0xd6f480): when the sacrifice ends it sets the tower's and its
             // attack displays' animation state to endAnimationState. That is the index after the
             // controller's animationStates (Apex Plasma Master and Glaive Dominus: 2 states, end 2;
@@ -23723,6 +23723,13 @@ impl Game {
                 }
                 if std::mem::take(&mut buffs_stale) {
                     let nb = self.compute_buffs_raw()[t].clone();
+                    // HYPOTHESIS P-BREWATTACK: the later attacks' shots are made from the remade model
+                    // too, without the gone brew's damage (recording mk_combo/combo_abilities_mk rt 242:
+                    // the acid's last shot from the 0-4-0 Super Monkey's main attack, 774 at 3; the
+                    // off-hand's 786 at 2). RRBTD6_NO_BREWATTACK.
+                    if !env_flag!("RRBTD6_NO_BREWATTACK") {
+                        buff = nb.clone();
+                    }
                     if let Some(b) = self.buffs.get_mut(t) {
                         *b = nb;
                     }
