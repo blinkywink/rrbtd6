@@ -373,6 +373,15 @@ TOWERS.md has the longer per-tower notes.
   13, erosion 1509 -> 413; hero_levels 264 -> 268, hero_maps2 54 -> 56, hero_new 2 -> 3, mk_hero 47 -> 48, no
   losses. (Whether it is First or the tower's selected mode is untested: every recording keeps First.)
   RRBTD6_NO_HAUNTFIRST.
+- OPEN map_coveredgarden_corvus rt 3462 (13 bloon frames from 3482) and likely map_chutes_corvus rt 2502: the Spirit's
+  new target (SM last field) is Green 2032 at x 142.4, on a row of Greens heading off the map's right edge (x 150);
+  the clone's spirit_target takes the Green ~3 ahead of it (clone id 960; on the map, 2.3 from the Spirit at
+  (150, -27.2)), so it drops it a few frames earlier (off the map at 3467 vs 2032 at 3472) and the Spirit's x is
+  0.1 off at 3472. SpiritTowerMovement.GetTarget (decomp @0x180d964c0) is BloonManager.GetTarget from the parent's
+  position with the parent's TargetType and a BloonFilter of the Spirit (GetTargets + a sort for one special type).
+  Tried and reverted: bracket First (segments by distanceUntilLeak; every Corvus recording much worse), segment
+  centre on the map with the no_target flags (worse from 1213). Next: what in the BloonFilter / GetTarget leaves
+  the front Green out (its segment, its filing, the filter's on-map test with the bloon's radius?).
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
