@@ -3494,6 +3494,11 @@ seek / closest, which skip carried bloons anyway.)
   TRIED: wind-carried bloons filed by their current spot (b.pos): much worse (heli 27 -> 23, druid 34 -> 32). So the
   cell boundary near x 28 and these two bloons' filing spots are the open question (grid_cell's offset? the wind
   move's phase for these two?).
+- OPEN mk_t5/wizardmonkey_050_mk (state only, pierce 14 vs 15 at rt 239): Fireball's on-contact Explosion 1968 (radius
+  14, pierce 15, made in frame 238 at (-152.52, -34.91)) hits Pink 1960 in frame 239 in the game (HB 1960 destroyed;
+  1960 a copy made in frame 238 from Black 1945, at (-167.67, -22.9), 19.33 from the blast). The clone's twin misses
+  it. Either Pink's collision reach is bigger than the clone's (needs >= 5.33 with radius 14), or the game measures
+  the copy where its parent was (1945 at (-159.07, -22.9), 13.7 away), as it is filed until the next Fill.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
