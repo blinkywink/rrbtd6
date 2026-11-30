@@ -34700,7 +34700,8 @@ mod tests {
 
     /// One recording: see `compare_recording`.
     fn compare_one(path: &str, verbose: bool) {
-        let text = std::fs::read_to_string(path).expect("recording");
+        // Streamed line by line: a long recording (rounds 1-100+, several GB) never sits in memory whole.
+        let reader = std::io::BufReader::with_capacity(1 << 22, std::fs::File::open(path).expect("recording"));
         let mut meta = std::collections::HashMap::new();
         let mut towers: Vec<(String, f32, f32)> = Vec::new();
         let mut knowledge = false;
@@ -34760,7 +34761,9 @@ mod tests {
         // The game's cash at the first recorded frame (F lines' 5th field).
         let mut first_cash: Option<f64> = None;
         let bits = |v: f32| (v + 0.0).to_bits();
-        for line in text.lines() {
+        for line in std::io::BufRead::lines(reader) {
+            let line = line.expect("recording line");
+            let line = line.as_str();
             let f: Vec<&str> = line.split_whitespace().collect();
             match f.first().copied() {
                 Some("#") if f.get(1) == Some(&"SimRecorder") => {
