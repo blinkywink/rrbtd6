@@ -376,9 +376,28 @@ fn knowledge_json(root: &std::path::Path, owned: &std::collections::BTreeSet<Str
     None
 }
 
+/// knowledge_json, waiting (up to three minutes) for its build: a co-op match's set.
+fn knowledge_json_wait(root: &std::path::Path, owned: &std::collections::BTreeSet<String>) -> Option<std::sync::Arc<String>> {
+    let start = std::time::Instant::now();
+    // No build here (no build_mk.py: iOS): nothing to wait for.
+    if !root.parent().is_some_and(|p| p.join("tools/assets/build_mk.py").is_file()) {
+        return knowledge_json(root, owned);
+    }
+    loop {
+        if let Some(j) = knowledge_json(root, owned) {
+            return Some(j);
+        }
+        if start.elapsed() > std::time::Duration::from_secs(180) {
+            eprintln!("Monkey Knowledge models not ready: the match starts without them");
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool) -> data::GameData {
     // Monkey Knowledge: the profile's owned items, in every mode but CHIMPS (as the game's knowledge
-    // works); co-op keeps the base models.
+    // works); co-op's models come in `json` already (every player's knowledge, the loader above).
     let mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
     let owned = local_profile::get(root).knowledge;
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
@@ -1677,9 +1696,15 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_local=coop_config.is_none();
             let worker_mods=coop_config.as_ref().map(|c|c.room.mods.clone()).unwrap_or_default();
             let worker_mode=coop_config.as_ref().map(|c|c.room.settings.custom_mode.clone().or_else(||frontend::coop_menu::mode_name(c.room.settings.difficulty,c.room.settings.mode)).unwrap_or_else(||["Easy","Medium","Hard"][c.room.settings.difficulty.min(2) as usize].to_owned()));
+            // Co-op: every player's Monkey Knowledge, for the whole match (COOP.md), but in CHIMPS.
+            let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|_|worker_mode.as_deref()!=Some("CHIMPS"))
+                .map(|c|rrbtd6_coop::match_knowledge(&c.room).into_iter().collect()).unwrap_or_default();
             game=loading_task(load_work::spawn(move||{
-                let shared=match modding::room_json(&worker_json,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
-                let mut loaded=game_data(&worker_root,shared.as_deref().unwrap_or(&worker_json),worker_hero.as_deref(),&worker_map,worker_local);
+                // Every client must start from the same models: wait for this set's build.
+                let mk=(!worker_knowledge.is_empty()).then(||knowledge_json_wait(&worker_root,&worker_knowledge)).flatten();
+                let base=mk.as_deref().map(|s|s.as_str()).unwrap_or(&worker_json);
+                let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
+                let mut loaded=game_data(&worker_root,shared.as_deref().unwrap_or(base),worker_hero.as_deref(),&worker_map,worker_local);
                 if let Some(mode)=worker_mode{loaded.mode=mode;}
                 let mut game=Game::new(loaded);
                 modding::apply_new_sandbox(&worker_root,&mut game,worker_local);

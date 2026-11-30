@@ -1105,7 +1105,11 @@ DEFERRED = {"GrantCamoDetectForAbilityModModel"}
 # Mutators on the GameModel / simulation (exported as mk_sim, run by the sim).
 GAME_LEVEL = {"SimTowerDiscountModModel", "ComeOnEverybodyModModel", "FreeTowerModModel", "StartingCashModModel",
               "CrossTheStreamsModModel", "MonkeyMoneyModModel", "StartingShieldModModel", "ParagonOfPowerModModel",
-              "HeroXPBonusModModel", "PreGamePrepModModel", "HeroXpInjectionModModel"}
+              "HeroXPBonusModModel", "PreGamePrepModModel", "HeroXpInjectionModModel",
+              # Master Double Cross: TierFiveCountModModel.Mutate (VERIFIED-DECOMP @0x1812b1eb0) adds
+              # maxCountAdditive to GameModel.towerTierRestrictions' (towerBaseId, path, tier) entry
+              # (a new one if none): one more of that tier 5 per player.
+              "TierFiveCountModModel"}
 
 
 def main():

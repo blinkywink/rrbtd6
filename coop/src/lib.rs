@@ -10,7 +10,8 @@ pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,I
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
-pub const VERSION:u32=23;
+/// 24: lobby profiles carry Monkey Knowledge (a match runs with every player's).
+pub const VERSION:u32=24;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -42,11 +43,22 @@ pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub
     #[serde(default)]pub medal:u8,#[serde(default)]pub medals:u32,
     /// The Trophy Store items they have on (CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel:
     /// their towers wear their own props and pets for everyone).
-    #[serde(default)]pub trophies:Vec<String>}
+    #[serde(default)]pub trophies:Vec<String>,
+    /// Their Monkey Knowledge (ProfileModel.acquiredKnowledge, sent as PlayerInfo.requestedMods by
+    /// PlayerInfoExtensions.CreatePlayerInfo @0x181473750; none when knowledgeDisabled): a co-op
+    /// match runs with every player's together (UI.<LoadGameEnumerator>d__7 adds each player's
+    /// requestedMods to the match's activeMods), for everyone's towers.
+    #[serde(default)]pub knowledge:Vec<String>}
 impl PlayerProfile{
     fn valid(&self)->bool{
-        self.medal<6&&self.trophies.len()<=256&&[&self.hero,&self.avatar,&self.banner].into_iter().chain(&self.trophies).all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
+        self.medal<6&&self.trophies.len()<=256&&self.knowledge.len()<=512&&[&self.hero,&self.avatar,&self.banner].into_iter().chain(&self.trophies).chain(&self.knowledge).all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
     }
+}
+/// The Monkey Knowledge a co-op match runs with: every player's, each item once, sorted (the same
+/// on every client).
+pub fn match_knowledge(room:&Room)->Vec<String>{
+    let set:std::collections::BTreeSet<&String>=room.players.iter().flat_map(|p|p.profile.knowledge.iter()).collect();
+    set.into_iter().cloned().collect()
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct Room{pub revision:u64,pub settings:Settings,pub players:Vec<Player>,#[serde(default)]pub mods:Vec<ModPackage>}
@@ -223,6 +235,15 @@ impl State{
         s.ready(1,true).unwrap();let mut settings=s.room.settings.clone();settings.difficulty=2;s.settings(0,settings).unwrap();
         assert!(s.room.players.iter().all(|p|!p.ready));
         s.leave(2);assert_eq!(s.join("Replacement").unwrap(),2);
+    }
+    #[test]fn a_match_runs_with_every_players_knowledge_once_and_bad_items_are_refused(){
+        let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();
+        let mk=|k:&[&str]|PlayerProfile{knowledge:k.iter().map(|x|x.to_string()).collect(),..Default::default()};
+        s.profile(0,mk(&["MoreCash","MasterDoubleCross"])).unwrap();s.profile(1,mk(&["MoreCash","QuickHands"])).unwrap();
+        assert_eq!(match_knowledge(&s.room),vec!["MasterDoubleCross","MoreCash","QuickHands"]);
+        assert!(s.profile(1,mk(&["bad id"])).is_err(),"spaces aren't item ids");
+        assert!(s.profile(1,mk(&[&"x".repeat(65)])).is_err(),"too long");
+        assert!(s.profile(1,PlayerProfile{knowledge:vec!["A".into();513],..Default::default()}).is_err(),"too many");
     }
     #[test]fn invalid_and_occupied_slot_settings_are_rejected(){
         let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();

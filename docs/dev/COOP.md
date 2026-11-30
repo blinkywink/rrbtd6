@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (23; 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
+`VERSION` (24; 24: lobby profiles carry Monkey Knowledge, 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
 
 Clients on different platforms agree because the simulation's maths never calls the platform
 libm for floats: `game.rs` `DetMath` (`dsin`, `dcos`, `datan2`, `dhypot`, `dasin`, `dpowf`) gives
@@ -44,9 +44,24 @@ Handler pets, Trophy Store emotes and Named Monkey names.
 - **Hero XP.** `Simulation.DistributeXpToHeroes` (@0x180b45920): without
   `GameModel.equalHeroXpDistribution` (no mode sets it) each Hero gets the round's XP divided by
   the number of Heroes in the game, so co-op heroes level slower with more heroes out.
-- **Monkey Knowledge.** Off in co-op: the co-op match carries no knowledge (only
-  `SinglePlayerReplay` has an `ActiveKnowledge`; the GameModel is one for all players). UNVERIFIED
-  against a real co-op match.
+- **Monkey Knowledge.** ON in co-op, every player's combined, for everyone (VERIFIED-DISASM,
+  2026-11-29; the old note here said off). `PlayerInfoExtensions.CreatePlayerInfo` (@0x181473750)
+  sends each player's `ProfileModel.acquiredKnowledge` as `PlayerInfo.requestedMods` (an empty list
+  when `knowledgeDisabled`; the per-item `disabledKnowledge` isn't consulted there).
+  `UI.<LoadGameEnumerator>d__7.MoveNext` (@0x18052c760): with `isCoop` it adds every player's
+  `requestedMods` to the match's `activeMods` (each once), skipping the single-player path that adds
+  the local profile's `ActiveKnowledge`; `InGame.ActiveKnowledge` is then `NoKnowledge` (that is
+  only what the save / replay record). `GameModel.CreateModded(activeMods, ...)` builds the one
+  GameModel every player's towers use, so one player's knowledge applies to all towers. E.g.
+  Master Double Cross (`TierFiveCountModModel`, DartMonkey path 3 tier 5 maxCountAdditive) owned by
+  anyone lets every player have two Crossbow Masters (the tier-5 limit is per player:
+  `TowerManager.IsTowerPathTierLocked` asks the buyer's `TowerInventory`). Clone: each lobby
+  profile carries the player's knowledge (`PlayerProfile::knowledge`, protocol 24); the match takes
+  `match_knowledge` (every player's, once, sorted) and the loader waits for game_mk built from that
+  set (main.rs `knowledge_json_wait`, build_mk.py) so every client starts from the same models; a
+  client that can't build it starts on the base models and the initial-state check stops the match.
+  CHIMPS keeps knowledge off as single player does (INFERRED for co-op). Not yet: Master Double
+  Cross itself (TierFiveCountModModel isn't ported, single player either).
 - **Cosmetics.** `CosmeticHelper.ApplyCoopPlayerCosmeticsToTowerModel` (@0x18105eff0): the local
   player's towers use their own Trophy Store items; another player's towers get that player's
   items applied. Here: each player's profile carries their enabled tower items
