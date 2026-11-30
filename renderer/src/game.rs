@@ -293,6 +293,8 @@ impl Track {
 #[derive(Clone)]
 
 pub struct Bloon {
+    /// In a SlowBloonsZone keyed Ice that slows it (Arctic Wind's mutator, as of its last move).
+    pub ice_zone: bool,
     pub id: u64,
     pub kind: usize,
     pub dist: f32,
@@ -1269,6 +1271,9 @@ impl Bloon {
     /// (MOAB-class bloons under a stun or glue that doesn't reach them) didn't.
     pub fn in_state_mutated(&self, state: &str) -> bool {
         match state {
+            // (Mutable.GetMutatorsByKey: any mutator keyed Ice that changed the bloon, an Arctic Wind
+            // slow on a MOAB too; recording ice_050 rt 121, Absolute Zero's +4 on such a MOAB.)
+            "Ice" if !env_flag!("RRBTD6_NO_ICEKEY") => self.frozen() || self.ice_zone || self.effects.iter().any(|e| e.id.contains("Ice") && !matches!(e.kind, EffectKind::Slow { mult, .. } if mult == 1.0)),
             "Ice" | "Frozen" | "Glue" => self.in_state(state),
             _ => self.effects.iter().any(|e| e.id.contains(state) && !matches!(e.kind, EffectKind::Slow { mult, .. } if mult == 1.0)),
         }
@@ -6054,8 +6059,9 @@ macro_rules! collide_pass {
                 // engineer_005 rt 90, H 429 445 at 9999998.)
                 pr.pierce -= pr.spec.pierce_cost;
                 if pr.value >= eat.capacity as f64 {
-                    // (EmitCash's Full trap is a new projectile: its model's whole pierce.)
-                    pr.pierce = pr.spec.pierce;
+                    // (EmitCash's Full trap is a new projectile with its own model's pierce: recording
+                    // engineer_004 rt 3586, 500.)
+                    pr.pierce = eat.full_pierce.unwrap_or(pr.spec.pierce);
                     // EatBloon.EmitCash (VERIFIED-DECOMP @0x180cb98d0): the full trap is worth
                     // (rbeCashMultiplier - 1) x cashCollected (ChimpsModModel: multiplier 1, so 0).
                     let m = if eat_chimps { 1.0 } else { eat.cash_mult };
@@ -8933,7 +8939,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -17995,7 +18001,7 @@ impl Game {
         let max = self.paragon_degree.as_ref().map_or(0.0, |pd| {
             let (_, money) = self.paragon_power(&all, pdef.cost, 0.0);
             let room = (pd.max_power_from_money_spent - money.dmin(pd.max_power_from_money_spent)).dmax(0.0);
-            (room * pdef.cost as f32 / pd.money_spent_over_x) as f64
+            (room * cost as f32 / pd.money_spent_over_x) as f64
         });
         Some((cost, max.dmax(0.0).floor(), all))
     }
@@ -18015,6 +18021,9 @@ impl Game {
     /// (total power, power from money) of the sacrificed towers plus `extra` invested cash.
     fn paragon_power(&self, sacrificed: &[usize], cost: f64, extra: f64) -> (f32, f32) {
         let Some(pd) = &self.paragon_degree else { return (0.0, 0.0) };
+        // (GetTowerInvestment divides by the Paragon's cost as bought, the difficulty's x 1.08 on
+        // Hard: recording dart_paragon_deg_r40, degree 5 from 27220 of upgrades at 162000.)
+        let cost = if env_flag!("RRBTD6_NO_PARACOST") { cost } else { upgrade_cost(cost, self.cost_mult, 0.0) as f64 };
         let (mut pops, mut money, mut non5, mut t5) = (0f32, 0f32, 0f32, 0f32);
         let mut fives = 0;
         let mut order: Vec<usize> = sacrificed.to_vec();
@@ -22115,6 +22124,10 @@ impl Game {
             }
             let tally0 = self.damage_tally;
             let cash = self.cash_in[self.bloons[i].kind];
+            // (GetCashForLayers: x GetIncomeMultiplierForRound(spawnRound), in f32; recording
+            // bucc_050_danger_r102, two DDTs at round 101 pay 19.05 each in CHIMPS.)
+            let inc = self.income_mult_for(self.bloons[i].spawn_round);
+            let cash = if inc == 1.0 { cash } else { ((cash as f32) * inc) as f64 };
             let n = self.destroy_whole(i);
             let dealt = self.damage_tally - tally0;
             // (ChimpsModModel: MoabTakedownModel.increaseMoabBloonWorth false: the plain worth;
@@ -25909,7 +25922,16 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // first Attack's first Weapon's eject point (recording super_probe/super_400
                             // rt 228: the Sun Temple's Arcane Blasts from the main blast's, z 21.58).
                             let weapon_eject = if weapon.parent_eject { tier.attacks.first().and_then(|a| a.weapons.first()).map_or(weapon.eject, |w| w.eject) } else { buff.fan.as_ref().map_or(weapon.eject, |fc| fc.eject) };
-                            let mut buffed = buff.projectile(proj);
+                            // (ActivateAttack's attacks aren't the tower model's: a PierceSupport %
+                            // (Shinobi Tactics) leaves them; recording ninja_040 rt 120, the ability's
+                            // shot 9999999, not x 1.08.)
+                            let mut buffed = if ai >= tier.attacks.len() && buff.pierce_pct.is_some() && !env_flag!("RRBTD6_NO_ABILPIERCE") {
+                                let mut b2 = buff.clone();
+                                b2.pierce_pct = None;
+                                b2.projectile(proj)
+                            } else {
+                                buff.projectile(proj)
+                            };
                             // VigilanteMutator.Mutate (VERIFIED-DISASM @0x18124f180): on an attack without
                             // fixedRange, its first TravelStrait's lifespan + loseLifeRangeBuff /
                             // speedFrames x 1/60, so the shot reaches the buffed range (recording
@@ -27791,6 +27813,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         }
 
         let mut mult = self.bloons[i].speed_mult(&self.defs[self.bloons[i].kind]);
+        let mut ice_zone = false;
         if mult > 0.0 && !zones.is_empty() {
             let d = &self.defs[self.bloons[i].kind];
             let p = self.bloons[i].pos;
@@ -27813,9 +27836,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     // (INFERRED: the first tower's).
                     seen.push(&z.id);
                     mult *= z.scale;
+                    ice_zone |= z.id.contains("Ice") && z.scale != 1.0;
                 }
             }
         }
+        self.bloons[i].ice_zone = ice_zone;
         // MoabShoveMutator.Mutate (VERIFIED-DECOMP @0x18121ff50): the bloon's speed x its class's
         // push scale while the mutator lasts, for its layer.
         let _ = shoves;
@@ -35035,6 +35060,11 @@ mod tests {
             assert!(g.place_at(def, [*x, -*y], false), "can't place {id} at {x},{}", -y);
             g.cash = cash0;
             g.locked = locked;
+            // (CreateTowerAt sets no worth: a sold one pays nothing (beast_merge_003_sold), and a
+            // Paragon counts only the upgrades bought after (dart_paragon_deg_r40: degree 5).)
+            if let Some(t) = g.towers.iter().rposition(|t| t.sub.is_none()) {
+                g.towers[t].invested = 0.0;
+            }
             let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
             if forced.contains(&ti) {
                 g.towers[t].z_fixed = Some(0.0);
