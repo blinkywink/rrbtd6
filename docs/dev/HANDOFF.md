@@ -3549,6 +3549,14 @@ seek / closest, which skip carried bloons anyway.)
   post-pass batch either. Note the two Explosions come from DIFFERENT Fireballs (clone uid 79 meets the map, uid 80 hits
   the Black; game 1874 / 1886). PARKED: next, log every Explosion creation in frame 238 with a backtrace
   (RRBTD6_RNG_BT-style) to find the clone path that makes 87, then order the two by their shots' process order.
+- OPEN mk_t5/engineermonkey_500_mk (state only, pierce 5 vs 4 at rt 3510): Sentry Champion. A sentry's on-destroy
+  BeforeExplosion expires into ExplosionOnDestroy 8428 (pierce 50, at (-95.72, -3.84)) in frame 3507, made BEFORE shot
+  8435 (same frame, PO order 8428 < 8435); in frame 3510 8428 kills Yellow 8349 first and 8435 meets Yellow 8443 only
+  in 3511. The clone makes its blast (uid 608) AFTER the shot (uid 607), so 607 takes 8349 (clone 2113) at 3510. Cause:
+  the game runs towers and projectiles interleaved in creation order (the older fuse expires before the newer shooter
+  fires); the clone runs the towers phase, then projectile expiry. Also the game's blast first touches 8349 for no
+  damage (3508 block) and kills it the next frame. Fix needs the fuse's expire placed in creation order relative to the
+  tower that fires (as drones / process_bloons_before do).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
