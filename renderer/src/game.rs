@@ -4757,6 +4757,8 @@ pub struct Game {
     wind_copy_draws: Vec<(u64, Box<crate::data::Wind>)>,
     /// Bloon.Damage with blockSpawnChildren for this hit (MorphBloon).
     block_children: bool,
+    /// A hexed bloon's pop in progress: every child, the first too, unmade (Hex.ModifyDamageResult).
+    hex_through: bool,
     pop_nested: bool,
     pop_first_id: u64,
     /// next_id when this step began: bloons from here on were made this frame.
@@ -7882,6 +7884,7 @@ impl Game {
             shared_lists: Vec::new(),
             wind_copy_draws: Vec::new(),
             block_children: false,
+            hex_through: false,
             pop_nested: false,
             pop_first_id: 0,
             step_first_id: 0,
@@ -19799,11 +19802,18 @@ impl Game {
         if haunt_top {
             self.haunt_in_hit = Some(false);
         }
+        // (The children's worth is in the hit's DamageResult (GetCashForLayers over every layer):
+        // unmade through the held path, which pays them; recording ezili_l10_r40 rt 464, +380.)
+        let hex_pay = hexed && !env_flag!("RRBTD6_NO_HEXCASH");
+        if hex_pay {
+            self.hex_through = true;
+        }
         let n = self.damage_body(i, dmg, out_children);
+        self.hex_through = false;
         if haunt_top {
             self.haunt_in_hit = None;
         }
-        if hexed && n > 0 {
+        if hexed && n > 0 && !hex_pay {
             let gone: Vec<u64> = out_children.drain(k0..).collect();
             self.bloons.retain(|b| !gone.contains(&b.id));
             self.bidx_rebuild();
@@ -19878,7 +19888,8 @@ impl Game {
     }
 
     fn damage_wl(&mut self, i: usize, dmg: i32, out_children: &mut Vec<u64>) -> u64 {
-        let held = self.pop_depth == 0 && (self.bloons[i].held || self.block_children);
+        let hx = self.hex_through && self.pop_depth == 0;
+        let held = self.pop_depth == 0 && (self.bloons[i].held || self.block_children || hx);
         let (id, start) = (self.bloons[i].id, out_children.len());
         let layer0 = self.bloons[i].layer;
         let n = self.damage_inner(i, dmg, out_children);
@@ -19906,7 +19917,7 @@ impl Game {
         // (desperado_500: one a throw once every throw kills).
         self.last_destroyed = (n > 0 && !alive) as u64;
         if held {
-            for k in out_children[start..].iter().rev().copied().filter(|k| *k != id).collect::<Vec<_>>() {
+            for k in out_children[start..].iter().rev().copied().filter(|k| hx || *k != id).collect::<Vec<_>>() {
                 if let Some(j) = bloon_idx(&self.bloons, &self.bidx, k) {
                     // (Its layers' cash is still in the hit's damage result, BloonDegradeStepper
                     // .GetCashForLayers summed: the hit pays the whole worth of each child it
@@ -19927,7 +19938,7 @@ impl Game {
             let mut at = 0;
             out_children.retain(|k| {
                 at += 1;
-                at <= start || *k == id
+                at <= start || (*k == id && !hx)
             });
         }
         n
