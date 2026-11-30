@@ -806,6 +806,9 @@ TOWERS.md has the longer per-tower notes.
   (born == (now - 1) x 4, vel still 0) skips this pass's collisions but ages (frames_left / age). sniper_paragon_mk
   MATCH (mk_up 94 -> 95), nothing else changes (paragon_probe 8/10 as before: its r40 / _pool 60 position frames
   are older). RRBTD6_NO_PASSBORNSKIP.
+- paragon_probe/sniper_paragon_r40 and _pool rt 2952 (60 position frames, older): projectile 5517 (pierce 10, z 20, D
+  (-0.888, -0.460), PT -1) sits 60 frames at (-145.79, -75.58), where Shrapnel 5138 was destroyed (X destroy, no
+  hit, not an expire) at 2951; these probes have no PO lines, so its maker is unknown. The clone has nothing there.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
