@@ -257,8 +257,15 @@ TOWERS.md has the longer per-tower notes.
   TrueTempleBonusCash; range = towerModel.range, BonusCashZone.GetRange @0x180c36130). The clone's
   temple_created presets Support's worth to 0; giving it 40001 (with the zone exported into TempleMut)
   turned the zone on but also the group's other mutators, which the game doesn't show (weapon 5 throws
-  55 vs 11), so reverted. Find what a recorder-made Sun Temple's Support worth / applied mutators really
-  are (MonkeyTemple.SetTempleSacrificeValuesFromModel @0x180d42d60).
+  55 vs 11), so reverted. RESOLVED which group: MonkeyTemple.OnInstaPlacement (@0x180d3fb40) presets the
+  4xx model's sets 1/2/4 at the preset and 8 (Support) at 0 (as the clone), and for a tier 5 the 5xx model's
+  all four: the zone is the True Sun God's tier-two Support group, which the clone already applies; only its
+  BonusCashZone (TempleMut cash_zones) is missing. Semantics from the BM lines (rt 270-290): the zone's
+  mutator stays on a bloon while within towerModel.range (70 with knowledge; the MOAB at 69.8 keeps it); a
+  degrade that keeps the object (MOAB 1088 -> its first Ceramic) removes it BEFORE that layer's cash (the
+  MOAB layer pays 1, not 1.5) and the zone doesn't give it back to that object while it stays in; the new
+  children (1727 / 1737 / 1747) get it at the zone's next tick (same frame as made) and pay 1.5 x their
+  worth when popped. Needs per-object zone membership (enter / exit), not a range test at pop time.
 - Round-end cash family (older notes) (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
