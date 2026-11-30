@@ -3414,7 +3414,11 @@ seek / closest, which skip carried bloons anyway.)
   inside tick_bloon_effects, before the move. TRIED (reverted): keeping the bloon held to the end of that frame
   (psi = now + 1): a bloon survives from rt 1153, much worse. Also patspond_psi rt 2257 / polyphemus_psi rt 2663 are
   the 0-health re-hit pierce family (handed to the co-op session).
-- OPEN etienne_l18_r80 (hero_levels, one state frame): projectile 9694 (pierce 9, z 254, heading -175 deg) hits Bfbs
+- FIXED (0.717, HYPOTHESIS P-POPKEEPROT; the SR probe pending/probe_sr/etienne_l18_r80_sr showed it): the first
+  child of a pop is the parent object and keeps the parent's rotation (Zomg 565 284.48 -> its Bfb 285.06 -> 285.60);
+  the clone set it to the path heading (291.7), so the family offsets (kind_rot) were off. Full Mac set: etienne_l18
+  MATCH, no losses; the ordering theories below (P-POPROT / P-FRESHROT / AOE) were red herrings. Was: OPEN
+  etienne_l18_r80 (hero_levels, one state frame): projectile 9694 (pierce 9, z 254, heading -175 deg) hits Bfbs
   565 and 9711 in frame 3087 in the game (565 first). The clone hits 9711 (clone 17) at 3086, from (-42.10, 54.40)
   against its pre-move spot (-31.45, 74.1), 22.3 away, then 565 at 3087. So the clone's Bfb circles reach about 3
   further that frame. Suspect the shared CollisionGroupData offset (mrot / kind_rot): 565 is on the corner (y -72.9,

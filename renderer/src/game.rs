@@ -1165,6 +1165,8 @@ struct PopParent {
     path: u8,
     parent_round: u32,
     parent_lowest: u32,
+    /// The popped bloon's rotation (the first child, its object, keeps it: P-POPKEEPROT).
+    parent_rot: f32,
     parent_regrown: bool,
     parent_ign: (bool, Vec<u64>),
     parent_id: u64,
@@ -20275,6 +20277,7 @@ impl Game {
         let parent_round = b.spawn_round;
         // (CreatedChildren: iVar5 lowestLayerNumber < iVar4 the popped model's layerNumber.)
         let (parent_lowest, parent_regrown) = (b.lowest, b.lowest < self.defs[kind].layer_number);
+        let parent_rot = b.rot;
         // BloonDegradeStepper works the hit's cash out before SpawnChildren makes the children,
         // from the hit bloon's lowestLayerNumber (GetNonRegrowDamageForLayers takes it): an extra
         // child of a regrown layer, made with lowest 0, still pays the layers this hit pops of it
@@ -20423,7 +20426,7 @@ impl Game {
         // SpawnChildren.CreatedChildren (VERIFIED-DISASM @0x1027440): the first child is the
         // parent itself (it moves on, at its new speed); child k sits k x min(26.7 / count, 8.6)
         // behind (not below 0) and, being new, waits for the next frame to move.
-        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
+        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
         popped += self.spawn_children(pop_parent, out_children);
         self.pop_depth -= 1;
         if top {
@@ -20558,7 +20561,7 @@ impl Game {
     /// the hit has left (`damage`), or popped through without being made (`pop_virtual`).
     #[allow(unused_variables)]
     fn spawn_children(&mut self, p: PopParent, out_children: &mut Vec<u64>) -> u64 {
-        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
+        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
         let mut popped = 0u64;
         let spacing = (26.7f32 / n_kids.dmax(1) as f32).dmin(8.6);
         for n in 0..n_kids {
@@ -20710,6 +20713,7 @@ impl Game {
                     path,
                     parent_round,
                     parent_lowest: vlowest,
+                    parent_rot,
                     parent_regrown: vlowest < ml,
                     parent_ign: if first { parent_ign.clone() } else { (false, Vec::new()) },
                     parent_id: vid,
@@ -20773,6 +20777,13 @@ impl Game {
             let ch_at = self.bloons.len() as u32 - 1;
             if let Some(ch) = self.bloons.last_mut() {
                 ch.spawn_round = parent_round;
+                // HYPOTHESIS P-POPKEEPROT: the first child is the parent object: it keeps the parent's
+                // rotation, not the path heading where it stands (recording etienne_l18_r80_sr SR lines:
+                // Zomg 565 at 284.48, its Bfb 285.06 after the pop, 285.60 next frame; the clone's
+                // 291.7 made its family offsets reach 9711 a frame early). RRBTD6_NO_POPKEEPROT.
+                if n == 0 && !env_flag!("RRBTD6_NO_POPKEEPROT") {
+                    ch.rot = parent_rot;
+                }
                 // (The first child is the parent object: UpdatedModel's min; the others are new
                 // bloons at their model's layer, or 0 under a regrown parent.)
                 ch.lowest = if n == 0 { parent_lowest.dmin(ch.lowest) } else if parent_regrown { 0 } else { ch.lowest };
