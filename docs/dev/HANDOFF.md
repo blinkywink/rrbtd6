@@ -193,6 +193,37 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+### STRICT STATE COMPARE (2026-11-30)
+- MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
+  bloon health (B field 6), projectile pierce (P field 4; a game projectile with a clone one at the same
+  bits) and no frame-count drift. SimRecorder also writes BM lines (every bloon mutator id:removeAt).
+- Baseline run (1219 recordings): 53 matched only before. Fixed: pickups / traps spend pierce
+  (CollideBloon). Open, with causes found:
+  - engineer_004, map_geared_engineer_204_r40: the Full trap is a new projectile, pierce 500
+    (data: eat.full_pierce, exported; game.rs: pr.pierce = eat.full_pierce at full).
+  - ninja_040/050/052/250 rt 120: Shinobi Tactics' pierce_pct reaches the ability's attack in the
+    clone (10799999); the game leaves ability attacks alone (9999999).
+  - ice_050/052/250 rt 121: the Absolute Zero blast's +4 vs "Ice" (must_mod) counts on a MOAB under
+    Arctic Wind (Ice:Regular:ArcticWind): GetMutatorsByKey("Ice"), not only a freeze; the clone's
+    in_state("Ice") is frozen() only.
+  - dart_paragon_deg_r40 (re-recorded, TD lines): degree 5 in the game, 6 in the clone. Paragon money
+    is Tower.worth (+0x158), and a tower SimRecorder makes with CreateTowerAt has no worth for its
+    base price (sold for 0, beast_merge_003_sold); the harness should start such towers at worth 0.
+  - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
+  - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
+    +180.2, the difference 1220 = that frame's HX amount at l20).
+  - Still unlooked: bucc_050_danger cash, combo2_big / combo7_lotus pierce 13 vs 10, druid_upgrades
+    59 vs 60, sky_052 / sky_320 / sky_rod_super, glue_250 / mortar_040 / combo_abilities health,
+    map_haunted_beast cash rounding.
+- Game self-nondeterminism: same-seed re-records (pending/hero_maps_bm) of 14 hero_maps DIFFs: the
+  game's own bloon states part between launches in 7 (peninsula_psi 2802, cargo_silas 2030,
+  erosion_corvus 2462, fourcircles_etienne 1000, resort_etienne 763, encrypted_etienne 829,
+  muddypuddles_obyn 1786); past those frames an old recording can't be matched. map_peninsula_psi
+  MATCHES its re-record. Reproducible (clone bugs): dand_quad, sanctuary_rosalia, chutes_corvus,
+  coveredgarden_corvus, erosion_etienne, endoftheroad_etienne, firingrange_etienne.
+- dand_quad rt 2684: DanD's lightning (targetLast off) asks for TargetType.random (static 0xa8);
+  the game's bounce picks [1736, 1503] skipping 1743 (prev_dist 196.0033, 0.0033 into segment 28).
+
 ### REGRESSIONS ON THE MAC (2026-11-29)
 - Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
   evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
