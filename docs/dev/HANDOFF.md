@@ -500,6 +500,12 @@ TOWERS.md has the longer per-tower notes.
   is right. So the game's third try must fail: off the map only if worldZMax < 111.74, which
   Rosalia's on-map pursuit points (y 115.84) rule out; or its third spot differs (draws, or the
   parent's Position). Next: an RNG probe of the three draws at 152, or the game's Etienne Position.
+- OPEN map_fourcircles_etienne rt 950 (first position diff; bloons from 1001): drone 379 (clone tower 7, Last) matches
+  to 949; at 950 both velocities are capped at 45 but the game's turns less: back-solved with the clone's own
+  acceleration (3.818 a frame), the game's pre-cap pull is at 123.88 deg, the clone's dest (-67.42, -82.67) at
+  125.32. That frame the clone's pursuit target goes 16 -> 34 (HELIT) with the dest kept from 949; the
+  repulsion (near [11, 9, 5, 10], sum (16.52, -40.11)) also feeds the pull. Next: which of the two differs
+  (print the game-side repulsion by re-deriving it from the HM lines of the four neighbours).
 - (2026-11-29) HYPOTHESIS P-IDLESTART: a drone's DroneIdle counts from the frame after it is made
   (map_endoftheroad_etienne: the two pets' R r 120 300 draws 151 / 201 at rt 1, their first idle moves
   at 153 / 203; the clone's were one frame early, and on Erosion the late IdleMove draws other
