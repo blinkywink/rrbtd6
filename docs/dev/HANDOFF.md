@@ -815,6 +815,11 @@ TOWERS.md has the longer per-tower notes.
   corner 44.97); druid_502_strong rt 1903, cell (6, 14) at 49.3 (nearest corner 43.11) is taken. druid_400_mk
   831 -> 320 bloon frames (first 2674 -> 3040), nothing else changes. RRBTD6_NO_CELLCIRCLE. (A plain cell-square
   vs circle test breaks druid_502_strong; the real rule may be another, both fit this.)
+  Next in druid_400_mk, rt 3039 (first bloon diff 3040): two Yellows 4256 / 4264 at 178.6 are each zapped (4272 /
+  4283, Ice:Regular:Freeze time 90 layers 4 then deplete 3 to Red) and both Reds are at 180.27 at 3040, held from
+  3041: the game's freeze lets the popped Red make one more move. In the clone, zap 251 hits its 715 at -155
+  (frame start) and that Red stays at 178.6; zap 252 hits 718 already moved (-153.34). Check the freeze-on-pop
+  timing (applyAfterDamage freeze put on the degraded Red: held from its next Process?) against the ice sets.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
