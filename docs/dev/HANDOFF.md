@@ -831,7 +831,13 @@ TOWERS.md has the longer per-tower notes.
   start (-141.12, -2.76 game). No Tutorial tree circle is within its radius of that point (nearest: Entrance
   (-155.1, -7.26) r 3.98 at 14.7), so it is the `k == 0` rule (any blocker listed in the projectile's own cell).
   The game's bullets heading straight left do end at x -150..-160 and the up-left ones at ~(-240, 130) (hits or
-  none), so the game's cell rule is narrower. Next: print which blocker / cell blocker_hit takes there.
+  none). (Wrong guess: it isn't a blocker.)
+  FIXED (0.709) with two: HYPOTHESIS P-BREWLASTSHOT, the shots that spend a brew's last charge are still made from its
+  mutated model (the 0-0-4's pellets released at 512, the brew's 40th shot, keep the runtime TravelStraitSlowdown
+  copy: maxDistance 200 under the village, not 182; the clone dropped the brew before building them). And the 6
+  missing health was HYPOTHESIS P-ACIDDOT: the Acidic Mixture dip's lead-popping reaches the shot's DamageOverTime
+  (LaserShock1, immune 1) too, so its 2 + 1 ticks land on the DDTs (rt 834). mk_combo 14 -> 15, no losses.
+  RRBTD6_NO_BREWLASTSHOT / RRBTD6_NO_ACIDDOT.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's

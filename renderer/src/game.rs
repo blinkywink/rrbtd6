@@ -4162,6 +4162,14 @@ impl Buff {
                 if p.damage_model {
                     p.immune &= !1;
                 }
+                // HYPOTHESIS P-ACIDDOT: the dip's lead-popping reaches the shot's DamageOverTime too
+                // (recording mk_combo/combo4_dartling_sky_mk rt 834: an acid-dipped 2-0-4's Laser Shock
+                // ticks on a DDT). RRBTD6_NO_ACIDDOT.
+                if !env_flag!("RRBTD6_NO_ACIDDOT") {
+                    for e in p.effects.iter_mut().filter(|e| e.kind == "dot") {
+                        e.immune &= !1;
+                    }
+                }
                 for c in &mut p.on_contact {
                     unlead(&mut c.projectile);
                 }
@@ -23400,6 +23408,7 @@ impl Game {
             // Tech Terror's first arm doubles at the brewed rate, its second goes on unbrewed.)
             let mut brew_rate: Option<(f32, Vec<f32>)> = None;
             let mut brew_dropped = false;
+            let mut brew_gone_now = false;
             // (The tower's model as later attacks this frame see it once a brew went: its
             // TrackTargetSupplier remade then; recording combo2_big rt 407, the Ninja's shuriken
             // takes the acid's last shot and its Caltrops reshuffle that frame.)
@@ -25675,6 +25684,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             tw.brews.retain(|a| a.shots_left > 0);
                             if tw.brews.len() < had {
                                 brew_dropped = true;
+                                brew_gone_now = true;
                                 buffs_stale = true;
                             }
                             // Ammo crate: boosts the tower's own shots once its drop delay has passed.
@@ -25859,7 +25869,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // (A brewed tower's too: recording combo4_dartling_sky rt 77, a 0-0-4's pellet
                             // under a village and a brew goes 23 x 8.667 = 199.3, not 182.)
                             let runtime_copy = self.towers[t].paragon.is_some() || self.tier(t).is_some_and(|tr| tr.damage_speed.is_some())
-                                || self.towers[t].brews.iter().any(|a| a.added != self.sim_elapsed && a.frames_left > 1.0);
+                                || self.towers[t].brews.iter().any(|a| a.added != self.sim_elapsed && a.frames_left > 1.0)
+                                // HYPOTHESIS P-BREWLASTSHOT: the shots that spend a brew's last charge are still
+                                // made from its mutated model (recording mk_combo/combo4_dartling_sky_mk rt 512: the
+                                // 0-0-4's three pellets released as the 40th shot is used go 200 under the village,
+                                // not 182). RRBTD6_NO_BREWLASTSHOT.
+                                || (brew_gone_now && !env_flag!("RRBTD6_NO_BREWLASTSHOT"));
                             if let Some([_, _, _, l0]) = proj.slowdown.filter(|_| runtime_copy && !attack.fixed_range && std::ptr::eq(weapon, &attack.weapons[0])) {
                                 let mut l = l0;
                                 let mut changed = false;
