@@ -3465,6 +3465,12 @@ seek / closest, which skip carried bloons anyway.)
   projectile type isn't the split either. Parked; a SimRecorder probe of CollisionGroupData's precalculatedOffset per
   frame (or the SR lines: SetRotation on MOAB-class, already recorded in newer recordings) would settle the order. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
   (plane) / projectile spot drifts, the known pet movement family.
+- OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
+  still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
+  drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
+  via RotateToTargetAirUnit). So the eject offset is turned by the rotation before vs after that jump in one of the
+  two; thousands of earlier throws match, so it's specific to a turning throw. Check the clone's heli rot at 3203-3204
+  and which one Weapon.Emit uses.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
