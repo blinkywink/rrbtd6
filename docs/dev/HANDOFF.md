@@ -908,6 +908,20 @@ TOWERS.md has the longer per-tower notes.
   rectangles, doesntBlockTowerPlacement); no change in these recordings. Now: long_mixed_r1 positions first differ at
   rt 61 (the Paragon purchase at frame 60), long_imp_r81 at rt 158, long_mixed_r1_mk still at rt 1 (Dartling-area
   projectiles near (-25, 7), an MK path). Full Mac regression unchanged.
+  OPEN long_mixed_r1 rt 61 (2026-11-30): the Paragon purchase (after frame 60) makes projectile 1651 (z 250, at the
+  5-0-0's spot), which pops Red 1513 at once (HP/H lines in the rt-60 block, health 0, pierce 11 -> 10). Yet in frame
+  61 Adora's older bolts (1153, 1161, 1193, all aimed at 1513) still turn and decelerate toward it (P/D: 4.67 ->
+  4.33, then 4.67 at 62 with PT -1); PT says 1513 0 at the end of 61. So a bloon popped between frames still counts
+  as a valid Target in the next frame's Process for shots older than it (destroyed on its own Process?). The clone
+  makes the Paragon's twin (uid 54) in frame 61, pops 1513 in that frame's collide pass, then adora_step sees no
+  target and accelerates. Probe idea: a TV line (Target.get_IsValid per tracking shot) or the bloon's IsDestroyed
+  frame for 1513.
+  OPEN long_imp_r81 rt 158: Adora bolt 2480 (Long Arm, adora_mult 2: accel 0.667/frame) decelerates 6 -> 5.33 ->
+  4.67, then HOLDS 4.67 for the 158 move, then 5.33. The clone goes 4.67 -> 4.0 (angle 10.02, between accel_in 5
+  and decel_gt 30: flag stays false). Process (@0x180c84eb0) always calls UpdateVelocity (+-accel, clamp min 2.33),
+  so the hold is unexplained; frame 157 has a repeat CollideBloon of 2480 on BFB 2577 (H 619 -> 619, pierce stays 21)
+  right after its real hit at 156. Check whether a no-damage repeat collision changes the frame's Process (e.g. the
+  TravelStrait move uses the speed from before UpdateVelocity on a collision frame).
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
