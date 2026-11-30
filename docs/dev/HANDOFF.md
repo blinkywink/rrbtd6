@@ -994,6 +994,14 @@ TOWERS.md has the longer per-tower notes.
   game's Close pursuit switched at 1308 (to 599?) while the clone's stays. Next: PursuitSetting
   Custom.GetTarget for Close (from which point, how often it re-picks) and back-solve the 1308
   destination from the HM velocities.
+- (2026-11-30, HEAD f0db5db3, DBGHELI) The clone's pets at 1308: 1 First / 2 Strong / 6, 7 Strong / 8 First on 599
+  (clone 9), 3 Last / 9 Last / 4 Close on 8696 (clone 18; seg_dist 230.91 -> seg 32, prev_dist 231.04 -> seg 33:
+  1308 is the first frame its two segment lists differ). From Etienne (clone (-112.8, 30.9)) 8696 is 13.1 away, 8687
+  18.8, 599 31.6, so a plain Close from the parent can't leave 8696. The game's 540 jumps +9.84 in x velocity in one
+  frame (others ease by about 1.6), so its destination moved well to the right: 599's (dest x about -9.3) or 8687's
+  (about -22.9); both lie right of the drone at -28.9. Since the switch comes exactly when 8696's lagging segment
+  differs from its current one, test: Close's GetTargets misses a bloon whose seg_dist and prev_dist segments differ
+  that frame (moving between the bracket lists), so 8687 is the nearest; Last keeps it (the 2026-11-25 entry).
 
 ### OPEN corvus_l01_r20 / l02 (2026-11-29): the Spirit across Corvus's level-up
 - Corvus reaches level 2 at the round start of 1203 (DBGXP). The game removes Spirit projectile 472
