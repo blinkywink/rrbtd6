@@ -417,6 +417,14 @@ TOWERS.md has the longer per-tower notes.
   W rotation -108.04 (it turns only at throws: -164.02 at 1500, -109.92 at 1560, -108.04 at 1620)
   and direction (-0.951, -0.310) (-161.96 deg) at Target 1535; the clone's tower turns to -158.48
   for that throw. Find what the game's turret takes at an alternate's throw.
+  (2026-11-29) Same lead in map_darkdungeons_dand rt 3146 (StompProjectile 3469, made 3145): its D (0.8504,
+  -0.5262) is exactly (sin, cos) of the tower's W rotation at the throw (121.74677): the Stomp flies along
+  the tower's rotation (as blons: -108.04 -> (-0.951, -0.310)). That rotation is NOT the angle to the
+  target (Black 3243 at (-28.89, 2.40) from DanD (-48, 20): atan2(dx, dy) 132.6; blons: Yellow 1535
+  -121.4 vs -108.04). In Dark Dungeons the rotation points at about (-19.6, 2.4), 9.3 ahead of the Black
+  along its path (its 0.9375 a frame x 10); blons' Yellow is held (still), and the turn is 13.4 deg off
+  too. Next: the Macaque's RotateToTarget / turret model for an alternate (a lead along the path by the
+  projectile's travel time? the target's PathMovement prediction?), from the decomp.
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_quad_dand rt 2685, map_luminouscove_adora
