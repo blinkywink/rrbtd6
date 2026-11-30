@@ -223,6 +223,13 @@ TOWERS.md has the longer per-tower notes.
 - Lives set pending/lives (2026-11-30, 41 recordings, one late-round scenario per tower set, F lines with
   lives + BM lines): 41/41 strict after two fixes it found: abilities' livesCost (Sacrificial Totem 10)
   and Hex pops paying every layer (ezili_l10 rt 464). Add `lives` to the regression run.
+- Lives batch 2 (pending/lives, +34: every hero *_l20_r80 and *_l10_mk): FIXED Benjamin's Skimming
+  (SkimBloons.OnBloonCreate, +1 a spawned bloon) and a Trojan-stripped bloon leaking its own leakDamage
+  only (benjamin_l10_mk). lives 72/75 + those. OPEN dand_l10_mk rt 3062: Green 963 (a Black's copy, last
+  hit at 2422 by LightningProj 1271, no BM statuses at all) leaks for 2 lives in the game, 3 in the clone;
+  later Green leaks cost 3 on both sides. Look at GetModifiedTotalLeakDamage for a copy (its lowestLayer /
+  layer bookkeeping). Not ReduceLeakDamage (the Taunt's 0.5 mark isn't on it); a draft for that mark
+  (half, ceil) changed nothing here and was dropped.
 - Round-end cash family (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
