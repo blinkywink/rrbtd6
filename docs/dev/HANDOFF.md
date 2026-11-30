@@ -197,7 +197,7 @@ TOWERS.md has the longer per-tower notes.
 - MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
   bloon health (B field 6), projectile pierce (P field 4; a game projectile with a clone one at the same
   bits) and no frame-count drift. SimRecorder also writes BM lines (every bloon mutator id:removeAt).
-- Baseline run (1219 recordings): 53 matched only before; now 1203/1219 (2026-11-30). FIXED: pickups /
+- Baseline run (1219 recordings): 53 matched only before; now 1206/1219 (2026-11-30). FIXED: pickups /
   traps spend pierce (CollideBloon); the Full trap's own pierce 500; a PierceSupport % (Shinobi) leaves
   ActivateAttack attacks; "Ice" state counts Arctic Wind's zone slow (Bloon.ice_zone); Paragon money is
   worth / the difficulty-scaled Paragon cost, and CreateTowerAt towers start at worth 0; Takedown cash x the
@@ -208,8 +208,16 @@ TOWERS.md has the longer per-tower notes.
     +180.2, the difference 1220 = that frame's HX amount at l20).
   - sky_052 (and likely sky_320 / sky_rod_super): an Explosion hits a bloon already at 0 health (as
     wizard_040). druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
-  - Unlooked: combo2_big / combo7_lotus pierce 13 vs 10, combo_abilities ZOMG health, map_haunted_beast
-    cash rounding (accumulation order).
+  - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
+    adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
+    pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
+  - combo_abilities rt 243: Berserker Brew (+1 dmg, 40 shots) still on shot 751 in the clone, off in the
+    game (739 does 3, 751 does 2 to ZOMG 516); one state frame.
+  - map_haunted_beast_402_r60 rt 3135: a Zebra-regrow pop's cash, game +19.000000476837 (f32 just above
+    19, as 95 x 0.2f32 in f32), clone +19.0.
+  - Grand Sabotage FIXED (ActivateDamageModifierSupportZoneModel, kind tag_damage). DanD's level-11+
+    zone of that type has a DamageModifierForBloonStateModel with no states (bloonStates []): no effect
+    in dand_l11-l14, left unported.
   - map_sanctuary_rosalia (hero_maps_bm) rt 474: Kinetic Charge 212 spends its pierce a frame early in
     the clone (bloons agree).
 - Game self-nondeterminism: same-seed re-records (pending/hero_maps_bm) of 14 hero_maps DIFFs: the
