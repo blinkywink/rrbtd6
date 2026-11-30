@@ -421,6 +421,9 @@ pub struct Bloon {
     pub psi_destroy: Option<std::sync::Arc<crate::data::Contact>>,
     /// The frame the hold began, and whether it holds the bloon in this frame's Process.
     pub psi_since: u64,
+    /// HYPOTHESIS P-PSIENDHOLD: its Psi hold ended this frame; OnDestroy's damage (queued in the
+    /// clone) lands before it moves, so it stays put this one frame.
+    pub psi_end_hold: bool,
     pub psi_active: bool,
     /// When a Gyrfalcon snatched it (sim_elapsed x 4 + 3) and where it was carried to as this frame
     /// began: the carrying is processed after projectiles made before the snatch (recording
@@ -1328,7 +1331,7 @@ impl Bloon {
             return 0.0;
         }
         // (PsiBloonMutator.Mutate @0x1811f6910: held where it is.)
-        if self.psi.is_some() && self.psi_active {
+        if (self.psi.is_some() && self.psi_active) || self.psi_end_hold {
             return 0.0;
         }
         // (Mutable.ApplyMutation: only the first mutator with an id applies.)
@@ -8947,7 +8950,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -28271,6 +28274,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
     #[allow(clippy::type_complexity)]
     fn tick_bloon_effects(&mut self, i: usize, round_clock: i64, dots: &mut Vec<DotTick>, emits: &mut Vec<([f32; 2], Box<Proj>, u64, u64, u64)>) {
         let now = self.sim_elapsed;
+        self.bloons[i].psi_end_hold = false;
         // (Bloons made this frame aren't in the process list yet.)
         if self.bloons[i].fresh {
             return;
@@ -28314,6 +28318,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 let total = (b.hp - d.max_health as i32 + self.total_health_model(b.kind)) as f32;
                 let (id, pos, z) = (b.id, b.pos, b.height);
                 self.bloons[i].psi = None;
+                // (OnDestroy's Bloon.Damage lands inside the bloon's own Process, before it moves;
+                // the clone queues it, so the bloon stays put this frame: recording
+                // map_protecttheyacht_psi_l10_r40 rt 2056, a held Pink at the exit pays its 5
+                // instead of leaking.)
+                self.bloons[i].psi_end_hold = !env_flag!("RRBTD6_NO_PSIENDHOLD");
                 // (Its projectileOnBloonDestroy first, emitted at the bloon with it as Target:
                 // recording psi_l10_r40 rt 1902, DestructiveResonance at the held Black, z 20.)
                 if let Some(c) = self.bloons[i].psi_destroy.take() {

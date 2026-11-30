@@ -3377,7 +3377,8 @@ seek / closest, which skip carried bloons anyway.)
   [1, 232]" (total 380, sum (0.002, 33.66)), y velocity 7.557: a heli at index 232 the game doesn't have then (made
   or removed a frame apart). Caveat: this run's cursor is active and MOVES (IN lines rt 2-1026, 3293-3336), so the
   user may have touched it; the clone replays IN lines, so it stays comparable.
-- OPEN map_protecttheyacht_psi_l10_r40 (hero_maps2, state-only: cash 5 short from rt 2056 on). A Pink (game 1844,
+- FIXED (0.716, HYPOTHESIS P-PSIENDHOLD: the bloon stays put the frame its hold ends, one frame only, so the queued
+  OnDestroy damage lands first; full Mac set +1, no losses) map_protecttheyacht_psi_l10_r40 (cash 5 short from 2056). A Pink (game 1844,
   clone 257) held by Psi at dist 473.6, at the exit, health 1. Its hold ends in frame 2056 in both. In the game
   PsiBloonBehavior.OnDestroy's Bloon.Damage pops it (HB 1844 destroyed, +5 cash) and Destructive Resonance hits it at
   health 0. In the clone the end only queues that damage (`dots`, "Psi"), the released Pink moves and LEAKS
