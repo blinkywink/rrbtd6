@@ -16,18 +16,21 @@ const MUTED:Color=Color::new(0.91,0.96,1.0,1.0);
 const GOOD:Color=WHITE;
 const BAD:Color=Color::new(1.0,0.69,0.36,1.0);
 #[derive(Clone)]
-struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,missing:bool,icon:Option<PathBuf>}
-fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides)->Vec<Card>{
+struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,missing:bool,icon:Option<PathBuf>,
+    /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.
+    switches:Vec<(String,bool)>}
+fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
     let mut found=HashSet::new();
     let mut rows:Vec<_>=catalog.entries.iter().map(|e|match &e.manifest{
         Ok(m)=>{found.insert(m.id.clone());Card{key:m.id.clone(),id:Some(m.id.clone()),name:m.name.clone(),version:m.version.clone(),
-            description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder)}},
+            description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder),
+            switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()}}},
         Err(error)=>Card{key:format!("invalid:{}",e.folder),id:None,name:e.folder.clone(),version:String::new(),description:String::new(),
-            error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None},
+            error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new()},
     }).collect();
     let mut missing:Vec<_>=enabled.difference(&found).cloned().collect();missing.sort();
     for id in missing{rows.push(Card{key:format!("missing:{id}"),id:Some(id.clone()),name:id,version:String::new(),description:String::new(),
-        error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None});}
+        error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new()});}
     rows
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -35,7 +38,7 @@ enum ModFilter{All,Enabled,Disabled}
 struct NumberEdit {id:String,key:String,text:String,select_all:bool}
 pub(super) struct Browser {
     root:PathBuf,catalog:Catalog,selected:HashSet<String>,overrides:Overrides,rows:Vec<Card>,focus:Option<usize>,
-    query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,room:Option<(bool,Vec<String>)>,
+    query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,switch_overrides:modding::SwitchOverrides,pub pending_switches:Option<modding::SwitchOverrides>,room:Option<(bool,Vec<String>)>,
 }
 fn text_all(node:&mut Node,text:&str){if let Some(t)=&mut node.txt{t.text=text.into();}for child in &mut node.children{text_all(child,text);}}
 fn place(node:&mut Node,anchor:Vec2,pivot:Vec2,pos:Vec2,size:Vec2){
@@ -141,7 +144,7 @@ impl Browser {
             }
         }
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,room:None};
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None};
         browser.rebuild(node);Some(browser)
     }
     /// Create Match (Mods): choosing the mods of a room that doesn't exist yet, finished with
@@ -258,7 +261,7 @@ impl Browser {
     }
     fn rebuild(&mut self,node:&mut Node){
         let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
-        self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides);
+        self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
         self.focus=key.and_then(|k|self.rows.iter().position(|r|r.key==k)).or_else(||(!self.rows.is_empty()).then_some(0));
         self.refresh_list(node);
     }
@@ -348,7 +351,7 @@ impl Browser {
                 let mut effects=Vec::new();
                 if let Some(cash)=card.rules.starting_cash.filter(|_|card.settings.starting_cash.is_none()){effects.push(format!("Starting cash: ${}",super::account_preview::number(cash)));}
                 if let Some(lives)=card.rules.starting_lives.filter(|_|card.settings.starting_lives.is_none()){effects.push(format!("Starting lives: {}",super::account_preview::number(lives)));}
-                if effects.is_empty()&&card.rules==SandboxRules::default()&&card.changes==0{effects.push("No gameplay changes in this mod.".into());}
+                if effects.is_empty()&&card.rules==SandboxRules::default()&&card.changes==0&&card.switches.is_empty(){effects.push("No gameplay changes in this mod.".into());}
                 if !effects.is_empty(){
                     children.push(self.text("EffectsTitle","WHAT IT CHANGES",110.0,true));
                     let height=effects.len() as f32*85.0;children.push(self.text("Effects",&effects.join("\n"),height,false));
@@ -384,6 +387,22 @@ impl Browser {
                             if !allowed{button.alpha=0.45;}row.children.push(button);
                         }
                         children.push(row);
+                    }
+                }
+                // Utility switches: each an ON / OFF button (RustTD6 Utility). Local choices, so not
+                // shown while viewing a room's mod set.
+                if self.room.is_none()&&!card.switches.is_empty() {
+                    children.push(self.text("SwitchesTitle","SWITCHES",90.0,true));
+                    for (key,on) in &card.switches {
+                        let Some((_,label,what))=modding::UTILITY_SWITCHES.iter().find(|(k,_,_)|k==key) else{continue};
+                        let mut row=block();row.name=format!("sw_{key}");row.rt.size=vec2(1600.0,200.0);row.le_pref=row.rt.size;
+                        let mut name=self.text("Value",&format!("{label}\n{what}"),190.0,false);
+                        if let Some(t)=&mut name.txt{t.auto=true;t.min=30.0;t.max=48.0;}
+                        place(&mut name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(0.0,0.0),vec2(1180.0,190.0));row.children.push(name);
+                        let mut button=self.control_button("Toggle",if *on{"ON"}else{"OFF"},vec2(300.0,140.0));
+                        place(&mut button,vec2(0.0,0.5),vec2(0.5,0.5),vec2(1440.0,0.0),vec2(300.0,140.0));
+                        if !*on{button.alpha=0.6;}
+                        row.children.push(button);children.push(row);
                     }
                 }
 
@@ -536,6 +555,13 @@ impl Browser {
             self.pending=Some(ids);self.notice=None;self.reset_list|=self.filter!=ModFilter::All;self.rebuild(node);return true;
         }
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned().filter(|c|c.error.is_none()) {
+            if self.room.is_none() {
+                if let Some((key,on))=card.switches.iter().find(|(k,_)|hit(&format!("{DETAILS}/sw_{k}/Toggle"))) {
+                    let id=card.id.clone().unwrap_or_default();
+                    self.switch_overrides.entry(id).or_default().insert(key.clone(),!on);
+                    self.pending_switches=Some(self.switch_overrides.clone());self.notice=None;self.rebuild(node);return true;
+                }
+            }
             if hit(&format!("{DETAILS}/Header/ResetSettings")) {
                 if let Some(id)=&card.id{self.overrides.remove(id);}
                 self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);return true;
@@ -767,7 +793,7 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,room:None};
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
     fn entry(id:&str)->Entry{

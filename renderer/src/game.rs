@@ -290,6 +290,10 @@ impl Track {
     }
 }
 
+/// RustTD6 Utility's Infinite Cash / Lives levels.
+const UTIL_CASH: f64 = 1e9;
+const UTIL_LIVES: f64 = 999_999.0;
+
 #[derive(Clone)]
 
 pub struct Bloon {
@@ -5083,6 +5087,12 @@ pub struct Game {
     pub cash_mult: f64,
     /// Sandbox mode (the sandbox panel's tools are available).
     pub sandbox: bool,
+    /// A local single-player game (not a co-op room or official event): RustTD6 Utility's switches
+    /// may apply (`modding::apply_new_sandbox`). util_cash / util_lives: Infinite Cash / Lives,
+    /// topped up as each step begins.
+    pub utility_local: bool,
+    pub util_cash: bool,
+    pub util_lives: bool,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).
     /// OnSandboxHealthChanged starts it at 300 when health reaches 0.
     pub sandbox_health_timer: i32,
@@ -8168,6 +8178,9 @@ impl Game {
             },
             cash_mult: mode.cash_mult,
             sandbox: mode.sandbox,
+            utility_local: false,
+            util_cash: false,
+            util_lives: false,
             sandbox_health_timer: -1,
             instant_hits: Vec::new(),
             last_set_health: mode.lives,
@@ -32841,6 +32854,14 @@ impl Game {
     }
 
     pub fn step(&mut self) {
+        // RustTD6 Utility (local single player only): cash and lives never run out.
+        if self.util_cash && self.cash < UTIL_CASH {
+            self.cash = UTIL_CASH;
+        }
+        if self.util_lives && self.lives < UTIL_LIVES {
+            self.lives = UTIL_LIVES;
+            self.last_set_health = self.lives;
+        }
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
         self.mod_entity_commands();

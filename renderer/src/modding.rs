@@ -20,6 +20,55 @@ pub struct Manifest {
     #[serde(default)] pub on_new_sandbox:SandboxRules,
     #[serde(default)] pub settings:SandboxSettings,
     #[serde(default)] pub content:Vec<content::Edit>,
+    /// Utility switches (UTILITY_SWITCHES) this mod offers, with their defaults; each can be turned on
+    /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
+    /// official events.
+    #[serde(default)] pub utility:BTreeMap<String,bool>,
+}
+/// The utility switches a mod may offer: (key, label, what it does).
+pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
+    ("infinite_monkey_money","Infinite Monkey Money","Powers, Continues and Monkey Knowledge cost nothing."),
+    ("infinite_powers","Infinite Powers","Every Power is available and none are used up."),
+    ("unlimited_knowledge","Unlimited Knowledge Points","Learn any Monkey Knowledge without points."),
+    ("free_continues","Free Continues","Continuing after a defeat costs nothing."),
+    ("infinite_cash","Infinite Cash","Single-player games: cash never runs out."),
+    ("infinite_lives","Infinite Lives","Single-player games: lives never run out."),
+];
+/// Saved switch choices: mod ID -> switch -> on.
+pub type SwitchOverrides=BTreeMap<String,BTreeMap<String,bool>>;
+pub fn switch_overrides(root:&Path)->SwitchOverrides {
+    serde_json::from_value(crate::read_settings(root)["mod_switches"].clone()).unwrap_or_default()
+}
+impl Manifest {
+    /// This mod's switches with any saved choices applied (known keys the mod offers only).
+    pub fn switches(&self,overrides:&SwitchOverrides)->BTreeMap<String,bool>{
+        let saved=overrides.get(&self.id);
+        self.utility.iter().map(|(k,v)|(k.clone(),saved.and_then(|m|m.get(k)).copied().unwrap_or(*v))).collect()
+    }
+}
+static UTILITY:std::sync::RwLock<Option<HashSet<String>>>=std::sync::RwLock::new(None);
+/// The switches that are on in the enabled mods (re-read by `refresh_utility`).
+pub fn utility_on(key:&str)->bool{UTILITY.read().ok().and_then(|u|u.as_ref().map(|s|s.contains(key))).unwrap_or(false)}
+/// Re-reads which utility switches are on: at startup and whenever the enabled mods or their
+/// switches change.
+pub fn refresh_utility(root:&Path){
+    let enabled=enabled(root);
+    let overrides=switch_overrides(root);
+    let mut on=HashSet::new();
+    for e in Catalog::scan(&directory(root)).entries {
+        let Ok(m)=e.manifest else{continue};
+        if !enabled.contains(&m.id){continue;}
+        for (k,v) in m.switches(&overrides){if v{on.insert(k);}}
+    }
+    if let Ok(mut u)=UTILITY.write(){*u=Some(on);}
+}
+/// The RustTD6 Utility mod ships with the client: written into the mods folder when it isn't there
+/// (never overwriting an edited copy).
+pub const BUNDLED_UTILITY:&[u8]=include_bytes!("../../mods/rusttd6-utility/mod.json");
+pub fn install_bundled(root:&Path){
+    let dir=directory(root).join("rusttd6-utility");
+    if dir.join("mod.json").exists(){return;}
+    if std::fs::create_dir_all(&dir).is_ok(){let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);}
 }
 #[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -100,6 +149,9 @@ impl Manifest {
             }
         }
         if m.content.len()>256{return Err("A mod may contain at most 256 content edits".into());}
+        if let Some(k)=m.utility.keys().find(|k|!UTILITY_SWITCHES.iter().any(|(s,_,_)|s==k)){
+            return Err(format!("Unknown utility switch {k}"));
+        }
         for edit in &m.content{edit.validate()?;}
         Ok(m)
     }
@@ -272,6 +324,10 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
 
 /// Called only while creating a fresh local Sandbox. Events and co-op never enter it.
 pub fn apply_new_sandbox(root:&Path,game:&mut crate::game::Game,local:bool){
+    // RustTD6 Utility: its in-game switches, fixed for this game as it starts (local only).
+    game.utility_local=local;
+    game.util_cash=local&&utility_on("infinite_cash");
+    game.util_lives=local&&utility_on("infinite_lives");
     if !local||!game.sandbox{return;}
     let selected=enabled(root);if selected.is_empty(){return;}
     match Catalog::scan(&directory(root)).compile_with(&selected,&overrides(root)){
@@ -289,6 +345,28 @@ mod tests{
     use super::*;
     use serde_json::json;
     fn manifest(id:&str)->serde_json::Value{json!({"api_version":1,"id":id,"name":"Practice","version":"1.0","on_new_sandbox":{"starting_cash":100000}})}
+    #[test]
+    fn infinite_cash_and_lives_top_up_each_step(){
+        let mut g=crate::game::tests_support::game();
+        g.util_cash=true;g.util_lives=true;g.cash=5.0;g.lives=1.0;
+        g.step();
+        assert!(g.cash>=1e8&&g.lives>=999_000.0);
+        let mut plain=crate::game::tests_support::game();plain.cash=5.0;plain.step();
+        assert!(plain.cash<1e8);
+    }
+    #[test]
+    fn utility_mod_ships_with_every_switch_off_and_saved_choices_win(){
+        let m=Manifest::parse(BUNDLED_UTILITY).unwrap();
+        assert_eq!(m.id,"rusttd6-utility");
+        assert_eq!(m.utility.len(),UTILITY_SWITCHES.len());
+        assert!(m.switches(&SwitchOverrides::new()).values().all(|on|!on));
+        let mut saved=SwitchOverrides::new();
+        saved.entry(m.id.clone()).or_default().insert("infinite_powers".into(),true);
+        let on=m.switches(&saved);
+        assert!(on["infinite_powers"]);assert!(!on["infinite_cash"]);
+        let mut bad=manifest("odd");bad["utility"]=json!({"fly":true});
+        assert!(Manifest::parse(bad.to_string().as_bytes()).unwrap_err().contains("Unknown utility switch"));
+    }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){
         for key in ["api","id","negative","fractional","too_large","unknown"]{

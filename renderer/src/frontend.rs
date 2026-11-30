@@ -100,6 +100,8 @@ pub enum FrontAction {
     Jukebox(jukebox::Change),
     Mods(Vec<String>),
     ModSettings(crate::modding::Overrides),
+    /// RustTD6 Utility switch choices (settings' mod_switches).
+    ModSwitches(crate::modding::SwitchOverrides),
     ReturnToPause,
     SelectHero(String),
     SelectSkin { hero: String, skin: String },
@@ -1378,6 +1380,7 @@ impl Hud {
                         }
                     }
                     else if let Some(settings)=menu.mods.as_mut().and_then(|m|m.pending_settings.take()){out=Some(FrontAction::ModSettings(settings));}
+                    else if let Some(switches)=menu.mods.as_mut().and_then(|m|m.pending_switches.take()){out=Some(FrontAction::ModSwitches(switches));}
                     if let Some(change)=menu.jukebox.as_mut().and_then(|j|j.pending.take()){out=Some(FrontAction::Jukebox(change));}
                     if back && menu.dismiss_search() {back=false;}
                     menu.animate();

@@ -142,7 +142,10 @@ pub(crate) fn power_price(cost:i64)->u64{cost.max(0) as u64}
 pub(crate) fn knowledge_price(cost:i64)->u64{cost.max(0) as u64}
 /// Knowledge points to spend: one per rank level gained (the game's), less those spent.
 pub(crate) fn knowledge_points(p:&Profile)->u64{(p.experience/1000).saturating_sub(p.knowledge.len() as u64)}
+/// RustTD6 Utility's Infinite Monkey Money (mods/rusttd6-utility): purchases cost nothing.
+fn free_money()->bool{crate::modding::utility_on("infinite_monkey_money")}
 pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
+    let price=if free_money(){0}else{price};
     if get(root).monkey_money<price{return false;}
     update(root,|p|{p.monkey_money-=price;*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
 }
@@ -150,15 +153,18 @@ pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
 /// when continuesUsed is 0, else Btd6Player.SpendMonkeyMoney(price); continuesUsed += 1.
 /// False (nothing paid) without the Monkey Money.
 pub(crate) fn pay_continue(root:&Path,price:u64)->bool{
-    let p=get(root);let price=if p.continues_used==0{0}else{price};
+    let p=get(root);let price=if p.continues_used==0||free_money()||crate::modding::utility_on("free_continues"){0}else{price};
     if p.monkey_money<price{return false;}
     update(root,|p|{p.monkey_money-=price;p.continues_used+=1;}).is_ok()
 }
 /// Whether the next Continue is the free first one (its popup says so: FirstTimeContinue).
-pub(crate) fn free_continue(root:&Path)->bool{get(root).continues_used==0}
+pub(crate) fn free_continue(root:&Path)->bool{get(root).continues_used==0||free_money()||crate::modding::utility_on("free_continues")}
 pub(crate) fn buy_knowledge(root:&Path,id:&str,price:u64)->bool{
     let p=get(root);
-    if p.knowledge.contains(id)||knowledge_points(&p)==0||p.monkey_money<price{return false;}
+    let price=if free_money(){0}else{price};
+    // (Unlimited Knowledge Points: no point needed; RustTD6 Utility.)
+    let points=crate::modding::utility_on("unlimited_knowledge")||knowledge_points(&p)>0;
+    if p.knowledge.contains(id)||!points||p.monkey_money<price{return false;}
     update(root,|p|{p.monkey_money-=price;p.knowledge.insert(id.to_owned());}).is_ok()
 }
 /// The Monkey Money for a win: the game's for the difficulty and mode (MapInfoManager's 75 / 125 /
@@ -315,7 +321,8 @@ fn preview_of(p:Profile)->Value {
     let level=1+p.experience/1000;
     json!({"schema":1,"localProfile":true,"readOnly":true,"uploadsEnabled":false,
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
-        "profile":{"rank":level,"veteranRank":0,"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,"knowledgePoints":knowledge_points(&p),
+        "profile":{"rank":level,"veteranRank":0,"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
+            "knowledgePoints":if crate::modding::utility_on("unlimited_knowledge"){999}else{knowledge_points(&p)},
             "acquiredKnowledge":p.knowledge,
             "powersData":p.powers.iter().map(|(id,n)|(id.clone(),json!({"quantity":n,"isNew":false}))).collect::<serde_json::Map<_,_>>(),
             "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":p.highest_round,

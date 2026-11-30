@@ -24,6 +24,9 @@ __pycache__/
 !/mods/practice-start/
 /mods/practice-start/*
 !/mods/practice-start/mod.json
+!/mods/rusttd6-utility/
+/mods/rusttd6-utility/*
+!/mods/rusttd6-utility/mod.json
 
 # The jukebox's player music folder (renderer/src/jukebox.rs).
 /Custom Music/

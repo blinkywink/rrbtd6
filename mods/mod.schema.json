@@ -514,6 +514,31 @@
           }
         ]
       }
+    },
+    "utility": {
+      "type": "object",
+      "description": "Utility switches the mod offers, with their defaults (turned on or off in the Mods screen). Local single-player only.",
+      "additionalProperties": false,
+      "properties": {
+        "infinite_monkey_money": {
+          "type": "boolean"
+        },
+        "infinite_powers": {
+          "type": "boolean"
+        },
+        "unlimited_knowledge": {
+          "type": "boolean"
+        },
+        "free_continues": {
+          "type": "boolean"
+        },
+        "infinite_cash": {
+          "type": "boolean"
+        },
+        "infinite_lives": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

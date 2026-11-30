@@ -784,6 +784,10 @@ async fn game_main() {
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
+    // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and
+    // again whenever the Mods screen changes them.
+    modding::install_bundled(&root);
+    modding::refresh_utility(&root);
     uitree::set_loc(menus::load_loc(&root.join("text").join("English.xml")));
     render3d::init_compressed_textures();
     mark("json");
@@ -1955,8 +1959,9 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     save_settings(&root, v);
                 }
-                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
+                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
+                Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);}
                 Some(frontend::FrontAction::Jukebox(change))=>{
                     save_setting(&root,"jukebox",serde_json::json!(change.tracks.iter().map(|(id,_)|id).collect::<Vec<_>>()));
                     audio.set_jukebox(&change);
@@ -2425,7 +2430,7 @@ const VINE_END_FRAMES: i32 = 23;
                 front.coop_input(rrbtd6_coop::Action::Power { id: id.clone(), at: mouse_world });
                 power_pick = None;
             } else if behaviors.is_some_and(|b| game.queue_power(&id, &b, mouse_world)) {
-                if !game.sandbox {
+                if !game.sandbox && !modding::utility_on("infinite_powers") {
                     let _ = local_profile::update(&root, |p| {
                         if let Some(n) = p.powers.get_mut(&id) {
                             *n = n.saturating_sub(1);

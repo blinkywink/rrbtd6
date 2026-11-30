@@ -183,10 +183,12 @@ impl Hud {
         // CHIMPS ("Clicks"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
         // no round runs.
         let mode_off = game.mode_name == "Clicks";
+        // RustTD6 Utility's Infinite Powers (single player): every Power, "∞" as in sandbox.
+        let infinite = game.sandbox || (game.utility_local && crate::modding::utility_on("infinite_powers"));
         for (i, item) in menu.items.iter().enumerate() {
             let b = format!("{SORTER}/Power{i}");
             // SkuSettings.CanShowPower, as the Powers screen (menu_pages.rs bind_powers).
-            let count = held.get(&item.id).copied().unwrap_or(0);
+            let count = if infinite && !game.sandbox { u64::MAX } else { held.get(&item.id).copied().unwrap_or(0) };
             let show = item.cost > 0 || !item.store || count > 0;
             n.set_active(&b, show);
             if !show {
@@ -196,7 +198,7 @@ impl Hud {
             // is one ("∞" in sandbox); the icon white when it can be used, else lockedColor.
             // HYPOTHESIS P-SANDBOXCOUNT: the sandbox count is the profile's too.
             n.set_active(&format!("{b}/Button/PowerCountIcon"), count > 0);
-            n.set_text(&format!("{b}/Button/PowerCountIcon/Text"), &if game.sandbox { "∞".to_owned() } else { n0(count) });
+            n.set_text(&format!("{b}/Button/PowerCountIcon/Text"), &if infinite { "∞".to_owned() } else { n0(count) });
             let usable = count > 0 && !mode_off && (item.between_rounds || game.round_active);
             n.set_img_color(&format!("{b}/Button/Icon"), if usable { WHITE } else { LOCKED });
             // BasePowersMenu.Select: the picked Power's selectedHighlight. Only Powers the clone

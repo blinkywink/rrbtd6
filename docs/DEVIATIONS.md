@@ -479,6 +479,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   as the game's MainMenuUI does.
 - Every player starts with 5,000 Monkey Money (a profile made before this gets it once). It isn't
   counted in Lifetime Monkey Money.
+- The client comes with a **RustTD6 Utility** mod (Mods screen) whose switches, all off by default,
+  give infinite Monkey Money, infinite Powers, unlimited Knowledge points, free Continues, and
+  infinite cash or lives in single-player games (never in co-op or official events).
 - Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
   for real money) and on Monkey Knowledge's Monkey Money prices. Each rank level gives a knowledge
   point, as in the game. Bought Powers can't be used in a game yet, and Knowledge doesn't change

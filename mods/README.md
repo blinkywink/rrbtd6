@@ -32,6 +32,18 @@ Text metadata has no control characters. Limit: 64 KiB per file, 256 operations 
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
 
+## Utility switches
+
+`utility` is an optional object of on/off switches the mod offers, with their defaults, e.g.
+`"utility": {"infinite_powers": false}`. The Mods screen shows each as an ON / OFF button; choices
+are saved locally (settings' `mod_switches`) and apply while the mod is enabled. Known switches:
+`infinite_monkey_money` (Powers, Continues and Knowledge cost nothing), `infinite_powers` (every
+Power usable, none used up), `unlimited_knowledge` (Knowledge without points), `free_continues`,
+`infinite_cash` and `infinite_lives` (single-player games). They never apply in co-op rooms or
+official events; game switches take effect from the next new or restarted game. The client ships
+the **RustTD6 Utility** mod (`mods/rusttd6-utility`) with all six, off by default; it is written
+into the Mods folder on startup when missing and never overwrites an edited copy.
+
 ## Content operations
 
 Operations run in written order; enabled manifests compile in sorted ID order.
