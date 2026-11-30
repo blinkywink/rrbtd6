@@ -6194,8 +6194,11 @@ macro_rules! collide_pass {
             }
             // HYPOTHESIS P-SCALEDMG: ScaleDamageWithTimeModel multiplies the damage by
             // min(maxDamage, baseDamage + scalePerSecond x seconds flown) / baseDamage.
-            if let Some([base, per, max]) = pr.spec.scale_damage.filter(|s| s[0] > 0.0) {
-                dmg *= (base + per * pr.age / FPS).dmin(max) / base;
+            let scale_after = !env_flag!("RRBTD6_NO_SCALEDMGLATE");
+            if !scale_after {
+                if let Some([base, per, max]) = pr.spec.scale_damage.filter(|s| s[0] > 0.0) {
+                    dmg *= (base + per * pr.age / FPS).dmin(max) / base;
+                }
             }
             if pr.spec.damage > 0.0 {
                 dmg += b.bonus_damage();
@@ -6208,6 +6211,15 @@ macro_rules! collide_pass {
                     if tag_match(&d.tags, m) {
                         dmg = dmg * m.mult + m.add;
                     }
+                }
+            }
+            // ScaleDamageWithTime.GetDamageMultiplier (VERIFIED-DISASM @0x180cd98c0): base + (Simulation.time -
+            // the time it was made + 1) x scalePerSecond / 60, at most the max, on the whole damage after the
+            // tag modifiers (recordings mermonkey_040_mk rt 623: (8 + 8) x 1.2125, a MOAB 180 -> 161;
+            // mermonkey_050_mk rt 607: (15 + 15) x 1.2625 -> 142).
+            if scale_after {
+                if let Some([base, per, max]) = pr.spec.scale_damage.filter(|s| s[0] > 0.0) {
+                    dmg *= (base + per * (pr.age + 1.0) / FPS).dmin(max) / base;
                 }
             }
             // DamageModifierForCashAmount: per stackId the last whose cashThreshold is met, after the
@@ -12897,7 +12909,11 @@ impl Game {
             // x force over them, along the normalised sum of (here - them), / their count.
             let range = h.otherHeliRepulsionRange;
             let (mut sum, mut total, mut n) = ([0.0f32; 2], 0.0f32, 0u32);
-            let near = self.towers[t].air.as_ref().unwrap().hm_near.clone();
+            // HYPOTHESIS P-RETREATQUIET: a ComancheDefence mini on its Retreat (flying back to where
+            // it was made, `comanche_out`) takes no repulsion from the others (recordings
+            // lives/helipilot_004_mk rt 2483, mk_maptowers/map_rake_heli_204_mk rt 2253: the
+            // retreating minis' velocities lack exactly the push from the Heli). RRBTD6_NO_RETREATQUIET.
+            let near = if !env_flag!("RRBTD6_NO_RETREATQUIET") && self.comanche_out.contains(&self.towers[t].id) { Vec::new() } else { self.towers[t].air.as_ref().unwrap().hm_near.clone() };
             // (In heliPositionsInRepulseRange's order, as they entered: the float sums depend on it;
             // recording etienne_l10_r40 rt 973, drone 481's velocity 1 ulp off in tower order.)
             let order: Vec<(Option<usize>, [f32; 2])> = near
@@ -22956,6 +22972,11 @@ impl Game {
                 }
             }
             if absorbed.contains(&self.towers[t].id) {
+                continue;
+            }
+            // (P-RETREATQUIET: nor does it attack: recording helipilot_004_mk rt 2492, no shots from
+            // the minis on their way out.)
+            if !env_flag!("RRBTD6_NO_RETREATQUIET") && self.comanche_out.contains(&self.towers[t].id) {
                 continue;
             }
             // (A tower a Paragon purchase sacrificed doesn't process in its last frame, only its

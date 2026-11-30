@@ -3403,7 +3403,9 @@ seek / closest, which skip carried bloons anyway.)
   clone's tower spot on the gear at 1158 vs ATE (-86.70, 27.32), its in-range segments there, and what remakes the
   points at 1158 (the non-MK recording reshuffles 10 points every 26 frames from rt 26; this one has none before 1070:
   mode Standard vs Clicks, and the factory's MK rate 1.6975).
-- OPEN map_rake_heli_204_mk (mk_maptowers): first diff 2253 (planes). That frame the game's off-map heli 3914
+- FIXED (0.718, HYPOTHESIS P-RETREATQUIET: a ComancheDefence mini on its Retreat takes no repulsion and doesn't
+  attack; full Mac set +2: map_rake_heli_204_mk, lives/helipilot_004_mk, no losses). Was: OPEN
+  map_rake_heli_204_mk (mk_maptowers): first diff 2253 (planes). That frame the game's off-map heli 3914
   (at (200, 43.39), a BallisticMissile attack) is gone, the Comanches 645 / 1658 drop their group offsets (+-15 -> 0)
   and start moving (645: velocity (-5.738, 4.386)). The clone's 645 (DBGHELI index 1) gets repulsion from "near
   [1, 232]" (total 380, sum (0.002, 33.66)), y velocity 7.557: a heli at index 232 the game doesn't have then (made
