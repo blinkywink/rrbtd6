@@ -35315,6 +35315,12 @@ mod tests {
             if env_flag!("RRBTD6_REC_CASH") {
                 eprintln!("DBGAIM CASH {} {}", rt, g.cash);
             }
+            // RRBTD6_REC_FD: the whole sim state's digest each recorded frame (the co-op checksum), to
+            // diff two platforms' runs of one recording and find the first frame they part.
+            if env_flag!("RRBTD6_REC_FD") {
+                let d = g.coop_digest();
+                eprintln!("DBGAIM FD {} {}", rt, d[..8].iter().map(|x| format!("{x:02x}")).collect::<String>());
+            }
             // RRBTD6_REC_TD: each tower's damage dealt and cash earned (the recorder's TD lines).
             if env_flag!("RRBTD6_REC_TD") {
                 for tw in &g.towers {
