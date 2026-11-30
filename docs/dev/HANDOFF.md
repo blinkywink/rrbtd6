@@ -3398,6 +3398,13 @@ seek / closest, which skip carried bloons anyway.)
   [1, 232]" (total 380, sum (0.002, 33.66)), y velocity 7.557: a heli at index 232 the game doesn't have then (made
   or removed a frame apart). Caveat: this run's cursor is active and MOVES (IN lines rt 2-1026, 3293-3336), so the
   user may have touched it; the clone replays IN lines, so it stays comparable.
+  SAME KIND: lives/helipilot_004_mk rt 2483 (cursor active and still at (71.43, 1.48) all run). The Comanches 655 /
+  1029, held at the Heli 420's +-15 group offsets, drop them to 0 and start moving. Their velocities differ from the
+  game's by exactly the clone's repulsion from 420 (DBGHELI HELIR: near [420], sum (0.009, +-15.0), total 216.6; game y
+  -6.238 / +1.022, clone -2.628 / -2.589): in the game 420 is NOT in their heliPositionsInRepulseRange then. Their
+  lists date from their last moves (into formation, 15 from 420). TRIED (Mac copy): symmetric HeliEnter / HeliExit
+  (a heli's move also updates the others' lists): no change here, rake_heli worse from rt 599. Next: what the game's
+  list holds for a heli that sat in a group offset (cleared while grouped? range 15 exactly?).
 - FIXED (0.716, HYPOTHESIS P-PSIENDHOLD: the bloon stays put the frame its hold ends, one frame only, so the queued
   OnDestroy damage lands first; full Mac set +1, no losses) map_protecttheyacht_psi_l10_r40 (cash 5 short from 2056). A Pink (game 1844,
   clone 257) held by Psi at dist 473.6, at the exit, health 1. Its hold ends in frame 2056 in both. In the game

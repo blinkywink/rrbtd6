@@ -1,0 +1,21 @@
+{
+ "map": "Tutorial",
+ "difficulty": "Hard",
+ "mode": "Clicks",
+ "quit": true,
+ "cash": 10000000,
+ "seed": 699336078,
+ "frames": 3100,
+ "name": "etienne_l18_r80_sr",
+ "round": 80,
+ "towers": [
+  {
+   "id": "Etienne",
+   "x": -112.815414,
+   "y": -30.9,
+   "level": 18
+  }
+ ],
+ "ability": 400,
+ "canhitmoab": true
+}
