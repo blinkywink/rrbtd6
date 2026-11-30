@@ -696,9 +696,21 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
         if ticket.as_ref().is_some_and(|t|t.slot as usize==s){continue;}
         if let Ok(endpoint)=e.parse(){if !candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}}
     }
-    let mut opened=Err(String::new());
-    for c in &candidates{
-        match open(endpoint,c,&hello,if candidates.len()>1{8}else{25}).await{Ok(v)=>{opened=Ok((c.clone(),v));break;},Err(e)=>opened=Err(e)}
+    // Never ourselves: a host back after a crash has its old identity (Ticket::secret), and its
+    // ticket's invite is that identity; the room is now with whoever took over.
+    candidates.retain(|c|c.endpoint!=endpoint.id());
+    let mut opened=Err("Could not reach this room. The invite may have expired.".to_owned());
+    // Only a hosting player accepts connections, and after the host is gone the takeover takes a
+    // while: a rejoin with several possible hosts goes round them until one answers (a minute).
+    let deadline=tokio::time::Instant::now()+Duration::from_secs(if ticket.is_some()&&candidates.len()>1{60}else{0});
+    'rounds: loop{
+        for c in &candidates{
+            // (Short tries while going round: a player not hosting never answers, and the new host
+            // is up a few seconds after the old one went.)
+            match open(endpoint,c,&hello,if candidates.len()>1{4}else{25}).await{Ok(v)=>{opened=Ok((c.clone(),v));break 'rounds;},Err(e)=>opened=Err(e)}
+        }
+        if tokio::time::Instant::now()>=deadline{break;}
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let (invite,(conn,send,mut recv,welcome))=opened?;
     let host=hosts.iter().position(|e|*e==invite.endpoint.to_string()).unwrap_or(0) as u8;
