@@ -809,6 +809,12 @@ TOWERS.md has the longer per-tower notes.
 - paragon_probe/sniper_paragon_r40 and _pool rt 2952 (60 position frames, older): projectile 5517 (pierce 10, z 20, D
   (-0.888, -0.460), PT -1) sits 60 frames at (-145.79, -75.58), where Shrapnel 5138 was destroyed (X destroy, no
   hit, not an expire) at 2951; these probes have no PO lines, so its maker is unknown. The clone has nothing there.
+- (2026-11-29) HYPOTHESIS P-CELLCIRCLE: CreateProjectileOnInterval's carried bloons (BloonGrid query) come only from
+  cells whose centre is within range + half a cell diagonal (7.07) of the point: mk_up/druid_400_mk rt 2673, carried
+  Black 2969 in cell (7, 14), centre 51.96 from the Ball Lightning, isn't zapped at range 43 (its cell's nearest
+  corner 44.97); druid_502_strong rt 1903, cell (6, 14) at 49.3 (nearest corner 43.11) is taken. druid_400_mk
+  831 -> 320 bloon frames (first 2674 -> 3040), nothing else changes. RRBTD6_NO_CELLCIRCLE. (A plain cell-square
+  vs circle test breaks druid_502_strong; the real rule may be another, both fit this.)
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's

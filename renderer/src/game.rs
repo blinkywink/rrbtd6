@@ -31534,7 +31534,17 @@ impl Game {
             // in a cell inside it taken at range 43.)
             let (lo, hi) = (grid_cell([pos[0] - range, pos[1] + range]), grid_cell([pos[0] + range, pos[1] - range]));
             let c = grid_cell(self.bloons[i].pos);
-            c.0 >= lo.0 && c.0 <= hi.0 && c.1 >= lo.1 && c.1 <= hi.1
+            // HYPOTHESIS P-CELLCIRCLE: only cells whose centre is within range + half a cell's diagonal of
+            // the point (recordings mk_up/druid_400_mk rt 2673: carried Black 2969's cell (7, 14), centre
+            // 51.96 from the Ball Lightning, left at range 43; druid_502_strong rt 1903: cell (6, 14) at 49.3
+            // taken). RRBTD6_NO_CELLCIRCLE.
+            let in_circle = env_flag!("RRBTD6_NO_CELLCIRCLE") || {
+                let (cx, cy) = (c.0 as f32 * GAME_GRID_CELL - 202.0 + GAME_GRID_CELL * 0.5, c.1 as f32 * GAME_GRID_CELL - 168.0 + GAME_GRID_CELL * 0.5);
+                let (dx, dy) = (cx - pos[0], cy + pos[1]);
+                let lim = range + GAME_GRID_CELL * 0.5 * std::f32::consts::SQRT_2;
+                dx * dx + dy * dy <= lim * lim
+            };
+            in_circle && c.0 >= lo.0 && c.0 <= hi.0 && c.1 >= lo.1 && c.1 <= hi.1
         }).collect();
         if self.has_grid_rank {
             // HYPOTHESIS P-OFFCELL: within a cell, the later-filed first (recording druid_502_strong
