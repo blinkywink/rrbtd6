@@ -3483,6 +3483,10 @@ seek / closest, which skip carried bloons anyway.)
   0.73 a frame, 6234 entering that cell more recently. So it is the bucket's insertion / removal order for carried
   bloons (CollisionGrid add / remove as a bloon changes cell). Next: the game's bucket list update rule (append vs
   insert, swap-remove on leaving), e.g. from a BF-style probe of the bucket lists, or the CollisionGrid decomp.
+  (later) The clone refills the grid every frame (CollisionGrid.Fill) in the bloon factory's list order (`obj`), so a
+  cell's order IS the factory order: the game has 6234's object before 4776's (a pooled slot reused), the clone not.
+  That's the Factory<Bloon> pool family (RRBTD6_BFLOG vs BF lines); this recording has no BF lines, so a re-record
+  with BF on (or a factory probe) would show where the objects' slots part.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
