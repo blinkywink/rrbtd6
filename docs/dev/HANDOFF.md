@@ -889,6 +889,12 @@ TOWERS.md has the longer per-tower notes.
   rt 0-11) gives it as min + (max - min) x d1, d2 x 360 (8 / 40, either sign, lin or sqrt). So the spawner's point
   isn't RandomPositionBasic on two fresh draws here: look at the Engineer 2-0-4 spawner model (its
   RandomPosition / track-point mode) and compare with what the clone throws at rt 1.
+  (2026-11-30) It is RandomPosition (decomp RandomPosition/: CalculatePossibleOffsets, UpdateValidPositions,
+  CheckPositions, GetTargets), not Basic: a precomputed offset grid, filtered by what is placeable, taken from the
+  32-shuffle (`r 0..k 32` at rt 1, random_pos_init / random_pos_target). So on this crowded board the valid set
+  differs (another tower's footprint, the Paragon's, the forced Adora's no-area, the track): print the clone's
+  valid offsets and the pick at rt 1 against the game's (-82.41, 0.58). long_imp_r81 (Impoppable 81-98, 736 MB)
+  starts with the same rt-1 difference (first bloon diff 547).
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
