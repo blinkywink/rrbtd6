@@ -77,7 +77,14 @@ fn a_long_three_player_match_never_diverges(){
     // Every frame as sent, for the rejoining player's catch-up.
     let mut history:Vec<Vec<u8>>=Vec::new();
     let mut rejoined:Option<(Game,Replica)>=None;
-    let (mut ga,mut gb)=(tests_support::game(),tests_support::game());
+    // RRBTD6_COOP_SOAK_MK=1: every Monkey Knowledge item on (game_mk_all.json, as a co-op match
+    // with everyone's knowledge), so the knowledge paths get the same check.
+    let soak_game=||if std::env::var("RRBTD6_COOP_SOAK_MK").is_ok_and(|v|v=="1"){
+        let p=concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game_mk_all.json");
+        let d:crate::data::GameData=serde_json::from_str(&std::fs::read_to_string(p).expect("game_mk_all.json")).unwrap();
+        let mut g=Game::new(d);g.cash=1e9;g
+    }else{tests_support::game()};
+    let (mut ga,mut gb)=(soak_game(),soak_game());
     // (As a match does: everyone takes the room's seed, main.rs `game.freeplay_seed=config.seed`.)
     ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
     let (mut ra,mut rb)=(Replica::new(all_slots.clone()).unwrap(),Replica::new(all_slots.clone()).unwrap());
@@ -137,7 +144,7 @@ fn a_long_three_player_match_never_diverges(){
         history.push(serde_json::to_vec(&host).unwrap());
         if number==frames/2{
             // A rejoin: a new game and Replica replay the whole match so far from the wire frames.
-            let mut gc=tests_support::game();gc.freeplay_seed=1234567;
+            let mut gc=soak_game();gc.freeplay_seed=1234567;
             let mut rc=Replica::new(all_slots.clone()).unwrap();rc.prepare(&mut gc).unwrap();
             for bytes in &history{let f:Frame=serde_json::from_slice(bytes).unwrap();rc.apply(&mut gc,&f).unwrap();gc.pops.clear();gc.sfx.clear();gc.tracers.clear();gc.bursts.clear();gc.cash_pops.clear();}
             assert_eq!(rc.digest(&gc),ra.digest(&ga),"the rejoining replay differs at frame {number}");
