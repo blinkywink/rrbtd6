@@ -484,8 +484,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   infinite cash or lives in single-player games (never in co-op or official events).
 - Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
   for real money) and on Monkey Knowledge's Monkey Money prices. Each rank level gives a knowledge
-  point, as in the game. Bought Powers can't be used in a game yet, and Knowledge doesn't change
-  anything in game yet.
+  point, as in the game. Bought Powers are used from the in-game Powers menu, and learned
+  Knowledge applies in single-player games (not CHIMPS), as in the game. Towers and upgrades are all
+  unlocked; Monkey Knowledge is learned item by item.
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
   the support popup (only the real-money shop's packs did).
 - Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,
