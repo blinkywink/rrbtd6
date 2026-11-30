@@ -10064,6 +10064,7 @@ impl Game {
             }
             self.projectiles[p].seek = keep;
         }
+        if std::env::var_os("DBGAD").is_some() && (59..=62).contains(&self.round_clock) { eprintln!("DBGAD rt {} uid {} seek {:?} keep {:?} leaked {:?} pos {:?} alive {:?}", self.round_clock, self.projectiles[p].uid, self.projectiles[p].seek, keep, leaked_q, self.projectiles[p].pos, self.projectiles[p].seek.map(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.bloons[j].hp, self.bloons[j].pos)))); }
         let (_, _, _, last) = self.projectiles[p].adora.unwrap();
         if let Some(delay) = sp.after_delay {
             // TrackTargetAfterDelay.Process (VERIFIED-DECOMP @0x180cf02c0): once delayFrames have
@@ -34832,6 +34833,10 @@ mod tests {
         // "CM owner availableMana ...": Corvus's mana each frame.
         let mut manas: Vec<Option<i32>> = Vec::new();
         let mut first_mana: Option<(i64, i32, i32)> = None;
+        // Per frame, all checked exactly: the F line's cash and lives (lives from 2026-11-30's
+        // recorder), the bloons' (type, distance, health) and the projectiles' (x, y, pierce).
+        #[allow(clippy::type_complexity)]
+        let mut stats: Vec<(Option<f64>, Option<f64>, Vec<(String, u32, i64)>, Vec<(u32, u32, u32)>)> = Vec::new();
         // Each tower id's first W line: (frame index, its position), for UsePresetTarget below.
         let mut first_w: Vec<(u64, usize, [f32; 2])> = Vec::new();
         // Per frame: Path.bloonsList as (type, distance), when recorded.
@@ -34905,17 +34910,26 @@ mod tests {
                     lists.push(None);
                     cursors.push(None);
                     manas.push(None);
+                    stats.push((f.get(4).and_then(|c| c.parse().ok()), f.get(5).and_then(|c| c.parse().ok()), Vec::new(), Vec::new()));
                     ids.clear();
                 }
                 Some("B") if !frames.is_empty() => {
                     frames.last_mut().unwrap().1.push((f[2].into(), f[3].parse().unwrap()));
                     ids.insert(f[1].parse().unwrap(), (f[2].to_string(), f[3].parse::<f32>().unwrap().to_bits()));
                     places.last_mut().unwrap().push((0, bits(f[4].parse().unwrap()), bits(f[5].parse().unwrap())));
+                    if let Some(h) = f.get(6).and_then(|h| h.parse::<i64>().ok()) {
+                        stats.last_mut().unwrap().2.push((f[2].into(), f[3].parse::<f32>().unwrap().to_bits(), h));
+                    }
                 }
                 Some("L") if !frames.is_empty() && f[1] == "0" => {
                     *lists.last_mut().unwrap() = Some(f[2..].iter().filter_map(|x| ids.get(&x.parse::<u64>().unwrap()).cloned()).collect());
                 }
-                Some("P") if !frames.is_empty() => places.last_mut().unwrap().push((1, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap()))),
+                Some("P") if !frames.is_empty() => {
+                    places.last_mut().unwrap().push((1, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
+                    if let Some(pi) = f.get(4).and_then(|x| x.parse::<f32>().ok()) {
+                        stats.last_mut().unwrap().3.push((bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap()), pi.to_bits()));
+                    }
+                }
                 Some("PM") if !frames.is_empty() => {
                     has_pm = true;
                     places.last_mut().unwrap().push((2, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
@@ -35116,6 +35130,7 @@ mod tests {
         let mut idled = false;
         let (mut lists_diff, mut first_list): (usize, Option<(i64, Vec<(String, f32)>, Vec<(String, f32)>)>) = (0, None);
         let (mut places_diff, mut first_place): (usize, Option<(i64, Vec<(u8, u32, u32)>, Vec<(u8, u32, u32)>)>) = (0, None);
+        let (mut state_diff, mut first_state): (usize, Option<(i64, String)>) = (0, None);
         for (fi, (rt, bloons, weapons)) in frames.iter().enumerate() {
             for &(k, at) in &late {
                 if at == fi {
@@ -35325,7 +35340,8 @@ mod tests {
             let mut fc: Vec<(String, u32)> = g.bloons.iter().map(|b| (g.names[b.kind].clone(), b.dist.to_bits())).collect();
             fg.sort();
             fc.sort();
-            if fg != fc {
+            let same_bloons = fg == fc;
+            if !same_bloons {
                 frames_diff += 1;
                 if std::env::var("RRBTD6_REC_ALLDIFF").is_ok() {
                     let og: Vec<_> = fg.iter().filter(|x| !fc.contains(x)).map(|(k, d)| (k.clone(), f32::from_bits(*d))).collect();
@@ -35334,6 +35350,44 @@ mod tests {
                 }
                 if first_diff.is_none() {
                     first_diff = Some((*rt, fg, fc));
+                }
+            }
+            // Cash, lives, health and pierce (a bloon's health only where the bloons themselves
+            // agree: a set that differs is the bloon count above).
+            {
+                let st = &stats[fi];
+                let mut why: Vec<String> = Vec::new();
+                if let Some(c) = st.0.filter(|c| *c != g.cash) {
+                    why.push(format!("cash game {c} clone {}", g.cash));
+                }
+                if let Some(l) = st.1.filter(|l| *l != g.lives) {
+                    why.push(format!("lives game {l} clone {}", g.lives));
+                }
+                if same_bloons && !st.2.is_empty() {
+                    let mut hg = st.2.clone();
+                    let mut hc: Vec<(String, u32, i64)> = g.bloons.iter().map(|b| (g.names[b.kind].clone(), b.dist.to_bits(), b.hp as i64)).collect();
+                    hg.sort();
+                    hc.sort();
+                    if hg != hc {
+                        let one = hg.iter().zip(&hc).find(|(a, b)| a != b);
+                        why.push(format!("health {:?}", one.map(|(a, b)| (a.0.clone(), f32::from_bits(a.1), a.2, b.2))));
+                    }
+                }
+                for &(x, y, pi) in &st.3 {
+                    let at: Vec<u32> = g.projectiles.iter().filter(|p| bits(p.pos[0]) == x && bits(-p.pos[1]) == y).map(|p| p.pierce.to_bits()).collect();
+                    if !at.is_empty() && !at.contains(&pi) {
+                        why.push(format!("pierce at ({}, {}) game {} clone {:?}", f32::from_bits(x), f32::from_bits(y), f32::from_bits(pi), at.iter().map(|b| f32::from_bits(*b)).collect::<Vec<_>>()));
+                        break;
+                    }
+                }
+                if !why.is_empty() {
+                    state_diff += 1;
+                    if std::env::var("RRBTD6_REC_ALLDIFF").is_ok() {
+                        eprintln!("  statediff rt {rt}: {}", why.join("; "));
+                    }
+                    if first_state.is_none() {
+                        first_state = Some((*rt, why.join("; ")));
+                    }
                 }
             }
             if g.sim_elapsed as i64 != times[fi] && time_off.is_none() {
@@ -35420,13 +35474,16 @@ mod tests {
                 throw_report.push(format!("tower {} weapon {}: {} vs {} throws, #{i} game {:?} clone {:?}", k.0, k.1, a.len(), b.len(), a.get(i), b.get(i)));
             }
         }
-        let ok = frames_diff == 0 && throws_ok && places_diff == 0 && lists_diff == 0;
+        let ok = frames_diff == 0 && throws_ok && places_diff == 0 && lists_diff == 0 && state_diff == 0 && time_off.is_none();
         eprintln!(
-            "{} {name}: {} frames, bloon frames differing {frames_diff}, position frames differing {places_diff}, list order frames differing {lists_diff}, weapons {}",
+            "{} {name}: {} frames, bloon frames differing {frames_diff}, position frames differing {places_diff}, list order frames differing {lists_diff}, weapons {}, state frames differing {state_diff}",
             if ok { "MATCH" } else { "DIFF " },
             frames.len(),
             if throws_ok { "same".to_string() } else { throw_report.join("; ") }
         );
+        if let Some((rt, why)) = &first_state {
+            eprintln!("    first state difference (cash / lives / health / pierce) at roundTime {rt}: {why}");
+        }
         if let Some((rt, a, b)) = &first_diff {
             let only_game: Vec<_> = a.iter().filter(|x| !b.contains(x)).map(|(t, d)| (t, f32::from_bits(*d))).collect();
             let only_clone: Vec<_> = b.iter().filter(|x| !a.contains(x)).map(|(t, d)| (t, f32::from_bits(*d))).collect();
