@@ -4834,6 +4834,9 @@ pub struct Game {
     in_step: bool,
     /// Set while towers_phase runs one attack put off to its place in the process list.
     deferred_attack: Option<usize>,
+    /// P-EFFECTPOOL: CreateEffectProjectileAfterTime moves whose Target's pooled bloon wasn't there
+    /// yet in the clone's pass (made later in it; the game's collisions run before every Process).
+    effect_late: Vec<u64>,
     /// The born stamp of each exhaust entry the collision pass's retire_projectile made, in order.
     retire_born: Vec<u64>,
     /// P-EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass, with their projectile's
@@ -5687,7 +5690,12 @@ macro_rules! collide_pass {
                         if let (Some(f), Some(c)) = (pr.spec.effect_after_target, pr.target_cache) {
                             if pr.born / 4 + f as u64 == $s.sim_elapsed {
                                 pr.effect_back = Some(pr.pos);
-                                pr.pos = pr.target_obj.and_then(|o| $s.bloons.iter().find(|b| b.obj == o)).map_or(c, |b| [b.pos[0] + pr.inst_off[0], b.pos[1] + pr.inst_off[1]]);
+                                let holder = pr.target_obj.and_then(|o| $s.bloons.iter().find(|b| b.obj == o));
+                                pr.pos = holder.map_or(c, |b| [b.pos[0] + pr.inst_off[0], b.pos[1] + pr.inst_off[1]]);
+                                if holder.is_none() && $only.is_none() {
+                                    let uid = pr.uid;
+                                    $s.effect_late.push(uid);
+                                }
                             }
                         }
                     }
@@ -7984,6 +7992,7 @@ impl Game {
             phase: 0,
             in_step: false,
             deferred_attack: None,
+            effect_late: Vec::new(),
             retire_born: Vec::new(),
             expire_queue: Vec::new(),
             instant_out: Default::default(),
@@ -33154,6 +33163,21 @@ impl Game {
         self.retire_born.clear();
         collide_pass!(None::<&[u64]>, self, p, kids, exhausted, subs, contacts, cand, sim_now);
         let retire_born = std::mem::take(&mut self.retire_born);
+        // HYPOTHESIS P-EFFECTPOOL: GetPositionOfTarget reads the Target's pooled Bloon object, which a
+        // bloon made in this frame's collisions may already hold again (recording mk_t5/monkeysub_050_mk
+        // rt 2205: Pre-emptive Strike missile 3328, its target 3302 long gone, sits on White 3358, made
+        // that frame by a dart's pop in the object 3302 had). RRBTD6_NO_EFFECTPOOL.
+        for uid in std::mem::take(&mut self.effect_late) {
+            if env_flag!("RRBTD6_NO_EFFECTPOOL") {
+                break;
+            }
+            let Some(k) = self.projectiles.iter().position(|q| q.uid == uid) else { continue };
+            let Some(o) = self.projectiles[k].target_obj else { continue };
+            if let Some(b) = self.bloons.iter().find(|b| b.obj == o) {
+                let off = self.projectiles[k].inst_off;
+                self.projectiles[k].pos = [b.pos[0] + off[0], b.pos[1] + off[1]];
+            }
+        }
         self.proj_cursor = usize::MAX;
         self.grid_on = false;
         self.grid_cand = cand;

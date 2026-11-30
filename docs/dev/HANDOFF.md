@@ -3557,7 +3557,7 @@ seek / closest, which skip carried bloons anyway.)
   fires); the clone runs the towers phase, then projectile expiry. Also the game's blast first touches 8349 for no
   damage (3508 block) and kills it the next frame. Fix needs the fuse's expire placed in creation order relative to the
   tower that fires (as drones / process_bloons_before do).
-- OPEN mk_t5/monkeysub_050_mk (1 position frame, nothing else): stationary Projectile 3328 (pierce 1, z 11.2 / 20)
+- FIXED 0.724 (P-EFFECTPOOL, RRBTD6_NO_EFFECTPOOL: the CreateEffectProjectileAfterTime move whose Target object has no holder yet is redone after the collision pass, where White 3358 holds 3302's pooled object; no other change) mk_t5/monkeysub_050_mk (1 position frame, nothing else): stationary Projectile 3328 (pierce 1, z 11.2 / 20)
   takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
   The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
   moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
