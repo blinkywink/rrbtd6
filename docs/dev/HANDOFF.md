@@ -3403,7 +3403,14 @@ seek / closest, which skip carried bloons anyway.)
   565 and 9711 in frame 3087 in the game (565 first). The clone hits 9711 (clone 17) at 3086, from (-42.10, 54.40)
   against its pre-move spot (-31.45, 74.1), 22.3 away, then 565 at 3087. So the clone's Bfb circles reach about 3
   further that frame. Suspect the shared CollisionGroupData offset (mrot / kind_rot): 565 is on the corner (y -72.9,
-  turning), 9711 / 9720 straight on y -74.1. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
+  turning), 9711 / 9720 straight on y -74.1. CONFIRMED (DBGKR, Mac copy): the Zomg 565 pops during 3085 into 565 +
+  9702 / 9711 / 9720; at 3085 only 565 (turning) moves and writes kind_rot (291.72); the three children are `fresh`
+  (no move, no SetRotation) until 3086, so the 3086 collision uses 291.72 and reaches 9711 early. TRIED: a MOAB-class
+  pop child writing kind_rot (its path rot, cseq) as it is made (P-POPROT, all children or only n > 0): etienne_l18
+  MATCH, but brickell_l16-l20, churchill_l20, quincy_l19, ace_205 / super_250_village_r102 lose one Bfb-hit frame
+  (brickell_l16 rt 3439: a Bfb at 682 in the clone, 700 in the game). So children do set the family offsets
+  sometimes; next: where in the frame each pop happens (collision pass before the moves, or towers after) and
+  whether a child's SetRotation takes the parent's rotation or the path's. Other open etienne_l11 (rt 2264) / l15 (1380) / l19 (1975) are drone
   (plane) / projectile spot drifts, the known pet movement family.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
