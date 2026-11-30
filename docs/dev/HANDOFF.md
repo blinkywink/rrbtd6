@@ -3487,6 +3487,13 @@ seek / closest, which skip carried bloons anyway.)
   cell's order IS the factory order: the game has 6234's object before 4776's (a pooled slot reused), the clone not.
   That's the Factory<Bloon> pool family (RRBTD6_BFLOG vs BF lines); this recording has no BF lines, so a re-record
   with BF on (or a factory probe) would show where the objects' slots part.
+  (probe) pending/probe_bf/helipilot_040_mk_bf (same cursor (71.43, 1.48), BF lines, same rt-3204 DIFF): the game's
+  Factory<Bloon> list at 3203 has 4776 at index 2 and 6234 at 18, the clone's (RRBTD6_BFLOG) 79 at 2 and 354 at 18:
+  the SAME order, so not the pool. Then the cell: the clone files 4776 by cell_pos 28.22 (its 3202 spot) in 6234's
+  cell; a filing by the 3203 spot (27.29) would put 4776 in the next cell out and 6234 first (the game's pick).
+  TRIED: wind-carried bloons filed by their current spot (b.pos): much worse (heli 27 -> 23, druid 34 -> 32). So the
+  cell boundary near x 28 and these two bloons' filing spots are the open question (grid_cell's offset? the wind
+  move's phase for these two?).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
