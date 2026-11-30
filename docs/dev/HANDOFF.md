@@ -1002,6 +1002,8 @@ TOWERS.md has the longer per-tower notes.
   (about -22.9); both lie right of the drone at -28.9. Since the switch comes exactly when 8696's lagging segment
   differs from its current one, test: Close's GetTargets misses a bloon whose seg_dist and prev_dist segments differ
   that frame (moving between the bracket lists), so 8687 is the nearest; Last keeps it (the 2026-11-25 entry).
+  TRIED (Mac-only, not committed): skipping such a bloon in a drone's Close (full_filter): first diff 1308 -> 130
+  (another pet, plane at -142.2), so not as a blanket rule.
 
 ### OPEN corvus_l01_r20 / l02 (2026-11-29): the Spirit across Corvus's level-up
 - Corvus reaches level 2 at the round start of 1203 (DBGXP). The game removes Spirit projectile 472
