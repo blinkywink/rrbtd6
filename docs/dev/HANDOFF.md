@@ -3377,6 +3377,14 @@ seek / closest, which skip carried bloons anyway.)
   [1, 232]" (total 380, sum (0.002, 33.66)), y velocity 7.557: a heli at index 232 the game doesn't have then (made
   or removed a frame apart). Caveat: this run's cursor is active and MOVES (IN lines rt 2-1026, 3293-3336), so the
   user may have touched it; the clone replays IN lines, so it stays comparable.
+- OPEN map_protecttheyacht_psi_l10_r40 (hero_maps2, state-only: cash 5 short from rt 2056 on). A Pink (game 1844,
+  clone 257) held by Psi at dist 473.6, at the exit, health 1. Its hold ends in frame 2056 in both. In the game
+  PsiBloonBehavior.OnDestroy's Bloon.Damage pops it (HB 1844 destroyed, +5 cash) and Destructive Resonance hits it at
+  health 0. In the clone the end only queues that damage (`dots`, "Psi"), the released Pink moves and LEAKS
+  (removed through the leak path, no cash), and the dot finds no bloon. Fix direction: apply the Psi OnDestroy damage
+  inside tick_bloon_effects, before the move. TRIED (reverted): keeping the bloon held to the end of that frame
+  (psi = now + 1): a bloon survives from rt 1153, much worse. Also patspond_psi rt 2257 / polyphemus_psi rt 2663 are
+  the 0-health re-hit pierce family (handed to the co-op session).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
