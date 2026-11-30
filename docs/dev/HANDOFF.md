@@ -3515,6 +3515,13 @@ seek / closest, which skip carried bloons anyway.)
   (rt 1047: 13 = 10 + the berserker brew's 3), damage (rt 1429: 601 on a DDT under berserk alone) and tag mods (acid,
   rt 753), and no longer the throw's acid. +2; combo2_big / _mk first difference 410 -> 1197 / 1213 (DdtFortified
   health 1196 vs 1192 next).
+- OPEN mk_combo/combo5_status_mk (ZOMG 538 health 3884 vs 3934 at rt 952): Glue 0-2-5's MoabDamageOnHit DoT. The glob
+  ("Projectile", DoT 30 / 60 frames, lifespan 0.95 s) re-applies it every 45 frames ("M add ... before 12 after 57") and
+  the beat stays (ticks 880, 940). At 951 its on-contact "Splat" (same id, DoT 50) puts it on ("before 13 after 57") and
+  the DoT ticks at 952 (BD lastTick 940 -> 952, TD of tower 449 +50): a fresh DoT ticking at once (triggerImmediate),
+  not the old beat. The clone's same-id, different-model path (`Some(x) if Dot`, from boomerang_paragon_r98, where a
+  paragon's burn over a 0-0-5 burn KEEPS the old beat) inserts the new one behind / keeps the tick. Find what differs
+  (mutator priority slot? the old one replaced vs both kept; Mutable.AddMutator @0x180f34f20) before changing it.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
