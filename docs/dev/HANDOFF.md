@@ -505,7 +505,12 @@ TOWERS.md has the longer per-tower notes.
   acceleration (3.818 a frame), the game's pre-cap pull is at 123.88 deg, the clone's dest (-67.42, -82.67) at
   125.32. That frame the clone's pursuit target goes 16 -> 34 (HELIT) with the dest kept from 949; the
   repulsion (near [11, 9, 5, 10], sum (16.52, -40.11)) also feeds the pull. Next: which of the two differs
-  (print the game-side repulsion by re-deriving it from the HM lines of the four neighbours).
+  Re-derived from the HM lines (range 30, force 15): the game's velocity is reproduced to 2e-6 (dest pull 121.6)
+  with neighbours 323 / 351 at their rt 950 spots (moved already this frame) and 150 / 295 at their 949 spots;
+  the clone takes all four at 950. So the repulsion positions aren't the neighbours' live positions for every
+  heli: either the drones' process order differs (379 after 323 / 351, before 150 / 295) or the stored
+  heliPositionsInRepulseRange entries are refreshed only for some (HeliEnter / Exit timing, P-HELIREPULSE).
+  Next: the process order of Etienne's drones (sub-towers by creation? by drone slot?) against more frames.
 - (2026-11-29) HYPOTHESIS P-IDLESTART: a drone's DroneIdle counts from the frame after it is made
   (map_endoftheroad_etienne: the two pets' R r 120 300 draws 151 / 201 at rt 1, their first idle moves
   at 153 / 203; the clone's were one frame early, and on Erosion the late IdleMove draws other
