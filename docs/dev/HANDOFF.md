@@ -412,7 +412,7 @@ TOWERS.md has the longer per-tower notes.
   Churchill on the big gear (area 1186, inside its polygon at every turn) stays at (-36, -58) all
   run in the game while the darts / druids / sentries placed on it turn. One recording: it could
   also be Churchill's footprint. RRBTD6_NO_GEARHERO turns it off.
-- OPEN map_blons_dand rt 1620: the level-10 Macaque's Stomp (plain Single from the eject point at
+- FIXED (P-PUSHSEG, below) map_blons_dand rt 1620: the level-10 Macaque's Stomp (plain Single from the eject point at
   this level; at_tower only through level 9) leaves at (-105.86, -65.08) in the game with the tower's
   W rotation -108.04 (it turns only at throws: -164.02 at 1500, -109.92 at 1560, -108.04 at 1620)
   and direction (-0.951, -0.310) (-161.96 deg) at Target 1535; the clone's tower turns to -158.48
@@ -437,7 +437,7 @@ TOWERS.md has the longer per-tower notes.
   its new segment at once, so Path.Process's leader and First's brackets see it there. The clone kept the
   frame-start prev_dist / seg_dist, so the Red still led. Now set at the PushBack site (not wind).
   RRBTD6_NO_PUSHSEG. (Setting the position there as well, P-PUSHPOS, isn't it: the Red stays in range.)
-  map_blons_dand rt 1620 (Yellow 1535) is still open: check it for the same knockback.
+  map_blons_dand MATCH with it too (rt 1620: a Stomp knocks Zebra 1687 back 20 on the throw's frame).
 - OPEN map_cargo_silas (the Silas freeze / Rime lead above), map_erosion_corvus rt 1142 (Haunt,
   mana +12 missing at 1142), map_fourcircles_etienne / map_resort_etienne (drone positions),
   map_blons_dand rt 1620, map_quad_dand rt 2685, map_luminouscove_adora
