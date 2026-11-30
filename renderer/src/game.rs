@@ -17791,8 +17791,11 @@ impl Game {
                 }
             }
         }
-        // Only one of each tier 5 per tower type (outside sandbox).
-        if next[path] == 5 && self.towers.iter().any(|o| o.def == tw.def && o.tiers[path] == 5) {
+        // Only one of each tier 5 per tower type (outside sandbox), per player:
+        // TowerManager.IsTowerPathTierLocked (VERIFIED-DECOMP @0x180c2c9f0) asks the buyer's own
+        // TowerInventory (Simulation.GetTowerInventory(inputId)), whose CreatedTower (@0x180fa9740)
+        // counts towerTierCounts per inventory: in co-op each player may have one.
+        if next[path] == 5 && self.towers.iter().any(|o| o.def == tw.def && o.tiers[path] == 5 && self.same_player(o.id, tw.id)) {
             return None;
         }
         if let Some(h) = &tt.hero {

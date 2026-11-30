@@ -614,6 +614,60 @@ impl Runtime{
         assert!(solo[0]>0.0,"the round gave XP");
         for x in pair{assert_eq!(x.to_bits(),(solo[0]/2.0).to_bits(),"each of two heroes gets half: {x} vs {}",solo[0]);}
     }
+    /// TowerManager.GetZoneDiscount (VERIFIED-DECOMP @0x180c2bd90): a DiscountZone with
+    /// dontAffectOthersInCoop counts only for its tower's owner. Rosalia at level 20: her aircraft
+    /// discount (not own-only) takes 10% off both players' Heli Pilots alike; her Anti-Bloon
+    /// discount (own-only) takes 30% off The Anti-Bloon for her owner's Super Monkey only.
+    #[test]fn an_own_only_discount_helps_only_its_towers_owner(){
+        let mut g=tests_support::game();g.freeplay_seed=1234567;
+        let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("Rosalia".into());r.prepare(&mut g).unwrap();
+        let mut frame=0;let mut seq=[0u64;2];
+        let mut act=|g:&mut Game,r:&mut Replica,slot:u8,a:Action|{frame+=1;seq[slot as usize]+=1;r.apply(g,&Frame{number:frame,actions:vec![input(slot,seq[slot as usize],a)]}).unwrap()[0]};
+        let at=free_spot(&g,"Rosalia",200.0);
+        assert!(act(&mut g,&mut r,0,Action::Place{kind:"Rosalia".into(),at}));
+        let ros=g.towers.len()-1;
+        let Some(key)=g.tower_tiers[g.towers[ros].def].as_ref().unwrap().tiers.iter().find(|(_,t)|t.discount_zones.iter().any(|z|z.own_only)).map(|(k,_)|k.clone()) else{
+            eprintln!("(no dontAffectOthersInCoop zone in this game data)");return;
+        };
+        let lv:u8=key[..key.len()-2].parse().unwrap();g.towers[ros].tiers=[lv,0,0];
+        if let Some(w)=g.coop_wallets.as_mut(){w.balances=[1e7;4];}
+        let near=|g:&Game,kind:&str|{let d=g.tower_defs.iter().position(|(n,_)|n==kind).unwrap();
+            (1..40).flat_map(|k|(0..24).map(move|a|{let a=a as f32/24.0*std::f32::consts::TAU;[at[0]+(10.0+k as f32)*a.cos(),at[1]+(10.0+k as f32)*a.sin()]})).find(|&p|g.can_place(d,p)).unwrap()};
+        let bal=|g:&Game,s:u8|g.coop_wallets.as_ref().unwrap().balances[s as usize];
+        // The shared aircraft discount: the same price for both.
+        let mut heli=[0.0;2];
+        for slot in [0u8,1]{let p=near(&g,"HeliPilot");let b=bal(&g,slot);assert!(act(&mut g,&mut r,slot,Action::Place{kind:"HeliPilot".into(),at:p}));heli[slot as usize]=b-bal(&g,slot);}
+        assert_eq!(heli[0],heli[1],"Rosalia's aircraft discount is everyone's: {heli:?}");
+        // The own-only Anti-Bloon discount.
+        let mut anti=[0.0;2];
+        for slot in [0u8,1]{
+            let p=near(&g,"SuperMonkey");
+            assert!(act(&mut g,&mut r,slot,Action::Place{kind:"SuperMonkey".into(),at:p}));
+            let t=g.towers.len()-1;g.towers[t].tiers=[0,4,0];let id=g.towers[t].id;
+            let b=bal(&g,slot);assert!(act(&mut g,&mut r,slot,Action::Upgrade{tower:id,path:1}),"The Anti-Bloon for player {slot}");
+            anti[slot as usize]=b-bal(&g,slot);
+        }
+        assert!(anti[0]<anti[1],"only Rosalia's owner gets the Anti-Bloon discount: {anti:?}");
+    }
+    /// TowerManager.IsTowerPathTierLocked (VERIFIED-DECOMP @0x180c2c9f0) asks the buyer's own
+    /// TowerInventory: one of each tier 5 per player. Player 0 can't make a second Anti-Bloon;
+    /// player 1 still can.
+    #[test]fn each_player_may_have_their_own_tier_five_of_a_kind(){
+        let mut g=tests_support::game();g.freeplay_seed=1234567;
+        let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
+        if let Some(w)=g.coop_wallets.as_mut(){w.balances=[1e7;4];}
+        let mut frame=0;let mut seq=[0u64;2];
+        let mut act=|g:&mut Game,r:&mut Replica,slot:u8,a:Action|{frame+=1;seq[slot as usize]+=1;r.apply(g,&Frame{number:frame,actions:vec![input(slot,seq[slot as usize],a)]}).unwrap()[0]};
+        let mut supers=Vec::new();
+        for (k,slot) in [(0,0u8),(1,0),(2,1)]{
+            let at=free_spot(&g,"SuperMonkey",120.0+120.0*k as f32);
+            assert!(act(&mut g,&mut r,slot,Action::Place{kind:"SuperMonkey".into(),at}));
+            let t=g.towers.len()-1;g.towers[t].tiers=[0,4,0];supers.push((slot,g.towers[t].id));
+        }
+        assert!(act(&mut g,&mut r,0,Action::Upgrade{tower:supers[0].1,path:1}),"player 0's first Anti-Bloon");
+        assert!(!act(&mut g,&mut r,0,Action::Upgrade{tower:supers[1].1,path:1}),"not a second one for player 0");
+        assert!(act(&mut g,&mut r,1,Action::Upgrade{tower:supers[2].1,path:1}),"player 1's own Anti-Bloon");
+    }
     #[test]fn emotes_are_recorded_for_the_hud_and_change_nothing_else(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         let cash=g.cash;
