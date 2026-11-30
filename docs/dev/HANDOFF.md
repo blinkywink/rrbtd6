@@ -3499,6 +3499,11 @@ seek / closest, which skip carried bloons anyway.)
   1960 a copy made in frame 238 from Black 1945, at (-167.67, -22.9), 19.33 from the blast). The clone's twin misses
   it. Either Pink's collision reach is bigger than the clone's (needs >= 5.33 with radius 14), or the game measures
   the copy where its parent was (1945 at (-159.07, -22.9), 13.7 away), as it is filed until the next Fill.
+  (later) Pink radius is 8 (14 + 8 = 22 > 19.33), so by distance the clone would hit: it's filtered before that.
+  TRIED: meeting a bloon made last frame at its cell_pos: no change. 1945 was popped by Mortar's DoT (M add Dot:Mortar),
+  i.e. in its own Process after the move; the copy is probably `unplaced` (out of the grid till it moves:
+  desperado_040's rule for a line-shot pop) in the clone, while the game's grid at 239 has it. Check unplaced /
+  grid build for children of a DoT pop (popped after the moves).
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
