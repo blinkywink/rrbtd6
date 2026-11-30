@@ -2348,6 +2348,9 @@ pub struct Proj {
     /// AddCorvusManaModel.amountOnEmit (Some even when 0: it also gives the damage it does).
     #[serde(default)]
     pub mana: Option<i32>,
+    /// ProjectileCreateShieldOnPopModel: (shieldPerPop, maxExtraShield) (DanD).
+    #[serde(default)]
+    pub shield_on_pop: Option<[f32; 2]>,
     /// IgnoreCollisionAfterCollideModel: frames after a collision it hits nothing.
     #[serde(default)]
     pub ignore_after: f32,

@@ -6618,6 +6618,14 @@ macro_rules! collide_pass {
                 // here still .round(): with the draw, druid 32/35 and mermonkey 34/35, whose clone
                 // damage has fractions the game's doesn't. OPEN P-DMGROUND.)
                 let mut n = $s.damage(i, dmg.round() as i32, &mut $kids);
+                // ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
+                // canAddExtraShield (the knowledge Mana Shield), shield + shieldPerPop x the layers
+                // degraded, at most maxExtraShield (DanD levels 19-20; no recording checks it yet).
+                if let Some([per, cap]) = $s.projectiles[$p].spec.shield_on_pop {
+                    if n > 0 && $s.max_shield > 0.0 && !env_flag!("RRBTD6_NO_SHIELDPOP") {
+                        $s.shield = ($s.shield + per * n as f32).dmin(cap);
+                    }
+                }
                 // AddCorvusMana.Collide (VERIFIED-DECOMP @0x180c83d60): the bloon's
                 // damageResult.nonRegrowDamage.
                 if $s.projectiles[$p].spec.mana.is_some() {

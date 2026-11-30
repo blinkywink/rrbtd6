@@ -1215,6 +1215,11 @@ def main():
         # it is over 0; Collide (@0x180c83d60) the bloon's damageResult.nonRegrowDamage.
         if pb.get("AddCorvusManaModel"):
             out["mana"] = pb["AddCorvusManaModel"][0]["f"].get("amountOnEmit", 0)
+        # ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
+        # Simulation.canAddExtraShield, shield = min(shield + shieldPerPop x numOfDegrades, maxExtraShield).
+        if pb.get("ProjectileCreateShieldOnPopModel"):
+            sf = pb["ProjectileCreateShieldOnPopModel"][0]["f"]
+            out["shield_on_pop"] = [float(sf.get("shieldPerPop", 0)), float(sf.get("maxExtraShield", 0))]
         if pb.get("DelayBloonChildrenSpawningModel"):
             df = pb["DelayBloonChildrenSpawningModel"][0]["f"]
             out["squeeze_frames"] = df.get("lifespanFrames") or int(df.get("lifespan", 0.0) * 60)
