@@ -197,24 +197,21 @@ TOWERS.md has the longer per-tower notes.
 - MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
   bloon health (B field 6), projectile pierce (P field 4; a game projectile with a clone one at the same
   bits) and no frame-count drift. SimRecorder also writes BM lines (every bloon mutator id:removeAt).
-- Baseline run (1219 recordings): 53 matched only before. Fixed: pickups / traps spend pierce
-  (CollideBloon). Open, with causes found:
-  - engineer_004, map_geared_engineer_204_r40: the Full trap is a new projectile, pierce 500
-    (data: eat.full_pierce, exported; game.rs: pr.pierce = eat.full_pierce at full).
-  - ninja_040/050/052/250 rt 120: Shinobi Tactics' pierce_pct reaches the ability's attack in the
-    clone (10799999); the game leaves ability attacks alone (9999999).
-  - ice_050/052/250 rt 121: the Absolute Zero blast's +4 vs "Ice" (must_mod) counts on a MOAB under
-    Arctic Wind (Ice:Regular:ArcticWind): GetMutatorsByKey("Ice"), not only a freeze; the clone's
-    in_state("Ice") is frozen() only.
-  - dart_paragon_deg_r40 (re-recorded, TD lines): degree 5 in the game, 6 in the clone. Paragon money
-    is Tower.worth (+0x158), and a tower SimRecorder makes with CreateTowerAt has no worth for its
-    base price (sold for 0, beast_merge_003_sold); the harness should start such towers at worth 0.
+- Baseline run (1219 recordings): 53 matched only before; now 1203/1219 (2026-11-30). FIXED: pickups /
+  traps spend pierce (CollideBloon); the Full trap's own pierce 500; a PierceSupport % (Shinobi) leaves
+  ActivateAttack attacks; "Ice" state counts Arctic Wind's zone slow (Bloon.ice_zone); Paragon money is
+  worth / the difficulty-scaled Paragon cost, and CreateTowerAt towers start at worth 0; Takedown cash x the
+  round's income multiplier. Open:
+  - ninja_050 / 052 / 250, glue_250, mortar_040: MOAB health (unlooked).
   - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
   - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
     +180.2, the difference 1220 = that frame's HX amount at l20).
-  - Still unlooked: bucc_050_danger cash, combo2_big / combo7_lotus pierce 13 vs 10, druid_upgrades
-    59 vs 60, sky_052 / sky_320 / sky_rod_super, glue_250 / mortar_040 / combo_abilities health,
-    map_haunted_beast cash rounding.
+  - sky_052 (and likely sky_320 / sky_rod_super): an Explosion hits a bloon already at 0 health (as
+    wizard_040). druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
+  - Unlooked: combo2_big / combo7_lotus pierce 13 vs 10, combo_abilities ZOMG health, map_haunted_beast
+    cash rounding (accumulation order).
+  - map_sanctuary_rosalia (hero_maps_bm) rt 474: Kinetic Charge 212 spends its pierce a frame early in
+    the clone (bloons agree).
 - Game self-nondeterminism: same-seed re-records (pending/hero_maps_bm) of 14 hero_maps DIFFs: the
   game's own bloon states part between launches in 7 (peninsula_psi 2802, cargo_silas 2030,
   erosion_corvus 2462, fourcircles_etienne 1000, resort_etienne 763, encrypted_etienne 829,
