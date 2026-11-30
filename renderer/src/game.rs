@@ -29266,7 +29266,30 @@ impl Game {
         let (sd, ld) = self.track_ends.get(b.path as usize).map_or((None, None), |e| *e);
         let (sd, ld) = (sd.unwrap_or(0.0), ld.unwrap_or(total));
         let until_spawn = (total - sd) - total;
+        // HYPOTHESIS P-PERCROUTE: with routers, Path.MaxDistUntilSpawn / MaxDistUntilLeak count the
+        // paths before (the longest way in) and after (maximumDistanceUntilLeak) too (recording
+        // map_ravine_rosalia_l10_r40 rt 670: a Black routed onto path 5 at 0.1 is further through the
+        // map than one 53 along the 71-long entry path 3; Rosalia keeps it). RRBTD6_NO_PERCROUTE.
+        if !env_flag!("RRBTD6_NO_PERCROUTE") {
+            let us = self.until_spawn_routed(b.path as usize, 0);
+            let ld = self.leak_dist(b.path as usize);
+            return (b.dist + us) / (us + ld);
+        }
         (b.dist + until_spawn) / (until_spawn + ld)
+    }
+
+    /// Path.MaxDistUntilSpawn with entry routers: the longest way in through the paths that route
+    /// into this one (their own way in + their length), else (totalPathLength - spawnDist) -
+    /// totalPathLength.
+    fn until_spawn_routed(&self, path: usize, depth: u32) -> f32 {
+        let total = self.tracks[path].length();
+        let sd = self.track_ends.get(path).and_then(|e| e.0).unwrap_or(0.0);
+        let own = (total - sd) - total;
+        let Some((to, _)) = self.track_entry.get(path) else { return own };
+        if to.is_empty() || depth > 32 {
+            return own;
+        }
+        to.iter().map(|&p| self.until_spawn_routed(p, depth + 1) + self.tracks[p].length()).fold(f32::MIN, f32::max)
     }
 
     /// LeakDangerAttackSpeed's danger as the towers see it (after this frame's collisions).

@@ -364,6 +364,10 @@ TOWERS.md has the longer per-tower notes.
   Haunt.EmitProjectile (decomp @0x180ff6030) emits the hauntModel's Explosion at the HAUNTED bloon's Position:
   so 1313 / 1728 are the old Haunt ending (its bloon's explosion), and the weapon (free again, LimitByHauntSpell)
   casts the same frame. That fixes the cast timing; the target pick is still the open part.
+  (2026-11-29) map_cracked_corvus_l10_r40 is the same open part: the cast at rt 2737 (Projectile 803, AT 126 1 = 502)
+  haunts Blue 502 (488.9 along, at (-19.31, -16.69); Corvus at (12, -6)); the clone haunts a Black 51 behind (its
+  id 92, 438). Nothing differs until the Spirit's body (307) pops 502 through at 2761 (Haunt +1) and its Explosion
+  821 comes at 502's spot (first position difference 2762). Not a leak (tried P-HAUNTLEAK: no leak there).
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
@@ -581,6 +585,12 @@ TOWERS.md has the longer per-tower notes.
   origin differs (Bloon Position via vtable +0x828 vs the path point; Path.DistanceToPoint near
   the edge). Tried and reverted: edges at 178 / 144 (WRAPX / WRAPZ), the nearer direction
   (WRAPNEAR): all worse or no better.
+- (2026-11-29) HYPOTHESIS P-PERCROUTE: Bloon.PercThroughMap's MaxDistUntilSpawn / MaxDistUntilLeak count the routed
+  paths before (the longest way in) and after (maximumDistanceUntilLeak) (map_ravine_rosalia rt 670: Rosalia keeps
+  Black 1217, routed onto path 5 at 0.1, over a bloon 53 along the 71-long entry path 3; her velocity change fits only
+  1217's pursuit point (72.44, -65.99)). Ravine first diff 738 -> 798 (2638 -> 2540 bloon frames), nothing else
+  changes. Tried first: her First by distanceUntilLeak brackets (P-ROSABRACKET): ravine fine, rosalia 3 -> 1,
+  hero_levels 264 -> 256. Next on Ravine: rt 798, her throw at (20.83, -61.71) in the game, (71.40, -62.84) in the clone.
 - (2026-11-29) HYPOTHESIS P-ELITEPATH: Elite's equal keys go path by path in PathManager order, then
   segment (map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32; the global leader, a
   White past BottomPath's leak, isn't a candidate, so Attack2 takes TopPath's Yellow 2920 (seg 81) over
