@@ -6216,7 +6216,8 @@ macro_rules! collide_pass {
             // ScaleDamageWithTime.GetDamageMultiplier (VERIFIED-DISASM @0x180cd98c0): base + (Simulation.time -
             // the time it was made + 1) x scalePerSecond / 60, at most the max, on the whole damage after the
             // tag modifiers (recordings mermonkey_040_mk rt 623: (8 + 8) x 1.2125, a MOAB 180 -> 161;
-            // mermonkey_050_mk rt 607: (15 + 15) x 1.2625 -> 142).
+            // mermonkey_050_mk rt 607: (15 + 15) x 1.2625 -> 142). Rounded half to even (INFERRED
+            // P-SCALEROUND: mermonkey_032 rt 997, 4.5 -> 4; the synced draw breaks mermonkey_030).
             if scale_after {
                 if let Some([base, per, max]) = pr.spec.scale_damage.filter(|s| s[0] > 0.0) {
                     dmg *= (base + per * (pr.age + 1.0) / FPS).dmin(max) / base;
@@ -6631,7 +6632,9 @@ macro_rules! collide_pass {
                 // (Bloon.ExecuteDamageTask rounds a fraction with a synced draw (`round_damage`);
                 // here still .round(): with the draw, druid 32/35 and mermonkey 34/35, whose clone
                 // damage has fractions the game's doesn't. OPEN P-DMGROUND.)
-                let mut n = $s.damage(i, dmg.round() as i32, &mut $kids);
+                let scaled = !env_flag!("RRBTD6_NO_SCALEDMGLATE") && !env_flag!("RRBTD6_NO_SCALEDRAW") && $s.projectiles[$p].spec.scale_damage.is_some_and(|s| s[0] > 0.0);
+                let rd = if scaled { dmg.round_ties_even() as i32 } else { dmg.round() as i32 };
+                let mut n = $s.damage(i, rd, &mut $kids);
                 // ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
                 // canAddExtraShield (the knowledge Mana Shield), shield + shieldPerPop x the layers
                 // degraded, at most maxExtraShield (DanD levels 19-20; no recording checks it yet).
