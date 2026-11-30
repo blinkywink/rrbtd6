@@ -3417,6 +3417,10 @@ seek / closest, which skip carried bloons anyway.)
   the game evidently doesn't. TRIED: the swapped rule (a mover adds itself to the others' lists): no fix, heli
   27 -> 24. Next idea: membership cleared while a heli follows the touch with a group offset (FollowTouchSetting /
   HeliGroupOffset.Update), i.e. grouped helis don't repel; check heli_005's Comanches (grouped, yet listing the Heli).
+  Also: at 2483 the clone's destinations for the two Comanches jump far off the map ((-35.0, -166) and (-200, 25.3),
+  DBGHELI HELI), so they're likely LEAVING (Comanche Defense's mini-Comanches timing out, flying off to despawn by
+  2526+). A leaving heli may skip repulsion (or be dropped from / drop its lists): find Comanche Defense's leave
+  behaviour (the sub's model, its HeliMovement custom target on expiry) before changing the repulsion rule.
 - FIXED (0.716, HYPOTHESIS P-PSIENDHOLD: the bloon stays put the frame its hold ends, one frame only, so the queued
   OnDestroy damage lands first; full Mac set +1, no losses) map_protecttheyacht_psi_l10_r40 (cash 5 short from 2056). A Pink (game 1844,
   clone 257) held by Psi at dist 473.6, at the exit, health 1. Its hold ends in frame 2056 in both. In the game
