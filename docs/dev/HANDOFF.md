@@ -883,6 +883,12 @@ TOWERS.md has the longer per-tower notes.
   before it: is the buff on at rt 1 in the clone? The first bloon diff (rt 1055, Red 7259 at x -158) follows: the
   clone's sentry shot (uid 544, at (-168.84, 29.02)) pops it; the game's sentry sits at (-116.37, -49.15) and its
   8-way shots fly off far away.
+  (2026-11-30) The 201 RES draws (synced, before the .rec opens: 200 `m 102 k` from 0x180f32c85, one `r 5 6`) match
+  the clone's 201 rt-0 draws one for one, so the whole stream is in step. The game's first sentry (tower 1237, W
+  from rt 11) stands at (-82.41, 0.58), 19.99 from the Engineer at -168.8 deg; no pair of synced doubles (setup or
+  rt 0-11) gives it as min + (max - min) x d1, d2 x 360 (8 / 40, either sign, lin or sqrt). So the spawner's point
+  isn't RandomPositionBasic on two fresh draws here: look at the Engineer 2-0-4 spawner model (its
+  RandomPosition / track-point mode) and compare with what the clone throws at rt 1.
 - MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
   1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
   the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
