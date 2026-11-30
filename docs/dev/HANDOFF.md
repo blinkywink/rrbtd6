@@ -388,6 +388,10 @@ TOWERS.md has the longer per-tower notes.
   the front Green out (its segment, its filing, the filter's on-map test with the bloon's radius?).
   Also tried (reverted): the Spirit's filter needing the bloon's segment centre on the map (prev_dist filing):
   corvus_l02 1240 -> 1078, l14 203 -> 194, but coveredgarden 13 -> 2111, erosion 413 -> 2334.
+  (2026-11-29) map_erosion_corvus rt 1950 is the same kind: the Spirit at (116.56, 114.82) (by the top edge) retargets
+  and its next step (7.1 deg turn, then accelerating) points at Blue 915 (444.12 along, 7.2 away, -113.6 deg); the
+  clone's First takes Blue 1238 (449.27, 2.9 away, -80.3 deg). Tried and reverted: leaving out bloons within 4 / 6 / 8
+  of the Spirit, and bloons its body projectile has in collidedWith: every Corvus recording much worse.
 - hero_levels status 2026-11-29: 159/181 exact (open: adora_l15, brickell_l07/l11, churchill
   l11-l15/l17, corvus l01/l02/l06-l09/l14/l15, etienne l01/l02/l11/l15/l19).
 - (older) NEXT Etienne lead: Etienne's Range:Etienne support (+10%, range_life: TravelStrait lifespan x 1.1)
