@@ -3557,6 +3557,10 @@ seek / closest, which skip carried bloons anyway.)
   fires); the clone runs the towers phase, then projectile expiry. Also the game's blast first touches 8349 for no
   damage (3508 block) and kills it the next frame. Fix needs the fuse's expire placed in creation order relative to the
   tower that fires (as drones / process_bloons_before do).
+- OPEN mk_t5/monkeysub_050_mk (1 position frame, nothing else): stationary Projectile 3328 (pierce 1, z 11.2 / 20)
+  takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
+  The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
+  moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
