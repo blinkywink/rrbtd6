@@ -795,7 +795,10 @@ def main():
                     # and isCamoPickup, which CollectCashZone.Process checks.
                     "pickup_delay": float(int(struct.unpack("<f", struct.pack("<f", struct.unpack("<f", struct.pack("<f", (pb.get("PickupModel") or [{"f": {}}])[0]["f"].get("delay", 0.0)))[0] * 60.0))[0])),
                     "pickup_camo": bool((pb.get("PickupModel") or [{"f": {}}])[0]["f"].get("isCamoPickup", False)),
-                    "bonus_shared": cf.get("distributeBonusIncome", False)}
+                    "bonus_shared": cf.get("distributeBonusIncome", False),
+                    # CashModel.salvage: the share of an uncollected pickup's cash paid as it goes
+                    # (Cash.Exhausted; P-SALVAGE).
+                    "salvage": float(cf.get("salvage", 0.0))}
         push = None
         if pb.get("PushBackModel"):
             pf = pb["PushBackModel"][0]["f"]
@@ -2432,6 +2435,8 @@ def main():
                             takedown = {"hooks": tg.get("hooks", 1), "zomg": tg.get("zomgHooksRequired", 9999999),
                                         "bad": tg.get("badHooksRequired", 9999999), "mult": mt.get("multiplier", 1.0),
                                         "add": mt.get("additive", 0.0), "exclude": excl,
+                                        # increaseMoabBloonWorth: false pays the plain worth (P-TAKEDOWNWORTH).
+                                        "increase": bool(mt.get("increaseMoabBloonWorth", True)),
                                         # TargetGrapplable.GetTargets: BloonManager.GetTargets within the
                                         # attack's range (Attack +0x9c).
                                         "range": a["f"].get("range", 0.0),
@@ -4161,10 +4166,6 @@ def main():
             for b in items(pf.get("behaviors")):
                 if b and b["type"] in ("CashDropModel", "RoadSpikesModel", "GlueTrapModel", "MoabMineModel", "CamoTrapModel"):
                     res[pid] = projectile(deref(b["f"]["projectileModel"]))
-                    # A Power's crate pays its cash when it expires uncollected (recording
-                    # powers/power_cashdrop rt 1020: +2500 at age 900); the clone's `cash.power`.
-                    if b["type"] == "CashDropModel" and isinstance(res[pid].get("cash"), dict):
-                        res[pid]["cash"]["power"] = True
         return res
 
     def power_towers():

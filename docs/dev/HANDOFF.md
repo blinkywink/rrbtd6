@@ -3503,6 +3503,9 @@ seek / closest, which skip carried bloons anyway.)
   cache is refreshed after pops. Next: find who fills that dictionary (BloonManager field +0x18 -> +0x2a0 -> +0x98 ->
   +0x60) and when it is cleared; at 783 maybe nothing was filed for that key (e.g. filled only by towers that asked
   this frame, and the turret stopped asking when its target went).
+- FIXED 0.725 (P-TAKEDOWNWORTH, RRBTD6_NO_TAKEDOWNWORTH) mk_ab/monkeybuccaneer_040_ab_mk (cash 381 vs 762 at rt 404,
+  Standard): MoabTakedownModel.increaseMoabBloonWorth is false on some models (the 0-4-0's), true on others (0-5-0); the
+  exporter now carries it as takedown.increase and the hook pays cash x mult + add only with it (and not in CHIMPS).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
@@ -3584,7 +3587,7 @@ seek / closest, which skip carried bloons anyway.)
   takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
   The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
   moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
-- FIXED 0.721 (P-POWERCRATE, RRBTD6_NO_POWERCRATE: exporter sets cash.power on CashDropModel projectiles; the pickup-expiry branch pays them; powers 14/14, no other change) powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
+- FIXED 0.721, GENERALISED 0.725 (P-SALVAGE, RRBTD6_NO_SALVAGE replaces P-POWERCRATE: CashModel.salvage (0 / 0.5 / 0.85 / 1) x the cash of an uncollected pickup is paid as it expires (Cash.Exhausted @0x180c98ee0, which Ghidra does not decompile in this build); the Cash Drop crate has salvage 1, Banana Farm bananas 0.85 (mk_up/bananafarm_022_mk rt 1802: a 26 banana pays 22.1, f32); Mac set +4: bananafarm_022_mk, bananafarm_202_mk, power_cashdrop, sniper_paragon_mk, no losses) powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
   CashDrop, lifespan 15 s, PickupModel) dropped at frame 120 expires uncollected at age 900 (X expire 429 900) and the
   game pays its 2500 then; the clone removes an uncollected pickup without paying (game.rs ~5711, right for bananas:
   farm sets match under the strict compare). Cursor active far away (65.1, 104.6), not a round end. Not

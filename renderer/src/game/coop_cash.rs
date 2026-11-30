@@ -58,6 +58,14 @@ impl Game{
         self.coop_save_actor();let slot=self.cash_owner(id).or_else(||self.coop_wallets.as_ref().and_then(|w|w.actor));
         if let (Some(w),Some(s))=(&mut self.coop_wallets,slot){w.borrow(s,amount,repayment);}self.coop_restore_cash();
     }
+    /// P-SALVAGE: an uncollected pickup's share as it goes (f32: salvage x the cash), no lives draw.
+    pub(super) fn collect_salvage(&mut self,pr:&Projectile,salvage:f32){
+        let v=(pr.value as f32*salvage) as f64;
+        if let Some(t)=self.towers.iter_mut().find(|t|t.id==pr.owner){t.cash_earned+=v;}
+        self.stats.eco+=v;
+        if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=v;}
+        if self.coop_wallets.is_none(){self.earn(v);}else{self.earn_for(pr.owner,v);}
+    }
     pub(super) fn collect_projectile_cash(&mut self,pr:&Projectile){
         // Lives.Pickup (VERIFIED-DECOMP @0x180ccbf70): get_Amount (@0x180ccc140) = NextDouble x (maximum -
         // minimum) + minimum, a synced draw every time, AddHealth((int)amount) (recording

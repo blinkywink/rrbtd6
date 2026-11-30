@@ -4427,6 +4427,8 @@ pub struct Hook {
     pub back: bool,
     pub mult: f64,
     pub add: f64,
+    /// MoabTakedownModel.increaseMoabBloonWorth.
+    pub increase: bool,
     /// Its CreateEffectOnContactModel effect (prefab, scale; display only: HookHit).
     pub fx: Option<(String, f32)>,
 }
@@ -5732,12 +5734,15 @@ macro_rules! collide_pass {
                 continue;
             } else if $s.projectiles[$p].frames_left <= 0.0 {
                 // (An uncollected pickup's cash goes with it: the Full trap's AgeModel, 5 s.)
-                // HYPOTHESIS P-POWERCRATE: a Power's Cash Drop crate pays on expiry (recording
-                // powers/power_cashdrop rt 1020: +2500 as it goes at age 900, the cursor far away;
-                // the Sniper's Supply Drop crates and bananas don't). RRBTD6_NO_POWERCRATE.
+                // HYPOTHESIS P-SALVAGE: Cash.Exhausted (@0x180c98ee0, not decompiled) pays
+                // CashModel.salvage x the cash of a pickup that goes uncollected (recordings
+                // powers/power_cashdrop rt 1020: the Cash Drop crate, salvage 1, +2500 at age 900;
+                // mk_up/bananafarm_022_mk rt 1802: a 26 banana, salvage 0.85, +22.1).
+                // RRBTD6_NO_SALVAGE.
                 let pr = $s.projectiles.remove($p);
-                if pr.spec.cash.as_ref().is_some_and(|c| c.power) && !env_flag!("RRBTD6_NO_POWERCRATE") {
-                    $s.collect_projectile_cash(&pr);
+                let salvage = pr.spec.cash.as_ref().map_or(0.0, |c| c.salvage);
+                if salvage > 0.0 && !env_flag!("RRBTD6_NO_SALVAGE") {
+                    $s.collect_salvage(&pr, salvage);
                 }
                 continue;
             } else if env_flag!("RRBTD6_NO_PICKUPHIT") {
@@ -6119,7 +6124,7 @@ macro_rules! collide_pass {
                     // 100, its cash overwritten. INFERRED: eating pays no pop cash here, so its value
                     // carries the whole RBE x rbeCashMultiplier; the game pops the bloons (their pop
                     // cash) and pays (multiplier - 1) x the eaten layers.)
-                    std::sync::Arc::make_mut(&mut pr.spec).cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0, power: false }));
+                    std::sync::Arc::make_mut(&mut pr.spec).cash = Some(eat.full_cash.clone().map(|c| crate::data::Cash { min: 0.0, max: 0.0, ..c }).unwrap_or(crate::data::Cash { min: 0.0, max: 0.0, bonus: 0.0, pickup: Some(60.0), pickup_delay: 0.0, pickup_camo: false, bonus_shared: false, lives: 0.0, lives_max: 0.0, salvage: 0.0 }));
                     std::sync::Arc::make_mut(&mut pr.spec).no_hit = true;
                     // (EmitCash makes the Full trap in its place, gone after its AgeModel
                     // lifespan: recording map_geared_engineer_204_r40, full at rt 2169, gone at 2470.)
@@ -21933,7 +21938,7 @@ impl Game {
             let (sa, ca) = crt_sin_cos(DEG2RAD * -tr);
             let (ox, oy) = (ca * ex - sa * ey, ca * ey + sa * ex);
             let from = [pos[0] + ox, pos[1] + -(oy - ez / TAN60)];
-            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, fx: td.hit_fx.clone() });
+            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, increase: td.increase, fx: td.hit_fx.clone() });
             let (slot, now) = (self.towers[t].weapons.len(), self.round_clock);
             if self.towers[t].takedown_throws.last() != Some(&(slot, now)) {
                 self.towers[t].takedown_throws.push((slot, now));
@@ -22292,7 +22297,11 @@ impl Game {
             let dealt = self.damage_tally - tally0;
             // (ChimpsModModel: MoabTakedownModel.increaseMoabBloonWorth false: the plain worth;
             // recording bucc_040, a hooked MOAB pays 381 in CHIMPS.)
-            self.earn(if self.chimps() { cash } else { cash * h.mult + h.add });
+            // HYPOTHESIS P-TAKEDOWNWORTH: nor without increaseMoabBloonWorth (recording
+            // mk_ab/monkeybuccaneer_040_ab_mk rt 404, Standard: the 0-4-0's hooked MOAB pays 381;
+            // the 0-5-0's model has it, x2). RRBTD6_NO_TAKEDOWNWORTH.
+            let plain = self.chimps() || (!h.increase && !env_flag!("RRBTD6_NO_TAKEDOWNWORTH"));
+            self.earn(if plain { cash } else { cash * h.mult + h.add });
             if let Some(tw) = self.towers.iter_mut().find(|x| x.id == h.owner) {
                 tw.pops += n;
                 tw.sun_destroyed(self.last_destroyed);

@@ -1899,6 +1899,9 @@ pub struct Takedown {
     pub bad: u32,
     /// MoabTakedownModel cash: pop cash x mult + add.
     pub mult: f64,
+    /// MoabTakedownModel.increaseMoabBloonWorth: without it the plain worth.
+    #[serde(default = "yes")]
+    pub increase: bool,
     #[serde(default)]
     pub add: f64,
     /// FilterWithTagsModel (inclusive): tags never hooked.
@@ -3903,9 +3906,9 @@ pub struct Cash {
     pub lives: f32,
     #[serde(default)]
     pub lives_max: f32,
-    /// A Power's crate (CashDropModel): paid when it expires uncollected (HYPOTHESIS P-POWERCRATE).
+    /// CashModel.salvage: the share of the cash an uncollected pickup pays as it goes (P-SALVAGE).
     #[serde(default)]
-    pub power: bool,
+    pub salvage: f32,
 }
 
 /// BankModel (Monkey Bank): income is stored up to `capacity` and grows by `interest` each round.
