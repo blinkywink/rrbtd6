@@ -1815,12 +1815,14 @@ static class SimulatePatch
                 });
             }
         var sim = __instance;
-        long t = -1, rt = -1; int round = -1; double cash = -1;
+        long t = -1, rt = -1; int round = -1; double cash = -1, lives = -1;
         Part("time", () => t = sim.time.elapsed);
         Part("roundTime", () => rt = sim.roundTime.elapsed);
         Part("round", () => round = sim.GetCurrentRound());
         Part("cash", () => cash = sim.GetCash(-1));
-        w.WriteLine($"F {t} {rt} {round} {cash}");
+        // (Lives last: older readers take fields 1-4 only.)
+        Part("lives", () => lives = sim.Health);
+        w.WriteLine($"F {t} {rt} {round} {cash} {lives}");
         // Read-only: map areas whose state changed since the last frame: "AA index name active
         // blocker height firstpoint" (area count changes too: map logic / scripts toggling areas).
         Part("areas", () =>
@@ -1901,6 +1903,9 @@ static class SimulatePatch
                     line += $" {id}:{tm.removeAt}";
                 }
                 if (stun) w.WriteLine(line);
+                // Every status on it (slows, freezes, camo / regrow / fortify removal, stuns, ...):
+                // "BM bloon id:removeAt ..." in Mutable.mutators order, whenever it has any.
+                if (m.Count > 0) w.WriteLine("BM" + line.Substring(1));
             }
         });
         if (Recorder.Sc.pmprobe) Part("pmtargets", () =>
