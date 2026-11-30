@@ -3561,6 +3561,12 @@ seek / closest, which skip carried bloons anyway.)
   takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
   The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
   moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
+- OPEN powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
+  CashDrop, lifespan 15 s, PickupModel) dropped at frame 120 expires uncollected at age 900 (X expire 429 900) and the
+  game pays its 2500 then; the clone removes an uncollected pickup without paying (game.rs ~5711, right for bananas:
+  farm sets match under the strict compare). Cursor active far away (65.1, 104.6), not a round end. Not
+  AddCashOnProjectileExpireModel (that one is cashToAdd 150), not CashModel.isPowerCash (the four are 80s). Find what
+  pays a Collectable on expire (Projectile.Expire -> Cash / Pickup path for power projectiles) before adding a rule.
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
