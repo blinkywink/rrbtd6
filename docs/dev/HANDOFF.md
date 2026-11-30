@@ -251,6 +251,14 @@ TOWERS.md has the longer per-tower notes.
   model's +0x38. The game's multiplier fits 20 frames (050) / 10-15 (040) where the clone's pr.age gives 10 / 8;
   adding just the +1 breaks mermonkey_032, so the clone's age start differs (a pooled object's Initialise, a
   returning trident's restart?).
+- supermonkey_500_mk (mk_t5 / lives, Standard): pop cash +142.5 at rt 290 = three Ceramics x 1.5. BM lines
+  show BonusCash on bloons: the Sun Temple's Support group (TempleTowerMutatorGroupTierOne/Two
+  Support_15001: AddBehaviorToTowerMutator with BonusCashZoneModel x1.5, stackName TempleBonusCash /
+  TrueTempleBonusCash; range = towerModel.range, BonusCashZone.GetRange @0x180c36130). The clone's
+  temple_created presets Support's worth to 0; giving it 40001 (with the zone exported into TempleMut)
+  turned the zone on but also the group's other mutators, which the game doesn't show (weapon 5 throws
+  55 vs 11), so reverted. Find what a recorder-made Sun Temple's Support worth / applied mutators really
+  are (MonkeyTemple.SetTempleSacrificeValuesFromModel @0x180d42d60).
 - Round-end cash family (older notes) (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
   druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
   round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
