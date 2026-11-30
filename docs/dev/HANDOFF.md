@@ -503,6 +503,10 @@ TOWERS.md has the longer per-tower notes.
   position), but ace 26 -> 24, combo 17 -> 13, mk_combo 15 -> 12, wizard 36 -> 34, ninja / mermonkey / adora /
   rosalia -1: other seekers do take bloons out there. So the rule is narrower than x alone (only this copy's state:
   made this frame by a deplete, behind the spawn clamp?).
+  Narrower, also reverted: only bloons made this frame past +-178: adora_l15 still 0 bloon frames, but ace_205,
+  ace_205_village_r102, combo7_ninja_paragon and wizard_250 lose position frames (their seekers take such new
+  bloons). So it's AdoraTrackTarget's own pick, or the copy's spot against the spawn clamp (154.51 left out, 167.86
+  taken; Tutorial spawn 183.6).
 - OPEN map_erosion_etienne rt 152 (9 bloon frames; plane positions from 152): drone 197 idles at
   (139.18, 109) next to Etienne (143, 109) and IdleMoves at 152. The clone's three tries: (128.37,
   130.28) off the map, (121.89, 92.5) taken, (129.44, 111.74) taken (last passing wins). The game's
