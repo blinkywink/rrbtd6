@@ -12417,7 +12417,12 @@ impl Game {
         // segment's bloons in Path.bloonsList order) (recording map_coveredgarden_corvus rt 3462: the leader off the
         // map, then the Green listed first on its segment, not the Blue 4 ahead). RRBTD6_NO_SPIRITLEAD.
         if self.towers[parent].target == TargetMode::First && !env_flag!("RRBTD6_NO_SPIRITLEAD") {
-            let lead = self.bloons.iter().filter(|b| !b.off_track()).max_by(|x, y| x.prev_dist.total_cmp(&y.prev_dist).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
+            // HYPOTHESIS P-SPIRITUNTIL: the leader by distance until leak (the path's leak less the frame-start
+            // distance), as Rosalia's First (P-ROSAUNTIL): recording map_ancientportal_corvus_l10_r40 rt 1868, paths
+            // of different lengths. RRBTD6_NO_SPIRITUNTIL.
+            let until = !env_flag!("RRBTD6_NO_SPIRITUNTIL");
+            let key = |b: &Bloon| if until { -(self.leak_dist(b.path as usize) - b.prev_dist) } else { b.prev_dist };
+            let lead = self.bloons.iter().filter(|b| !b.off_track()).max_by(|x, y| key(x).total_cmp(&key(y)).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
             if let Some(b) = lead.filter(|b| ok(self, b)) {
                 return Some(b.id);
             }

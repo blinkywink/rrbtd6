@@ -1330,7 +1330,7 @@ TOWERS.md has the longer per-tower notes.
 - First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
   works the BloonsInRangeAttackSpeed weapons' rates out again with the bloons in range now (W 27 0 rate 60 -> 59 at
   Flight Boost, rt 399; the next shot 342 + 59 = 401); full Mac regression +1, no losses.
-- OPEN map_ancientportal_corvus rt 1868: the Spirit searches at 1869 both sides but heads for another bloon (game
+- DONE (P-SPIRITUNTIL, RRBTD6_NO_SPIRITUNTIL: the leader by distance until leak; MATCH, full Mac regression +1, no losses) map_ancientportal_corvus rt 1868: the Spirit searches at 1869 both sides but heads for another bloon (game
   dir (-0.534, 0.844) toward 1198, clone (-0.247, 0.968)); Ancient Portal's paths differ in length, and
   P-SPIRITLEAD's leader is the largest prev_dist. Next: the leader by distance until leak (as P-ROSAUNTIL), draft
   RRBTD6_SPIRITUNTIL.
