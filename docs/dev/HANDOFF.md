@@ -1459,7 +1459,10 @@ TOWERS.md has the longer per-tower notes.
   -1); the clone throws at 665 (its 7th, game 680) to Black 909's spot (-69.03, 64.18), 52.6 away. No range areas or
   invulnerable points on Covered Garden; find what the clone's attack 0 took (DBGVIS only prints in the visibility
   harness path).
-- OPEN map_darkpath_silas rt 3461: a White 0.52 apart (game 490.17, clone 490.69; 139 bloon frames, state none).
+- FIXED (2026-12-01, HYPOTHESIS P-IGNLAYERS, RRBTD6_NO_IGNLAYERS; full Mac regression 2432 -> 2433, nothing lost): the
+  IgnoreDmgImmunity Unarmor (RemoveBloonProperty) stays through degrades onto the copies, and a freeze holds a bloon whose
+  immune property such a mutator took off (holding_freeze). The export was already there (Silas ignore_zone [4, 0.5]). Was:
+  map_darkpath_silas rt 3461: a White 0.52 apart (game 490.17, clone 490.69; 139 bloon frames, state none).
   White 3732 is the copy of Zebra 3003's pop (M copy at 3459), made frozen (BM "Ice:Regular:Freeze:150 Silas:Rime
   Silas:Rime WhiteResist RemoveBloonProperty") and never moving in the game; the clone's takes one step (0.52) first.
   The game's Zebra and copy carry a "RemoveBloonProperty" mutator (Silas's, taking the White / freeze immunity off)

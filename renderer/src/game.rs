@@ -1311,7 +1311,11 @@ impl Bloon {
 
     /// The first freeze that holds this bloon (P-FREEZEIMMUNE).
     pub fn holding_freeze(&self, def: &BloonDef) -> Option<&Effect> {
-        self.effects.iter().find(|e| matches!(e.kind, EffectKind::Freeze { immune } if immune & def.bloon_properties == 0))
+        // (Properties a RemoveBloonProperty mutator took off don't keep the freeze off: recording
+        // hero_maps6/map_darkpath_silas_l10_r40 rt 3459, a White under Silas's WhiteResist held.
+        // P-IGNLAYERS.)
+        let removed = if env_flag!("RRBTD6_NO_IGNLAYERS") { 0 } else { self.effects.iter().fold(0, |m, e| if let EffectKind::Unarmor { bits } = e.kind { m | bits } else { m }) };
+        self.effects.iter().find(|e| matches!(e.kind, EffectKind::Freeze { immune } if immune & (def.bloon_properties & !removed) == 0))
     }
 
     pub fn frozen(&self) -> bool {
@@ -6004,7 +6008,12 @@ macro_rules! collide_pass {
                         let bb = &mut $s.bloons[bi];
                         if ok {
                             bb.ign_added = true;
-                            bb.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: 1, owner: 0, distribute: (true, false), keep: true });
+                            // HYPOTHESIS P-IGNLAYERS: the RemoveBloonProperty mutator stays through the
+                            // bloon's degrades and goes on to its copies (recording
+                            // hero_maps6/map_darkpath_silas_l10_r40 rt 3459: Zebra 3003 depleted keeps it, its
+                            // White copy 3732 has it and stays frozen). RRBTD6_NO_IGNLAYERS: one layer.
+                            let layers = if env_flag!("RRBTD6_NO_IGNLAYERS") { 1 } else { u32::MAX };
+                            bb.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
                         } else {
                             bb.ign_checked.push(uid);
                         }
