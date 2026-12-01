@@ -3656,6 +3656,12 @@ seek / closest, which skip carried bloons anyway.)
   rt 2132, a frame late: its between-shots rate is 50, or its clock is a frame behind. Next: print the clone's
   rate_frames each frame 2082-2132 (and what recalculates it between shots: CalcRateFrames on danger / model
   change), against the game's 49.
+  (later, DBGRF on a Mac copy) The clone's weapon 0 ("Weapon", 1): rate_frames 29 to rt 2083, then 50 from 2084 (the
+  buff_rate 0.6 -> 1 change, br at 2083, recalculated at 2084), danger -0.00175 (unchanged since 2049); the game shows
+  49 from 2083. So the clone's between-shots recalculation is a frame late (2084 vs 2083) and 1 frame longer. TRIED
+  P-DANGERLIVE2 (compute_danger before that recalculation): no change, so not the danger. Next: what ends the 0.6
+  buff at 2082/2083 (a knowledge item absent from mks5: QuickHands / BionicAugmentation / DoorGunner?) and
+  st.rate()'s other factors at that frame (r for 49 is in (0.800, 0.8167], for 50 in (0.8167, 0.8333]).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
