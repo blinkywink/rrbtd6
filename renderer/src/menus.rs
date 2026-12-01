@@ -1178,15 +1178,18 @@ impl Hud {
         // CommonBackgroundScreen draws MenuBackgrounds.TowerUpgradesUI (PowersPatternGreyBg,
         // 15 tiles per height, vignette .7) over the snapshot, in game and from the main menu.
         // UpgradeScreen.UpdateUi tints it with backgroundColour, or backgroundParagonColour
-        // (0.52, 0, 1) when the shown tower's Paragon is owned (Btd6Player.HasUpgrade); the
-        // clone has no owned upgrades yet, so it is always backgroundColour (= the table colour).
+        // (0.52, 0, 1) when the shown tower's Paragon is owned (Btd6Player.HasUpgrade): every
+        // upgrade is owned here, so every tower that has a Paragon shows the purple.
         let bg = &self.menus.upgrade_bg;
+        let has_paragon = game.shop.get(self.menus.tower).and_then(|it| game.tower_defs.iter().position(|(n, _)| *n == it.id))
+            .is_some_and(|d| game.tower_tiers[d].as_ref().is_some_and(|tt| tt.paragon.is_some()));
         if let Some(name) = bg["image"].as_str() {
             UPGRADE_PATTERN.with(|p| {
                 let mut p = p.borrow_mut();
                 let pattern = p.get_or_insert_with(|| crate::frontend::HeroPattern::from_file(&self.menus.root, name));
                 if let Some(pattern) = pattern {
-                    pattern.draw_config(crate::ui::color(&bg["color"]).unwrap_or(WHITE),
+                    let colour = if has_paragon { Color::new(0.52, 0.0, 1.0, 1.0) } else { crate::ui::color(&bg["color"]).unwrap_or(WHITE) };
+                    pattern.draw_config(colour,
                         bg["tiles"].as_f64().unwrap_or(-1.0) as f32, bg["vignette"].as_f64().unwrap_or(-1.0) as f32);
                 }
             });
