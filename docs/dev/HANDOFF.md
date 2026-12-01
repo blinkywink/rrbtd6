@@ -3608,6 +3608,16 @@ seek / closest, which skip carried bloons anyway.)
   that never fires, listed before the planes, and its planes each fire a frame or more after they're made; the
   clone's first plane fires at once (184). Next: list the game's TD / W tower ids in creation order around rt
   180-260 and map them to the clone's towers (what is the game's tower 4?), then the first-shot delay.
+  (later) ANSWERED the mapping: game towers in first-seen order are 232 (Paragon), 281, 342 (sacrificed), 386 (the
+  5-0-0's plane from rt 2), 600 (its plane from the rt-59 spawner shot: TD only at rt 60, gone with the sacrifice),
+  935 (183), 1014 (256), 1197 (345). The clone makes its 600 too (DBGSUB: rt 60 sim 74, before the purchase) but the
+  purchase removes it before the frame's dump, so it never shows and every later index is one lower. Aligned: 1014
+  and 1197 fire a frame after they're made in both (257 / 356); the real difference is the first plane: the
+  game's 935 fires first at 242 (AT target -1 until 242, then 983), the clone's at 184, while the only bloon out is
+  MOAB 501 being reeled in (grappled 180, gone 185). Likely the plane doesn't target a grappled bloon
+  (GrappleTagMutator). TRIED: skipping hooked bloons in visible_spot / the typed filters for every attack: no
+  change, so the plane's targeting goes another way (find the AirUnit / fighter target function for
+  BuccaneerParagonPlane). Also the clone's third plane comes at 337, the game's 1197 at 345.
 - FIXED 0.740 (P-POP, RRBTD6_NO_POP) Monkey Knowledge ParagonOfPower: a Paragon's rate x rateMultiplier (0.8333) while
   no non-paragon tower of its base id (any owner) is tier 5 (CheckBuffs @0x180e73ed0, from the co-op session's find).
   mk_sub ace / bomb / boomerang _paragon_pop MATCH (bomb's tier-5 Bomb at 1500 takes it off). Harness: every
