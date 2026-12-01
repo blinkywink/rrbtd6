@@ -2304,7 +2304,8 @@ impl Hud {
         if let Some((map,mode))=fe.save_warning.draw(full,&mut ctx){out=Some(FrontAction::Play{map,mode});}
         // Our first-run welcome (DEVIATIONS.md), on the home screen.
         if fe.screen == Screen::Main && fe.main.is_some() { self.welcome.maybe_open(&fe.root); }
-        if self.welcome.is_welcome() && self.welcome.draw(full, &mut ctx) { crate::welcome_popup::WelcomePopup::mark_seen(&fe.root); }
+        // (Finishing it saves the RustTD6 Utility choices; the Mods page is rebuilt to show them.)
+        if self.welcome.is_welcome() && self.welcome.draw(full, &mut ctx) { self.welcome.finish(&fe.root); fe.pages.remove(&MenuPage::Mods); }
         else if !self.welcome.is_welcome() { self.welcome.draw(full, &mut ctx); }
         if let Some(choice) = self.coop_mods.draw(full, &mut ctx) { self.coop_mods_choice = Some(choice); }
         // The last co-op match can be rejoined (after closing the game): asked once on the home

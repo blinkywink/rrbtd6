@@ -422,12 +422,16 @@ claimed from the single final capture (concurrent asset work affects timings).
 - The home island's seasonal props for removed modes are gone and not extracted: the Race flag and
   tyres, the Contested Territory banner, and the Odyssey fire pit, sword and helmet.
 
-## First-run welcome popup (2026-10-31)
+## First-run welcome popup (2026-10-31, pages 2026-11-30)
 
-- The first time the game is ever opened, the home screen shows a popup (the game's CommonPopup):
-  **Welcome to RUSTTD6!** "In RUSTTD6, you own everything! Every tower, upgrade and Trophy Store
-  item is yours. Completing maps earns Monkey Money, which you can spend on Powers." with one
-  **Let's Go!** button. settings.json `welcome_seen` remembers it was closed.
+- The first time the game is opened (also once for players from before the pages), the home
+  screen shows a popup (the game's CommonPopup) with three pages, Next / Back between them:
+  **Welcome to RUSTTD6!** (everything is owned), **What's different** (Monkey Money, XP and
+  Knowledge are earned as in BTD6; mods change single-player games only), and **Choose how you
+  play**: ON / OFF switches for All Monkey Knowledge, Infinite Monkey Money and Infinite Powers,
+  all ON to start with, and where to change them later (Mods > RustTD6 Utility). **Let's Go!**
+  saves them as RustTD6 Utility's switches and enables that mod when any is on; Escape keeps
+  the choices as they are. settings.json `welcome_v2_seen` remembers it was finished.
 
 ## Owned upgrade description: hold, then release (2026-11-01)
 
