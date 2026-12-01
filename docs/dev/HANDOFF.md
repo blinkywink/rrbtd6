@@ -310,6 +310,19 @@ TOWERS.md has the longer per-tower notes.
     1273; the clone's 1857 also takes one of them (game 3 / 2 pierce, clone 2 / 3). Next: the arrows' first-frame
     collision sweep (spawn spot to moved spot) against those bloons.
     druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
+    (2026-12-01) Detail: 1831 (pierce 60, radius 7, made 2309 at (-121.04, -33.17), PT 1742 valid) hits its Target, Black
+    1742 at (-140.32, -22.9), 22.7 away, in its first pass at 2310 (H 1831 1742 1 59) before shot 1860 pops it. The
+    clone's tornado (uid 115) has no Target and its grid query at its prev spot finds no candidate. Next: how the
+    tornado meets its Target at that distance (a Target-collision behaviour on the Druid's tornado, or its emission).
+    (later, 2026-12-01) Not a Target rule: projectile ORDER. All five weapons threw at 2306 (animationOffset 3) and
+    released at 2309; the game made them as Weapon (1757-1813), Lightning (1821), Tornado (1831, attack 1),
+    BallLightning (1847), SuperstormTornado (1860): W index order (attack 0: Weapon, Lightning, BallLightning,
+    Superstorm; attack 1: Tornado) is NOT the release order. The release follows the process list: Lightning came with
+    the 2xx upgrade, the Tornado Attack with 3xx, BallLightning 4xx and Superstorm 5xx are weapons added to the kept
+    attack 0 later (P-NEWWEAPONS' weapon_born stamps). So the Tornado collides before the Superstorm and gets Black
+    1742 first. The clone emits attack 0's weapons, then attack 1, so its Superstorm (uid 113) pops 1742 before its
+    tornado (uid 115) looks. Fix to do: release delayed throws (and fire weapons) in stamp order across attacks
+    (weapon_born / attack_born), i.e. the towers_phase attack loop iterating (attack, weapon) by process-list stamp.
   - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
     adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
     pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
@@ -1477,6 +1490,22 @@ TOWERS.md has the longer per-tower notes.
   that no clone export has (no "unarmor" effect anywhere under Silas in game.json), so the clone's White copy
   isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
   it as an unarmor effect.
+
+### HERO MAPS 10 (2026-12-01, pending/hero_maps10: nine more heroes, one new map each): first compare 7/9, now 8/9
+- FIXED map_bazaar_pat (HYPOTHESIS P-ONESHOTLIFE, RRBTD6_NO_ONESHOTLIFE; full Mac regression 2453 -> 2454, nothing lost):
+  ActivateAttack.Process (VERIFIED-DECOMP @0x180e03360) removes the attacks once roundTime - createdAt reaches
+  lifespanFrames, one-shot too: no 1 s grace for a one-shot with a lifespan (Big Squeeze, 0.05 s, used at 400 with no
+  MOAB in range never fires; the clone's grabbed a MOAB at 455). One-shots with lifespan 0 keep the old rule.
+- OPEN map_ancientportal_ezili rt 401 (2 position frames) = the map_ancientportal_gwen lead: both towers at (114, 88),
+  both point_start_track attacks (Ezili's TotemSpawner, Gwen's Wall), and the game puts both points at (125.258, 73.044),
+  PathRight distance 170.71 (cache table), where the clone takes segment 24's centre (171.5: (125.98, 73.37)).
+  PathSegment.ctor (VERIFIED-DECOMP @0x180f6d050) is DistanceToPointInfo(centre) as the clone, and Path.Init
+  (@0x180f6f240) lays segments from 0. TRIED: the true closest track point inside the segment (122.94, 71.88, 18.43
+  off): wrong, the game's is 18.72 off. So the game's point is 0.79 back along the path from what the imported quick
+  table gives at 171.5. Not stale data: the fresh AncientPortal.map dump's own "seg 24" line has centre 171.5 and point
+  (125.98, 73.37), and its q table matches the import (170.70 -> (125.25, 73.05)). So the attack doesn't use the segment's
+  point: find what point_start_track / TargetSelectedPoint.Process reads (GetVisibleInRangePathSegment then something
+  0.79 back along the path: a min / max point, a bloon-offset lookup, or a different distance).
 
 ### HERO MAPS 9 (2026-12-01, pending/hero_maps9: nine heroes, one new map each): first compare 7/9, now 8/9
 - FIXED map_bloonariusprime_dand (full Mac regression 2444 -> 2445, nothing lost), three Stomp (WindModel) rules:

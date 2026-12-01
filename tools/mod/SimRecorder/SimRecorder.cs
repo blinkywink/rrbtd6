@@ -464,6 +464,9 @@ public class Recorder : MelonMod
                     // CHIMPS refuses some towers in the UI's placement (Banana Farm: no income);
                     // the simulation's own TowerManager.CreateTower makes it anyway, as the clone's
                     // harness does.
+                    // (Refused and not forced: the game has no such tower; "# refused k" so the harness
+                    // leaves it out too.)
+                    if (!ok && !Sc.forcePlace) HeroLevelLines.Add($"# refused {Sc.towers.IndexOf(t)}");
                     if (!ok && Sc.forcePlace)
                     {
                         // (The harness gives a forced tower Position.z 0 and no area: "# forced k".)
@@ -1899,7 +1902,11 @@ static class SimulatePatch
                 var a = ars[k];
                 var am = a.areaModel;
                 var pts = am?.polygon?.points;
-                cur.Add($"{a.name} {a.isActive} {am?.isBlocker} {Recorder.F(am != null ? am.height : 0f)} {(pts != null && pts.Length > 0 ? Recorder.F(pts[0].x) + "," + Recorder.F(pts[0].y) : "")}");
+                var line = $"{a.name} {a.isActive} {am?.isBlocker} {Recorder.F(am != null ? am.height : 0f)} {(pts != null && pts.Length > 0 ? Recorder.F(pts[0].x) + "," + Recorder.F(pts[0].y) : "")}";
+                // (With areaprobe the whole outline, as "# areapts": a moving area's every frame.)
+                if (Recorder.Sc != null && Recorder.Sc.areaprobe && pts != null)
+                    for (int q = 1; q < pts.Length; q++) line += $" {Recorder.F(pts[q].x)},{Recorder.F(pts[q].y)}";
+                cur.Add(line);
             }
             for (int k = 0; k < n; k++)
                 if (k >= Recorder.LastAreas.Count || Recorder.LastAreas[k] != cur[k]) w.WriteLine($"AA {k} {cur[k]}");

@@ -660,6 +660,8 @@ def frontend(c):
         Chain([["tools/assets/export_store_menu.py", c.game, c.out],
                ["tools/assets/export_menu_catalogs.py", c.game, c.out, "--images"]])], UI_WORKER)
     trophies()
+    # The pets' Animator controllers (models/pets/<display>/animator.json), beside their models.
+    c.py("tools/assets/export_pet_animators.py", c.game, c.out)
     c.py("tools/assets/export_menu_chrome.py", c.game, c.out)
 
 

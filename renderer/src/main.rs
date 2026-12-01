@@ -995,6 +995,9 @@ async fn game_main() {
     // The particle systems inside each pet's display (effects/pet_<display>: the Fox's burning
     // tail...), on its joints: tag by tower id; whether a display has any.
     let mut pet_fx: HashMap<u64, u64> = HashMap::new();
+    // Each pet's Animator (models/pets/<display>/animator.json) by tower id; the controllers.
+    let mut pet_anims: HashMap<u64, pets::PetAnimator> = HashMap::new();
+    let mut pet_animator_defs: HashMap<String, Option<pets::AnimatorDef>> = HashMap::new();
     let mut pet_fx_names: HashMap<String, Option<String>> = HashMap::new();
     // Monkey Fan Club fans by prefab name (models/fans/<name>).
     let mut fan_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
@@ -3424,23 +3427,45 @@ const VINE_END_FRAMES: i32 = 23;
                             }
                             p
                         });
+                        if !pet_models.contains_key(&def.display) {
+                            let dir = root.join("models").join("pets").join(&def.display);
+                            pet_models.insert(def.display.clone(), prefetch.load(&dir));
+                            pet_animator_defs.insert(def.display.clone(), pets::AnimatorDef::load(&dir.join("animator.json")));
+                        }
+                        let model = pet_models.get_mut(&def.display).and_then(|m| m.as_mut());
+                        let adef = pet_animator_defs.get(&def.display).and_then(|d| d.as_ref());
+                        // The display's Animator (pets::PetAnimator): placed in its entry state,
+                        // stepped with the game's frames, Wander setting "State" / "PetIdle".
+                        let anim = match adef {
+                            Some(d) => Some(pet_anims.entry(t.id).or_insert_with(|| pets::PetAnimator::new(d, &mut pet_rng))),
+                            None => None,
+                        };
+                        let mut anim = anim;
                         for _ in 0..frames {
                             pet.step(&def.wander, t.pos, areas.area_index_at(t.pos), areas, &mut pet_rng);
                             pet.step_sounds(def, &mut pet_rng, &mut pet_sounds);
+                            if let (Some(a), Some(d), Some(m)) = (anim.as_deref_mut(), adef, model.as_deref()) {
+                                a.set_moving(d, pet.state == pets::State::Movement);
+                                let was = a.state;
+                                a.step(d, 1.0 / 60.0, |clip| m.clip_named(clip).map_or(1.0, |c| m.clip_duration(c)), &mut pet_rng);
+                                // RRBTD6_PET_LOG (debug): each pet's state changes.
+                                if a.state != was && std::env::var_os("RRBTD6_PET_LOG").is_some() {
+                                    eprintln!("pet {} frame {} -> {:?}", def.display, game.sim_elapsed, a.pose(d).0);
+                                }
+                            }
                         }
-                        if !pet_models.contains_key(&def.display) {
-                            pet_models.insert(def.display.clone(), prefetch.load(&root.join("models").join("pets").join(&def.display)));
-                        }
-                        if let Some(m) = pet_models.get_mut(&def.display).and_then(|m| m.as_mut()) {
-                            // INFERRED (the pet's Animator controller isn't exported): DropIn once
-                            // placed, Walk while moving (animation state 1), else its idle.
-                            let drop_in = m.clip_named("DropIn").filter(|&c| (pet.age as f32 / 60.0) < m.clip_duration(c));
-                            let walk = (pet.state == pets::State::Movement).then(|| m.clip_named("Walk")).flatten();
-                            let (c, at) = match (drop_in, walk) {
-                                (Some(c), _) => (c, pet.age as f32 / 60.0),
-                                (None, Some(c)) => (c, (pet.walk_age as f32 / 60.0) % m.clip_duration(c).max(1e-3)),
-                                _ => (m.idle_clip(), pet.age as f32 / 60.0),
+                        if let Some(m) = model {
+                            let pose = anim.as_deref().zip(adef).and_then(|(a, d)| {
+                                let (clip, at) = a.pose(d);
+                                m.clip_named(clip).map(|c| (c, at))
+                            });
+                            let (c, at) = match pose {
+                                Some(p) => p,
+                                // No controller exported: its idle clip.
+                                None => (m.idle_clip(), pet.age as f32 / 60.0),
                             };
+                            // A crossfade under way: the source state's pose under the new one.
+                            m.blend = anim.as_deref().zip(adef).and_then(|(a, d)| a.fading_from(d)).and_then(|(clip, t, w)| m.clip_named(clip).map(|c| (c, t, w)));
                             let (at_pos, yaw) = ([pet.pos[0], 0.0, pet.pos[1]], std::f32::consts::FRAC_PI_2 - pet.rotation.to_radians());
                             m.draw(&shaders, c, at, at_pos, yaw, outline_scale, false, None);
                             // Its display's particle systems, each on the joint it hangs from
@@ -3463,6 +3488,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                 }
+                pet_anims.retain(|id, _| pet_states.contains_key(id));
                 pet_fx.retain(|id, tag| {
                     let keep = pet_states.contains_key(id);
                     if !keep {

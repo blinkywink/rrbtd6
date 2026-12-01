@@ -249,6 +249,9 @@ pub struct AnimModel {
     /// Set before a draw: mirrored in its own x (FlipFollowPath.Flip with flipTowerDisplayX,
     /// VERIFIED-DECOMP @0x180c81de0: the display's x scale negated). Culled parts swap sides.
     pub mirror_x: bool,
+    /// An Animator crossfade for the next draw: (clip, seconds, weight) blended over the drawn
+    /// clip's pose (vertex positions and normals lerped by weight). Taken by `meshes`.
+    pub blend: Option<(usize, f32, f32)>,
 }
 
 pub struct PosedMesh{
@@ -622,7 +625,7 @@ impl AnimModel {
             .collect::<Vec<_>>();
         let fx = parts.iter().map(|p| p.fx_spec.as_ref().and_then(|s| make_fx(s))).collect();
         let shadow = st.shadow.map(|s| Shadow { tex: upload_shadow(&s.tex), size: s.size, pos: s.pos });
-        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false }
+        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false, blend: None }
     }
 
     async fn from_staged_cooperative(st:Staged)->Self{
@@ -643,7 +646,7 @@ impl AnimModel {
         }
         let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s))).collect();
         let shadow=if let Some(s)=st.shadow{let tex=upload_shadow_cooperative(&s.tex).await;Some(Shadow{tex,size:s.size,pos:s.pos})}else{None};
-        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false}
+        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false,blend:None}
     }
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
@@ -1076,6 +1079,11 @@ impl AnimModel {
         };
         let base0 = self.frames.frame_base(clip.offset + f0,self.nverts);
         let base1 = self.frames.frame_base(clip.offset + f1,self.nverts);
+        // A crossfade's other pose: its frame pair and weight.
+        let blend = self.blend.take().filter(|b| b.0 < self.clips.len() && b.2 > 0.0).map(|(bc, bt, w)| {
+            let (g0, g1, bu) = self.frame_pair(bc, bt);
+            (self.frames.frame_base(g0, self.nverts), self.frames.frame_base(g1, self.nverts), bu, w.min(1.0))
+        });
         let (s, co) = yaw.sin_cos();
         let rot = |x: f32, z: f32| (x * co + z * s, -x * s + z * co);
         let tilt = self.tilt.map(|(p, r, k)| (p.sin_cos(), r.sin_cos(), k));
@@ -1119,6 +1127,13 @@ impl AnimModel {
             });
             for k in 0..part.vcount {
                 let (mut vp, mut vn) = self.frames.lerp(base0 + part.voff + k, base1 + part.voff + k, u);
+                if let Some((b0, b1, bu, w)) = blend {
+                    let (bp, bn) = self.frames.lerp(b0 + part.voff + k, b1 + part.voff + k, bu);
+                    for i in 0..3 {
+                        vp[i] += (bp[i] - vp[i]) * w;
+                        vn[i] += (bn[i] - vn[i]) * w;
+                    }
+                }
                 if let Some(((s, c), o)) = spin {
                     let (x, z) = (vp[0] - o[0], vp[2] - o[2]);
                     vp[0] = o[0] + x * c + z * s;

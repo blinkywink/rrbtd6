@@ -611,7 +611,11 @@ def main():
                     skin = ([b["m_PathID"] for b in bones], [em.mat4(b) for b in mesh.m_BindPose],
                             np.ones((len(v), 1)), bi.reshape(-1, 1))
             subs = []
-            for sub, mref in zip(h.get_triangles(), r["m_Materials"]):
+            tris = h.get_triangles()
+            # Materials past the submesh count draw the last submesh again (Unity): the MOAB-class
+            # bloons' <name>_stencil and <name>_outline passes.
+            extra = r["m_Materials"][len(tris):]
+            for si, (sub, mref) in enumerate(zip(tris, r["m_Materials"])):
                 mat_obj = em.resolve(af, mref)
                 if mat_obj is None or mat_obj.type.name != "Material":
                     continue
@@ -634,16 +638,36 @@ def main():
                     # alpha x _OutlineColor.a and fills with _OutlineColor.rgb (a mesh without
                     # colours reads white: alpha 1); the BAKED_MESHES one by the same alpha with the
                     # vertex rgb. _Outline isn't a property of the shader (no pass reads it).
-                    if shader != "NinjaKiwi/SimpleUnlitOutline":
+                    if shader == "BTD6/ChameleonShader":
+                        # The Chameleon pet's own outline: its ExtraPrePass (DXBC; ZWrite Off, Cull Back,
+                        # drawn before the body) pushes each vertex out along its object-space normal
+                        # by _OutlineColor.a x 0.0016 and fills it with _OutlineColor.rgb.
+                        baked = "hull"
+                    elif shader != "NinjaKiwi/SimpleUnlitOutline":
                         baked = "none"
                     elif "BAKED_MESHES" in keywords:
                         baked = True
                     else:
                         baked = "vertex"
+                for xref in extra if si == len(tris) - 1 else []:
+                    xo = em.resolve(af, xref)
+                    if xo is None or xo.type.name != "Material":
+                        continue
+                    xt = xo.read_typetree()
+                    if em.shader_name(xo, xt) == "NinjaKiwi/BTD6/3DMoabOutline":
+                        # NinjaKiwi/BTD6/3DMoabOutline (DXBC; queue Geometry+1, stencil NotEqual against
+                        # the _stencil pass, so only the silhouette shows): each vertex out in the view
+                        # plane by _OutlineThickness (no 0.7 factor), filled with _OutlineColor.rgb.
+                        xp = xt["m_SavedProperties"]
+                        oc = dict(xp.get("m_Colors", [])).get("_OutlineColor", oc)
+                        floats = {**floats, "_Outline": dict(xp.get("m_Floats", [])).get("_OutlineThickness", 0.0) / 0.7}
+                        baked = False
                 subs.append((np.array(sub, dtype=np.uint32).reshape(-1), em.export_texture(mat_obj), mt["m_Name"],
                              floats.get("_Outline", 0.0), [oc["r"], oc["g"], oc["b"], oc["a"]], baked, {**translated(mat_obj, mt), **em.shader_cull(mat_obj, mt)}))
+            # The renderer's object space (unity_ObjectToWorld): a skinned mesh's root bone, else its own.
+            root_bone = (r.get("m_RootBone") or {}).get("m_PathID", 0) if kind == "SkinnedMeshRenderer" else 0
             renderers.append({"tid": tid, "name": n["name"], "v": v, "n": nrm, "uv": uv, "skin": skin, "subs": subs,
-                              "col": col})
+                              "col": col, "object": root_bone if root_bone in T else tid})
 
     for r in renderers:
         r["vh"] = np.c_[r["v"], np.ones(len(r["v"]))]
@@ -681,7 +705,15 @@ def main():
             verts.append(np.c_[pos[used], r["uv"][used]].astype(np.float32))
             # Per-vertex outline [r, g, b, width]. INFERRED: a baked a = 1 means the width of the
             # monkey body materials it replaced (MonkeyDiffuse _Outline 0.97).
-            if baked == "none":
+            if baked == "hull":
+                # Its world length (the object space's scale) in outline.bin's units (anim.rs: x 0.7
+                # world units), on the view plane like the other outlines. INFERRED: the hull's
+                # depth (ZWrite Off, drawn first) behaves like the stencil-masked outline.
+                m = W0[r["object"]][:3, :3]
+                width = 0.0016 * ocol[3] * float(np.mean(np.linalg.norm(m, axis=0))) / 0.7
+                vout.append(np.tile(np.array([ocol[0], ocol[1], ocol[2], width], dtype=np.float32), (len(used), 1)))
+                outline = width
+            elif baked == "none":
                 vout.append(np.zeros((len(used), 4), dtype=np.float32))
                 outline = 0.0
             elif baked == "vertex":

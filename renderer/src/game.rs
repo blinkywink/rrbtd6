@@ -28260,7 +28260,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // HYPOTHESIS P-ACTIVATEFRAME: run at the activation too (processOnActivate), it acts
                 // for lifespan + 1 frames (recording mermonkey_040: a 3 s ability used at 120
                 // throws at 300 too).
-                let done = if x.one_shot { fired || x.once || x.frames_left < -FPS } else if x.now { x.frames_left < 0.0 } else { x.frames_left <= 0.0 };
+                // HYPOTHESIS P-ONESHOTLIFE: ActivateAttack.Process (VERIFIED-DECOMP @0x180e03360) removes the
+                // attacks once roundTime - createdAt reaches lifespanFrames, one-shot or not: no 1 s grace
+                // for a one-shot with a lifespan (recording hero_maps10/map_bazaar_pat_l10_r40: Big Squeeze
+                // (0.05 s) used at 400 with no MOAB in range never fires; the clone's took one at 455).
+                // RRBTD6_NO_ONESHOTLIFE.
+                let life = x.one_shot && !x.once && !env_flag!("RRBTD6_NO_ONESHOTLIFE");
+                let done = if life { fired || x.frames_left < 0.0 } else if x.one_shot { fired || x.once || x.frames_left < -FPS } else if x.now { x.frames_left < 0.0 } else { x.frames_left <= 0.0 };
                 if done {
                     let gone = tw.temp.remove(k);
                     if tw.weapons.len() >= i0 + n {
@@ -36045,6 +36051,8 @@ mod tests {
         // it with TowerManager.CreateTower at (x, y, 0): Position.z 0, no area (probe
         // map_coveredgarden_quincy_l01_r40_az: AC lines, Quincy at z 0, areaPlacedOn -1).
         let mut forced: Vec<usize> = Vec::new();
+        // SimRecorder's `# refused k`: the game refused start tower k (forcePlace off): not made.
+        let mut refused: Vec<usize> = Vec::new();
         let mut flips: Vec<usize> = Vec::new();
         let mut upgrades: Vec<(usize, usize, usize)> = Vec::new();
         // SimRecorder's `# merge src into slot frame`: a Beast Handler merge after that frame.
@@ -36133,6 +36141,7 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"xpscale") => map_difficulty = f.iter().position(|x| *x == "map").and_then(|i| f.get(i + 1)?.parse().ok()),
                 Some("#") if f.get(1) == Some(&"camo") => camos.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"forced") => forced.push(f[2].parse().unwrap()),
+                Some("#") if f.get(1) == Some(&"refused") => refused.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"flip") => flips.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"upgrade") => upgrades.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"merge") => merges_in.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap(), f[5].parse().unwrap())),
@@ -36337,7 +36346,7 @@ mod tests {
             g.towers[t].invested = 0.0;
         };
         for ti in 0..towers.len() {
-            if !late.iter().any(|l| l.0 == ti) {
+            if !late.iter().any(|l| l.0 == ti) && !refused.contains(&ti) {
                 place_tower(&mut g, ti);
             }
         }

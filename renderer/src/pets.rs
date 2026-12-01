@@ -467,6 +467,246 @@ pub fn pets_of(changes: &[Value], names: &HashMap<String, String>, exported: imp
     out
 }
 
+/// A pet display's Animator controller (models/pets/<display>/animator.json,
+/// tools/assets/export_pet_animators.py): its states, transitions and state machine behaviours.
+#[derive(Clone, Debug, Default)]
+pub struct AnimatorDef {
+    /// Parameter names, their AnimatorControllerParameterType (1 Float, 3 Int, 4 Bool) and default.
+    params: Vec<(String, u8, f32)>,
+    entry: usize,
+    states: Vec<AnimState>,
+    /// State machine entry / exit selectors: a transition's destination >= 30000 is one of these.
+    selectors: Vec<Vec<AnimTransition>>,
+    behaviours: Vec<AnimBehaviour>,
+}
+
+#[derive(Clone, Debug)]
+struct AnimState {
+    /// Its own m_FullPathID, then each enclosing state machine's.
+    ids: Vec<u32>,
+    clip: String,
+    speed: f32,
+    transitions: Vec<AnimTransition>,
+}
+
+#[derive(Clone, Debug)]
+struct AnimTransition {
+    to: usize,
+    /// (parameter index, AnimatorConditionMode, threshold).
+    conditions: Vec<(usize, u8, f32)>,
+    exit: Option<f32>,
+    /// The crossfade: its length (seconds when `fixed`, else a fraction of the source state's
+    /// length).
+    duration: f32,
+    fixed: bool,
+}
+
+#[derive(Clone, Debug)]
+enum AnimBehaviour {
+    /// AnimatorRandomIdleSelector: the "Idle" int's thresholds (cumulative weights).
+    RandomIdle { ids: Vec<u32>, thresholds: Vec<f32>, lock: bool, param: Option<usize> },
+    /// AnimatorRepeat: repeatCount and its bool.
+    Repeat { ids: Vec<u32>, count: i32, param: Option<usize> },
+}
+
+impl AnimatorDef {
+    pub fn load(path: &Path) -> Option<AnimatorDef> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        let params: Vec<(String, u8, f32)> = v["params"]
+            .as_object()?
+            .iter()
+            .map(|(k, p)| (k.clone(), p[0].as_u64().unwrap_or(0) as u8, p[1].as_f64().or_else(|| p[1].as_bool().map(|b| b as u8 as f64)).unwrap_or(0.0) as f32))
+            .collect();
+        let index = |n: &str| params.iter().position(|p| p.0 == n);
+        let transition = |t: &Value| AnimTransition {
+            to: t["to"].as_u64().unwrap_or(0) as usize,
+            conditions: t["if"].as_array().into_iter().flatten().filter_map(|c| Some((index(c[0].as_str()?)?, c[1].as_u64()? as u8, c[2].as_f64()? as f32))).collect(),
+            exit: t["exit"].as_f64().map(|e| e as f32),
+            duration: t["dur"].as_f64().unwrap_or(0.0) as f32,
+            fixed: t["fixed"].as_bool().unwrap_or(true),
+        };
+        let ids = |b: &Value| b["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_u64().map(|i| i as u32)).collect::<Vec<u32>>();
+        let states = v["states"]
+            .as_array()?
+            .iter()
+            .map(|s| AnimState {
+                ids: ids(s),
+                clip: s["clip"].as_str().unwrap_or("").to_string(),
+                speed: s["speed"].as_f64().unwrap_or(1.0) as f32,
+                transitions: s["tr"].as_array().into_iter().flatten().map(transition).collect(),
+            })
+            .collect();
+        let selectors = v["selectors"].as_array().into_iter().flatten().map(|s| s["tr"].as_array().into_iter().flatten().map(transition).collect()).collect();
+        let behaviours = v["behaviours"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| match b["kind"].as_str()? {
+                "random_idle" => Some(AnimBehaviour::RandomIdle {
+                    ids: ids(b),
+                    thresholds: random_idle_thresholds(
+                        b["count"].as_i64().unwrap_or(0).max(0) as usize,
+                        &b["weights"].as_array().into_iter().flatten().filter_map(|w| w.as_f64().map(|w| w as f32)).collect::<Vec<f32>>(),
+                    ),
+                    lock: b["lock"].as_bool().unwrap_or(false),
+                    param: index("Idle"),
+                }),
+                "repeat" => Some(AnimBehaviour::Repeat { ids: ids(b), count: b["count"].as_i64().unwrap_or(0) as i32, param: index(b["param"].as_str()?) }),
+                _ => None,
+            })
+            .collect();
+        Some(AnimatorDef { params, entry: v["entry"].as_u64().unwrap_or(0) as usize, states, selectors, behaviours })
+    }
+}
+
+/// AnimatorRandomIdleSelector.CalculateWeightedProbabilities (VERIFIED-DECOMP @0x1804dcc50): an
+/// empty weightOverrides gets 1; each missing weight up to idleCount is weightOverrides[0] x 0.03
+/// (the constant @0x183e4fc1c); the thresholds are the running sums of weight / total.
+fn random_idle_thresholds(count: usize, weights: &[f32]) -> Vec<f32> {
+    let mut w = weights.to_vec();
+    if w.is_empty() {
+        w.push(1.0);
+    }
+    while w.len() < count {
+        w.push(w[0] * 0.03);
+    }
+    let total: f32 = w[..count].iter().sum();
+    let mut sum = 0.0;
+    w[..count]
+        .iter()
+        .map(|x| {
+            sum += x / total;
+            sum
+        })
+        .collect()
+}
+
+/// A pet display's Animator as Unity runs it: each update the first transition of the current
+/// state whose conditions hold (and whose exit time has passed) is taken, through the state
+/// machines' selectors, and crossfades over its duration: both states play on, the destination's
+/// weight rising linearly from 0 to 1, no other transition taken meanwhile (every pet transition's
+/// interruption source is None). INFERRED: the blend lerps the two poses' vertices (Unity blends the
+/// bones' transforms before skinning; alike for these short fades).
+#[derive(Clone, Debug)]
+pub struct PetAnimator {
+    pub state: usize,
+    /// Seconds in the current state.
+    pub time: f32,
+    values: Vec<f32>,
+    repeats: Vec<i32>,
+    /// The crossfade under way: the source state, its time, seconds into the fade, its length.
+    fade: Option<(usize, f32, f32, f32)>,
+}
+
+impl PetAnimator {
+    pub fn new(def: &AnimatorDef, rng: &mut Rng) -> PetAnimator {
+        let mut a = PetAnimator { state: def.entry, time: 0.0, values: def.params.iter().map(|p| p.2).collect(), repeats: vec![0; def.behaviours.len()], fade: None };
+        if def.entry < def.states.len() {
+            a.enter(def, def.entry, rng);
+        }
+        a
+    }
+
+    /// The current clip's name and its time.
+    pub fn pose<'a>(&self, def: &'a AnimatorDef) -> (&'a str, f32) {
+        def.states.get(self.state).map_or(("", 0.0), |s| (s.clip.as_str(), self.time * s.speed))
+    }
+
+    /// During a crossfade: the source state's clip, its time and its weight (1 - the fade's progress).
+    pub fn fading_from<'a>(&self, def: &'a AnimatorDef) -> Option<(&'a str, f32, f32)> {
+        let (from, t, elapsed, len) = self.fade?;
+        let s = def.states.get(from)?;
+        Some((s.clip.as_str(), t * s.speed, 1.0 - (elapsed / len.max(1e-6)).clamp(0.0, 1.0)))
+    }
+
+    /// Wander's display calls (VERIFIED-DECOMP Wander.BeginIdle / BeginMovement / ProcessMovement):
+    /// DisplayNode.AnimationState sets "State" (1 while moving, else 0), UnityDisplayNode.SetPetIdle
+    /// the "PetIdle" bool (CommonParameterNames.kPetIdle: true idle, false moving); each only where
+    /// the controller has it.
+    pub fn set_moving(&mut self, def: &AnimatorDef, moving: bool) {
+        for (i, p) in def.params.iter().enumerate() {
+            match p.0.as_str() {
+                "State" => self.values[i] = moving as u8 as f32,
+                "PetIdle" => self.values[i] = !moving as u8 as f32,
+                _ => {}
+            }
+        }
+    }
+
+    /// Advances `dt` seconds of the game's scaled time; `duration` gives a clip's length.
+    pub fn step(&mut self, def: &AnimatorDef, dt: f32, duration: impl Fn(&str) -> f32, rng: &mut Rng) {
+        let Some(st) = def.states.get(self.state) else { return };
+        self.time += dt;
+        if let Some((from, t, elapsed, len)) = self.fade {
+            self.fade = (elapsed + dt < len).then_some((from, t + dt, elapsed + dt, len));
+            return;
+        }
+        let len = duration(&st.clip).max(1e-4);
+        let normalized = self.time * st.speed / len;
+        let next = st.transitions.iter().find(|t| t.exit.is_none_or(|e| normalized >= e) && self.holds(&t.conditions))
+            .and_then(|t| Some((self.resolve(def, t.to, 0)?, if t.fixed { t.duration } else { t.duration * len / st.speed.max(1e-4) })));
+        if let Some((to, fade)) = next {
+            let (from, from_time) = (self.state, self.time);
+            self.enter(def, to, rng);
+            self.fade = (fade > 0.0).then_some((from, from_time, 0.0, fade));
+        }
+    }
+
+    fn holds(&self, conditions: &[(usize, u8, f32)]) -> bool {
+        conditions.iter().all(|&(p, mode, v)| {
+            let x = self.values[p];
+            match mode {
+                1 => x != 0.0,
+                2 => x == 0.0,
+                3 => x > v,
+                4 => x < v,
+                6 => x == v,
+                7 => x != v,
+                _ => false,
+            }
+        })
+    }
+
+    /// A destination: >= 30000 is a selector, whose first transition that holds leads on.
+    fn resolve(&self, def: &AnimatorDef, to: usize, depth: u32) -> Option<usize> {
+        if to < 30000 {
+            return (to < def.states.len()).then_some(to);
+        }
+        if depth > 8 {
+            return None;
+        }
+        let sel = def.selectors.get(to - 30000)?;
+        sel.iter().find(|t| self.holds(&t.conditions)).and_then(|t| self.resolve(def, t.to, depth + 1))
+    }
+
+    /// Entering a state: the OnStateEnter of its (and its state machines') behaviours.
+    fn enter(&mut self, def: &AnimatorDef, to: usize, rng: &mut Rng) {
+        self.state = to;
+        self.time = 0.0;
+        let ids = &def.states[to].ids;
+        for (i, b) in def.behaviours.iter().enumerate() {
+            match b {
+                // AnimatorRandomIdleSelector.OnStateEnter (VERIFIED-DECOMP @0x1804dcff0): "Idle" =
+                // the first threshold above Random.value (0 when locked or none is).
+                AnimBehaviour::RandomIdle { ids: on, thresholds, lock, param } if on.iter().any(|x| ids.contains(x)) => {
+                    let r = rng.next_double();
+                    let pick = if *lock { 0 } else { thresholds.iter().position(|&t| r < t).unwrap_or(0) };
+                    if let Some(p) = param {
+                        self.values[*p] = pick as f32;
+                    }
+                }
+                // AnimatorRepeat.OnStateEnter (VERIFIED-DECOMP @0x1804dd250): with its bool unset,
+                // repeats = repeatCount, else one fewer; the bool = repeats > 0.
+                AnimBehaviour::Repeat { ids: on, count, param: Some(p) } if on.iter().any(|x| ids.contains(x)) => {
+                    self.repeats[i] = if self.values[*p] == 0.0 { *count } else { self.repeats[i] - 1 };
+                    self.values[*p] = (self.repeats[i] > 0) as u8 as f32;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,5 +791,45 @@ mod tests {
         let kangaroo = pets.values().find(|p| p.display == "BoomerangKangarooDisplay").unwrap();
         assert!(kangaroo.wander.speed > 0.0 && kangaroo.wander.outer_radius > kangaroo.wander.inner_radius);
         assert!(!kangaroo.wander.curve.is_empty());
+    }
+
+    #[test]
+    fn random_idle_thresholds_pad_and_normalise() {
+        let t = random_idle_thresholds(4, &[1.0, 1.0, 1.0, 2.0]);
+        assert!((t[0] - 0.2).abs() < 1e-6 && (t[3] - 1.0).abs() < 1e-6);
+        let t = random_idle_thresholds(3, &[1.0]);
+        assert!((t[0] - 1.0 / 1.06).abs() < 1e-6);
+        assert_eq!(random_idle_thresholds(1, &[]), vec![1.0]);
+    }
+
+    #[test]
+    fn animator_crossfades_over_the_transition_duration() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-pet-animator-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("animator.json");
+        std::fs::write(&path, r#"{"params":{"State":[3,0]},"entry":0,"selectors":[],"behaviours":[],"states":[
+            {"name":"Idle","ids":[1],"clip":"Idle","speed":1.0,"tr":[{"to":1,"if":[["State",6,1.0]],"exit":null,"dur":0.25,"fixed":true}]},
+            {"name":"Walk","ids":[2],"clip":"Walk","speed":1.0,"tr":[]}]}"#).unwrap();
+        let def = AnimatorDef::load(&path).unwrap();
+        let mut rng = Rng::new(7);
+        let mut a = PetAnimator::new(&def, &mut rng);
+        a.step(&def, 0.5, |_| 1.0, &mut rng);
+        assert_eq!(a.pose(&def).0, "Idle");
+        a.set_moving(&def, true);
+        a.step(&def, 1.0 / 60.0, |_| 1.0, &mut rng);
+        assert_eq!(a.pose(&def).0, "Walk");
+        let (from, t, w) = a.fading_from(&def).unwrap();
+        assert_eq!(from, "Idle");
+        assert!((w - 1.0).abs() < 1e-6 && t > 0.5);
+        for _ in 0..6 {
+            a.step(&def, 1.0 / 60.0, |_| 1.0, &mut rng);
+        }
+        let (_, _, w) = a.fading_from(&def).unwrap();
+        assert!((w - (1.0 - 0.1 / 0.25)).abs() < 1e-3, "{w}");
+        for _ in 0..10 {
+            a.step(&def, 1.0 / 60.0, |_| 1.0, &mut rng);
+        }
+        assert!(a.fading_from(&def).is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
