@@ -279,6 +279,10 @@ TOWERS.md has the longer per-tower notes.
     moving +x) that circle is 31.6 from the blast (< 33.18). The clone's blast hits nothing: its circle_off uses the
     family rotation `mrot` (kind_rot), which must not be 90 there (another family member's last SetRotation). Same
     family-rotation theme as the DDT bolt note; check kind_rot's value at 190 and who set it.
+    (later) Not the rotation: kind_rot is 90 there. It's the broad phase: grid_hit's centre test uses blast radius +
+    BloonModel.radius (20 + 21 = 41 < 43.66), while the back circle reaches 24.18 from the centre. TRIED: the
+    MOAB's circle extent as the broad-phase radius: mortar_040 MATCH but 634 others break (2409 -> 1776). So the game's
+    CollisionGrid reaches this MOAB some other way (its bucket span / the blast's instant first pass).
   - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
   - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
     +180.2, the difference 1220 = that frame's HX amount at l20).
