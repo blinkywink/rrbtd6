@@ -465,6 +465,12 @@ def run_work(game, root):
     def tool(argv, **kw):
         subprocess.run([sys.executable, "-X", "utf8", "-I", *map(str, argv)], check=True, **kw)
     tasks = []
+    if "--effects-only" in sys.argv:
+        # A later pass (extract_all's anim_states step): only the effects. Some are chosen by
+        # whether the effect they replace is exported (projectile and Power skins), and the
+        # pending_models step exports many of those after this script's first run.
+        for kind in ("models", "projectiles", "textures", "emotes"):
+            WORK[kind] = type(WORK[kind])()
     if WORK["models"]:
         tasks.append(lambda: run(str(game), list(WORK["models"].values())))
     if WORK["particles"]:

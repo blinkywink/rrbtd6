@@ -758,7 +758,12 @@ def pending_models(c):
 
 def anim_states(c):
     """Each tower model's animationStates order (states.json): which clip a throw's state plays."""
+    # Beside it, the Trophy Store skins' effects whose originals pending_models exported after the
+    # frontend step chose them (a skin effect is exported when the effect it replaces is): without
+    # this pass a fresh install lacked them and only a later re-run of frontend added them.
+    skin_effects = c.beside("tools/assets/export_trophy_changes.py", c.game, c.out, "--effects-only")
     c.py("tools/assets/export_anim_states.py", c.game)
+    skin_effects()
 
 
 def finish(c):
@@ -916,7 +921,7 @@ STEP_VERSIONS["game_data"] = 15  # 15: heroes' xp_transform (Monkey Knowledge he
 # audio 4: also the asset library's clips.
 STEP_VERSIONS["audio"] = 5  # 5: the UI scenes' UIPlayerLevelUp
 STEP_VERSIONS["dedupe"] = 1
-STEP_VERSIONS["anim_states"] = 2  # 2: the whole animationStatesByIndex list
+STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
 STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
 # 8: bloon overlays (glue, ice...).
@@ -1072,6 +1077,14 @@ def main():
                 drop_map_models(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
+            if name not in ("finish", "gpu_assets", "dedupe") and not args.only:
+                # The steps that process every earlier step's output (finish: animation packing,
+                # JSON compaction; gpu_assets: compressed textures; dedupe, below) run again after
+                # any earlier one: an update re-running a step otherwise left its new files unlike
+                # a fresh install's (uncompacted JSON, unpacked animations). Recorded before the
+                # step runs, so an interrupted update still runs them next time.
+                if any([state["done"].pop(t, None) is not None for t in ("finish", "gpu_assets")]):
+                    atomic_write(state_file, json.dumps(state))
             if name != "dedupe" and not split:
                 # Exporters overwrite files in place: if an earlier run linked duplicates, give them
                 # their own copies first (dedupe links them again at the end).
