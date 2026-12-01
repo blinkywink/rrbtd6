@@ -194,6 +194,18 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+- KNOWLEDGE SUBSETS (2026-11-30, pending/mk_sub: tools/rec/mk_subset_scenarios.py, scenario
+  mk_masks; harness loads game/mk/<masks>.json built by tools/rec/mk_subset.py build): 8 random
+  subsets over mk_t4's towers (*_mks0..7) plus *_paragon_pop (recorded set + ParagonOfPower,
+  Support bit 21, which every earlier "all knowledge" recording LACKS: the owner's set is
+  1fffff). First 58: 55 match. OPEN: alchemist_400_mks2 rt 2679 (a Red 0.21 further in the
+  clone; alchemist_400_mk with the full set matches, so suspect an item ABSENT from mks2 that
+  the clone still applies: absent ones touching an Alchemist include SpeedyBrewing,
+  CheaperSolution, ExtraBurnyStuff, BigBloonBlueprints; list with `comm -13` of mk_subset.py
+  names), druid_400_mks2 rt 2653 (a BallLightningProj pops a Red only in the game: the known
+  druid_400_mk ball lightning / TinyTornadoes family), desperado_004_mks5 (one throw 1 frame
+  late at 2091). The *_paragon_pop batch decides P-POPOFF (ParagonOfPower's rate buff).
+
 ### STRICT STATE COMPARE (2026-11-30)
 - MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
   bloon health (B field 6), projectile pierce (P field 4; a game projectile with a clone one at the same
