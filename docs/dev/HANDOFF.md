@@ -783,6 +783,10 @@ TOWERS.md has the longer per-tower notes.
   track_only_bloons) has nothing at the start; find what the clone's attack 1 takes at rt 4.
   Tried P-PATHSONMAP (only on-map bloons count for P-PATHSBLOONS): no change, the clone's rt-4 throw
   isn't decided there (the fresh-placement refresh / an empty bloon list lets it through). Reverted.
+- DONE (2026-12-01, P-ROSAHEADWRAP, shipped in 0.751): past the path's end (Path.IsInBoundsOfPath false)
+  GetPursuitDestination's heading point that leaves the map goes to WrapLineAroundMapEdge with the bloon's position as
+  both ends, so it never wraps and she keeps lastDestination (RM velocities at rt 596-612 all point at (62.17, 115.84)).
+  map_sanctuary_rosalia (hero_maps2 and hero_maps_bm) MATCH; full Mac regression 2337 -> 2338, nothing lost. Old notes:
 - OPEN map_sanctuary_rosalia (and map_ravine_rosalia rt 743 likely): RosaliaMovement (RM lines, not
   compared by the harness) drifts from rt 598, where she flies past the map's top edge (y 123.55,
   then 124.3 / 125.0; the clone 0.03 / 0.07 behind and growing); by 794 she sees a Black the game's
