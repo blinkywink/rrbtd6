@@ -1331,6 +1331,13 @@ TOWERS.md has the longer per-tower notes.
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### HERO MAPS 6 (2026-12-01, pending/hero_maps6: batch 4, nine heroes one map each): first compare 7/9
+- OPEN map_coveredgarden_ezili rt 665: Ezili (-18, 48), range 43, has no target in the game from 662 to 680 (AT 602 0
+  -1); the clone throws at 665 (its 7th, game 680) to Black 909's spot (-69.03, 64.18), 52.6 away. No range areas or
+  invulnerable points on Covered Garden; find what the clone's attack 0 took (DBGVIS only prints in the visibility
+  harness path).
+- OPEN map_darkpath_silas rt 3461: a White 0.52 apart (game 490.17, clone 490.69; 139 bloon frames, state none).
+
 ### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
 - FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes
   on to the path its entry router gives it, as push_back does (Black 2336, 1.43 - 2.81 -> 121.82 at rt 3111); full Mac
