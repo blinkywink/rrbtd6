@@ -1331,6 +1331,20 @@ TOWERS.md has the longer per-tower notes.
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### HERO MAPS 4 (2026-12-01, pending/hero_maps4: Corvus / Psi / Rosalia, 3 more maps each): first compare 4/9
+- OPEN map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
+  3197); Psi's shot 4331 hits the White the same block; next block its splash 4343 hits the White AND the Black; both
+  stay put 54 frames and release together at 3252. The clone holds the White at sim 3217 (from 4331) and the Black at
+  3218 (splash), so the White releases a frame early: its splash doesn't reach / refresh the held White (held bloons
+  are non-targetable from the hold on). TRIED: non-targetable only once psi_active (much worse, rt 394); no hold on a
+  copy made this frame (the White then leaks: the clone's splash never touches it). Next: why the game's splash meets
+  the held White (its collision path vs bloon_nontarget) and whether that hit refreshes the hold.
+- OPEN map_bloonariusprime_rosalia rt 483 (state only): Kinetic Charge 460 hits MOAB 443 once (9999999 -> 9999998); the
+  clone's ends at 9999997 and shows a pierce-1 projectile at the MOAB a frame before the game's ScatterExplosion
+  (PO 531 at 483). Its hits don't go through the collide macro's DBGDMG print.
+- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off), map_balance_corvus rt 1923, map_bloodypuddles_psi rt 1171: not
+  looked at yet.
+
 ### HERO MAPS 3 (2026-12-01, pending/hero_maps3: Corvus / Psi / Rosalia on 3 more maps each, gen_hero_maps.py --per 3)
 - First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
   works the BloonsInRangeAttackSpeed weapons' rates out again with the bloons in range now (W 27 0 rate 60 -> 59 at
