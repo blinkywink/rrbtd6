@@ -415,8 +415,9 @@ def ingame_ui(c):
          "field:UpgradeScreen/UpgradeScreen.upgradePrefab=UpgradeDetails",
          "field:UpgradeScreen/UpgradeScreen.upgradePopupPrefab=UpgradePopup",
          "field:UpgradeScreen/UpgradeScreen.upgradePopupLeftPrefab=UpgradePopupLeft"],
-        # The pause screen's Animators (the jukebox EQ, the Drag & Drop radio).
-        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "PauseScreenUI"],
+        # The pause screen's Animators (the jukebox EQ, the Drag & Drop radio); the upgrade
+        # screen's (its Open clip's path lines, the selected upgrade's pulse).
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "PauseScreenUI", "TowerUpgradesUI"],
         # RightPanel's CancelPurchase animators (placement cancel / Lock & Drop confirm buttons).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/RightPanel.prefab",
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
@@ -795,7 +796,28 @@ STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 STEP_OUTPUTS = {
     "catalogs": ["catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
                  "catalog_sprite_paths.json"],
+    # The Power and bloon overlay display plans: export_projectiles.py (extended_towers' run, an
+    # update's re-export) reads every plan, and nothing else plans Cash Drop's crate, the track items
+    # or the overlays.
+    "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json"],
 }
+# Of those, display plans that must plan something: one planned from stale or missing inputs (an
+# older game.json without the overlay classes, an incomplete decoded model) was written empty and
+# kept by the checkpoint, so its displays were never exported again.
+PLANNED_OUTPUTS = {"display_plans/Powers.json", "display_plans/Overlays.json"}
+
+
+def output_missing(c, path):
+    """A step output later steps need is absent, or (a display plan that must plan something) empty."""
+    file = c.out / path
+    if not file.is_file():
+        return True
+    if path in PLANNED_OUTPUTS:
+        try:
+            return not json.loads(file.read_text(encoding="utf-8")).get("projectiles")
+        except (OSError, ValueError, AttributeError):
+            return True
+    return False
 # core_menus 2: the sandbox menu's slide animation (ui/runtime/SandboxBloonsMenu.json).
 STEP_VERSIONS["core_menus"] = 4  # 3: SetNamePopup (Named Monkeys); 4: the co-op end screens (and override controllers' clips).
 # startup 2: the splash and initial loading screens' sprites.
@@ -824,7 +846,7 @@ STEP_VERSIONS["extended_towers"] = 5
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
-STEP_VERSIONS["ingame_ui"] = 6  # 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager.
+STEP_VERSIONS["ingame_ui"] = 7  # 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 3
 STEP_VERSIONS["game_data"] = 13  # 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
@@ -957,7 +979,7 @@ def main():
     # that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
     # wrote null placement effects, which the game can't load (crash on start, 0.742).
     for name, outputs in STEP_OUTPUTS.items():
-        if name in state["done"] and any(not (c.out / o).is_file() for o in outputs):
+        if name in state["done"] and any(output_missing(c, o) for o in outputs):
             print(f"== {name}: its files are missing; preparing it again", flush=True)
             state["done"].pop(name)
     names = [s.__name__ for s in STEPS]

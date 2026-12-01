@@ -48,7 +48,13 @@ def main():
         cand = sorted(p for p in paths if p.endswith(f"/{stem}.prefab"))
         if cand:
             plan[guid] = {"name": stem, "prefab": cand[0], "mapping": "bloon-overlay"}
+    # An empty plan (a game.json from before the overlay classes, incomplete catalogs) would be kept
+    # by the checkpoint and the overlays never exported: fail instead.
+    if not plan:
+        raise SystemExit(f"no bloon overlay prefab planned ({len(classes)} overlay classes, {len(overlays)} "
+                         "overlay types in game.json): game.json or the catalogs are incomplete")
     out = L / "display_plans/Overlays.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"towers": {}, "projectiles": plan}, indent=1), encoding="utf-8")
     print(len(classes), "overlay classes,", len(overlays), "overlay types,", len(plan), "overlay prefabs planned", flush=True)
 

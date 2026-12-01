@@ -76,6 +76,65 @@ class PlanTests(unittest.TestCase):
         self.assertGreaterEqual(driver.STEP_VERSIONS["extended_towers"], 5)
         self.assertGreaterEqual(driver.STEP_VERSIONS["home"], 3)
 
+    def test_power_display_plan_plans_cash_drop_and_track_items(self):
+        # A Power behaviour's projectileModel display (CashDropModel: CashDropCollect) and its
+        # projectile's DisplayModels are planned by the catalog's prefab name.
+        objs = [
+            {"i": 1, "type": "GameModel", "f": {"powers": {"$ref": 2}}},
+            {"i": 2, "type": "List", "f": {}, "items": [3]},
+            {"i": 3, "type": "PowerModel", "f": {"name": "CashDrop", "behaviors": {"$ref": 4}}},
+            {"i": 4, "type": "List", "f": {}, "items": [5]},
+            {"i": 5, "type": "CashDropModel", "f": {"projectileModel": {"$ref": 6}}},
+            {"i": 6, "type": "ProjectileModel", "f": {"display": "a" * 32, "behaviors": {"$ref": 7}}},
+            {"i": 7, "type": "List", "f": {}, "items": [8]},
+            {"i": 8, "type": "DisplayModel", "f": {"display": "b" * 32}},
+        ]
+        with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
+            out = Path(folder) / "local_extracted"
+            (out / "decoded/named").mkdir(parents=True)
+            (out / "game").mkdir()
+            (out / "decoded/named/objects.jsonl").write_text("\n".join(json.dumps(o) for o in objs) + "\n")
+            (out / "decoded/values.json").write_text("{}")
+            (out / "catalog_audio.json").write_text("{}")
+            (out / "catalog_prefabs.json").write_text(json.dumps({"a" * 32: "CashDropCollect.prefab",
+                                                                  "b" * 32: "PlaceableItemMine.prefab"}))
+            (out / "all_container_paths.json").write_text(json.dumps({
+                "Assets/Powers/Graphics/CashDropCollect.prefab": "fixture.bundle",
+                "Assets/Powers/Graphics/PlaceableItemMine.prefab": "fixture.bundle"}))
+            with chdir(folder), redirect_stdout(io.StringIO()):
+                runpy.run_path(str(TOOLS / "assets/export_powers.py"), run_name="__main__")
+            plan = json.loads((out / "display_plans/Powers.json").read_text())["projectiles"]
+            self.assertEqual(plan["a" * 32], {"name": "CashDropCollect", "prefab": "Assets/Powers/Graphics/CashDropCollect.prefab",
+                                              "mapping": "power"})
+            self.assertEqual(plan["b" * 32]["name"], "PlaceableItemMine")
+            # Unresolvable displays fail the step instead of writing an empty plan it would keep.
+            (out / "catalog_prefabs.json").write_text("{}")
+            with chdir(folder), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                runpy.run_path(str(TOOLS / "assets/export_powers.py"), run_name="__main__")
+            self.assertIn("a" * 32, json.loads((out / "display_plans/Powers.json").read_text())["projectiles"])
+
+    def test_empty_or_missing_power_and_overlay_plans_prepare_bloon_models_again(self):
+        # An install (or an update's staged tree, seeded from it) whose Powers plan came out empty kept
+        # it: the checkpoint skipped bloon_models, and no other step plans CashDropCollect.
+        with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
+            ctx = Context(Path(folder))
+            plans = ctx.out / "display_plans"
+            plans.mkdir()
+            (ctx.out / "game").mkdir()
+            (ctx.out / "game/powers.json").write_text("{}")
+            full = json.dumps({"towers": {}, "projectiles": {"a" * 32: {"name": "CashDropCollect"}}})
+            (plans / "Overlays.json").write_text(full)
+            self.assertIn("display_plans/Powers.json", driver.STEP_OUTPUTS["bloon_models"])
+            self.assertIn("display_plans/Overlays.json", driver.STEP_OUTPUTS["bloon_models"])
+            self.assertTrue(driver.output_missing(ctx, "display_plans/Powers.json"))
+            (plans / "Powers.json").write_text('{\n "towers": {},\n "projectiles": {}\n}')
+            self.assertTrue(driver.output_missing(ctx, "display_plans/Powers.json"))
+            (plans / "Powers.json").write_text(full)
+            self.assertFalse(any(driver.output_missing(ctx, o) for o in driver.STEP_OUTPUTS["bloon_models"]))
+            # Other outputs only need to exist (an empty catalog is still a catalog).
+            (ctx.out / "catalog_guids.json").write_text("{}")
+            self.assertFalse(driver.output_missing(ctx, "catalog_guids.json"))
+
     def test_maps_run_in_parallel_with_matching_logic_and_geometry_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
             ctx = Context(Path(temp));ctx.aa = Path("fixture-aa")

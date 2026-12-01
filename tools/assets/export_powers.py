@@ -23,7 +23,7 @@ def main():
         for line in stream:
             record = json.loads(line)
             objs[record["i"]] = record
-    values = {int(k): v for k, v in json.load(open(ROOT / "decoded/values.json")).items()}
+    values = {int(k): v for k, v in json.loads((ROOT / "decoded/values.json").read_text(encoding="utf-8")).items()}
     prefabs = json.loads((ROOT / "catalog_prefabs.json").read_text(encoding="utf-8"))
     audio = json.loads((ROOT / "catalog_audio.json").read_text(encoding="utf-8"))
 
@@ -86,9 +86,10 @@ def main():
     for k in containers:
         if k.endswith(".prefab"):
             by_name.setdefault(k.rsplit("/", 1)[1].removesuffix(".prefab"), k)
+    wanted = set()  # display GUIDs the Powers' projectiles use
     for power in items(game["f"].get("powers")):
         for b in items(power["f"].get("behaviors")):
-            proj = deref(b.get("f", {}).get("projectileModel"))
+            proj = deref((b or {}).get("f", {}).get("projectileModel"))
             if not isinstance(proj, dict) or "f" not in proj:
                 continue
             # Its display, its DisplayModels' and SetSpriteFromPierceModel's sprites (as build_game_data).
@@ -98,10 +99,17 @@ def main():
                     guids.append(x["f"].get("display"))
                 if x and x["type"] == "SetSpriteFromPierceModel":
                     guids += [s for s in (items(x["f"].get("sprites")) or []) if isinstance(s, str)]
+            wanted |= {g for g in guids if g}
             for guid in guids:
                 name = prefabs.get(guid or "", "").removesuffix(".prefab")
                 if name and name in by_name:
                     plan[guid] = {"name": name, "prefab": by_name[name], "mapping": "power"}
+    # An empty plan from incomplete inputs (catalogs, container paths) would be kept by the
+    # checkpoint and leave Cash Drop's crate and the track items unexported: fail instead.
+    if wanted and not plan:
+        raise SystemExit(f"none of the Powers' {len(wanted)} projectile displays resolved to a prefab "
+                         "(catalog_prefabs.json / all_container_paths.json incomplete?)")
+    (ROOT / "display_plans").mkdir(parents=True, exist_ok=True)
     (ROOT / "display_plans/Powers.json").write_text(json.dumps({"towers": {}, "projectiles": plan}, indent=1), encoding="utf-8")
     towers = [p for p in powers.values() if p["tower"]]
     print(len(powers), "powers;", len(towers), "place a tower,", sum(not t["tower"]["exported"] for t in towers),
