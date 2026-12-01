@@ -1702,9 +1702,10 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_local=coop_config.is_none();
             let worker_mods=coop_config.as_ref().map(|c|c.room.mods.clone()).unwrap_or_default();
             let worker_mode=coop_config.as_ref().map(|c|c.room.settings.custom_mode.clone().or_else(||frontend::coop_menu::mode_name(c.room.settings.difficulty,c.room.settings.mode)).unwrap_or_else(||["Easy","Medium","Hard"][c.room.settings.difficulty.min(2) as usize].to_owned()));
-            // Co-op: every player's Monkey Knowledge, for the whole match (COOP.md), but in CHIMPS.
-            let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|_|worker_mode.as_deref()!=Some("CHIMPS"))
-                .map(|c|rrbtd6_coop::match_knowledge(&c.room).into_iter().collect()).unwrap_or_default();
+            // Co-op: the host's Monkey Knowledge rule (DEVIATIONS.md; a match is apart from the
+            // profiles): every item for everyone, or none.
+            let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL)
+                .map(|_|local_profile::all_knowledge(&root)).unwrap_or_default();
             game=loading_task(load_work::spawn(move||{
                 // Every client must start from the same models: wait for this set's build.
                 let mk=(!worker_knowledge.is_empty()).then(||knowledge_json_wait(&worker_root,&worker_knowledge)).flatten();
@@ -1848,9 +1849,9 @@ const VINE_END_FRAMES: i32 = 23;
             for (slot,cost) in std::mem::take(&mut runtime.replica.continues){
                 if slot==front.coop_slot(){let _=local_profile::pay_continue(&root,cost as u64);}
             }
-            for (slot,id) in std::mem::take(&mut runtime.replica.powers_used){
-                if slot==front.coop_slot(){let _=local_profile::update(&root,|p|{if let Some(n)=p.powers.get_mut(&id){*n=n.saturating_sub(1);}});}
-            }
+            // A co-op match is apart from the profiles (DEVIATIONS.md): the room's Powers are
+            // infinite, none is taken from anyone's own.
+            runtime.replica.powers_used.clear();
             let created=runtime.replica.placed.drain(..).filter(|(slot,_)|*slot==front.coop_slot()).map(|(_,id)|id).last();
             selected=created.or(selected_id).and_then(|id|game.towers.iter().position(|t|t.id==id));
             picking=picking_id.and_then(|id|game.towers.iter().position(|t|t.id==id));
@@ -2430,7 +2431,7 @@ const VINE_END_FRAMES: i32 = 23;
             // P-SANDBOXNOCONSUME: sandbox's menu has dontUsePlayerInventory, so nothing is used up.
             let behaviors = hud.as_ref().and_then(|h| h.powers.behaviors(&id)).cloned();
             if coop_runtime.is_some() {
-                // Sent; the profile pays once the match has used it (replica.powers_used).
+                // Sent; co-op Powers are the room's, infinite (nothing is taken from the profile).
                 front.coop_input(rrbtd6_coop::Action::Power { id: id.clone(), at: mouse_world });
                 power_pick = None;
             } else if behaviors.is_some_and(|b| game.queue_power(&id, &b, mouse_world)) {

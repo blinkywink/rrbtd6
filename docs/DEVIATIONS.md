@@ -498,7 +498,11 @@ claimed from the single final capture (concurrent asset work affects timings).
   unlocked; Monkey Knowledge is learned item by item.
 - A co-op host picks the room's Powers (lobby, under Game Mode): All Powers, No Powers, or
   Farmer & Tech Bot only (Banana Farmer, Banana Farmer Pro, Tech Bot, Tech Bot Prime). CHIMPS has
-  no Powers row: none, as in the game.
+  no Powers row: none, as in the game. A co-op match is apart from the profiles: the Powers it
+  allows are infinite and none is taken from anyone's own.
+- A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
+  for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
+  plays each player's own learned items.)
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
   the support popup (only the real-money shop's packs did).
 - Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,

@@ -3,7 +3,9 @@ use crate::uitree::Node;
 use macroquad::prelude::*;
 pub(super) const BASE:&str="Canvas/CoopLobbyScreen";
 const SETTINGS:&str="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI";
-const DROPS:[&str;3]=["DiffDropdown","GameModeDropdown","PowersDropdown"];
+const DROPS:[&str;4]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown"];
+/// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
+const KNOWLEDGE:[&str;2]=["All Knowledge","No Knowledge"];
 /// The Powers dropdown (not in BTD6; DEVIATIONS.md): rrbtd6_coop::POWERS_* order.
 const POWERS:[&str;3]=["All Powers","No Powers","Farmer & Tech Bot only"];
 /// CoopLobbyScreen's rows are this far apart (DiffDropdown -286.75, GameModeDropdown -452.75).
@@ -29,12 +31,12 @@ pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
 }
 /// game/coop_areas.json's name for the lobby's division.
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
-pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
     /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
-    template_h:[Option<f32>;3]}
+    template_h:[Option<f32>;4]}
 /// A co-op refusal for a different RustTD6 / BTD6 version (coop transport's Hello check).
 fn version_mismatch(status:&str)->bool{status.contains("extracted data differ")}
 /// Start the launcher (it checks for and installs updates, then starts the game again) and quit.
@@ -58,21 +60,23 @@ impl Lobby{
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
         // The host's Powers rule: a third row like Game Mode's (label and dropdown), below it.
         if let Some(panel)=node.find_mut(SETTINGS){
-            for (from,to) in [("GameModeLbl","PowersLbl"),("GameModeDropdown","PowersDropdown")]{
+            for (from,to,rows) in [("GameModeLbl","PowersLbl",1.0),("GameModeDropdown","PowersDropdown",1.0),("GameModeLbl","KnowledgeLbl",2.0),("GameModeDropdown","KnowledgeDropdown",2.0)]{
                 let Some(mut row)=panel.children.iter().find(|n|n.name==from).cloned() else{continue};
-                row.name=to.into();row.rt.pos.y-=ROW;
+                row.name=to.into();row.rt.pos.y-=ROW*rows;
                 // (The list opens below the row, sized to its three choices.)
                 panel.children.push(row);
             }
         }
         node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;3]};
+        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         lobby.refresh(node);lobby
     }
     fn choices(&self,which:usize)->Vec<String>{
         if which==0{DIFFICULTIES.iter().map(|s|s.to_string()).collect()}
         else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
+        else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
         else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned()).collect()}
     }
     fn refresh(&mut self,node:&mut Node){
@@ -83,7 +87,7 @@ impl Lobby{
         if chimps&&self.open==Some(2){self.open=None;}
         for which in 0..DROPS.len(){
             let path=format!("{SETTINGS}/{}",DROPS[which]);let choices=self.choices(which);
-            let selected=[self.difficulty,self.mode,self.powers][which];
+            let selected=[self.difficulty,self.mode,self.powers,self.knowledge][which];
             node.set_text(&format!("{path}/Text"),&choices[selected]);
             let content=format!("{path}/Template/Viewport/Content");
             let template=node.find(&content).and_then(|n|n.children.first()).cloned();
@@ -136,7 +140,7 @@ impl Lobby{
     pub fn settings(&self,map:String)->rrbtd6_coop::Settings{
         let custom_mode=self.mode.checked_sub(MODES[self.difficulty].len()).and_then(|i|self.custom_modes.get(i)).cloned();
         rrbtd6_coop::Settings{map,difficulty:self.difficulty as u8,mode:if custom_mode.is_some(){0}else{self.mode as u8},custom_mode,division:self.division as u8,closed:self.closed,
-            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{self.powers as u8}}
+            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{self.powers as u8},knowledge:self.knowledge as u8}
     }
     /// CHIMPS picked (Hard's last built-in mode).
     fn chimps(&self)->bool{self.difficulty==2&&self.mode==MODES[2].len()-1}
@@ -145,7 +149,7 @@ impl Lobby{
         if self.net_revision!=session.revision{
             self.net_revision=session.revision;self.editable=!session.active()||session.host;
             self.network_room=session.room.clone();if !self.editable{self.open=None;}
-            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);}
+            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);}
             self.refresh(node);
         }
         let waiting=session.active()&&session.room.is_none();let failed=session.error;
@@ -210,11 +214,16 @@ impl Lobby{
         if let Some(which)=self.open{
             let path=format!("{SETTINGS}/{}/Template/Viewport/Content",DROPS[which]);
             let choice=(0..self.choices(which).len()).find(|i|hit(node,&format!("{path}/Option{i}")));
-            if let Some(i)=choice{match which{0=>{self.difficulty=i;self.mode=0;},1=>self.mode=i,_=>self.powers=i}self.changed=true;}
+            if let Some(i)=choice{match which{
+                0=>{self.difficulty=i;self.mode=0;},
+                // (Picking CHIMPS turns Monkey Knowledge off, as the mode has it; the host may
+                // turn it back on.)
+                1=>{self.mode=i;if self.chimps(){self.knowledge=rrbtd6_coop::KNOWLEDGE_OFF as usize;}},
+                2=>self.powers=i,_=>self.knowledge=i}self.changed=true;}
             self.open=None;self.refresh(node);return;
         }
         if !self.editable{return;}
-        for (i,name) in DROPS.iter().enumerate(){if (i<2||!self.chimps())&&hit(node,&format!("{SETTINGS}/{name}")){self.open=Some(i);self.refresh(node);return;}}
+        for (i,name) in DROPS.iter().enumerate(){if (i!=2||!self.chimps())&&hit(node,&format!("{SETTINGS}/{name}")){self.open=Some(i);self.refresh(node);return;}}
         for (name,delta) in [("LeftBtn",DIVISIONS.len()-1),("RightBtn",1)]{
             if hit(node,&format!("{BASE}/BgPanel/MapGroup/CoopDivision/{name}")){self.division=(self.division+delta)%DIVISIONS.len();self.changed=true;self.refresh(node);return;}
         }
@@ -245,6 +254,7 @@ mod tests{
         lobby.difficulty=2;lobby.mode=MODES[2].len()-1;
         assert_eq!(lobby.settings("Logs".into()).powers,rrbtd6_coop::POWERS_OFF);
         assert!(lobby.settings("Logs".into()).valid());
+        assert_eq!(lobby.settings("Logs".into()).knowledge,rrbtd6_coop::KNOWLEDGE_ALL);
         // A room from an older client has no rule: all Powers.
         let old:rrbtd6_coop::Settings=serde_json::from_value(json!({"map":"Logs","difficulty":1,"mode":0,"division":4,"closed":[false,false,false,false]})).unwrap();
         assert_eq!(old.powers,rrbtd6_coop::POWERS_ON);

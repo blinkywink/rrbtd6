@@ -184,7 +184,8 @@ impl Hud {
         // no round runs.
         let mode_off = game.mode_name == "Clicks";
         // RustTD6 Utility's Infinite Powers (single player): every Power, "∞" as in sandbox.
-        let infinite = game.sandbox || (game.utility_local && crate::modding::utility_on("infinite_powers"));
+        // A co-op match: every Power the room allows, infinite (apart from the profile).
+        let infinite = game.sandbox || game.coop_wallets.is_some() || (game.utility_local && crate::modding::utility_on("infinite_powers"));
         for (i, item) in menu.items.iter().enumerate() {
             let b = format!("{SORTER}/Power{i}");
             // SkuSettings.CanShowPower, as the Powers screen (menu_pages.rs bind_powers).
