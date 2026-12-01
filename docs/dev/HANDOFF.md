@@ -3622,6 +3622,14 @@ seek / closest, which skip carried bloons anyway.)
   (GrappleTagMutator). TRIED: skipping hooked bloons in visible_spot / the typed filters for every attack: no
   change, so the plane's targeting goes another way (find the AirUnit / fighter target function for
   BuccaneerParagonPlane). Also the clone's third plane comes at 337, the game's 1197 at 345.
+
+  FIXED 0.742 (P-FPGRAPPLE, RRBTD6_NO_FPGRAPPLE): a grappled bloon (a hook on it) is no one's target, fighter_search's
+  pick and every attack's filter alike. bucc_paragon_mk / bucc_paragon_pop: 0 bloon, position and state frames
+  differ. Left: compare's weapon line only. The game's plane 600 (rt 60, gone with the purchase) has a tower slot,
+  so the game's towers are one index further on (tower 4: 0 throws; 5 = 935, first 242). The clone's own rt-60
+  plane is made in step 60 and removed by buy_paragon before step 61, but its index doesn't line up. Check how the
+  harness collects clone_ids (towers seen at the frame dump) against the game's W/TD lines for a tower that lives
+  one frame.
 - FIXED 0.740 (P-POP, RRBTD6_NO_POP) Monkey Knowledge ParagonOfPower: a Paragon's rate x rateMultiplier (0.8333) while
   no non-paragon tower of its base id (any owner) is tier 5 (CheckBuffs @0x180e73ed0, from the co-op session's find).
   mk_sub ace / bomb / boomerang _paragon_pop MATCH (bomb's tier-5 Bomb at 1500 takes it off). Harness: every

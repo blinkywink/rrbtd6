@@ -11693,6 +11693,12 @@ impl Game {
                 .min_by(|x, y| key(x).total_cmp(&key(y)).then_with(|| self.path_rank.get(&x.id).map(|r| r.1).cmp(&self.path_rank.get(&y.id).map(|r| r.1))))
                 .map(|b| b.id)
         });
+        // HYPOTHESIS P-FPGRAPPLE: a grappled bloon (a takedown hook on it: GrappleTagMutator) is no one's
+        // target, planes' patterns and every attack's filter alike (recordings mk_up/bucc_paragon_mk,
+        // mk_sub/bucc_paragon_pop: the Navarch's first plane, made at 183, fires first at 242, not at the
+        // MOAB being reeled in at 184; with this both recordings' bloons and positions match).
+        // RRBTD6_NO_FPGRAPPLE.
+        let pick = pick.filter(|id| env_flag!("RRBTD6_NO_FPGRAPPLE") || !self.hooks.iter().any(|h| h.target == *id));
         let a = self.towers[t].air.as_mut().unwrap();
         a.fp_search = now;
         a.fp_bloon = pick;
@@ -24317,7 +24323,7 @@ impl Game {
                     if attack.prio_moab && attack.targets.is_empty() && !d.tags.iter().any(|t| t == "Moabs") {
                         continue;
                     }
-                    if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id)) {
+                    if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (!env_flag!("RRBTD6_NO_GRAPPLEHOOK") && (attack.grapple.is_some() || !env_flag!("RRBTD6_NO_FPGRAPPLE")) && self.hooks.iter().any(|h| h.target == b.id)) {
                         continue;
                     }
                     // (FilterParentTowerRange: Etienne's drones.)
@@ -24550,7 +24556,7 @@ impl Game {
                         if (b.camo(d) && !camo) || (attack.only_camo && !b.camo(d)) || (no_moab && d.tags.iter().any(|t| t == "Moabs")) {
                             continue;
                         }
-                        if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id)) {
+                        if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (!env_flag!("RRBTD6_NO_GRAPPLEHOOK") && (attack.grapple.is_some() || !env_flag!("RRBTD6_NO_FPGRAPPLE")) && self.hooks.iter().any(|h| h.target == b.id)) {
                             continue;
                         }
                         if attack.parent_range && !self.parent_sees(t, b) {
@@ -29938,7 +29944,7 @@ impl Game {
             return None;
         }
         // (TargetGrapplable.FilterBloon (VERIFIED-DECOMP @0x180de4010): not a bloon already grappled.)
-        if attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id) {
+        if !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && (attack.grapple.is_some() || !env_flag!("RRBTD6_NO_FPGRAPPLE")) && self.hooks.iter().any(|h| h.target == b.id) {
             return None;
         }
         if let Some(t) = self.towers.iter().position(|w| w.pos == pos) {
