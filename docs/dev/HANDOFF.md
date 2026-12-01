@@ -283,6 +283,10 @@ TOWERS.md has the longer per-tower notes.
     BloonModel.radius (20 + 21 = 41 < 43.66), while the back circle reaches 24.18 from the centre. TRIED: the
     MOAB's circle extent as the broad-phase radius: mortar_040 MATCH but 634 others break (2409 -> 1776). So the game's
     CollisionGrid reaches this MOAB some other way (its bucket span / the blast's instant first pass).
+    TRIED 2: a per-circle grid_hit (each MOAB circle offset tested with its own radius): mortar_040 MATCH again but 636
+    break (2411 -> 1776), e.g. wizard_032 rt 218 MOAB health 112 vs clone 110 (pierce 5 vs 4: an extra hit) and
+    ability_ace_040 "0 vs 36 throws". Extra MOAB hits are wrong in general: the game's broad phase must be the
+    centre test, and this blast reaches 446 through something else (its position, or a second bucket pass).
   - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
   - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
     +180.2, the difference 1220 = that frame's HX amount at l20).
