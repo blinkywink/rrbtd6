@@ -3580,6 +3580,13 @@ seek / closest, which skip carried bloons anyway.)
   bloon diff 186 -> 262; bucc_paragon_r40 still matches; no losses. MultiHookManager's hook booking isn't ported (only
   one MOAB-class bloon is out here). Next: the paragon's sub-towers: the game's 935 appears at 183 at (-9, -3.02),
   1014 at 256, 1197 at 345, and the first fires only at 356; the clone's tower 4 is at (-9, 6.98) and fires from 184.
+  The sub-towers are BuccaneerParagonPlane, made by attack 6 "Plane Spawner" (rate 1.2125 s, ~73 frames: 183 -> 256;
+  345 later, P-PARAGONRATE hold?) whose shot (speed 0, lifespan 0) is a CreateTower projectile from eject
+  (0, -10, 3.5). The game's plane stands at y 9 - 12.02 = 10 (ejectY) + 3.5 / tan 60; the clone's at 9 - 2.02, so
+  the -10 eject y is lost for this spawner (check the weapon's eject path for a CreateTower shot, the paragon's
+  rotation applied to it, or the AirUnit spawn resetting the position). Second: the game's first plane only fires
+  from 356 (173 frames after it appears), the clone's from 184 (initial weapon cooldown / AirUnit take-off for a
+  BuccaneerParagonPlane).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
