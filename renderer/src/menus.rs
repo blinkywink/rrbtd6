@@ -356,6 +356,35 @@ pub(crate) fn end_clip_len(data: &serde_json::Value, controller: &str, clip: &st
         .map_or(0.0, |c| (c["stop"].as_f64().unwrap_or(0.0) - c["start"].as_f64().unwrap_or(0.0)) as f32)
 }
 
+/// The value a clip leaves one property of one object at (its last key).
+fn clip_end_value(data: &serde_json::Value, controller: &str, clip: &str, path: &str, property: &str) -> Option<f32> {
+    data["animators"].as_array().into_iter().flatten()
+        .filter(|a| a["controller"].as_str() == Some(controller))
+        .flat_map(|a| a["clips"].as_array().into_iter().flatten())
+        .filter(|c| c["name"].as_str() == Some(clip))
+        .flat_map(|c| c["bindings"].as_array().into_iter().flatten())
+        .find(|b| b["path"].as_str() == Some(path) && b["property"].as_str() == Some(property))
+        .and_then(|b| b["end"][0].as_f64()).map(|v| v as f32)
+}
+
+/// Plays a looping clip of the controller exported at one object on another object of the same
+/// prefab: the first animator with `controller` has its bindings moved from its own path to `at`.
+fn play_looping_at(root: &mut Node, data: &serde_json::Value, controller: &str, clip: &str, at: &str, elapsed: f32) {
+    let Some(animator) = data["animators"].as_array().into_iter().flatten().find(|a| a["controller"].as_str() == Some(controller)) else { return };
+    let Some(from) = animator["path"].as_str() else { return };
+    let len = end_clip_len(data, controller, clip);
+    let mut moved = animator.clone();
+    for c in moved["clips"].as_array_mut().into_iter().flatten() {
+        for b in c["bindings"].as_array_mut().into_iter().flatten() {
+            if let Some(p) = b["path"].as_str().and_then(|p| p.strip_prefix(from)).map(|rest| format!("{at}{rest}")) {
+                b["path"] = p.into();
+            }
+        }
+    }
+    let t = if len > 0.0 { elapsed.rem_euclid(len) } else { 0.0 };
+    crate::frontend::apply_animation(root, &serde_json::json!({ "animators": [moved] }), controller, clip, Some(t));
+}
+
 /// Write Defaults: whatever the controller's clips animate returns to its loaded value before the
 /// playing state's clip writes its own.
 pub(crate) fn reset_animated(n: &mut Node, pristine: &Node, data: &serde_json::Value, controller: &str) {
@@ -454,6 +483,10 @@ pub struct Menus {
     /// UpgradeDetails beginShowPopup / popupTimer: the card under the pointer, since when, and
     /// whether its description bubble is showing.
     hover: Option<(Pick, f64, bool)>,
+    /// TowerUpgradesUI's Animators (ui/runtime/TowerUpgradesUI.json): the selection pulses.
+    upgrade_runtime: serde_json::Value,
+    /// The pick whose SelectedGlow is on and since when (its Animator restarts on activation).
+    pick_since: (Option<Pick>, f64),
     /// The current pick was chosen before the account had loaded; redo it once it arrives.
     pick_without_account: bool,
     /// The Paragon TowerModel's portrait sprite per base tower (ui/runtime/paragon_portraits.json).
@@ -557,7 +590,14 @@ impl Menus {
         }
         let mut upgrades = scene(&dir.join("UpgradeScreen.json"));
         let card = Node::load(&dir.join("UpgradeDetails.json"));
+        let upgrade_runtime = std::fs::read_to_string(root.join("ui/runtime/TowerUpgradesUI.json")).ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or_default();
         if let Some(u) = upgrades.as_mut() {
+            // UpgradeAnimation's Open clip fades the path lines (BGArrows' CanvasGroup) in to 0.3.
+            let arrows = format!("{UPG}/BGArrows");
+            if let (Some(a), Some(n)) = (clip_end_value(&upgrade_runtime, "UpgradeAnimation", "Open", &arrows, "m_Alpha"), u.find_mut(&arrows)) {
+                n.alpha = a;
+            }
             // Store and tower gift parts (the tower XP panel stays: UpdateUi shows it).
             for n in [
                 "PurchaseButtons",
@@ -666,6 +706,8 @@ impl Menus {
             upgrade_xp: std::fs::read_to_string(root.join("ui/runtime/upgrade_xp.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hover: None,
+            upgrade_runtime,
+            pick_since: (None, 0.0),
             pick_without_account: false,
             paragon_portraits: std::fs::read_to_string(root.join("ui/runtime/paragon_portraits.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -1215,7 +1257,10 @@ impl Hud {
         u.set_text(&format!("{UPG}/TowerInfo/TowerDescription"), &description);
         let paragon_panel=paragon.is_some() && tt.is_some();
         if menus.pick.is_none(){menus.pick=Some(if paragon_panel{Pick::Paragon}else{Pick::Upgrade(0,0)});}
-        // Upgrade cards: all unlocked (blue, gold at tier 5), the picked one glowing.
+        // Upgrade cards: all owned, so ResetUpgradeUnlocks calls SetPurchased(HasUpgrade(Paragon)):
+        // the theme's owned sprite, or its paragonPurchased one once the Paragon is owned
+        // (standardTheme UpgradeContainerBlue / UpgradeContainerSkillParagon; tier5Theme
+        // UpgradeContainerTier5 for both). The picked one glows.
         for path in 0..3 {
             for tier in 0..5 {
                 let c = format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{tier}", path + 1);
@@ -1224,6 +1269,8 @@ impl Hud {
                     "UpgradeContainerGrey"
                 } else if tier == 4 {
                     "UpgradeContainerTier5"
+                } else if has_paragon {
+                    "UpgradeContainerSkillParagon"
                 } else {
                     "UpgradeContainerBlue"
                 };
@@ -1287,7 +1334,41 @@ impl Hud {
         };
         u.set_text(&format!("{PORTRAIT}/UpgradeName"), &title);
         u.set_active(&format!("{PORTRAIT}/LayoutGroup/Cost"), cost.is_some());
-        u.set_text(&format!("{PORTRAIT}/LayoutGroup/Cost/InGameCostValue"), &cost.map(money).unwrap_or_default());
+        // SelectedUpgrade.UpdateText: unlockCost = FormatInt(Math.Round(cost / 5) * 5) (no "$").
+        let cost_text = |c: f64| {
+            let r = (c / 5.0).round_ties_even() * 5.0;
+            crate::tower_xp::format_n0(r)
+        };
+        u.set_text(&format!("{PORTRAIT}/LayoutGroup/Cost/InGameCostValue"), &cost.map(cost_text).unwrap_or_default());
+        // UpdateUi: unlockedObject on for an unlocked tower (every tower here); UpdateText shows its
+        // green-outlined text, or the purple one while the Paragon is selected. The acquire button
+        // stays off (the upgrade is owned).
+        let unlocked = format!("{PORTRAIT}/LayoutGroup/ButtonGroup/Unlocked");
+        u.set_active(&unlocked, true);
+        let unlocked_text = menus.loc.get("Unlocked").cloned().unwrap_or_else(|| "Unlocked".into());
+        for (n, on) in [("UnlockTxt", menus.pick != Some(Pick::Paragon)), ("UnlockParagonTxt", menus.pick == Some(Pick::Paragon))] {
+            u.set_active(&format!("{unlocked}/{n}"), on);
+            u.set_text(&format!("{unlocked}/{n}"), &unlocked_text);
+        }
+        u.set_active(&format!("{PORTRAIT}/LayoutGroup/ButtonGroup/UpgradeUnlockButton"), false);
+        // UpgradeDetails.SetSelected turns the theme's selected object on; its Animator
+        // (UpgradeSelectionPulse, or UpgradeSelectionPulseParagon) loops from then.
+        let now = get_time();
+        if menus.pick_since.0 != menus.pick {
+            menus.pick_since = (menus.pick, now);
+        }
+        let pulse_t = (now - menus.pick_since.1) as f32;
+        match menus.pick {
+            Some(Pick::Upgrade(path, tier)) => {
+                let glow = format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{tier}/SelectedGlow", path + 1);
+                play_looping_at(u, &menus.upgrade_runtime, "UpgradeSelectionPulse", "UpgradeSelectionPulse", &glow, pulse_t);
+            }
+            Some(Pick::Paragon) => {
+                let glow = format!("{PARAGON}/SelectedGlowParagon");
+                play_looping_at(u, &menus.upgrade_runtime, "UpgradeSelectionPulseParagon", "UpgradeSelectionPulseParagon", &glow, pulse_t);
+            }
+            None => {}
+        }
         let portrait = if portrait_key == "Paragon" {
             menus.paragon_portraits.get(&id).filter(|n| self.sprites.has(n)).cloned()
                 .or_else(|| portrait_name(&mut self.sprites, &id, &portrait_key, paragon.as_deref()))

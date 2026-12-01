@@ -1010,7 +1010,10 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
             // Border in canvas units = pixels * referencePPU / (spritePPU * multiplier).
             let k = 10.8 / (s.ppu * img.ppum) * scale;
             let [l, b, rr, t] = s.border;
-            draw_sliced(&s.tex, r, s.border, [l * k, b * k, rr * k, t * k], img.fill_center, tint, flip);
+            // Image.GenerateSlicedSprite: a sprite without a border draws as Simple (whole,
+            // whatever fillCenter says), e.g. the Paragon panel's key spirals.
+            let fill = img.fill_center || (img.kind == 1 && s.border == [0.0; 4]);
+            draw_sliced(&s.tex, r, s.border, [l * k, b * k, rr * k, t * k], fill, tint, flip);
         }
         3 => {
             // Filled: horizontal (0) / vertical (1) from the left / bottom; radial drawn whole.
