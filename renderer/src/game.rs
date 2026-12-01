@@ -24283,6 +24283,14 @@ impl Game {
             // parent paragon.
             let magus_owner = self.magus_owner(t);
             let magus_view: Option<(u8, f32, f32)> = magus_owner.and_then(|o| self.tier(o).and_then(|tr| tr.magus.as_ref()).map(|m| (self.towers[o].magus_state, self.towers[o].magus_pool, m.max as f32)));
+            // (P-RELEASEORDER, below: each weapon slot's place in the process list.)
+            let release_mark = self.projectiles.len();
+            let release_stamps: Option<Vec<u64>> = (tier.attacks.len() > 1 && !self.towers[t].weapon_born.is_empty() && !env_flag!("RRBTD6_NO_RELEASEORDER")).then(|| {
+                let tw = &self.towers[t];
+                tier.attacks.iter().chain(extra.iter()).flat_map(|a| a.weapons.iter().map(move |w| (a, w)))
+                    .map(|(a, w)| tw.weapon_born.get(&format!("{}|{}", a.model_name, w.name)).copied().or_else(|| tw.attack_born.get(&a.model_name).copied()).unwrap_or(0))
+                    .collect()
+            });
             for (ai, attack) in tier.attacks.iter().chain(extra.iter()).enumerate() {
                 // (An ability listed before this attack in the tower's behaviours makes its
                 // ActivateAttack attacks' point lists first: recording obyn_l20_r80, the Brambles
@@ -28212,6 +28220,32 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     }
                     for _ in 0..std::mem::take(&mut rot_defer) {
                         self.synced_double();
+                    }
+                }
+            }
+            // HYPOTHESIS P-RELEASEORDER: each Weapon is its own entry in the Simulation's process list, so
+            // the shots a tower's weapons make in one turn come out in the weapons' process order: an
+            // upgrade's new weapon on a kept Attack (weapon_born, P-NEWWEAPONS) after an Attack made
+            // before it, not in the attacks' order. Recording druid_upgrades_r30 rt 2309: Weapon,
+            // Lightning (2xx), the Tornado Attack (3xx), BallLightning (4xx), SuperstormTornado (5xx), so
+            // the tornado collides before the Superstorm and meets Black 1742 first. The new shots are
+            // stably reordered by their weapon's stamp, their uid / cseq handed out again in that order.
+            // RRBTD6_NO_RELEASEORDER.
+            if let Some(stamps) = release_stamps.as_ref() {
+                let now = self.sim_elapsed;
+                let n = self.projectiles.len();
+                if n > release_mark + 1 && self.projectiles[release_mark..].iter().all(|pr| pr.made_at == now && (pr.weapon_slot as usize) < stamps.len()) {
+                    let key = |pr: &Projectile| stamps[pr.weapon_slot as usize];
+                    let sorted = self.projectiles[release_mark..].windows(2).all(|w| key(&w[0]) <= key(&w[1]));
+                    if !sorted {
+                        let ids: Vec<(u64, u64)> = self.projectiles[release_mark..].iter().map(|pr| (pr.uid, pr.cseq)).collect();
+                        let mut tail: Vec<Projectile> = self.projectiles.drain(release_mark..).collect();
+                        tail.sort_by_key(|pr| key(pr));
+                        for (pr, (u, c)) in tail.iter_mut().zip(ids) {
+                            pr.uid = u;
+                            pr.cseq = c;
+                        }
+                        self.projectiles.extend(tail);
                     }
                 }
             }

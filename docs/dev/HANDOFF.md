@@ -323,6 +323,10 @@ TOWERS.md has the longer per-tower notes.
     1742 first. The clone emits attack 0's weapons, then attack 1, so its Superstorm (uid 113) pops 1742 before its
     tornado (uid 115) looks. Fix to do: release delayed throws (and fire weapons) in stamp order across attacks
     (weapon_born / attack_born), i.e. the towers_phase attack loop iterating (attack, weapon) by process-list stamp.
+    FIXED (2026-12-01, HYPOTHESIS P-RELEASEORDER, RRBTD6_NO_RELEASEORDER): after a tower's attack loop the shots it made
+    that turn are stably reordered by their weapon's stamp (weapon_born, else attack_born) when it has several attacks
+    and a young weapon; uid / cseq handed out again in that order. druid 35/35; full regression nothing lost (the
+    Sanctuary map recordings that differ are the map-features agent's work in progress: they differ with it off too).
   - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
     adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
     pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
