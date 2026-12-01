@@ -444,6 +444,9 @@ def ingame_ui(c):
 def game_data(c):
     root_index = struct.unpack("<i", (c.out / "game_model/sim_model.bytes").read_bytes()[-4:])[0]
     c.py("tools/assets/build_game_data.py", c.out, "tutorial", root_index)
+    # The client's Monkey Knowledge models (game_mk.json) were built from the old game.json: drop
+    # their key so the client rebuilds them from the new one.
+    (c.out / "game/game_mk.key").unlink(missing_ok=True)
     c.py("tools/assets/export_missing_upgrade_icons.py", c.game)
 
 
@@ -860,7 +863,7 @@ STEP_VERSIONS["ingame_ui"] = 7  # 3: the boss HUD; 4: the Powers menu; 5: its An
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 3
-STEP_VERSIONS["game_data"] = 13  # 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 14  # 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
