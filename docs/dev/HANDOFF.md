@@ -1211,6 +1211,10 @@ TOWERS.md has the longer per-tower notes.
   goes as the second one starts (corvus_l02 rt 2812: body 484 listed at that frame's end, "X destroy" in 2813). corvus_l01 /
   l02 now have 0 bloon frames (1 position frame each); corvus_l01 still has a state diff (cash 186 vs 184 at rt 1203).
   Full Mac regression 2336 -> 2337 matching, nothing lost. RRBTD6_NO_SPIRITBODYLATE.
+- (2026-12-01) DONE the cash diff: HYPOTHESIS P-PETCASHKEEP, sync_pets' remade pet keeps the old one's staged_cash
+  (the game's pet is the same Tower; the old body's last two Reds at rt 1203 staged +2 on it). corvus_l01 state
+  frames 2398 -> 0; left: one position frame at 1203 (the kept Spirit steps once more in the doubled round-start
+  frame). RRBTD6_NO_PETCASHKEEP.
 
 ### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
 - (2026-11-30, after P-SPIRITLEAD: bloons 1240 -> 686, first position diff now rt 2792) Round 2792 ends that frame

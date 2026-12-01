@@ -16033,6 +16033,12 @@ impl Game {
                     s.age = age;
                     s.born = born;
                 }
+                // HYPOTHESIS P-PETCASHKEEP: the kept pet is the same Tower, so the pop cash staged on it
+                // (appliedCash) is still paid at the frame's end (recording corvus_l01_r20 rt 1203: the old
+                // Spirit body pops the round's last two Reds as Corvus levels up, +2). RRBTD6_NO_PETCASHKEEP.
+                if !env_flag!("RRBTD6_NO_PETCASHKEEP") {
+                    nt.staged_cash = self.towers[oi].staged_cash;
+                }
                 self.towers[oi] = nt;
             }
         }
