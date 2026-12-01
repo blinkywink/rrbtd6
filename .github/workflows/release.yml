@@ -91,6 +91,9 @@ jobs:
           python -I tools/tests/test_shared_textures.py
           python -I tools/tests/test_repack_anims.py
           python -I tools/tests/test_link_duplicates.py
+          python -I tools/tests/test_canonical_anims.py
+          python -I tools/tests/test_delta_anims.py
+          python -I tools/tests/test_fsb_vorbis.py
           cargo test --release -p rrbtd6-launcher --locked
           cargo test --release -p btd6-game --locked mod_entities::
           cargo test --release -p btd6-game --locked mod_runtime::tests
@@ -107,6 +110,7 @@ jobs:
         shell: bash
         run: |
           python -I tools/tests/test_word_anims.py
+          python -I tools/tests/test_skin_anims.py
           python -I tools/tests/test_compact_json.py
           cargo test --release -p btd6-game animation_storage:: --locked
           python -I tools/tests/test_audio_storage.py
