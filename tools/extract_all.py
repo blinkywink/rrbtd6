@@ -912,6 +912,8 @@ STEP_VERSIONS["extended_towers"] = 5
 STEP_VERSIONS["extended_towers"] = 6
 # extended_towers 7: the Paragon entries of tiers/index.json, which tower_indices dropped on fresh installs.
 STEP_VERSIONS["extended_towers"] = 7
+# extended_towers 8: the Sun Temple grafts again where 0.799 skipped them (a fresh 0.799 install has the bakes).
+STEP_VERSIONS["extended_towers"] = 8
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.

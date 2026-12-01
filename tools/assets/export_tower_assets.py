@@ -364,14 +364,12 @@ for t, tt in model_indices:
     path, index = paragon_index(t, tt)
     Path(path).write_text(json.dumps(index, indent=1), encoding="utf-8")
 def grafted(folder, clips):
-    """The model already has these clips (an earlier run grafted them; the bakes lack them): a
-    second graft onto its finished (quantized, packed) data gave a model unlike a fresh install's.
-    (Changing a graft needs its target exported again: delete that tier's folder.)"""
-    try:
-        names = {a.get("name") for a in json.loads(Path(folder, "meta.json").read_text(encoding="utf-8")).get("anims", [])}
-    except (OSError, ValueError, AttributeError):
-        return False
-    return all(c in names for c in clips)
+    """An earlier run grafted the model: graft_clips.py turns the bake's skin.bin (or a raw
+    anim_q.bin) into anim_q.bin, which the finish step packs (anim_q.bin.dz); a model with neither
+    unpacked form was grafted and finished. A second graft onto that quantized, packed data gave a
+    model unlike a fresh install's. (The bakes have the clip names too, so the names can't tell.
+    Changing a graft needs its target exported again: delete that tier's folder.)"""
+    return not (Path(folder, "skin.bin").exists() or Path(folder, "anim_q.bin").exists())
 
 
 grafts = [("tools/assets/graft_clips.py", *flags, f"local_extracted/models/{t}/tiers/{target}",
