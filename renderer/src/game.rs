@@ -12179,7 +12179,11 @@ impl Game {
                 // start (prev_dist), a segment's bloons in list order: recording etienne_l20_r80 rt
                 // 1308-1310, swarm drone 540 heads for Bfb 8687 while Bfb 8696 shares its segment 33
                 // (8687 listed first), and goes back once 8687 moves on. RRBTD6_NO_CLOSESEGNOW.
-                let lag = full_filter && !(mode == TargetMode::Close && !env_flag!("RRBTD6_NO_CLOSESEGNOW"));
+                // HYPOTHESIS P-LASTSEGNOW: a drone's Last reads them at the frame's start too: recording
+                // map_fourcircles_etienne_l10_r40 rt 950, pet 379 keeps Blue 15 (listed first) while Blue 33
+                // comes onto its segment 88. RRBTD6_NO_LASTSEGNOW.
+                let lag = full_filter && !(mode == TargetMode::Close && !env_flag!("RRBTD6_NO_CLOSESEGNOW")) && !(mode == TargetMode::First && bracket && !env_flag!("RRBTD6_NO_DRONEFIRSTBRACKET"))
+                    && !(mode == TargetMode::Last && !env_flag!("RRBTD6_NO_LASTSEGNOW"));
                 for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && ((if lag { b.seg_dist } else { b.prev_dist }) / 7.0).dmax(0.0) as usize == k) {
                     let d = &self.defs[b.kind];
                     let reached = near
@@ -12299,6 +12303,18 @@ impl Game {
         match (drone, self.drone_ttype(t)) {
             // (PursuitSettingCustom.GetTargets: BloonManager.GetTargets of currentTargetType from the
             // drone, Close from the parent with useParentForClose.)
+            // PursuitSettingCustom.GetTargets (VERIFIED-DECOMP @0x180dd0b40) for Strong: BloonManager.GetTargets
+            // with TargetType.first (the static at +0x18), then Enumerable.OrderByDescending by
+            // TargetSupplier.OrderByStrong (the bloon model's danger; usage slots 0x184fb1650 / 0x184fc1a30), a
+            // stable sort: the most dangerous bloon first in First's order. HYPOTHESIS P-DRONESTRONGFIRST (its
+            // First order as P-DRONEFIRSTBRACKET's): recording etienne_l11_r60 rt 2264-2269, pet 481 takes Pink
+            // 9992 (listed first on segment 25), not Pink 10002 0.94 ahead of it there.
+            // RRBTD6_NO_DRONESTRONGFIRST.
+            (Some(_), Some(TargetMode::Strong)) if !env_flag!("RRBTD6_NO_DRONESTRONGFIRST") => self.drone_supplier_order(t, here, TargetMode::Strong).first().copied(),
+            // (P-DRONEBRACKETSORT: the brackets in BloonManager.GetTargets' own List.Sort order, so segments
+            // with the same distance until leak on two paths come as IntroSort leaves them; recording
+            // map_encrypted_etienne_l10_r40 rt 2442. RRBTD6_NO_DRONEBRACKETSORT.)
+            (Some(_), Some(m @ (TargetMode::First | TargetMode::Last))) if !env_flag!("RRBTD6_NO_DRONEBRACKETSORT") && !env_flag!("RRBTD6_NO_DRONEFIRSTBRACKET") => self.drone_supplier_order(t, here, m).first().copied(),
             (Some(d), Some(m)) if m != TargetMode::First => {
                 let from = if m == TargetMode::Close && d.parent_close {
                     self.towers[t].sub.as_ref().and_then(|s| self.towers.iter().find(|o| o.id == s.parent)).map_or(here, |o| o.pos)
@@ -12307,10 +12323,146 @@ impl Game {
                 };
                 self.typed_target_from_ex(from, 99999.0, m, &ok, false, pr)
             }
+            // HYPOTHESIS P-DRONEFIRSTBRACKET: a drone's First goes through the same
+            // PursuitSettingCustom.GetTargets (@0x180dd0b40) -> BloonManager.GetTargets: the
+            // GetGlobalBest leader if it passes, else the brackets by CompareBracketFirst (segments
+            // nearest the exit first, a segment's bloons in Path.bloonsList order) read at the frame's
+            // start (prev_dist), as Close: recording map_cracked_etienne_l10_r40 rt 2215, pet 215 leaves
+            // Blue 7850 for Blue 7842 1.15 behind it once both are on segment 109 (7842 listed first).
+            // RRBTD6_NO_DRONEFIRSTBRACKET.
+            (Some(_), Some(TargetMode::First)) if !env_flag!("RRBTD6_NO_DRONEFIRSTBRACKET") => self.typed_target_from_ex(here, 99999.0, TargetMode::First, &ok, true, pr),
             _ => self.first_target_from(here, 99999.0, &ok),
         }
     }
 
+
+    /// BloonManager.GetTargets First for a drone (range 99999, so every segment): GetGlobalBest's
+    /// leader first when it passes (as typed_target_from_ex with full_filter), then the brackets by
+    /// CompareBracketFirst, segments by distance until leak, a segment's bloons in list order, the
+    /// segments read at the frame's start (P-DRONEFIRSTBRACKET).
+    fn drone_first_order(&self, pos: [f32; 2], ok: &dyn Fn(&Self, &Bloon) -> bool, full_filter: bool) -> Vec<u64> {
+        let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+        let mut out: Vec<u64> = Vec::new();
+        if full_filter {
+            if let Some(l) = self.typed_target_from_ex(pos, 99999.0, TargetMode::First, ok, true, true) {
+                // (Only the leader: typed_target_from_ex returns it first when it passes.)
+                let leader = {
+                    let mut lead: Option<(f32, u32, u64)> = None;
+                    for b in &self.bloons {
+                        if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
+                            continue;
+                        }
+                        let key = (b.prev_dist, rank(b));
+                        if lead.is_none_or(|(d, r, _)| key.0 > d || (key.0 == d && key.1 < r)) {
+                            lead = Some((key.0, key.1, b.id));
+                        }
+                    }
+                    lead.map(|x| x.2)
+                };
+                if leader == Some(l) {
+                    out.push(l);
+                }
+            }
+        }
+        let mut rest: Vec<(u8, usize, u32, u64)> = Vec::new();
+        for b in &self.bloons {
+            if b.off_track() || out.contains(&b.id) {
+                continue;
+            }
+            let pi = b.path as usize;
+            let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
+            if !self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) || self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_none() {
+                continue;
+            }
+            if !ok(self, b) {
+                continue;
+            }
+            rest.push((b.path, k, rank(b), b.id));
+        }
+        let br = self.drone_bracket_rank(false);
+        rest.sort_by_key(|x| (br.get(&(x.0, x.1)).copied().unwrap_or(usize::MAX), x.2));
+        out.extend(rest.into_iter().map(|x| x.3));
+        out
+    }
+
+    /// BloonManager.GetTargets' brackets at range 99999 (VERIFIED-DECOMP @0x180fcacc0): every targetable
+    /// segment in PathManager.GetPathSegmentsInRange order (paths in order, segments ascending), List.Sort
+    /// (IntroSort, unstable: dotnet_sort) by CompareBracketFirst (@0x180dcb6a0: distanceUntilLeak
+    /// ascending) or CompareBracketLast (@0x180dacbe0: descending); each segment's place in it.
+    fn drone_bracket_rank(&self, last: bool) -> HashMap<(u8, usize), usize> {
+        let mut segs: Vec<(u8, usize, f32)> = Vec::new();
+        for (pi, sg) in self.track_segs.iter().enumerate() {
+            for k in 0..sg.len() {
+                if self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) {
+                    segs.push((pi as u8, k, self.seg_until_leak(pi as u8, k)));
+                }
+            }
+        }
+        if last {
+            dotnet_sort(&mut segs, &|a: &(u8, usize, f32), b: &(u8, usize, f32)| if a.2 > b.2 { -1 } else { (a.2 < b.2) as i32 });
+        } else {
+            dotnet_sort(&mut segs, &|a: &(u8, usize, f32), b: &(u8, usize, f32)| if a.2 < b.2 { -1 } else { (a.2 > b.2) as i32 });
+        }
+        segs.iter().enumerate().map(|(r, s)| ((s.0, s.1), r)).collect()
+    }
+
+    /// The list a drone's PursuitSettingCustom.GetTargets gives (`mode` First / Last / Strong) from
+    /// `pos`, through the pursuit's filter (pursuit_target's): the drone's attack takes the first of it
+    /// its own checks pass (Attack with an active target supplier).
+    fn drone_supplier_order(&self, t: usize, pos: [f32; 2], mode: TargetMode) -> Vec<u64> {
+        let Some(tier) = self.tier(t) else { return Vec::new() };
+        let camo = tier.attacks.first().is_some_and(|a| a.camo) || self.buffs.get(t).is_some_and(|b| b.camo);
+        let pr = tier.attacks.first().is_some_and(|a| a.parent_range);
+        let ok = |g: &Self, b: &Bloon| b.hp > 0 && (camo || !b.camo(&g.defs[b.kind])) && (!pr || g.parent_sees(t, b));
+        let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+        match mode {
+            TargetMode::First => self.drone_first_order(pos, &ok, pr),
+            TargetMode::Strong => {
+                let mut v: Vec<(f32, u64)> = self.drone_first_order(pos, &ok, pr).into_iter()
+                    .filter_map(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.defs[self.bloons[j].kind].danger, id))).collect();
+                // (Enumerable.OrderByDescending: stable.)
+                v.sort_by(|a, b| b.0.total_cmp(&a.0));
+                v.into_iter().map(|x| x.1).collect()
+            }
+            TargetMode::Last => {
+                let mut out: Vec<u64> = Vec::new();
+                if pr {
+                    if let Some(l) = self.typed_target_from_ex(pos, 99999.0, TargetMode::Last, &ok, false, true) {
+                        let mut lead: Option<(f32, u32, u64)> = None;
+                        for b in &self.bloons {
+                            if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
+                                continue;
+                            }
+                            let key = (b.prev_dist, rank(b));
+                            if lead.is_none_or(|(d, r, _)| key.0 < d || (key.0 == d && key.1 < r)) {
+                                lead = Some((key.0, key.1, b.id));
+                            }
+                        }
+                        if lead.map(|x| x.2) == Some(l) {
+                            out.push(l);
+                        }
+                    }
+                }
+                let mut rest: Vec<(u8, usize, u32, u64)> = Vec::new();
+                for b in &self.bloons {
+                    if b.off_track() || out.contains(&b.id) {
+                        continue;
+                    }
+                    let pi = b.path as usize;
+                    let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
+                    if !self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) || self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_none() || !ok(self, b) {
+                        continue;
+                    }
+                    rest.push((b.path, k, rank(b), b.id));
+                }
+                let br = self.drone_bracket_rank(true);
+                rest.sort_by_key(|x| (br.get(&(x.0, x.1)).copied().unwrap_or(usize::MAX), x.2));
+                out.extend(rest.into_iter().map(|x| x.3));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
 
     /// A drone's PursuitSettingCustom.currentTargetType. A pet's is DroneSupport.UpdateDroneTargetTypes
     /// (VERIFIED-DECOMP @0x180d20770) by Etienne's target type and its index in the pets: First all
@@ -24302,6 +24454,11 @@ impl Game {
                 // 99999 through FilterParentTowerRange, not its own range; recording etienne_l03_r20
                 // rt 86, a shot at a Red 74.5 away from the drone, in Etienne's view.)
                 let supplier = attack.parent_range;
+                // HYPOTHESIS P-DRONESUPPLIERORDER: a drone's First / Last / Strong attack takes the first bloon
+                // of its PursuitSettingCustom.GetTargets list (drone_supplier_order) its checks pass, as its
+                // pursuit does (recording map_encrypted_etienne_l10_r40 rt 2442). RRBTD6_NO_DRONESUPPLIERORDER.
+                let sup_order: Option<HashMap<u64, usize>> = (supplier && matches!(drone_mode, Some(TargetMode::First | TargetMode::Last | TargetMode::Strong)) && !env_flag!("RRBTD6_NO_DRONESUPPLIERORDER"))
+                    .then(|| self.drone_supplier_order(t, pos, drone_mode.unwrap()).into_iter().enumerate().map(|(i, id)| (id, i)).collect());
                 let order: Vec<usize> = if use_segment_cache && !shared_any && !supplier {
                     let index = self.target_index.as_ref().expect("target index");
                     // The segments that can hold targets, then the bloons on them in storage order.
@@ -24531,6 +24688,13 @@ impl Game {
                     if (!seg_in && !supplier) || dd < attack.min_range * attack.min_range {
                         continue;
                     }
+                    let sup_rank = match sup_order.as_ref() {
+                        Some(m) => match m.get(&b.id) {
+                            Some(&r) => Some(r),
+                            None => continue,
+                        },
+                        None => None,
+                    };
                     any_target = true;
                     let mut score = match mode {
                         TargetMode::First => b.progress(),
@@ -24576,7 +24740,9 @@ impl Game {
                         score += 1e13;
                         prio += 10.0;
                     }
-                    let key = if mode == TargetMode::Close && (seg_in || supplier) {
+                    let key = if let Some(r) = sup_rank {
+                        prio * 1e12 - r as f64
+                    } else if mode == TargetMode::Close && (seg_in || supplier) {
                         let rank = close_rank.get(&(b.path, seg_idx)).map_or(1e6, |&r| r as f64);
                         prio * 1e12 - rank * 1e3 - self.path_rank.get(&b.id).map_or(999.0, |r| r.1 as f64).dmin(999.0)
                     } else if mode == TargetMode::Strong && (seg_in || supplier) && attack.air_target {

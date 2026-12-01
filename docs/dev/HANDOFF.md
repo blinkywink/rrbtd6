@@ -1254,6 +1254,33 @@ TOWERS.md has the longer per-tower notes.
   pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
 
+### ETIENNE DRONE TARGETING (2026-12-01): 34/38 Etienne recordings exact (was 22/38)
+- PursuitSettingCustom.GetTargets (VERIFIED-DECOMP @0x180dd0b40): Close -> BloonManager.GetTargets from the parent;
+  Strong -> BloonManager.GetTargets with TargetType.first (static +0x18) then Enumerable.OrderByDescending by
+  TargetSupplier.OrderByStrong (danger; usage slots 0x184fb1650 = method def 14215, 0x184fc1a30 =
+  OrderByDescending<Target, float>, resolved with tools/il2cpp/type_usage.py), a stable sort; everything else
+  GetTargets of its own type. GetTargets' brackets: PathManager.GetPathSegmentsInRange (paths in order, segments
+  ascending) List.Sort by CompareBracketFirst / Last (distanceUntilLeak), each segment's bloons in list order.
+- HYPOTHESIS P-DRONEFIRSTBRACKET (RRBTD6_NO_DRONEFIRSTBRACKET): a First drone uses that (leader, then brackets read
+  at the frame's start, prev_dist) instead of plain furthest-along: map_cracked_etienne rt 2215, pet 215 takes Blue
+  7842 (listed first on segment 109) over Blue 7850 1.15 ahead. map_cracked / map_resort MATCH.
+- HYPOTHESIS P-DRONESTRONGFIRST (RRBTD6_NO_DRONESTRONGFIRST): Strong = the most dangerous bloon first in that First
+  order (Game::drone_first_order); etienne_l11 rt 2264 (Pink 9992 over Pink 10002 0.94 ahead on segment 25), l15 MATCH.
+- HYPOTHESIS P-LASTSEGNOW (RRBTD6_NO_LASTSEGNOW): Last reads the segments at the frame's start too (not seg_dist):
+  map_fourcircles_etienne rt 950, pet 379 keeps Blue 15 (listed first) as Blue 33 reaches its segment 88. l19,
+  fourcircles, endoftheroad, firingrange MATCH (the HANDOFF's "process order" / idle-RNG leads were this).
+- HYPOTHESIS P-DRONESUPPLIERORDER (RRBTD6_NO_DRONESUPPLIERORDER): a First / Last / Strong drone's attack takes the first
+  bloon of that supplier list its own checks pass (Game::drone_supplier_order); P-DRONEBRACKETSORT
+  (RRBTD6_NO_DRONEBRACKETSORT): the brackets in dotnet_sort (IntroSort) order (Game::drone_bracket_rank). erosion 9
+  bloon frames -> 0.
+- OPEN map_encrypted_etienne (hero_maps2 / hero_maps_bm) rt 2442: drone 533 (First) shoots Blue 9138 (path 1, 765.07)
+  in the game, the clone Yellow 8588 (path 0, 768.46). Three paths of equal length (leak 942.39 each), so both
+  segments' distanceUntilLeak is 175.89 and the bracket order between paths decides: the clone's IntroSort over
+  track_seg_ok segments puts path 0's first (with or without an on-map filter). Next: the game's PathManager.paths
+  order and which segments GetPathSegmentsInRange lists (Path.IsSegmentInRange @0x180f6fa50), or the paths'
+  float lengths (a hair shorter path 1 would decide it).
+- OPEN map_erosion_etienne rt 761-762 (2 position frames): three UCAV missiles (seeking, z 246.4) 0.02-0.1 off.
+
 ### OPEN etienne_l20_r80 (pending/hero_new, 2026-11-29): first diff rt 1308 (planes), bloons 1481
 - (2026-11-30) SOLVED 1308 / 1315 (0.751): the game's 540 heads for Bfb 8687 for exactly rt 1308-1310, the frames
   8696 (prev_dist 231.04 from 1307) and 8687 (237.85-237.98) are both on segment 33 by the frame-start distance; 8687 is
