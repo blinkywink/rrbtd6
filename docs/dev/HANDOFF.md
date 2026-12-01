@@ -1498,7 +1498,9 @@ TOWERS.md has the longer per-tower notes.
   the held White (its collision path vs bloon_nontarget) and whether that hit refreshes the hold.
   (later) TRIED: Psi's own hold projectiles (spec.psi) colliding with Psi-held bloons (refreshing the hold): much
   worse (rt 342, a pierce). So only this splash / this copy case meets a held bloon.
-- OPEN map_bloonariusprime_rosalia rt 483 (state only): Kinetic Charge 460 hits MOAB 443 once (9999999 -> 9999998); the
+- FIXED (2026-12-01, HYPOTHESIS P-KCATTACHHIT, RRBTD6_NO_KCATTACHHIT; full Mac regression 2429 -> 2430, nothing lost): the attach's
+  CollideBloon puts the bloon in the charge's collidedWith, so the touch test doesn't take it again a frame later. Was:
+  map_bloonariusprime_rosalia rt 483 (state only): Kinetic Charge 460 hits MOAB 443 once (9999999 -> 9999998); the
   clone's ends at 9999997 and shows a pierce-1 projectile at the MOAB a frame before the game's ScatterExplosion
   (PO 531 at 483). Its hits don't go through the collide macro's DBGDMG print.
 - OPEN map_balance_corvus (first bloon diff 1924): Haunt (attack 1, Strong, range 50, rate 3 s) first fires at rt 1739 in

@@ -32366,6 +32366,15 @@ impl Game {
             let att_layer = st.attached.and_then(|id| bloon_at(self, id)).map(|i| self.bloons[i].layer);
             if attach_pierce && !att_layer.is_some_and(|l| newly.contains(&l)) {
                 self.projectiles[p].pierce -= 1.0;
+                // HYPOTHESIS P-KCATTACHHIT: that CollideBloon puts its bloon in collidedWith, so the
+                // touch test doesn't take it again a frame later (recording
+                // hero_maps4/map_bloonariusprime_rosalia_l10_r40 rt 482 / 483: the charge on MOAB 443
+                // 9999998 in the game, 9999997 in the clone). RRBTD6_NO_KCATTACHHIT.
+                if let Some(l) = att_layer.filter(|_| !env_flag!("RRBTD6_NO_KCATTACHHIT")) {
+                    if !self.projectiles[p].hit.contains(&l) {
+                        self.projectiles[p].hit.push(l);
+                    }
+                }
             }
             for l in newly {
                 self.projectiles[p].hit.push(l);
