@@ -380,6 +380,103 @@ def main():
                 if d > 1e-3 and ("Temple" in nm or "?" in nm or "Scale" in nm):
                     print(f"    {nm} attr{at} moves {d:.3f}  {[round(x, 2) for x in lo]} .. {[round(x, 2) for x in hi]}")
 
+    # RRBTD6_ANIM_TIMELINE (projectile displays, export_projectiles.py): the prefab as
+    # export_model.py's prefab mode places it (the root's own position and rotation dropped, its
+    # scale kept: the game puts the display on its entity), and meta "timeline": what its Animator
+    # plays on its own from when the display is made (export_model.state_chain, the states
+    # settled_pose follows). The states before the last, with their exit-time transitions'
+    # crossfades, are baked as one clip "_Timeline"; the last state's own clip carries on from there.
+    # No such Animator: nothing is written but a "none" marker.
+    timeline = None
+    if os.environ.get("RRBTD6_ANIM_TIMELINE"):
+        root_tid = order[0]
+        T[root_tid]["p"], T[root_tid]["q"] = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)
+        chain = em.state_chain(af, T[a_tid]["go"]) if animator else None
+        if not chain:
+            Path(OUT, "none").write_text("no Animator state chain\n", encoding="utf-8")
+            Path(OUT, "meta.json").unlink(missing_ok=True)
+            print("no Animator state chain: nothing to bake")
+            return
+        by_obj = {}
+        for c, o in zip(clips, animator[1]) if animator else ():
+            by_obj.setdefault(o.path_id, c)
+        segs = []
+        for st in chain:
+            c = by_obj.get(st["clip"].path_id)
+            if c is None:
+                c = by_obj[st["clip"].path_id] = _clips.get(st["clip"], Clip)
+                clips.append(c)
+            segs.append({"clip": c, "speed": float(st["speed"] or 1.0), "entry": 0.0, "offset": 0.0, "blend": 0.0})
+        for i, st in enumerate(chain[:-1]):
+            s, nxt, leave = segs[i], segs[i + 1], st["leave"]
+            length = s["clip"].stop - s["clip"].start
+            # Normalized state time (offset + elapsed x speed) / length reaches the exit time.
+            exit_at = s["entry"] + (leave["m_ExitTime"] * length - s["offset"]) / s["speed"]
+            dur = leave["m_TransitionDuration"]
+            if not leave.get("m_HasFixedDuration", 1):
+                dur *= length / s["speed"]  # normalized: a fraction of the source state
+            nxt["entry"] = exit_at
+            nxt["offset"] = leave.get("m_TransitionOffset", 0.0) * (nxt["clip"].stop - nxt["clip"].start)
+            nxt["blend"] = dur
+        rest_pqs = {h: (T[tid]["p"], T[tid]["q"], T[tid]["s"]) for h, tid in by_hash.items()}
+
+        def seg_pose(s, t):
+            c = s["clip"]
+            length = c.stop - c.start
+            lt = s["offset"] + (t - s["entry"]) * s["speed"]
+            lt = (lt % length if length > 0 else 0.0) if c.loop else min(max(lt, 0.0), length)
+            return c.pose(c.start + lt)
+
+        def pqs(h, attrs):
+            p, q, s = rest_pqs.get(h, ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0)))
+            q = euler_quat(attrs[4]) if 4 in attrs else attrs.get(2, q)
+            return np.asarray(attrs.get(1, p), float), np.asarray(q, float), np.asarray(attrs.get(3, s), float)
+
+        class TimelineClip:
+            """The states before the last one, played in order with their crossfades: during a
+            transition both states advance and each transform's position and scale are lerped and
+            its rotation nlerped (the shorter way) by the transition's progress; a transform only
+            one of them binds blends with its default (saved) value, as Write Defaults does."""
+
+            def __init__(self):
+                last = segs[-1]
+                self.name, self.start, self.stop = "_Timeline", 0.0, last["entry"] + last["blend"]
+                self.loop, self.events, self.bindings = False, [], []
+
+            def pose(self, t):
+                i = max(k for k, s in enumerate(segs) if s["entry"] <= t or k == 0)
+                s = segs[i]
+                if i == 0 or s["blend"] <= 0 or t >= s["entry"] + s["blend"]:
+                    return seg_pose(s, t)
+                w = (t - s["entry"]) / s["blend"]
+                a, b = seg_pose(segs[i - 1], t), seg_pose(s, t)
+                out = {}
+                for h in set(a) | set(b):
+                    (pa, qa, sa), (pb, qb, sb) = pqs(h, a.get(h, {})), pqs(h, b.get(h, {}))
+                    if np.dot(qa, qb) < 0:
+                        qb = -qb
+                    q = qa * (1 - w) + qb * w
+                    out[h] = {1: tuple(pa * (1 - w) + pb * w), 2: tuple(q / np.linalg.norm(q)), 3: tuple(sa * (1 - w) + sb * w)}
+                return out
+
+        last = segs[-1]
+        timeline = {"final": last["clip"].name, "entry": last["entry"], "offset": last["offset"], "speed": last["speed"],
+                    "loop": bool(last["clip"].loop)}
+        simple = chain[-1].get("simple")
+        if simple:
+            # PlayableAnimatorSimple: randomStartTime starts its clip at a random point.
+            timeline["random_start"] = bool(simple.get("randomStartTime"))
+            if simple.get("randomizeSpeed"):
+                rng = simple.get("randomSpeedRange") or {}
+                timeline["random_speed"] = [rng.get("min", 1.0), rng.get("max", 1.0)]
+        if len(segs) > 1:
+            clips.append(TimelineClip())
+            timeline["intro"] = "_Timeline"
+        # Only the clips the timeline plays.
+        keep = {last["clip"].name, "_Timeline"}
+        clips = [c for c in clips if c.name in keep]
+        Path(OUT, "none").unlink(missing_ok=True)
+
     def world_mats(pose):
         W = {}
         for tid in order:  # parents precede children
@@ -424,6 +521,8 @@ def main():
         for tid in order:
             n = T[tid]
             h = pose.get(hash_of[tid], {}) if pose is not None and tid in hash_of else {}
+            if timeline is not None and tid == order[0]:
+                h = {k: v for k, v in h.items() if k == 3}  # (the root's place is the entity's)
             if not h and tid not in spins:
                 m = rest_mats[tid]
             else:
@@ -712,7 +811,9 @@ def main():
             "attach": [path_of(tid) for tid in attach]}
     if quant is not None:
         meta["quant"] = quant
-    json.dump(meta, open(os.path.join(OUT, "meta.json"), "w"), indent=1)
+    if timeline is not None:
+        meta["timeline"] = timeline
+    json.dump(meta,open(os.path.join(OUT, "meta.json"), "w"), indent=1)
     print(f"{len(parts)} parts, {voff} verts; {sum(a['frames'] for a in anims)} frames")
 
 

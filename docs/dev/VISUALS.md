@@ -334,9 +334,35 @@ effect names, model behaviours the data builder never reads).
   but of other states (NoGrab-Scale, Idle) / 9, Mermonkey's and the Portable Lake's tentacles (the
   attack's end, under water as at its start) 26-33. extended_towers 5 exports projectile meshes with
   skinned parts again (drop_skinned_projectiles).
-- LEFT: projectile displays are still drawn static: Unity plays those clips over the projectile's life
-  (the crates and Coffin Drop fall, the tentacles rise and slap mid-attack, the beasts thrash). Needs
-  the projectiles drawn as animated models with the projectile's age as clip time.
+- FIXED: projectile displays with an Animator were drawn still (their settled pose). Unity plays its
+  states from when the display is made, so now (export_projectiles.py, extended_towers 6) every mesh
+  projectile is offered to export_animated.py with RRBTD6_ANIM_TIMELINE: the prefab placed as
+  export_model's prefab mode places it (root position / rotation dropped, scale kept) and meta
+  "timeline" from export_model.state_chain (settled_pose's walk: default state, exit-time
+  transitions without a condition, a PlayableAnimatorSimple's own clip): the states before the last,
+  crossfades included, baked as one clip "_Timeline", then the last state's clip from its entry at its
+  speed, looping or held. Written to models/projectiles/<name>/anim (anim/none when there is no
+  such Animator). main.rs draws those as AnimModels at AnimModel::timeline_pose(age). 44 of 303
+  mesh projectiles: the Cash Drop / Supply Drop / Sniper Paragon crates and Coffin Drop fall and land,
+  Pinata Cash Drop falls, Mermonkey's and the Portable Lake's tentacles attack, Blade Trap places then
+  loops, the Great White / Megalodon (speed 2) / Orca, Barracuda and Piranha launch, the Spike-o-pult
+  balls and Juggernauts spin, Bloon Traps, Amazo Glue, Camo Trap (its 0.25 s crossfade), MOAB Mine,
+  Lightning Rod, Energy Net Trap, Kinetic Charge drone. Checks: the last state's first frame equals the
+  still export exactly (Coffin Drop 0.0); away from a state change every "_Timeline" frame equals the
+  game's own clip frame baked plainly (export_animated without the timeline, mapped by the root's
+  transform) to < 1.2e-6 (Coffin Drop 157 frames, Camo Trap 16, the para crates 58, Blade Trap 59; the
+  frame at a hand-over shows the leaving state's end, as Unity at its exit time); every one of the
+  44's settled frame equals its still export part for part (< 8e-6). In the client (autotest with
+  RRBTD6_PROJ_ANIM_LOG=1: each drawn animated projectile's clip, time and posed height range) against
+  the baked frames at that clip time: Elite Sniper's Supply Drops (1345 poses, the crates falling from
+  y 150 to the ground by 2.1 s, then held) within 0.005, Mermonkey 4xx / 5xx tentacles (90) within
+  0.033 (the log's 4-decimal times on the fast slap), XXXL / Bloon Trap loops (1494) 0.0000.
+  STAND-IN: MOAB Mine's randomStartTime phase comes from the projectile's uid, not Unity's Random;
+  crossfades blend each transform's position / scale linearly and rotation by nlerp (Mecanim's
+  weighted blend; only Camo Trap has one). LEFT: a prefab's second Animator isn't played (Energy Net
+  Trap has two on twin "EnergyNetTrapGeo" objects: the first only); a pooled PlayableAnimatorSimple
+  with resetOnEnable off (Blade Trap Activate, Piranha) may resume where its last use stopped in the
+  game: each display starts at 0 here.
 - LEFT: export_model's skinned parts with normals.bin (only Quarry's waterfall top) keep unskinned mesh
   normals.
 - FIXED: particle shape rotation (ShapeModule.rotation, 364 systems in 69 effects with 2-3 axes:

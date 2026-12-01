@@ -1063,6 +1063,10 @@ async fn game_main() {
     // Loaded when a projectile (or orbit) first shows them, not all at startup.
     let mut proj_displays: HashMap<String, ProjDisplay> = HashMap::new();
     let mut proj_tried: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Mesh projectiles whose Animator plays on its own (models/projectiles/<name>/anim, meta
+    // "timeline": the crates and Coffin Drop falling, tentacles rising, beasts thrashing, Blade
+    // Trap turning), drawn posed by the projectile's age instead of their still mesh.
+    let mut proj_anims: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // Each projectile's display swapped in when it was made (TurboMutator: Turbo Charge / Perma
     // Charge's projectileDisplay), by uid.
     let mut proj_look: HashMap<u64, Option<String>> = HashMap::new();
@@ -1989,7 +1993,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     save_settings(&root, v);
                 }
-                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
+                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
                 Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);
                     // (All Monkey Knowledge / infinite money change what the Knowledge screen shows.)
@@ -3780,6 +3784,8 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 let swapped = swapped.or(skinned);
                 let chosen = swapped.as_ref().and_then(|k| proj_displays.get(k));
+                // (The display's folder name: models/projectiles/<name>, or "extra:<name>".)
+                let shown = if chosen.is_some() { swapped.as_ref() } else { display.and_then(|g| proj_index.get(g)) };
                 match chosen.or_else(|| display.and_then(|g| proj_index.get(g)).and_then(|n| proj_displays.get(n))) {
                     // A plain sprite is a stand-in for a particle-only prefab: skipped when its
                     // real particle effect plays (real sprite prefabs load as Layers).
@@ -3793,6 +3799,34 @@ const VINE_END_FRAMES: i32 = 23;
                         continue;
                     }
                     Some(ProjDisplay::Mesh(m)) => {
+                        // Its Animator's states from when the display was made (Animator.Play on
+                        // instantiation): export_model.state_chain's default state and exit-time
+                        // transitions, baked by export_animated.py with RRBTD6_ANIM_TIMELINE.
+                        // STAND-IN: a random-start clip (PlayableAnimatorSimple randomStartTime:
+                        // MOAB Mine) starts at a phase from the projectile's uid, not Unity's Random.
+                        if let Some(name) = shown.filter(|n| !n.starts_with("extra:")) {
+                            if !proj_anims.contains_key(name) {
+                                let dir = mod_assets::projectile(&root, name).join("anim");
+                                let m = dir.join("meta.json").is_file().then(|| load_work::complete_asset(anim::AnimModel::load(&dir))).flatten();
+                                proj_anims.insert(name.clone(), m);
+                            }
+                            if let Some(am) = proj_anims.get_mut(name).and_then(|a| a.as_mut()) {
+                                let phase = (p.uid.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
+                                if let Some((c, t)) = am.timeline_pose(p.age / FPS, phase) {
+                                    // RRBTD6_PROJ_ANIM_LOG (autotest check): the pose's height range,
+                                    // to compare with the baked clip frames.
+                                    if autotest.is_some() && std::env::var_os("RRBTD6_PROJ_ANIM_LOG").is_some() {
+                                        let (meshes, _) = am.meshes(c, t, [0.0; 3], 0.0, 0.0, false, None);
+                                        let ys = meshes.iter().flat_map(|m| m.vertices.iter().map(|v| v.position.y));
+                                        let (lo, hi) = ys.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+                                        eprintln!("proj-anim: {name} uid {} age {:.4} clip {} t {:.4} y {:.4} {:.4}", p.uid, p.age / FPS, am.clip_name(c), t, lo, hi);
+                                    }
+                                    sprite_batch.flush();
+                                    am.draw(&shaders, c, t, [x, y, z], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
+                                    continue;
+                                }
+                            }
+                        }
                         // (Its prefab's tweens play from when it was made: the pineapple's fall.)
                         m.draw_at_aged([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch);
                         continue;

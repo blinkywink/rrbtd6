@@ -237,6 +237,9 @@ pub struct AnimModel {
     states: Vec<Option<String>>,
     /// [priority, interruptibleBehaviour, looping] per state (state_flags.json, same order).
     state_flags: Vec<[i32; 3]>,
+    /// A projectile display's Animator timeline (meta "timeline", export_animated.py
+    /// RRBTD6_ANIM_TIMELINE): what it plays by itself from when it is made.
+    timeline: Option<Timeline>,
     legacy_scratch:Option<(Vec<Vertex>,Vec<Vertex>)>,
     /// Set before a draw: (pitch, roll, scale) applied in the model's own space before its yaw
     /// (nose up about x, roll about its forward z, left wing down for positive roll).
@@ -375,6 +378,62 @@ pub struct Staged {
     attach: Option<std::sync::Arc<Attach>>,
     states: Vec<Option<String>>,
     state_flags: Vec<[i32; 3]>,
+    timeline: Option<Timeline>,
+}
+
+/// A projectile display's Animator, as export_model.state_chain follows it: from the controller's
+/// default state along the exit-time transitions without a condition. The states before the last,
+/// crossfades included, are baked as one clip (`intro`, "_Timeline"); the last state's clip
+/// (`last`) then plays from `offset` seconds into it at `entry`, at the state's `speed`, looping
+/// or held at its end as the clip does. `random_start`: a PlayableAnimatorSimple's randomStartTime.
+#[derive(Clone, Debug)]
+pub struct Timeline {
+    intro: Option<usize>,
+    last: usize,
+    entry: f32,
+    offset: f32,
+    speed: f32,
+    random_start: bool,
+}
+
+impl Timeline {
+    /// (clip, its time) `age` seconds after the display was made; `intro` / `last`: those clips'
+    /// durations (the meshes clamp or wrap the time as the clip does).
+    fn at(&self, intro: Option<f32>, last: f32, age: f32, phase: f32) -> (usize, f32) {
+        if let (Some(i), Some(d)) = (self.intro, intro) {
+            if age < d {
+                return (i, age.max(0.0));
+            }
+        }
+        let start = if self.random_start { phase * last } else { 0.0 };
+        (self.last, start + self.offset + (age - self.entry) * self.speed)
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::Timeline;
+
+    #[test]
+    fn intro_then_the_last_state_from_its_entry() {
+        // Coffin Drop: Drop (2.6 s) -> Idle (loop) at its exit time 1, no crossfade.
+        let tl = Timeline { intro: Some(1), last: 0, entry: 2.6, offset: 0.0, speed: 1.0, random_start: false };
+        assert_eq!(tl.at(Some(2.6), 0.8667, 0.0, 0.0), (1, 0.0));
+        assert_eq!(tl.at(Some(2.6), 0.8667, 1.3, 0.0), (1, 1.3));
+        let (c, t) = tl.at(Some(2.6), 0.8667, 3.0, 0.0);
+        assert_eq!(c, 0);
+        assert!((t - 0.4).abs() < 1e-5);
+        // Camo Trap: the intro covers the 0.25 s crossfade; Idle is already 0.25 s in when it ends.
+        let tl = Timeline { intro: Some(1), last: 0, entry: 0.25, offset: 0.0, speed: 1.0, random_start: false };
+        let (c, t) = tl.at(Some(0.5), 0.6667, 0.5, 0.0);
+        assert_eq!(c, 0);
+        assert!((t - 0.25).abs() < 1e-6);
+        // Megalodon: one state at speed 2; MOAB Mine: a random start.
+        let tl = Timeline { intro: None, last: 0, entry: 0.0, offset: 0.0, speed: 2.0, random_start: false };
+        assert_eq!(tl.at(None, 0.9667, 0.25, 0.0), (0, 0.5));
+        let tl = Timeline { intro: None, last: 0, entry: 0.0, offset: 0.0, speed: 1.0, random_start: true };
+        assert_eq!(tl.at(None, 1.0, 0.25, 0.5), (0, 0.75));
+    }
 }
 
 /// export_animated.py attach.bin: the transforms carrying particle systems (paths from the prefab
@@ -561,7 +620,7 @@ impl AnimModel {
             .collect::<Vec<_>>();
         let fx = parts.iter().map(|p| p.fx_spec.as_ref().and_then(|s| make_fx(s))).collect();
         let shadow = st.shadow.map(|s| Shadow { tex: upload_shadow(&s.tex), size: s.size, pos: s.pos });
-        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, states: st.states, state_flags: st.state_flags, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false }
+        Self { shadow, parts, fx, clips: st.clips, nverts: st.nverts, frames: st.frames, attach: st.attach, states: st.states, state_flags: st.state_flags, timeline: st.timeline, legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt: None, mirror_x: false }
     }
 
     async fn from_staged_cooperative(st:Staged)->Self{
@@ -582,7 +641,7 @@ impl AnimModel {
         }
         let fx=parts.iter().map(|p|p.fx_spec.as_ref().and_then(|s|make_fx(s))).collect();
         let shadow=if let Some(s)=st.shadow{let tex=upload_shadow_cooperative(&s.tex).await;Some(Shadow{tex,size:s.size,pos:s.pos})}else{None};
-        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,states:st.states,state_flags:st.state_flags,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false}
+        Self{shadow,parts,fx,clips:st.clips,nverts:st.nverts,frames:st.frames,attach:st.attach,states:st.states,state_flags:st.state_flags,timeline:st.timeline,legacy_scratch:(!pose_reuse_enabled()).then(Default::default),tilt:None,mirror_x:false}
     }
 
     /// Reads and decodes a model directory without touching the GPU (safe off the main thread).
@@ -686,7 +745,7 @@ impl AnimModel {
                 spin: spins.get(&part_index).copied(),
             });
         }
-        let clips = anims
+        let clips: Vec<Clip> = anims
             .iter()
             .map(|a| Clip {
                 name: a["name"].as_str().unwrap_or("").to_string(),
@@ -723,7 +782,19 @@ impl AnimModel {
         });
         let states: Vec<Option<String>> = std::fs::read_to_string(dir.join("states.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let state_flags: Vec<[i32; 3]> = std::fs::read_to_string(dir.join("state_flags.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Some(Staged { shadow, parts, clips, nverts, frames, attach, states, state_flags })
+        let timeline = meta.get("timeline").filter(|t| t.is_object()).and_then(|t| {
+            let clip = |k: &str| t[k].as_str().and_then(|n| clips.iter().position(|c: &Clip| c.name == n));
+            let f = |k: &str, d: f64| t[k].as_f64().unwrap_or(d) as f32;
+            Some(Timeline {
+                intro: clip("intro"),
+                last: clip("final")?,
+                entry: f("entry", 0.0),
+                offset: f("offset", 0.0),
+                speed: f("speed", 1.0),
+                random_start: t["random_start"].as_bool().unwrap_or(false),
+            })
+        });
+        Some(Staged { shadow, parts, clips, nverts, frames, attach, states, state_flags, timeline })
     }
 
     pub fn vertex_count(&self) -> usize {
@@ -923,6 +994,17 @@ impl AnimModel {
 
     pub fn clip_duration(&self, c: usize) -> f32 {
         self.clips[c].duration
+    }
+
+    /// A projectile display with an Animator timeline: the clip and its time `age` seconds after
+    /// the display was made (`phase` in [0, 1): where a random-start clip begins).
+    pub fn timeline_pose(&self, age: f32, phase: f32) -> Option<(usize, f32)> {
+        let tl = self.timeline.as_ref()?;
+        Some(tl.at(tl.intro.map(|i| self.clips[i].duration), self.clips[tl.last].duration, age, phase))
+    }
+
+    pub fn clip_name(&self, c: usize) -> &str {
+        &self.clips[c].name
     }
 
     /// The idle to show and its time (MonkeyAnimationController.SelectIdleHighQuality /

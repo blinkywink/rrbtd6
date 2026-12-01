@@ -199,6 +199,18 @@ def settled_clip(af, go):
     own (its clip's last frame, held). Blade Trap V2: Placement -> Idle; the Coffin Drop:
     CrateDrop -> CrateLandedIdle; the Sniper Paragon crates: CrateDropIdle -> CrateDropAttack. A
     PlayableAnimatorSimple beside it plays its one clip instead (Blade Trap Activate's attack)."""
+    chain = state_chain(af, go)
+    return chain[-1]["clip"] if chain else None
+
+
+def state_chain(af, go):
+    """The states an Animator on `go` plays on its own, as settled_clip follows them: from the
+    controller's default state along the first transition taken at its exit time with no condition,
+    out of each state that doesn't loop, to the one it stays in (a looping state, or one nothing
+    leaves on its own, held at its clip's end). Each: {"clip": clip object, "speed": the state's
+    speed, "leave": the transition's data taken out of it (None for the last)}. A
+    PlayableAnimatorSimple beside the Animator plays its one clip (playbackSpeed). None: no
+    Animator, no controller, a state without one clip, or a cycle."""
     an = mb = None
     for c in go["m_Component"]:
         o = af.objects.get(c["component"]["m_PathID"])
@@ -216,7 +228,8 @@ def settled_clip(af, go):
     if an is None or not an.get("m_Enabled", 1):
         return None
     if mb is not None and mb["animationClip"]["m_PathID"]:
-        return resolve(af, mb["animationClip"])
+        clip = resolve(af, mb["animationClip"])
+        return [{"clip": clip, "speed": mb.get("playbackSpeed", 1.0), "leave": None, "simple": mb}] if clip is not None else None
     ctl = resolve(af, an["m_Controller"])
     if ctl is None:
         return None
@@ -236,7 +249,7 @@ def settled_clip(af, go):
         return None
     sm = machines[0]["data"]
     states = sm["m_StateConstantArray"]
-    index, seen = sm.get("m_DefaultState", 0), set()
+    index, seen, chain = sm.get("m_DefaultState", 0), set(), []
     while 0 <= index < len(states) and index not in seen:
         seen.add(index)
         st = states[index]["data"]
@@ -250,10 +263,12 @@ def settled_clip(af, go):
         clip = over.get(clip.path_id, clip)
         leave = [t["data"] for t in st["m_TransitionConstantArray"]
                  if t["data"]["m_HasExitTime"] and not t["data"]["m_ConditionConstantArray"]]
+        chain.append({"clip": clip, "speed": st.get("m_Speed", 1.0), "leave": None, "state": st})
         if leave and not st.get("m_Loop", False):
+            chain[-1]["leave"] = leave[0]
             index = leave[0]["m_DestinationState"]
             continue
-        return clip
+        return chain
     return None
 
 

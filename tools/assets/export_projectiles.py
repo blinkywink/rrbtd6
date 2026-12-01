@@ -332,3 +332,46 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
     export_checkpoint.commit(out, signature)
     print(name, done[name], flush=True)
 json.dump({g: p["name"] for g, p in plan.items() if p["name"] in done}, open(os.path.join(ROOT, "index.json"), "w"), indent=1)
+
+
+def animated_jobs():
+    """Mesh projectiles whose Animator plays on its own (the Cash Drop crates and Coffin Drop fall,
+    the tentacles rise, Blade Trap and the Spike-o-pult ball turn, the beasts thrash): exported
+    again by export_animated.py into <name>/anim with RRBTD6_ANIM_TIMELINE (its meta "timeline"),
+    which the renderer plays by the projectile's age. A prefab without such an Animator leaves only
+    anim/none, so it isn't tried again."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from export_animated_batch import complete
+    jobs = []
+    for name in sorted(done):
+        out = os.path.join(ROOT, name)
+        anim = os.path.join(out, "anim")
+        if ONLY and name not in ONLY:
+            continue
+        if any(os.path.exists(os.path.join(out, f)) for f in ("sprite.json", "layers.json")):
+            continue
+        try:
+            parts = json.load(open(os.path.join(out, "meta.json"))).get("parts")
+        except (OSError, ValueError):
+            continue
+        if not parts or os.path.exists(os.path.join(anim, "none")) or complete(anim):
+            continue
+        prefab = next(p["prefab"] for p in plan.values() if p["name"] == name)
+        if prefab in index:
+            jobs.append([anim, index[prefab].rsplit("_", 1)[0], prefab, {"RRBTD6_ANIM_TIMELINE": "1"}])
+    return jobs
+
+
+jobs = animated_jobs()
+if jobs:
+    envs.clear()
+    static_model_batch.release()
+    gc.collect()
+    manifest = "local_extracted/.projectile_anim_jobs.json"
+    json.dump(jobs, open(manifest, "w"))
+    try:
+        subprocess.run([sys.executable, "tools/assets/model_batch.py", GAME, manifest, "--keep-floats"], check=True)
+    finally:
+        os.remove(manifest)
+    print(sum(os.path.exists(os.path.join(j[0], "meta.json")) for j in jobs), "of", len(jobs),
+          "mesh projectiles have an Animator timeline", flush=True)

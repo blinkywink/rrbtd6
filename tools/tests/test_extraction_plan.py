@@ -73,7 +73,7 @@ class PlanTests(unittest.TestCase):
             self.assertFalse((ctx.out / "models/projectiles/CoffinDrop/.export_complete").exists())
             self.assertTrue((ctx.out / "models/projectiles/CoffinDrop/meta.json").exists())
             self.assertTrue((ctx.out / "models/projectiles/Dart/.export_complete").exists())
-        self.assertGreaterEqual(driver.STEP_VERSIONS["extended_towers"], 5)
+        self.assertGreaterEqual(driver.STEP_VERSIONS["extended_towers"], 6)
         self.assertGreaterEqual(driver.STEP_VERSIONS["home"], 3)
 
     def test_power_display_plan_plans_cash_drop_and_track_items(self):

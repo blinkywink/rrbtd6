@@ -843,6 +843,10 @@ STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air)
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its
 # export_projectiles.py run makes every planned one whose checkpoint is gone).
 STEP_VERSIONS["extended_towers"] = 5
+# extended_towers 6: mesh projectiles whose Animator plays on its own, baked animated with their
+# timeline into models/projectiles/<name>/anim (its export_projectiles.py run queues every planned
+# mesh projectile without anim/meta.json or anim/none).
+STEP_VERSIONS["extended_towers"] = 6
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
