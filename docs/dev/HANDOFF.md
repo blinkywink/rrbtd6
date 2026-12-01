@@ -267,6 +267,10 @@ TOWERS.md has the longer per-tower notes.
   19 / 20 (shield_on_pop [1, 100]), and DanDMonke 10's model graph has no behaviour type naming shield /
   lives / leak / health. dand_quad (map_quad_dand_l10_r40, level 10, no knowledge, CHIMPS) still
   absorbs 5. Next: GameModel / the CHIMPS mode's shield fields, and DanD's level 1-10 abilities.
+  No shield exists there without knowledge (modes: no shield fields; mk_sim empty), so read the 6 as
+  LEAK DAMAGE instead: 6 = Black 1 + ONE Pink 5 (the clone's 11 = 1 + 5 + 5). Look at
+  Bloon.GetModifiedTotalLeakDamage / leak-damage children walk for a bloon a DanD effect touched
+  (or a child already counted / despawned that frame), not at shields.
 - dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
