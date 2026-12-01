@@ -11,6 +11,13 @@ name: release
 on:
   push:
     branches: [main]
+    # A push that only touches the website or docs (the hourly "Website: progress update") builds
+    # nothing new: it would only queue another 20-minute run behind the real ones and get the
+    # pending one cancelled. Any other file (VERSION, code, tools) still runs the whole workflow.
+    paths-ignore:
+      - 'website/**'
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
