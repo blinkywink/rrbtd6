@@ -687,6 +687,17 @@ TOWERS.md has the longer per-tower notes.
   ace_205_village_r102, combo7_ninja_paragon and wizard_250 lose position frames (their seekers take such new
   bloons). So it's AdoraTrackTarget's own pick, or the copy's spot against the spawn clamp (154.51 left out, 167.86
   taken; Tutorial spawn 183.6).
+  (2026-12-01) It is process order: AdoraTrackTarget.GetNewTarget (@0x180c84980) is BloonManager.GetTarget with
+  TargetType Close (static +0x48), range 99999, BloonFilter(IsBloonValid: FilterBloon + IsTargetLineClear), run in
+  the bolt's own Process. rt 1070 (frame 1089): bolt 6007 hits MOAB 5816 and retargets; copy 6160 is made later that
+  frame by Projectile 6133's deplete of 6125, so the bolt can't see it and takes 6125. rt 1078 (frame 1097): copy
+  6195 is made by bolt 5229's hit, and 5229 is listed before 5205 in PL (5237 5229 5197 5205 ...: pooled objects keep
+  their list place), so 5205 sees it. TRIED (Mac only): P-SEEKMADEBY, seek_pick skips bloons made this step by the
+  hit of a projectile later in the clone's `projectiles` Vec: adora_l15 first diff 1070 -> 1135 (bloon frames 40 ->
+  11), but the full regression drops 2342 -> 2298 (ace, adora_l08 / l10_mk / l13, maps adora, obyn, wizard, ninja
+  close / last, heli). By uid order instead: rt 1078 breaks. So the clone's Vec order isn't the game's process
+  order for these seekers. Next: model the process list's pooled order (PL lines) or find what else differs in
+  those recordings' same-frame copies (made by the seeker itself? by towers?).
 - OPEN map_erosion_etienne rt 152 (9 bloon frames; plane positions from 152): drone 197 idles at
   (139.18, 109) next to Etienne (143, 109) and IdleMoves at 152. The clone's three tries: (128.37,
   130.28) off the map, (121.89, 92.5) taken, (129.44, 111.74) taken (last passing wins). The game's
