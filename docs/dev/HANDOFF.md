@@ -1411,6 +1411,10 @@ TOWERS.md has the longer per-tower notes.
   636 would be first; but "no leader when the global best fails the filter, then path order" would give 644, and
   P-ELITEPATH (patspond) shows path order otherwise. Next: decompile Targetting.GetGlobalBest / GetTargets' leader
   rule with a filter (does it fall back to the next best passing the filter?).
+  (later) GetGlobalBest (@0x180fdb5f0) reads PathManager.targets by key + camo / MOAB offsets and returns nothing if
+  that bloon fails the filter. TRIED (Mac copy): Elite's tie led by the global leader by perc among on-map,
+  targetable bloons: bloodypuddles MATCH but patspond (MATCH now) breaks at 1629; also excluding bloons past their
+  path's leak: both break (1688 / 1629). So the cached leader's own rule (Path.FindBestBloon's skips) is the gap.
 
 ### HERO MAPS 3 (2026-12-01, pending/hero_maps3: Corvus / Psi / Rosalia on 3 more maps each, gen_hero_maps.py --per 3)
 - First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
