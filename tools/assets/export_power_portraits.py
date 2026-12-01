@@ -12,6 +12,10 @@ names={p['animated_icon'] for p in powers if p.get('animated_icon')}
 paths=sorted(p for p in catalog if p.startswith('Assets/UI - New/Prefabs/Powers/AnimatedPortraits/') and Path(p).name in names)
 assert len(paths)==len(names), 'An animated Power portrait source is missing'
 tools=Path(__file__).parent
-subprocess.run([sys.executable,str(tools/'dump_ui_prefab.py'),game,str(root/'ui/prefabs'),*paths],check=True)
-subprocess.run([sys.executable,str(tools/'export_ui_runtime.py'),game,str(root/'ui/runtime'),
-                *('prefab:'+path for path in paths)],check=True)
+# Side by side: the runtime export reads the bundles, not the dumped prefabs.
+children=[subprocess.Popen([sys.executable,str(tools/'dump_ui_prefab.py'),game,str(root/'ui/prefabs'),*paths]),
+          subprocess.Popen([sys.executable,str(tools/'export_ui_runtime.py'),game,str(root/'ui/runtime'),
+                            *('prefab:'+path for path in paths)])]
+codes=[child.wait() for child in children]
+for child,code in zip(children,codes):
+    if code:raise subprocess.CalledProcessError(code,child.args)

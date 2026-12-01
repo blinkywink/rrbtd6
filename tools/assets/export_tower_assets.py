@@ -328,11 +328,15 @@ export_tower_tiers.write_indices(tier_indices)
 for t, tt in model_indices:
     path, index = paragon_index(t, tt)
     Path(path).write_text(json.dumps(index, indent=1), encoding="utf-8")
-for t, target, source, only, clips, flags in GRAFTS:
-    if t not in TOWERS:
-        continue
-    src = f"local_extracted/models/_originals/{only or source}"
-    run("tools/assets/graft_clips.py", *flags, f"local_extracted/models/{t}/tiers/{target}", src, *clips)
+grafts = [("tools/assets/graft_clips.py", *flags, f"local_extracted/models/{t}/tiers/{target}",
+           f"local_extracted/models/_originals/{only or source}", *clips)
+          for t, target, source, only, clips, flags in GRAFTS if t in TOWERS]
+if grafts:
+    # Side by side: each writes only its own target model (the sources are only read).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(4, len(grafts))) as pool:
+        for future in [pool.submit(run, *g, span=None) for g in grafts]:
+            future.result()
 try:
     finish_background()
 finally:

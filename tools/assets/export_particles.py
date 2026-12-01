@@ -290,7 +290,12 @@ def _files_named(env, name, loose=False):
     """The environment's serialized files called `name` (lowercase), in its own order (loose: also
     files loaded on their own, by base name, as the material lookup reads them). Scanning every
     loaded file per lookup took 2/3 of a map's effects job (scene:encrypted: 89M lower() calls);
-    the index is rebuilt only when more files have been loaded."""
+    the index is rebuilt only when more files have been loaded. A serialized file loaded on its
+    own lists its objects as its files (UnityPy's SerializedFile.files), and an ObjectReader
+    answers hasattr(..., "objects"): they'd be indexed under their path ids, the numbers no file
+    name is; they're left out (733k of them in an effects job's asset_references, scanned at
+    every rebuild), and a name made of digits is looked up the full way."""
+    from UnityPy.files import ObjectReader
     signature = tuple((id(f), len(getattr(f, "files", None) or ())) for f in env.files.values())
     cached = _named_files.get((id(env), loose))
     if cached is None or cached[0] is not env or cached[1] != signature:
@@ -302,10 +307,18 @@ def _files_named(env, name, loose=False):
                 subs = getattr(f, "files", None) or {}
             else:
                 subs = getattr(f, "files", {})
+            if subs and isinstance(next(iter(subs.values())), ObjectReader) and all(isinstance(sf, ObjectReader) for sf in subs.values()):
+                continue  # (a SerializedFile's objects, keyed by path id)
             for k, sf in subs.items():
                 if hasattr(sf, "objects"):
                     index.setdefault(str(k).lower(), []).append(sf)
         cached = _named_files[(id(env), loose)] = (env, signature, index)
+    if name.lstrip("-").isdigit():
+        found = []
+        for key, f in env.files.items():
+            subs = {os.path.basename(str(key)): f} if loose and hasattr(f, "objects") else (getattr(f, "files", None) or {})
+            found += [sf for k, sf in subs.items() if hasattr(sf, "objects") and str(k).lower() == name]
+        return found
     return cached[2].get(name, ())
 
 
