@@ -112,7 +112,8 @@ Ground rules follow.
   Never let a scenario reach a game's last round end (CHIMPS round 100): the win still reached
   RewardsUI and gave the owner an Insta Monkey on 2026-11-02 (wizard_500_bad, now capped at
   7400 frames, before round 100's end at 7498).
-- **Decompile**: `python tools/il2cpp/decompile.py "Type::Method"` (or a VA),
+- **Decompile**: `python tools/il2cpp/decompile.py "Type::Method"` (or a VA; it uses the newest Ghidra under
+  tools/external/ghidra: the project is saved by 12.2 and 12.1.4 refuses it, every function then "missing"),
   `python tools/il2cpp/methods_of.py "Type"`, offsets in `research/dumps/field_offsets.json`,
   string/float literals `python tools/il2cpp/literal.py 0x...`, the class behind a TypeInfo slot
   `python tools/il2cpp/type_usage.py 0x...`. A vtable call at offset X is
@@ -3625,7 +3626,7 @@ seek / closest, which skip carried bloons anyway.)
   takes Target 3358 at rt 2205 and sits on it for that frame ((-81.36, -67.37)), then back at (-26.91, -63.89) at 2206.
   The clone moves it to (-26.93, -49.31) that frame: a different Target (or offset). Low value; find which behaviour
   moves a projectile onto its new Target for one frame (Instant-style) and which bloon the clone picks.
-- FIXED 0.721, GENERALISED 0.725 (P-SALVAGE, RRBTD6_NO_SALVAGE replaces P-POWERCRATE: CashModel.salvage (0 / 0.5 / 0.85 / 1) x the cash of an uncollected pickup is paid as it expires (Cash.Exhausted @0x180c98ee0, which Ghidra does not decompile in this build); the Cash Drop crate has salvage 1, Banana Farm bananas 0.85 (mk_up/bananafarm_022_mk rt 1802: a 26 banana pays 22.1, f32); Mac set +4: bananafarm_022_mk, bananafarm_202_mk, power_cashdrop, sniper_paragon_mk, no losses) powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
+- FIXED 0.721, GENERALISED 0.725 (P-SALVAGE, RRBTD6_NO_SALVAGE replaces P-POWERCRATE: CashModel.salvage (0 / 0.5 / 0.85 / 1) x the cash of an uncollected pickup is paid as it expires (VERIFIED-DECOMP Cash.Exhausted @0x180c98ee0: not cashedIn and salvage > 0 -> RollAmount x salvage, split by emittedByCashEarnedMultiplier, AddCash / AddSharedCash); the Cash Drop crate has salvage 1, Banana Farm bananas 0.85 (mk_up/bananafarm_022_mk rt 1802: a 26 banana pays 22.1, f32); Mac set +4: bananafarm_022_mk, bananafarm_202_mk, power_cashdrop, sniper_paragon_mk, no losses) powers/power_cashdrop (state only, cash +2500 at rt 1020): the Cash Drop crate (power projectile "Collectable",
   CashDrop, lifespan 15 s, PickupModel) dropped at frame 120 expires uncollected at age 900 (X expire 429 900) and the
   game pays its 2500 then; the clone removes an uncollected pickup without paying (game.rs ~5711, right for bananas:
   farm sets match under the strict compare). Cursor active far away (65.1, 104.6), not a round end. Not

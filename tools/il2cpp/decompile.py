@@ -34,7 +34,9 @@ def headless():
     # RRBTD6_GHIDRA picks a version by substring (e.g. 12.2: the one that takes the bundled JDK 25).
     want = os.environ.get("RRBTD6_GHIDRA")
     pick = [f for f in found if want and want in f]
-    return (pick or found)[0]
+    # (Default: the newest; the project is saved by the newest one used, and an older Ghidra
+    # refuses it: "created with a newer version of Ghidra", every function then "missing".)
+    return (pick or found)[-1]
 
 
 def same_build():
@@ -123,6 +125,8 @@ def main():
         src = os.path.join(raw, f"{va:x}.c")
         if not os.path.exists(src):
             print("missing", hex(va), t, m)
+            # (Ghidra's own log says why: "no function at", a script error, a locked project.)
+            print("\n".join(l for l in r.stdout.splitlines() if "no function" in l or "ERROR" in l or "Exception" in l or "lock" in l.lower())[-3000:])
             continue
         c = open(src, encoding="utf-8").read()
         fields = {o: n for n, o in offsets.get(t, [])}
