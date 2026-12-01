@@ -1205,6 +1205,14 @@ TOWERS.md has the longer per-tower notes.
   round end, pierce 4). The clone has no projectile there in that frame. Check which of the doubled frame's two
   dumps the harness compares, where the clone's body is in each, and whether the round end destroys the body
   (the game does, the clone?). Same doubled-frame family as corvus_l01 (the level-up at 1203).
+  (later) The game's P line for 484 under F2812 is its end-of-2812 state and "X destroy 484" comes during 2813, so the
+  game destroys it a frame after the round end. TRIED P-ROUNDCLEARNEXT (the round end's projectile clear at the start
+  of the next step): corvus_l02's 2792 diff goes (next: rt 2912, the new body 1263 (PO frame 2813) refreshes its
+  pierce a frame early: game 5 at 2912, clone 6), but 785 other recordings break: the general clear's timing is
+  right. TRIED P-SYNCCLEARNEXT (only sync_tower projectiles deferred): no change, so the body leaves the clone some
+  other way that frame (the Spirit remade at the round change taking its synced body, "gone with the tower"?).
+  Next: print when the clone's body goes at 2792 and why; then the new body's refresh_t / sim_now in the doubled
+  frame.
 - The Spirit's path matches to 2223 (clone DBGSPIRIT now = block + 2). Its body's hits match too (pierce
   spent on Red 907 2210-2220, refreshed at 2221). At the search of block 2223 the clone takes
   Bloon(125) = Green 950 again (at the top, y ~115.5 before its move, 116.4 after) and steps (-0.31,
