@@ -79,9 +79,8 @@ impl AccountUi {
         let main=vec![
             heading("NameHeading","Player name",-440.0),
             {let mut field=placed(input.clone(),"NameBox",-300.0,-590.0,1300.0,180.0);
-             // The name as typed (the prefab's heading font is capitals only).
-             let font=description.txt.as_ref().map(|t|t.font.clone());
-             if let (Some(t),Some(font))=(field.find_mut("Text Area/Text").and_then(|n|n.txt.as_mut()),font){t.font=font;t.case=0;t.auto=false;t.size=82.0;}
+             // The name in the game's Luckiest Guy, as the welcome card's name field.
+             if let Some(t)=field.find_mut("Text Area/Text").and_then(|n|n.txt.as_mut()){t.case=0;t.auto=false;t.size=82.0;}
              field},
             button(&ok,"SaveName","GreenBtnLong","Save",680.0,-590.0,520.0,190.0,76.0),
             heading("DataHeading","Profile data",-800.0),

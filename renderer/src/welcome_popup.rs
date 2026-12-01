@@ -41,11 +41,10 @@ const ROW_GAP: f32 = 30.0;
 const ROW_W: f32 = 1900.0;
 /// Title, body, confirm label of each page; the first asks the name, the last has the switches.
 const PAGES: [(&str, &str, &str); 4] = [
-    ("What's your name?",
-     "Pick the name other players see in co-op and on your profile. You can change it any time \
-from your profile.",
-     "Next"),
     ("Welcome to RUSTTD6!",
+     "Let's get started. What's your name?",
+     "Next"),
+    ("Everything is yours",
      "RUSTTD6 is Bloons TD 6, rebuilt to run from your own copy of the game. Every tower, upgrade, \
 hero and Trophy Store item is already yours.",
      "Next"),
@@ -398,7 +397,8 @@ impl WelcomePopup {
         let (name, error) = (self.name.clone(), self.name_error);
         let Some(n) = self.node.as_mut() else { return };
         n.set_text(&format!("{NAME_BOX}/Text"), &format!("{name}{}", if caret { "|" } else { "" }));
-        n.set_text(NAME_HINT, if error { "Enter a name of 1 to 24 characters." } else { "Up to 24 characters." });
+        // (Only a problem is spelled out: the card stays uncluttered.)
+        n.set_text(NAME_HINT, if error { "Enter a name of 1 to 24 characters." } else { "" });
         n.set_text_color(NAME_HINT, if error { Color::from_rgba(255, 176, 92, 255) } else { Color::from_rgba(212, 230, 250, 255) });
     }
 
@@ -423,6 +423,11 @@ impl WelcomePopup {
             self.name = crate::local_profile::get(root).name.chars().take(NAME_MAX).collect();
             self.name_error = false;
             self.paint_name(false);
+            // RRBTD6_WELCOME_PAGE=n: open on card n (screenshots of each card).
+            if let Some(p) = std::env::var("RRBTD6_WELCOME_PAGE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&p| p < PAGES.len()) {
+                self.page = p;
+                self.layout_page();
+            }
         }
     }
 
@@ -538,8 +543,9 @@ impl WelcomePopup {
         let prev = ready && self.page > 0 && (n.clicked(PREV) || is_key_pressed(KeyCode::Left));
         let next = ready && !last && (n.clicked(NEXT) || is_key_pressed(KeyCode::Right));
         let pip = if ready { (0..PAGES.len()).find(|i| n.clicked(&format!("{PIPS}/Pip{i}"))) } else { None };
-        // (Escape skips to the end with the choices as they are.)
-        let finished = (confirm && last) || escape;
+        // (It can't be closed early: only Let's Go! on the last card finishes it.)
+        let _ = escape;
+        let finished = confirm && last;
         if let Some(i) = toggled {
             self.choices[i] = !self.choices[i];
             self.layout_page();
