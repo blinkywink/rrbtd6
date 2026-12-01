@@ -31,7 +31,9 @@ pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
 }
 /// game/coop_areas.json's name for the lobby's division.
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
-pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,
+    /// Game type Custom: the rules (None: Standard).
+    pub(super) challenge:Option<rrbtd6_coop::Challenge>,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
@@ -69,7 +71,7 @@ impl Lobby{
         }
         node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
         node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         lobby.refresh(node);lobby
     }
@@ -140,7 +142,8 @@ impl Lobby{
     pub fn settings(&self,map:String)->rrbtd6_coop::Settings{
         let custom_mode=self.mode.checked_sub(MODES[self.difficulty].len()).and_then(|i|self.custom_modes.get(i)).cloned();
         rrbtd6_coop::Settings{map,difficulty:self.difficulty as u8,mode:if custom_mode.is_some(){0}else{self.mode as u8},custom_mode,division:self.division as u8,closed:self.closed,
-            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{self.powers as u8},knowledge:self.knowledge as u8}
+            powers:if self.chimps(){rrbtd6_coop::POWERS_OFF}else{self.powers as u8},knowledge:self.knowledge as u8,
+            challenge:self.challenge.clone()}
     }
     /// CHIMPS picked (Hard's last built-in mode).
     fn chimps(&self)->bool{self.difficulty==2&&self.mode==MODES[2].len()-1}
@@ -149,7 +152,7 @@ impl Lobby{
         if self.net_revision!=session.revision{
             self.net_revision=session.revision;self.editable=!session.active()||session.host;
             self.network_room=session.room.clone();if !self.editable{self.open=None;}
-            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);}
+            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();}
             self.refresh(node);
         }
         let waiting=session.active()&&session.room.is_none();let failed=session.error;

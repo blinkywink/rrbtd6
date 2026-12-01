@@ -24,6 +24,9 @@ pub struct OverlayDef {
 
 #[derive(Deserialize)]
 pub struct GameData {
+    /// A co-op Custom match's rules (game/challenge.rs; set by the loader, not exported).
+    #[serde(skip)]
+    pub challenge: Option<rrbtd6_coop::Challenge>,
     #[serde(default)]
     pub mod_scripts: Vec<crate::mod_runtime::Definition>,
     #[serde(default)]

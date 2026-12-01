@@ -137,6 +137,7 @@ macro_rules! env_flag {
 use std::collections::HashMap;
 
 mod geraldo;
+pub(crate) mod challenge;
 mod powers;
 mod crt_powf;
 use crt_powf::crt_powf;
@@ -5201,6 +5202,8 @@ pub struct Game {
     pub(crate) coop_discounts: [Vec<(Vec<String>, bool, f32, f32, i32)>; 4],
     /// Co-op: the division's placement areas (None: Free For All).
     pub(crate) coop_areas: Option<coop_areas::CoopAreas>,
+    /// A co-op Custom match's rules (game/challenge.rs).
+    pub(crate) challenge: Option<std::sync::Arc<rrbtd6_coop::Challenge>>,
     /// A co-op room's Powers rule (rrbtd6_coop::POWERS_*; game/powers.rs power_allowed).
     pub powers_rule: u8,
     /// Co-op: who bought each Geraldo item on a tower ((tower id, item) -> player), for its level.
@@ -7624,6 +7627,11 @@ macro_rules! collide_pass {
 
 impl Game {
     pub fn new(mut d: GameData) -> Self {
+        // A Custom match's rules on the data (removables, ability cooldowns).
+        let challenge_rules = d.challenge.take();
+        if let Some(c) = &challenge_rules {
+            challenge::apply_data(&mut d, c);
+        }
         // Tracks: the active exported paths (or the single "path"), their splitter routing,
         // and the spawn paths: no entry splitter, not the boss path (STAND-IN P-BOSSPATH: by
         // name).
@@ -7755,7 +7763,7 @@ impl Game {
             let f = |k: &str| x[k].as_f64().unwrap_or(0.0) as f32;
             (a.0 + f("startingShield"), a.1 + f("maxShield"), a.2 + f("shieldPerRound"))
         });
-        let mode = d.modes.get(&d.mode).or(d.modes.get("Medium")).cloned().unwrap_or(crate::data::Mode {
+        let mut mode = d.modes.get(&d.mode).or(d.modes.get("Medium")).cloned().unwrap_or(crate::data::Mode {
             cash_start_mult: 1.0,
             no_mana_shield: false,
             cash: d.start.cash,
@@ -7781,6 +7789,8 @@ impl Game {
             apopalypse: false,
             deflation: false,
         });
+        // A Custom match's start rules replace the mode's (PreApplyDC / ApplyDCToGameModel).
+        let challenge_max_lives = challenge_rules.as_ref().and_then(|c| challenge::apply_mode(&mut mode, c));
         // BloonHealthModel (Double HP MOABs): maxHealth x healthMod on every "Moabs" bloon.
         if mode.moab_health != 1.0 {
             for b in d.bloons.values_mut() {
@@ -7796,6 +7806,11 @@ impl Game {
         // GlobalSpeedModModel.ModBloon: speed x multiplier + addition on every bloon (verified).
         for b in d.bloons.values_mut() {
             b.speed = b.speed * mode.speed_mult + mode.speed_add;
+        }
+        // A Custom match's bloon modifiers, after the mode's (ApplyDCToGameModel).
+        if let Some(c) = &challenge_rules {
+            challenge::apply_bloons(&mut d.bloons, c);
+            challenge::apply_variants(&mut d, c);
         }
         let mut names: Vec<String> = d.bloons.keys().cloned().collect();
         names.sort();
@@ -8149,7 +8164,7 @@ impl Game {
             debt_rate: 0.0,
             lives: mode.lives,
             start_lives: mode.lives,
-            lives_max: None,
+            lives_max: challenge_max_lives,
             danger: 0.0,
             leaked: false,
             popped: 0,
@@ -8243,6 +8258,7 @@ impl Game {
             coop_free: Default::default(),
             coop_discounts: Default::default(),
             coop_areas: None,
+            challenge: challenge_rules.clone().map(std::sync::Arc::new),
             powers_rule: 0,
             item_buyers: std::collections::BTreeMap::new(),
             removed: Vec::new(),
@@ -11244,6 +11260,10 @@ impl Game {
         let cost = self.place_cost(def, p);
         // Co-op: Map.CheckCoopPlacement, the acting player's areas.
         if checked && self.coop_wallets.as_ref().and_then(|w| w.actor).is_some_and(|me| !self.coop_area_allows(me, p)) {
+            return false;
+        }
+        // A Custom match: the tower's count and the towers' max (SetTowerMaxes), least cash.
+        if self.challenge_room(def) == Some(0) || self.challenge_cash() < cost {
             return false;
         }
         if self.cash < cost || (checked && !self.can_place(def, p)) {
@@ -18008,6 +18028,9 @@ impl Game {
             return None;
         }
         if path < 3 && self.towers[t].tiers[path] == 5 && self.paragon_ready(t) {
+            if !self.challenge_paragon_ok() {
+                return None;
+            }
             let p = self.tower_tiers[self.towers[t].def].as_ref()?.paragon.as_ref()?;
             return Some((p.name.clone(), upgrade_cost(p.cost, self.cost_mult, 0.0)));
         }
@@ -18019,7 +18042,8 @@ impl Game {
         let cur = tw.tiers[path] as usize;
         let mut next = tw.tiers;
         next[path] += 1;
-        if next[path] > tw.tier_cap {
+        // (A Custom match's blocked tiers: the path's top tiers.)
+        if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
             return None;
         }
         // BTD6 crosspath rule: at most two paths used, at most one above tier 2.
@@ -18276,7 +18300,8 @@ impl Game {
             return self.buy_paragon(t, 0.0);
         }
         let Some((_, cost)) = self.next_upgrade(t, path) else { return false };
-        if self.cash < cost {
+        // (A Custom match: least cash / least tiers.)
+        if self.cash < cost || self.challenge_cash() < cost || !self.challenge_tiers_left() {
             return false;
         }
         self.upgrade_bought(t, path, cost)
@@ -18294,7 +18319,7 @@ impl Game {
             let Some(pdef) = self.tower_tiers[def].as_ref().and_then(|x| x.paragon.clone()) else { return false };
             let cost = upgrade_cost(pdef.cost, self.cost_mult, 0.0);
             let extra = extra.dmax(0.0);
-            if self.cash < cost + extra || self.paragon_quote(t).is_none() {
+            if self.cash < cost + extra || self.challenge_cash() < cost + extra || !self.challenge_paragon_ok() || self.paragon_quote(t).is_none() {
                 return false;
             }
             let id = self.towers[t].id;

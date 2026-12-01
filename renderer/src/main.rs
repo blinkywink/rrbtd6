@@ -1704,7 +1704,9 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_mode=coop_config.as_ref().map(|c|c.room.settings.custom_mode.clone().or_else(||frontend::coop_menu::mode_name(c.room.settings.difficulty,c.room.settings.mode)).unwrap_or_else(||["Easy","Medium","Hard"][c.room.settings.difficulty.min(2) as usize].to_owned()));
             // Co-op: the host's Monkey Knowledge rule (DEVIATIONS.md; a match is apart from the
             // profiles): every item for everyone, or none.
-            let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL)
+            // (A Custom match's disableMK: none either.)
+            let worker_challenge=coop_config.as_ref().and_then(|c|c.room.settings.challenge.clone());
+            let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL&&!c.room.settings.challenge.as_ref().is_some_and(|x|x.disable_mk))
                 .map(|_|local_profile::all_knowledge(&root)).unwrap_or_default();
             game=loading_task(load_work::spawn(move||{
                 // Every client must start from the same models: wait for this set's build.
@@ -1713,6 +1715,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
                 let mut loaded=game_data(&worker_root,shared.as_deref().unwrap_or(base),worker_hero.as_deref(),&worker_map,worker_local);
                 if let Some(mode)=worker_mode{loaded.mode=mode;}
+                loaded.challenge=worker_challenge;
                 let mut game=Game::new(loaded);
                 modding::apply_new_sandbox(&worker_root,&mut game,worker_local);
                 game
@@ -1753,7 +1756,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // The division's placement areas (game/coop_areas.json; Free For All has none).
                 let slots:Vec<u8>=config.room.players.iter().map(|p|p.slot).collect();
                 let division=frontend::coop_menu::division_name(config.room.settings.division).unwrap_or("FreeForAll");
-                game.powers_rule=config.room.settings.powers;
+                game.powers_rule=if config.room.settings.challenge.as_ref().is_some_and(|c|c.disable_powers){rrbtd6_coop::POWERS_OFF}else{config.room.settings.powers};
                 let areas=std::fs::read(root.join("game").join("coop_areas.json")).map_err(|e|e.to_string())
                     .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).map_err(|e|e.to_string()))
                     .and_then(|j|game::coop_areas::CoopAreas::load(&j,division,&slots));

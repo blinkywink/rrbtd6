@@ -26,18 +26,70 @@ pub struct Settings {
     /// The host's Monkey Knowledge rule (not in BTD6): KNOWLEDGE_ALL (every item, for everyone:
     /// a match is apart from the profiles) or KNOWLEDGE_OFF.
     #[serde(default)]pub knowledge:u8,
+    /// A Custom match's rules (game type Custom; the Challenge Editor's DailyChallengeModel).
+    /// None: Standard (the difficulty and mode as they are).
+    #[serde(default)]pub challenge:Option<Challenge>,
+}
+/// The Challenge Editor's rules (DailyChallengeModel's fields it edits; applied as
+/// DailyChallengeModel.ApplyDCToGameModel does: renderer game/challenge.rs). Multipliers are
+/// whole percents (the editor's sliders store multiplier x 100); -1 is "not set" for counts.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(default)]
+pub struct Challenge{
+    /// Towers available (TowerData), in shop order; empty: every tower, any number.
+    pub towers:Vec<ChallengeTower>,
+    /// maxTowers (-1: no limit).
+    pub max_towers:i32,
+    /// maxParagons (-1: no limit, 0: none).
+    pub max_paragons:i32,
+    /// BloonModifiers and the tower sliders, percent.
+    pub bloon_speed:u32,pub moab_speed:u32,pub bloon_health:u32,pub moab_health:u32,pub regrow_rate:u32,
+    pub ability_cooldown:u32,pub removable_cost:u32,
+    pub all_camo:bool,pub all_regen:bool,
+    pub disable_mk:bool,pub disable_selling:bool,pub disable_powers:bool,pub no_continues:bool,
+    /// startRules: -1 not set (the mode's own).
+    pub cash:i64,pub lives:i64,pub max_lives:i64,pub start_round:i32,pub end_round:i32,
+    /// Special condition: 0 none, 1 least cash, 2 least tiers, and its amount.
+    pub special:u8,pub special_amount:i64,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub struct ChallengeTower{
+    /// The tower's base id (DartMonkey) or a hero's.
+    pub tower:String,
+    /// How many can be placed (-1: any).
+    pub max:i32,
+    /// path1/2/3NumBlockedTiers: the top tiers of each path not allowed (0-5).
+    pub blocked:[u8;3],
+}
+/// Removable cost slider's top ("Disabled": the removal costs 999999999).
+pub const REMOVABLE_DISABLED:u32=1200;
+impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
+    bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
+    all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,
+    cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1}}}
+impl Challenge{
+    /// The editor's ranges (ChallengeEditor sliders: server editor settings; text fields).
+    pub fn valid(&self)->bool{
+        let r=|v:u32,lo:u32,hi:u32|v>=lo&&v<=hi;
+        r(self.bloon_speed,5,500)&&r(self.moab_speed,5,500)&&r(self.bloon_health,10,2000)&&r(self.moab_health,5,2000)
+            &&r(self.regrow_rate,5,1500)&&r(self.ability_cooldown,5,500)&&self.removable_cost<=REMOVABLE_DISABLED
+            &&self.cash>=-1&&self.cash<=9_999_999&&self.lives>=-1&&self.lives<=9_999_999&&self.max_lives>=-1&&self.max_lives<=9_999_999
+            &&self.start_round>=-1&&self.start_round<=300&&self.end_round>=-1&&self.end_round<=300
+            &&self.max_towers>=-1&&self.max_towers<=99&&self.max_paragons>=-1&&self.special<3
+            &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric())&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
+    }
 }
 pub const KNOWLEDGE_ALL:u8=0;
 pub const KNOWLEDGE_OFF:u8=1;
 pub const POWERS_ON:u8=0;
 pub const POWERS_OFF:u8=1;
 pub const POWERS_UTILITY:u8=2;
-impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4],powers:POWERS_ON,knowledge:KNOWLEDGE_ALL}}}
+impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4],powers:POWERS_ON,knowledge:KNOWLEDGE_ALL,challenge:None}}}
 impl Settings{
     pub fn valid(&self)->bool{
         self.custom_mode.as_ref().is_none_or(|id|!id.is_empty()&&id.len()<=96&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))&&
         !self.map.is_empty()&&self.map.len()<=80&&self.map.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')&&
-        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<3&&self.knowledge<2
+        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<3&&self.knowledge<2&&self.challenge.as_ref().is_none_or(Challenge::valid)
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]

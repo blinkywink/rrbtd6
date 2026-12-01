@@ -11,7 +11,8 @@ impl Game{
     /// GameModel.continueEnabled: DisableContinueModModel is on CHIMPS (Clicks) and Deflation
     /// (data/modes.json); a sandbox can't be lost.
     pub fn continue_enabled(&self)->bool{
-        !self.sandbox&&!matches!(self.mode_name.as_str(),"CHIMPS"|"Clicks"|"Deflation")
+        // (A Custom match's noContinues: ApplyDCToGameModel's continueEnabled.)
+        !self.sandbox&&!matches!(self.mode_name.as_str(),"CHIMPS"|"Clicks"|"Deflation")&&!self.challenge.as_ref().is_some_and(|c|c.no_continues)
     }
 
     /// UnityToSimulation.ContinueAction_Impl (VERIFIED-DECOMP @0x181582d90):
