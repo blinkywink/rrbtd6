@@ -514,6 +514,13 @@ claimed from the single final capture (concurrent asset work affects timings).
 - A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
   for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
   plays each player's own learned items.)
+- Insta Monkeys are earned and collected as in the game's map games (every 100th round completed,
+  one random Insta Monkey by the map's difficulty, with its Insta-Monkey! screen; single player
+  and co-op, into the local profile) and browsed in the Powers page's Insta Monkeys tab with the
+  game's completion borders, but they can never be placed or used: there is no in-game Insta
+  menu and no buy button. The gift's random draw is not the game's UnityEngine.Random sequence.
+  In co-op the screen waits for the home screen (a co-op match can't pause). HYPOTHESIS: the
+  screen's container art is chosen by the top tier.
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
   the support popup (only the real-money shop's packs did).
 - Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,

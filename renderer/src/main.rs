@@ -62,6 +62,8 @@ mod temple_popup;
 mod support_popup;
 mod welcome_popup;
 mod level_up;
+mod insta;
+mod insta_collection;
 mod challenge_editor;
 mod coop_mods_popup;
 mod geraldo_shop;

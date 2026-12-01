@@ -26,6 +26,8 @@ enum Page {
     Level(u32, bool),
     Money(u64),
     Knowledge,
+    /// RewardsUI's Insta-Monkey! panel for a gift (index into `gifts`).
+    Insta(usize),
 }
 
 /// One of the three scenes: its node (and the loaded copy, for the animator's write defaults),
@@ -56,6 +58,10 @@ pub struct LevelUp {
     level: Option<Scene>,
     money: Option<Scene>,
     knowledge: Option<Scene>,
+    /// RewardsUI (its InstaMonkeysScreen), the gifts shown, and the tower names.
+    insta: Option<Scene>,
+    gifts: Vec<crate::insta::Gift>,
+    loc: std::collections::HashMap<String, String>,
     queue: VecDeque<Page>,
     /// The page showing, when it opened, and when its close began.
     current: Option<(Page, f64, Option<f64>)>,
@@ -70,6 +76,16 @@ impl LevelUp {
             level: Scene::load(root, "LevelUpUI", "LevelUpAnimation", "Open", "Closed", "LevelUpCanvas/LevelUpScreen"),
             money: Scene::load(root, "LevelUpMonkeyMoneyUI", "RewardLoot", "RewardLootOpen", "RewardLootClosed", "LevelUpMonkeyMoneyCanvas/LevelUpMonkeyMoneyScreen"),
             knowledge: Scene::load(root, "LevelUpKnowledgeUnlockUI", "RewardLoot", "RewardLootOpen", "RewardLootClosed", "LevelUpKnowledgeUnlockCanvas/LevelUpKnowledgeUnlockScreen"),
+            insta: Scene::load(root, "RewardsUI", "RewardLoot", "RewardLootOpen", "RewardLootClosed", "Canvas/RewardsScreens/InstaMonkeysScreen").map(|mut s| {
+                // Only the Insta panel: the scene's other reward panels, its summary and buttons stay off.
+                for p in ["SkipAllBtn", "SummaryScreen", "BtnNext", "TopInfo", "InstaMonkeysScreen/BannerXX", "InstaMonkeysScreen/Inventory"] {
+                    s.node.set_active(&format!("Canvas/RewardsScreens/{p}"), false);
+                }
+                s.pristine = s.node.clone();
+                s
+            }),
+            gifts: Vec::new(),
+            loc: crate::menus::load_loc(&root.join("text").join("English.xml")),
             queue: VecDeque::new(),
             current: None,
             home_checked: false,
@@ -96,26 +112,38 @@ impl LevelUp {
     /// owed, ranking up and queueing its reward's screen. Only with the local profile, off co-op
     /// spectating etc. (the caller decides). True when it opened.
     pub fn check(&mut self, force: bool) -> bool {
-        let requested = CHECK.swap(false, Ordering::Relaxed);
-        if (!requested && !force) || self.is_open() || self.level.is_none() || !crate::frontend::account_preview::is_local()
-            || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+        // (A request waits while a screen is open.)
+        if self.is_open() || !crate::frontend::account_preview::is_local() || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
             return false;
+        }
+        let requested = CHECK.swap(false, Ordering::Relaxed);
+        if !requested && !force {
+            return false;
+        }
+        self.gifts.clear();
+        // InGame.RoundEnd gifts its Insta Monkey (CheckAndGiftInsta) before the level up check.
+        for g in crate::insta::take_pending() {
+            self.gifts.push(g);
+            self.queue.push_back(Page::Insta(self.gifts.len() - 1));
         }
         let ranks = crate::local_profile::ranks(&self.root);
         let mut shown = None;
-        if crate::local_profile::update(&self.root, |p| shown = crate::local_profile::level_up(p, ranks)).is_err() {
+        if self.level.is_some() && crate::local_profile::update(&self.root, |p| shown = crate::local_profile::level_up(p, ranks)).is_ok() {
+            if let Some((rank, veteran, reward)) = shown {
+                crate::frontend::account_preview::refresh_local(&self.root);
+                self.queue.push_back(Page::Level(rank, veteran));
+                match reward {
+                    Some(crate::local_profile::Reward::MonkeyMoney(n)) => self.queue.push_back(Page::Money(n)),
+                    Some(crate::local_profile::Reward::Knowledge) => self.queue.push_back(Page::Knowledge),
+                    None => {}
+                }
+            }
+        }
+        if self.queue.is_empty() {
             return false;
         }
-        let Some((rank, veteran, reward)) = shown else { return false };
-        crate::frontend::account_preview::refresh_local(&self.root);
-        self.queue.push_back(Page::Level(rank, veteran));
-        match reward {
-            Some(crate::local_profile::Reward::MonkeyMoney(n)) => self.queue.push_back(Page::Money(n)),
-            Some(crate::local_profile::Reward::Knowledge) => self.queue.push_back(Page::Knowledge),
-            None => {}
-        }
         self.next();
-        true
+        self.is_open()
     }
 
     fn next(&mut self) {
@@ -133,6 +161,7 @@ impl LevelUp {
             Page::Level(..) => self.level.as_ref(),
             Page::Money(_) => self.money.as_ref(),
             Page::Knowledge => self.knowledge.as_ref(),
+            Page::Insta(_) => self.insta.as_ref(),
         }
     }
 
@@ -145,6 +174,7 @@ impl LevelUp {
             Page::Level(..) => self.level.as_mut(),
             Page::Money(_) => self.money.as_mut(),
             Page::Knowledge => self.knowledge.as_mut(),
+            Page::Insta(_) => self.insta.as_mut(),
         };
         let Some(sc) = scene else { return };
         if let Some(c) = closing {
@@ -158,6 +188,23 @@ impl LevelUp {
             Page::Level(rank, _) => sc.node.set_text(&format!("{screen}/LevelUpHolder/LevelTxt"), &rank.to_string()),
             Page::Money(n) => sc.node.set_text(&format!("{screen}/Item/Quantity"), &n.to_string()),
             Page::Knowledge => {}
+            // InstaMonkeyRewardPanel.Bind (@0x18059ddd0): the tower's name, "a-b-c", the tiered
+            // tower's portrait, NEW! when new to the collection. HYPOTHESIS P-INSTABG: the
+            // container is InstaTier<n>Container by the top tier (at least 1).
+            Page::Insta(i) => {
+                if let Some(g) = self.gifts.get(i) {
+                    let name = self.loc.get(&g.tower).cloned().unwrap_or_else(|| crate::spaced(&g.tower));
+                    sc.node.set_text(&format!("{screen}/SubText/Text"), &name);
+                    sc.node.set_text(&format!("{screen}/SubText/TierText"), &format!("{}-{}-{}", g.tiers[0], g.tiers[1], g.tiers[2]));
+                    let key = format!("{}{}{}", g.tiers[0], g.tiers[1], g.tiers[2]);
+                    let portrait = crate::menus::portrait_name(ctx.sprites, &g.tower, &key, None);
+                    sc.node.set_sprite(&format!("{screen}/Item/Icon"), portrait.as_deref());
+                    let top = (*g.tiers.iter().max().unwrap_or(&0)).max(1);
+                    sc.node.set_sprite(&format!("{screen}/Item/BG"), Some(&format!("InstaTier{top}Container")));
+                    sc.pristine.set_active(&format!("{screen}/Item/NewPip"), g.new);
+                    sc.node.set_active(&format!("{screen}/Item/NewPip"), g.new);
+                }
+            }
         }
         crate::menus::reset_animated(&mut sc.node, &sc.pristine, &sc.runtime, sc.controller);
         let (clip, t) = match closing { Some(c) => (sc.close, now - c), None => (sc.open, now - opened) };

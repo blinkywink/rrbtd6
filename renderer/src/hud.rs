@@ -178,6 +178,8 @@ pub struct Hud {
     pub(crate) challenge_editor: crate::challenge_editor::ChallengeEditor,
     pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
     pub(crate) challenge_done: Option<rrbtd6_coop::Challenge>,
+    /// The Powers page's Insta Monkeys tab (insta_collection.rs).
+    pub(crate) insta_collection: crate::insta_collection::Collection,
     pub(crate) geraldo: crate::geraldo_shop::GeraldoShop,
     /// The in-game Powers menu (the shop's PowersButton).
     pub(crate) powers: crate::powers_menu::PowersMenu,
@@ -442,6 +444,7 @@ impl Hud {
             coop_mods_choice: None,
             challenge_editor: crate::challenge_editor::ChallengeEditor::load(root, menus.loc.clone()),
             challenge_done: None,
+            insta_collection: Default::default(),
             challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             powers: crate::powers_menu::PowersMenu::load(&dir, root),
             helper: crate::helper_message::HelperMessage::load(&dir),

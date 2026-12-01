@@ -44,9 +44,16 @@ pub(crate) struct Profile {
     pub named_stats:std::collections::BTreeMap<String,std::collections::BTreeMap<String,u64>>,
     /// ProfileModel.continuesUsed: the first Continue ever is free.
     pub continues_used:u64,
+    /// ProfileModel.instaTowers: by base tower id, each tier combination ever collected
+    /// (InstaTowerModel; entries are never removed, a used-up one stays at quantity 0).
+    pub insta_towers:std::collections::BTreeMap<String,Vec<InstaTower>>,
 }
+/// InstaTowerModel: one tier combination of a tower and how many are held.
+#[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
+#[serde(default)]
+pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -200,6 +207,31 @@ pub(crate) fn money_reward(p:&Profile,map:&str,mode:&str,coop:bool,tier:usize)->
     let packed=p.maps[map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][variant].as_u64().unwrap_or(0);
     let first=((packed>>20)&65535)+((packed>>36)&65535)==0;
     (base*(tier.min(3)+1) as f64/if first{1.0}else{5.0}).round() as u64
+}
+/// Btd6Player.AddInstaTower (VERIFIED-DISASM @0x181432fa0) through GetInstaTower (@0x18143d010:
+/// the entry with these tiers, else a new one at 0): the first time a combination is collected
+/// it's new to the collection; always quantity + n and isNew. Returns whether it was new to the
+/// collection (InstaMonkeyLoot.Apply's newToCollection).
+pub(crate) fn add_insta(p:&mut Profile,tower:&str,tiers:[u8;3],n:u64)->bool{
+    let list=p.insta_towers.entry(tower.to_owned()).or_default();
+    let i=match list.iter().position(|e|e.tiers==tiers){Some(i)=>i,None=>{list.push(InstaTower{tiers,..Default::default()});list.len()-1}};
+    let e=&mut list[i];
+    let first=!e.has_collection;
+    if first{e.new_to_collection=true;e.has_collection=true;}
+    e.quantity=e.quantity.saturating_add(n);e.is_new=true;
+    first
+}
+/// InstaTowerTypeDisplay.GetCompletionBorder (VERIFIED-DISASM @0x1808d27c0): for each highest
+/// tier 0..=5 the combinations ever collected against {1, 6, 12, 15, 15, 15}; the completion level
+/// is one below the first tier short (5 when none is): <= 1 blue, 2 bronze, 3 silver, 4 gold,
+/// 5 black.
+pub(crate) fn insta_completion(list:&[InstaTower])->u8{
+    const NEED:[usize;6]=[1,6,12,15,15,15];
+    for h in 0..6u8{
+        let have=list.iter().filter(|e|e.has_collection&&*e.tiers.iter().max().unwrap_or(&0)==h).count();
+        if have<NEED[h as usize]{return h.saturating_sub(1);}
+    }
+    5
 }
 /// Adds Monkey Money won (and to the lifetime total).
 pub(crate) fn add_money(p:&mut Profile,money:u64){
@@ -518,6 +550,27 @@ fn preview_of(p:Profile)->Value {
         record_result(&mut p,"Logs","CHIMPS",true,true,100);
         let data=preview_of(p);assert_eq!(data["medals"]["CoopMedals"]["CHIMPS"],1);
         assert!(data["medals"]["CoopMedals"]["CHIMPS-BLACK"].is_null());
+    }
+    #[test] fn insta_monkeys_collect_and_complete_borders(){
+        let mut p=Profile::default();
+        assert!(add_insta(&mut p,"DartMonkey",[2,0,1],1),"first of a combination: new to the collection");
+        assert!(!add_insta(&mut p,"DartMonkey",[2,0,1],2));
+        let e=&p.insta_towers["DartMonkey"][0];
+        assert_eq!((e.quantity,e.is_new,e.new_to_collection,e.has_collection),(3,true,true,true));
+        // Borders: every combination up to a tier (1, 6, 12, 15, 15, 15 by top tier).
+        let mut list:Vec<InstaTower>=Vec::new();
+        let all=|max:u8|->Vec<[u8;3]>{let mut v=Vec::new();
+            for a in 0..=5u8{for b in 0..=5u8{for c in 0..=5u8{let t=[a,b,c];
+                let used=t.iter().filter(|&&x|x>0).count();let high=t.iter().filter(|&&x|x>2).count();
+                if used<=2&&high<=1&&*t.iter().max().unwrap()<=max{v.push(t);}}}}v};
+        assert_eq!(all(5).len(),64);
+        assert_eq!(insta_completion(&list),0);
+        for t in all(2){list.push(InstaTower{tiers:t,quantity:1,has_collection:true,..Default::default()});}
+        assert_eq!(insta_completion(&list),2,"bronze: every combination to tier 2");
+        for t in all(4).into_iter().filter(|t|*t.iter().max().unwrap()>2){list.push(InstaTower{tiers:t,has_collection:true,..Default::default()});}
+        assert_eq!(insta_completion(&list),4,"gold (quantity 0 still counts)");
+        for t in all(5).into_iter().filter(|t|*t.iter().max().unwrap()==5){list.push(InstaTower{tiers:t,has_collection:true,..Default::default()});}
+        assert_eq!(insta_completion(&list),5,"black");
     }
     fn test_ranks()->Ranks{
         // The game's first ranks (RankInfo) and a short table's end.
