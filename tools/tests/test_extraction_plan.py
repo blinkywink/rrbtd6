@@ -276,8 +276,8 @@ class PlanTests(unittest.TestCase):
             driver.extended_towers(ctx)
             self.assertEqual(ctx.calls, [
                 ("tools/assets/build_display_plan.py", "game-fixture", "Geraldo"),
-                ("tools/assets/export_tower_assets.py", "game-fixture", "FutureTower", "FutureHero"),
-                ("tools/assets/export_hero_portraits.py", "game-fixture", "FutureHero"),
+                # (The heroes' portraits from there, beside its models: game.json's heroes.)
+                ("tools/assets/export_tower_assets.py", "game-fixture", "FutureTower", "FutureHero", "--with-hero-portraits"),
             ])
 
     def test_geraldo_plan_is_built_once_when_listed(self):

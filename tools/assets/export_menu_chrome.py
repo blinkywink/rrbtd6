@@ -6,6 +6,7 @@ Outputs only local, proprietary assets under EXTRACTED/sprites/MenuChrome.
 import gc
 import glob
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,28 @@ import UnityPy
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from export_sprites import full_rect
 from sprite_resolver import SpriteImages
+
+
+def cached_names(bundle, root):
+    """Every Sprite name in the bundle, from an earlier run's scan, or None: kept beside the
+    install's other dumps (research/sprite_names, not in local_extracted), so an update's re-run
+    of a UI step has it too; keyed by the file's size and time, a game update scans again."""
+    st = os.stat(bundle)
+    path = root.resolve().parent / "research/sprite_names" / f"{Path(bundle).name}_{st.st_size}_{st.st_mtime_ns}.json"
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8"))), path
+    except (OSError, ValueError):
+        return None, path
+
+
+def save_names(path, names):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pending = path.with_name(f"{path.name}.{os.getpid()}.pending")
+        pending.write_text(json.dumps(sorted(names)), encoding="utf-8")
+        os.replace(pending, path)
+    except OSError:
+        pass  # (only a shortcut for the next run)
 
 
 def main():
@@ -40,12 +63,28 @@ def main():
     images = SpriteImages(base)
     # Names a dump couldn't resolve ("?<path id>") are no sprite's m_Name: with only those left
     # there's nothing to look for, and the two big bundles aren't loaded at all.
+    # This runs after most UI steps, each time loading both bundles (seconds) though the sprites
+    # still wanted are usually in neither (Unity's built-in ones): a bundle whose Sprite names
+    # (scanned once, kept in the bundle cache) include none of them isn't loaded; that load would
+    # have found nothing.
     for pattern in ('ui_scenes_all_*.bundle', 'asset_references_assets_all_*.bundle'):
         if not any(not name.startswith('?') for name in wanted):
             break
-        env = UnityPy.load(glob.glob(str(base/pattern))[0])
+        bundle = glob.glob(str(base/pattern))[0]
+        known, names_path = cached_names(bundle, root)
+        if known is not None and not (known & wanted):
+            continue
+        names = set()
+        env = UnityPy.load(bundle)
         for obj in env.objects:
             if obj.type.name != 'Sprite':
+                continue
+            # (The name alone first: reading every Sprite was most of the scan.)
+            name = obj.peek_name()
+            if name is None:
+                name = obj.read().m_Name
+            names.add(name)
+            if name not in wanted:
                 continue
             sprite = obj.read()
             if sprite.m_Name not in wanted:
@@ -65,6 +104,8 @@ def main():
                         file._cache.clear()
         del env
         gc.collect()
+        if names_path is not None and known is None:
+            save_names(names_path, names)
     path = dest/'_borders.json'
     previous = json.loads(path.read_text()) if path.exists() else {}
     previous.update(metadata)

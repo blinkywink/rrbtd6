@@ -1,5 +1,7 @@
 """Export original frontend SkinData and tower-container sprite references (local only).
-Usage: python export_frontend_data.py GAME EXTRACTED
+Usage: python export_frontend_data.py GAME EXTRACTED [--images | --images-only]
+--images-only: only the skin images (no JSON written, no prefab dump read), so it can run
+beside the front-end scenes' dumps and the data run.
 """
 import glob
 import os
@@ -9,6 +11,7 @@ import sys
 from pathlib import Path
 import UnityPy
 game, extracted = map(Path,sys.argv[1:3])
+IMAGES_ONLY = "--images-only" in sys.argv
 base = game/"BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
 env = UnityPy.load(*(glob.glob(str(base/"game_data_assets_all_*.bundle")) + glob.glob(str(base/"*_monoscripts_*.bundle"))))
 prefabs = json.loads((extracted/"catalog_prefabs.json").read_text())
@@ -71,7 +74,7 @@ for t in ordered:
         skins[t["baseTowerName"]] = skin
 out = extracted/"ui/runtime/hero_data.json"
 out.parent.mkdir(parents=True,exist_ok=True)
-out.write_text(json.dumps(skins,indent=1),encoding="utf8")
+if not IMAGES_ONLY: out.write_text(json.dumps(skins,indent=1),encoding="utf8")
 print(len(skins),"heroes;",sum(len(s["skins"]) for s in skins.values()),"skins")
 
 # Keep the original per-screen background references, tint and tiling settings.
@@ -81,11 +84,11 @@ backgrounds = {r["screenName"]: {
     "color":[r["color"][k] for k in ("r","g","b","a")],
     "tiles":r["tilesPerHeight"], "vignette":r["vignetteMul"],
 } for r in bg_asset["ScreenList"]["items"]}
-(extracted/"ui/runtime/menu_backgrounds.json").write_text(json.dumps(backgrounds,indent=1),encoding="utf8")
+if not IMAGES_ONLY: (extracted/"ui/runtime/menu_backgrounds.json").write_text(json.dumps(backgrounds,indent=1),encoding="utf8")
 
 # Small read-only browser data: opening Heroes must not instantiate a full simulation.
 game_file = extracted/"game/game.json"
-if game_file.exists():
+if game_file.exists() and not IMAGES_ONLY:
     game_ui = json.loads(game_file.read_text(encoding="utf8"))
     (extracted/"ui/runtime/hero_shop.json").write_text(json.dumps(game_ui.get("heroes",[])),encoding="utf8")
     hero_levels = {}
@@ -102,7 +105,7 @@ if game_file.exists():
 
 # Count the original knowledge nodes instead of displaying the scene's "99/99" placeholders.
 tree_file = extracted/"ui/prefabs/KnowledgeSkillTreeUI.json"
-if tree_file.exists():
+if tree_file.exists() and not IMAGES_ONLY:
     tree = json.loads(tree_file.read_text())
     def nodes(n):
         yield n
@@ -115,7 +118,7 @@ if tree_file.exists():
 
 # The Powers screen's buttons are created from PowerModels, not stored in its scene.
 model_file = extracted/"decoded/named/objects.jsonl"
-if model_file.exists():
+if model_file.exists() and not IMAGES_ONLY:
     import xml.etree.ElementTree as ET
     english = {t.attrib["id"]:"".join(t.itertext()) for t in ET.parse(extracted/"text/English.xml").iter("T") if "id" in t.attrib}
     description_models = {}
@@ -185,9 +188,9 @@ if model_file.exists():
 del env
 import gc
 gc.collect()
-fonts = UnityPy.load(glob.glob(str(base/"localization_assets_all_*.bundle"))[0])
+fonts = None if IMAGES_ONLY else UnityPy.load(glob.glob(str(base/"localization_assets_all_*.bundle"))[0])
 materials = {}
-for obj in fonts.objects:
+for obj in fonts.objects if fonts is not None else ():
     if obj.type.name != "Material": continue
     t = obj.read_typetree()
     name = t.get("m_Name", "")
@@ -198,10 +201,11 @@ for obj in fonts.objects:
     value.update({k:[v[c] for c in ("r","g","b","a")] for k,v in props.get("m_Colors", [])})
     value["keywords"] = t.get("m_ValidKeywords", []) or t.get("m_ShaderKeywords", "").split()
     materials.setdefault(name, value)
-(extracted/"ui/runtime/hero_materials.json").write_text(json.dumps(materials,indent=1),encoding="utf8")
-print(len(materials),"hero title materials")
+if not IMAGES_ONLY:
+    (extracted/"ui/runtime/hero_materials.json").write_text(json.dumps(materials,indent=1),encoding="utf8")
+    print(len(materials),"hero title materials")
 
-if "--images" in sys.argv:
+if "--images" in sys.argv or IMAGES_ONLY:
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from export_sprites import full_rect
     from collections import defaultdict

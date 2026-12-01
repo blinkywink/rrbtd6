@@ -15,7 +15,11 @@ import threading
 import time
 from pathlib import Path
 
-GAME, TOWERS = sys.argv[1], sys.argv[2:]
+GAME = sys.argv[1]
+# --with-hero-portraits: also the heroes' portraits (export_hero_portraits.py), after the art below
+# and beside the models (extended_towers ran it after this whole script).
+HERO_PORTRAITS = "--with-hero-portraits" in sys.argv[2:]
+TOWERS = [a for a in sys.argv[2:] if a != "--with-hero-portraits"]
 PY = sys.executable
 # Upgrade icon folders that aren't named after the tower id.
 # Portrait folders that don't hold "<key>-<tower id>.png" files.
@@ -133,15 +137,43 @@ for t in TOWERS:
     print(t, len(icons), "upgrade icons,", len(portraits), "portraits", flush=True)
 
 
-if art_jobs:
-    # Upgrade icons and portraits (only the asset paths needed): beside the models below. The
-    # manifest stays until finish_background().
-    art_manifest = "local_extracted/.extended_art_jobs.json"
-    with open(art_manifest, "w", encoding="utf-8") as stream:
-        json.dump(art_jobs, stream)
-    # One process: it runs beside the model workers, which free memory was counted for.
-    os.environ["RRBTD6_ART_WORKERS"] = "1"
-    in_background("tools/assets/export_textures.py", GAME, "--jobs", art_manifest)
+def start_art(serial):
+    """The upgrade icons and portraits (only the asset paths needed), then (--with-hero-portraits)
+    the heroes' portraits, beside the models below. serial: models are exported beside them, which
+    free memory was counted for, so one process each; without (a re-run whose models are all
+    there) their PNG encoding takes workers of its own. The manifest stays until
+    finish_background()."""
+    if serial:
+        os.environ["RRBTD6_ART_WORKERS"] = "1"
+    art = None
+    if art_jobs:
+        with open(art_manifest, "w", encoding="utf-8") as stream:
+            json.dump(art_jobs, stream)
+        in_background("tools/assets/export_textures.py", GAME, "--jobs", art_manifest)
+        art = background[-1]
+    if not HERO_PORTRAITS:
+        return
+    hero_error = []
+
+    def heroes_thread():
+        try:
+            # After the art (it can write a hero's portrait folder, which this one clears first).
+            if art is not None:
+                art[0].join()
+                if art[1]:
+                    return
+            game_tiers = json.loads(Path("local_extracted/game/game.json").read_text(encoding="utf-8")).get("tower_tiers", {})
+            heroes = [t for t, d in game_tiers.items() if d.get("hero") is not None]
+            if heroes:
+                run("tools/assets/export_hero_portraits.py", GAME, *heroes, span=None)
+        except BaseException as e:
+            hero_error.append(e)
+    hero_portraits = threading.Thread(target=heroes_thread)
+    hero_portraits.start()
+    background.append((hero_portraits, hero_error))
+
+
+art_manifest = "local_extracted/.extended_art_jobs.json"
 
 
 def sub_prefabs(v, out):
@@ -317,6 +349,7 @@ for t, target, source, only, clips, flags in GRAFTS:
         sources[src] = [src, paths[prefab].rsplit("_", 1)[0], prefab, {"RRBTD6_ANIM_ONLY": only} if only else {}]
 # The tiers' models (quantized as they export) and the rest (kept as floats for the finish step's
 # pass) on one pool of workers: neither waits for the other's slowest group.
+start_art(bool(tier_jobs or model_jobs or sources))
 if tier_jobs or model_jobs or sources:
     manifest = "local_extracted/.extended_model_jobs.json"
     try:

@@ -470,10 +470,8 @@ def extended_towers(c):
     # (export_tower_assets rebuilds every listed tower's plan first, so only when Geraldo isn't listed.)
     if "Geraldo" not in towers:
         c.py("tools/assets/build_display_plan.py", c.game, "Geraldo")
-    c.py("tools/assets/export_tower_assets.py", c.game, *towers)
-    heroes = [name for name, definition in towers.items() if definition.get("hero") is not None]
-    if heroes:
-        c.py("tools/assets/export_hero_portraits.py", c.game, *heroes)
+    # (With the heroes' portraits, beside its models: export_hero_portraits.py.)
+    c.py("tools/assets/export_tower_assets.py", c.game, *towers, "--with-hero-portraits")
 
 
 def core_menus(c):
@@ -616,7 +614,9 @@ def frontend(c):
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs, *backgrounds,
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "MainMenuUi", "LoadingUI", *FRONTEND_SCENES, "DifficultySelectUI", "ModeSelectUI", "SettingsUI", "AccessibilitySettingsUI", "HotkeysUI"],
-        # (These two read none of the above.)
+        # (These read none of the above.) The hero skin images (PNG encoding: most of
+        # export_frontend_data) apart from its data, which needs the scenes.
+        ["tools/assets/export_frontend_data.py", c.game, c.out, "--images-only"],
         ["tools/assets/export_rank_info.py", c.game, c.out],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
          "field:StoreScreen/StoreScreen.productButtonSmallPrefab=StoreProductSmall",
@@ -629,7 +629,7 @@ def frontend(c):
     c.parallel("Front-end data", [
         # Heroes (sort_heroes reads hero_shop.json and rank_info.json), then the Power portraits
         # (powers.json).
-        Chain([["tools/assets/export_frontend_data.py", c.game, c.out, "--images"],
+        Chain([["tools/assets/export_frontend_data.py", c.game, c.out],
                ["tools/assets/sort_heroes.py", c.out],
                ["tools/assets/export_power_portraits.py", c.game, c.out]]),
         # No Legends menu: the Legends DLC modes aren't supported (DEVIATIONS.md 4).
