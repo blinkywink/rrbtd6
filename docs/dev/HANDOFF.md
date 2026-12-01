@@ -523,6 +523,14 @@ TOWERS.md has the longer per-tower notes.
   the front Green out (its segment, its filing, the filter's on-map test with the bloon's radius?).
   Also tried (reverted): the Spirit's filter needing the bloon's segment centre on the map (prev_dist filing):
   corvus_l02 1240 -> 1078, l14 203 -> 194, but coveredgarden 13 -> 2111, erosion 413 -> 2334.
+  (2026-11-30, decomp) SpiritTowerMovement.IsBloonValid @0x180d96e00: not destroyed (+0x21); camo needs the tower's
+  camo (+0x196) else BloonModel +0x8a false; BloonModel +0x8f false (another flag, find its name in field_offsets);
+  then Map.IsPointOnMap(the bloon's Position via vtable +0x828 -> ToVector2, border 0), which is worldXMin/Max and
+  the Z pair (Map.IsPointOnMap @0x180f5c2b0). The clone's spirit_target ok() is b.hp > 0, camo, on_map(b.pos, 0)
+  with WORLD_X 150 and bloon_nontarget. The game drops the front Green (x ~147-150, on the map by 150), so either
+  its Position isn't b.pos there (the +0x828 getter: display / after-move spot) or worldXMax isn't 150 here
+  (the "150 + 28 under a runtime flag" note at the Rosalia lead). Next: identify BloonModel +0x8f, and
+  print the front Green's b.pos / prev against x 150 at rt 3462.
   (2026-11-29) map_erosion_corvus rt 1950 is the same kind: the Spirit at (116.56, 114.82) (by the top edge) retargets
   and its next step (7.1 deg turn, then accelerating) points at Blue 915 (444.12 along, 7.2 away, -113.6 deg); the
   clone's First takes Blue 1238 (449.27, 2.9 away, -80.3 deg). Tried and reverted: leaving out bloons within 4 / 6 / 8
