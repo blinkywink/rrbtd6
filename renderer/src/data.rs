@@ -418,6 +418,10 @@ pub struct GeraldoItem {
     /// PetRabbitMergeModel: this many of the item's towers merge into this one.
     #[serde(default)]
     pub merge: Option<(u32, std::sync::Arc<SubTowerSpec>)>,
+    /// The Rare Quincy action figure's price growth (GeraldoShopInventory.GetModifiedCost with
+    /// IncreaseTowerWorthOverRoundsModel): bracket1/2/3PercentPerRound, bracket2Round, bracket3Round.
+    #[serde(default)]
+    pub worth: Option<(f32, f32, f32, i32, i32)>,
 }
 
 /// FreeplayBloonGroupModel: a bloon group, the rounds it may appear in (inclusive bounds) and
@@ -758,6 +762,10 @@ pub struct Tier {
     /// TapTowerAbilityBehavior.IsBanned's model checks: Overclock / Take Aim can't pick it.
     #[serde(default)]
     pub tap_banned: bool,
+    /// RestockGeraldoInventoryOnUpgradeModel (Geraldo level 20): reaching it stocks the owner's
+    /// Geraldo shop to the maximum, once.
+    #[serde(default)]
+    pub restock_items: bool,
     /// A Beast Handler of tier 1+: pickable only with an active beast other than a Gyrfalcon.
     #[serde(default)]
     pub tap_beasts: bool,

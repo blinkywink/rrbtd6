@@ -3565,6 +3565,12 @@ pub struct Projectile {
     refresh_t: f32,
     /// Frames since the last interval sub-projectile (CreateProjectileOnIntervalModel).
     interval_t: f32,
+    /// Its Rotation as Rotate.Process has turned it (RotateModel), once it has: kept apart from
+    /// `grot` (the Direction's), which the turning doesn't move.
+    spin_rot: Option<f32>,
+    /// The roundTime its interval count last moved on (CreateProjectileOnInterval schedules by
+    /// roundTime, which stands still on the frame between rounds).
+    interval_rt: i64,
     /// CreateProjectilesInArea: startedAt (roundTime when made) and projectilesEmitted.
     area_start: i64,
     area_n: u32,
@@ -4580,6 +4586,10 @@ pub struct Game {
     /// .ActivatePower queues them for the simulation; HYPOTHESIS P-POWERQUEUE).
     /// The last field: the co-op player who used it (they act, and own what it makes).
     pub queued_powers: Vec<(String, serde_json::Value, [f32; 2], Option<u8>)>,
+    /// Geraldo shop purchases sent between frames (UnityToSimulation.PurchaseGeraldoItem queues a
+    /// PurchaseGeraldoItemAction like ActivatePower's): (item, point), bought at the start of the
+    /// next step, after the Powers queued before them.
+    pub queued_items: Vec<(usize, [f32; 2])>,
     /// HeroXpInjectionModModel: (levels, amount).
     mk_hero_injection: Option<(u8, f32)>,
     /// The players whose hero has had it (bit = slot; once a game each: the game keeps the owners
@@ -4958,6 +4968,8 @@ pub struct Game {
     power_tower_defs: Shared<HashMap<String, usize>>,
     /// Geraldo's shop stock per player (Simulation.GetGeraldoShopInventory(inputId)); one in single player.
     geraldo_stock: Vec<Vec<geraldo::ItemStock>>,
+    /// GeraldoShopInventory.lvl20GeraldoRestockApplied, by shop.
+    geraldo_restocked: Vec<bool>,
     /// Apopalypse (GameModel.isApopalypse): every round comes from the freeplay groups
     /// (UI.ApplyExtraNotInSimModelSettings installs FreeplayRoundManager from round 1) and the
     /// next one is sent as soon as the last has emitted everything.
@@ -5216,6 +5228,9 @@ pub struct Game {
     pub powers_rule: u8,
     /// Co-op: who bought each Geraldo item on a tower ((tower id, item) -> player), for its level.
     pub(crate) item_buyers: std::collections::BTreeMap<(u64, usize), u8>,
+    /// The buying Geraldo's level when each item went on its tower ((tower id, item) -> level):
+    /// the item's Activate picks its mutator version from it.
+    pub(crate) item_levels: std::collections::BTreeMap<(u64, usize), u32>,
     /// Towers removed during `step` (expired sub-towers), in removal order, so the caller can fix
     /// indices it holds: (index, where the tower now at that index came from; usize::MAX when
     /// the later ones shifted down instead).
@@ -7914,6 +7929,7 @@ impl Game {
             free_exclusive: d.mk_sim.iter().filter(|x| x["type"] == "FreeTowerModModel")
                 .filter_map(|x| Some((x["baseTowerID"].as_str()?.to_string(), x["mutuallyExclusiveWith"].as_str()?.to_string()))).collect(),
             queued_powers: Vec::new(),
+            queued_items: Vec::new(),
             mk_hero_injection: d.mk_sim.iter().find(|x| x["type"] == "HeroXpInjectionModModel")
                 .map(|x| (x["levels"].as_i64().unwrap_or(0) as u8, x["amount"].as_f64().unwrap_or(0.0) as f32)),
             hero_injected: 0,
@@ -8121,6 +8137,7 @@ impl Game {
             power_projectiles: (d.power_projectiles).into(),
             power_tower_defs: (HashMap::new()).into(),
             geraldo_stock: Vec::new(),
+            geraldo_restocked: Vec::new(),
             freeplay_groups: (d.freeplay).into(),
             // FreeplayRoundManager.initialSeed: the game's per-game random seed.
             freeplay_seed: (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) % 2147483646) as i32 + 1,
@@ -8273,6 +8290,7 @@ impl Game {
             challenge: challenge_rules.clone().map(std::sync::Arc::new),
             powers_rule: 0,
             item_buyers: std::collections::BTreeMap::new(),
+            item_levels: std::collections::BTreeMap::new(),
             removed: Vec::new(),
             sacrificed: Vec::new(),
             typed_made: 0,
@@ -11212,6 +11230,8 @@ impl Game {
             eprintln!("DBGXP rt {} tower {} xp {} level {} leveled {}", self.round_clock, t, self.towers[t].xp, self.towers[t].tiers[0], leveled);
         }
         if leveled {
+            // (GeraldoShopInventory.OnTowerUpgraded: Geraldo's new level unlocks shop items.)
+            self.geraldo_unlock_items(t, self.round as i32, true);
             self.towers[t].show = Some((crate::anim::UPGRADE_CLIP.into(), 0.0));
             self.init_point(t);
             self.init_air(t);
@@ -11259,6 +11279,8 @@ impl Game {
                 let id = self.towers[t].id;
                 self.register_area(t);
                 self.logic_placed_on_caught_area(id);
+                // (GeraldoShopInventory.OnTowerCreated: a Geraldo unlocks his shop's items.)
+                self.geraldo_unlock_items(t, self.round as i32, false);
             }
         }
         placed
@@ -32146,6 +32168,15 @@ impl Game {
             if self.projectiles[p].born >= self.sim_elapsed * 4 {
                 continue;
             }
+            // Rotate.Process (VERIFIED-DECOMP @0x180cd88a0): Rotation + rotationFrames (RotateModel
+            // .angle x 1/60, its .ctor @0x1811faeb0) each frame from the one after it is made,
+            // before its interval check (recording geraldo_item_BladeTrap_r40: the Blade Trap's
+            // origin, made at rt 61 at rotation 0, throws its four blades at 63 from -12).
+            if self.projectiles[p].spec.spin != 0.0 {
+                let pr = &mut self.projectiles[p];
+                let r = pr.spin_rot.unwrap_or_else(|| pr.grot.unwrap_or(0.0));
+                pr.spin_rot = Some(r + pr.spec.spin * (1.0f32 / 60.0));
+            }
             // OnEmit (VERIFIED-DECOMP @0x180ca5400): isBuffedByRate makes intervalFrames (int)(its
             // tower's GetTotalRateModifier x the model's). STAND-IN: only for a Great White's
             // follow (its tower: the pet with the limiter), whose merged pet changes it (recording
@@ -32155,8 +32186,15 @@ impl Game {
             } else {
                 oi.frames
             };
+            // (createNextProjAt is a roundTime: on the frame between rounds, where roundTime
+            // repeats, it doesn't come nearer; recording geraldo_item_BladeTrap_r40 rt 238, the
+            // Blade Trap's origin throws at 237 and 239, not on the second 238.)
+            let rt = self.round_clock;
             let pr = &mut self.projectiles[p];
-            pr.interval_t += 1.0;
+            if pr.interval_rt != rt {
+                pr.interval_rt = rt;
+                pr.interval_t += 1.0;
+            }
             if pr.interval_t < frames {
                 continue;
             }
@@ -32204,7 +32242,11 @@ impl Game {
             // Vector3Boxed.get_Rotation of its Direction (+0xc0), atan2(x, y) in degrees.
             let v = self.projectiles[p].dir.map_or(self.projectiles[p].vel, |d| [d[0], -d[1]]);
             let saved_rot = self.emit_rot;
-            if pick.is_none() && (v[0] != 0.0 || v[1] != 0.0) {
+            if let (None, true, Some(r)) = (pick, oi.emission.proj_rot, self.projectiles[p].spin_rot) {
+                // (ArcEmission useProjectileRotation: the projectile's Rotation, as its Rotate
+                // has turned it, not its Direction.)
+                self.emit_rot = Some(r);
+            } else if pick.is_none() && (v[0] != 0.0 || v[1] != 0.0) {
                 self.emit_rot = Some(RAD2DEG * crt_atan2(v[0], -v[1]));
             }
             self.emit_as(by, pos, dir, &oi.emission, &oi.projectile, None, tiers, owner);
@@ -33020,6 +33062,8 @@ impl Game {
                 refresh_t: self.sim_elapsed as f32,
                 check_t: 0,
                 interval_t: 0.0,
+                spin_rot: None,
+                interval_rt: self.round_clock,
                 area_start: self.round_clock,
                 area_n: 0,
                 last_collide: i64::MIN / 2,
@@ -33179,6 +33223,9 @@ impl Game {
                     self.use_power(&id, &b, at);
                 }
             }
+        }
+        for (i, at) in std::mem::take(&mut self.queued_items) {
+            self.purchase_item(i, at);
         }
         self.step_first_id = self.next_id;
         self.moved_early.clear();
@@ -35828,6 +35875,8 @@ mod tests {
             let t = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i).unwrap();
             g.towers[t].tiers[0] = level;
             g.towers[t].xp = xp;
+            // (Hero.UpgradeToLevel fires OnTowerUpgraded: Geraldo's shop unlocks at the start round.)
+            g.geraldo_unlock_items(t, g.round as i32, true);
             g.init_point(t);
             g.init_air(t);
             g.sync_abilities(t);
@@ -36004,15 +36053,13 @@ mod tests {
                     g.queued_powers.push((id.clone(), b, [*x, -*y], None));
                 }
             }
-            // Geraldo items (SimRecorder: UnityToSimulation.PurchaseGeraldoItem after `frame`, an
-            // action like ActivatePower's: at the next step). Game y flipped.
-            // (The purchase shows a frame later than a Power: cash at rt frame + 1 in every
-            // pending/geraldo recording.)
+            // Geraldo items (SimRecorder: UnityToSimulation.PurchaseGeraldoItem after `frame`, a
+            // queued PurchaseGeraldoItemAction as a Power's: bought as the next step starts, cash
+            // at rt frame + 1). Game y flipped.
             for (gf, item, x, y) in &geraldo_at {
-                if *gf == fi {
+                if *gf == fi + 1 {
                     if let Some(i) = g.geraldo_items().iter().position(|it| &it.name == item) {
-                        let ok = g.use_item(i, [*x, -*y]);
-                        assert!(ok, "geraldo item {item} at {x},{y} refused by the clone");
+                        g.queued_items.push((i, [*x, -*y]));
                     }
                 }
             }
@@ -36493,7 +36540,7 @@ mod tests {
         assert!(picked, "undead from the chosen segment");
     }
 
-    /// Geraldo's shop: a Shooty Turret is placed from stock, pickles speed a Dart Monkey up,
+    /// Geraldo's shop: a Shooty Turret is placed from stock, pickles slow a Dart Monkey down,
     /// and a sold-out item refills at its round.
     #[test]
     fn geraldo_shop_items() {
@@ -36524,7 +36571,7 @@ mod tests {
         let rate0 = g.buffs[d].rate_mult;
         assert!(g.use_item(pickles, g.towers[d].pos), "pickles on the dart");
         g.buffs = g.compute_buffs();
-        assert!(g.buffs[d].rate_mult < rate0, "faster with pickles");
+        assert!(g.buffs[d].rate_mult > rate0, "slower with pickles (rate / attackSpeedScale)");
         // Its icon shows the rounds left (BuffIcon.Show: roundsRemaining when no count).
         let shown = g.buff_icons_shown(d);
         assert!(shown.iter().any(|(i, n, _, r)| i == "BuffIconJarOfPickles" && *n == 0 && *r == 5), "{shown:?}");

@@ -3417,6 +3417,10 @@ def main():
                                    or tower_behaviors & {"BeastHandlerPetModel", "IgnoreAllMutatorsTowerModel"}
                                    or (f.get("baseId") or "") in TAP_BANNED),
                 "tap_beasts": (f.get("baseId") == "BeastHandler" and (f.get("tier") or 0) >= 1),
+                # RestockGeraldoInventoryOnUpgradeModel (Geraldo level 20): its OnUpgraded
+                # (@0x180d81260) has the owner's shop stocked to the maximum once
+                # (UnityToSimulation.MaxGeraldoStock -> GeraldoShopInventory.SetStockToMax).
+                "restock_items": any(b and b["type"] == "RestockGeraldoInventoryOnUpgradeModel" for b in items(f["behaviors"])),
                 # OverrideCamoDetectionModel (Monkey Sense): FirstUpdate gives the tower and its
                 # sub-towers a camo-detection mutator (Tower.AddMutatorIncludeSubTowers).
                 "detect_camo": any(b and b["type"] == "OverrideCamoDetectionModel" and b["f"].get("detectCamo") for b in items(f["behaviors"])),
@@ -4168,6 +4172,19 @@ def main():
                 elif b["type"] == "RejuvPotionBehaviorModel":
                     item["kind"] = "rejuv"
                     item["params"] = {"lives": bf.get("livesGained", 0)}
+            # GeraldoShopInventory.GetModifiedCost (@0x180f7e770): an item whose name contains
+            # "RareQuincyActionFigure" costs x IncreaseTowerWorthOverRoundsModel.GetWorthMultiplier
+            # (round, the round its stock started), the model on RareQuincyActionFigureTower
+            # (GeraldoShopInventory.Init's actionFigureWorthModel):
+            # [bracket1/2/3PercentPerRound, bracket2Round, bracket3Round].
+            if "RareQuincyActionFigure" in f["_name"]:
+                fig = towers_by_name.get("RareQuincyActionFigureTower")
+                for m in items(fig["f"].get("behaviors")) if fig else []:
+                    if m and m["type"] == "IncreaseTowerWorthOverRoundsModel":
+                        mf = m["f"]
+                        item["worth"] = [mf.get("bracket1PercentPerRound", 0.0), mf.get("bracket2PercentPerRound", 0.0),
+                                         mf.get("bracket3PercentPerRound", 0.0), mf.get("bracket2Round", 0),
+                                         mf.get("bracket3Round", 0)]
             out.append(item)
         return out
 
