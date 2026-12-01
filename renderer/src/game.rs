@@ -4932,6 +4932,8 @@ pub struct Game {
     pub leak_immune: f32,
     /// A pre-leak ability's LeakDamageMultiplier went off this frame: (round time, multiplier).
     pub(crate) leak_mult_now: Option<(i64, f32)>,
+    /// P-SPIRITBODYLATE: old Spirit bodies to remove after N more steps (uid, steps left).
+    body_late: Vec<(u64, u32)>,
     /// Bloon positions at the start of the previous frame and of this one (P-BIRLAG).
     bir_snap: (Vec<(u64, [f32; 2])>, Vec<(u64, [f32; 2])>),
     /// Mana Shield (StartingShieldModModel + ShieldPerRound): shield, its cap, the per-round refill
@@ -8092,6 +8094,7 @@ impl Game {
             has_terrain: d.map.terrain.is_some(),
             leak_immune: 0.0,
             leak_mult_now: None,
+            body_late: Vec::new(),
             bir_snap: (Vec::new(), Vec::new()),
             // StartingShieldModModel.Mutate (VERIFIED-DECOMP @0x1812af060): GameModel startingShield and
             // maxShield += the mod's, a ShieldPerRoundModel with shieldPerRound; RemoveManaShieldModModel
@@ -16014,7 +16017,16 @@ impl Game {
                     // (The body, Projectile 472, goes and the new tier's attack makes 664 (radius 8, pierce 6
                     // at level 2): the old one is the old model's.)
                     if !env_flag!("RRBTD6_NO_SPIRITBODY2") {
-                        self.projectiles.retain(|pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
+                        // HYPOTHESIS P-SPIRITBODYLATE: the old body stays listed through the level-up's next frame and goes
+                        // as the one after starts (recording corvus_l02_r20: body 484 at frame 2812's end, "X destroy" during
+                        // 2813; corvus_l01 / l02 then have no bloon differences). RRBTD6_NO_SPIRITBODYLATE.
+                        let n: u32 = if env_flag!("RRBTD6_NO_SPIRITBODYLATE") { 0 } else { 2 };
+                        if n == 0 {
+                            self.projectiles.retain(|pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
+                        } else {
+                            let ids: Vec<u64> = self.projectiles.iter().filter(|pr| pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0).map(|pr| pr.uid).collect();
+                            self.body_late.extend(ids.into_iter().map(|u| (u, n)));
+                        }
                     }
                 }
                 if let Some(s) = nt.sub.as_mut() {
@@ -33011,6 +33023,15 @@ impl Game {
     }
 
     pub fn step(&mut self) {
+        // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
+        if !self.body_late.is_empty() {
+            for x in &mut self.body_late {
+                x.1 -= 1;
+            }
+            let gone: Vec<u64> = self.body_late.iter().filter(|x| x.1 == 0).map(|x| x.0).collect();
+            self.body_late.retain(|x| x.1 > 0);
+            self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+        }
         // RustTD6 Utility (local single player only): cash and lives never run out.
         if self.util_cash && self.cash < UTIL_CASH {
             self.cash = UTIL_CASH;

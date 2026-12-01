@@ -1207,6 +1207,10 @@ TOWERS.md has the longer per-tower notes.
   (creation sim time) is one frame early in the clone: the level-up is at a round start (round time held, sim
   time on), so look at which of the two frames the new body is made in. Tried (reverted): old body kept one more
   frame and the body weapon ready a round-clock frame later: no change to the hits.
+- (2026-12-01) HYPOTHESIS P-SPIRITBODYLATE: the old body stays listed for two more steps after the level-up and
+  goes as the second one starts (corvus_l02 rt 2812: body 484 listed at that frame's end, "X destroy" in 2813). corvus_l01 /
+  l02 now have 0 bloon frames (1 position frame each); corvus_l01 still has a state diff (cash 186 vs 184 at rt 1203).
+  Full Mac regression 2336 -> 2337 matching, nothing lost. RRBTD6_NO_SPIRITBODYLATE.
 
 ### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
 - (2026-11-30, after P-SPIRITLEAD: bloons 1240 -> 686, first position diff now rt 2792) Round 2792 ends that frame
