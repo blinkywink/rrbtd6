@@ -274,6 +274,11 @@ TOWERS.md has the longer per-tower notes.
   worth / the difficulty-scaled Paragon cost, and CreateTowerAt towers start at worth 0; Takedown cash x the
   round's income multiplier. Open:
   - ninja_050 / 052 / 250, glue_250, mortar_040: MOAB health (unlooked).
+    (2026-12-01) mortar_040 rt 191: shell 787 expires and its Explosion 995 (radius 20, damage 2, pierce 25) hits MOAB
+    446 (centre 43.7 away) in the game, by the back circle (0, -11, r 13.18): with the MOAB's own heading (rot 90,
+    moving +x) that circle is 31.6 from the blast (< 33.18). The clone's blast hits nothing: its circle_off uses the
+    family rotation `mrot` (kind_rot), which must not be 90 there (another family member's last SetRotation). Same
+    family-rotation theme as the DDT bolt note; check kind_rot's value at 190 and who set it.
   - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
   - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
     +180.2, the difference 1220 = that frame's HX amount at l20).
@@ -1003,7 +1008,17 @@ TOWERS.md has the longer per-tower notes.
   (5.01, 12.09): same 23.07 from the heli, 0.8 deg round (-105.8 vs -105.0). So the second emission's eject offset
   is turned by another rotation than the first's (the heli snapping toward its target between them? HM -111.09
   -> -127.06 that frame). Next: print the clone's rotation per emission of that throw.
-- etienne_l03_mk rt 3199 (first bloon diff 3270, 2026-11-29): drone 473's BaseProjectile 1949 (made 3169,
+- (2026-12-01) etienne_l03_mk MATCH, two causes. (1) Hero XP under knowledge: DistributeXpToHeroes (@0x180b45920)
+  passes the share through Tower.TransformXp (@0x180c17c40) before Hero.AddXp: each TransformTowerXp behaviour
+  (TowerXpModModel; heroes: MonkeyEducation 0.08 then SelfTaughtHeroes 0.1) does xp x m + xp (@0x180dbd130).
+  HX 1248: 420 -> 498.96 (x 1.05 MonkeysTogetherStrong = 523.908), HX 3168 levels him 3 -> 4. Exported as the hero's
+  `xp_transform` (build_game_data.py; mk/*.json and game_mk.json rebuilt). The level-up at 3168 is what strips
+  Range:Etienne from the pet (P-SYNCFROM: sup_sig(3) == sup_sig(4)). (2) The harness re-ran sync_pets on the placed
+  hero after place_at (meant for towers placed at a tier), which counted as a sync at level 3: with EmpoweredHeroes
+  he is made at 3, so from 3 -> 3, the support stripped and darts 29 frames from rt 2 (game 32). Heroes now skip that
+  call, and `# herolevel` at the level he already has does nothing (Hero.UpgradeToLevel @0x180d2eec0 returns
+  before any upgrade when no level is gained).
+- (old) etienne_l03_mk rt 3199 (first bloon diff 3270, 2026-11-29): drone 473's BaseProjectile 1949 (made 3169,
   speed 250, lifespan 0.48 s) expires after 29 frames in the game; the clone's lives 32 (0.5333 s),
   because the drone carries Etienne's own RangeSupport "Range:Etienne" (x1.1, range_life; inherited
   from the parent's supports in buff_for). The game's drone has it too (ATR 473 66 from rt 1) but
@@ -1245,6 +1260,11 @@ TOWERS.md has the longer per-tower notes.
   the game's new weapon (W lastEmission MinValue at 1600) fires at 1601, the clone's at 1600 (10 UCAVMissiles at
   (-72.41, 127.65) a frame early). Check the clone's order there: UCAV.Deactivate runs in the destroy pass and the
   re-Activate's `uav` search skips spec.ucav towers.
+  (2026-12-01) SOLVED, etienne_l20_r80 MATCH: no re-Activate at 1600; 15567 is level 20's permanent UCAV made again by
+  UCAV.Deactivate (W lastEmission MinValue, PM = 2647's of 1599, listed after the swarm drones). UCAV.Process
+  (VERIFIED-DECOMP @0x180e7c9a0) deactivates in Etienne's turn, so the tower it makes gets no turn that frame
+  (no move, no fire); the clone's expire_subs made it before the tower pass, so it fired at 1600. HYPOTHESIS
+  P-UCAVBACKTURN (Game::ucav_back, RRBTD6_NO_UCAVBACKTURN): that tower skips its turn in the frame it is made.
 - Swarm drone 540 (Close, group offset (12.99, -7.5)) reverses at 1308 in the game (HM x velocity
   -7.05 -> +2.80 -> +12.78), its twin 512 (Last, same offset y +7.5) keeps easing as in the clone.
   The clone's Close and Last drones both pursue BFB 8696 (clone 18, 230.9 along; DBGHELI p
