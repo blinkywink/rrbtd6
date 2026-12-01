@@ -216,11 +216,27 @@ TOWERS.md has the longer per-tower notes.
   reaching the 0-0-5 at rt 61 and remaking its Caltrops points; in the purchase frame a Paragon's supports now
   reach no other tower (supports_at_ex). totem0/1/2: state 125 -> 0 frames; ninja_paragon_* still match; no
   losses over geraldo paragon paragon_probe mk_up mk_sub merge combo lives maptowers mk_combo mk_maptowers rerec.
-  (mk_up/dart_paragon_mk rt 1379 is another thing: three darts off in the last f32 bits of y.)
-  OPEN (all three, and mk_sub/dart_paragon_pop rt 1273): the Paragon's
-  Juggernaut split children come out 0.5 deg off (game rotation -165.888, i.e. base -75.888; the clone's tower
-  rot -75.388): one 0.5-deg turn step, the "Dart Paragon turns at frame end" family. bucc_paragon_mk / _pop
-  (plane spawner) are a different cause: unchanged by this.
+  FIXED (2026-12-01) HYPOTHESIS P-BASESEEN (RRBTD6_NO_BASESEEN), all three + mk_sub/dart_paragon_pop (rt 1273) +
+  mk_up/dart_paragon_mk (rt 1379, the same cause after all): the Juggernaut split read the turret 0.5 deg off.
+  The base itself was a frame early: W 424 (SimRecorder writes t.Rotation in the Simulate postfix, i.e. the
+  post-turn base) shows a Black spawned at rt 382 -> first step 384 (clone 383), the last bloon popped at 396 (by
+  Geraldo's Explosion, in its own Process) -> last step 397 (clone 396); a Zebra spawned at 1936 -> first step
+  1938 (clone 1937). The throw at 396 stores its offset (aim - base) on the base before that frame's turn, so the
+  clone's early step put the offset 0.5 off and the split at 400 along -75.388 instead of -75.888. Cause: the
+  turn's pause/resume test (BloonManager.GetGlobalBest @0x180fca710 = PathManager.targets[First], cleared and
+  refilled once a frame by PathManager.Process @0x180f6c720; null when the cached bloon is destroyed) sees the
+  bloons as the frame began. The clone's frame-end step now takes the bloons as the towers began (`any_bloon`
+  before towers_phase) for a Paragon. Not for Churchill: his clone turn runs a frame AHEAD of his W line (pre-move
+  = W, see the churchill_l14 entry), so the frame-end test already is his next frame's start; with the new test
+  churchill_l13_r60 (rt 862, the last bloon popped by his own machine gun) and churchill_l03_mk (rt 1294, a
+  spawn) break, so the rule is scoped to `tw.paragon`. The Paragon's clone turn sits on the game's frame (W at rt
+  1447 is -75.388, the post-move angle, the frame its throw starts). Why the two differ in the clone is open (both
+  list ChurchillBaseRotationModel before their AttackModel). TRIED, REVERTED: P-BASELAG (the turret's transform
+  holding the pre-turn base for a frame, UpdatePositionFromParent @0x18103ae90): totem0 to rt 1451 only and
+  churchill_l10_r40 / l20_r80 broke. Totals: geraldo 18 -> 21/21, mk_up 95 -> 96/98, mk_sub 82 -> 83/92; paragon
+  12/12, paragon_probe 8/10, merge 17, combo 17, mk_combo 14/19, maptowers 96, mk_maptowers 26, lives 397/400,
+  churchill 3/3, brickell 3/3, hero_levels 277/285, mk_hero 50/52, root dart 72/72 unchanged.
+  bucc_paragon_mk / _pop (plane spawner) are a different cause: unchanged by this.
 
 - KNOWLEDGE SUBSETS (2026-11-30, pending/mk_sub: tools/rec/mk_subset_scenarios.py, scenario
   mk_masks; harness loads game/mk/<masks>.json built by tools/rec/mk_subset.py build): 8 random

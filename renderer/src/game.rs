@@ -34306,10 +34306,25 @@ impl Game {
         // Math.MoveTowardsAngle 0.5 a frame, the turret with it; on reaching it, or with no bloon
         // out (BloonManager.GetGlobalBest), it pauses, and looks again once 240 frames
         // (MAX_PAUSE_TIME) have passed and there is a bloon (recording dart_paragon_r40).
+        // HYPOTHESIS P-BASESEEN (RRBTD6_NO_BASESEEN): the game's turn in frame N looks for a bloon
+        // as frame N began (BloonManager.GetGlobalBest reads PathManager.targets, filed once a
+        // frame by PathManager.Process): one popped later in the frame still counts, one spawned
+        // in it doesn't yet. Churchill's clone turn runs a frame ahead of his Tower.Rotation (its
+        // pre-move angle is the game's W line), so this frame's end is his next frame's start;
+        // the Dart Paragon's lands on the game's frame (W = its post-move angle: rt 1447, the base
+        // -75.388 the frame its throw starts), so it takes the bloons as the towers began
+        // (`any_bloon` above). Recordings geraldo/dart_paragon_totem*_r40, W 424: a Black spawned
+        // at rt 382, the base turns from 384 (not 383); the last bloon popped at 396 by Geraldo's
+        // Explosion, its last turn is 397, so the throw at 396 keeps its offset on the base before
+        // 396's turn and the Juggernaut's split at 400 goes along -75.888 (not -75.388); a Zebra
+        // spawned at 1936, turns from 1938. Also mk_sub/dart_paragon_pop, mk_up/dart_paragon_mk
+        // (rt 1379, the darts' eject y last digits: the base 0.5 off under the same offset).
+        let seen = any_bloon;
         let any_bloon = !self.bloons.is_empty();
         for t in 0..self.towers.len() {
             if self.tier(t).is_some_and(|x| x.base_rotation && !x.attacks.iter().any(|a| a.offset_rot.is_some())) {
-                self.base_rotation_step(t, any_bloon);
+                let found = if self.towers[t].paragon.is_some() && !env_flag!("RRBTD6_NO_BASESEEN") { seen } else { any_bloon };
+                self.base_rotation_step(t, found);
             }
         }
         // Grow ticks in Bloon.Process, after the frame's collisions.
