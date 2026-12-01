@@ -3662,6 +3662,15 @@ seek / closest, which skip carried bloons anyway.)
   P-DANGERLIVE2 (compute_danger before that recalculation): no change, so not the danger. Next: what ends the 0.6
   buff at 2082/2083 (a knowledge item absent from mks5: QuickHands / BionicAugmentation / DoorGunner?) and
   st.rate()'s other factors at that frame (r for 49 is in (0.800, 0.8167], for 50 in (0.8167, 0.8333]).
+  (later) It is Vagrant, not danger: this weapon has leak_danger 0 and vagrant [0.45, 0.09, 0.02, 0.5]; with no
+  other tower, 0 bloons in its zone give 50 frames, 1 gives 49 (f32 worked out). DBGVG: at 2080-2082 one bloon is
+  in range (39.6-41.4 away, the tower's zone (0, 1)); at 2083 it is gone (popped by the 2082 shot). The buff ends at
+  2083 and the clone recalculates with the weapon's own zone_in (st.vagrant_n.1 = zone_in.len()), which is already
+  empty; the game counts the zone as last kept, the popped bloon still in it ("bloons destroyed since included",
+  recording desperado_002 rt 1570). TRIED P-ZONEFIRST (refresh an attack's zone right after it, before the next
+  attack's instant_pass): no change, so the bloon leaves zone_in some other way at 2082. Next: print st.zone_in on
+  the 2082 / 2083 frames and find the code that drops a popped bloon from it (or the refresh at 27703 runs after
+  the hit), against Zoned<Bloon>.Process keeping destroyed bloons until its next Process.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
