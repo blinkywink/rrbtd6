@@ -24607,8 +24607,12 @@ impl Game {
                     // hero_maps2/map_patspond_psi rt 2861: past 50% every key is 1000000.125 in f32, and the
                     // leader is past the leak; the game's Attack2 takes TopPath's Yellow 2920 at seg 81 over
                     // BottomPath's Black 2584 at seg 85).
+                    // HYPOTHESIS P-ELITEBRACKET: after the leader, equal keys keep GetTargets' brackets in First's order,
+                    // the segments by distance until leak (CompareBracketFirst), not path by path (recordings
+                    // map_bloodypuddles_psi_l10_r40 rt 1171: Path5's 636, its segment 31.7 from the leak, over Path1's
+                    // 644 at 48.6; map_patspond_psi rt 3283: 821's 47.01 over 704's 47.28). RRBTD6_NO_ELITEBRACKET.
                     let tie = if mode == TargetMode::Elite {
-                        (lead[b.path as usize].is_some_and(|(l, _, _)| l == bi), if env_flag!("RRBTD6_NO_ELITEPATH") { 0 } else { -(b.path as i64) }, seg_idx as i64, -self.path_rank.get(&b.id).map_or(i64::MAX / 2, |r| r.1 as i64))
+                        (lead[b.path as usize].is_some_and(|(l, _, _)| l == bi), if !env_flag!("RRBTD6_NO_ELITEBRACKET") { -((self.seg_until_leak(b.path, seg_idx) * 1000.0) as i64) } else if env_flag!("RRBTD6_NO_ELITEPATH") { 0 } else { -(b.path as i64) }, seg_idx as i64, -self.path_rank.get(&b.id).map_or(i64::MAX / 2, |r| r.1 as i64))
                     } else {
                         (false, 0, 0, 0)
                     };

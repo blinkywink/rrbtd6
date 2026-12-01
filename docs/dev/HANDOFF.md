@@ -1403,7 +1403,11 @@ TOWERS.md has the longer per-tower notes.
   within range + 2, or range + radius); the clone's first Haunt is at 1761. Next: which in-range test the clone's
   Strong pick uses for Haunt vs the segment rule (BloonManager.GetTargets brackets).
 - OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off): not looked at yet.
-- OPEN map_bloodypuddles_psi rt 1171: Psi's Attack2 (Elite, elite_perc 0.5) holds Black 636 (Path5, perc 0.878) in the
+- FIXED map_bloodypuddles_psi (HYPOTHESIS P-ELITEBRACKET, RRBTD6_NO_ELITEBRACKET): after the leader, equal Elite
+  keys keep GetTargets' brackets in First's order, segments by distance until leak (seg_until_leak), not path by path:
+  636 (31.7 from the leak) over 644 (48.6); patspond rt 3283's 821 (47.01) over 704 (47.28) agrees. Full Mac regression
+  +1, no losses. (NOTE: env_flag! counts an empty value as set; use 1 / unset, never FLAG= for "off".)
+- (was) OPEN map_bloodypuddles_psi rt 1171: Psi's Attack2 (Elite, elite_perc 0.5) holds Black 636 (Path5, perc 0.878) in the
   game, the clone's takes 644 (Path1, perc 0.804). Past 50% both keys are 1000000.125 in f32, so the tie decides: the
   clone's tie is (its path's leader, lower path index, ...), and neither is its path's leader (Path1's leader 61 is
   Psi-held, Path5's 62 is past the leak / off screen, 138 at 349 on Path1 is further), so Path1 wins. The game took
