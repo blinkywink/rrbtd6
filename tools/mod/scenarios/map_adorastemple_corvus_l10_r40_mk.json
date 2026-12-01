@@ -1,0 +1,1 @@
+{"name": "map_adorastemple_corvus_l10_r40_mk", "map": "AdorasTemple", "difficulty": "Hard", "mode": "Standard", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "Corvus", "x": -20.0, "y": 108.0, "level": 10}], "quit": true, "cash": 10000000, "ability": 400, "mk": true}

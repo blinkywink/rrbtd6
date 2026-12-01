@@ -1,0 +1,1 @@
+{"name": "map_bazaar_rosalia_l10_r40_mk", "map": "Bazaar", "difficulty": "Hard", "mode": "Standard", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "Rosalia", "x": 110.0, "y": -30.0, "level": 10}], "quit": true, "cash": 10000000, "ability": 400, "mk": true}
