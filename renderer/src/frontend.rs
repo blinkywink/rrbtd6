@@ -1403,7 +1403,7 @@ impl Hud {
                     }
                     // The Powers page's Insta Monkeys tab (browse only).
                     if page==MenuPage::Powers{
-                        self.insta_collection.frame(&mut menu.node,&fe.root,&self.challenge_towers,&mut self.sprites,&self.menus.loc);
+                        if self.insta_collection.frame(&mut menu.node,&fe.root,&self.challenge_towers,&mut self.sprites,&self.menus.loc,back){back=false;}
                     }
                     if page==MenuPage::CoopLobby{
                         // A guest is asked about the room's mods first; Leave goes back to Co-op.

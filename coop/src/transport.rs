@@ -356,7 +356,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             Wire::Bye=>{leaving.push(slot);},
                             // Only files the room lists, a chunk at a time.
                             Wire::AssetRequest{digest,offset}=>{
-                                let listed=state.room.mods.iter().flat_map(|m|&m.assets).any(|f|f.digest==digest);
+                                let listed=state.room.mods.iter().flat_map(|m|m.files()).any(|f|f.digest==digest);
                                 if let Some(bytes)=store.get(&digest).filter(|_|listed){
                                     let start=(offset as usize).min(bytes.len());let end=(start+mods::ASSET_CHUNK).min(bytes.len());
                                     use base64::Engine as _;
@@ -822,7 +822,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(Command::PublicProfile(data))=>{if data.len()<=MAX_PUBLIC_PROFILE{send!(Wire::PublicProfile{slot:st.slot,data});}},
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
-                for f in files{if st.room.mods.iter().flat_map(|m|&m.assets).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
+                for f in files{if st.room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
                 if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             Some(Command::Start)=>emit(events,Event::Error("Only the host can start the match".into())),

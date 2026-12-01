@@ -99,8 +99,9 @@ impl ModsPopup {
     }
 
     /// Keeps a copy of each room mod the player doesn't have yet in their mods folder (marked
-    /// with a ROOM file: a room may later update it), and lists the art files still to fetch
-    /// from the host. A mod of the player's own with different art is left alone: an error.
+    /// with a ROOM file: a room may later update it), and lists the art files and pictures still
+    /// to fetch from the host. A mod of the player's own with different art is left alone: an
+    /// error (its own pictures are kept and nothing is fetched for them).
     pub fn download(root: &Path, mods: &[rrbtd6_coop::ModPackage]) -> Result<Vec<rrbtd6_coop::AssetFile>, String> {
         let dir = crate::modding::directory(root);
         for m in mods {
@@ -131,10 +132,16 @@ impl ModsPopup {
         Ok(Self::missing(root, mods))
     }
 
-    /// The room's art files this player doesn't have (by size; downloads are hash-checked).
+    /// The room's art files this player doesn't have (by size; downloads are hash-checked), and
+    /// its pictures, unless the mod is the player's own (only room folders take them).
     pub fn missing(root: &Path, mods: &[rrbtd6_coop::ModPackage]) -> Vec<rrbtd6_coop::AssetFile> {
         let dir = crate::modding::directory(root);
-        mods.iter().flat_map(|m| m.assets.iter().filter(|f| !Self::have(&dir.join(&m.id).join(&f.path), f)).cloned().collect::<Vec<_>>()).collect()
+        mods.iter().flat_map(|m| {
+            let folder = dir.join(&m.id);
+            let own = folder.exists() && !folder.join(ROOM_MARK).is_file();
+            let images = m.images.iter().filter(move |_| !own);
+            m.assets.iter().chain(images).filter(|f| !Self::have(&folder.join(&f.path), f)).cloned().collect::<Vec<_>>()
+        }).collect()
     }
 
     fn have(path: &Path, f: &rrbtd6_coop::AssetFile) -> bool {
@@ -150,7 +157,9 @@ impl ModsPopup {
             if !folder.join(ROOM_MARK).is_file() {
                 continue;
             }
-            for f in m.assets.iter().filter(|f| f.digest == digest && rrbtd6_coop::mods::asset_path_ok(&f.path)) {
+            let art = m.assets.iter().filter(|f| rrbtd6_coop::mods::asset_path_ok(&f.path));
+            let pictures = m.images.iter().filter(|f| rrbtd6_coop::mods::image_path_ok(&f.path));
+            for f in art.chain(pictures).filter(|f| f.digest == digest) {
                 let path = folder.join(&f.path);
                 std::fs::create_dir_all(path.parent().unwrap_or(&folder)).and_then(|_| std::fs::write(&path, bytes)).map_err(|e| format!("Cannot save {}: {}", f.path, e.kind()))?;
             }
@@ -229,6 +238,57 @@ mod tests {
         assert!(ModsPopup::download(&other, &mods).is_err());
         ModsPopup::save(&other, &mods, &mods[0].assets[1].digest, b"{}").unwrap();
         assert_eq!(std::fs::read(own.join("meta.json")).unwrap(), b"{\"mine\":1}");
+        for d in [host, guest, other] {
+            let _ = std::fs::remove_dir_all(d.parent().unwrap());
+        }
+    }
+
+    /// A PNG header (and padding) of this size.
+    fn png(w: u32, h: u32, len: usize) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b.resize(len, 0);
+        b
+    }
+
+    #[test]
+    fn room_pictures_travel_hash_checked_within_the_mods_page_limits() {
+        let host = fresh("pics-host");
+        let folder = crate::modding::directory(&host).join("example");
+        std::fs::create_dir_all(folder.join("gallery")).unwrap();
+        std::fs::write(folder.join("mod.json"), r#"{"api_version":1,"id":"example","name":"Example","version":"1","gallery":["gallery/one.png","gallery/big.png","gallery/missing.png"]}"#).unwrap();
+        std::fs::write(folder.join("icon.png"), png(256, 256, 2000)).unwrap();
+        std::fs::write(folder.join("gallery/one.png"), png(1920, 1080, 50_000)).unwrap();
+        // Over the gallery's 2048 px: the Mods page wouldn't show it, so the room doesn't send it.
+        std::fs::write(folder.join("gallery/big.png"), png(4096, 100, 100)).unwrap();
+        let (mods, store) = crate::modding::room_packages_with_assets(&host, &["example".into()]).unwrap();
+        assert!(mods[0].assets.is_empty());
+        assert_eq!(mods[0].images.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["icon.png", "gallery/one.png"]);
+        rrbtd6_coop::mods::validate(&mods).unwrap();
+        // The guest fetches them into the room folder, where the room's Mods page reads them.
+        let guest = fresh("pics-guest");
+        let wanted = ModsPopup::download(&guest, &mods).unwrap();
+        assert_eq!(wanted.len(), 2);
+        for f in &wanted {
+            ModsPopup::save(&guest, &mods, &f.digest, &store[&f.digest]).unwrap();
+        }
+        assert!(ModsPopup::missing(&guest, &mods).is_empty());
+        let dir = crate::modding::directory(&guest).join("example");
+        assert!(crate::modding::mod_png(&dir, "icon.png", 1024 * 1024, 512).is_some());
+        assert!(crate::modding::mod_png(&dir, "gallery/one.png", crate::modding::GALLERY_BYTES, crate::modding::GALLERY_SIDE).is_some());
+        // A player's own copy keeps its pictures, and isn't asked for the room's.
+        let other = fresh("pics-other");
+        let own = crate::modding::directory(&other).join("example");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("icon.png"), png(64, 64, 100)).unwrap();
+        assert!(ModsPopup::download(&other, &mods).unwrap().is_empty());
+        ModsPopup::save(&other, &mods, &mods[0].images[0].digest, &store[&mods[0].images[0].digest]).unwrap();
+        assert_eq!(std::fs::read(own.join("icon.png")).unwrap().len(), 100);
+        // An oversized icon (over 1 MiB) stays home.
+        std::fs::write(folder.join("icon.png"), png(256, 256, 1024 * 1024 + 1)).unwrap();
+        let (mods, _) = crate::modding::room_packages_with_assets(&host, &["example".into()]).unwrap();
+        assert_eq!(mods[0].images.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["gallery/one.png"]);
         for d in [host, guest, other] {
             let _ = std::fs::remove_dir_all(d.parent().unwrap());
         }

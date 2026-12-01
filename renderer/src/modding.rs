@@ -354,10 +354,25 @@ fn mod_art(folder:&Path)->Result<(Vec<rrbtd6_coop::AssetFile>,rrbtd6_coop::Asset
     }
     Ok((files,store))
 }
+/// A mod's pictures for a room: its icon (icon.png when not named) and gallery, each one that the
+/// Mods page would show (mod_png with the same limits) at a path a room can carry; by hash, with
+/// their bytes.
+fn mod_images(folder:&Path,m:&Manifest)->Vec<(rrbtd6_coop::AssetFile,Vec<u8>)>{
+    let icon=std::iter::once((m.icon.as_deref().unwrap_or("icon.png"),1024*1024,512));
+    let gallery=m.gallery.iter().take(MAX_GALLERY).map(|p|(p.as_str(),GALLERY_BYTES,GALLERY_SIDE));
+    let mut out:Vec<(rrbtd6_coop::AssetFile,Vec<u8>)>=Vec::new();
+    for (rel,bytes,side) in icon.chain(gallery){
+        if !rrbtd6_coop::mods::image_path_ok(rel)||out.iter().any(|(f,_)|f.path==rel){continue;}
+        let Some(bytes)=mod_png(folder,rel,bytes,side).and_then(|p|std::fs::read(p).ok()) else{continue};
+        if bytes.len() as u64>rrbtd6_coop::mods::IMAGE_BYTES{continue;}
+        out.push((rrbtd6_coop::AssetFile{path:rel.into(),size:bytes.len() as u64,digest:blake3::hash(&bytes).to_hex().to_string()},bytes));
+    }
+    out
+}
 /// The room's packages and their art files (Command::Assets), from the host's mods folder.
 pub fn room_packages_with_assets(root:&Path,ids:&[String])->Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>{
     let catalog=Catalog::scan(&directory(root));let overrides=overrides(root);let mut packages=Vec::new();
-    let mut store=rrbtd6_coop::AssetStore::new();
+    let mut store=rrbtd6_coop::AssetStore::new();let mut folders=Vec::new();
     let mut sorted=ids.to_vec();sorted.sort();sorted.dedup();
     for id in sorted{
         let (folder,manifest)=catalog.entries.iter().find_map(|e|e.manifest.as_ref().ok().filter(|m|m.id==id).map(|m|(e.folder.clone(),m)))
@@ -369,6 +384,21 @@ pub fn room_packages_with_assets(root:&Path,ids:&[String])->Result<(Vec<rrbtd6_c
         if !assets.is_empty()&&folder!=id{return Err(format!("{}: rename its folder to \"{id}\" to share its art in co-op",manifest.name));}
         store.extend(files);
         packages.push(rrbtd6_coop::ModPackage::with_assets(serde_json::to_string(&manifest).map_err(|e|e.to_string())?,assets)?);
+        folders.push((folder,manifest));
+    }
+    rrbtd6_coop::mods::validate(&packages)?;
+    // The Mods page's pictures, after all the art: each while the room's file, byte and encoded
+    // size limits allow (a picture never keeps a room from forming).
+    let (mut count,mut bytes)=(packages.iter().map(|p|p.assets.len()).sum::<usize>(),packages.iter().flat_map(|p|&p.assets).map(|f|f.size).sum::<u64>());
+    'rooms: for (i,(folder,manifest)) in folders.iter().enumerate(){
+        for (file,data) in mod_images(&directory(root).join(folder),manifest){
+            if packages[i].images.len()>=rrbtd6_coop::mods::MAX_IMAGES{break;}
+            if count+1>rrbtd6_coop::mods::MAX_ASSET_FILES||bytes+file.size>rrbtd6_coop::mods::MAX_ASSET_BYTES{break 'rooms;}
+            packages[i].images.push(file.clone());
+            if serde_json::to_vec(&packages).map_or(true,|v|v.len()>rrbtd6_coop::mods::MAX_ENCODED){packages[i].images.pop();break 'rooms;}
+            count+=1;bytes+=file.size;
+            store.insert(file.digest,std::sync::Arc::new(data));
+        }
     }
     rrbtd6_coop::mods::validate(&packages)?;
     if !packages.is_empty(){

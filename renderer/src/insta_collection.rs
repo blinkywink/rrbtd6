@@ -6,7 +6,12 @@
 //! when never collected, NEW! when the last combination is new to the collection, the pip when
 //! any is new; towers collected first, in shop order. A tower's collection (InstaTowerDisplay.Init
 //! @0x1808c64b0): each combination ever collected, "a-b-c", its count above 1, greyed at 0,
-//! NEW! / pip; shown flags are cleared.
+//! NEW! / pip; shown flags are cleared. Which combinations (InstaTowerScreen, VERIFIED-DECOMP):
+//! its CollectionViewToggle (off at first) picks LoadInstaTowers (@0x1808e6fd0: the inventory,
+//! those held, "n/64", InstaMonkeyEmpty when none) or LoadCollectionView (@0x1808e6790: all 64 of
+//! GenerateFullTierList @0x1808c7440, each collected one's display, else a missingInstaSiloutte
+//! copy with "a-b-c"); both in SortByTier's order. Back (OverrideClose @0x1808c7f20) returns to
+//! the tiles.
 
 use crate::local_profile::{insta_completion, InstaTower};
 use crate::uitree::Node;
@@ -29,8 +34,78 @@ pub struct Collection {
     pub open: bool,
     /// The tower whose collection shows.
     tower: Option<String>,
-    /// The two prototypes, taken out of the scene once.
-    protos: Option<(Node, Node)>,
+    /// The prototypes (tile, collection item, missing silhouette), taken out of the scene once.
+    protos: Option<(Node, Node, Node)>,
+    /// CollectionViewToggle is on: every combination (else the inventory).
+    full_view: bool,
+}
+
+/// InstaTowerScreen.GetHighestTier (@0x1808c77c0): the highest tier and its path (the first of
+/// equals), then the highest of the other paths and its path.
+fn highest(t: [u8; 3]) -> (u8, u8, u8, u8) {
+    let (mut h, mut p) = (t[0], 0);
+    if h < t[1] {
+        h = t[1];
+        p = 1;
+    }
+    let mut rest = 0;
+    if h < t[2] {
+        h = t[2];
+        p = 2;
+        rest = t[0];
+    } else if p == 1 {
+        rest = t[0];
+    }
+    let (mut s, mut q) = (rest, 0);
+    if p != 1 {
+        if rest < t[1] {
+            s = t[1];
+            q = 1;
+        }
+        if p == 2 {
+            return (h, p, s, q);
+        }
+    }
+    if s < t[2] {
+        s = t[2];
+        q = 2;
+    }
+    (h, p, s, q)
+}
+
+/// InstaTowerScreen.SortByTier (@0x1808c8510 / @0x1808c85e0): the highest tier first, then by
+/// its path, then the second tier (higher first), then its path.
+pub fn sort_by_tier(a: &[u8; 3], b: &[u8; 3]) -> std::cmp::Ordering {
+    let (x, y) = (highest(*a), highest(*b));
+    y.0.cmp(&x.0).then(x.1.cmp(&y.1)).then(y.2.cmp(&x.2)).then(x.3.cmp(&y.3))
+}
+
+/// InstaTowerScreen.GenerateFullTierList (@0x1808c7440), sorted: 0-0-0 and, for each path and
+/// tier, the crosspaths the upgrade rules allow (two paths at most, one of them above tier 2).
+pub fn full_tier_list() -> Vec<[u8; 3]> {
+    let mut v = vec![[0u8; 3]];
+    for i in 0..3 {
+        let (prev, next) = ((i + 2) % 3, (i + 1) % 3);
+        for t in 1..=5u8 {
+            let mk = |side: usize, x: u8| {
+                let mut s = [0u8; 3];
+                s[i] = t;
+                s[side] = x;
+                s
+            };
+            v.push(mk(next, 0));
+            if i < 2 || t > 2 {
+                v.push(mk(next, 1));
+                v.push(mk(next, 2));
+            }
+            if i < 1 || t > 2 {
+                v.push(mk(prev, 1));
+                v.push(mk(prev, 2));
+            }
+        }
+    }
+    v.sort_by(sort_by_tier);
+    v
 }
 
 /// The tile's border index into BORDERS.
@@ -41,14 +116,17 @@ pub fn border(list: &[InstaTower]) -> usize {
 impl Collection {
     /// Each frame the Powers page shows: the tabs, and the Insta screen's tiles or a tower's
     /// collection. `towers`: the shop's (id, icon, hero).
-    pub fn frame(&mut self, n: &mut Node, root: &Path, towers: &[(String, Option<String>, bool)], sprites: &mut crate::ui::Sprites, loc: &HashMap<String, String>) {
+    /// `back`: the page's back (button or Escape); true when it was used here (a tower's
+    /// collection back to the tiles), so the page stays.
+    pub fn frame(&mut self, n: &mut Node, root: &Path, towers: &[(String, Option<String>, bool)], sprites: &mut crate::ui::Sprites, loc: &HashMap<String, String>, back: bool) -> bool {
         if self.protos.is_none() {
             let t = n.find(&format!("{SCREEN}/Selections/InstaMonkeyTypePrefab")).cloned();
             let c = n.find(&format!("{SCREEN}/Selections/InstaMonkeyCollectionPrefab")).cloned();
-            if let (Some(t), Some(c)) = (t, c) {
-                self.protos = Some((t, c));
+            let m = n.find(&format!("{SCREEN}/Selections/InstaMonkeyCollectionSiloutte")).cloned();
+            if let (Some(t), Some(c), Some(m)) = (t, c, m) {
+                self.protos = Some((t, c, m));
             }
-            for p in ["Selections/InstaMonkeyTypePrefab", "Selections/InstaMonkeyCollectionPrefab", "BuyInstaObj", "JewelBar",
+            for p in ["Selections/InstaMonkeyTypePrefab", "Selections/InstaMonkeyCollectionPrefab", "Selections/InstaMonkeyCollectionSiloutte", "BuyInstaObj", "JewelBar",
                       "TopInfo/SubTitleBox/PageLeftBtn", "TopInfo/SubTitleBox/PageRightBtn"] {
                 n.set_active(&format!("{SCREEN}/{p}"), false);
             }
@@ -72,16 +150,27 @@ impl Collection {
         n.set_active("Canvas/PowersSelectScreen", !self.open);
         n.set_active(SCREEN, self.open);
         if !self.open {
-            return;
+            return false;
         }
-        let Some((tile, item)) = self.protos.clone() else { return };
+        let Some((tile, item, missing)) = self.protos.clone() else { return false };
         let name = |id: &str| loc.get(id).cloned().unwrap_or_else(|| crate::spaced(id));
-        let back = &format!("{SCREEN}/CollectionViewToggle");
-        n.set_active(back, self.tower.is_some());
-        n.set_text(&format!("{back}/Text"), "Back");
-        if self.tower.is_some() && (hit(n, back) || is_key_pressed(KeyCode::Escape)) {
+        // OverrideClose: back from a tower's collection to the tiles.
+        let used_back = back && self.tower.is_some();
+        if used_back {
             self.tower = None;
         }
+        // The toggle shows with a tower's collection: "View Collection" / "View Inventory", its
+        // ToggleImage when on, the description (CollectionSubText) with the full view.
+        let toggle = &format!("{SCREEN}/CollectionViewToggle");
+        n.set_active(toggle, self.tower.is_some());
+        if self.tower.is_some() && hit(n, toggle) {
+            self.full_view = !self.full_view;
+        }
+        let key = if self.full_view { "ViewInventoryButton" } else { "ViewCollectionButton" };
+        let label = loc.get(key).cloned().unwrap_or_else(|| (if self.full_view { "View Inventory" } else { "View Collection" }).to_string());
+        n.set_text(&format!("{toggle}/Text"), &label);
+        n.set_active(&format!("{toggle}/ToggleImage"), self.full_view);
+        n.set_active(&format!("{SCREEN}/TopInfo/SubTitleBox/CollectionSubText"), self.tower.is_some() && self.full_view);
         n.set_text(&format!("{SCREEN}/TopInfo/TitleBox/Title"), "Insta Monkeys");
         n.set_active(&format!("{SCENE}/InstaMonkeyTypes"), self.tower.is_none());
         n.set_active(&format!("{SCENE}/InstaCollection"), self.tower.is_some());
@@ -136,8 +225,28 @@ impl Collection {
             Some(id) => {
                 let list: Vec<InstaTower> = insta.get(&id).cloned().unwrap_or_default();
                 n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/TitleTxt"), &name(&id));
-                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/Count"), &format!("{}/64", list.iter().filter(|e| e.has_collection).count()));
-                let items: Vec<Node> = list.iter().enumerate().map(|(k, e)| {
+                // The inventory: those held; the collection: every combination, its entry (any
+                // quantity) or the silhouette.
+                let shown: Vec<Result<&InstaTower, [u8; 3]>> = if self.full_view {
+                    full_tier_list().into_iter().map(|t| list.iter().find(|e| e.tiers == t).ok_or(t)).collect()
+                } else {
+                    let mut held: Vec<&InstaTower> = list.iter().filter(|e| e.quantity > 0).collect();
+                    held.sort_by(|a, b| sort_by_tier(&a.tiers, &b.tiers));
+                    held.into_iter().map(Ok).collect()
+                };
+                let count = if self.full_view { list.len() } else { shown.len() };
+                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/Count"), &format!("{count}/64"));
+                let items: Vec<Node> = shown.iter().enumerate().map(|(k, e)| {
+                    let e = match e {
+                        Ok(e) => *e,
+                        Err(t) => {
+                            let mut it = missing.clone();
+                            it.name = format!("Item{k}");
+                            it.active = true;
+                            it.set_text("Text", &format!("{}-{}-{}", t[0], t[1], t[2]));
+                            return it;
+                        }
+                    };
                     let mut it = item.clone();
                     it.name = format!("Item{k}");
                     it.active = true;
@@ -158,7 +267,7 @@ impl Collection {
                 if let Some(g) = n.find_mut(ICONS) {
                     g.children = items;
                 }
-                n.set_active(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty"), list.is_empty());
+                n.set_active(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty"), shown.is_empty());
                 // (Shown: their new flags go, as InstaTowerDisplay.Init clears them.)
                 if list.iter().any(|e| e.is_new || e.new_to_collection) {
                     let _ = crate::local_profile::update(root, |p| {
@@ -170,6 +279,7 @@ impl Collection {
                 }
             }
         }
+        used_back
     }
 }
 
@@ -182,5 +292,37 @@ mod tests {
         let e = |t: [u8; 3]| InstaTower { tiers: t, quantity: 1, has_collection: true, ..Default::default() };
         assert_eq!(BORDERS[border(&[])], "BlueBorder");
         assert_eq!(BORDERS[border(&[e([1, 0, 0])])], "BlueBorder");
+    }
+
+    #[test]
+    fn full_tier_list_is_every_valid_combination() {
+        let list = full_tier_list();
+        assert_eq!(list.len(), 64);
+        let mut want = Vec::new();
+        for a in 0..=5u8 {
+            for b in 0..=5u8 {
+                for c in 0..=5u8 {
+                    let t = [a, b, c];
+                    if t.iter().filter(|&&x| x > 0).count() <= 2 && t.iter().filter(|&&x| x > 2).count() <= 1 {
+                        want.push(t);
+                    }
+                }
+            }
+        }
+        let mut got = list.clone();
+        got.sort();
+        assert_eq!(got, want, "the crosspath rule's 64, each once");
+        // SortByTier: the highest tier first, by its path, then the second tier (higher first).
+        assert_eq!(&list[..6], &[[5, 2, 0], [5, 0, 2], [5, 1, 0], [5, 0, 1], [5, 0, 0], [2, 5, 0]]);
+        assert_eq!(&list[57..], &[[1, 1, 0], [1, 0, 1], [1, 0, 0], [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0]]);
+    }
+
+    #[test]
+    fn highest_tier_tuple() {
+        assert_eq!(highest([0, 0, 0]), (0, 0, 0, 0));
+        assert_eq!(highest([2, 0, 4]), (4, 2, 2, 0));
+        assert_eq!(highest([0, 3, 2]), (3, 1, 2, 2));
+        assert_eq!(highest([2, 2, 0]), (2, 0, 2, 1));
+        assert_eq!(highest([1, 0, 1]), (1, 0, 1, 2));
     }
 }

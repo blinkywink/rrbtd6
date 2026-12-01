@@ -202,7 +202,14 @@ impl Browser {
         let Some((packages,host))=room else{
             if self.room.take().is_some(){self.reopen(node);}return;
         };
-        let signature=(host,packages.iter().map(|p|p.digest.clone()).collect::<Vec<_>>());
+        let mut signature=(host,packages.iter().map(|p|p.digest.clone()).collect::<Vec<_>>());
+        // A guest's pictures arrive after the room (coop_mods_popup): the page refreshes as they land.
+        if !host&&packages.iter().any(|p|!p.images.is_empty()){
+            let dir=modding::directory(&self.root);
+            let landed=packages.iter().flat_map(|p|p.images.iter().map(move|f|(p,f)))
+                .filter(|(p,f)|std::fs::metadata(dir.join(&p.id).join(&f.path)).is_ok_and(|m|m.len()==f.size)).count();
+            signature.1.push(format!("pictures:{landed}"));
+        }
         if self.room.as_ref()==Some(&signature){return;}
         self.edit=None;self.room=Some(signature);self.overrides=Overrides::new();
         self.catalog=if host{Catalog::scan(&modding::directory(&self.root))}else{Catalog{entries:packages.iter().map(|p|crate::modding::Entry{

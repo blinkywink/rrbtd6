@@ -83,7 +83,8 @@ places the clone is meant to differ, by the owner's request.
   entities retain their definitions. Unsupported arbitrary behavior hooks, new scripted
   widgets/profile counters and custom art imports are future work.
 - Private iroh rooms have a room-specific host-selected mod list. Data manifests transfer
-  P2P, are hash/size checked, stay in the room snapshot rather than installed folders, and
+  P2P (with each mod's art files and its Mods page icon and gallery PNGs, within the local
+  Mods page limits), are hash/size checked, stay in the room snapshot rather than installed folders, and
   are compiled on every client. Guests inspect but cannot change the list. Changes reset
   readiness. Room-provided custom modes appear in the host's mode dropdown.
 - Client executable/base game identity must match. The load barrier also verifies shared
