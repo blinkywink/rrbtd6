@@ -31556,8 +31556,12 @@ impl Game {
                 // front circle 48.94 from the tower, n 4, its centre 55.17.)
                 // (A point Target, the burst's empty-clip point, is where the arc came down: recording
                 // sky_420_close rt 322, the blast 57.1 from the tower, pierce 4 + 5.)
+                // HYPOTHESIS P-PERDISTGONE: a Target the shot's own hit destroyed still has its spot (the game keeps the
+                // bloon object, at 0 health, through the frame), so the count isn't 0: recordings sky_rod_super rt 2260
+                // (Explosion 6614 pierce 8.5 = 4 + 3 x 1.5) and sky_052 rt 436 (10.5). The shot's spot stands in for
+                // it. RRBTD6_NO_PERDISTGONE.
                 let at = match target {
-                    Some(id) => bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| [b.pos[0] + ex.target_off[0], b.pos[1] + ex.target_off[1]]),
+                    Some(id) => bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| [b.pos[0] + ex.target_off[0], b.pos[1] + ex.target_off[1]]).or_else(|| (!env_flag!("RRBTD6_NO_PERDISTGONE")).then_some(pos)),
                     None => Some(pos),
                 };
                 let dist = match (tpos, at) { (Some(a), Some(b)) => (b[0] - a[0]).dhypot(b[1] - a[1]), _ => 0.0 };

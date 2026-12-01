@@ -252,7 +252,14 @@ TOWERS.md has the longer per-tower notes.
     909 10.5 -> 9.5); 889 stays in the L lists through rt 437. The clone's state at rt 436 has two projectiles
     there, pierce 1.0 and 6.0: its Explosion collided in its creation frame (4.5 spent) and the game's 739 (pierce
     1, z 20, at the same spot) is still listed. Next: when an Explosion made by an expiring shot's on-expire
-    projectile first collides, and what removes 739. druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
+    projectile first collides, and what removes 739.
+    (later) Not timing: the Explosion's pierce. CreateDistanceProjectileOnExhaustFraction measures the tower to the
+    shot's Target; the clone found no Target when the shot's hit had destroyed it and used n = 0. Fixed by
+    P-PERDISTGONE (RRBTD6_NO_PERDISTGONE): sky_052 and sky_rod_super MATCH, full Mac regression 2347 -> 2349. sky_320 rt 2541 is something else: Windlash arrows 1857 / 1878 (radius 2, 675
+    speed, parallel 2.3 apart, made 2539): in the game 1857 hits only Yellow 1383 and 1878 hits Red 1067 and Blue
+    1273; the clone's 1857 also takes one of them (game 3 / 2 pierce, clone 2 / 3). Next: the arrows' first-frame
+    collision sweep (spawn spot to moved spot) against those bloons.
+    druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
   - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
     adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
     pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
