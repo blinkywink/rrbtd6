@@ -3530,6 +3530,13 @@ seek / closest, which skip carried bloons anyway.)
   paragon's CashPerTowerInRange (base 240, extraCashPerTier for BananaFarm / DruidParagonTree) counts its trees, but the
   clone's trees are sub-towers under the parent's def ("Druid"); they now match by the sub-tower's TowerModel.baseId
   (sub.spec.id). Five tier-0 trees x 20 = 100. +1, no losses.
+- OPEN mk_up/dartling_400_400_mk (state, pierce 49 vs 50 at rt 52): Ray of Doom's ProjectileAtEnd (pierce 50, 4 frames,
+  remade every ~11 frames at the ray's end). Tower 1's 648 (PO in the rt-51 block) shows pierce 49 on its FIRST P line
+  (rt 52, written before that frame's hits), with no H line before it; its first H (rt 52, Moab 592 166 -> 153) leaves
+  48. Tower 2's 658 / 667 start at 50, as did tower 1's earlier 609 (P 50, H -> 49 at rt 40). The clone's starts at 50
+  and first hits at rt 53. So one pierce goes in 648's creation frame without a CollideBloon (a collision the H hook
+  misses, or a model with 49?). Check which collisions cost pierce without CollideBloon (CollideMap / props), or
+  whether the end projectile is made from the ray's Projectile with its spent pierce.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
