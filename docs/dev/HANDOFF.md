@@ -3666,6 +3666,19 @@ seek / closest, which skip carried bloons anyway.)
   cache is refreshed after pops. Next: find who fills that dictionary (BloonManager field +0x18 -> +0x2a0 -> +0x98 ->
   +0x60) and when it is cleared; at 783 maybe nothing was filed for that key (e.g. filled only by towers that asked
   this frame, and the turret stopped asking when its target went).
+  (2026-12-01) The cache: PathManager.targets (Map +0x98 -> +0x60), cleared and refilled once a frame by
+  PathManager.Process (@0x180f6c720: Path.Process per path, then FindGlobalBest @0x180f6a7d0 merges each path's
+  per-key best with the key's comparer); the base's key is TargetType.First (TargetType static +0x18, from the
+  .cctor @0x1811b0f80; key = its int + 0 for camo / 0 for the other flag), range 99999 capped to 2000. Process
+  turns first and then pauses on a null GetGlobalBest (same order as the clone). In l14 the clone's pre-move angle
+  matches the game's W line to frame 784, where the clone's bloon list is already empty but it still turns once
+  (5.67 -> 6.17); the game's last turn is frame 783 (5.17 -> 5.67), with 13 Blues still listed (dist 413-426) and its
+  leader 1788 popped at 782. TRIED (Mac only, not committed) RRBTD6_BASEBEST2: the frame-start First leader (dist,
+  path_rank) cached by id or by factory object `obj`, null when it's gone at the base's step: same as P-BASEBEST
+  (l14 693, l17 1148): it pauses at frames 610 / 628 / 636 / 652 where the game's base keeps turning every frame
+  (W -68.33 at 636 ... -30.33 at 712). So the cached First isn't the clone's leader there, or the base runs where
+  pops this frame don't count yet. Next: find where in Simulation.Simulate PathManager.Process and the towers'
+  Process run (which side of the bloons' moves and the collisions), and which bloon Path.Process files as First.
 - FIXED 0.725 (P-TAKEDOWNWORTH, RRBTD6_NO_TAKEDOWNWORTH) mk_ab/monkeybuccaneer_040_ab_mk (cash 381 vs 762 at rt 404,
   Standard): MoabTakedownModel.increaseMoabBloonWorth is false on some models (the 0-4-0's), true on others (0-5-0); the
   exporter now carries it as takedown.increase and the hook pays cash x mult + add only with it (and not in CHIMPS).
