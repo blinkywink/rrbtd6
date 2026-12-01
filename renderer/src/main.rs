@@ -1503,6 +1503,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut frames = 0u32;
     let mut refresh_models_after_menu=false;
     let mut music_place:(Option<String>,(String,String))=(Some(String::new()),Default::default());
+    let mut boss_music:(Option<String>,Option<String>)=(None,None);
     let frontend_timing=std::env::var("RRBTD6_TIMING").is_ok();
     let (mut frontend_samples,mut frontend_cpu,mut frontend_max)=(0u32,0.0f64,0.0f64);
     let mut hud_time = 0.0f64;
@@ -1693,12 +1694,17 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
-        // The place's own music, for an empty jukebox playlist: the title theme on the menus,
-        // the map's music in a game (jukebox::place_music).
+        // What plays here: the title theme on the menus; in a game its map's music, or the
+        // jukebox playlist when the Settings jukebox tick is on (jukebox::place_music).
         {
             let place=(!in_front).then(||map_key.clone());
             if music_place.0!=place{music_place=(place.clone(),frontend::jukebox::place_music(&root,place.as_deref()));}
-            audio.set_place(music_place.1.clone(),front.screen==frontend::Screen::Menu(frontend::MenuPage::Jukebox));
+            // The boss on the track (BossBloonManager.currentBoss) and its music.
+            let boss=game.boss_game.as_ref().filter(|b|b.current.is_some()).map(|b|b.family.clone());
+            if boss_music.0!=boss{boss_music=(boss.clone(),boss.as_deref().and_then(|f|frontend::jukebox::boss_music(&root,f)));}
+            audio.set_place(&audio::Place{track:&music_place.1,in_game:!in_front,use_jukebox:frontend::jukebox::use_jukebox(&root),
+                jukebox_screen:front.screen==frontend::Screen::Menu(frontend::MenuPage::Jukebox),
+                switched:game.logic.music.as_deref(),boss:boss_music.1.as_deref()});
         }
         // A transition is captured on the frame that requested it, before any clear.
         #[cfg(target_os = "windows")]
@@ -2042,7 +2048,7 @@ const VINE_END_FRAMES: i32 = 23;
                 frames += 1;
                 if frames >= std::env::var("RRBTD6_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(420) {
                     get_screen_data().export_png(path);
-                    eprintln!("autotest: front-end screenshot");
+                    eprintln!("autotest: front-end screenshot; music {:?}", audio.track());
                     break;
                 }
             }
@@ -5432,6 +5438,11 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some((tower,select_at,path,buy_at))=upgrade_case{
                 if frames==select_at{assert!(tower<game.towers.len());selected=Some(tower);eprintln!("upgrade-case: selected {tower} frame {frames}");}
                 if frames==buy_at{assert!(game.upgrade(tower,path),"upgrade fixture must succeed");eprintln!("upgrade-case: upgraded {tower} path {path} frame {frames}");}
+            }
+            // RRBTD6_MUSIC_SWITCH=<frame>:<track>: a map's PlayMusicUnityAction switching the music then
+            // (Skull Peak's eruption needs its click sequence, which isn't modelled).
+            if let Some((frame,track))=std::env::var("RRBTD6_MUSIC_SWITCH").ok().and_then(|v|{let (f,t)=v.split_once(':')?;Some((f.parse::<u32>().ok()?,t.to_owned()))}){
+                if frame==frames{game.logic.music=Some(track);}
             }
             if late_preview&&late_tower.is_some_and(|(_,frame)|frames+4==frame){get_screen_data().export_png(&format!("{path}.preview.png"));}
             if let Some((def,_))=late_tower.filter(|(_,frame)|*frame==frames){

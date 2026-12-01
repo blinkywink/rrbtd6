@@ -6,11 +6,11 @@
 //! - STAND-IN P-SFXLIMIT: other clips are limited per family (name without trailing digits:
 //!   "Explosion01".."05") to 3 playing and one start per 3 frames, and to 24 sounds overall.
 //!   The game's own limiter (CreateSoundOn*.limiter, AudioFactory) isn't reversed.
-//! - Music: the jukebox playlist (Btd6PlayerData.savedPlayList) when it has tracks, else the
-//!   place's own music, as InGameMusicFactory (usePlayList only with a non-empty playlist;
-//!   PopulateList otherwise plays the map's MapDetails.mapMusic, looping as a one-track list)
-//!   and the menus' title theme (AudioJukeBox.GetTitleTheme). STAND-IN: a non-empty playlist
-//!   plays on the menus too.
+//! - Music: the menus play the title theme (AudioJukeBox.GetTitleTheme). A game plays the
+//!   jukebox playlist (savedPlayList) when the Settings jukebox tick (useJukeBox) is on and it
+//!   has tracks, else its map's MapDetails.mapMusic as a one-track list, looping
+//!   (InGameMusicFactory.SetUsePlayList / PopulateList). The jukebox screen picks what plays
+//!   while it is open.
 
 use crate::game::Sfx;
 use quad_snd::{AudioContext, PlaySoundParams};
@@ -143,11 +143,8 @@ pub struct Audio {
     music_enabled:bool,
     music_account:Option<(bool,u64)>,
     requested_track:Option<usize>,
-    /// The jukebox's saved playlist (owned tracks): what plays everywhere while it has any.
+    /// The jukebox's saved playlist (owned tracks).
     jukebox:Vec<(String,String)>,
-    /// The place's own music while the playlist is empty: the title theme on the menus, the
-    /// map's music in a game.
-    place:Option<(String,String)>,
     pub sfx_volume: f32,
     pub music_volume: f32,
     /// Jukebox: repeat the current track / pick the next track at random.
@@ -155,6 +152,15 @@ pub struct Audio {
     pub shuffle: bool,
     /// Requested track change (+1 next, -1 previous), applied on the next `music` call.
     skip: i32,
+    /// In-game music state (InGameMusicFactory): the map switch accepted (SwitchNewMusicTrack's
+    /// track), the last switch seen, the boss track while BossMusicIsPlaying, and whether the
+    /// list plays through (usePlayList) or its track repeats.
+    switched:Option<String>,
+    seen_switch:Option<String>,
+    boss:Option<String>,
+    play_through:bool,
+    /// Loc keys by track id (ui/runtime/jukebox.json), for tracks that aren't the place's own.
+    locs:HashMap<String,String>,
 }
 
 // Retain the same quad-snd mixer and resampler. The guard replaces macroquad's
@@ -288,13 +294,16 @@ impl Audio {
             playing: HashMap::new(),
             all: Vec::new(),
             music: None,
-            playlist: playlist(root),music_enabled:true,music_account:None,requested_track:None,
-            jukebox: playlist(root),place:None,
+            playlist: Vec::new(),music_enabled:true,music_account:None,requested_track:None,
+            jukebox: playlist(root),
             sfx_volume: DEFAULT_SFX,
             music_volume: DEFAULT_MUSIC,
             loop_track: false,
             shuffle: false,
             skip: 0,
+            switched:None,seen_switch:None,boss:None,play_through:false,
+            locs:std::fs::read(root.join("ui/runtime/jukebox.json")).ok().and_then(|b|serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+                .unwrap_or_default().iter().filter_map(|t|Some((t["id"].as_str()?.to_owned(),t["loc"].as_str().unwrap_or("").to_owned()))).collect(),
         }
     }
 
@@ -372,10 +381,7 @@ impl Audio {
         if let Some((owned,revision))=crate::frontend::account_preview::music_ownership(self.music_account){
             self.music_account=Some(revision);
             if let Some(tracks)=crate::frontend::jukebox::saved_playlist(self.dir.parent().unwrap_or(&self.dir),&owned){
-                if tracks.is_empty(){self.jukebox.clear();}else{
-                    let selected=self.track().and_then(|id|tracks.iter().position(|(next,_)|next==id)).unwrap_or(0);
-                    self.set_jukebox(&crate::frontend::jukebox::Change{tracks,selected,playing:self.music_enabled,preview:None});
-                }
+                self.jukebox=tracks;
             }
         }
         self.pump();
@@ -393,7 +399,7 @@ impl Audio {
         let mut next = if let Some(index)=self.requested_track {index.min(n-1)} else {match &self.music {
             Some((i, _, _)) if self.skip != 0 => (*i as i32 + self.skip).rem_euclid(n as i32) as usize,
             Some((i, _, end)) if now >= *end => {
-                if self.loop_track {
+                if self.loop_track || !self.play_through {
                     *i
                 } else if self.shuffle && n>1 {
                     // Any other track (time-seeded; display only, not the game's RNG).
@@ -451,19 +457,53 @@ impl Audio {
         self.requested_track=if same_track&&change.playing{None}else{Some(selected)};self.skip=0;
     }
 
-    /// Where the player is: `place` is that place's own music (clip id, loc key), played while
-    /// the jukebox playlist is empty. On the jukebox screen (`jukebox_screen`) the screen picks
-    /// what plays; leaving it with an empty playlist goes back to the place's music.
-    pub fn set_place(&mut self,place:(String,String),jukebox_screen:bool){
-        self.place=Some(place);
-        if jukebox_screen||!self.jukebox.is_empty(){return;}
-        let place=self.place.clone().unwrap();
-        if self.playlist.len()==1&&self.playlist[0]==place{return;}
-        // (Already playing it, e.g. the jukebox screen's preview of the title theme: carry on.)
-        let same=self.track()==Some(place.0.as_str())&&self.music_enabled;
-        if same{if let Some((i,_,_))=self.music.as_mut(){*i=0;}}
-        else if let Some((_,clip,_))=self.music.take(){stop_sound(&clip.sound);}
-        self.playlist=vec![place];self.music_enabled=true;self.requested_track=if same{None}else{Some(0)};self.skip=0;
+    /// What plays where the player is (`place`): the place's own music (the title theme on the
+    /// menus, the map's in a game), or in a game the jukebox playlist (`Place::use_jukebox` and
+    /// tracks in it: usePlayList), then a map's music switch (SwitchNewMusicTrack: ignored with
+    /// the jukebox on or boss music playing; the list becomes [map's, switched] and plays the
+    /// switched one) and a boss's music while a boss is on the track (UpdateMusicFactory:
+    /// AddBossTrack appends it and plays it; once the boss is gone the list's first track plays
+    /// and the boss track is dropped). Without the playlist the track playing repeats (only
+    /// usePlayList moves to the next one). On the jukebox screen the screen picks what plays.
+    pub fn set_place(&mut self,place:&Place){
+        if place.jukebox_screen{return;}
+        let mut start=None;
+        if !place.in_game{self.switched=None;self.seen_switch=None;self.boss=None;}
+        if place.in_game&&self.seen_switch.as_deref()!=place.switched{
+            self.seen_switch=place.switched.map(str::to_owned);
+            if place.switched.is_none(){self.switched=None;}
+            else if !place.use_jukebox&&self.boss.is_none(){self.switched=self.seen_switch.clone();start=Some(usize::MAX);}
+        }
+        if place.in_game&&self.boss.as_deref()!=place.boss{
+            match place.boss{
+                Some(b) if self.boss.is_none()=>{self.boss=Some(b.to_owned());start=Some(usize::MAX);}
+                Some(_)=>{}
+                None=>{self.boss=None;start=Some(0);}
+            }
+        }
+        let track=|id:&str|(id.to_owned(),self.locs.get(id).cloned().unwrap_or_default());
+        let (want,through)=music_for(place.track,&self.jukebox,place.in_game,place.use_jukebox,self.switched.as_deref().map(track),self.boss.as_deref().map(track));
+        self.play_through=through;
+        if start.is_none()&&self.playlist==want{return;}
+        let at=match start{
+            Some(usize::MAX)=>Some(want.len().saturating_sub(1)),
+            Some(i)=>Some(i),
+            // (Already playing one of them, e.g. the jukebox screen's preview of the title theme:
+            // carry on with it.)
+            None=>{
+                let at=self.track().and_then(|id|want.iter().position(|(next,_)|next==id)).filter(|_|self.music_enabled);
+                match (at,self.music.as_mut()){
+                    (Some(i),Some((index,_,_)))=>{*index=i;self.requested_track=None;None}
+                    _=>Some(0),
+                }
+            }
+        };
+        if let Some(i)=at{
+            if self.track()!=want.get(i).map(|(id,_)|id.as_str()){if let Some((_,clip,_))=self.music.take(){stop_sound(&clip.sound);}}
+            else if let Some((index,_,_))=self.music.as_mut(){*index=i;}
+            self.requested_track=if self.music.is_some(){None}else{Some(i)};
+        }
+        self.playlist=want;self.music_enabled=true;self.skip=0;
     }
 
     /// Jukebox previous / next.
@@ -487,6 +527,50 @@ impl Audio {
         if let Some((_, c, _)) = &self.music {
             set_sound_volume(&c.sound, v);
         }
+    }
+}
+
+/// Where the player is, for `Audio::set_place`.
+pub struct Place<'a>{
+    /// The place's own music (clip id, loc key).
+    pub track:&'a (String,String),
+    pub in_game:bool,
+    /// The Settings jukebox tick (ProfileModel.useJukeBox).
+    pub use_jukebox:bool,
+    pub jukebox_screen:bool,
+    /// The track a map's PlayMusicUnityAction last switched to.
+    pub switched:Option<&'a str>,
+    /// The boss on the track's music (BossData.musicTrack).
+    pub boss:Option<&'a str>,
+}
+
+/// The list that plays, and whether it plays through (usePlayList) rather than repeating its
+/// track: a game's jukebox playlist when the jukebox tick is on and it has tracks, else the
+/// place's own track (then a map switch's track after it); a boss's track last.
+fn music_for(place:&(String,String),jukebox:&[(String,String)],in_game:bool,use_jukebox:bool,
+    switched:Option<(String,String)>,boss:Option<(String,String)>)->(Vec<(String,String)>,bool){
+    let through=in_game&&use_jukebox&&!jukebox.is_empty();
+    let mut list=if through{jukebox.to_vec()}else{vec![place.clone()]};
+    if in_game&&!through{list.extend(switched);}
+    if in_game{list.extend(boss);}
+    (list,through)
+}
+#[cfg(test)]
+mod music_tests {
+    #[test]
+    fn menus_play_the_title_theme_and_games_the_playlist_only_with_the_jukebox_on(){
+        let t=|id:&str|(id.to_string(),String::new());
+        let (title,map,list)=(t("MusicTitle"),t("MusicDarkA"),vec![t("MusicHaunted"),t("MusicTitle")]);
+        let f=|p:&(String,String),l:&[(String,String)],g,u|super::music_for(p,l,g,u,None,None);
+        assert_eq!(f(&title,&list,false,true),(vec![title.clone()],false));
+        assert_eq!(f(&map,&list,true,false),(vec![map.clone()],false));
+        assert_eq!(f(&map,&list,true,true),(list.clone(),true));
+        assert_eq!(f(&map,&[],true,true),(vec![map.clone()],false));
+        // Skull Peak's eruption: [map's, switched]; a boss's track last, also after the playlist.
+        let (jaloon,boss)=(t("MusicTribesJaloonMix"),t("MusicBossBloonarius"));
+        assert_eq!(super::music_for(&map,&list,true,false,Some(jaloon.clone()),None),(vec![map.clone(),jaloon.clone()],false));
+        assert_eq!(super::music_for(&map,&list,true,true,Some(jaloon.clone()),Some(boss.clone())),(vec![list[0].clone(),list[1].clone(),boss.clone()],true));
+        assert_eq!(super::music_for(&title,&list,false,false,Some(jaloon),Some(boss)),(vec![title],false));
     }
 }
 

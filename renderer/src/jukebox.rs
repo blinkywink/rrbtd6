@@ -27,13 +27,21 @@ fn queue_from_saved(tracks:&[Value],saved:&Value,owned:&HashSet<String>)->Vec<us
         .filter_map(|id|tracks.iter().position(|v|v["id"]==*id&&listed(v,owned))).collect();
     let mut seen=HashSet::new();ids.into_iter().filter(|i|seen.insert(*i)).collect()
 }
-/// A place's own music, played while the jukebox playlist is empty (clip id, loc key): on the
-/// menus the title theme (AudioJukeBox.GetTitleTheme: mainTitleBGM's track, else
-/// musicTrackData[0]; INFERRED mainTitleBGM is musicTrackData[0], MusicTitle, as it isn't
-/// exported), in a game its map's MapDetails.mapMusic (ui/mapset.json; InGameMusicFactory).
+/// ui/runtime/music.json (export_jukebox.py): the title theme and each boss's music.
+fn music_data(root:&Path)->Value{std::fs::read(root.join("ui/runtime/music.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
+/// BossData.musicTrack of a boss family (BossType, by its enum order), for InGameMusicFactory
+/// .AddBossTrack.
+pub(crate) fn boss_music(root:&Path,family:&str)->Option<String>{
+    const BOSS_TYPES:[&str;7]=["Bloonarius","Lych","Vortex","Dreadbloon","Phayze","Blastapopoulos","Diamondback"];
+    let i=BOSS_TYPES.iter().position(|b|*b==family)?;
+    music_data(root)["bosses"][i.to_string()].as_str().filter(|m|!m.is_empty()).map(str::to_owned)
+}
+/// A place's own music (clip id, loc key): on the menus the title theme (AudioJukeBox
+/// .GetTitleTheme: mainTitleBGM's track, else musicTrackData[0]), in a game its map's
+/// MapDetails.mapMusic (ui/mapset.json; InGameMusicFactory).
 pub(crate) fn place_music(root:&Path,map:Option<&str>)->(String,String){
     let tracks:Vec<Value>=std::fs::read(root.join("ui/runtime/jukebox.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let title=tracks.first().and_then(|t|t["id"].as_str()).unwrap_or("MusicTitle").to_owned();
+    let title=music_data(root)["title"].as_str().filter(|t|!t.is_empty()).or_else(||tracks.first().and_then(|t|t["id"].as_str())).unwrap_or("MusicTitle").to_owned();
     let id=map.and_then(|key|std::fs::read(root.join("ui/mapset.json")).ok().and_then(|b|serde_json::from_slice::<Vec<Value>>(&b).ok())
         .and_then(|rows|rows.into_iter().find(|r|r["id"].as_str().is_some_and(|id|super::map_key(id)==key)))
         .and_then(|r|r["music"].as_str().filter(|m|!m.is_empty()).map(str::to_owned))).unwrap_or(title);
@@ -63,6 +71,26 @@ fn all_tracks(root:&Path)->Option<Vec<Value>>{
     let mut tracks:Vec<_>=tracks.into_iter().filter(|t|t["jukebox"]==true).collect();
     tracks.extend(custom_tracks(root));
     Some(tracks)
+}
+/// ProfileModel.useJukeBox: the Settings screen's jukebox tick (SettingsScreen.JukeBoxCheckClicked
+/// flips it, ShowJukeBoxTick shows it); off by default (the field's default, ProfileModel's
+/// constructors don't set it). Only with it on does a game play the playlist
+/// (InGameMusicFactory: usePlayList = useJukeBox and a non-empty savedPlayList). Saved in
+/// settings.json ("use_jukebox") beside the playlist.
+static USE_JUKEBOX:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
+pub(crate) fn use_jukebox(root:&Path)->bool{
+    match USE_JUKEBOX.load(std::sync::atomic::Ordering::Relaxed){
+        0=>{let on=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+                .is_some_and(|v|v["use_jukebox"]==true);
+            USE_JUKEBOX.store(if on{2}else{1},std::sync::atomic::Ordering::Relaxed);on}
+        v=>v==2,
+    }
+}
+/// JukeBoxCheckClicked: flips useJukeBox and saves it.
+pub(crate) fn toggle_use_jukebox(root:&Path){
+    let on=!use_jukebox(root);
+    USE_JUKEBOX.store(if on{2}else{1},std::sync::atomic::Ordering::Relaxed);
+    crate::save_setting(root,"use_jukebox",serde_json::json!(on));
 }
 pub(crate) fn saved_playlist(root:&Path,owned:&HashSet<String>)->Option<Vec<(String,String)>> {
     let tracks=all_tracks(root)?;

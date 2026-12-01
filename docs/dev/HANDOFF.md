@@ -274,6 +274,10 @@ TOWERS.md has the longer per-tower notes.
   worth / the difficulty-scaled Paragon cost, and CreateTowerAt towers start at worth 0; Takedown cash x the
   round's income multiplier. Open:
   - ninja_050 / 052 / 250, glue_250, mortar_040: MOAB health (unlooked).
+    (2026-12-01) glue_250 FIXED: Bloon.Damage -> ExecuteDamageTask -> GetModifiedBloonDamage (VERIFIED-DECOMP
+    @0x180fb33b0) adds BloonModel.bonusDamagePerHit (+0xcc; AddBonusDamagePerHitToBloonModel's Mutator.Mutate
+    @0x1811cb8e0 raises it) to every Damage, so DamageOverTime ticks (and the zone-exit ticks) take it too: Glue
+    Storm's 1-damage CorrosiveDot takes 3 off the MOAB under its DamageBoost (+2). RRBTD6_NO_DOTBONUS.
     (2026-12-01) mortar_040 rt 191: shell 787 expires and its Explosion 995 (radius 20, damage 2, pierce 25) hits MOAB
     446 (centre 43.7 away) in the game, by the back circle (0, -11, r 13.18): with the MOAB's own heading (rot 90,
     moving +x) that circle is 31.6 from the blast (< 33.18). The clone's blast hits nothing: its circle_off uses the
@@ -1474,6 +1478,16 @@ TOWERS.md has the longer per-tower notes.
   isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
   it as an unarmor effect.
 
+### HERO MAPS 9 (2026-12-01, pending/hero_maps9: nine heroes, one new map each): first compare 7/9, now 8/9
+- FIXED map_bloonariusprime_dand (full Mac regression 2444 -> 2445, nothing lost), three Stomp (WindModel) rules:
+  P-WINDKIDSD: a blown copy is clamped against its own path's spawnDist, not the hit bloon's (the parent routed back
+  onto PathPrime1, copy 1446 stays on PathPrime2 at 10.99); P-WINDSPAWNONLY: IsBloonValidForPushback (VERIFIED-DECOMP
+  @0x180fb4240) makes its spawnDist and first-on-map-segment tests only on a path with a spawnDist (Black 1399 at 12.48
+  on PathPrime2 blown back at 2419); P-WINDPATHZ: MoveWithWind aims at the path point's z + 20 / 120 / 180 (paths at
+  12.3 here: 7.2916 a frame flat). RRBTD6_NO_WINDKIDSD / NO_WINDSPAWNONLY / NO_WINDPATHZ.
+- OPEN map_blons_adora rt 400 (6 bloon frames from 405): at the ability a few of Adora's bolts are a fraction off
+  ((-114.05, -114.62) game vs (-114.53, -115.31)); the Adora bolt / line lead.
+
 ### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
 - FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes
   on to the path its entry router gives it, as push_back does (Black 2336, 1.43 - 2.81 -> 121.82 at rt 3111); full Mac
@@ -1484,6 +1498,11 @@ TOWERS.md has the longer per-tower notes.
   a plain MOAB-circle aim: the point (125.26, 73.04) is 4.78 from MOAB 777's centre at 418 at 46.5 deg, neither circle
   (6.3 / -11) along the MOAB's heading (~104 deg). Next: the Wall's target at 400 (MOAB 777 then at (122.7, 65.5)) and
   how the delayed emission keeps / offsets it.
+  (later) The point is right: the Wall attack is TargetSelectedPoint with startWithClosestTrackPoint, and the game's
+  tower rotation at 400 (129.20) points at the clone's pick, PathRight segment 24 (125.98, 73.37; 129.31). No synced
+  draws at 399-402. What differs is the lob: 806 (made 418, moving from 419) heads 1.85 deg off that point, along
+  (0.6013, -0.7990) toward ~(125.26, 73.04), the clone's straight at it. Next: ArriveAtTarget's start / target for a
+  delayed (animation offset 0.3 s) emission: its Target after 18 frames, or the throw from an eject / offset point.
 - FIXED (2026-12-01, HYPOTHESIS P-JUMPCLOSEST, RRBTD6_NO_JUMPCLOSEST; full Mac regression 2436 -> 2437, nothing lost):
   map_bloonariusprime_silas exact. In the collision pass of the frame after a route jump, GetClosestTarget doesn't see the
   jumped bloon (rt 2115: shot 1363 bounces off 1346 and finds no target, Black 1355 routed at 2114 28 away). Was:

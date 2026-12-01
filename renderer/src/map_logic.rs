@@ -113,6 +113,8 @@ pub enum Action {
     AreaActive { id: i64, active: bool },
     /// SetRegenRemovableActiveAction: the RegenRemovable's isActive.
     RegenActive { id: i64, active: bool },
+    /// PlayMusicUnityAction: InGameMusicFactory.SwitchNewMusicTrack(id) (`LogicState::music`).
+    Music { id: String },
     /// A newer export's kind: does nothing, and the map still loads.
     #[serde(other)]
     Other,
@@ -145,6 +147,8 @@ pub struct LogicState {
     reversed: bool,
     /// Model parts newly hidden; the renderer takes them.
     pub hide_parts: Vec<usize>,
+    /// The music track a PlayMusicUnityAction last switched to (the renderer follows it).
+    pub music: Option<String>,
     /// Lives leaked since the last step's check (a leak happens while its bloon is borrowed).
     pub lives_lost: f64,
     /// RotateAreaAction per action id: (area, pivot, rotationPerFrame (radians), durationFrames,
@@ -195,6 +199,7 @@ impl LogicState {
             spawner: map.spawner.clone(),
             reversed,
             hide_parts: Vec::new(),
+            music: None,
             lives_lost: 0.0,
             def: def.into(),
         }
@@ -723,6 +728,7 @@ impl Game {
     fn logic_action(&mut self, action: Action) {
         match action {
             Action::Other => {}
+            Action::Music { id } => self.logic.music = Some(id),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
             Action::RegenActive { id, active } => {
                 if let Some(r) = self.logic.regen_active.iter_mut().find(|r| r.0 == id) {
@@ -1101,6 +1107,19 @@ mod tests {
         assert_eq!(g.logic.hide_parts, vec![3]);
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
         assert!(!g.sell_removeable(0), "only once");
+    }
+
+    #[test]
+    fn a_play_music_action_switches_the_map_music_when_its_event_fires() {
+        // Skull Peak: selling the volcano's removeable erupts it, and its PlayMusicUnityAction
+        // switches the music (SwitchNewMusicTrack).
+        let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![] };
+        let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Music { id: "MusicTribesJaloonMix".into() }] };
+        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
+        assert_eq!(g.logic.music, None);
+        g.cash = 10.0;
+        assert!(g.sell_removeable(0));
+        assert_eq!(g.logic.music.as_deref(), Some("MusicTribesJaloonMix"));
     }
 
     #[test]

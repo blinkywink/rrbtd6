@@ -214,6 +214,11 @@ def map_logic(by, components, nodes, parts):
         f = c["fields"]
         triggers = [t for t in (trigger(by[i]) for i in ids(f.get("triggers")) if i in by) if t]
         acts = actions(ids(f.get("actions")))
+        # PlayMusicUnityAction.PerformAction (VERIFIED-DECOMP @0x1814c2da0):
+        # InGameMusicFactory.SwitchNewMusicTrack(newMusicTrack.id) (Skull Peak's eruption).
+        for u in ids(f.get("unityActions")):
+            if u in by and short(by[u]) == "PlayMusicUnityAction" and (by[u]["fields"].get("newMusicTrack") or {}).get("music"):
+                acts.append({"kind": "Music", "id": by[u]["fields"]["newMusicTrack"]["music"]})
         if triggers and acts:
             events.append({"id": c["id"], "once": bool(f["oneTimeEvent"]), "all": bool(f["allTriggersRequired"]),
                            "active": not f["inactiveByDefault"], "triggers": triggers, "actions": acts})
@@ -362,6 +367,7 @@ def export(key, scripts):
     # A map bundle is the scene plus its .sharedAssets, whose path ids overlap the scene's; a
     # reference with file id 0 always means the scene.
     objs = {o.path_id: o for o in env.objects if not o.assets_file.name.endswith(".sharedAssets")}
+    shared = {(o.assets_file.name, o.path_id): o for o in env.objects if o.assets_file.name.endswith(".sharedAssets")}
     externals = None
     cache = {}
 
@@ -431,7 +437,14 @@ def export(key, scripts):
             if fid:
                 if externals is None:
                     externals = next(iter(objs.values())).assets_file.externals
-                return {"file": externals[fid - 1].name.rsplit("/", 1)[-1] if fid <= len(externals) else fid, "id": pid}
+                ref = {"file": externals[fid - 1].name.rsplit("/", 1)[-1] if fid <= len(externals) else fid, "id": pid}
+                # A MusicItem in the map's own shared assets: its id (the clip's name).
+                o = shared.get((ref["file"], pid))
+                if o is not None and o.type.name == "MonoBehaviour":
+                    t = o.read_typetree()
+                    if "locKey" in t and "clip" in t:
+                        ref["music"] = t["id"]
+                return ref
             o = objs.get(pid)
             if o is None:
                 return {"missing": pid}

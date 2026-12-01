@@ -624,12 +624,22 @@ def main():
                 # per vertex: rgb = the source material's _OutlineColor, a = 1 if it had an outline.
                 keywords = set(mt.get("m_ValidKeywords") or []) | set((mt.get("m_ShaderKeywords") or "").split())
                 baked = "_Outline" not in floats and col is not None
-                if "_Outline" not in floats and "BAKED_MESHES" not in keywords and em.shader_name(mat_obj, mt) == "NinjaKiwi/SimpleUnlitOutline":
-                    # No _Outline and not baked (the Trophy Store pets' materials): the outline pass's
-                    # keyword-free variant (DXBC) pushes out by 0.7 x vertex colour alpha x
-                    # _OutlineColor.a and fills with _OutlineColor.rgb; a mesh without colours
-                    # reads white there (alpha 1).
-                    baked = "vertex"
+                shader = em.shader_name(mat_obj, mt)
+                if shader is not None:
+                    # Outlines are the URP "Tower Outlines" RenderObjects feature (globalgamemanagers:
+                    # every layer, LightMode "Outline", no override material), and only
+                    # NinjaKiwi/SimpleUnlitOutline has such a pass: LitMonkey, 3DMoab, the Shader
+                    # Graphs (the "...NoOutline" materials among them) draw none, whatever _Outline
+                    # they carry. Its keyword-free variant (DXBC) pushes out by 0.7 x vertex colour
+                    # alpha x _OutlineColor.a and fills with _OutlineColor.rgb (a mesh without
+                    # colours reads white: alpha 1); the BAKED_MESHES one by the same alpha with the
+                    # vertex rgb. _Outline isn't a property of the shader (no pass reads it).
+                    if shader != "NinjaKiwi/SimpleUnlitOutline":
+                        baked = "none"
+                    elif "BAKED_MESHES" in keywords:
+                        baked = True
+                    else:
+                        baked = "vertex"
                 subs.append((np.array(sub, dtype=np.uint32).reshape(-1), em.export_texture(mat_obj), mt["m_Name"],
                              floats.get("_Outline", 0.0), [oc["r"], oc["g"], oc["b"], oc["a"]], baked, {**translated(mat_obj, mt), **em.shader_cull(mat_obj, mt)}))
             renderers.append({"tid": tid, "name": n["name"], "v": v, "n": nrm, "uv": uv, "skin": skin, "subs": subs,
@@ -671,13 +681,16 @@ def main():
             verts.append(np.c_[pos[used], r["uv"][used]].astype(np.float32))
             # Per-vertex outline [r, g, b, width]. INFERRED: a baked a = 1 means the width of the
             # monkey body materials it replaced (MonkeyDiffuse _Outline 0.97).
-            if baked == "vertex":
+            if baked == "none":
+                vout.append(np.zeros((len(used), 4), dtype=np.float32))
+                outline = 0.0
+            elif baked == "vertex":
                 a = r["col"][used, 3] if r["col"] is not None else np.ones(len(used))
                 vout.append(np.c_[np.tile(ocol[:3], (len(used), 1)), a * ocol[3]].astype(np.float32))
                 # The part's width: the widest vertex's (anim.rs reads a 0 as a baked part's).
                 outline = float(vout[-1][:, 3].max(initial=0.0))
             elif baked:
-                c = r["col"][used]
+                c = r["col"][used] if r["col"] is not None else np.ones((len(used), 4))
                 vout.append(np.c_[c[:, :3], c[:, 3] * BAKED_OUTLINE].astype(np.float32))
             else:
                 vout.append(np.tile(np.array([ocol[0], ocol[1], ocol[2], outline], dtype=np.float32), (len(used), 1)))
@@ -829,8 +842,8 @@ def main():
         for x in vout:
             f.write(x.tobytes())
     meta = {"parts": parts, "anims": anims, "vertex_count": voff, "shadow": shadow,
-            # outline.bin follows the outline pass's vertex colour rule for unbaked materials
-            # without _Outline (export_trophy_changes.export_pets re-exports pets made before).
+            # outline.bin follows the outline pass (only SimpleUnlitOutline's; its vertex colour
+            # rule), not _Outline (export_trophy_changes.export_pets re-exports pets made before).
             "vertex_outline": True,
             # attach.bin: per frame (the clips' frame order), per path, a 3 x 4 row-major f32 matrix.
             "attach": [path_of(tid) for tid in attach]}

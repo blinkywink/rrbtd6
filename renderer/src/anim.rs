@@ -7,10 +7,12 @@
 //! Shading follows the game's shaders (DXBC disassembled with d3dcompiler's
 //! D3DDisassemble): the monkey materials (`Shader Graphs/GrayscaleShader`,
 //! `NinjaKiwi/BTD6/LitMonkey`) are unlit, colour = mipmapped texture sample (saturation 1).
-//! Outlines are the URP "Tower Outlines" RenderObjects pass with
-//! `NinjaKiwi/SimpleUnlitOutline`'s Outline pass: each vertex moves in the view plane by
-//! normalize(viewNormal).xy * 0.7 * `_Outline` and is filled with `_OutlineColor`, stencil-tested
-//! so it never covers the model itself (only the silhouette shows).
+//! Outlines are the URP "Tower Outlines" RenderObjects pass (LightMode "Outline", every layer, no
+//! override material), which only `NinjaKiwi/SimpleUnlitOutline` has: each vertex moves in the
+//! view plane by normalize(viewNormal).xy * 0.7 * vertex colour alpha * `_OutlineColor.a` (white
+//! without colours; `_Outline` is read by no pass) and is filled with `_OutlineColor`, stencil-tested
+//! so it never covers the model itself (only the silhouette shows). outline.bin has each vertex's
+//! width and colour (export_animated.py).
 
 use crate::render3d::gl;
 use macroquad::models::Vertex;

@@ -354,6 +354,28 @@ def drop_vertex_frame_models(c):
     print(f"{dropped} animated models will be stored in the smaller form", flush=True)
 
 
+def drop_outline_models(c):
+    """Once, on installs from before the outline pass's rule (export_animated.py "vertex_outline"):
+    remove the animated models' meta.json, the marker the exporters check, so the model steps
+    export them again with the game's outlines (none on LitMonkey / 3DMoab / Shader Graph parts,
+    _OutlineColor.a wide on SimpleUnlitOutline ones). Maps are static."""
+    models = c.out / "models"
+    if not models.is_dir():
+        return
+    dropped = 0
+    for directory, folders, files in os.walk(models):
+        if "meta.json" in files and "outline.bin" in files:
+            meta = Path(directory) / "meta.json"
+            try:
+                fresh = json.loads(meta.read_text(encoding="utf-8")).get("vertex_outline")
+            except (OSError, ValueError, AttributeError):
+                fresh = False
+            if not fresh:
+                meta.unlink(missing_ok=True)
+                dropped += 1
+    print(f"{dropped} animated models will be exported again with the game's outlines", flush=True)
+
+
 def tower_models(c):
     # Load shared Unity bundles once per bounded group, rather than once per model.
     jobs = [[str(c.out / "models/DartMonkey"), "asset_references_assets_all",
@@ -926,7 +948,7 @@ STEP_VERSIONS["game_data"] = 16  # 16: the embedded map with its mechanics (map_
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
-STEP_VERSIONS["audio"] = 5  # 5: the UI scenes' UIPlayerLevelUp
+STEP_VERSIONS["audio"] = 6  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/music.json (title theme, bosses' music)
 STEP_VERSIONS["dedupe"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
@@ -935,10 +957,17 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 # map_mechanics 4: part ids, animators, clips, the spawner and logic in map.json; more triggers.
 # map_mechanics 5: area "buffs" in map.json, SetAreaActiveAction (AreaActive) and ToggleSplitterAction.
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
-STEP_VERSIONS["map_mechanics"] = 6
+# map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
+STEP_VERSIONS["map_mechanics"] = 7
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 STEP_VERSIONS["frontend"] = 19  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json). 19: pets' outlines (outline.bin by the outline pass's vertex colour rule) and their own particle systems (effects/pet_<display>).
+# Outlines as the game draws them (export_animated.py: only NinjaKiwi/SimpleUnlitOutline has an
+# Outline pass; its width is vertex alpha x _OutlineColor.a, not _Outline): tower_models 3 drops
+# every animated model exported before (drop_outline_models) and the steps that make them run again.
+for _step in ("tower_models", "extended_towers", "bloon_models", "frontend", "startup", "home", "menu_additions",
+              "pending_models", "anim_states"):
+    STEP_VERSIONS[_step] += 1
 STEP_VERSIONS["gpu_assets"] = 11  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
 
@@ -1082,6 +1111,8 @@ def main():
                 continue
             if name == "tower_models" and not args.only and state["done"].get(name, 2) < 2:
                 drop_vertex_frame_models(c)
+            if name == "tower_models" and not args.only and state["done"].get(name, 3) < 3:
+                drop_outline_models(c)
             if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
                 drop_map_models(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:

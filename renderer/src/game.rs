@@ -7110,6 +7110,11 @@ macro_rules! collide_pass {
                             let k0 = $s.bloons[k].dist;
                             $s.push_back(k, back);
                             let kr = $s.defs[$s.bloons[k].kind].radius;
+                            // HYPOTHESIS P-WINDKIDSD: a copy is clamped against its own path's spawnDist,
+                            // not the hit bloon's (recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt
+                            // 2416: the Stomp sends Black 1307 back onto PathPrime1, its copy 1446 stays on
+                            // PathPrime2 at 10.99, no spawn there). RRBTD6_NO_WINDKIDSD.
+                            let sd = if env_flag!("RRBTD6_NO_WINDKIDSD") { sd } else { $s.track_ends.get($s.bloons[k].path as usize).and_then(|e| e.0) };
                             let now_t = $s.sim_elapsed * 4 + $s.phase as u64;
                             let b = &mut $s.bloons[k];
                             if b.wind.is_none() {
@@ -14571,6 +14576,10 @@ impl Game {
             let d = &self.defs[b.kind];
             let to = self.tracks[b.path as usize].bloon_pos(b.dist);
             let tz = if d.tags.iter().any(|t| t == "Boss") { 180.0 } else if d.is_moab { 120.0 } else { 20.0 };
+            // HYPOTHESIS P-WINDPATHZ: on top of the path point's own z (Bloonarius Prime's paths at 12.3:
+            // recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt 2418, blown bloons go 7.2916 a frame
+            // flat, no height to make up). RRBTD6_NO_WINDPATHZ.
+            let tz = if env_flag!("RRBTD6_NO_WINDPATHZ") { tz } else { tz + self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(0.0, |qz| qz[((b.dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]) };
             let z = if b.height > 0.0 { b.height } else { tz };
             let (dx, dy, dz) = (to[0] - b.pos[0], to[1] - b.pos[1], tz - z);
             let l = (dx * dx + dy * dy + dz * dz).sqrt();
@@ -28664,6 +28673,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let to = self.tracks[b.path as usize].bloon_pos(b.dist);
             let d = &self.defs[b.kind];
             let tz = if d.tags.iter().any(|t| t == "Boss") { 180.0 } else if d.is_moab { 120.0 } else { 20.0 };
+            // HYPOTHESIS P-WINDPATHZ: on top of the path point's own z (Bloonarius Prime's paths at 12.3:
+            // recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt 2418, blown bloons go 7.2916 a frame
+            // flat, no height to make up). RRBTD6_NO_WINDPATHZ.
+            let tz = if env_flag!("RRBTD6_NO_WINDPATHZ") { tz } else { tz + self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(0.0, |qz| qz[((b.dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]) };
             let z = if b.height > 0.0 { b.height } else { tz };
             let (dx, dy, dz) = (to[0] - b.pos[0], to[1] - b.pos[1], tz - z);
             if dx * dx + dy * dy + dz * dz <= 110.25 {
@@ -28711,6 +28724,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // 443 goes 0.945 a frame across where its fellow Ceramics go 2.604).
             let d = &self.defs[b.kind];
             let tz = if d.tags.iter().any(|t| t == "Boss") { 180.0 } else if d.is_moab { 120.0 } else { 20.0 };
+            // HYPOTHESIS P-WINDPATHZ: on top of the path point's own z (Bloonarius Prime's paths at 12.3:
+            // recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt 2418, blown bloons go 7.2916 a frame
+            // flat, no height to make up). RRBTD6_NO_WINDPATHZ.
+            let tz = if env_flag!("RRBTD6_NO_WINDPATHZ") { tz } else { tz + self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(0.0, |qz| qz[((b.dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]) };
             let z = if b.height > 0.0 { b.height } else { tz };
             let (dx, dy, dz) = (to[0] - b.pos[0], to[1] - b.pos[1], tz - z);
             let lim = sf * 3.0;
@@ -29803,6 +29820,11 @@ impl Game {
         let pi = b.path as usize;
         let first = self.track_segs.get(pi).and_then(|sg| sg.iter().position(|&q| on_map(q, 0.0))).and_then(|k| self.seg_span(pi, k)).map(|x| x.0);
         let entering = first.is_some_and(|f| vd < f + 10.0);
+        // HYPOTHESIS P-WINDSPAWNONLY: IsBloonValidForPushback (VERIFIED-DECOMP @0x180fb4240) makes both
+        // the spawnDist and the first-on-map-segment tests only on a path with a spawnDist; a path
+        // bloons only reach from another (Bloonarius Prime's PathPrime2) has neither (recording
+        // hero_maps9/map_bloonariusprime_dand_l10_r40 rt 2419: Black 1399 at 12.48 blown back). RRBTD6_NO_WINDSPAWNONLY.
+        let entering = entering && (env_flag!("RRBTD6_NO_WINDSPAWNONLY") || self.track_ends.get(pi).and_then(|e| e.0).is_some());
         // (isDestroyed: a bloon this hit popped outright is still listed here at 0 hp.)
         // (MoveWithWind.Attatched / OnDestroy (VERIFIED-DISASM @0xffec70 / @0xffee80) keep
         // offTrackCount: a carried bloon, even one blown back earlier this frame, isn't
@@ -33956,6 +33978,8 @@ impl Game {
                 continue;
             }
             let dmg = dot_damage(damage, &mods, &self.defs[self.bloons[i].kind].tags);
+            // (GetModifiedBloonDamage's bonusDamagePerHit as for the ticks: RRBTD6_NO_DOTBONUS.)
+            let dmg = dmg + if env_flag!("RRBTD6_NO_DOTBONUS") { 0.0 } else { self.bloons[i].bonus_damage() };
             let tally0 = self.damage_tally;
             self.distribute = distribute;
             self.hit_cash = self.hit_cash_for(owner);
@@ -34394,7 +34418,13 @@ impl Game {
             self.distribute = distribute;
             self.hit_cash = self.hit_cash_for(owner);
             self.hit_tower = Some(owner);
-            let n = self.damage(i, damage.round() as i32, &mut kids);
+            // Bloon.Damage -> ExecuteDamageTask -> GetModifiedBloonDamage (VERIFIED-DECOMP @0x180fb33b0):
+            // amount + BloonModel.bonusDamagePerHit (+0xcc, AddBonusDamagePerHitToBloonModel's mutator,
+            // `bonus_damage`) for every source, DamageOverTime's ticks too: recording glue_250 rt 200,
+            // Glue Storm's 1-damage CorrosiveDot takes 3 off a MOAB under its DamageBoost (+2).
+            // RRBTD6_NO_DOTBONUS.
+            let bonus = if env_flag!("RRBTD6_NO_DOTBONUS") { 0.0 } else { self.bloons[i].bonus_damage() };
+            let n = self.damage(i, (damage + bonus).round() as i32, &mut kids);
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
             (self.pop_after_move, self.distribute) = (false, (true, false));

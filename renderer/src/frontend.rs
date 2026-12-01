@@ -2024,6 +2024,10 @@ impl Hud {
                 if m_click(fe.settings.as_ref(),&format!("{SETTINGS}/Panel/MainPanel/MainSettings/Jukebox/JukeboxButton")){
                     next=Some(Screen::Menu(MenuPage::Jukebox));
                 }
+                // The jukebox tick (useJukeBox): JukeBoxCheckClicked / ShowJukeBoxTick.
+                if m_click(fe.settings.as_ref(),&format!("{SETTINGS}/Panel/MainPanel/MainSettings/Jukebox/EnableCheck")){jukebox::toggle_use_jukebox(&fe.root);}
+                let on=jukebox::use_jukebox(&fe.root);
+                if let Some(m)=fe.settings.as_mut(){m.set_active(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/Jukebox/EnableCheck/Tick"),on);}
                 if let Some(m) = fe.settings.as_mut() {
                     // Sliders: press on one and drag (UnityEngine.UI.Slider, left to right).
                     let (mx, _) = mouse_position();
