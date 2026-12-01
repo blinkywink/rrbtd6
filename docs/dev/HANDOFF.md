@@ -512,6 +512,10 @@ TOWERS.md has the longer per-tower notes.
   13, erosion 1509 -> 413; hero_levels 264 -> 268, hero_maps2 54 -> 56, hero_new 2 -> 3, mk_hero 47 -> 48, no
   losses. (Whether it is First or the tower's selected mode is untested: every recording keeps First.)
   RRBTD6_NO_HAUNTFIRST.
+- FIXED 0.746 (P-SPIRITLEAD, RRBTD6_NO_SPIRITLEAD): the Spirit's First is the frame-start path leader when
+  IsBloonValid passes it, else the segment brackets (distanceUntilLeak order, a segment's bloons in list order).
+  +6: map_coveredgarden / chutes / erosion _corvus_l10_r40, corvus_l03_mk, corvus_l14_r60, corvus_l15_r60; no
+  losses. (The earlier "bracket First" try had no leader step.) Was:
 - OPEN map_coveredgarden_corvus rt 3462 (13 bloon frames from 3482) and likely map_chutes_corvus rt 2502: the Spirit's
   new target (SM last field) is Green 2032 at x 142.4, on a row of Greens heading off the map's right edge (x 150);
   the clone's spirit_target takes the Green ~3 ahead of it (clone id 960; on the map, 2.3 from the Spirit at

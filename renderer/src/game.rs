@@ -12376,6 +12376,18 @@ impl Game {
         let camo = self.tier(t).and_then(|tr| tr.attacks.first()).is_some_and(|a| a.camo) || self.buffs.get(t).is_some_and(|b| b.camo);
         let ok = |g: &Self, b: &Bloon| b.hp > 0 && (camo || !b.camo(&g.defs[b.kind])) && on_map(b.pos, 0.0) && !g.bloon_nontarget(b);
         let from = self.towers[parent].pos;
+        // HYPOTHESIS P-SPIRITLEAD: SpiritTowerMovement.GetTarget (@0x180d964c0) is BloonManager.GetTarget First with
+        // the Spirit's BloonFilter (IsBloonValid @0x180d96e00): Targetting.GetGlobalBest's leader (Path.bestFirst,
+        // the frame-start leader) when the filter passes it, else the brackets (segments by distanceUntilLeak, a
+        // segment's bloons in Path.bloonsList order) (recording map_coveredgarden_corvus rt 3462: the leader off the
+        // map, then the Green listed first on its segment, not the Blue 4 ahead). RRBTD6_NO_SPIRITLEAD.
+        if self.towers[parent].target == TargetMode::First && !env_flag!("RRBTD6_NO_SPIRITLEAD") {
+            let lead = self.bloons.iter().filter(|b| !b.off_track()).max_by(|x, y| x.prev_dist.total_cmp(&y.prev_dist).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
+            if let Some(b) = lead.filter(|b| ok(self, b)) {
+                return Some(b.id);
+            }
+            return self.typed_target_from_ex(from, 99999.0, TargetMode::First, &ok, true, false);
+        }
         match self.towers[parent].target {
             TargetMode::First => self.first_target_from(from, 99999.0, &ok),
             m => self.typed_target_from_ex(from, 99999.0, m, &ok, false, false),
