@@ -3679,6 +3679,10 @@ seek / closest, which skip carried bloons anyway.)
   (W -68.33 at 636 ... -30.33 at 712). So the cached First isn't the clone's leader there, or the base runs where
   pops this frame don't count yet. Next: find where in Simulation.Simulate PathManager.Process and the towers'
   Process run (which side of the bloons' moves and the collisions), and which bloon Path.Process files as First.
+  (later) Simulation.Simulate (@0x180b4e390) runs RootObject.ProcessRootObject over the process list in order, then
+  UpdateStagedCash: so PathManager.Process runs where the Map's root object sits in that list (likely first, before
+  the bloons move), and the base in Churchill's tower Process (after older bloons' moves, before newer projectiles'
+  collisions). Check the Map's place and whether PathManager.Process is called from Map.Process.
 - FIXED 0.725 (P-TAKEDOWNWORTH, RRBTD6_NO_TAKEDOWNWORTH) mk_ab/monkeybuccaneer_040_ab_mk (cash 381 vs 762 at rt 404,
   Standard): MoabTakedownModel.increaseMoabBloonWorth is false on some models (the 0-4-0's), true on others (0-5-0); the
   exporter now carries it as takedown.increase and the hook pays cash x mult + add only with it (and not in CHIMPS).
