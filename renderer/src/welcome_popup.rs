@@ -49,9 +49,7 @@ const PAGES: [(&str, &str, &str); 4] = [
 hero and Trophy Store item is already yours.",
      "Next"),
     ("What's different",
-     "Games play exactly as in BTD6. You earn Monkey Money from maps and XP and Knowledge points by \
-ranking up, as in BTD6, and spend them on Powers and Monkey Knowledge. Mods can change \
-single-player games, but never co-op rooms or events.",
+     "Games play exactly as in BTD6.",
      "Next"),
     ("Choose how you play",
      "Skip the grind, or turn these off to earn everything yourself. You can change them any time: \
@@ -63,11 +61,18 @@ Mods (home screen) > RustTD6 Utility.",
 const ART: [&[(&str, [f32; 4])]; 4] = [
     &[],
     &[("TutorialMonkey02", [340.0, 0.0, 600.0, 848.0])],
-    &[("MonkeyMoneyShop", [340.0, 290.0, 300.0, 300.0]),
-      ("KnowledgePointShop", [340.0, -10.0, 280.0, 280.0]),
-      ("MainMenuUiAtlas/CreateChallengeIcon", [340.0, -300.0, 260.0, 260.0])],
+    &[],
     &[],
 ];
+/// "What's different": one row each, its picture beside one line.
+const DIFFERENCES: [(&str, &str); 3] = [
+    ("MonkeyMoneyShop", "Win maps for Monkey Money and spend it on Powers and Monkey Knowledge."),
+    ("KnowledgePointShop", "Rank up for XP and Knowledge points, as in BTD6."),
+    ("MainMenuUiAtlas/CreateChallengeIcon", "Mods can change single-player games, never co-op rooms or events."),
+];
+/// The welcome card's banner: the game's own splash art.
+const SPLASH: &str = "MenuChrome/BTD6_SplashScreen_1920x1080";
+
 /// The switches the last page offers (RustTD6 Utility keys), all on at first.
 pub const CHOICES: [(&str, &str); 3] = [
     ("all_knowledge", "All Monkey Knowledge"),
@@ -234,19 +239,41 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
     let (_, words, _) = PAGES[page];
     let mut out = Vec::new();
     if page == 0 {
-        // The question, the name field (LinkAccountUI's input box) and a hint under it.
-        let mut t = text(body, "Text", words, 2, 60.0, 40.0, true);
-        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -70.0), vec2(ROW_W, 260.0));
+        // The game's splash art as a banner, the question, the name field (LinkAccountUI's
+        // input box) and a hint (only for a bad name) under it.
+        let mut banner = picture("Splash", SPLASH);
+        place(&mut banner, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -10.0), vec2(1300.0, 731.0));
+        out.push(banner);
+        let mut t = text(body, "Text", words, 2, 64.0, 44.0, true);
+        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -752.0), vec2(ROW_W, 110.0));
         out.push(t);
         let mut f = field.clone();
         f.name = "NameBox".into();
         f.active = true;
-        place(&mut f, vec2(0.5, 0.5), vec2(0.5, 0.5), vec2(0.0, -20.0), vec2(1500.0, 190.0));
+        place(&mut f, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -872.0), vec2(1300.0, 170.0));
         f.button = true;
         out.push(f);
-        let mut hint = text(body, "Hint", "", 2, 48.0, 34.0, true);
-        place(&mut hint, vec2(0.5, 0.5), vec2(0.5, 0.5), vec2(0.0, -250.0), vec2(ROW_W, 120.0));
+        let mut hint = text(body, "Hint", "", 2, 46.0, 34.0, true);
+        place(&mut hint, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -1045.0), vec2(ROW_W, 55.0));
         out.push(hint);
+        return out;
+    }
+    if page == 2 {
+        // A headline, then a row per difference: its picture beside one line.
+        let mut t = text(body, "Text", words, 2, 72.0, 48.0, true);
+        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -60.0), vec2(ROW_W, 150.0));
+        out.push(t);
+        for (i, (sprite, line)) in DIFFERENCES.iter().enumerate() {
+            let mut row = panel(&format!("Diff{i}"), vec2(ROW_W, 230.0), Color::new(0.0, 0.0, 0.0, 0.16), "SmallSquareWhiteRound");
+            place(&mut row, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -250.0 - 270.0 * i as f32), vec2(ROW_W, 230.0));
+            let mut icon = picture("Icon", sprite);
+            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(140.0, 0.0), vec2(190.0, 190.0));
+            row.children.push(icon);
+            let mut l = text(body, "Line", line, 1, 60.0, 40.0, true);
+            place(&mut l, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(280.0, 0.0), vec2(ROW_W - 330.0, 210.0));
+            row.children.push(l);
+            out.push(row);
+        }
         return out;
     }
     for (i, (sprite, [x, y, w, h])) in ART[page].iter().enumerate() {
@@ -314,7 +341,8 @@ impl WelcomePopup {
             if let Some(layout) = n.find_mut(LAYOUT) {
                 let mut card = Node::from_json(&serde_json::json!({"name":"Card","active":false}));
                 card.rt.size = vec2(WELCOME_W, CARD_H);
-                let mut inset = panel("Panel", vec2(PANEL_W, PANEL_H), WHITE, "BlueInsertPanelRound");
+                // (One colour: the card sits on the popup's own panel, no darker inset.)
+                let mut inset = panel("Panel", vec2(PANEL_W, PANEL_H), Color::new(1.0, 1.0, 1.0, 0.0), "BlueInsertPanelRound");
                 place(&mut inset, vec2(0.5, 1.0), vec2(0.5, 1.0), Vec2::ZERO, vec2(PANEL_W, PANEL_H));
                 card.children.push(inset);
                 for (next, name, x) in [(false, "ArrowPrev", -ARROW_X), (true, "ArrowNext", ARROW_X)] {
@@ -673,7 +701,9 @@ mod tests {
             }
             assert_eq!(n.find(SWITCHES).is_some(), page == last);
             assert_eq!(n.find(NAME_BOX).is_some(), page == 0);
-            assert_eq!(n.find(&format!("{PANEL}/Art0")).is_some(), page == 1 || page == 2);
+            assert_eq!(n.find(&format!("{PANEL}/Art0")).is_some(), page == 1);
+            assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 2);
+            assert_eq!(n.find(&format!("{PANEL}/Splash")).is_some(), page == 0);
             assert_eq!(n.find(&format!("{LAYOUT}/Banner/Title")).unwrap().txt.as_ref().unwrap().text, PAGES[page].0);
             // The welcome uses the card, not the note's Body, and no Back button.
             assert!(n.find(CARD).unwrap().active && !n.find(&format!("{LAYOUT}/Body")).unwrap().active);
@@ -705,7 +735,7 @@ mod tests {
         w.go(0);
         let n = w.node.as_ref().unwrap();
         let panel_rect = Rect::new(0.0, 0.0, PANEL_W, PANEL_H);
-        let parts: Vec<Rect> = ["Text", "NameBox", "Hint"].iter().map(|p| local_rect(n.find(&format!("{PANEL}/{p}")).unwrap(), panel_rect.size())).collect();
+        let parts: Vec<Rect> = ["Splash", "Text", "NameBox", "Hint"].iter().map(|p| local_rect(n.find(&format!("{PANEL}/{p}")).unwrap(), panel_rect.size())).collect();
         for (a, pa) in parts.iter().enumerate() {
             assert!(inside(*pa, panel_rect), "{a}");
             for pb in &parts[a + 1..] {
@@ -757,6 +787,16 @@ mod tests {
             for (i, _) in ART[page].iter().enumerate() {
                 let art = local_rect(n.find(&format!("{PANEL}/Art{i}")).unwrap(), panel_rect.size());
                 assert!(inside(art, panel_rect) && !overlaps(art, text), "page {page} art {i}");
+            }
+            let mut rows: Vec<Rect> = vec![text];
+            for (i, _) in DIFFERENCES.iter().enumerate().filter(|_| page == 2) {
+                let row = n.find(&format!("{PANEL}/Diff{i}")).unwrap();
+                let r = local_rect(row, panel_rect.size());
+                assert!(inside(r, panel_rect) && rows.iter().all(|o| !overlaps(*o, r)), "diff {i}");
+                rows.push(r);
+                let icon = local_rect(row.find("Icon").unwrap(), r.size());
+                let line = local_rect(row.find("Line").unwrap(), r.size());
+                assert!(!overlaps(icon, line), "diff {i}");
             }
         }
         // The arrows sit beside the card, inside the popup; the pips under it.
