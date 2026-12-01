@@ -1198,6 +1198,13 @@ TOWERS.md has the longer per-tower notes.
   frame and the body weapon ready a round-clock frame later: no change to the hits.
 
 ### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
+- (2026-11-30, after P-SPIRITLEAD: bloons 1240 -> 686, first position diff now rt 2792) Round 2792 ends that frame
+  ("X 2792 460") and the round change doubles the frame: the clone's Spirit steps twice at rt 2792 (DBGSPIRIT
+  now 2793 / 2794: (-21.863, 98.423) then (-22.108, 98.643)). The game's body 484 is P (-22.1, 98.6) at rt 2792,
+  the second-step spot (SyncProjectileMovementToTower, TruncateVector3), then "X destroy 484 2792" (gone at the
+  round end, pierce 4). The clone has no projectile there in that frame. Check which of the doubled frame's two
+  dumps the harness compares, where the clone's body is in each, and whether the round end destroys the body
+  (the game does, the clone?). Same doubled-frame family as corvus_l01 (the level-up at 1203).
 - The Spirit's path matches to 2223 (clone DBGSPIRIT now = block + 2). Its body's hits match too (pierce
   spent on Red 907 2210-2220, refreshed at 2221). At the search of block 2223 the clone takes
   Bloon(125) = Green 950 again (at the top, y ~115.5 before its move, 116.4 after) and steps (-0.31,
