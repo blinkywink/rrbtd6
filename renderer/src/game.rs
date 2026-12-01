@@ -4907,6 +4907,8 @@ pub struct Game {
     /// @0xf8b930: not disablePathTargeting at the segment's centre). Without the imported flags
     /// (other maps) the old stand-in: the segment's point is on the map.
     track_seg_ok: Shared<Vec<Vec<bool>>>,
+    /// Every map path's segment points and targetable flags, inactive and hidden ones too (P-BURIALALL).
+    all_segs: Shared<Vec<(Vec<[f32; 2]>, Vec<bool>)>>,
     /// Each segment's invulnerable flags (`Game::path_seg_inv`): with cantTargetMoab a bloon-
     /// invulnerable segment isn't listed either (Path.IsSegmentInRange).
     track_seg_inv: Shared<Vec<Vec<u8>>>,
@@ -7659,6 +7661,7 @@ impl Game {
         // and the spawn paths: no entry splitter, not the boss path (STAND-IN P-BOSSPATH: by
         // name).
         let mut tracks: Vec<crate::data::MapPath> = d.map.paths.iter().filter(|p| p.active && p.points.len() > 1).cloned().collect();
+        let all_segs: Vec<(Vec<[f32; 2]>, Vec<bool>)> = d.map.paths.iter().filter(|p| p.points.len() > 1).map(|p| (Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick).segments(), Game::path_seg_ok(p))).collect();
         // PreGamePrep.OnMatchReady (VERIFIED-DECOMP @0x180e75480): Map.GetTrackEndPoints(distance,
         // true, true) (VERIFIED-DECOMP @0x180f5b100) walks every path, inactive ones too, but a
         // hidden inactive one, "PathBoss" and one with an exit router (recording
@@ -8071,6 +8074,7 @@ impl Game {
             track_rot: tracks.iter().map(|p| p.quick_rot.clone()).collect(),
             track_qz: tracks.iter().map(|p| p.quick_z.clone()).collect(),
             track_seg_ok: tracks.iter().map(Game::path_seg_ok).collect(),
+            all_segs: all_segs.into(),
             track_seg_inv: tracks.iter().map(Game::path_seg_invs).collect(),
             tracks: tracks.iter().map(|p| Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick)).collect(),
             track_exit: track_exit.into(),
@@ -17499,10 +17503,15 @@ impl Game {
             let p = self.towers[t].pos;
             let step = (fb.spacing % 7).dmax(1) as usize;
             let mut found: Vec<[f32; 2]> = Vec::new();
-            for (pi, segs) in self.track_segs.iter().enumerate() {
+            // HYPOTHESIS P-BURIALALL: GeneratePositions walks every map path, inactive and hidden ones too
+            // (recording map_bloonariusprime_silas_l10_r40: Ice Walls on PathPrime2 (43.97, 95.03) and PathBoss,
+            // both inactive). RRBTD6_NO_BURIALALL.
+            let all = !env_flag!("RRBTD6_NO_BURIALALL");
+            let lists: Vec<(Vec<[f32; 2]>, Vec<bool>)> = if all { self.all_segs.to_vec() } else { self.track_segs.iter().cloned().zip(self.track_seg_ok.iter().cloned()).collect() };
+            for (segs, oks) in lists.iter() {
                 let mut k = 0;
                 while k < segs.len() {
-                    let ok = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false);
+                    let ok = oks.get(k).copied().unwrap_or(false);
                     if ok && on_map(segs[k], 0.0) {
                         found.push(segs[k]);
                     }

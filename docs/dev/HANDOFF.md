@@ -1345,6 +1345,12 @@ TOWERS.md has the longer per-tower notes.
   projectile every 4 frames (495, 510, 525, ... 615 at 462: (21.46, -62.29), (22.82, -61.81), (-17.59, -66.07), ...
   (43.97, -95.03)), apparently at chosen bloons (no synced draws in 401-466); the clone's tenth goes to (-37.91,
   -21.45). Next: which attack places them and its target pick at 462.
+  (later) PARTLY FIXED (HYPOTHESIS P-BURIALALL, RRBTD6_NO_BURIALALL): they are Frozen Burial's Ice Walls, and
+  GeneratePositions walks every map path, inactive and hidden ones too (615 is on inactive PathPrime2, 495 on PathBoss);
+  first bloon diff 465 -> 2119, weapons same; full Mac regression unchanged (2371), no losses. Now rt 2119: Black 1355
+  routes from PathStandard onto PathPrime2 at 2114 (181.84 -> 0.29 at (45.92, -101.57)); the clone's Silas Rime slow
+  lands on it a frame early (clone 2119, game 2120): the collision grid's filing of a bloon the frame after a route
+  jump (the `jumped` rule).
 
 ### HERO MAPS 4 (2026-12-01, pending/hero_maps4: Corvus / Psi / Rosalia, 3 more maps each): first compare 4/9
 - OPEN map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
