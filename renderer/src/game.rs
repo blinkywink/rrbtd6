@@ -27402,6 +27402,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     }
                                 }
                                 // projectileAtEnd through emissionAtEnd, at the line's end, along the tower.
+                                let mut end_range: Option<(usize, usize)> = None;
                                 if let Some(ep) = emission.line_end.clone() {
                                     let mut single = emission.clone();
                                     single.kind = "Single".into();
@@ -27419,10 +27420,24 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         pr.prev = end;
                                         pr.vel = [0.0, 0.0];
                                     }
+                                    end_range = Some((s0, self.projectiles.len()));
                                 }
+                                let line_uids = uids.clone();
                                 self.instant_hits.extend(uids);
                                 if self.in_step {
                                     self.instant_pass();
+                                }
+                                // HYPOTHESIS P-ATENDPIERCE: the projectile at the line's end takes the pierce the line's
+                                // own hits spent (recording dartling_400_400_mk rt 52: ray 639 hits MOAB 592 (50 -> 49) and
+                                // its end projectile 648 starts at 49; 667, from a ray that hit nothing, at 50). RRBTD6_NO_ATENDPIERCE.
+                                if let Some((a, b)) = end_range.filter(|_| !env_flag!("RRBTD6_NO_ATENDPIERCE")) {
+                                    let spent: f32 = line_uids.iter().filter_map(|u| self.projectiles.iter().find(|q| q.uid == *u)).map(|q| q.spec.pierce - q.pierce).fold(0.0, f32::max);
+                                    let ends: Vec<u64> = self.projectiles.get(a..b.min(self.projectiles.len())).map(|s| s.iter().map(|q| q.uid).collect()).unwrap_or_default();
+                                    if spent > 0.0 {
+                                        for q in self.projectiles.iter_mut().filter(|q| ends.contains(&q.uid)) {
+                                            q.pierce -= spent;
+                                        }
+                                    }
                                 }
                             } else if emission.kind == "Line" {
                                 let (ls, lc) = dir.dsin_cos();

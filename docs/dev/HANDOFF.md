@@ -3726,7 +3726,12 @@ seek / closest, which skip carried bloons anyway.)
   paragon's CashPerTowerInRange (base 240, extraCashPerTier for BananaFarm / DruidParagonTree) counts its trees, but the
   clone's trees are sub-towers under the parent's def ("Druid"); they now match by the sub-tower's TowerModel.baseId
   (sub.spec.id). Five tier-0 trees x 20 = 100. +1, no losses.
-- OPEN mk_up/dartling_400_400_mk (state, pierce 49 vs 50 at rt 52): Ray of Doom's ProjectileAtEnd (pierce 50, 4 frames,
+- DONE (2026-12-01, P-ATENDPIERCE, RRBTD6_NO_ATENDPIERCE): the line's end projectile takes the pierce the line's own
+  hits spent (ray 639 hits MOAB 592, 50 -> 49, and its end projectile 648 starts at 49; 667, from a ray that hit
+  nothing, at 50); the clone takes it off after the line's instant pass. dartling_400_400_mk MATCH; full Mac
+  regression 2343 -> 2344. NOTE: combo_alch_*_dart give different results run to run with the same build (6 or 12
+  position frames, sometimes MATCH): something in the clone is nondeterministic there (hash order?).
+- (was) OPEN mk_up/dartling_400_400_mk (state, pierce 49 vs 50 at rt 52): Ray of Doom's ProjectileAtEnd (pierce 50, 4 frames,
   remade every ~11 frames at the ray's end). Tower 1's 648 (PO in the rt-51 block) shows pierce 49 on its FIRST P line
   (rt 52, written before that frame's hits), with no H line before it; its first H (rt 52, Moab 592 166 -> 153) leaves
   48. Tower 2's 658 / 667 start at 50, as did tower 1's earlier 609 (P 50, H -> 49 at rt 40). The clone's starts at 50
