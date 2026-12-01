@@ -184,11 +184,13 @@ fn scroll_limit(tree: &Node, viewport: &str, content: &str, scale: f32) -> f32 {
 }
 
 const ADV_SECTIONS: [&str;3] = ["Default","Graphics","UI"];
+/// The open dropdown row's list, the last of the Advanced rows' content.
+const ADV_LIST: &str = "DropdownList";
 
 fn advanced_row_section(name:&str)->usize{
     match name.strip_prefix("Ours").and_then(|v|v.parse::<usize>().ok()){
-        // (FPS Limit .. Full Resolution Textures, Fullscreen, Window Size, Limit FPS In Background.)
-        Some(1..=6 | 11 | 14 | 15)=>1,
+        // (FPS Limit .. Anti-aliasing, Fullscreen, Window Size, Limit FPS In Background.)
+        Some(1..=5 | 10 | 13 | 14)=>1,
         Some(_)=>2,
         None=>0,
     }
@@ -207,6 +209,36 @@ fn advanced_sections(tree:&mut Node,expanded:[bool;3]){
     }
 }
 
+/// The open dropdown row's list (or none): its options from the template item, the selected one
+/// marked, shrunk or grown to them, placed under its dropdown (TMP_Dropdown.Show), or above it
+/// when it would leave the rows' view. It is clipped by the view like the rows.
+fn advanced_dropdown_list(tree:&mut Node,rows:&[crate::advanced::Row],open:Option<usize>){
+    let open=open.and_then(|i|match rows.get(i){Some(crate::advanced::Row::Dropdown(_,k,o,_))=>Some((i,*k,o)),_=>None});
+    let dd=open.and_then(|(i,..)|tree.find(&format!("{ACC_CONTENT}/Ours{i}/ToggleGroup/Dropdown")).map(|n|(n.unclipped_screen,n.rt.size.x)));
+    let content=tree.find(ACC_CONTENT).map(|n|n.unclipped_screen);
+    let view=tree.rect(ACC_VIEW);
+    let Some(list)=tree.find_mut(&format!("{ACC_CONTENT}/{ADV_LIST}")) else{return};
+    list.active=false;
+    let (Some((_,k,options)),Some((ds,dw)),Some(cs))=(open,dd,content) else{return};
+    if ds.w<=0.0{return;}
+    let Some(group)=list.find_mut("Viewport/Content") else{return};
+    let Some(item)=group.children.first().cloned() else{return};
+    let h=item.rt.size.y.max(1.0);
+    group.rt.size.y=h*options.len() as f32;
+    group.children=options.iter().enumerate().map(|(j,label)|{
+        let mut row=item.clone();row.name=format!("Option{j}");row.active=true;
+        row.rt.pos.y=-(j as f32)*h;row.set_text("Item Label",label);
+        row.set_active("Item Selected",j==k);row
+    }).collect();
+    list.rt.size=vec2(dw,h*options.len() as f32);
+    // Screen px per canvas unit, from the dropdown's own width.
+    let u=ds.w/dw.max(1.0);
+    let lh=list.rt.size.y*u;
+    let top=if view.is_none_or(|v|ds.bottom()+lh<=v.bottom()){ds.bottom()}else{ds.y-lh};
+    list.rt.pos=vec2((ds.x-cs.x)/u,-(top-cs.y)/u);
+    list.active=true;
+}
+
 fn advanced_toggle(tree:&mut Node,path:&str,on:bool){
     // ToggleOn/ToggleOff endpoints from the original Toggle controller.
     if let Some(bg)=tree.find_mut(&format!("{path}/Bg")).and_then(|n|n.img.as_mut()){
@@ -216,8 +248,81 @@ fn advanced_toggle(tree:&mut Node,path:&str,on:bool){
         knob.rt.pos.x=if on{80.0}else{-80.0};
         if let Some(img)=knob.img.as_mut(){img.color=WHITE;}
     }
+    // Every row's title is white, on or off (the original dims an off toggle's label to
+    // (205,152,97); DEVIATIONS.md): the switch alone shows the state.
     if let Some(label)=tree.find_mut(&format!("{path}/TxtOn")).and_then(|n|n.txt.as_mut()){
-        label.color=if on{WHITE}else{Color::from_rgba(205,152,97,255)};
+        label.color=WHITE;
+    }
+}
+
+/// Advanced rows' common layout (not the original's; DEVIATIONS.md): the title left-aligned at
+/// ADV_LEFT on a 220-unit line at the row's top, its description under it (its text at the
+/// same x), and the control (switch, slider and value, dropdown) right-aligned ADV_RIGHT from
+/// the row's right edge. Rows are 2400 wide, as the prefab's toggle labels assume.
+const ADV_LEFT:f32=50.0;
+const ADV_RIGHT:f32=75.0;
+const ADV_ROW_W:f32=2400.0;
+const ADV_LINE:f32=220.0;
+/// The slider's and its value's widths, and the gaps between title, slider and value.
+const ADV_SLIDER_W:f32=900.0;
+const ADV_VALUE_W:f32=220.0;
+const ADV_GAP:f32=40.0;
+/// The Window Size dropdown's width.
+const ADV_DROPDOWN_W:f32=760.0;
+
+fn advanced_uniform_rows(content:&mut Node){
+    for row in &mut content.children{
+        if row.name.starts_with("Section")||row.name==ADV_LIST||row.name.ends_with("Title"){continue;}
+        // Sliders: the title on the line's left, the slider and its value at the right.
+        let slider=row.children.iter().position(|c|c.find("Slider").is_some()&&c.find("Title").is_some());
+        if let Some(i)=slider{
+            let g=&mut row.children[i];
+            g.rt.pos.y=0.0;g.rt.size.y=ADV_LINE;
+            g.set_active("Icon",false);
+            let value_left=ADV_RIGHT+ADV_VALUE_W+ADV_GAP;
+            if let Some(t)=g.find_mut("Title"){
+                t.rt.amin=vec2(0.0,0.0);t.rt.amax=vec2(0.0,1.0);t.rt.pivot=vec2(0.0,0.5);
+                t.rt.pos=vec2(ADV_LEFT,0.0);
+                t.rt.size=vec2(ADV_ROW_W-ADV_LEFT-value_left-ADV_SLIDER_W-ADV_GAP,0.0);
+                if let Some(x)=t.txt.as_mut(){x.h=1;}
+            }
+            if let Some(sl)=g.find_mut("Slider"){
+                sl.rt.amin=vec2(1.0,0.5);sl.rt.amax=vec2(1.0,0.5);sl.rt.pivot=vec2(1.0,0.5);
+                sl.rt.pos=vec2(-value_left,0.0);sl.rt.size=vec2(ADV_SLIDER_W,150.0);
+            }
+            if let Some(p)=g.find_mut("PercentText"){
+                p.rt.amin=vec2(1.0,0.5);p.rt.amax=vec2(1.0,0.5);p.rt.pivot=vec2(1.0,0.5);
+                p.rt.pos=vec2(-ADV_RIGHT,0.0);p.rt.size=vec2(ADV_VALUE_W,200.0);
+                if let Some(x)=p.txt.as_mut(){x.h=4;}
+            }
+            // The description as a toggle row's (CashSpent): 200 high under the line.
+            for d in row.children.iter_mut().filter(|c|c.name.ends_with("Description")){
+                d.rt.pos.y=-ADV_LINE;d.rt.size.y=200.0;
+            }
+            row.rt.size.y=440.0;
+            if row.le_pref.y>0.0{row.le_pref.y=440.0;}
+            if row.le_min.y>0.0{row.le_min.y=440.0;}
+            continue;
+        }
+        // Toggles and the dropdown: the label (in the switch's Anim, 200 left of the row's
+        // right edge) from ADV_LEFT to the control's left less a gap.
+        let dropdown=row.find("ToggleGroup/Dropdown").is_some();
+        let anim=row.children.iter_mut().find_map(|g|if g.find("Anim/TxtOn").is_some(){g.find_mut("Anim")}else{None});
+        if let Some(anim)=anim{
+            let centre=ADV_ROW_W-200.0;
+            let control_left=if dropdown{ADV_ROW_W-ADV_RIGHT-ADV_DROPDOWN_W}else{centre-125.0};
+            if let Some(t)=anim.find_mut("TxtOn"){
+                let (l,r)=(ADV_LEFT-centre,control_left-ADV_GAP-centre);
+                t.rt.pos.x=(l+r)*0.5;t.rt.size.x=r-l;
+                if let Some(x)=t.txt.as_mut(){x.h=1;}
+            }
+            continue;
+        }
+        // Tower Range Circle: its title left-aligned too, the options centred under it.
+        if let Some(t)=row.find_mut("Textures/Title"){
+            t.rt.pos.x=0.0;t.rt.size.x=-2.0*ADV_LEFT;
+            if let Some(x)=t.txt.as_mut(){x.h=1;}
+        }
     }
 }
 
@@ -316,6 +421,8 @@ pub struct FrontEnd {
     pub adv: crate::advanced::Advanced,
     adv_scroll: f32,
     adv_expanded: [bool; 3],
+    /// The dropdown row (of `adv.rows()`) whose list is open.
+    adv_dropdown: Option<usize>,
     hotkeys: Option<Node>,
     pub binds: crate::keybinds::Keybinds,
     /// The hotkey row waiting for a key press.
@@ -713,6 +820,7 @@ impl FrontEnd {
             adv: crate::advanced::Advanced::default(),
             adv_scroll: 0.0,
             adv_expanded: [false; 3],
+            adv_dropdown: None,
             hotkeys: None,
             binds: crate::keybinds::Keybinds::defaults(),
             rebinding: None,
@@ -858,6 +966,12 @@ impl FrontEnd {
                 self.advanced = scene(&d.join("AccessibilitySettingsUI.json"));
                 let header=scene(&d.join("HotkeysUI.json"))
                     .and_then(|m|m.find(&format!("{HK_CONTENT}/CollapsiblePanel")).cloned());
+                // Dropdown rows use the co-op lobby's TMP dropdown (CoopLobbyUI DiffDropdown).
+                let mut dropdown=scene(&d.join("CoopLobbyUI.json"))
+                    .and_then(|m|m.find("Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/DiffDropdown").cloned());
+                // Its list (Template) is drawn from the end of the rows instead, over the rows
+                // below it (an open TMP dropdown's own sorting canvas).
+                let list=dropdown.as_mut().and_then(|dd|dd.children.iter().position(|c|c.name=="Template").map(|i|dd.children.remove(i)));
                 if let Some(m) = self.advanced.as_mut() {
                     if let Some(v) = m.find_mut(ACC_VIEW) {
                         v.clip = true;
@@ -871,19 +985,25 @@ impl FrontEnd {
                         if let (Some(title), Some(toggle), Some(slider)) = (tpl("AdvancedTitle"), tpl("CashSpent"), tpl("EffectsScale")) {
                         let mut extra = Vec::new();
                         for (i, row) in rows.iter().enumerate() {
+                            // (advanced_uniform_rows lays every row out alike.)
                             let mut r = if matches!(row, crate::advanced::Row::Slider(..)) {
-                                let mut r = slider.clone();
-                                // No icon: the slider takes its place; a shorter description.
-                                r.set_active("FxSlider/Icon", false);
-                                if let Some(sl) = r.find_mut("FxSlider/Slider") {
-                                    sl.rt.pos.x = 40.0;
-                                    sl.rt.size.x = -369.0;
+                                slider.clone()
+                            } else if let (crate::advanced::Row::Dropdown(..), Some(dd)) = (row, dropdown.as_ref()) {
+                                // A toggle row, the dropdown in the switch's place.
+                                let mut r = toggle.clone();
+                                for n in ["Bg", "BtnOn", "HitBox"] {
+                                    r.set_active(&format!("ToggleGroup/Anim/{n}"), false);
                                 }
-                                if let Some(dsc) = r.find_mut("FxDescription") {
-                                    dsc.rt.size.y = 200.0;
+                                if let Some(g) = r.find_mut("ToggleGroup") {
+                                    let mut dd = dd.clone();
+                                    dd.name = "Dropdown".into();
+                                    dd.rt.amin = vec2(1.0, 0.5);
+                                    dd.rt.amax = vec2(1.0, 0.5);
+                                    dd.rt.pivot = vec2(1.0, 0.5);
+                                    dd.rt.pos = vec2(-ADV_RIGHT, 0.0);
+                                    dd.rt.size.x = ADV_DROPDOWN_W;
+                                    g.children.push(dd);
                                 }
-                                r.rt.size.y = 512.0;
-                                r.le_pref.y = 512.0;
                                 r
                             } else {
                                 toggle.clone()
@@ -891,7 +1011,7 @@ impl FrontEnd {
                             r.name = format!("Ours{i}");
                             extra.push(r);
                         }
-                        extra.sort_by_key(|row| match row.name.as_str(){"Ours11"=>0,"Ours0"=>1,"Ours12"=>2,_=>3});
+                        extra.sort_by_key(|row| match row.name.as_str(){"Ours10"=>0,"Ours0"=>1,"Ours11"=>2,_=>3});
                         let original=std::mem::take(&mut c.children);
                         for (section,name) in ADV_SECTIONS.iter().enumerate(){
                             let mut head=header.clone().unwrap_or_else(||title.clone());
@@ -909,6 +1029,13 @@ impl FrontEnd {
                             if section==0{c.children.extend(original.iter().cloned());}
                             else{c.children.extend(extra.iter().filter(|r|advanced_row_section(&r.name)==section).cloned());}
                         }
+                        if let Some(mut list)=list.clone(){
+                            // Placed under its dropdown each frame, out of the rows' layout.
+                            list.name=ADV_LIST.into();list.ignore_layout=true;list.active=false;
+                            list.rt.amin=vec2(0.0,1.0);list.rt.amax=vec2(0.0,1.0);list.rt.pivot=vec2(0.0,1.0);
+                            c.children.push(list);
+                        }
+                        advanced_uniform_rows(c);
                         advanced_sections(m,[false;3]);
                         }
                     }
@@ -1051,7 +1178,7 @@ impl FrontEnd {
         if self.screen==Screen::Maps && !map_entrance{self.motion_pending=false;self.motion_snap=true;}
         if self.screen==Screen::Maps{self.map_group_key=None;self.map_group_began=None;}
         if self.screen==Screen::Advanced {
-            self.adv_expanded=[false;3];self.adv_scroll=0.0;self.drag=None;
+            self.adv_expanded=[false;3];self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
             // Screenshot previews never change the saved settings.
             if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
                 if let Ok(groups)=std::env::var("RRBTD6_ADVANCED_SECTIONS"){
@@ -1059,6 +1186,8 @@ impl FrontEnd {
                         self.adv_expanded[i]=groups.split(',').any(|v|v.eq_ignore_ascii_case(name));
                     }
                 }
+                // RRBTD6_ADVANCED_DROPDOWN=<row> opens that dropdown row's list.
+                self.adv_dropdown=std::env::var("RRBTD6_ADVANCED_DROPDOWN").ok().and_then(|v|v.parse().ok());
             }
         }
         if self.screen_motions.iter().any(|(s,..)|*s==self.screen){
@@ -2018,6 +2147,11 @@ impl Hud {
                 }
             }
             Screen::Advanced => {
+                // Back with a dropdown's list open only closes the list.
+                let mut back = back;
+                if back && fe.adv_dropdown.take().is_some() {
+                    back = false;
+                }
                 if let Some(m) = fe.advanced.as_mut() {
                     let l = |k: &str, or: &str| loc.get(k).cloned().unwrap_or_else(|| or.to_string());
                     let mut changed = false;
@@ -2025,11 +2159,27 @@ impl Hud {
                         fe.drag = None;
                     }
                     let c = ACC_CONTENT;
-                    let mut sections_changed=false;
+                    // An open dropdown list takes the next click (TMP_Dropdown's blocker): an
+                    // option picks it, anywhere else only closes the list. Only a pick changes
+                    // the setting (a Window Size pick resizes the window).
+                    let mut list_click = false;
+                    if let Some(row) = fe.adv_dropdown {
+                        if is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
+                            let (mx, my) = mouse_position();
+                            let n = match fe.adv.rows().get(row) { Some(crate::advanced::Row::Dropdown(_, _, o, _)) => o.len(), _ => 0 };
+                            if let Some(k) = (0..n).find(|k| m.rect(&format!("{c}/{ADV_LIST}/Viewport/Content/Option{k}")).is_some_and(|r| r.contains(vec2(mx, my)))) {
+                                fe.adv.pick(row, k);
+                                changed = true;
+                            }
+                            fe.adv_dropdown = None;
+                            list_click = true;
+                        }
+                    }
+                    let mut sections_changed=list_click;
                     for i in 0..ADV_SECTIONS.len(){
-                        if m.clicked(&format!("{c}/Section{i}")){
+                        if !list_click && m.clicked(&format!("{c}/Section{i}")){
                             fe.adv_expanded[i]=!fe.adv_expanded[i];
-                            fe.drag=None;sections_changed=true;
+                            fe.drag=None;sections_changed=true;fe.adv_dropdown=None;
                         }
                     }
                     advanced_sections(m,fe.adv_expanded);
@@ -2107,12 +2257,25 @@ impl Hud {
                                 crate::menus::set_slider(m, &sl, *t);
                                 m.set_text(&format!("{r}/FxSlider/PercentText"), value);
                             }
+                            // The dropdown shows its option; a click opens its list.
+                            crate::advanced::Row::Dropdown(label, k, options, desc) => {
+                                let anim = format!("{r}/ToggleGroup/Anim");
+                                m.set_text(&format!("{anim}/TxtOn"), label);
+                                m.set_text_color(&format!("{anim}/TxtOn"), WHITE);
+                                m.set_text(&format!("{r}/Description/Text"), desc);
+                                let dd = format!("{r}/ToggleGroup/Dropdown");
+                                m.set_text(&format!("{dd}/Text"), options.get(*k).map_or("", |s| s.as_str()));
+                                if !sections_changed && m.clicked(&dd) {
+                                    fe.adv_dropdown = Some(i);
+                                }
+                            }
                         }
                     }
                     // ScrollRect: the mouse wheel moves the rows (scrollSensitivity 150), with
                     // the scrollbar's handle following.
                     let limit = scroll_limit(m, ACC_VIEW, ACC_CONTENT, s);
-                    let (_, wheel) = mouse_wheel();
+                    // (An open list's blocker keeps the wheel from the rows.)
+                    let wheel = if fe.adv_dropdown.is_some() { 0.0 } else { mouse_wheel().1 };
                     // (Screenshots: RRBTD6_ADVANCED_SCROLL=<units> scrolls the rows down.)
                     let test_scroll = std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_ADVANCED_SCROLL").ok()).and_then(|v| v.parse::<f32>().ok());
                     fe.adv_scroll = test_scroll.unwrap_or(fe.adv_scroll - wheel.signum() * 150.0 * (wheel != 0.0) as i32 as f32).clamp(0.0, limit);
@@ -2126,6 +2289,7 @@ impl Hud {
                         h.rt.amin = vec2(0.0, top - size);
                         h.rt.amax = vec2(1.0, top);
                     }
+                    advanced_dropdown_list(m, &fe.adv.rows(), fe.adv_dropdown.filter(|i| fe.adv_expanded[advanced_row_section(&format!("Ours{i}"))]));
                     if !sections_changed && m.clicked(&format!("{ACC}/Panel/OkBtn")) {
                         fe.back_requested = true;
                     }

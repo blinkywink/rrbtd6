@@ -847,7 +847,6 @@ async fn game_main() {
         apply_window_size(&adv);
     }
     let mut display_pending = true;
-    render3d::FULL_TEXTURES.store(adv.full_textures, std::sync::atomic::Ordering::Relaxed);
     mark("hud");
     let mut hud = Hud::load(&root, &game).await;
     let startup_test = std::env::var_os("RRBTD6_STARTUP").is_some();
@@ -2011,7 +2010,6 @@ const VINE_END_FRAMES: i32 = 23;
                         apply_window_size(&a);
                     }
                     adv = a;
-                    render3d::FULL_TEXTURES.store(adv.full_textures, std::sync::atomic::Ordering::Relaxed);
                     save_setting(&root, "advanced", serde_json::to_value(&adv).unwrap_or_default());
                 }
                 Some(frontend::FrontAction::Hotkeys(b)) => {

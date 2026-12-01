@@ -1,7 +1,7 @@
 //! Settings > Accessibility: the original AccessibilitySettingsUI options (effects scale, ambient
 //! map effects, stereoscopic, range circle style, tower snapping, numerical ability timers, cash
 //! spent tracker, memory optimization), then our own (not in BTD6, see DEVIATIONS.md): frame
-//! rate, vsync, render scale and sharpening, anti-aliasing, texture quality and an FPS counter in
+//! rate, vsync, render scale and sharpening, anti-aliasing, window size and an FPS counter in
 //! the window title. Stored in settings.json "advanced".
 
 use serde::{Deserialize, Serialize};
@@ -46,9 +46,6 @@ pub struct Advanced {
     pub sharpen: bool,
     /// Multisample anti-aliasing samples (applies on the next launch).
     pub msaa: i32,
-    /// Always load full-size textures (otherwise 4K map textures are halved on screens up to
-    /// 2048 px, where it looks the same).
-    pub full_textures: bool,
     /// Main menu: hide the boss event button on the right.
     pub hide_boss: bool,
     /// Start at the main menu, skipping the splash, loading and title screens.
@@ -81,18 +78,20 @@ impl Default for Advanced {
             cash_spent: false,
             memory_opt: false,
             // (A new install: 60 FPS, the Mods button shown.)
-            show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4, full_textures: false,
+            show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true }
     }
 }
 
-/// One of our settings rows: an on/off toggle, or a slider (position 0..=1, value text, stop
-/// count: 0 for continuous); each with a description.
+/// One of our settings rows: an on/off toggle, a slider (position 0..=1, value text, stop
+/// count: 0 for continuous), or a dropdown (selected option, the options); each with a
+/// description.
 pub enum Row {
     Toggle(&'static str, bool, &'static str),
     Slider(&'static str, f32, String, usize, &'static str),
+    Dropdown(&'static str, usize, Vec<String>, &'static str),
 }
 
 fn stop_t(i: usize, n: usize) -> f32 {
@@ -146,8 +145,6 @@ impl Advanced {
             Row::Slider("Anti-aliasing", stop_t(msaa_i, MSAA.len()),
                 if self.msaa <= 1 { "Off".into() } else { format!("{}x", self.msaa) }, MSAA.len(),
                 "Smooths jagged edges. Higher costs more. Applies after a restart."),
-            Row::Toggle("Full Resolution Textures", self.full_textures,
-                "Always load full-size map textures. Off halves 4K textures on screens up to 2048 pixels, where they look the same."),
             Row::Toggle("Hide Boss Button", self.hide_boss, "Hides the boss event button on the right of the main menu."),
             Row::Toggle("Skip Startup Screen", self.skip_startup, "Go straight to the main menu instead of the startup screen."),
             Row::Toggle("Hide Double Cash Button",self.hide_double_cash,"Turns Double Cash off, then hides its control."),
@@ -157,9 +154,11 @@ impl Advanced {
             Row::Toggle("Show Mods Button",self.show_mods,"Shows the local mod manager on the main menu. Hiding the button does not disable installed mods."),
             Row::Toggle("Hide Mailbox Button",self.hide_mailbox,"Hides the Mailbox button on the main menu."),
             {
-                let choices = window_choices(monitor_size());
+                // A dropdown, not a slider: a resize mid-drag moved the slider under the cursor.
+                let monitor = monitor_size();
+                let choices = window_choices(monitor);
                 let i = choices.iter().position(|c| *c == self.window_size).unwrap_or(0);
-                Row::Slider("Window Size", stop_t(i, choices.len()), window_label(self.window_size, monitor_size()), choices.len(),
+                Row::Dropdown("Window Size", i, choices.iter().map(|c| window_label(*c, monitor)).collect(),
                     "Resizes the window. Only sizes up to your monitor's resolution are offered. Default leaves the window as it is.")
             },
             Row::Toggle("Limit FPS In Background", self.background_cap,
@@ -176,15 +175,14 @@ impl Advanced {
             0 => self.show_fps = !self.show_fps,
             2 => self.vsync = !self.vsync,
             4 => self.sharpen = !self.sharpen,
-            6 => self.full_textures = !self.full_textures,
-            7 => self.hide_boss = !self.hide_boss,
-            8 => self.skip_startup = !self.skip_startup,
-            9 => self.hide_double_cash=!self.hide_double_cash,
-            10 => self.hide_fast_track=!self.hide_fast_track,
-            11 => self.fullscreen = !self.fullscreen,
-            12 => self.show_mods = !self.show_mods,
-            13 => self.hide_mailbox = !self.hide_mailbox,
-            15 => self.background_cap = !self.background_cap,
+            6 => self.hide_boss = !self.hide_boss,
+            7 => self.skip_startup = !self.skip_startup,
+            8 => self.hide_double_cash=!self.hide_double_cash,
+            9 => self.hide_fast_track=!self.hide_fast_track,
+            10 => self.fullscreen = !self.fullscreen,
+            11 => self.show_mods = !self.show_mods,
+            12 => self.hide_mailbox = !self.hide_mailbox,
+            14 => self.background_cap = !self.background_cap,
             _ => {}
         }
         self.disable_hidden_features();
@@ -197,11 +195,16 @@ impl Advanced {
             // 5% steps.
             3 => self.render_scale = ((SCALE_MIN + t.clamp(0.0, 1.0) * (1.0 - SCALE_MIN)) * 20.0).round() / 20.0,
             5 => self.msaa = MSAA[stop_of(t, MSAA.len())],
-            14 => {
-                let choices = window_choices(monitor_size());
-                self.window_size = choices[stop_of(t, choices.len())];
-            }
             _ => {}
+        }
+    }
+
+    /// Dropdown row `i`: option `k` picked.
+    pub fn pick(&mut self, i: usize, k: usize) {
+        if i + ROW_OFFSET == 13 {
+            if let Some(c) = window_choices(monitor_size()).get(k) {
+                self.window_size = *c;
+            }
         }
     }
 }
@@ -223,7 +226,7 @@ pub fn monitor_size() -> Option<[u32; 2]> {
     None
 }
 
-/// The Window Size slider's stops: Default, the presets that fit `monitor`, then the monitor's
+/// The Window Size dropdown's options: Default, the presets that fit `monitor`, then the monitor's
 /// own size when it isn't one of them.
 pub fn window_choices(monitor: Option<[u32; 2]>) -> Vec<Option<[u32; 2]>> {
     let mut v = vec![None];
@@ -248,25 +251,25 @@ mod hidden_features_tests{
     #[test]
     fn mailbox_button_shows_by_default_and_hiding_roundtrips(){
         let mut settings=Advanced::default();assert!(!settings.hide_mailbox);
-        settings.toggle(13 - ROW_OFFSET);assert!(settings.hide_mailbox);
+        settings.toggle(12 - ROW_OFFSET);assert!(settings.hide_mailbox);
         assert!(Advanced::load(&serde_json::json!({"advanced":settings})).hide_mailbox);
         assert!(!Advanced::load(&serde_json::json!({"advanced":{}})).hide_mailbox);
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){
         let mut settings=Advanced::default();assert!(settings.show_mods);assert_eq!(settings.fps_cap,60);
-        settings.toggle(12 - ROW_OFFSET);assert!(!settings.show_mods);
+        settings.toggle(11 - ROW_OFFSET);assert!(!settings.show_mods);
         assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).show_mods);
-        settings.toggle(12 - ROW_OFFSET);assert!(settings.show_mods);
+        settings.toggle(11 - ROW_OFFSET);assert!(settings.show_mods);
     }
     #[test]
     fn fullscreen_toggle_migrates_old_preferences_and_roundtrips() {
         let mut a = Advanced::default();
-        a.toggle(11 - ROW_OFFSET);
+        a.toggle(10 - ROW_OFFSET);
         assert!(a.fullscreen);
         let b = Advanced::load(&serde_json::json!({"advanced": a}));
         assert!(b.fullscreen);
-        a.toggle(11 - ROW_OFFSET);
+        a.toggle(10 - ROW_OFFSET);
         assert!(!a.fullscreen);
         for mode in [1, 2] {
             assert!(Advanced::load(&serde_json::json!({"advanced": {"window_mode": mode}})).fullscreen);
@@ -278,9 +281,9 @@ mod hidden_features_tests{
     fn hiding_double_cash_and_fast_track_switches_them_off_without_reenabling(){
         let mut a=Advanced::default();
         a.double_cash_enabled=true;a.fast_track_enabled=true;
-        for i in 9..=10{a.toggle(i);}
+        for i in 8..=9{a.toggle(i);}
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
-        for i in 9..=10{a.toggle(i);}
+        for i in 8..=9{a.toggle(i);}
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
     }
     #[test]
@@ -294,20 +297,33 @@ mod hidden_features_tests{
         assert_eq!(window_label(None,None),"Default");
     }
     #[test]
-    fn window_size_slider_picks_a_stop_and_roundtrips(){
+    fn window_size_dropdown_picks_an_option_and_roundtrips(){
         let mut a=Advanced::default();assert_eq!(a.window_size,None);
-        a.slide(14 - ROW_OFFSET,0.0);assert_eq!(a.window_size,None);
-        a.slide(14 - ROW_OFFSET,1.0);assert_eq!(a.window_size,*window_choices(monitor_size()).last().unwrap());
+        let choices=window_choices(monitor_size());
+        let rows=a.rows();
+        let Row::Dropdown("Window Size",0,options,_)=&rows[13 - ROW_OFFSET] else{panic!("Window Size is a dropdown on Default")};
+        assert_eq!(options.len(),choices.len());assert_eq!(options[0],"Default");
+        a.pick(13 - ROW_OFFSET,choices.len()-1);assert_eq!(a.window_size,*choices.last().unwrap());
+        assert!(matches!(&a.rows()[13 - ROW_OFFSET],Row::Dropdown(_,k,..) if *k==choices.len()-1));
+        // Out of range leaves it; a slide never touches it.
+        a.pick(13 - ROW_OFFSET,choices.len());a.slide(13 - ROW_OFFSET,0.0);assert_eq!(a.window_size,*choices.last().unwrap());
         let b=Advanced::load(&serde_json::json!({"advanced":a}));assert_eq!(b.window_size,a.window_size);
-        assert!(matches!(a.rows()[14 - ROW_OFFSET],Row::Slider("Window Size",..)));
+        a.pick(13 - ROW_OFFSET,0);assert_eq!(a.window_size,None);
     }
     #[test]
     fn background_cap_is_on_by_default_and_roundtrips(){
         let mut a=Advanced::default();assert!(a.background_cap);
         assert!(Advanced::load(&serde_json::json!({"advanced":{}})).background_cap);
-        a.toggle(15 - ROW_OFFSET);assert!(!a.background_cap);
+        a.toggle(14 - ROW_OFFSET);assert!(!a.background_cap);
         assert!(!Advanced::load(&serde_json::json!({"advanced":a})).background_cap);
-        assert!(matches!(a.rows()[15 - ROW_OFFSET],Row::Toggle("Limit FPS In Background",false,_)));
+        assert!(matches!(a.rows()[14 - ROW_OFFSET],Row::Toggle("Limit FPS In Background",false,_)));
+    }
+    #[test]
+    fn old_full_textures_key_still_loads(){
+        let a=Advanced::load(&serde_json::json!({"advanced":{"full_textures":true,"hide_mailbox":true}}));
+        assert!(a.hide_mailbox);
+        assert!(serde_json::to_value(&a).unwrap().get("full_textures").is_none());
+        assert!(!a.rows().iter().any(|r|matches!(r,Row::Toggle("Full Resolution Textures",..))));
     }
     #[test]
     fn loading_old_or_inconsistent_preferences_cannot_enable_hidden_features(){

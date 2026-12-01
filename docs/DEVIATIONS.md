@@ -35,6 +35,15 @@ places the clone is meant to differ, by the owner's request.
   (FPS display, menu visibility and startup options).
 - The menu UI should be a bit nicer than a plain list (section headers, consistent spacing).
 - The screen's title reads **Advanced Options** (the original says "Accessibility and Advanced Options").
+- Every row, the original's included, is laid out alike (2026-12-01): the title left-aligned at
+  the description text's x on a line at the row's top, the description under it, and the control
+  (switch, slider with its value, dropdown) right-aligned at the same x on every row. The
+  original centres its titles, puts a slider's title above it with an icon at its left, and dims
+  an off toggle's title to brown; here every title is white and the switch alone shows the
+  state. Tower Range Circle's title is left-aligned too, its four options centred as before.
+- No **Full Resolution Textures** setting (removed 2026-12-01 at the user's request): 4K map
+  textures are always halved on screens up to 2048 pixels wide, where they look the same. An
+  old settings.json "full_textures" key is ignored.
 - **Hide Boss Button** (off by default) hides the boss event button on the right of the main
   menu. The Legends, Shop and Odyssey buttons no longer exist (see 10), so they have
   no toggles; the Trophy Store sits in the Shop's slot.
@@ -47,8 +56,10 @@ places the clone is meant to differ, by the owner's request.
   Kiwi splash, loading screen and title screen.
 - **Window Size** (Graphics, 2026-11-30): Default (the window as it is) or a 16:9 preset (1280 x 720,
   1600 x 900, 1920 x 1080, 2560 x 1440, 3840 x 2160) up to the monitor's resolution, plus the
-  monitor's own size. Applied when chosen and at start, to a windowed window. The game picks its
-  resolution from the platform's own screen settings instead.
+  monitor's own size, picked from a dropdown (the co-op lobby's TMP dropdown; its list grows to
+  show every size, opening upward when it would leave the rows' view). Applied when a size is
+  picked and at start, to a windowed window. The game picks its resolution from the platform's own
+  screen settings instead.
 - **Limit FPS In Background** (on by default, 2026-11-30): at most 30 FPS while another window is
   in front; off, an unfocused window keeps the FPS Limit (a minimized one is always capped).
 - No **Game Hints** toggle on the pause screen (2026-11-30): RustTD6 has no game hints (the

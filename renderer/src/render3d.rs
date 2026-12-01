@@ -488,7 +488,7 @@ impl Model {
             // Map textures (up to 4096^2) are seen at about the window's width: below 2048 px the
             // full-size level is never what the game's trilinear sampling shows, so it's
             // uploaded as its 2x box-filtered mip (a quarter of the memory).
-            let half = screen_width() * screen_dpi_scale() <= 2048.0 && !FULL_TEXTURES.load(std::sync::atomic::Ordering::Relaxed);
+            let half = screen_width() * screen_dpi_scale() <= 2048.0;
             // (One uploaded at full size, with the game's compressed data, uploads that: the
             // halved ones keep their box-filtered mip.)
             let compressed: Vec<bool> = paths.iter().map(|p| bct_size(p).is_some_and(|(w, h)| !(half && w > 2048 && h > 1024))).collect();
@@ -1330,9 +1330,6 @@ pub fn decode_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Image>> {
     }
     images
 }
-
-/// Settings "Texture Quality: Full": never halve big map textures.
-pub static FULL_TEXTURES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const UP_FS: &str = r#"#version 100
 precision mediump float;
