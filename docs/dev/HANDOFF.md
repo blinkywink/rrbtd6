@@ -205,6 +205,10 @@ TOWERS.md has the longer per-tower notes.
   names), druid_400_mks2 rt 2653 (a BallLightningProj pops a Red only in the game: the known
   druid_400_mk ball lightning / TinyTornadoes family), desperado_004_mks5 (one throw 1 frame
   late at 2091). The *_paragon_pop batch decides P-POPOFF (ParagonOfPower's rate buff).
+  Re-recorded (pending/mk_rr, 2026-11-30): the game reproduces all three (F lines identical
+  but a one-frame start offset) and the clone shows the same differences against both runs,
+  so they are clone bugs, not game nondeterminism. Full batch: 82/92 (paragon_pop leftovers:
+  ice / sub / bucc, position-only dart / sniper / combo6 / combo7_ninja).
 
 ### STRICT STATE COMPARE (2026-11-30)
 - MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),

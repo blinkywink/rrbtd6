@@ -42,6 +42,7 @@
 == mk_hero: 48/52 match
 == mk_maps: 82/82 match
 == mk_maptowers: 26/26 match
+== mk_rr: 0/3 match
 == mk_sub: 82/92 match
 == mk_t4: 74/74 match
 == mk_t5: 72/75 match
