@@ -800,6 +800,8 @@ STEP_OUTPUTS = {
     # update's re-export) reads every plan, and nothing else plans Cash Drop's crate, the track items
     # or the overlays.
     "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json"],
+    # The upgrade screen's ability badges (export_upgrade_xp.py; frontend 18).
+    "frontend": ["ui/runtime/upgrade_abilities.json"],
 }
 # Of those, display plans that must plan something: one planned from stale or missing inputs (an
 # older game.json without the overlay classes, an incomplete decoded model) was written empty and
@@ -867,7 +869,7 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 STEP_VERSIONS["map_mechanics"] = 4
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
-STEP_VERSIONS["frontend"] = 17  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons).
+STEP_VERSIONS["frontend"] = 18  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json).
 STEP_VERSIONS["gpu_assets"] = 11  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
 

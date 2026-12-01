@@ -356,17 +356,6 @@ pub(crate) fn end_clip_len(data: &serde_json::Value, controller: &str, clip: &st
         .map_or(0.0, |c| (c["stop"].as_f64().unwrap_or(0.0) - c["start"].as_f64().unwrap_or(0.0)) as f32)
 }
 
-/// The value a clip leaves one property of one object at (its last key).
-fn clip_end_value(data: &serde_json::Value, controller: &str, clip: &str, path: &str, property: &str) -> Option<f32> {
-    data["animators"].as_array().into_iter().flatten()
-        .filter(|a| a["controller"].as_str() == Some(controller))
-        .flat_map(|a| a["clips"].as_array().into_iter().flatten())
-        .filter(|c| c["name"].as_str() == Some(clip))
-        .flat_map(|c| c["bindings"].as_array().into_iter().flatten())
-        .find(|b| b["path"].as_str() == Some(path) && b["property"].as_str() == Some(property))
-        .and_then(|b| b["end"][0].as_f64()).map(|v| v as f32)
-}
-
 /// Plays a looping clip of the controller exported at one object on another object of the same
 /// prefab: the first animator with `controller` has its bindings moved from its own path to `at`.
 fn play_looping_at(root: &mut Node, data: &serde_json::Value, controller: &str, clip: &str, at: &str, elapsed: f32) {
@@ -491,6 +480,14 @@ pub struct Menus {
     pick_without_account: bool,
     /// The Paragon TowerModel's portrait sprite per base tower (ui/runtime/paragon_portraits.json).
     paragon_portraits: HashMap<String, String>,
+    /// TowerModels whose upgrade card shows the ability badge ("WizardMonkey-040"; "-000": the
+    /// Paragon card), ui/runtime/upgrade_abilities.json.
+    upgrade_abilities: std::collections::HashSet<String>,
+    /// When the upgrade screen opened (UpgradeAnimation's default state, Open, starts then), and
+    /// since when its Paragon panel has been on (ParagonPanel's default state, ParagonPanelOpen,
+    /// restarts each time the panel is turned on).
+    upgrades_opened: f64,
+    paragon_panel_since: Option<f64>,
     /// Slider values (music, effects, hero voice) and the slider being dragged.
     pub volumes: [f32; 3],
     drag: Option<usize>,
@@ -593,11 +590,6 @@ impl Menus {
         let upgrade_runtime = std::fs::read_to_string(root.join("ui/runtime/TowerUpgradesUI.json")).ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or_default();
         if let Some(u) = upgrades.as_mut() {
-            // UpgradeAnimation's Open clip fades the path lines (BGArrows' CanvasGroup) in to 0.3.
-            let arrows = format!("{UPG}/BGArrows");
-            if let (Some(a), Some(n)) = (clip_end_value(&upgrade_runtime, "UpgradeAnimation", "Open", &arrows, "m_Alpha"), u.find_mut(&arrows)) {
-                n.alpha = a;
-            }
             // Store and tower gift parts (the tower XP panel stays: UpdateUi shows it).
             for n in [
                 "PurchaseButtons",
@@ -624,6 +616,12 @@ impl Menus {
                 }
             }
             u.hide_named(&["NewUnlock", "RestrictedIcon", "AbilityImage"]);
+            // The ability badge's icon is the Ui atlas' PowersIcon (an achievement icon of the
+            // same name is indexed over it).
+            let cards = (1..=3).flat_map(|p| (0..5).map(move |t| format!("{UPG}/UpgradeInfo/UpgradePaths/Path {p} Upgrades/Upgrade{t}")));
+            for c in cards.chain([PARAGON.to_string()]) {
+                u.set_sprite(&format!("{c}/UpgradeButton/AbilityImage/AbilityIcon"), Some("Ui/PowersIcon"));
+            }
             for p in [format!("{PORTRAIT}/Portrait/PortraitImage")] {
                 if let Some(i) = u.find_mut(&p).and_then(|n| n.img.as_mut()) {
                     i.preserve = true;
@@ -711,6 +709,10 @@ impl Menus {
             pick_without_account: false,
             paragon_portraits: std::fs::read_to_string(root.join("ui/runtime/paragon_portraits.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            upgrade_abilities: std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            upgrades_opened: 0.0,
+            paragon_panel_since: None,
             volumes: [1.0; 3],
             drag: None,
             track_name: String::new(),
@@ -759,11 +761,14 @@ impl Menus {
     pub fn open_upgrades(&mut self, shop_index: usize) {
         self.tower = shop_index;
         self.pick = None;
+        self.upgrades_opened = get_time();
+        self.paragon_panel_since = None;
     }
 
-    /// Picks the path 1 tier 3 upgrade (autotest screenshots of the description bubble).
+    /// Autotest picks: RRBTD6_PICK=paragon the Paragon card, otherwise the path 1 tier 3 upgrade
+    /// (screenshots of the description bubble).
     pub fn pick_first(&mut self) {
-        self.pick = Some(Pick::Upgrade(0, 2));
+        self.pick = Some(if std::env::var("RRBTD6_PICK").as_deref() == Ok("paragon") { Pick::Paragon } else { Pick::Upgrade(0, 2) });
     }
 
     fn text(&self, key: &str) -> String {
@@ -1284,6 +1289,12 @@ impl Hud {
                 let label = up.map(|x| menus.loc.get(&x.name).cloned().unwrap_or_else(|| x.name.clone())).unwrap_or_default();
                 u.set_text(&format!("{c}/UpgradeButton/UpgradeName"), &label);
                 u.set_active(&format!("{c}/SelectedGlow"), menus.pick == Some(Pick::Upgrade(path, tier)));
+                // UpgradeDetails.SetUpgrade: the ability badge when the TowerModel the card upgrades
+                // to has an AbilityModel that isn't passive (export_upgrade_xp.py).
+                let mut key = [b'0'; 3];
+                key[path] = b'1' + tier as u8;
+                let badge = up.is_some() && menus.upgrade_abilities.contains(&format!("{id}-{}", String::from_utf8_lossy(&key)));
+                u.set_active(&format!("{c}/UpgradeButton/AbilityImage"), badge);
                 // UpgradeDetails.OnClick -> SelectUpgrade: clicking selects (never deselects).
                 if up.is_some() && u.clicked(&format!("{c}/UpgradeButton")) {
                     menus.pick = Some(Pick::Upgrade(path, tier));
@@ -1311,6 +1322,8 @@ impl Hud {
             u.set_active(&format!("{PARAGON}/UpgradeButton/UpgradeIcon"), icon.is_some());
             u.set_text(&format!("{PARAGON}/UpgradeButton/UpgradeName"), pname);
             u.set_active(&format!("{PARAGON}/SelectedGlowParagon"), menus.pick == Some(Pick::Paragon));
+            // PopulateParagon gives the card the base TowerModel's abilities.
+            u.set_active(&format!("{PARAGON}/UpgradeButton/AbilityImage"), menus.upgrade_abilities.contains(&format!("{id}-000")));
             if u.clicked(&format!("{PARAGON}/UpgradeButton")) {
                 menus.pick = Some(Pick::Paragon);
                 menus.pick_without_account = false;
@@ -1329,7 +1342,9 @@ impl Hud {
                     String::from_utf8(key.to_vec()).unwrap_or_default(),
                 )
             }
-            Some(Pick::Paragon) => (paragon.clone().unwrap_or_default(), None, "Paragon".into()),
+            // SelectedUpgrade.UpdateText writes the Paragon UpgradeModel's cost like any other
+            // (nothing hides the cost line for it).
+            Some(Pick::Paragon) => (paragon.clone().unwrap_or_default(), tt.and_then(|t| t.paragon.as_ref()).map(|p| p.cost), "Paragon".into()),
             None => (tower_name.clone(), Some(tower_cost), "000".into()),
         };
         u.set_text(&format!("{PORTRAIT}/UpgradeName"), &title);
@@ -1403,6 +1418,25 @@ impl Hud {
             if f.clicked(&format!("{FORE}/Back/Back")) {
                 out.push(MenuAction::Close);
             }
+        }
+
+        // UpgradeAnimation's default state (Open: the tower info, portrait, paths and Paragon panel
+        // slide in, the path lines fade in to 0.3) plays once as the screen opens and holds its last
+        // frame; switching towers doesn't replay it. RRBTD6_UPGRADES_T: autotest time into it.
+        let open_t = std::env::var("RRBTD6_UPGRADES_T").ok().and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or((now - menus.upgrades_opened) as f32);
+        crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Open", Some(open_t));
+        // (It also turns PurchaseButtons on: the store buttons stay hidden, DEVIATIONS 1.)
+        u.set_active(&format!("{UPG}/PurchaseButtons"), false);
+        // ParagonPanel's default state (ParagonPanelOpen: the card scales in, the frame fades in)
+        // restarts whenever UpdateUi turns the panel on: on opening, or switching from a tower
+        // without a Paragon.
+        if paragon_panel {
+            let since = *menus.paragon_panel_since.get_or_insert(now);
+            let t = (open_t - (since - menus.upgrades_opened) as f32).max(0.0);
+            crate::frontend::apply_animation(u, &menus.upgrade_runtime, "ParagonPanel", "ParagonPanelOpen", Some(t));
+        } else {
+            menus.paragon_panel_since = None;
         }
 
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
