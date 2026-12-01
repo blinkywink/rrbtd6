@@ -263,6 +263,10 @@ TOWERS.md has the longer per-tower notes.
   had 1 shield point again by 3062. ShieldPerRound.OnRoundStart (@0x180f29c40) is the clone's rule (skip when
   Simulation +0x260 hasTakenLeakDamage). So check which round the 1898 leak counts for in the game (before or after
   RoundStart in that frame) and the MK shield numbers (mk_shield: starting / max / perRound).
+- (2026-11-30 later) Ruled out for the DanD shield family: ProjectileCreateShieldOnPop is only on DanDMonke
+  19 / 20 (shield_on_pop [1, 100]), and DanDMonke 10's model graph has no behaviour type naming shield /
+  lives / leak / health. dand_quad (map_quad_dand_l10_r40, level 10, no knowledge, CHIMPS) still
+  absorbs 5. Next: GameModel / the CHIMPS mode's shield fields, and DanD's level 1-10 abilities.
 - dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
