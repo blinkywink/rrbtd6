@@ -13,6 +13,7 @@ references such as a pet's behaviours resolved inline). Proprietary data: local 
 """
 import glob
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -472,7 +473,9 @@ def run_work(game, root):
         # export_projectiles.py works from the folder that holds local_extracted.
         tasks.append(lambda: tool([here / "export_projectiles.py", game, *sorted(WORK["projectiles"])], cwd=str(root.parent)))
     if WORK["textures"]:
-        tasks.append(lambda: tool([here / "export_textures.py", game, root / "sprites/TrophyPowers", *WORK["textures"]]))
+        # (One process: beside the other tasks here, sized from the same free memory.)
+        tasks.append(lambda: tool([here / "export_textures.py", game, root / "sprites/TrophyPowers", *WORK["textures"]],
+                                  env=dict(os.environ, RRBTD6_ART_WORKERS="1")))
     if WORK["emotes"]:
         tasks.append(lambda: [tool(argv, env=env) for env, argv in WORK["emotes"]])
     if not tasks:

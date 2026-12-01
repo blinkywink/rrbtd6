@@ -685,8 +685,22 @@ def home(c):
 
 
 def social(c):
-    c.parallel("Co-op and event menus", [["tools/assets/export_coop_ui.py", c.game, c.out],
-                                         ["tools/assets/export_event_ui.py", c.game, c.out]], UI_WORKER)
+    # Both menus' sprite passes read every prefab dump and update sprites/MenuChrome/_borders.json
+    # (resolve_ui_sprites, export_menu_chrome): side by side, one's update could be lost or see the
+    # other's dumps half done. So only the event menus' dumps run beside the co-op menus, into a
+    # folder of their own, moved into ui/prefabs after; their sprite passes follow: what a run one
+    # after the other (co-op, then events) writes.
+    stage = c.out / ".event_ui_stage"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    try:
+        c.parallel("Co-op and event menus", [["tools/assets/export_coop_ui.py", c.game, c.out],
+                                             ["tools/assets/export_event_ui.py", c.game, c.out, "--stage", stage]], UI_WORKER)
+        for dump in sorted(stage.iterdir()):
+            os.replace(dump, c.out / "ui/prefabs" / dump.name)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    c.py("tools/assets/export_event_ui.py", c.game, c.out, "--post")
 
 
 def menu_additions(c):
@@ -767,13 +781,23 @@ def gpu_assets(c):
     """The game's own DXT data beside model / effect textures (uploaded compressed), with mips; and
     the parts the game spins in code (helicopter rotors, drone fans) and projectiles' tweens."""
     # Spins and tweens (spin.json, tweens.json from meta.json and the prefabs) beside the textures
-    # (.bct files only): neither reads what the other writes.
-    spin = c.beside("tools/assets/export_spin.py", "--game", c.game, "air")
-    tweens = c.beside("tools/assets/export_tweens.py", "--game", c.game)
+    # (.bct files only): neither reads what the other writes. One after the other, so the one
+    # process beside the texture workers (~0.6 GiB) stays inside the 2 GiB their count leaves free.
+    error = []
+
+    def spins_and_tweens():
+        try:
+            c.py("tools/assets/export_spin.py", "--game", c.game, "air", progress=(0., 0.))
+            c.py("tools/assets/export_tweens.py", "--game", c.game, progress=(0., 0.))
+        except BaseException as e:
+            error.append(e)
+    beside = threading.Thread(target=spins_and_tweens)
+    beside.start()
     c.py("tools/assets/export_compressed.py", "--game", c.game, "--dirs", "models", "effects")
     c.py("tools/assets/export_compressed.py", "--dirs", "models", "effects", "--mips")
-    spin()
-    tweens()
+    beside.join()
+    if error:
+        raise error[0]
 
 
 def dedupe(c):

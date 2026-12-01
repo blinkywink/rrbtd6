@@ -98,8 +98,11 @@ def export_jobs(game, jobs, index=None):
     count = 1
     if len(tasks) >= 64:
         from model_batch import worker_count
+        # RRBTD6_ART_WORKERS: a caller running this beside its own worker pool (sized from the
+        # same free memory) keeps it to one process.
         count = max(1, min(worker_count(per_worker=3 << 29, max_workers=12),
-                           int(os.environ.get("RRBTD6_SETUP_WORKERS", "12")), len(tasks) // 32))
+                           int(os.environ.get("RRBTD6_SETUP_WORKERS", "12")),
+                           int(os.environ.get("RRBTD6_ART_WORKERS", "12")), len(tasks) // 32))
     encoded = None
     if count > 1:
         from concurrent.futures import ProcessPoolExecutor

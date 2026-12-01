@@ -139,6 +139,8 @@ if art_jobs:
     art_manifest = "local_extracted/.extended_art_jobs.json"
     with open(art_manifest, "w", encoding="utf-8") as stream:
         json.dump(art_jobs, stream)
+    # One process: it runs beside the model workers, which free memory was counted for.
+    os.environ["RRBTD6_ART_WORKERS"] = "1"
     in_background("tools/assets/export_textures.py", GAME, "--jobs", art_manifest)
 
 
