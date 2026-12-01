@@ -3744,6 +3744,11 @@ seek / closest, which skip carried bloons anyway.)
   nothing, at 50); the clone takes it off after the line's instant pass. dartling_400_400_mk MATCH; full Mac
   regression 2343 -> 2344. NOTE: combo_alch_*_dart give different results run to run with the same build (6 or 12
   position frames, sometimes MATCH): something in the clone is nondeterministic there (hash order?).
+  (2026-12-01) FOUND: 486 of 3126 pending recordings have no `# seed` line (made before SimRecorder wrote one), and
+  the harness left freeplay_seed on Game::new's clock seed, so their synced draws (the Acidic Mixture dip's tower
+  pick at rt 1 in combo_alch_*_dart) changed every run. The harness now seeds those with 1: every run is the same
+  (full Mac regression 2347 both ways, same DIFF list). Their real seed is unknown, so a seedless recording whose
+  result depends on synced draws needs a re-record with a seed to be matched.
 - (was) OPEN mk_up/dartling_400_400_mk (state, pierce 49 vs 50 at rt 52): Ray of Doom's ProjectileAtEnd (pierce 50, 4 frames,
   remade every ~11 frames at the ray's end). Tower 1's 648 (PO in the rt-51 block) shows pierce 49 on its FIRST P line
   (rt 52, written before that frame's hits), with no H line before it; its first H (rt 52, Moab 592 166 -> 153) leaves

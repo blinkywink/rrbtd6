@@ -35664,9 +35664,11 @@ mod tests {
         };
         let mut g = Game::new(d);
         g.cash = 1e9;
-        if let Some(s) = seed {
-            g.freeplay_seed = s;
-        }
+        // (A recording without `# seed` (made before SimRecorder wrote one) can't give the game's draws back;
+        // a fixed seed at least makes its replay the same every run, where the clock seed made those with
+        // random choices (the Acidic Mixture dip's tower pick, combo_alch_*_dart) match or not by chance.)
+        g.freeplay_seed = seed.unwrap_or(1);
+        g.synced = None;
         if golden {
             g.golden_init();
         }
