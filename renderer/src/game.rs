@@ -10073,6 +10073,16 @@ impl Game {
                 let trance_later = b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq) && e.added * 4 > born);
                 let at = if b.born > born || trance_later { b.prev } else { b.pos };
                 [at[0] + off[0], at[1] + off[1]]
+            }).or_else(|| {
+                // (A target that leaked this step but was made after the projectile: its Bloon.Process
+                // comes later in the process list, so TrackTarget still sees it, at its spot before the
+                // move, as AdoraTrackTarget does (`leaked_now`); recording map_erosion_etienne_l10_r40 rt
+                // 760, UCAV missile 1992 turns for Black 2120, which leaks that frame. RRBTD6_NO_SEEKLEAKEDPOS.)
+                if env_flag!("RRBTD6_NO_SEEKLEAKEDPOS") || look.is_some() {
+                    return None;
+                }
+                let (now, cseq) = (self.sim_elapsed, self.projectiles[p].cseq);
+                self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == now && (x.3 > born || (x.3 == born && x.4 > cseq)))).map(|x| [x.1[0] + off[0], x.1[1] + off[1]])
             });
             let pr = &mut self.projectiles[p];
             let heading = pr.vel[1].datan2(pr.vel[0]);
