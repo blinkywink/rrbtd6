@@ -1514,6 +1514,13 @@ TOWERS.md has the longer per-tower notes.
   the end of 1738) or by its own position (50.52 < 50 + radius 8). Either Corvus's attacks run after the bloons'
   Process that frame (the segment updated before the move), or Haunt's Strong pick doesn't go by segments. Test
   one of those on all four corvus map recordings (all 0/4 on this lead) plus a full regression.
+  FIXED (2026-12-01, HYPOTHESIS P-AREAFIRST, RRBTD6_NO_AREAFIRST): not the targeting. The clone's Corvus had gone to
+  (0, 0) at rt 416 (Spirit Walk), the game's stays at (30, 6). Map.CanPlace (@0x180f513d0), when the 0.75 x radius
+  circle crosses its own area's edge, walks the other areas in scene order (base land last): the first active one
+  within -5..=5 of its height that holds the point refuses if its type isn't placeable (IsPlaceableInAreaType), one
+  the circle crosses is passed over. At (0, 0) LandMedium's edge is crossed and NonPlace (height 0) comes before the
+  base land: refused. Balance now to rt 2426 (the Spirit's MainProjectile 0.2 off: the Spirit lead); tinkerton /
+  cornfield still MATCH; full Mac regression 2427 both ways, nothing lost.
 - OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off): not looked at yet.
 - FIXED map_bloodypuddles_psi (HYPOTHESIS P-ELITEBRACKET, RRBTD6_NO_ELITEBRACKET): after the leader, equal Elite
   keys keep GetTargets' brackets in First's order, segments by distance until leak (seg_until_leak), not path by path:

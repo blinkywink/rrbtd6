@@ -11021,10 +11021,36 @@ impl Game {
             let own = area;
             let r75 = r * 0.75;
             if Self::circle_crosses_area(p, r75, own) {
-                let ok = self.areas.iter().any(|o| {
-                    let dh = o.height - own.height;
-                    !std::ptr::eq(o, own) && o.kind == kind && (-5.0..=5.0).contains(&dh) && Self::in_area(p, o) && !Self::circle_crosses_area(p, r75, o)
-                });
+                // HYPOTHESIS P-AREAFIRST (Map.CanPlace's area walk @0x180f513d0, VERIFIED-DECOMP in
+                // outline): the areas in scene order (the base land last), skipping its own and
+                // skipped ones; the first active one within -5..=5 of its height holding the point
+                // decides if Map.IsPlaceableInAreaType refuses its type, else one the circle
+                // crosses is passed over (recording hero_maps4/map_balance_corvus_l10_r40: Spirit
+                // Walk to (0, 0), LandMedium's edge crossed, NonPlace (height 0) before the base land:
+                // refused, Corvus stays at (30, 6)). RRBTD6_NO_AREAFIRST: any placeable one.
+                let ok = if env_flag!("RRBTD6_NO_AREAFIRST") {
+                    self.areas.iter().any(|o| {
+                        let dh = o.height - own.height;
+                        !std::ptr::eq(o, own) && o.kind == kind && (-5.0..=5.0).contains(&dh) && Self::in_area(p, o) && !Self::circle_crosses_area(p, r75, o)
+                    })
+                } else {
+                    let mut res = false;
+                    for o in self.areas.iter().skip(1).chain(self.areas.first()) {
+                        let dh = o.height - own.height;
+                        if std::ptr::eq(o, own) || o.kind == AREA_SKIPPED || !(-5.0..=5.0).contains(&dh) || !Self::in_area(p, o) {
+                            continue;
+                        }
+                        if o.kind != kind {
+                            break;
+                        }
+                        if Self::circle_crosses_area(p, r75, o) {
+                            continue;
+                        }
+                        res = true;
+                        break;
+                    }
+                    res
+                };
                 if !ok {
                     return false;
                 }
