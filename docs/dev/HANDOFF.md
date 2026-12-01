@@ -3526,6 +3526,10 @@ seek / closest, which skip carried bloons anyway.)
   1197): a shot that strips camo (RemoveBloonModifiers, decamo) does it before its damage, so its own +Camo
   DamageModifierForTag doesn't count: the 0-2-4 Ninja's flash bomb Explosion (3, +1 village, +4 Camo) takes 4 off a
   DdtFortifiedCamo, a DdtFortified from then. +2, no losses.
+- FIXED 0.729 (P-BOUNTYSUB, RRBTD6_NO_BOUNTYSUB) mk_up/druid_paragon_mk (+100 at the round change, rt 2838): the
+  paragon's CashPerTowerInRange (base 240, extraCashPerTier for BananaFarm / DruidParagonTree) counts its trees, but the
+  clone's trees are sub-towers under the parent's def ("Druid"); they now match by the sub-tower's TowerModel.baseId
+  (sub.spec.id). Five tier-0 trees x 20 = 100. +1, no losses.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target

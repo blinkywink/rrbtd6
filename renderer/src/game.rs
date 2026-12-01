@@ -34212,7 +34212,14 @@ impl Game {
                             for o in 0..self.towers.len() {
                                 let ot = &self.towers[o];
                                 let d = (ot.pos[0] - pos[0]).dhypot(ot.pos[1] - pos[1]);
-                                if d <= range && b.towers.iter().any(|id| *id == self.tower_defs[ot.def].0) {
+                                // HYPOTHESIS P-BOUNTYSUB: a sub-tower by its own TowerModel.baseId (recording
+                                // mk_up/druid_paragon_mk rt 2838: the paragon's five DruidParagonTree trees,
+                                // 20 each over its 240). RRBTD6_NO_BOUNTYSUB.
+                                let base = match ot.sub.as_ref().filter(|s| !s.spec.id.is_empty() && !env_flag!("RRBTD6_NO_BOUNTYSUB")) {
+                                    Some(s) => s.spec.id.as_str(),
+                                    None => self.tower_defs[ot.def].0.as_str(),
+                                };
+                                if d <= range && b.towers.iter().any(|id| id == base) {
                                     let tier = *ot.tiers.iter().max().unwrap_or(&0) as usize;
                                     cash += b.per_tier.get(tier).copied().unwrap_or(0.0);
                                 }
