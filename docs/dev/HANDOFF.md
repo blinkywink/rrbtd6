@@ -1415,6 +1415,8 @@ TOWERS.md has the longer per-tower notes.
   are non-targetable from the hold on). TRIED: non-targetable only once psi_active (much worse, rt 394); no hold on a
   copy made this frame (the White then leaks: the clone's splash never touches it). Next: why the game's splash meets
   the held White (its collision path vs bloon_nontarget) and whether that hit refreshes the hold.
+  (later) TRIED: Psi's own hold projectiles (spec.psi) colliding with Psi-held bloons (refreshing the hold): much
+  worse (rt 342, a pierce). So only this splash / this copy case meets a held bloon.
 - OPEN map_bloonariusprime_rosalia rt 483 (state only): Kinetic Charge 460 hits MOAB 443 once (9999999 -> 9999998); the
   clone's ends at 9999997 and shows a pierce-1 projectile at the MOAB a frame before the game's ScatterExplosion
   (PO 531 at 483). Its hits don't go through the collide macro's DBGDMG print.
