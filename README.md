@@ -38,13 +38,22 @@ has the checklist.
 
 ## Installing (players)
 
-1. Own Bloons TD 6 on PC (Steam or Epic).
-2. Download `RustTD6Setup.exe` from the [latest release](https://github.com/blinkywink/rrbtd6/releases/latest) and run it.
-   If Windows warns you, choose More info, then Run anyway.
-3. That's it. It installs itself into `%LOCALAPPDATA%\RustTD6`, adds desktop and Start menu shortcuts, finds BTD6,
-   reads the art and data from your copy (the first time takes 10 to 30 minutes) and starts the game.
+You need your own copy of Bloons TD 6. Everything else comes from the
+[latest release](https://github.com/blinkywink/rrbtd6/releases/latest):
 
-Start RustTD6 from its shortcut from then on: it updates itself and the game every time, and reads your BTD6 files
+- **Windows:** download `RustTD6Setup.exe` and run it. If Windows warns you, choose More info, then Run anyway.
+  It installs itself into `%LOCALAPPDATA%\RustTD6`, finds BTD6 (Steam or Epic), reads the art and data from your
+  copy (the first time takes 10 to 30 minutes) and offers desktop and Start menu shortcuts.
+- **macOS (Apple Silicon):** RustTD6 reads BTD6's Windows files, which Steam downloads on a Mac too. Unzip
+  `RustTD6-macOS.zip`, drag RustTD6 into Applications and open it (the first time: right-click it, choose Open, then
+  Open; or allow it under System Settings > Privacy & Security). If it can't find the Windows files it shows how to
+  get them: in Steam's console (`steam://open/console`) type `download_depot 960090 960091`. Once setup has read
+  them it deletes them again. It installs into `~/Library/Application Support/RustTD6`.
+- **Linux:** Steam installs BTD6 through Proton, which is the Windows version RustTD6 reads. Unpack
+  `RustTD6-linux.tar.gz` and run `RustTD6`. It installs into `~/.local/share/RustTD6` and offers desktop and app-menu
+  shortcuts.
+
+Start RustTD6 from its shortcut (or the app) from then on: it updates itself and the game every time, and reads your BTD6 files
 again after BTD6 updates. BTD6 doesn't need to be running, and MelonLoader isn't needed. If something goes wrong,
 setup retries and repairs itself first; if it still can't finish it says what to do, and `setup.log` in the install
 folder has the details.
@@ -62,7 +71,7 @@ The installer and launcher only contact GitHub, python.org and PyPI. They never 
 | [`renderer/`](renderer/README.md) | The playable game: simulation, graphics, menus and audio (macroquad) |
 | [`engine/`](engine/README.md) | An earlier headless simulation core, used by the benchmarks and compatibility tests, not the game |
 | [`coop/`](coop/README.md) | Peer-to-peer co-op |
-| [`launcher/`](launcher/README.md), [`installer_mod/`](installer_mod/README.md) | Windows launcher and the MelonLoader installer mod |
+| [`launcher/`](launcher/README.md), [`installer_mod/`](installer_mod/README.md) | The setup program and launcher (Windows, macOS, Linux), and the legacy MelonLoader installer mod |
 | [`tools/`](tools/README.md) | Asset extraction from a local BTD6 install, build scripts and research helpers |
 | [`mods/`](mods/README.md) | The mod API reference and an example mod |
 | [`website/`](website/README.md) | The static [rusttd6.com](https://rusttd6.com) site and mod docs |
@@ -74,7 +83,7 @@ The installer and launcher only contact GitHub, python.org and PyPI. They never 
 
 You need [Rust](https://rustup.rs), Python 3 and Bloons TD 6 on Windows.
 
-1. Install Bloons TD 6 and MelonLoader, and run the game once.
+1. Install Bloons TD 6 (MelonLoader isn't needed).
 2. Extract the game data from your install:
 
    ```sh
@@ -90,10 +99,11 @@ You need [Rust](https://rustup.rs), Python 3 and Bloons TD 6 on Windows.
 Run the tests with `cargo test -p btd6-game` and `python -I tools/tests/test_<name>.py`.
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
-### macOS (personal builds)
+### macOS (development builds)
 
-The game data still comes from a Windows install: copy its `local_extracted` folder to the Mac.
-Then, with the Xcode command line tools and [Rust](https://rustup.rs) installed, from this checkout:
+Players use the release's `RustTD6-macOS.zip`. To build one yourself with a game data folder inside it
+(`local_extracted`, from the app's install folder or a Windows install), with the Xcode command line tools and
+[Rust](https://rustup.rs) installed, from this checkout:
 
 ```sh
 sh tools/build_macos.sh path/to/local_extracted
@@ -103,9 +113,10 @@ This builds `RustTD6.app` here (git-ignored) with the game's data inside it (abo
 add `--link` to link to the data folder instead. A crash leaves its reason in
 `~/RustTD6-crash.log`.
 
-### Linux (personal builds)
+### Linux (development builds)
 
-Copy `local_extracted` from a Windows install into this checkout, install Rust and the X11 /
+Players use the release's `RustTD6-linux.tar.gz`. To build from source, put a `local_extracted` folder (from an
+install's folder or a Windows install) into this checkout, install Rust and the X11 /
 OpenGL / ALSA development packages (listed in the script), then run `sh tools/build_linux.sh`
 and start `./RustTD6-linux`.
 
@@ -120,8 +131,6 @@ sh tools/build_ios.sh path/to/iPhoneOS.sdk
 
 This makes an unsigned `RustTD6.ipa` (git-ignored, about 3 GB) for a sideloading tool to sign and
 install. Taps act as mouse clicks. Mods and custom music go in the app's folder in the Files app.
-
-macOS and Linux builds are for personal use and aren't distributed.
 
 ## License
 
