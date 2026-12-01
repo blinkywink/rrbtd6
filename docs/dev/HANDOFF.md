@@ -3677,6 +3677,11 @@ seek / closest, which skip carried bloons anyway.)
   matches (next diff #36 at 2137), but the desperado set falls to 28/35, so the general order is right as it is.
   Narrower idea: a bloon a shot pops in the tower's own turn stays in its zone until the next refresh (keep ids of
   bloons destroyed after the turn began; the game's list holds destroyed bloons until Zoned.Process runs again).
+  TRIED P-ZONEKEEP (the after-weapons refresh also keeps bloons that were in range as the turn began and are gone
+  now): desperado_004_mks5's #35 matches (next #36 at 2137), desperado 35/35, mk_t4 74/74, but lives/desperado_003
+  breaks (weapon 1 throw #31 a frame late, 2929 vs 2928). Only childless ones: back to the old #35 diff, 003 still
+  broken. So 003's frame-2928 case keeps a destroyed bloon out while mks5's keeps one in: compare the two (what
+  destroyed it, the shot of which weapon, a pop vs a leak / a child of a popped bloon) before a rule.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
