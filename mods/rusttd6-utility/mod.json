@@ -2,8 +2,16 @@
   "api_version": 1,
   "id": "rusttd6-utility",
   "name": "RustTD6 Utility",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Switches for playing your way: all Monkey Knowledge, infinite Monkey Money, Powers, Knowledge points, free Continues, and infinite cash or lives in single-player games. Turn each one on or off below. They never apply in co-op rooms or official events.",
+  "author": "RustTD6",
+  "icon": "icon.png",
+  "gallery": [
+    "gallery/gallery1.png",
+    "gallery/gallery2.png",
+    "gallery/gallery3.png"
+  ],
+  "accent": "teal",
   "utility": {
     "infinite_monkey_money": false,
     "infinite_powers": false,

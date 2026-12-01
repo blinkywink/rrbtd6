@@ -65,6 +65,7 @@ mod level_up;
 mod insta;
 mod insta_collection;
 mod challenge_editor;
+mod mod_catalog;
 mod coop_mods_popup;
 mod geraldo_shop;
 mod powers_menu;

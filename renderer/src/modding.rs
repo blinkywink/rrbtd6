@@ -17,6 +17,15 @@ pub struct Manifest {
     pub name:String,
     pub version:String,
     #[serde(default)] pub description:String,
+    /// Who made it (shown in the Mods screen and the online catalogue).
+    #[serde(default,skip_serializing_if="String::is_empty")] pub author:String,
+    /// The mod's icon: a PNG in its folder (icon.png when not given), at most 512 x 512, 1 MiB.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub icon:Option<String>,
+    /// Screenshots shown at the top of the mod's page, clicked through: PNGs in its folder, at most
+    /// MAX_GALLERY, each at most 2048 x 2048 and 4 MiB.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub gallery:Vec<String>,
+    /// The page's accent colour, one of ACCENTS.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub accent:Option<String>,
     #[serde(default)] pub on_new_sandbox:SandboxRules,
     #[serde(default)] pub settings:SandboxSettings,
     #[serde(default)] pub content:Vec<content::Edit>,
@@ -66,6 +75,13 @@ pub fn refresh_utility(root:&Path){
 /// The RustTD6 Utility mod ships with the client: written into the mods folder when it isn't there
 /// (never overwriting an edited copy).
 pub const BUNDLED_UTILITY:&[u8]=include_bytes!("../../mods/rusttd6-utility/mod.json");
+/// Its art (original, made for RustTD6): the icon and gallery images, installed with it.
+const BUNDLED_UTILITY_ART:&[(&str,&[u8])]=&[
+    ("icon.png",include_bytes!("../../mods/rusttd6-utility/icon.png")),
+    ("gallery/gallery1.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery1.png")),
+    ("gallery/gallery2.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery2.png")),
+    ("gallery/gallery3.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery3.png")),
+];
 pub fn install_bundled(root:&Path){
     let dir=directory(root).join("rusttd6-utility");
     // (An installed copy from an older client version is replaced, so new switches appear; one with
@@ -74,7 +90,10 @@ pub fn install_bundled(root:&Path){
         let bundled=Manifest::parse(BUNDLED_UTILITY).map(|m|m.version).ok();
         if Manifest::parse(&bytes).ok().map(|m|m.version)==bundled{return;}
     }
-    if std::fs::create_dir_all(&dir).is_ok(){let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);}
+    if std::fs::create_dir_all(dir.join("gallery")).is_ok(){
+        for (path,bytes) in BUNDLED_UTILITY_ART{let _=std::fs::write(dir.join(path),bytes);}
+        let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);
+    }
 }
 #[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +110,43 @@ pub struct SandboxSettings {
 }
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct NumberSetting {pub min:f64,pub max:f64,pub step:f64}
+pub struct NumberSetting {pub min:f64,pub max:f64,pub step:f64,
+    /// Author's presentation (all optional): the control's label, a line under it, and the
+    /// section heading it sits under.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub label:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub description:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub section:Option<String>,
+}
+/// The accent colours a mod page may use: (name, RGB).
+/// Gallery limits: images, bytes each, longest side.
+pub const MAX_GALLERY:usize=8;
+pub const GALLERY_BYTES:u64=4*1024*1024;
+pub const GALLERY_SIDE:u32=2048;
+pub const ACCENTS:&[(&str,[u8;3])]=&[("blue",[118,172,230]),("green",[129,214,80]),("red",[235,96,86]),("orange",[245,160,60]),
+    ("yellow",[250,214,70]),("purple",[170,120,230]),("pink",[240,130,190]),("teal",[70,200,190])];
+/// A mod file path as a manifest may name it: relative, inside the mod's folder, plain segments
+/// (letters, digits, . _ -; no dots-only segment), a .png, at most 128 characters.
+pub fn art_path_ok(path:&str)->bool{
+    path.len()<=128&&path.ends_with(".png")&&!path.starts_with('/')&&path.split('/').all(|seg|!seg.is_empty()&&seg.chars().any(|c|c!='.')
+        &&seg.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))
+}
+/// A PNG in a mod folder within limits (bytes, width and height), else None. Never outside the
+/// folder: the path is resolved and must stay under it.
+pub fn mod_png(dir:&Path,rel:&str,max_bytes:u64,max_side:u32)->Option<PathBuf>{
+    if !art_path_ok(rel){return None;}
+    let dir=dir.canonicalize().ok()?;
+    let path=dir.join(rel).canonicalize().ok()?;if !path.starts_with(&dir){return None;}
+    use std::io::Read;
+    let mut file=std::fs::File::open(&path).ok()?;if file.metadata().ok()?.len()>max_bytes{return None;}
+    let mut header=[0u8;24];file.read_exact(&mut header).ok()?;
+    png_size(&header).filter(|&(w,h)|w<=max_side&&h<=max_side).map(|_|path)
+}
+/// A PNG header's width and height (both above 0), else None.
+pub fn png_size(header:&[u8])->Option<(u32,u32)>{
+    if header.len()<24||&header[..8]!=b"\x89PNG\r\n\x1a\n"||&header[12..16]!=b"IHDR"{return None;}
+    let w=u32::from_be_bytes(header[16..20].try_into().ok()?);let h=u32::from_be_bytes(header[20..24].try_into().ok()?);
+    (w>0&&h>0).then_some((w,h))
+}
 pub type Overrides=BTreeMap<String,serde_json::Value>;
 pub fn overrides(root:&Path)->Overrides {
     serde_json::from_value(crate::read_settings(root)["mod_settings"].clone()).unwrap_or_default()
@@ -154,6 +209,21 @@ impl Manifest {
                 }
             }
         }
+        if m.author.len()>64||m.author.chars().any(char::is_control){return Err("Author is too long or contains control characters".into());}
+        if m.icon.as_ref().is_some_and(|p|!art_path_ok(p))||m.gallery.iter().any(|p|!art_path_ok(p)){
+            return Err("icon and gallery images must be .png paths inside the mod folder (letters, digits, . _ - and /)".into());
+        }
+        if m.gallery.len()>MAX_GALLERY{return Err(format!("A gallery holds at most {MAX_GALLERY} images"));}
+        if m.accent.as_ref().is_some_and(|a|!ACCENTS.iter().any(|(n,_)|n==a)){
+            return Err(format!("accent must be one of {}",ACCENTS.iter().map(|(n,_)|*n).collect::<Vec<_>>().join(", ")));
+        }
+        for c in [&m.settings.starting_cash,&m.settings.starting_lives].into_iter().flatten(){
+            for (key,text,max) in [("label",&c.label,48),("description",&c.description,240),("section",&c.section,48)]{
+                if text.as_ref().is_some_and(|t|t.len()>max||t.trim().is_empty()||t.chars().any(char::is_control)){
+                    return Err(format!("Setting {key} is empty, too long (at most {max}), or contains control characters"));
+                }
+            }
+        }
         if m.content.len()>256{return Err("A mod may contain at most 256 content edits".into());}
         if let Some(k)=m.utility.keys().find(|k|!UTILITY_SWITCHES.iter().any(|(s,_,_)|s==k)){
             return Err(format!("Unknown utility switch {k}"));
@@ -172,7 +242,8 @@ pub fn enabled(root:&Path)->HashSet<String>{
 impl Catalog {
     pub fn scan(dir:&Path)->Self{
         let mut folders:Vec<_>=match std::fs::read_dir(dir){
-            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())).map(|e|e.path()).collect(),
+            // (Dot folders are the catalogue's installs in progress, not mods.)
+            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())&&!e.file_name().to_string_lossy().starts_with('.')).map(|e|e.path()).collect(),
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Self{entries:Vec::new()},
             Err(e)=>return Self{entries:vec![Entry{folder:"Mods folder".into(),manifest:Err(format!("Cannot read mods folder: {}",e.kind()))}]},
         };
@@ -390,6 +461,27 @@ mod tests{
         install_bundled(&root);
         assert!(String::from_utf8(std::fs::read(&file).unwrap()).unwrap().contains("Mine"));
         let _=std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn presentation_fields_are_optional_and_bounded(){
+        let mut m=manifest("look");
+        m["author"]=json!("Ada");m["icon"]=json!("art/icon.png");m["gallery"]=json!(["shots/one.png","two.png"]);m["accent"]=json!("teal");
+        let parsed=Manifest::parse(m.to_string().as_bytes()).unwrap();
+        assert_eq!((parsed.author.as_str(),parsed.gallery.len(),parsed.accent.as_deref()),("Ada",2,Some("teal")));
+        for (key,value) in [("icon",json!("../escape.png")),("icon",json!("/abs.png")),("icon",json!("icon.jpg")),("gallery",json!(["ok.png","a/../b.png"])),
+            ("accent",json!("chartreuse")),("author",json!("x".repeat(65))),("gallery",json!(vec!["a.png";MAX_GALLERY+1]))]{
+            let mut bad=manifest("look");bad[key]=value;
+            assert!(Manifest::parse(bad.to_string().as_bytes()).is_err(),"{key}");
+        }
+        assert!(art_path_ok("gallery/one.png")&&!art_path_ok("gallery/../one.png")&&!art_path_ok("./one.png"));
+        // An author's setting label, line and section.
+        let mut s=manifest("look");
+        s["on_new_sandbox"]=json!({"starting_cash":650});
+        s["settings"]=json!({"starting_cash":{"min":0,"max":1000,"step":50,"label":"Cash","description":"What you start with.","section":"Economy"}});
+        let p=Manifest::parse(s.to_string().as_bytes()).unwrap();
+        assert_eq!(p.settings.starting_cash.unwrap().section.as_deref(),Some("Economy"));
+        s["settings"]["starting_cash"]["label"]=json!("");
+        assert!(Manifest::parse(s.to_string().as_bytes()).is_err(),"empty label");
     }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){

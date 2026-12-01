@@ -89,3 +89,28 @@ pub(crate) async fn unlist(listing:&Listing){
         assert_eq!(display("K7QPM3XD"),"K7QP-M3XD");
     }
 }
+
+/// A small HTTPS download (the mod catalogue: index, art, zips), blocking, at most `max` bytes.
+/// Only https; redirects followed only to https (GitHub release downloads redirect), up to 5.
+pub fn https_get(url:&str,max:u64)->Result<Vec<u8>,String>{
+    if !url.starts_with("https://"){return Err("Only https downloads".into());}
+    let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|e.to_string())?;
+    rt.block_on(async{
+        let roots=rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let tls=rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e|e.to_string())?
+            .with_root_certificates(roots).with_no_client_auth();
+        let client=reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(Duration::from_secs(30)).user_agent("RustTD6")
+            .redirect(reqwest::redirect::Policy::custom(|a|if a.previous().len()>=5||a.url().scheme()!="https"{a.stop()}else{a.follow()}))
+            .build().map_err(|_|"Could not start the download".to_owned())?;
+        let mut response=client.get(url).send().await.map_err(|_|"The download couldn't be reached".to_owned())?;
+        if !response.status().is_success(){return Err(format!("The download failed ({})",response.status().as_u16()));}
+        if response.content_length().is_some_and(|n|n>max){return Err("The download is too big".into());}
+        let mut out=Vec::new();
+        while let Some(chunk)=response.chunk().await.map_err(|_|"The download was cut off".to_owned())?{
+            out.extend_from_slice(&chunk);
+            if out.len() as u64>max{return Err("The download is too big".into());}
+        }
+        Ok(out)
+    })
+}

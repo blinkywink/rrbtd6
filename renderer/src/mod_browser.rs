@@ -17,28 +17,49 @@ const GOOD:Color=WHITE;
 const BAD:Color=Color::new(1.0,0.69,0.36,1.0);
 #[derive(Clone)]
 struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,missing:bool,icon:Option<PathBuf>,
+    /// The author, page accent colour and gallery images (manifest; files checked as the icon).
+    author:String,accent:Option<String>,gallery:Vec<PathBuf>,
     /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.
     switches:Vec<(String,bool)>}
 fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
     let mut found=HashSet::new();
     let mut rows:Vec<_>=catalog.entries.iter().map(|e|match &e.manifest{
         Ok(m)=>{found.insert(m.id.clone());Card{key:m.id.clone(),id:Some(m.id.clone()),name:m.name.clone(),version:m.version.clone(),
-            description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder),
+            description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder,m.icon.as_deref()),
+            author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
             switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()}}},
         Err(error)=>Card{key:format!("invalid:{}",e.folder),id:None,name:e.folder.clone(),version:String::new(),description:String::new(),
-            error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new()},
+            error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
+            author:String::new(),accent:None,gallery:Vec::new()},
     }).collect();
     let mut missing:Vec<_>=enabled.difference(&found).cloned().collect();missing.sort();
     for id in missing{rows.push(Card{key:format!("missing:{id}"),id:Some(id.clone()),name:id,version:String::new(),description:String::new(),
-        error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new()});}
+        error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new(),
+        author:String::new(),accent:None,gallery:Vec::new()});}
     rows
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum ModFilter{All,Enabled,Disabled}
+enum ModFilter{All,Enabled,Disabled,Online}
+/// The Online tab (mod_catalog.rs) and the gallery's place.
+#[derive(Default)]
+struct Extra{
+    /// The gallery image shown (both tabs).
+    gallery_at:usize,
+    /// The catalogue: None until fetched (or while fetching), else its index or why not.
+    index:Option<Result<crate::mod_catalog::Index,String>>,fetching:bool,
+    worker:Option<crate::mod_catalog::Worker>,
+    /// The listed mod shown.
+    online_focus:usize,
+    /// Catalogue images: asked for, and ready as sprites (and those to register).
+    art_asked:HashSet<String>,art_ready:HashSet<String>,art_new:Vec<(String,PathBuf)>,
+    /// The mod being installed.
+    installing:Option<String>,
+}
 struct NumberEdit {id:String,key:String,text:String,select_all:bool}
 pub(super) struct Browser {
     root:PathBuf,catalog:Catalog,selected:HashSet<String>,overrides:Overrides,rows:Vec<Card>,focus:Option<usize>,
     query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,switch_overrides:modding::SwitchOverrides,pub pending_switches:Option<modding::SwitchOverrides>,room:Option<(bool,Vec<String>)>,
+    extra:Extra,
 }
 fn text_all(node:&mut Node,text:&str){if let Some(t)=&mut node.txt{t.text=text.into();}for child in &mut node.children{text_all(child,text);}}
 fn place(node:&mut Node,anchor:Vec2,pivot:Vec2,pos:Vec2,size:Vec2){
@@ -70,17 +91,24 @@ fn native_button(node:&mut Node){
     if let Some(label)=node.find_mut("Text").and_then(|n|n.txt.as_mut()){label.color=WHITE;}
 }
 fn card_sprite(card:&Card)->String{if card.icon.is_some(){format!("mod-browser/{}/icon",card.key)}else{MODS_BUTTON_SPRITE.into()}}
-/// Convention: optional icon.png beside mod.json. Never read outside the mod folder.
-fn mod_icon(root:&Path,folder:&str)->Option<PathBuf>{
+/// The mod's folder, if it's inside the mods folder.
+fn mod_dir(root:&Path,folder:&str)->Option<PathBuf>{
     let base=modding::directory(root).canonicalize().ok()?;
-    let dir=base.join(folder).canonicalize().ok()?;if !dir.starts_with(&base){return None;}
-    let path=dir.join("icon.png").canonicalize().ok()?;if !path.starts_with(&dir){return None;}
-    use std::io::Read;
-    let mut file=std::fs::File::open(&path).ok()?;if file.metadata().ok()?.len()>1024*1024{return None;}
-    let mut header=[0u8;24];file.read_exact(&mut header).ok()?;
-    if &header[..8]!=b"\x89PNG\r\n\x1a\n"||&header[12..16]!=b"IHDR"{return None;}
-    let w=u32::from_be_bytes(header[16..20].try_into().ok()?);let h=u32::from_be_bytes(header[20..24].try_into().ok()?);
-    if w==0||h==0||w>512||h>512{return None;}Some(path)
+    let dir=base.join(folder).canonicalize().ok()?;dir.starts_with(&base).then_some(dir)
+}
+/// The manifest's icon (icon.png when not named): a PNG in the mod's folder, at most 512 x 512
+/// and 1 MiB. Never read outside the mod folder.
+fn mod_icon(root:&Path,folder:&str,icon:Option<&str>)->Option<PathBuf>{
+    modding::mod_png(&mod_dir(root,folder)?,icon.unwrap_or("icon.png"),1024*1024,512)
+}
+/// The manifest's gallery images that pass (modding::mod_png with the gallery limits).
+fn mod_gallery(root:&Path,folder:&str,paths:&[String])->Vec<PathBuf>{
+    let Some(dir)=mod_dir(root,folder) else{return Vec::new()};
+    paths.iter().take(modding::MAX_GALLERY).filter_map(|p|modding::mod_png(&dir,p,modding::GALLERY_BYTES,modding::GALLERY_SIDE)).collect()
+}
+/// A mod page's accent colour (modding::ACCENTS), or the screen's own.
+fn accent(name:Option<&str>)->Color{
+    name.and_then(|a|modding::ACCENTS.iter().find(|(n,_)|*n==a)).map_or(GOOD,|(_,c)|Color::from_rgba(c[0],c[1],c[2],255))
 }
 fn short_preview(text:&str,limit:usize)->String{
     let text=text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -144,7 +172,7 @@ impl Browser {
             }
         }
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None};
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default()};
         browser.rebuild(node);Some(browser)
     }
     /// Create Match (Mods): choosing the mods of a room that doesn't exist yet, finished with
@@ -205,8 +233,8 @@ impl Browser {
         if node.find(TOOLS).is_some(){return;}
         let mut tools=block();tools.name="BrowserTools".into();
         place(&mut tools,vec2(0.5,1.0),vec2(0.5,0.5),vec2(0.0,-233.65),vec2(1714.8,120.0));
-        let mut search=panel("Search",vec2(750.0,110.0),Color::from_rgba(118,172,230,255));search.clip=true;
-        place(&mut search,vec2(0.0,0.5),vec2(0.0,0.5),vec2(20.0,0.0),vec2(750.0,110.0));
+        let mut search=panel("Search",vec2(600.0,110.0),Color::from_rgba(118,172,230,255));search.clip=true;
+        place(&mut search,vec2(0.0,0.5),vec2(0.0,0.5),vec2(20.0,0.0),vec2(600.0,110.0));
         if let Some(img)=&mut search.img{img.ppum=3.0;}
         let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
         backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-8.0,-8.0);
@@ -215,12 +243,12 @@ impl Browser {
         if let Some(img)=&mut icon.img{img.sprite=Some("SearchIcon".into());img.kind=0;img.preserve=true;}
         place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(55.0,0.0),vec2(55.0,55.0));search.children.push(icon);
         let mut caption=self.text("Text","Search mods...",85.0,false);
-        place(&mut caption,vec2(0.0,0.5),vec2(0.0,0.5),vec2(100.0,0.0),vec2(550.0,85.0));
+        place(&mut caption,vec2(0.0,0.5),vec2(0.0,0.5),vec2(100.0,0.0),vec2(420.0,85.0));
         if let Some(t)=&mut caption.txt{t.size=43.0;t.min=32.0;t.max=43.0;t.auto=true;t.wrap=false;}search.children.push(caption);
         let mut clear=panel("Clear",vec2(55.0,55.0),WHITE);
         if let Some(img)=&mut clear.img{img.sprite=Some("CloseIcon".into());img.kind=0;img.preserve=true;}
         place(&mut clear,vec2(1.0,0.5),vec2(0.5,0.5),vec2(-45.0,0.0),vec2(55.0,55.0));clear.active=false;search.children.push(clear);tools.children.push(search);
-        for (name,label,sprite,x,width) in [("All","All",MODS_BUTTON_SPRITE,786.0,230.0),("Enabled","Enabled","TickGreenIcon",1032.0,310.0),("Disabled","Disabled","CloseIcon",1358.0,310.0)]{
+        for (name,label,sprite,x,width) in [("All","All",MODS_BUTTON_SPRITE,636.0,200.0),("Enabled","Enabled","TickGreenIcon",846.0,270.0),("Disabled","Disabled","CloseIcon",1126.0,270.0),("Online","Online","ShareAndroidIcon",1406.0,280.0)]{
             let mut button=self.control_button(name,label,vec2(width,105.0));
             place(&mut button,vec2(0.0,0.5),vec2(0.0,0.5),vec2(x,0.0),vec2(width,105.0));
             if let Some(label)=button.find_mut("Text"){
@@ -241,9 +269,11 @@ impl Browser {
         node.set_text(&format!("{TOOLS}/Search/Text"),&text);
         node.set_active(&format!("{TOOLS}/Search/Clear"),!self.query.is_empty());
         node.set_img_color(&format!("{TOOLS}/Search"),if self.search_focus{YELLOW}else{Color::from_rgba(118,172,230,255)});
-        for (name,filter) in [("All",ModFilter::All),("Enabled",ModFilter::Enabled),("Disabled",ModFilter::Disabled)]{
+        for (name,filter) in [("All",ModFilter::All),("Enabled",ModFilter::Enabled),("Disabled",ModFilter::Disabled),("Online",ModFilter::Online)]{
             node.set_sprite(&format!("{TOOLS}/{name}"),Some(if self.filter==filter{"GreenBtnLong"}else{"BlueBtnLong"}));
         }
+        // (Browsing online is the local player's: not while viewing a room's mods.)
+        node.set_active(&format!("{TOOLS}/Online"),self.room.is_none());
     }
     fn search_text(&mut self,node:&mut Node,text:&str,erase:bool,select_all:bool){
         let previous=self.query.clone();
@@ -267,6 +297,7 @@ impl Browser {
     }
     fn refresh_list(&mut self,node:&mut Node){
         self.ensure_toolbar(node);self.paint_toolbar(node);
+        if self.filter==ModFilter::Online{self.refresh_online(node);return;}
         let visible:Vec<_>=self.rows.iter().enumerate().filter(|(_,card)|self.matches(card)).map(|(i,_)|i).collect();
         let previous=self.focus;
         if self.focus.is_none_or(|i|!visible.contains(&i)){self.focus=visible.first().copied();}
@@ -291,11 +322,12 @@ impl Browser {
             if let Some(icon)=row.find_mut("TrackIcon"){icon.rt.pos.x=120.0;icon.rt.size=vec2(145.0,145.0);if let Some(img)=&mut icon.img{img.preserve=true;}}
             row.set_text("TrackName",&short_preview(&card.name,52));
             if let Some(name)=row.find_mut("TrackName"){
-                place(name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,if card.description.trim().is_empty()&&card.error.is_none(){0.0}else{45.0}),vec2(1040.0,85.0));
+                place(name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,if card.description.trim().is_empty()&&card.author.is_empty()&&card.error.is_none(){0.0}else{45.0}),vec2(1040.0,85.0));
                 if let Some(t)=&mut name.txt{t.style=Default::default();t.size=60.0;t.auto=true;t.min=36.0;t.max=60.0;t.wrap=false;t.color=WHITE;}
             }
-            if card.error.is_none()&&!card.description.trim().is_empty(){
-                let mut description=self.text("Summary",&short_preview(&card.description,110),100.0,false);
+            if card.error.is_none()&&(!card.description.trim().is_empty()||!card.author.is_empty()){
+                let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
+                let mut description=self.text("Summary",&short_preview(&format!("{by}{}",card.description),110),100.0,false);
                 place(&mut description,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,-48.0),vec2(1040.0,100.0));
                 if let Some(t)=&mut description.txt{t.size=42.0;t.auto=false;t.wrap=true;t.color=Color::from_rgba(212,230,250,255);}
                 row.children.push(description);
@@ -320,6 +352,10 @@ impl Browser {
     fn details(&self,node:&mut Node){
         let mut children=Vec::new();
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)){
+            if !card.gallery.is_empty(){
+                let sprites:Vec<Option<String>>=(0..card.gallery.len()).map(|g|Some(format!("mod-browser/{}/g{g}",card.key))).collect();
+                children.push(self.gallery_block(&sprites));
+            }
             let can_reset=self.room.is_none()&&card.error.is_none()&&(card.settings.starting_cash.is_some()||card.settings.starting_lives.is_some()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
             let mut header=block();header.name="Header".into();header.rt.size=vec2(1600.0,300.0);header.le_pref=vec2(1600.0,300.0);
             if let Some(mut icon)=self.template.find("TrackIcon").cloned(){
@@ -329,9 +365,10 @@ impl Browser {
             }
             let mut title=self.text("Name",&card.name,130.0,true);
             place(&mut title,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-110.0),vec2(1270.0,180.0));
-            if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=78.0;t.wrap=true;}
+            if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=78.0;t.wrap=true;t.color=accent(card.accent.as_deref());}
             header.children.push(title);
-            let version=if card.version.is_empty(){"Local mod".into()}else{format!("Version {}",card.version)};
+            let mut version=if card.version.is_empty(){"Local mod".to_owned()}else{format!("Version {}",card.version)};
+            if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
             let mut sub=self.text("Version",&version,90.0,false);
             place(&mut sub,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-245.0),vec2(if can_reset{700.0}else{1270.0},90.0));header.children.push(sub);
             if can_reset{
@@ -366,8 +403,17 @@ impl Browser {
                         if let Some(t)=&mut warning.txt{t.color=BAD;}children.push(warning);
                     }
 
+                    let mut section:Option<&str>=None;
                     for (key,label,control,value) in controls {
                         let (Some(control),Some(value))=(control,value) else{continue;};
+                        // The author's section heading, label and line under it (manifest).
+                        if control.section.is_some()&&control.section.as_deref()!=section{
+                            section=control.section.as_deref();
+                            let mut head=self.text(&format!("Section_{key}"),section.unwrap_or_default(),90.0,true);
+                            if let Some(t)=&mut head.txt{t.color=accent(card.accent.as_deref());t.size=54.0;}
+                            children.push(head);
+                        }
+                        let label=control.label.as_deref().unwrap_or(label);
                         let mut row=block();row.name=key.into();row.rt.size=vec2(1600.0,165.0);row.le_pref=row.rt.size;
                         let mut label=self.text("Value",label,160.0,false);
                         place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),vec2(0.0,0.0),vec2(580.0,160.0));row.children.push(label);
@@ -387,6 +433,11 @@ impl Browser {
                             if !allowed{button.alpha=0.45;}row.children.push(button);
                         }
                         children.push(row);
+                        if let Some(about)=&control.description{
+                            let mut line=self.text(&format!("About_{key}"),about,((about.chars().count()/60+1) as f32*62.0).max(70.0),false);
+                            if let Some(t)=&mut line.txt{t.size=42.0;t.color=Color::from_rgba(212,230,250,255);}
+                            children.push(line);
+                        }
                     }
                 }
                 // Utility switches: each an ON / OFF button (RustTD6 Utility). Local choices, so not
@@ -431,8 +482,12 @@ impl Browser {
         if let Some(footer)=node.find_mut(FOOTER){footer.active=issue.is_some();footer.children=vec![status,action];}
     }
     pub fn warm_icons(&mut self,sprites:&mut crate::ui::Sprites){
+        for (name,path) in self.extra.art_new.drain(..){sprites.register_file(&name,&path,MODS_BUTTON_SPRITE);self.extra.art_ready.insert(name);}
         if !std::mem::take(&mut self.icons_dirty){return;}
-        for card in &self.rows{if let Some(path)=&card.icon{sprites.register_file(&card_sprite(card),path,MODS_BUTTON_SPRITE);}}
+        for card in &self.rows{
+            if let Some(path)=&card.icon{sprites.register_file(&card_sprite(card),path,MODS_BUTTON_SPRITE);}
+            for (g,path) in card.gallery.iter().enumerate(){sprites.register_file(&format!("mod-browser/{}/g{g}",card.key),path,MODS_BUTTON_SPRITE);}
+        }
     }
     fn begin_edit(&mut self,node:&mut Node,key:&str){
         if self.room.is_some(){return;}
@@ -485,6 +540,7 @@ impl Browser {
         self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);true
     }
     pub fn input(&mut self,node:&mut Node){
+        self.poll_catalog(node);
         if self.search_focus{
             let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
@@ -532,10 +588,17 @@ impl Browser {
             self.search_focus=true;self.search_select_all=true;self.paint_toolbar(node);return true;
         }
         if self.search_focus{self.search_focus=false;self.paint_toolbar(node);}
-        for (name,filter) in [("All",ModFilter::All),("Enabled",ModFilter::Enabled),("Disabled",ModFilter::Disabled)]{
+        for (name,filter) in [("All",ModFilter::All),("Enabled",ModFilter::Enabled),("Disabled",ModFilter::Disabled),("Online",ModFilter::Online)]{
             if node.rect(&format!("{TOOLS}/{name}")).is_some_and(|r|r.contains(pointer)){
-                self.filter=filter;self.reset_list=true;self.refresh_list(node);return true;
+                if filter==ModFilter::Online&&self.room.is_some(){return true;}
+                // (The catalogue is fetched when first opened, and again after a failure.)
+                if filter==ModFilter::Online&&!self.extra.fetching&&!matches!(self.extra.index,Some(Ok(_))){self.fetch_index();}
+                self.filter=filter;self.extra.gallery_at=0;self.reset_list=true;self.refresh_list(node);return true;
             }
+        }
+        if self.filter==ModFilter::Online{return self.click_online(node,pointer);}
+        if let Some(n)=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.gallery.len()).filter(|&n|n>1){
+            if self.gallery_click(node,pointer,n){return true;}
         }
         let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
         if self.editable()&&hit(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn")){
@@ -593,7 +656,174 @@ impl Browser {
             if !self.selected.remove(&id){self.selected.insert(id);}
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);self.notice=None;self.rebuild(node);return true;
         }
-        if let Some(i)=(0..self.rows.len()).find(|i|hit(&format!("{LIST}/Mod{i}"))){self.reset_details=self.focus!=Some(i);self.focus=Some(i);self.rebuild(node);return true;}
+        if let Some(i)=(0..self.rows.len()).find(|i|hit(&format!("{LIST}/Mod{i}"))){self.reset_details=self.focus!=Some(i);if self.focus!=Some(i){self.extra.gallery_at=0;}self.focus=Some(i);self.rebuild(node);return true;}
+        false
+    }
+
+    /// The gallery: the image shown (a sprite, or None while it downloads), arrows and a count.
+    fn gallery_block(&self,sprites:&[Option<String>])->Node{
+        let at=self.extra.gallery_at.min(sprites.len().saturating_sub(1));
+        let mut g=block();g.name="Gallery".into();g.rt.size=vec2(1600.0,760.0);g.le_pref=g.rt.size;
+        let mut frame=panel("Frame",vec2(1600.0,700.0),Color::from_rgba(42,76,120,255));
+        place(&mut frame,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(1600.0,700.0));frame.clip=true;
+        match &sprites[at]{
+            Some(sprite)=>{
+                let mut shot=panel("Shot",vec2(1560.0,660.0),WHITE);
+                if let Some(img)=&mut shot.img{img.sprite=Some(sprite.clone());img.kind=0;img.preserve=true;}
+                place(&mut shot,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(1560.0,660.0));frame.children.push(shot);
+            }
+            None=>{
+                let mut wait=self.text("Loading","Loading image...",120.0,false);
+                place(&mut wait,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(1200.0,120.0));
+                if let Some(t)=&mut wait.txt{t.h=2;}frame.children.push(wait);
+            }
+        }
+        g.children.push(frame);
+        if sprites.len()>1{
+            for (name,text,x) in [("GalleryPrev","<",90.0),("GalleryNext",">",1510.0)]{
+                let mut b=self.control_button(name,text,vec2(130.0,130.0));
+                place(&mut b,vec2(0.0,1.0),vec2(0.5,0.5),vec2(x,-350.0),vec2(130.0,130.0));g.children.push(b);
+            }
+            let dots:String=(0..sprites.len()).map(|i|if i==at{'\u{25CF}'}else{'\u{25CB}'}).collect::<Vec<_>>().iter().map(|c|c.to_string()).collect::<Vec<_>>().join(" ");
+            let mut count=self.text("GalleryCount",&dots,60.0,false);
+            place(&mut count,vec2(0.5,0.0),vec2(0.5,0.0),Vec2::ZERO,vec2(800.0,60.0));
+            if let Some(t)=&mut count.txt{t.h=2;t.size=44.0;}g.children.push(count);
+        }
+        g
+    }
+    /// Prev / next on the gallery of `n` images; true when one was pressed.
+    fn gallery_click(&mut self,node:&mut Node,pointer:Vec2,n:usize)->bool{
+        let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
+        let step=if hit(&format!("{DETAILS}/Gallery/GalleryPrev")){n-1}else if hit(&format!("{DETAILS}/Gallery/GalleryNext")){1}else{return false};
+        self.extra.gallery_at=(self.extra.gallery_at+step)%n;
+        if self.filter==ModFilter::Online{self.refresh_online(node);}else{self.details(node);}
+        true
+    }
+
+    fn worker(&mut self)->&crate::mod_catalog::Worker{
+        let root=self.root.clone();
+        self.extra.worker.get_or_insert_with(||crate::mod_catalog::Worker::new(&root))
+    }
+    fn fetch_index(&mut self){self.extra.fetching=true;self.extra.index=None;self.worker().fetch_index();}
+    /// A catalogue image as a sprite name, asked for once (None until it's in the cache).
+    fn catalog_art(&mut self,sprite:String,art:&crate::mod_catalog::Art)->Option<String>{
+        if self.extra.art_ready.contains(&sprite){return Some(sprite);}
+        if self.extra.art_asked.insert(sprite.clone()){let a=art.clone();self.worker().art(sprite,a);}
+        None
+    }
+    fn poll_catalog(&mut self,node:&mut Node){
+        let Some(worker)=&self.extra.worker else{return};
+        let done=worker.poll();
+        if done.is_empty(){return;}
+        for d in done{
+            match d{
+                crate::mod_catalog::Done::Index(r)=>{self.extra.fetching=false;self.extra.index=Some(r);self.extra.online_focus=0;}
+                crate::mod_catalog::Done::Art(sprite,Ok(path))=>self.extra.art_new.push((sprite,path)),
+                crate::mod_catalog::Done::Art(_,Err(_))=>{}
+                crate::mod_catalog::Done::Installed(id,r)=>{
+                    self.extra.installing=None;
+                    self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
+                    self.notice=Some(match r{Ok(v)=>format!("Installed {id} {v}. Turn it on in the All tab."),Err(e)=>format!("Couldn't install {id}: {e}")});
+                    // (An enabled mod that changed is reloaded, as Reload Mods does.)
+                    let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
+                }
+            }
+        }
+        // (Art that just arrived is registered by warm_icons first: paint on the next frame.)
+        if self.filter==ModFilter::Online{self.refresh_online(node);}
+    }
+    fn refresh_online(&mut self,node:&mut Node){
+        let mut list=Vec::new();
+        let entries=match &self.extra.index{Some(Ok(i))=>i.mods.clone(),_=>Vec::new()};
+        let message=match &self.extra.index{
+            None=>Some("Loading the mod catalogue...".to_owned()),
+            Some(Err(e))=>Some(format!("The mod catalogue couldn't be loaded: {e}\nYour installed mods still work. Press Online to try again.")),
+            Some(Ok(_)) if entries.is_empty()=>Some("The catalogue has no mods for this version yet.".to_owned()),
+            _=>None,
+        };
+        if self.extra.online_focus>=entries.len(){self.extra.online_focus=0;}
+        let query=self.query.to_lowercase();
+        for (i,m) in entries.iter().enumerate(){
+            let hay=format!("{} {} {} {}",m.name,m.id,m.author,m.description).to_lowercase();
+            if !query.split_whitespace().all(|t|hay.contains(t)){continue;}
+            let icon=m.icon.as_ref().and_then(|a|self.catalog_art(format!("mod-catalog/{}/icon",m.id),a)).unwrap_or_else(||MODS_BUTTON_SPRITE.into());
+            let mut row=self.template.clone();row.name=format!("Cat{i}");row.active=true;row.le_pref.y=230.0;row.rt.size.y=230.0;
+            if let Some(img)=&mut row.img{img.sprite=Some(if self.extra.online_focus==i{"MainBGPanelYellow"}else{"MainBGPanelBlue"}.into());img.color=WHITE;img.kind=1;}
+            if self.extra.online_focus==i{
+                let mut inset=panel("SelectionFill",Vec2::ZERO,WHITE);
+                inset.rt.amin=Vec2::ZERO;inset.rt.amax=Vec2::ONE;inset.rt.size=vec2(-14.0,-14.0);
+                if let Some(img)=&mut inset.img{img.sprite=Some("MainBGPanelBlue".into());}row.children.insert(0,inset);
+            }
+            for path in ["TrackEQ","TrophyLockBtn","AddButton","RemoveButton","SelectTrackButton/BtnImg"]{row.set_active(path,false);}
+            row.set_sprite("TrackIcon",Some(&icon));
+            if let Some(n)=row.find_mut("TrackIcon"){n.rt.pos.x=120.0;n.rt.size=vec2(145.0,145.0);if let Some(img)=&mut n.img{img.preserve=true;}}
+            row.set_text("TrackName",&short_preview(&m.name,52));
+            if let Some(name)=row.find_mut("TrackName"){
+                place(name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,45.0),vec2(1040.0,85.0));
+                if let Some(t)=&mut name.txt{t.style=Default::default();t.size=60.0;t.auto=true;t.min=36.0;t.max=60.0;t.wrap=false;t.color=WHITE;}
+            }
+            let standing=crate::mod_catalog::standing(m,&self.catalog);
+            let state=match standing{crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update available",_=>"Not installed"};
+            let by=if m.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",m.author)};
+            let mut line=self.text("Summary",&short_preview(&format!("{by}v{} \u{2022} {state}",m.version),110),100.0,false);
+            place(&mut line,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,-48.0),vec2(1040.0,100.0));
+            if let Some(t)=&mut line.txt{t.size=42.0;t.color=if standing==crate::mod_catalog::Standing::Update{YELLOW}else{Color::from_rgba(212,230,250,255)};}
+            row.children.push(line);list.push(row);
+        }
+        if let Some(message)=&message{list.push(self.text("Empty",message,360.0,false));}
+        if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
+        // The selected listing's page.
+        let mut children=Vec::new();
+        if let Some(m)=entries.get(self.extra.online_focus).cloned(){
+            if !m.gallery.is_empty(){
+                let sprites:Vec<Option<String>>=m.gallery.iter().enumerate().map(|(g,a)|self.catalog_art(format!("mod-catalog/{}/g{g}",m.id),a)).collect();
+                children.push(self.gallery_block(&sprites));
+            }
+            let mut header=block();header.name="Header".into();header.rt.size=vec2(1600.0,300.0);header.le_pref=vec2(1600.0,300.0);
+            let icon=m.icon.as_ref().and_then(|a|self.catalog_art(format!("mod-catalog/{}/icon",m.id),a)).unwrap_or_else(||MODS_BUTTON_SPRITE.into());
+            if let Some(mut n)=self.template.find("TrackIcon").cloned(){
+                n.name="Icon".into();if let Some(img)=&mut n.img{img.sprite=Some(icon);img.preserve=true;}
+                place(&mut n,vec2(0.0,1.0),vec2(0.5,0.5),vec2(150.0,-145.0),vec2(230.0,230.0));header.children.push(n);
+            }
+            let mut title=self.text("Name",&m.name,130.0,true);
+            place(&mut title,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-110.0),vec2(1270.0,180.0));
+            if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=78.0;t.wrap=true;}header.children.push(title);
+            let mut v=format!("Version {}",m.version);if !m.author.is_empty(){v.push_str(&format!(" \u{2022} by {}",m.author));}
+            let mut sub=self.text("Version",&v,90.0,false);
+            place(&mut sub,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-245.0),vec2(700.0,90.0));header.children.push(sub);
+            let standing=crate::mod_catalog::standing(&m,&self.catalog);
+            let label=if self.extra.installing.as_deref()==Some(m.id.as_str()){"Installing..."}else{match standing{
+                crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update",_=>"Install"}};
+            let mut action=self.control_button("CatalogAction",label,vec2(540.0,115.0));
+            place(&mut action,vec2(0.0,1.0),vec2(0.5,0.5),vec2(1320.0,-245.0),vec2(540.0,115.0));
+            if standing==crate::mod_catalog::Standing::Installed||self.extra.installing.is_some(){action.alpha=0.5;}
+            header.children.push(action);children.push(header);
+            if !m.description.is_empty(){
+                let h=((m.description.chars().count()/60+1) as f32*70.0).max(110.0);
+                let mut d=self.text("Description",&m.description,h,false);if let Some(t)=&mut d.txt{t.v=256;}children.push(d);
+            }
+            if !m.tags.is_empty(){children.push(self.text("Tags",&format!("Tags: {}",m.tags.join(", ")),90.0,false));}
+            children.push(self.text("Safety","Downloads are checked against the catalogue's size and checksum, and installed only if the mod is valid. A mod changes the game only once you turn it on.",200.0,false));
+        }
+        if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
+        self.footer(node);
+    }
+    fn click_online(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let entries=match &self.extra.index{Some(Ok(i))=>i.mods.clone(),_=>return false};
+        if let Some(m)=entries.get(self.extra.online_focus){
+            if self.gallery_click(node,pointer,m.gallery.len().max(1)){return true;}
+            if hit(node,&format!("{DETAILS}/Header/CatalogAction")){
+                if self.extra.installing.is_none()&&crate::mod_catalog::standing(m,&self.catalog)!=crate::mod_catalog::Standing::Installed{
+                    self.extra.installing=Some(m.id.clone());self.notice=None;let e=m.clone();self.worker().install(e);self.refresh_online(node);
+                }
+                return true;
+            }
+        }
+        if let Some(i)=(0..entries.len()).find(|i|hit(node,&format!("{LIST}/Cat{i}"))){
+            if self.extra.online_focus!=i{self.extra.gallery_at=0;}
+            self.extra.online_focus=i;self.reset_details=true;self.refresh_online(node);return true;
+        }
         false
     }
 }
@@ -769,13 +999,13 @@ mod tests {
         let root=base.join("local_extracted");let folder=base.join("mods/sample");
         std::fs::create_dir_all(&root).unwrap();std::fs::create_dir_all(&folder).unwrap();
         let file=folder.join("icon.png");
-        assert!(mod_icon(&root,"sample").is_none());
+        assert!(mod_icon(&root,"sample",None).is_none());
         let png:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,80,120,80,240,31,0,5,4,2,112,97,176,11,51,0,0,0,0,73,69,78,68,174,66,96,130];
-        std::fs::write(&file,png).unwrap();assert_eq!(mod_icon(&root,"sample"),Some(file.canonicalize().unwrap()));
-        assert!(mod_icon(&root,"..").is_none());
+        std::fs::write(&file,png).unwrap();assert_eq!(mod_icon(&root,"sample",None),Some(file.canonicalize().unwrap()));
+        assert!(mod_icon(&root,"..",None).is_none());
         let mut oversized=png.to_vec();oversized[16..20].copy_from_slice(&513u32.to_be_bytes());
-        std::fs::write(&file,oversized).unwrap();assert!(mod_icon(&root,"sample").is_none());
-        std::fs::write(&file,b"not a png").unwrap();assert!(mod_icon(&root,"sample").is_none());
+        std::fs::write(&file,oversized).unwrap();assert!(mod_icon(&root,"sample",None).is_none());
+        std::fs::write(&file,b"not a png").unwrap();assert!(mod_icon(&root,"sample",None).is_none());
         std::fs::remove_file(file).unwrap();std::fs::remove_dir(folder).unwrap();
         std::fs::remove_dir(base.join("mods")).unwrap();std::fs::remove_dir(root).unwrap();std::fs::remove_dir(base).unwrap();
     }
@@ -793,7 +1023,7 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None};
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default()};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
     fn entry(id:&str)->Entry{

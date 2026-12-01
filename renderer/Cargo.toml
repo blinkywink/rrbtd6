@@ -13,6 +13,9 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rrbtd6-coop = { path = "../coop" }
 blake3 = "1"
+# The online mod catalogue (mod_catalog.rs): its zips and their SHA-256 hashes.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zstd = { version = "0.13.3", default-features = false }
 # MP3s in the jukebox's custom music folder (quad-snd's decoder has WAV, FLAC and Ogg only).

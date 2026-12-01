@@ -27,7 +27,8 @@ not individual local enabled lists.
 
 `mods/<folder>/mod.json` is strict JSON. `api_version: 1`, unique lowercase `id` (1-64 ASCII
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
-bytes), optional `description` (1024 bytes), optional `content`, `on_new_sandbox`, `settings`.
+bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
+(see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
 Text metadata has no control characters. Limit: 64 KiB per file, 256 operations per mod,
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
@@ -108,6 +109,15 @@ Omit a value to retain the game's value. `settings` can expose bounded numeric i
 Click a setting value to type a number. Enter saves, Escape cancels, and Ctrl+A /
 paste are supported. Out-of-range values or values that do not match the step are
 rejected without changing the saved setting.
+
+Each control may also carry the author's presentation: `label` (48 bytes, replaces "Starting
+cash"), `description` (240 bytes, a line shown under it) and `section` (48 bytes, a heading the
+control sits under; controls with the same section share one heading):
+
+```json
+"settings": { "starting_cash": { "min": 0, "max": 1000000, "step": 10000,
+  "label": "Bank", "description": "What you start every Sandbox with.", "section": "Economy" } }
+```
 
 Bounds, default and step are whole numbers. Step must be positive; both bounds and default
 align to it from `min`. Overrides live in local `mod_settings`, survive disable, and use the
@@ -481,11 +491,32 @@ base data. The example uses ordinary native UI; authors can replace its layout.
 
 ### Mod menu artwork
 
-Put an optional `icon.png` beside your mod's `mod.json`. Use a transparent or opaque
-PNG, at most 512 x 512 pixels and 1 MiB. The Mods list and details use the same icon,
-keeping its aspect ratio. Missing/invalid images fall back to the standard mod icon.
-Press Reload Mods after changing artwork. Icons are local presentation assets and
-aren't sent to co-op rooms (only `assets/` model files are).
+Put an optional `icon.png` beside your mod's `mod.json`, or name another PNG in the mod's
+folder with `"icon": "art/icon.png"`. Use a transparent or opaque PNG, at most 512 x 512
+pixels and 1 MiB. The Mods list and details use the same icon, keeping its aspect ratio.
+Missing/invalid images fall back to the standard mod icon.
+
+`"gallery": ["shots/one.png", "shots/two.png"]` lists up to 8 screenshots shown at the top of
+the mod's page; players click through them with the arrows. Each is a PNG in the mod's
+folder, at most 2048 x 2048 pixels and 4 MiB. `"accent"` colours the page's title and
+section headings: one of `blue`, `green`, `red`, `orange`, `yellow`, `purple`, `pink`,
+`teal`. Paths are relative, inside the mod's folder (letters, digits, `.`, `_`, `-` and
+`/`); images outside it, or over the limits, are left out. `author` is shown under the
+name. Press Reload Mods after changing artwork. Artwork is local presentation and isn't
+sent to co-op rooms (only `assets/` model files are).
+
+### The online catalogue
+
+The Mods screen's Online tab lists the mods in the RustTD6 catalogue
+(https://github.com/blinkywink/rusttd6-mods, its `index.json`): each one's icon, author,
+version and whether it's installed, out of date or not installed, with its gallery and
+description on its page. Install / Update downloads the mod's zip, refuses it unless its
+size and SHA-256 match the catalogue, unpacks only files under the mod's folder (no `..`,
+no absolute paths, size-capped), checks its `mod.json` is the listed id and version and
+valid, then swaps it in for the installed copy in one step; your settings for it are
+kept. Installed mods start disabled until you turn them on. Catalogue images are checked
+the same way and cached. If the catalogue can't be reached, the installed mods work as
+always. To list a mod there, see that repository's README.
 
 ### Finding installed mods
 

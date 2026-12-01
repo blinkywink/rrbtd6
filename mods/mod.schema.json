@@ -31,6 +31,40 @@
       "type": "string",
       "maxLength": 1024
     },
+    "author": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Who made the mod (shown in the Mods screen and the online catalogue)."
+    },
+    "icon": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(?!/)([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png$",
+      "description": "The mod's icon: a PNG in its folder (icon.png when not given), at most 512 x 512 and 1 MiB."
+    },
+    "gallery": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^(?!/)([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png$"
+      },
+      "description": "Screenshots shown at the top of the mod's page, clicked through: PNGs in its folder, each at most 2048 x 2048 and 4 MiB."
+    },
+    "accent": {
+      "enum": [
+        "blue",
+        "green",
+        "red",
+        "orange",
+        "yellow",
+        "purple",
+        "pink",
+        "teal"
+      ],
+      "description": "The mod page's accent colour."
+    },
     "on_new_sandbox": {
       "type": "object",
       "additionalProperties": false,
@@ -80,6 +114,24 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 1000000000000
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The control's label."
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "description": "A line shown under the control."
+            },
+            "section": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The section heading the control sits under."
             }
           }
         },
@@ -106,6 +158,24 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 1000000000
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The control's label."
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "description": "A line shown under the control."
+            },
+            "section": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The section heading the control sits under."
             }
           }
         }

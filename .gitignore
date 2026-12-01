@@ -28,6 +28,8 @@ __pycache__/
 !/mods/rusttd6-utility/
 /mods/rusttd6-utility/*
 !/mods/rusttd6-utility/mod.json
+!/mods/rusttd6-utility/icon.png
+!/mods/rusttd6-utility/gallery/
 
 # The jukebox's player music folder (renderer/src/jukebox.rs).
 /Custom Music/

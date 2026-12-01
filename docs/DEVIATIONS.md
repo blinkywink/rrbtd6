@@ -260,6 +260,15 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
 - Optional local icon.png artwork beside mod.json is bounded to 512px and 1 MiB, confined
   to the mod folder, decoded lazily and cached, with native fallback for invalid images.
   Reload Mods refreshes artwork. Icons stay local; co-op sends only assets/ model files.
+- (2026-12-01) Mod pages show the manifest's `author`, `icon` (any PNG in the folder), an
+  `accent` colour for the title and headings, and a `gallery` of up to 8 screenshots at the
+  top, clicked through with arrows and dots. Authors can label, describe and group their
+  settings (`label`, `description`, `section`). The bundled RustTD6 Utility (1.2.0) has an
+  original icon and three gallery images.
+- (2026-12-01) The Mods screen's Online tab is the RustTD6 mod catalogue
+  (github.com/blinkywink/rusttd6-mods): icons, authors, installed / update / not installed,
+  galleries; Install / Update downloads a mod's zip checked against the catalogue's size and
+  SHA-256, unpacks only its folder and validates it before swapping it in. Not in BTD6.
 - A faint header signal moves along a thin rail using two existing native panel sprites;
   no full-screen shader pass, particle system, or per-frame asset I/O is introduced.
 
