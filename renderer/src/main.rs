@@ -55,6 +55,7 @@ mod render3d;
 mod startup;
 mod account_ui;
 mod local_profile;
+mod profile_backup;
 mod static_map;
 mod map_motion;
 mod sandbox;

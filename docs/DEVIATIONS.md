@@ -180,8 +180,15 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
   Level Up screens or Monkey Money for them).
 - Settings/Profile supports renaming and confirmed reset of local progression. Reset keeps
   the name, settings, installed mods and extracted assets.
-- The setup DLL may seed a fresh local profile with the loaded game's display name only.
-  It must not copy credentials, sessions or official account progression.
+- The profile panel (2026-11-30) is built from the game's SetNamePopup pieces (blue panel, title
+  banner, input field, long buttons) and confirms on the CommonPopup. Its Backup copies
+  local-profile.json, tower-xp.json and settings.json into a dated folder under Documents\RustTD6
+  Backups and shows where; Restore lists those backups newest first and, after a confirm, backs up
+  the current state and loads the chosen one (settings apply after a restart). Local only.
+- The legacy setup DLL may seed a fresh local profile with the loaded game's display name only.
+  It must not copy credentials, sessions or official account progression. RustTD6Setup.exe
+  doesn't run inside BTD6, so it can't read that name: BTD6 keeps no plain or decryptable local
+  copy of it (Profile.Save decrypts but holds no display name).
 - Standard unmodified map wins award medals; challenge/custom/modded sessions do not.
   Black CHIMPS requires verified no-retry tracking and is not awarded by this prototype.
 

@@ -12,6 +12,13 @@ fn state(root: &Path) -> &'static Mutex<BTreeMap<String, f64>> {
     })
 }
 
+/// Reads tower-xp.json again (a restored profile backup).
+pub fn reload(root: &Path) {
+    if let Some(xp) = XP.get() {
+        *xp.lock().unwrap() = std::fs::read(root.join("tower-xp.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    }
+}
+
 /// Btd6Player.GetTowerXP: tower `id`'s Monkey XP.
 pub fn get(root: &Path, id: &str) -> f64 {
     state(root).lock().unwrap().get(id).copied().unwrap_or(0.0)

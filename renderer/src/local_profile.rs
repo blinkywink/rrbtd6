@@ -140,6 +140,14 @@ fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
     if file.exists(){std::fs::copy(&file,root.join("local-profile.backup.json"))?;}
     std::fs::rename(temporary,file)
 }
+/// Writes the profile in use to local-profile.json (a new one is only in memory until its first
+/// change), so a backup has it.
+pub(crate) fn save_current(root:&Path)->std::io::Result<()>{save(root,&get(root))}
+/// A restored backup's profile, saved as any change is (the old file kept as
+/// local-profile.backup.json).
+pub(crate) fn write(root:&Path,profile:&Profile)->std::io::Result<()>{save(root,profile)}
+/// Loads the profile again as a start would (after a restore).
+pub(crate) fn reload(root:&Path){if let Some(current)=LOCAL.get(){*current.lock().unwrap()=load(root);}}
 pub(crate) fn rename(root:&Path,name:&str)->Result<(),String>{
     let name=name.trim();
     if !valid_name(name){return Err("Use a name with 1–24 characters.".into());}
