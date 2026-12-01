@@ -278,6 +278,13 @@ TOWERS.md has the longer per-tower notes.
   BloonDegradeStep.GetEffectiveHealth and see why 411's step (spawned 871, never hit) differs from 434's
   (a step cache keyed by model, a shared stepper reset by a DanD effect?). The same rule likely gives
   dand_l10_mk's Green leaking 2 vs 3.
+  Decompiled both (research/dumps/decomp/BloonDegradeStep/GetEffectiveHealth@180faf9f0.c,
+  BloonDegradeStepper/GetStep@180fc7e10.c): GetStep looks the step up by the bloon MODEL NAME
+  (bloonDegradeStepsByName); GetEffectiveHealth = maxHealth + every descendant step's, computed ONCE and
+  cached in the step (effectiveHealth != -1). So a plain Black is 11; 411's 6 means its model name maps to
+  a step whose chain has one Pink (a different Black model, e.g. one made by a mutation / DanD effect), or
+  the cached value was computed while that model's children list was different. Check 411's model name in
+  the recording (M / PO lines around its spawn at 871) against 434's.
 - dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
