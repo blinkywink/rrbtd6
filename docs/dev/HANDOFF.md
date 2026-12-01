@@ -1079,7 +1079,13 @@ TOWERS.md has the longer per-tower notes.
   frame-start spot (-155), while the new zap 252 lands after the move (-153.34); in the game both Yellows are
   hit and both Reds sit at the moved 180.27, so the game's bounce lands after the bloons move too. Look at
   where the clone resolves a delayed BallLightningProj bounce (before vs after movement) in lightning_phase.
-- OPEN mk_combo/combo4_dartling_sky_mk (first bloon diff 942, 2026-11-29): DDTs 4180 / 4830 have 6 more health in the
+- DONE (2026-12-01, P-DOTSAMEMODEL, RRBTD6_NO_DOTSAMEMODEL) combo4_dartling_sky_mk (ZOMG 5238 vs 5239 at rt 244): a
+  DamageOverTime put on again by the same model (same damage, interval and lifespan) refreshes the mutator it has
+  (M lines "LaserShock1 ... before 48 after 60"), which keeps its own damage and tag modifiers: the Laser Shock from
+  rt 130 carries the acid dip's +1 vs MOABs and ticks 3 after the dip ran out. Another model with the id (Blazing
+  Sun's 363 / 723-frame burns, desperado_502_village_r102) still goes in as its own copy. combo4_dartling_sky_mk and
+  glue_205_village_r102 MATCH; full Mac regression 2345 -> 2347.
+- (was) OPEN mk_combo/combo4_dartling_sky_mk (first bloon diff 942, 2026-11-29): DDTs 4180 / 4830 have 6 more health in the
   clone at 940 (139 vs 133, 29 vs 23): one Dartling bullet hit (damage 6) missing. First position diff 533: bullet
   3682 (clone uid 270, made 512 at (-123.87, -24.84), Dartling 2-0-4 Projectile, lifespan 99999, no edge expire)
   flies on to (-244.6, 129.7) at 534 in the game; the clone's is destroyed at rt 517 by blocker_hit from its frame

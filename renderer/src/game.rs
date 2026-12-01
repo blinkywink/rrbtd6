@@ -31171,7 +31171,13 @@ impl Game {
                 Some(x) if unique => {
                     x.layers = eff.layers;
                 }
-                Some(x) if refresh => {
+                // HYPOTHESIS P-DOTSAMEMODEL: a DamageOverTime put on again by the same model (same damage, interval
+                // and lifespan) is the mutator the bloon has: its time comes back and it keeps its own damage and
+                // tag modifiers (recording mk_combo/combo4_dartling_sky_mk: the M lines "LaserShock1 ... before 48
+                // after 60", and its acid-dipped +1 vs MOABs from rt 130 still ticks 3 at 244 / 301 after the dip ran
+                // out). Another model of the id (Blazing Sun's 6.05 s and 12.05 s burns) still goes in as its own
+                // copy below. RRBTD6_NO_DOTSAMEMODEL.
+                Some(x) if refresh || (!env_flag!("RRBTD6_NO_DOTSAMEMODEL") && x.total == eff.total && matches!((&x.kind, &eff.kind), (EffectKind::Dot { damage: d0, interval: i0, .. }, EffectKind::Dot { damage: d1, interval: i1, .. }) if d0 == d1 && i0 == i1)) => {
                     // FilterGlueLevel reads the bloon's glue level, which a higher-level glue
                     // raises though its mutator isn't added (INFERRED: recording
                     // glue_upgrades_r30, Corrosive Glue over the level 1 put on before the
