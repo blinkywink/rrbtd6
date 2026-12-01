@@ -1326,6 +1326,20 @@ TOWERS.md has the longer per-tower notes.
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### HERO MAPS 3 (2026-12-01, pending/hero_maps3: Corvus / Psi / Rosalia on 3 more maps each, gen_hero_maps.py --per 3)
+- First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
+  works the BloonsInRangeAttackSpeed weapons' rates out again with the bloons in range now (W 27 0 rate 60 -> 59 at
+  Flight Boost, rt 399; the next shot 342 + 59 = 401); full Mac regression +1, no losses.
+- OPEN map_ancientportal_corvus rt 1868: the Spirit searches at 1869 both sides but heads for another bloon (game
+  dir (-0.534, 0.844) toward 1198, clone (-0.247, 0.968)); Ancient Portal's paths differ in length, and
+  P-SPIRITLEAD's leader is the largest prev_dist. Next: the leader by distance until leak (as P-ROSAUNTIL), draft
+  RRBTD6_SPIRITUNTIL.
+- OPEN map_balance_psi rt 2119 (state only): DestructiveResonance 1120 (clone uid 34) makes the same three hits at
+  2118 (two Blacks to Pinks, a Yellow to Green), then the clone's also hits the two Pink COPIES those Black splits
+  made (122 / 124; the game's 1135 / 1144, "M copy ... from 884 / 855"), which the game's never touches: the copies
+  should carry the hit (lineage). Next: print uid 34's hit list and the copies' lineage at 2119. (H / HP field 3 is
+  the bloon's health: hits on 0-health bloons cost nothing.)
+
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
   695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The

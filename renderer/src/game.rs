@@ -11879,6 +11879,24 @@ impl Game {
         self.bir_snap.0 = std::mem::replace(&mut self.bir_snap.1, now);
     }
 
+    /// P-BIRABILITY: tower `t`'s BloonsInRangeAttackSpeed weapons' stacks and rateFrames worked out now
+    /// (the bloons of `bir_snap`, round its AirUnit, the attack's range + 1).
+    fn bir_refresh(&mut self, t: usize) {
+        let Some(tier) = self.tier(t).cloned() else { return };
+        let Some(buff) = self.buffs.get(t).cloned() else { return };
+        let c = self.attack_pos(t);
+        let ws: Vec<(crate::data::Weapon, f32)> = tier.attacks.iter().flat_map(|a| { let r = buff.attack_range(a); a.weapons.iter().map(move |w| (w.clone(), r)) }).collect();
+        let snap = self.bir_snap.0.clone();
+        for st in self.towers[t].weapons.iter_mut() {
+            let Some((w, range)) = ws.iter().filter(|(w, _)| w.name == st.key.0).nth(st.key.1.dmax(1) as usize - 1) else { continue };
+            let Some((_, per, max)) = w.bir_speed else { continue };
+            let r = range + 1.0;
+            let n = snap.iter().filter(|(_, q)| (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) <= r * r).count() as i32;
+            st.bir_stacks = (n / per.dmax(1)).dmin(max);
+            st.rate_frames = rate_frames(st.rate(w));
+        }
+    }
+
     pub fn attack_pos(&self, t: usize) -> [f32; 2] {
         let tw = &self.towers[t];
         tw.air.as_ref().map_or(tw.pos, |a| a.pos)
@@ -17224,6 +17242,12 @@ impl Game {
                 // not a frame between rounds came in between.)
                 air.rm_boost = Some(self.round_clock + n as i64);
                 air.rm_emit_both = true;
+            }
+            // HYPOTHESIS P-BIRABILITY: the activation works the weapons' rates out again, with the bloons in
+            // the BloonsInRangeAttackSpeed zone now (recording map_blons_rosalia_l10_r40 rt 399: Flight Boost,
+            // W 27 0 rate 60 -> 59 that frame, the next shot at 342 + 59 = 401). RRBTD6_NO_BIRABILITY.
+            if !env_flag!("RRBTD6_NO_BIRABILITY") {
+                self.bir_refresh(t);
             }
         }
         let tw = &mut self.towers[t];
