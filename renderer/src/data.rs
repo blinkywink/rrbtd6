@@ -701,6 +701,10 @@ pub struct HeroDef {
     pub xp_scale: f32,
     pub cost_per_xp: f32,
     pub levels: Vec<HeroLevel>,
+    /// TransformTowerXpModel multipliers in behaviour order (Monkey Knowledge: Monkey Education,
+    /// Self Taught Heroes): Tower.TransformXp, xp x m + xp each.
+    #[serde(default)]
+    pub xp_transform: Vec<f32>,
 }
 
 #[derive(Deserialize, Clone)]

@@ -3912,6 +3912,12 @@ def main():
                          key=lambda u: u["tier"])
             hero = {"xp_scale": hm.get("xpScale", 1.0), "cost_per_xp": hm.get("costPerXpToLevel", 1.0),
                     "levels": [{"level": u["tier"] + 1, "name": u["_name"], "xp": u["xpCost"]} for u in ups]}
+            # TransformTowerXpModel behaviours (Monkey Knowledge's TowerXpModModel: Monkey Education,
+            # Self Taught Heroes), in behaviour order: Tower.TransformXp (@0x180c17c40) runs each,
+            # xp x multiplier + xp (TransformTowerXp.TransformXp @0x180dbd130).
+            xt = [b["f"].get("multiplier", 0.0) for b in items(base["f"]["behaviors"]) if b and b["type"] == "TransformTowerXpModel"]
+            if xt:
+                hero["xp_transform"] = xt
         # The Paragon (TowerModel isParagon) and its UpgradeModel "<name> Paragon".
         pt = next((r for r in objs.values() if r["type"] == "TowerModel" and r["f"]["baseId"] == name and r["f"].get("isParagon")), None)
         pu = next((r["f"] for r in objs.values() if r["type"] == "UpgradeModel" and r["f"]["_name"] == name + " Paragon"), None)

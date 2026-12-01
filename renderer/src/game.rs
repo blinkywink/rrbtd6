@@ -4739,6 +4739,8 @@ pub struct Game {
     /// Helis removed this frame (tower id, last spot): still in the others'
     /// heliPositionsInRepulseRange until their next check.
     heli_ghosts: Vec<(u64, [f32; 2])>,
+    /// UAVs UCAV.Deactivate made this frame (tower ids): no turn till the next (P-UCAVBACKTURN).
+    ucav_back: Vec<u64>,
     /// The drones' HeliGroupOffset idsOfHelisUsingOffset (tower ids, in tower order): Update
     /// refills it only when a drone is added (needsUpdate), not when one goes (recording
     /// etienne_l11_r60: the 7 slots made with the swarm at rt 401 stay after it dies; at rt 2254
@@ -8020,6 +8022,7 @@ impl Game {
             lt_shared: Default::default(),
             spirit_in: Default::default(),
             heli_ghosts: Vec::new(),
+            ucav_back: Vec::new(),
             drone_offset_ids: Vec::new(),
             leaked_now: Vec::new(),
             leaked_snap: Vec::new(),
@@ -16340,6 +16343,7 @@ impl Game {
         let mut gone = Vec::new();
         if !round_end {
             self.heli_ghosts.clear();
+            self.ucav_back.clear();
         }
         for t in 0..self.towers.len() {
             let Some(s) = &mut self.towers[t].sub else { continue };
@@ -16434,6 +16438,15 @@ impl Game {
             let now = self.sim_elapsed;
             if let Some(a) = self.towers[n].air.as_mut() {
                 a.pm_moved = now;
+            }
+            // HYPOTHESIS P-UCAVBACKTURN: UCAV.Process (VERIFIED-DECOMP @0x180e7c9a0) deactivates in
+            // the parent's turn, so the UAV it makes (TowerManager.CreateTower) gets no turn that
+            // frame at all, as other towers made mid-pass: recording etienne_l20_r80 rt 1600, level
+            // 20's permanent UCAV 15567 back with W lastEmission MinValue, its first missiles at 1601.
+            // RRBTD6_NO_UCAVBACKTURN.
+            if !env_flag!("RRBTD6_NO_UCAVBACKTURN") {
+                let nid = self.towers[n].id;
+                self.ucav_back.push(nid);
             }
         }
         for t in gone.into_iter().rev() {
@@ -23295,7 +23308,7 @@ impl Game {
                     self.spawn_exhausted(due.into_iter().map(|e| e.0).collect());
                 }
             }
-            if absorbed.contains(&self.towers[t].id) {
+            if absorbed.contains(&self.towers[t].id) || (only_temp.is_none() && self.ucav_back.contains(&self.towers[t].id)) {
                 continue;
             }
             // (P-RETREATQUIET: nor does it attack: recording helipilot_004_mk rt 2492, no shots from
@@ -34506,7 +34519,17 @@ impl Game {
             for t in 0..self.towers.len() {
                 if self.towers[t].sub.is_none() && self.hero_def(self.towers[t].def).is_some() {
                     let scale = self.submerged_scale(self.towers[t].pos, |s| (s.hero_xp, 1.0));
-                    self.add_hero_xp(t, xp / heroes * scale);
+                    // Tower.TransformXp (VERIFIED-DECOMP @0x180c17c40, between the share and AddXp):
+                    // each TransformTowerXp behaviour, xp x multiplier + xp (@0x180dbd130); Monkey
+                    // Knowledge gives heroes Monkey Education 0.08 then Self Taught Heroes 0.1
+                    // (recording etienne_l03_mk HX: 420 -> 498.96, x 1.05 MonkeysTogetherStrong).
+                    let mut x = xp / heroes;
+                    if let Some(h) = self.hero_def(self.towers[t].def) {
+                        for m in &h.xp_transform {
+                            x = x * m + x;
+                        }
+                    }
+                    self.add_hero_xp(t, x * scale);
                 }
             }
             self.distribute_tower_xp(self.round, xp);
@@ -35901,8 +35924,13 @@ mod tests {
             g.crit_preroll(t);
             g.random_pos_init(t);
             g.spirit_init(t);
-            // (The tier's permanent sub-towers, as an upgrade makes them: Lord Phoenix.)
-            g.sync_pets(t);
+            // (The tier's permanent sub-towers, as an upgrade makes them: Lord Phoenix. Not a hero:
+            // placed at its level, place_at made its pets, and another sync would count as a level-up
+            // for his drones' DroneSupport.SyncMutators (P-SYNCFROM); recording etienne_l03_mk,
+            // EmpoweredHeroes puts him at 3 as he is made and his pets' darts keep Range:Etienne.)
+            if g.hero_def(def).is_none() {
+                g.sync_pets(t);
+            }
             // SwitchTargetSupplierOnUpgrade.Attatched (VERIFIED-DISASM @0x180d9e5b0) runs when the behaviour
             // is attached, so made at the tier it sets the target too (recording sniper_250: Elite).
             // (Tower.UpdateTargetType: made with no target type, it takes the model's first.)
@@ -35941,6 +35969,12 @@ mod tests {
         }
         for &(k, level, xp) in &hero_levels {
             let t = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i).unwrap();
+            // (Hero.UpgradeToLevel, VERIFIED-DECOMP @0x180d2eec0: no level to gain, the model stays
+            // and nothing is upgraded; recording etienne_l03_mk, EmpoweredHeroes already put him at 3,
+            // so his drones aren't synced again and keep Range:Etienne (darts 32 frames).)
+            if g.towers[t].tiers[0] == level {
+                continue;
+            }
             g.towers[t].tiers[0] = level;
             g.towers[t].xp = xp;
             // (Hero.UpgradeToLevel fires OnTowerUpgraded: Geraldo's shop unlocks at the start round.)

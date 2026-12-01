@@ -1265,6 +1265,8 @@ TOWERS.md has the longer per-tower notes.
   (VERIFIED-DECOMP @0x180e7c9a0) deactivates in Etienne's turn, so the tower it makes gets no turn that frame
   (no move, no fire); the clone's expire_subs made it before the tower pass, so it fired at 1600. HYPOTHESIS
   P-UCAVBACKTURN (Game::ucav_back, RRBTD6_NO_UCAVBACKTURN): that tower skips its turn in the frame it is made.
+  Etienne's three base recordings (l03 / l10 / l20) all MATCH: moved from pending/hero_new to pending/etienne
+  (`sh tools/rec/compare.sh etienne`; website/count_progress.py counts the folder).
 - Swarm drone 540 (Close, group offset (12.99, -7.5)) reverses at 1308 in the game (HM x velocity
   -7.05 -> +2.80 -> +12.78), its twin 512 (Last, same offset y +7.5) keeps easing as in the clone.
   The clone's Close and Last drones both pursue BFB 8696 (clone 18, 230.9 along; DBGHELI p
