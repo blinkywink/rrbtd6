@@ -35434,6 +35434,7 @@ mod tests {
         let mut ability_only: Option<String> = None;
         // SimRecorder's `# power frame id x y`: a Power used after that frame.
         let mut powers_at: Vec<(usize, String, f32, f32)> = Vec::new();
+        let mut geraldo_at: Vec<(usize, String, f32, f32)> = Vec::new();
         // SimRecorder's `# ability_auto`: after every frame, Activate(false) on each ready ability.
         let mut ability_auto = false;
         // `# seed`: GameModel.randomSeed (freeplay rounds, the end screens' callout pick).
@@ -35519,6 +35520,7 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"ability") => ability_at = f[2].parse().ok(),
                 Some("#") if f.get(1) == Some(&"ability_only") => ability_only = f.get(2).map(|x| x.to_string()),
                 Some("#") if f.get(1) == Some(&"power") => powers_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap())),
+                Some("#") if f.get(1) == Some(&"geraldo") => geraldo_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"ability_auto") => ability_auto = true,
                 Some("#") if f.get(1) == Some(&"seed") => seed = f[2].parse().ok(),
                 Some("#") if f.get(1) == Some(&"golden") => golden = true,
@@ -35916,6 +35918,18 @@ mod tests {
                     let all: serde_json::Value = serde_json::from_slice(&std::fs::read(&root).expect("powers.json")).expect("powers.json");
                     let b = all[id.as_str()]["behaviors"].clone();
                     g.queued_powers.push((id.clone(), b, [*x, -*y], None));
+                }
+            }
+            // Geraldo items (SimRecorder: UnityToSimulation.PurchaseGeraldoItem after `frame`, an
+            // action like ActivatePower's: at the next step). Game y flipped.
+            // (The purchase shows a frame later than a Power: cash at rt frame + 1 in every
+            // pending/geraldo recording.)
+            for (gf, item, x, y) in &geraldo_at {
+                if *gf == fi {
+                    if let Some(i) = g.geraldo_items().iter().position(|it| &it.name == item) {
+                        let ok = g.use_item(i, [*x, -*y]);
+                        assert!(ok, "geraldo item {item} at {x},{y} refused by the clone");
+                    }
                 }
             }
             // SimRecorder activates after its `ability`-th frame and before writing that frame's
