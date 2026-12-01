@@ -18143,15 +18143,25 @@ impl Game {
         let def = self.towers[t].def;
         let pdef = self.tower_tiers[def].as_ref().and_then(|x| x.paragon.clone())?;
         let cost = upgrade_cost(pdef.cost, self.cost_mult, 0.0);
-        let all: Vec<usize> = (0..self.towers.len())
-            .filter(|&o| self.towers[o].def == def && self.towers[o].sub.is_none() && self.towers[o].paragon.is_none())
-            .collect();
+        let all = self.paragon_sacrifices(def);
         let max = self.paragon_degree.as_ref().map_or(0.0, |pd| {
             let (_, money) = self.paragon_power(&all, pdef.cost, 0.0);
             let room = (pd.max_power_from_money_spent - money.dmin(pd.max_power_from_money_spent)).dmax(0.0);
             (room * cost as f32 / pd.money_spent_over_x) as f64
         });
         Some((cost, max.dmax(0.0).floor(), all))
+    }
+
+    /// What a Paragon of `def` bought now takes (ParagonTower.StartSacrifice, VERIFIED-DISASM
+    /// @0x180d54a50): every tower of its base id that isn't a Paragon, and every tower with a
+    /// ParagonSacrificeBonusModel (Geraldo's Paragon Power Totems: any owner, anywhere on the map).
+    fn paragon_sacrifices(&self, def: usize) -> Vec<usize> {
+        (0..self.towers.len())
+            .filter(|&o| {
+                let tw = &self.towers[o];
+                (tw.def == def && tw.sub.is_none() && tw.paragon.is_none()) || tw.sub.as_ref().is_some_and(|s| s.spec.paragon_bonus > 0.0)
+            })
+            .collect()
     }
 
     /// The degree tower `t`'s Paragon would have with `extra` cash invested.
@@ -18174,10 +18184,17 @@ impl Game {
         let cost = if env_flag!("RRBTD6_NO_PARACOST") { cost } else { upgrade_cost(cost, self.cost_mult, 0.0) as f64 };
         let (mut pops, mut money, mut non5, mut t5) = (0f32, 0f32, 0f32, 0f32);
         let mut fives = 0;
+        // ParagonSacrificeBonusModel's bonus (a totem): GetTowerInvestment's slot 4, its other
+        // four 0 (baseId ParagonPowerTotem); CombineInvestments (@0x180d50490) adds it uncapped.
+        let mut bonus = 0f32;
         let mut order: Vec<usize> = sacrificed.to_vec();
         order.sort_by_key(|&o| self.towers[o].id);
         for o in order {
             let tw = &self.towers[o];
+            if let Some(b) = tw.sub.as_ref().map(|s| s.spec.paragon_bonus).filter(|&b| b > 0.0) {
+                bonus += b;
+                continue;
+            }
             // GetTowerInvestment (VERIFIED-DECOMP @0x180d519f0): Tower.damageDealt (long, +0x160)
             // and cashEarned (float, +0x170); recording dart_paragon_dmg_r40.
             pops += pd.cash_earned_contribution_modifier * tw.cash_earned as f32 / pd.pops_over_x + tw.damage as f32 / pd.pops_over_x;
@@ -18194,7 +18211,7 @@ impl Game {
         // ParagonConfirmationPopup: extra cash counts as money spent.
         money += extra as f32 / (cost as f32 / pd.money_spent_over_x);
         let total = pops.dmin(pd.max_power_from_pops) + money.dmin(pd.max_power_from_money_spent)
-            + non5.dmin(pd.max_power_from_non_tier5_count) + t5.dmin(pd.max_power_from_tier5_count);
+            + non5.dmin(pd.max_power_from_non_tier5_count) + t5.dmin(pd.max_power_from_tier5_count) + bonus;
         (total, money)
     }
 
@@ -18282,7 +18299,7 @@ impl Game {
             }
             let id = self.towers[t].id;
             let had_centered = self.has_centered(t);
-            let all: Vec<usize> = (0..self.towers.len()).filter(|&o| self.towers[o].def == def && self.towers[o].sub.is_none() && self.towers[o].paragon.is_none()).collect();
+            let all = self.paragon_sacrifices(def);
             let degree = self.paragon_degree_ex(&all, pdef.cost, extra);
             let cost = cost + extra;
             self.cash -= cost;
@@ -37779,6 +37796,34 @@ mod beast_tests {
         }
         // No towers sacrificed: degree 1.
         assert!(g.paragon_degree(&[], 150000.0) == 1);
+    }
+
+    /// Geraldo's Paragon Power Totem (ParagonTower.StartSacrifice / CombineInvestments): each
+    /// totem on the map adds its 2000 uncapped to the next Paragon and goes with the sacrifice;
+    /// alone with three tier 5s (no pops, no other power) one makes degree 2.
+    #[test]
+    fn paragon_power_totem() {
+        let mut g = game();
+        g.cash = 1e9;
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let a = place_near(&mut g, dart, 200.0);
+        let b = place_near(&mut g, dart, 400.0);
+        let c = place_near(&mut g, dart, 600.0);
+        g.towers[a].tiers = [5, 2, 0];
+        g.towers[b].tiers = [0, 5, 2];
+        g.towers[c].tiers = [2, 0, 5];
+        let totem = g.geraldo_items().iter().find(|i| i.name == "ParagonPowerTotem").unwrap().towers[0].1.clone();
+        assert_eq!(totem.paragon_bonus, 2000.0);
+        let at = g.towers[c].pos;
+        let parent = g.towers[c].id;
+        g.spawn_sub(totem, [at[0] + 30.0, at[1]], parent, false);
+        let (_, _, all) = g.paragon_quote(a).unwrap();
+        assert_eq!(all.len(), 4, "the three Darts and the totem");
+        assert_eq!(g.paragon_degree_with(a, 0.0), 2);
+        assert!(g.upgrade(a, 0));
+        g.step();
+        assert!(g.towers.iter().all(|t| t.sub.as_ref().is_none_or(|s| s.spec.paragon_bonus == 0.0)), "the totem was taken");
+        assert_eq!(g.towers[0].paragon.as_ref().unwrap().0, 2);
     }
 
     /// Difficulty prices match the game's: a $200 Dart Monkey is $170 on Easy, $215 on Hard and

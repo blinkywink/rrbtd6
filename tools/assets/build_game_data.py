@@ -3771,6 +3771,10 @@ def main():
                 "areas": [a for a in (deref(f.get("areaTypes")) or []) if isinstance(a, int)],
                 "base": prefab_name(f.get("display")), "model": prefab_name(turret or display),
                 "credit_parent": any(b["type"] == "CreditPopsToParentTowerModel" for b in bs),
+                # ParagonSacrificeBonusModel.bonus (+0x28; Geraldo's Paragon Power Totem: 2000):
+                # ParagonTower.StartSacrifice (VERIFIED-DISASM @0x180d54a50) takes every tower with
+                # it into the next Paragon bought, adding this uncapped (CombineInvestments).
+                "paragon_bonus": next((b["f"].get("bonus", 0.0) for b in bs if b["type"] == "ParagonSacrificeBonusModel"), 0.0),
                 "id": f.get("baseId") or f["_name"],
                 "with_parent": any(b["type"] == "TowerExpireOnParentDestroyedModel" for b in bs),
                 # BeastHandlerPetModel.canMove (+0x34: its TSM move button) and rotateWhenMoved (+0x35:

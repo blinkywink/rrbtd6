@@ -3497,6 +3497,10 @@ pub struct AirPattern {
 
 #[derive(Deserialize, Clone)]
 pub struct SubTowerSpec {
+    /// ParagonSacrificeBonusModel.bonus: Paragon power it adds when taken by the next Paragon
+    /// bought (Geraldo's Paragon Power Totem).
+    #[serde(default)]
+    pub paragon_bonus: f32,
     /// DroneSupportModel's spawn and DroneIdle / PursuitSettingCustom (Etienne's drones).
     #[serde(default)]
     pub drone: Option<DroneSpec>,
