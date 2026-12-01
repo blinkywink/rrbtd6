@@ -1331,6 +1331,16 @@ TOWERS.md has the longer per-tower notes.
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
+- FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes
+  on to the path its entry router gives it, as push_back does (Black 2336, 1.43 - 2.81 -> 121.82 at rt 3111); full Mac
+  regression +1, no losses.
+- OPEN map_ancientportal_gwen rt 419 (positions only): her lobbed Projectile 806 (ArriveAtTarget to (125.26, 73.04), a
+  point ~5 off MOAB 777's centre: a collision circle) leaves 2 deg off in the clone: another circle / family rotation.
+- OPEN map_bloonariusprime_silas rt 465: MOAB 462 under Silas:Regular:Freeze (from rt 400) moves 0.0833 a frame in the
+  game (0.5208 x 0.16); the clone's ends up 0.42 behind by 465 (~0.0065 a frame less): its frozen-MOAB speed on this map
+  (track / map speed multiplier with the freeze's) differs.
+
 ### HERO MAPS 4 (2026-12-01, pending/hero_maps4: Corvus / Psi / Rosalia, 3 more maps each): first compare 4/9
 - OPEN map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
   3197); Psi's shot 4331 hits the White the same block; next block its splash 4343 hits the White AND the Black; both

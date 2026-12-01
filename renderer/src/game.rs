@@ -28389,7 +28389,30 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let step = speed_frames(b.model_speed(&self.defs[b.kind], b.frozen_speed(&self.defs[b.kind], self.defs[b.kind].speed)) * mult) * b.track_mult * self.map_speed;
             moved = Some(step);
             b.seg_dist = b.dist;
-            b.dist = (b.dist + step).dmax(0.0);
+            // HYPOTHESIS P-KNOCKROUTE: a bloon moving backwards (Knockback) past its path's start goes on to the path
+            // its entry router hands it, as push_back (Path.DistanceToPath), not stopping at 0 (recording
+            // map_balance_pat_l10_r40 rt 3111: Black 2336 from 1.43 by -2.81 to 121.82 on the path before).
+            // RRBTD6_NO_KNOCKROUTE.
+            let mut nd = b.dist + step;
+            if nd < 0.0 && !env_flag!("RRBTD6_NO_KNOCKROUTE") {
+                while nd < 0.0 {
+                    let (to, s) = &self.track_entry[b.path as usize];
+                    if to.is_empty() {
+                        break;
+                    }
+                    let r = &mut self.routs[*s];
+                    if *r >= to.len() {
+                        *r = 0;
+                    }
+                    let prev = to[*r];
+                    *r += 1;
+                    let len = self.tracks[prev].length();
+                    nd += len;
+                    b.base -= len;
+                    b.path = prev as u8;
+                }
+            }
+            b.dist = nd.dmax(0.0);
             // Bloon.Move keeps a moving bloon from trailing the entrance by more than
             // 1.25 x its radius; a child made behind it this frame stays put until it moves
             // (recording dart_400: a Lead's fourth Pink sits at 169.2, then 173.6).
