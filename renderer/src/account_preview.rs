@@ -197,6 +197,10 @@ pub fn bind(root: &Path, node: &mut Node) {
         ("Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt","knowledgePoints","")] {
         if let Some(value)=data["profile"][key].as_f64(){node.set_text(path,&format!("{prefix}{}",number(value)));}
     }
+    // RustTD6 Utility's Unlimited Knowledge Points: the count is infinite (as $∞ for Infinite Cash).
+    if data["localProfile"]==true&&crate::modding::utility_on("unlimited_knowledge"){
+        node.set_text("Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt","∞");
+    }
     if let Some(avatar)=data["profileArtwork"]["profileAvatar"].as_str().or_else(||data["profile"]["profileAvatar"].as_str()){node.set_sprite(&format!("{PLAYER}/PlayerAvatar/Image"),Some(avatar));}
     if let Some(name) = data["displayName"].as_str() {
         node.set_text(&format!("{PLAYER}/Name"), name);

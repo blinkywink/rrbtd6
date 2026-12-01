@@ -453,6 +453,10 @@ def core_menus(c):
          "Assets/UI - New/Popups/Prefabs/SetValuePopup.prefab",
          # PopupScreen.setNamePopup: a Named Monkey's name (InGame.SetNamedMonkeyName).
          "Assets/UI - New/Popups/Prefabs/SetNamePopup.prefab",
+         # PopupScreen.eventPopupPR / apopalypseWarningPopup: the modes' start popups
+         # (InGame.CheckGameType: CHIMPS, Half Cash, Impoppable, Deflation; Apopalypse).
+         "Assets/UI - New/Popups/Prefabs/FirstTimePanel.prefab",
+         "Assets/UI - New/Popups/Prefabs/ApopalypsePanel.prefab",
          "Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab",
          "Assets/UI - New/InGameUi/Prefabs/BuffManager.prefab",
          "Assets/UI - New/InGameUi/Prefabs/GeraldoShop.prefab",
@@ -463,7 +467,16 @@ def core_menus(c):
          "MainMenuUi", *[name for name in CORE_SCENES if name != "MainMenuUI"]],
         # The sandbox bloon menu's slide in / out (SandBoxSlideOut).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
-         "prefab:Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab=SandboxBloonsMenu"]], UI_WORKER)
+         "prefab:Assets/UI - New/InGameUi/Prefabs/SandboxBloonsMenu.prefab=SandboxBloonsMenu"],
+        # The mode start popups' scale in / out (FirstTimePopUpAnim, ApopalypsePopUpAnim).
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
+         "prefab:Assets/UI - New/Popups/Prefabs/FirstTimePanel.prefab=FirstTimePanel",
+         "prefab:Assets/UI - New/Popups/Prefabs/ApopalypsePanel.prefab=ApopalypsePanel",
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}]], UI_WORKER)
+    # ApopalypsePanel's sprites outside the atlases (its chain fence, sign panel and pole).
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "asset_references_assets_all_*.bundle",
+         "ChainLinkTile", "WarningPanel", "WarningSignPole")
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "SignScrew")
     c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, "asset_references_assets_all_*.bundle",
          *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SetNamePopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
          "BloonCauseDeathDisplay")

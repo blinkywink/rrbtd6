@@ -52,6 +52,8 @@ pub enum Action {
     /// A tower pulled sideways out of the shop: placed where the mouse is released.
     Drag(usize),
     Go,
+    /// Apopalypse's warning popup Play: start the rounds (UnityToSimulation.StartRound).
+    StartRounds,
     Upgrade(usize),
     Sell,
     SellRemoveable,
@@ -185,6 +187,9 @@ pub struct Hud {
     pub(crate) powers: crate::powers_menu::PowersMenu,
     /// GameMessageManager's HelperMessage (InputManager.SetHelperMessage).
     pub(crate) helper: crate::helper_message::HelperMessage,
+    /// The mode's start popup (InGame.CheckGameType: CHIMPS, Half Cash, Impoppable, Deflation,
+    /// Apopalypse).
+    pub(crate) mode_popup: crate::mode_popup::ModePopup,
 }
 
 /// Only released taps on the same tile form a double-click. Scroll/pull cancels it.
@@ -436,6 +441,11 @@ impl Hud {
             named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            mode_popup: {
+                let mut p = crate::mode_popup::ModePopup::load(&dir, &menus.loc);
+                p.start(&game.mode_name, game.sandbox, game.round, game.cash);
+                p
+            },
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_end_view: None,
             coop_selected_owner: None,
@@ -579,6 +589,7 @@ impl Hud {
                 .any(|g|self.left.rect(&format!("LeftGroup/LayoutGroup/{g}")).is_some_and(|r|r.contains(p)))
             || self.sandbox_blocks(p)
             || self.temple_blocks()
+            || self.mode_popup.is_open()
             || self.sandbox.typing()
             || self.named.editing()
             || self.geraldo_blocks(p)
@@ -1841,6 +1852,14 @@ impl Hud {
             }
         }
         self.draw_mod_ui(game,full,canvas.y,s,&mut out);
+        // The mode's start popup over everything (modal: the game is paused under it).
+        if self.mode_popup.is_open() {
+            out.clear();
+            let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+            if self.mode_popup.draw(full, &mut ctx) == Some(crate::mode_popup::Answer::StartRounds) {
+                out.push(Action::StartRounds);
+            }
+        }
         out
     }
 }

@@ -221,7 +221,7 @@ impl Page {
             if input.pressed {code.focused=self.node.rect(JOIN_INPUT).is_some_and(|r|r.contains(input.pointer));}
             if code.focused {
                 while let Some(c)=get_char_pressed(){if !c.is_control() && code.text.chars().count()<code.limit {code.text.push(c);}}
-                if is_key_pressed(KeyCode::Backspace){code.text.pop();}
+                if crate::text_input::backspace_repeat(){code.text.pop();}
                 if (is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl))&&is_key_pressed(KeyCode::V){
                     if let Some(text)=macroquad::miniquad::window::clipboard_get(){code.text=text.trim().chars().filter(|c|!c.is_control()).take(code.limit).collect();}
                 }
@@ -1253,8 +1253,8 @@ fn fill_knowledge_panel(node:&mut Node,browser:&KnowledgeBrowser,i:usize) {
     let cost=item["cost"].as_i64().unwrap_or(0);
     if state==1 {
         let button=format!("{panel}/LayoutGroup/AddPointButton");
-        // A knowledge point, plus the Monkey Money price where it has one.
-        node.set_text(&format!("{button}/AddPointTxt"),"1");
+        // UpdateSelectedSkill leaves AddPointTxt as the prefab's "Assign+1"; the Monkey Money
+        // price shows only where it has one (selectedPanelMMObj.SetActive(cost > 0)).
         node.set_active(&format!("{button}/MonkeyMoney"),cost>0);
         node.set_text(&format!("{button}/MonkeyMoney/TextCount"),&crate::local_profile::knowledge_price(cost).to_string());
     }

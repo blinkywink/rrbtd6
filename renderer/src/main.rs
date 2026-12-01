@@ -72,6 +72,7 @@ mod coop_mods_popup;
 mod geraldo_shop;
 mod powers_menu;
 mod helper_message;
+mod mode_popup;
 mod ui;
 mod uitree;
 mod callouts;
@@ -530,6 +531,13 @@ fn apply_display_mode(a: &advanced::Advanced) {
     miniquad::window::set_fullscreen(a.fullscreen);
 }
 
+/// Advanced > Window Size: the chosen preset (a windowed window only).
+fn apply_window_size(a: &advanced::Advanced) {
+    if let (false, Some([w, h])) = (a.fullscreen, a.window_size) {
+        request_new_screen_size(w as f32, h as f32);
+    }
+}
+
 /// Minimized or behind another window, outside autotests (their window is hidden) and co-op
 /// (its lockstep pacing).
 fn in_background(autotest: bool, coop: bool) -> bool {
@@ -556,6 +564,8 @@ fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut fram
     }
     // Minimized or behind another window: BACKGROUND_FPS at most (the sim still runs in real
     // time; only the redraws nobody sees drop).
+    // (Advanced > Limit FPS In Background off: only a minimized window is capped.)
+    let background = background && (adv.background_cap || miniquad::window::is_minimized());
     let cap = if background { if adv.fps_cap == 0 { BACKGROUND_FPS } else { adv.fps_cap.min(BACKGROUND_FPS) } } else { adv.fps_cap };
     // RRBTD6_FPS_LOG: the frame rate and window state once a second (checking the background cap).
     if std::env::var_os("RRBTD6_FPS_LOG").is_some() {
@@ -832,6 +842,10 @@ async fn game_main() {
         adv.skip_startup = true;
     }
     apply_display_mode(&adv);
+    // (Autotests and the menu background keep their own window size.)
+    if std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
+        apply_window_size(&adv);
+    }
     let mut display_pending = true;
     render3d::FULL_TEXTURES.store(adv.full_textures, std::sync::atomic::Ordering::Relaxed);
     mark("hud");
@@ -1989,6 +2003,9 @@ const VINE_END_FRAMES: i32 = 23;
                         apply_display_mode(&a);
                         display_pending = true;
                     }
+                    if a.window_size != adv.window_size {
+                        apply_window_size(&a);
+                    }
                     adv = a;
                     render3d::FULL_TEXTURES.store(adv.full_textures, std::sync::atomic::Ordering::Relaxed);
                     save_setting(&root, "advanced", serde_json::to_value(&adv).unwrap_or_default());
@@ -2186,6 +2203,8 @@ const VINE_END_FRAMES: i32 = 23;
                             pops.clear();
                             (placing, selected, speed, acc) = (None, None, 1, 0.0);
                             (end_shown, reviewing) = (false, false);
+                            // (A restart starts the match again: InGame.StartMatch -> CheckGameType.)
+                            h.mode_popup.start(&game.mode_name, game.sandbox, game.round, game.cash);
                             }
                             close = true;
                         }
@@ -2275,7 +2294,7 @@ const VINE_END_FRAMES: i32 = 23;
         // field is being typed in.
         if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
-        binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing());
+        binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -5078,6 +5097,11 @@ const VINE_END_FRAMES: i32 = 23;
                     hud::Action::Drag(i) => {
                         placing = Some(i);
                         selected = None;
+                    }
+                    hud::Action::StartRounds => {
+                        // <StartMatchApop>b__281_0: UnityToSimulation.StartRound.
+                        if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::StartRound);}
+                        else if !game.round_active {game.start_round();}
                     }
                     hud::Action::Go => {
                         if coop_runtime.is_some(){front.coop_input(if game.round_active{rrbtd6_coop::Action::Speed{value:if speed==1{3}else{1}}}else{rrbtd6_coop::Action::StartRound});}

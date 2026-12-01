@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub const FPS_CAPS: [u32; 9] = [30, 60, 90, 120, 144, 165, 240, 360, 0];
 /// MSAA sample count stops.
 pub const MSAA: [i32; 4] = [1, 2, 4, 8];
+/// Window Size presets (16:9); only those that fit the monitor are offered, plus its own size.
+pub const WINDOW_SIZES: [[u32; 2]; 5] = [[1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]];
 /// Render scale range (fraction of native); above native costs speed for little gain.
 pub const SCALE_MIN: f32 = 0.2;
 /// Rows left out at the top of the menu on this system (macOS: Show FPS, because a Mac window
@@ -60,6 +62,11 @@ pub struct Advanced {
     pub fast_track_enabled:bool,
     /// Fill the current monitor without changing its display mode (also toggled with F11).
     pub fullscreen: bool,
+    /// The window's size (a Window Size preset), applied at start and when chosen; None leaves
+    /// the window as it is.
+    pub window_size: Option<[u32; 2]>,
+    /// 30 FPS at most while the window is behind another one (always while minimized).
+    pub background_cap: bool,
 }
 
 impl Default for Advanced {
@@ -77,7 +84,7 @@ impl Default for Advanced {
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4, full_textures: false,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
-            fullscreen:false }
+            fullscreen:false, window_size: None, background_cap: true }
     }
 }
 
@@ -149,6 +156,14 @@ impl Advanced {
                 "Fill the screen. You can also press F11 to switch fullscreen on or off."),
             Row::Toggle("Show Mods Button",self.show_mods,"Shows the local mod manager on the main menu. Hiding the button does not disable installed mods."),
             Row::Toggle("Hide Mailbox Button",self.hide_mailbox,"Hides the Mailbox button on the main menu."),
+            {
+                let choices = window_choices(monitor_size());
+                let i = choices.iter().position(|c| *c == self.window_size).unwrap_or(0);
+                Row::Slider("Window Size", stop_t(i, choices.len()), window_label(self.window_size, monitor_size()), choices.len(),
+                    "Resizes the window. Only sizes up to your monitor's resolution are offered. Default leaves the window as it is.")
+            },
+            Row::Toggle("Limit FPS In Background", self.background_cap,
+                "Draws at most 30 frames a second while another window is in front. Minimized, the game always does."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -169,6 +184,7 @@ impl Advanced {
             11 => self.fullscreen = !self.fullscreen,
             12 => self.show_mods = !self.show_mods,
             13 => self.hide_mailbox = !self.hide_mailbox,
+            15 => self.background_cap = !self.background_cap,
             _ => {}
         }
         self.disable_hidden_features();
@@ -181,8 +197,48 @@ impl Advanced {
             // 5% steps.
             3 => self.render_scale = ((SCALE_MIN + t.clamp(0.0, 1.0) * (1.0 - SCALE_MIN)) * 20.0).round() / 20.0,
             5 => self.msaa = MSAA[stop_of(t, MSAA.len())],
+            14 => {
+                let choices = window_choices(monitor_size());
+                self.window_size = choices[stop_of(t, choices.len())];
+            }
             _ => {}
         }
+    }
+}
+
+/// The primary monitor's resolution (Windows: GetSystemMetrics SM_CXSCREEN / SM_CYSCREEN).
+/// Elsewhere unknown: every preset is offered then.
+pub fn monitor_size() -> Option<[u32; 2]> {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetSystemMetrics(index: i32) -> i32;
+        }
+        let (w, h) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
+        if w > 0 && h > 0 {
+            return Some([w as u32, h as u32]);
+        }
+    }
+    None
+}
+
+/// The Window Size slider's stops: Default, the presets that fit `monitor`, then the monitor's
+/// own size when it isn't one of them.
+pub fn window_choices(monitor: Option<[u32; 2]>) -> Vec<Option<[u32; 2]>> {
+    let mut v = vec![None];
+    v.extend(WINDOW_SIZES.iter().filter(|s| monitor.is_none_or(|m| s[0] <= m[0] && s[1] <= m[1])).map(|s| Some(*s)));
+    if let Some(m) = monitor.filter(|m| !WINDOW_SIZES.contains(m)) {
+        v.push(Some(m));
+    }
+    v
+}
+
+fn window_label(size: Option<[u32; 2]>, monitor: Option<[u32; 2]>) -> String {
+    match size {
+        None => "Default".into(),
+        Some(s) if Some(s) == monitor => format!("{} x {} (Native)", s[0], s[1]),
+        Some(s) => format!("{} x {}", s[0], s[1]),
     }
 }
 
@@ -226,6 +282,32 @@ mod hidden_features_tests{
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
         for i in 9..=10{a.toggle(i);}
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
+    }
+    #[test]
+    fn window_sizes_fit_the_monitor_and_add_its_own(){
+        let c=window_choices(Some([1920,1080]));
+        assert_eq!(c,vec![None,Some([1280,720]),Some([1600,900]),Some([1920,1080])]);
+        let c=window_choices(Some([2560,1600]));
+        assert_eq!(c.last(),Some(&Some([2560,1600])));assert!(c.contains(&Some([2560,1440])));assert!(!c.contains(&Some([3840,2160])));
+        assert_eq!(window_choices(None).len(),WINDOW_SIZES.len()+1);
+        assert_eq!(window_label(Some([2560,1600]),Some([2560,1600])),"2560 x 1600 (Native)");
+        assert_eq!(window_label(None,None),"Default");
+    }
+    #[test]
+    fn window_size_slider_picks_a_stop_and_roundtrips(){
+        let mut a=Advanced::default();assert_eq!(a.window_size,None);
+        a.slide(14 - ROW_OFFSET,0.0);assert_eq!(a.window_size,None);
+        a.slide(14 - ROW_OFFSET,1.0);assert_eq!(a.window_size,*window_choices(monitor_size()).last().unwrap());
+        let b=Advanced::load(&serde_json::json!({"advanced":a}));assert_eq!(b.window_size,a.window_size);
+        assert!(matches!(a.rows()[14 - ROW_OFFSET],Row::Slider("Window Size",..)));
+    }
+    #[test]
+    fn background_cap_is_on_by_default_and_roundtrips(){
+        let mut a=Advanced::default();assert!(a.background_cap);
+        assert!(Advanced::load(&serde_json::json!({"advanced":{}})).background_cap);
+        a.toggle(15 - ROW_OFFSET);assert!(!a.background_cap);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":a})).background_cap);
+        assert!(matches!(a.rows()[15 - ROW_OFFSET],Row::Toggle("Limit FPS In Background",false,_)));
     }
     #[test]
     fn loading_old_or_inconsistent_preferences_cannot_enable_hidden_features(){

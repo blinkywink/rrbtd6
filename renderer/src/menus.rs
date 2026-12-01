@@ -458,7 +458,6 @@ pub struct Menus {
     pick_without_account: bool,
     /// The Paragon TowerModel's portrait sprite per base tower (ui/runtime/paragon_portraits.json).
     paragon_portraits: HashMap<String, String>,
-    game_hints: bool,
     /// Slider values (music, effects, hero voice) and the slider being dragged.
     pub volumes: [f32; 3],
     drag: Option<usize>,
@@ -511,6 +510,7 @@ impl Menus {
     }
     pub fn load(root: &Path) -> Menus {
         let dir = root.join("ui").join("prefabs");
+        let loc = load_loc(&root.join("text").join("English.xml"));
         let mut pause = scene(&dir.join("PauseScreen.json"));
         if let Some(p) = pause.as_mut() {
             for n in [
@@ -523,6 +523,8 @@ impl Menus {
                 "Bg/CTTileID",
                 "Bg/Goals",
                 "Bg/HorzLayout/PetSoundsObject",
+                // DEVIATION: no game hints (PauseScreen's GameHints toggle).
+                "Bg/GameHints",
                 "Bg/Buttons/Store",
                 "Bg/Buttons/ConsoleControls",
                 "Bg/Buttons/RetryFromCheckpointBtn",
@@ -542,6 +544,10 @@ impl Menus {
                 n.rt.size.y -= 370.0;
             }
             p.set_text(&format!("{PAUSE}/Bg/DifficultyText"), "Monkey Meadow - Medium");
+            // PauseScreen.Awake: lockAndDropText = GetText("Lock & Drop") ("Drop & Lock" in English).
+            if let Some(t) = loc.get("Lock & Drop") {
+                p.set_text(&format!("{PAUSE}/Bg/DragAndDrop/LockAndDrop/TxtOn"), t);
+            }
             // Jukebox toggles start off (the On variants are swapped in by the script).
             p.hide_named(&["LoopTrackOn", "ShuffleOn"]);
             // Volume sliders: values are applied each frame in `draw_pause`.
@@ -634,7 +640,7 @@ impl Menus {
             coop_defeat: crate::coop_defeat::CoopDefeatScreen::load(root, &dir),
             level_up: crate::level_up::LevelUp::load(root),
             coop: false,
-            continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &load_loc(&root.join("text").join("English.xml"))),
+            continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &loc),
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
             pause_runtime: std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -650,7 +656,7 @@ impl Menus {
             fore,
             popup: Node::load(&dir.join("UpgradePopup.json")),
             popup_col1: Node::load(&dir.join("UpgradePopupLeft.json")),
-            loc: load_loc(&root.join("text").join("English.xml")),
+            loc,
             upgrade_bg: std::fs::read_to_string(root.join("ui/runtime/menu_backgrounds.json")).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .map(|v| v["TowerUpgradesUI"].clone()).unwrap_or_default(),
@@ -663,7 +669,6 @@ impl Menus {
             pick_without_account: false,
             paragon_portraits: std::fs::read_to_string(root.join("ui/runtime/paragon_portraits.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
-            game_hints: true,
             volumes: [1.0; 3],
             drag: None,
             track_name: String::new(),
@@ -1067,7 +1072,6 @@ impl Hud {
 
     fn draw_pause(&mut self, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {
         let mut out = Vec::new();
-        let hints = self.menus.game_hints;
         let (mut vols, mut drag) = (self.menus.volumes, self.menus.drag);
         let (track_name, loop_on, shuffle_on) = (self.menus.track_name.clone(), self.menus.loop_on, self.menus.shuffle_on);
         let now = get_time();
@@ -1138,13 +1142,11 @@ impl Hud {
         }
         let cp = format!("{PAUSE}/Bg/ContinuousPlay");
         set_toggle(p, &[&format!("{cp}/BtnOn"), &format!("{cp}/ContinuousPlayHitBox/Position/BtnOnWithTint")], auto_start);
-        set_toggle(p, &[&format!("{PAUSE}/Bg/GameHints/BtnOn")], hints);
         if p.clicked(&format!("{cp}/ContinuousPlayHitBox")) {
             out.push(MenuAction::ToggleAuto);
         }
         if p.clicked(&format!("{PAUSE}/Bg/SidePanel/ButtonGroup/Hotkeys")) {out.push(MenuAction::Hotkeys);}
         if p.clicked(&format!("{PAUSE}/Bg/SidePanel/ButtonGroup/Accessibility")) {out.push(MenuAction::Advanced);}
-        let toggle_hints = p.clicked(&format!("{PAUSE}/Bg/GameHints/GameHintsHitBox"));
         if p.clicked(&format!("{PAUSE}/Bg/Buttons/ContinueBtn")) {
             out.push(MenuAction::Close);
         }
@@ -1166,9 +1168,6 @@ impl Hud {
         if let Some(&MenuAction::DragAndDrop(v)) = out.iter().find(|a| matches!(a, MenuAction::DragAndDrop(_))) {
             self.menus.drag_and_drop = v;
             self.menus.radio_since = now;
-        }
-        if toggle_hints {
-            self.menus.game_hints = !hints;
         }
         out
     }
