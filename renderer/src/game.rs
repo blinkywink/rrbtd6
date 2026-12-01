@@ -11691,6 +11691,22 @@ impl Game {
                 best = Some((q, d2(q)));
             }
         }
+        // HYPOTHESIS P-STARTIDLE: PathManager.GetPathSegmentsInRange (VERIFIED-DECOMP @0x180f6ba10) has
+        // every path not (hidden and inactive), so an inactive boss path's segments too (recordings
+        // hero_maps10/map_ancientportal_ezili and hero_maps5/map_ancientportal_gwen: the point is PathBoss
+        // segment 14 (125.258, 73.044), 18.72 off, before PathRight 24's 18.91). RRBTD6_NO_STARTIDLE.
+        if !env_flag!("RRBTD6_NO_STARTIDLE") {
+            let c = self.attack_pos(t);
+            let los = Los::of(a);
+            let reach = if no_moab { range } else { range + 2.0 };
+            for (_, sg, ok) in self.idle_segs.iter() {
+                for (k, q) in sg.iter().enumerate() {
+                    if ok.get(k).copied().unwrap_or(false) && on_map(*q, 0.0) && (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) <= reach * reach && self.los_clear(los, c, *q) && best.is_none_or(|(_, b)| d2(*q) < b) {
+                        best = Some((*q, d2(*q)));
+                    }
+                }
+            }
+        }
         best.map(|x| x.0)
     }
 

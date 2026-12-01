@@ -1496,7 +1496,10 @@ TOWERS.md has the longer per-tower notes.
   ActivateAttack.Process (VERIFIED-DECOMP @0x180e03360) removes the attacks once roundTime - createdAt reaches
   lifespanFrames, one-shot too: no 1 s grace for a one-shot with a lifespan (Big Squeeze, 0.05 s, used at 400 with no
   MOAB in range never fires; the clone's grabbed a MOAB at 455). One-shots with lifespan 0 keep the old rule.
-- OPEN map_ancientportal_ezili rt 401 (2 position frames) = the map_ancientportal_gwen lead: both towers at (114, 88),
+- FIXED (HYPOTHESIS P-STARTIDLE, RRBTD6_NO_STARTIDLE; full Mac regression 2454 -> 2456, nothing lost): map_ancientportal_ezili
+  and map_ancientportal_gwen exact. The start point is PathBoss segment 14 (125.258, 73.044): PathManager.GetPathSegmentsInRange
+  (@0x180f6ba10) has every path not (hidden and inactive), so the inactive boss path's segments count (`idle_segs`). Was:
+  OPEN map_ancientportal_ezili rt 401 (2 position frames) = the map_ancientportal_gwen lead: both towers at (114, 88),
   both point_start_track attacks (Ezili's TotemSpawner, Gwen's Wall), and the game puts both points at (125.258, 73.044),
   PathRight distance 170.71 (cache table), where the clone takes segment 24's centre (171.5: (125.98, 73.37)).
   PathSegment.ctor (VERIFIED-DECOMP @0x180f6d050) is DistanceToPointInfo(centre) as the clone, and Path.Init
