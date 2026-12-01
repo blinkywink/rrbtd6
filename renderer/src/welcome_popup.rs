@@ -1,6 +1,6 @@
 //! Not in BTD6 (see DEVIATIONS.md): the first time the game is opened, the home screen shows a
 //! CommonPopup with a carousel of four cards: the player's name (a text field prefilled with the
-//! profile's, saved to it on Let's Go!), a welcome, how RustTD6 differs, and a choice of
+//! profile's, saved to it on Let's Go!), what RustTD6 is, how it differs, and a choice of
 //! RustTD6 Utility switches (all Monkey Knowledge, infinite Monkey Money, infinite Powers; all on
 //! to start with), with where to change them later (Mods > RustTD6 Utility). The carousel's
 //! arrows and page pips are BTD6's own, from the home screen's featured-events banner
@@ -44,12 +44,11 @@ const PAGES: [(&str, &str, &str); 4] = [
     ("Welcome to RUSTTD6!",
      "Let's get started. What's your name?",
      "Next"),
-    ("Everything is yours",
-     "RUSTTD6 is Bloons TD 6, rebuilt to run from your own copy of the game. Every tower, upgrade, \
-hero and Trophy Store item is already yours.",
+    ("What is RUSTTD6?",
+     "Bloons TD 6, rebuilt from scratch to go further.",
      "Next"),
     ("What's different",
-     "Games play exactly as in BTD6.",
+     "Some things work a little differently here.",
      "Next"),
     ("Choose how you play",
      "Skip the grind, or turn these off to earn everything yourself. You can change them any time: \
@@ -60,15 +59,21 @@ Mods (home screen) > RustTD6 Utility.",
 /// tutorial monkey says hello; Monkey Money, Knowledge and Mods for what's different.
 const ART: [&[(&str, [f32; 4])]; 4] = [
     &[],
-    &[("TutorialMonkey02", [340.0, 0.0, 600.0, 848.0])],
+    &[],
     &[],
     &[],
 ];
-/// "What's different": one row each, its picture beside one line.
-const DIFFERENCES: [(&str, &str); 3] = [
-    ("MonkeyMoneyShop", "Win maps for Monkey Money and spend it on Powers and Monkey Knowledge."),
-    ("KnowledgePointShop", "Rank up for XP and Knowledge points, as in BTD6."),
-    ("MainMenuUiAtlas/CreateChallengeIcon", "Mods can change single-player games, never co-op rooms or events."),
+/// The info cards' rows (picture, one line), from the website's About and FAQ: what RustTD6
+/// is, then how it differs from BTD6.
+const ROWS: [&[(&str, &str)]; 4] = [
+    &[],
+    &[("IngameUi/FastForwardBtn", "Runs about five times faster, with an uncapped frame rate, VSync and more graphics options."),
+      ("MainMenuUiAtlas/Coop4PlayerIcon", "Private co-op with friends in encrypted rooms. The host can share their mods with everyone."),
+      ("MainMenuUiAtlas/CreateChallengeIcon", "Mods in a few lines of Python: towers, bloons, rounds, modes and even your own UI.")],
+    &[("MainMenuUiAtlas/HomeMonkeysBtn", "Every tower, upgrade and hero is unlocked from the start."),
+      ("MainMenuUiAtlas/EventLeaderboardBtn", "No store, Races, Boss Rush, Contested Territory, Odyssey or Legends, to keep out cheating and piracy."),
+      ("MainMenuUiAtlas/SaveGameIcon", "Your BTD6 save and account are never touched. RUSTTD6 keeps its own progress.")],
+    &[],
 ];
 
 /// The switches the last page offers (RustTD6 Utility keys), all on at first.
@@ -253,12 +258,12 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
         out.push(hint);
         return out;
     }
-    if page == 2 {
-        // A headline, then a row per difference: its picture beside one line.
+    if !ROWS[page].is_empty() {
+        // A headline, then a row each: its picture beside one line.
         let mut t = text(body, "Text", words, 2, 72.0, 48.0, true);
         place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -60.0), vec2(ROW_W, 150.0));
         out.push(t);
-        for (i, (sprite, line)) in DIFFERENCES.iter().enumerate() {
+        for (i, (sprite, line)) in ROWS[page].iter().enumerate() {
             let mut row = panel(&format!("Diff{i}"), vec2(ROW_W, 230.0), Color::new(0.0, 0.0, 0.0, 0.16), "SmallSquareWhiteRound");
             place(&mut row, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -250.0 - 270.0 * i as f32), vec2(ROW_W, 230.0));
             let mut icon = picture("Icon", sprite);
@@ -402,6 +407,8 @@ impl WelcomePopup {
         Self::set_mode(n, true);
         n.set_text(&format!("{LAYOUT}/Banner/Title"), title);
         n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), confirm);
+        // (The arrows move between cards; the one button only finishes, on the last.)
+        n.set_active(&format!("{LAYOUT}/Buttons/ConfirmButton"), page + 1 == PAGES.len());
         // (The arrows go back; the one button goes on.)
         n.set_active(&format!("{LAYOUT}/Buttons/CancelButton"), false);
         n.set_active(PREV, page > 0);
@@ -461,6 +468,7 @@ impl WelcomePopup {
             n.set_text(&format!("{LAYOUT}/Banner/Title"), title);
             n.set_text(&format!("{LAYOUT}/Body"), body);
             n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), "OK");
+        n.set_active(&format!("{LAYOUT}/Buttons/ConfirmButton"), true);
             n.set_active(&format!("{LAYOUT}/Buttons/CancelButton"), false);
             self.opened_at = Some(get_time());
             self.other = true;
@@ -696,8 +704,9 @@ mod tests {
             }
             assert_eq!(n.find(SWITCHES).is_some(), page == last);
             assert_eq!(n.find(NAME_BOX).is_some(), page == 0);
-            assert_eq!(n.find(&format!("{PANEL}/Art0")).is_some(), page == 1);
-            assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 2);
+            assert!(n.find(&format!("{PANEL}/Art0")).is_none());
+            assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 1 || page == 2);
+            assert_eq!(n.find(&format!("{LAYOUT}/Buttons/ConfirmButton")).unwrap().active, page == last);
             assert_eq!(n.find(&format!("{LAYOUT}/Banner/Title")).unwrap().txt.as_ref().unwrap().text, PAGES[page].0);
             // The welcome uses the card, not the note's Body, and no Back button.
             assert!(n.find(CARD).unwrap().active && !n.find(&format!("{LAYOUT}/Body")).unwrap().active);
@@ -783,7 +792,7 @@ mod tests {
                 assert!(inside(art, panel_rect) && !overlaps(art, text), "page {page} art {i}");
             }
             let mut rows: Vec<Rect> = vec![text];
-            for (i, _) in DIFFERENCES.iter().enumerate().filter(|_| page == 2) {
+            for (i, _) in ROWS[page].iter().enumerate() {
                 let row = n.find(&format!("{PANEL}/Diff{i}")).unwrap();
                 let r = local_rect(row, panel_rect.size());
                 assert!(inside(r, panel_rect) && rows.iter().all(|o| !overlaps(*o, r)), "diff {i}");
