@@ -33645,7 +33645,17 @@ impl Game {
         // the frame's collisions and towers, before the bloon moves (recording boomerang_005: a
         // MOAB Press stun with a frame left isn't re-applied by that frame's hit, then runs out).
         self.fill_first_id.get_or_insert(self.next_id);
-        for i in 0..self.bloons.len() {
+        // HYPOTHESIS P-TICKORDER: Bloon.Process in the process list's order, the bloons' creation order (`order`,
+        // kept by a degrade's first child), not the bloon list's (recording map_balance_psi_l10_r40 rt 2117: two
+        // Psi holds end that frame; the older bloon 818's DestructiveResonance (1120) is made and acts before
+        // 1052's). RRBTD6_NO_TICKORDER.
+        let mut tick_at: Vec<usize> = (0..self.bloons.len()).collect();
+        if !env_flag!("RRBTD6_NO_TICKORDER") {
+            tick_at.sort_by_key(|&i| self.bloons[i].order);
+        }
+        let tick_ids: Vec<u64> = tick_at.iter().map(|&i| self.bloons[i].id).collect();
+        for id in tick_ids {
+            let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
             if !early.contains(&self.bloons[i].id) {
                 self.tick_bloon_effects(i, round_clock, &mut dots, &mut emits);
             }

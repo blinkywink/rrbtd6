@@ -1314,7 +1314,12 @@ TOWERS.md has the longer per-tower notes.
   TRIED (reverted): last_search = now - 1 when the bloon is lost (any reason, or only off the map):
   breaks most Corvus recordings, so the clock itself is right.
 
-### OPEN Psi DestructiveResonance pierce (2026-12-01): map_patspond_psi rt 2257, map_polyphemus_psi rt 2663
+### DONE Psi DestructiveResonance pierce (2026-12-01, HYPOTHESIS P-TICKORDER, RRBTD6_NO_TICKORDER): Bloon.Process (the
+  mutator timers, Psi's hold ending, DoTs) runs in the bloons' creation order (`order`), not the bloon list's. Two holds
+  ending in one frame make their DestructiveResonances in that order, and the first one's hit on a Black makes the split's
+  copy carry its hit (map_balance_psi rt 2117: 818's Resonance before 1052's). map_balance_psi, map_patspond_psi and
+  map_polyphemus_psi MATCH; full Mac regression 2357 -> 2360, no losses. Old notes:
+  (was) OPEN Psi DestructiveResonance pierce (2026-12-01): map_patspond_psi rt 2257, map_polyphemus_psi rt 2663
 - The only differences left in both (bloons, positions and weapons match): a DestructiveResonance projectile's pierce
   (patspond: 2345 at (-154.42, -4.42), game 8, clone 7; polyphemus: 1928 at (-108.90, 6.41), game 1, clone 2).
 - The recording logs HP / H lines even for collisions that do nothing: hits on a bloon already in the projectile's
@@ -1334,7 +1339,7 @@ TOWERS.md has the longer per-tower notes.
   dir (-0.534, 0.844) toward 1198, clone (-0.247, 0.968)); Ancient Portal's paths differ in length, and
   P-SPIRITLEAD's leader is the largest prev_dist. Next: the leader by distance until leak (as P-ROSAUNTIL), draft
   RRBTD6_SPIRITUNTIL.
-- OPEN map_balance_psi rt 2119 (state only): DestructiveResonance 1120 (clone uid 34) makes the same three hits at
+- DONE (P-TICKORDER, see the Psi section) map_balance_psi rt 2119 (state only): DestructiveResonance 1120 (clone uid 34) makes the same three hits at
   2118 (two Blacks to Pinks, a Yellow to Green), then the clone's also hits the two Pink COPIES those Black splits
   made (122 / 124; the game's 1135 / 1144, "M copy ... from 884 / 855"), which the game's never touches: the copies
   should carry the hit (lineage). Next: print uid 34's hit list and the copies' lineage at 2119. (H / HP field 3 is
