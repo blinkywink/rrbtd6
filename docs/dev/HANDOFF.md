@@ -1402,8 +1402,15 @@ TOWERS.md has the longer per-tower notes.
   the game at Black 719, 50.52 from Corvus (30, 6) by centre at 1738, so it's in by another rule (its path segment
   within range + 2, or range + radius); the clone's first Haunt is at 1761. Next: which in-range test the clone's
   Strong pick uses for Haunt vs the segment rule (BloonManager.GetTargets brackets).
-- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off), map_bloodypuddles_psi rt 1171 (two Blacks a step apart: the Psychic
-  Scream's wind distance?): not looked at yet.
+- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off): not looked at yet.
+- OPEN map_bloodypuddles_psi rt 1171: Psi's Attack2 (Elite, elite_perc 0.5) holds Black 636 (Path5, perc 0.878) in the
+  game, the clone's takes 644 (Path1, perc 0.804). Past 50% both keys are 1000000.125 in f32, so the tie decides: the
+  clone's tie is (its path's leader, lower path index, ...), and neither is its path's leader (Path1's leader 61 is
+  Psi-held, Path5's 62 is past the leak / off screen, 138 at 349 on Path1 is further), so Path1 wins. The game took
+  636: by the global First leader among the bloons the attack's filter takes (offscreen 2, cant_hit 8, held ones out)
+  636 would be first; but "no leader when the global best fails the filter, then path order" would give 644, and
+  P-ELITEPATH (patspond) shows path order otherwise. Next: decompile Targetting.GetGlobalBest / GetTargets' leader
+  rule with a filter (does it fall back to the next best passing the filter?).
 
 ### HERO MAPS 3 (2026-12-01, pending/hero_maps3: Corvus / Psi / Rosalia on 3 more maps each, gen_hero_maps.py --per 3)
 - First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
