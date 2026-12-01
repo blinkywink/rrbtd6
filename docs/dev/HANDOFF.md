@@ -1366,6 +1366,10 @@ TOWERS.md has the longer per-tower notes.
 
 ### HERO MAPS MK (2026-12-01, pending/hero_maps_mk: *_mk copies of six hero_maps3 scenarios, Standard, all knowledge)
 - 6/6 on the first compare (Corvus, Psi, Rosalia, two maps each).
+- hero_maps_mk2 (nine more heroes, one map each, all knowledge): 8/9. OPEN map_balance_adora_l10_r40_mk rt 2703
+  (10 position frames, bloons / state exact): AdoraTrackTarget bolt 5854 on Pink 5817 keeps its 1.5 step in the game
+  as it turns in (D -0.237,-0.971 -> -0.172,-0.985), the clone's slows to 1.17 that frame: the accelerate /
+  decelerate angle test (accel_in / decel_gt) or the target spot (prev vs pos) on that frame.
 
 ### HERO MAPS 7 / 8 (2026-12-01, pending/hero_maps7: Rosalia / Corvus / Psi, 2 maps each; hero_maps8: nine heroes)
 - hero_maps7 6/6 on the first compare. hero_maps8 8/9: OPEN map_cracked_etienne (positions only, 1385 frames: drones;
