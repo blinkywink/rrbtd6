@@ -873,14 +873,15 @@ impl Hud {
 
         // Lives / cash / round.
         let lg = "LeftGroup/LayoutGroup";
-        self.left.set_text(&format!("{lg}/HealthGroup/Health"), &format!("{:.0}", game.lives.max(0.0)));
+        // (RustTD6 Utility's Infinite Lives / Cash: the count shows as ∞; DEVIATIONS.md.)
+        self.left.set_text(&format!("{lg}/HealthGroup/Health"), &if game.util_lives { "∞".to_owned() } else { format!("{:.0}", game.lives.max(0.0)) });
         // ShieldDisplay.OnUpdate (VERIFIED-DECOMP @0x180ac6d60): shown while the shield is above 0,
         // text "+" + shield.ToString().
         self.left.set_active(&format!("{lg}/HealthGroup/ManaShield/HideMe"), game.shield > 0.0);
         if game.shield > 0.0 {
             self.left.set_text(&format!("{lg}/HealthGroup/ManaShield/HideMe/ShieldTxt"), &format!("+{}", game.shield));
         }
-        self.left.set_text(&format!("{lg}/CashGroup/Cash"), &money(game.cash));
+        self.left.set_text(&format!("{lg}/CashGroup/Cash"), &if game.util_cash { "$∞".to_owned() } else { money(game.cash) });
         // Simulation.ThriveStatusChanged: ThriveGlow by the cash while a Thrive runs.
         self.left.set_active(&format!("{lg}/CashGroup/ThriveGlow"), !game.thrives.is_empty());
         self.sandbox_resources(game,&mut out);
