@@ -4930,6 +4930,8 @@ pub struct Game {
     pub has_terrain: bool,
     /// ImmunityModel (Legend of the Night): frames left with leaks costing no lives.
     pub leak_immune: f32,
+    /// A pre-leak ability's LeakDamageMultiplier went off this frame: (round time, multiplier).
+    pub(crate) leak_mult_now: Option<(i64, f32)>,
     /// Bloon positions at the start of the previous frame and of this one (P-BIRLAG).
     bir_snap: (Vec<(u64, [f32; 2])>, Vec<(u64, [f32; 2])>),
     /// Mana Shield (StartingShieldModModel + ShieldPerRound): shield, its cap, the per-round refill
@@ -8089,6 +8091,7 @@ impl Game {
             bounds: d.map.terrain.as_ref().map_or(([-WORLD_X, -WORLD_Z], [WORLD_X, WORLD_Z]), |t| (t.min, t.max)),
             has_terrain: d.map.terrain.is_some(),
             leak_immune: 0.0,
+            leak_mult_now: None,
             bir_snap: (Vec::new(), Vec::new()),
             // StartingShieldModModel.Mutate (VERIFIED-DECOMP @0x1812af060): GameModel startingShield and
             // maxShield += the mod's, a ShieldPerRoundModel with shieldPerRound; RemoveManaShieldModModel
@@ -16760,6 +16763,13 @@ impl Game {
                 tw.ability_cd.insert(a.name.clone(), (a.cooldown * FPS) as i32 as f32);
                 *tw.ability_round.entry(a.name.clone()).or_insert(0) += 1;
                 self.use_ability(t, &a);
+                // LeakDamageMultiplier.Activate (VERIFIED-DECOMP @0x180e378b0): mutateNextLeak, so
+                // Bloon.Leaked's CheckMutator puts the multiplier on the leaking bloon (HYPOTHESIS
+                // P-LEAKMULTFRAME: only leaks in this frame; recording map_quad_dand_l10_r40: Black
+                // 411 costs 6 at 1281, Black 434 11 at 1283).
+                if a.leak_mult > 0.0 && !env_flag!("RRBTD6_NO_LEAKMULT") {
+                    self.leak_mult_now = Some((self.round_clock, a.leak_mult));
+                }
                 any = true;
             }
         }
@@ -28392,6 +28402,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
                 let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
                 let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
+                // (Magic Barrier's leak multiplier, rounded up: an 11 Black costs 6, a 3 Green 2.)
+                // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
+                // 616 as Magic Barrier goes off; Blacks and Greens halve).
+                let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => (lost * m as f64).ceil(), _ => lost };
                 // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
                 // first, only what it can't hold reaches health (extraShield is never set here); with a
                 // shield up noLivesLost stays. hasTakenLeakDamage is set either way.

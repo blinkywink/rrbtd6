@@ -2390,6 +2390,9 @@ def main():
                    "full_start": bool(bf.get("resetCooldownOnTierUpgrade")),
                    # AbilityModel.livesCost (Sacrificial Totem: 10; recording ezili_l10_r40 rt 400).
                    "lives_cost": bf.get("livesCost", 0) or 0,
+                   # LeakDamageMultiplierModel (DanD's Magic Barrier, activateOnPreLeak): the leak that
+                   # set it off costs x multiplier (LeakDamageMultiplier.CheckMutator @0x180e37900).
+                   "leak_mult": next((x["f"].get("multiplier", 1.0) for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "LeakDamageMultiplierModel"), 0.0),
                    # DetectCamoOnAbilityModel (Monkey Knowledge's GrantCamoDetectForAbility):
                    # lifespanFrames of camo detection on the tower and its sub-towers per activation.
                    # EmergencyUnlockModel (Monkey Knowledge's Dartling ability): [swivelSpeedMultiplier,
