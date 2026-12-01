@@ -209,6 +209,16 @@ TOWERS.md has the longer per-tower notes.
   but a one-frame start offset) and the clone shows the same differences against both runs,
   so they are clone bugs, not game nondeterminism. Full batch: 82/92 (paragon_pop leftovers:
   ice / sub / bucc, position-only dart / sniper / combo6 / combo7_ninja).
+  (2026-11-30, the tower session) alchemist_400_mks2: the Red is bloon 1024, a Pink copy of 954 ("M copy 1024 from
+  954" at 2318, so it carries 954's acid DoT), re-acided at 2436 by AcidSplash 1132 ("M add ... alchemist:acid time
+  243 ... before 126 after 243": a refresh), then "M deplete" at 2436, 2438 and 2558 (120 apart), so the next tick
+  is due ~2678, where the clone's Red is a frame further on. Two ticks two frames apart at 2436 / 2438 suggest two
+  acid DoTs on the bloon (the copied one and the refreshed one) on their own beats. Same family as combo5_status_mk
+  (a re-applied DoT's beat). Next: the clone's DoT list on 1024 at 2436-2440 against the BD lines (lastTick per
+  DoT index), and which absent knowledge item changes the acid (AcidStability is present; SpeedyBrewing /
+  ExtraBurnyStuff / CheaperSolution / BigBloonBlueprints absent).
+  bucc_paragon_pop: matches bloons / positions / state since 0.742 (P-FPGRAPPLE); its weapon index is the known
+  one-frame plane.
 
 ### STRICT STATE COMPARE (2026-11-30)
 - MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
@@ -3637,6 +3647,14 @@ seek / closest, which skip carried bloons anyway.)
   owner's "full" set ffffffff,3fffffff,3fffff,1fffff,1fff,7fff too: it lacks ParagonOfPower, which game_mk_all.json
   has, so with P-POP 15 *_paragon_mk recordings broke on game_mk_all. RRBTD6_MK_ALL=1 restores the old path.
   Rebuild those files with --force after an exporter change (they are what the harness reads now).
+- OPEN mk_rr/desperado_004_mks5 (weapon 0 throw #35 at 2090 vs the clone's 2091; first state diff 2131): the weapon
+  has leakDanger (P-DANGERLIVE). Game W lines: lastEmission 2082 with rateFrames 29, then rateFrames 49 at 2083 (no
+  shot), then a shot at 2090 with 47: so the game recalculates the rate between shots and its next shot came 8
+  frames after 2082, not lastEmission + rateFrames. The clone (DBGRATE) only works the rate out at a shot: 29 at 2082
+  (base 1.2, r 0.4868), then 47 at 2132. Its earlier shots alternate base 1.97 / 1.2 (two Desperado weapons in
+  turn?). Next: decompile Weapon.Process / CalcRateFrames / UpdateMissedFrames for how a rate change between shots
+  moves the next shot (cooldown as a fraction of rateFrames?), then check the full-knowledge desperado_004_mk still
+  matches.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
