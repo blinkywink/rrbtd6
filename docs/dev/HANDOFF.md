@@ -1264,7 +1264,7 @@ TOWERS.md has the longer per-tower notes.
   pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
 
-### ETIENNE DRONE TARGETING (2026-12-01): 34/38 Etienne recordings exact (was 22/38)
+### ETIENNE DRONE TARGETING (2026-12-01): 36/38 Etienne recordings exact (was 22/38)
 - PursuitSettingCustom.GetTargets (VERIFIED-DECOMP @0x180dd0b40): Close -> BloonManager.GetTargets from the parent;
   Strong -> BloonManager.GetTargets with TargetType.first (static +0x18) then Enumerable.OrderByDescending by
   TargetSupplier.OrderByStrong (danger; usage slots 0x184fb1650 = method def 14215, 0x184fc1a30 =
@@ -1283,13 +1283,23 @@ TOWERS.md has the longer per-tower notes.
   bloon of that supplier list its own checks pass (Game::drone_supplier_order); P-DRONEBRACKETSORT
   (RRBTD6_NO_DRONEBRACKETSORT): the brackets in dotnet_sort (IntroSort) order (Game::drone_bracket_rank). erosion 9
   bloon frames -> 0.
-- OPEN map_encrypted_etienne (hero_maps2 / hero_maps_bm) rt 2442: drone 533 (First) shoots Blue 9138 (path 1, 765.07)
-  in the game, the clone Yellow 8588 (path 0, 768.46). Three paths of equal length (leak 942.39 each), so both
-  segments' distanceUntilLeak is 175.89 and the bracket order between paths decides: the clone's IntroSort over
-  track_seg_ok segments puts path 0's first (with or without an on-map filter). Next: the game's PathManager.paths
-  order and which segments GetPathSegmentsInRange lists (Path.IsSegmentInRange @0x180f6fa50), or the paths'
-  float lengths (a hair shorter path 1 would decide it).
-- OPEN map_erosion_etienne rt 761-762 (2 position frames): three UCAV missiles (seeking, z 246.4) 0.02-0.1 off.
+- FIXED map_encrypted_etienne (both sets): BloonManager.GetTargets calls PathManager.GetPathSegmentsInRange with its
+  sixth argument true (VERIFIED-DISASM @0x180fcaee7, byte [rsp+28h] = 1), and Path.IsSegmentInRange (VERIFIED-DECOMP
+  @0x180f6fa50) then skips a segment whose bloon list is empty: the IntroSort runs over the segments holding bloons
+  only (Game::drone_bracket_rank). With that, rt 2442's tie between equal-length paths comes out path 1 first.
+  36/38 Etienne recordings exact.
+- Confirmed from the decomp (labels changed): P-DRONESTRONGFIRST (GetTargets as First + OrderByDescending(danger)),
+  P-DRONESUPPLIERORDER (Attack.FindTarget @0x180dcb970 asks activeTargetSupplier; TargetSupplier.GetTarget
+  @0x180df0d30 is the first of GetTargets), P-DRONEBRACKETSORT. Still HYPOTHESIS: only the segment timing in
+  P-DRONEFIRSTBRACKET / P-LASTSEGNOW (bloons filed by their frame-start distance, as every Attack's targeting).
+- OPEN map_erosion_etienne rt 761-762 (2 position frames): UCAV missiles 1992 / 1904 / 1893 (TrackTarget, turn 360,
+  new targets) on Black 2120. The game's TrackTarget at 760 still turns for 2120 at its rt 759 spot (D (0.0997, 0.995)
+  at 761); the clone's doesn't, so their 761 steps differ. 2120 isn't popped at 760 (its H lines keep health 1, it is
+  hit again at 761), but from 760's snapshot it has no B line and PT shows the Target invalid (Target.get_IsValid
+  @0x180c09350: not destroyed, id matches, vtable +0x778 false); so it turns invalid in 760 after the missiles'
+  TrackTarget. TRIED (reverted): treating any bloon removed this step as still a Target between looks broke 20+
+  Etienne recordings. Next: what removes 2120 from the clone's bloons (or marks it) at 760, and when in the game's
+  frame Target.IsValid flips (vtable +0x778 on Bloon).
 
 ### OPEN etienne_l20_r80 (pending/hero_new, 2026-11-29): first diff rt 1308 (planes), bloons 1481
 - (2026-11-30) SOLVED 1308 / 1315 (0.751): the game's 540 heads for Bfb 8687 for exactly rt 1308-1310, the frames
