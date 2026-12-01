@@ -643,6 +643,28 @@ def add_renderer(r_obj, root_tr=None):
                       "skinned": skinned})
 
 
+def _prefab_index(env):
+    """The env's first AssetBundle's container ({path: path id}, the first entry of a path) and
+    its objects by path id (the first of an id in env.objects' order): what each main() call
+    looked up by scanning env.objects and reading the whole AssetBundle again (most of a static
+    projectile mesh's export from asset_references). Kept on the env (freed with it), rebuilt
+    when files were loaded since."""
+    signature = (len(env.cabs), len(env.files))
+    cached = getattr(env, "_rr_prefab_index", None)
+    if cached is None or cached[0] != signature:
+        ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()
+        containers = {}
+        for k, v in ab["m_Container"]:
+            containers.setdefault(k, v["asset"]["m_PathID"])
+        # (The objects only from a second export on: a single one scans as far as its object.)
+        cached = env._rr_prefab_index = [signature, containers, {}]
+    elif not cached[2]:
+        by_id = cached[2]
+        for o in env.objects:
+            by_id.setdefault(o.path_id, o)
+    return cached[1], cached[2]
+
+
 def main(env=None):
     bundle = (glob.glob(os.path.join(AA, BUNDLE + "*.bundle")) or glob.glob(os.path.join(os.path.dirname(AA), "Half", BUNDLE + "*.bundle")))[0]
     if env is None:
@@ -654,10 +676,12 @@ def main(env=None):
     POSED.clear()
     if MODE == "prefab":
         path = sys.argv[5]
-        ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()
-        pid = next((v["asset"]["m_PathID"] for k, v in ab["m_Container"] if k == path), None)
+        containers, objects = _prefab_index(env)
+        pid = containers.get(path)
         if pid is not None:
-            root = next(o for o in env.objects if o.path_id == pid)
+            root = objects.get(pid)
+            if root is None:
+                root = next(o for o in env.objects if o.path_id == pid)
         else:
             # No container entry (asset_library_assets_all has none): the root GameObject named
             # like the prefab.

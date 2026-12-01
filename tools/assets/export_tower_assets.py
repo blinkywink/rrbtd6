@@ -80,7 +80,18 @@ def finish_background():
 run("tools/assets/build_display_plan.py", GAME, *TOWERS)
 # The projectile displays need only the display plans: they export while the tiers do.
 in_background("tools/assets/export_projectiles.py", GAME)
-run("tools/assets/export_tower_tiers.py", GAME, *TOWERS, span=(0., .65))
+# Every tier's model (export_tower_tiers.py), exported on one pool with the models below.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import export_tower_tiers
+tier_jobs, tier_indices = export_tower_tiers.plan(TOWERS)
+TIER_OUTS = {os.path.normpath(job[0]) for job in tier_jobs}
+
+
+def tier_made(folder):
+    """The folder's model is there, or the tiers' export (on the same pool) makes it."""
+    return os.path.exists(f"{folder}/meta.json") or os.path.normpath(folder) in TIER_OUTS
+
+
 paths = json.loads(Path("local_extracted/all_container_paths.json").read_text(encoding="utf-8"))
 PREFABS = {}  # prefab file name -> its container paths (a lookup, not a scan of every path)
 for _p in paths:
@@ -145,13 +156,10 @@ def sub_prefabs(v, out):
 
 # Paragon display (game.json tower_tiers[t].paragon.display) -> models/<t>/tiers/<prefab>, listed
 # as "paragon" in that tiers/index.json.
-def export_paragon(t, tt):
-    d = f"local_extracted/models/{t}/tiers"
-    idx_path = f"{d}/index.json"
-    idx = json.loads(Path(idx_path).read_text(encoding="utf-8")) if os.path.exists(idx_path) else {}
-    # The tower display ("paragon") and the attack display on top of it ("paragon_top"), plus
-    # each display degree's version: "paragon_top<N>" from displayDegreePaths, "paragon<N>"
-    # where a "...Lvl<N>" prefab of the base exists.
+def paragon_displays(tt):
+    """The tower display ("paragon") and the attack display on top of it ("paragon_top"), plus
+    each display degree's version: "paragon_top<N>" from displayDegreePaths, "paragon<N>"
+    where a "...Lvl<N>" prefab of the base exists."""
     pg = tt.get("paragon") or {}
     wanted = [("paragon", pg.get("display")), ("paragon_top", pg.get("top"))]
     wanted += [(f"paragon_top{i + 1}", n) for i, n in enumerate(pg.get("tops") or [])]
@@ -159,20 +167,42 @@ def export_paragon(t, tt):
     base = pg.get("display") or ""
     if "Lvl1" in base and not pg.get("bases"):
         wanted += [(f"paragon{i}", base.replace("Lvl1", f"Lvl{i}")) for i in range(1, (pg.get("levels") or 1) + 1)]
-    for key, n in wanted:
+    return wanted
+
+
+def export_paragon(t, tt):
+    d = f"local_extracted/models/{t}/tiers"
+    for key, n in paragon_displays(tt):
         if not n:
             continue
-        if not f"{n}.prefab" in PREFABS and not os.path.exists(f"{d}/{n}/meta.json"):
+        if not f"{n}.prefab" in PREFABS and not tier_made(f"{d}/{n}"):
             continue
-        if not os.path.exists(f"{d}/{n}/meta.json"):
+        if not tier_made(f"{d}/{n}"):
             cand = sorted((p for p in PREFABS.get(f"{n}.prefab", ())), key=lambda p: (f"/{t}/" not in p, p))
             if not cand:
                 print(t, "paragon prefab not found:", n, flush=True)
                 continue
             out = f"{d}/{n}"
             model_jobs.setdefault(out, [out, paths[cand[0]].rsplit("_", 1)[0], cand[0]])
+    model_indices.append((t, tt))
+
+
+def paragon_index(t, tt):
+    """tiers/index.json as the tiers' export wrote it, with the Paragon displays that have a model or
+    a prefab (what export_paragon queued): the same entries as when it was read before the models
+    below were exported (a display without either is never exported here)."""
+    d = f"local_extracted/models/{t}/tiers"
+    idx_path = f"{d}/index.json"
+    idx = json.loads(Path(idx_path).read_text(encoding="utf-8")) if os.path.exists(idx_path) else {}
+    for key, n in paragon_displays(tt):
+        if not n:
+            continue
+        if not f"{n}.prefab" in PREFABS and not os.path.exists(f"{d}/{n}/meta.json"):
+            continue
+        if not os.path.exists(f"{d}/{n}/meta.json") and not PREFABS.get(f"{n}.prefab"):
+            continue
         idx[key] = n
-    model_indices.append((idx_path, idx))
+    return idx_path, idx
 
 
 # Sub-tower displays (Engineer sentries) -> models/subtowers/, and air units (Heli Pilot) ->
@@ -259,17 +289,6 @@ for n in sorted(shop_items):
             model_jobs.setdefault(out, [out, paths[cand[0]].rsplit("_", 1)[0], cand[0]])
         else:
             print("Geraldo item prefab not found:", n, flush=True)
-if model_jobs:
-    manifest = "local_extracted/.extended_model_jobs.json"
-    try:
-        with open(manifest, "w", encoding="utf-8") as stream:
-            json.dump(list(model_jobs.values()), stream)
-        run("tools/assets/model_batch.py", GAME, manifest, "--keep-floats", span=(.85, .14))
-    finally:
-        if os.path.exists(manifest):
-            os.unlink(manifest)
-for path, index in model_indices:
-    Path(path).write_text(json.dumps(index, indent=1), encoding="utf-8")
 
 
 # One-off Animator clips the "Generated" tier bakes lack, taken from the original prefabs
@@ -287,22 +306,28 @@ GRAFTS = [
     ("SuperMonkey", "TrueSunGodBaseRed", "TrueSunGodBaseRed", None, ["TrueSunGodUpgrade"], []),
     ("SuperMonkey", "TrueSunGodMonkey", "TrueSunGodMonkey", None, ["TrueSunGodUpgrade"], []),
 ]
-# The sources in one batch: one load of their large bundle.
+# The sources go with the models above (one load of their large bundle).
 sources = {}
 for t, target, source, only, clips, flags in GRAFTS:
     src = f"local_extracted/models/_originals/{only or source}"
     prefab = f"Assets/Monkeys/{t}/Graphics/{source}.prefab"
     if t in TOWERS and not os.path.exists(f"{src}/meta.json"):
         sources[src] = [src, paths[prefab].rsplit("_", 1)[0], prefab, {"RRBTD6_ANIM_ONLY": only} if only else {}]
-if sources:
-    manifest = "local_extracted/.graft_source_jobs.json"
+# The tiers' models (quantized as they export) and the rest (kept as floats for the finish step's
+# pass) on one pool of workers: neither waits for the other's slowest group.
+if tier_jobs or model_jobs or sources:
+    manifest = "local_extracted/.extended_model_jobs.json"
     try:
         with open(manifest, "w", encoding="utf-8") as stream:
-            json.dump(list(sources.values()), stream)
-        run("tools/assets/model_batch.py", GAME, manifest, "--keep-floats")
+            json.dump({"compact": tier_jobs, "keep_floats": list(model_jobs.values()) + list(sources.values())}, stream)
+        run("tools/assets/model_batch.py", GAME, manifest, span=(0., .99))
     finally:
         if os.path.exists(manifest):
             os.unlink(manifest)
+export_tower_tiers.write_indices(tier_indices)
+for t, tt in model_indices:
+    path, index = paragon_index(t, tt)
+    Path(path).write_text(json.dumps(index, indent=1), encoding="utf-8")
 for t, target, source, only, clips, flags in GRAFTS:
     if t not in TOWERS:
         continue

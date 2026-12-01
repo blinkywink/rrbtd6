@@ -74,26 +74,54 @@ def worker_count(cpu=None, free=None, per_worker=4 << 30, max_workers=4):
     return max(1, min(max_workers, physical, max(1, (free - (2 << 30)) // per_worker)))
 
 
-def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=None, keep_floats=False, retries=2):
+def plan_groups(jobs, size=16):
+    """The pending jobs' groups: by bundle, the original assets' (asset_references...) chunked on
+    their own and queued before the generated ones'."""
     unique = {}
     for job in jobs:
         key = str(Path(job[0]).resolve())
         if key in unique and unique[key] != job:
             raise ValueError("Conflicting model outputs: " + key)
         unique[key] = job
-    groups = list(chunks(unique.values(), size))
-    total = sum(map(len, groups))
-    if not total:
-        return
-    pending = [job for group in groups for job in group]
+    pending = [job for group in chunks(unique.values(), size) for job in group]
     generated = [job for job in pending if job[1] == "generated_assets_all"]
     original = [job for job in pending if job[1] != "generated_assets_all"]
     if original and generated:
-        # Finish the high-memory phase first. A single original asset must not
-        # reduce concurrency for every generated model in the whole game.
-        overall = progress_total if progress_total is not None else total
-        run(game, original, size, workers, progress_offset=progress_offset, progress_total=overall, keep_floats=keep_floats)
-        run(game, generated, size, workers, progress_offset=progress_offset + len(original), progress_total=overall, keep_floats=keep_floats)
+        return list(chunks(original, size)), list(chunks(generated, size))
+    return list(chunks(pending, size)), []
+
+
+def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=None, keep_floats=False, retries=2, on_drained=None):
+    run_lists(game, [(jobs, keep_floats)], size, workers, progress_offset=progress_offset,
+              progress_total=progress_total, retries=retries, on_drained=on_drained)
+
+
+def run_lists(game, lists, size=16, workers=None, *, progress_offset=0, progress_total=None, retries=2, on_drained=None):
+    """Export [(jobs, keep_floats)...] on one pool of workers. The original assets' groups (the
+    high-memory ones) are queued first, then the generated ones', with no wait between them: the
+    last original groups no longer run alone while generated ones queue (a step's tail), and one
+    list's tail overlaps the next list's work. on_drained() (in a thread of its own) once every
+    group has started: the caller's next work can use the workers the tail leaves idle."""
+    drained = []
+
+    def drain():
+        if on_drained is not None and not drained:
+            drained.append(True)
+            threading.Thread(target=on_drained, daemon=True).start()
+    planned = [(plan_groups(jobs, size), keep) for jobs, keep in lists]
+    outputs = {}
+    for which, ((original, generated), keep) in enumerate(planned):
+        for group in original + generated:
+            for job in group:
+                key = str(Path(job[0]).resolve())
+                # (Two lists' workers must not write one folder at the same time.)
+                if outputs.setdefault(key, which) != which:
+                    raise ValueError("Model output in two lists: " + key)
+    groups = [(g, keep) for (original, _), keep in planned for g in original]
+    groups += [(g, keep) for (_, generated), keep in planned for g in generated]
+    total = sum(len(g) for g, _ in groups)
+    if not total:
+        drain()
         return
     requested = workers if workers is not None else int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))
     # Measured 32 mixed generated models at 1.12 GiB peak commit and 60 asset_references models
@@ -108,7 +136,7 @@ def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=
 
     def report(index, done, label):
         with lock:
-            completed[index] = max(completed[index], min(len(groups[index]), done))
+            completed[index] = max(completed[index], min(len(groups[index][0]), done))
             print("@@RRBTD6_PROGRESS " + json.dumps({"done": progress_offset + sum(completed), "total": progress_total if progress_total is not None else total,
                   "label": label}), flush=True)
 
@@ -120,7 +148,7 @@ def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=
     queue = deque(enumerate(groups))
     failures = []
 
-    def start():
+    def start(keep_floats):
         cmd = [sys.executable, "-X", "utf8", "-I", script, str(game), "--serve"]
         if keep_floats:
             cmd.append("--keep-floats")
@@ -130,15 +158,24 @@ def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=
                                 text=True, encoding="utf-8", errors="replace", bufsize=1, env=env), cmd
 
     def worker():
-        child, cmd, served, tail = None, None, 0, deque(maxlen=25)
+        child, cmd, served, tail, mode = None, None, 0, deque(maxlen=25), None
         try:
             while not stopped.is_set():
                 with lock:
                     if not queue:
                         break
-                    index, group = queue.popleft()
+                    index, (group, keep_floats) = queue.popleft()
+                    if not queue:
+                        drain()
+                if child is not None and mode != keep_floats:
+                    # (--keep-floats is a process's setting: a group of the other list starts a
+                    # fresh worker.)
+                    child.stdin.close()
+                    child.wait()
+                    child = None
                 if child is None:
-                    child, cmd = start()
+                    child, cmd = start(keep_floats)
+                    mode = keep_floats
                     served = 0
                 fd, manifest = tempfile.mkstemp(prefix="rusttd6-model-jobs-", suffix=".json")
                 try:
@@ -200,10 +237,12 @@ def run(game, jobs, size=16, workers=None, *, progress_offset=0, progress_total=
             raise failure
         # Usually memory (other programs can use it up after the workers were sized). Finished
         # models are kept, so the rest continue one worker at a time in a fresh process.
-        remaining = [job for job in unique.values() if not complete(job[0])]
-        print(f"Model preparation stopped; retrying {len(remaining)} models with one worker", flush=True)
-        run(game, remaining, size, 1, progress_offset=progress_offset + total - len(remaining),
-            progress_total=progress_total if progress_total is not None else total, keep_floats=keep_floats, retries=retries - 1)
+        remaining = [([job for group in original + generated for job in group if not complete(job[0])], keep)
+                     for (original, generated), keep in planned]
+        left = sum(len(jobs) for jobs, _ in remaining)
+        print(f"Model preparation stopped; retrying {left} models with one worker", flush=True)
+        run_lists(game, remaining, size, 1, progress_offset=progress_offset + total - left,
+                  progress_total=progress_total if progress_total is not None else total, retries=retries - 1)
 
 
 if __name__ == "__main__":
@@ -214,4 +253,10 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--keep-floats", action="store_true", help="defer quantization to the normal finish pass")
     args = parser.parse_args()
-    run(args.game, json.loads(args.jobs.read_text(encoding="utf-8")), args.chunk_size, args.workers, keep_floats=args.keep_floats)
+    manifest = json.loads(args.jobs.read_text(encoding="utf-8"))
+    if isinstance(manifest, dict):
+        # {"compact": [jobs...], "keep_floats": [jobs...]}: both lists on one pool (run_lists).
+        run_lists(args.game, [(manifest.get("compact") or [], False), (manifest.get("keep_floats") or [], True)],
+                  args.chunk_size, args.workers)
+    else:
+        run(args.game, manifest, args.chunk_size, args.workers, keep_floats=args.keep_floats)

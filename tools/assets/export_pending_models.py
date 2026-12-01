@@ -118,13 +118,62 @@ def main():
         else:
             missing.append(name)
     print(len(wanted), "pending models;", len(jobs), "to export,", len(missing), "without a prefab path", flush=True)
-    if jobs:
-        manifest = L / ".pending_model_jobs.json"
-        manifest.write_text(json.dumps(jobs), encoding="utf-8")
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from model_batch import run as run_models, worker_count
+
+    def pending_effects(names):
+        """The effect prefabs of these names not exported yet."""
+        todo = []
+        for name in sorted(names):
+            cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
+            if cand and not (L / "effects" / name / "effect.json").exists():
+                todo.append(cand[0])
+        return todo
+
+    def export_effects(todo):
+        """Effects, a few dozen prefabs a process (each keeps its bundles loaded). Chunks are
+        independent (each writes its own effect folders, as the particles step's parallel jobs do):
+        side by side, as many as free memory allows (~2 GB each, measured)."""
+        chunks = [todo[i:i + 40] for i in range(0, len(todo), 40)]
+        if not chunks:
+            return
+        count = max(1, min(len(chunks), worker_count(per_worker=2 << 30, max_workers=12),
+                           int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
+
+        def export(chunk):
+            subprocess.run([sys.executable, "tools/assets/export_particles.py", GAME, str(L / "effects"), *chunk], check=False)
+        with ThreadPoolExecutor(count) as pool:
+            list(pool.map(export, chunks))
+
+    # The effects the model names start once the models' last groups have (the models' tail leaves
+    # workers idle); the prefabs that turn out to have no mesh follow the models.
+    first = pending_effects(effects)
+    models_drained = threading.Event()
+    effect_errors = []
+
+    def first_effects():
+        models_drained.wait()
         try:
-            subprocess.run([sys.executable, "tools/assets/model_batch.py", GAME, str(manifest), "--keep-floats"], check=False)
-        finally:
-            manifest.unlink(missing_ok=True)
+            export_effects(first)
+        except BaseException as error:
+            effect_errors.append(error)
+    effect_thread = threading.Thread(target=first_effects)
+    effect_thread.start()
+    try:
+        if jobs:
+            try:
+                run_models(GAME, jobs, keep_floats=True, on_drained=models_drained.set)
+            except Exception as error:
+                # (As when this was a separate process: a failed batch leaves its models out.)
+                print("model batch failed:", type(error).__name__, error, flush=True)
+    finally:
+        models_drained.set()
+        effect_thread.join()
+    if effect_errors:
+        raise effect_errors[0]
 
     # GUID -> folder, for what exported (a prefab with no mesh writes no meta.json).
     index = {}
@@ -139,26 +188,10 @@ def main():
     (extra / "index.json").write_text(json.dumps(old, indent=1, sort_keys=True), encoding="utf-8")
     meshless = {n for n, (k, _) in wanted.items() if not (L / "models" / k / n.strip() / "meta.json").exists()}
     print(len(index), "display GUIDs indexed;", len(meshless), "had no mesh", flush=True)
-
-    # Effects, a few dozen prefabs a process (each keeps its bundles loaded).
-    todo = []
-    for name in sorted(effects | meshless):
-        cand = sorted(p for p in PREFABS.get(f"{name}.prefab", ()))
-        if cand and not (L / "effects" / name / "effect.json").exists():
-            todo.append(cand[0])
-    print(len(todo), "pending effects to export", flush=True)
-    # Chunks are independent (each writes its own effect folders, as the particles step's parallel
-    # jobs do): run them side by side, as many as free memory allows (~2 GB each, measured).
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from concurrent.futures import ThreadPoolExecutor
-    from model_batch import worker_count
-    chunks = [todo[i:i + 40] for i in range(0, len(todo), 40)]
-    count = max(1, min(len(chunks) or 1, worker_count(per_worker=2 << 30, max_workers=12),
-                       int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
-    def export(chunk):
-        subprocess.run([sys.executable, "tools/assets/export_particles.py", GAME, str(L / "effects"), *chunk], check=False)
-    with ThreadPoolExecutor(count) as pool:
-        list(pool.map(export, chunks))
+    rest = pending_effects(meshless - effects)  # (the effects' own were tried above)
+    export_effects(rest)
+    todo = first + rest
+    print(len(todo), "pending effects exported", flush=True)
     done = sum((L / "effects" / p.rsplit("/", 1)[-1].removesuffix(".prefab") / "effect.json").exists() for p in todo)
     print(done, "of", len(todo), "effects exported (a prefab without particles writes none)", flush=True)
 

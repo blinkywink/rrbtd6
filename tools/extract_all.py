@@ -44,6 +44,11 @@ CORE_SCENES = {
 }
 
 
+class Chain(list):
+    """A Ctx.parallel job made of jobs run one after another on one worker (each reads what the
+    one before it wrote)."""
+
+
 class Ctx:
     def __init__(self, game, root):
         self.game, self.root = Path(game), Path(root)
@@ -113,7 +118,10 @@ class Ctx:
 
         def call(job):
             # Each job's own progress says nothing about the group's; finished jobs move the bar.
-            if isinstance(job[-1], dict):
+            if isinstance(job, Chain):
+                for step in job:
+                    call(step)
+            elif isinstance(job[-1], dict):
                 self.py(*job[:-1], env=job[-1], progress=(0., 0.))
             else:
                 self.py(*job, progress=(0., 0.))
@@ -150,8 +158,9 @@ class Ctx:
         # The slowest jobs: when one dominates, more workers can't shorten the group.
         if took:
             slow = sorted(took, key=lambda t: -t[0])[:3]
-            print(f"{label}: slowest " + ", ".join(f"{secs:.0f}s {' '.join(os.path.basename(str(a)) for a in job[:1] + job[2:4] if not isinstance(a, dict))}"
-                                                   for secs, job in slow), flush=True)
+            name = lambda job: (" + ".join(name(s) for s in job) if isinstance(job, Chain) else
+                                ' '.join(os.path.basename(str(a)) for a in job[:1] + job[2:4] if not isinstance(a, dict)))
+            print(f"{label}: slowest " + ", ".join(f"{secs:.0f}s {name(job)}" for secs, job in slow), flush=True)
         if again:
             print(f"{label}: retrying {len(again)} job(s) one at a time", flush=True)
         for job in again:
@@ -359,12 +368,14 @@ def tower_models(c):
     plan = c.out / ".base_model_jobs.json"
     atomic_write(plan, json.dumps(jobs))
     try:
-        c.py("tools/assets/model_batch.py", c.game, plan, progress=(0., .08))
+        c.py("tools/assets/build_display_plan.py", c.game, *TOWERS)
+        # The projectile displays need only the display plans: beside the tiers (as
+        # export_tower_assets.py does). The base models go on the tiers' workers.
+        projectiles = c.beside("tools/assets/export_projectiles.py", c.game)
+        c.py("tools/assets/export_tower_tiers.py", c.game, "--extra-jobs", plan, *TOWERS, progress=(0., .98))
+        projectiles()
     finally:
         plan.unlink(missing_ok=True)
-    c.py("tools/assets/build_display_plan.py", c.game, *TOWERS)
-    c.py("tools/assets/export_tower_tiers.py", c.game, *TOWERS, progress=(.08, .9))
-    c.py("tools/assets/export_projectiles.py", c.game)
 
 
 def misc_art(c):
@@ -575,13 +586,15 @@ def bloon_models(c):
     bosses = c.beside("tools/assets/export_bosses.py", c.game)
     c.py("tools/assets/export_bloon_models.py", c.game)
     c.py("tools/assets/export_powers.py")
-    # The Power projectiles' displays it planned (Cash Drop's crate, the track items).
-    plan = json.loads((c.out / "display_plans/Powers.json").read_text(encoding="utf-8"))
-    c.py("tools/assets/export_projectiles.py", c.game, *sorted({p["name"] for p in plan["projectiles"].values()}))
     # Bloon overlays (glue, ice, bleed... on each bloon class: WhiteRegrowGlueBasic, MoabIce).
     c.py("tools/assets/plan_overlays.py")
-    plan = json.loads((c.out / "display_plans/Overlays.json").read_text(encoding="utf-8"))
-    c.py("tools/assets/export_projectiles.py", c.game, *sorted({p["name"] for p in plan["projectiles"].values()}))
+    # The displays both planned (the Power projectiles': Cash Drop's crate, the track items; the
+    # overlays), in one run: one load of each bundle.
+    names = set()
+    for planned in ("Powers", "Overlays"):
+        plan = json.loads((c.out / f"display_plans/{planned}.json").read_text(encoding="utf-8"))
+        names |= {p["name"] for p in plan["projectiles"].values()}
+    c.py("tools/assets/export_projectiles.py", c.game, *sorted(names))
     # The towers Powers place (game.json power_towers): display plans, models and portraits.
     game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
     c.py("tools/assets/export_tower_assets.py", c.game, *sorted({t["name"] for t in game.get("power_towers", {}).values()}))
@@ -602,22 +615,28 @@ def frontend(c):
          "scenefile:Assets/Main/Scenes/LoadingUI.unity=LoadingUI", "Assets/UI - New/Popups/Prefabs/BloonsMonkeyTalesPopup.prefab"],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs, *backgrounds,
          {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
-        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "MainMenuUi", "LoadingUI", *FRONTEND_SCENES, "DifficultySelectUI", "ModeSelectUI", "SettingsUI", "AccessibilitySettingsUI", "HotkeysUI"]], UI_WORKER)
-    c.py("tools/assets/export_frontend_data.py", c.game, c.out, "--images")
-    c.py("tools/assets/export_rank_info.py", c.game, c.out)
-    c.py("tools/assets/sort_heroes.py", c.out)
-    c.py("tools/assets/export_power_portraits.py", c.game, c.out)
-    # No Legends menu: the Legends DLC modes aren't supported (DEVIATIONS.md 4).
-    for s in ["export_knowledge_menu", "export_upgrade_xp", "export_social_menu"]:
-        c.py(f"tools/assets/{s}.py", c.out)
-    c.py("tools/assets/dump_ui_prefab.py", c.game, prefabs,
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "MainMenuUi", "LoadingUI", *FRONTEND_SCENES, "DifficultySelectUI", "ModeSelectUI", "SettingsUI", "AccessibilitySettingsUI", "HotkeysUI"],
+        # (These two read none of the above.)
+        ["tools/assets/export_rank_info.py", c.game, c.out],
+        ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
          "field:StoreScreen/StoreScreen.productButtonSmallPrefab=StoreProductSmall",
          "field:StoreScreen/StoreScreen.productButtonLargePrefab=StoreProductLarge",
          "field:TrophyStoreScreen/TrophyStoreScreen.trophyPrefab=TrophyStoreCard",
          "Assets/UI - New/Prefabs/Store/Loot/SmallBaseLootItem.prefab",
-         "Assets/UI - New/Prefabs/Store/Loot/SmallInstaTowerLootItem.prefab")
-    c.py("tools/assets/export_store_menu.py", c.game, c.out)
-    c.py("tools/assets/export_menu_catalogs.py", c.game, c.out, "--images")
+         "Assets/UI - New/Prefabs/Store/Loot/SmallInstaTowerLootItem.prefab"]], UI_WORKER)
+    # The menus' data from those scenes, in three independent chains side by side (each step reads
+    # what the one before it in its chain wrote; nothing reads another chain's files).
+    c.parallel("Front-end data", [
+        # Heroes (sort_heroes reads hero_shop.json and rank_info.json), then the Power portraits
+        # (powers.json).
+        Chain([["tools/assets/export_frontend_data.py", c.game, c.out, "--images"],
+               ["tools/assets/sort_heroes.py", c.out],
+               ["tools/assets/export_power_portraits.py", c.game, c.out]]),
+        # No Legends menu: the Legends DLC modes aren't supported (DEVIATIONS.md 4).
+        Chain([[f"tools/assets/{s}.py", c.out] for s in ["export_knowledge_menu", "export_upgrade_xp", "export_social_menu"]]),
+        # One after the other: both write ui/menu_icons.
+        Chain([["tools/assets/export_store_menu.py", c.game, c.out],
+               ["tools/assets/export_menu_catalogs.py", c.game, c.out, "--images"]])], UI_WORKER)
     trophies()
     c.py("tools/assets/export_menu_chrome.py", c.game, c.out)
 

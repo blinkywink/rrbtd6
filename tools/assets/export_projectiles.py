@@ -249,6 +249,23 @@ def export_mesh(out, bundle, prefab, env=None):
     return "mesh " + (r.stdout.strip().splitlines() or ["?"])[0] if r.returncode == 0 else "FAIL " + r.stderr[-200:]
 
 
+def prefab_table(env):
+    """dict(env.container.items()), built once per set of loaded files (UnityPy builds a new
+    container on every access) and without env.container's preload-table pass: that only records
+    each preloaded object's container path (ObjectReader.container, which nothing here reads),
+    dereferencing every entry of asset_references' table."""
+    cached = getattr(env, "_rr_prefab_table", None)
+    if cached is None or cached[0] != len(env.cabs):
+        from UnityPy.files import SerializedFile
+        table = {}
+        for f in env.cabs.values():
+            if isinstance(f, SerializedFile) and not f.is_dependency:
+                for key, info in f.container.container:
+                    table[key] = info.asset
+        cached = env._rr_prefab_table = (len(env.cabs), table)
+    return cached[1]
+
+
 ONLY = set(sys.argv[2:])
 done = {}
 # Bundle by bundle, one loaded at a time: holding them all runs out of memory.
@@ -281,7 +298,7 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
             # asset_references_assets_all is ~900 MB packed; it needs several GB free.
             print(name, "FAIL out of memory loading", bundle, flush=True)
             continue
-    root = dict(envs[bundle].container.items())[prefab].deref()
+    root = prefab_table(envs[bundle])[prefab].deref()
     sr, scale, af = sprite_renderer(root)
     out = os.path.join(ROOT, name)
     os.makedirs(out, exist_ok=True)
@@ -315,7 +332,7 @@ for guid, p in sorted(plan.items(), key=lambda kv: (index.get(kv[1]["prefab"], "
         if done[name].startswith(("mesh 0 parts", "FAIL")) and bundle not in envs:
             try:
                 envs[bundle] = load_bundle(bundle)
-                root = dict(envs[bundle].container.items())[prefab].deref()
+                root = prefab_table(envs[bundle])[prefab].deref()
             except MemoryError:
                 envs.clear()
                 gc.collect()

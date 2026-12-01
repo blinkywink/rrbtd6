@@ -22,6 +22,7 @@ import gc
 import glob
 import json
 import os
+import re
 import sys
 
 import UnityPy
@@ -93,11 +94,54 @@ def write_effect_json(value, path):
     encoder (the sampled curves made the indented one most of a tower's export). finite() only
     when a value needs it."""
     try:
-        text = json.dumps(value, allow_nan=False)
+        text = _dumps_with_shared_samples(value)
     except ValueError:
         text = json.dumps(finite(value))
     with open(path, "w") as f:
         f.write(text)
+
+
+_SAMPLES_JSON = {}  # id(sample list) -> (that list, its JSON): kept alive, so ids aren't reused
+_SAMPLE_MARK = re.compile(r'"\\u0000rrbtd6-samples-(\d+)\\u0000"')
+
+
+def _dumps_with_shared_samples(value):
+    """json.dumps(value, allow_nan=False), each Animator track's samples (lists _clip_samples shares
+    across effects) encoded once per process and spliced in: the same text, as a list's JSON is the
+    same on its own as inside a larger dump (no indentation)."""
+    texts = []
+
+    def shared(tracks):
+        out = []
+        for t in tracks:
+            lst = t.get("samples") if isinstance(t, dict) else None
+            if not isinstance(lst, list):
+                out.append(t)
+                continue
+            memo = _SAMPLES_JSON.get(id(lst))
+            if memo is None or memo[0] is not lst:
+                memo = _SAMPLES_JSON[id(lst)] = (lst, json.dumps(lst, allow_nan=False))
+            texts.append(memo[1])
+            out.append(dict(t, samples=f"\x00rrbtd6-samples-{len(texts) - 1}\x00"))
+        return out
+
+    nodes = value.get("nodes") if isinstance(value, dict) else None
+    if not isinstance(nodes, list) or not any(isinstance(n, dict) and isinstance(n.get("clip"), dict) for n in nodes):
+        return json.dumps(value, allow_nan=False)
+    copy = []
+    for n in nodes:
+        clip = n.get("clip") if isinstance(n, dict) else None
+        if isinstance(clip, dict):
+            clip = dict(clip)
+            if isinstance(clip.get("tracks"), list):
+                clip["tracks"] = shared(clip["tracks"])
+            if isinstance(clip.get("states"), list):
+                clip["states"] = [dict(s, tracks=shared(s["tracks"])) if isinstance(s, dict) and isinstance(s.get("tracks"), list) else s
+                                  for s in clip["states"]]
+            n = dict(n, clip=clip)
+        copy.append(n)
+    text = json.dumps(dict(value, nodes=copy), allow_nan=False)
+    return _SAMPLE_MARK.sub(lambda m: texts[int(m.group(1))], text)
 
 
 def quat(q):
@@ -637,10 +681,19 @@ def load_bundle(path):
 
 def container(env):
     """env.container, built once per set of loaded files (UnityPy rebuilds the whole index on
-    every access), with its keys lowercased in order."""
+    every access), with its keys lowercased in order. Without env.container's preload-table pass
+    (Environment._build_container_index): that only records each preloaded object's container
+    path (ObjectReader.container, which nothing here reads), dereferencing every entry of
+    asset_references' table (about 3.5 s of every load)."""
     cached = getattr(env, "_rr_container", None)
     if cached is None or cached[0] != len(env.cabs):
-        table = env.container
+        from UnityPy.files import SerializedFile
+        from UnityPy.helpers.ContainerHelper import ContainerHelper
+        entries = []
+        for f in env.cabs.values():
+            if isinstance(f, SerializedFile) and not f.is_dependency:
+                entries.extend(f.container.container)
+        table = ContainerHelper(entries)
         cached = (len(env.cabs), table, [(k.lower(), v) for k, v in table.items()])
         env._rr_container = cached
     return cached[1], cached[2]
@@ -1077,8 +1130,11 @@ def _sample_clip(clip, clip_obj, out_tex):
     for f in range(n + 1):
         t = clip.start + f / 60
         vals = clip.values(t)
+        # (Every value made a float once, then sliced: the same floats as converting each track's
+        # slice, without a Python loop per track and frame.)
+        floats = list(map(float, vals))
         for lst, ci, w in order:
-            lst.append([float(x) for x in vals[ci:ci + w]])
+            lst.append(floats[ci:ci + w])
         if generic:
             for path, attr, tid, pptr, ci, w in clip.generic_layout:
                 if tid == 1 and attr == M_ISACTIVE:
@@ -1092,6 +1148,31 @@ def _sample_clip(clip, clip_obj, out_tex):
             tr["frames"] = frames.get(ph, [])
         out.append(tr)
     return {"len": clip.stop - clip.start, "loop": clip.loop, "tracks": out}
+
+
+_SAMPLED = {}
+_SAMPLED_SIZE = [0]
+
+
+def _clip_samples(cobj, out_tex, Clip):
+    """_sample_clip of AnimationClip `cobj`, sampled once per process: effects and tier prefabs
+    share clips (a Monkey Sub tiers job sampled 512 clips, 84 of them different). Each call gets
+    its own top-level dict (callers set speed and exit, export_root replaces tracks); the track
+    and sample lists are shared and never changed in place. A clip with sprite frames is kept per
+    out_tex (its frames' images are written there). Bounded: cleared past ~2M sampled values."""
+    reader = cobj.object_reader
+    key = (reader.assets_file.name, reader.path_id)
+    hit = _SAMPLED.get(key) or _SAMPLED.get(key + (out_tex,))
+    if hit is None:
+        hit = _sample_clip(Clip(reader.read_typetree()), cobj, out_tex)
+        size = sum(len(s) for t in hit["tracks"] for s in t["samples"])
+        if _SAMPLED_SIZE[0] + size > 2_000_000:
+            _SAMPLED.clear()
+            _SAMPLES_JSON.clear()
+            _SAMPLED_SIZE[0] = 0
+        _SAMPLED_SIZE[0] += size
+        _SAMPLED[key + (out_tex,) if any(t["attr"] == 6 for t in hit["tracks"]) else key] = hit
+    return dict(hit)
 
 
 def animator_clip(an, out_tex=None):
@@ -1137,7 +1218,7 @@ def animator_clip(an, out_tex=None):
             states.append(None)
             continue
         cobj = overrides.get(clips[ci].path_id, clips[ci]).read()
-        smp = _sample_clip(Clip(cobj.object_reader.read_typetree()), cobj, out_tex or os.path.join(OUT, "_tex"))
+        smp = _clip_samples(cobj, out_tex or os.path.join(OUT, "_tex"), Clip)
         smp["speed"] = st.get("m_Speed", 1.0)
         ex = next((t["data"] for t in st["m_TransitionConstantArray"]
                    if t["data"].get("m_HasExitTime") and not t["data"]["m_ConditionConstantArray"]), None)

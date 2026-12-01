@@ -142,15 +142,53 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(progress, sorted(progress))
         self.assertEqual(progress[-1], 8)
 
-    def test_mixed_bundles_run_in_two_phases_with_one_progress_total(self):
+    def test_mixed_bundles_queue_original_groups_first_on_one_pool(self):
         jobs=[[f"out/{i}","generated_assets_all" if i>=2 else "asset_references_assets_all","prefab"] for i in range(6)]
         output=io.StringIO()
-        with patch("model_batch.complete",return_value=False), patch("model_batch.worker_count",return_value=2) as budget, patch("model_batch.subprocess.Popen",serve_child(lambda: [])), redirect_stdout(output):
+        with patch("model_batch.complete",return_value=False), patch("model_batch.worker_count",return_value=1) as budget, patch("model_batch.subprocess.Popen",serve_child(lambda: [])), redirect_stdout(output):
             run_models("game",jobs,size=1)
-        self.assertEqual(budget.call_args_list,[unittest.mock.call(per_worker=3 << 29,max_workers=12)]*2)
+        # One pool: the generated groups don't wait for the original ones to finish.
+        self.assertEqual(budget.call_args_list,[unittest.mock.call(per_worker=3 << 29,max_workers=12)])
         records=[json.loads(l[len(PREFIX):]) for l in output.getvalue().splitlines() if l.startswith(PREFIX)]
         self.assertEqual({r["total"] for r in records},{6})
         self.assertEqual([r["done"] for r in records],list(range(1,7)))
+
+    def test_two_lists_share_a_pool_each_group_in_its_own_float_mode(self):
+        import model_batch
+        served = []
+
+        class Child:
+            returncode = 0
+
+            def __init__(self, cmd, *args, **kwargs):
+                import queue
+                lines = queue.Queue()
+                keep = "--keep-floats" in cmd
+
+                class Input:
+                    def write(self, text):
+                        group = json.loads(Path(text.strip()).read_text(encoding="utf-8"))
+                        served.append((keep, [job[0] for job in group]))
+                        lines.put("@@RRBTD6_GROUP_DONE\n")
+
+                    def flush(self):
+                        pass
+
+                    def close(self):
+                        lines.put(None)
+                self.stdin = Input()
+                self.stdout = iter(lines.get, None)
+
+            def wait(self):
+                return 0
+        compact = [["tiers/a", "generated_assets_all", "p"], ["tiers/b", "asset_references_assets_all", "p"]]
+        floats = [["extra/c", "generated_assets_all", "p"], ["extra/d", "asset_references_assets_all", "p"]]
+        with patch("model_batch.complete", return_value=False), patch("model_batch.worker_count", return_value=1), \
+                patch("model_batch.subprocess.Popen", Child), redirect_stdout(io.StringIO()):
+            model_batch.run_lists("game", [(compact, False), (floats, True)], size=1)
+        self.assertEqual(served, [(False, ["tiers/b"]), (True, ["extra/d"]), (False, ["tiers/a"]), (True, ["extra/c"])])
+        with self.assertRaisesRegex(ValueError, "two lists"):
+            model_batch.run_lists("game", [(compact, False), (compact[:1], True)])
 
     def test_conflicting_outputs_are_rejected_before_starting_workers(self):
         with self.assertRaisesRegex(ValueError, "Conflicting model outputs"):
@@ -429,7 +467,7 @@ class ExtendedModelQueueTests(unittest.TestCase):
                 root=Path(temp)/"local_extracted"
                 (root/"display_plans").mkdir(parents=True);(root/"models/Desperado/tiers").mkdir(parents=True);(root/"game").mkdir()
                 (root/"game/game.json").write_text('{"tower_tiers":{"Desperado":{"paragon":{"display":"TestPG"}}}}')
-                (root/"display_plans/Desperado.json").write_text('{"towers":{}}')
+                (root/"display_plans/Desperado.json").write_text('{"towers":{"000":{"prefab":"Assets/Generated/Desperado.prefab","bundle":"generated_assets_all_x.bundle"}}}')
                 (root/"all_container_paths.json").write_text('{"Assets/Monkeys/Desperado/Graphics/TestPG.prefab":"bundle_hash.bundle"}')
                 index=root/"models/Desperado/tiers/index.json";index.write_text('{"000":"old"}')
                 seen=[]
@@ -437,7 +475,7 @@ class ExtendedModelQueueTests(unittest.TestCase):
                     def __init__(self,cmd,**kwargs):
                         self.stdout=io.StringIO("ok\n");self.model="tools/assets/model_batch.py" in cmd
                         if self.model:
-                            seen.append(cmd);self.assert_flags="--keep-floats" in cmd
+                            seen.append(json.loads(Path(cmd[-1]).read_text()))
                             assert json.loads(index.read_text())=={"000":"old"}
                     def __enter__(self):return self
                     def __exit__(self,*a):self.stdout.close()
@@ -446,9 +484,12 @@ class ExtendedModelQueueTests(unittest.TestCase):
                     if fail:
                         with self.assertRaises(subprocess.CalledProcessError):runpy.run_path(str(TOOLS/"assets/export_tower_assets.py"),run_name="__main__")
                     else:runpy.run_path(str(TOOLS/"assets/export_tower_assets.py"),run_name="__main__")
-                self.assertEqual(len(seen),1);self.assertIn("--keep-floats",seen[0])
+                # One pool: the tiers' models quantized, the base and Paragon models kept as floats.
+                self.assertEqual(len(seen),1)
+                self.assertEqual([Path(j[0]).name for j in seen[0]["compact"]],["Desperado"])
+                self.assertEqual([Path(j[0]).name for j in seen[0]["keep_floats"]],["Desperado","TestPG"])
                 self.assertFalse((root/".extended_model_jobs.json").exists())
-                self.assertEqual(json.loads(index.read_text()),{"000":"old"} if fail else {"000":"old","paragon":"TestPG"})
+                self.assertEqual(json.loads(index.read_text()),{"000":"old"} if fail else {"000":"Desperado","paragon":"TestPG"})
 
 
 class RemovalTests(unittest.TestCase):
