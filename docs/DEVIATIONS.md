@@ -504,6 +504,10 @@ claimed from the single final capture (concurrent asset work affects timings).
 - The client comes with a **RustTD6 Utility** mod (Mods screen) whose switches, all off by default,
   give all Monkey Knowledge (learned or not), infinite Monkey Money, infinite Powers, unlimited
   Knowledge points, free Continues, and infinite cash or lives in single-player games (never in co-op or official events).
+- Learned Monkey Knowledge can be switched off one item at a time (the Knowledge panel's tick;
+  it shows struck through and isn't played with) and back on. With RustTD6 Utility's All Monkey
+  Knowledge on, the Knowledge screen shows every item as learned; switching it off shows what was
+  earned again.
 - Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
   for real money) and on Monkey Knowledge's Monkey Money prices. Knowledge points come from the
   ranks whose reward is one, as in the game. Bought Powers are used from the in-game Powers menu, and learned

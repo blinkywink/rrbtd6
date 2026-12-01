@@ -1972,7 +1972,9 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
-                Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);}
+                Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);
+                    // (All Monkey Knowledge / infinite money change what the Knowledge screen shows.)
+                    frontend::account_preview::refresh_local(&root);}
                 Some(frontend::FrontAction::Jukebox(change))=>{
                     save_setting(&root,"jukebox",serde_json::json!(change.tracks.iter().map(|(id,_)|id).collect::<Vec<_>>()));
                     audio.set_jukebox(&change);

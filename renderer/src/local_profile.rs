@@ -36,6 +36,9 @@ pub(crate) struct Profile {
     pub powers:std::collections::BTreeMap<String,u64>,
     /// Monkey Knowledge learned (a knowledge point each, from rank levels).
     pub knowledge:std::collections::BTreeSet<String>,
+    /// Knowledge switched off (the panel's tick, ProfileModel.disabledKnowledge): learned (or, with
+    /// All Monkey Knowledge, given) but not played with.
+    pub knowledge_off:std::collections::BTreeSet<String>,
     /// Named Monkeys (docs/dev/NAMED_MONKEYS.md, ProfileModel.namedMonkeyNames): the names given,
     /// by key ("DartMonkey1"); a base tower's key without one is its own name.
     pub monkey_names:std::collections::BTreeMap<String,String>,
@@ -53,7 +56,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -96,14 +99,32 @@ fn starter_gift(profile:&mut Profile){
 }
 /// Every Monkey Knowledge item (ui/runtime/knowledge_items.json).
 pub(crate) fn all_knowledge(root:&Path)->std::collections::BTreeSet<String>{
-    std::fs::read_to_string(root.join("ui/runtime/knowledge_items.json")).ok()
+    ALL_KNOWLEDGE.get_or_init(||std::fs::read_to_string(root.join("ui/runtime/knowledge_items.json")).ok()
         .and_then(|t|serde_json::from_str::<Vec<Value>>(&t).ok()).unwrap_or_default()
-        .iter().filter_map(|v|v["id"].as_str().map(str::to_owned)).collect()
+        .iter().filter_map(|v|v["id"].as_str().map(str::to_owned)).collect()).clone()
+}
+static ALL_KNOWLEDGE:OnceLock<std::collections::BTreeSet<String>>=OnceLock::new();
+/// The knowledge the Knowledge screen shows as learned: every item while RustTD6 Utility's All
+/// Monkey Knowledge is on (turning it off goes back to what was earned), else the learned ones.
+fn shown_knowledge(p:&Profile)->std::collections::BTreeSet<String>{
+    match ALL_KNOWLEDGE.get().filter(|_|crate::modding::utility_on("all_knowledge")) {
+        Some(all)=>all.clone(),
+        None=>p.knowledge.clone(),
+    }
+}
+/// The panel's tick: switches a learned (or given) item off or back on. False when it isn't one.
+pub(crate) fn toggle_knowledge(root:&Path,id:&str)->bool{
+    let _=all_knowledge(root);
+    if !shown_knowledge(&get(root)).contains(id){return false;}
+    update(root,|p|{if !p.knowledge_off.remove(id){p.knowledge_off.insert(id.to_owned());}}).is_ok()
 }
 /// The knowledge a single-player game plays with: the learned items, or every item with RustTD6
 /// Utility's All Monkey Knowledge.
 pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
-    if crate::modding::utility_on("all_knowledge"){all_knowledge(root)}else{get(root).knowledge}
+    let p=get(root);
+    let all=if crate::modding::utility_on("all_knowledge"){all_knowledge(root)}else{p.knowledge.clone()};
+    // (Items switched off at the Knowledge panel's tick aren't played with.)
+    all.into_iter().filter(|k|!p.knowledge_off.contains(k)).collect()
 }
 pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap().clone()}
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
@@ -452,7 +473,9 @@ fn preview_of(p:Profile)->Value {
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
         "profile":{"rank":if veteran{p.rank}else{level},"veteranRank":if veteran{level}else{0},"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
             "knowledgePoints":if crate::modding::utility_on("unlimited_knowledge"){999}else{knowledge_points(&p)},
-            "acquiredKnowledge":p.knowledge,
+            // (Switched-off items are disabledKnowledge: learned, shown struck through.)
+            "acquiredKnowledge":shown_knowledge(&p).into_iter().filter(|k|!p.knowledge_off.contains(k)).collect::<Vec<_>>(),
+            "disabledKnowledge":shown_knowledge(&p).into_iter().filter(|k|p.knowledge_off.contains(k)).collect::<Vec<_>>(),
             "powersData":p.powers.iter().map(|(id,n)|(id.clone(),json!({"quantity":n,"isNew":false}))).collect::<serde_json::Map<_,_>>(),
             "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":p.highest_round,
             "unlockedTowers":[],"unlockedHeroes":[],"acquiredUpgrades":[],"viewedUpgrades":[],"mapInfo":{"maps":p.maps}},
@@ -576,6 +599,12 @@ fn preview_of(p:Profile)->Value {
         // The game's first ranks (RankInfo) and a short table's end.
         Ranks{thresholds:vec![0.0,480.0,1580.0,2200.0,3350.0],veteran:1000.0,
             unlocks:["MM:1","Tower:Primary","Knowledge","MM:50","Knowledge"].map(String::from).to_vec()}
+    }
+    #[test] fn switched_off_knowledge_is_shown_disabled_and_not_played(){
+        let mut p=Profile::default();p.knowledge.insert("A".into());p.knowledge.insert("B".into());p.knowledge_off.insert("B".into());
+        let data=preview_of(p);
+        assert_eq!(data["profile"]["acquiredKnowledge"],json!(["A"]));
+        assert_eq!(data["profile"]["disabledKnowledge"],json!(["B"]));
     }
     #[test] fn ranks_follow_rank_info_one_level_up_at_a_time(){
         let r=test_ranks();

@@ -295,6 +295,7 @@ impl Page {
                 }
             }
             if clicked && self.buy_selected_knowledge(input.pointer) {return;}
+            if clicked && self.toggle_selected_knowledge(input.pointer) {return;}
             if clicked && self.buy_selected_power(input.pointer) {return;}
             if clicked && self.knowledge.is_some() {
                 let index=self.knowledge.as_ref().unwrap().items.iter().position(|item|
@@ -378,6 +379,21 @@ impl Page {
         let price=crate::local_profile::knowledge_price(item["cost"].as_i64().unwrap_or(0));
         if crate::local_profile::buy_knowledge(&browser.root,item["id"].as_str().unwrap_or(""),price) {
             super::account_preview::refresh_local(&browser.root);
+        }
+        true
+    }
+
+    /// The panel's tick on a learned item: switches it off or back on (not in BTD6, whose tick
+    /// is the same; DEVIATIONS.md). Playing then leaves it out.
+    fn toggle_selected_knowledge(&mut self,pointer:Vec2)->bool {
+        let Some(browser)=&self.knowledge else {return false};
+        let Some(i)=browser.selected.filter(|&i|matches!(browser.states[i],3|4)) else {return false};
+        let tick=format!("{KNOWLEDGE_PANEL}/Panel/LayoutGroup/EnableCheck");
+        if !self.node.rect(&tick).is_some_and(|r|r.contains(pointer)) {return false;}
+        let id=browser.items[i]["id"].as_str().unwrap_or("").to_owned();
+        let root=browser.root.clone();
+        if crate::local_profile::toggle_knowledge(&root,&id) {
+            super::account_preview::refresh_local(&root);
         }
         true
     }
