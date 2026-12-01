@@ -927,6 +927,14 @@ TOWERS.md has the longer per-tower notes.
   from its TargetGrapplableModel + projectile MoabTakedownModel) fires only if CanFireAtBloon, then books the hooks
   and throws a Hook (Game::takedown's hook) instead of a projectile; its target filter skips grappled bloons
   (GrappleTagMutator, 30 frames). Check against bucc_paragon_mk (one hook at 181, MOAB 501 gone at 185, cash 381).
+  Model values: MultiHookManagerModel minTimeBetweenHooks 1.0 s, reloadTime 10.0 s (so +0x2c / +0x34 are likely
+  their frame counts, 60 / 600). SetHooksNoLongerAvailable's two branches: n == the number of available hooks ->
+  EVERY hook in `hooks` gets now + 600 + reel; else the available hooks from index n on get now + 60 and the first n
+  aren't touched there, so something else (the hook projectile in flight?) must hold them. Find that before
+  porting (decompile the Grapple weapon's projectile behaviours / GrappleEmission.Emit's hook bookkeeping), or the
+  port won't give the recording's single hook in 3600 frames. Clone anchor: after the weapon's emit chain in
+  towers_phase (before "Once per SpawnDart"), swap the new projectiles for a Hook (Game::takedown's), and a grapple
+  check in visible_spot (it already finds the tower by pos).
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - OPEN mk_up/sniper_paragon_mk rt 593 (2026-11-29): the Paragon's weapon 0 fired at 181 (rate 7.275, leakDanger 1)
   waits 412 frames in the game, 413 in the clone: its danger at 181 is 0.05805 (r 6.8759 s); 412 needs >= 0.05947.
