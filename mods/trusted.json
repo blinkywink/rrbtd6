@@ -1,0 +1,15 @@
+{
+  "about": "Reviewed room mods: a co-op guest gets these without being asked. Each entry is a mod version's trust key (ModPackage::trust_key: its manifest and every art file). Add one only after reviewing that exact version; any changed byte makes a new key. Regenerate the shipped ones with: cargo test -p btd6-game --release print_trusted_keys -- --ignored --nocapture",
+  "mods": [
+    {
+      "id": "practice-start",
+      "version": "1.0.0",
+      "key": "889fcc6f39445c86c9d7fb453f520b3ad4d17f54e59f7e5d3bdc5c61058a94e4"
+    },
+    {
+      "id": "rusttd6-utility",
+      "version": "1.1.0",
+      "key": "16acb66b17e590c5bca9e3cc550b487e72b07ebaa26d589b6f43da38f0040e71"
+    }
+  ]
+}

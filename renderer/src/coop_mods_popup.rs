@@ -23,6 +23,18 @@ pub struct ModsPopup {
     opened_at: Option<f64>,
     /// The room mod set (digests) the player already answered for.
     answered: Option<Vec<String>>,
+    /// Every mod of the set is on the reviewed list (mods/trusted.json): download without asking.
+    auto: bool,
+}
+
+/// The reviewed mods' trust keys (mods/trusted.json, built into the client so nothing can edit
+/// it from outside).
+pub fn trusted() -> &'static std::collections::HashSet<String> {
+    static KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../../mods/trusted.json")).unwrap_or_default();
+        v["mods"].as_array().into_iter().flatten().filter_map(|m| m["key"].as_str().map(str::to_owned)).collect()
+    })
 }
 
 impl ModsPopup {
@@ -40,7 +52,7 @@ impl ModsPopup {
             n.set_text(&format!("{LAYOUT}/Buttons/CancelButton/CancelText"), "Leave");
             n
         });
-        Self { node, opened_at: None, answered: None }
+        Self { node, opened_at: None, answered: None, auto: false }
     }
 
     pub fn is_open(&self) -> bool {
@@ -48,12 +60,23 @@ impl ModsPopup {
     }
 
     /// A guest in a room: opens the popup when the room's mod set is new to this player.
+    /// Set once for a trusted set: the caller downloads it.
+    pub fn take_auto(&mut self) -> bool {
+        std::mem::take(&mut self.auto)
+    }
+
     pub fn offer(&mut self, mods: &[rrbtd6_coop::ModPackage]) {
         if mods.is_empty() || self.is_open() {
             return;
         }
         let set: Vec<String> = mods.iter().map(|m| m.digest.clone()).collect();
         if self.answered.as_ref() == Some(&set) {
+            return;
+        }
+        // (Reviewed mods, every one of them: no question.)
+        if mods.iter().all(|m| trusted().contains(&m.trust_key())) {
+            self.answered = Some(set);
+            self.auto = true;
             return;
         }
         let names: Vec<String> = mods.iter().map(|m| {
@@ -208,6 +231,39 @@ mod tests {
         assert_eq!(std::fs::read(own.join("meta.json")).unwrap(), b"{\"mine\":1}");
         for d in [host, guest, other] {
             let _ = std::fs::remove_dir_all(d.parent().unwrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn trusted_list_is_well_formed_and_a_changed_file_breaks_trust() {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../../mods/trusted.json")).unwrap();
+        for m in v["mods"].as_array().unwrap() {
+            assert!(m["id"].is_string() && m["version"].is_string() && m["key"].as_str().is_some_and(|k| k.len() == 64));
+        }
+        let mut p = rrbtd6_coop::ModPackage::new(r#"{"api_version":1,"id":"t","name":"T","version":"1.0.0"}"#.into()).unwrap();
+        let key = p.trust_key();
+        p.assets.push(rrbtd6_coop::AssetFile { path: "assets/a/b.png".into(), size: 1, digest: "00".into() });
+        assert_ne!(p.trust_key(), key, "an added art file makes a new key");
+    }
+
+    /// Prints the trust keys of the mods shipped in mods/ (for mods/trusted.json).
+    #[test]
+    #[ignore]
+    fn print_trusted_keys() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+        let dir = crate::modding::directory(root);
+        for e in std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().join("mod.json").is_file()) {
+            let id = e.file_name().to_string_lossy().to_string();
+            if let Ok(p) = crate::modding::room_packages(root, &[id.clone()]) {
+                for m in p {
+                    println!("{{\"id\": \"{}\", \"version\": \"{}\", \"key\": \"{}\"}}", m.id, m.version, m.trust_key());
+                }
+            }
         }
     }
 }

@@ -1392,16 +1392,20 @@ impl Hud {
                         let ids=menu.mods.as_ref().map(|b|b.picked()).unwrap_or_default();
                         match crate::modding::room_packages(&fe.root,&ids){
                             Ok(_)=>{
-                                fe.net.queued_mods=ids;fe.mods_pick=false;fe.mods_pick_open=false;
+                                fe.mods_pick=false;fe.mods_pick_open=false;
                                 if let Some(b)=&mut menu.mods{b.end_pick(&mut menu.node);}
-                                fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));
+                                // (Picked from the open lobby: the room's mods change for everyone.)
+                                fe.net.select_mods(&fe.root,ids);
+                                next=Some(Screen::Menu(MenuPage::CoopLobby));
                             },
                             Err(e)=>{if let Some(b)=&mut menu.mods{b.report_error(&mut menu.node,e);}},
                         }
                     }
                     if page==MenuPage::CoopLobby{
                         // A guest is asked about the room's mods first; Leave goes back to Co-op.
+                        // (Mods on the reviewed list download without the question.)
                         if !fe.net.host{if let Some(room)=&fe.net.room{self.coop_mods.offer(&room.mods);}}
+                        if self.coop_mods.take_auto(){fe.net.fetch_mods();}
                         match self.coop_mods_choice.take(){
                             Some(crate::coop_mods_popup::Choice::Download)=>fe.net.fetch_mods(),
                             Some(crate::coop_mods_popup::Choice::Leave)=>{fe.net.leave();self.coop_mods.reset();next=Some(Screen::Menu(MenuPage::Social));},
@@ -1413,6 +1417,8 @@ impl Hud {
                             let towers=self.challenge_towers.clone();
                             self.challenge_editor.open(rules,view,&difficulty,&mode,towers);
                         }
+                        // The host's Mods button: pick the room's mods (they start off).
+                        if menu.coop_mods_request(){fe.mods_pick=true;fe.mods_pick_open=false;fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
                         if menu.coop_changed(){if let Some((entry,_))=fe.list.get(fe.map){fe.net.send(rrbtd6_coop::Command::Settings(menu.coop_settings(entry.id.clone())));}}
                         menu.bind_coop(&fe.net);
                     }
@@ -1492,7 +1498,6 @@ impl Hud {
                         if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
-                        if m.clicked(&format!("{base}/CreateMatchMods")){fe.mods_pick=true;fe.mods_pick_open=false;fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
                     } else if page == MenuPage::Knowledge {
                         for (i,name) in ["Primary", "Military", "Magic", "Support", "Heroes", "Powers"].iter().enumerate() {
                             if m.clicked(&format!("Canvas/KnowledgeMain/Buttons/{name}Btn")) {
@@ -1548,7 +1553,7 @@ impl Hud {
                     MenuPage::KnowledgeTree=>Screen::Menu(MenuPage::Knowledge),
                     MenuPage::CoopLobby|MenuPage::QuickMatch|MenuPage::JoinMatch=>Screen::Menu(MenuPage::Social),
                     MenuPage::Jukebox=>Screen::Settings,
-                    MenuPage::Mods if picking=>Screen::Menu(MenuPage::Social),
+                    MenuPage::Mods if picking=>Screen::Menu(MenuPage::CoopLobby),
                     MenuPage::Mods if fe.mods_room=>Screen::Menu(MenuPage::CoopLobby),
                     _=>Screen::Main,
                 }); }

@@ -11,6 +11,16 @@ pub struct AssetFile{pub path:String,pub size:u64,pub digest:String}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ModPackage{pub id:String,pub version:String,pub digest:String,pub manifest:String,#[serde(default)]pub assets:Vec<AssetFile>}
+impl ModPackage{
+    /// What a trusted-mods entry names: the manifest's digest and every art file's (path and
+    /// hash), so a reviewed mod with any changed byte isn't trusted.
+    pub fn trust_key(&self)->String{
+        let mut files:Vec<String>=self.assets.iter().map(|a|format!("{}:{}",a.path,a.digest)).collect();files.sort();
+        blake3::hash(format!("{}
+{}",self.digest,files.join("
+")).as_bytes()).to_hex().to_string()
+    }
+}
 /// The host's art files by hash, served to players who ask.
 pub type AssetStore=HashMap<String,std::sync::Arc<Vec<u8>>>;
 pub const MAX_ASSET_FILES:usize=128;

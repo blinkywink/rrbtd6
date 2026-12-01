@@ -117,8 +117,9 @@ only run in new local Sandboxes; two enabled mods setting the same Sandbox value
 
 ## Private co-op
 
-Choose Create Match (Mods) in Co-op: the host picks the set before the room opens, and joining players
-are asked to download it (Download / Leave). The
+Create a match in Co-op, then use the lobby's Mods button: the host picks the set (none to
+start; it can change until the match starts), and the other players are asked to download it
+(Download / Leave), unless every mod is on the reviewed list (`mods/trusted.json`). The
 host sends hash-checked manifests over the existing encrypted P2P connection, including to
 clients without those mods installed. Room data is held in the room snapshot, isolated from
 local installed mods; author scripts/native code are never sent or executed. Initial compiled

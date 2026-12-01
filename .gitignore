@@ -21,6 +21,7 @@ __pycache__/
 /mods/*
 !/mods/README.md
 !/mods/mod.schema.json
+!/mods/trusted.json
 !/mods/practice-start/
 /mods/practice-start/*
 !/mods/practice-start/mod.json

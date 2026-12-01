@@ -203,13 +203,16 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 ## 14. Simplified co-op entry (2026-10-29)
 
 - Hide the retired Social Seasons progress badge and Social notification pip on Home.
-- Social contains Create Game, Create Match (Mods) and Join Game, using the native co-op
+- Social contains Create Game and Join Game, using the native co-op
   cards and opening/button animations. Remove Quick Match, team/event, creator and accolade
   sections from this entry screen. Create opens map setup; Join opens room-code entry.
-- Create Match (Mods) first opens the Mods page to pick the room's mods (Continue goes on to
-  map setup). The match lobby has no mods menu.
-- A player joining a room that uses mods gets a popup listing them: Download keeps a copy of
-  each one they don't have in their mods folder (left disabled) and joins; Leave leaves.
+- A room starts with no mods. The host's Mods button in the lobby (the boss button's place)
+  opens the Mods page to pick them, and they can change until the match starts; they apply to
+  every player (there are no client-only mods).
+- A player in a room that uses mods gets a popup listing them: Download keeps a copy of each
+  one they don't have in their mods folder (left disabled) and joins; Leave leaves. Mods on
+  the reviewed list built into the client (mods/trusted.json: each exact version's manifest
+  and art files) download without the question.
 
 ## 15. Extensible mod runtime (2026-10-29)
 

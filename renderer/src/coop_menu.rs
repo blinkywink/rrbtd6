@@ -35,7 +35,9 @@ pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,po
     /// Game type Custom: the rules (None: Standard).
     pub(super) challenge:Option<rrbtd6_coop::Challenge>,
     /// The Custom rules to show: Some(view only) (frontend opens the editor).
-    pub(super) edit_request:Option<bool>,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+    pub(super) edit_request:Option<bool>,
+    /// The host pressed Mods (frontend opens the mod picker).
+    pub(super) mods_request:bool,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
@@ -54,7 +56,7 @@ fn update_through_launcher(){
 impl Lobby{
     pub fn new(node:&mut Node)->Self{
         node.hide_named(&["LoadingObject","DebugStartGame","DebugReadyPanel","CoopLobbyReconnectingPanel","BossSelectPanel","BossChallengeMapSelect","Jewel","HeroIconChangeFx","CopyCodeTick","GoldenBloon","MonkeyTeams","CollectionEventIcon","ChimpsGlintsFxGold","ChimpsSparklesFxHematite"]);
-        for path in ["BgPanel/BossMatchUI","BgPanel/Code","SelectionButton/PublicButton","Hotkeys","BgPanel/TopRightButtonGroup/BossSelectButton","BgPanel/TopRightButtonGroup/ChallengeRules","BgPanel/MapGroup/MapInfoPane/BronzeBg","BgPanel/MapGroup/MapInfoPane/SilverBg"]{node.set_active(&format!("{BASE}/{path}"),false);}
+        for path in ["BgPanel/BossMatchUI","BgPanel/Code","SelectionButton/PublicButton","Hotkeys","BgPanel/TopRightButtonGroup/ChallengeRules","BgPanel/MapGroup/MapInfoPane/BronzeBg","BgPanel/MapGroup/MapInfoPane/SilverBg"]{node.set_active(&format!("{BASE}/{path}"),false);}
         node.set_active(&format!("{BASE}/BgPanel/StandardMatchUI"),true);
         // The game type dropdown: Standard only (no boss or ranked games here), so not interactable
         // (UpdateButtonStates: two or more valid types); its caption GetCoopGameTypeLocKey's.
@@ -73,7 +75,7 @@ impl Lobby{
         }
         node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
         node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,mods_request:false,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         lobby.refresh(node);lobby
     }
@@ -91,6 +93,12 @@ impl Lobby{
         node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"),if custom{"Custom"}else{"Standard"});
         node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),self.editable);
         node.set_active(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules"),custom);
+        // The host's Mods button (the boss button's place; no bosses here): the room's mods,
+        // off until picked, changeable until the match starts.
+        let mods=format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton");
+        node.set_active(&mods,self.editable);
+        node.set_text(&format!("{mods}/Text"),"Mods");
+        node.set_sprite(&format!("{mods}/Image"),Some("MenuChrome/GameEditorBtn"));
         // CHIMPS never has Powers: no Powers row there.
         let chimps=self.chimps();
         node.set_active(&format!("{SETTINGS}/PowersLbl"),!chimps);
@@ -238,6 +246,7 @@ impl Lobby{
         }
         if self.challenge.is_some()&&hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules")){self.edit_request=Some(!self.editable);return;}
         if !self.editable{return;}
+        if hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton")){self.mods_request=true;return;}
         // Game type: Standard <-> Custom (Custom opens the editor; a mod's mode is Standard's).
         if hit(node,&format!("{BASE}/BgPanel/CoopGameTypeBg")){
             if self.challenge.take().is_none(){

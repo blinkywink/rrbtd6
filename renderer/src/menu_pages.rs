@@ -125,6 +125,8 @@ struct ScrollRegion {
 impl Page {
     pub(super) fn coop_settings(&self,map:String)->rrbtd6_coop::Settings{self.coop.as_ref().map(|c|c.settings(map.clone())).unwrap_or(rrbtd6_coop::Settings{map,..Default::default()})}
     pub(super) fn coop_changed(&mut self)->bool{self.coop.as_mut().is_some_and(|c|c.take_changed())}
+    /// The host pressed the lobby's Mods button.
+    pub(super) fn coop_mods_request(&mut self)->bool{self.coop.as_mut().is_some_and(|c|std::mem::take(&mut c.mods_request))}
     /// The lobby asks for the Custom rules editor: (view only, the rules, difficulty, mode).
     pub(super) fn coop_edit_request(&mut self)->Option<(bool,rrbtd6_coop::Challenge,String,String)>{
         let c=self.coop.as_mut()?;let view=c.edit_request.take()?;
@@ -930,14 +932,6 @@ impl MenuPage {
                 node.set_text(&format!("{BASE}/TopGroup/Social/SocialTitle"),"Play together");
                 if let Some(buttons)=node.find_mut(&format!("{BASE}/TopGroup/Social/Buttons")) {
                     buttons.children.retain(|n|matches!(n.name.as_str(),"CreateMatch"|"JoinMatch"));
-                    // A second create card for a match with mods, chosen before the lobby opens.
-                    if let Some(i)=buttons.children.iter().position(|n|n.name=="CreateMatch") {
-                        let mut mods=buttons.children[i].clone();mods.name="CreateMatchMods".into();
-                        mods.set_text("Type","CREATE MATCH (MODS)");
-                        // The Game Editor's monkey with its tools stands for mods.
-                        if let Some(img)=&mut mods.img{img.sprite=Some("MenuChrome/GameEditorBtn".into());img.preserve=true;}
-                        buttons.children.insert(i+1,mods);
-                    }
                     // Rejoin Co-op: back into the last co-op match after closing the game, shown while
                     // one can be rejoined (the home screen's question can be answered No by mistake).
                     if let Some(i)=buttons.children.iter().position(|n|n.name=="JoinMatch") {

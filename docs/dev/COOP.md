@@ -155,9 +155,11 @@ Handler pets, Trophy Store emotes and Named Monkey names.
 
 ## Mods in co-op
 
-Create Match (Mods) picks the room's mods before the room opens (`mod_browser` pick mode,
-`coop_session.queued_mods`); joiners get `coop_mods_popup` (Download keeps a disabled copy in a
-folder marked `ROOM`, Leave leaves; a joiner can't ready up until every file is there).
+The host picks the room's mods in the lobby (its Mods button: `mod_browser` pick mode, then
+`coop_session.select_mods`, until the match starts; a room starts with none); joiners get `coop_mods_popup` (Download keeps a disabled copy in a
+folder marked `ROOM`, Leave leaves; a joiner can't ready up until every file is there). A set
+whose every mod is on mods/trusted.json (ModPackage::trust_key: manifest and art hashes) is
+downloaded without asking.
 
 - Data and event scripts travel in the manifest. Scripts run in the lockstep simulation (rhai
   built with `no_time`); widget buttons are `Action::ModEvent`.
