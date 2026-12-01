@@ -259,7 +259,8 @@ impl Replica{
             },
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};
-                if !g.power_usable(id,&behaviors){return false;}
+                // (The room's Powers rule: off, or only the utility ones.)
+                if !g.power_allowed(id)||!g.power_usable(id,&behaviors){return false;}
                 // (As single player: UnityToSimulation.ActivatePower acts at the next step's start;
                 // a Power tower is registered to the player then, `step` claims it.)
                 if !g.queue_power(id,&behaviors,*at){return false;}

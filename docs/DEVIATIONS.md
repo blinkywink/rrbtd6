@@ -496,6 +496,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   ranks whose reward is one, as in the game. Bought Powers are used from the in-game Powers menu, and learned
   Knowledge applies in single-player games (not CHIMPS), as in the game. Towers and upgrades are all
   unlocked; Monkey Knowledge is learned item by item.
+- A co-op host picks the room's Powers (lobby, under Game Mode): All Powers, No Powers, or
+  Farmer & Tech Bot only (Banana Farmer, Banana Farmer Pro, Tech Bot, Tech Bot Prime). CHIMPS has
+  no Powers row: none, as in the game.
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
   the support popup (only the real-money shop's packs did).
 - Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,

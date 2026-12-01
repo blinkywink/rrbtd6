@@ -199,7 +199,8 @@ impl Hud {
             // HYPOTHESIS P-SANDBOXCOUNT: the sandbox count is the profile's too.
             n.set_active(&format!("{b}/Button/PowerCountIcon"), count > 0);
             n.set_text(&format!("{b}/Button/PowerCountIcon/Text"), &if infinite { "∞".to_owned() } else { n0(count) });
-            let usable = count > 0 && !mode_off && (item.between_rounds || game.round_active);
+            // (A co-op room's Powers rule: off, or only the utility ones.)
+            let usable = count > 0 && !mode_off && game.power_allowed(&item.id) && (item.between_rounds || game.round_active);
             n.set_img_color(&format!("{b}/Button/Icon"), if usable { WHITE } else { LOCKED });
             // BasePowersMenu.Select: the picked Power's selectedHighlight. Only Powers the clone
             // can use yet are taken (powers.rs).

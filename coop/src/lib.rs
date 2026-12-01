@@ -20,13 +20,19 @@ pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
 pub struct Settings {
     #[serde(default)]pub custom_mode:Option<String>,
     pub map:String,pub difficulty:u8,pub mode:u8,pub division:u8,pub closed:[bool;MAX_PLAYERS],
+    /// The host's Powers rule (not in BTD6; DEVIATIONS.md): POWERS_ON, POWERS_OFF or
+    /// POWERS_UTILITY (only Banana Farmer and Tech Bot). CHIMPS has none either way.
+    #[serde(default)]pub powers:u8,
 }
-impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4]}}}
+pub const POWERS_ON:u8=0;
+pub const POWERS_OFF:u8=1;
+pub const POWERS_UTILITY:u8=2;
+impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial".into(),difficulty:1,mode:0,division:4,closed:[false;4],powers:POWERS_ON}}}
 impl Settings{
     pub fn valid(&self)->bool{
         self.custom_mode.as_ref().is_none_or(|id|!id.is_empty()&&id.len()<=96&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))&&
         !self.map.is_empty()&&self.map.len()<=80&&self.map.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')&&
-        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]
+        self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<3
     }
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]

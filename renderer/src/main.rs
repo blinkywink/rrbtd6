@@ -1752,6 +1752,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // The division's placement areas (game/coop_areas.json; Free For All has none).
                 let slots:Vec<u8>=config.room.players.iter().map(|p|p.slot).collect();
                 let division=frontend::coop_menu::division_name(config.room.settings.division).unwrap_or("FreeForAll");
+                game.powers_rule=config.room.settings.powers;
                 let areas=std::fs::read(root.join("game").join("coop_areas.json")).map_err(|e|e.to_string())
                     .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).map_err(|e|e.to_string()))
                     .and_then(|j|game::coop_areas::CoopAreas::load(&j,division,&slots));

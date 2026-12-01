@@ -5201,6 +5201,8 @@ pub struct Game {
     pub(crate) coop_discounts: [Vec<(Vec<String>, bool, f32, f32, i32)>; 4],
     /// Co-op: the division's placement areas (None: Free For All).
     pub(crate) coop_areas: Option<coop_areas::CoopAreas>,
+    /// A co-op room's Powers rule (rrbtd6_coop::POWERS_*; game/powers.rs power_allowed).
+    pub powers_rule: u8,
     /// Co-op: who bought each Geraldo item on a tower ((tower id, item) -> player), for its level.
     pub(crate) item_buyers: std::collections::BTreeMap<(u64, usize), u8>,
     /// Towers removed during `step` (expired sub-towers), in removal order, so the caller can fix
@@ -8241,6 +8243,7 @@ impl Game {
             coop_free: Default::default(),
             coop_discounts: Default::default(),
             coop_areas: None,
+            powers_rule: 0,
             item_buyers: std::collections::BTreeMap::new(),
             removed: Vec::new(),
             sacrificed: Vec::new(),

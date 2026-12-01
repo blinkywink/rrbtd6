@@ -19,6 +19,19 @@ impl Game {
         id
     }
 
+    /// The Powers a co-op room's "utility only" rule keeps (DEVIATIONS.md): they make cash or
+    /// collect it, nothing that pops.
+    pub const UTILITY_POWERS: [&'static str; 4] = ["BananaFarmer", "BananaFarmerPro", "TechBot", "TechBotPrime"];
+
+    /// Whether the room's Powers rule lets Power `id` be used (always, off co-op).
+    pub fn power_allowed(&self, id: &str) -> bool {
+        match self.powers_rule {
+            rrbtd6_coop::POWERS_OFF => false,
+            rrbtd6_coop::POWERS_UTILITY => Self::UTILITY_POWERS.contains(&id),
+            _ => true,
+        }
+    }
+
     /// Whether `behaviors` (a Power's game/powers.json "behaviors") can be used by `use_power`.
     pub fn power_supported(behaviors: &serde_json::Value) -> bool {
         let kinds: Vec<&str> = behaviors.as_array().into_iter().flatten().filter_map(|b| b["type"].as_str()).collect();
@@ -225,6 +238,17 @@ impl Game {
 mod tests {
     use super::*;
     use crate::game::tests_support::{game, place_near};
+
+    #[test]
+    fn room_powers_rule() {
+        let mut g = game();
+        assert!(g.power_allowed("SuperMonkeyStorm") && g.power_allowed("BananaFarmer"));
+        g.powers_rule = rrbtd6_coop::POWERS_UTILITY;
+        assert!(!g.power_allowed("SuperMonkeyStorm") && !g.power_allowed("CashDrop"));
+        assert!(g.power_allowed("BananaFarmer") && g.power_allowed("TechBot") && g.power_allowed("TechBotPrime"));
+        g.powers_rule = rrbtd6_coop::POWERS_OFF;
+        assert!(!g.power_allowed("BananaFarmer"));
+    }
 
     /// Super Monkey Storm pops every bloon on the map (4000 damage, distributed to children);
     /// Monkey Boost halves every tower's rate for 900 frames, towers placed later not included.
