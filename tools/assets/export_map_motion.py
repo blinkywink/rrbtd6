@@ -59,6 +59,34 @@ def channels_of(clip_tree):
     return c, out
 
 
+def single_bone_indices(mesh_obj, n):
+    """BlendIndices (channel 13) of a mesh with one bone per vertex and no BlendWeight channel,
+    from the raw VertexData (streams packed in channel order, each 16-byte aligned); UnityPy
+    misreads this 1-wide stream. Same as export_animated.py's."""
+    vd = mesh_obj.read_typetree()["m_VertexData"]
+    ch = vd["m_Channels"]
+    if len(ch) <= 13 or ch[13]["dimension"] != 1 or ch[12]["dimension"]:
+        return None
+    sizes = {0: 4, 1: 2, 2: 1, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1, 8: 2, 9: 2, 10: 4, 11: 4}
+    stride = {}
+    for c in ch:
+        if c["dimension"]:
+            stride[c["stream"]] = max(stride.get(c["stream"], 0), c["offset"] + sizes[c["format"]] * c["dimension"])
+    start, off = {}, 0
+    for s in sorted(stride):
+        start[s] = off
+        off = (off + stride[s] * n + 15) // 16 * 16
+    c = ch[13]
+    dt = {6: np.uint8, 7: np.int8, 8: np.uint16, 9: np.int16, 10: np.uint32, 11: np.int32}.get(c["format"])
+    if dt is None:
+        return None
+    raw = np.frombuffer(bytes(vd["m_DataSize"]), dtype=np.uint8)
+    s = c["stream"]
+    rows = raw[start[s]:start[s] + stride[s] * n].reshape(n, stride[s])
+    size = sizes[c["format"]]
+    return rows[:, c["offset"]:c["offset"] + size].copy().view(dt).reshape(n).astype(np.int64)
+
+
 def moves(chs):
     return any(len(k) > 1 or (k and any(abs(x) > 1e-9 for x in k[0][1:4])) for k in chs)
 
@@ -239,17 +267,25 @@ def export(key, env, out_dir):
             rpath, ractive = info(rtid) if rtid else (None, False)
             if not ractive:
                 continue
-            mesh = em.resolve(r_obj.assets_file, r["m_Mesh"])
-            if mesh is None:
+            mesh_obj = em.resolve(r_obj.assets_file, r["m_Mesh"])
+            if mesh_obj is None:
                 continue
-            mesh = mesh.read()
+            mesh = mesh_obj.read()
             h = MeshHandler(mesh)
             h.process()
             vertices = np.asarray(h.m_Vertices, dtype=float).reshape(-1, 3)
-            if not h.m_BoneWeights:
-                continue
-            weights = np.asarray(h.m_BoneWeights, dtype=float).reshape(len(vertices), -1)
-            indices = np.asarray(h.m_BoneIndices, dtype=int).reshape(len(vertices), -1)
+            if h.m_BoneWeights:
+                weights = np.asarray(h.m_BoneWeights, dtype=float).reshape(len(vertices), -1)
+                indices = np.asarray(h.m_BoneIndices, dtype=int).reshape(len(vertices), -1)
+            else:
+                # One bone per vertex: Unity leaves out the BlendWeight channel (each vertex follows
+                # its BlendIndices bone fully). Monkey Meadow's BunchTrees and firecrackers, and
+                # most maps' broadleaf trees, are skinned like this; they stood still before.
+                bi = single_bone_indices(mesh_obj, len(vertices))
+                if bi is None:
+                    continue
+                weights = np.ones((len(vertices), 1))
+                indices = bi.reshape(-1, 1)
             binds = [em.mat4(b).T.flatten().tolist() for b in mesh.m_BindPose]
             bone_ix = [ids[b] for b in bones]
             mine = by_path.get(rpath, [])

@@ -44,6 +44,22 @@ def fixture(root, data):
 
 
 class PlanTests(unittest.TestCase):
+    def test_map_props_export_motion_and_blend_for_every_exported_map(self):
+        with tempfile.TemporaryDirectory(prefix="rrbtd6-plan-test-") as folder:
+            ctx = Context(Path(folder))
+            for key in ("tutorial", "-ouch", "logs", "cubism", "quad"):
+                (ctx.out / f"models/map_{key}").mkdir(parents=True)
+                (ctx.out / f"models/map_{key}/meta.json").write_text("{}")
+            (ctx.out / "models/map_nometa").mkdir(parents=True)
+            with patch("assets.model_batch.worker_count", return_value=1):
+                driver.map_props(ctx)
+            keys = ["-ouch", "cubism", "logs", "quad", "tutorial"]
+            self.assertEqual(ctx.calls[0], ("tools/assets/export_map_blend.py", "game-fixture", *keys))
+            motion = [call[2:] for call in ctx.calls if call[0] == "tools/assets/export_map_motion.py"]
+            self.assertEqual(sorted(k for call in motion for k in call), keys)
+            self.assertTrue(all(len(call) <= 4 for call in motion))
+        self.assertLess(driver.STEPS.index(driver.map_props), driver.STEPS.index(driver.finish))
+
     def test_maps_run_in_parallel_with_matching_logic_and_geometry_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
             ctx = Context(Path(temp));ctx.aa = Path("fixture-aa")

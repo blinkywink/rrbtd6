@@ -259,6 +259,16 @@ def map_mechanics(c):
     c.py("tools/assets/export_coop_areas.py", c.game, c.out / "game/coop_areas.json")
 
 
+def map_props(c):
+    """Map props' idle animation (models/map_<key>/motion.json: the Animators that sway trees,
+    bushes and grass, map_motion.rs) and the scenes' transparent materials (blend.json)."""
+    keys = sorted(p.parent.name[4:] for p in (c.out / "models").glob("map_*/meta.json"))
+    c.py("tools/assets/export_map_blend.py", c.game, *keys)
+    # Four maps a process (a few seconds each); 2 GiB covers the largest scenes (-ouch).
+    c.parallel("Map props", [["tools/assets/export_map_motion.py", c.game, *keys[i:i + 4]]
+                             for i in range(0, len(keys), 4)], 2 << 30)
+
+
 def catalogs(c):
     cat = c.game / "BloonsTD6_Data/StreamingAssets/aa/catalog.bin"
     c.parallel("Catalogs", [
@@ -703,7 +713,7 @@ def prune_achievements(c):
 
 
 STEPS = [prune_achievements, metadata, sim_model, cab_index, catalogs, container_index, rounds_maps, sprites, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_mechanics, pending_models, anim_states, finish, gpu_assets, dedupe]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_mechanics, map_props, pending_models, anim_states, finish, gpu_assets, dedupe]
 
 
 def install_hook(root):

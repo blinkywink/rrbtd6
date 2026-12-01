@@ -280,6 +280,15 @@ effect names, model behaviours the data builder never reads).
   since the map's load, as the effects' (scaled time: fast forward, paused behind a menu).
   STAND-IN: GameObject-toggle and material curves aren't played; triggered states (removeables'
   R1move...) aren't driven.
+- FIXED: Monkey Meadow's broadleaf trees (BunchTree) stood still while its pines swayed. Their skinned
+  meshes have one bone per vertex, so Unity stores no BlendWeight channel and export_map_motion.py
+  dropped them; it now reads the BlendIndices from the raw vertex data (export_animated.py's
+  single_bone_indices) with weight 1. 25 maps gained swaying parts (Monkey Meadow 25 -> 55, In The
+  Loop 0 -> 32, Party Parade 0 -> 35, Lotus Island 33 -> 73, Tree Stump 36 -> 67, ...). BTD6 has no
+  foliage wind shader: the trees use NinjaKiwi/BTD6/UnlitWithDiffuse, and the sway is each tree's
+  PlayableAnimatorSimple clip (2.46 s loop on RootJnt/MidJnt/Branch joints, random start, speed
+  0.8-1.2). Setup now runs export_map_motion.py and export_map_blend.py (extract_all map_props step);
+  before, only installs where they had been run by hand had motion.json / blend.json.
 - Checked, left as is: Geared's dark blobs are its below-map Cloud1 layer (near-black blue by design).
 - LEFT, rest: Metamorphosis / Phoenix Rebirth / Primordial Wrath switch effects (mechanics not simulated). Selection-only
   markers (target reticles, patrol points, Beast leash lines) are UI.
