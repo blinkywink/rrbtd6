@@ -85,6 +85,16 @@ public class PowerSpec
     public float y { get; set; } = 0;
 }
 
+/// A Geraldo shop item bought at a frame (UnityToSimulation.PurchaseGeraldoItem: the placed
+/// Geraldo's id, the point in game coordinates, the GameModel's GeraldoItemModel by name).
+public class GeraldoSpec
+{
+    public string item { get; set; } = "";
+    public int frame { get; set; } = 0;
+    public float x { get; set; } = 0;
+    public float y { get; set; } = 0;
+}
+
 public class Scenario
 {
     public string name { get; set; } = "scenario";
@@ -97,6 +107,8 @@ public class Scenario
     public List<TowerSpec> towers { get; set; } = new();
     /// Powers used after their frame (as `ability`): "# power frame id x y".
     public List<PowerSpec> powers { get; set; } = new();
+    /// Geraldo items bought after their frame: "# geraldo frame item x y".
+    public List<GeraldoSpec> geraldo { get; set; } = new();
     public bool quit { get; set; } = true;
     public bool fast { get; set; } = true;
     /// A long recording past the last round: at the blocked victory, InGame.StartFreePlay (as the
@@ -598,6 +610,7 @@ public class Recorder : MelonMod
                 if (Sc.ability >= 0) Out.WriteLine($"# ability {Sc.ability}");
                 if (!string.IsNullOrEmpty(Sc.ability_only)) Out.WriteLine($"# ability_only {Sc.ability_only}");
                 foreach (var pw in Sc.powers) Out.WriteLine($"# power {pw.frame} {pw.id} {Recorder.F(pw.x)} {Recorder.F(pw.y)}");
+                foreach (var gi in Sc.geraldo) Out.WriteLine($"# geraldo {gi.frame} {gi.item} {Recorder.F(gi.x)} {Recorder.F(gi.y)}");
                 if (Sc.ability_auto) Out.WriteLine("# ability_auto");
                 for (int k = 0; k < Sc.towers.Count; k++)
                 {
@@ -1661,6 +1674,29 @@ static class SimulatePatch
                 var model = Il2CppAssets.Scripts.Unity.Game.instance.model.GetPowerWithId(spec.id);
                 bridge.ActivatePower(bridge.GetInputId(), new UnityEngine.Vector2(spec.x, spec.y), model);
                 MelonLogger.Msg($"SimRecorder power {spec.id} at {spec.x},{spec.y} frame {Recorder.Recorded}");
+            });
+        }
+        // Geraldo's shop items: after their frame, through the bridge, from the placed Geraldo.
+        foreach (var gi in Recorder.Sc.geraldo)
+        {
+            if (gi.frame != Recorder.Recorded) continue;
+            var spec = gi;
+            Part("geraldo", () =>
+            {
+                var bridge = InGame.instance.bridge;
+                Il2CppAssets.Scripts.Models.GeraldoItems.GeraldoItemModel model = null;
+                foreach (var m in Il2CppAssets.Scripts.Unity.Game.instance.model.geraldoItemModels)
+                    if (m.name == spec.item) model = m;
+                int gid = -1;
+                var e = bridge.GetAllTowers().GetEnumerator().Cast<Il2CppSystem.Collections.IEnumerator>();
+                while (e.MoveNext())
+                {
+                    var tts = e.Current.Cast<Il2CppAssets.Scripts.Unity.Bridge.TowerToSimulation>();
+                    if (tts.tower != null && tts.tower.towerModel.baseId == "Geraldo") gid = tts.tower.Id.Id;
+                }
+                if (model == null || gid < 0) { MelonLogger.Msg($"SimRecorder geraldo: no item {spec.item} or no Geraldo"); return; }
+                bridge.PurchaseGeraldoItem(gid, new UnityEngine.Vector2(spec.x, spec.y), model);
+                MelonLogger.Msg($"SimRecorder geraldo {spec.item} at {spec.x},{spec.y} frame {Recorder.Recorded}");
             });
         }
         // Abilities go off between frames, after the scenario's frame (the clone does the same).
