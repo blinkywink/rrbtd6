@@ -73,9 +73,10 @@ impl Default for Advanced {
             numerical_timers: false,
             cash_spent: false,
             memory_opt: false,
-            show_fps: false, fps_cap: 0, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4, full_textures: false,
+            // (A new install: 60 FPS, the Mods button shown.)
+            show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4, full_textures: false,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
-            show_mods:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
+            show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false }
     }
 }
@@ -197,10 +198,10 @@ mod hidden_features_tests{
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){
-        let mut settings=Advanced::default();assert!(!settings.show_mods);
-        settings.toggle(12 - ROW_OFFSET);assert!(settings.show_mods);
-        assert!(Advanced::load(&serde_json::json!({"advanced":settings})).show_mods);
+        let mut settings=Advanced::default();assert!(settings.show_mods);assert_eq!(settings.fps_cap,60);
         settings.toggle(12 - ROW_OFFSET);assert!(!settings.show_mods);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).show_mods);
+        settings.toggle(12 - ROW_OFFSET);assert!(settings.show_mods);
     }
     #[test]
     fn fullscreen_toggle_migrates_old_preferences_and_roundtrips() {
