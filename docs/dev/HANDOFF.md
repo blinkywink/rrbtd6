@@ -3599,6 +3599,15 @@ seek / closest, which skip carried bloons anyway.)
   rotation applied to it, or the AirUnit spawn resetting the position). Second: the game's first plane only fires
   from 356 (173 frames after it appears), the clone's from 184 (initial weapon cooldown / AirUnit take-off for a
   BuccaneerParagonPlane).
+  CORRECTION (2026-11-30 later, DBGPLANE on a Mac copy): the position is right. The clone's Paragon spawner shots at rt
+  182 / 255 / 336 come out at clone (-9, 3.02) = game (-9, -3.02), the game's 935 spot; the 5-0-0's planes made at
+  rt 1 / 59 go at the purchase (buy_paragon removes the upgraded tower's subs), as the game's do (only 232 has W
+  lines from rt 62). The difference is in which sub-tower fires when: compare's "tower 4: 0 vs 149 throws (clone
+  from 184)", "tower 5: game first 242 / clone 257", "tower 6: game 257 / clone 356", "tower 7: game 356 / clone
+  none". The game's plane 935 (made 183) targets 983 from 242. So the game has one more sub-tower with a weapon
+  that never fires, listed before the planes, and its planes each fire a frame or more after they're made; the
+  clone's first plane fires at once (184). Next: list the game's TD / W tower ids in creation order around rt
+  180-260 and map them to the clone's towers (what is the game's tower 4?), then the first-shot delay.
 - FIXED 0.740 (P-POP, RRBTD6_NO_POP) Monkey Knowledge ParagonOfPower: a Paragon's rate x rateMultiplier (0.8333) while
   no non-paragon tower of its base id (any owner) is tier 5 (CheckBuffs @0x180e73ed0, from the co-op session's find).
   mk_sub ace / bomb / boomerang _paragon_pop MATCH (bomb's tier-5 Bomb at 1500 takes it off). Harness: every
