@@ -194,6 +194,17 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+- GERALDO ITEMS IN RECORDINGS (2026-11-30): SimRecorder scenario `geraldo` [{item, frame, x, y}] calls
+  UnityToSimulation.PurchaseGeraldoItem(geraldoId, point, GeraldoItemModel) after the frame and writes
+  '# geraldo ...'. First try (dart_paragon_totem{0,1,2}_r40, top level of recordings): the calls run
+  (MelonLoader log: "SimRecorder geraldo ParagonPowerTotem ... frame 60/61") but buy NOTHING (cash,
+  damage identical in all three). Suspects: Geraldo's normal placement failed ("placed Geraldo at
+  -80.8,-30.9: False", then force-created by CreateTower, which may skip his shop stock / GeraldoShop
+  set-up), stock not refreshed after UpgradeToLevel(20), or the purchase needs the bridge's input id /
+  a frame of action processing. Next: log bridge.GetGeraldoShopInventory(id) and
+  CheckGeraldoPurchaseLocation before buying; place Geraldo on a spot that places normally. The clone's
+  harness doesn't read '# geraldo' yet either.
+
 - KNOWLEDGE SUBSETS (2026-11-30, pending/mk_sub: tools/rec/mk_subset_scenarios.py, scenario
   mk_masks; harness loads game/mk/<masks>.json built by tools/rec/mk_subset.py build): 8 random
   subsets over mk_t4's towers (*_mks0..7) plus *_paragon_pop (recorded set + ParagonOfPower,
