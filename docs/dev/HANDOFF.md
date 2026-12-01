@@ -271,6 +271,13 @@ TOWERS.md has the longer per-tower notes.
   LEAK DAMAGE instead: 6 = Black 1 + ONE Pink 5 (the clone's 11 = 1 + 5 + 5). Look at
   Bloon.GetModifiedTotalLeakDamage / leak-damage children walk for a bloon a DanD effect touched
   (or a child already counted / despawned that frame), not at shields.
+  FOUND (decomp research/dumps/decomp/Bloon/GetModifiedTotalLeakDamage@180fb3710.c): the leak is
+  BloonDegradeStepper.GetStep(bloon).GetEffectiveHealth(), the CURRENT DEGRADE STEP's effective health,
+  not a children sum. A Black's single chain Black>Pink>Yellow>Green>Blue>Red is exactly 6 layers: the
+  game's 6 for Black 411, while 434 cost 11. Next: decompile BloonDegradeStepper.GetStep /
+  BloonDegradeStep.GetEffectiveHealth and see why 411's step (spawned 871, never hit) differs from 434's
+  (a step cache keyed by model, a shared stepper reset by a DanD effect?). The same rule likely gives
+  dand_l10_mk's Green leaking 2 vs 3.
 - dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
