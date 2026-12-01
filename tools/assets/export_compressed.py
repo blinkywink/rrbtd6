@@ -85,6 +85,14 @@ def decode(data: bytes, fmt: int, w: int, h: int) -> np.ndarray:
     return bgra[..., [2, 1, 0, 3]]
 
 
+def decode32(data: bytes, fmt: int, w: int, h: int) -> np.ndarray:
+    """decode()'s pixels as one little-endian u32 each (bytes R, G, B, A): the decoder's BGRA with
+    red and blue swapped by masks, faster than the byte-channel reorder."""
+    raw = (texture2ddecoder.decode_bc1 if fmt == DXT1 else texture2ddecoder.decode_bc3)(data, w, h)
+    v = np.frombuffer(raw, dtype="<u4").reshape(h, w)
+    return (v & np.uint32(0xFF00FF00)) | ((v >> np.uint32(16)) & np.uint32(0xFF)) | ((v & np.uint32(0xFF)) << np.uint32(16))
+
+
 def levels(t, fmt: int):
     """(width, height, bytes) per mip level of the texture's data, bottom row first."""
     data = bytes(t.get_image_data() or b"")
@@ -193,10 +201,37 @@ def encode(px: np.ndarray, code: int) -> bytes:
 
 
 def add_mips(bct: Path) -> bool:
+    blob = mips_blob(bct)
+    if blob is None:
+        return False
+    bct.write_bytes(blob)
+    return True
+
+
+def add_mips_to(copies) -> int:
+    """add_mips for copies with the same inputs (mip_inputs): encoded once, written to each."""
+    blob = mips_blob(copies[0])
+    if blob is None:
+        return 0
+    for bct in copies:
+        bct.write_bytes(blob)
+    return len(copies)
+
+
+def mip_inputs(bct: Path):
+    """What mips_blob reads: the .bct's and its PNG's bytes (hashed; None for no PNG)."""
+    import hashlib
+    png = bct.with_suffix(".png")
+    return (hashlib.sha256(bct.read_bytes()).digest(),
+            hashlib.sha256(png.read_bytes()).digest() if png.exists() else None)
+
+
+def mips_blob(bct: Path):
+    """The .bct with its mip levels (add_mips' new contents), or None to leave it."""
     data = bct.read_bytes()
     magic, ver, code, w, h, n = struct.unpack("<4s5I", data[:24])
     if magic != b"RBCT" or n != 1 or w < 8 or h < 8:
-        return False
+        return None
     lw, lh, ln = struct.unpack("<3I", data[24:36])
     base = data[36:36 + ln]
     px = np.asarray(Image.open(bct.with_suffix(".png")).convert("RGBA"))
@@ -206,8 +241,7 @@ def add_mips(bct: Path) -> bool:
         levels.append((px.shape[1], px.shape[0], encode(px, code)))
     header = struct.pack("<4s5I", b"RBCT", 1, code, w, h, len(levels))
     header += b"".join(struct.pack("<3I", a, b_, len(d)) for a, b_, d in levels)
-    bct.write_bytes(header + b"".join(d for _, _, d in levels))
-    return True
+    return header + b"".join(d for _, _, d in levels)
 
 
 def load_bundle(path: Path):
@@ -223,12 +257,20 @@ def load_bundle(path: Path):
         raise
 
 
-def pixel_key(rgba: np.ndarray, alpha: bool) -> bytes:
+def pixel_key(rgba32: np.ndarray, alpha: bool) -> bytes:
+    """A hash of an image's size and pixels ((h, w) u32 of R, G, B, A bytes): all four channels,
+    or (alpha False) the colour only, the alpha byte set to 255 first. Keys are only compared
+    with each other (a PNG's against a texture's), so equal keys still mean equal pixels."""
     import hashlib
     h = hashlib.sha256()
-    h.update(struct.pack("<2I", rgba.shape[1], rgba.shape[0]))
-    h.update(np.ascontiguousarray(rgba if alpha else rgba[..., :3]).tobytes())
+    h.update(struct.pack("<2I", rgba32.shape[1], rgba32.shape[0]))
+    h.update(np.ascontiguousarray(rgba32 if alpha else rgba32 | np.uint32(0xFF000000)))
     return h.digest()
+
+
+def file_digest(p):
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).digest()
 
 
 def png_keys(p):
@@ -236,10 +278,13 @@ def png_keys(p):
     with Image.open(p) as im:
         if im.size[0] < 64 or im.size[1] < 64:
             return None
-        px = np.asarray(im.convert("RGBA"))
-    # (DXT1 goes up as opaque RGB, as Unity samples it: only for PNGs with no transparency.)
-    rgb = pixel_key(px, False) if (px[..., 3] == 255).all() else None
-    return p, rgb, pixel_key(px, True), (px.shape[1], px.shape[0])
+        px = np.ascontiguousarray(np.asarray(im.convert("RGBA")))
+    v = px.view("<u4").reshape(px.shape[0], px.shape[1])
+    # (DXT1 goes up as opaque RGB, as Unity samples it: only for PNGs with no transparency; then
+    # the colour key hashes the same pixels as the full one.)
+    rgba = pixel_key(v, True)
+    rgb = rgba if (px[..., 3] == 255).all() else None
+    return p, rgb, rgba, (px.shape[1], px.shape[0])
 
 
 _WANT = None
@@ -250,17 +295,23 @@ def _init(want):
     _WANT = want
 
 
-def bundle_matches(bundle):
-    """The bundle's DXT textures whose pixels match an exported PNG: [(fmt, key, blob)] in object
-    order (main applies them in bundle order, so the result doesn't depend on which worker ran)."""
+def bundle_matches(job):
+    """(bundle, part, parts): the bundle's DXT textures (every parts-th from the part-th, in object
+    order) whose pixels match an exported PNG: [(texture ordinal, fmt, key, blob)] (main applies
+    them in bundle order, then texture order, so the result doesn't depend on which worker ran)."""
+    bundle, part, parts = job
     rgb_keys, rgba_keys, sizes = _WANT
     try:
         env = load_bundle(bundle)
     except Exception as e:
         return [], f"skip bundle {bundle.name} {type(e).__name__} {e}"
     out = []
+    ordinal = -1
     for obj in env.objects:
         if obj.type.name != "Texture2D":
+            continue
+        ordinal += 1
+        if ordinal % parts != part:
             continue
         try:
             t = obj.read()
@@ -273,21 +324,23 @@ def bundle_matches(bundle):
         if not lv:
             continue
         w, h, _ = lv[0]
-        flipped = [(lw, lh, flip_level(d, fmt, lw, lh)) for lw, lh, d in lv]
-        mine = decode(flipped[0][2], fmt, w, h)
-        key = pixel_key(mine, False) if fmt == DXT1 else pixel_key(mine, True)
+        # (Only the first level decides; the rest are flipped for a match.)
+        first = flip_level(lv[0][2], fmt, w, h)
+        key = pixel_key(decode32(first, fmt, w, h), fmt != DXT1)
         if key not in (rgb_keys if fmt == DXT1 else rgba_keys):
             continue
+        flipped = [(w, h, first)] + [(lw, lh, flip_level(d, fmt, lw, lh)) for lw, lh, d in lv[1:]]
         header = struct.pack("<4s5I", b"RBCT", 1, CODE[fmt], w, h, len(flipped))
         header += b"".join(struct.pack("<3I", lw, lh, len(d)) for lw, lh, d in flipped)
-        out.append((fmt, key, header + b"".join(d for _, _, d in flipped)))
+        out.append((ordinal, fmt, key, header + b"".join(d for _, _, d in flipped)))
     return out, None
 
 
 def workers():
-    """Processes for the independent pieces: by free memory, like the model stages."""
+    """Processes for the independent pieces: by free memory, like the model stages (a part of
+    asset_references measured 0.98 GiB peak commit)."""
     from model_batch import worker_count
-    return max(1, min(worker_count(per_worker=1 << 30, max_workers=12), int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
+    return max(1, min(worker_count(per_worker=5 << 28, max_workers=12), int(os.environ.get("RRBTD6_SETUP_WORKERS", "12"))))
 
 
 def main():
@@ -304,7 +357,13 @@ def main():
     if args.mips:
         files = sorted(b for d in args.dirs for b in (OUT / d).rglob("*.bct"))
         with ProcessPoolExecutor(workers()) as pool:
-            done = sum(pool.map(add_mips, files, chunksize=32))
+            # Copies (same .bct and PNG bytes: each model's copy of a shared texture) are encoded
+            # once; every copy gets the result.
+            inputs = list(pool.map(mip_inputs, files, chunksize=64))
+            copies = defaultdict(list)
+            for f, key in zip(files, inputs):
+                copies[key].append(f)
+            done = sum(pool.map(add_mips_to, list(copies.values()), chunksize=8))
         print(f"mips added to {done} of {len(files)} compressed textures")
         return
     # Every exported texture PNG (per-model tex/ and the deduplicated shared_textures/), keyed by
@@ -314,10 +373,19 @@ def main():
                   if p.parent.name in ("tex", "shared_textures") and (args.force or not p.with_suffix(".bct").exists()))
     n = 0
     with ProcessPoolExecutor(workers()) as pool:
-        for found in pool.map(png_keys, pngs, chunksize=16):
+        # Byte-identical files (most: each model's copy of a shared texture; 5,159 PNGs were 1,295
+        # files) are decoded once, their keys given to every copy in the same order.
+        digests = list(pool.map(file_digest, pngs, chunksize=64))
+        first = {}
+        for p, digest in zip(pngs, digests):
+            first.setdefault(digest, p)
+        unique = list(first.values())
+        keys = dict(zip(unique, pool.map(png_keys, unique, chunksize=16)))
+        for p, digest in zip(pngs, digests):
+            found = keys[first[digest]]
             if found is None:
                 continue
-            p, rgb, rgba, size = found
+            _, rgb, rgba, size = found
             if rgb is not None:
                 by_rgb[rgb].append(p)
             by_rgba[rgba].append(p)
@@ -328,17 +396,31 @@ def main():
     written = 0
     bundles = [b for b in sorted(AA.rglob("*.bundle")) if "Half" not in b.parts]
     # Bundles are read in parallel; their matches are written in bundle order, as one process did.
+    # A big bundle's textures are split among several workers (asset_references alone was the
+    # step's tail): each loads it and takes every n-th texture; the parts are put back in order.
+    # The biggest start first (a big bundle late in name order was the tail); results are still
+    # taken bundle by bundle in name order.
+    jobs = {}
+    for b in bundles:
+        size = b.stat().st_size
+        parts = max(1, min(8, size // (100 << 20)))
+        jobs[b] = [((b, part, parts), size) for part in range(parts)]
+    order = sorted((job for parts in jobs.values() for job in parts), key=lambda j: -j[1])
     with ProcessPoolExecutor(workers(), initializer=_init, initargs=((set(by_rgb), set(by_rgba), sizes),)) as pool:
-        for bi, (bundle, (matches, note)) in enumerate(zip(bundles, pool.map(bundle_matches, bundles))):
-            if note:
-                print(note, flush=True)
-            for fmt, key, blob in matches:
+        futures = {job: pool.submit(bundle_matches, job) for job, _ in order}
+        for bi, bundle in enumerate(bundles, 1):
+            results = [futures.pop(job).result() for job, _ in jobs[bundle]]
+            notes = [note for _, note in results if note]
+            if notes:
+                print(notes[0], flush=True)
+            matches = sorted((m for found, _ in results for m in found), key=lambda m: m[0])
+            for _, fmt, key, blob in matches:
                 targets = by_rgb.get(key, []) if fmt == DXT1 else by_rgba.get(key, [])
                 for p in [p for p in targets if p not in done]:
                     p.with_suffix(".bct").write_bytes(blob)
                     done.add(p)
                     written += 1
-            print(f"[{bi + 1}/{len(bundles)}] {bundle.name[:60]}: {written} written", flush=True)
+            print(f"[{bi}/{len(bundles)}] {bundle.name[:60]}: {written} written", flush=True)
     print(f"done: {written} compressed textures written; {n - written} PNGs without a DXT match (kept as PNG only)")
 
 

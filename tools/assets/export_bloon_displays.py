@@ -58,14 +58,19 @@ def main():
             crop = crop.rotate(90, expand=True)
         return crop
     cab = json.load(open(os.path.join(os.path.dirname(out.rstrip("/\\")), "cab_index.json")))
-    ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()
+    objects = env.objects  # (UnityPy builds this list again on every access)
+    ab = next(o for o in objects if o.type.name == "AssetBundle").read_typetree()
+    # Each path id's first object, as a scan of env.objects finds it.
+    first = {}
+    for o in objects:
+        first.setdefault(o.path_id, o)
     os.makedirs(out, exist_ok=True)
     result = {}
     for path, v in ab["m_Container"]:
         if not (path.startswith("Assets/Bloons/Graphics/Prefabs/") and path.endswith(".prefab")):
             continue
         name = os.path.splitext(os.path.basename(path))[0]
-        root = next(o for o in env.objects if o.path_id == v["asset"]["m_PathID"])
+        root = first.get(v["asset"]["m_PathID"]) or next(o for o in env.objects if o.path_id == v["asset"]["m_PathID"])
         af = root.assets_file
         layers = []
         stack = [(root.read_typetree(), (0.0, 0.0, 0.0), 1.0, 1.0)]

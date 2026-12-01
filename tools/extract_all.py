@@ -766,10 +766,14 @@ def finish(c):
 def gpu_assets(c):
     """The game's own DXT data beside model / effect textures (uploaded compressed), with mips; and
     the parts the game spins in code (helicopter rotors, drone fans) and projectiles' tweens."""
+    # Spins and tweens (spin.json, tweens.json from meta.json and the prefabs) beside the textures
+    # (.bct files only): neither reads what the other writes.
+    spin = c.beside("tools/assets/export_spin.py", "--game", c.game, "air")
+    tweens = c.beside("tools/assets/export_tweens.py", "--game", c.game)
     c.py("tools/assets/export_compressed.py", "--game", c.game, "--dirs", "models", "effects")
     c.py("tools/assets/export_compressed.py", "--dirs", "models", "effects", "--mips")
-    c.py("tools/assets/export_spin.py", "--game", c.game, "air")
-    c.py("tools/assets/export_tweens.py", "--game", c.game)
+    spin()
+    tweens()
 
 
 def dedupe(c):

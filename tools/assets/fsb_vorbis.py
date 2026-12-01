@@ -172,11 +172,24 @@ for _i in range(256):
     _CRC.append(_r & 0xFFFFFFFF)
 
 
-def _page_crc(data):
+def _page_crc_bytewise(data):
+    """The Ogg page checksum (CRC-32, polynomial 0x04C11DB7, MSB first, initial 0, no final
+    xor), a byte at a time (the reference for _page_crc)."""
     crc = 0
     for byte in data:
         crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC[((crc >> 24) & 0xFF) ^ byte]
     return crc
+
+
+_REVERSED_BYTES = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
+
+
+def _page_crc(data):
+    """_page_crc_bytewise through zlib's CRC-32 (the same polynomial, LSB first): the MSB-first CRC
+    of some bytes is the bit reversal of the LSB-first one of the bytes bit-reversed (zlib's
+    initial value and final xor undone). Most of the audio step was the bytewise loop."""
+    crc = zlib.crc32(bytes(data).translate(_REVERSED_BYTES), 0xFFFFFFFF) ^ 0xFFFFFFFF
+    return int(f"{crc:032b}"[::-1], 2)
 
 
 class _Writer:

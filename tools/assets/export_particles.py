@@ -810,9 +810,8 @@ def export_scene(key):
 ENVS = {}
 
 
-def export_tiers(tower):
-    """Particle systems inside a tower's tier prefabs (Ring of Fire's flames...): one effect per
-    prefab with any, tier_<Tower>_<stem>, and <OUT>/tier_<Tower>.json {model dir: effect}."""
+def tier_jobs(tower):
+    """export_tiers' (bundle, stem, prefab entry) for one tower, in its order."""
     plan = json.load(open(os.path.join(ROOT, "..", "..", "local_extracted", "display_plans", f"{tower}.json")))
     out, seen, jobs = {}, set(), []
     for t in plan["towers"].values():
@@ -832,26 +831,54 @@ def export_tiers(tower):
         if len(hits) == 1 and stem not in seen:
             seen.add(stem)
             jobs.append((INDEX[hits[0]], stem, {"prefab": hits[0]}))
+    return jobs
+
+
+def export_tiers(towers):
+    """Particle systems inside the towers' tier prefabs (Ring of Fire's flames...): one effect per
+    prefab with any, tier_<Tower>_<stem>, and <OUT>/tier_<Tower>.json {model dir: effect}. The
+    towers' prefabs together, bundle by bundle (one load of each for all of them, not per tower);
+    each tower's in its own order."""
+    outs, jobs, failed = {tower: {} for tower in towers}, [], set()
+    for tower in towers:
+        try:
+            jobs += [(b, stem, p, tower) for b, stem, p in tier_jobs(tower)]
+        except Exception as e:  # one broken tower must not stop the rest (as one per call did)
+            print(f"tiers:{tower}", "-> FAIL", type(e).__name__, e, flush=True)
+            failed.add(tower)
     # Bundle by bundle, one loaded at a time: each env carries its dependency bundles, and
     # keeping several (each with its own copy of the ~900 MB asset_references) ran out of memory.
-    for b, stem, p in sorted(jobs, key=lambda j: j[0]):
-        if b not in ENVS:
-            # Drop every reference to the previous env first, or both are alive while this loads.
-            env = root = obj = None
-            ENVS.clear()
-            gc.collect()
-            ENVS[b] = load_bundle(bpath(b))
-        env = ENVS[b]
-        root = container(env)[0][p["prefab"]].read()
-        name = f"tier_{tower}_{stem}"
-        n = export_root(env, root, name, None, p["prefab"], parts=False)
-        if n:
-            out[stem] = name
-        else:
-            import shutil
-            shutil.rmtree(os.path.join(OUT, name), ignore_errors=True)
-    json.dump(out, open(os.path.join(OUT, f"tier_{tower}.json"), "w"), indent=1)
-    print(tower, "->", len(out), "tier prefabs with particle effects")
+    for b, stem, p, tower in sorted(jobs, key=lambda j: j[0]):
+        if tower in failed:
+            continue
+        try:
+            export_tier_prefab(b, stem, p, tower, outs[tower])
+        except Exception as e:  # one broken tower must not stop the rest (as one per call did)
+            print(f"tiers:{tower}", "-> FAIL", type(e).__name__, e, flush=True)
+            failed.add(tower)
+    for tower, out in outs.items():
+        if tower in failed:
+            continue
+        json.dump(out, open(os.path.join(OUT, f"tier_{tower}.json"), "w"), indent=1)
+        print(tower, "->", len(out), "tier prefabs with particle effects")
+
+
+def export_tier_prefab(b, stem, p, tower, out):
+    if b not in ENVS:
+        # Every reference to the previous env goes first (this function holds none between
+        # calls), or both are alive while this loads.
+        ENVS.clear()
+        gc.collect()
+        ENVS[b] = load_bundle(bpath(b))
+    env = ENVS[b]
+    root = container(env)[0][p["prefab"]].read()
+    name = f"tier_{tower}_{stem}"
+    n = export_root(env, root, name, None, p["prefab"], parts=False)
+    if n:
+        out[stem] = name
+    else:
+        import shutil
+        shutil.rmtree(os.path.join(OUT, name), ignore_errors=True)
 
 
 def export_projectiles(after=None):
@@ -935,7 +962,7 @@ def export(prefab):
         gc.collect()
         return
     if prefab.startswith("tiers:"):
-        export_tiers(prefab[6:])
+        export_tiers([prefab[6:]])
         return
     bundle = INDEX[prefab]
     # One bundle loaded at a time, kept for the next prefab from it (the prefabs are sorted by
@@ -1381,7 +1408,14 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
 _ENVS = {}
 # "@file": one prefab path per line.
 PREFABS = [l.strip() for p in PREFABS for l in (open(p[1:]) if p.startswith("@") else [p]) if l.strip()]
+TIERS = [p[6:] for p in sorted(PREFABS, key=lambda p: (INDEX.get(p, ""), p)) if p.startswith("tiers:")]
 for p in sorted(PREFABS, key=lambda p: (INDEX.get(p, ""), p)):
+    if p.startswith("tiers:"):
+        # All the towers at once, where the first was (each still its own json and failure).
+        if TIERS:
+            export_tiers(TIERS)
+            TIERS = []
+        continue
     try:
         export(p)
     except Exception as e:  # one broken prefab must not stop the rest
