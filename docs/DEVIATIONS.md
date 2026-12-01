@@ -72,7 +72,7 @@ places the clone is meant to differ, by the owner's request.
 
 ## 7. Mods
 
-- Show Mods Button in Advanced > UI is off by default. The manager installs/selects/toggles
+- Show Mods Button in Advanced > UI is on by default (2026-11-30; the FPS limit starts at 60). The manager installs/selects/toggles
   file-authored mods and optional settings; it is not an in-game authoring editor.
 - API 1 supports cloned towers/bloons/modes, weapon/projectile/stat/round data edits,
   changes to all existing modes, and load-time text/visibility edits on frontend nodes.
