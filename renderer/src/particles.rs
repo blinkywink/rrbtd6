@@ -1224,7 +1224,10 @@ fn emit_shape(sh: Option<&Shape>, rng: &mut Rng) -> (Vec3, Vec3) {
         18 => (vec3(rng.next() - 0.5, rng.next() - 0.5, 0.0), Vec3::Z),
         _ => (Vec3::ZERO, Vec3::Z),
     };
-    let q = Quat::from_euler(EulerRot::ZXY, sh.rot[2].to_radians(), sh.rot[0].to_radians(), sh.rot[1].to_radians());
+    // ShapeModule.rotation is Euler angles in Unity's order, as a Transform's: z, then x, then y
+    // about the parent axes (qy * qx * qz; the editor draws the shape with Quaternion.Euler(rotation)).
+    // glam's ZXY is qz * qx * qy: a cone at (40, 80, 0) (EmoteConfettiGun) pointed elsewhere.
+    let q = Quat::from_euler(EulerRot::YXZ, sh.rot[1].to_radians(), sh.rot[0].to_radians(), sh.rot[2].to_radians());
     let mut d = q * d;
     let p = q * p + Vec3::from_array(sh.pos);
     if sh.spherize > 0.0 {
@@ -2434,3 +2437,19 @@ impl Particles {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_rotation_turns_in_unity_euler_order() {
+        // Quaternion.Euler(40, 80, 0) * forward = Ry(80) Rx(40) (0, 0, 1).
+        let sh: Shape = serde_json::from_value(serde_json::json!({"type": 5, "angle": 0.0, "radius": 0.0, "thickness": 0.0, "arc": 360.0,
+            "box": [0.0, 0.0, 0.0], "pos": [0.0, 0.0, 0.0], "rot": [40.0, 80.0, 0.0], "random_dir": 0.0, "spherize": 0.0})).unwrap();
+        let (_, d) = emit_shape(Some(&sh), &mut Rng(12345));
+        let (x, y) = (40f32.to_radians(), 80f32.to_radians());
+        let unity = vec3(x.cos() * y.sin(), -x.sin(), x.cos() * y.cos());
+        assert!((d - unity).length() < 1e-5, "{d} vs {unity}");
+    }
+}

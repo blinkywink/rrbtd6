@@ -312,11 +312,41 @@ effect names, model behaviours the data builder never reads).
   order (qz qx qy) instead of Unity's (qy qx qz, export_animated.euler_quat): at clip start 20 of 48
   multi-axis euler nodes matched their scene rotation with Unity's order, 3 with the old one.
   home_world::local_pose uses EulerRot::YXZ (y, x, z).
-- LEFT: export_model keeps the renderer pose for one-bone skinned meshes outside maps. The home world's
-  pop-ups (Monkey Sub ~850 units, Bomb Shooter's cannonball, Ninja / Boomerang faces, Patch, the quest
-  monkeys) and 12 projectile prefabs (Blade Trap 1.5-2, Coffin Drop 208, Paragon crates 2-19, the Beast
-  Handler's Great White / Megalodon / Orca 12-23 units) would move; their own clips need checking first.
-  particles.rs's shape rotation uses the same glam ZXY order (unchecked).
+- FIXED: export_model skins one-bone skinned meshes by their bones everywhere (SKIN_ONE_BONE is always
+  on), not only in map scenes. The home world's static copy moves only in those parts: Monkey Sub
+  830-914 units, Bomb Shooter's cannonball 89, the Boomerang pop-up's face and eyes 16-49, Ninja's eyes
+  20, Patch's scroll 51 and face 1.5-3, the quest monkeys' phone / mouth / features 1.4-35 (others
+  identical; idx.bin and normals.bin byte-identical). All of these sit under the pop-ups' and quest
+  monkeys' subtrees, which home_world hides for their export_animated models (already skinned so), so
+  the home world looks the same; the static copy is now Unity's pose too (home 3).
+- FIXED: projectile prefabs (export_projectiles -> export_model prefab mode) are posed as their Animators
+  leave them, not as the prefab saved them (export_model.settled_pose): from the controller's default
+  state along exit-time transitions without conditions, to a looping state's first frame or the last,
+  held, frame of a state nothing leaves (a PlayableAnimatorSimple: its clip). Unity never shows the
+  saved pose of transforms a playing clip binds. Of 357 mesh projectiles 24 change, all skinned, each
+  now equal (max vertex error < 1e-4, mapped by the prefab root's transform that export_model drops) to
+  that clip frame of export_animated's bake; before, the nearest frame of any of their clips was (max
+  error): Blade Trap V2 / Activate V1 / V2 (Idle / attack loop) 2.0-2.4, Tube of Amazo Glue (Idle) 0
+  but of ParagontotemExit, Coffin Drop (CrateLandedIdle) 103 (it hung 77 below ground; skinned without
+  the clip, 113 up at the drop's start), Pinata Cash Drop (landed) 0 but at the drop's start 92 up, the
+  Sniper Paragon crates (dropped, then opened) 1.9 / 24, Cash Drop's crate 1.1, the Beast Handler's
+  Great White / Megalodon / Orca (default Launch, held) and Barracuda / Piranha (LaunchFly, held) 0
+  but of other states (NoGrab-Scale, Idle) / 9, Mermonkey's and the Portable Lake's tentacles (the
+  attack's end, under water as at its start) 26-33. extended_towers 5 exports projectile meshes with
+  skinned parts again (drop_skinned_projectiles).
+- LEFT: projectile displays are still drawn static: Unity plays those clips over the projectile's life
+  (the crates and Coffin Drop fall, the tentacles rise and slap mid-attack, the beasts thrash). Needs
+  the projectiles drawn as animated models with the projectile's age as clip time.
+- LEFT: export_model's skinned parts with normals.bin (only Quarry's waterfall top) keep unskinned mesh
+  normals.
+- FIXED: particle shape rotation (ShapeModule.rotation, 364 systems in 69 effects with 2-3 axes:
+  Diamondback, Curse, EmoteConfettiGun / Celebration, AdmiralAerialPlacement, DarkRitualExplosionFx...)
+  turned in glam's ZXY order (qz qx qy); it is Euler angles in Unity's Transform order (qy qx qz; the
+  editor draws the shape with Quaternion.Euler(rotation)): particles.rs EulerRot::YXZ (y, x, z). With z
+  = 0, as in all of them, the old order was qx qy. Checked the rest: startup.rs euler(), particles.rs'
+  euler tracks, mesh particles' 3D rotation and RotationCache's Euler(60, 0, -a), export_animated /
+  export_model euler_quat and export_home_buttons are Unity's order; orbital velocity turns x, y, z
+  separately per frame (dt-small angles, order immaterial to first order); the UI only turns about z.
 - Checked, left as is: Geared's dark blobs are its below-map Cloud1 layer (near-black blue by design).
 - LEFT, rest: Metamorphosis / Phoenix Rebirth / Primordial Wrath switch effects (mechanics not simulated). Selection-only
   markers (target reticles, patrol points, Beast leash lines) are UI.

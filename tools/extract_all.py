@@ -309,6 +309,25 @@ def drop_map_models(c):
     print(f"{dropped} map models will be exported again", flush=True)
 
 
+def drop_skinned_projectiles(c):
+    """Once, on installs from before extended_towers 5: forget the projectile meshes with skinned
+    parts (their .export_complete, which export_projectiles.py checks) so they are exported again:
+    one-bone skinned meshes posed by their bones, and what an Animator drives posed as its clips
+    leave it (Blade Trap, Coffin Drop, the Sniper Paragon crates, the Beast Handler's beasts,
+    Mermonkey's tentacles)."""
+    folder = c.out / "models/projectiles"
+    dropped = 0
+    for meta in folder.glob("*/meta.json") if folder.is_dir() else []:
+        try:
+            parts = json.loads(meta.read_text(encoding="utf-8")).get("parts", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        if any(isinstance(p, dict) and p.get("skinned") for p in parts):
+            (meta.parent / ".export_complete").unlink(missing_ok=True)
+            dropped += 1
+    print(f"{dropped} projectile meshes will be exported again", flush=True)
+
+
 def drop_vertex_frame_models(c):
     """Once, on installs from before skin.bin: remove animated models stored as vertex frames so
     the exporters write them again as skinning data (a much smaller form). Maps are static."""
@@ -799,6 +818,11 @@ for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_mod
     STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
+# extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its
+# export_projectiles.py run makes every planned one whose checkpoint is gone).
+STEP_VERSIONS["extended_towers"] = 5
+# home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
+STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
 STEP_VERSIONS["ingame_ui"] = 6  # 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager.
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
@@ -963,6 +987,8 @@ def main():
                 drop_vertex_frame_models(c)
             if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
                 drop_map_models(c)
+            if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
+                drop_skinned_projectiles(c)
             if name != "dedupe" and not split:
                 # Exporters overwrite files in place: if an earlier run linked duplicates, give them
                 # their own copies first (dedupe links them again at the end).

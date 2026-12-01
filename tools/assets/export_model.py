@@ -158,24 +158,159 @@ def trs(tr):
 # turned 90 degrees about x (which drew the Prince's undead MOAB off its projectile, nose down);
 # Moab3D's root is plain.
 PREFAB_ROOT_AT_ORIGIN = False
-# Skin one-bone-per-vertex meshes by their bones (as Unity draws them) in map scenes, where
-# export_map_motion.py checks every animated one against its rig. The home world's pop-ups and
-# projectile prefabs (Blade Trap, Coffin Drop, the Beast Handler's beasts, Paragon crates) keep the
-# renderer's own transform until their clips are checked against it (docs/dev/VISUALS.md).
-SKIN_ONE_BONE = MODE == "scene" and BUNDLE.startswith("map_")
+# Skin one-bone-per-vertex meshes (no BlendWeight channel) by their bones, as Unity draws every
+# SkinnedMeshRenderer: map scenes, the home world and projectile prefabs alike (docs/dev/VISUALS.md).
+# Only a comparison of the old pose sets it False.
+SKIN_ONE_BONE = True
+# Prefab exports: what an Animator drives is posed as its clips leave it (settled_pose), which is
+# what the game shows, not as the prefab saved it. Only a comparison of the old pose sets it False.
+SETTLE_ANIMATORS = True
+
+
+# Prefab exports: each transform an Animator drives, posed where its clips leave it (settled_pose):
+# {Transform path id: local matrix}.
+POSED = {}
 
 
 def world_matrix(af, tr_pid, stop=None):
     m = np.eye(4)
     while tr_pid and tr_pid != stop:
         t = af.objects[tr_pid].read_typetree()
-        tm = trs(t)
+        tm = POSED[tr_pid] if tr_pid in POSED else trs(t)
         if PREFAB_ROOT_AT_ORIGIN and not t["m_Father"]["m_PathID"]:
             sc = t["m_LocalScale"]
             tm = np.diag([sc["x"], sc["y"], sc["z"], 1.0])
         m = tm @ m
         tr_pid = t["m_Father"]["m_PathID"]
     return m
+
+
+def euler_quat(e):
+    """Unity's euler angles (degrees): z, then x, then y about the parent axes (qy qx qz)."""
+    x, y, z = [np.radians(v) / 2 for v in e]
+    cx, sx, cy, sy, cz, sz = np.cos(x), np.sin(x), np.cos(y), np.sin(y), np.cos(z), np.sin(z)
+    return (sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz, cx * cy * sz - sx * sy * cz, cx * cy * cz + sx * sy * sz)
+
+
+def settled_clip(af, go):
+    """The clip an Animator on `go` leaves its transforms in, and whether at its first frame, as a
+    still model shows it: from the controller's default state along the transitions taken at their
+    exit time with no condition, to a looping state (its first frame) or one nothing leaves on its
+    own (its clip's last frame, held). Blade Trap V2: Placement -> Idle; the Coffin Drop:
+    CrateDrop -> CrateLandedIdle; the Sniper Paragon crates: CrateDropIdle -> CrateDropAttack. A
+    PlayableAnimatorSimple beside it plays its one clip instead (Blade Trap Activate's attack)."""
+    an = mb = None
+    for c in go["m_Component"]:
+        o = af.objects.get(c["component"]["m_PathID"])
+        if o is None:
+            continue
+        if o.type.name == "Animator":
+            an = o.read_typetree()
+        elif o.type.name == "MonoBehaviour":
+            try:
+                t = o.read_typetree()
+            except Exception:
+                continue
+            if isinstance(t.get("animationClip"), dict) and "playbackSpeed" in t and not t.get("dontPlayOnInit"):
+                mb = t
+    if an is None or not an.get("m_Enabled", 1):
+        return None
+    if mb is not None and mb["animationClip"]["m_PathID"]:
+        return resolve(af, mb["animationClip"])
+    ctl = resolve(af, an["m_Controller"])
+    if ctl is None:
+        return None
+    ct = ctl.read_typetree()
+    over = {}
+    if ctl.type.name == "AnimatorOverrideController":
+        for pair in ct.get("m_Clips", []):
+            o, orig = resolve(ctl.assets_file, pair["m_OverrideClip"]), resolve(ctl.assets_file, pair["m_OriginalClip"])
+            if o is not None and orig is not None:
+                over[orig.path_id] = o
+        ctl = resolve(ctl.assets_file, ct["m_Controller"])
+        if ctl is None:
+            return None
+        ct = ctl.read_typetree()
+    machines = ct["m_Controller"]["m_StateMachineArray"]
+    if not machines:
+        return None
+    sm = machines[0]["data"]
+    states = sm["m_StateConstantArray"]
+    index, seen = sm.get("m_DefaultState", 0), set()
+    while 0 <= index < len(states) and index not in seen:
+        seen.add(index)
+        st = states[index]["data"]
+        trees = st.get("m_BlendTreeConstantArray") or []
+        nodes = trees[0]["data"]["m_NodeArray"] if trees else []
+        if len(nodes) != 1 or nodes[0]["data"]["m_ClipID"] >= len(ct["m_AnimationClips"]):
+            return None  # no motion, or a blend tree
+        clip = resolve(ctl.assets_file, ct["m_AnimationClips"][nodes[0]["data"]["m_ClipID"]])
+        if clip is None:
+            return None
+        clip = over.get(clip.path_id, clip)
+        leave = [t["data"] for t in st["m_TransitionConstantArray"]
+                 if t["data"]["m_HasExitTime"] and not t["data"]["m_ConditionConstantArray"]]
+        if leave and not st.get("m_Loop", False):
+            index = leave[0]["m_DestinationState"]
+            continue
+        return clip
+    return None
+
+
+def settled_pose(af, root_tr):
+    """POSED for a prefab: every Animator's transforms at settled_clip's pose. Bindings are CRC32s
+    of paths relative to the Animator; when under half bind there, relative to the transform most
+    of them hang from (the Sniper Paragon crates keep the Animator on LOD_1 and the clips' paths
+    start below it; export_animated.py does the same)."""
+    from mecanim_clip import Clip
+    import zlib
+    order, parent, names, gos = [], {}, {}, {}
+    stack = [(root_tr, None)]
+    while stack:
+        tid, par = stack.pop()
+        t = af.objects[tid].read_typetree()
+        gos[tid] = af.objects[t["m_GameObject"]["m_PathID"]].read_typetree()
+        order.append(tid)
+        parent[tid], names[tid] = par, gos[tid]["m_Name"]
+        stack.extend((ch["m_PathID"], tid) for ch in reversed(t["m_Children"]))
+
+    def hashes_from(base):
+        out = {}
+        for tid in order:
+            path, t = [], tid
+            while t is not None and t != base:
+                path.append(names[t])
+                t = parent[t]
+            if t == base:
+                out[zlib.crc32("/".join(reversed(path)).encode("utf-8"))] = tid
+        return out
+
+    posed = {}
+    for tid in order:
+        clip_obj = settled_clip(af, gos[tid])
+        if clip_obj is None:
+            continue
+        clip = Clip(clip_obj.read_typetree())
+        pose = clip.pose(clip.start if clip.loop else clip.stop)
+        by_hash = hashes_from(tid)
+        bound = sum(h in by_hash for h in pose)
+        if bound * 2 < len(pose):
+            best = max(order, key=lambda b: sum(h in hashes_from(b) for h in pose) if names[b] else 0)
+            if sum(h in hashes_from(best) for h in pose) > bound:
+                by_hash = hashes_from(best)
+        for h, attrs in pose.items():
+            if h not in by_hash:
+                continue
+            t = af.objects[by_hash[h]].read_typetree()
+            lp, lq, ls = t["m_LocalPosition"], t["m_LocalRotation"], t["m_LocalScale"]
+            p = attrs.get(1, (lp["x"], lp["y"], lp["z"]))
+            q = attrs.get(2, (lq["x"], lq["y"], lq["z"], lq["w"]))
+            if 4 in attrs:
+                q = euler_quat(attrs[4])
+            sc = attrs.get(3, (ls["x"], ls["y"], ls["z"]))
+            posed[by_hash[h]] = trs({"m_LocalPosition": dict(zip("xyz", p)), "m_LocalRotation": dict(zip("xyzw", q)),
+                                     "m_LocalScale": dict(zip("xyz", sc))})
+    return posed
 
 
 def mat4(m):
@@ -499,9 +634,9 @@ def main(env=None):
         env = UnityPy.load(bundle)
     _envs[os.path.basename(bundle)] = env
     os.makedirs(OUT, exist_ok=True)
-    global PREFAB_ROOT_AT_ORIGIN, SKIN_ONE_BONE
+    global PREFAB_ROOT_AT_ORIGIN
     PREFAB_ROOT_AT_ORIGIN = MODE == "prefab"
-    SKIN_ONE_BONE = MODE == "scene" and BUNDLE.startswith("map_")
+    POSED.clear()
     if MODE == "prefab":
         path = sys.argv[5]
         ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()
@@ -526,6 +661,8 @@ def main(env=None):
         g = root.read_typetree()
         root_tr = next(c["component"]["m_PathID"] for c in g["m_Component"]
                        if af.objects[c["component"]["m_PathID"]].type.name == "Transform")
+        if SETTLE_ANIMATORS:
+            POSED.update(settled_pose(af, root_tr))
         stack = [root_tr]
         while stack:
             t = af.objects[stack.pop()].read_typetree()

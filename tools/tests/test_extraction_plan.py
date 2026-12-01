@@ -60,6 +60,22 @@ class PlanTests(unittest.TestCase):
             self.assertTrue(all(len(call) <= 4 for call in motion))
         self.assertLess(driver.STEPS.index(driver.map_props), driver.STEPS.index(driver.finish))
 
+    def test_projectiles_with_skinned_parts_are_exported_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ctx = Context(Path(temp))
+            for name, skinned in (("CoffinDrop", True), ("Dart", False)):
+                folder = ctx.out / "models/projectiles" / name
+                folder.mkdir(parents=True)
+                (folder / "meta.json").write_text(json.dumps({"parts": [{"skinned": skinned}]}))
+                (folder / ".export_complete").write_text("[1]")
+            with redirect_stdout(io.StringIO()):
+                driver.drop_skinned_projectiles(ctx)
+            self.assertFalse((ctx.out / "models/projectiles/CoffinDrop/.export_complete").exists())
+            self.assertTrue((ctx.out / "models/projectiles/CoffinDrop/meta.json").exists())
+            self.assertTrue((ctx.out / "models/projectiles/Dart/.export_complete").exists())
+        self.assertGreaterEqual(driver.STEP_VERSIONS["extended_towers"], 5)
+        self.assertGreaterEqual(driver.STEP_VERSIONS["home"], 3)
+
     def test_maps_run_in_parallel_with_matching_logic_and_geometry_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
             ctx = Context(Path(temp));ctx.aa = Path("fixture-aa")
