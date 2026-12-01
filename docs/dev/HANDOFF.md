@@ -245,7 +245,14 @@ TOWERS.md has the longer per-tower notes.
   - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
     +180.2, the difference 1220 = that frame's HX amount at l20).
   - sky_052 (and likely sky_320 / sky_rod_super): an Explosion hits a bloon already at 0 health (as
-    wizard_040). druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
+    wizard_040).
+    (2026-12-01) sky_052 rt 436 in detail: Skywarden 0-5-2 shot 896 expires at frame 453 and makes ThunderLightning
+    916 (hits Black 889 to 0 health, "HB 889 Black True") and Explosion 925 (model pierce 10, P shows 10.5) at
+    889's spot. 925 first collides in frame 454 (H lines after F 453: 889 at 0 health, no pierce cost, then Black
+    909 10.5 -> 9.5); 889 stays in the L lists through rt 437. The clone's state at rt 436 has two projectiles
+    there, pierce 1.0 and 6.0: its Explosion collided in its creation frame (4.5 spent) and the game's 739 (pierce
+    1, z 20, at the same spot) is still listed. Next: when an Explosion made by an expiring shot's on-expire
+    projectile first collides, and what removes 739. druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
   - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
     adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
     pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
