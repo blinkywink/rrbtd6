@@ -85,8 +85,8 @@ public class PowerSpec
     public float y { get; set; } = 0;
 }
 
-/// A Geraldo shop item bought at a frame (UnityToSimulation.PurchaseGeraldoItem: the placed
-/// Geraldo's id, the point in game coordinates, the GameModel's GeraldoItemModel by name).
+/// A Geraldo shop item bought at a frame (UnityToSimulation.PurchaseGeraldoItem: the player's input
+/// id, the point in game coordinates, the GameModel's GeraldoItemModel by name; a Geraldo must be placed).
 public class GeraldoSpec
 {
     public string item { get; set; } = "";
@@ -1695,7 +1695,8 @@ static class SimulatePatch
                     if (tts.tower != null && tts.tower.towerModel.baseId == "Geraldo") gid = tts.tower.Id.Id;
                 }
                 if (model == null || gid < 0) { MelonLogger.Msg($"SimRecorder geraldo: no item {spec.item} or no Geraldo"); return; }
-                bridge.PurchaseGeraldoItem(gid, new UnityEngine.Vector2(spec.x, spec.y), model);
+                // (Its first argument is the player's input id: the action is sent as the player's.)
+                bridge.PurchaseGeraldoItem(bridge.GetInputId(), new UnityEngine.Vector2(spec.x, spec.y), model);
                 MelonLogger.Msg($"SimRecorder geraldo {spec.item} at {spec.x},{spec.y} frame {Recorder.Recorded}");
             });
         }
