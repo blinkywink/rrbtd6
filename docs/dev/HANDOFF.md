@@ -3647,14 +3647,15 @@ seek / closest, which skip carried bloons anyway.)
   owner's "full" set ffffffff,3fffffff,3fffff,1fffff,1fff,7fff too: it lacks ParagonOfPower, which game_mk_all.json
   has, so with P-POP 15 *_paragon_mk recordings broke on game_mk_all. RRBTD6_MK_ALL=1 restores the old path.
   Rebuild those files with --force after an exporter change (they are what the harness reads now).
-- OPEN mk_rr/desperado_004_mks5 (weapon 0 throw #35 at 2090 vs the clone's 2091; first state diff 2131): the weapon
-  has leakDanger (P-DANGERLIVE). Game W lines: lastEmission 2082 with rateFrames 29, then rateFrames 49 at 2083 (no
-  shot), then a shot at 2090 with 47: so the game recalculates the rate between shots and its next shot came 8
-  frames after 2082, not lastEmission + rateFrames. The clone (DBGRATE) only works the rate out at a shot: 29 at 2082
-  (base 1.2, r 0.4868), then 47 at 2132. Its earlier shots alternate base 1.97 / 1.2 (two Desperado weapons in
-  turn?). Next: decompile Weapon.Process / CalcRateFrames / UpdateMissedFrames for how a rate change between shots
-  moves the next shot (cooldown as a fraction of rateFrames?), then check the full-knowledge desperado_004_mk still
-  matches.
+- OPEN mk_rr/desperado_004_mks5 (compare: weapon 0 throw #35 "game 2090 / clone 2091"; first state diff 2131): those
+  are lastEmission values, on the weapon's own clock (Weapon.Process reads Simulation +0x38 or +0x30 by the model's
+  +0x59 flag), not round time: at rt 2082 lastEmission 2082, and it only shows 2090 at rt 2131. So the game's shot is
+  at rt 2131 = 2082 + 49, the rateFrames it recalculated the frame after the 2082 shot (W: 29 at 2082, 49 from 2083;
+  the leakDanger rate, P-DANGERLIVE); Weapon.Process fires when lastEmission + rateFrames <= that clock (VERIFIED-
+  DECOMP @0x180c50670). The clone (DBGRATE) works the rate out only at a shot (29 at 2082, base 1.2) and fires at
+  rt 2132, a frame late: its between-shots rate is 50, or its clock is a frame behind. Next: print the clone's
+  rate_frames each frame 2082-2132 (and what recalculates it between shots: CalcRateFrames on danger / model
+  change), against the game's 49.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
