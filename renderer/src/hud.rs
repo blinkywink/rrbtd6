@@ -174,6 +174,10 @@ pub struct Hud {
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
     pub(crate) coop_mods: crate::coop_mods_popup::ModsPopup,
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
+    /// The co-op host's Custom match editor (challenge_editor.rs), and the towers it lists.
+    pub(crate) challenge_editor: crate::challenge_editor::ChallengeEditor,
+    pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
+    pub(crate) challenge_done: Option<rrbtd6_coop::Challenge>,
     pub(crate) geraldo: crate::geraldo_shop::GeraldoShop,
     /// The in-game Powers menu (the shop's PowersButton).
     pub(crate) powers: crate::powers_menu::PowersMenu,
@@ -436,6 +440,9 @@ impl Hud {
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
+            challenge_editor: crate::challenge_editor::ChallengeEditor::load(root, menus.loc.clone()),
+            challenge_done: None,
+            challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             powers: crate::powers_menu::PowersMenu::load(&dir, root),
             helper: crate::helper_message::HelperMessage::load(&dir),
             mod_ui:crate::mod_ui::ModUi::load(root),

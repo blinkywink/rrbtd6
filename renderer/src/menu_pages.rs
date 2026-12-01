@@ -125,6 +125,15 @@ struct ScrollRegion {
 impl Page {
     pub(super) fn coop_settings(&self,map:String)->rrbtd6_coop::Settings{self.coop.as_ref().map(|c|c.settings(map.clone())).unwrap_or(rrbtd6_coop::Settings{map,..Default::default()})}
     pub(super) fn coop_changed(&mut self)->bool{self.coop.as_mut().is_some_and(|c|c.take_changed())}
+    /// The lobby asks for the Custom rules editor: (view only, the rules, difficulty, mode).
+    pub(super) fn coop_edit_request(&mut self)->Option<(bool,rrbtd6_coop::Challenge,String,String)>{
+        let c=self.coop.as_mut()?;let view=c.edit_request.take()?;
+        Some((view,c.challenge.clone().unwrap_or_default(),c.difficulty_name(),c.mode_label()))
+    }
+    /// The host finished editing: the room's Custom rules.
+    pub(super) fn coop_set_challenge(&mut self,rules:rrbtd6_coop::Challenge){
+        if let Some(c)=self.coop.as_mut(){c.challenge=Some(rules);c.changed=true;}
+    }
     pub(super) fn bind_coop(&mut self,session:&super::coop_session::Session){if let Some(coop)=&mut self.coop{coop.bind_session(&mut self.node,session);}}
     pub(super) fn join_text(&self)->Option<&str>{self.join_code.as_ref().map(|c|c.text.as_str())}
     pub(super) fn take_join_submit(&mut self)->bool{self.join_code.as_mut().is_some_and(|c|std::mem::take(&mut c.submit))}

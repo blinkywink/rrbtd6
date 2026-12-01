@@ -1407,6 +1407,12 @@ impl Hud {
                             Some(crate::coop_mods_popup::Choice::Leave)=>{fe.net.leave();self.coop_mods.reset();next=Some(Screen::Menu(MenuPage::Social));},
                             None=>{},
                         }
+                        // The Custom rules editor: opened by the lobby, its result back into it.
+                        if let Some(rules)=self.challenge_done.take(){menu.coop_set_challenge(rules);}
+                        if let Some((view,rules,difficulty,mode))=menu.coop_edit_request(){
+                            let towers=self.challenge_towers.clone();
+                            self.challenge_editor.open(rules,view,&difficulty,&mode,towers);
+                        }
                         if menu.coop_changed(){if let Some((entry,_))=fe.list.get(fe.map){fe.net.send(rrbtd6_coop::Command::Settings(menu.coop_settings(entry.id.clone())));}}
                         menu.bind_coop(&fe.net);
                     }
@@ -2315,6 +2321,7 @@ impl Hud {
         // MainMenu.CheckRankUp: a rank owed shows its Level Up on the home screen, one per visit.
         self.menus.level_up.home(fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() && !self.rejoin.is_open());
         self.menus.level_up.draw(full, &mut ctx);
+        if let Some(crate::challenge_editor::Closed::Done(rules)) = self.challenge_editor.draw(full, &mut ctx) { self.challenge_done = Some(rules); }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
@@ -2326,7 +2333,7 @@ impl Hud {
             }
         }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open());
+        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open()||self.challenge_editor.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {

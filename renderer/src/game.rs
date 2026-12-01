@@ -4431,6 +4431,8 @@ pub struct Hook {
     pub add: f64,
     /// MoabTakedownModel.increaseMoabBloonWorth.
     pub increase: bool,
+    /// Made in the towers' phase (a grapple's shot): its first Process is next frame.
+    pub fresh: bool,
     /// Its CreateEffectOnContactModel effect (prefab, scale; display only: HookHit).
     pub fx: Option<(String, f32)>,
 }
@@ -21995,7 +21997,7 @@ impl Game {
             let (sa, ca) = crt_sin_cos(DEG2RAD * -tr);
             let (ox, oy) = (ca * ex - sa * ey, ca * ey + sa * ex);
             let from = [pos[0] + ox, pos[1] + -(oy - ez / TAN60)];
-            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, increase: td.increase, fx: td.hit_fx.clone() });
+            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, increase: td.increase, fresh: false, fx: td.hit_fx.clone() });
             let (slot, now) = (self.towers[t].weapons.len(), self.round_clock);
             if self.towers[t].takedown_throws.last() != Some(&(slot, now)) {
                 self.towers[t].takedown_throws.push((slot, now));
@@ -22308,6 +22310,11 @@ impl Game {
     fn hooks_step(&mut self) {
         let mut k = 0;
         while k < self.hooks.len() {
+            // (A grapple's hook made this frame, in its tower's Process: its own Process is next frame.)
+            if std::mem::take(&mut self.hooks[k].fresh) {
+                k += 1;
+                continue;
+            }
             let h = self.hooks[k].clone();
             if h.back {
                 let (dx, dy) = (h.start[0] - h.pos[0], h.start[1] - h.pos[1]);
@@ -24293,7 +24300,7 @@ impl Game {
                     if attack.prio_moab && attack.targets.is_empty() && !d.tags.iter().any(|t| t == "Moabs") {
                         continue;
                     }
-                    if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) {
+                    if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id)) {
                         continue;
                     }
                     // (FilterParentTowerRange: Etienne's drones.)
@@ -24526,7 +24533,7 @@ impl Game {
                         if (b.camo(d) && !camo) || (attack.only_camo && !b.camo(d)) || (no_moab && d.tags.iter().any(|t| t == "Moabs")) {
                             continue;
                         }
-                        if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) {
+                        if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || (!buff.unfilter && attack.exclude_tags.iter().any(|t| d.tags.contains(t))) || (attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id)) {
                             continue;
                         }
                         if attack.parent_range && !self.parent_sees(t, b) {
@@ -26989,6 +26996,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                             pr.frames_left = pr.frames_left.dmax(pr.wait + 2.0);
                                         }
                                     }
+                                }
+                            }
+                            // HYPOTHESIS P-GRAPPLEHOOK: a grapple's shot (GrappleEmission.Emit @0x180c41090) is a MOAB
+                            // Takedown hook from the weapon's eject point, as the x-4-x ability's (recording
+                            // mk_up/bucc_paragon_mk rt 181: Grapple1 hooks MOAB 501, gone at 185, 381 cash).
+                            // RRBTD6_NO_GRAPPLEHOOK.
+                            if let Some(g) = attack.grapple.as_ref().filter(|_| !env_flag!("RRBTD6_NO_GRAPPLEHOOK")) {
+                                self.projectiles.truncate(start);
+                                if target_id != 0 {
+                                    let owner_id = self.towers[t].id;
+                                    self.hooks.push(Hook { owner: owner_id, target: target_id, pos: from, z: ez, start: from, back: false, mult: g.mult, add: g.add, increase: g.increase, fresh: !env_flag!("RRBTD6_NO_GRAPPLEFRESH"), fx: g.hit_fx.clone() });
                                 }
                             }
                             // (Once per SpawnDart: Weapon.SpawnDart @0x180c51420 runs the behaviours'
@@ -29900,6 +29918,10 @@ impl Game {
             return None;
         }
         if !attack.require_tags.iter().all(|t| d.tags.contains(t)) || attack.exclude_tags.iter().any(|t| d.tags.contains(t)) {
+            return None;
+        }
+        // (TargetGrapplable.FilterBloon (VERIFIED-DECOMP @0x180de4010): not a bloon already grappled.)
+        if attack.grapple.is_some() && !env_flag!("RRBTD6_NO_GRAPPLEHOOK") && self.hooks.iter().any(|h| h.target == b.id) {
             return None;
         }
         if let Some(t) = self.towers.iter().position(|w| w.pos == pos) {

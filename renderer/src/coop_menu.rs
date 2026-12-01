@@ -33,7 +33,9 @@ pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
 pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,
     /// Game type Custom: the rules (None: Standard).
-    pub(super) challenge:Option<rrbtd6_coop::Challenge>,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+    pub(super) challenge:Option<rrbtd6_coop::Challenge>,
+    /// The Custom rules to show: Some(view only) (frontend opens the editor).
+    pub(super) edit_request:Option<bool>,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
@@ -71,7 +73,7 @@ impl Lobby{
         }
         node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
         node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         lobby.refresh(node);lobby
     }
@@ -79,9 +81,16 @@ impl Lobby{
         if which==0{DIFFICULTIES.iter().map(|s|s.to_string()).collect()}
         else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
         else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
-        else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned()).collect()}
+        // (A Custom match takes no mod game mode: those are Standard's.)
+        else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned().filter(|_|self.challenge.is_none())).collect()}
     }
     fn refresh(&mut self,node:&mut Node){
+        // The game type: Standard, or Custom (the host's Challenge Editor rules, shown to all by
+        // the Rules button).
+        let custom=self.challenge.is_some();
+        node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"),if custom{"Custom"}else{"Standard"});
+        node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),self.editable);
+        node.set_active(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules"),custom);
         // CHIMPS never has Powers: no Powers row there.
         let chimps=self.chimps();
         node.set_active(&format!("{SETTINGS}/PowersLbl"),!chimps);
@@ -148,6 +157,8 @@ impl Lobby{
     /// CHIMPS picked (Hard's last built-in mode).
     fn chimps(&self)->bool{self.difficulty==2&&self.mode==MODES[2].len()-1}
     pub fn take_changed(&mut self)->bool{std::mem::take(&mut self.changed)}
+    pub(super) fn difficulty_name(&self)->String{DIFFICULTIES[self.difficulty].to_owned()}
+    pub(super) fn mode_label(&self)->String{self.choices(1).get(self.mode).cloned().unwrap_or_default()}
     pub fn bind_session(&mut self,node:&mut Node,session:&super::coop_session::Session){
         if self.net_revision!=session.revision{
             self.net_revision=session.revision;self.editable=!session.active()||session.host;
@@ -225,7 +236,16 @@ impl Lobby{
                 2=>self.powers=i,_=>self.knowledge=i}self.changed=true;}
             self.open=None;self.refresh(node);return;
         }
+        if self.challenge.is_some()&&hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules")){self.edit_request=Some(!self.editable);return;}
         if !self.editable{return;}
+        // Game type: Standard <-> Custom (Custom opens the editor; a mod's mode is Standard's).
+        if hit(node,&format!("{BASE}/BgPanel/CoopGameTypeBg")){
+            if self.challenge.take().is_none(){
+                if self.mode>=MODES[self.difficulty].len(){self.mode=0;}
+                self.challenge=Some(rrbtd6_coop::Challenge::default());self.edit_request=Some(false);
+            }
+            self.changed=true;self.refresh(node);return;
+        }
         for (i,name) in DROPS.iter().enumerate(){if (i!=2||!self.chimps())&&hit(node,&format!("{SETTINGS}/{name}")){self.open=Some(i);self.refresh(node);return;}}
         for (name,delta) in [("LeftBtn",DIVISIONS.len()-1),("RightBtn",1)]{
             if hit(node,&format!("{BASE}/BgPanel/MapGroup/CoopDivision/{name}")){self.division=(self.division+delta)%DIVISIONS.len();self.changed=true;self.refresh(node);return;}

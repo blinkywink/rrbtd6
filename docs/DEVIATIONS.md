@@ -500,6 +500,14 @@ claimed from the single final capture (concurrent asset work affects timings).
   Farmer & Tech Bot only (Banana Farmer, Banana Farmer Pro, Tech Bot, Tech Bot Prime). CHIMPS has
   no Powers row: none, as in the game. A co-op match is apart from the profiles: the Powers it
   allows are infinite and none is taken from anyone's own.
+- A co-op host picks the room's game type: Standard (the difficulty and mode) or Custom, whose
+  rules are made in the game's own Challenge Editor (start cash, lives, max lives, start and end
+  round, least cash / least tiers, the seven sliders, the modifiers, the towers available with
+  their counts and path limits, max towers; the map, difficulty and mode stay the lobby's). They
+  apply as the game applies a challenge (game/challenge.rs). Every player sees them from the
+  lobby's Rules button (the editor, view only). A mod's own game mode is Standard's: Custom hides
+  them. Room mods apply on top of the Custom rules. In the editor, shift-click an included tower
+  for its path limits.
 - A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
   for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
   plays each player's own learned items.)

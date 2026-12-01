@@ -1168,6 +1168,9 @@ pub struct Necro {
 
 #[derive(Deserialize, Clone)]
 pub struct Attack {
+    /// The Navarch's grapples (TargetGrapplableModel + a MoabTakedownModel shot): its shot is a hook.
+    #[serde(default)]
+    pub grapple: Option<Takedown>,
     /// A Corvus spell's attack: paused unless the spell is cast.
     #[serde(default)]
     pub spell: bool,
