@@ -1274,6 +1274,18 @@ TOWERS.md has the longer per-tower notes.
   TRIED (reverted): last_search = now - 1 when the bloon is lost (any reason, or only off the map):
   breaks most Corvus recordings, so the clock itself is right.
 
+### OPEN Psi DestructiveResonance pierce (2026-12-01): map_patspond_psi rt 2257, map_polyphemus_psi rt 2663
+- The only differences left in both (bloons, positions and weapons match): a DestructiveResonance projectile's pierce
+  (patspond: 2345 at (-154.42, -4.42), game 8, clone 7; polyphemus: 1928 at (-108.90, 6.41), game 1, clone 2).
+- The recording logs HP / H lines even for collisions that do nothing: hits on a bloon already in the projectile's
+  hit list, or on a child that inherited it (distribute; patspond 2256: 2345 "hits" Pink 2360, split off White 2337 by
+  2345's own pop at 2255, and it stays Pink with pierce unchanged), and every hit in a projectile's expiring frame
+  (2327 at 2256, 2345 / 2352 at 2257: no damage, no pierce). Only hits whose HB line shows a change cost pierce.
+- polyphemus rt 2661: 1892 hits Red 1356 (HP field 1) with no pop and no pierce, then pops it at 2662 as HP field 0.
+  The HP / H third field (0 / 1) isn't decoded yet (0 = the projectile's PT target?).
+- Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
+  2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
+
 ### OPEN corvus_l10_r40 (pending/hero_new, 2026-11-28): first diff rt 2162
 - The Spirit-Tower's MainProjectile (game 573, pierce 6, ClearHitBloons 1 s, CollisionChecker) hits
   695 / 794 / 659 / 719 / 811 at rt 2161 (frame 2178) in the game; the clone's hits come at rt 2162. The
