@@ -160,7 +160,7 @@ impl NamedUi {
                 edit.text.push(c);
             }
         }
-        if is_key_pressed(KeyCode::Backspace) {
+        if crate::text_input::backspace_repeat() {
             edit.text.pop();
         }
         let caret = if (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };

@@ -62,6 +62,7 @@ mod temple_popup;
 mod support_popup;
 mod welcome_popup;
 mod level_up;
+mod text_input;
 mod insta;
 mod insta_collection;
 mod challenge_editor;

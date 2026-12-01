@@ -307,7 +307,7 @@ impl Hud {
                 if edit.text.len()<VALUE_LIMIT&&(c!='-'||edit.text.is_empty()){edit.text.push(c);}
             }
         }
-        if is_key_pressed(KeyCode::Backspace){if edit.replace{edit.text.clear();edit.replace=false;}else{edit.text.pop();}}
+        if crate::text_input::backspace_repeat(){if edit.replace{edit.text.clear();edit.replace=false;}else{edit.text.pop();}}
         let (kind,opened)=(edit.kind,edit.opened);
         let caret=if !edit.replace&&(get_time()*2.0) as i64%2==0{"|"}else{""};
         let field=format!("{}{caret}",edit.text);
@@ -396,7 +396,7 @@ impl Hud {
                     text.push(c);
                 }
             }
-            if is_key_pressed(KeyCode::Backspace) {
+            if crate::text_input::backspace_repeat() {
                 text.pop();
             }
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) || is_key_pressed(KeyCode::Escape) {
