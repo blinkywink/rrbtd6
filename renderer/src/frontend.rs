@@ -187,7 +187,8 @@ const ADV_SECTIONS: [&str;3] = ["Default","Graphics","UI"];
 
 fn advanced_row_section(name:&str)->usize{
     match name.strip_prefix("Ours").and_then(|v|v.parse::<usize>().ok()){
-        Some(1..=6 | 11)=>1,
+        // (FPS Limit .. Full Resolution Textures, Fullscreen, Window Size, Limit FPS In Background.)
+        Some(1..=6 | 11 | 14 | 15)=>1,
         Some(_)=>2,
         None=>0,
     }
@@ -1444,7 +1445,7 @@ impl Hud {
                             }
                         }
                         let rewards="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/Rewards";
-                        let reward=fe.lobby_reward.as_ref().and_then(|(_,r)|*r);
+                        let reward=fe.lobby_reward.as_ref().and_then(|(_,r)|*r).or(coop_menu::preview().then_some(150));
                         m.set_active(rewards,reward.is_some());
                         if let Some(reward)=reward{m.set_text(&format!("{rewards}/LootPanel/BaseLootItem (1)/Description"),&reward.to_string());}
                         if let Some((entry,_))=fe.list.get(fe.map){
@@ -2110,7 +2111,9 @@ impl Hud {
                     // the scrollbar's handle following.
                     let limit = scroll_limit(m, ACC_VIEW, ACC_CONTENT, s);
                     let (_, wheel) = mouse_wheel();
-                    fe.adv_scroll = (fe.adv_scroll - wheel.signum() * 150.0 * (wheel != 0.0) as i32 as f32).clamp(0.0, limit);
+                    // (Screenshots: RRBTD6_ADVANCED_SCROLL=<units> scrolls the rows down.)
+                    let test_scroll = std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_ADVANCED_SCROLL").ok()).and_then(|v| v.parse::<f32>().ok());
+                    fe.adv_scroll = test_scroll.unwrap_or(fe.adv_scroll - wheel.signum() * 150.0 * (wheel != 0.0) as i32 as f32).clamp(0.0, limit);
                     if let Some(cn) = m.find_mut(ACC_CONTENT) {
                         cn.rt.pos.y = fe.adv_scroll;
                     }
@@ -2235,12 +2238,16 @@ impl Hud {
             // MainMenuUI CommonPanel shows Monkey Money (showMonkeyMoney 1) and nothing else.)
             let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false};
             let panel=n.common_panel().cloned().or_else(||(fe.screen==Screen::Main).then_some(main_panel));
+            let editing=self.challenge_editor.is_open();
             if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
-                // The balance is Monkey Money, also where the game shows knowledge points (spent
-                // in the Knowledge screen itself). No buying more with real money (DEVIATIONS.md).
-                for (path,on) in [("CashInfo",panel.money||panel.knowledge),("CashInfo/MoreBtn",false),
-                    ("Knowledge",false),("Knowledge/MorePointsBtn",false),
-                    ("Back",panel.back),("ChangeHeroButton",panel.change_hero),("Friends",false),
+                // CommonForegroundScreen: Monkey Money (showMonkeyMoney) and, under it, the Monkey
+                // Knowledge points (showKnowledge: the Knowledge screens). No buying more with real
+                // money (DEVIATIONS.md).
+                for (path,on) in [("CashInfo",panel.money),("CashInfo/MoreBtn",false),
+                    ("Knowledge",panel.knowledge),("Knowledge/MorePointsBtn",false),
+                    // (The Custom rules editor covers the lobby: its own Done / Reset, no lobby Back
+                    // or Change Hero over it.)
+                    ("Back",panel.back&&!editing),("ChangeHeroButton",panel.change_hero&&!editing),("Friends",false),
                     ("ExtraSettings",panel.extras),("PerksButton",false),("Heading",!panel.heading.is_empty())] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }

@@ -2,14 +2,27 @@
 use crate::uitree::Node;
 use macroquad::prelude::*;
 pub(super) const BASE:&str="Canvas/CoopLobbyScreen";
+const PANEL:&str="Canvas/CoopLobbyScreen/BgPanel";
 const SETTINGS:&str="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI";
-const DROPS:[&str;4]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown"];
+/// The game type banner (Standard / Custom): a dropdown like the rows', DROPS index 4.
+const GAME_TYPE:&str="Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg";
+const DROPS:[&str;5]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown","CoopGameTypeDropdown"];
+/// Each row's label (DROPS order).
+const LABELS:[&str;4]=["DiffLbl","GameModeLbl","PowersLbl","KnowledgeLbl"];
+/// The game type list: Standard (the difficulty and mode) or Custom (the host's own rules).
+const GAME_TYPES:[&str;2]=["Standard","Custom Rules"];
 /// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
 const KNOWLEDGE:[&str;2]=["All Knowledge","No Knowledge"];
 /// The Powers dropdown (not in BTD6; DEVIATIONS.md): rrbtd6_coop::POWERS_* order.
 const POWERS:[&str;3]=["All Powers","No Powers","Farmer & Tech Bot only"];
-/// CoopLobbyScreen's rows are this far apart (DiffDropdown -286.75, GameModeDropdown -452.75).
-const ROW:f32=166.0;
+/// The four settings rows (not BTD6's two, 166 apart from -286.75; DEVIATIONS.md): the first
+/// row's y below the panel top and the step, so all four fit above the code / rewards strip.
+const ROW_TOP:f32=-262.0;
+const ROW:f32=140.0;
+/// The panel grows this much at the bottom for the four rows; the lobby code and rewards (and
+/// their insert) move down by STRIP, the player slots by GROW.
+const GROW:f32=210.0;
+const STRIP:f32=225.0;
 /// English.xml WaitingForPlayer.
 const WAITING_FOR_PLAYER:&str="Waiting for player...";
 const DIVISIONS:[&str;7]=["Horizontal","Vertical","DiagonalLR","DiagonalRL","FreeForAll","RadioActive","Stairs"];
@@ -42,7 +55,14 @@ pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,po
     /// through its launcher, which installs the update.
     update_offer:bool,
     /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
-    template_h:[Option<f32>;4]}
+    template_h:[Option<f32>;5]}
+/// The dropdown's node (DROPS index).
+fn drop_path(which:usize)->String{if which==4{format!("{GAME_TYPE}/{}",DROPS[4])}else{format!("{SETTINGS}/{}",DROPS[which])}}
+/// Autotest only: an env hook's value.
+fn autotest_env(name:&str)->Option<String>{std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var(name).ok())}
+/// RRBTD6_COOP_PREVIEW=1 (autotest): the lobby as a host sees it, with a lobby code and rewards,
+/// without a room (layout screenshots).
+pub(crate) fn preview()->bool{autotest_env("RRBTD6_COOP_PREVIEW").is_some()}
 /// A co-op refusal for a different RustTD6 / BTD6 version (coop transport's Hello check).
 fn version_mismatch(status:&str)->bool{status.contains("extracted data differ")}
 /// Start the launcher (it checks for and installs updates, then starts the game again) and quit.
@@ -64,25 +84,64 @@ impl Lobby{
         node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),false);
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
-        // The host's Powers rule: a third row like Game Mode's (label and dropdown), below it.
+        Self::layout(node);
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,mods_request:false,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;5]};
+        lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
+        // Autotest: RRBTD6_COOP_CUSTOM=1 starts on Custom; RRBTD6_CHALLENGE_EDITOR=1 also opens
+        // the rules editor (screenshots).
+        if autotest_env("RRBTD6_COOP_CUSTOM").is_some()||autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.challenge=Some(rrbtd6_coop::Challenge::default());}
+        if autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.edit_request=Some(false);}
+        lobby.refresh(node);lobby
+    }
+    /// The settings rows: BTD6's Difficulty and Game Mode plus Powers and Knowledge (cloned from
+    /// Game Mode's), four evenly spaced rows; the panel grows at the bottom for them, with the
+    /// lobby code and rewards below the rows and the player slots below the panel.
+    fn layout(node:&mut Node){
         if let Some(panel)=node.find_mut(SETTINGS){
-            for (from,to,rows) in [("GameModeLbl","PowersLbl",1.0),("GameModeDropdown","PowersDropdown",1.0),("GameModeLbl","KnowledgeLbl",2.0),("GameModeDropdown","KnowledgeDropdown",2.0)]{
+            for (from,to) in [("GameModeLbl","PowersLbl"),("GameModeDropdown","PowersDropdown"),("GameModeLbl","KnowledgeLbl"),("GameModeDropdown","KnowledgeDropdown")]{
+                if panel.children.iter().any(|n|n.name==to){continue;}
                 let Some(mut row)=panel.children.iter().find(|n|n.name==from).cloned() else{continue};
-                row.name=to.into();row.rt.pos.y-=ROW*rows;
-                // (The list opens below the row, sized to its three choices.)
-                panel.children.push(row);
+                row.name=to.into();panel.children.push(row);
+            }
+            for (i,(label,drop)) in LABELS.iter().zip(DROPS).enumerate(){
+                for name in [*label,drop]{
+                    if let Some(n)=panel.children.iter_mut().find(|n|n.name==name){n.rt.pos.y=ROW_TOP-ROW*i as f32;}
+                }
+            }
+            if let Some(n)=panel.children.iter_mut().find(|n|n.name=="Bg"){n.rt.size.y+=GROW;n.rt.pos.y-=GROW*0.5;}
+            for name in ["InsertBg","Rewards"]{
+                if let Some(n)=panel.children.iter_mut().find(|n|n.name==name){n.rt.pos.y-=STRIP;}
             }
         }
+        if let Some(n)=node.find_mut(&format!("{PANEL}/Code")){n.rt.pos.y-=STRIP;}
+        // (LobbyPanelOpen2 animates the slots' anchored y: they move down by their layout's top
+        // padding, in its 0.9 scale.)
+        if let Some(n)=node.find_mut(&format!("{BASE}/CoopPlayerInfo")){
+            if let Some(crate::uitree::Layout::Line{pad,..})=&mut n.layout{pad[2]+=GROW/0.9;}
+        }
+        // The code clears the eye toggle at its left.
+        if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=60.0;n.rt.size.x-=120.0;}
         node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
         node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,mods_request:false,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
-        lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
-        lobby.refresh(node);lobby
+        // The settings panel's background, banner and code insert are drawn first (they were
+        // StandardMatchUI's: the same rects, as it stretches over BgPanel), so the rows' lists
+        // (StandardMatchUI, drawn after the map, code and buttons) open over everything.
+        if let Some(bg)=node.find_mut(PANEL){
+            let mut moved=Vec::new();
+            if let Some(settings)=bg.children.iter_mut().find(|n|n.name=="StandardMatchUI"){
+                for name in ["Bg","Banner","InsertBg"]{
+                    if let Some(i)=settings.children.iter().position(|n|n.name==name){let mut n=settings.children.remove(i);n.name=format!("Settings{name}");moved.push(n);}
+                }
+            }
+            for (i,n) in moved.into_iter().enumerate(){bg.children.insert(i,n);}
+            if let Some(i)=bg.children.iter().position(|n|n.name=="StandardMatchUI"){let n=bg.children.remove(i);bg.children.push(n);}
+        }
     }
     fn choices(&self,which:usize)->Vec<String>{
         if which==0{DIFFICULTIES.iter().map(|s|s.to_string()).collect()}
         else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
         else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
+        else if which==4{GAME_TYPES.iter().map(|s|s.to_string()).collect()}
         // (A Custom match takes no mod game mode: those are Standard's.)
         else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned().filter(|_|self.challenge.is_none())).collect()}
     }
@@ -90,9 +149,12 @@ impl Lobby{
         // The game type: Standard, or Custom (the host's Challenge Editor rules, shown to all by
         // the Rules button).
         let custom=self.challenge.is_some();
-        node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"),if custom{"Custom"}else{"Standard"});
-        node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),self.editable);
+        node.set_text(&format!("{GAME_TYPE}/Text"),if custom{"Custom Rules"}else{"Standard"});
+        node.set_interactable(&format!("{GAME_TYPE}/{}",DROPS[4]),self.editable);
+        node.set_active(&format!("{GAME_TYPE}/{}/Arrow",DROPS[4]),self.editable);
+        // The Rules button: the host edits the rules, everyone else reads them.
         node.set_active(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules"),custom);
+        node.set_text(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules/RulesButton/Text"),if self.editable{"Edit Rules"}else{"Rules"});
         // The host's Mods button (the boss button's place; no bosses here): the room's mods,
         // off until picked, changeable until the match starts.
         let mods=format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton");
@@ -105,9 +167,9 @@ impl Lobby{
         node.set_active(&format!("{SETTINGS}/PowersDropdown"),!chimps);
         if chimps&&self.open==Some(2){self.open=None;}
         for which in 0..DROPS.len(){
-            let path=format!("{SETTINGS}/{}",DROPS[which]);let choices=self.choices(which);
-            let selected=[self.difficulty,self.mode,self.powers,self.knowledge][which];
-            node.set_text(&format!("{path}/Text"),&choices[selected]);
+            let path=drop_path(which);let choices=self.choices(which);
+            let selected=[self.difficulty,self.mode,self.powers,self.knowledge,custom as usize][which];
+            if which<4{node.set_text(&format!("{path}/Text"),&choices[selected]);}
             let content=format!("{path}/Template/Viewport/Content");
             let template=node.find(&content).and_then(|n|n.children.first()).cloned();
             if let (Some(template),Some(group))=(template,node.find_mut(&content)){
@@ -129,11 +191,20 @@ impl Lobby{
         }
         // Unity puts an open TMP dropdown on an override-sorting canvas. Within this
         // absolute-positioned panel, drawing that dropdown last preserves the same overlap.
-        if let Some(which)=self.open {
+        if let Some(which)=self.open.filter(|&w|w<4) {
             if let Some(panel)=node.find_mut(SETTINGS){
                 if let Some(i)=panel.children.iter().position(|n|n.name==DROPS[which]){
                     let dropdown=panel.children.remove(i);panel.children.push(dropdown);
                 }
+            }
+        }
+        // The game type banner sits under the map's name (drawn after it), except while its list
+        // is open: then over everything.
+        if let Some(panel)=node.find_mut(PANEL){
+            if let Some(i)=panel.children.iter().position(|n|n.name=="CoopGameTypeBg"){
+                let banner=panel.children.remove(i);
+                let at=if self.open==Some(4){panel.children.len()}else{panel.children.iter().position(|n|n.name=="MapGroup").unwrap_or(panel.children.len())};
+                panel.children.insert(at,banner);
             }
         }
         let divisions=format!("{BASE}/BgPanel/MapGroup/MapInfoPane/MapMask/CoopMapDivisions");
@@ -183,12 +254,14 @@ impl Lobby{
         let status=if self.update_offer{"You and the host are on different versions. Click here to update RustTD6 (it restarts)."}
             else if starting{"Game starting soon ..."}else{session.status.as_str()};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),status);
-        node.set_active(&format!("{BASE}/BgPanel/Code"),session.invite.is_some()||session.room_code.is_some());
+        let preview=preview();
+        node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
         // The short code when the room code service listed the room (its button copies the room's
         // link), else the long invite.
         let shown=match (&session.room_code,&session.invite){
             (Some(code),_)=>Some((rrbtd6_coop::codes::display(code),"Copy Link")),
             (None,Some(code))=>Some((if code.len()>25{format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()},"Copy Invite")),
+            _ if preview=>Some(("ABCD-1234".to_owned(),"Copy Link")),
             _=>None,
         };
         if let Some((preview,_))=shown{
@@ -228,34 +301,35 @@ impl Lobby{
     pub fn dismiss(&mut self,node:&mut Node)->bool{
         if self.open.take().is_none(){return false;}self.refresh(node);true
     }
-    pub fn modal_path(&self)->Option<String>{self.open.map(|i|format!("{SETTINGS}/{}/Template",DROPS[i]))}
+    pub fn modal_path(&self)->Option<String>{self.open.map(|i|format!("{}/Template",drop_path(i)))}
     /// Receives a release after the shared scroll controller ruled out a drag.
     pub fn click(&mut self,node:&mut Node,pointer:Vec2){
         let hit=|n:&Node,p:&str|n.rect(p).is_some_and(|r|r.contains(pointer));
         if self.update_offer&&hit(node,&format!("{BASE}/LoadingObject")){update_through_launcher();return;}
         if let Some(which)=self.open{
-            let path=format!("{SETTINGS}/{}/Template/Viewport/Content",DROPS[which]);
+            let path=format!("{}/Template/Viewport/Content",drop_path(which));
             let choice=(0..self.choices(which).len()).find(|i|hit(node,&format!("{path}/Option{i}")));
             if let Some(i)=choice{match which{
                 0=>{self.difficulty=i;self.mode=0;},
                 // (Picking CHIMPS turns Monkey Knowledge off, as the mode has it; the host may
                 // turn it back on.)
                 1=>{self.mode=i;if self.chimps(){self.knowledge=rrbtd6_coop::KNOWLEDGE_OFF as usize;}},
-                2=>self.powers=i,_=>self.knowledge=i}self.changed=true;}
+                2=>self.powers=i,3=>self.knowledge=i,
+                // Game type: Standard, or Custom (opens the rules editor; a mod's mode is
+                // Standard's).
+                _=>if i==0{self.challenge=None;}else{
+                    if self.mode>=MODES[self.difficulty].len(){self.mode=0;}
+                    if self.challenge.is_none(){self.challenge=Some(rrbtd6_coop::Challenge::default());}
+                    self.edit_request=Some(false);
+                }}self.changed=true;}
             self.open=None;self.refresh(node);return;
         }
         if self.challenge.is_some()&&hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules")){self.edit_request=Some(!self.editable);return;}
         if !self.editable{return;}
         if hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton")){self.mods_request=true;return;}
-        // Game type: Standard <-> Custom (Custom opens the editor; a mod's mode is Standard's).
-        if hit(node,&format!("{BASE}/BgPanel/CoopGameTypeBg")){
-            if self.challenge.take().is_none(){
-                if self.mode>=MODES[self.difficulty].len(){self.mode=0;}
-                self.challenge=Some(rrbtd6_coop::Challenge::default());self.edit_request=Some(false);
-            }
-            self.changed=true;self.refresh(node);return;
-        }
-        for (i,name) in DROPS.iter().enumerate(){if (i!=2||!self.chimps())&&hit(node,&format!("{SETTINGS}/{name}")){self.open=Some(i);self.refresh(node);return;}}
+        // The game type banner opens its list (Standard / Custom Rules).
+        if hit(node,GAME_TYPE){self.open=Some(4);self.refresh(node);return;}
+        for i in 0..4{if (i!=2||!self.chimps())&&hit(node,&drop_path(i)){self.open=Some(i);self.refresh(node);return;}}
         for (name,delta) in [("LeftBtn",DIVISIONS.len()-1),("RightBtn",1)]{
             if hit(node,&format!("{BASE}/BgPanel/MapGroup/CoopDivision/{name}")){self.division=(self.division+delta)%DIVISIONS.len();self.changed=true;self.refresh(node);return;}
         }

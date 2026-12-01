@@ -45,6 +45,14 @@ places the clone is meant to differ, by the owner's request.
   They cannot be resumed or overwritten yet; the imported snapshot is retained.
 - **Skip Startup Screen** (off by default) — go straight to the main menu instead of the Ninja
   Kiwi splash, loading screen and title screen.
+- **Window Size** (Graphics, 2026-11-30): Default (the window as it is) or a 16:9 preset (1280 x 720,
+  1600 x 900, 1920 x 1080, 2560 x 1440, 3840 x 2160) up to the monitor's resolution, plus the
+  monitor's own size. Applied when chosen and at start, to a windowed window. The game picks its
+  resolution from the platform's own screen settings instead.
+- **Limit FPS In Background** (on by default, 2026-11-30): at most 30 FPS while another window is
+  in front; off, an unfocused window keeps the FPS Limit (a minimized one is always capped).
+- No **Game Hints** toggle on the pause screen (2026-11-30): RustTD6 has no game hints (the
+  round hints and first-time tips), so the switch is hidden; nothing is stored for it.
 - Planned settings (added once the screens they skip exist):
   - **Always Use Cloud Save** — skip the "use your local save or your cloud save?" question
     after pressing Play on the startup screen, and always load the newest cloud save.
@@ -525,6 +533,8 @@ claimed from the single final capture (concurrent asset work affects timings).
 - The client comes with a **RustTD6 Utility** mod (Mods screen) whose switches, all off by default,
   give all Monkey Knowledge (learned or not), infinite Monkey Money, infinite Powers, unlimited
   Knowledge points, free Continues, and infinite cash or lives in single-player games (never in co-op or official events).
+  With unlimited Knowledge points the Knowledge screens' points counter (under Monkey Money, top
+  right) shows ∞.
 - Learned Monkey Knowledge can be switched off one item at a time (the Knowledge panel's tick;
   it shows struck through and isn't played with) and back on. With RustTD6 Utility's All Monkey
   Knowledge on, the Knowledge screen shows every item as learned; switching it off shows what was
@@ -534,18 +544,28 @@ claimed from the single final capture (concurrent asset work affects timings).
   ranks whose reward is one, as in the game. Bought Powers are used from the in-game Powers menu, and learned
   Knowledge applies in single-player games (not CHIMPS), as in the game. Towers and upgrades are all
   unlocked; Monkey Knowledge is learned item by item.
+- The co-op lobby's settings panel has four evenly spaced rows (Difficulty, Game Mode, Powers,
+  Knowledge) instead of the game's two; the panel is taller, with the lobby code and Rewards in a
+  strip under the rows and the player slots moved down to match.
 - A co-op host picks the room's Powers (lobby, under Game Mode): All Powers, No Powers, or
   Farmer & Tech Bot only (Banana Farmer, Banana Farmer Pro, Tech Bot, Tech Bot Prime). CHIMPS has
   no Powers row: none, as in the game. A co-op match is apart from the profiles: the Powers it
   allows are infinite and none is taken from anyone's own.
-- A co-op host picks the room's game type: Standard (the difficulty and mode) or Custom, whose
-  rules are made in the game's own Challenge Editor (start cash, lives, max lives, start and end
-  round, least cash / least tiers, the seven sliders, the modifiers, the towers available with
-  their counts and path limits, max towers; the map, difficulty and mode stay the lobby's). They
-  apply as the game applies a challenge (game/challenge.rs). Every player sees them from the
-  lobby's Rules button (the editor, view only). A mod's own game mode is Standard's: Custom hides
-  them. Room mods apply on top of the Custom rules. In the editor, shift-click an included tower
-  for its path limits.
+- A co-op host picks the room's game type from the lobby banner's list: Standard (the difficulty
+  and mode) or Custom Rules, whose rules are made in the game's own Challenge Editor (start cash,
+  lives, max lives, start and end round, least cash / least tiers, the seven sliders, the
+  modifiers, the towers available with their counts and path limits, max towers; the map,
+  difficulty and mode stay the lobby's). They apply as the game applies a challenge
+  (game/challenge.rs). The host changes them from the lobby's Edit Rules button; every other
+  player sees them from its Rules button (the editor, view only). The editor (titled Custom
+  Rules) has no map select, name, Random or Undo; its rules are centred in the map select's place,
+  Play is Done (beside Reset), empty fields read Default, the lobby's difficulty and mode are
+  shown without dropdown arrows, the Monkeys Available strip shows the towers allowed, it scrolls
+  with the mouse wheel, and the lobby's Back / Change Hero buttons are hidden while it is open. A
+  mod's own game mode is Standard's: Custom hides them. Room mods apply on top of the Custom
+  rules. The editor's Restrict button (or shift-clicking an included tower) opens the path limits,
+  with the available towers (no heroes) listed on the left and each tier's circle labelled
+  Tier 1 to 5 (the upgrades' own icons and names aren't shown).
 - A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
   for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
   plays each player's own learned items.)

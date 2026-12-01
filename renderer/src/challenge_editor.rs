@@ -18,6 +18,17 @@ const SLIDERS: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Cont
 const MODS: &str = "Canvas/ChallengeEditor/ChallengeModifierSettings";
 const SELECT: &str = "Canvas/ChallengeEditor/TowerSelect";
 const RESTRICT: &str = "Canvas/ChallengeEditor/TowerRestrictions";
+/// The special condition's amount (beside its dropdown, in its own group).
+const SPECIAL_INPUT: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionInput";
+/// The scrolled content and the strip of available towers on the main screen.
+const CONTENT: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content";
+const VIEWPORT: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport";
+const STRIP: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/CollapsibleArea/Towers/TowerScrollRect/TowerContainer/TowerContent";
+/// An empty rules field: the game's own value (the map's, the mode's).
+const DEFAULT_TEXT: &str = "Default";
+/// The towers grid on the restrictions screen.
+const RESTRICT_GRID: &str = "Canvas/ChallengeEditor/TowerRestrictions/ScrollRect/Content/IncludedTowers";
+const MODIFIERS_HINT: &str = "Click a modifier to move it between Excluded and Included.";
 
 /// The editor's sliders: panel name and its (min, max) in percent (server editor settings).
 const SLIDER_RANGES: [(&str, u32, u32); 7] = [
@@ -31,12 +42,12 @@ const SLIDER_RANGES: [(&str, u32, u32); 7] = [
 ];
 /// The modifier toggles (ModifierSettingsButton) the clone has: node name, its label.
 const MODIFIERS: [(&str, &str); 6] = [
-    ("MKToggle", "Monkey Knowledge disabled"),
-    ("SellingToggle", "Selling disabled"),
-    ("CamoToggle", "All Bloons Camo"),
+    ("MKToggle", "No Monkey Knowledge"),
+    ("SellingToggle", "No Selling"),
+    ("CamoToggle", "All Camo"),
     ("ContinueToggle", "No Continues"),
-    ("RegenToggle", "All Bloons Regrow"),
-    ("PowersToggle", "Powers disabled"),
+    ("RegenToggle", "All Regrow"),
+    ("PowersToggle", "No Powers"),
 ];
 /// The start-rule inputs: node, character limit.
 const INPUTS: [(&str, usize); 5] = [("StartingCashInput", 7), ("StartingLivesInput", 7), ("MaxLivesInput", 7), ("StartRoundInput", 4), ("EndRoundInput", 4)];
@@ -74,6 +85,9 @@ pub struct ChallengeEditor {
     loc: std::collections::HashMap<String, String>,
     /// A guest's look at the room's rules: nothing changes, Done is Close.
     view: Option<Challenge>,
+    /// The main screen's scroll (content units down), and the towers strip's tile.
+    scroll: f32,
+    strip_tile: Option<Node>,
 }
 
 fn slider_get(c: &Challenge, i: usize) -> u32 {
@@ -126,9 +140,9 @@ impl ChallengeEditor {
         let node = crate::menus::scene(&root.join("ui/prefabs/ChallengeEditor.json")).map(|mut n| {
             // No saved challenges or map choice here: the lobby has the map.
             for p in ["TopArea/Title", "TopArea/RandomBtn", "TopArea/UndoChangesBtn", "TopArea/MapSelect",
-                      "TopArea/GameModeRules/SpecialConditionsDropdown/SpecialConditionAutoToggle",
-                      "TopArea/GameModeRules/SpecialConditionsDropdown/SpecialConditionAutoLabel",
-                      "CollapsibleArea/Towers/TowerScrollRect/AddRestrictionsButton"] {
+                      "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoToggle",
+                      "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoLabel",
+                      "TopArea/GameModeRules/DifficultyDropdown/Arrow", "TopArea/GameModeRules/GameModeDropdown/Arrow"] {
                 n.set_active(&format!("{MAIN}/{p}"), false);
             }
             for p in ["ChallengeMapSelect", "MapSelect", "TopInfo/Panel"] {
@@ -140,14 +154,25 @@ impl ChallengeEditor {
             }
             n.set_active(&format!("{ROOT}/Play"), true);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), "Done");
-            n.set_text(&format!("{ROOT}/TopInfo/Title"), "Custom Match");
-            // (The path sliders' upgrade icons aren't bound: the circles show the tiers.)
-            for k in 1..=3 {
-                n.set_active(&format!("{RESTRICT}/Paths/Path {k}/Handle Slide Area/Upgrades"), false);
+            n.set_text(&format!("{ROOT}/TopInfo/Title"), "Custom Rules");
+            // Done left of Reset, not under it (the prefab's Play sits 87 units into Reset).
+            if let Some(play) = n.find_mut(&format!("{ROOT}/Play")) {
+                play.rt.pos.x = 934.0;
             }
+            // The rules centred where the map select was (the map is the lobby's): their labels
+            // start 1220 left of the group's centre, the round inputs end 1180 right of it.
+            if let Some(rules) = n.find_mut(RULES) {
+                rules.rt.pos.x -= 635.0;
+            }
+            // The modifiers' info panel: what to do (a hovered modifier's name over it).
+            n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), "Modifiers");
+            n.set_text(&format!("{MODS}/Content/InfoPanel/Description"), MODIFIERS_HINT);
             n
         });
-        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None }
+        let mut node = node;
+        // The towers strip's tile; the strip lists the towers available (filled in bind).
+        let strip_tile = node.as_mut().and_then(|n| n.find_mut(STRIP)).and_then(|s| std::mem::take(&mut s.children).into_iter().next());
+        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile }
     }
 
     pub fn available(&self) -> bool {
@@ -162,11 +187,24 @@ impl ChallengeEditor {
     pub fn open(&mut self, rules: Challenge, view_only: bool, difficulty: &str, mode: &str, towers: Vec<(String, Option<String>, bool)>) {
         self.view = view_only.then(|| rules.clone());
         self.rules = rules;
-        self.towers = towers;
+        // (A shop entry without an icon: its MonkeyIcons sprite by id.)
+        self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| Some(format!("{id}Icon"))); (id, icon, hero) }).collect();
+        // Heroes have no upgrade paths: the restrictions open on the first tower.
+        self.restricting = self.towers.iter().position(|t| !t.2).unwrap_or(0);
         self.open = true;
         self.sub = Sub::Main;
+        // Autotest: RRBTD6_CHALLENGE_SUB=modifiers|towers|restrictions opens on that screen.
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            self.sub = match std::env::var("RRBTD6_CHALLENGE_SUB").as_deref() {
+                Ok("modifiers") => Sub::Modifiers,
+                Ok("towers") => Sub::Towers,
+                Ok("restrictions") => Sub::Restrictions,
+                _ => Sub::Main,
+            };
+        }
         self.focus = None;
         self.drag = None;
+        self.scroll = if std::env::var_os("RRBTD6_AUTOTEST").is_some() { std::env::var("RRBTD6_CHALLENGE_SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0) } else { 0.0 };
         if let Some(n) = self.node.as_mut() {
             n.set_text(&format!("{RULES}/DifficultyDropdown/Text"), difficulty);
             n.set_text(&format!("{RULES}/GameModeDropdown/Text"), mode);
@@ -208,8 +246,9 @@ impl ChallengeEditor {
             t.active = true;
             t.set_sprite("Icon", icon.as_deref());
             let max = self.rules.towers.iter().find(|x| &x.tower == id).map_or(-1, |x| x.max);
-            t.set_active("TowerCountIcon", include);
-            t.set_text("TowerCountIcon/Text", &if max < 0 { "∞".to_owned() } else { max.to_string() });
+            // (The count badge shows a limit; no badge: any number.)
+            t.set_active("TowerCountIcon", include && max >= 0);
+            t.set_text("TowerCountIcon/Text", &max.max(0).to_string());
             t.set_active("PlusBtn", include);
             t.set_active("MinusBtn", include);
             t.set_active("ExcludedIcon", !include);
@@ -228,32 +267,70 @@ impl ChallengeEditor {
         let tiles = self.node.as_ref().map(|n| (self.tiles(n, true), self.tiles(n, false))).unwrap_or_default();
         let restrict_name = self.towers.get(restricting).map(|t| self.name(&t.0)).unwrap_or_default();
         let restrict_id = self.towers.get(restricting).map(|t| t.0.clone()).unwrap_or_default();
+        // The restrictions screen's towers (no heroes): the one shown is selected.
+        let restrict_tiles: Vec<Node> = self.node.as_ref().and_then(|n| n.find(&format!("{RESTRICT}/TowerPrefab")).cloned()).map(|proto| inc.iter().filter(|&&i| !self.towers[i].2).map(|&i| {
+            let (id, icon, _) = &self.towers[i];
+            let mut t = proto.clone();
+            t.name = format!("R{i}");
+            t.active = true;
+            t.set_sprite("Icon", icon.as_deref());
+            t.set_active("Selected", i == restricting);
+            let b = rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
+            t.set_text("PathNumber", &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
+            t
+        }).collect()).unwrap_or_default();
+        // The main screen's strip: each tower available, with its count limit and paths.
+        let strip: Vec<Node> = self.strip_tile.as_ref().map(|proto| inc.iter().map(|&i| {
+            let (id, icon, _) = &self.towers[i];
+            let mut t = proto.clone();
+            t.name = format!("S{i}");
+            t.active = true;
+            t.set_sprite("Icon", icon.as_deref());
+            t.set_active("ExcludedIcon", false);
+            t.set_active("TowerCountIcon", false);
+            let b = rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
+            t.set_text("PathNumber", &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
+            t
+        }).collect()).unwrap_or_default();
         let Some(n) = self.node.as_mut() else { return };
+        if let Some(s) = n.find_mut(STRIP) {
+            s.children = strip;
+        }
         for (i, (input, _)) in INPUTS.iter().enumerate() {
             let shown = match &focus {
                 Some((f, text)) if *f == i => format!("{text}|"),
-                _ => { let v = input_get(&rules, i); if v < 0 { String::new() } else { v.to_string() } }
+                _ => { let v = input_get(&rules, i); if v < 0 { DEFAULT_TEXT.to_owned() } else { v.to_string() } }
             };
             n.set_text(&format!("{RULES}/{input}/Text Area/Text"), &shown);
         }
         n.set_text(&format!("{RULES}/SpecialConditionsDropdown/Text"), SPECIAL[rules.special as usize]);
-        n.set_active(&format!("{RULES}/SpecialConditionsDropdown/SpecialConditionInput"), rules.special != 0);
+        n.set_active(SPECIAL_INPUT, rules.special != 0);
         let special = match &focus {
             Some((5, text)) => format!("{text}|"),
             _ => if rules.special_amount < 1 { String::new() } else { rules.special_amount.to_string() },
         };
-        n.set_text(&format!("{RULES}/SpecialConditionsDropdown/SpecialConditionInput/Text Area/Text"), &special);
+        n.set_text(&format!("{SPECIAL_INPUT}/Text Area/Text"), &special);
         for (i, (panel, lo, hi)) in SLIDER_RANGES.iter().enumerate() {
             let v = slider_get(&rules, i);
             let t = (v - lo) as f32 / (hi - lo) as f32;
             let s = format!("{SLIDERS}/{panel}/Slider");
             n.set_text(&format!("{s}/Handle Slide Area/Handle/Value"), &slider_text(i, v));
+            // (Slider.UpdateVisuals: the handle spans the slide area's height at the value; the
+            // fill runs from the left to it.)
             if let Some(h) = n.find_mut(&format!("{s}/Handle Slide Area/Handle")) {
-                h.rt.amin.x = t;
-                h.rt.amax.x = t;
+                h.rt.amin = vec2(t, 0.0);
+                h.rt.amax = vec2(t, 1.0);
             }
             if let Some(f) = n.find_mut(&format!("{s}/Fill Area/Fill")) {
-                f.rt.amax.x = t;
+                f.rt.amin = vec2(0.0, 0.0);
+                f.rt.amax = vec2(t, 1.0);
+            }
+            // The default notch marks 100 % (the handle area is inset 40 on each side).
+            if let Some(notch) = n.find_mut(&format!("{s}/DefaultNotch")) {
+                let d = (100u32.clamp(*lo, *hi) - lo) as f32 / (hi - lo) as f32;
+                notch.rt.amin = vec2(d, 0.5);
+                notch.rt.amax = vec2(d, 0.5);
+                notch.rt.pos.x = 40.0 - 80.0 * d;
             }
         }
         // The towers row: how many are available, the overall max.
@@ -264,6 +341,8 @@ impl ChallengeEditor {
         // The modifiers included, by name.
         let on: Vec<&str> = MODIFIERS.iter().enumerate().filter(|(i, _)| { let mut r = rules.clone(); *modifier(&mut r, *i) }).map(|(_, m)| m.1).collect();
         n.set_text(&format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/Title"), &if on.is_empty() { "Modifiers Included: none".to_owned() } else { format!("Modifiers Included: {}", on.join(", ")) });
+        // (A sub-screen hides the main rules, not the editor's background.)
+        n.set_active(&format!("{ROOT}/Container/ScrollArea"), sub == Sub::Main);
         n.set_active(&format!("{ROOT}/ChallengeModifierSettings"), sub == Sub::Modifiers);
         n.set_active(&format!("{ROOT}/TowerSelect"), sub == Sub::Towers);
         n.set_active(&format!("{ROOT}/TowerRestrictions"), sub == Sub::Restrictions);
@@ -296,9 +375,12 @@ impl ChallengeEditor {
                 g.children = exc_tiles;
             }
             n.set_text(&format!("{base}/MaxMonkeysBanner/MaxTowersInput/Text Area/Text"),
-                &match &focus { Some((6, text)) => format!("{text}|"), _ => if rules.max_towers > 0 { rules.max_towers.to_string() } else { String::new() } });
+                &match &focus { Some((6, text)) => format!("{text}|"), _ => if rules.max_towers > 0 { rules.max_towers.to_string() } else { "No limit".to_owned() } });
         }
         if sub == Sub::Restrictions {
+            if let Some(g) = n.find_mut(RESTRICT_GRID) {
+                g.children = restrict_tiles;
+            }
             let b = rules.towers.iter().find(|x| x.tower == restrict_id).map_or([0; 3], |x| x.blocked);
             n.set_text(&format!("{RESTRICT}/Paths/PathBanner/TextContainer/MonkeyName"), &restrict_name);
             n.set_text(&format!("{RESTRICT}/Paths/PathBanner/TextContainer/PathNumber"), &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
@@ -311,6 +393,15 @@ impl ChallengeEditor {
                 }
                 if let Some(f) = n.find_mut(&format!("{s}/Fill Area/Fill")) {
                     f.rt.amax.x = t;
+                }
+                // Each tier's circle: named by tier (the upgrades' own icons and names aren't
+                // bound), struck out when blocked.
+                for u in 1..=5u8 {
+                    let c = format!("{s}/Handle Slide Area/Upgrades/Upgrade ({u})/UpgradeButton");
+                    n.set_active(&format!("{c}/UpgradeIcon"), false);
+                    n.set_active(&format!("{c}/AbilityImage"), false);
+                    n.set_active(&format!("{c}/RestrictedIcon"), u > 5 - b[k]);
+                    n.set_text(&format!("{c}/UpgradeName"), &format!("Tier {u}"));
                 }
             }
         }
@@ -340,7 +431,7 @@ impl ChallengeEditor {
                     text.push(c);
                 }
             }
-            if is_key_pressed(KeyCode::Backspace) {
+            if crate::text_input::backspace_repeat() {
                 text.pop();
             }
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
@@ -350,12 +441,37 @@ impl ChallengeEditor {
         self.bind();
         let Some(mut node) = self.node.take() else { return None };
         let n = &mut node;
+        // The main screen scrolls (ScrollArea): the wheel, within the content's height.
+        if self.sub == Sub::Main {
+            let wheel = mouse_wheel().1;
+            // (The last row, the modifiers, ends the content: Everything's own height runs on.)
+            let view = n.find(VIEWPORT).map(|v| v.screen);
+            let scale = n.find(MAIN).map_or(0.0, |e| if e.rt.size.y > 0.0 { e.unclipped_screen.h / e.rt.size.y } else { 0.0 });
+            let last = n.find(&format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay")).map(|m| m.unclipped_screen);
+            let max = match (view, last) {
+                (Some(v), Some(m)) if scale > 0.0 && m.h > 0.0 => (self.scroll + (m.bottom() + 40.0 * scale - v.bottom()) / scale).max(0.0),
+                _ => f32::MAX,
+            };
+            if wheel != 0.0 {
+                self.scroll -= wheel.signum() * 300.0;
+            }
+            self.scroll = self.scroll.clamp(0.0, max);
+            if let Some(c) = n.find_mut(CONTENT) {
+                c.rt.pos.y = self.scroll;
+            }
+        }
         crate::uitree::block_input(false);
         draw_tree(n, full, ctx);
         let (mx, my) = mouse_position();
         let at = vec2(mx, my);
         let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let click = is_mouse_button_pressed(MouseButton::Left);
+        // The modifiers' info panel names the one under the pointer.
+        if self.sub == Sub::Modifiers {
+            let slots = format!("{MODS}/Content/ScrollRect/Content");
+            let hovered = MODIFIERS.iter().find(|(m, _)| hit(n, &format!("{slots}/ExcludedSlots/{m}")) || hit(n, &format!("{slots}/IncludedSlots/{m}")));
+            n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), hovered.map_or("Modifiers", |m| m.1));
+        }
         // Sliders: drag along the bar; arrows one step; the default button 100 %.
         if self.sub == Sub::Main {
             if !is_mouse_button_down(MouseButton::Left) {
@@ -391,7 +507,7 @@ impl ChallengeEditor {
             match self.sub {
                 Sub::Main => {
                     let clicked_input = INPUTS.iter().position(|(p, _)| hit(n, &format!("{RULES}/{p}")))
-                        .or_else(|| (self.rules.special != 0 && hit(n, &format!("{RULES}/SpecialConditionsDropdown/SpecialConditionInput"))).then_some(5));
+                        .or_else(|| (self.rules.special != 0 && hit(n, SPECIAL_INPUT)).then_some(5));
                     if clicked_input != before {
                         self.commit_focus();
                     }
@@ -409,6 +525,13 @@ impl ChallengeEditor {
                         self.sub = Sub::Modifiers;
                     } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddMonkeyButton")) {
                         self.sub = Sub::Towers;
+                    } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddRestrictionsButton")) {
+                        // (On a tower still available.)
+                        let inc = self.included();
+                        if !inc.contains(&self.restricting) || self.towers.get(self.restricting).is_some_and(|t| t.2) {
+                            self.restricting = inc.iter().copied().find(|&i| !self.towers[i].2).unwrap_or(self.restricting);
+                        }
+                        self.sub = Sub::Restrictions;
                     } else if hit(n, &format!("{ROOT}/Reset/ClearBtn")) {
                         self.rules = Challenge::default();
                     } else if hit(n, &format!("{ROOT}/Play/PlayBtn")) {
@@ -451,7 +574,7 @@ impl ChallengeEditor {
                         } else if inc.contains(&i) && hit(n, &format!("{path}/MinusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max <= 1 { -1 } else { e.max - 1 };
-                        } else if inc.contains(&i) && is_key_down(KeyCode::LeftShift) {
+                        } else if inc.contains(&i) && !self.towers[i].2 && is_key_down(KeyCode::LeftShift) {
                             // (Shift-click: its path limits.)
                             self.restricting = i;
                             self.sub = Sub::Restrictions;
@@ -485,7 +608,10 @@ impl ChallengeEditor {
                             done = true;
                         }
                     }
+                    let picked = (0..self.towers.len()).find(|j| hit(n, &format!("{RESTRICT_GRID}/R{j}")));
                     if done {
+                    } else if let Some(j) = picked {
+                        self.restricting = j;
                     } else if hit(n, &format!("{RESTRICT}/Paths/Buttons/ResetAllButton")) {
                         for t in &mut self.rules.towers {
                             t.blocked = [0; 3];
@@ -495,8 +621,8 @@ impl ChallengeEditor {
                         for t in &mut self.rules.towers {
                             t.blocked = b;
                         }
-                    } else if !hit(n, &format!("{RESTRICT}/Paths")) {
-                        self.sub = Sub::Towers;
+                    } else if !hit(n, &format!("{RESTRICT}/Paths")) && !hit(n, &format!("{RESTRICT}/ScrollRect")) {
+                        self.sub = Sub::Main;
                     }
                 }
             }
@@ -504,7 +630,7 @@ impl ChallengeEditor {
         if is_key_pressed(KeyCode::Escape) {
             if self.sub != Sub::Main {
                 self.commit_focus();
-                self.sub = if self.sub == Sub::Restrictions { Sub::Towers } else { Sub::Main };
+                self.sub = Sub::Main;
             } else {
                 closed = Some(Closed::Cancel);
             }
