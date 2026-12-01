@@ -738,6 +738,11 @@ def load_state(path, fp):
 # Raise a step's number when its output must be regenerated for existing installs (a fixed or
 # extended exporter). Other tools changes do not make players re-extract.
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
+# Files a step writes that later steps read (checked before a step is skipped).
+STEP_OUTPUTS = {
+    "catalogs": ["catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
+                 "catalog_sprite_paths.json"],
+}
 # core_menus 2: the sandbox menu's slide animation (ui/runtime/SandboxBloonsMenu.json).
 STEP_VERSIONS["core_menus"] = 4  # 3: SetNamePopup (Named Monkeys); 4: the co-op end screens (and override controllers' clips).
 # startup 2: the splash and initial loading screens' sprites.
@@ -886,6 +891,14 @@ def main():
             previous = None
         if previous and previous != fp:
             drop_old_game_exports(c)
+    # A step whose files later steps read must have them, whatever the checkpoint says: an update's
+    # staged tree is seeded from the installed one by a fixed list (an older launcher's seed_assets)
+    # that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
+    # wrote null placement effects, which the game can't load (crash on start, 0.742).
+    for name, outputs in STEP_OUTPUTS.items():
+        if name in state["done"] and any(not (c.out / o).is_file() for o in outputs):
+            print(f"== {name}: its files are missing; preparing it again", flush=True)
+            state["done"].pop(name)
     names = [s.__name__ for s in STEPS]
     for n in args.only or []:
         if n not in names:

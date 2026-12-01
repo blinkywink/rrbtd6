@@ -646,7 +646,10 @@ fn seed_assets(installed:&Path,payload:&Path)->Result<()>{
     for name in ["audio","bloon_displays","brand","data","decoded","display_plans","effects","engine_data","fonts","game","game_model","maps","models","shaders","sprites","text","ui"]{
         preserve_user_tree(&old.join(name),&new.join(name))?;
     }
-    for name in ["all_container_paths.json","cab_index.json","asset_references_paths.json","game_version.json",".extract_state.json"]{
+    // (The catalogs too: game_data reads them whenever its step version rises; without them it wrote null
+    // effect names and the game crashed on start, 0.742.)
+    for name in ["all_container_paths.json","cab_index.json","asset_references_paths.json","game_version.json",".extract_state.json",
+                 "catalog_guids.json","catalog_audio.json","catalog_prefabs.json","catalog_sprites.json","catalog_sprite_paths.json"]{
         if old.join(name).is_file(){fs::copy(old.join(name),new.join(name))?;}
     }
     preserve_user_tree(&installed.join("research/dumps"),&payload.join("research/dumps"))?;

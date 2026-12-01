@@ -359,9 +359,16 @@ pub struct TowerDef {
     /// TowerModel.isGlobalRange (Sniper Monkey): no range circle.
     #[serde(default)]
     pub global: bool,
-    /// CreateEffectOnPlaceModel: (effect prefab, scale) played where it's placed.
-    #[serde(default)]
+    /// CreateEffectOnPlaceModel: (effect prefab, scale) played where it's placed. (An unresolved
+    /// prefab name, null in game.json, is no effect rather than a load failure.)
+    #[serde(default, deserialize_with = "named_fx")]
     pub place_fx: Option<(String, f32)>,
+}
+
+/// `[name, scale]` where the exporter may not have found the name (null): `None` then.
+fn named_fx<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<(String, f32)>, D::Error> {
+    let v: Option<(Option<String>, f32)> = Option::deserialize(d)?;
+    Ok(v.and_then(|(n, k)| n.map(|n| (n, k))))
 }
 
 #[derive(Deserialize, Clone)]
@@ -4644,4 +4651,18 @@ pub struct DroneSpec {
     pub in_parent: bool,
     #[serde(default)]
     pub parent_close: bool,
+}
+
+#[cfg(test)]
+mod load_tests {
+    /// Parses any game.json (RRBTD6_PARSE_GAME_JSON) as the game does at start: a player install's
+    /// data can be checked without launching it (the 0.742 crash was a null effect name).
+    #[test]
+    #[ignore = "needs RRBTD6_PARSE_GAME_JSON"]
+    fn parse_game_json_from_env() {
+        let p = std::env::var("RRBTD6_PARSE_GAME_JSON").expect("RRBTD6_PARSE_GAME_JSON");
+        let text = std::fs::read_to_string(&p).unwrap();
+        let r: Result<super::GameData, _> = serde_json::from_str(&text);
+        assert!(r.is_ok(), "{p}: {:?}", r.err());
+    }
 }
