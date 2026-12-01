@@ -1498,6 +1498,12 @@ TOWERS.md has the longer per-tower notes.
   the game at Black 719, 50.52 from Corvus (30, 6) by centre at 1738, so it's in by another rule (its path segment
   within range + 2, or range + radius); the clone's first Haunt is at 1761. Next: which in-range test the clone's
   Strong pick uses for Haunt vs the segment rule (BloonManager.GetTargets brackets).
+  (2026-12-01) Narrowed: the clone's Black (id 15 there) has seg_dist 41.75 (k 5, point (73.997, 21.898), 52.10 from
+  Corvus) at the start of rt 1739 and k 6 (point 45.45 away) only from 1740's; Haunt excludes Moabs, so the reach is
+  range 50 with no + 2, and k 5 is out. The game fires at 1739, so it sees the bloon on k 6 (its distance 42.68 at
+  the end of 1738) or by its own position (50.52 < 50 + radius 8). Either Corvus's attacks run after the bloons'
+  Process that frame (the segment updated before the move), or Haunt's Strong pick doesn't go by segments. Test
+  one of those on all four corvus map recordings (all 0/4 on this lead) plus a full regression.
 - OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off): not looked at yet.
 - FIXED map_bloodypuddles_psi (HYPOTHESIS P-ELITEBRACKET, RRBTD6_NO_ELITEBRACKET): after the leader, equal Elite
   keys keep GetTargets' brackets in First's order, segments by distance until leak (seg_until_leak), not path by path:
