@@ -3671,6 +3671,12 @@ seek / closest, which skip carried bloons anyway.)
   attack's instant_pass): no change, so the bloon leaves zone_in some other way at 2082. Next: print st.zone_in on
   the 2082 / 2083 frames and find the code that drops a popped bloon from it (or the refresh at 27703 runs after
   the hit), against Zoned<Bloon>.Process keeping destroyed bloons until its next Process.
+  (later, DBGZI) The weapon's zone_in is [607] at the 2080 / 2081 refreshes and [] at 2082's (the refresh after the
+  weapons, 27703, runs after the 2082 shot has popped 607), so the 2083 recalculation reads 0. TRIED P-ZONEPRE (the
+  refresh before the weapons, after the recalculation; the post one off): desperado_004_mks5's throw #35 then
+  matches (next diff #36 at 2137), but the desperado set falls to 28/35, so the general order is right as it is.
+  Narrower idea: a bloon a shot pops in the tower's own turn stays in its zone until the next refresh (keep ids of
+  bloons destroyed after the turn began; the game's list holds destroyed bloons until Zoned.Process runs again).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
