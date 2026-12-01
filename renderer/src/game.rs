@@ -4867,6 +4867,9 @@ pub struct Game {
     /// Simulation.time.elapsed: frames simulated (the factory flush runs when it is a multiple
     /// of 60).
     pub sim_elapsed: u64,
+    /// The round whose paths TargetTrack's onlyTargetPathsWithBloons list holds, taken at each
+    /// FactoryFactory.Flush (None: the current round). See `track_allowed_paths`.
+    pub track_round: Option<usize>,
     rbe: Shared<Vec<f32>>,
     /// GameData.bloonMutatorData (BadImmunity.FilterMutation's lists).
     mutator_data: Shared<crate::data::BloonMutatorData>,
@@ -8061,6 +8064,7 @@ impl Game {
             expire_queue: Vec::new(),
             instant_out: Default::default(),
             sim_elapsed: 0,
+            track_round: None,
             by_name: by_name.into(),
             rbe: rbe.into(),
             layer_offset: (vec![0; n_defs]).into(),
@@ -21805,6 +21809,41 @@ impl Game {
         if pts.is_empty() {
             return None;
         }
+        // TargetTrack.GetTargets (<GetTargets>d__8.MoveNext VERIFIED-DECOMP @0x180e0b7d0) with
+        // onlyTargetPathsWithBloons: from the cursor, at most one pass over the points, a point
+        // whose segment's path isn't in pathsWithBloonsThisRound is passed over (the cursor moves
+        // on); no bloons need be out. HYPOTHESIS P-TRACKPATHS (RRBTD6_NO_TRACKPATHS): the list is
+        // the round's spawn paths and their exits (`track_allowed_paths`), and it takes a new round
+        // at the next FactoryFactory.Flush, not at the round's start (recordings
+        // map_muddypuddles_obyn_l10_r40 (hero_maps2 and hero_maps_bm, 3 frames apart): round 40
+        // from rt 660, its path in the Totem's range, the first throw at frame 720 in both, right
+        // after the flush; map_ravine_obyn_l10_r40: round 39's Path1 splits are in range, Path2's
+        // aren't, a throw at rt 1 then none).
+        if only_bloons && !env_flag!("RRBTD6_NO_TRACKPATHS") {
+            let allowed = self.track_allowed_paths();
+            let (pts, cur, _) = self.towers[t].track_sets[k].supply.as_ref().unwrap();
+            let n = pts.len();
+            let mut c = *cur;
+            let mut found = false;
+            for _ in 0..n {
+                if c >= n {
+                    c = 0;
+                }
+                let p = pts[c];
+                if allowed.iter().any(|&pi| self.track_segs.get(pi).is_some_and(|sg| sg.iter().any(|q| q[0].to_bits() == p[0].to_bits() && q[1].to_bits() == p[1].to_bits()))) {
+                    found = true;
+                    break;
+                }
+                c += 1;
+            }
+            if let Some(sp) = self.towers[t].track_sets[k].supply.as_mut() {
+                sp.1 = c;
+            }
+            if !found {
+                return None;
+            }
+            return self.supplied_track_point_rest(t, k, off);
+        }
         // TargetTrack.pathsWithBloonsThisRound with onlyTargetPathsWithBloons: no throw while
         // bloons are out but none on a path it sees (recording map_ravine_obyn_l10_r40: the Totem
         // throws at rt 1, before any bloon, then never, every bloon taking the other splits).
@@ -21861,6 +21900,29 @@ impl Game {
         }
         self.track_supply_refresh_one(t, k);
         k
+    }
+
+    /// Spawner.GetAllPathsForRound (VERIFIED-DECOMP @0x180f73320): the spawn junction's
+    /// PossibleRoutsForRound, each with GetAllExitPathsForRound's paths on down (every exit, as
+    /// with `track_exit`), for the round `track_round` holds.
+    fn track_allowed_paths(&self) -> Vec<usize> {
+        let round = self.track_round.unwrap_or(self.round);
+        let mut v: Vec<usize> = match &self.spawn_route {
+            Some(r) => r.paths_for_round(round as i32),
+            None => (0..self.tracks.len()).collect(),
+        };
+        let mut i = 0;
+        while i < v.len() {
+            if let Some((ex, _)) = self.track_exit.get(v[i]) {
+                for &e in ex {
+                    if !v.contains(&e) {
+                        v.push(e);
+                    }
+                }
+            }
+            i += 1;
+        }
+        v
     }
 
     fn supplied_track_point_rest(&mut self, t: usize, k: usize, off: f32) -> Option<(f32, [f32; 2], u64)> {
@@ -33469,6 +33531,7 @@ impl Game {
             if self.has_grid_rank {
                 self.grid_rank_pre = Some(self.path_rank.iter().map(|(&id, &(_, k))| (id, k)).collect());
             }
+            self.track_round = Some(self.round);
             self.plist_flush();
             self.fact_flush(false);
             self.proj_flush(false);

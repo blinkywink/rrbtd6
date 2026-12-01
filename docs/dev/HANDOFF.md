@@ -819,6 +819,16 @@ TOWERS.md has the longer per-tower notes.
   does throw at rt 1. Both are AlternateRoundSplitter maps: likely the list is made for another round at
   rt 1 (GeneratePoints before the round is set). map_muddypuddles_obyn's bloons (from 1105) are the Totem
   zone lead, unchanged.
+  DONE (2026-12-01, HYPOTHESIS P-TRACKPATHS, replaces the bloons-out gate): TargetTrack.GetTargets
+  (<GetTargets>d__8.MoveNext @0x180e0b7d0) walks the points from the cursor once, passing over (cursor + 1)
+  each point whose segment's path isn't in pathsWithBloonsThisRound; no bloons need be out. The list is
+  Spawner.GetAllPathsForRound: the spawn paths plus GetAllExitPathsForRound's exits on down (Ravine: round
+  39's Path1 splits are in the Totem's range, round 40's Path2 splits aren't). It takes the new round only at
+  the next FactoryFactory.Flush (every 60 frames), not at the round start: Muddy Puddles round 40 from rt 660,
+  first Totem at sim frame 720 in both recordings (hero_maps2 rt 704, hero_maps_bm rt 701, 3 frames apart),
+  right after the FF 0 line (`Game::track_round`; INFERRED, the mechanism isn't found). Both
+  map_muddypuddles_obyn MATCH, Ravine still MATCH; full Mac regression 2411 -> 2413, nothing lost.
+  RRBTD6_NO_TRACKPATHS.
 - (2026-11-29) HYPOTHESIS P-AREATRACK: on a map whose logic cycles areas after every round (Midnight Mansion's
   doors: AfterRound nth 1 + CycleAreas), the round end also remakes the TargetTrackOrDefault ability lists,
   twice each as when made, before the onlyTargetPathsWithBloons ones (map_midnightmansion_obyn rt 1101: three
@@ -850,7 +860,7 @@ TOWERS.md has the longer per-tower notes.
   cascade's second level dropped it, so one copy (game 1300, clone 222: processed false, cell = pos)
   was in the grid a frame early and the lingering Explosion met it in block 487. map_candyfalls_churchill
   and map_cargo_churchill now MATCH. RRBTD6_NO_INSTANTCOPY turns both off.
-- OPEN map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
+- FIXED (P-TRACKPATHS above) map_muddypuddles_obyn rt 1105: Pinks slow to x0.6 from ~423.4 along Path3 (track speeds all
   1.0 there): Nature's Ward Totem's zone (radius 32, x0.6 non-MOAB). The game's totem is projectile
   135, thrown at rt 399, at (39.58, 97.21) (gone 1098); its other throws 703 / 1783 / 2863. The
   clone's totems go at rt 4 and 1084, both to (-32.81, 105.43). On Tutorial / Mushroom Grotto /
