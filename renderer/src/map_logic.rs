@@ -743,8 +743,41 @@ impl Game {
 
     fn logic_destroy_area(&mut self, id: i64) {
         if let Some(i) = self.areas.iter().position(|a| a.id == id && id != 0) {
-            self.areas.remove(i);
+            let gone = self.areas.remove(i);
             self.logic_rebuild_blockers();
+            // Map.DestroyArea (VERIFIED-DECOMP @0x180f55750): every tower placed on the area is checked with
+            // Map.CanPlace where it stands; one that can't stay is sold (TowerManager.SellTower), the others
+            // take the area under them now. HYPOTHESIS P-AREASELL: only sub-towers here (Ezili's Sacrificial
+            // Totem on Covered Garden's window: recording map_coveredgarden_ezili_l10_r40, totem 823 gone at the
+            // round-40 CycleAreas of rt 539; Ezili herself stays), the land test as their placement.
+            // RRBTD6_NO_AREASELL.
+            if !env_flag!("RRBTD6_NO_AREASELL") {
+                let mut k = 0;
+                while k < self.towers.len() {
+                    let drop = {
+                        let tw = &self.towers[k];
+                        tw.sub.as_ref().is_some_and(|s| {
+                            let r = s.spec.place_radius.dmax(s.spec.radius);
+                            // (Map.CanPlace's Map.OverlapsOtherEntity: another tower's radius + this one's;
+                            // the totem 13.9 from Ezili, 6 + 8.)
+                            let overlaps = self.towers.iter().enumerate().any(|(j, o)| j != k && {
+                                let orad = o.sub.as_ref().map_or(self.tower_defs[o.def].1.radius, |os| os.spec.place_radius.dmax(os.spec.radius));
+                                (o.pos[0] - tw.pos[0]).hypot(o.pos[1] - tw.pos[1]) < r + orad
+                            });
+                            // (A land-only tower on a Track area can't be placed: Map.GetAreaAtPoint finds the
+                            // Track before the base land; the clone's id-0 land area sits ahead of it in `areas`.)
+                            let on_track = self.areas.iter().any(|a| a.kind == 0 && a.id != 0 && Game::in_area(tw.pos, a));
+                            !s.pet && s.spec.areas.contains(&2) && Game::in_area(tw.pos, &gone) && (overlaps || on_track || !self.land_clear(tw.pos, r))
+                        })
+                    };
+                    if drop {
+                        self.towers.remove(k);
+                        self.removed.push((k, usize::MAX));
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
         }
     }
 

@@ -1349,7 +1349,12 @@ TOWERS.md has the longer per-tower notes.
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
 ### HERO MAPS 6 (2026-12-01, pending/hero_maps6: batch 4, nine heroes one map each): first compare 7/9
-- OPEN map_coveredgarden_ezili rt 665: Ezili (-18, 48), range 43, has no target in the game from 662 to 680 (AT 602 0
+- FIXED map_coveredgarden_ezili (HYPOTHESIS P-AREASELL, RRBTD6_NO_AREASELL): Map.DestroyArea (VERIFIED-DECOMP
+  @0x180f55750) checks every tower on the area with Map.CanPlace and sells one that can't stay. The round-40
+  CycleAreas takes WindowLowerLeft away from over Ezili's Sacrificial Totem, which stands on the Track, so it is sold
+  at rt 539 (and its x1.2 range support with it: the clone's Ezili kept 51.6 range and threw at 665). Done for
+  sub-towers only (land-only, on a Track area, overlapping a tower, or failing land_clear). Full Mac regression +1.
+- (was) OPEN map_coveredgarden_ezili rt 665: Ezili (-18, 48), range 43, has no target in the game from 662 to 680 (AT 602 0
   -1); the clone throws at 665 (its 7th, game 680) to Black 909's spot (-69.03, 64.18), 52.6 away. No range areas or
   invulnerable points on Covered Garden; find what the clone's attack 0 took (DBGVIS only prints in the visibility
   harness path).
