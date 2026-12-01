@@ -932,7 +932,13 @@ TOWERS.md has the longer per-tower notes.
   EVERY hook in `hooks` gets now + 600 + reel; else the available hooks from index n on get now + 60 and the first n
   aren't touched there, so something else (the hook projectile in flight?) must hold them. Find that before
   porting (decompile the Grapple weapon's projectile behaviours / GrappleEmission.Emit's hook bookkeeping), or the
-  port won't give the recording's single hook in 3600 frames. Clone anchor: after the weapon's emit chain in
+  port won't give the recording's single hook in 3600 frames. ANSWERED: GrappleEmission.Emit @0x180c41090 calls
+  SetHooksNoLongerAvailable(manager, bloon, model, eject) when it fires; with a manager and a live bloon (+0x21 == 0)
+  the hooks needed are 1. So with several free hooks the used one stays free and the rest wait 60 frames; when the
+  last free one goes, every hook waits 600 + reel. TargetGrapplable.FilterBloon @0x180de4010 counts free hooks
+  (availableAt <= now) >= needed, as CanFireAtBloon. In bucc_paragon_mk only MOAB 501 is hookable and the hook
+  destroys it at 185, so the port's essentials are the hook (Game::takedown's Hook from the weapon's eject) and the
+  grappled filter; the booking only matters with several MOAB-class bloons out. Clone anchor: after the weapon's emit chain in
   towers_phase (before "Once per SpawnDart"), swap the new projectiles for a Hook (Game::takedown's), and a grapple
   check in visible_spot (it already finds the tower by pos).
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
