@@ -353,6 +353,8 @@ mod tests{
     fn manifest(id:&str)->serde_json::Value{json!({"api_version":1,"id":id,"name":"Practice","version":"1.0","on_new_sandbox":{"starting_cash":100000}})}
     #[test]
     fn infinite_cash_and_lives_top_up_each_step(){
+        // (Needs the extracted game data, which CI doesn't have.)
+        if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game.json")).exists(){return;}
         let mut g=crate::game::tests_support::game();
         g.util_cash=true;g.util_lives=true;g.cash=5.0;g.lives=1.0;
         g.step();
