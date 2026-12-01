@@ -1518,7 +1518,21 @@ TOWERS.md has the longer per-tower notes.
   the circle crosses is passed over. At (0, 0) LandMedium's edge is crossed and NonPlace (height 0) comes before the
   base land: refused. Balance now to rt 2426 (the Spirit's MainProjectile 0.2 off: the Spirit lead); tinkerton /
   cornfield still MATCH; full Mac regression 2427 both ways, nothing lost.
-- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off): not looked at yet.
+- FIXED (2026-12-01) map_balance_corvus (from rt 2426) and map_ascent_corvus (rt 3172): the Spirit's First leader across
+  paths. PathManager.FindGlobalBest (VERIFIED-DECOMP @0x180f6a7d0) takes each path's Path.FindBestBloon (@0x180f8d160,
+  the furthest distanceTraveled, Bloon +0x21c) and compares them with Path's <Init>b__27_0 (@0x180f78eb0): the
+  proxies' PathSegment.distanceUntilLeak (+0x38), smaller first, an equal one keeping the earlier path. So the
+  segment's distance until leak, not the bloon's exact one (P-SPIRITUNTIL's key coarsened). balance rt 2423: Red 978
+  (path 10, segment 45: 366.60) over Blue 986 (path 4, segment 44: 367.94; exactly 0.88 nearer). Game::spirit_target,
+  RRBTD6_NO_SPIRITLEADSEG. All 46 Corvus recordings MATCH (corvus_l10 in hero_new already did).
+  (Note: typed_target_from_ex's drone leader still takes the largest prev_dist over all paths; the same per-path +
+  segment rule likely applies there and to the attacks' GetGlobalBest on multi-path maps; untested.)
+- OPEN sky_320 rt 2541 (4 state frames, pierce only): Windlash arrows 1857 / 1867 (made when Explosion 1840 pops Red
+  1218) and 1878 / 1888 (when it pops Blue 1067 to Red). In the game 1857 hits only Yellow 1383 and 1878 takes Red 1067
+  and Blue 1273; the clone's 1857 also hits 1067, by its broad-phase cell (-83.45, -13.23), its spot before Windlash
+  blew it back to (-94.19, -15.24) (BO 1067 1 at 2539). 1857 starts 2.24 from that cell. Next: which position the
+  game's CollisionChecker uses for a blown-back bloon, or whether 1857 carries 1840's hit list (1840 hit 1067 after
+  1857 was made, before 1878 was).
 - FIXED map_bloodypuddles_psi (HYPOTHESIS P-ELITEBRACKET, RRBTD6_NO_ELITEBRACKET): after the leader, equal Elite
   keys keep GetTargets' brackets in First's order, segments by distance until leak (seg_until_leak), not path by path:
   636 (31.7 from the leak) over 644 (48.6); patspond rt 3283's 821 (47.01) over 704 (47.28) agrees. Full Mac regression

@@ -12655,6 +12655,28 @@ impl Game {
             let until = !env_flag!("RRBTD6_NO_SPIRITUNTIL");
             let key = |b: &Bloon| if until { -(self.leak_dist(b.path as usize) - b.prev_dist) } else { b.prev_dist };
             let lead = self.bloons.iter().filter(|b| !b.off_track()).max_by(|x, y| key(x).total_cmp(&key(y)).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
+            // P-SPIRITLEADSEG: GetGlobalBest's First leader is PathManager.FindGlobalBest (VERIFIED-DECOMP
+            // @0x180f6a7d0) over each path's Path.FindBestBloon (@0x180f8d160: the furthest distanceTraveled,
+            // the first listed on ties), compared by Path's <Init>b__27_0 (@0x180f78eb0): the proxies'
+            // PathSegment.distanceUntilLeak (+0x38), the smaller first, an equal one keeping the earlier
+            // path. (P-SPIRITUNTIL's exact distance until leak was this, coarsened to the segment.) Recording
+            // map_balance_corvus_l10_r40 rt 2423: Red 978 (path 10, segment 45, 366.60 from the leak) over
+            // Blue 986 (path 4, 313.83 along, segment 44: 367.94), though 986 is 0.88 nearer the leak.
+            // RRBTD6_NO_SPIRITLEADSEG.
+            let lead = if until && !env_flag!("RRBTD6_NO_SPIRITLEADSEG") {
+                let mut best: Option<(f32, &Bloon)> = None;
+                for p in 0..self.tracks.len() {
+                    let pb = self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == p).max_by(|x, y| x.prev_dist.total_cmp(&y.prev_dist).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
+                    let Some(b) = pb else { continue };
+                    let u = self.seg_until_leak(p as u8, (b.prev_dist / 7.0).dmax(0.0) as usize);
+                    if best.is_none_or(|(bu, _)| u < bu) {
+                        best = Some((u, b));
+                    }
+                }
+                best.map(|x| x.1)
+            } else {
+                lead
+            };
             if let Some(b) = lead.filter(|b| ok(self, b)) {
                 return Some(b.id);
             }
@@ -12685,7 +12707,8 @@ impl Game {
         }
         let mut st = *self.towers[t].air.as_ref().unwrap().sp.clone().unwrap();
         if env_flag!("DBGSPIRIT") {
-            eprintln!("SPIRIT rt {} now {} state {} target {:?} dir {:?} speed {} search {} valid {} next_idle {} pos {:?} tpos {:?}", self.round_clock, now, st.state, st.target, st.dir, st.speed, st.last_search, st.last_valid, st.next_idle, self.towers[t].air.as_ref().map(|a| a.pos), self.towers[t].pos);
+            let tb = if let SpTarget::Bloon(id) = st.target { bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.bloons[j].pos, self.bloons[j].prev, self.bloons[j].dist)) } else { None };
+            eprintln!("SPIRIT rt {} now {} state {} target {:?} dir {:?} speed {} search {} valid {} next_idle {} pos {:?} tpos {:?} tb {:?} accel {}", self.round_clock, now, st.state, st.target, st.dir, st.speed, st.last_search, st.last_valid, st.next_idle, self.towers[t].air.as_ref().map(|a| a.pos), self.towers[t].pos, tb, st.accel);
         }
         let pos_c = self.towers[t].air.as_ref().unwrap().pos;
         let pos = [pos_c[0], -pos_c[1]];
