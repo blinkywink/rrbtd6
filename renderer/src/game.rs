@@ -19214,6 +19214,13 @@ impl Game {
             } else if src.placed_step + 1 >= self.steps as u64 {
                 continue;
             }
+            // (P-SACRIFICELATE: in the purchase frame a Paragon's Support behaviours are new, after
+            // every tower in the process list, so they reach no other tower before it processes:
+            // recording ninja_paragon_r40 rt 61, the sacrificed 0-0-5's Caltrops keep their points,
+            // the Paragon's x0.92 rate / +10 range not on them yet.)
+            if src.paragon.is_some() && src.paragon_first == self.sim_elapsed && Some(s) != skip && !env_flag!("RRBTD6_NO_SACRIFICELATE") {
+                continue;
+            }
             let now = self.steps as u64;
             for sp in tier.supports.iter().chain(src.temp_supports.iter().filter(|x| if x.0.instant { x.2 < now && x.1 > 0.0 } else { x.2 + 1 < now && x.1 > if Some(s) == skip { -2.0 } else { -1.0 } }).map(|(sp, _, _)| sp)) {
                 if Some(s) == skip && !sp.on_self {
@@ -23296,10 +23303,20 @@ impl Game {
             if !env_flag!("RRBTD6_NO_RETREATQUIET") && self.comanche_out.contains(&self.towers[t].id) {
                 continue;
             }
-            // (A tower a Paragon purchase sacrificed doesn't process in its last frame, only its
-            // sub-towers do: recording ninja_paragon_r40, no W / AT lines for the 0-5-0 and 0-0-5
-            // at rt 61, nor a Caltrops point list remade as the 0-5-0's Shinobi Tactics comes off.)
-            if self.towers[t].sub.is_none() && self.sacrificed.contains(&self.towers[t].id) {
+            // HYPOTHESIS P-SACRIFICELATE: a tower a Paragon purchase sacrificed still processes in
+            // that frame. ParagonTower.Process (VERIFIED-DECOMP @0x180d52a90) runs StartSacrifice
+            // (doSacrifice), whose TowerManager.DestroyTower destroys each sacrificed tower, and a
+            // destroyed RootObject isn't processed (ProcessRootObject @0x180f415e0 checks
+            // isDestroyed); yet in recording dart_paragon_totem0_r40 the sacrificed 0-5-0's throw
+            // started at rt 115 leaves at 121 (Weapon.Process @0x180c50670 releases it
+            // animationOffsetFrames on), and the Paragon's own weapon starts a throw at 121 before
+            // the sacrifice pauses it. So the sacrifice comes after every tower's Process that frame
+            // (INFERRED: the Paragon model's new behaviours join the end of the process list); the
+            // towers' W lines are gone only because they are destroyed by the frame's end. Old rule
+            // (skip them; recording ninja_paragon_r40, no Caltrops point list remade at rt 61):
+            // that came from the Paragon's new Support reaching the 0-0-5 first, see
+            // supports_at_ex. RRBTD6_NO_SACRIFICELATE.
+            if self.towers[t].sub.is_none() && self.sacrificed.contains(&self.towers[t].id) && env_flag!("RRBTD6_NO_SACRIFICELATE") {
                 continue;
             }
             if only_temp.is_none() {

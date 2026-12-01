@@ -204,6 +204,23 @@ TOWERS.md has the longer per-tower notes.
   a frame of action processing. Next: log bridge.GetGeraldoShopInventory(id) and
   CheckGeraldoPurchaseLocation before buying; place Geraldo on a spot that places normally. The clone's
   harness doesn't read '# geraldo' yet either.
+  (2026-12-01) HYPOTHESIS P-SACRIFICELATE (RRBTD6_NO_SACRIFICELATE): the three dart_paragon_totem*_r40 failed at
+  rt 121 (purchase after rt 120): the sacrificed 0-5-0 (446) released darts 792/799/806. Not off cadence: its
+  throw started at rt 115 (W animStart frame 134) and Weapon.Process (@0x180c50670) releases it
+  animationOffsetFrames (6) on, at 121. So the sacrificed towers DO process in the purchase frame:
+  ParagonTower.Process (@0x180d52a90) runs StartSacrifice -> TowerManager.DestroyTower on each, and
+  ProcessRootObject (@0x180f415e0) skips destroyed objects, so the sacrifice must come after their Process (the
+  Paragon 424 also starts a throw at 121 before the sacrifice pauses it; INFERRED: the Paragon model's new
+  behaviours join the end of the process list). The old "sacrificed towers skip their last frame" rule
+  (ninja_paragon_r40) is replaced: what it hid there was the Ninja Paragon's new Support (x0.92 rate, +10 range)
+  reaching the 0-0-5 at rt 61 and remaking its Caltrops points; in the purchase frame a Paragon's supports now
+  reach no other tower (supports_at_ex). totem0/1/2: state 125 -> 0 frames; ninja_paragon_* still match; no
+  losses over geraldo paragon paragon_probe mk_up mk_sub merge combo lives maptowers mk_combo mk_maptowers rerec.
+  (mk_up/dart_paragon_mk rt 1379 is another thing: three darts off in the last f32 bits of y.)
+  OPEN (all three, and mk_sub/dart_paragon_pop rt 1273): the Paragon's
+  Juggernaut split children come out 0.5 deg off (game rotation -165.888, i.e. base -75.888; the clone's tower
+  rot -75.388): one 0.5-deg turn step, the "Dart Paragon turns at frame end" family. bucc_paragon_mk / _pop
+  (plane spawner) are a different cause: unchanged by this.
 
 - KNOWLEDGE SUBSETS (2026-11-30, pending/mk_sub: tools/rec/mk_subset_scenarios.py, scenario
   mk_masks; harness loads game/mk/<masks>.json built by tools/rec/mk_subset.py build): 8 random
