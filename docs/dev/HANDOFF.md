@@ -307,7 +307,7 @@ TOWERS.md has the longer per-tower notes.
 ### REGRESSIONS ON THE MAC (2026-11-29)
 - Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
   evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
-  .rec files the same way; RRBTD6_JOBS=8). After a tools/assets/build_game_data.py change, rebuild game_mk_all.json too (the harness uses it for recordings with knowledge): `python -I tools/assets/mk_mutate.py local_extracted local_extracted/decoded_mk_engine` then `RRBTD6_DECODED=local_extracted/decoded_mk_engine RRBTD6_GAME_JSON=game_mk_all.json python -I tools/assets/build_game_data.py local_extracted tutorial <root>`, compact it, and copy it (and game.json) to the Mac's local_extracted/game (refreshed 2026-11-29; the Mac's was from 11-28; MK counts unchanged). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
+  .rec files the same way; RRBTD6_JOBS=8). After a tools/assets/build_game_data.py change, rebuild the knowledge subsets the harness reads (`python -I tools/rec/mk_subset.py build <masks> --force`, the full set ffffffff,3fffffff,3fffff,1fffff,1fff,7fff included) and game_mk_all.json: `python -I tools/assets/mk_mutate.py local_extracted local_extracted/decoded_mk_engine` then `RRBTD6_DECODED=local_extracted/decoded_mk_engine RRBTD6_GAME_JSON=game_mk_all.json python -I tools/assets/build_game_data.py local_extracted tutorial <root>`, compact it, and copy it (and game.json) to the Mac's local_extracted/game (refreshed 2026-11-29; the Mac's was from 11-28; MK counts unchanged). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
 
 ### HERO LEVELS (2026-11-28, pending/hero_levels: every missing level 1-20 per hero, tools/mod/gen_hero_levels.py)
 - STATE at the app restart (2026-11-29 01:25): recorded so far: Rosalia, Corvus, Etienne, Psi, Adora (all),
@@ -3599,6 +3599,13 @@ seek / closest, which skip carried bloons anyway.)
   rotation applied to it, or the AirUnit spawn resetting the position). Second: the game's first plane only fires
   from 356 (173 frames after it appears), the clone's from 184 (initial weapon cooldown / AirUnit take-off for a
   BuccaneerParagonPlane).
+- FIXED 0.740 (P-POP, RRBTD6_NO_POP) Monkey Knowledge ParagonOfPower: a Paragon's rate x rateMultiplier (0.8333) while
+  no non-paragon tower of its base id (any owner) is tier 5 (CheckBuffs @0x180e73ed0, from the co-op session's find).
+  mk_sub ace / bomb / boomerang _paragon_pop MATCH (bomb's tier-5 Bomb at 1500 takes it off). Harness: every
+  knowledge recording now loads local_extracted/game/mk/<masks>.json (tools/rec/mk_subset.py build <masks>), the
+  owner's "full" set ffffffff,3fffffff,3fffff,1fffff,1fff,7fff too: it lacks ParagonOfPower, which game_mk_all.json
+  has, so with P-POP 15 *_paragon_mk recordings broke on game_mk_all. RRBTD6_MK_ALL=1 restores the old path.
+  Rebuild those files with --force after an exporter change (they are what the harness reads now).
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target

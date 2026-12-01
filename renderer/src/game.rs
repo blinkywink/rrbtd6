@@ -4570,6 +4570,8 @@ pub struct Game {
     type_bonus: Shared<HashMap<String, crate::data::TypeBonus>>,
     /// Monkey Knowledge's ComeOnEverybody (rateMultiplier, discountMultiplier).
     come_on_everybody: Option<(f32, f32)>,
+    /// Monkey Knowledge's ParagonOfPower (rateMultiplier).
+    paragon_of_power: Option<f32>,
     /// GameModel.towerTierRestrictions from knowledge (Master Double Cross's
     /// TierFiveCountModModel, VERIFIED-DECOMP Mutate @0x1812b1eb0): (towerBaseId, path, tier,
     /// maxCountAdditive), each the more of that tier a player may have beyond the one.
@@ -7913,6 +7915,8 @@ impl Game {
             hero_injected: 0,
             hero_xp_bonus: d.mk_sim.iter().find(|x| x["type"] == "HeroXPBonusModModel")
                 .and_then(|x| x["percentMultiplier"].as_f64()).map(|m| m as f32),
+            paragon_of_power: d.mk_sim.iter().find(|x| x["type"] == "ParagonOfPowerModModel")
+                .map(|x| x["rateMultiplier"].as_f64().unwrap_or(1.0) as f32),
             come_on_everybody: d.mk_sim.iter().find(|x| x["type"] == "ComeOnEverybodyModModel")
                 .map(|x| (x["rateMultiplier"].as_f64().unwrap_or(1.0) as f32, x["discountMultiplier"].as_f64().unwrap_or(0.0) as f32)),
             tier_extra: d.mk_sim.iter().filter(|x| x["type"] == "TierFiveCountModModel")
@@ -19466,6 +19470,19 @@ impl Game {
                 // placed at 1500), so it isn't applied here: those recordings' knowledge masks lack
                 // it (Support bit 21; the owner's set is 1fffff). HYPOTHESIS P-POPOFF; the mk_sub
                 // set's *_paragon_pop recordings play with it.
+                // HYPOTHESIS P-POP: CheckBuffs (@0x180e73ed0) takes TowerManager.GetTowersByBaseId(baseId), any
+                // owner; with none of them a tier 5 the Paragon gets rate x rateMultiplier (0.8333); a tier 5
+                // placed or upgraded later takes it off (recordings mk_sub/*_paragon_pop: ace 122 throws, not 102;
+                // bomb_paragon_pop's tier-5 Bomb at 1500). The Paragon tower only. RRBTD6_NO_POP.
+                if let Some(rm) = self.paragon_of_power.filter(|_| !env_flag!("RRBTD6_NO_POP")) {
+                    if self.towers[t].paragon.is_some() && self.towers[t].sub.is_none() {
+                        let base = &self.tower_defs[self.towers[t].def].0;
+                        let t5 = (0..self.towers.len()).any(|o| o != t && self.towers[o].sub.is_none() && self.towers[o].paragon.is_none() && &self.tower_defs[self.towers[o].def].0 == base && self.towers[o].tiers.iter().any(|&x| x >= 5));
+                        if !t5 {
+                            b.rate_mult *= rm;
+                        }
+                    }
+                }
                 // Dart Time's TowerTimeSlowMutator: the rate x 1 / towerAttackSpeed; not on a
                 // Paragon or its sub-towers (DartTime.Activate uses AddMutatorIncludeSubTowers,
                 // VERIFIED-DECOMP @0x180c0a1c0: artifact mutators only there).
@@ -35485,10 +35502,10 @@ mod tests {
                 _ => {}
             }
         }
-        // (Monkey Knowledge on: game_mk_all.json, mk_mutate.py with every item: the recorder plays the owner's full set.)
-        // Another set (scenario mk_masks): game/mk/<masks, "_" for ",">.json, from
-        // tools/rec/mk_subset.py build <masks>.
-        let subset = (knowledge && knowledge_masks != "ffffffff,3fffffff,3fffff,1fffff,1fff,7fff")
+        // (Monkey Knowledge on: game/mk/<masks, "_" for ",">.json, from tools/rec/mk_subset.py build <masks>,
+        // for every set, the owner's "full" one too: it lacks ParagonOfPower (Support bit 21, 1fffff), which
+        // game_mk_all.json (every item) has; P-POP made that matter. RRBTD6_MK_ALL=1: the old game_mk_all.json.)
+        let subset = (knowledge && !(env_flag!("RRBTD6_MK_ALL") && knowledge_masks == "ffffffff,3fffffff,3fffff,1fffff,1fff,7fff"))
             .then(|| format!("{}/../local_extracted/game/mk/{}.json", env!("CARGO_MANIFEST_DIR"), knowledge_masks.replace(',', "_")));
         let p = match &subset {
             Some(s) => s.as_str(),
