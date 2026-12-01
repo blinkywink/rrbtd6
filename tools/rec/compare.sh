@@ -70,5 +70,8 @@ rm -rf "$OUTD"
 SITE="$(cd .. && pwd)/website/regression_last.txt"
 if [ -n "$summary" ] && [ -d "$(dirname "$SITE")" ]; then
   touch "$SITE"
-  { printf '%s' "$summary"; grep -v -F -f <(printf '%s' "$summary" | sed 's/: .*$/: /') "$SITE" || true; } | sort > "$SITE.tmp" && mv "$SITE.tmp" "$SITE"
+  # (POSIX: no process substitution; the Mac runs this under sh.)
+  printf '%s' "$summary" | sed 's/: .*$/: /' > "$SITE.keys"
+  { printf '%s' "$summary"; grep -v -F -f "$SITE.keys" "$SITE" || true; } | sort > "$SITE.tmp" && mv "$SITE.tmp" "$SITE"
+  rm -f "$SITE.keys"
 fi
