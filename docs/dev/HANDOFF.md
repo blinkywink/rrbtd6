@@ -913,6 +913,20 @@ TOWERS.md has the longer per-tower notes.
   bucc_paragon_r40 / _mk and map_*_bucc_paragon recordings.
   (Raw model: AttackModel_Grapple1_ (object 210181) has its TargetGrapplableModel as the attack's targetProvider,
   hooks 1, zomgHooksRequired 2, badHooksRequired 9999999; the export's ability path looks in behaviors.)
+  (2026-11-30, decompiled with Ghidra 12.2) MultiHookManager (the Navarch's tower behaviour; fields hooks +0x70,
+  availableHooks +0x80, model +0x68, hookReelSpeedFrames +0x78, hookDestroyBloonRadius +0x7c):
+  - CanFireAtBloon(bloon, model) @0x180d49b20: n = TargetGrapplable.GetHooksRequired; counts hooks whose
+    availableAt (+200) <= Simulation time (+0x38 -> +0x10); fires only when count >= n.
+  - SetHooksNoLongerAvailable(bloon, model, ..) @0x180d4a020: for the first n available hooks: availableAt = now +
+    model+0x34 + (int)((Distance(from, bloon.Position.xy) - hookDestroyBloonRadius) / hookReelSpeedFrames); every
+    other one (index >= n) gets now + model+0x2c (a shared short reload).
+  - GetTimeUntilBloonDestroy @0x180d49dd0: (int)((Distance - hookDestroyBloonRadius) / hookReelSpeedFrames).
+  - UpdateHooks @0x180d4a610: builds the hook list once from the tower's display (its hook nodes).
+  Port plan: tier.multi_hook {count, reel_frames, destroy_radius, reload (+0x2c), extra (+0x34)} from the
+  MultiHookManagerModel; per-tower Vec<i64> availableAt; a Grapple attack (export `grapple` = the takedown fields
+  from its TargetGrapplableModel + projectile MoabTakedownModel) fires only if CanFireAtBloon, then books the hooks
+  and throws a Hook (Game::takedown's hook) instead of a projectile; its target filter skips grappled bloons
+  (GrappleTagMutator, 30 frames). Check against bucc_paragon_mk (one hook at 181, MOAB 501 gone at 185, cash 381).
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
 - OPEN mk_up/sniper_paragon_mk rt 593 (2026-11-29): the Paragon's weapon 0 fired at 181 (rate 7.275, leakDanger 1)
   waits 412 frames in the game, 413 in the clone: its danger at 181 is 0.05805 (r 6.8759 s); 412 needs >= 0.05947.
