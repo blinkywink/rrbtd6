@@ -1342,8 +1342,12 @@ TOWERS.md has the longer per-tower notes.
 - OPEN map_bloonariusprime_rosalia rt 483 (state only): Kinetic Charge 460 hits MOAB 443 once (9999999 -> 9999998); the
   clone's ends at 9999997 and shows a pierce-1 projectile at the MOAB a frame before the game's ScatterExplosion
   (PO 531 at 483). Its hits don't go through the collide macro's DBGDMG print.
-- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off), map_balance_corvus rt 1923, map_bloodypuddles_psi rt 1171: not
-  looked at yet.
+- OPEN map_balance_corvus (first bloon diff 1924): Haunt (attack 1, Strong, range 50, rate 3 s) first fires at rt 1739 in
+  the game at Black 719, 50.52 from Corvus (30, 6) by centre at 1738, so it's in by another rule (its path segment
+  within range + 2, or range + radius); the clone's first Haunt is at 1761. Next: which in-range test the clone's
+  Strong pick uses for Haunt vs the segment rule (BloonManager.GetTargets brackets).
+- OPEN map_ascent_corvus rt 3172 (Spirit 0.1 off), map_bloodypuddles_psi rt 1171 (two Blacks a step apart: the Psychic
+  Scream's wind distance?): not looked at yet.
 
 ### HERO MAPS 3 (2026-12-01, pending/hero_maps3: Corvus / Psi / Rosalia on 3 more maps each, gen_hero_maps.py --per 3)
 - First compare 6/9. FIXED map_blons_rosalia (HYPOTHESIS P-BIRABILITY, RRBTD6_NO_BIRABILITY): an ability's activation
