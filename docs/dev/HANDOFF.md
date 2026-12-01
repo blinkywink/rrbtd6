@@ -1348,6 +1348,10 @@ TOWERS.md has the longer per-tower notes.
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### HERO MAPS 7 / 8 (2026-12-01, pending/hero_maps7: Rosalia / Corvus / Psi, 2 maps each; hero_maps8: nine heroes)
+- hero_maps7 6/6 on the first compare. hero_maps8 8/9: OPEN map_cracked_etienne (positions only, 1385 frames: drones;
+  the Etienne drone work's area).
+
 ### HERO MAPS 6 (2026-12-01, pending/hero_maps6: batch 4, nine heroes one map each): first compare 7/9
 - FIXED map_coveredgarden_ezili (HYPOTHESIS P-AREASELL, RRBTD6_NO_AREASELL): Map.DestroyArea (VERIFIED-DECOMP
   @0x180f55750) checks every tower on the area with Map.CanPlace and sells one that can't stay. The round-40
