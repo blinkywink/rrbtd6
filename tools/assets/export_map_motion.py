@@ -9,8 +9,8 @@ the same format as the home world's vegetation.json (export_home_vegetation.py, 
 nodes are the animated GameObject's whole subtree (path, parent index, local TRS, rest world matrix,
 channels: the clip's own cubic curves per transform attribute, 1 position 2 rotation 3 scale 4
 euler); parts are the skinned meshes whose bones are all in it (rest vertices, weights, bone
-indices, bind poses), checked against the exported map model's rest pose. A rigid part moves with
-its own node.
+indices, bind poses, slot: its first model part among those at its path), checked against the
+exported map model's rest pose. A rigid part moves with its own node.
 
 Which clip: a PlayableAnimatorSimple (dontPlayOnInit 0) plays its animationClip at playbackSpeed
 (randomStartTime, randomizeSpeed); otherwise an enabled Animator plays its controller's layer 0
@@ -57,34 +57,6 @@ def channels_of(clip_tree):
     for path, attr, ci, n in c.pose_layout:
         out[(path, attr)] = curves[ci:ci + n]
     return c, out
-
-
-def single_bone_indices(mesh_obj, n):
-    """BlendIndices (channel 13) of a mesh with one bone per vertex and no BlendWeight channel,
-    from the raw VertexData (streams packed in channel order, each 16-byte aligned); UnityPy
-    misreads this 1-wide stream. Same as export_animated.py's."""
-    vd = mesh_obj.read_typetree()["m_VertexData"]
-    ch = vd["m_Channels"]
-    if len(ch) <= 13 or ch[13]["dimension"] != 1 or ch[12]["dimension"]:
-        return None
-    sizes = {0: 4, 1: 2, 2: 1, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1, 8: 2, 9: 2, 10: 4, 11: 4}
-    stride = {}
-    for c in ch:
-        if c["dimension"]:
-            stride[c["stream"]] = max(stride.get(c["stream"], 0), c["offset"] + sizes[c["format"]] * c["dimension"])
-    start, off = {}, 0
-    for s in sorted(stride):
-        start[s] = off
-        off = (off + stride[s] * n + 15) // 16 * 16
-    c = ch[13]
-    dt = {6: np.uint8, 7: np.int8, 8: np.uint16, 9: np.int16, 10: np.uint32, 11: np.int32}.get(c["format"])
-    if dt is None:
-        return None
-    raw = np.frombuffer(bytes(vd["m_DataSize"]), dtype=np.uint8)
-    s = c["stream"]
-    rows = raw[start[s]:start[s] + stride[s] * n].reshape(n, stride[s])
-    size = sizes[c["format"]]
-    return rows[:, c["offset"]:c["offset"] + size].copy().view(dt).reshape(n).astype(np.int64)
 
 
 def moves(chs):
@@ -223,10 +195,20 @@ def export(key, env, out_dir):
     smrs = [o for o in objs if o.type.name == "SkinnedMeshRenderer"]
     meta = json.load(open(os.path.join(out_dir, "meta.json")))
     static = np.fromfile(os.path.join(out_dir, "verts.bin"), dtype="<f4").reshape(-1, 5)
-    by_path = {}
-    for p in meta["parts"]:
-        by_path.setdefault(p.get("path"), []).append(p)
-    out, skipped, worst = [], 0, 0.0
+    # Model parts (render3d: a meta part split in 4998-index chunks) at each scene path, in order:
+    # a skinned part names its first chunk's position among them ("slot"), as several renderers
+    # can share one path (Cargo's two MerchantYellowFlag, X Factor's BunchTree 1s) and play in
+    # different clips.
+    by_path, slots = {}, {}
+    for i, p in enumerate(meta["parts"]):
+        mine = by_path.setdefault(p.get("path"), [])
+        base = sum((q["icount"] + 4997) // 4998 for q in mine)
+        mine.append(p)
+        slots[i] = base
+        p["index"] = i
+    taken = set()
+    # The rigs: each playing GameObject's subtree with the clip's channels.
+    rigs = []
     for g, (clip_obj, speed, rand, rng) in plays.items():
         tid = go_tr.get(g)
         if tid is None:
@@ -246,7 +228,7 @@ def export(key, env, out_dir):
             hashes[zlib.crc32(p[len(path):].lstrip("/").encode())] = index
             nodes.append({"path": p, "parent": parent, "position": [t["m_LocalPosition"][a] for a in "xyz"],
                           "rotation": [t["m_LocalRotation"][a] for a in "xyzw"], "scale": [t["m_LocalScale"][a] for a in "xyz"],
-                          "rest": em.world_matrix(af, t_id).T.flatten().tolist(), "channels": []})
+                          "rest": em.world_matrix(af, t_id).T.flatten().tolist(), "channels": [], "tid": t_id})
             stack.extend((c["m_PathID"], index) for c in reversed(t["m_Children"]) if c["m_PathID"] in transforms)
         animated = False
         # Every transform channel the clip binds in the subtree (Unity writes constant ones too).
@@ -255,19 +237,62 @@ def export(key, env, out_dir):
                 node = nodes[hashes[h]]
                 node["channels"].append({"attribute": attr, "curves": cs})
                 animated |= moves(cs) or differs(node, attr, cs)
-        if not animated:
-            continue
+        if animated:
+            rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": clip, "speed": speed, "rand": rand, "rng": rng})
+    # Nested rigs (Trickytracks' grass: an AnimLayer Animator above each Grass@Wave one; Tinkerton's
+    # orange tree inside its clickable group): each transform belongs to its innermost rig, which
+    # poses it on the world of its enclosing rig's node ("within": [rig, node]). The enclosing
+    # clip's channels on the inner subtree move to the inner rig where it doesn't bind them.
+    rigs.sort(key=lambda r: r["path"].count("/"))  # enclosing rigs first
+    depth = [r["path"].count("/") for r in rigs]
+
+    def owner(t_id):
+        return max((i for i, r in enumerate(rigs) if t_id in r["ids"]), key=lambda i: depth[i])
+
+    for i, r in enumerate(rigs):
+        for n in r["nodes"]:
+            o = owner(n["tid"])
+            if o == i or not n["channels"]:
+                continue
+            inner = rigs[o]["nodes"][rigs[o]["ids"][n["tid"]]]
+            bound = {c["attribute"] for c in inner["channels"]}
+            for c in n["channels"]:
+                if c["attribute"] in bound:
+                    continue  # both bind it: the inner Animator's value
+                if moves(c["curves"]):
+                    print("  warning:", n["path"], "animated by", r["path"], "on", rigs[o]["path"], "'s clock", flush=True)
+                inner["channels"].append(c)
+    owners = [[owner(n["tid"]) for n in r["nodes"]] for r in rigs]
+    for i, r in enumerate(rigs):
+        father = tt(transforms[r["tid"]])["m_Father"]["m_PathID"]
+        o = owner(father) if father and any(father in q["ids"] for q in rigs) else None
+        r["within"] = (o, father) if o is not None else None
+    for i, r in enumerate(rigs):
+        keep = [k for k, n in enumerate(r["nodes"]) if owners[i][k] == i]
+        index = {k: j for j, k in enumerate(keep)}
+        nodes = [r["nodes"][k] for k in keep]
+        for n in nodes:
+            n["parent"] = index[n["parent"]] if n["parent"] is not None else None
+        r["nodes"] = nodes
+        r["ids"] = {n["tid"]: j for j, n in enumerate(nodes)}
+    for r in rigs:
+        if r["within"] is not None:
+            o, father = r["within"]
+            r["within"] = [o, rigs[o]["ids"][father]]
+    out, skipped, worst = [], 0, 0.0
+    for r in rigs:
+        nodes, ids = r["nodes"], r["ids"]
         parts = []
         for r_obj in smrs:
-            r = tt(r_obj)
-            bones = [b["m_PathID"] for b in r["m_Bones"]]
-            if not bones or not all(b in ids for b in bones) or not r.get("m_Enabled", 1):
+            rr = tt(r_obj)
+            bones = [b["m_PathID"] for b in rr["m_Bones"]]
+            if not bones or not all(b in ids for b in bones) or not rr.get("m_Enabled", 1):
                 continue
-            rtid = go_tr.get(r["m_GameObject"]["m_PathID"])
+            rtid = go_tr.get(rr["m_GameObject"]["m_PathID"])
             rpath, ractive = info(rtid) if rtid else (None, False)
             if not ractive:
                 continue
-            mesh_obj = em.resolve(r_obj.assets_file, r["m_Mesh"])
+            mesh_obj = em.resolve(r_obj.assets_file, rr["m_Mesh"])
             if mesh_obj is None:
                 continue
             mesh = mesh_obj.read()
@@ -281,7 +306,7 @@ def export(key, env, out_dir):
                 # One bone per vertex: Unity leaves out the BlendWeight channel (each vertex follows
                 # its BlendIndices bone fully). Monkey Meadow's BunchTrees and firecrackers, and
                 # most maps' broadleaf trees, are skinned like this; they stood still before.
-                bi = single_bone_indices(mesh_obj, len(vertices))
+                bi = em.single_bone_indices(mesh_obj, len(vertices))
                 if bi is None:
                     continue
                 weights = np.ones((len(vertices), 1))
@@ -289,8 +314,7 @@ def export(key, env, out_dir):
             binds = [em.mat4(b).T.flatten().tolist() for b in mesh.m_BindPose]
             bone_ix = [ids[b] for b in bones]
             mine = by_path.get(rpath, [])
-            slot = 0
-            for sub, mref in zip(h.get_triangles(), r["m_Materials"]):
+            for sub, mref in zip(h.get_triangles(), rr["m_Materials"]):
                 mat = em.resolve(r_obj.assets_file, mref)
                 if mat is None or mat.type.name != "Material":
                     continue
@@ -301,15 +325,6 @@ def export(key, env, out_dir):
                 part = {"path": rpath, "vertices": vertices[used].tolist(), "weights": weights[used].tolist(),
                         "indices": indices[used].tolist(), "bones": bone_ix, "binds": binds}
                 chunks = (len(ind) + 4997) // 4998
-                # Check against the exported rest pose (the same part in meta.json).
-                native = mine[slot] if slot < len(mine) else None
-                slot += 1
-                if native is None or native["vcount"] != len(used):
-                    if os.environ.get("RRBTD6_MOTION_DEBUG"):
-                        print("  skip", rpath, "vcount", native and native["vcount"], len(used), len(mine))
-                    skipped += 1
-                    continue
-                expected = static[native["voff"]:native["voff"] + native["vcount"], :3]
                 pos = np.c_[vertices[used], np.ones(len(used))]
                 actual = np.zeros((len(used), 4))
                 for k in range(weights.shape[1]):
@@ -320,18 +335,39 @@ def export(key, env, out_dir):
                         rest = np.asarray(nodes[bone_ix[b]]["rest"]).reshape(4, 4).T
                         bind = np.asarray(binds[b]).reshape(4, 4).T
                         actual[sel] += w[sel, None] * (pos[sel] @ (rest @ bind).T)
-                err = float(np.max(np.abs(expected - actual[:, :3]))) if len(used) else 0.0
-                if err > 0.01:
+                # The same part in meta.json: the exported rest pose of this path's parts with
+                # this many vertices that matches (not yet claimed by another renderer).
+                err, native = float("inf"), None
+                for q in mine:
+                    if q["index"] in taken or q["vcount"] != len(used) or (q["icount"] + 4997) // 4998 != chunks:
+                        continue
+                    e = float(np.max(np.abs(static[q["voff"]:q["voff"] + q["vcount"], :3] - actual[:, :3]))) if len(used) else 0.0
+                    if e < err:
+                        err, native = e, q
+                if native is None or err > 0.01:
                     if os.environ.get("RRBTD6_MOTION_DEBUG"):
-                        print("  skip", rpath, "rest error", err)
+                        print("  skip", rpath, "rest error", err, [q["vcount"] for q in mine], len(used))
                     skipped += 1
                     continue
+                taken.add(native["index"])
                 worst = max(worst, err)
-                parts.extend([part] * chunks)
-        t = tt(transforms[tid])
+                parts.extend(dict(part, slot=slots[native["index"]] + k) for k in range(chunks))
+        t = tt(transforms[r["tid"]])
+        clip = r["clip"]
+        for n in nodes:
+            del n["tid"]
         out.append({"rig": {"nodes": nodes, "parent": em.world_matrix(af, t["m_Father"]["m_PathID"]).T.flatten().tolist(),
-                            "start": clip.start, "stop": clip.stop, "looped": clip.loop, "speed": speed},
-                    "parts": parts, "random_start": rand, "speed_range": rng})
+                            "start": clip.start, "stop": clip.stop, "looped": clip.loop, "speed": r["speed"]},
+                    "parts": parts, "random_start": r["rand"], "speed_range": r["rng"], "within": r["within"]})
+    # A skinned mesh with bones in more than one rig (none owns them all) stays static.
+    for r_obj in smrs:
+        rr = tt(r_obj)
+        bones = [b["m_PathID"] for b in rr["m_Bones"]]
+        if any(b in q["ids"] for q in rigs for b in bones) and not any(all(b in q["ids"] for b in bones) for q in rigs):
+            rtid = go_tr.get(rr["m_GameObject"]["m_PathID"])
+            if rtid and info(rtid)[1] and rr.get("m_Enabled", 1):
+                print("  warning: bones in more than one rig:", info(rtid)[0], flush=True)
+                skipped += 1
     target = os.path.join(out_dir, "motion.json")
     # motion_paths.json: every scene path whose parts can move, for Model::load to keep them out
     # of the static map batches.

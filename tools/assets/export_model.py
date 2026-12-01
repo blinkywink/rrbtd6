@@ -158,6 +158,11 @@ def trs(tr):
 # turned 90 degrees about x (which drew the Prince's undead MOAB off its projectile, nose down);
 # Moab3D's root is plain.
 PREFAB_ROOT_AT_ORIGIN = False
+# Skin one-bone-per-vertex meshes by their bones (as Unity draws them) in map scenes, where
+# export_map_motion.py checks every animated one against its rig. The home world's pop-ups and
+# projectile prefabs (Blade Trap, Coffin Drop, the Beast Handler's beasts, Paragon crates) keep the
+# renderer's own transform until their clips are checked against it (docs/dev/VISUALS.md).
+SKIN_ONE_BONE = MODE == "scene" and BUNDLE.startswith("map_")
 
 
 def world_matrix(af, tr_pid, stop=None):
@@ -175,6 +180,36 @@ def world_matrix(af, tr_pid, stop=None):
 
 def mat4(m):
     return np.array([[getattr(m, f"e{r}{c}") for c in range(4)] for r in range(4)])
+
+
+def single_bone_indices(mesh_obj, n):
+    """BlendIndices (channel 13) of a mesh with one bone per vertex and no BlendWeight channel,
+    from the raw VertexData (streams packed in channel order, each 16-byte aligned); UnityPy
+    misreads this 1-wide stream. Same as export_animated.py's."""
+    vd = mesh_obj.read_typetree()["m_VertexData"]
+    ch = vd["m_Channels"]
+    if len(ch) <= 13 or ch[13]["dimension"] != 1 or ch[12]["dimension"]:
+        return None
+    sizes = {0: 4, 1: 2, 2: 1, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1, 8: 2, 9: 2, 10: 4, 11: 4}
+    stride = {}
+    for c in ch:
+        if c["dimension"]:
+            stride[c["stream"]] = max(stride.get(c["stream"], 0), c["offset"] + sizes[c["format"]] * c["dimension"])
+    start, off = {}, 0
+    for s in sorted(stride):
+        start[s] = off
+        off = (off + stride[s] * n + 15) // 16 * 16
+    c = ch[13]
+    dt = {6: np.uint8, 7: np.int8, 8: np.uint16, 9: np.int16, 10: np.uint32, 11: np.int32}.get(c["format"])
+    if dt is None:
+        return None
+    raw = np.frombuffer(bytes(vd["m_DataSize"]), dtype=np.uint8)
+    s = c["stream"]
+    if len(raw) < start[s] + stride[s] * n:
+        return None  # streamed or compressed vertex data
+    rows = raw[start[s]:start[s] + stride[s] * n].reshape(n, stride[s])
+    size = sizes[c["format"]]
+    return rows[:, c["offset"]:c["offset"] + size].copy().view(dt).reshape(n).astype(np.int64)
 
 
 tex_cache = {}
@@ -352,7 +387,19 @@ def add_renderer(r_obj, root_tr=None):
     uv = np.array(h.m_UV0 if h.m_UV0 else [(0, 0)] * len(v), dtype=np.float64).reshape(-1, 2)
     vh = np.c_[v, np.ones(len(v))]
     bones = r.get("m_Bones") or []
+    w = bi = None
     if skinned and bones and h.m_BoneWeights:
+        w = np.array(h.m_BoneWeights, dtype=np.float64).reshape(len(v), -1)
+        bi = np.array(h.m_BoneIndices, dtype=np.int64).reshape(len(v), -1)
+    elif skinned and bones and SKIN_ONE_BONE:
+        # One bone per vertex (no BlendWeight channel): Unity still skins it, each vertex fully
+        # following its BlendIndices bone. Drawing it by the renderer's own transform instead put
+        # Candy Falls' candy floss trunks 200 units from their tops, Firing Range's flags and
+        # Tinkerton's orange trees and robots off their rigs (export_map_motion.py's rest check).
+        one = single_bone_indices(mesh_obj, len(v))
+        if one is not None:
+            w, bi = np.ones((len(v), 1)), one.reshape(-1, 1)
+    if w is not None:
         bind = [mat4(b) for b in mesh.m_BindPose]
         bone_m = []
         for b in bones:
@@ -361,8 +408,6 @@ def add_renderer(r_obj, root_tr=None):
             else:
                 bone_m.append(np.eye(4))
         skin = [bone_m[i] @ bind[i] if i < len(bind) else bone_m[i] for i in range(len(bone_m))]
-        w = np.array(h.m_BoneWeights, dtype=np.float64).reshape(len(v), -1)
-        bi = np.array(h.m_BoneIndices, dtype=np.int64).reshape(len(v), -1)
         out = np.zeros((len(v), 4))
         for k in range(w.shape[1]):
             ms = np.stack([skin[j] if j < len(skin) else np.eye(4) for j in bi[:, k]])
@@ -454,8 +499,9 @@ def main(env=None):
         env = UnityPy.load(bundle)
     _envs[os.path.basename(bundle)] = env
     os.makedirs(OUT, exist_ok=True)
-    global PREFAB_ROOT_AT_ORIGIN
+    global PREFAB_ROOT_AT_ORIGIN, SKIN_ONE_BONE
     PREFAB_ROOT_AT_ORIGIN = MODE == "prefab"
+    SKIN_ONE_BONE = MODE == "scene" and BUNDLE.startswith("map_")
     if MODE == "prefab":
         path = sys.argv[5]
         ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()

@@ -1,7 +1,8 @@
 //! Map props' idle animation (tools/assets/export_map_motion.py's motion.json): each scene
 //! Animator's / PlayableAnimatorSimple's clip from the start, moving the map model's own parts.
 //! Rigid parts follow their node (world now x rest inverse); skinned parts (trees, bushes) are
-//! re-skinned from their bones. Same evaluation as the home world (home_world.rs).
+//! re-skinned from their bones. Same evaluation as the home world (home_world.rs). A rig nested in
+//! another's subtree ("within") hangs from that rig's animated node.
 use crate::frontend::home_world::{local_pose, skin_position, SkinData, SkinVertex};
 use crate::render3d::Model;
 use macroquad::prelude::*;
@@ -32,7 +33,7 @@ impl MapMotion {
             for part in &data.parts {
                 let candidates = model.parts_at_path(&part.path);
                 let slot = slots.entry(part.path.clone()).or_default();
-                let mesh = candidates.get(*slot).copied();
+                let mesh = candidates.get(part.slot.unwrap_or(*slot)).copied();
                 *slot += 1;
                 let Some(mesh) = mesh.filter(|&i| model.parts[i].vertices.len() == part.vertices.len()) else { continue };
                 if part.bones.len() != part.binds.len() || part.bones.iter().any(|&b| b >= data.rig.nodes.len()) { continue; }
@@ -73,13 +74,18 @@ impl MapMotion {
     /// Pose every prop at `time` seconds since the map loaded.
     pub fn update(&mut self, model: &mut Model, time: f32) {
         let reflection = Mat4::from_scale(vec3(1.0, 1.0, -1.0));
-        for clip in &mut self.clips {
+        for c in 0..self.clips.len() {
+            // A nested rig hangs from its enclosing rig's node, posed earlier this frame.
+            let within = self.clips[c].data.within.filter(|&[o, n]| o < c && n < self.clips[o].worlds.len());
+            let parent = within.map(|[o, n]| self.clips[o].worlds[n]);
+            let clip = &mut self.clips[c];
+            let parent = parent.unwrap_or(clip.parent);
             let rig = &clip.data.rig;
             let duration = (rig.stop - rig.start).max(0.0001);
             let elapsed = time * clip.speed + clip.phase;
             let t = rig.start + if rig.looped { elapsed.rem_euclid(duration) } else { elapsed.min(duration) };
             for (i, node) in rig.nodes.iter().enumerate() {
-                clip.worlds[i] = node.parent.map_or(clip.parent, |p| clip.worlds[p]) * local_pose(node, t);
+                clip.worlds[i] = node.parent.map_or(parent, |p| clip.worlds[p]) * local_pose(node, t);
                 if clip.rigid[i].is_empty() { continue; }
                 let matrix = reflection * clip.worlds[i] * clip.inverse_rest[i] * reflection;
                 for (part, original) in &clip.rigid[i] {

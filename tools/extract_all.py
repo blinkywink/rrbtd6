@@ -298,6 +298,17 @@ def mapset(c):
     shutil.copyfile(c.out / "data/mapset.json", c.out / "ui/mapset.json")
 
 
+def drop_map_models(c):
+    """Once, on installs from before rounds_maps 3: remove the maps' models (their meta.json, which
+    the step checks) so they are exported again with one-bone skinned meshes posed by their bones."""
+    models = c.out / "models"
+    dropped = 0
+    for meta in models.glob("map_*/meta.json") if models.is_dir() else []:
+        meta.unlink(missing_ok=True)
+        dropped += 1
+    print(f"{dropped} map models will be exported again", flush=True)
+
+
 def drop_vertex_frame_models(c):
     """Once, on installs from before skin.bin: remove animated models stored as vertex frames so
     the exporters write them again as skinning data (a much smaller form). Maps are static."""
@@ -761,7 +772,10 @@ STEP_VERSIONS["core_menus"] = 4  # 3: SetNamePopup (Named Monkeys); 4: the co-op
 STEP_VERSIONS["startup"] = 5
 # finish 9: remove runtime JSON whitespace while preserving every value token.
 # rounds_maps 2: renderers with a RectTransform are kept. particles 2: override controllers' clips.
-STEP_VERSIONS["rounds_maps"] = 2
+# rounds_maps 3: one-bone skinned meshes posed by their bones (Candy Falls' trees, Tinkerton's robots).
+STEP_VERSIONS["rounds_maps"] = 3
+# map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
+STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 4  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers.
 # mapset 2: also at ui/mapset.json, where the menus read it.
 STEP_VERSIONS["mapset"] = 2
@@ -934,6 +948,8 @@ def main():
                 continue
             if name == "tower_models" and not args.only and state["done"].get(name, 2) < 2:
                 drop_vertex_frame_models(c)
+            if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
+                drop_map_models(c)
             if name != "dedupe" and not split:
                 # Exporters overwrite files in place: if an earlier run linked duplicates, give them
                 # their own copies first (dedupe links them again at the end).

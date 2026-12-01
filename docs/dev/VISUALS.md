@@ -289,6 +289,34 @@ effect names, model behaviours the data builder never reads).
   PlayableAnimatorSimple clip (2.46 s loop on RootJnt/MidJnt/Branch joints, random start, speed
   0.8-1.2). Setup now runs export_map_motion.py and export_map_blend.py (extract_all map_props step);
   before, only installs where they had been run by hand had motion.json / blend.json.
+- FIXED: 157 skinned map parts on 21 maps stayed still because export_map_motion.py's rest-pose check
+  rejected them (Candy Falls 44, Tinkerton 43, One Two Tree 14, X Factor 11, Three Mines Around 9,
+  High Finance 7, ...). Three causes, all fixed; now no map skips a part (max rest error 1.5e-05):
+  1. export_model.py drew one-bone-per-vertex skinned meshes (no BlendWeight channel) by the
+     renderer's own transform. Unity skins them with their bones, and the two differ wherever the bones
+     were moved after binding: Candy Falls' candy floss trunks and middles stood 120-210 units from their
+     tops, Firing Range's flags, Tinkerton's orange trees and helper robots, High Finance's park trees,
+     One Two Tree's advent trees, the Polyphemus eye lids and Encrypted's hands (now below ground until
+     their easter egg) were off their rigs. Map scenes now skin them (export_model.SKIN_ONE_BONE); 39 map
+     models change, only those parts' positions (others by f32 rounding, <= 3.1e-05). Home world pop-ups
+     and projectile prefabs keep the old pose for now: LEFT, see below.
+  2. Several renderers share one scene path (Cargo's two MerchantYellowFlag, X Factor's BunchTree 1s,
+     Firing Range's flags): the exporter paired each with the first part at its path. It now takes the
+     unclaimed part that matches, and motion.json names its model part ("slot"; map_motion.rs).
+  3. Nested rigs (Trickytracks' 39 grass tufts: an AnimLayer Animator above each Grass@Wave one;
+     Kart's flags, Covered Garden's pond bushes, Tinkerton's orange tree, Encrypted's coffins): a mesh was
+     skinned by both rigs and the later one won, so the outer motion (the grass's offset sway) was lost.
+     Each transform now belongs to its innermost rig, which hangs from the enclosing rig's animated node
+     (motion.json "within"); the outer clip's constant channels inside move to the inner rig.
+- FIXED: euler rotation channels (attribute 4: 22 maps' clips, the home world's) turned in glam's ZXY
+  order (qz qx qy) instead of Unity's (qy qx qz, export_animated.euler_quat): at clip start 20 of 48
+  multi-axis euler nodes matched their scene rotation with Unity's order, 3 with the old one.
+  home_world::local_pose uses EulerRot::YXZ (y, x, z).
+- LEFT: export_model keeps the renderer pose for one-bone skinned meshes outside maps. The home world's
+  pop-ups (Monkey Sub ~850 units, Bomb Shooter's cannonball, Ninja / Boomerang faces, Patch, the quest
+  monkeys) and 12 projectile prefabs (Blade Trap 1.5-2, Coffin Drop 208, Paragon crates 2-19, the Beast
+  Handler's Great White / Megalodon / Orca 12-23 units) would move; their own clips need checking first.
+  particles.rs's shape rotation uses the same glam ZXY order (unchecked).
 - Checked, left as is: Geared's dark blobs are its below-map Cloud1 layer (near-black blue by design).
 - LEFT, rest: Metamorphosis / Phoenix Rebirth / Primordial Wrath switch effects (mechanics not simulated). Selection-only
   markers (target reticles, patrol points, Beast leash lines) are UI.

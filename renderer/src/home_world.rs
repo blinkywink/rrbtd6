@@ -81,9 +81,13 @@ struct RigidClip {
     parts:Vec<Vec<(usize,Vec<Vec3>)>>,
 }
 #[derive(serde::Deserialize)]
-pub(crate) struct SkinPartData {pub(crate) path:String,pub(crate) vertices:Vec<[f32;3]>,pub(crate) weights:Vec<Vec<f32>>,pub(crate) indices:Vec<Vec<usize>>,pub(crate) bones:Vec<usize>,pub(crate) binds:Vec<[f32;16]>}
+pub(crate) struct SkinPartData {pub(crate) path:String,pub(crate) vertices:Vec<[f32;3]>,pub(crate) weights:Vec<Vec<f32>>,pub(crate) indices:Vec<Vec<usize>>,pub(crate) bones:Vec<usize>,pub(crate) binds:Vec<[f32;16]>,
+    /// Map motion: which model part at `path` (export_map_motion.py), as several renderers can share a path.
+    #[serde(default)] pub(crate) slot:Option<usize>}
 #[derive(serde::Deserialize)]
-pub(crate) struct SkinData {pub(crate) rig:RigidData,pub(crate) parts:Vec<SkinPartData>,pub(crate) random_start:bool,pub(crate) speed_range:Option<[f32;2]>}
+pub(crate) struct SkinData {pub(crate) rig:RigidData,pub(crate) parts:Vec<SkinPartData>,pub(crate) random_start:bool,pub(crate) speed_range:Option<[f32;2]>,
+    /// Map motion: the enclosing rig and node whose world this nested rig's root hangs from.
+    #[serde(default)] pub(crate) within:Option<[usize;2]>}
 pub(crate) struct SkinVertex {pub(crate) position:Vec3,pub(crate) weights:[f32;4],pub(crate) indices:[usize;4]}
 struct SkinPart {mesh:usize,vertices:Vec<SkinVertex>,bones:Vec<usize>,binds:Vec<Mat4>,matrices:Vec<Mat4>}
 struct SkinClip {rig:RigidData,parent:Mat4,worlds:Vec<Mat4>,parts:Vec<SkinPart>,speed:f32,phase:f32}
@@ -97,7 +101,9 @@ pub(crate) fn local_pose(node:&RigidNodeData,time:f32)->Mat4 {
             4=>{
                 let mut e=[0.0;3];
                 for (v,c) in e.iter_mut().zip(&channels.curves){*v=sample(c,time).unwrap_or(0.0).to_radians();}
-                rotation=Quat::from_euler(EulerRot::ZXY,e[2],e[0],e[1]).to_array();
+                // Unity's euler order: z, then x, then y about the parent axes (qy * qx * qz, as
+                // export_animated.py's euler_quat); glam's ZXY is qz * qx * qy.
+                rotation=Quat::from_euler(EulerRot::YXZ,e[1],e[0],e[2]).to_array();
             }
             _=>{}
         }
