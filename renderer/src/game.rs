@@ -33058,8 +33058,8 @@ impl Game {
         out.3.extend(exhausted);
     }
 
-    pub fn step(&mut self) {
-        // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
+    /// P-SPIRITBODYLATE: counts down the old Spirit bodies and removes those due.
+    fn body_late_tick(&mut self) {
         if !self.body_late.is_empty() {
             for x in &mut self.body_late {
                 x.1 -= 1;
@@ -33067,6 +33067,13 @@ impl Game {
             let gone: Vec<u64> = self.body_late.iter().filter(|x| x.1 == 0).map(|x| x.0).collect();
             self.body_late.retain(|x| x.1 > 0);
             self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+        }
+    }
+
+    pub fn step(&mut self) {
+        // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
+        if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
+            self.body_late_tick();
         }
         // RustTD6 Utility (local single player only): cash and lives never run out.
         if self.util_cash && self.cash < UTIL_CASH {
@@ -34223,6 +34230,13 @@ impl Game {
         }
         self.remove_sacrificed();
         self.cash_zone_tick();
+        // HYPOTHESIS P-SPIRITBODYEND: the old body goes in the frame after the level-up's, after that
+        // frame's collisions, so it isn't listed at that frame's end (recordings corvus_l01_r20 rt 1203 /
+        // corvus_l02_r20 rt 2792: the doubled round-start frame's second half lists no body, the new one
+        // comes the frame after). RRBTD6_NO_SPIRITBODYEND.
+        if !env_flag!("RRBTD6_NO_SPIRITBODYEND") {
+            self.body_late_tick();
+        }
         self.pay_staged_cash();
         self.in_step = false;
     }

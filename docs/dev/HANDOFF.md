@@ -1232,6 +1232,10 @@ TOWERS.md has the longer per-tower notes.
   (the game's pet is the same Tower; the old body's last two Reds at rt 1203 staged +2 on it). corvus_l01 state
   frames 2398 -> 0; left: one position frame at 1203 (the kept Spirit steps once more in the doubled round-start
   frame). RRBTD6_NO_PETCASHKEEP.
+- (2026-12-01) DONE: HYPOTHESIS P-SPIRITBODYEND, the old body's removal at the end of the step after the level-up's
+  (after that frame's collisions), not the start of the one after: the doubled round-start frame's second half lists no
+  body in the game (l01 rt 1203, l02 rt 2792). corvus_l01_r20 and corvus_l02_r20 MATCH; full Mac regression 2340 -> 2342.
+  RRBTD6_NO_SPIRITBODYEND.
 
 ### OPEN corvus_l02_r20 (2026-11-29): first diff rt 2224 (Spirit 484), bloons 2232
 - (2026-11-30, after P-SPIRITLEAD: bloons 1240 -> 686, first position diff now rt 2792) Round 2792 ends that frame
