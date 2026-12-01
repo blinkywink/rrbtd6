@@ -272,6 +272,15 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
   SHA-256, unpacks only its folder and validates it before swapping it in. Not in BTD6.
 - A faint header signal moves along a thin rail using two existing native panel sprites;
   no full-screen shader pass, particle system, or per-frame asset I/O is introduced.
+- (2026-11-30) Roomier layout: the panel is sized to the window (as large as fits below the
+  back button, about 4100 x 2260 canvas units at 16:9 instead of the Jukebox's 3660 x 1904),
+  with Open Mods Folder, the title and Reload Mods in one header row, a wider list (search box
+  over four equal filter buttons; rows with the name over a two-line summary) and a wider
+  details pane whose texts are sized to their content. RustTD6 Utility's switches are rows
+  with the switch's game icon (Monkey Knowledge / Monkey Money shop pictures, Powers, Coin,
+  Lives...), its name over what it does, and the Extras-style sliding switch. Gallery arrows
+  and dots are BTD6's carousel controls (the featured-events banner's NextArrowSmallYellow
+  arrows and PagePip pips).
 
 ### Mods menu follows the original game (2026-10-29, supersedes terminal styling)
 
@@ -443,13 +452,18 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## First-run welcome popup (2026-10-31, pages 2026-11-30)
 
 - The first time the game is opened (also once for players from before the pages), the home
-  screen shows a popup (the game's CommonPopup) with three pages, Next / Back between them:
-  **Welcome to RUSTTD6!** (everything is owned), **What's different** (Monkey Money, XP and
-  Knowledge are earned as in BTD6; mods change single-player games only), and **Choose how you
-  play**: ON / OFF switches for All Monkey Knowledge, Infinite Monkey Money and Infinite Powers,
-  all ON to start with, and where to change them later (Mods > RustTD6 Utility). **Let's Go!**
-  saves them as RustTD6 Utility's switches and enables that mod when any is on; Escape keeps
-  the choices as they are. settings.json `welcome_v2_seen` remembers it was finished.
+  screen shows a popup (the game's CommonPopup, widened to 2700) with a carousel of four cards:
+  BTD6's carousel arrows either side (the featured-events banner's) and its page pips under the
+  card (clickable; Left / Right keys too), a Next / Let's Go! button below. **What's your
+  name?** has a text field (LinkAccountUI's input box) prefilled with the profile name, 1 to 24
+  characters, needed to go on; **Welcome to RUSTTD6!** (everything is owned; the tutorial
+  monkey), **What's different** (Monkey Money, XP and Knowledge are earned as in BTD6; mods
+  change single-player games only; Monkey Money, Knowledge and Mods pictures), and **Choose how
+  you play**: a row per switch with its icon for All Monkey Knowledge, Infinite Monkey Money
+  and Infinite Powers, all ON to start with, and where to change them later (Mods > RustTD6
+  Utility). **Let's Go!** saves them as RustTD6 Utility's switches (enabling that mod when any
+  is on) and the name to the profile; Escape keeps the choices as they are.
+  settings.json `welcome_v2_seen` remembers it was finished.
 
 ## Owned upgrade description: hold, then release (2026-11-01)
 

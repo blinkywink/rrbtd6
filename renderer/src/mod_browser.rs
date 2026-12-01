@@ -9,9 +9,53 @@ const DETAILS:&str="Canvas/JukeboxScreen/Playlist/Scroll/Container/Content";
 const TOOLS:&str="Canvas/JukeboxScreen/AvailableTracks/BrowserTools";
 const FOOTER:&str="Canvas/JukeboxScreen/TrackPlayer";
 pub const CONTINUE:&str="Canvas/JukeboxScreen/ContinueBtn";
+// The screen's design (canvas units around the canvas centre, y up), which `fit_scale` scales to
+// the canvas: the panel (JukeboxBg), a header row (Open Mods Folder, the title, Reload Mods), the
+// list and details panes side by side, and a status strip under them.
+const PANEL:Vec2=Vec2::new(3900.0,2150.0);
+const HEADER_Y:f32=975.0;
+const PANES_TOP:f32=860.0;
+const PANE_H:f32=1785.0;
+const LIST_PANE:(f32,f32)=(-1900.0,-300.0);
+const DETAILS_PANE:(f32,f32)=(-250.0,1900.0);
+const FOOTER_Y:f32=-1000.0;
+/// A pane's title strip, the gap between a pane's scroll view and its edges.
+const TITLE_H:f32=125.0;
+const SCROLL_INSET:f32=30.0;
+/// The list's search box over its four filter buttons.
+const TOOLBAR_H:f32=245.0;
 /// Height taken from the bottom of the details list for the Enable All / Disable All buttons.
 const BULK_STRIP:f32=180.0;
-const BULK:[(&str,&str,f32);2]=[("EnableAll","Enable All",-390.0),("DisableAll","Disable All",390.0)];
+const BULK:[(&str,&str,f32);2]=[("EnableAll","Enable All",-1.0),("DisableAll","Disable All",1.0)];
+/// List rows and the details' blocks (the scroll views' widths less a margin).
+const ROW_W:f32=LIST_PANE.1-LIST_PANE.0-2.0*SCROLL_INSET-20.0;
+const ROW_H:f32=230.0;
+const DW:f32=DETAILS_PANE.1-DETAILS_PANE.0-2.0*SCROLL_INSET-80.0;
+/// Canvas kept clear above the panel (the CommonPanel's back button) and at the other edges.
+const TOP_RESERVE:f32=290.0;
+const EDGE:f32=50.0;
+/// Screen units per design unit for a canvas (canvas units): the panel as large as fits.
+pub(super) fn fit_scale(canvas:Vec2)->f32{
+    ((canvas.x-2.0*EDGE)/PANEL.x).min((canvas.y-TOP_RESERVE-EDGE)/PANEL.y).max(0.1)
+}
+/// Lines `text` takes wrapped at `per_line` characters (words kept whole).
+fn wrapped_lines(text:&str,per_line:usize)->usize{
+    text.split('\n').map(|para|{
+        let (mut lines,mut len)=(1usize,0usize);
+        for word in para.split_whitespace(){
+            let n=word.chars().count();
+            if len==0{len=n;}else if len+1+n<=per_line{len+=1+n;}else{lines+=1;len=n;}
+            while len>per_line{lines+=1;len-=per_line;}
+        }
+        lines
+    }).sum::<usize>().max(1)
+}
+/// A box tall enough for `text` at `size` in `width` (body font glyphs average under half the
+/// size across; lines 1.3 sizes apart), with the box's text also shrinking to fit if not.
+fn text_height(text:&str,width:f32,size:f32)->f32{
+    let per_line=((width/(size*0.5)).floor() as usize).max(8);
+    wrapped_lines(text,per_line) as f32*size*1.3+24.0
+}
 const MUTED:Color=Color::new(0.91,0.96,1.0,1.0);
 const GOOD:Color=WHITE;
 const BAD:Color=Color::new(1.0,0.69,0.36,1.0);
@@ -60,6 +104,9 @@ pub(super) struct Browser {
     root:PathBuf,catalog:Catalog,selected:HashSet<String>,overrides:Overrides,rows:Vec<Card>,focus:Option<usize>,
     query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,switch_overrides:modding::SwitchOverrides,pub pending_switches:Option<modding::SwitchOverrides>,room:Option<(bool,Vec<String>)>,
     extra:Extra,
+    /// BTD6's carousel arrows and page pips (the gallery's), and each centred part of the
+    /// screen's design position (`fit`).
+    carousel:crate::welcome_popup::Carousel,design:Vec<(String,Vec2)>,
 }
 fn text_all(node:&mut Node,text:&str){if let Some(t)=&mut node.txt{t.text=text.into();}for child in &mut node.children{text_all(child,text);}}
 fn place(node:&mut Node,anchor:Vec2,pivot:Vec2,pos:Vec2,size:Vec2){
@@ -125,21 +172,37 @@ fn native_theme(node:&mut Node){
         if let Some(img)=node.find_mut(&format!("{BASE}/{path}")).and_then(|n|n.img.as_mut()){img.color=WHITE;img.kind=1;}
     }
     node.set_active(&format!("{BASE}/TopInfo/Panel"),false);
-    if let Some(header)=node.find_mut(&format!("{BASE}/TopInfo")){header.rt.pos.y-=75.0;}
-    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=80.0;title.rt.size.x=650.0;}
-    for path in ["AvailableTracks","Playlist"]{
-        if let Some(pane)=node.find_mut(&format!("{BASE}/{path}")){pane.rt.size.y+=260.0;pane.rt.pos.y-=130.0;}
-        for child in ["InnerBg","Scroll"]{if let Some(n)=node.find_mut(&format!("{BASE}/{path}/{child}")){n.rt.size.y+=260.0;n.rt.pos.y-=130.0;}}
+    let centre=vec2(0.5,0.5);
+    if let Some(bg)=node.find_mut(&format!("{BASE}/JukeboxBg")){place(bg,centre,centre,Vec2::ZERO,PANEL);}
+    if let Some(header)=node.find_mut(&format!("{BASE}/TopInfo")){header.rt.pos=vec2(0.0,HEADER_Y);}
+    // The title starts just right of the Mods icon.
+    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=230.0;title.rt.size.x=650.0;if let Some(t)=&mut title.txt{t.h=1;}}
+    let top=vec2(0.5,1.0);
+    for (path,(x0,x1),list) in [("AvailableTracks",LIST_PANE,true),("Playlist",DETAILS_PANE,false)]{
+        let w=x1-x0;
+        if let Some(pane)=node.find_mut(&format!("{BASE}/{path}")){place(pane,centre,centre,vec2((x0+x1)*0.5,PANES_TOP-PANE_H*0.5),vec2(w,PANE_H));}
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Title")){place(n,top,centre,vec2(0.0,-TITLE_H*0.5),vec2(w-80.0,110.0));}
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}/InnerBg")){place(n,top,top,vec2(0.0,-TITLE_H),vec2(w,PANE_H-TITLE_H));}
+        // The list's scroll view starts under its toolbar; the details' ends over the
+        // Enable All / Disable All strip.
+        let (from,to)=if list{(TITLE_H+20.0+TOOLBAR_H+20.0,25.0)}else{(TITLE_H+20.0,BULK_STRIP)};
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Scroll")){place(n,top,top,vec2(0.0,-from),vec2(w-2.0*SCROLL_INSET,PANE_H-from-to));}
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Scroll/Container/Content")){n.rt.size.x=w-2.0*SCROLL_INSET;}
     }
-    for path in ["AvailableTracks/AddAllBtn","Playlist/RemoveAllBtn"]{if let Some(n)=node.find_mut(&format!("{BASE}/{path}")){n.rt.pos.y+=55.0;}}
-    if let Some(scroll)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){scroll.rt.size.y-=150.0;scroll.rt.pos.y-=75.0;}
-    // The details list gives its bottom up to the Enable All / Disable All buttons.
-    if let Some(scroll)=node.find_mut(&format!("{BASE}/Playlist/Scroll")){scroll.rt.size.y-=BULK_STRIP;scroll.rt.pos.y+=BULK_STRIP*0.5;}
-    if let Some(footer)=node.find_mut(FOOTER){footer.rt.size=vec2(3100.0,155.0);footer.rt.pos.y=-960.0;}
+    // Open Mods Folder and Reload Mods at either end of the header row.
+    for (path,x) in [("AvailableTracks/AddAllBtn",LIST_PANE.0+50.0+330.0-(LIST_PANE.0+LIST_PANE.1)*0.5),("Playlist/RemoveAllBtn",DETAILS_PANE.1-50.0-330.0-(DETAILS_PANE.0+DETAILS_PANE.1)*0.5)]{
+        let inner=path.rsplit('/').next().unwrap_or_default().to_owned();
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}")){
+            place(n,top,centre,vec2(x,HEADER_Y-PANES_TOP),vec2(660.0,150.0));
+            if let Some(b)=n.find_mut(&inner){place(b,centre,centre,Vec2::ZERO,vec2(660.0,150.0));
+                if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(600.0,120.0);if let Some(t)=&mut t.txt{t.auto=true;t.min=36.0;t.max=56.0;}}}
+        }
+    }
+    if let Some(footer)=node.find_mut(FOOTER){place(footer,centre,centre,vec2(0.0,FOOTER_Y),vec2(PANEL.x-100.0,120.0));}
     if let Some(base)=node.find_mut(BASE){
         let mut icon=panel("ModsIcon",vec2(220.0,220.0),WHITE);
         if let Some(img)=&mut icon.img{img.sprite=Some(MODS_BUTTON_SPRITE.into());img.preserve=true;}
-        place(&mut icon,vec2(0.5,0.5),vec2(0.5,0.5),vec2(-185.0,775.0),vec2(150.0,150.0));base.children.push(icon);
+        place(&mut icon,centre,centre,vec2(-185.0,HEADER_Y+10.0),vec2(150.0,150.0));base.children.push(icon);
     }
     if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")).and_then(|n|n.txt.as_mut()){title.color=GOOD;}
     for part in ["AvailableTracks/Title","Playlist/Title"]{
@@ -161,19 +224,34 @@ impl Browser {
         }
         native_theme(node);
         // Enable All / Disable All, side by side in the strip under the details list.
-        let bottom=node.find(&format!("{BASE}/Playlist/Scroll")).map(|s|s.rt.pos.y-s.rt.size.y*0.5).unwrap_or(-1212.85);
         if let Some(side)=node.find_mut(&format!("{BASE}/Playlist")){
             side.children.retain(|c|!BULK.iter().any(|(name,_,_)|c.name==*name));
-            for (name,text,x) in BULK{
+            let quarter=(DETAILS_PANE.1-DETAILS_PANE.0-2.0*SCROLL_INSET)*0.25;
+            for (name,text,side_x) in BULK{
                 let mut b=button.clone();b.name=name.into();b.active=true;text_all(&mut b,text);native_button(&mut b);
-                place(&mut b,vec2(0.5,1.0),vec2(0.5,0.5),vec2(x,bottom-BULK_STRIP*0.5),vec2(700.0,140.0));
-                if let Some(t)=b.find_mut("Text"){t.rt.size.x=640.0;}
+                place(&mut b,vec2(0.5,0.0),vec2(0.5,0.5),vec2(side_x*quarter,BULK_STRIP*0.5),vec2(760.0,140.0));
+                if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(700.0,115.0);if let Some(t)=&mut t.txt{t.auto=true;t.min=36.0;t.max=56.0;}}
                 side.children.push(b);
             }
         }
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default()};
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),
+            carousel:crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")),design:Vec::new()};
+        // (A 16:9 window's canvas until the first frame says otherwise.)
+        browser.fit(node,vec2(4622.0,2600.0));
         browser.rebuild(node);Some(browser)
+    }
+    /// Scales the screen's design to the canvas (canvas units): each centred part of the screen
+    /// by the same factor about the canvas centre, the panel's top kept under the back button.
+    /// (JukeboxScreen's own scale is its open animation's.)
+    pub fn fit(&mut self,node:&mut Node,canvas:Vec2){
+        let k=fit_scale(canvas);let dy=-(TOP_RESERVE-EDGE)*0.5;
+        let Some(base)=node.find_mut(BASE) else{return};
+        for c in &mut base.children{
+            if c.rt.amin!=Vec2::splat(0.5)||c.rt.amax!=Vec2::splat(0.5){continue;}
+            let design=match self.design.iter().find(|(n,_)|*n==c.name){Some((_,p))=>*p,None=>{self.design.push((c.name.clone(),c.rt.pos));c.rt.pos}};
+            c.rt.pos=design*k+vec2(0.0,dy);c.rt.scale=Vec2::splat(k);
+        }
     }
     /// Create Match (Mods): choosing the mods of a room that doesn't exist yet, finished with
     /// a Continue button (`picked`, then the map select). Nothing is enabled locally.
@@ -182,8 +260,9 @@ impl Browser {
         node.set_text(&format!("{BASE}/TopInfo/Title"),"GAME MODS");
         if node.find(CONTINUE).is_none(){
             let mut b=self.button.clone();b.name="ContinueBtn".into();b.active=true;text_all(&mut b,"Continue");native_button(&mut b);
-            place(&mut b,vec2(1.0,0.0),vec2(1.0,0.0),vec2(-90.0,70.0),vec2(600.0,150.0));
-            if let Some(t)=b.find_mut("Text"){t.rt.size.x=550.0;}
+            // (At the status strip's right end, which leaves it room; `fit` scales it with the rest.)
+            place(&mut b,vec2(0.5,0.5),vec2(0.5,0.5),vec2(PANEL.x*0.5-50.0-300.0,FOOTER_Y),vec2(600.0,130.0));
+            if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(550.0,110.0);}
             if let Some(base)=node.find_mut(BASE){base.children.push(b);}
         }
         node.set_active(CONTINUE,true);
@@ -224,10 +303,54 @@ impl Browser {
     fn editable(&self)->bool{self.room.as_ref().is_none_or(|(host,_)|*host)}
     fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{
         let mut n=if title{self.title.clone()}else{self.body.clone()};n.name=name.into();n.active=true;
-        place(&mut n,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(1600.0,height));
-        n.le_pref=vec2(1600.0,height);n.le_min=vec2(-1.0,height);n.le_flex=vec2(-1.0,-1.0);
+        place(&mut n,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(DW,height));
+        n.le_pref=vec2(DW,height);n.le_min=vec2(-1.0,height);n.le_flex=vec2(-1.0,-1.0);
         if let Some(t)=&mut n.txt{t.text=value.into();t.h=1;t.v=512;t.wrap=true;t.auto=false;t.size=if title{66.0}else{55.0};t.color=if title{GOOD}else{MUTED};if !title{t.style=Default::default();}}
         n
+    }
+    /// A paragraph of the details, `width` across (DW when 0) and as tall as its text needs at
+    /// `size` (shrinking a little rather than overflowing if the estimate is short).
+    fn para(&self,name:&str,value:&str,size:f32,width:f32)->Node{
+        let width=if width>0.0{width}else{DW};
+        let height=text_height(value,width,size);
+        let mut n=self.text(name,value,height,false);
+        n.rt.size.x=width;n.le_pref.x=width;
+        if let Some(t)=&mut n.txt{t.size=size;t.max=size;t.min=(size*0.7).round();t.auto=true;t.v=256;}
+        n
+    }
+    /// A list row (the Jukebox track item, rethemed): the icon, the name on top and a two-line
+    /// summary under it (`summary`: its node name, text, colour), and a switch at the right end.
+    fn list_row(&self,name:String,selected:bool,icon:&str,title:&str,summary:Option<(&str,String,Color)>,switch:Option<Node>)->Node{
+        let mut row=self.template.clone();row.name=name;row.active=true;
+        row.rt.size=vec2(ROW_W,ROW_H);row.le_pref=vec2(ROW_W,ROW_H);
+        if let Some(img)=&mut row.img{img.sprite=Some(if selected{"MainBGPanelYellow"}else{"MainBGPanelBlue"}.into());img.color=WHITE;img.kind=1;}
+        if selected{
+            let mut inset=panel("SelectionFill",Vec2::ZERO,WHITE);
+            inset.rt.amin=Vec2::ZERO;inset.rt.amax=Vec2::ONE;inset.rt.size=vec2(-14.0,-14.0);
+            if let Some(img)=&mut inset.img{img.sprite=Some("MainBGPanelBlue".into());}
+            row.children.insert(0,inset);
+        }
+        for path in ["TrackEQ","TrophyLockBtn","AddButton","RemoveButton","SelectTrackButton/BtnImg"]{row.set_active(path,false);}
+        row.set_sprite("TrackIcon",Some(icon));
+        if let Some(n)=row.find_mut("TrackIcon"){place(n,vec2(0.0,0.5),vec2(0.5,0.5),vec2(115.0,0.0),vec2(150.0,150.0));if let Some(img)=&mut n.img{img.preserve=true;}}
+        let text_w=ROW_W-215.0-if switch.is_some(){365.0}else{40.0};
+        row.set_text("TrackName",&short_preview(title,52));
+        if let Some(n)=row.find_mut("TrackName"){
+            if summary.is_some(){place(n,vec2(0.0,1.0),vec2(0.0,1.0),vec2(215.0,-28.0),vec2(text_w,80.0));}
+            else{place(n,vec2(0.0,0.5),vec2(0.0,0.5),vec2(215.0,0.0),vec2(text_w,90.0));}
+            if let Some(t)=&mut n.txt{t.style=Default::default();t.size=58.0;t.auto=true;t.min=36.0;t.max=58.0;t.wrap=false;t.h=1;t.v=512;t.color=WHITE;}
+        }
+        if let Some((name,text,color))=summary{
+            let mut line=self.text(name,&short_preview(&text,96),96.0,false);
+            place(&mut line,vec2(0.0,1.0),vec2(0.0,1.0),vec2(215.0,-112.0),vec2(text_w,96.0));
+            if let Some(t)=&mut line.txt{t.size=36.0;t.max=36.0;t.min=26.0;t.auto=true;t.wrap=true;t.v=256;t.color=color;}
+            row.children.push(line);
+        }
+        if let Some(mut switch)=switch{
+            place(&mut switch,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-40.0,0.0),vec2(300.0,165.0));
+            row.children.push(switch);
+        }
+        row
     }
     fn matches(&self,card:&Card)->bool{
         let enabled=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
@@ -239,9 +362,11 @@ impl Browser {
     fn ensure_toolbar(&self,node:&mut Node){
         if node.find(TOOLS).is_some(){return;}
         let mut tools=block();tools.name="BrowserTools".into();
-        place(&mut tools,vec2(0.5,1.0),vec2(0.5,0.5),vec2(0.0,-233.65),vec2(1714.8,120.0));
-        let mut search=panel("Search",vec2(600.0,110.0),Color::from_rgba(118,172,230,255));search.clip=true;
-        place(&mut search,vec2(0.0,0.5),vec2(0.0,0.5),vec2(20.0,0.0),vec2(600.0,110.0));
+        // The search box across the pane, the four filters under it.
+        let width=LIST_PANE.1-LIST_PANE.0-2.0*SCROLL_INSET;
+        place(&mut tools,vec2(0.5,1.0),vec2(0.5,1.0),vec2(0.0,-(TITLE_H+20.0)),vec2(width,TOOLBAR_H));
+        let mut search=panel("Search",vec2(width,110.0),Color::from_rgba(118,172,230,255));search.clip=true;
+        place(&mut search,vec2(0.0,1.0),vec2(0.0,1.0),Vec2::ZERO,vec2(width,110.0));
         if let Some(img)=&mut search.img{img.ppum=3.0;}
         let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
         backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-8.0,-8.0);
@@ -250,28 +375,29 @@ impl Browser {
         if let Some(img)=&mut icon.img{img.sprite=Some("SearchIcon".into());img.kind=0;img.preserve=true;}
         place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(55.0,0.0),vec2(55.0,55.0));search.children.push(icon);
         let mut caption=self.text("Text","Search mods...",85.0,false);
-        place(&mut caption,vec2(0.0,0.5),vec2(0.0,0.5),vec2(100.0,0.0),vec2(420.0,85.0));
-        if let Some(t)=&mut caption.txt{t.size=43.0;t.min=32.0;t.max=43.0;t.auto=true;t.wrap=false;}search.children.push(caption);
+        place(&mut caption,vec2(0.0,0.5),vec2(0.0,0.5),vec2(100.0,0.0),vec2(width-190.0,85.0));
+        if let Some(t)=&mut caption.txt{t.size=48.0;t.min=34.0;t.max=48.0;t.auto=true;t.wrap=false;}search.children.push(caption);
         let mut clear=panel("Clear",vec2(55.0,55.0),WHITE);
         if let Some(img)=&mut clear.img{img.sprite=Some("CloseIcon".into());img.kind=0;img.preserve=true;}
         place(&mut clear,vec2(1.0,0.5),vec2(0.5,0.5),vec2(-45.0,0.0),vec2(55.0,55.0));clear.active=false;search.children.push(clear);tools.children.push(search);
-        for (name,label,sprite,x,width) in [("All","All",MODS_BUTTON_SPRITE,636.0,200.0),("Enabled","Enabled","TickGreenIcon",846.0,270.0),("Disabled","Disabled","CloseIcon",1126.0,270.0),("Online","Online","ShareAndroidIcon",1406.0,280.0)]{
-            let mut button=self.control_button(name,label,vec2(width,105.0));
-            place(&mut button,vec2(0.0,0.5),vec2(0.0,0.5),vec2(x,0.0),vec2(width,105.0));
+        let gap=16.0;let each=(width-3.0*gap)/4.0;
+        for (i,(name,label,sprite)) in [("All","All",MODS_BUTTON_SPRITE),("Enabled","Enabled","TickGreenIcon"),("Disabled","Disabled","CloseIcon"),("Online","Online","ShareAndroidIcon")].into_iter().enumerate(){
+            let mut button=self.control_button(name,label,vec2(each,115.0));
+            place(&mut button,Vec2::ZERO,Vec2::ZERO,vec2(i as f32*(each+gap),0.0),vec2(each,115.0));
             if let Some(label)=button.find_mut("Text"){
-                label.rt.pos.x=25.0;label.rt.size=vec2(width-90.0,85.0);
-                if let Some(t)=&mut label.txt{t.size=42.0;t.min=30.0;t.max=42.0;}
+                label.rt.pos.x=30.0;label.rt.size=vec2(each-110.0,90.0);
+                if let Some(t)=&mut label.txt{t.size=48.0;t.min=34.0;t.max=48.0;}
             }
-            let mut icon=panel("Icon",vec2(50.0,50.0),WHITE);
+            let mut icon=panel("Icon",vec2(60.0,60.0),WHITE);
             if let Some(img)=&mut icon.img{img.sprite=Some(sprite.into());img.kind=0;img.preserve=true;}
-            place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(50.0,0.0),vec2(50.0,50.0));button.children.push(icon);tools.children.push(button);
+            place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(60.0,0.0),vec2(60.0,60.0));button.children.push(icon);tools.children.push(button);
         }
         if let Some(pane)=node.find_mut(&format!("{BASE}/AvailableTracks")){pane.children.push(tools);}
     }
     fn paint_toolbar(&self,node:&mut Node){
         // Keep the full query for matching; only the displayed portion scrolls/truncates.
         let count=self.query.chars().count();
-        let shown=if self.search_focus&&count>32{format!("...{}",self.query.chars().skip(count-29).collect::<String>())}else{short_preview(&self.query,32)};
+        let shown=if self.search_focus&&count>52{format!("...{}",self.query.chars().skip(count-49).collect::<String>())}else{short_preview(&self.query,52)};
         let text=if self.query.is_empty(){"Search mods...".into()}else if self.search_focus{format!("{shown} |")}else{shown};
         node.set_text(&format!("{TOOLS}/Search/Text"),&text);
         node.set_active(&format!("{TOOLS}/Search/Clear"),!self.query.is_empty());
@@ -311,50 +437,45 @@ impl Browser {
         self.reset_details|=previous!=self.focus;
         let mut list=Vec::new();
         for &i in &visible{let card=&self.rows[i];
-            let mut row=self.template.clone();row.name=format!("Mod{i}");row.active=true;
-            row.le_pref.y=230.0;row.rt.size.y=230.0;
-            if let Some(img)=&mut row.img{img.sprite=Some("MainBGPanelBlue".into());img.color=WHITE;img.kind=1;}
-
-            if self.focus==Some(i){
-                let mut inset=panel("SelectionFill",Vec2::ZERO,WHITE);
-                inset.rt.amin=Vec2::ZERO;inset.rt.amax=Vec2::ONE;inset.rt.size=vec2(-14.0,-14.0);
-                if let Some(img)=&mut inset.img{img.sprite=Some("MainBGPanelBlue".into());}
-                if let Some(img)=&mut row.img{img.sprite=Some("MainBGPanelYellow".into());}
-                row.children.insert(0,inset);
-            }
-            for path in ["TrackEQ","TrophyLockBtn","AddButton","RemoveButton"]{row.set_active(path,false);}
-            row.set_active("SelectTrackButton/BtnImg",false);
-            if let Some(img)=row.find_mut("SelectTrackButton/BtnImg").and_then(|n|n.img.as_mut()){img.color=GOOD;}
-            row.set_sprite("TrackIcon",Some(&card_sprite(card)));
-            if let Some(icon)=row.find_mut("TrackIcon"){icon.rt.pos.x=120.0;icon.rt.size=vec2(145.0,145.0);if let Some(img)=&mut icon.img{img.preserve=true;}}
-            row.set_text("TrackName",&short_preview(&card.name,52));
-            if let Some(name)=row.find_mut("TrackName"){
-                place(name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,if card.description.trim().is_empty()&&card.author.is_empty()&&card.error.is_none(){0.0}else{45.0}),vec2(1040.0,85.0));
-                if let Some(t)=&mut name.txt{t.style=Default::default();t.size=60.0;t.auto=true;t.min=36.0;t.max=60.0;t.wrap=false;t.color=WHITE;}
-            }
-            if card.error.is_none()&&(!card.description.trim().is_empty()||!card.author.is_empty()){
-                let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
-                let mut description=self.text("Summary",&short_preview(&format!("{by}{}",card.description),110),100.0,false);
-                place(&mut description,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,-48.0),vec2(1040.0,100.0));
-                if let Some(t)=&mut description.txt{t.size=42.0;t.auto=false;t.wrap=true;t.color=Color::from_rgba(212,230,250,255);}
-                row.children.push(description);
-            }
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
-            if card.error.is_some(){
-                let mut warning=self.text("Warning","Needs attention",65.0,false);
-                place(&mut warning,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,-65.0),vec2(1040.0,65.0));
-                if let Some(t)=&mut warning.txt{t.color=BAD;t.size=40.0;}row.children.push(warning);
-            }
+            let summary=if card.error.is_some(){Some(("Warning","Needs attention".to_owned(),BAD))}
+                else if !card.description.trim().is_empty()||!card.author.is_empty(){
+                    let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
+                    Some(("Summary",format!("{by}{}",card.description),Color::from_rgba(212,230,250,255)))
+                }else{None};
             let mut switch=native_switch(on);
-            place(&mut switch,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-55.0,0.0),vec2(300.0,165.0));
             switch.button=self.editable()&&card.id.is_some()&&(card.error.is_none()||on);
             if !self.editable()||card.id.is_none()||(card.error.is_some()&&!on){switch.alpha=0.35;}
-            row.children.push(switch);list.push(row);
+            list.push(self.list_row(format!("Mod{i}"),self.focus==Some(i),&card_sprite(card),&card.name,summary,Some(switch)));
         }
-        if list.is_empty(){let message=if self.rows.is_empty(){"No mods installed yet.\nOpen the Mods folder, add a mod, then press Reload Mods."}else if !self.query.trim().is_empty(){"No mods match your search."}else if self.filter==ModFilter::Enabled{"No enabled mods."}else{"No disabled mods."};list.push(self.text("Empty",message,360.0,false));}
+        if list.is_empty(){let message=if self.rows.is_empty(){"No mods installed yet.\nOpen the Mods folder, add a mod, then press Reload Mods."}else if !self.query.trim().is_empty(){"No mods match your search."}else if self.filter==ModFilter::Enabled{"No enabled mods."}else{"No disabled mods."};list.push(self.para("Empty",message,55.0,ROW_W));}
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
         self.details(node);
         self.footer(node);
+    }
+    /// The details' header: the icon, the name (in the page's accent) and a version / author line,
+    /// with `button` (Reset to Defaults, Install) at the line's right end.
+    fn detail_header(&self,icon:&str,name:&str,accent:Color,line:&str,button:Option<Node>)->Node{
+        let mut header=block();header.name="Header".into();header.rt.size=vec2(DW,300.0);header.le_pref=vec2(DW,300.0);
+        if let Some(mut n)=self.template.find("TrackIcon").cloned(){
+            n.name="Icon".into();
+            if let Some(img)=&mut n.img{img.sprite=Some(icon.into());img.preserve=true;}
+            place(&mut n,vec2(0.0,1.0),vec2(0.5,0.5),vec2(140.0,-150.0),vec2(230.0,230.0));header.children.push(n);
+        }
+        let mut title=self.text("Name",name,150.0,true);
+        place(&mut title,vec2(0.0,1.0),vec2(0.0,0.5),vec2(300.0,-90.0),vec2(DW-320.0,150.0));
+        if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=80.0;t.wrap=true;t.color=accent;}
+        header.children.push(title);
+        let mut sub=self.text("Version",line,90.0,false);
+        place(&mut sub,vec2(0.0,1.0),vec2(0.0,0.5),vec2(300.0,-235.0),vec2(DW-320.0-if button.is_some(){620.0}else{0.0},90.0));
+        if let Some(t)=&mut sub.txt{t.size=50.0;t.max=50.0;t.min=32.0;t.auto=true;t.wrap=false;}
+        header.children.push(sub);
+        if let Some(mut b)=button{
+            place(&mut b,vec2(0.0,1.0),vec2(0.5,0.5),vec2(DW-290.0,-235.0),vec2(560.0,120.0));
+            if let Some(t)=b.find_mut("Text").and_then(|n|n.txt.as_mut()){t.size=52.0;t.min=36.0;t.max=52.0;}
+            header.children.push(b);
+        }
+        header
     }
     fn details(&self,node:&mut Node){
         let mut children=Vec::new();
@@ -364,69 +485,54 @@ impl Browser {
                 children.push(self.gallery_block(&sprites));
             }
             let can_reset=self.room.is_none()&&card.error.is_none()&&(card.settings.starting_cash.is_some()||card.settings.starting_lives.is_some()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
-            let mut header=block();header.name="Header".into();header.rt.size=vec2(1600.0,300.0);header.le_pref=vec2(1600.0,300.0);
-            if let Some(mut icon)=self.template.find("TrackIcon").cloned(){
-                icon.name="Icon".into();
-                if let Some(img)=&mut icon.img{img.sprite=Some(card_sprite(card));img.preserve=true;}
-                place(&mut icon,vec2(0.0,1.0),vec2(0.5,0.5),vec2(150.0,-145.0),vec2(230.0,230.0));header.children.push(icon);
-            }
-            let mut title=self.text("Name",&card.name,130.0,true);
-            place(&mut title,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-110.0),vec2(1270.0,180.0));
-            if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=78.0;t.wrap=true;t.color=accent(card.accent.as_deref());}
-            header.children.push(title);
             let mut version=if card.version.is_empty(){"Local mod".to_owned()}else{format!("Version {}",card.version)};
             if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
-            let mut sub=self.text("Version",&version,90.0,false);
-            place(&mut sub,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-245.0),vec2(if can_reset{700.0}else{1270.0},90.0));header.children.push(sub);
-            if can_reset{
-                let mut reset=self.control_button("ResetSettings","Reset to Defaults",vec2(540.0,115.0));
-                place(&mut reset,vec2(0.0,1.0),vec2(0.5,0.5),vec2(1320.0,-245.0),vec2(540.0,115.0));
-                if let Some(t)=reset.find_mut("Text").and_then(|n|n.txt.as_mut()){t.size=48.0;t.min=36.0;t.max=48.0;}
-                header.children.push(reset);
-            }
-            children.push(header);
+            let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)));
+            children.push(self.detail_header(&card_sprite(card),&card.name,accent(card.accent.as_deref()),&version,reset));
             let description=card.error.as_deref().unwrap_or(&card.description);
             if !description.is_empty(){
-                let height=((description.chars().count()/60+1) as f32*70.0).max(110.0);
-                let mut desc=self.text("Description",description,height,false);if let Some(t)=&mut desc.txt{t.v=256;}if card.error.is_some(){if let Some(t)=&mut desc.txt{t.color=BAD;}}children.push(desc);
+                let mut desc=self.para("Description",description,52.0,0.0);
+                if card.error.is_some(){if let Some(t)=&mut desc.txt{t.color=BAD;}}
+                children.push(desc);
             }
             if card.error.is_none(){
-
                 let mut effects=Vec::new();
                 if let Some(cash)=card.rules.starting_cash.filter(|_|card.settings.starting_cash.is_none()){effects.push(format!("Starting cash: ${}",super::account_preview::number(cash)));}
                 if let Some(lives)=card.rules.starting_lives.filter(|_|card.settings.starting_lives.is_none()){effects.push(format!("Starting lives: {}",super::account_preview::number(lives)));}
                 if effects.is_empty()&&card.rules==SandboxRules::default()&&card.changes==0&&card.switches.is_empty(){effects.push("No gameplay changes in this mod.".into());}
                 if !effects.is_empty(){
                     children.push(self.text("EffectsTitle","WHAT IT CHANGES",110.0,true));
-                    let height=effects.len() as f32*85.0;children.push(self.text("Effects",&effects.join("\n"),height,false));
+                    children.push(self.para("Effects",&effects.join("\n"),52.0,0.0));
                 }
                 let controls=[("starting_cash","Starting cash",&card.settings.starting_cash,card.rules.starting_cash),
                     ("starting_lives","Starting lives",&card.settings.starting_lives,card.rules.starting_lives)];
                 if self.room.is_none()&&(controls.iter().any(|(_,_,control,_)|control.is_some())||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id))) {
-                    children.push(self.text("SettingsTitle","SETTINGS",90.0,true));
+                    children.push(self.text("SettingsTitle","SETTINGS",110.0,true));
                     if let Some(error)=self.catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok())
                         .find(|m|Some(&m.id)==card.id.as_ref()).and_then(|m|m.resolved(&self.overrides).err()) {
-                        let mut warning=self.text("SettingsError",&error,260.0,false);
+                        let mut warning=self.para("SettingsError",&error,52.0,0.0);
                         if let Some(t)=&mut warning.txt{t.color=BAD;}children.push(warning);
                     }
-
                     let mut section:Option<&str>=None;
                     for (key,label,control,value) in controls {
                         let (Some(control),Some(value))=(control,value) else{continue;};
                         // The author's section heading, label and line under it (manifest).
                         if control.section.is_some()&&control.section.as_deref()!=section{
                             section=control.section.as_deref();
-                            let mut head=self.text(&format!("Section_{key}"),section.unwrap_or_default(),90.0,true);
-                            if let Some(t)=&mut head.txt{t.color=accent(card.accent.as_deref());t.size=54.0;}
+                            let mut head=self.text(&format!("Section_{key}"),section.unwrap_or_default(),100.0,true);
+                            if let Some(t)=&mut head.txt{t.color=accent(card.accent.as_deref());t.size=56.0;t.auto=true;t.min=40.0;t.max=56.0;}
                             children.push(head);
                         }
                         let label=control.label.as_deref().unwrap_or(label);
-                        let mut row=block();row.name=key.into();row.rt.size=vec2(1600.0,165.0);row.le_pref=row.rt.size;
+                        // The label, the number field and - / + at the right end.
+                        let mut row=block();row.name=key.into();row.rt.size=vec2(DW,170.0);row.le_pref=row.rt.size;
+                        let input_x=DW-710.0;
                         let mut label=self.text("Value",label,160.0,false);
-                        place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),vec2(0.0,0.0),vec2(580.0,160.0));row.children.push(label);
+                        place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(input_x-300.0-40.0,160.0));
+                        if let Some(t)=&mut label.txt{t.auto=true;t.min=38.0;t.max=55.0;}row.children.push(label);
                         let mut input=panel("Input",vec2(600.0,140.0),Color::from_rgba(118,172,230,255));
                         if let Some(img)=&mut input.img{img.ppum=3.0;}
-                        place(&mut input,vec2(0.0,0.5),vec2(0.5,0.5),vec2(900.0,0.0),vec2(600.0,140.0));
+                        place(&mut input,vec2(0.0,0.5),vec2(0.5,0.5),vec2(input_x,0.0),vec2(600.0,140.0));
                         let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
                         backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-10.0,-10.0);
                         if let Some(img)=&mut backing.img{img.ppum=3.0;}input.children.push(backing);
@@ -434,39 +540,60 @@ impl Browser {
                         place(&mut number,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(550.0,120.0));
                         if let Some(t)=&mut number.txt{t.h=2;t.auto=true;t.min=36.0;t.max=60.0;}
                         input.children.push(number);row.children.push(input);
-                        for (name,text,x,allowed) in [("Minus","-",1300.0,value>control.min),("Plus","+",1470.0,value<control.max)] {
+                        for (name,text,x,allowed) in [("Minus","-",DW-260.0,value>control.min),("Plus","+",DW-90.0,value<control.max)] {
                             let mut button=self.control_button(name,text,vec2(140.0,140.0));
                             place(&mut button,vec2(0.0,0.5),vec2(0.5,0.5),vec2(x,0.0),vec2(140.0,140.0));
                             if !allowed{button.alpha=0.45;}row.children.push(button);
                         }
                         children.push(row);
                         if let Some(about)=&control.description{
-                            let mut line=self.text(&format!("About_{key}"),about,((about.chars().count()/60+1) as f32*62.0).max(70.0),false);
-                            if let Some(t)=&mut line.txt{t.size=42.0;t.color=Color::from_rgba(212,230,250,255);}
+                            let mut line=self.para(&format!("About_{key}"),about,42.0,0.0);
+                            if let Some(t)=&mut line.txt{t.color=Color::from_rgba(212,230,250,255);}
                             children.push(line);
                         }
                     }
                 }
-                // Utility switches: each an ON / OFF button (RustTD6 Utility). Local choices, so not
-                // shown while viewing a room's mod set.
+                // Utility switches: each a row with its icon, name and what it does, and the
+                // Extras-style switch (RustTD6 Utility). Local choices, so not shown while viewing a
+                // room's mod set.
                 if self.room.is_none()&&!card.switches.is_empty() {
-                    children.push(self.text("SwitchesTitle","SWITCHES",90.0,true));
+                    children.push(self.text("SwitchesTitle","SWITCHES",110.0,true));
                     for (key,on) in &card.switches {
                         let Some((_,label,what))=modding::UTILITY_SWITCHES.iter().find(|(k,_,_)|k==key) else{continue};
-                        let mut row=block();row.name=format!("sw_{key}");row.rt.size=vec2(1600.0,200.0);row.le_pref=row.rt.size;
-                        let mut name=self.text("Value",&format!("{label}\n{what}"),190.0,false);
-                        if let Some(t)=&mut name.txt{t.auto=true;t.min=30.0;t.max=48.0;}
-                        place(&mut name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(0.0,0.0),vec2(1180.0,190.0));row.children.push(name);
-                        let mut button=self.control_button("Toggle",if *on{"ON"}else{"OFF"},vec2(300.0,140.0));
-                        place(&mut button,vec2(0.0,0.5),vec2(0.5,0.5),vec2(1440.0,0.0),vec2(300.0,140.0));
-                        if !*on{button.alpha=0.6;}
-                        row.children.push(button);children.push(row);
+                        children.push(self.switch_row(key,label,what,*on));
                     }
                 }
-
             }
-        }else{children.push(self.text("EmptyDetails","Select a mod to see its description and effects.",300.0,false));}
+        }else{children.push(self.para("EmptyDetails","Select a mod to see its description and effects.",55.0,0.0));}
         if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
+    }
+    /// A Utility switch's row: a dark strip with its icon, its name over what it does, and the
+    /// switch (`Toggle`) at the right end.
+    fn switch_row(&self,key:&str,label:&str,what:&str,on:bool)->Node{
+        let (text_x,right)=(190.0,380.0);
+        let text_w=DW-text_x-right;
+        let what_h=text_height(what,text_w,42.0);
+        let height=(15.0+72.0+what_h+15.0).max(180.0);
+        let mut row=block();row.name=format!("sw_{key}");row.rt.size=vec2(DW,height);row.le_pref=row.rt.size;
+        let mut strip=panel("Strip",Vec2::ZERO,Color::new(0.0,0.0,0.0,0.16));
+        strip.rt.amin=Vec2::ZERO;strip.rt.amax=Vec2::ONE;strip.rt.size=Vec2::ZERO;row.children.push(strip);
+        if let Some(sprite)=crate::welcome_popup::switch_icon(key){
+            let mut icon=panel("Icon",vec2(130.0,130.0),WHITE);
+            if let Some(img)=&mut icon.img{img.sprite=Some(sprite.into());img.kind=0;img.preserve=true;}
+            place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(95.0,0.0),vec2(130.0,130.0));row.children.push(icon);
+        }
+        let mut name=self.text("Value",label,72.0,false);
+        place(&mut name,vec2(0.0,1.0),vec2(0.0,1.0),vec2(text_x,-15.0),vec2(text_w,72.0));
+        if let Some(t)=&mut name.txt{t.size=56.0;t.max=56.0;t.min=40.0;t.auto=true;t.wrap=false;t.color=WHITE;}
+        row.children.push(name);
+        let mut about=self.para("About",what,42.0,text_w);
+        place(&mut about,vec2(0.0,1.0),vec2(0.0,1.0),vec2(text_x,-87.0),vec2(text_w,what_h));
+        if let Some(t)=&mut about.txt{t.color=Color::from_rgba(212,230,250,255);}
+        row.children.push(about);
+        let mut toggle=native_switch(on);toggle.button=true;
+        place(&mut toggle,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-40.0,0.0),vec2(300.0,165.0));
+        row.children.push(toggle);
+        row
     }
     fn control_button(&self,name:&str,text:&str,size:Vec2)->Node {
         let mut button=self.button.clone();button.name=name.into();button.active=true;
@@ -482,9 +609,10 @@ impl Browser {
     }
     fn footer(&self,node:&mut Node){
         let issue=self.notice.clone().or_else(||if self.room.is_none(){self.catalog.compile_with(&self.selected,&self.overrides).err()}else{None});
-        let mut status=self.text("Status",issue.as_deref().unwrap_or(""),150.0,false);
-        place(&mut status,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(3000.0,150.0));
-        if let Some(t)=&mut status.txt{t.size=42.0;t.color=BAD;}
+        // (Left of where Create Match's Continue sits, at the strip's right end.)
+        let mut status=self.text("Status",issue.as_deref().unwrap_or(""),110.0,false);
+        place(&mut status,vec2(0.0,0.5),vec2(0.0,0.5),vec2(60.0,0.0),vec2(PANEL.x-100.0-60.0-700.0,110.0));
+        if let Some(t)=&mut status.txt{t.size=44.0;t.max=44.0;t.min=28.0;t.auto=true;t.color=BAD;}
         let mut action=block();action.name="Action".into();action.active=false;
         if let Some(footer)=node.find_mut(FOOTER){footer.active=issue.is_some();footer.children=vec![status,action];}
     }
@@ -547,12 +675,14 @@ impl Browser {
         self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);true
     }
     pub fn input(&mut self,node:&mut Node){
+        let (w,h)=(screen_width(),screen_height());
+        self.fit(node,vec2(w,h)/crate::render3d::canvas_scale(w,h));
         self.poll_catalog(node);
         if self.search_focus{
             let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
             if ctrl&&is_key_pressed(KeyCode::V){text=macroquad::miniquad::window::clipboard_get().unwrap_or_default();}
-            let erase=is_key_pressed(KeyCode::Backspace)||is_key_pressed(KeyCode::Delete);
+            let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
             let all=ctrl&&is_key_pressed(KeyCode::A);
             if !text.is_empty()||erase||all{self.search_text(node,&text,erase,all);}
             if is_key_pressed(KeyCode::Enter)||is_key_pressed(KeyCode::KpEnter){self.search_focus=false;self.paint_toolbar(node);}return;
@@ -567,7 +697,7 @@ impl Browser {
             }
             typed=pasted;
         }
-        let erase=is_key_pressed(KeyCode::Backspace)||is_key_pressed(KeyCode::Delete);
+        let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
         if !typed.is_empty()||erase||(ctrl&&is_key_pressed(KeyCode::A)){self.edit_text(node,&typed,erase,ctrl&&is_key_pressed(KeyCode::A));}
         if is_key_pressed(KeyCode::Enter)||is_key_pressed(KeyCode::KpEnter){self.commit_edit(node);}
     }
@@ -667,17 +797,19 @@ impl Browser {
         false
     }
 
-    /// The gallery: the image shown (a sprite, or None while it downloads), arrows and a count.
+    /// The gallery: the image shown (a sprite, or None while it downloads), BTD6's carousel
+    /// arrows either side and its page pips under it.
     fn gallery_block(&self,sprites:&[Option<String>])->Node{
+        const FRAME_H:f32=860.0;const PIPS_H:f32=100.0;
         let at=self.extra.gallery_at.min(sprites.len().saturating_sub(1));
-        let mut g=block();g.name="Gallery".into();g.rt.size=vec2(1600.0,760.0);g.le_pref=g.rt.size;
-        let mut frame=panel("Frame",vec2(1600.0,700.0),Color::from_rgba(42,76,120,255));
-        place(&mut frame,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(1600.0,700.0));frame.clip=true;
+        let mut g=block();g.name="Gallery".into();g.rt.size=vec2(DW,FRAME_H+PIPS_H);g.le_pref=g.rt.size;
+        let mut frame=panel("Frame",vec2(DW,FRAME_H),Color::from_rgba(42,76,120,255));
+        place(&mut frame,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(DW,FRAME_H));frame.clip=true;
         match &sprites[at]{
             Some(sprite)=>{
-                let mut shot=panel("Shot",vec2(1560.0,660.0),WHITE);
+                let mut shot=panel("Shot",vec2(DW-40.0,FRAME_H-40.0),WHITE);
                 if let Some(img)=&mut shot.img{img.sprite=Some(sprite.clone());img.kind=0;img.preserve=true;}
-                place(&mut shot,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(1560.0,660.0));frame.children.push(shot);
+                place(&mut shot,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(DW-40.0,FRAME_H-40.0));frame.children.push(shot);
             }
             None=>{
                 let mut wait=self.text("Loading","Loading image...",120.0,false);
@@ -687,22 +819,22 @@ impl Browser {
         }
         g.children.push(frame);
         if sprites.len()>1{
-            for (name,text,x) in [("GalleryPrev","<",90.0),("GalleryNext",">",1510.0)]{
-                let mut b=self.control_button(name,text,vec2(130.0,130.0));
-                place(&mut b,vec2(0.0,1.0),vec2(0.5,0.5),vec2(x,-350.0),vec2(130.0,130.0));g.children.push(b);
+            for (next,name,x) in [(false,"GalleryPrev",110.0),(true,"GalleryNext",DW-110.0)]{
+                g.children.push(self.carousel.arrow(next,name,vec2(0.0,1.0),vec2(x,-FRAME_H*0.5),140.0,vec2(200.0,420.0)));
             }
-            let dots:String=(0..sprites.len()).map(|i|if i==at{'\u{25CF}'}else{'\u{25CB}'}).collect::<Vec<_>>().iter().map(|c|c.to_string()).collect::<Vec<_>>().join(" ");
-            let mut count=self.text("GalleryCount",&dots,60.0,false);
-            place(&mut count,vec2(0.5,0.0),vec2(0.5,0.0),Vec2::ZERO,vec2(800.0,60.0));
-            if let Some(t)=&mut count.txt{t.h=2;t.size=44.0;}g.children.push(count);
+            let mut pips=self.carousel.pips("GalleryPips",sprites.len(),at);
+            place(&mut pips,vec2(0.5,0.0),vec2(0.5,0.0),vec2(0.0,18.0),vec2(DW*0.8,64.0));
+            g.children.push(pips);
         }
         g
     }
-    /// Prev / next on the gallery of `n` images; true when one was pressed.
+    /// Prev / next or a pip on the gallery of `n` images; true when one was pressed.
     fn gallery_click(&mut self,node:&mut Node,pointer:Vec2,n:usize)->bool{
         let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
-        let step=if hit(&format!("{DETAILS}/Gallery/GalleryPrev")){n-1}else if hit(&format!("{DETAILS}/Gallery/GalleryNext")){1}else{return false};
-        self.extra.gallery_at=(self.extra.gallery_at+step)%n;
+        let at=self.extra.gallery_at%n.max(1);
+        let to=if hit(&format!("{DETAILS}/Gallery/GalleryPrev")){(at+n-1)%n}else if hit(&format!("{DETAILS}/Gallery/GalleryNext")){(at+1)%n}
+            else if let Some(i)=(0..n).find(|i|hit(&format!("{DETAILS}/Gallery/GalleryPips/Pip{i}"))){i}else{return false};
+        self.extra.gallery_at=to;
         if self.filter==ModFilter::Online{self.refresh_online(node);}else{self.details(node);}
         true
     }
@@ -754,30 +886,13 @@ impl Browser {
             let hay=format!("{} {} {} {}",m.name,m.id,m.author,m.description).to_lowercase();
             if !query.split_whitespace().all(|t|hay.contains(t)){continue;}
             let icon=m.icon.as_ref().and_then(|a|self.catalog_art(format!("mod-catalog/{}/icon",m.id),a)).unwrap_or_else(||MODS_BUTTON_SPRITE.into());
-            let mut row=self.template.clone();row.name=format!("Cat{i}");row.active=true;row.le_pref.y=230.0;row.rt.size.y=230.0;
-            if let Some(img)=&mut row.img{img.sprite=Some(if self.extra.online_focus==i{"MainBGPanelYellow"}else{"MainBGPanelBlue"}.into());img.color=WHITE;img.kind=1;}
-            if self.extra.online_focus==i{
-                let mut inset=panel("SelectionFill",Vec2::ZERO,WHITE);
-                inset.rt.amin=Vec2::ZERO;inset.rt.amax=Vec2::ONE;inset.rt.size=vec2(-14.0,-14.0);
-                if let Some(img)=&mut inset.img{img.sprite=Some("MainBGPanelBlue".into());}row.children.insert(0,inset);
-            }
-            for path in ["TrackEQ","TrophyLockBtn","AddButton","RemoveButton","SelectTrackButton/BtnImg"]{row.set_active(path,false);}
-            row.set_sprite("TrackIcon",Some(&icon));
-            if let Some(n)=row.find_mut("TrackIcon"){n.rt.pos.x=120.0;n.rt.size=vec2(145.0,145.0);if let Some(img)=&mut n.img{img.preserve=true;}}
-            row.set_text("TrackName",&short_preview(&m.name,52));
-            if let Some(name)=row.find_mut("TrackName"){
-                place(name,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,45.0),vec2(1040.0,85.0));
-                if let Some(t)=&mut name.txt{t.style=Default::default();t.size=60.0;t.auto=true;t.min=36.0;t.max=60.0;t.wrap=false;t.color=WHITE;}
-            }
             let standing=crate::mod_catalog::standing(m,&self.catalog);
             let state=match standing{crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update available",_=>"Not installed"};
             let by=if m.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",m.author)};
-            let mut line=self.text("Summary",&short_preview(&format!("{by}v{} \u{2022} {state}",m.version),110),100.0,false);
-            place(&mut line,vec2(0.0,0.5),vec2(0.0,0.5),vec2(235.0,-48.0),vec2(1040.0,100.0));
-            if let Some(t)=&mut line.txt{t.size=42.0;t.color=if standing==crate::mod_catalog::Standing::Update{YELLOW}else{Color::from_rgba(212,230,250,255)};}
-            row.children.push(line);list.push(row);
+            let color=if standing==crate::mod_catalog::Standing::Update{YELLOW}else{Color::from_rgba(212,230,250,255)};
+            list.push(self.list_row(format!("Cat{i}"),self.extra.online_focus==i,&icon,&m.name,Some(("Summary",format!("{by}v{} \u{2022} {state}",m.version),color)),None));
         }
-        if let Some(message)=&message{list.push(self.text("Empty",message,360.0,false));}
+        if let Some(message)=&message{list.push(self.para("Empty",message,55.0,ROW_W));}
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
         // The selected listing's page.
         let mut children=Vec::new();
@@ -786,31 +901,17 @@ impl Browser {
                 let sprites:Vec<Option<String>>=m.gallery.iter().enumerate().map(|(g,a)|self.catalog_art(format!("mod-catalog/{}/g{g}",m.id),a)).collect();
                 children.push(self.gallery_block(&sprites));
             }
-            let mut header=block();header.name="Header".into();header.rt.size=vec2(1600.0,300.0);header.le_pref=vec2(1600.0,300.0);
             let icon=m.icon.as_ref().and_then(|a|self.catalog_art(format!("mod-catalog/{}/icon",m.id),a)).unwrap_or_else(||MODS_BUTTON_SPRITE.into());
-            if let Some(mut n)=self.template.find("TrackIcon").cloned(){
-                n.name="Icon".into();if let Some(img)=&mut n.img{img.sprite=Some(icon);img.preserve=true;}
-                place(&mut n,vec2(0.0,1.0),vec2(0.5,0.5),vec2(150.0,-145.0),vec2(230.0,230.0));header.children.push(n);
-            }
-            let mut title=self.text("Name",&m.name,130.0,true);
-            place(&mut title,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-110.0),vec2(1270.0,180.0));
-            if let Some(t)=&mut title.txt{t.auto=true;t.min=42.0;t.max=78.0;t.wrap=true;}header.children.push(title);
             let mut v=format!("Version {}",m.version);if !m.author.is_empty(){v.push_str(&format!(" \u{2022} by {}",m.author));}
-            let mut sub=self.text("Version",&v,90.0,false);
-            place(&mut sub,vec2(0.0,1.0),vec2(0.0,0.5),vec2(310.0,-245.0),vec2(700.0,90.0));header.children.push(sub);
             let standing=crate::mod_catalog::standing(&m,&self.catalog);
             let label=if self.extra.installing.as_deref()==Some(m.id.as_str()){"Installing..."}else{match standing{
                 crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update",_=>"Install"}};
-            let mut action=self.control_button("CatalogAction",label,vec2(540.0,115.0));
-            place(&mut action,vec2(0.0,1.0),vec2(0.5,0.5),vec2(1320.0,-245.0),vec2(540.0,115.0));
+            let mut action=self.control_button("CatalogAction",label,vec2(560.0,120.0));
             if standing==crate::mod_catalog::Standing::Installed||self.extra.installing.is_some(){action.alpha=0.5;}
-            header.children.push(action);children.push(header);
-            if !m.description.is_empty(){
-                let h=((m.description.chars().count()/60+1) as f32*70.0).max(110.0);
-                let mut d=self.text("Description",&m.description,h,false);if let Some(t)=&mut d.txt{t.v=256;}children.push(d);
-            }
-            if !m.tags.is_empty(){children.push(self.text("Tags",&format!("Tags: {}",m.tags.join(", ")),90.0,false));}
-            children.push(self.text("Safety","Downloads are checked against the catalogue's size and checksum, and installed only if the mod is valid. A mod changes the game only once you turn it on.",200.0,false));
+            children.push(self.detail_header(&icon,&m.name,GOOD,&v,Some(action)));
+            if !m.description.is_empty(){children.push(self.para("Description",&m.description,52.0,0.0));}
+            if !m.tags.is_empty(){children.push(self.para("Tags",&format!("Tags: {}",m.tags.join(", ")),48.0,0.0));}
+            children.push(self.para("Safety","Downloads are checked against the catalogue's size and checksum, and installed only if the mod is valid. A mod changes the game only once you turn it on.",44.0,0.0));
         }
         if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
         self.footer(node);
@@ -936,7 +1037,7 @@ mod tests {
         assert!(browser.query.is_empty());assert_eq!(browser.focus,Some(0));
         assert_eq!(browser.selected,HashSet::from(["alpha".into()]));assert!(browser.pending.is_none());
         let long="x".repeat(100);browser.search_text(&mut node,&long,false,true);
-        assert_eq!(browser.query,long);assert!(node.find(&format!("{TOOLS}/Search/Text")).unwrap().txt.as_ref().unwrap().text.chars().count()<=36);
+        assert_eq!(browser.query,long);assert!(node.find(&format!("{TOOLS}/Search/Text")).unwrap().txt.as_ref().unwrap().text.chars().count()<=56);
     }
     #[test]
     fn status_filters_combine_with_search_and_toggling_does_not_drop_hidden_enabled_mods(){
@@ -1030,7 +1131,8 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default()};
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),
+            carousel:crate::welcome_popup::Carousel::built(),design:Vec::new()};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
     fn entry(id:&str)->Entry{
@@ -1120,6 +1222,140 @@ mod tests {
         assert!(browser.selected.contains("practice-start"));assert!(browser.pending.is_none());assert!(browser.pending_settings.is_none());
         click(&mut browser,&mut node,&format!("{LIST}/Mod0/Toggle"));
         assert!(browser.selected.contains("practice-start"));assert!(browser.pending.is_none());
+    }
+
+    use crate::welcome_popup::{inside,local_rect,overlaps};
+    /// `n`'s rect in its parent's, offset into the parent's own frame.
+    fn within(n:&Node,parent:Rect)->Rect{let r=local_rect(n,parent.size());Rect::new(parent.x+r.x,parent.y+r.y,r.w,r.h)}
+    fn apart(rects:&[(&str,Rect)]){
+        for (i,(a,ra)) in rects.iter().enumerate(){for (b,rb) in &rects[i+1..]{assert!(!overlaps(*ra,*rb),"{a} overlaps {b}: {ra:?} {rb:?}");}}
+    }
+    fn utility()->(Browser,Node){
+        let manifest=Manifest::parse(include_bytes!("../../mods/rusttd6-utility/mod.json")).unwrap();
+        fixture(vec![Entry{folder:"rusttd6-utility".into(),manifest:Ok(manifest)},entry("beta")],HashSet::new())
+    }
+    #[test]
+    fn list_rows_keep_name_summary_and_switch_apart(){
+        let mut broken=entry("broken");broken.manifest=Err("Invalid JSON".into());
+        let utility=Entry{folder:"rusttd6-utility".into(),manifest:Manifest::parse(include_bytes!("../../mods/rusttd6-utility/mod.json"))};
+        let (_,node)=fixture(vec![utility,entry("plain"),broken],HashSet::new());
+        for (i,summary) in [(0,"Summary"),(2,"Warning")]{
+            let row=node.find(&format!("{LIST}/Mod{i}")).unwrap();
+            let r=Rect::new(0.0,0.0,row.rt.size.x,row.rt.size.y);
+            assert_eq!(r.size(),vec2(ROW_W,ROW_H));
+            let parts:Vec<(&str,Rect)>=["TrackName",summary,"Toggle"].into_iter().map(|p|(p,within(row.find(p).unwrap(),r))).collect();
+            for (p,pr) in &parts{assert!(inside(*pr,r),"{p} {pr:?}");}
+            apart(&parts);
+        }
+        // Without a summary the name sits in the middle; rows fit the list's scroll view.
+        let plain=node.find(&format!("{LIST}/Mod1/TrackName")).unwrap();
+        assert_eq!(plain.rt.amin.y,0.5);assert!(node.find(&format!("{LIST}/Mod1/Summary")).is_none());
+        assert!(ROW_W<=LIST_PANE.1-LIST_PANE.0-2.0*SCROLL_INSET);
+    }
+    #[test]
+    fn utility_switches_are_iconed_slide_switches_in_rows_that_fit_their_text(){
+        let (mut browser,mut node)=utility();
+        let details=node.find(DETAILS).unwrap();
+        assert!(details.children.iter().all(|c|c.rt.size.x<=DW+0.01),"blocks fit the details");
+        for (key,_,what) in modding::UTILITY_SWITCHES{
+            let row=node.find(&format!("{DETAILS}/sw_{key}")).unwrap();
+            let r=Rect::new(0.0,0.0,row.rt.size.x,row.rt.size.y);
+            let toggle=row.find("Toggle").unwrap();
+            // The Extras switch (track and knob), not an ON / OFF button.
+            assert!(toggle.find("Bg").is_some()&&toggle.find("BtnOn").is_some()&&toggle.txt.is_none()&&toggle.button);
+            assert_eq!(row.find("Icon").unwrap().img.as_ref().unwrap().sprite.as_deref(),crate::welcome_popup::switch_icon(key));
+            let parts:Vec<(&str,Rect)>=["Icon","Value","About","Toggle"].into_iter().map(|p|(p,within(row.find(p).unwrap(),r))).collect();
+            for (p,pr) in &parts{assert!(inside(*pr,r),"{key} {p} {pr:?} in {r:?}");}
+            apart(&parts);
+            assert!(row.find("About").unwrap().rt.size.y>=text_height(what,DW-570.0,42.0)-0.01);
+        }
+        // Each switch still flips its choice.
+        click(&mut browser,&mut node,&format!("{DETAILS}/sw_infinite_cash/Toggle"));
+        assert_eq!(browser.pending_switches.take().unwrap()["rusttd6-utility"]["infinite_cash"],true);
+        // The header's name / line / icon don't overlap, nor does the Reset button.
+        let (_,node)=fixture(vec![Entry{folder:"p".into(),manifest:Manifest::parse(include_bytes!("../../mods/practice-start/mod.json"))}],HashSet::new());
+        let header=node.find(&format!("{DETAILS}/Header")).unwrap();
+        let r=Rect::new(0.0,0.0,header.rt.size.x,header.rt.size.y);
+        let parts:Vec<(&str,Rect)>=["Name","Version","ResetSettings"].into_iter().map(|p|(p,within(header.find(p).unwrap(),r))).collect();
+        for (p,pr) in &parts{assert!(inside(*pr,r),"{p}");}
+        apart(&parts);
+        // Number rows: label, field, - and + side by side inside the row.
+        let row=node.find(&format!("{DETAILS}/starting_cash")).unwrap();
+        let r=Rect::new(0.0,0.0,row.rt.size.x,row.rt.size.y);
+        let parts:Vec<(&str,Rect)>=["Value","Input","Minus","Plus"].into_iter().map(|p|(p,within(row.find(p).unwrap(),r))).collect();
+        for (p,pr) in &parts{assert!(inside(*pr,r),"{p} {pr:?}");}
+        apart(&parts);
+    }
+    #[test]
+    fn long_descriptions_get_room_and_the_gallery_uses_btd6_arrows_and_pips(){
+        assert_eq!(wrapped_lines("one two three",7),2);assert_eq!(wrapped_lines("a\nb",80),2);
+        let (mut browser,mut node)=utility();
+        let desc=node.find(&format!("{DETAILS}/Description")).unwrap();
+        let text=&desc.txt.as_ref().unwrap().text;
+        // At least as many lines as the text needs at half a size per character.
+        let lines=(text.chars().count() as f32*26.0/DW).ceil();
+        assert!(desc.rt.size.y>=lines*52.0*1.3,"{} for {lines} lines",desc.rt.size.y);
+        browser.rows[0].gallery=vec![PathBuf::from("a.png"),PathBuf::from("b.png"),PathBuf::from("c.png")];
+        browser.details(&mut node);
+        let g=format!("{DETAILS}/Gallery");
+        assert!(node.find(&format!("{g}/GalleryNext/Image")).unwrap().img.as_ref().unwrap().sprite.as_deref()==Some("NextArrowSmallYellow"));
+        for step in 0..4{
+            let at=step%3;
+            for i in 0..3{assert_eq!(node.find(&format!("{g}/GalleryPips/Pip{i}/On")).unwrap().active,i==at,"step {step}");}
+            click(&mut browser,&mut node,&format!("{g}/GalleryNext"));
+        }
+        click(&mut browser,&mut node,&format!("{g}/GalleryPips/Pip2"));assert_eq!(browser.extra.gallery_at,2);
+        click(&mut browser,&mut node,&format!("{g}/GalleryPrev"));assert_eq!(browser.extra.gallery_at,1);
+    }
+    #[test]
+    fn the_panel_fills_the_canvas_below_the_back_button(){
+        for canvas in [vec2(4622.0,2600.0),vec2(4160.0,2600.0),vec2(3840.0,2880.0),vec2(6000.0,2600.0)]{
+            let k=fit_scale(canvas);
+            let (w,h)=(PANEL.x*k,PANEL.y*k);
+            let top=canvas.y*0.5-(TOP_RESERVE-EDGE)*0.5+h*0.5;
+            assert!(w<=canvas.x-2.0*EDGE+0.5&&top<=canvas.y-TOP_RESERVE+0.5&&top-h>=EDGE-0.5,"{canvas}");
+            // One of the two limits is reached: no more room is left unused.
+            assert!((w-(canvas.x-2.0*EDGE)).abs()<1.0||(h-(canvas.y-TOP_RESERVE-EDGE)).abs()<1.0,"{canvas}");
+        }
+        assert!(fit_scale(vec2(4622.0,2600.0))>1.0,"a 16:9 window shows it larger than the prefab's 3660 x 1904 panel");
+    }
+    #[test]
+    fn real_screen_parts_sit_apart_inside_the_panel(){
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let Some(mut node)=Node::load(&root.join("ui/prefabs/JukeboxUI.json")) else{return};
+        let mut browser=Browser::load(&root,&mut node).unwrap();
+        browser.fit(&mut node,vec2(4622.0,2600.0));
+        // Design rects (before `fit` scales them) of the screen's parts, around the centre.
+        let base=node.find(BASE).unwrap();
+        let design=|name:&str|{let n=base.find(name).unwrap();let p=browser.design.iter().find(|(d,_)|d==name).unwrap().1;
+            Rect::new(p.x-n.rt.size.x*0.5,p.y-n.rt.size.y*0.5,n.rt.size.x,n.rt.size.y)};
+        let panel=design("JukeboxBg");
+        assert_eq!(panel.size(),PANEL);
+        let (list,details,footer)=(design("AvailableTracks"),design("Playlist"),design(FOOTER.rsplit('/').next().unwrap()));
+        for (n,r) in [("list",list),("details",details),("footer",footer),("icon",design("ModsIcon"))]{assert!(inside(r,panel),"{n} {r:?}");}
+        let open=within(base.find("AvailableTracks/AddAllBtn").unwrap(),list);
+        let reload=within(base.find("Playlist/RemoveAllBtn").unwrap(),details);
+        let top=design("TopInfo");let title=within(base.find("TopInfo/Title").unwrap(),top);
+        for (n,r) in [("open",open),("reload",reload),("title",title)]{assert!(inside(r,panel),"{n} {r:?}");}
+        apart(&[("list",list),("details",details),("footer",footer),("open",open),("reload",reload),("title",title),("icon",design("ModsIcon"))]);
+        // Inside the panes: the title, toolbar / bulk buttons and scroll view.
+        let tools=within(base.find("AvailableTracks/BrowserTools").unwrap(),list);
+        let parts=|pane:&str,r:Rect,extra:&[&str]|{
+            let mut v:Vec<(String,Rect)>=["Title","Scroll"].iter().chain(extra).map(|p|(p.to_string(),within(base.find(&format!("{pane}/{p}")).unwrap(),r))).collect();
+            if pane=="AvailableTracks"{v.push(("tools".into(),tools));}v};
+        for (pane,r,extra) in [("AvailableTracks",list,&[][..]),("Playlist",details,&["EnableAll","DisableAll"][..])]{
+            let v=parts(pane,r,extra);
+            for (p,pr) in &v{assert!(inside(*pr,r),"{pane}/{p} {pr:?} in {r:?}");}
+            let named:Vec<(&str,Rect)>=v.iter().map(|(p,r)|(p.as_str(),*r)).collect();apart(&named);
+        }
+        // The toolbar's search box and filters don't overlap.
+        let t=Rect::new(0.0,0.0,tools.w,tools.h);
+        let named:Vec<(&str,Rect)>=["Search","All","Enabled","Disabled","Online"].into_iter().map(|p|(p,within(base.find(&format!("AvailableTracks/BrowserTools/{p}")).unwrap(),t))).collect();
+        for (p,pr) in &named{assert!(inside(*pr,t),"{p}");}
+        apart(&named);
+        // Scaled: the panel is centred under the back button's strip.
+        let bg=base.find("JukeboxBg").unwrap();let k=fit_scale(vec2(4622.0,2600.0));
+        assert_eq!(bg.rt.scale,Vec2::splat(k));assert!(bg.rt.pos.y+PANEL.y*k*0.5<=1300.0-TOP_RESERVE+0.5);
     }
 
 }
