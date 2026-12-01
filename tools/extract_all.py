@@ -765,7 +765,7 @@ STEP_VERSIONS["game_data"] = 12  # 12: sub-towers' paragon_bonus (Paragon Power 
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
-STEP_VERSIONS["audio"] = 4
+STEP_VERSIONS["audio"] = 5  # 5: the UI scenes' UIPlayerLevelUp
 STEP_VERSIONS["dedupe"] = 1
 STEP_VERSIONS["anim_states"] = 2  # 2: the whole animationStatesByIndex list
 # bloon_models 2: boss models and data.

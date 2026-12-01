@@ -115,6 +115,9 @@ def main():
     library = "asset_library_assets_all_*.bundle"
     for b in (glob.glob(os.path.join(AA, library)) or glob.glob(os.path.join(os.path.dirname(AA), "Half", library)))[:1]:
         got |= export(b, table)
+    # UI scenes' own clips the client plays (LevelUpScreen.playerLevelUpSound: UIPlayerLevelUp).
+    for b in glob.glob(os.path.join(AA, "ui_scenes_all_*.bundle"))[:1]:
+        got |= export(b, table, {"UIPlayerLevelUp"})
     print("sound clips", len(got), "missing from the game", sorted(wanted() - got - set(MUSIC)))
     for b in sorted(glob.glob(os.path.join(AA, "music_assets_*.bundle"))):
         print(os.path.basename(b).rsplit("_", 1)[0], len(export(b, table)), flush=True)

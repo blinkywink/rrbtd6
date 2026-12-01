@@ -351,8 +351,13 @@ impl Audio {
         }
     }
 
-    /// Keeps the playlist going: the next track starts when the current one ends.
+    /// Keeps the playlist going: the next track starts when the current one ends. Also plays the
+    /// menus' queued sounds (`queue_ui`), on the home screen as in a game.
     pub fn music(&mut self, now: f64) {
+        let mut ui: Vec<Sfx> = std::mem::take(&mut *UI_QUEUE.lock().unwrap()).into_iter().map(|name| Sfx { name, group: None }).collect();
+        if !ui.is_empty() {
+            self.play(&mut ui, now, false);
+        }
         // The account reader is asynchronous. Refresh once per new snapshot, without
         // polling files or cloning the inventory on ordinary frames.
         if let Some((owned,revision))=crate::frontend::account_preview::music_ownership(self.music_account){
@@ -457,4 +462,10 @@ impl Audio {
             set_sound_volume(&c.sound, v);
         }
     }
+}
+
+/// Menu sounds to play next frame (a screen opening: the Level Up screen).
+static UI_QUEUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+pub fn queue_ui(name: &str) {
+    UI_QUEUE.lock().unwrap().push(name.to_owned());
 }

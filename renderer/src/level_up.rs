@@ -150,6 +150,10 @@ impl LevelUp {
         self.current = None;
         while let Some(page) = self.queue.pop_front() {
             if self.scene(page).is_some() {
+                // LevelUpScreen.Open plays playerLevelUpSound (UIPlayerLevelUp).
+                if matches!(page, Page::Level(..)) {
+                    crate::audio::queue_ui("UIPlayerLevelUp");
+                }
                 self.current = Some((page, get_time(), None));
                 return;
             }
@@ -185,7 +189,11 @@ impl LevelUp {
         }
         let screen = sc.screen;
         match page {
-            Page::Level(rank, _) => sc.node.set_text(&format!("{screen}/LevelUpHolder/LevelTxt"), &rank.to_string()),
+            Page::Level(rank, veteran) => {
+                sc.node.set_text(&format!("{screen}/LevelUpHolder/LevelTxt"), &rank.to_string());
+                // LevelUpScreen.veteranRankSprite: a veteran rank's holder is VeteranLvlHolder.
+                sc.node.set_sprite(&format!("{screen}/LevelUpHolder"), Some(if veteran { "VeteranLvlHolder" } else { "LvlHolder" }));
+            }
             Page::Money(n) => sc.node.set_text(&format!("{screen}/Item/Quantity"), &n.to_string()),
             Page::Knowledge => {}
             // InstaMonkeyRewardPanel.Bind (@0x18059ddd0): the tower's name, "a-b-c", the tiered
