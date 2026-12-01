@@ -962,6 +962,10 @@ TOWERS.md has the longer per-tower notes.
   the Ice freeze's x1 slow once the Silas freeze is detonated. (Base step on Cargo: 0.4948; Silas's
   ability freeze from 400, 180 frames, holds it at 0.0792 = freeze speed 5 x 0.95.) Tried P-DETONATEMOAB
   (a MOAB keeps the detonated freeze): silas l11-l19 broke, reverted.
+  FIXED (2026-12-01, HYPOTHESIS P-RIMEKIDKEEP, RRBTD6_NO_RIMEKIDKEEP; full Mac regression 2433 -> 2435, nothing lost):
+  both map_cargo_silas recordings exact. SilasApplyRime's freeze cascades to the hit's copies, but a copy that already has
+  the freeze (taken from its frozen parent as it was made) keeps its time; only the hit bloon is refreshed (rt 3194:
+  Zebra 2528 "Freeze before 66 after 150", copy 2795 moves on at 3261).
 
 ### JONES / OBYN levels (pending/hero_levels, 2026-11-29)
 - Jones 17/17 on the first compare. Obyn 17/17: FIXED l11-l15, WallOfTrees.FilterCollision

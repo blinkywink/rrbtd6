@@ -31267,6 +31267,13 @@ impl Game {
             // a ×1 slow under its id.)
             let moab = self.defs[self.bloons[k].kind].is_moab && !sr.moabs;
             let b = &mut self.bloons[k];
+            // HYPOTHESIS P-RIMEKIDKEEP: a copy that already has the freeze (taken from its frozen
+            // parent when it was made) keeps it as it is; only the hit bloon's is refreshed
+            // (recording hero_maps/map_cargo_silas_l10_r40 rt 3194: Zebra 2528 "Freeze before 66 after
+            // 150", its copy 2795 moves on 66 frames later, at 3261). RRBTD6_NO_RIMEKIDKEEP.
+            if k != i && !env_flag!("RRBTD6_NO_RIMEKIDKEEP") && b.effects.iter().any(|e| *e.id == *sr.freeze_id.as_str()) {
+                continue;
+            }
             b.effects.retain(|e| *e.id != *sr.freeze_id.as_str());
             let kind = if moab { EffectKind::Slow { mult: 1.0, glue: 0, bonus: 0.0 } } else { EffectKind::Freeze { immune: sr.immune } };
             // (The hit bloon gets the freezeLayers charges (AddMutatorForNumLayers); a copy it
