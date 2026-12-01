@@ -281,6 +281,13 @@ TOWERS.md has the longer per-tower notes.
   muddypuddles_obyn 1786); past those frames an old recording can't be matched. map_peninsula_psi
   MATCHES its re-record. Reproducible (clone bugs): dand_quad, sanctuary_rosalia, chutes_corvus,
   coveredgarden_corvus, erosion_etienne, endoftheroad_etienne, firingrange_etienne.
+- dand_quad (hero_maps_bm, 2026-11-30 later): first difference now rt 1281, lives. Game losses: 616 (MOAB, rt 851),
+  then Black 411 (spawned 871, never hit: no HP / M / S lines) costs 6 at 1281 and Black 434 costs 11 at 1283; another
+  6 at 2123. The clone charges 11 for both. So 5 of 411's 11 are absorbed: a 5-point lives shield present in a
+  no-knowledge CHIMPS game (dand_l10_mk's 25-shield / 1-point puzzle is the same family). TRIED: DanD's Taunt
+  (ReduceLeakDamage mark x0.5, ceil) on the leaking bloon: the clone's Blacks carry no effects and the game's 411 was
+  never hit, so not that. Next: what gives a shield without knowledge (GameModel / CHIMPS startingShield? DanD level
+  1-10 behaviours? set_Shield callers besides ProjectileCreateShieldOnPop) and when it refills (ShieldPerRound).
 - dand_quad rt 2684: DanD's lightning (targetLast off) asks for TargetType.random (static 0xa8);
   the game's bounce picks [1736, 1503] skipping 1743 (prev_dist 196.0033, 0.0033 into segment 28).
 
