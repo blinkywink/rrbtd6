@@ -70,8 +70,6 @@ const DIFFERENCES: [(&str, &str); 3] = [
     ("KnowledgePointShop", "Rank up for XP and Knowledge points, as in BTD6."),
     ("MainMenuUiAtlas/CreateChallengeIcon", "Mods can change single-player games, never co-op rooms or events."),
 ];
-/// The welcome card's banner: the game's own splash art.
-const SPLASH: &str = "MenuChrome/BTD6_SplashScreen_1920x1080";
 
 /// The switches the last page offers (RustTD6 Utility keys), all on at first.
 pub const CHOICES: [(&str, &str); 3] = [
@@ -239,22 +237,19 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
     let (_, words, _) = PAGES[page];
     let mut out = Vec::new();
     if page == 0 {
-        // The game's splash art as a banner, the question, the name field (LinkAccountUI's
-        // input box) and a hint (only for a bad name) under it.
-        let mut banner = picture("Splash", SPLASH);
-        place(&mut banner, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -10.0), vec2(1300.0, 731.0));
-        out.push(banner);
-        let mut t = text(body, "Text", words, 2, 64.0, 44.0, true);
-        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -752.0), vec2(ROW_W, 110.0));
+        // The question, the name field (LinkAccountUI's input box) and a hint (only for a bad
+        // name) under it, centred in the card.
+        let mut t = text(body, "Text", words, 2, 80.0, 50.0, true);
+        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -340.0), vec2(ROW_W, 150.0));
         out.push(t);
         let mut f = field.clone();
         f.name = "NameBox".into();
         f.active = true;
-        place(&mut f, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -872.0), vec2(1300.0, 170.0));
+        place(&mut f, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -530.0), vec2(1400.0, 190.0));
         f.button = true;
         out.push(f);
         let mut hint = text(body, "Hint", "", 2, 46.0, 34.0, true);
-        place(&mut hint, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -1045.0), vec2(ROW_W, 55.0));
+        place(&mut hint, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -750.0), vec2(ROW_W, 90.0));
         out.push(hint);
         return out;
     }
@@ -703,7 +698,6 @@ mod tests {
             assert_eq!(n.find(NAME_BOX).is_some(), page == 0);
             assert_eq!(n.find(&format!("{PANEL}/Art0")).is_some(), page == 1);
             assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 2);
-            assert_eq!(n.find(&format!("{PANEL}/Splash")).is_some(), page == 0);
             assert_eq!(n.find(&format!("{LAYOUT}/Banner/Title")).unwrap().txt.as_ref().unwrap().text, PAGES[page].0);
             // The welcome uses the card, not the note's Body, and no Back button.
             assert!(n.find(CARD).unwrap().active && !n.find(&format!("{LAYOUT}/Body")).unwrap().active);
@@ -735,7 +729,7 @@ mod tests {
         w.go(0);
         let n = w.node.as_ref().unwrap();
         let panel_rect = Rect::new(0.0, 0.0, PANEL_W, PANEL_H);
-        let parts: Vec<Rect> = ["Splash", "Text", "NameBox", "Hint"].iter().map(|p| local_rect(n.find(&format!("{PANEL}/{p}")).unwrap(), panel_rect.size())).collect();
+        let parts: Vec<Rect> = ["Text", "NameBox", "Hint"].iter().map(|p| local_rect(n.find(&format!("{PANEL}/{p}")).unwrap(), panel_rect.size())).collect();
         for (a, pa) in parts.iter().enumerate() {
             assert!(inside(*pa, panel_rect), "{a}");
             for pb in &parts[a + 1..] {
