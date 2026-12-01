@@ -1,0 +1,1 @@
+{"name": "map_ascent_psi_l10_r40", "map": "Ascent", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "towers": [{"id": "Psi", "x": 70.0, "y": -72.0, "level": 10}], "quit": true, "cash": 10000000, "ability": 400}
