@@ -1159,6 +1159,19 @@ TOWERS.md has the longer per-tower notes.
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
 
 ### OPEN etienne_l20_r80 (pending/hero_new, 2026-11-29): first diff rt 1308 (planes), bloons 1481
+- (2026-11-30) SOLVED 1308 / 1315 (0.751): the game's 540 heads for Bfb 8687 for exactly rt 1308-1310, the frames
+  8696 (prev_dist 231.04 from 1307) and 8687 (237.85-237.98) are both on segment 33 by the frame-start distance; 8687 is
+  listed first, so Close (no GetGlobalBest leader; BloonManager.GetTargets @0x180fcacc0 brackets sorted by
+  CompareBracketClose @0x180fc9650, PathSegment.point (+0x2c) to compareClosePosition = the parent) takes it until 8687
+  moves to 34. HYPOTHESIS P-CLOSESEGNOW: a drone's Close reads the frame-start segments (prev_dist), not seg_dist
+  (RRBTD6_NO_CLOSESEGNOW; First / Last keep seg_dist, no recording tells them apart since their leader decides).
+  rt 1315: the drone's attack (its supplier is the PursuitSettingCustom) fires at 8696, nearest Etienne, not 599
+  nearest the drone: HYPOTHESIS P-DRONECLOSEPARENT, the attack's Close brackets ranked from the parent at range 99999
+  (RRBTD6_NO_DRONECLOSEPARENT). bloon frames 2118 -> 1618, positions 2293 -> 2000; mk_hero 49 -> 50.
+  NEXT rt 1600: UCAV 2647 is replaced by 15567 in one frame (Deactivate + Activate again, as 573 -> 2647 at rt 400);
+  the game's new weapon (W lastEmission MinValue at 1600) fires at 1601, the clone's at 1600 (10 UCAVMissiles at
+  (-72.41, 127.65) a frame early). Check the clone's order there: UCAV.Deactivate runs in the destroy pass and the
+  re-Activate's `uav` search skips spec.ucav towers.
 - Swarm drone 540 (Close, group offset (12.99, -7.5)) reverses at 1308 in the game (HM x velocity
   -7.05 -> +2.80 -> +12.78), its twin 512 (Last, same offset y +7.5) keeps easing as in the clone.
   The clone's Close and Last drones both pursue BFB 8696 (clone 18, 230.9 along; DBGHELI p

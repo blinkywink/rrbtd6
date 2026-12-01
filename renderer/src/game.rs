@@ -12122,7 +12122,14 @@ impl Game {
                 // (A drone's PursuitSettingCustom.GetTargets reads the segment lists, a move behind
                 // (seg_dist): recording etienne_l20_r80 rt 1308, Last keeps a Bfb that has just crossed
                 // into the segment of one listed before it.)
-                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && ((if full_filter { b.seg_dist } else { b.prev_dist }) / 7.0).dmax(0.0) as usize == k) {
+                // HYPOTHESIS P-CLOSESEGNOW: a drone's Close (no GetGlobalBest leader, so the brackets
+                // decide; BloonManager.GetTargets @0x180fcacc0 sorted by CompareBracketClose @0x180fc9650,
+                // PathSegment.point to the parent) reads the segment lists as they are at the frame's
+                // start (prev_dist), a segment's bloons in list order: recording etienne_l20_r80 rt
+                // 1308-1310, swarm drone 540 heads for Bfb 8687 while Bfb 8696 shares its segment 33
+                // (8687 listed first), and goes back once 8687 moves on. RRBTD6_NO_CLOSESEGNOW.
+                let lag = full_filter && !(mode == TargetMode::Close && !env_flag!("RRBTD6_NO_CLOSESEGNOW"));
+                for b in self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == pi && ((if lag { b.seg_dist } else { b.prev_dist }) / 7.0).dmax(0.0) as usize == k) {
                     let d = &self.defs[b.kind];
                     let reached = near
                         || (d.is_moab
@@ -12762,14 +12769,25 @@ impl Game {
                     let off = self.defs[b.kind].radius * 0.5 + rs.pursuitDistance;
                     let d = off + b.dist;
                     let tr = &self.tracks[b.path as usize];
-                    let p = if d >= 0.0 && tr.length() >= d {
+                    let on_path = d >= 0.0 && tr.length() >= d;
+                    let p = if on_path {
                         tr.pos(d)
                     } else {
                         let h = game_dir(self.path_rot(b.path, b.dist).unwrap_or(0.0));
                         [b.pos[0] + h[0] * off, b.pos[1] + h[1] * off]
                     };
                     let g = |v: [f32; 2]| [v[0], -v[1]];
-                    let q = if on_map(p, 0.0) { Some(p) } else { wrap_line_around_map_edge(g(b.pos), g(p)).map(g) };
+                    // (Past the path's end (Path.IsInBoundsOfPath false) the game's wrap goes from the bloon's
+                    // position to itself, so it never finds an edge: an off-map point keeps lastDestination.
+                    // HYPOTHESIS P-ROSAHEADWRAP: recording map_sanctuary_rosalia_l10_r40 rt 597-612, she heads for
+                    // (62.17, 115.84) every frame as the bloon's point runs off the top. RRBTD6_NO_ROSAHEADWRAP.)
+                    let q = if on_map(p, 0.0) {
+                        Some(p)
+                    } else if !on_path && !env_flag!("RRBTD6_NO_ROSAHEADWRAP") {
+                        None
+                    } else {
+                        wrap_line_around_map_edge(g(b.pos), g(p)).map(g)
+                    };
                     match q {
                         // (+ groupOffset, (0, 0) for one Rosalia; Map.GetPointWithinMap.)
                         Some(q) => [q[0].clamp(-WORLD_X, WORLD_X), q[1].clamp(-WORLD_Z, WORLD_Z)],
@@ -24078,7 +24096,19 @@ impl Game {
                 }
                 let mut close_rank: HashMap<(u8, usize), usize> = HashMap::new();
                 if mode == TargetMode::Close {
-                    let reach = range + if no_moab { 0.0 } else { 40.0 };
+                    // HYPOTHESIS P-DRONECLOSEPARENT: a drone's attack takes its targets from its
+                    // PursuitSettingCustom (GetTargets @0x180dd0b40), whose Close with useParentForClose is
+                    // BloonManager.GetTargets (@0x180fcacc0, range 99999) from the parent tower: the
+                    // brackets sorted by CompareBracketClose (@0x180fc9650) to Etienne, not to the drone;
+                    // recording etienne_l20_r80 rt 1315, swarm drone 540 fires at Bfb 8696 (nearest
+                    // Etienne), not Bfb 599 (nearest the drone). RRBTD6_NO_DRONECLOSEPARENT.
+                    let parent_from = if attack.parent_range && drone_mode == Some(TargetMode::Close) && !env_flag!("RRBTD6_NO_DRONECLOSEPARENT") {
+                        self.towers[t].sub.as_ref().filter(|s| s.spec.drone.as_ref().is_some_and(|d| d.parent_close)).and_then(|s| self.towers.iter().find(|o| o.id == s.parent)).map(|o| o.pos)
+                    } else {
+                        None
+                    };
+                    let pos = parent_from.unwrap_or(pos);
+                    let reach = if parent_from.is_some() { 99999.0 + 40.0 } else { range + if no_moab { 0.0 } else { 40.0 } };
                     let mut segs: Vec<(u8, usize, f32)> = Vec::new();
                     for (pi, sg) in self.track_segs.iter().enumerate() {
                         for (k, q) in sg.iter().enumerate() {
