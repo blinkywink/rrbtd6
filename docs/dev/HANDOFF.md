@@ -1340,6 +1340,11 @@ TOWERS.md has the longer per-tower notes.
 - OPEN map_bloonariusprime_silas rt 465: MOAB 462 under Silas:Regular:Freeze (from rt 400) moves 0.0833 a frame in the
   game (0.5208 x 0.16); the clone's ends up 0.42 behind by 465 (~0.0065 a frame less): its frozen-MOAB speed on this map
   (track / map speed multiplier with the freeze's) differs.
+  (later) Not the speed: the clone's MOAB is hit at 464 by its tenth placed projectile (uid 12, damage 0, a second
+  Freeze and a Knockback, step -0.333), which the game never places there. From rt 430 Silas places one pierce-15
+  projectile every 4 frames (495, 510, 525, ... 615 at 462: (21.46, -62.29), (22.82, -61.81), (-17.59, -66.07), ...
+  (43.97, -95.03)), apparently at chosen bloons (no synced draws in 401-466); the clone's tenth goes to (-37.91,
+  -21.45). Next: which attack places them and its target pick at 462.
 
 ### HERO MAPS 4 (2026-12-01, pending/hero_maps4: Corvus / Psi / Rosalia, 3 more maps each): first compare 4/9
 - OPEN map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
