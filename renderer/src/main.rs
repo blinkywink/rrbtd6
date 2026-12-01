@@ -369,7 +369,10 @@ fn knowledge_json(root: &std::path::Path, owned: &std::collections::BTreeSet<Str
         if script.is_file() && std::fs::write(&items, serde_json::to_string(&list).unwrap_or_default()).is_ok() {
             let root = root.to_path_buf();
             std::thread::spawn(move || {
-                let ok = std::process::Command::new(&python).arg("-I").arg(&script).arg(&root).arg(&items)
+                let mut cmd = std::process::Command::new(&python);
+                // (No console window: CREATE_NO_WINDOW.)
+                #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+                let ok = cmd.arg("-I").arg(&script).arg(&root).arg(&items)
                     .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
                 eprintln!("Monkey Knowledge models rebuilt: {ok}");
                 BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);

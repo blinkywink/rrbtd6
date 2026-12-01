@@ -738,7 +738,10 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
     if !pip_ready {
         let get_pip = root.join("get-pip.py");
         download("https://bootstrap.pypa.io/get-pip.py", &get_pip)?;
-        check(Command::new(&python).current_dir(&root).arg(&get_pip).arg("--no-warn-script-location"))?;
+        let mut pip = Command::new(&python);
+        pip.current_dir(&root).arg(&get_pip).arg("--no-warn-script-location");
+        hide_console(&mut pip);
+        check(&mut pip)?;
     }
     ui::stage("Installing setup packages (first time only)");
     // Embeddable Python's ._pth intentionally ignores PYTHONPATH, including
