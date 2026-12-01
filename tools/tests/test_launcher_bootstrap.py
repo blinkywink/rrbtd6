@@ -20,6 +20,9 @@ import zipfile
 
 
 def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: python -I tools/tests/test_launcher_bootstrap.py <built launcher>\n"
+                         "(build it first: cargo build --release -p rrbtd6-launcher)")
     windows = sys.platform == "win32"
     source = Path(__file__).resolve().parents[2]
     launcher = Path(sys.argv[1]).resolve(strict=True)

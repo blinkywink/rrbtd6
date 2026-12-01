@@ -20,7 +20,7 @@ class PoseCacheTests(unittest.TestCase):
         T={}
         for i in range(12):
             T[i]={"p":rng.normal(size=3),"q":rng.normal(size=4),"s":rng.uniform(-2,2,size=3),"parent":i-1 if i else None}
-        common={"np":np,"T":T,"order":list(T),"hash_of":{i:100+i for i in T},"spins":{},"parent_world":np.eye(4)}
+        common={"np":np,"T":T,"order":list(T),"hash_of":{i:100+i for i in T},"spins":{},"parent_world":np.eye(4),"timeline":None}  # timeline: RRBTD6_ANIM_TIMELINE off (the reference predates it)
         compile_nodes([n for n in SOURCE.body if isinstance(n,ast.FunctionDef) and n.name in ("quat_mat","euler_quat","trs_mat")],common)
         new=dict(common);old=dict(common)
         compile_nodes([n for n in MAIN.body if isinstance(n,ast.FunctionDef) and n.name in ("world_mats_fast","pose_vertices")],new)
