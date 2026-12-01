@@ -1035,7 +1035,7 @@ impl FrontEnd {
         }
         fn visit(n:&Node,names:&mut Vec<String>){
             if !n.active{return;}
-            if let Some(name)=n.img.as_ref().filter(|i|i.enabled).and_then(|i|i.sprite.as_ref()){names.push(name.clone());}
+            if let Some(name)=n.img.as_ref().filter(|i|i.enabled).and_then(|i|i.key()){names.push(name.to_owned());}
             for child in &n.children{visit(child,names);}
         }
         let mut names=Vec::new();
@@ -1279,8 +1279,10 @@ impl Hud {
         }
         if fe.screen == Screen::Upgrades {
             if let Some(g) = &fe.catalog {
-                if is_key_pressed(KeyCode::Escape) || self.draw_menu(crate::menus::Menu::Upgrades, g, false).iter()
-                    .any(|a| matches!(a, crate::menus::MenuAction::Close)) {
+                // (Its Closed clip plays first: Menus::close_upgrades.)
+                let asked = self.draw_menu(crate::menus::Menu::Upgrades, g, false).iter()
+                    .any(|a| matches!(a, crate::menus::MenuAction::Close)) || is_key_pressed(KeyCode::Escape);
+                if asked && self.menus.close_upgrades() {
                     fe.screen = Screen::Monkeys;
                 }
             } else { fe.screen = Screen::Monkeys; }

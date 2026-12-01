@@ -488,6 +488,10 @@ pub struct Menus {
     /// restarts each time the panel is turned on).
     upgrades_opened: f64,
     paragon_panel_since: Option<f64>,
+    /// When the upgrade screen started closing: MenuManager.CloseCurrentMenuInternal ->
+    /// GameMenu.PlayReCloseAnimation sets AnimationIndex 1 (hasReCloseAnimation is off), Closed,
+    /// and unloads the scene once CheckForAnimEnd sees the clip end.
+    upgrades_closing: Option<f64>,
     /// Slider values (music, effects, hero voice) and the slider being dragged.
     pub volumes: [f32; 3],
     drag: Option<usize>,
@@ -616,12 +620,6 @@ impl Menus {
                 }
             }
             u.hide_named(&["NewUnlock", "RestrictedIcon", "AbilityImage"]);
-            // The ability badge's icon is the Ui atlas' PowersIcon (an achievement icon of the
-            // same name is indexed over it).
-            let cards = (1..=3).flat_map(|p| (0..5).map(move |t| format!("{UPG}/UpgradeInfo/UpgradePaths/Path {p} Upgrades/Upgrade{t}")));
-            for c in cards.chain([PARAGON.to_string()]) {
-                u.set_sprite(&format!("{c}/UpgradeButton/AbilityImage/AbilityIcon"), Some("Ui/PowersIcon"));
-            }
             for p in [format!("{PORTRAIT}/Portrait/PortraitImage")] {
                 if let Some(i) = u.find_mut(&p).and_then(|n| n.img.as_mut()) {
                     i.preserve = true;
@@ -712,6 +710,7 @@ impl Menus {
             upgrade_abilities: std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             upgrades_opened: 0.0,
+            upgrades_closing: None,
             paragon_panel_since: None,
             volumes: [1.0; 3],
             drag: None,
@@ -763,6 +762,19 @@ impl Menus {
         self.pick = None;
         self.upgrades_opened = get_time();
         self.paragon_panel_since = None;
+        self.upgrades_closing = None;
+    }
+
+    /// The upgrade screen was asked to close (Back, Escape): true once its Closed clip has
+    /// played (the screen goes then); the first ask starts the clip.
+    pub fn close_upgrades(&mut self) -> bool {
+        let Some(since) = self.upgrades_closing else {
+            self.upgrades_closing = Some(get_time());
+            return false;
+        };
+        let done = get_time() - since >= end_clip_len(&self.upgrade_runtime, "UpgradeAnimation", "Closed") as f64;
+        if done { self.upgrades_closing = None; }
+        done
     }
 
     /// Autotest picks: RRBTD6_PICK=paragon the Paragon card, otherwise the path 1 tier 3 upgrade
@@ -916,7 +928,7 @@ impl Hud {
         let callouts = &self.menus.callout_ui;
         let player_icon = self.menus.end_pristine[0].as_ref()
             .and_then(|p| p.find(&format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player/TowerIcon")))
-            .and_then(|t| t.img.as_ref()).and_then(|i| i.sprite.clone());
+            .and_then(|t| t.img.as_ref()).and_then(|i| i.key().map(String::from));
         let mut continue_clicked = false;
         let sprites = &mut self.sprites;
         let Some(n) = (if won { self.menus.victory.as_mut() } else { self.menus.defeat.as_mut() }) else { return out };
@@ -1220,6 +1232,17 @@ impl Hud {
     }
 
     fn draw_upgrades(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
+        // While its Closed clip plays the screen takes no input; it goes when the clip has ended.
+        let Some(since) = self.menus.upgrades_closing else { return self.draw_upgrades_screen(game, full, canvas_h, s) };
+        let blocked = crate::uitree::input_blocked();
+        crate::uitree::block_input(true);
+        self.draw_upgrades_screen(game, full, canvas_h, s);
+        crate::uitree::block_input(blocked);
+        let len = end_clip_len(&self.menus.upgrade_runtime, "UpgradeAnimation", "Closed") as f64;
+        if get_time() - since >= len { vec![MenuAction::Close] } else { Vec::new() }
+    }
+
+    fn draw_upgrades_screen(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
         let mut out = Vec::new();
         // CommonBackgroundScreen draws MenuBackgrounds.TowerUpgradesUI (PowersPatternGreyBg,
         // 15 tiles per height, vignette .7) over the snapshot, in game and from the main menu.
@@ -1425,7 +1448,11 @@ impl Hud {
         // frame; switching towers doesn't replay it. RRBTD6_UPGRADES_T: autotest time into it.
         let open_t = std::env::var("RRBTD6_UPGRADES_T").ok().and_then(|v| v.parse::<f32>().ok())
             .unwrap_or((now - menus.upgrades_opened) as f32);
-        crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Open", Some(open_t));
+        // Closing: AnimationIndex 1's any-state transition to Closed (it slides everything out).
+        match menus.upgrades_closing {
+            Some(since) => crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Closed", Some((now - since) as f32)),
+            None => crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Open", Some(open_t)),
+        };
         // (It also turns PurchaseButtons on: the store buttons stay hidden, DEVIATIONS 1.)
         u.set_active(&format!("{UPG}/PurchaseButtons"), false);
         // ParagonPanel's default state (ParagonPanelOpen: the card scales in, the frame fades in)

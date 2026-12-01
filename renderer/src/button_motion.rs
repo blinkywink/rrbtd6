@@ -99,7 +99,7 @@ mod tests {
 pub(super) fn sprite_names(node:&Node)->Vec<String>{
     fn gather(n:&Node,names:&mut std::collections::HashSet<String>,limit:usize){
         if !n.active || names.len()>=limit{return;}
-        if let Some(name)=n.img.as_ref().and_then(|i|i.sprite.as_ref()){names.insert(name.clone());}
+        if let Some(name)=n.img.as_ref().and_then(|i|i.key()){names.insert(name.to_owned());}
         // Catalog masks can contain hundreds of offscreen cards. Prime a bounded
         // first group; scrolling retains normal lazy texture decoding.
         let limit=if n.clip{limit.min(names.len()+16)}else{limit};

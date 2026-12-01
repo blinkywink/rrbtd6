@@ -42,6 +42,18 @@ pub struct Img {
     pub enabled: bool,
     /// Drawn with the GrayscaleUI material (TowerPurchaseButton2D.SetNotEnoughCash).
     pub gray: bool,
+    /// The prefab's sprite name and its atlas-qualified name ("PowersIcon", "Ui/PowersIcon"):
+    /// Unity's Image references one sprite asset, and atlases / loose art share names.
+    pub atlas: Option<(String, String)>,
+}
+
+impl Img {
+    /// The sprite to look up: the prefab's own atlas entry while `sprite` is still the name the
+    /// prefab gave (code that sets another sprite gets plain name lookup).
+    pub fn key(&self) -> Option<&str> {
+        let s = self.sprite.as_deref()?;
+        Some(match &self.atlas { Some((n, q)) if n == s => q, _ => s })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +174,18 @@ mod mask_graphic_tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn prefab_sprite_resolves_in_its_own_atlas_until_code_replaces_it(){
+        let mut node=Node::from_json(&json!({"name":"Icon","active":true,"comps":[
+            {"type":"Image","enabled":true,"sprite":"PowersIcon","atlas":"Ui"}]}));
+        assert_eq!(node.img.as_ref().unwrap().key(),Some("Ui/PowersIcon"));
+        node.set_sprite("",Some("TrophyIcon"));
+        assert_eq!(node.img.as_ref().unwrap().key(),Some("TrophyIcon"));
+        node.set_sprite("",Some("PowersIcon"));
+        assert_eq!(node.img.as_ref().unwrap().key(),Some("Ui/PowersIcon"));
+        let plain=Node::from_json(&json!({"name":"Icon","active":true,"comps":[{"type":"Image","enabled":true,"sprite":"Loose"}]}));
+        assert_eq!(plain.img.as_ref().unwrap().key(),Some("Loose"));
+    }
+    #[test]
     fn hidden_mask_graphic_keeps_clipping_and_child_graphics(){
         let node=Node::from_json(&json!({"name":"Viewport","active":true,"comps":[
             {"type":"Image","enabled":true,"color":[1,1,1,1]},
@@ -281,6 +305,7 @@ impl Node {
                     n.img = Some(Img {
                         tint:WHITE,
                         sprite: c["sprite"].as_str().filter(|s| !s.starts_with('?')).map(String::from),
+                        atlas: c["sprite"].as_str().zip(c["atlas"].as_str()).map(|(s, a)| (s.to_string(), format!("{a}/{s}"))),
                         color: color(&c["color"]).unwrap_or(WHITE),
                         kind: c["m_Type"].as_i64().unwrap_or(0),
                         preserve: b(&c["m_PreserveAspect"]),
@@ -525,6 +550,10 @@ pub fn block_input(on: bool) {
     INPUT_BLOCKED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub fn input_blocked() -> bool {
+    INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Local-space rect (y up): min corner + size.
 #[derive(Clone, Copy, Debug)]
 pub struct R {
@@ -595,7 +624,7 @@ impl Ctx<'_> {
                 pref = pref.max(s[axis] + if axis == 0 { t.margin[0] + t.margin[2] } else { t.margin[1] + t.margin[3] });
             }
             if let Some(i) = n.img.as_ref().filter(|i| i.enabled) {
-                if let Some(name) = &i.sprite {
+                if let Some(name) = i.key() {
                     let sz = self.sprite_size(name, i.ppum).unwrap_or(Vec2::ZERO);
                     let p = if i.kind == 1 || i.kind == 2 {
                         let s = self.sprites.get(name).map(|s| s.border).unwrap_or([0.0; 4]);
@@ -989,7 +1018,7 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
     let mut tint = multiply_color(img.color,img.tint);
     tint.a *= alpha;
     // An Image without a sprite draws its colour as a solid rect (Unity's default UI sprite).
-    let Some(name) = &img.sprite else {
+    let Some(name) = img.key() else {
         if tint.a > 0.0 {
             match spin {
                 Some((a, p)) if r.w > 0.0 && r.h > 0.0 => draw_rectangle_ex(p.x, p.y, r.w, r.h, DrawRectangleParams {

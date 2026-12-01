@@ -61,6 +61,50 @@ def script_name(owner, pptr):
     return script_names[key]
 
 
+def pptr_key(owner, pptr):
+    """(file name, path id) a pointer names, without reading the object."""
+    fid, pid = pptr["m_FileID"], pptr["m_PathID"]
+    if pid == 0:
+        return None
+    name = owner.assets_file.name if fid == 0 else owner.assets_file.externals[fid - 1].path.rsplit("/", 1)[-1]
+    return name.lower(), pid
+
+
+atlas_of = None
+atlas_tags = None
+
+
+def sprite_atlas(owner, pptr):
+    """The SpriteAtlas (export_sprites.py's folder) packing the sprite an Image references.
+
+    Unity references a sprite asset, not a name: several atlases and loose textures share
+    names (Ui/PowersIcon and the Trophy Store's PowersIcon, Ui/InfoBtn and MainMenuUiAtlas/InfoBtn),
+    so the renderer resolves "<atlas>/<name>" when this is known. A scene bundle keeps its own
+    copy of each sprite it uses, naming its atlas in m_AtlasTags (late binding); the atlas
+    bundle's sprites are the SpriteAtlas' m_PackedSprites."""
+    global atlas_of, atlas_tags
+    if atlas_of is None:
+        atlas_of, atlas_tags = {}, {}
+        for sf in files.values():
+            for o in sf.objects.values():
+                if o.type.name != "SpriteAtlas":
+                    continue
+                t = o.read_typetree()
+                atlas_tags[t.get("m_Tag") or t["m_Name"]] = t["m_Name"]
+                for pp in t.get("m_PackedSprites", []):
+                    key = pptr_key(o, pp)
+                    if key:
+                        atlas_of[key] = t["m_Name"]
+    key = pptr_key(owner, pptr)
+    if key is None:
+        return None
+    if key not in atlas_of:
+        o = resolve(owner, pptr)
+        tags = (o.read_typetree().get("m_AtlasTags") or []) if o is not None and o.type.name == "Sprite" else []
+        atlas_of[key] = next((atlas_tags.get(tag, tag) for tag in tags), None)
+    return atlas_of[key]
+
+
 def asset_name(owner, pptr):
     o = resolve(owner, pptr)
     if o is None:
@@ -150,6 +194,9 @@ def component(owner, t, cls):
         out["colorMode"] = t.get("m_colorMode")
     if "m_Sprite" in t:
         out["sprite"] = asset_name(owner, t["m_Sprite"])
+        atlas = sprite_atlas(owner, t["m_Sprite"])
+        if atlas:
+            out["atlas"] = atlas
     if "m_Texture" in t and cls == "RawImage":
         out["texture"] = asset_name(owner, t["m_Texture"])
     if "m_fontAsset" in t:
@@ -224,6 +271,9 @@ def node(go_obj):
                     "order": t.get("m_SortingOrder", 0), "layer": t.get("m_SortingLayerID", 0),
                     "flip": [bool(t.get("m_FlipX", 0)), bool(t.get("m_FlipY", 0))],
                     "drawMode": t.get("m_DrawMode", 0), "size": [t["m_Size"]["x"], t["m_Size"]["y"]] if "m_Size" in t else None}
+            atlas = sprite_atlas(co, t["m_Sprite"])
+            if atlas:
+                comp["atlas"] = atlas
             sp = resolve(co, t["m_Sprite"])
             if sp is not None:
                 st = sp.read_typetree()
@@ -282,6 +332,77 @@ def find_pid(pid):
             return objs[pid]
     return None
 
+
+def annotate_atlases(folder):
+    """Existing dumps (from before "atlas" was written): add each sprite reference's atlas, found
+    by its component id in the bundles loaded here. Components from other bundles stay as they are."""
+    changed = 0
+    sprite_refs = {}
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".json"):
+            continue
+        path = os.path.join(folder, fn)
+        with open(path, encoding="utf-8") as fh:
+            tree = json.load(fh)
+        comps = []
+
+        def walk(n):
+            for c in n.get("comps", []):
+                s = c.get("sprite")
+                if isinstance(s, str) and not s.startswith("?") and "id" in c:
+                    comps.append(c)
+            for ch in n.get("children", []):
+                walk(ch)
+        walk(tree)
+        # Scene files number their objects from 1, so an id is in several files: the component
+        # is the object of that id whose sprite has the dumped name, preferring the file most of
+        # this dump's components match.
+        found = []
+        votes = {}
+        for c in comps:
+            hits = {}
+            for fname, objs in by_file.items():
+                o = objs.get(c["id"])
+                if o is None or o.type.name not in ("MonoBehaviour", "SpriteRenderer"):
+                    continue
+                key = (fname, c["id"])
+                if key not in sprite_refs:
+                    t = o.read_typetree()
+                    sprite_refs[key] = (asset_name(o, t["m_Sprite"]), sprite_atlas(o, t["m_Sprite"])) if "m_Sprite" in t else (None, None)
+                name, atlas = sprite_refs[key]
+                if name == c["sprite"]:
+                    hits[fname] = atlas
+            for fname in hits:
+                votes[fname] = votes.get(fname, 0) + 1
+            found.append((c, hits))
+        dirty = 0
+        for c, hits in found:
+            if not hits:
+                continue
+            if len(set(hits.values())) == 1:
+                atlas = next(iter(hits.values()))
+            else:
+                atlas = hits[max(hits, key=lambda f: votes[f])]
+            if c.get("atlas") != atlas:
+                if atlas:
+                    c["atlas"] = atlas
+                else:
+                    c.pop("atlas", None)
+                dirty += 1
+        if dirty:
+            # Replace, never rewrite in place: dedupe may have hard-linked identical files.
+            pending = path + ".pending"
+            with open(pending, "w", encoding="utf-8") as fh:
+                json.dump(tree, fh, separators=(",", ":"))
+            os.replace(pending, path)
+            changed += 1
+            print(fn, dirty, "sprite atlases")
+    print("annotated", changed, "prefab dumps")
+
+
+if PATHS == ["--annotate-atlases"]:
+    annotate_atlases(OUT)
+    sys.exit(0)
 
 os.makedirs(OUT, exist_ok=True)
 containers = dict(env.container.items())

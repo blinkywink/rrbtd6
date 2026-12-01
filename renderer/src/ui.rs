@@ -426,7 +426,10 @@ impl Sprites {
     /// Indexes `<root>/sprites/<Atlas>/*.png` (with `_borders.json`) and each extra dir's PNGs.
     fn build_index(root: &Path, extra: &[PathBuf]) -> HashMap<String,(PathBuf,[f32;4],f32)> {
         let mut index = HashMap::new();
-        for atlas in std::fs::read_dir(root.join("sprites")).into_iter().flatten().flatten() {
+        // Sorted: a plain name shared by atlases goes to the same one on every platform.
+        let mut atlases: Vec<_> = std::fs::read_dir(root.join("sprites")).into_iter().flatten().flatten().collect();
+        atlases.sort_by_key(|a| a.file_name());
+        for atlas in atlases {
             let dir = atlas.path();
             let meta: HashMap<String, Vec<f32>> = std::fs::read_to_string(dir.join("_borders.json"))
                 .ok()
@@ -477,14 +480,20 @@ impl Sprites {
 
     /// A sprite of this name exists.
     pub fn has(&self, name: &str) -> bool {
-        self.index.contains_key(name)
+        self.record(name).is_some()
+    }
+
+    /// The file behind a name. An atlas-qualified name ("Ui/PowersIcon", a prefab's own sprite)
+    /// whose atlas wasn't exported falls back to the plain name.
+    fn record(&self, name: &str) -> Option<&(PathBuf, [f32; 4], f32)> {
+        self.index.get(name).or_else(|| self.index.get(name.rsplit_once('/')?.1))
     }
 
     /// Own the preparation records so another UI can keep drawing while these
     /// textures decode/upload. At most four decoded images are in flight.
     pub fn prepare(&self, names: &[String]) -> std::pin::Pin<Box<dyn std::future::Future<Output=Vec<(String, Option<Sprite>)>>>> {
         let records: Vec<_> = names.iter().filter(|name| !self.loaded.contains_key(*name))
-            .filter_map(|name| self.index.get(name).map(|record| (name.clone(), record.clone()))).collect();
+            .filter_map(|name| self.record(name).map(|record| (name.clone(), record.clone()))).collect();
         Box::pin(async move {
             let mut prepared = Vec::with_capacity(records.len());
             let mut budget = crate::load_work::Budget::new();
@@ -530,7 +539,7 @@ impl Sprites {
     pub fn get(&mut self, name: &str) -> Option<&Sprite> {
         if !self.loaded.contains_key(name) {
             if std::env::var_os("RRBTD6_UI_MISS_TRACE").is_some() { eprintln!("ui-lazy-load: {name}"); }
-            let s = self.index.get(name).and_then(|(path, border, ppu)| {
+            let s = self.record(name).and_then(|(path, border, ppu)| {
                 let tex = shared_ui_texture(path)?;
                 Some(Sprite { tex, border: *border, ppu: *ppu })
             });

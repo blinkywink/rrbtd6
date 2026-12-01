@@ -2240,6 +2240,10 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             if std::mem::take(&mut refresh_models_after_menu){refresh_mod_models!(front);}
+            // The upgrade screen goes once its Closed clip has played (Menus::close_upgrades).
+            if close && kind == menus::Menu::Upgrades {
+                if let Some(h) = hud.as_mut() { close = h.menus.close_upgrades(); }
+            }
             if close {
                 menu = None;
             }
