@@ -1523,6 +1523,12 @@ TOWERS.md has the longer per-tower notes.
   12.3 here: 7.2916 a frame flat). RRBTD6_NO_WINDKIDSD / NO_WINDSPAWNONLY / NO_WINDPATHZ.
 - OPEN map_blons_adora rt 400 (6 bloon frames from 405): at the ability a few of Adora's bolts are a fraction off
   ((-114.05, -114.62) game vs (-114.53, -115.31)); the Adora bolt / line lead.
+  (later) Process order: at 400 Adora's Ball of Light (sub-tower 396, made by the ability, newer than the bolts in
+  flight) fires projectile 420 that destroys Green 297, the bolts' Target. In the game the bolts (226-344) process first
+  and still see 297 (bolt 328 turns and decelerates, 4.0 -> 3.67 a frame; PT 297 then invalid). The clone runs the towers
+  phase (the Ball's beam) before the projectiles, so its bolts have no Target and accelerate (4.33). Next: let
+  adora_step treat a Target destroyed this frame by a tower / projectile newer than the bolt as still there (its
+  frame-start spot), like `leaked_now` does for leaks.
 
 ### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
 - FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes

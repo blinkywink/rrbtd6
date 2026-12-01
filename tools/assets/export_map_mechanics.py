@@ -504,19 +504,19 @@ def export(key, scripts):
         for o in env.objects:
             if o.type.name in ("MeshRenderer", "SkinnedMeshRenderer"):
                 # A NestedPrefab's renderers are in .sharedAssets: parts of no scene object (null).
-                shared = o.path_id not in objs or objs[o.path_id] is not o
+                in_shared = o.path_id not in objs or objs[o.path_id] is not o
                 renderer = o.read_typetree()
                 ref = renderer["m_GameObject"]["m_PathID"]
-                go = o.assets_file.objects[ref].read_typetree() if shared else tt(ref)
+                go = o.assets_file.objects[ref].read_typetree() if in_shared else tt(ref)
                 # export_model.py's add_renderer drops these; inactive copies share names (FallingPalmTrees).
-                if not shared and (not renderer.get("m_Enabled", 1) or not active_chain(ref)):
+                if not in_shared and (not renderer.get("m_Enabled", 1) or not active_chain(ref)):
                     continue
-                if i < len(names) and names[i] == go["m_Name"] and not shared:
+                if i < len(names) and names[i] == go["m_Name"] and not in_shared:
                     node(ref)
                 # One part per submesh; the next renderer may have the same name.
                 for _ in renderer["m_Materials"]:
                     if i < len(names) and names[i] == go["m_Name"]:
-                        parts.append(None if shared else ref)
+                        parts.append(None if in_shared else ref)
                         i += 1
         if i != len(names):
             print(key, "parts matched", i, "of", len(names), flush=True)
