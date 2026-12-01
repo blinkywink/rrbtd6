@@ -1337,6 +1337,12 @@ TOWERS.md has the longer per-tower notes.
   invulnerable points on Covered Garden; find what the clone's attack 0 took (DBGVIS only prints in the visibility
   harness path).
 - OPEN map_darkpath_silas rt 3461: a White 0.52 apart (game 490.17, clone 490.69; 139 bloon frames, state none).
+  White 3732 is the copy of Zebra 3003's pop (M copy at 3459), made frozen (BM "Ice:Regular:Freeze:150 Silas:Rime
+  Silas:Rime WhiteResist RemoveBloonProperty") and never moving in the game; the clone's takes one step (0.52) first.
+  The game's Zebra and copy carry a "RemoveBloonProperty" mutator (Silas's, taking the White / freeze immunity off)
+  that no clone export has (no "unarmor" effect anywhere under Silas in game.json), so the clone's White copy
+  isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
+  it as an unarmor effect.
 
 ### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
 - FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes
