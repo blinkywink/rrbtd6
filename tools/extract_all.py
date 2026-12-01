@@ -619,10 +619,19 @@ def menu_additions(c):
         ["tools/assets/dump_ui_prefab.py", c.game, c.out / "ui/prefabs",
          "scenefile:Assets/UI - New/Scenes/DailyRewardUI.unity=DailyRewardUI",
          "scenefile:Assets/UI - New/Scenes/JukeboxUI.unity=JukeboxUI",
+         # The rank up screens (level_up.rs).
+         "scenefile:Assets/UI - New/Scenes/LevelUpUI.unity=LevelUpUI",
+         "scenefile:Assets/UI - New/Scenes/LevelUpMonkeyMoneyUI.unity=LevelUpMonkeyMoneyUI",
+         "scenefile:Assets/UI - New/Scenes/LevelUpKnowledgeUnlockUI.unity=LevelUpKnowledgeUnlockUI",
          "field:JukeboxScreen/JukeBoxScreen.trackItemPrefab=JukeboxTrack",
          "Assets/UI - New/Prefabs/Store/Loot/MediumBaseLootItem.prefab",
          "Assets/UI - New/Prefabs/Store/Loot/MediumInstaTowerLootItem.prefab"],
-        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "DailyRewardUI", "JukeboxUI"]], UI_WORKER)
+        ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "DailyRewardUI", "JukeboxUI",
+         "LevelUpUI", "LevelUpMonkeyMoneyUI", "LevelUpKnowledgeUnlockUI"]], UI_WORKER)
+    # The rank up screens' sprites outside the atlases.
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "TutorialMonkey02")
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "asset_references_assets_all_*.bundle",
+         "MonkeyMoneyShop", "KnowledgePointShop")
     c.py("tools/assets/export_menu_chrome.py", c.game, c.out)
     c.py("tools/assets/export_home_buttons.py", c.game, c.out)
 
@@ -739,8 +748,8 @@ STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 2)):
-    STEP_VERSIONS[_step] = _version
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 3)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards')
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # ingame_ui 2: RightPanel's animators.

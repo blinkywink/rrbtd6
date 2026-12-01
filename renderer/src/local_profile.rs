@@ -8,7 +8,17 @@ use serde_json::{Value,json};
 pub(crate) struct Profile {
     pub name:String, pub avatar:String, pub banner:String,
     pub visible_stats:std::collections::BTreeMap<String,bool>,
-    pub experience:u64, pub maps:Value,
+    /// ProfileModel.xp: account XP up to the last rank's total (RankInfo, 180,000,000); the rest
+    /// goes to veteran_xp (Btd6Player.GainPlayerXP).
+    pub experience:f64, pub maps:Value,
+    /// ProfileModel.rank (1..=155), veteranRank (from 1 at rank 155) and veteranXp.
+    pub rank:u32, pub veteran_rank:u32, pub veteran_xp:f64,
+    /// ProfileModel.knowledgePoints: unspent points (each "Knowledge" rank reward adds one,
+    /// AcquireKnowledge spends one).
+    pub knowledge_points:u64,
+    /// Rank, veteran rank and knowledge points set from the XP once (profiles from before ranks
+    /// followed the game's RankInfo).
+    pub ranks_migrated:bool,
     pub wins:u64,pub losses:u64,pub highest_round:usize,pub revision:u64,
     /// Trophies from before Monkey Money replaced them (moved into monkey_money once).
     pub trophies:u64,
@@ -36,7 +46,7 @@ pub(crate) struct Profile {
     pub continues_used:u64,
 }
 impl Default for Profile {
-    fn default()->Self{Self{experience:0,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -54,12 +64,14 @@ fn load(root:&Path)->Profile {
                     profile.trophies=0;profile.money_migrated=true;
                 }
                 starter_gift(&mut profile);
+                migrate_ranks(&mut profile,ranks(root));
                 return profile;
             }
         }
     }
     let mut profile=Profile::default();
     starter_gift(&mut profile);
+    migrate_ranks(&mut profile,ranks(root));
     if let Ok(bytes)=std::fs::read(root.join("player-name.json")) {
         if let Ok(seed)=serde_json::from_slice::<Value>(&bytes) {
             if let Some(name)=seed["name"].as_str().filter(|n|valid_name(n)){profile.name=name.trim().to_owned();}
@@ -151,8 +163,8 @@ pub(crate) fn coop_medal(p:&Profile)->(u8,u32){
 pub(crate) fn power_price(cost:i64)->u64{cost.max(0) as u64}
 /// A Monkey Knowledge's Monkey Money price (most have none; each also takes a knowledge point).
 pub(crate) fn knowledge_price(cost:i64)->u64{cost.max(0) as u64}
-/// Knowledge points to spend: one per rank level gained (the game's), less those spent.
-pub(crate) fn knowledge_points(p:&Profile)->u64{(p.experience/1000).saturating_sub(p.knowledge.len() as u64)}
+/// Knowledge points to spend (ProfileModel.knowledgePoints).
+pub(crate) fn knowledge_points(p:&Profile)->u64{p.knowledge_points}
 /// RustTD6 Utility's Infinite Monkey Money (mods/rusttd6-utility): purchases cost nothing.
 fn free_money()->bool{crate::modding::utility_on("infinite_monkey_money")}
 pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
@@ -176,7 +188,8 @@ pub(crate) fn buy_knowledge(root:&Path,id:&str,price:u64)->bool{
     // (Unlimited Knowledge Points: no point needed; RustTD6 Utility.)
     let points=crate::modding::utility_on("unlimited_knowledge")||knowledge_points(&p)>0;
     if p.knowledge.contains(id)||!points||p.monkey_money<price{return false;}
-    update(root,|p|{p.monkey_money-=price;p.knowledge.insert(id.to_owned());}).is_ok()
+    let free=crate::modding::utility_on("unlimited_knowledge");
+    update(root,|p|{p.monkey_money-=price;p.knowledge.insert(id.to_owned());if !free{p.knowledge_points=p.knowledge_points.saturating_sub(1);}}).is_ok()
 }
 /// The Monkey Money for a win: the game's for the difficulty and mode (MapInfoManager's 75 / 125 /
 /// 200, 300 for Impoppable and CHIMPS) times the map tier + 1 (beginner 0 .. expert 3), a fifth on a
@@ -218,9 +231,78 @@ pub(crate) fn add_named_stats(p:&mut Profile,key:&str,stats:&[(&str,u64)]){
         *v=if stat=="highestRound"{(*v).max(value)}else{v.saturating_add(value)};
     }
 }
-/// Adds rank XP (a level is 1000 XP; each level gained is a knowledge point).
-pub(crate) fn add_experience(p:&mut Profile,xp:u64){
-    p.experience=p.experience.saturating_add(xp);
+/// The game's player ranks (ui/runtime/rank_info.json, RankInfo): each rank's total XP (entry i
+/// is rank i + 1's), the XP per veteran rank, and each entry's levelUnlockString (rank i + 1's
+/// reward: "Knowledge", "MM:n", "Tower:Set", "Hero:Name").
+#[derive(Default)]
+pub(crate) struct Ranks{pub thresholds:Vec<f64>,pub veteran:f64,pub unlocks:Vec<String>}
+static RANKS:OnceLock<Ranks>=OnceLock::new();
+/// The ranks if loaded already (a preview without the install's root), else none.
+pub(crate) fn ranks_or_empty()->&'static Ranks{
+    static EMPTY:OnceLock<Ranks>=OnceLock::new();
+    RANKS.get().unwrap_or_else(||EMPTY.get_or_init(Ranks::default))
+}
+pub(crate) fn ranks(root:&Path)->&'static Ranks{
+    RANKS.get_or_init(||{
+        let v:Value=std::fs::read(root.join("ui/runtime/rank_info.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Ranks{thresholds:v["thresholds"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect(),
+            veteran:v["veteranInterval"].as_f64().unwrap_or(0.0),
+            unlocks:v["unlockStrings"].as_array().into_iter().flatten().map(|s|s.as_str().unwrap_or("").to_owned()).collect()}
+    })
+}
+impl Ranks{
+    fn max(&self)->u32{self.thresholds.len() as u32}
+    fn last(&self)->f64{self.thresholds.last().copied().unwrap_or(f64::MAX)}
+}
+/// Btd6Player.GainPlayerXP (VERIFIED-DISASM @0x18143a2b0): the XP as it is (no multiplier or
+/// rounding) into xp up to the last rank's total, the rest into veteranXp.
+pub(crate) fn gain_xp(p:&mut Profile,r:&Ranks,xp:f64){
+    let last=r.last();
+    if p.experience>=last{p.veteran_xp+=xp;return;}
+    p.experience+=xp;
+    if p.experience>last{p.veteran_xp+=p.experience-last;p.experience=last;}
+}
+/// Btd6Player.RankUpAvailable (@0x181444df0): below the last rank, xp reaches the next rank's
+/// total; at it, floor(veteranXp / per veteran rank) + 1 > veteranRank.
+pub(crate) fn rank_up_available(p:&Profile,r:&Ranks)->bool{
+    if r.thresholds.is_empty(){return false;}
+    if p.rank<r.max(){return p.experience>=r.thresholds[p.rank as usize];}
+    r.veteran>0.0&&(p.veteran_xp/r.veteran).floor() as u64+1>p.veteran_rank as u64
+}
+/// A level up's rewards (LevelUpScreen.Open), each with its own screen after the Level Up one.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) enum Reward{Knowledge,MonkeyMoney(u64)}
+/// LevelUpScreen.Open (@0x1806bf400): the rank shown (the next one, veteran or not), RankUp (one
+/// rank: at the last rank veteranRank becomes 1, past it veteranRank + 1), and the new rank's
+/// reward from the old rank's entry: "Knowledge" a knowledge point, "MM:n" n Monkey Money
+/// (GainMonkeyMoney). "Tower:" / "Hero:" unlocks give nothing here: everything is owned
+/// (DEVIATIONS.md). Veteran ranks give nothing. None when no rank up is available.
+pub(crate) fn level_up(p:&mut Profile,r:&Ranks)->Option<(u32,bool,Option<Reward>)>{
+    if !rank_up_available(p,r){return None;}
+    let (old,veteran)=(p.rank,p.rank>=r.max());
+    let shown=if veteran{p.veteran_rank+1}else{p.rank+1};
+    if veteran{p.veteran_rank+=1;}else{p.rank+=1;if p.rank==r.max()&&p.veteran_rank<1{p.veteran_rank=1;}}
+    let reward=if veteran{None}else{match r.unlocks.get(old as usize).map(String::as_str){
+        Some("Knowledge")=>{p.knowledge_points+=1;Some(Reward::Knowledge)}
+        Some(s) if s.starts_with("MM:")=>s[3..].parse::<u64>().ok().map(|n|{add_money(p,n);Reward::MonkeyMoney(n)}),
+        _=>None,
+    }};
+    Some((shown,veteran,reward))
+}
+/// The rank shown for the profile (veterans: their veteran rank) and whether it's a veteran one.
+pub(crate) fn rank_display(p:&Profile,r:&Ranks)->(u32,bool){
+    if !r.thresholds.is_empty()&&p.rank>=r.max(){(p.veteran_rank.max(1),true)}else{(p.rank.max(1),false)}
+}
+/// Profiles from before ranks followed RankInfo: the ranks their XP reaches, with the knowledge
+/// points those ranks give less the items already learned (rank Monkey Money isn't paid again).
+fn migrate_ranks(p:&mut Profile,r:&Ranks){
+    if p.ranks_migrated||r.thresholds.is_empty(){return;}
+    p.ranks_migrated=true;
+    let xp=p.experience;p.experience=0.0;gain_xp(p,r,xp);
+    p.rank=(r.thresholds.iter().filter(|&&t|t<=p.experience).count() as u32).clamp(1,r.max());
+    p.veteran_rank=if p.rank==r.max(){(p.veteran_xp/r.veteran.max(1.0)).floor() as u32+1}else{0};
+    let earned=r.unlocks.iter().skip(1).take(p.rank.saturating_sub(1) as usize).filter(|s|*s=="Knowledge").count() as u64;
+    p.knowledge_points=earned.saturating_sub(p.knowledge.len() as u64);
 }
 /// The enabled Trophy Store items' ids, in profile order. The same shared list until the profile
 /// changes (Profile.revision), so per-frame callers compare it by pointer.
@@ -329,17 +411,21 @@ fn preview_of(p:Profile)->Value {
             }
         }
     }
-    let level=1+p.experience/1000;
+    let r=ranks_or_empty();
+    let (level,veteran)=rank_display(&p,r);
+    // (Progress toward the next rank: its share of GetXpDiffForRankFromPrev.)
+    let (current,required)=if veteran{let per=r.veteran.max(1.0);(p.veteran_xp-(level as f64-1.0)*per,per)}
+        else if let (Some(&a),Some(&b))=(r.thresholds.get(level as usize-1),r.thresholds.get(level as usize)){(p.experience-a,b-a)}else{(0.0,1.0)};
     json!({"schema":1,"localProfile":true,"readOnly":true,"uploadsEnabled":false,
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
-        "profile":{"rank":level,"veteranRank":0,"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
+        "profile":{"rank":if veteran{p.rank}else{level},"veteranRank":if veteran{level}else{0},"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
             "knowledgePoints":if crate::modding::utility_on("unlimited_knowledge"){999}else{knowledge_points(&p)},
             "acquiredKnowledge":p.knowledge,
             "powersData":p.powers.iter().map(|(id,n)|(id.clone(),json!({"quantity":n,"isNew":false}))).collect::<serde_json::Map<_,_>>(),
             "completedGame":p.wins,"highestSeenRound":p.highest_round,"highestSeenRoundCurrentVersion":p.highest_round,
             "unlockedTowers":[],"unlockedHeroes":[],"acquiredUpgrades":[],"viewedUpgrades":[],"mapInfo":{"maps":p.maps}},
         "stats":{"gamesPlayed":p.wins.saturating_add(p.losses),"gamesLost":p.losses},
-        "rankProgress":{"current":p.experience%1000,"required":1000,"fraction":(p.experience%1000) as f64/1000.0,"max":false},
+        "rankProgress":{"current":current.max(0.0).floor(),"required":required.floor(),"fraction":(current/required).clamp(0.0,1.0),"max":false},
         "medals":medals,"top":{"heroes":[],"towers":[]},"heroCollection":{"owned":0,"total":0},"visibleStats":p.visible_stats})
 }
 
@@ -350,7 +436,7 @@ fn preview_of(p:Profile)->Value {
         assert_eq!(power_price(-5),0);
         assert_eq!(knowledge_price(0),0);
         assert_eq!(knowledge_price(750),750);
-        let mut p=Profile::default();p.experience=3500;p.knowledge.insert("A".into());
+        let mut p=Profile::default();p.knowledge_points=2;p.knowledge.insert("A".into());
         assert_eq!(knowledge_points(&p),2);
     }
     #[test] fn trophies_from_before_become_their_monkey_money_once(){
@@ -433,18 +519,50 @@ fn preview_of(p:Profile)->Value {
         let data=preview_of(p);assert_eq!(data["medals"]["CoopMedals"]["CHIMPS"],1);
         assert!(data["medals"]["CoopMedals"]["CHIMPS-BLACK"].is_null());
     }
-    #[test] fn level_is_cosmetic_and_old_profiles_migrate(){
-        let p:Profile=serde_json::from_str(r#"{"name":"Existing","wins":5}"#).unwrap();
-        assert_eq!(p.experience,0);assert_eq!(p.maps,json!({}));
-        let data=preview_of(Profile{experience:1250,..p});
-        assert_eq!(data["profile"]["rank"],2);assert_eq!(data["rankProgress"]["current"],250);
+    fn test_ranks()->Ranks{
+        // The game's first ranks (RankInfo) and a short table's end.
+        Ranks{thresholds:vec![0.0,480.0,1580.0,2200.0,3350.0],veteran:1000.0,
+            unlocks:["MM:1","Tower:Primary","Knowledge","MM:50","Knowledge"].map(String::from).to_vec()}
+    }
+    #[test] fn ranks_follow_rank_info_one_level_up_at_a_time(){
+        let r=test_ranks();
+        let mut p=Profile::default();
+        gain_xp(&mut p,&r,2300.5);
+        assert_eq!(p.experience,2300.5);
+        // Three ranks owed; each level up is one (LevelUpScreen.Open), with the new rank's reward.
+        assert_eq!(level_up(&mut p,&r),Some((2,false,None)));
+        assert_eq!(level_up(&mut p,&r),Some((3,false,Some(Reward::Knowledge))));
+        let money=p.monkey_money;
+        assert_eq!(level_up(&mut p,&r),Some((4,false,Some(Reward::MonkeyMoney(50)))));
+        assert_eq!((p.monkey_money-money,p.knowledge_points),(50,1));
+        assert_eq!(level_up(&mut p,&r),None);
+        // Past the last rank's total the XP is veteran XP; the last rank starts veteran rank 1,
+        // and veteran ranks give nothing.
+        gain_xp(&mut p,&r,3000.0);
+        assert_eq!((p.experience,p.veteran_xp),(3350.0,1950.5));
+        assert_eq!(level_up(&mut p,&r),Some((5,false,Some(Reward::Knowledge))));
+        assert_eq!((p.rank,p.veteran_rank),(5,1));
+        assert_eq!(level_up(&mut p,&r),Some((2,true,None)));
+        assert_eq!(level_up(&mut p,&r),None);
+        assert_eq!(rank_display(&p,&r),(2,true));
+    }
+    #[test] fn old_profiles_get_the_ranks_their_xp_reaches(){
+        let r=test_ranks();
+        let mut p:Profile=serde_json::from_str(r#"{"name":"Existing","wins":5,"experience":2500}"#).unwrap();
+        p.knowledge.insert("A".into());
+        migrate_ranks(&mut p,&r);
+        // Ranks 2-4 reached: one Knowledge reward (rank 3), already spent on "A".
+        assert_eq!((p.rank,p.knowledge_points,p.ranks_migrated),(4,0,true));
+        assert!(!rank_up_available(&p,&r));
+        let mut q=Profile::default();migrate_ranks(&mut q,&r);
+        assert_eq!((q.rank,q.knowledge_points),(1,0));
     }
     #[test] fn reset_clears_progress_but_keeps_the_chosen_identity(){
-        let mut p=Profile{name:"Keep me".into(),experience:10000,wins:5,losses:2,highest_round:200,revision:7,..Default::default()};
+        let mut p=Profile{name:"Keep me".into(),experience:10000.0,wins:5,losses:2,highest_round:200,revision:7,..Default::default()};
         record_result(&mut p,"Tutorial","Easy",true,true,40);
         reset_progress(&mut p);
         assert_eq!(p.name,"Keep me");assert_eq!(p.revision,7);
-        assert_eq!((p.experience,p.wins,p.losses,p.highest_round),(0,0,0,0));assert_eq!(p.maps,json!({}));
+        assert_eq!((p.experience,p.wins,p.losses,p.highest_round),(0.0,0,0,0));assert_eq!(p.maps,json!({}));
     }
     #[test] fn installer_seed_never_overwrites_a_saved_profile(){
         let root=std::env::temp_dir().join(format!("rrbtd6-name-seed-{}",std::process::id()));

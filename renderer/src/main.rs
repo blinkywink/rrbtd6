@@ -61,6 +61,7 @@ mod sandbox;
 mod temple_popup;
 mod support_popup;
 mod welcome_popup;
+mod level_up;
 mod coop_mods_popup;
 mod geraldo_shop;
 mod powers_menu;
@@ -2072,7 +2073,8 @@ const VINE_END_FRAMES: i32 = 23;
             let kind = *kind;
             clear_background(BLACK);
             backdrop.draw();
-            let mut close = is_key_pressed(KeyCode::Escape);
+            // (The Level Up screens take Escape as "next" themselves.)
+            let mut close = is_key_pressed(KeyCode::Escape) && kind != menus::Menu::LevelUp;
             // The end screens show the HUD as it is, sharp over the blurred map and under the
             // screen's Lightbox (the real VictoryUI / DefeatUI frames: the HUD unchanged there).
             // The co-op victory screen's players, this frame.
@@ -5260,6 +5262,12 @@ const VINE_END_FRAMES: i32 = 23;
                 end_shown = true;
                 reviewing = false;
                 open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
+            }
+            // InGame.DrainXpAndCheckLevelUp: a rank owed after a round's XP opens the Level Up
+            // screen (one per round end; the game pauses behind it). Not in co-op or once the game
+            // has ended: the home screen shows it then (MainMenu.CheckRankUp).
+            if open_menu.is_none() && menu.is_none() && coop_runtime.is_none() && !game.game_over && h.menus.level_up.check(false) {
+                open_menu = Some(menus::Menu::LevelUp);
             }
             // Snapshot the finished game frame (before the cursor) as the menu backdrop.
             if let Some(m) = open_menu.take().filter(|&m| h.menus.available(m)) {

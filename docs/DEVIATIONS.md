@@ -170,8 +170,13 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 - No mandatory tutorial, tower gift unlocks, tower/upgrade/hero/map progression gates.
   All gameplay content is available immediately; mode restrictions and in-match upgrade costs still apply.
 - Focus: co-op, authored mods, Sandbox and late-game experiments. Normal map runs remain available.
-- A local profile stores name, cosmetic level, stats and separate solo/co-op map medals.
-  Level uses 100 XP per completed non-Sandbox round and 1,000 XP per level; it grants nothing.
+- A local profile stores name, rank, stats and separate solo/co-op map medals. Rank is the
+  game's (2026-11-30): each round's account XP, the RankInfo thresholds and veteran ranks, one
+  Level Up screen per round end (the game pauses) or home screen visit, and each rank's reward
+  (a knowledge point or Monkey Money, with its screen). Rank rewards that unlock a tower set or a
+  hero have no screen: everything is already owned. Profiles from before keep their XP and get
+  the ranks it reaches at once, with those ranks' knowledge points less the items learned (no
+  Level Up screens or Monkey Money for them).
 - Settings/Profile supports renaming and confirmed reset of local progression. Reset keeps
   the name, settings, installed mods and extracted assets.
 - The setup DLL may seed a fresh local profile with the loaded game's display name only.
@@ -487,8 +492,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   give all Monkey Knowledge (learned or not), infinite Monkey Money, infinite Powers, unlimited
   Knowledge points, free Continues, and infinite cash or lives in single-player games (never in co-op or official events).
 - Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
-  for real money) and on Monkey Knowledge's Monkey Money prices. Each rank level gives a knowledge
-  point, as in the game. Bought Powers are used from the in-game Powers menu, and learned
+  for real money) and on Monkey Knowledge's Monkey Money prices. Knowledge points come from the
+  ranks whose reward is one, as in the game. Bought Powers are used from the in-game Powers menu, and learned
   Knowledge applies in single-player games (not CHIMPS), as in the game. Towers and upgrades are all
   unlocked; Monkey Knowledge is learned item by item.
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open

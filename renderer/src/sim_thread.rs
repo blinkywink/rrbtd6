@@ -69,19 +69,24 @@ fn round_completed(root: &Path, game: &mut Game, completed_before: usize) {
     if game.round == completed_before || std::env::var_os("RRBTD6_AUTOTEST").is_some() {
         return;
     }
+    // The round's account XP (Simulation.DistributeXp, exact by recording), drained with the
+    // towers' (tower_xp::drain clears it).
+    let xp = game.xp_account as f64;
     crate::tower_xp::drain(root, game);
     if !game.sandbox && crate::frontend::account_preview::is_local() {
         let profile_root = root.to_path_buf();
         let completed_round = game.round;
-        let xp = ((game.round.saturating_sub(completed_before)) as u64).saturating_mul(100);
         std::thread::spawn(move || {
+            let ranks = crate::local_profile::ranks(&profile_root);
             if crate::local_profile::update(&profile_root, |p| {
                 p.highest_round = p.highest_round.max(completed_round);
-                crate::local_profile::add_experience(p, xp);
+                crate::local_profile::gain_xp(p, ranks, xp);
             })
             .is_ok()
             {
                 crate::frontend::account_preview::refresh_local(&profile_root);
+                // InGame.DrainXpAndCheckLevelUp: the Level Up screen, if a rank is owed.
+                crate::level_up::request_check();
             }
         });
     }

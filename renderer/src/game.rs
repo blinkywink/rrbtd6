@@ -37377,7 +37377,8 @@ mod beast_tests {
         let names: Vec<&str> = g.bloons.iter().map(|b| g.names[b.kind].as_str()).collect();
         assert_eq!(names, ["Moab"], "the BFB (strongest) went");
         let bfb = g.by_name["Bfb"];
-        assert_eq!(g.cash - cash, 2.0 * g.pops_in[bfb] as f64);
+        // (The 0-4-0's model has no increaseMoabBloonWorth: the plain worth, P-TAKEDOWNWORTH.)
+        assert_eq!(g.cash - cash, g.cash_in[bfb]);
 
         g.towers[0].tiers = [0, 5, 0];
         g.debug_spawn("Zomg", 1, 0.0);

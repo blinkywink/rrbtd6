@@ -245,7 +245,7 @@ impl Session{
                 let hero=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
                     .and_then(|v|v["hero"].as_str().map(str::to_owned)).unwrap_or_default();
                 let (medal,medals)=crate::local_profile::coop_medal(&local);
-                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:(1+local.experience/1000).min(u32::MAX as u64) as u32,medal,medals,
+                let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:crate::local_profile::rank_display(&local,crate::local_profile::ranks_or_empty()).0,medal,medals,
                     trophies:crate::trophy_cosmetics::tower_item_ids(&root),
                     // (PlayerInfo.requestedMods: the acquired knowledge, for the whole match.)
                     knowledge:local.knowledge.iter().cloned().collect()};

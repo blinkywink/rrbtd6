@@ -44,6 +44,8 @@ pub enum Menu {
     CoopVictory,
     /// CoopDefeatUI: a co-op match lost (coop_defeat.rs).
     CoopDefeat,
+    /// LevelUpUI and its rewards' screens (level_up.rs).
+    LevelUp,
 }
 
 #[derive(Clone, Copy)]
@@ -403,6 +405,7 @@ pub struct Menus {
     pub(crate) coop_end: crate::coop_end::CoopEndScreen,
     /// The co-op defeat screen (coop_defeat.rs).
     pub(crate) coop_defeat: crate::coop_defeat::CoopDefeatScreen,
+    pub(crate) level_up: crate::level_up::LevelUp,
     /// In a co-op match (a Continue is paid once the match applies it: Replica::continues).
     pub(crate) coop: bool,
     /// The Defeat screens' Continue / Restart popups (continue_popup.rs).
@@ -629,6 +632,7 @@ impl Menus {
             callout_ui: callout_ui(&dir.join("VictoryUI.json"), false),
             coop_end: crate::coop_end::CoopEndScreen::load(root, &dir),
             coop_defeat: crate::coop_defeat::CoopDefeatScreen::load(root, &dir),
+            level_up: crate::level_up::LevelUp::load(root),
             coop: false,
             continue_popup: crate::continue_popup::ContinuePopup::load(&dir, &load_loc(&root.join("text").join("English.xml"))),
             leak_entry: Node::load(&dir.join("BloonCauseDeathDisplay.json")),
@@ -701,6 +705,7 @@ impl Menus {
             Menu::Defeat => self.defeat.is_some(),
             Menu::CoopVictory => self.coop_end.available(),
             Menu::CoopDefeat => self.coop_defeat.available(),
+            Menu::LevelUp => self.level_up.is_open(),
         }
     }
 
@@ -755,6 +760,11 @@ impl Hud {
             Menu::Paragon => self.draw_paragon(game, full, canvas.y, s),
             Menu::CoopVictory => self.draw_coop_victory(game, full, canvas.y, s),
             Menu::CoopDefeat => self.draw_coop_defeat(game, full, canvas.y, s),
+            Menu::LevelUp => {
+                let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+                self.menus.level_up.draw(full, &mut ctx);
+                if self.menus.level_up.is_open() { Vec::new() } else { vec![MenuAction::Close] }
+            }
         }
     }
 

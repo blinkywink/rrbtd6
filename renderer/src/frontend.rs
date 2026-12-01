@@ -2312,6 +2312,9 @@ impl Hud {
         // screen, after the welcome.
         if fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() { self.rejoin.maybe_open(&fe.root); }
         if self.rejoin.draw(full, &mut ctx) == Some(crate::rejoin_popup::RejoinChoice::Rejoin) { fe.rejoining = fe.coop_rejoin(); }
+        // MainMenu.CheckRankUp: a rank owed shows its Level Up on the home screen, one per visit.
+        self.menus.level_up.home(fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() && !self.rejoin.is_open());
+        self.menus.level_up.draw(full, &mut ctx);
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
@@ -2323,7 +2326,7 @@ impl Hud {
             }
         }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open());
+        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {
