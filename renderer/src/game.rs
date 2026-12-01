@@ -13181,7 +13181,7 @@ impl Game {
             // UpdateGrappleDamage.
             if !held.is_empty() && rt >= st.last_grapple + rate {
                 let ids = held.clone();
-                self.bird_hit(&ids, &g, g.initial, g.grapple_moab, owner);
+                self.bird_hit(&ids, &g, g.initial, g.grapple_moab, owner, id);
                 held.retain(|b| bloon_idx(&self.bloons, &self.bidx, *b).is_some());
                 st.last_grapple = rt;
             }
@@ -13402,7 +13402,7 @@ impl Game {
                             if can_all {
                                 st.last_grapple = rt;
                             }
-                            self.bird_hit(&[x], &g, g.initial, g.initial_moab, owner);
+                            self.bird_hit(&[x], &g, g.initial, g.initial_moab, owner, id);
                             tagged.push(x);
                             if left <= 0.0 {
                                 break;
@@ -14472,7 +14472,11 @@ impl Game {
     }
 
     /// Hits the grabbed bloons for `dmg` (+`moab` on MOAB-class, +regrowDamageModifier on regrow).
-    fn bird_hit(&mut self, ids: &[u64], g: &crate::data::Grapple, dmg: f32, moab: f32, owner: u64) {
+    /// `stager`: the tower whose grab it is (the pet): DistributeCash stages the pops' cash on it
+    /// (its own appliedCash, paid in its own f32 group), while the pops count for `owner`.
+    /// Recording map_haunted_beast_402_r60 rt 3135: the game pays 19.000000476837 (the pet's 4.6
+    /// and the Handler's 14.4 in separate f32 sums), one sum gives 19.0. RRBTD6_NO_PETSTAGE.
+    fn bird_hit(&mut self, ids: &[u64], g: &crate::data::Grapple, dmg: f32, moab: f32, owner: u64, stager: u64) {
         let mut kids = Vec::new();
         for id in ids {
             kids.clear();
@@ -14481,7 +14485,7 @@ impl Game {
             let extra = if tags.iter().any(|t| t == "Moabs") { moab } else { 0.0 } + if tags.iter().any(|t| t == "Grow") { g.regrow_add } else { 0.0 };
             let tally0 = self.damage_tally;
             self.hit_cash = self.hit_cash_for(owner);
-            self.hit_tower = Some(owner);
+            self.hit_tower = Some(if env_flag!("RRBTD6_NO_PETSTAGE") { owner } else { stager });
             let n = self.damage(i, (dmg + extra).round() as i32, &mut kids);
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
