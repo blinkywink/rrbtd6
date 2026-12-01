@@ -2301,6 +2301,17 @@ def main():
             if grap is not None:
                 require_tags = list(require_tags) + ["Moabs"]
                 exclude_tags = list(exclude_tags) + ["Boss"] + (["Bad"] if grap.get("badHooksRequired", 0) > 100 else [])
+            # (The Navarch's grapples: their shot is a MOAB Takedown hook (MoabTakedownModel on the
+            # weapon's projectile), thrown through GrappleEmission; P-GRAPPLEHOOK.)
+            mt_att = next((y["f"] for w in items(af.get("weapons")) if w
+                           for y in items((deref(w["f"]["projectile"]) or {"f": {}})["f"].get("behaviors"))
+                           if y and y["type"] == "MoabTakedownModel"), None)
+            grapple = None
+            if grap is not None and mt_att is not None:
+                grapple = {"hooks": grap.get("hooks", 1), "zomg": grap.get("zomgHooksRequired", 9999999),
+                           "bad": grap.get("badHooksRequired", 9999999), "mult": mt_att.get("multiplier", 1.0),
+                           "add": mt_att.get("additive", 0.0), "increase": bool(mt_att.get("increaseMoabBloonWorth", True)),
+                           "range": af.get("range", 0.0)}
             return {"hand": hand, "necro": necro, "brew": attack_brew, "pool_fallback": pool_fallback, "min_range": min_range, "extra_rotation": extra_rotation, "shared_range": shared_range, "shared_los": shared_los, "intel_camo": intel_camo,
                     # (Attack.InitTargetPathSegments @0x180daeef0: with addsToSharedGrid its segments in
                     # range (sharedGridRange when it is non-zero, else its range) go to the
@@ -2309,6 +2320,7 @@ def main():
                     "turn_body": turn_body, "marker_z": marker_z, "rotate_always": rotate_always, "air_rotate": any(x and x["type"] == "RotateToTargetAirUnitModel" for x in items(af["behaviors"])), "air_target": any(x and x["type"] in ("TargetFirstAirUnitModel", "TargetLastAirUnitModel", "TargetStrongAirUnitModel") for x in items(af["behaviors"])), "face_middle": face_middle,
                     # AttackModel name: Tower.UpdatedModel keeps the Attack of the same name.
                     "model_name": af.get("_name") or "",
+                    "grapple": grapple,
                     "range": af["range"], "camo": camo, "rotate": rotate, "turn_rate": turn_rate,
                     "turn_tower": next((bool(x["f"].get("rotateTower")) for x in items(af["behaviors"]) if x and x["type"] == "RotateToPointerModel"), True),
                     "turn_eject_z": next((x["f"].get("weaponEjectZ", 0.0) for x in items(af["behaviors"]) if x and x["type"] == "RotateToPointerModel"), 0.0),

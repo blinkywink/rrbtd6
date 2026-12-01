@@ -3573,6 +3573,13 @@ seek / closest, which skip carried bloons anyway.)
   and first hits at rt 53. So one pierce goes in 648's creation frame without a CollideBloon (a collision the H hook
   misses, or a model with 49?). Check which collisions cost pierce without CollideBloon (CollideMap / props), or
   whether the end projectile is made from the ray's Projectile with its spent pierce.
+- PARTLY FIXED 0.736 / 0.737 (P-GRAPPLEHOOK, RRBTD6_NO_GRAPPLEHOOK; RRBTD6_NO_GRAPPLEFRESH) mk_up/bucc_paragon_mk: the
+  Navarch's Grapple attacks (export `grapple` on the attack) throw a MOAB Takedown Hook from the weapon's eject point
+  instead of a projectile, skip a bloon already hooked (visible_spot and the two typed-target filters), and a hook made
+  in the towers' phase first moves next frame (MOAB 501 last seen 185, 381 at 186). 1689 -> 642 bloon frames, first
+  bloon diff 186 -> 262; bucc_paragon_r40 still matches; no losses. MultiHookManager's hook booking isn't ported (only
+  one MOAB-class bloon is out here). Next: the paragon's sub-towers: the game's 935 appears at 183 at (-9, -3.02),
+  1014 at 256, 1197 at 345, and the first fires only at 356; the clone's tower 4 is at (-9, 6.98) and fires from 184.
 - OPEN lives/helipilot_040_mk (2 bloon frames from 3208): projectile 6815 (made in frame 3204, z 256.8, from the
   still Heli 420 at (71.43, 1.48), cursor active there all run) starts ~0.25 deg off the game's. The Heli's rotation
   drifts ~0.0006 a frame (-85.4016 at 3203), then jumps to -85.832 at 3204, the frame it throws (likely a new target
