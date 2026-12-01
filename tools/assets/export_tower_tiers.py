@@ -51,6 +51,15 @@ def plan(towers):
 
 def write_indices(indices):
     for root, index, attack_index in indices:
+        # The Paragon's entries ("paragon", "paragon_top3"...: export_tower_assets.py) stay: the
+        # tower_indices step, after extended_towers, dropped them from every fresh install.
+        try:
+            with open(os.path.join(root, "index.json"), encoding="utf-8") as index_file:
+                old = json.load(index_file)
+        except (OSError, ValueError):
+            old = {}
+        index = dict(index)
+        index.update((k, v) for k, v in old.items() if k.startswith("paragon") and k not in index)
         with open(os.path.join(root, "index.json"), "w", encoding="utf-8") as index_file:
             json.dump(index, index_file, indent=1)
         with open(os.path.join(root, "attack.json"), "w", encoding="utf-8") as attack_file:

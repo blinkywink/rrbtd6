@@ -814,8 +814,11 @@ def prune_achievements(c):
     c.py("tools/assets/prune_achievements.py", c.out)
 
 
-STEPS = [prune_achievements, metadata, sim_model, cab_index, catalogs, container_index, rounds_maps, sprites, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_mechanics, map_props, pending_models, anim_states, finish, gpu_assets, dedupe]
+# (map_mechanics right after the maps: it adds the mechanics to maps/<key>/map.json, which
+# game_data embeds; after game_data, a fresh install's game.json had the map without them and an
+# update's re-run of game_data the map with them.)
+STEPS = [prune_achievements, metadata, sim_model, cab_index, catalogs, container_index, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, finish, gpu_assets, dedupe]
 
 
 def install_hook(root):
@@ -907,6 +910,8 @@ STEP_VERSIONS["extended_towers"] = 5
 # timeline into models/projectiles/<name>/anim (its export_projectiles.py run queues every planned
 # mesh projectile without anim/meta.json or anim/none).
 STEP_VERSIONS["extended_towers"] = 6
+# extended_towers 7: the Paragon entries of tiers/index.json, which tower_indices dropped on fresh installs.
+STEP_VERSIONS["extended_towers"] = 7
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
@@ -915,7 +920,7 @@ STEP_VERSIONS["ingame_ui"] = 7  # 3: the boss HUD; 4: the Powers menu; 5: its An
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 3
-STEP_VERSIONS["game_data"] = 15  # 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 16  # 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.

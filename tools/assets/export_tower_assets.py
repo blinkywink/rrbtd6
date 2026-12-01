@@ -363,9 +363,21 @@ export_tower_tiers.write_indices(tier_indices)
 for t, tt in model_indices:
     path, index = paragon_index(t, tt)
     Path(path).write_text(json.dumps(index, indent=1), encoding="utf-8")
+def grafted(folder, clips):
+    """The model already has these clips (an earlier run grafted them; the bakes lack them): a
+    second graft onto its finished (quantized, packed) data gave a model unlike a fresh install's.
+    (Changing a graft needs its target exported again: delete that tier's folder.)"""
+    try:
+        names = {a.get("name") for a in json.loads(Path(folder, "meta.json").read_text(encoding="utf-8")).get("anims", [])}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return all(c in names for c in clips)
+
+
 grafts = [("tools/assets/graft_clips.py", *flags, f"local_extracted/models/{t}/tiers/{target}",
            f"local_extracted/models/_originals/{only or source}", *clips)
-          for t, target, source, only, clips, flags in GRAFTS if t in TOWERS]
+          for t, target, source, only, clips, flags in GRAFTS
+          if t in TOWERS and not grafted(f"local_extracted/models/{t}/tiers/{target}", clips)]
 if grafts:
     # Side by side: each writes only its own target model (the sources are only read).
     from concurrent.futures import ThreadPoolExecutor
