@@ -258,6 +258,11 @@ impl Page {
                 scroll.velocity*=0.135_f32.powf(input.dt.clamp(0.0,0.1));
                 scroll.offset+=scroll.velocity*input.dt.clamp(0.0,0.1);
             }
+            // (Screenshots: RRBTD6_PAGE_SCROLL=<view path part>:<units> scrolls that list down.)
+            if let Some((part,units))=std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_PAGE_SCROLL").ok())
+                .and_then(|v|{let (p,u)=v.split_once(':')?;Some((p.to_owned(),u.parse::<f32>().ok()?))}){
+                if scroll.view.contains(&part){scroll.offset.y=units;scroll.velocity=Vec2::ZERO;}
+            }
             let bounded=scroll.offset.clamp(Vec2::ZERO,limit)*scroll.axes;
             if bounded.x!=scroll.offset.x { scroll.velocity.x=0.0; }
             if bounded.y!=scroll.offset.y { scroll.velocity.y=0.0; }

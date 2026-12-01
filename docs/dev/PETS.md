@@ -70,3 +70,18 @@ INFERRED: the random stream (the game's unsynced one differs per player anyway),
 (Mathf.LerpAngle with EaseRotation), the animations (the pet's Animator controller isn't exported:
 DropIn once placed, Walk in state 1, else the idle clip), the map areas as map.json has them (a map
 event switching one doesn't move them). Sounds: PetCreateSoundOnPlace (@0x180c23830) and PetCreateSoundOnIdle (@0x180c23590: Next(0, 6), 0..3 sound1..4, 4 and 5 sound1; INFERRED a new delay after each). Not done: isFlying heights.
+
+## Look
+
+The pet displays aren't in the Generated (flattened) bundle: they draw with their own materials,
+all `NinjaKiwi/SimpleUnlitOutline` without the BAKED_MESHES keyword and without an `_Outline` float
+(the shader has none: its properties are `_MainTex` and `_OutlineColor`). Its outline pass's
+keyword-free variant (DXBC, pass 0 / 1) pushes each vertex out by 0.7 x view normal x vertex
+colour alpha x `_OutlineColor.a` and fills it with `_OutlineColor.rgb`. Most pet meshes have no
+colours (read as white: alpha 1); the Frog's and the Sheep's have UNorm8 ones, alpha 0 where a
+part has no outline. export_animated.py writes that per vertex into outline.bin (meta
+"vertex_outline"); before, every pet exported with width 0 (no outline).
+
+Eleven displays carry particle systems (the Fox's burning tail, the Tortoise's torch, the Rubber
+Duck's and Narwhal's wakes, the Wolf's wisps...): export_particles.py `pet:<prefab>` exports them
+to effects/pet_<display>, drawn on the joints they hang from (attach.bin) like a tower tier's.

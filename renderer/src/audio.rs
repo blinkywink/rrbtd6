@@ -6,8 +6,11 @@
 //! - STAND-IN P-SFXLIMIT: other clips are limited per family (name without trailing digits:
 //!   "Explosion01".."05") to 3 playing and one start per 3 frames, and to 24 sounds overall.
 //!   The game's own limiter (CreateSoundOn*.limiter, AudioFactory) isn't reversed.
-//! - STAND-IN playlist: the in-game tracks loop one after another; the game's music selection
-//!   isn't reversed.
+//! - Music: the jukebox playlist (Btd6PlayerData.savedPlayList) when it has tracks, else the
+//!   place's own music, as InGameMusicFactory (usePlayList only with a non-empty playlist;
+//!   PopulateList otherwise plays the map's MapDetails.mapMusic, looping as a one-track list)
+//!   and the menus' title theme (AudioJukeBox.GetTitleTheme). STAND-IN: a non-empty playlist
+//!   plays on the menus too.
 
 use crate::game::Sfx;
 use quad_snd::{AudioContext, PlaySoundParams};
@@ -140,6 +143,11 @@ pub struct Audio {
     music_enabled:bool,
     music_account:Option<(bool,u64)>,
     requested_track:Option<usize>,
+    /// The jukebox's saved playlist (owned tracks): what plays everywhere while it has any.
+    jukebox:Vec<(String,String)>,
+    /// The place's own music while the playlist is empty: the title theme on the menus, the
+    /// map's music in a game.
+    place:Option<(String,String)>,
     pub sfx_volume: f32,
     pub music_volume: f32,
     /// Jukebox: repeat the current track / pick the next track at random.
@@ -281,6 +289,7 @@ impl Audio {
             all: Vec::new(),
             music: None,
             playlist: playlist(root),music_enabled:true,music_account:None,requested_track:None,
+            jukebox: playlist(root),place:None,
             sfx_volume: DEFAULT_SFX,
             music_volume: DEFAULT_MUSIC,
             loop_track: false,
@@ -363,8 +372,10 @@ impl Audio {
         if let Some((owned,revision))=crate::frontend::account_preview::music_ownership(self.music_account){
             self.music_account=Some(revision);
             if let Some(tracks)=crate::frontend::jukebox::saved_playlist(self.dir.parent().unwrap_or(&self.dir),&owned){
-                let selected=self.track().and_then(|id|tracks.iter().position(|(next,_)|next==id)).unwrap_or(0);
-                self.set_jukebox(&crate::frontend::jukebox::Change{tracks,selected,playing:self.music_enabled,preview:None});
+                if tracks.is_empty(){self.jukebox.clear();}else{
+                    let selected=self.track().and_then(|id|tracks.iter().position(|(next,_)|next==id)).unwrap_or(0);
+                    self.set_jukebox(&crate::frontend::jukebox::Change{tracks,selected,playing:self.music_enabled,preview:None});
+                }
             }
         }
         self.pump();
@@ -436,8 +447,23 @@ impl Audio {
         if !same_track || !change.playing{
             if let Some((_,clip,_))=self.music.take(){stop_sound(&clip.sound);}
         }else if let Some((index,_,_))=self.music.as_mut(){*index=selected;}
-        self.playlist=playlist;self.music_enabled=change.playing;
+        self.playlist=playlist;self.music_enabled=change.playing;self.jukebox=change.tracks.clone();
         self.requested_track=if same_track&&change.playing{None}else{Some(selected)};self.skip=0;
+    }
+
+    /// Where the player is: `place` is that place's own music (clip id, loc key), played while
+    /// the jukebox playlist is empty. On the jukebox screen (`jukebox_screen`) the screen picks
+    /// what plays; leaving it with an empty playlist goes back to the place's music.
+    pub fn set_place(&mut self,place:(String,String),jukebox_screen:bool){
+        self.place=Some(place);
+        if jukebox_screen||!self.jukebox.is_empty(){return;}
+        let place=self.place.clone().unwrap();
+        if self.playlist.len()==1&&self.playlist[0]==place{return;}
+        // (Already playing it, e.g. the jukebox screen's preview of the title theme: carry on.)
+        let same=self.track()==Some(place.0.as_str())&&self.music_enabled;
+        if same{if let Some((i,_,_))=self.music.as_mut(){*i=0;}}
+        else if let Some((_,clip,_))=self.music.take(){stop_sound(&clip.sound);}
+        self.playlist=vec![place];self.music_enabled=true;self.requested_track=if same{None}else{Some(0)};self.skip=0;
     }
 
     /// Jukebox previous / next.

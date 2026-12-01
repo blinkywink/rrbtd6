@@ -393,7 +393,6 @@ effect names, model behaviours the data builder never reads).
   end), Pat Fusty's `BigSqueezeFortifiedEffectModel` (MetalBandDropFX when a fortified MOAB's band drops),
   the Great White pet's `CreateGreatWhiteEffectModel` (grab / drag / RetreatFx), the Sheriff's
   `ControlledEffectZoneModel`, Silas' `DetonateEffectModel` (Frostbite detonation; damage, not only display).
-- Cosmetic pets (`PetCreateEffectOnPlace / Sell`): the clone has no cosmetic pets.
 
 - `MalevolenceFx` / `MalevolenceSpellCast` (Corvus) exported to effects/, not drawn: the clone doesn't
   simulate the Malevolence spell (its display shows while that attack isn't paused).

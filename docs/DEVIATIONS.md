@@ -44,6 +44,9 @@ places the clone is meant to differ, by the owner's request.
 - No **Full Resolution Textures** setting (removed 2026-12-01 at the user's request): 4K map
   textures are always halved on screens up to 2048 pixels wide, where they look the same. An
   old settings.json "full_textures" key is ignored.
+- No **Memory Optimization** row (removed 2026-12-01 at the user's request; BTD6's
+  ReleaseMemory toggle forces a garbage collection at the end of each round). Nothing is stored
+  for it; an old settings.json "memory_opt" key is ignored.
 - **Hide Boss Button** (off by default) hides the boss event button on the right of the main
   menu. The Legends, Shop and Odyssey buttons no longer exist (see 10), so they have
   no toggles; the Trophy Store sits in the Shop's slot.

@@ -10,11 +10,35 @@ use std::{cell::RefCell,collections::{HashMap,HashSet},path::{Path,PathBuf}};
 fn available(track:&Value,owned:&HashSet<String>)->bool {
     track["free"]==true || track["wallet"].as_str().is_some_and(|id|!id.is_empty()&&owned.contains(id))
 }
+/// JukeBoxScreen.PopulateTrackItem: a track the player doesn't own gets no item when it is a
+/// Legends track (AudioJukeBox.IsLegendsTrack; owned only through the Legends purchase,
+/// HasPurchasedLegends, which RustTD6 doesn't have). INFERRED: the Legends tracks are the paid
+/// ones with no Trophy Store item (HasPurchasedMusicTrack needs one): Rogue Legends' theme;
+/// Frontier Legends' is also sold in the Trophy Store.
+fn listed(track:&Value,owned:&HashSet<String>)->bool {
+    available(track,owned) || track["wallet"].as_str().is_some_and(|id|!id.is_empty())
+}
+/// The playlist as the screen shows it. LoadPlaylist moves each saved track that has an item
+/// into the playlist whether or not it is owned (TrackItem.SetBtns gives an unowned one the
+/// Trophy Store lock); only owned ones play. A player who never saved one has none
+/// (savedPlayList null: LoadPlaylist returns), every track listed under Songs.
 fn queue_from_saved(tracks:&[Value],saved:&Value,owned:&HashSet<String>)->Vec<usize> {
-    let ids:Vec<usize>=if let Some(ids)=saved["jukebox"].as_array(){
-        ids.iter().filter_map(|id|tracks.iter().position(|v|v["id"]==*id&&available(v,owned))).collect()
-    }else{tracks.iter().enumerate().filter(|(_,v)|available(v,owned)&&v["custom"]!=true).map(|(i,_)|i).collect()};
+    let ids:Vec<usize>=saved["jukebox"].as_array().into_iter().flatten()
+        .filter_map(|id|tracks.iter().position(|v|v["id"]==*id&&listed(v,owned))).collect();
     let mut seen=HashSet::new();ids.into_iter().filter(|i|seen.insert(*i)).collect()
+}
+/// A place's own music, played while the jukebox playlist is empty (clip id, loc key): on the
+/// menus the title theme (AudioJukeBox.GetTitleTheme: mainTitleBGM's track, else
+/// musicTrackData[0]; INFERRED mainTitleBGM is musicTrackData[0], MusicTitle, as it isn't
+/// exported), in a game its map's MapDetails.mapMusic (ui/mapset.json; InGameMusicFactory).
+pub(crate) fn place_music(root:&Path,map:Option<&str>)->(String,String){
+    let tracks:Vec<Value>=std::fs::read(root.join("ui/runtime/jukebox.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let title=tracks.first().and_then(|t|t["id"].as_str()).unwrap_or("MusicTitle").to_owned();
+    let id=map.and_then(|key|std::fs::read(root.join("ui/mapset.json")).ok().and_then(|b|serde_json::from_slice::<Vec<Value>>(&b).ok())
+        .and_then(|rows|rows.into_iter().find(|r|r["id"].as_str().is_some_and(|id|super::map_key(id)==key)))
+        .and_then(|r|r["music"].as_str().filter(|m|!m.is_empty()).map(str::to_owned))).unwrap_or(title);
+    let loc=tracks.iter().find(|t|t["id"]==id.as_str()).and_then(|t|t["loc"].as_str()).unwrap_or("").to_owned();
+    (id,loc)
 }
 /// Track ids of the player's own files: this, then the file name.
 pub(crate) const CUSTOM:&str="custom:";
@@ -43,7 +67,7 @@ fn all_tracks(root:&Path)->Option<Vec<Value>>{
 pub(crate) fn saved_playlist(root:&Path,owned:&HashSet<String>)->Option<Vec<(String,String)>> {
     let tracks=all_tracks(root)?;
     let saved:Value=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Some(queue_from_saved(&tracks,&saved,owned).into_iter().filter_map(|i|Some((tracks[i]["id"].as_str()?.to_owned(),tracks[i]["loc"].as_str().unwrap_or("").to_owned()))).collect())
+    Some(queue_from_saved(&tracks,&saved,owned).into_iter().filter(|&i|available(&tracks[i],owned)).filter_map(|i|Some((tracks[i]["id"].as_str()?.to_owned(),tracks[i]["loc"].as_str().unwrap_or("").to_owned()))).collect())
 }
 fn move_track(queue:&mut [usize],selected:usize,delta:isize)->bool {
     let Some(from)=queue.iter().position(|&i|i==selected) else{return false;};
@@ -98,6 +122,9 @@ impl Browser {
             root:root.to_owned(),runtime,opened:get_time(),scanned:get_time(),row_eq:None};
         node.set_active(&format!("{BASE}/BlockClicks"),false);
         Self::add_folder_button(node);
+        // Init: with no playlist the screen previews the track it shows (PlayNewTrack of
+        // previewTrackId, musicTrackData[0]) instead of staying silent.
+        if b.queue.is_empty()&&b.previewing(){b.playing=true;b.changed(node);}
         b.rebuild(node);Some(b)
     }
     /// Our "My Music" button: the Add All button's look, a little smaller, just left of it in
@@ -150,8 +177,10 @@ impl Browser {
     }
     fn repair_selection(&mut self){
         if self.selected>=self.tracks.len(){self.selected=self.queue.first().copied().unwrap_or(0);}
-        if self.queue.is_empty()&&!self.previewing(){self.playing=false;}
+        if self.playable().is_empty()&&!self.previewing(){self.playing=false;}
     }
+    /// The playlist's tracks the player owns: what the music player plays.
+    fn playable(&self)->Vec<usize>{self.queue.iter().copied().filter(|&i|available(&self.tracks[i],&self.owned)).collect()}
     /// The selected track is a Songs track (not in the playlist) the player owns.
     fn previewing(&self)->bool{
         self.selected<self.tracks.len()&&!self.queue.contains(&self.selected)&&available(&self.tracks[self.selected],&self.owned)
@@ -165,7 +194,7 @@ impl Browser {
     /// the order). TrackItem.SetBtns: owned tracks show Add (Songs) or Remove (playlist), the
     /// rest the Trophy Store lock. The selected track's item is highlighted and has the EQ.
     fn rebuild(&mut self,node:&mut Node){
-        let songs:Vec<usize>=(0..self.tracks.len()).filter(|i|!self.queue.contains(i)).collect();
+        let songs:Vec<usize>=(0..self.tracks.len()).filter(|i|!self.queue.contains(i)&&listed(&self.tracks[*i],&self.owned)).collect();
         let mut row_eq=None;
         for (side,ids) in [("AvailableTracks",songs),("Playlist",self.queue.clone())]{
             let mut rows=Vec::new();
@@ -195,8 +224,9 @@ impl Browser {
         self.repair_selection();
         self.saved["jukebox"]=serde_json::json!(self.queue.iter().map(|&i|&self.tracks[i]["id"]).collect::<Vec<_>>());
         let entry=|t:&Value|(t["id"].as_str().unwrap_or("").to_owned(),t["loc"].as_str().unwrap_or("").to_owned());
-        self.pending=Some(Change{tracks:self.queue.iter().map(|&i|entry(&self.tracks[i])).collect(),
-            selected:self.queue.iter().position(|&i|i==self.selected).unwrap_or(0),playing:self.playing,
+        let playable=self.playable();
+        self.pending=Some(Change{tracks:playable.iter().map(|&i|entry(&self.tracks[i])).collect(),
+            selected:playable.iter().position(|&i|i==self.selected).unwrap_or(0),playing:self.playing,
             preview:self.previewing().then(||entry(&self.tracks[self.selected]))});
         self.rebuild(node);
     }
@@ -216,13 +246,14 @@ impl Browser {
         }else if hit("AvailableTracks/AddAllBtn/AddAllBtn"){
             for (i,v) in self.tracks.iter().enumerate(){if available(v,&self.owned)&&!self.queue.contains(&i){self.queue.push(i);}}
         }else if hit("Playlist/RemoveAllBtn/RemoveAllBtn"){self.queue.clear();self.playing=self.previewing();}
-        else if hit("TrackPlayer/PlayButton") {self.playing=!self.playing&&(!self.queue.is_empty()||self.previewing());}
+        else if hit("TrackPlayer/PlayButton") {self.playing=!self.playing&&(!self.playable().is_empty()||self.previewing());}
         else if hit("TrackPlayer/NextTrack")||hit("TrackPlayer/PreviousTrack"){
-            if !self.queue.is_empty(){
+            let queue=self.playable();
+            if !queue.is_empty(){
                 let delta=if hit("TrackPlayer/NextTrack"){1}else{-1};
-                let i=match self.queue.iter().position(|&i|i==self.selected){
-                    Some(i)=>(i as isize+delta).rem_euclid(self.queue.len() as isize) as usize,None=>0};
-                self.selected=self.queue[i];self.playing=true;}
+                let i=match queue.iter().position(|&i|i==self.selected){
+                    Some(i)=>(i as isize+delta).rem_euclid(queue.len() as isize) as usize,None=>0};
+                self.selected=queue[i];self.playing=true;}
         }else{
             let mut picked=None;
             for i in 0..self.tracks.len(){
@@ -260,15 +291,32 @@ mod tests {
     #[test]
     fn trophy_music_uses_exact_wallet_ownership(){
         let t=tracks();let owned=HashSet::from(["UIMusic-Owned".into(),"Locked".into(),"".into()]);
-        assert_eq!(queue_from_saved(&t,&Value::Null,&owned),vec![0,1]);
-        assert_eq!(queue_from_saved(&t,&Value::Null,&HashSet::new()),vec![0]);
+        // Never saved: an empty playlist, every track under Songs (owned or locked).
+        assert!(queue_from_saved(&t,&Value::Null,&owned).is_empty());
+        let all=json!({"jukebox":["Free","Owned","Locked","Unmapped"]});
+        assert_eq!(queue_from_saved(&t,&all,&owned),vec![0,1,2]);
+        let browser=|queue:Vec<usize>|Browser{tracks:t.clone(),queue,selected:0,playing:false,owned:owned.clone(),account:None,saved:json!({}),
+            template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+        assert_eq!(browser(vec![]).playable(),Vec::<usize>::new());
+        assert_eq!(browser(vec![0,2,1]).playable(),vec![0,1]);
     }
     #[test]
-    fn saved_queue_preserves_order_but_drops_duplicates_unknown_and_unowned(){
-        let saved=json!({"jukebox":["Owned","Missing","Free","Owned","Locked"]});
-        assert_eq!(queue_from_saved(&tracks(),&saved,&HashSet::from(["UIMusic-Owned".into()])),vec![1,0]);
-        assert_eq!(queue_from_saved(&tracks(),&saved,&HashSet::new()),vec![0]);
+    fn saved_queue_preserves_order_and_unowned_store_tracks_but_drops_duplicates_unknown_and_legends(){
+        let saved=json!({"jukebox":["Owned","Missing","Free","Owned","Locked","Unmapped"]});
+        assert_eq!(queue_from_saved(&tracks(),&saved,&HashSet::from(["UIMusic-Owned".into()])),vec![1,0,2]);
+        // Ownership not known yet: the saved Trophy Store tracks stay (locked), nothing is lost.
+        assert_eq!(queue_from_saved(&tracks(),&saved,&HashSet::new()),vec![1,0,2]);
         assert!(queue_from_saved(&tracks(),&json!({"jukebox":[]}),&HashSet::new()).is_empty());
+    }
+    #[test]
+    fn unowned_legends_track_gets_no_item_and_locked_ones_never_play(){
+        let owned=HashSet::from(["UIMusic-Owned".into()]);
+        assert!(listed(&tracks()[2],&owned)&&!listed(&tracks()[3],&owned)&&listed(&tracks()[0],&HashSet::new()));
+        let browser=Browser{tracks:tracks(),queue:vec![2,1,0],selected:0,playing:true,owned,account:None,saved:json!({}),
+            template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+        assert_eq!(browser.playable(),vec![1,0]);
     }
     #[test]
     fn removed_selected_track_keeps_playing_as_a_preview_and_a_locked_one_stays_paused(){

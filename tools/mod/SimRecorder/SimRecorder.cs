@@ -474,6 +474,21 @@ public class Recorder : MelonMod
                 }
                 // Targeting modes, in placement order (the factory's list keeps creation order).
                 var placed = sim.factory.GetFactory<Tower>().up.list;
+                // Read-only: where each start tower stands as the map sees it, "# placedarea k towerId
+                // areaPlacedOn areaName z" (a forced tower has areaPlacedOn -1: no area buffs, no
+                // suspension, it doesn't ride a moving area).
+                try
+                {
+                    for (int k = 0; k < placed.Count; k++)
+                    {
+                        var pt = placed[k];
+                        if (pt == null || pt.IsDestroyed) continue;
+                        string an = "-";
+                        try { an = AreaProbe.Name(pt.GetAreaTowerIsPlacedOn()); } catch (System.Exception e) { an = "err " + e.GetType().Name; }
+                        HeroLevelLines.Add($"# placedarea {k} {pt.Id.Id} {pt.areaPlacedOn} {an?.Replace(' ', '_')} {Recorder.F(pt.Position.Z)}");
+                    }
+                }
+                catch (System.Exception e) { HeroLevelLines.Add("# placedarea err " + e.GetType().Name); }
                 // Hero levels: Hero.UpgradeToLevel(level, input, no effect, tiers counted).
                 for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
                 {
@@ -601,6 +616,15 @@ public class Recorder : MelonMod
                         var am = a.areaModel;
                         var pts = am?.polygon?.points;
                         Out.WriteLine($"# area {k} {a.name} {a.isActive} {am?.isBlocker} {F(am != null ? am.height : 0f)} {(pts != null ? pts.Length : -1)} {(pts != null && pts.Length > 0 ? F(pts[0].x) + "," + F(pts[0].y) : "")}");
+                        // (With areaprobe: the whole outline as the round starts, "# areapts k x,y ...",
+                        // for picking spots on areas that move or appear by round: Sanctuary's
+                        // platforms, One Two Tree's plots.)
+                        if (Sc.areaprobe && pts != null)
+                        {
+                            var sbp = new StringBuilder($"# areapts {k}");
+                            for (int q = 0; q < pts.Length; q++) sbp.Append($" {F(pts[q].x)},{F(pts[q].y)}");
+                            Out.WriteLine(sbp.ToString());
+                        }
                     }
                 }
                 catch (System.Exception e) { Out.WriteLine("# area err " + e.Message); }

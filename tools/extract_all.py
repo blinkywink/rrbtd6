@@ -416,7 +416,7 @@ def ingame_ui(c):
     dump, prefabs = "tools/assets/dump_ui_prefab.py", c.out / "ui/prefabs"
     c.parallel("In-game UI", [
         [dump, c.game, prefabs,
-         f"{p}/BossUI-RushUi.prefab", f"{p}/PowersMenu.prefab", f"{p}/GameMessageManager.prefab", f"{p}/MainHudLeftAlign.prefab", f"{p}/MainHudRightAlign.prefab", f"{p}/RightPanel.prefab", f"{p}/TowerSelectionMenu.prefab",
+         f"{p}/BossUI-RushUi.prefab", f"{p}/PowersMenu.prefab", f"{p}/GameMessageManager.prefab", f"{p}/MainHudLeftAlign.prefab", f"{p}/MainHudRightAlign.prefab", f"{p}/LeastCashUsed.prefab", f"{p}/RightPanel.prefab", f"{p}/TowerSelectionMenu.prefab",
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeDefault.prefab", "pid:6659321379417877030=TowerPurchaseButton",
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeMortarMonkey.prefab", f"{p}/TowerSelectionMenuPrefabs/TSMThemeSelectPointInput.prefab"],
         [dump, c.game, prefabs, *themes],
@@ -917,7 +917,7 @@ STEP_VERSIONS["extended_towers"] = 8
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
-STEP_VERSIONS["ingame_ui"] = 7  # 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
+STEP_VERSIONS["ingame_ui"] = 8  # 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
@@ -934,10 +934,11 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 # 8: bloon overlays (glue, ice...).
 # map_mechanics 4: part ids, animators, clips, the spawner and logic in map.json; more triggers.
 # map_mechanics 5: area "buffs" in map.json, SetAreaActiveAction (AreaActive) and ToggleSplitterAction.
-STEP_VERSIONS["map_mechanics"] = 5
+# map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
+STEP_VERSIONS["map_mechanics"] = 6
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
-STEP_VERSIONS["frontend"] = 18  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json).
+STEP_VERSIONS["frontend"] = 19  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json). 19: pets' outlines (outline.bin by the outline pass's vertex colour rule) and their own particle systems (effects/pet_<display>).
 STEP_VERSIONS["gpu_assets"] = 11  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
 

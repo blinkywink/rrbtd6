@@ -147,6 +147,12 @@ pub struct Hud {
     current_popup: Option<(usize, usize)>,
     /// The panel shows Pops instead of Damage (the player's setting; Damage by default).
     pub show_pops: bool,
+    /// Advanced > Numerical Ability Timers (AccessibilitySettings.abilityTimersEnabled): the
+    /// seconds left on an ability's cooldown (AbilityButton.ToggleTimerCountVisibility).
+    ability_timers: bool,
+    /// Advanced > Cash Spent Tracker (ProfileModel.cashSpentTrackerActive): the LeastCashUsed
+    /// box by the round counter with the cash spent this game.
+    cash_spent_tracker: bool,
     /// Seconds since the upgrade menu opened on the left (lives/cash slide out of its way).
     stats_slide: Option<f32>,
     green: TmpStyle,
@@ -267,6 +273,13 @@ impl Hud {
             Node::load(&worker_dir.join("RightPanel.json"))?,Node::load(&worker_dir.join("TowerSelectionMenu.json"))?,
             Node::load(&worker_dir.join("TowerPurchaseButton.json"))?
         ))).await?;
+        // MainHudRightAlign.leastCashPrefab (LeastCashUsed: a LeastCashUsedHud), instantiated in
+        // the round panel's ExtraUIAnchor (the HUD's top-right point): the Cash Spent Tracker.
+        if let (Some(mut lc), Some(panel)) = (Node::load(&dir.join("LeastCashUsed.json")), right.find_mut("Anim/RoundPanel")) {
+            lc.name = "LeastCashUsed".into();
+            lc.active = false;
+            panel.children.push(lc);
+        }
         // TowerSelectionMenu.GetAdvancedStat: Damage, Pops, Round Placed, Current Value, Cash
         // Spent, Cash Earnt, Lives Gained, each a copy of the Stat row.
         if let Some(content) = tsm.find_mut(&format!("{INFO}/AdvancedStats/Anim/Viewport/Content")) {
@@ -492,6 +505,8 @@ impl Hud {
             current_hover: None,
             current_popup: None,
             // settings.json "show_pops" (the advanced stats' eye button), Damage by default.
+            ability_timers: false,
+            cash_spent_tracker: false,
             show_pops: std::fs::read_to_string(root.join("settings.json"))
                 .ok()
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -597,6 +612,38 @@ impl Hud {
             || self.placement_button_blocks(p)
     }
 
+    /// The settings the HUD shows by (Advanced > Default).
+    pub fn apply_advanced(&mut self, a: &crate::advanced::Advanced) {
+        self.ability_timers = a.numerical_timers;
+        self.cash_spent_tracker = a.cash_spent;
+        // (Screenshots: RRBTD6_ABILITY_TIMERS / RRBTD6_CASH_SPENT_TRACKER =1 or 0 override them.)
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            let env = |k: &str| std::env::var(k).ok().map(|v| v == "1");
+            self.ability_timers = env("RRBTD6_ABILITY_TIMERS").unwrap_or(self.ability_timers);
+            self.cash_spent_tracker = env("RRBTD6_CASH_SPENT_TRACKER").unwrap_or(self.cash_spent_tracker);
+        }
+    }
+
+    /// The Cash Spent Tracker: LeastCashUsedHud with no target (GetCurrentTarget's 99999999 while
+    /// ProfileModel.cashSpentTrackerActive, so NoTargetSet): CTScoreHud.OnGameStart shows
+    /// noScoreSetObj ("No Score Set"), GetDisplayText is "$" + LocalizationManager.FormatInt
+    /// (amountUsed) in positiveTextColor (UpdateDisplay), and GetAmountUsed is Simulation.cashSpent
+    /// (Simulation.RemoveCash adds TowerBrought, TowerUpgraded, GeraldoPurchase and
+    /// MapInteractableUsed spends), updated on every cash change.
+    fn cash_spent(&mut self, game: &Game) {
+        const LC: &str = "Anim/RoundPanel/LeastCashUsed";
+        self.right.set_active(LC, self.cash_spent_tracker);
+        if !self.cash_spent_tracker {
+            return;
+        }
+        let a = format!("{LC}/Animated");
+        for n in ["Warning", "NewScore", "ScoreDegraded", "Flash"] {
+            self.right.set_active(&format!("{a}/{n}"), false);
+        }
+        self.right.set_active(&format!("{a}/NoScoreSetTxt"), true);
+        self.right.set_text(&format!("{a}/Text"), &money(game.stats.cash_spent));
+    }
+
     /// Ability buttons along the bottom left of the map (AbilityButtons: 250-unit slots, 180-unit
     /// icons): the granting upgrade's icon, a dark pie for the cooldown left with the seconds,
     /// and how many are ready when several towers have it.
@@ -649,8 +696,14 @@ impl Hud {
                     let (u0, u1) = (a0 + sweep * k as f32 / n as f32, a0 + sweep * (k + 1) as f32 / n as f32);
                     draw_triangle(c, c + vec2(u0.cos(), u0.sin()) * rr, c + vec2(u1.cos(), u1.sin()) * rr, Color::from_rgba(0, 0, 0, 140));
                 }
+            }
+            // AbilityButton.UpdateTimerCount: the seconds left only with Numerical Ability Timers
+            // on and some cooldown left (ToggleTimerCountVisibility), LocalizationManager.
+            // FormatFloat "F1" below 100 s, "F0" from 100.
+            if !ready && self.ability_timers && g.secs_left > 0.0 {
+                let secs = if g.secs_left >= 100.0 { format!("{:.0}", g.secs_left) } else { format!("{:.1}", g.secs_left) };
                 self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
-                    text: &format!("{:.0}", g.secs_left.ceil()),
+                    text: &secs,
                     rect: r,
                     size: 90.0 * s,
                     color: WHITE,
@@ -896,6 +949,7 @@ impl Hud {
         // Simulation.ThriveStatusChanged: ThriveGlow by the cash while a Thrive runs.
         self.left.set_active(&format!("{lg}/CashGroup/ThriveGlow"), !game.thrives.is_empty());
         self.sandbox_resources(game,&mut out);
+        self.cash_spent(game);
         let round = (game.round + 1).min(game.total_rounds());
         let round_text=if game.sandbox||game.freeplay{round.to_string()}else{format!("{round}/{}",game.total_rounds())};
         self.right.set_text("Anim/RoundPanel/RoundGroup/Round/Value", &round_text);

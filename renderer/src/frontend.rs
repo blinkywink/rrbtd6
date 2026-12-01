@@ -1012,7 +1012,9 @@ impl FrontEnd {
                             extra.push(r);
                         }
                         extra.sort_by_key(|row| match row.name.as_str(){"Ours10"=>0,"Ours0"=>1,"Ours11"=>2,_=>3});
-                        let original=std::mem::take(&mut c.children);
+                        let mut original=std::mem::take(&mut c.children);
+                        // No Memory Optimization row (DEVIATIONS.md).
+                        original.retain(|r|r.name!="ReleaseMemory");
                         for (section,name) in ADV_SECTIONS.iter().enumerate(){
                             let mut head=header.clone().unwrap_or_else(||title.clone());
                             head.name=format!("Section{section}");
@@ -2226,13 +2228,6 @@ impl Hud {
                         advanced_toggle(m, &anim, *v);
                     }
                     m.set_text(&format!("{c}/CashSpent/Description/Text"), &l("CashSpentTrackerInfo", "Display overall cash spent in-game"));
-                    m.set_text(&format!("{c}/ReleaseMemory/ToggleGroup/Anim/TxtOn"), &l("MemoryOptimization", "Memory Optimization"));
-                    m.set_text(&format!("{c}/ReleaseMemory/Description/Text"), &l("MemoryOptimizationInfo", ""));
-                    if !sections_changed && m.clicked(&format!("{c}/ReleaseMemory/ToggleGroup/Anim/HitBox")) {
-                        fe.adv.memory_opt = !fe.adv.memory_opt;
-                        changed = true;
-                    }
-                    advanced_toggle(m, &format!("{c}/ReleaseMemory/ToggleGroup/Anim"), fe.adv.memory_opt);
                     // Ours.
                     for (i, row) in fe.adv.rows().iter().enumerate() {
                         let r = format!("{c}/Ours{i}");

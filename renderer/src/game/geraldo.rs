@@ -302,7 +302,12 @@ impl Game {
     /// from a full stock, its refill countdown starts over at the current round.
     fn pay_item(&mut self, i: usize) {
         let cost = self.item_cost(i);
+        // GeraldoPurchaseManager.Activate: Simulation.RemoveCash(cost, CashSource.GeraldoPurchase),
+        // which counts in Simulation.cashSpent (the Cash Spent Tracker, the end screen's Cash Spent).
         self.cash -= cost;
+        if cost > 0.0 {
+            self.stats.cash_spent += cost;
+        }
         let (slot, max, round) = (self.stock_slot(), self.geraldo_items[i].max, self.round as i32);
         if let Some(s) = self.geraldo_stock.get_mut(slot).and_then(|v| v.get_mut(i)) {
             if s.qty >= 1 {

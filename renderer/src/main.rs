@@ -849,6 +849,7 @@ async fn game_main() {
     let mut display_pending = true;
     mark("hud");
     let mut hud = Hud::load(&root, &game).await;
+    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
     let startup_test = std::env::var_os("RRBTD6_STARTUP").is_some();
     let mut startup = ((std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !adv.skip_startup) || startup_test).then(|| {
         let version = std::fs::read_to_string(root.join("game_version.json")).ok()
@@ -991,6 +992,10 @@ async fn game_main() {
     let mut pet_frame: u64 = 0;
     let mut pet_areas: Option<(String, pets::MapAreas)> = None;
     let mut pet_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
+    // The particle systems inside each pet's display (effects/pet_<display>: the Fox's burning
+    // tail...), on its joints: tag by tower id; whether a display has any.
+    let mut pet_fx: HashMap<u64, u64> = HashMap::new();
+    let mut pet_fx_names: HashMap<String, Option<String>> = HashMap::new();
     // Monkey Fan Club fans by prefab name (models/fans/<name>).
     let mut fan_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     // A tier's extra displays with a mesh (models/extra/<name>: Mermonkey's bases, Arctic Wind's
@@ -1497,6 +1502,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut front_open_after=autotest.as_ref().and_then(|_|std::env::var("RRBTD6_FRONT_OPEN_AFTER").ok()).and_then(|v|{let (frame,page)=v.split_once(':')?;Some((frame.parse::<u32>().ok()?,frontend::MenuPage::from_name(page)?))});
     let mut frames = 0u32;
     let mut refresh_models_after_menu=false;
+    let mut music_place:(Option<String>,(String,String))=(Some(String::new()),Default::default());
     let frontend_timing=std::env::var("RRBTD6_TIMING").is_ok();
     let (mut frontend_samples,mut frontend_cpu,mut frontend_max)=(0u32,0.0f64,0.0f64);
     let mut hud_time = 0.0f64;
@@ -1687,6 +1693,13 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
+        // The place's own music, for an empty jukebox playlist: the title theme on the menus,
+        // the map's music in a game (jukebox::place_music).
+        {
+            let place=(!in_front).then(||map_key.clone());
+            if music_place.0!=place{music_place=(place.clone(),frontend::jukebox::place_music(&root,place.as_deref()));}
+            audio.set_place(music_place.1.clone(),front.screen==frontend::Screen::Menu(frontend::MenuPage::Jukebox));
+        }
         // A transition is captured on the frame that requested it, before any clear.
         #[cfg(target_os = "windows")]
         if display_pending {
@@ -2022,6 +2035,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 None => {}
             }
+                    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
             draw_cursor(&cursor_up, &cursor_down);
             audio.music(get_time());
             if let Some(path) = &autotest {
@@ -3421,10 +3435,35 @@ const VINE_END_FRAMES: i32 = 23;
                                 (None, Some(c)) => (c, (pet.walk_age as f32 / 60.0) % m.clip_duration(c).max(1e-3)),
                                 _ => (m.idle_clip(), pet.age as f32 / 60.0),
                             };
-                            m.draw(&shaders, c, at, [pet.pos[0], 0.0, pet.pos[1]], std::f32::consts::FRAC_PI_2 - pet.rotation.to_radians(), outline_scale, false, None);
+                            let (at_pos, yaw) = ([pet.pos[0], 0.0, pet.pos[1]], std::f32::consts::FRAC_PI_2 - pet.rotation.to_radians());
+                            m.draw(&shaders, c, at, at_pos, yaw, outline_scale, false, None);
+                            // Its display's particle systems, each on the joint it hangs from
+                            // (export_animated.py attach.bin), as a tower tier's.
+                            let fx = pet_fx_names.entry(def.display.clone()).or_insert_with(|| {
+                                let name = format!("pet_{}", def.display);
+                                (m.has_attach() && root.join("effects").join(&name).join("effect.json").is_file()).then_some(name)
+                            });
+                            if let Some(fx) = fx {
+                                if !pet_fx.contains_key(&t.id) {
+                                    fx_tag += 1;
+                                    if particles.spawn_tagged(fx, at_pos, fx_tag) {
+                                        pet_fx.insert(t.id, fx_tag);
+                                    }
+                                }
+                                if let Some(&tag) = pet_fx.get(&t.id) {
+                                    particles.set_attach(tag, at_pos, yaw, &m.attach_mats(c, at));
+                                }
+                            }
                         }
                     }
                 }
+                pet_fx.retain(|id, tag| {
+                    let keep = pet_states.contains_key(id);
+                    if !keep {
+                        particles.kill(*tag);
+                    }
+                    keep
+                });
                 pet_frame = game.sim_elapsed;
                 game.sfx.extend(pet_sounds.into_iter().map(|name| game::Sfx { name, group: None }));
             }

@@ -1480,7 +1480,14 @@ TOWERS.md has the longer per-tower notes.
   regression +1, no losses.
 - OPEN map_ancientportal_gwen rt 419 (positions only): her lobbed Projectile 806 (ArriveAtTarget to (125.26, 73.04), a
   point ~5 off MOAB 777's centre: a collision circle) leaves 2 deg off in the clone: another circle / family rotation.
-- OPEN map_bloonariusprime_silas rt 465: MOAB 462 under Silas:Regular:Freeze (from rt 400) moves 0.0833 a frame in the
+  (2026-12-01) 806 is the Wall attack's (AttackModel_Wall_, W 695 1: fired 400, its 2nd field 419: a delayed emission), not
+  a plain MOAB-circle aim: the point (125.26, 73.04) is 4.78 from MOAB 777's centre at 418 at 46.5 deg, neither circle
+  (6.3 / -11) along the MOAB's heading (~104 deg). Next: the Wall's target at 400 (MOAB 777 then at (122.7, 65.5)) and
+  how the delayed emission keeps / offsets it.
+- FIXED (2026-12-01, HYPOTHESIS P-JUMPCLOSEST, RRBTD6_NO_JUMPCLOSEST; full Mac regression 2436 -> 2437, nothing lost):
+  map_bloonariusprime_silas exact. In the collision pass of the frame after a route jump, GetClosestTarget doesn't see the
+  jumped bloon (rt 2115: shot 1363 bounces off 1346 and finds no target, Black 1355 routed at 2114 28 away). Was:
+  map_bloonariusprime_silas rt 465: MOAB 462 under Silas:Regular:Freeze (from rt 400) moves 0.0833 a frame in the
   game (0.5208 x 0.16); the clone's ends up 0.42 behind by 465 (~0.0065 a frame less): its frozen-MOAB speed on this map
   (track / map speed multiplier with the freeze's) differs.
   (later) Not the speed: the clone's MOAB is hit at 464 by its tenth placed projectile (uid 12, damage 0, a second
@@ -1536,12 +1543,17 @@ TOWERS.md has the longer per-tower notes.
   RRBTD6_NO_SPIRITLEADSEG. All 46 Corvus recordings MATCH (corvus_l10 in hero_new already did).
   (Note: typed_target_from_ex's drone leader still takes the largest prev_dist over all paths; the same per-path +
   segment rule likely applies there and to the attacks' GetGlobalBest on multi-path maps; untested.)
-- OPEN sky_320 rt 2541 (4 state frames, pierce only): Windlash arrows 1857 / 1867 (made when Explosion 1840 pops Red
-  1218) and 1878 / 1888 (when it pops Blue 1067 to Red). In the game 1857 hits only Yellow 1383 and 1878 takes Red 1067
-  and Blue 1273; the clone's 1857 also hits 1067, by its broad-phase cell (-83.45, -13.23), its spot before Windlash
-  blew it back to (-94.19, -15.24) (BO 1067 1 at 2539). 1857 starts 2.24 from that cell. Next: which position the
-  game's CollisionChecker uses for a blown-back bloon, or whether 1857 carries 1840's hit list (1840 hit 1067 after
-  1857 was made, before 1878 was).
+- FIXED (2026-12-01) sky_320 rt 2541, HYPOTHESIS P-HOLDNOTCHILD (RRBTD6_NO_HOLDNOTCHILD): Blue 1067, blown back by
+  Windlash and popped to Red at 2540 by Explosion 1840, is met by the next collision pass on its track spot
+  (-94.19, 15.24), not the carried spot (coll_hold) its parent had: arrow 1857 (2.24 from the carried spot) passes
+  it, 1878 takes it. The degraded child no longer inherits coll_hold. Ruled out: a shared hit list (Windlash.EmitArrows,
+  VERIFIED-DECOMP @0x180cf87d0, gives the arrows a fresh collidedWith holding only the source bloon's layerId,
+  Bloon +0x170). All 39 sky recordings and every other Skywarden recording unchanged or MATCH.
+- (2026-12-01) The per-path leader + segment rule: `path_leads` (attacks) already did it; its comparer is now
+  VERIFIED-DECOMP (Path's <Init>b__27_0 / _1). The drones' leader (Game::drone_global_lead, used by
+  typed_target_from_ex, drone_first_order and drone_supplier_order's Last) now does the same: each path's
+  FindBestBloon, then the least (First) / most (Last) segment distance until leak, an equal one keeping the earlier
+  path (RRBTD6_NO_DRONEGLOBALLEAD). Full regression: nothing lost.
 - FIXED map_bloodypuddles_psi (HYPOTHESIS P-ELITEBRACKET, RRBTD6_NO_ELITEBRACKET): after the leader, equal Elite
   keys keep GetTargets' brackets in First's order, segments by distance until leak (seg_until_leak), not path by path:
   636 (31.7 from the leak) over 644 (48.6); patspond rt 3283's 821 (47.01) over 704 (47.28) agrees. Full Mac regression

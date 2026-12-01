@@ -947,9 +947,30 @@ def export_one_projectile(prefab):
     json.dump(idx, open(idx_path, "w"), indent=1)
 
 
+def export_pet(prefab):
+    """`pet:<prefab>`: the particle systems inside a Trophy Store pet's display (the Fox's burning
+    tail, the Rubber Duck's wake...) as pet_<name>; the pet's own meshes are models/pets/<name>
+    (export_trophy_changes.export_pets), so they're left out here."""
+    name = os.path.splitext(os.path.basename(prefab))[0]
+    b = INDEX[prefab]
+    if b not in _ENVS:
+        _ENVS.clear()
+        _ENVS[b] = load_bundle(bpath(b))
+    obj = find_prefab(_ENVS[b], prefab)
+    if obj is None:
+        print(prefab, "-> not in", b, flush=True)
+        return
+    if not export_root(_ENVS[b], obj.read(), f"pet_{name}", None, prefab, parts=False):
+        import shutil
+        shutil.rmtree(os.path.join(OUT, f"pet_{name}"), ignore_errors=True)
+
+
 def export(prefab):
     if prefab.startswith("proj:"):
         export_one_projectile(prefab[5:])
+        return
+    if prefab.startswith("pet:"):
+        export_pet(prefab[4:])
         return
     if prefab == "projectiles" or prefab.startswith("projectiles>"):
         export_projectiles(prefab.partition(">")[2] or None)
@@ -1409,7 +1430,7 @@ _ENVS = {}
 # "@file": one prefab path per line.
 PREFABS = [l.strip() for p in PREFABS for l in (open(p[1:]) if p.startswith("@") else [p]) if l.strip()]
 TIERS = [p[6:] for p in sorted(PREFABS, key=lambda p: (INDEX.get(p, ""), p)) if p.startswith("tiers:")]
-for p in sorted(PREFABS, key=lambda p: (INDEX.get(p, ""), p)):
+for p in sorted(PREFABS, key=lambda p: (INDEX.get(p.removeprefix("pet:"), ""), p)):
     if p.startswith("tiers:"):
         # All the towers at once, where the first was (each still its own json and failure).
         if TIERS:

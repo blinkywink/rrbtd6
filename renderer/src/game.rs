@@ -12184,20 +12184,7 @@ impl Game {
         // the brackets (recording etienne_l03_r20 rt 1410: swarm drone 5's Last keeps Yellow 951,
         // behind Blue 941 though on the same segment, which is listed first).
         if full_filter && matches!(mode, TargetMode::First | TargetMode::Last) {
-            let mut lead: Option<(f32, u32, usize)> = None;
-            for (i, b) in self.bloons.iter().enumerate() {
-                if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
-                    continue;
-                }
-                let key = (b.prev_dist, rank(b));
-                let better = match lead {
-                    None => true,
-                    Some((d, r, _)) => if mode == TargetMode::Last { key.0 < d || (key.0 == d && key.1 < r) } else { key.0 > d || (key.0 == d && key.1 < r) },
-                };
-                if better {
-                    lead = Some((key.0, key.1, i));
-                }
-            }
+            let lead = self.drone_global_lead(mode == TargetMode::Last, ok).map(|i| ((), (), i));
             if let Some((_, _, i)) = lead {
                 let b = &self.bloons[i];
                 let k = (b.seg_dist / 7.0).dmax(0.0) as usize;
@@ -12398,19 +12385,7 @@ impl Game {
         if full_filter {
             if let Some(l) = self.typed_target_from_ex(pos, 99999.0, TargetMode::First, ok, true, true) {
                 // (Only the leader: typed_target_from_ex returns it first when it passes.)
-                let leader = {
-                    let mut lead: Option<(f32, u32, u64)> = None;
-                    for b in &self.bloons {
-                        if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
-                            continue;
-                        }
-                        let key = (b.prev_dist, rank(b));
-                        if lead.is_none_or(|(d, r, _)| key.0 > d || (key.0 == d && key.1 < r)) {
-                            lead = Some((key.0, key.1, b.id));
-                        }
-                    }
-                    lead.map(|x| x.2)
-                };
+                let leader = self.drone_global_lead(false, ok).map(|i| self.bloons[i].id);
                 if leader == Some(l) {
                     out.push(l);
                 }
@@ -12435,6 +12410,37 @@ impl Game {
         rest.sort_by_key(|x| (br.get(&(x.0, x.1)).copied().unwrap_or(usize::MAX), x.2));
         out.extend(rest.into_iter().map(|x| x.3));
         out
+    }
+
+    /// Targetting.GetGlobalBest's First / Last leader for a drone's GetTargets: PathManager.FindGlobalBest
+    /// (VERIFIED-DECOMP @0x180f6a7d0) of each path's Path.FindBestBloon (@0x180f8d160: the furthest /
+    /// least far distanceTraveled at the frame's start, the first listed on ties; a camo bloon the filter
+    /// refuses left out), compared by Path's <Init>b__27_0 / _1 (@0x180f78eb0 / @0x180f78ef0): the
+    /// leaders' PathSegment.distanceUntilLeak, First the least, Last the most, an equal one keeping the
+    /// earlier path (as `path_leads` for the attacks). RRBTD6_NO_DRONEGLOBALLEAD: the old single
+    /// furthest bloon over every path.
+    fn drone_global_lead(&self, last: bool, ok: &dyn Fn(&Self, &Bloon) -> bool) -> Option<usize> {
+        let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+        let per_path = !env_flag!("RRBTD6_NO_DRONEGLOBALLEAD");
+        let mut lead: Vec<Option<(f32, u32, usize)>> = vec![None; if per_path { self.tracks.len() } else { 1 }];
+        for (i, b) in self.bloons.iter().enumerate() {
+            if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
+                continue;
+            }
+            let key = (b.prev_dist, rank(b));
+            let Some(l) = lead.get_mut(if per_path { b.path as usize } else { 0 }) else { continue };
+            if l.is_none_or(|(d, r, _)| if last { key.0 < d } else { key.0 > d } || (key.0 == d && key.1 < r)) {
+                *l = Some((key.0, key.1, i));
+            }
+        }
+        let until = |i: usize| { let b = &self.bloons[i]; self.seg_until_leak(b.path, (b.prev_dist / 7.0).dmax(0.0) as usize) };
+        let mut best: Option<usize> = None;
+        for &(_, _, i) in lead.iter().flatten() {
+            if best.is_none_or(|q| if last { until(i) > until(q) } else { until(i) < until(q) }) {
+                best = Some(i);
+            }
+        }
+        best
     }
 
     /// BloonManager.GetTargets' brackets at range 99999 (VERIFIED-DECOMP @0x180fcacc0): every targetable
@@ -12489,17 +12495,7 @@ impl Game {
                 let mut out: Vec<u64> = Vec::new();
                 if pr {
                     if let Some(l) = self.typed_target_from_ex(pos, 99999.0, TargetMode::Last, &ok, false, true) {
-                        let mut lead: Option<(f32, u32, u64)> = None;
-                        for b in &self.bloons {
-                            if b.off_track() || self.bloon_nontarget(b) || (b.camo(&self.defs[b.kind]) && !ok(self, b)) {
-                                continue;
-                            }
-                            let key = (b.prev_dist, rank(b));
-                            if lead.is_none_or(|(d, r, _)| key.0 < d || (key.0 == d && key.1 < r)) {
-                                lead = Some((key.0, key.1, b.id));
-                            }
-                        }
-                        if lead.map(|x| x.2) == Some(l) {
+                        if self.drone_global_lead(true, &ok).map(|i| self.bloons[i].id) == Some(l) {
                             out.push(l);
                         }
                     }
@@ -20166,11 +20162,11 @@ impl Game {
                 // range x rangeMultiplier on water (recording combo5_water rt 739: a 0-2-4 on water
                 // with a village locks a DDT's circle 70.22 away, 32 x 1.35 x 1.075 x 1.1 + 19.85).
                 if let Some(m) = self.tier(t).map(|tr| tr.water_range).filter(|m| *m != 1.0) {
-                self.apply_area_buffs(t, &mut b);
                     if self.water_at(self.towers[t].pos) {
                         b.range_m *= m;
                     }
                 }
+                self.apply_area_buffs(t, &mut b);
                 b.damage_add += self.towers[t].necro_dmg;
                 if let Some((fc, _)) = &self.towers[t].fan {
                     b.rate_mult *= fc.rate;
@@ -20201,14 +20197,14 @@ impl Game {
         }
         let mut d = 0.0f32;
         for (_, zones) in self.zone_discount(def, p, path, tier, upgrade) {
+            for (_, z) in zones {
+                d += z.mult;
+            }
+        }
         // (+ GetAreaDiscount, area first: fVar5 + fVar4 in GetTowerCost / GetTowerUpgradeCost.)
         let area = self.area_discount(p);
         if area != 0.0 {
             d = area + d;
-        }
-            for (_, z) in zones {
-                d += z.mult;
-            }
         }
         d.dmin(1.0) as f64
     }
@@ -21440,7 +21436,13 @@ impl Game {
                     ch.prev = parent_prev;
                 }
                 if n == 0 {
-                    ch.coll_hold = parent_hold;
+                    // HYPOTHESIS P-HOLDNOTCHILD: the carried spot the next collision pass meets (coll_hold,
+                    // set by a Windlash hit on a blown-back bloon) doesn't pass to a layer it degrades into:
+                    // the child stands on its track spot. Recording sky_320 rt 2541: Blue 1067, blown back
+                    // to (-83.45, 13.23) and popped to Red at 2540 by Explosion 1840, is met at its track
+                    // spot (-94.19, 15.24): arrow 1857 (2.24 from the held spot) passes it, 1878 takes it.
+                    // RRBTD6_NO_HOLDNOTCHILD.
+                    ch.coll_hold = if env_flag!("RRBTD6_NO_HOLDNOTCHILD") { parent_hold } else { None };
                     ch.track_mult = parent_tm;
                     ch.order = parent_order;
                     // The parent's object, so its place in the process list (recording
@@ -28395,8 +28397,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             }
         }
         // PathManager.FindGlobalBest (VERIFIED-DECOMP @0x180f6a7d0): one global best of the
-        // paths' bests (the TargetType's comparer; INFERRED: distance until leak, First the
-        // least, Last the most). Recording map_quad_dart_205_r40 rt 1191: the 2-0-5 takes Black
+        // paths' bests (the TargetType's comparer: Path's <Init>b__27_0 / _1, VERIFIED-DECOMP
+        // @0x180f78eb0 / @0x180f78ef0, the proxies' PathSegment.distanceUntilLeak, First the least,
+        // Last the most, an equal one keeping the earlier path). Recording map_quad_dart_205_r40 rt 1191: the 2-0-5 takes Black
         // 997 (420.9 along its path) over 1137 (268.7 along another).
         // (Compared by the leaders' PathSegment.distanceUntilLeak, the segment each is filed on:
         // VERIFIED-DISASM CompareBracketFirst @0x180dacb90 / Last compare the bracket's segment
@@ -29263,6 +29266,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // (BloonManager.GetClosestTarget @0x180fc9bf0 skips a nonTargetable one: recording
             // map_kartsndarts_quincy_l10_r40 rt 1069, Quincy's arrows find no bounce in the tunnel.)
             if self.bloon_nontarget(b) {
+                continue;
+            }
+            // HYPOTHESIS P-JUMPCLOSEST: in the collision pass of the frame after a route moved it onto
+            // another path, the bloon isn't on any path's segment list yet (recording
+            // hero_maps5/map_bloonariusprime_silas_l10_r40 rt 2115: Silas's shot 1363 bounces off Black
+            // 1346 and finds no target, Black 1355 routed onto PathPrime2 at 2114 28 away).
+            // RRBTD6_NO_JUMPCLOSEST.
+            if self.phase == 0 && b.jumped > 0 && self.sim_elapsed <= b.jumped && !env_flag!("RRBTD6_NO_JUMPCLOSEST") {
                 continue;
             }
             // (Path.Process files the bloons after the CollisionChecker: in the collision pass a
@@ -36233,6 +36244,11 @@ mod tests {
             let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
             if forced.contains(&ti) {
                 g.towers[t].z_fixed = Some(0.0);
+                // (TowerManager.CreateTower with areaPlacedOn invalid: on no area, so no area buffs;
+                // recording map_features_suspect/map_ancientportal_herozones_r40, the forced Quincy in
+                // hero zone B throws first at rt 151, unbuffed.)
+                let id = g.towers[t].id;
+                g.area_of.remove(&id);
             }
             // (A hero keeps the level 1 it is placed at.)
             if g.hero_def(def).is_none() {

@@ -23,6 +23,15 @@ pub struct LogicDef {
     /// ShipCaptureController: each side's path ids.
     #[serde(default)]
     pub ship_capture: Option<ShipCaptureDef>,
+    /// RegenRemovables: id and isActive at the start.
+    #[serde(default)]
+    pub regens: Vec<RegenDef>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct RegenDef {
+    pub id: i64,
+    pub active: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -61,6 +70,8 @@ pub enum Trigger {
     SimTime { frames: u32, round_time: bool },
     /// percent: of the starting lives, instead of `lives`.
     LivesLower { lives: i32, percent: Option<f64> },
+    /// OnMapLoadedWithActiveRegenRemovableTrigger (HYPOTHESIS P-REGENLOAD, `logic_start`).
+    RegenLoad { apply_inactive: bool },
     /// A newer export's kind: never fires, and the map still loads.
     #[serde(other)]
     Other,
@@ -100,6 +111,8 @@ pub enum Action {
     ThrowCache,
     /// SetAreaActiveAction: the area's Area.isActive.
     AreaActive { id: i64, active: bool },
+    /// SetRegenRemovableActiveAction: the RegenRemovable's isActive.
+    RegenActive { id: i64, active: bool },
     /// A newer export's kind: does nothing, and the map still loads.
     #[serde(other)]
     Other,
@@ -154,6 +167,8 @@ pub struct LogicState {
     /// Areas SetAreaActiveAction turned off (Area.isActive false): out of `Game::areas` (every
     /// Map.areas walk skips them), their blockers kept.
     area_off: Vec<i64>,
+    /// RegenRemovable isActive per id.
+    regen_active: Vec<(i64, bool)>,
 }
 
 impl LogicState {
@@ -172,6 +187,7 @@ impl LogicState {
             cycle_last: Vec::new(),
             in_round_end: false,
             area_off: Vec::new(),
+            regen_active: def.regens.iter().map(|r| (r.id, r.active)).collect(),
             pool: map.areas.clone().into(),
             paths: paths.into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
@@ -368,6 +384,27 @@ impl Game {
         self.logic.catch_up = Some(hits.iter().map(|&(e, i)| (self.logic.def.events[e].id, self.logic.round_skip[e][i].1)).collect());
         self.logic_trigger_at(|e, i, t| matches!(t, Trigger::StartMap) || hits.contains(&(e, i)));
         self.logic.catch_up = None;
+        // HYPOTHESIS P-REGENLOAD: OnMapLoadedWithActiveRegenRemovableTrigger fires at a new game's
+        // start, after the OnMapCreated events, for the events active then, when
+        // applyActionsWhenInactiveOnLoad is set and no RegenRemovable is active (where the trigger
+        // fires wasn't found in the decompile). Recordings pending/map_features_suspect/
+        // map_polyphemus_water_r40 and _eye_r6: the EyeClickArea is active from frame 0 (the eye
+        // starts closed: TriggerEyeClose ran, its own OnMapCreated "open" undone) and the Sub on the
+        // water gets no Water buffs (its area is the EyeClickArea); Ancient Portal (both switches
+        // active) keeps PathRight; Castle Revenge's flag is off. RRBTD6_NO_REGENLOAD.
+        if !env_flag!("RRBTD6_NO_REGENLOAD") && !self.logic.regen_active.iter().any(|r| r.1) {
+            let ready: Vec<usize> = (0..self.logic.def.events.len())
+                .filter(|&e| self.logic.events_active[e] && self.logic.def.events[e].triggers.iter().any(|t| matches!(t, Trigger::RegenLoad { apply_inactive: true })))
+                .collect();
+            for e in ready {
+                for (i, t) in self.logic.def.events[e].triggers.clone().iter().enumerate() {
+                    if matches!(t, Trigger::RegenLoad { apply_inactive: true }) {
+                        self.logic.triggered[e][i] = true;
+                    }
+                }
+                self.logic_check_event(e);
+            }
+        }
     }
 
     /// The (event, trigger) pairs of AfterRound triggers `cond` passes for round `r`.
@@ -687,6 +724,11 @@ impl Game {
         match action {
             Action::Other => {}
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
+            Action::RegenActive { id, active } => {
+                if let Some(r) = self.logic.regen_active.iter_mut().find(|r| r.0 == id) {
+                    r.1 = active;
+                }
+            }
             Action::ThrowCache => {
                 for t in 0..self.towers.len() {
                     for set in self.towers[t].track_sets.iter_mut() {
@@ -1047,7 +1089,7 @@ mod tests {
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
         let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
         g.cash = 499.0;
         assert!(!g.sell_removeable(0), "not enough cash");
@@ -1065,7 +1107,7 @@ mod tests {
     fn after_round_fires_at_the_end_of_that_round_index() {
         let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
         g.round = 38;
         g.logic_round_end();
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
@@ -1080,7 +1122,7 @@ mod tests {
     fn missed_after_round_fires_once_at_a_later_start() {
         let mk = |missed| EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 18, nth: 0, primes: false, missed }], actions: vec![Action::Area { ids: vec![10], create: false }] };
         for missed in [false, true] {
-            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None }, vec![area(10, 1.0)]);
+            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
             g.round = 40;
             g.logic_start();
             assert_eq!(g.areas.iter().any(|a| a.id == 10), !missed, "missed {missed}");
@@ -1148,7 +1190,7 @@ mod tests {
     fn start_round_and_lives_triggers_fire_at_their_moment() {
         let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.round = 4;
         g.logic_round_start(0);
@@ -1157,7 +1199,7 @@ mod tests {
         g.logic_round_start(0);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
 
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.lives = 60.0;
         g.logic_lives_lost(10.0, 100.0);
@@ -1179,7 +1221,7 @@ mod tests {
         let lid = area(10, 45.0);
         let off = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::StartMap], actions: vec![Action::AreaActive { id: 10, active: false }] };
         let on = EventDef { id: 3, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 6, nth: 10, primes: false, missed: false }], actions: vec![Action::AreaActive { id: 10, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None }, vec![lid, water]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![lid, water]);
         assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(10));
         assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
         g.logic_start();

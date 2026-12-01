@@ -1,6 +1,6 @@
 //! Settings > Accessibility: the original AccessibilitySettingsUI options (effects scale, ambient
 //! map effects, stereoscopic, range circle style, tower snapping, numerical ability timers, cash
-//! spent tracker, memory optimization), then our own (not in BTD6, see DEVIATIONS.md): frame
+//! spent tracker; not memory optimization), then our own (not in BTD6, see DEVIATIONS.md): frame
 //! rate, vsync, render scale and sharpening, anti-aliasing, window size and an FPS counter in
 //! the window title. Stored in settings.json "advanced".
 
@@ -32,7 +32,6 @@ pub struct Advanced {
     pub tower_snapping: bool,
     pub numerical_timers: bool,
     pub cash_spent: bool,
-    pub memory_opt: bool,
     // Ours.
     /// The frame rate in the window's title bar.
     pub show_fps: bool,
@@ -76,7 +75,6 @@ impl Default for Advanced {
             tower_snapping: true,
             numerical_timers: false,
             cash_spent: false,
-            memory_opt: false,
             // (A new install: 60 FPS, the Mods button shown.)
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
@@ -319,10 +317,11 @@ mod hidden_features_tests{
         assert!(matches!(a.rows()[14 - ROW_OFFSET],Row::Toggle("Limit FPS In Background",false,_)));
     }
     #[test]
-    fn old_full_textures_key_still_loads(){
-        let a=Advanced::load(&serde_json::json!({"advanced":{"full_textures":true,"hide_mailbox":true}}));
+    fn removed_settings_keys_still_load(){
+        let a=Advanced::load(&serde_json::json!({"advanced":{"full_textures":true,"memory_opt":true,"hide_mailbox":true}}));
         assert!(a.hide_mailbox);
-        assert!(serde_json::to_value(&a).unwrap().get("full_textures").is_none());
+        let saved=serde_json::to_value(&a).unwrap();
+        assert!(saved.get("full_textures").is_none()&&saved.get("memory_opt").is_none());
         assert!(!a.rows().iter().any(|r|matches!(r,Row::Toggle("Full Resolution Textures",..))));
     }
     #[test]

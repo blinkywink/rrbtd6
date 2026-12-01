@@ -151,6 +151,10 @@ def map_logic(by, components, nodes, parts):
             return {"kind": "PreBloonSpawn", "tag": f["bloonTag"]}
         if k == "RemoveableSoldTrigger" and comp_id(f.get("removeable")):
             return {"kind": "RemoveableSold", "id": comp_id(f["removeable"])}
+        if k == "OnMapLoadedWithActiveRegenRemovableTrigger":
+            # HYPOTHESIS P-REGENLOAD (map_logic.rs): at a new game's start, with
+            # applyActionsWhenInactiveOnLoad and no RegenRemovable active, its event runs.
+            return {"kind": "RegenLoad", "apply_inactive": bool(f.get("applyActionsWhenInactiveOnLoad"))}
         return None
 
     def actions(refs, depth=0):
@@ -183,6 +187,8 @@ def map_logic(by, components, nodes, parts):
                 # roundsPerRotate 0 in the scene; the model divides by it, so taken as 1.
                 out.append({"kind": "CycleAreas", "ids": ids(f.get("areas")), "invert": bool(f.get("invert")),
                             "from_start": bool(f.get("fromStartingRound")), "per": max(1, int(f.get("roundsPerRotate") or 0))})
+            elif k == "SetRegenRemovableActiveAction" and comp_id(f.get("regenRemovable")):
+                out.append({"kind": "RegenActive", "id": comp_id(f["regenRemovable"]), "active": bool(f.get("isActive"))})
             elif k == "SetAreaActiveAction" and comp_id(f.get("area")):
                 # PerformAction (VERIFIED-DECOMP @0x180f8e530): the area's Area.isActive (+0xa4) =
                 # isActive (Polyphemus's EyeClickArea, off from the map's start: the water placeable).
@@ -221,6 +227,11 @@ def map_logic(by, components, nodes, parts):
             zones.append({"id": c["id"], "pos": [wp[0], wp[2]], "range": c["fields"].get("range", 0.0),
                           "init": bool(c["fields"].get("enableOnInit"))})
     out = {"removeables": removeables, "events": events}
+    # RegenRemovables (Polyphemus's eye lid, Ancient Portal's switches, Castle Revenge's engine):
+    # id and isActive (bought by the player; not modelled beyond their active state).
+    regens = [{"id": c["id"], "active": bool(c["fields"].get("isActive"))} for c in components if short(c) == "RegenRemovable"]
+    if regens:
+        out["regens"] = regens
     if zones:
         out["target_zones"] = zones
     # ShipCaptureController (Ship Capture): each side's paths, active while its ship is docked

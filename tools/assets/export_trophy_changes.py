@@ -214,7 +214,8 @@ def export_projectile_skins(game, root, items, names):
 
 def export_pets(game, root, items, names):
     """The pets' displays (Pet.display) to models/pets/<name> as animated models (idle and walk,
-    animation states 0 and 1; docs/dev/PETS.md), and their place / sell effects to effects/."""
+    animation states 0 and 1; docs/dev/PETS.md), the particle systems inside them (the Fox's
+    burning tail...) to effects/pet_<name>, and their place / sell effects to effects/."""
     paths = json.loads((root / "all_container_paths.json").read_text(encoding="utf-8"))
     by_name = {}
     for path in paths:
@@ -230,6 +231,17 @@ def export_pets(game, root, items, names):
             if found:
                 out = str(root / "models/pets" / name)
                 jobs[out] = [out, paths[found[0]].rsplit("_", 1)[0], found[0]]
+                meta = Path(out, "meta.json")
+                try:
+                    stale = meta.is_file() and not json.loads(meta.read_text(encoding="utf-8")).get("vertex_outline")
+                except ValueError:
+                    stale = True
+                if stale and "--effects-only" not in sys.argv:
+                    # Exported before outline.bin had the outline pass's vertex colour rule (no
+                    # outlines): made again.
+                    meta.unlink()
+                if not (root / "effects" / f"pet_{name}" / "effect.json").exists():
+                    effects.add("pet:" + found[0])
             else:
                 print("pet prefab not found:", name, flush=True)
             for b in c["change"].get("behaviours", []):
