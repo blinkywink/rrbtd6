@@ -350,6 +350,11 @@ TOWERS.md has the longer per-tower notes.
   1-10 behaviours? set_Shield callers besides ProjectileCreateShieldOnPop) and when it refills (ShieldPerRound).
 - dand_quad rt 2684: DanD's lightning (targetLast off) asks for TargetType.random (static 0xa8);
   the game's bounce picks [1736, 1503] skipping 1743 (prev_dist 196.0033, 0.0033 into segment 28).
+  (2026-12-01) DONE, HYPOTHESIS P-LTNTPREV: Quad's path 0 is nonTargetable to point 166 (dist 196.14); 1743 is newer
+  than the bolt, so at the bounce it still has the flag its last Bloon.Process set (frame-start 196.0033, in the
+  tunnel); the clone read it at its moved 196.52. The bounce's nonTargetable test now uses prev_dist for bloons
+  newer than the bolt. map_quad_dand (hero_maps, hero_maps_bm) MATCH; full Mac regression 2341 -> 2343.
+  RRBTD6_NO_LTNTPREV.
 
 ### REGRESSIONS ON THE MAC (2026-11-29)
 - Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac

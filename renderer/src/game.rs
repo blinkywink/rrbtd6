@@ -9599,6 +9599,7 @@ impl Game {
                     shared.push(x);
                 }
             }
+            let bolt_born0 = self.projectiles[k].born;
             let mut cands: Vec<(usize, &Bloon)> = self
                 .bloons
                 .iter()
@@ -9613,7 +9614,10 @@ impl Game {
                 .filter(|(_, b)| !b.held && !b.hit_by(&shared) && b.wind_end != sim_now && (!b.unplaced || b.wind.is_some()))
                 // (Nor a nonTargetable one (Targetting.GetTargets skips it): recording
                 // map_quad_druid_204_r40 rt 1011, no split on to a bloon in Quad's tunnel.)
-                .filter(|(_, b)| !self.bloon_nontarget(b))
+                // HYPOTHESIS P-LTNTPREV: the flag as the bloon's last Bloon.Process set it, so one newer than the
+                // bolt, not yet processed this frame, at its frame-start distance (recording map_quad_dand_l10_r40
+                // rt 2684: Red 1743 at 196.0033, still in the tunnel ending at 196.14, is skipped). RRBTD6_NO_LTNTPREV.
+                .filter(|(_, b)| !self.bloon_nontarget_at(b, if b.born > bolt_born0 && !env_flag!("RRBTD6_NO_LTNTPREV") { b.prev_dist } else { b.dist }))
                 .filter(|(_, b)| !(b.camo(&self.defs[b.kind]) && (filters_camo || !camo)))
                 // (BloonManager.GetTargets (VERIFIED-DISASM @0x180fcacc0): a bracket per path
                 // segment within range + 40, flagged PathSegment.IsInRange (@0x180f6ced0: its
