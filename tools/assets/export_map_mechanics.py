@@ -183,6 +183,18 @@ def map_logic(by, components, nodes, parts):
                 # roundsPerRotate 0 in the scene; the model divides by it, so taken as 1.
                 out.append({"kind": "CycleAreas", "ids": ids(f.get("areas")), "invert": bool(f.get("invert")),
                             "from_start": bool(f.get("fromStartingRound")), "per": max(1, int(f.get("roundsPerRotate") or 0))})
+            elif k == "SetAreaActiveAction" and comp_id(f.get("area")):
+                # PerformAction (VERIFIED-DECOMP @0x180f8e530): the area's Area.isActive (+0xa4) =
+                # isActive (Polyphemus's EyeClickArea, off from the map's start: the water placeable).
+                out.append({"kind": "AreaActive", "id": comp_id(f["area"]), "active": bool(f.get("isActive"))})
+            elif k == "ToggleSplitterAction":
+                # PerformAction (VERIFIED-DECOMP @0x180f90c00): Map.TogglePathSplitter (only
+                # ToggleSplitters: Ancient Portal's), Map.ChangePathActiveness on for each of
+                # pathsToActivate then off for each of pathsToDeactivate, the active paths worked
+                # out again, then Tower.UpdateThrowCache for every tower.
+                out += [{"kind": "Path", "id": p, "active": True} for p in ids(f.get("pathsToActivate"))]
+                out += [{"kind": "Path", "id": p, "active": False} for p in ids(f.get("pathsToDeactivate"))]
+                out.append({"kind": "ThrowCache"})
             elif k == "EnablePathTargetZoneAction":
                 out.append({"kind": "EnableTargetZone", "id": a["id"]})
             elif k == "TriggerMapActionsAction" and depth < 8 and comp_id(f.get("mapActions")) in by:
@@ -217,6 +229,63 @@ def map_logic(by, components, nodes, parts):
     if ship:
         out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths"))}
     return out if removeables or events or zones or ship else None
+
+
+# TowerSet flags (TowerSetHelpers): the names filterInTowerSets lists.
+TOWER_SETS = {"Primary": 1, "Military": 2, "Magic": 4, "Support": 8, "Hero": 16}
+# DamageTypeAreaBuff's damageType as immuneBloonProperties (build_game_data.py's table).
+DAMAGE_TYPES = {"Sharp": 0x10, "Explosion": 0x2, "Fire": 0x2, "Shatter": 0x1, "Cold": 0x9, "Glacier": 0x9,
+                "Energy": 0x49, "Plasma": 0x48, "Frigid": 0xC, "Acid": 0x40, "Normal": 0}
+
+
+def area_buffs(components, areas):
+    """map.json area "buffs": the AreaBuff scripts on each Area's GameObject (AreaModel.buffs), each
+    {kind, value, sets, id, priority} (Tower.set_AreaPlacedOn @0x180c1b740 adds each one's mutator
+    unless the tower's set misses filterInTowerSets; TowerManager.GetAreaDiscount @0x180c28530 sums
+    the PriceAreaBuffs' multipliers). Returns whether any area's list changed."""
+    area_go = {c["id"]: c["go"] for c in components if c["type"].endswith(".Area")}
+    changed = False
+    for a in areas:
+        go = area_go.get(a.get("id"))
+        out = []
+        for c in components:
+            k = short(c)
+            if go is None or c["go"] != go or not k.endswith("AreaBuff"):
+                continue
+            f = c["fields"]
+            value = f.get("increase", f.get("pierce", f.get("multiplier", 0.0)))
+            if k == "DamageTypeAreaBuff":
+                value = DAMAGE_TYPES.get(f.get("damageType", "Normal"), 0)
+            sets = 0
+            for name in (f.get("filterInTowerSets") or "").replace(",", " ").split():
+                sets |= TOWER_SETS.get(name, 0)
+            out.append({"kind": k[:-len("AreaBuff")], "value": value, "sets": sets,
+                        "id": f.get("mutatorId", ""), "priority": f.get("priority", 0)})
+        if out != a.get("buffs", []):
+            changed = True
+            if out:
+                a["buffs"] = out
+            else:
+                a.pop("buffs", None)
+    return changed
+
+
+def refresh_area_buffs(d):
+    """`--buffs <out dir> <key>...`: area buffs from an existing mechanics.json (no game needed)."""
+    mech = os.path.join(d, "mechanics.json")
+    path = os.path.join(d, "map.json")
+    if not (os.path.exists(mech) and os.path.exists(path)):
+        return
+    components = json.load(open(mech, encoding="utf-8"))["components"]
+    data = json.load(open(path, encoding="utf-8"))
+    if data.get("logic") is None or not data["areas"] or "id" not in data["areas"][0]:
+        return
+    if area_buffs(components, data["areas"]):
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+        os.replace(tmp, path)
+        print(os.path.basename(d), "area buffs written", flush=True)
 
 
 def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
@@ -261,10 +330,11 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
         logic = map_logic(by, components, nodes, parts)
     else:
         print("areas don't line up with map.json:", os.path.basename(d), len(areas), len(data["areas"]), flush=True)
+    buffs_changed = logic is not None and area_buffs(components, data["areas"])
     # MapMods.bloonSpeed -> Map.mapWideBloonSpeed (Bloon.get_TotalSpeedFrames multiplies by it).
     mods = next((c["fields"] for c in components if c["type"].endswith(".MapMods")), None)
     bloon_speed = float(mods["bloonSpeed"]) if mods else 1.0
-    if data.get("spawner") != spawner or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed:
+    if data.get("spawner") != spawner or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed or buffs_changed:
         data["spawner"] = spawner
         data["logic"] = logic
         if bloon_speed != 1.0 or "bloon_speed" in data:
@@ -466,6 +536,10 @@ def export(key, scripts):
 
 
 def main():
+    if GAME == "--buffs":
+        for key in KEYS:
+            refresh_area_buffs(os.path.join(OUT, key))
+        return
     scripts = monoscripts()
     for key in KEYS:
         export(key, scripts)

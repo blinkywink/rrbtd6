@@ -617,6 +617,25 @@ pub struct Area {
     /// AreaModel.isBlocker: projectiles that bounce off blockers bounce off its edges.
     #[serde(default, rename = "isBlocker")]
     pub is_blocker: bool,
+    /// AreaModel.buffs (the AreaBuff scripts on the Area's object; export_map_mechanics.py).
+    #[serde(default)]
+    pub buffs: Vec<AreaBuff>,
+}
+
+/// One AreaBuffModel: `kind` is its class without "AreaBuff" (Damage, Pierce, Range, Rate,
+/// Price, CamoDetect, AbilityCooldown, DamageType, HeroXp); `value` its increase / pierce /
+/// multiplier (DamageType: the immuneBloonProperties mask); `sets` the filterInTowerSets flags
+/// (0: every tower); `id` the mutatorId.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct AreaBuff {
+    pub kind: String,
+    pub value: f32,
+    #[serde(default)]
+    pub sets: u32,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub priority: i32,
 }
 
 #[derive(Deserialize)]

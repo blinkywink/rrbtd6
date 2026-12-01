@@ -96,6 +96,10 @@ pub enum Action {
     CycleAreas { ids: Vec<i64>, invert: bool, from_start: bool, per: i32 },
     /// EnablePathTargetZoneAction: the zone `id` of LogicDef::target_zones.
     EnableTargetZone { id: i64 },
+    /// Tower.UpdateThrowCache for every tower (ToggleSplitterAction.PerformAction's end).
+    ThrowCache,
+    /// SetAreaActiveAction: the area's Area.isActive.
+    AreaActive { id: i64, active: bool },
     /// A newer export's kind: does nothing, and the map still loads.
     #[serde(other)]
     Other,
@@ -147,6 +151,9 @@ pub struct LogicState {
     cycle_last: Vec<(i64, i32)>,
     /// While logic_round_end runs.
     in_round_end: bool,
+    /// Areas SetAreaActiveAction turned off (Area.isActive false): out of `Game::areas` (every
+    /// Map.areas walk skips them), their blockers kept.
+    area_off: Vec<i64>,
 }
 
 impl LogicState {
@@ -164,6 +171,7 @@ impl LogicState {
             inactive: Vec::new(),
             cycle_last: Vec::new(),
             in_round_end: false,
+            area_off: Vec::new(),
             pool: map.areas.clone().into(),
             paths: paths.into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
@@ -217,6 +225,99 @@ impl LogicState {
 }
 
 impl Game {
+    /// Map.GetAreaAtPoint (VERIFIED-DECOMP @0x180f57ea0) as TowerManager.GetAreaDiscount calls it:
+    /// the first active scene area (not type 5) holding `p`, else the base area.
+    pub(crate) fn area_at_point(&self, p: [f32; 2]) -> Option<&Area> {
+        self.areas
+            .iter()
+            .skip(1)
+            .find(|a| a.kind != crate::data::AREA_SKIPPED && Self::in_area(p, a))
+            .or_else(|| self.areas.first().filter(|a| Self::in_area(p, a)))
+    }
+
+    /// TowerManager.GetAreaDiscount (VERIFIED-DECOMP @0x180c28530): the PriceAreaBuffModels of the
+    /// area at `p` (Map.GetAreaAtPoint), their multipliers summed in f32 (One Two Tree's plots
+    /// 0.1, Polyphemus's water 0.15).
+    pub(crate) fn area_discount(&self, p: [f32; 2]) -> f32 {
+        let mut d = 0.0f32;
+        if let Some(a) = self.area_at_point(p) {
+            for b in a.buffs.iter().filter(|b| b.kind == "Price") {
+                d += b.value;
+            }
+        }
+        d
+    }
+
+    /// The area mutators on tower `t` (Tower.set_AreaPlacedOn, VERIFIED-DECOMP @0x180c1b740): its
+    /// areaPlacedOn's AreaModel.buffs whose filterInTowerSets is empty or holds the tower's
+    /// towerSet (TowerSetHelpers.ContainsFlags); a sub-tower placed on no area takes its parent's
+    /// area. Tower.AddMutatorIncludeSubTowers also puts the parent's onto its sub-towers; a
+    /// mutator id already on the tower (Mutable.IsMutatedBy) isn't added twice. Price buffs act
+    /// through GetAreaDiscount instead (AreaTowerPriceMutator.Mutate is empty, @0x1804ee640).
+    pub(crate) fn area_buffs_on(&self, t: usize) -> Vec<crate::data::AreaBuff> {
+        let mut out: Vec<crate::data::AreaBuff> = Vec::new();
+        if !self.areas.iter().any(|a| !a.buffs.is_empty()) {
+            return out;
+        }
+        let parent = self.towers[t].sub.as_ref().map(|s| s.parent).and_then(|p| self.towers.iter().position(|o| o.id == p));
+        let area_buffs = |k: usize| -> Option<(&Vec<crate::data::AreaBuff>, u32)> {
+            let id = *self.area_of.get(&self.towers[k].id)?;
+            let a = self.areas.iter().find(|a| a.id == id)?;
+            Some((&a.buffs, self.tier(k).map_or(0, |tr| tr.set)))
+        };
+        let own = area_buffs(t).or_else(|| parent.and_then(|p| area_buffs(p)));
+        let from_parent = parent.and_then(|p| area_buffs(p));
+        for (buffs, set) in own.into_iter().chain(from_parent) {
+            for b in buffs {
+                if b.kind == "Price" || (b.sets != 0 && b.sets & set == 0) {
+                    continue;
+                }
+                if !out.iter().any(|x| x.id == b.id && x.kind == b.kind) {
+                    out.push(b.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The area mutators' changes to tower `t`'s models (RRBTD6_NO_AREABUFFS turns them off):
+    /// - AreaTowerDamageMutator.Mutate (VERIFIED-DECOMP @0x1810fb3a0): every DamageModel's damage
+    ///   + increase;
+    /// - AreaTowerPierceMutator.Mutate (@0x1810fb890): every ProjectileModel's pierce + pierce
+    ///   (sub-projectiles too);
+    /// - AreaTowerRateMutator.Mutate (@0x1810fc100): every WeaponModel's rate x multiplier;
+    /// - AreaTowerRangeMutator.Mutate (@0x1810fbc20): range + the base model's range x multiplier,
+    ///   the same on each attack without fixedRange, whose first TravelStrait's lifespan grows by
+    ///   the base one's x multiplier (RangeSupport's MutatorTower shape);
+    /// - AreaTowerCamoDetectMutator.Mutate (@0x1810fb0f0): every FilterInvisibleModel off;
+    /// - AbilityCooldownAreaBuffMutator.BuffTowerModel (@0x1810f9190): each ability's
+    ///   cooldownSpeedScale + (multiplier - 1);
+    /// - DamageTypeAreaBuffModel.MutatorTower.Mutate (@0x181106000): every DamageModel's
+    ///   immuneBloonProperties & the damage type's mask.
+    /// Not modelled: HeroXpAreaBuff (MutatorTower.Mutate @0x181106be0: HeroModel.xpRatio +
+    /// multiplier - 1; Ancient Portal's hero zone only). STAND-IN: the mutators go in this fixed
+    /// order with the tower's other buffs, not by their priority among the tower's mutators.
+    pub(crate) fn apply_area_buffs(&self, t: usize, b: &mut Buff) {
+        if env_flag!("RRBTD6_NO_AREABUFFS") {
+            return;
+        }
+        for ab in self.area_buffs_on(t) {
+            match ab.kind.as_str() {
+                "Damage" => b.damage_add += ab.value,
+                "Pierce" => b.pierce_all += ab.value,
+                "Rate" => b.rate_mult *= ab.value,
+                "Range" => {
+                    b.range_mult += ab.value;
+                    b.range_life_mult += ab.value;
+                }
+                "CamoDetect" => b.camo = true,
+                "AbilityCooldown" => b.ability_cd_mult += ab.value - 1.0,
+                "DamageType" => b.immune = Some(b.immune.unwrap_or(u32::MAX) & ab.value as u32),
+                _ => {}
+            }
+        }
+    }
+
     /// EnablePathTargetZoneAction.EnablePathTargetZone (@0x180f7c900): every path segment whose
     /// point is within the zone's range (PathManager.GetPathSegmentsInRange, distance^2 <
     /// range^2) gets canTargetSegment; then Tower.UpdateThrowCache for every tower (recording
@@ -585,6 +686,17 @@ impl Game {
     fn logic_action(&mut self, action: Action) {
         match action {
             Action::Other => {}
+            Action::AreaActive { id, active } => self.logic_area_active(id, active),
+            Action::ThrowCache => {
+                for t in 0..self.towers.len() {
+                    for set in self.towers[t].track_sets.iter_mut() {
+                        set.sig = 0;
+                        if let Some(sp) = set.supply.as_mut() {
+                            sp.2 = [9; 3];
+                        }
+                    }
+                }
+            }
             Action::EnableTargetZone { id } => {
                 if let Some(z) = self.logic.def.target_zones.iter().find(|z| z.id == id).cloned() {
                     self.logic_enable_zone(&z);
@@ -745,6 +857,19 @@ impl Game {
         if let Some(i) = self.areas.iter().position(|a| a.id == id && id != 0) {
             let gone = self.areas.remove(i);
             self.logic_rebuild_blockers();
+            // (The towers that stay take the area under them now: Tower.set_AreaPlacedOn, which
+            // swaps their area buffs' mutators.)
+            let moved: Vec<(u64, [f32; 2])> = self.towers.iter().filter(|tw| self.area_of.get(&tw.id) == Some(&id)).map(|tw| (tw.id, tw.pos)).collect();
+            for (tid, pos) in moved {
+                match self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(pos, ar)).map(|ar| ar.id) {
+                    Some(a) => {
+                        self.area_of.insert(tid, a);
+                    }
+                    None => {
+                        self.area_of.remove(&tid);
+                    }
+                }
+            }
             // Map.DestroyArea (VERIFIED-DECOMP @0x180f55750): every tower placed on the area is checked with
             // Map.CanPlace where it stands; one that can't stay is sold (TowerManager.SellTower), the others
             // take the area under them now. HYPOTHESIS P-AREASELL: only sub-towers here (Ezili's Sacrificial
@@ -781,6 +906,40 @@ impl Game {
         }
     }
 
+    /// SetAreaActiveAction.PerformAction (VERIFIED-DECOMP @0x180f8e530): Area.isActive (+0xa4) set,
+    /// nothing else (no tower checks, blockers as they were). Map.GetAreaAtPoint (@0x180f57ea0) and
+    /// the placement walks skip an inactive area, so here it leaves `Game::areas` and comes back
+    /// at its place in the map's order (Polyphemus: the EyeClickArea over the water is turned off
+    /// by the OnMapCreated event, on again when the eye closes after round index 6, 16, ...).
+    fn logic_area_active(&mut self, id: i64, active: bool) {
+        if id == 0 {
+            return;
+        }
+        if !active {
+            if let Some(i) = self.areas.iter().position(|a| a.id == id) {
+                self.areas.remove(i);
+                self.logic.area_off.push(id);
+                self.logic_rebuild_blockers();
+            }
+            return;
+        }
+        let Some(k) = self.logic.area_off.iter().position(|&x| x == id) else { return };
+        self.logic.area_off.remove(k);
+        let Some(order) = self.logic.pool.iter().position(|a| a.id == id) else { return };
+        let mut area = self.logic.pool[order].clone();
+        area.is_disabled = false;
+        let pool = &self.logic.pool;
+        let at = self
+            .areas
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, a)| pool.iter().position(|q| q.id == a.id).is_some_and(|o| o > order))
+            .map_or(self.areas.len(), |(i, _)| i);
+        self.areas.insert(at, area);
+        self.logic_rebuild_blockers();
+    }
+
     /// Map.CreateArea -> InsertArea.
     fn logic_create_area(&mut self, id: i64) {
         if self.areas.iter().any(|a| a.id == id) {
@@ -795,8 +954,16 @@ impl Game {
 
     /// Map.CreateBlockers / DestroyArea: the blockers of the areas on the map now.
     fn logic_rebuild_blockers(&mut self) {
-        self.blockers = self.areas.iter().flat_map(|a| a.blockers.iter().map(move |&c| (c, a.is_disabled))).collect();
-        self.blocker_grid = (blocker_grid(&self.areas)).into();
+        if self.logic.area_off.is_empty() {
+            self.blockers = self.areas.iter().flat_map(|a| a.blockers.iter().map(move |&c| (c, a.is_disabled))).collect();
+            self.blocker_grid = (blocker_grid(&self.areas)).into();
+            return;
+        }
+        // (An inactive area's blockers stay: SetAreaActiveAction touches only Area.isActive.)
+        let off: Vec<Area> = self.logic.pool.iter().filter(|a| self.logic.area_off.contains(&a.id)).cloned().collect();
+        let all: Vec<Area> = self.areas.iter().cloned().chain(off).collect();
+        self.blockers = all.iter().flat_map(|a| a.blockers.iter().map(move |&c| (c, a.is_disabled))).collect();
+        self.blocker_grid = (blocker_grid(&all)).into();
     }
 
     /// Map.ChangePathActiveness: the path joins the tracks (existing indices stay) and every
@@ -859,7 +1026,7 @@ mod tests {
     use super::*;
 
     fn area(id: i64, height: f32) -> Area {
-        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false }
+        Area { id, kind: 3, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], holes: Vec::new(), height, render_offset: 0.0, blockers: Vec::new(), is_disabled: false, is_blocker: false, buffs: Vec::new() }
     }
 
     fn game_with(logic: LogicDef, areas: Vec<Area>) -> Game {
@@ -998,6 +1165,31 @@ mod tests {
         g.lives = 50.0;
         g.logic_lives_lost(10.0, 100.0);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
+    }
+
+    /// SetAreaActiveAction: an area turned off leaves the walks and comes back at its place in the
+    /// map's order; GetAreaDiscount sums the Price buffs of the area at the point.
+    #[test]
+    fn area_active_and_price_buffs() {
+        let mut water = area(11, 0.1);
+        water.buffs = vec![
+            crate::data::AreaBuff { kind: "Price".into(), value: 0.15, sets: 0, id: "Area:Price".into(), priority: 0 },
+            crate::data::AreaBuff { kind: "Rate".into(), value: 0.85, sets: 0, id: "Area:Rate".into(), priority: 0 },
+        ];
+        let lid = area(10, 45.0);
+        let off = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::StartMap], actions: vec![Action::AreaActive { id: 10, active: false }] };
+        let on = EventDef { id: 3, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 6, nth: 10, primes: false, missed: false }], actions: vec![Action::AreaActive { id: 10, active: true }] };
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None }, vec![lid, water]);
+        assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(10));
+        assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
+        g.logic_start();
+        assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(11), "the lid is off");
+        assert_eq!(g.area_discount([5.0, 5.0]), 0.15);
+        g.round = 6;
+        g.logic_round_end();
+        let order: Vec<i64> = g.areas.iter().map(|a| a.id).filter(|&i| i != 0).collect();
+        assert_eq!(order, vec![10, 11], "back in its place");
+        assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
     }
 
     #[test]

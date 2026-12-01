@@ -1,0 +1,1 @@
+{"name": "map_glacialtrail_freeze_r1", "map": "GlacialTrail", "difficulty": "Hard", "mode": "Clicks", "round": 1, "frames": 26000, "seed": 777123, "towers": [{"id": "DartMonkey-205", "x": 108.0, "y": 34.0}, {"id": "IceMonkey-200", "x": 108.0, "y": 50.0}], "quit": true, "cash": 10000000}

@@ -8112,6 +8112,7 @@ impl Game {
                     is_disabled: false,
                     is_blocker: false,
                     holes: Vec::new(),
+                    buffs: Vec::new(),
                 };
                 // A disabled area isn't on the map until a CreateAreaAction makes it.
                 std::iter::once(base).chain(d.map.areas.into_iter().filter(|a| !a.is_disabled)).collect()
@@ -20156,6 +20157,7 @@ impl Game {
                 // range x rangeMultiplier on water (recording combo5_water rt 739: a 0-2-4 on water
                 // with a village locks a DDT's circle 70.22 away, 32 x 1.35 x 1.075 x 1.1 + 19.85).
                 if let Some(m) = self.tier(t).map(|tr| tr.water_range).filter(|m| *m != 1.0) {
+                self.apply_area_buffs(t, &mut b);
                     if self.water_at(self.towers[t].pos) {
                         b.range_m *= m;
                     }
@@ -20181,8 +20183,8 @@ impl Game {
     /// (GetFreeUpgrade not ported).
     /// TowerManager.GetTowerUpgradeCost (VERIFIED-DECOMP @0x180c2acc0) / GetTowerCost (@0x180c2a420):
     /// an upgrade that GetFreeUpgrade grants costs nothing (1.0 here); otherwise the zone discount
-    /// (GetZoneDiscount -> GetDiscountMultiplier) + GetAreaDiscount (no map area model has a
-    /// discount) + Simulation.GetSimulationBehaviorDiscount (ComeOnEverybody: none in the game
+    /// (GetZoneDiscount -> GetDiscountMultiplier) + GetAreaDiscount (the PriceAreaBuffs of
+    /// One Two Tree's plots and Polyphemus's water: `area_discount`) + Simulation.GetSimulationBehaviorDiscount (ComeOnEverybody: none in the game
     /// data). Placing a tower (no path) has no GetFreeUpgrade.
     pub fn discount(&self, def: usize, p: [f32; 2], skip: Option<usize>, path: Option<usize>, tier: u32, upgrade: &str) -> f64 {
         if path.is_some() && self.free_upgrade(def, p, skip, tier) {
@@ -20190,6 +20192,11 @@ impl Game {
         }
         let mut d = 0.0f32;
         for (_, zones) in self.zone_discount(def, p, path, tier, upgrade) {
+        // (+ GetAreaDiscount, area first: fVar5 + fVar4 in GetTowerCost / GetTowerUpgradeCost.)
+        let area = self.area_discount(p);
+        if area != 0.0 {
+            d = area + d;
+        }
             for (_, z) in zones {
                 d += z.mult;
             }
