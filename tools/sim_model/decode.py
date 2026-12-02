@@ -108,7 +108,13 @@ def resolve_helpers(calls, names):
     link = unnamed(last_set + 1, len(calls))
     if len(create) < 4 or len(link) < 3:
         raise RuntimeError(f"GameModelLoader.Load layout changed: create={list(map(hex, create))} link={list(map(hex, link))}")
-    return create[:4], link[:3]
+    # 58.0 adds a second record creator after CreateRecords (@0x181bcf910 in 58.0, 4 calls: i32 count,
+    # that many uninitialised objects). It is told apart from the runtime helper also called in this
+    # stretch (@0x180003f20 in 57.4, @0x180003f40 in 58.0; reads nothing from the stream) by where it
+    # is called: a loader helper is called only here, the runtime helper all over Load.
+    window = calls[first_read - 1:first_set]
+    extra = [c for c in create[4:] if calls.count(c) == window.count(c)]
+    return create[:4] + extra, link[:3]
 
 
 def main():
@@ -123,8 +129,11 @@ def main():
     schemas = json.load(open(schema_path))
     calls = load_call_sequence(pe, names, load_va)
     global CREATE_ARRAY_SET, CREATE_LIST_SET, CREATE_DICT_SET, CREATE_RECORDS, LINK_ARRAY, LINK_LIST, LINK_DICT
-    (CREATE_ARRAY_SET, CREATE_LIST_SET, CREATE_DICT_SET, CREATE_RECORDS), (LINK_ARRAY, LINK_LIST, LINK_DICT) = resolve_helpers(calls, names)
-    print("loader helpers:", *map(hex, (CREATE_ARRAY_SET, CREATE_LIST_SET, CREATE_DICT_SET, CREATE_RECORDS, LINK_ARRAY, LINK_LIST, LINK_DICT)))
+    create, (LINK_ARRAY, LINK_LIST, LINK_DICT) = resolve_helpers(calls, names)
+    CREATE_ARRAY_SET, CREATE_LIST_SET, CREATE_DICT_SET, CREATE_RECORDS = create[:4]
+    extra_records = set(create[4:])
+    print("loader helpers:", *map(hex, (CREATE_ARRAY_SET, CREATE_LIST_SET, CREATE_DICT_SET, CREATE_RECORDS, LINK_ARRAY, LINK_LIST, LINK_DICT)),
+          *(["extra record creators:", *map(hex, create[4:])] if extra_records else []))
 
     r = Reader(open(blob_path, "rb").read())
     m = [None] * r.i32()
@@ -223,7 +232,7 @@ def main():
             container_set("list")
         elif tgt == CREATE_DICT_SET:
             container_set("dict")
-        elif tgt == CREATE_RECORDS:
+        elif tgt == CREATE_RECORDS or tgt in extra_records:
             cnt = r.i32()
             for _ in range(cnt):
                 put({"_record": True})

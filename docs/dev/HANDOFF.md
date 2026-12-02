@@ -1512,6 +1512,26 @@ TOWERS.md has the longer per-tower notes.
   isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
   it as an unarmor effect.
 
+### BLOONSCRAPPER (58.0's new tower; port started 2026-12-01)
+- Split with the other session: it owns the 58.0 setup / extraction pipeline and the mod maker (editor only, in our
+  mod system); this session owns the simulation (Bloonscrapper, 58.0 balance in game.rs, the recorder on 58, matching).
+- 58.0 extracted into C:/Users/Admin/Desktop/rrbtd6_58 (local_extracted stays 57.4 until both switch). Tower models
+  dumped per tier in research/dumps/towers/Bloonscrapper/*.txt (64 tiers); decompiles in research/dumps/decomp/
+  {Bloonscrapper, ScrapperBloonBehavior, HoverMovement, BloonscrapperAttackFilter, AddToScrapper, ScrapProjectile,
+  ScrapToCash, BloonscrapperAbilityBehavior, MoveSpeedSupport, BloonscrapperDisplayBehavior}.
+- Base: $850, range 36, Support (towerSet 8), radius 8. BloonscrapperModel: maxCapacity 6, suctionSpeed 2, shredBloonHits 1,
+  maxMoabDamage 500, moabLimit 1, moabsBlockBloons, depositAmount 1000, scrapPerDeposit 0.5, ejectWindModel (24-48, x3
+  speed, Grow x0.2), shredHitProjectile (damage 1, immune 17). Attack (rate 0.3): SuctionProjectile (pierce 3, 45 deg cone,
+  AddToScrapper ignoring Moabs, extra pierce Black/White/Zebra/Lead +1, Rainbow/Ceramic +2) and BaseProjectile (pierce 6,
+  Bloonscrapper:Slow 0.35 s, MOAB slow x0, removes Glue). Upgrades: 1st path Suckier 350 / Heavy Duty Suction 450 /
+  Xenofitted Bloonchipper 2500 / Super Warp Funnel 9500 / Omni-scrapper 43210; 2nd Wider Maw 200 / Metal Muncher 500 /
+  Scrap Chomper 1200 / Scrap Belcher 7200 / Molten Maw 50000; 3rd Long Range Suck 150 / Larger Capacity 650 / All-Terrain
+  Vac 1100 / Red-Activated Grind Engine 3000 / Roving Instrument Of Termination 48000.
+- 58.0 balance changes elsewhere (diff of the two game.json): Dart 0-4-x rate 0.239 -> 0.477, Glue base lifespan 11 -> 9,
+  Sniper 0-4-0 ammo 6 -> 24, Bomb Paragon ability 150k -> 200k, Village 0-0-3+ support mult 1.5 -> 0.5, Spike / Wizard
+  upgrade costs, Rosalia lvl 1 laser, Brickell / DanD / Etienne / Pat / Mermonkey / Skywarden / Buccaneer tweaks. They come
+  in with the data switch; recordings must be redone for those towers.
+
 ### BTD6 58.0 (2026-12-01 14:42): Steam updated the game (buildid 27023642, globalgamemanagers '58.0'; GameAssembly.dll,
 UnityPlayer.dll, BloonsTD6.exe new; version.dll (MelonLoader) still there). The project targets 57.4 (BTD6_VERSION). Since
 then record.sh can't record: the game never writes MelonLoader/Latest.log (two tries of map_alpinerun_benjamin_l10_r40,

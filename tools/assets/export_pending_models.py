@@ -76,9 +76,20 @@ def main():
         if "/" in _p:
             PREFABS.setdefault(_p.rsplit("/", 1)[1], []).append(_p)
     have = set()
+    have_models = set()
     for top in ("models", "effects", "bloon_displays"):
         for parent, _, _ in os.walk(L / top):
             have.add(key(os.path.basename(parent)))
+            if top == "models":
+                have_models.add(key(os.path.basename(parent)))
+    # The models an earlier run of this step exported (models/extra/index.json's folders): an
+    # effect of the same name it exported after them (HotSpotGlow, the Mega Mines...) mustn't make
+    # a re-run (an update that dropped the models) skip them, as a fresh install has them.
+    index_path = L / "models/extra/index.json"
+    try:
+        exported_before = set(json.loads(index_path.read_text(encoding="utf-8")).values())
+    except (OSError, ValueError, AttributeError):
+        exported_before = set()
 
     wanted = {}  # name -> (kind, guids)
     effects = set()  # effect prefab names
@@ -100,12 +111,14 @@ def main():
                 # (The Great White grab display is wanted animated under models/extra even where a
                 # static projectile copy exists.)
                 gw = typ == "CreateGreatWhiteEffectModel"
-                if (key(name) in have and not (gw and not (L / "models/extra" / name.strip() / "meta.json").exists()))                         or key(name) in ("empty", "emptyprefab", "#emptyasset"):
+                kind = "subtowers" if typ == "TowerModel" else "extra"
+                found = key(name) in have and (effect or key(name) in have_models
+                                               or f"{kind}/{name.strip()}" not in exported_before)
+                if (found and not (gw and not (L / "models/extra" / name.strip() / "meta.json").exists()))                         or key(name) in ("empty", "emptyprefab", "#emptyasset"):
                     continue
                 if effect:
                     effects.add(name)
                     continue
-                kind = "subtowers" if typ == "TowerModel" else "extra"
                 wanted.setdefault(name, (kind, set()))[1].add(guid)
 
     jobs, missing = [], []

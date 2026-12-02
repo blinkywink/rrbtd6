@@ -396,14 +396,22 @@ def repair_dropped_models(c, state):
     models = c.out / "models"
     if state.get("repaired_dropped_models") or not models.is_dir():
         return False
-    broken = [Path(d) for d, folders, files in os.walk(models) if "outline.bin" in files and "meta.json" not in files]
+    broken, orphans = [], []
+    for d, folders, files in os.walk(models):
+        if "outline.bin" in files and "meta.json" not in files:
+            broken.append(Path(d))
+        # (And the compressed copies of the textures a re-export renamed: a .bct beside no PNG,
+        # which a fresh install never has.)
+        orphans += [Path(d, f) for f in files if f.endswith(".bct") and f[:-4] + ".png" not in files]
     for folder in broken:
         clear_model(folder)
+    for file in orphans:
+        file.unlink(missing_ok=True)
     state["repaired_dropped_models"] = 1
     if broken:
         for step in ("extended_towers", "frontend", "pending_models", "anim_states"):
             state["done"].pop(step, None)
-    print(f"{len(broken)} models without their meta.json will be exported again", flush=True)
+    print(f"{len(broken)} models without their meta.json will be exported again; {len(orphans)} stale textures removed", flush=True)
     return True
 
 

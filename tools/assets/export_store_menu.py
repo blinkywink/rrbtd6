@@ -20,7 +20,12 @@ for ref in store['storeItems']:
                   'description':loc.get(key+' Description',''),'icon':icon,'visible':bool(item['viewableInStore']),
                   'product_type':item['productType'],'raw':item})
 display = [i for i in items if i['visible'] and i['product_type']==0]
-missing = [i['id'] for i in display if not i['icon'] or i['title']==i['id']]
+# A product whose icon sprite this build no longer ships (58.0 dropped MonkeyMoneyShop,
+# DoubleCashModeShop and KnowledgePointShop from the catalog): kept with no icon, and a warning.
+absent = {i['id'] for i in display if not i['icon'] and i['raw']['icon'].get('guidRef') and i['raw']['icon']['guidRef'] not in paths}
+for key in sorted(absent):
+    print(f"WARNING: Shop item {key}: its icon sprite is not in this build's catalog; shown without an icon",flush=True)
+missing = [i['id'] for i in display if (not i['icon'] and i['id'] not in absent) or i['title']==i['id']]
 if missing:
     raise ValueError('Missing regular Shop presentation data: '+', '.join(missing))
 scene=json.loads((root/'ui/prefabs/StoreUI.json').read_text());nodes=[]

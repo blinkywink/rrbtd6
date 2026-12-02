@@ -850,8 +850,8 @@ fn extract(dir: &Path, python: &Path, game: &Path) -> Result<()> {
 
 /// Game data is read from the player's own BTD6, so it must be the version RustTD6 was matched
 /// against, or newer: an older one would bring that version's stats and be missing what was added
-/// since (and co-op would disagree with everyone else's). A newer one works; RustTD6 just doesn't
-/// have its changes yet. An unreadable version doesn't stop setup.
+/// since (and co-op would disagree with everyone else's). A newer one is let through with a note
+/// (setup reads it, but RustTD6 doesn't have its changes yet). An unreadable version doesn't stop setup.
 fn btd6_version_gate(game: &Path) -> Result<()> {
     let supported = compatibility::SUPPORTED_BTD6.trim();
     let Some(installed) = compatibility::installed_btd6(game) else {
@@ -863,7 +863,7 @@ fn btd6_version_gate(game: &Path) -> Result<()> {
         std::cmp::Ordering::Less => Err(format!("BTD6 is out of date: this PC has version {installed}, RustTD6 needs {supported}").into()),
         std::cmp::Ordering::Greater if !unattended() => {
             ui::ask("Your BTD6 is newer than RustTD6",
-                &format!("You have BTD6 {installed}; RustTD6 currently matches {supported}. Everything still works, but what that update added or changed isn't in RustTD6 yet. RustTD6 updates itself when it catches up, usually within a few days.\n\nCo-op works with players on the same RustTD6 version."),
+                &format!("You have BTD6 {installed}; RustTD6 currently matches {supported}. RustTD6 reads your newer BTD6 files, but it was built for {supported}: what the update added or changed isn't in RustTD6 yet, and some of it may not behave like the real game until then. RustTD6 updates itself when it catches up, usually within a few days.\n\nCo-op works with players on the same RustTD6 version."),
                 &["Continue"]);
             Ok(())
         }
