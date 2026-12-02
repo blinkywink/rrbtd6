@@ -2512,6 +2512,14 @@ impl Hud {
         self.menus.level_up.home(fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() && !self.rejoin.is_open());
         self.menus.level_up.draw(full, &mut ctx);
         if let Some(crate::challenge_editor::Closed::Done(rules, mods)) = self.challenge_editor.draw(full, &mut ctx) { self.challenge_done = Some((rules, mods)); }
+        // The Mods page's Create Mod / Edit Mod: RustTD6's Mod Editor over it; closing it shows
+        // the page again with what the import made of the mod.
+        if let Some(path) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_editor_request()) {
+            if self.mod_editor.available() { self.mod_editor.open(path.as_deref()); }
+        }
+        if let Some(crate::mod_editor::Closed::Done) = self.mod_editor.draw(full, &mut ctx) {
+            if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); } }
+        }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
@@ -2523,7 +2531,7 @@ impl Hud {
             }
         }
         // Whether a popup is still open now: one closed this frame (Start New) unblocks.
-        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open()||self.challenge_editor.is_open());
+        crate::uitree::block_input(self.support_open()||fe.save_warning.is_open()||self.welcome.is_open()||self.coop_mods.is_open()||self.rejoin.is_open()||self.menus.level_up.is_open()||self.challenge_editor.is_open()||self.mod_editor.is_open());
         if let Some(choice) = self.draw_support(full, canvas.y, s) {
             // The store itself can't be used, so either way it closes.
             if matches!(choice, crate::support_popup::SupportChoice::Webstore) {

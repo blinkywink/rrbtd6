@@ -95,7 +95,23 @@ places the clone is meant to differ, by the owner's request.
 ## 7. Mods
 
 - Show Mods Button in Advanced > UI is on by default (2026-11-30; the FPS limit starts at 60). The manager installs/selects/toggles
-  file-authored mods and optional settings; it is not an in-game authoring editor.
+  file-authored mods and optional settings.
+- Mods can also be made in RustTD6 with 58.0's own Mod Editor screens (docs/dev/MOD_EDITOR.md),
+  opened from the Mods page (**Create Mod** in its header, **Edit Mod** on a mod made there)
+  instead of the Creator Hub (no 2,500 Monkey Money unlock, no Creator Hub list of drafts: the Mods
+  page lists them). It saves BTD6's own package format into `<install>/mods_btd6_created`, which
+  the BTD6 mod import reads, so a mod lists, switches on and goes to co-op as any other. Phase 1
+  differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (no round sets,
+  quests or Advanced editor); bloons, Powers and Knowledge use the tower view's layout (portrait
+  and parameters) rather than their own views; a tab per weapon and ability instead of the
+  Weapons / Abilities tabs with a weapon list, no sub-tower or support tabs; the value editor has
+  Set / Add / Mul and Cascade All / Direct / Isolate but no linked-changes inspector, cascade
+  filter, clamps or priority; Effects offer the ready-made seeds of each weapon's projectile,
+  weapon and emission (no display, knowledge-link, added weapon / attack seeds); no Icon Studio
+  (the Mods icon stands in), sharing, publishing, Play / Sandbox test buttons, version history,
+  duplicate, import / export. Names show from the game's localization where it has them. The side
+  panel's Mod List also shows what the import made of the mod (each changed value before and
+  after, or why it can't apply yet).
 - API 1 supports cloned towers/bloons/modes, weapon/projectile/stat/round data edits,
   changes to all existing modes, and load-time text/visibility edits on frontend nodes.
 - Authors can use tools/modsdk.py (Python SDK) or emit the manifest from another language.

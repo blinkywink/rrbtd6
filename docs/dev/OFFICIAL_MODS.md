@@ -109,8 +109,9 @@ PackageApplier would, compiles it with the same exporter (the Monkey Knowledge p
 apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
 
 1. `tools/assets/official_mods.py import <local_extracted>` reads every file in the sources
-   (PlayerCreations_*, Mods/ContentData; `BTD6_SAVE_DIR` overrides the folder), plain or DGDATA,
-   unwrapping `modPackage`.
+   (PlayerCreations_*, Mods/ContentData; `BTD6_SAVE_DIR` overrides the folder; plus RustTD6's own
+   `<install>/mods_btd6_community` and `<install>/mods_btd6_created`, the mods made in RustTD6's
+   Mod Editor, docs/dev/MOD_EDITOR.md), plain or DGDATA, unwrapping `modPackage`.
 2. `check` lists what it can't reproduce exactly; such a package is left out with its reasons in
    `mods/.btd6_official_import.json`. Supported now: patches doing Set / Inc / Mul on a number or
    true/false field (anchor by shipped guid; a dotted path of members / array indices, or
@@ -138,7 +139,10 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    compilation re-syncs them). A diff touching roots `set` can't address, an empty diff, or more than
    64 KiB is reported instead.
 5. Output: `mods/btd6-<package id>/mod.json` (author "BTD6 Mod Editor", the package's name, version,
-   description) plus `.btd6_official.json` (source path, sha256, data key). Unchanged sources are
+   description) plus `.btd6_official.json` (source path, sha256, data key). The report
+   (`mods/.btd6_official_import.json`) lists each import's changes as `[path, before, after]` of
+   the compiled data (up to 200; kept for an unchanged source), which the Mod Editor's summary
+   shows. Unchanged sources are
    skipped; a removed source removes its folder; a hand-made folder of the same name is never
    overwritten. When the profile's Mod Manager has 2+ mods switched on, they also import together
    as `mods/btd6-mod-manager` ("BTD6 Mod Manager (n mods)"), applied in its load order with the

@@ -43,12 +43,47 @@ pub fn sources(save: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether an import can do anything: 58.0 game data (its guid table) and at least one source
-/// folder (BTD6's, or the Community tab's downloads in <install>/mods_btd6_community), or
-/// generated folders left to remove.
+/// folder (BTD6's, the Community tab's downloads in <install>/mods_btd6_community, or the mods
+/// made in RustTD6's Mod Editor in <install>/mods_btd6_created), or generated folders left to
+/// remove.
 pub fn worth_running(root: &Path, save: &Path) -> bool {
     root.join("game_model/sim_guids.bytes").is_file()
-        && (!sources(save).is_empty() || crate::community_mods::has_files(root)
+        && (!sources(save).is_empty() || crate::community_mods::has_files(root) || has_created(root)
             || crate::modding::directory(root).join(".btd6_official_import.json").is_file())
+}
+
+/// Mods made in RustTD6's Mod Editor wait to be imported (mod_package.rs).
+fn has_created(root: &Path) -> bool {
+    std::fs::read_dir(crate::mod_package::created_dir(root)).into_iter().flatten().flatten()
+        .any(|e| e.path().is_file() && e.path().extension().is_some_and(|x| x == "json"))
+}
+
+/// The launcher's Python (as the Monkey Knowledge build uses), else one on the PATH.
+fn python(install: &Path) -> PathBuf {
+    [install.join("python/python.exe"), install.join("tools/.venv/Scripts/python.exe"), install.join("python/bin/python3")]
+        .into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python"))
+}
+
+/// The Mod Editor's catalog (official_mods.py catalog: what it lists and edits, written to
+/// <local_extracted>/game_model/mod_editor; quick when the data is unchanged), in the
+/// background. The flag reads 0 while it runs, 1 when it succeeded, 2 when it failed.
+pub fn catalog_in_background(root: &Path) -> std::sync::Arc<std::sync::atomic::AtomicU8> {
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let install = root.parent().map(Path::to_path_buf).unwrap_or_default();
+    let script = install.join("tools/assets/official_mods.py");
+    if !script.is_file() || !root.join("game_model/sim_guids.bytes").is_file() {
+        state.store(2, Ordering::SeqCst);
+        return state;
+    }
+    let (python, root, done) = (python(&install), root.to_path_buf(), state.clone());
+    std::thread::spawn(move || {
+        let mut cmd = std::process::Command::new(&python);
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+        let ok = cmd.arg("-I").arg(&script).arg("catalog").arg(&root)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        done.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
+    });
+    state
 }
 
 /// Starts one import in the background (none while one runs). Its mods show after Reload Mods.
@@ -63,8 +98,7 @@ pub fn refresh_in_background(root: &Path) {
         AGAIN.store(true, Ordering::SeqCst);
         return;
     }
-    let python = [install.join("python/python.exe"), install.join("tools/.venv/Scripts/python.exe"), install.join("python/bin/python3")]
-        .into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python"));
+    let python = python(&install);
     let root = root.to_path_buf();
     let rerun = root.clone();
     std::thread::spawn(move || {

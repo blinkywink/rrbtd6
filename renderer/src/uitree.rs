@@ -311,6 +311,20 @@ impl Node {
                         mod_manager: b(&c["showModManagerButton"]),
                     }));
                 }
+                // 58.0's SafeArea.Update (VERIFIED-DECOMP @0x180b65290) sets the RectTransform's
+                // offsetMin (left, bottom) / offsetMax (-right, -top) every frame, each side the larger
+                // of Screen.safeArea's inset (none on a desktop monitor) and its minimum; symmetricalX /
+                // Y use the larger of the pair on both sides. (+80 bottom while the gamepad JewelBar
+                // shows: not modelled.) 57.4's SafeArea had no minimums (safeValue / ignoreX instead).
+                "SafeArea" if enabled && c.get("minLeft").is_some() => {
+                    let (mut l, mut r) = (f(&c["minLeft"], 0.0), f(&c["minRight"], 0.0));
+                    let (mut t, mut bt) = (f(&c["minTop"], 0.0), f(&c["minBottom"], 0.0));
+                    if b(&c["symmetricalX"]) { l = l.max(r); r = l; }
+                    if b(&c["symmetricalY"]) { t = t.max(bt); bt = t; }
+                    let (omin, omax) = (vec2(l, bt), vec2(-r, -t));
+                    n.rt.size = omax - omin;
+                    n.rt.pos = omin + n.rt.size * n.rt.pivot;
+                }
                 "Image" => {
                     n.img = Some(Img {
                         tint:WHITE,
@@ -1273,5 +1287,27 @@ mod moved_node_tests {
         assert!(img.unresolved && img.sprite.is_none());
         n.set_sprite("ForegroundScreen/ChangeHeroButton/HeroIcon", Some("HeroIconQuincy"));
         assert_eq!(n.find("ForegroundScreen/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon").unwrap().img.as_ref().unwrap().key(), Some("HeroIconQuincy"));
+    }
+}
+
+#[cfg(test)]
+mod safe_area_tests {
+    use super::*;
+
+    /// 58.0 HeroDetailsScreen: stretched, SafeArea minLeft / minRight / minBottom 50, minTop 0,
+    /// symmetricalX: offsetMin (50, 50), offsetMax (-50, 0).
+    #[test]
+    fn safe_area_minimums_inset_the_screen() {
+        let n = Node::from_json(&serde_json::json!({"name":"HeroDetailsScreen","active":true,
+            "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pos":[0,0],"size":[0,0],"pivot":[0.5,0.5],"scale":[1,1]},
+            "comps":[{"type":"SafeArea","enabled":true,"symmetricalX":1,"symmetricalY":0,
+                      "minLeft":50.0,"minRight":50.0,"minTop":0.0,"minBottom":50.0}]}));
+        assert_eq!(n.rt.size, vec2(-100.0, -50.0));
+        assert_eq!(n.rt.pos, vec2(0.0, 25.0));
+        // 57.4's form (no minimums) leaves the rect alone.
+        let old = Node::from_json(&serde_json::json!({"name":"S","active":true,
+            "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pos":[0,0],"size":[0,0],"pivot":[0.5,0.5],"scale":[1,1]},
+            "comps":[{"type":"SafeArea","enabled":true,"safeValue":0.0,"ignoreX":0,"ignoreY":0,"isCustom":0}]}));
+        assert_eq!(old.rt.size, Vec2::ZERO);
     }
 }

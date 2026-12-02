@@ -31,6 +31,8 @@ mod data;
 mod game;
 mod modding;
 mod official_mods;
+mod mod_package;
+mod mod_editor;
 mod community_mods;
 mod mod_assets;
 mod mod_runtime;

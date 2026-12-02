@@ -1,0 +1,236 @@
+{
+  "manifest": {
+    "capabilities": [],
+    "contentTypes": [],
+    "description": "More pierce.",
+    "gameVersion": "58.0",
+    "id": "0123456789abcdef0123456789abcdef",
+    "name": "Sharp Darts",
+    "tags": [],
+    "version": "1"
+  },
+  "modifiers": [
+    {
+      "enabled": true,
+      "name": "RustTD6 Mod Editor",
+      "rootType": "GameModel",
+      "rules": [
+        {
+          "authoredOnGuid": "0000000000000000000000000000000b",
+          "cascade": "AllDescendants",
+          "enabled": true,
+          "label": "DartMonkey",
+          "patch": {
+            "operations": [
+              {
+                "id": "op1",
+                "op": "Inc",
+                "path": "pierce",
+                "segments": [
+                  {
+                    "guid": "00000000000000000000000000000015",
+                    "member": "behaviors"
+                  },
+                  {
+                    "guid": "0000000000000000000000000000001f",
+                    "member": "weapons"
+                  },
+                  {
+                    "guid": "00000000000000000000000000000029",
+                    "member": "projectile"
+                  }
+                ],
+                "value": 1.0
+              }
+            ]
+          },
+          "target": {
+            "entityType": "Tower",
+            "filters": {
+              "ids": [
+                "DartMonkey"
+              ],
+              "minTiers": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "authoredOnGuid": "0000000000000000000000000000000c",
+          "enabled": true,
+          "label": "DartMonkey-100",
+          "patch": {
+            "operations": [
+              {
+                "id": "op2",
+                "op": "Mul",
+                "path": "rate",
+                "segments": [
+                  {
+                    "guid": "00000000000000000000000000000016",
+                    "member": "behaviors"
+                  },
+                  {
+                    "guid": "00000000000000000000000000000020",
+                    "member": "weapons"
+                  }
+                ],
+                "value": 0.5
+              }
+            ]
+          },
+          "target": {
+            "entityType": "Tower",
+            "filters": {
+              "crosspathTiers": [
+                1,
+                0,
+                0
+              ],
+              "ids": [
+                "DartMonkey"
+              ]
+            }
+          }
+        },
+        {
+          "authoredOnGuid": "0000000000000000000000000000000b",
+          "enabled": true,
+          "label": "DartMonkey",
+          "patch": {
+            "operations": [
+              {
+                "id": "op4",
+                "path": "isGlobalRange",
+                "value": true
+              }
+            ]
+          },
+          "target": {
+            "entityType": "Tower",
+            "filters": {
+              "crosspathTiers": [
+                0,
+                0,
+                0
+              ],
+              "ids": [
+                "DartMonkey"
+              ]
+            }
+          }
+        },
+        {
+          "authoredOnGuid": "0000000000000000000000000000000b",
+          "cascade": "AllDescendants",
+          "enabled": true,
+          "label": "DartMonkey",
+          "patch": {
+            "operations": [
+              {
+                "id": "seed0",
+                "op": "Add",
+                "path": "behaviors",
+                "segments": [
+                  {
+                    "guid": "00000000000000000000000000000015",
+                    "member": "behaviors"
+                  },
+                  {
+                    "guid": "0000000000000000000000000000001f",
+                    "member": "weapons"
+                  },
+                  {
+                    "guid": "00000000000000000000000000000029",
+                    "member": "projectile"
+                  }
+                ],
+                "value": {
+                  "seed": "homing",
+                  "version": 1
+                }
+              }
+            ]
+          },
+          "target": {
+            "entityType": "Tower",
+            "filters": {
+              "ids": [
+                "DartMonkey"
+              ],
+              "minTiers": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "authoredOnGuid": "0000000000000000000000000000000b",
+          "enabled": true,
+          "label": "DartMonkey",
+          "patch": {
+            "operations": [
+              {
+                "id": "seed1",
+                "op": "Retype",
+                "path": "emission",
+                "segments": [
+                  {
+                    "guid": "00000000000000000000000000000015",
+                    "member": "behaviors"
+                  },
+                  {
+                    "guid": "0000000000000000000000000000001f",
+                    "member": "weapons"
+                  }
+                ],
+                "value": {
+                  "seed": "emission.arc",
+                  "version": 1
+                }
+              }
+            ]
+          },
+          "target": {
+            "entityType": "Tower",
+            "filters": {
+              "crosspathTiers": [
+                0,
+                0,
+                0
+              ],
+              "ids": [
+                "DartMonkey"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "patches": [
+    {
+      "rootId": "DartMonkey",
+      "rootType": "TowerModel",
+      "targets": [
+        {
+          "operations": [
+            {
+              "id": "op3",
+              "path": "range",
+              "value": 50.0
+            }
+          ],
+          "selector": {
+            "guid": "0000000000000000000000000000000b"
+          }
+        }
+      ]
+    }
+  ]
+}

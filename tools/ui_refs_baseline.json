@@ -22,6 +22,7 @@
   "Canvas/JukeboxScreen/,",
   "Canvas/PlayerStatsScreen/SettingsMenu/Panel/Container/avatars",
   "Canvas/PlayerStatsScreen/SettingsMenu/Panel/Container/banners",
+  "Container/HeroUpgradeSelected",
   "MainMenuCanvas/UpgradeScreen/+",
   "ModeSelectCanvas/ModeSelectScreen/CustomNext",
   "ModeSelectCanvas/ModeSelectScreen/CustomPlay",

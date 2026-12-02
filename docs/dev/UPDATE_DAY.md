@@ -7,6 +7,13 @@ within the week, with everything that was exact still exact.
 
 - Snapshot the current game data: `python tools/version_diff.py --snapshot 57.4`
   (research/snapshots/57.4, git-ignored). Done for 57.4 on 2026-11-28.
+- Snapshot the game code our sim cites (Steam keeps no old build, so this is the only "before"):
+  `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <version>`
+  (research/dumps/update/code-<version>.json; 58.0 taken 2026-12-02, 57.4 from the kept
+  GameAssembly_57.4_steam.dll + research/dumps/methods-all.jsonl). Also copy GameAssembly.dll and
+  global-metadata.dat somewhere outside Steam.
+- Keep the canary list current: `python tools/update/canary.py` (tools/update/canary.txt: one
+  matching recording per tower and hero, seeds pinned).
 - Players' Steam updates BTD6 by itself. The launcher's version gate (launcher/src/compatibility.rs,
   BTD6_VERSION) lets a newer BTD6 through with a note, so their next setup reads the new version:
   setup must not stop on new data (warnings, not failures, where an item can be left out).
@@ -47,6 +54,29 @@ within the week, with everything that was exact still exact.
      (docs/DEVIATIONS.md).
    - New maps, Trophy items, emotes, avatars, Monkey Knowledge: data driven where their behaviours
      already exist; check the diff and the game.
+   With the tools (2026-12-02), in this order:
+   - `python tools/update/model_types.py OLD_extracted NEW_extracted`: model types new / gone /
+     spreading; a NEW type build_game_data doesn't read is a behaviour to decompile, a GONE type it
+     reads means a rework (58.0: BloonsInRangeAttackSpeedModel left Rosalia's laser).
+   - `python -I tools/update/code_snapshot.py snapshot "<BTD6 folder>" <new>` then
+     `... diff <old> <new>`: the cited game methods that changed, compared without registers and
+     field offsets (58.0 moved most model fields by +8). GONE and CALLS first: those are logic
+     changes; re-read them and the code citing them (each line is listed). 58.0's list:
+     research/dumps/update/code-diff-57.4-58.0.txt.
+   - `python tools/update/update_report.py OLD_extracted NEW_extracted [--write]`: changed tiers and
+     hero levels, the recordings they make outdated (per set), the changed tiers no recording
+     covers, and UI health (unresolved sprites "?<id>", prefabs gone, catalogs shrinking: 58.0's
+     moved bundles broke the heroes screen this way). --write pins the old recordings' seeds into
+     their scenarios and writes gap scenarios plus research/dumps/update/rerecord.txt / gaps.txt.
+   - Record the canaries first (`sh tools/mod/record.sh $(cat tools/update/canary.txt)`, warn the
+     user, the game is muted by SimRecorder), compare, then rerecord.txt and gaps.txt.
+   - Sort: `python tools/rec/rec_diff.py --sort research/dumps/recordings/pending
+     research/dumps/recordings` keeps an old recording when the game played it the same and moves
+     the outdated one to recordings/pending_<old>/ (record new ones FIRST, never delete before).
+   - Compare everything on the clone with the new data; fix what fails, one tower at a time.
+   - Check the installed app's own update too: setup runs in the staged tree, which has no
+     research/dumps (58.0's update stopped at 76.7% on export_game_version.py: fixed 0.832 / 0.833).
+     Read %LOCALAPPDATA%/RustTD6/setup.log after the release.
 6. Raise BTD6_VERSION to the new version once matched, bump VERSION, publish (the release builds
    Windows, macOS and Linux).
 7. Re-run a Mac setup bench (`~/bench.sh`, docs: memory reference) to catch speed regressions.

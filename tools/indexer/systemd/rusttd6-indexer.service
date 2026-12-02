@@ -1,0 +1,12 @@
+[Unit]
+Description=RustTD6 community mods indexer (one run; tools/indexer/run.sh)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/rusttd6-indexer/run.sh
+Nice=10
+IOSchedulingClass=idle
+# A stuck run must not block the next ones forever.
+TimeoutStartSec=6h

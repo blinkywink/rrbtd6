@@ -65,27 +65,33 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
     /// The author, page accent colour and gallery images (manifest; files checked as the icon).
     author:String,accent:Option<String>,gallery:Vec<PathBuf>,
     /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.
-    switches:Vec<(String,bool)>}
+    switches:Vec<(String,bool)>,
+    /// Made in RustTD6's Mod Editor: its package file (Edit Mod opens it there).
+    created:Option<PathBuf>}
 fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
     let mut found=HashSet::new();
     let mut rows:Vec<_>=catalog.entries.iter().map(|e|match &e.manifest{
         Ok(m)=>{found.insert(m.id.clone());Card{key:m.id.clone(),id:Some(m.id.clone()),name:m.name.clone(),version:m.version.clone(),
             description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder,m.icon.as_deref()),
             author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
-            switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()}}},
+            switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
+            created:mod_dir(root,&e.folder).and_then(|d|crate::mod_package::source_of_import(&d))}},
         Err(error)=>Card{key:format!("invalid:{}",e.folder),id:None,name:e.folder.clone(),version:String::new(),description:String::new(),
             error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
-            author:String::new(),accent:None,gallery:Vec::new()},
+            author:String::new(),accent:None,gallery:Vec::new(),created:None},
     }).collect();
     let mut missing:Vec<_>=enabled.difference(&found).cloned().collect();missing.sort();
     for id in missing{rows.push(Card{key:format!("missing:{id}"),id:Some(id.clone()),name:id,version:String::new(),description:String::new(),
         error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new(),
-        author:String::new(),accent:None,gallery:Vec::new()});}
-    // BTD6 Mod Editor mods the import couldn't convert yet: listed greyed out with the reason.
+        author:String::new(),accent:None,gallery:Vec::new(),created:None});}
+    // BTD6 Mod Editor mods the import couldn't convert yet: listed greyed out with the reason
+    // (one made in RustTD6's own editor can be opened there again).
     for s in crate::official_mods::skipped(&modding::directory(root)){
+        let created=Some(PathBuf::from(&s.source)).filter(|p|crate::mod_package::is_created_source(p)&&p.is_file());
+        let made=if created.is_some(){"Made in RustTD6's Mod Editor; it can't apply yet"}else{"Made with BTD6's Mod Editor; RustTD6 can't import it yet"};
         rows.push(Card{key:format!("btd6:{}",s.source),id:None,name:s.name,version:String::new(),description:String::new(),
-            error:Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.",s.why.join("; "))),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
-            author:"BTD6 Mod Editor".into(),accent:None,gallery:Vec::new()});
+            error:Some(format!("{made}: {}.",s.why.join("; "))),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
+            author:"BTD6 Mod Editor".into(),accent:None,gallery:Vec::new(),created});
     }
     rows
 }
@@ -118,6 +124,8 @@ struct Extra{
     /// fetched, its order, how many rows show, and the listed mod shown (by code) when one is picked.
     listing:Option<Result<crate::community_mods::Listing,String>>,listing_fetch:crate::community_mods::ListingFetch,
     listing_sort:crate::community_mods::Sort,listing_limit:usize,listing_pick:Option<String>,
+    /// Create Mod / Edit Mod asked for RustTD6's Mod Editor: a mod made there (Some(file)) or a new one (None).
+    editor:Option<Option<PathBuf>>,
 }
 /// Listed mods shown at first, and added per Show More.
 const LISTING_PAGE:usize=50;
@@ -220,6 +228,14 @@ fn native_theme(node:&mut Node){
                 if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(600.0,120.0);if let Some(t)=&mut t.txt{t.auto=true;t.min=36.0;t.max=56.0;}}}
         }
     }
+    // Create Mod (RustTD6's Mod Editor) left of Reload Mods.
+    if let Some(side)=node.find_mut(&format!("{BASE}/Playlist")){
+        if let Some(mut b)=side.children.iter().find(|c|c.name=="RemoveAllBtn").cloned(){
+            b.name="CreateModBtn".into();b.rt.pos.x-=700.0;
+            if let Some(inner)=b.find_mut("RemoveAllBtn"){inner.name="CreateModBtn".into();}
+            side.children.retain(|c|c.name!="CreateModBtn");side.children.push(b);
+        }
+    }
     if let Some(footer)=node.find_mut(FOOTER){place(footer,centre,centre,vec2(0.0,FOOTER_Y),vec2(PANEL.x-100.0,120.0));}
     if let Some(base)=node.find_mut(BASE){
         let mut icon=panel("ModsIcon",vec2(220.0,220.0),WHITE);
@@ -265,6 +281,8 @@ impl Browser {
         if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
             if std::env::var("RRBTD6_MODS_TAB").is_ok_and(|t|t.eq_ignore_ascii_case("community")){browser.filter=ModFilter::Community;}
             if let Ok(code)=std::env::var("RRBTD6_MODS_CODE"){browser.extra.code=code;browser.extra.code_focus=true;}
+            // RRBTD6_MOD_EDITOR=<screen> opens the Mod Editor on a new mod (mod_editor.rs).
+            if std::env::var_os("RRBTD6_MOD_EDITOR").is_some(){browser.extra.editor=Some(None);}
         }
         // (A 16:9 window's canvas until the first frame says otherwise.)
         browser.fit(node,vec2(4622.0,2600.0));
@@ -286,6 +304,7 @@ impl Browser {
         node.set_text(&format!("{BASE}/TopInfo/Title"),"MODS");
         node.set_text(&format!("{BASE}/AvailableTracks/Title"),"INSTALLED");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),true);node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),true);
+        node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),true);
         self.catalog=Catalog::scan(&modding::directory(&self.root));self.selected=modding::enabled(&self.root);self.overrides=modding::overrides(&self.root);
         self.edit=None;self.search_focus=false;self.reset_list=true;self.room=None;self.notice=None;self.icons_dirty=true;self.rebuild(node);
     }
@@ -310,8 +329,11 @@ impl Browser {
         node.set_text(&format!("{BASE}/AvailableTracks/Title"),if host{"AVAILABLE MODS"}else{"HOST'S MODS"});
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),host);
         node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),host);
+        node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),false);
     }
     pub fn report_error(&mut self,node:&mut Node,error:String){self.notice=Some(error);self.footer(node);}
+    /// Create Mod / Edit Mod was clicked: open the Mod Editor on this (None: a new mod).
+    pub fn take_editor_request(&mut self)->Option<Option<PathBuf>>{self.extra.editor.take()}
     fn editable(&self)->bool{self.room.as_ref().is_none_or(|(host,_)|*host)}
     fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{
         let mut n=if title{self.title.clone()}else{self.body.clone()};n.name=name.into();n.active=true;
@@ -505,7 +527,8 @@ impl Browser {
             let can_reset=self.room.is_none()&&card.error.is_none()&&(card.settings.starting_cash.is_some()||card.settings.starting_lives.is_some()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
             let mut version=if card.version.is_empty(){"Local mod".to_owned()}else{format!("Version {}",card.version)};
             if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
-            let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)));
+            let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)))
+                .or_else(||(card.created.is_some()&&self.room.is_none()).then(||self.control_button("EditMod","Edit Mod",vec2(560.0,120.0))));
             children.push(self.detail_header(&card_sprite(card),&card.name,accent(card.accent.as_deref()),&version,reset));
             let description=card.error.as_deref().unwrap_or(&card.description);
             if !description.is_empty(){
@@ -777,6 +800,11 @@ impl Browser {
         let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
         if self.editable()&&hit(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn")){
             self.notice=open_folder(&modding::directory(&self.root)).err();self.footer(node);return true;
+        }
+        if self.room.is_none()&&hit(&format!("{BASE}/Playlist/CreateModBtn/CreateModBtn")){self.extra.editor=Some(None);return true;}
+        if self.room.is_none()&&hit(&format!("{DETAILS}/Header/EditMod")){
+            if let Some(path)=self.focus.and_then(|i|self.rows.get(i)).and_then(|c|c.created.clone()){self.extra.editor=Some(Some(path));}
+            return true;
         }
         if self.editable()&&hit(&format!("{BASE}/Playlist/RemoveAllBtn/RemoveAllBtn")){
             // (Reload Mods also re-imports BTD6 Mod Editor mods; they list on the next reload.)

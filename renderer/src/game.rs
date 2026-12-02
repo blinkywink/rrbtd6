@@ -4995,6 +4995,9 @@ pub struct Game {
     /// New objects a carried bloon's pop made, waiting for their MoveWithWind distance draw until
     /// the hit's damage is all dealt (only those still there get one).
     wind_copy_draws: Vec<(u64, Box<crate::data::Wind>)>,
+    /// 58.0 Windlash pushes made by this frame's hits: (bloon id, distance before the push, frame
+    /// stamp). A pop in the same hit spaces its copies from there (see `start_stage1`).
+    wl_pre: Vec<(u64, f32, u64)>,
     /// Bloon.Damage with blockSpawnChildren for this hit (MorphBloon).
     block_children: bool,
     /// A hexed bloon's pop in progress: every child, the first too, unmade (Hex.ModifyDamageResult).
@@ -8322,6 +8325,7 @@ impl Game {
             shared_grid: Vec::new(),
             shared_lists: Vec::new(),
             wind_copy_draws: Vec::new(),
+            wl_pre: Vec::new(),
             block_children: false,
             hex_through: false,
             pop_nested: false,
@@ -14858,7 +14862,10 @@ impl Game {
             }
             return;
         }
-        if st.active && self.bloons[i].wind.is_none() {
+        // (58.0's Process (VERIFIED-DECOMP @0x181372ee0) never turns windActive off: the wind is a
+        // MoveWithWind mutator that ends by itself, and there is no per-frame step of its own.)
+        let wind58 = !env_flag!("RRBTD6_WIND57");
+        if !wind58 && st.active && self.bloons[i].wind.is_none() {
             st.active = false;
             st.interval = 0;
         }
@@ -14870,8 +14877,8 @@ impl Game {
         }
         // The step toward its track point (Path.DistanceToPointInfoBloon: z 180 for a boss, 120
         // for a MOAB, else 20), in 3D, Vector3.Normalize leaving a vector of length 1e-5 or less
-        // at zero (a bloon on its spot doesn't move).
-        {
+        // at zero (a bloon on its spot doesn't move). (57.4 only.)
+        if !wind58 {
             let b = &self.bloons[i];
             let d = &self.defs[b.kind];
             let to = self.tracks[b.path as usize].bloon_pos(b.dist);
@@ -14917,6 +14924,31 @@ impl Game {
             let entering = first.is_some_and(|f| b.dist < f + 10.0);
             b.hp > 0 && b.wind.is_none() && on_map(b.pos, 0.0) && !behind && !entering
         };
+        if (st.spec.moab || !is_moab) && valid && !env_flag!("RRBTD6_WIND57") {
+            // 58.0: WindlashBehavior.AddWindMutator (VERIFIED-DECOMP @0x181372c70, from Attatched
+            // @0x181372df0 and Process @0x181372ee0): windActive, interval 0, then the model's
+            // WindMutator (get_WindMutator @0x1814df470: a WindModel's mutator, id "Wind", with
+            // distanceMin / distanceMax / speedMultiplier), so MoveWithWind pushes and carries it as
+            // any wind does. Windlash's own removal (RemoveMutatorsById of its id) leaves it.
+            st.active = true;
+            st.interval = 0;
+            // HYPOTHESIS P-WLPRE: the hit bloon's push lands after the hit's degrade has placed its
+            // children (recording sky_300 rt 2643, 58.0: a Black pushed 10.61 to 221.12, its second
+            // Pink at 231.725 - 8.6 spacing - its own draw 18.04 = 205.08). RRBTD6_NO_WLPRE.
+            if attach && !env_flag!("RRBTD6_NO_WLPRE") {
+                let stamp = self.sim_elapsed * 4 + self.phase as u64;
+                self.wl_pre.retain(|e| e.2 == stamp);
+                self.wl_pre.push((self.bloons[i].id, self.bloons[i].dist, stamp));
+            }
+            let w = crate::data::Wind { first: false, min: st.spec.min, max: st.spec.max, chance: 1.0, moabs: st.spec.moab,
+                tag_scale: 0.0, tags: Vec::new(), speed_mult: st.spec.speed, constant_speed: 0.0,
+                tag_filter: Vec::new(), tag_inclusive: false };
+            self.scrap_eject(i, &w);
+            if !attach {
+                self.bloons[i].wind_new = false;
+            }
+            return;
+        }
         if (st.spec.moab || !is_moab) && valid {
             st.active = true;
             st.interval = 0;
@@ -21866,7 +21898,9 @@ impl Game {
                     // (Spaced behind the parent as any child, from where the wind left it, then
                     // its own draw: recording heli_250 rt 2412, a carried Pink's three copies at
                     // 596.33 - 6.675 k - their pushes.)
-                    child.dist = (dist - n as f32 * spacing).dmax(0.0);
+                    let stamp = self.sim_elapsed * 4 + self.phase as u64;
+                    let base = self.wl_pre.iter().find(|e| e.0 == parent_id && e.2 == stamp).map_or(dist, |e| e.1);
+                    child.dist = (base - n as f32 * spacing).dmax(0.0);
                     copy_draw = parent_wind_model.clone();
                 }
             }
@@ -25835,6 +25869,14 @@ impl Game {
                 // ToggleFocusStanceModel: with a LongWeapon, Spread fires the others and Focus
                 // only it (HYPOTHESIS P-STANCE: the swap list decodes empty; matched by name).
                 let has_long = attack.weapons.iter().any(|w| w.name == "LongWeapon");
+                // 58.0: ToggleFocusStance.UpdateToggledWeapon (VERIFIED-DECOMP @0x1810d7e20) pauses
+                // all but one of the weapons IsValidWeapon (@0x1810d7a90) passes, those whose name's
+                // second "_" part is in the model's swap list (58.0: MainWeapon, LongWeapon; 57.4's
+                // decoded empty); the others are never paused (recording sky_020: ArcWeapon and
+                // LongWeapon both fire in Spread, 28 throws each). With one swap weapon it always
+                // fires. RRBTD6_STANCE57 restores the 57.4 rule (Spread: all but LongWeapon).
+                let stance58 = !env_flag!("RRBTD6_STANCE57");
+                let swap_n = attack.weapons.iter().filter(|w| w.name == "MainWeapon" || w.name == "LongWeapon").count();
                 let focus = self.towers[t].focus;
                 // FireAlternateWeaponModel ids of the guns that fired this frame.
                 let mut fired_ids: Vec<i32> = Vec::new();
@@ -25856,7 +25898,12 @@ impl Game {
                             }
                         }
                     }
-                    if has_long && (weapon.name == "LongWeapon") != focus {
+                    let swap_skip = if stance58 {
+                        swap_n >= 2 && (weapon.name == "MainWeapon" || weapon.name == "LongWeapon") && (weapon.name == "LongWeapon") != focus
+                    } else {
+                        has_long && (weapon.name == "LongWeapon") != focus
+                    };
+                    if swap_skip {
                         wi += 1;
                         continue;
                     }

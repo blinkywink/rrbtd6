@@ -4,6 +4,7 @@
     (no --source: BTD6's save folders plus <install>/mods_btd6_community, the mods the Mods
     screen's Community tab downloaded by code)
     python -I tools/assets/official_mods.py show <file>
+    python -I tools/assets/official_mods.py catalog <local_extracted>   (the Mod Editor's catalog)
 
 What the game stores (docs/dev/OFFICIAL_MODS.md has the details and where each fact comes from):
 a mod is a ModPackageModel, JSON written by Newtonsoft with C# member names ("manifest", "patches",
@@ -3455,6 +3456,267 @@ def load_order(profile):
     return sorted((i for i, on in enabled.items() if on), key=lambda i: order[i])
 
 
+# ---- the Mod Editor's catalog ---------------------------------------------------------------------
+#
+# RustTD6's own Mod Editor (renderer/src/mod_editor.rs, docs/dev/MOD_EDITOR.md) edits the fields
+# BTD6 58.0's editor shows, read from its view models (decompiled: TowerViewModel's
+# <BuildTowerLevelGroups>b__174_0 / _1 sliders and tags, BuildUpgradeCostSlider, the weapon tab's
+# <BuildTabsIfApplicable>b__184_3 and the ability tab's b__184_0, BloonViewModel's <BuildGroups>
+# lambdas, PowerViewModel's BuildStats / BuildFlags, KnowledgeViewModel's BuildGroups). The catalog
+# names each one's node (guid), the trail to it from its entity (CascadeAuthoring.SlimSegments:
+# member + guid per step), its value, and why the import can't take a change to it (the same
+# checks RuleEngine.resolve makes), so a rule the editor writes imports exactly.
+
+# (field, label key in the ModEditor localization)
+ED_TOWER = [("cost", "PlacementCost"), ("range", "TowerRange"), ("displayScale", "TowerSize")]
+ED_TOWER_FLAGS = [("isGlobalRange", "GlobalRange"), ("blockSelling", "BlockSelling"),
+                  ("ignoreBlockers", "IgnoreBlockers"), ("ignoreStun", "IgnoreStun")]
+ED_UPGRADE = [("cost", "UpgradeCost"), ("xpCost", "XpCost")]
+ED_ATTACK = [("range", "AttackRange")]
+ED_WEAPON = [("rate", "AttackSpeed")]
+ED_PROJECTILE = [("pierce", "ProjectilePierce"), ("maxPierce", "ProjectileMaxPierce"),
+                 ("radius", "ProjectileRadius"), ("scale", "ProjectileSize")]
+ED_DAMAGE = [("damage", "ProjectileDamage")]
+ED_TRAVEL = {"TravelStraitModel": [("speed", "ProjectileSpeed"), ("lifespan", "ProjectileLifespan")],
+             "ArriveAtTargetModel": [("timeToTake", "ProjectileTravelTime")]}
+ED_ABILITY = [("cooldown", "AbilityCooldown"), ("maxActivationsPerRound", "MaxActivationsPerRound"),
+              ("additionalCharges", "AdditionalCharges")]
+ED_BLOON = [("speed", "Speed"), ("maxHealth", "Health"), ("leakDamage", "LeakDamage"), ("danger", "Danger"),
+            ("radius", "Radius")]
+ED_BLOON_FLAGS = [("isImmuneToSlow", "ImmuneToSlow"), ("rotateToFollowPath", "RotateToFollowPath")]
+ED_POWER = [("cost", "Cost")]
+ED_POWER_FLAGS = [("canBeActivatedBetweenRounds", "CanBeActivatedBetweenRounds")]
+ED_KNOWLEDGE = [("monkeyMoneyCost", "MonkeyMoneyCost"), ("investmentRequired", "InvestmentRequired")]
+# The seeds a weapon's Effects offer, by the slot they go in (Seeds' Projectile<T> / Weapon<T> /
+# Emission<T> builders): a projectile's behaviors, a weapon's behaviors, a weapon's emission (retype).
+SEEDS_PROJECTILE = ["homing", "slow", "freeze", "knockback", "pushBack", "bounce", "wind", "pierceRegen", "reHit",
+                    "acidPool", "cleanse", "dot", "cash", "cashOnPop", "extraDamage.moab", "extraDamage.ceramic",
+                    "extraDamage.fortified", "extraDamage.camo", "extraDamage.lead"]
+SEEDS_WEAPON = ["burst", "crit", "spread"]
+SEEDS_EMISSION = ["emission.single", "emission.aimed", "emission.arc", "emission.randomArc", "emission.parallel",
+                  "emission.random"]
+CATALOG_DIR = "mod_editor"  # <local_extracted>/game_model/mod_editor/{catalog.json, towers/<baseId>.json}
+
+
+def _sprite_name(v):
+    """'MonkeyIcons[DartMonkeyIcon]' -> 'DartMonkeyIcon' (an atlas sprite's name)."""
+    if not isinstance(v, str) or not v:
+        return None
+    m = re.match(r"^[^\[]*\[([^\]]+)\]$", v)
+    return m.group(1) if m else (None if re.fullmatch(r"[0-9a-f]{32}", v) else v)
+
+
+class EditorCatalog:
+    """What the Mod Editor lists and edits, from the decoded model."""
+
+    def __init__(self, engine):
+        self.eng, self.model = engine, engine.model
+
+    def guid(self, rec):
+        return self.model.guid_of.get(rec["i"]) if rec else None
+
+    def field(self, rec, name, label, group, segs):
+        """A field entry, or None when the node hasn't it. "x": why the import can't change it."""
+        f = rec["f"] if rec else None
+        if not f or name not in f or self.guid(rec) is None:
+            return None
+        v = f[name]
+        if isinstance(v, bool):
+            kind = "b"
+        elif isinstance(v, int):
+            kind = "i"
+        elif isinstance(v, float):
+            kind = "f"
+        else:
+            return None
+        out = {"k": f"{self.guid(rec)}:{name}", "l": label, "g": group, "t": kind, "v": v, "n": self.guid(rec),
+               "p": name, "s": [list(s) for s in segs]}
+        try:
+            if self.eng.resolve(rec, name, rec.get("type")) is None:
+                out["x"] = "mods may not change this field"
+        except Unsupported as e:
+            out["x"] = str(e).split(": ", 1)[-1]
+        return out
+
+    def fields(self, rec, spec, group, segs):
+        return [x for x in (self.field(rec, n, label, group, segs) for n, label in spec) if x]
+
+    def children(self, rec, member):
+        """(record, its guid) of a list member's model nodes."""
+        out = []
+        for i in self.eng._array(rec, member) or []:
+            r = self.model.objs.get(i) if isinstance(i, int) else None
+            if r is not None:
+                out.append(r)
+        return out
+
+    def has(self, ids, rec_list):
+        found = []
+        for sid in ids:
+            match = SEEDS[sid][1]
+            if match is not _no_match and any(match(self.eng, r, None) for r in rec_list):
+                found.append(sid)
+        return found
+
+    def tower(self, t, upgrades):
+        out = {"name": t["f"].get("_name"), "guid": self.guid(t), "tiers": list(self.eng._tiers(t) or [0, 0, 0]),
+               "paragon": t["f"].get("isParagon") is True}
+        fields = self.fields(t, ED_TOWER, "Stats", []) + self.fields(t, ED_TOWER_FLAGS, "Properties", [])
+        weapons, abilities = [], []
+        for a in self.children(t, "behaviors"):
+            aseg = [("behaviors", self.guid(a))]
+            if self.guid(a) is None:
+                continue
+            if self.eng._is(a, M + "Towers.Behaviors.Abilities.AbilityModel"):
+                n = len(abilities)
+                abilities.append({"name": a["f"].get("displayName") or a["f"].get("_name"), "guid": self.guid(a)})
+                fields += self.fields(a, ED_ABILITY, f"a{n}", aseg)
+                continue
+            if not self.eng._is(a, M + "Towers.Behaviors.Attack.AttackModel"):
+                continue
+            for w in self.children(a, "weapons"):
+                if self.guid(w) is None:
+                    continue
+                n = len(weapons)
+                wseg = aseg + [("weapons", self.guid(w))]
+                group = f"w{n}"
+                fields += self.fields(a, ED_ATTACK, group, aseg) + self.fields(w, ED_WEAPON, group, wseg)
+                p = _resolve(self.model, w["f"].get("projectile"))
+                entry = {"name": w["f"].get("modelName") or w["f"].get("_name"), "guid": self.guid(w),
+                         "attack": self.guid(a), "seg": [list(s) for s in wseg]}
+                if isinstance(p, dict) and "f" in p and self.guid(p):
+                    pseg = wseg + [("projectile", self.guid(p))]
+                    entry["projectile"] = [list(s) for s in pseg]
+                    fields += self.fields(p, ED_PROJECTILE, group, pseg)
+                    behaviors = self.children(p, "behaviors")
+                    for b in behaviors:
+                        if self.guid(b) is None:
+                            continue
+                        bseg = pseg + [("behaviors", self.guid(b))]
+                        if self.eng._is(b, M + "Towers.Projectiles.Behaviors.DamageModel"):
+                            fields += self.fields(b, ED_DAMAGE, group, bseg)
+                        for typ, spec in ED_TRAVEL.items():
+                            if self.eng._exactly(b, M + "Towers.Projectiles.Behaviors." + typ):
+                                fields += self.fields(b, spec, group, bseg)
+                    entry["has"] = self.has(SEEDS_PROJECTILE, behaviors)
+                entry["has"] = entry.get("has", []) + self.has(SEEDS_WEAPON, self.children(w, "behaviors"))
+                em = _resolve(self.model, w["f"].get("emission"))
+                entry["emission"] = em.get("type") if isinstance(em, dict) else None
+                weapons.append(entry)
+        out["fields"], out["weapons"], out["abilities"] = fields, weapons, abilities
+        up = upgrades.get(out["name"])
+        if up is not None:
+            out["upgrade"] = up["name"]
+        return out
+
+    def family_upgrades(self, towers):
+        """Each tier tower's own upgrade: the one it applies that the tier below it on its path
+        doesn't (towers with a single path)."""
+        by_tiers = {tuple(self.eng._tiers(t) or ()): t for t in towers}
+        out, entries = {}, []
+        for tiers, t in sorted(by_tiers.items()):
+            on = [i for i, x in enumerate(tiers) if x]
+            if len(on) != 1:
+                continue
+            p = on[0]
+            below = list(tiers)
+            below[p] -= 1
+            prev = by_tiers.get(tuple(below))
+            mine = set(self._applied(t)) - set(self._applied(prev) if prev else ())
+            if len(mine) != 1:
+                continue
+            name = mine.pop()
+            rec = self.upgrade_named.get(name)
+            if rec is None:
+                continue
+            entry = {"name": name, "guid": self.guid(rec), "path": p, "tier": tiers[p],
+                     "fields": self.fields(rec, ED_UPGRADE, "Upgrade", [])}
+            entries.append(entry)
+            out[t["f"].get("_name")] = entry
+        return out, entries
+
+    def _applied(self, t):
+        v = _resolve(self.model, t["f"].get("appliedUpgrades")) if t else None
+        items = v.get("items") if isinstance(v, dict) else v
+        return [x for x in (items or []) if isinstance(x, str)]
+
+    def build(self):
+        kinds = {k[0]: k for k in KINDS}
+        self.upgrade_named = {u["f"].get("_name"): u for u in self.eng.entities(kinds["Upgrade"])}
+        families = {}
+        for t in self.eng.entities(kinds["Tower"]):
+            base = t["f"].get("baseId")
+            if base and t["f"].get("isSubTower") is not True:
+                families.setdefault(base, []).append(t)
+        index = {"towers": [], "bloons": [], "powers": [], "knowledge": []}
+        files = {}
+        for base, towers in families.items():
+            towers.sort(key=lambda t: (t["f"].get("isParagon") is True, sum(self.eng._tiers(t) or ()),
+                                       self.eng._tiers(t) or []))
+            first = towers[0]
+            upgrades, up_entries = self.family_upgrades(towers)
+            index["towers"].append({"id": base, "guid": self.guid(first), "set": first["f"].get("towerSet"),
+                                    "icon": _sprite_name(first["f"].get("icon")), "count": len(towers)})
+            files[base] = {"id": base, "tiers": [self.tower(t, upgrades) for t in towers], "upgrades": up_entries}
+        for b in self.eng.entities(kinds["Bloon"]):
+            f = b["f"]
+            index["bloons"].append({
+                "id": f.get("id") or f.get("_name"), "baseId": f.get("baseId"), "guid": self.guid(b),
+                "icon": _sprite_name(f.get("icon")),
+                "groups": [g for g, k in (("Moab", "isMoab"), ("Boss", "isBoss"), ("Camo", "isCamo"),
+                                          ("Fortified", "isFortified"), ("Regrow", "isGrow")) if f.get(k) is True],
+                "fields": self.fields(b, ED_BLOON, "Stats", []) + self.fields(b, ED_BLOON_FLAGS, "Properties", [])})
+        for p in self.eng.entities(kinds["Power"]):
+            index["powers"].append({"id": p["f"].get("_name"), "guid": self.guid(p), "icon": _sprite_name(p["f"].get("icon")),
+                                    "fields": self.fields(p, ED_POWER, "Stats", []) + self.fields(p, ED_POWER_FLAGS, "Properties", [])})
+        for k in self.eng.entities(kinds["Knowledge"]):
+            index["knowledge"].append({"id": k["f"].get("_name"), "guid": self.guid(k), "category": k["f"].get("category"),
+                                       "fields": self.fields(k, ED_KNOWLEDGE, "Stats", [])})
+        index["seeds"] = {"projectile": SEEDS_PROJECTILE, "weapon": SEEDS_WEAPON, "emission": SEEDS_EMISSION}
+        return index, files
+
+
+def family_file(base):
+    """A tower family's catalog file name (mod_editor.rs family_file)."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", base) + ".json"
+
+
+def write_catalog(root, out=None, importer=None):
+    """<root>/game_model/mod_editor/: catalog.json (the index: towers, bloons, powers, knowledge,
+    stamped with the data key) and towers/<baseId>.json (each family's tiers, fields, weapons,
+    upgrades). Unchanged data: nothing is rewritten."""
+    out = out or os.path.join(root, "game_model", CATALOG_DIR)
+    key = data_key(root)
+    try:
+        with open(os.path.join(out, "catalog.json"), encoding="utf-8") as f:
+            if json.load(f).get("key") == key:
+                return out
+    except (OSError, ValueError, AttributeError):
+        pass
+    imp = importer or Importer(root, os.path.join(root, ".unused_mods"))
+    model = imp.model()
+    eng = RuleEngine(model, imp.chains, imp.field_info, imp.setters, imp.getters, imp.stored)
+    index, files = EditorCatalog(eng).build()
+    index["key"] = key
+    write_catalog_files(out, index, files)
+    return out
+
+
+def write_catalog_files(out, index, files, indent=None):
+    """The catalog's files, replacing the folder whole (a reader never sees half of one)."""
+    tmp = out + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.join(tmp, "towers"))
+    seps = None if indent else (",", ":")
+    for base, data in files.items():
+        with open(os.path.join(tmp, "towers", family_file(base)), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, separators=seps, indent=indent)
+    with open(os.path.join(tmp, "catalog.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(index, f, separators=seps, indent=indent)
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+
+
 # ---- compile and diff ----------------------------------------------------------------------------
 
 def diff(base, new, path=""):
@@ -3525,6 +3787,22 @@ def content_edits(sets):
     return out
 
 
+CHANGES = 200  # changes listed per import in the report (before / after)
+
+
+def pointer(obj, path):
+    """The value at a JSON pointer of `obj` (None when it isn't there)."""
+    for part in path.split("/")[1:]:
+        part = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(obj, dict):
+            obj = obj.get(part)
+        elif isinstance(obj, list) and part.isdigit() and int(part) < len(obj):
+            obj = obj[int(part)]
+        else:
+            return None
+    return obj
+
+
 def build_json(root, decoded, name):
     """build_game_data.py on a decoded set -> the compiled game data (dict)."""
     with open(os.path.join(root, "game_model", "sim_model.bytes"), "rb") as f:
@@ -3573,6 +3851,16 @@ def community_sources(root):
     return [d] if os.path.isdir(d) else []
 
 
+CREATED = "mods_btd6_created"
+
+
+def created_sources(root):
+    """The mods made in RustTD6's own Mod Editor (renderer/src/mod_editor.rs):
+    <install>/mods_btd6_created/<id>.json, each a plain ModPackageModel, imported like a draft."""
+    d = os.path.join(os.path.dirname(os.path.abspath(root)), CREATED)
+    return [d] if os.path.isdir(d) else []
+
+
 def source_files(sources):
     for s in sources:
         if os.path.isfile(s):
@@ -3589,6 +3877,8 @@ class Importer:
         """profile: the BTD6 Profile.Save whose Mod Manager order makes the combined mod (None: none)."""
         self.root, self.mods, self.build, self.profile = root, mods_dir, build, profile
         self._model = self._base = None
+        self.last_changes = None  # the last conversion's [path, before, after] (report "changes")
+        self._changes_before = {}  # (source, sha256, data) -> the last report's changes
 
     def model(self):
         if self._model is None:
@@ -3675,6 +3965,8 @@ class Importer:
         m = manifest_for(head, sets)
         if len(json.dumps(m, indent=1).encode()) > MAX_MANIFEST:
             return None, ["too many changes for one RustTD6 mod (64 KiB)"]
+        # What it changes, before and after (the Mod Editor's summary, mod_editor.rs).
+        self.last_changes = [[p, pointer(self._base, p), v] for p, v in sets[:CHANGES]]
         return m, None
 
     def _emit(self, mid, stamp, name, convert, report, before):
@@ -3684,7 +3976,11 @@ class Importer:
         try:
             with open(os.path.join(folder, MARKER), encoding="utf-8") as f:
                 if json.load(f) == stamp:
-                    report["imported"].append({"id": mid, "source": source, "unchanged": True})
+                    entry = {"id": mid, "source": source, "unchanged": True}
+                    changes = self._changes_before.get((source, stamp["sha256"], stamp["data"]))
+                    if changes is not None:
+                        entry.update(sha256=stamp["sha256"], data=stamp["data"], changes=changes)
+                    report["imported"].append(entry)
                     return
         except (OSError, ValueError):
             pass
@@ -3692,6 +3988,7 @@ class Importer:
             report["skipped"].append({"source": source, "name": name, "why": [f"mods/{mid} exists and isn't an imported BTD6 mod"]})
             return
         known = before.get((source, stamp["sha256"], stamp["data"]))
+        self.last_changes = None
         m, why = (None, known["why"]) if known else convert()
         if m is None:
             if os.path.exists(os.path.join(folder, MARKER)):
@@ -3705,7 +4002,10 @@ class Importer:
             json.dump(m, f, indent=1)
         with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
             json.dump(stamp, f)
-        report["imported"].append({"id": mid, "source": source, "edits": len(m["content"])})
+        entry = {"id": mid, "source": source, "edits": len(m["content"])}
+        if self.last_changes is not None:
+            entry.update(sha256=stamp["sha256"], data=stamp["data"], changes=self.last_changes)
+        report["imported"].append(entry)
 
     def run(self, sources):
         os.makedirs(self.mods, exist_ok=True)
@@ -3714,7 +4014,10 @@ class Importer:
         # Packages left out last time, unchanged since (same file, same data): not converted again.
         try:
             with open(os.path.join(self.mods, REPORT), encoding="utf-8") as f:
-                before = {(s.get("source"), s.get("sha256"), s.get("data")): s for s in json.load(f).get("skipped", [])}
+                last = json.load(f)
+            before = {(s.get("source"), s.get("sha256"), s.get("data")): s for s in last.get("skipped", [])}
+            self._changes_before = {(s.get("source"), s.get("sha256"), s.get("data")): s["changes"]
+                                    for s in last.get("imported", []) if isinstance(s.get("changes"), list)}
         except (OSError, ValueError, AttributeError):
             before = {}
         for path in source_files(sources):
@@ -3780,12 +4083,16 @@ def main():
         print("operations:", sum(1 for _ in operations(pkg)), "modifier bundles:", len(pkg.get("modifiers") or []))
         print("\n".join(check(pkg)) or "importable (if its guids match this game data)")
         return
+    if len(sys.argv) >= 3 and sys.argv[1] == "catalog":
+        print(write_catalog(sys.argv[2]))
+        return
     if len(sys.argv) < 3 or sys.argv[1] != "import":
         raise SystemExit(__doc__)
     root = sys.argv[2]
     args = sys.argv[3:]
     mods = args[args.index("--mods") + 1] if "--mods" in args else os.path.join(os.path.dirname(os.path.abspath(root)), "mods")
-    sources = [args[i + 1] for i, a in enumerate(args) if a == "--source"] or (default_sources() + community_sources(root))
+    sources = [args[i + 1] for i, a in enumerate(args) if a == "--source"] or (
+        default_sources() + community_sources(root) + created_sources(root))
     if not os.path.exists(os.path.join(root, "game_model", "sim_guids.bytes")):
         raise SystemExit("No game_model/sim_guids.bytes: the game data is older than BTD6 58.0 (rerun setup)")
     report = Importer(root, mods, profile=default_profile()).run(sources)

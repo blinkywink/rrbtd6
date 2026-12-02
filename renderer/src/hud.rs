@@ -184,6 +184,8 @@ pub struct Hud {
     pub(crate) coop_mods_choice: Option<crate::coop_mods_popup::Choice>,
     /// The co-op host's Custom match editor (challenge_editor.rs), and the towers it lists.
     pub(crate) challenge_editor: crate::challenge_editor::ChallengeEditor,
+    /// RustTD6's Mod Editor (mod_editor.rs), opened from the Mods page.
+    pub(crate) mod_editor: crate::mod_editor::ModEditor,
     pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
     pub(crate) challenge_done: Option<(rrbtd6_coop::Challenge, Vec<String>)>,
     /// The Powers page's Insta Monkeys tab (insta_collection.rs).
@@ -466,6 +468,7 @@ impl Hud {
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
             challenge_editor: crate::challenge_editor::ChallengeEditor::load(root, menus.loc.clone()),
+            mod_editor: crate::mod_editor::ModEditor::load(root, menus.loc.clone()),
             challenge_done: None,
             insta_collection: Default::default(),
             challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),

@@ -1,0 +1,1745 @@
+//! RustTD6's Mod Editor, built from BTD6 58.0's own Creator Hub screens (docs/dev/MOD_EDITOR.md):
+//! the mod's page (ModPackageView: name, description, what it edits, Edit Mod, Save, Delete), the
+//! editor's frame (GameEditorEntityView: Home, Mod List, the title, Reset, Save), the entity
+//! browser (ComponentGameView: Monkeys / Bloons / Monkey Knowledge / Powers, their filters and a
+//! search), the entity view (ComponentTowerView: the portrait and upgrade paths, the Stats
+//! sliders, the Properties tags, a tab per weapon / ability with its parameters and the
+//! ready-made Effects), the value editor (ParameterEditorPanel: Mod OP Set / Add / Mul, Link type
+//! Cascade All / Direct / Isolate, the original value and the result) and the side panel
+//! (ModEditorSidePanel: this mod's changes, and what the importer made of them).
+//!
+//! Changes are BTD6's rules and patches (mod_package.rs); Save writes the package to
+//! <install>/mods_btd6_created/<id>.json and runs the import (official_mods.py), so the mod lists,
+//! switches on and travels to co-op like any other. Not in this phase: custom models, painting
+//! models, the Icon Studio, new towers / round sets, Logic rules.
+use crate::mod_package::{self as pkg, Amount, Catalog, Change, Draft, Entity, Family, Field, Kind, Op, Reach, Target, Tier};
+use crate::uitree::{draw_tree, Ctx, Node, R};
+use macroquad::prelude::*;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const MP: &str = "ModPackageView/Panel";
+const TOP: &str = "GameEditorEntityView/BG/TopInfo";
+const COMP: &str = "GameEditorEntityView/BG/ComponentView";
+const CRUMBS: &str = "GameEditorEntityView/BG/ScrollBreadcrumbs";
+const SIDE: &str = "GameEditorEntityView/BG/SidePanelRoot/ModEditorSidePanel";
+const SIDE_LIST: &str = "GameEditorEntityView/BG/SidePanelRoot/ModEditorSidePanel/ScrollRect/Viewport/ModListContent";
+const PARAM: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel";
+const PV: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel/Panel/Editor/ParameterEditor";
+const PT: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel/Panel/Editor/ParameterEditorToggle";
+const RAIL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/RailScroll/Mask/Layout";
+const GSCROLL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect";
+const GLIST: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect/Viewport/ContentLayout";
+const TV: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container";
+const LEFT: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container/ModDisplay/Mask/GameAssetContent";
+const EDITS: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container/ScrollRect/Mask/EditsContainer";
+const STATUS: &str = "Status";
+/// A mod or entity without its own icon: the Mods page's (mod_browser.rs).
+const MOD_ICON: &str = "MainMenuUiAtlas/EditChallengeIcon";
+
+/// The entity browser's rail: node, title, kind.
+const RAILS: [(&str, &str, Rail); 4] = [("RailMonkeyBtn", "Monkeys", Rail::Monkeys), ("RailBloonBtn", "Bloons", Rail::Bloons),
+    ("RailKnowledgeBtn", "Monkey Knowledge", Rail::Knowledge), ("RailPowerBtn", "Powers", Rail::Powers)];
+/// Tower sets (TowerSet flags) and Monkey Knowledge categories, as the browser's filters.
+const TOWER_SETS: [(&str, i64); 5] = [("Primary", 1), ("Military", 2), ("Magic", 4), ("Support", 8), ("Heroes", 16)];
+const KNOWLEDGE_SETS: [&str; 6] = ["Primary", "Military", "Magic", "Support", "Heroes", "Powers"];
+/// A seed's ModEditor label key (EffectLabels.ForSeed's names in the 58.0 localization).
+const SEED_LABELS: [(&str, &str); 28] = [
+    ("homing", "Homing"), ("slow", "SlowDown"), ("freeze", "Freeze"), ("knockback", "Knockback"), ("pushBack", "PushBack"),
+    ("bounce", "BounceBetweenBloons"), ("wind", "BlowBack"), ("pierceRegen", "PierceRegen"), ("reHit", "HitBloonsAgain"),
+    ("acidPool", "Acid Pool"), ("cleanse", "Cleanse"), ("dot", "DamageOverTime"), ("cash", "CashOnHit"), ("cashOnPop", "CashOnPop"),
+    ("extraDamage.moab", "ExtraDamageVsMOABs"), ("extraDamage.ceramic", "ExtraDamageVsCeramics"),
+    ("extraDamage.fortified", "ExtraDamageVsFortified"), ("extraDamage.camo", "ExtraDamageVsCamo"), ("extraDamage.lead", "ExtraDamageVsLead"),
+    ("burst", "BurstFire"), ("crit", "Critical Hits"), ("spread", "RandomSpread"),
+    ("emission.single", "SingleShot"), ("emission.aimed", "AimedShot"), ("emission.arc", "Arc"), ("emission.randomArc", "RandomArc"),
+    ("emission.parallel", "Parallel"), ("emission.random", "Random Emission"),
+];
+/// A decoded emission type and the seed that builds it (what the weapon's emission is now).
+const EMISSION_TYPES: [(&str, &str); 6] = [("SingleEmissionModel", "emission.single"), ("SingleEmmisionTowardsTargetModel", "emission.aimed"),
+    ("ArcEmissionModel", "emission.arc"), ("RandomArcEmissionModel", "emission.randomArc"), ("ParallelEmissionModel", "emission.parallel"),
+    ("RandomEmissionModel", "emission.random")];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rail { Monkeys, Bloons, Knowledge, Powers }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View { Manifest, Browse, Entity }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Focus { Name, Description, Search, Value }
+
+/// What closing the editor did.
+pub enum Closed {
+    /// Closed (saved, deleted or left as it was).
+    Done,
+}
+
+/// An entity open in the entity view.
+#[derive(Clone)]
+enum Sel {
+    Tower { family: Family, tier: usize },
+    Simple { kind: Kind, entity: Entity },
+}
+
+/// A tile in the browser.
+#[derive(Clone)]
+struct Tile { kind: Kind, id: String, name: String, icon: Option<String>, section: String, modded: bool }
+
+/// The value editor open on one field.
+#[derive(Clone)]
+struct ParamEdit { field: Field, target: Target, op: Op, reach: Reach, text: String }
+
+pub struct ModEditor {
+    root: PathBuf,
+    loc: HashMap<String, String>,
+    node: Option<Node>,
+    open: bool,
+    view: View,
+    // templates cut out of the prefabs
+    game_view: Option<Node>,
+    tower_view: Option<Node>,
+    t_section: Option<Node>,
+    t_tile: Option<Node>,
+    t_filter: Option<Node>,
+    t_slider: Option<Node>,
+    t_params: Option<Node>,
+    t_tags: Option<Node>,
+    t_tag: Option<Node>,
+    t_tabs: Option<Node>,
+    t_tab: Option<Node>,
+    t_header: Option<Node>,
+    t_upgrade: Option<Node>,
+    t_hero: Option<Node>,
+    t_item: Option<Node>,
+    t_row: Option<Node>,
+    // data
+    catalog: Option<Catalog>,
+    catalog_job: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
+    families: HashMap<String, Family>,
+    upgrade_icons: HashMap<String, String>,
+    icons_registered: bool,
+    draft: Draft,
+    saved: Option<PathBuf>,
+    dirty: bool,
+    // browser
+    rail: Rail,
+    filter: usize,
+    search: String,
+    tiles: Vec<Tile>,
+    // entity view
+    sel: Option<Sel>,
+    tab: usize,
+    param: Option<ParamEdit>,
+    reach: Reach,
+    side: bool,
+    focus: Option<Focus>,
+    scroll: [f32; 4],
+    status: String,
+    summary: Option<pkg::Summary>,
+    imports_at_save: Option<u64>,
+    confirm_delete: bool,
+    /// Leaving with unsaved changes was asked once (a second time leaves).
+    confirm_leave: bool,
+    /// Tiles per row in the browser's grids (from the last frame's width).
+    grid_cols: usize,
+    rebuild: bool,
+    /// RRBTD6_MOD_EDITOR's screen, until the catalog is in (autotest screenshots).
+    autotest: Option<String>,
+}
+
+fn place(n: &mut Node, anchor: Vec2, pivot: Vec2, pos: Vec2, size: Vec2) {
+    n.rt.amin = anchor;
+    n.rt.amax = anchor;
+    n.rt.pivot = pivot;
+    n.rt.pos = pos;
+    n.rt.size = size;
+}
+fn take_child(n: &mut Node, path: &str, name: &str) -> Option<Node> {
+    let p = n.find_mut(path)?;
+    let at = p.children.iter().position(|c| c.name == name)?;
+    Some(p.children.remove(at))
+}
+fn text_of(n: &mut Node, path: &str, s: &str) {
+    n.set_text(path, s);
+}
+/// A plain text node (the status line).
+fn text_node(name: &str, size: f32) -> Node {
+    Node::from_json(&serde_json::json!({"name": name, "active": true, "comps": [{"type": "TextMeshProUGUI", "enabled": true, "text": "",
+        "m_fontSize": size, "m_fontSizeBase": size, "m_HorizontalAlignment": 2, "m_VerticalAlignment": 512, "color": [1, 1, 1, 1]}]}))
+}
+
+impl ModEditor {
+    pub fn load(root: &Path, loc: HashMap<String, String>) -> Self {
+        let prefab = |name: &str| Node::load(&root.join(format!("ui/prefabs/{name}.json")));
+        let mut node = None;
+        let (mut game_view, mut tower_view) = (prefab("ComponentGameView"), prefab("ComponentTowerView"));
+        let (mut t_section, mut t_tile, mut t_filter, mut t_slider, mut t_params, mut t_tags, mut t_tag, mut t_tabs, mut t_tab) =
+            (None, None, None, None, None, None, None, None, None);
+        let (mut t_upgrade, mut t_hero, mut t_item, mut t_row) = (None, None, None, None);
+        let t_header = prefab("ModEditorSectionHeader");
+        if let (Some(mut mp), Some(mut fr)) = (prefab("ModPackageView"), prefab("GameEditorEntityView")) {
+            // The mod's page: a draft's (no sharing, versions, accolades or online parts).
+            for p in ["Background/TopInfo/ReportButton", "Content/AccoladeDisplayButtons", "Content/VersionHistoryBtn", "Content/SubmissionStates",
+                      "Content/CreateModeStuff", "Content/PlayModeStuff", "Content/SecondaryActionsLeft/DuplicateBtn", "Content/SecondaryActionsRight",
+                      "Content/ModImage/Permissions", "Content/ModImage/DownloadsGroup", "Content/ModImage/Thumbnail/EditThumbnail",
+                      "Content/ButtonGroup/RemoveBtn", "Background/TopInfo/PanelBg/ContentPreviewSection"] {
+                mp.set_active(&format!("Panel/{p}"), false);
+            }
+            mp.set_active("Panel/Content/ButtonGroup/EditBtn", true);
+            mp.set_active("ModReportConfirmPopup", false);
+            // (A page over the Mods page: its dark backdrop.)
+            mp.set_active("BrowserBackdrop", true);
+            t_item = mp.find_mut("Panel/Content/ModContent/ModContentPreview/ContentLayout").and_then(|c| std::mem::take(&mut c.children).into_iter().next());
+            // The frame: Home, Mod List, the title, Reset, Save (no Play / Sandbox here).
+            for p in ["PlayButton", "SandboxButton", "LoadingButton", "ExtraButtons", "TitleBanner/EditNameBtn", "TitleBanner/InfoBtn", "ModListBtn/WarningPip"] {
+                fr.set_active(&format!("BG/TopInfo/{p}"), false);
+            }
+            if let Some(c) = fr.find_mut("BG/ComponentView") {
+                c.children.clear();
+            }
+            fr.set_active("BG/SidePanelRoot/ModEditorSidePanel", false);
+            fr.set_active("BG/ParameterEditRoot/ParameterEditorPanel", false);
+            fr.set_active("BG/OverlayRoot/ParameterModListPanel", false);
+            fr.set_active("BG/PopupViewRoot", false);
+            fr.set_active("BG/OverlayDismissBackdrop", false);
+            t_row = fr.find_mut("BG/SidePanelRoot/ModEditorSidePanel/ScrollRect/Viewport/ModListContent").and_then(|c| std::mem::take(&mut c.children).into_iter().next());
+            // The page's way back (the game's is the foreground's back button, under this screen):
+            // the editor's back arrow, top left.
+            if let Some(mut back) = fr.find("BG/ScrollBreadcrumbs/BackButton").cloned() {
+                back.name = "CloseBtn".into();
+                back.active = true;
+                place(&mut back, vec2(0.0, 1.0), vec2(0.5, 0.5), vec2(20.0, -20.0), vec2(180.0, 180.0));
+                if let Some(bg) = mp.find_mut("Panel/Background") {
+                    bg.children.push(back);
+                }
+            }
+            if let Some(b) = fr.find_mut("BG/ScrollBreadcrumbs/Mask/Content") {
+                b.children.truncate(1);
+            }
+            let mut status = text_node(STATUS, 54.0);
+            place(&mut status, vec2(0.5, 0.0), vec2(0.5, 0.0), vec2(0.0, 18.0), vec2(3600.0, 90.0));
+            let mut root_node = Node::from_json(&serde_json::json!({"name": "ModEditorRoot", "active": true}));
+            mp.name = "ModPackageView".into();
+            fr.name = "GameEditorEntityView".into();
+            root_node.children = vec![mp, fr, status];
+            node = Some(root_node);
+        }
+        if let Some(g) = game_view.as_mut() {
+            for p in ["RailRoundBtn", "RailQuestBtn", "RailAdvancedBtn"] {
+                g.set_active(&format!("Panel/Layout/RailScroll/Mask/Layout/{p}"), false);
+            }
+            g.set_active("Panel/LoadingWheel", false);
+            t_filter = take_child(g, "Panel/Layout/Content/ScrollRect/ContentFilters", "ModSelectionFilterTemplate");
+            if let Some(f) = g.find_mut("Panel/Layout/Content/ScrollRect/ContentFilters") {
+                f.children.clear();
+            }
+            t_section = take_child(g, "Panel/Layout/Content/ScrollRect/Viewport/ContentLayout", "ComponentSectionTemplate");
+            if let Some(s) = t_section.as_mut() {
+                t_tile = take_child(s, "ComponentGrid", "ComponentBtnTemplate");
+                if let Some(grid) = s.find_mut("ComponentGrid") {
+                    grid.children.clear();
+                }
+            }
+        }
+        if let Some(t) = tower_view.as_mut() {
+            let left = "ModEditor/Container/ModDisplay/Mask/GameAssetContent";
+            let edits = "ModEditor/Container/ScrollRect/Mask/EditsContainer";
+            t.set_active(&format!("{left}/GameAssetDisplay/RenameButton"), false);
+            // (Both columns start under the breadcrumb bar shown over their tops.)
+            for p in [left, edits] {
+                if let Some(crate::uitree::Layout::Line { pad, .. }) = t.find_mut(p).and_then(|n| n.layout.as_mut()) {
+                    pad[2] += 90.0;
+                }
+            }
+            t.set_active(&format!("{left}/SideItems"), false);
+            t_upgrade = t.find_mut(&format!("{left}/PathSelection/TopPath")).and_then(|p| {
+                let at = p.children.iter().position(|c| c.name == "ModEditorUpgrade")?;
+                Some(p.children.remove(at))
+            });
+            for path in ["TopPath", "MiddlePath", "BottomPath"] {
+                if let Some(p) = t.find_mut(&format!("{left}/PathSelection/{path}")) {
+                    p.children.retain(|c| c.name != "ModEditorUpgrade");
+                }
+            }
+            t_hero = take_child(t, &format!("{left}/HeroLevels"), "ModEditorHeroUpgrade");
+            if let Some(e) = t.find_mut(edits) {
+                let mut kids = std::mem::take(&mut e.children).into_iter();
+                t_params = kids.next();
+                t_tags = kids.next();
+                t_tabs = kids.next();
+            }
+            if let Some(p) = t_params.as_mut() {
+                t_slider = p.children.drain(..).next();
+            }
+            if let Some(tg) = t_tags.as_mut() {
+                t_tag = tg.children.iter().position(|c| c.name == "ModEditorTag").map(|i| tg.children.remove(i));
+            }
+            if let Some(tb) = t_tabs.as_mut() {
+                if let Some(tabs) = tb.find_mut("Tabs") {
+                    t_tab = tabs.children.drain(..).next();
+                }
+                if let Some(main) = tb.find_mut("MainSectionContent") {
+                    main.children.retain(|c| c.name == "ModEditorSectionHeader");
+                }
+            }
+        }
+        let mut upgrade_icons = HashMap::new();
+        for e in std::fs::read_dir(root.join("ui/upgrades")).into_iter().flatten().flatten() {
+            let f = e.file_name().to_string_lossy().to_string();
+            if let Some(stem) = f.strip_suffix(".png") {
+                upgrade_icons.insert(crate::ui::icon_key(stem), stem.to_string());
+            }
+        }
+        Self {
+            root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, t_section, t_tile, t_filter, t_slider,
+            t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, catalog: None, catalog_job: None,
+            families: HashMap::new(), upgrade_icons, icons_registered: false, draft: Draft::default(), saved: None, dirty: false,
+            rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, param: None, reach: Reach::CascadeAll,
+            side: false, focus: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
+        }
+    }
+
+    pub fn available(&self) -> bool {
+        self.node.is_some() && self.game_view.is_some() && self.tower_view.is_some()
+    }
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Opens on a new mod (None) or one made in the editor (its file).
+    pub fn open(&mut self, path: Option<&Path>) {
+        self.draft = path.and_then(Draft::load).unwrap_or_else(|| Draft::new(&self.text("NewMod", "New Mod")));
+        self.saved = path.map(Path::to_path_buf);
+        self.dirty = path.is_none();
+        self.open = true;
+        self.view = View::Manifest;
+        self.sel = None;
+        self.param = None;
+        self.side = false;
+        self.focus = None;
+        self.search.clear();
+        self.scroll = [0.0; 4];
+        self.confirm_delete = false;
+        self.confirm_leave = false;
+        self.status.clear();
+        self.summary = self.saved.as_ref().and_then(|p| pkg::summary(&crate::modding::directory(&self.root), p));
+        self.imports_at_save = None;
+        self.rebuild = true;
+        self.catalog_job = Some(crate::official_mods::catalog_in_background(&self.root));
+        // Autotest: RRBTD6_MOD_EDITOR=browse|tower|param|summary opens there (screenshots).
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            if let Ok(v) = std::env::var("RRBTD6_MOD_EDITOR") {
+                self.autotest = Some(v);
+            }
+        }
+    }
+
+    fn text(&self, key: &str, fallback: &str) -> String {
+        self.loc.get(key).cloned().unwrap_or_else(|| fallback.to_owned())
+    }
+    /// A label key's text: the localization, else the key spaced out.
+    fn label(&self, key: &str) -> String {
+        self.loc.get(key).cloned().unwrap_or_else(|| if key.contains(' ') { key.to_owned() } else { crate::spaced(key) })
+    }
+    fn name_of(&self, id: &str) -> String {
+        self.loc.get(id).cloned().unwrap_or_else(|| crate::spaced(id))
+    }
+    fn seed_label(&self, seed: &str) -> String {
+        SEED_LABELS.iter().find(|(s, _)| *s == seed).map_or_else(|| crate::spaced(seed), |(_, k)| self.label(k))
+    }
+    fn family(&mut self, base: &str) -> Option<Family> {
+        if !self.families.contains_key(base) {
+            let f = Family::load(&pkg::catalog_dir(&self.root), base)?;
+            self.families.insert(base.to_owned(), f);
+        }
+        self.families.get(base).cloned()
+    }
+    /// A tower tier's name as the editor shows it: "Dart Monkey 2-0-0", a hero's level.
+    fn tier_title(&self, family: &Family, t: &Tier) -> String {
+        let name = self.name_of(&family.id);
+        let [a, b, c] = t.tiers3();
+        if t.paragon {
+            return format!("{name} {}", self.text("Paragon", "Paragon"));
+        }
+        if self.is_hero(family) {
+            return format!("{name} {} {a}", self.text("Level", "Level"));
+        }
+        format!("{name} {a}-{b}-{c}")
+    }
+    fn is_hero(&self, family: &Family) -> bool {
+        self.catalog.as_ref().and_then(|c| c.towers.iter().find(|t| t.id == family.id)).and_then(|t| t.set) == Some(16)
+    }
+
+    // ---- the browser's tiles ----------------------------------------------------------------------
+    fn filters(&self) -> Vec<String> {
+        let mut out = vec!["All".to_owned()];
+        match self.rail {
+            Rail::Monkeys => out.extend(TOWER_SETS.iter().map(|(n, _)| n.to_string())),
+            Rail::Bloons => out.extend(["Bloons", "MOABs", "Bosses"].map(String::from)),
+            Rail::Knowledge => out.extend(KNOWLEDGE_SETS.map(String::from)),
+            Rail::Powers => {}
+        }
+        out
+    }
+    fn make_tiles(&self) -> Vec<Tile> {
+        let Some(c) = &self.catalog else { return Vec::new() };
+        let edited = self.draft.edited();
+        let modded = |kind: Kind, base: &str| edited.iter().any(|(k, b, _)| *k == kind && b == base);
+        let filter = self.filters().get(self.filter).cloned().unwrap_or_default();
+        let q = self.search.to_lowercase();
+        let mut out: Vec<Tile> = match self.rail {
+            Rail::Monkeys => c.towers.iter().filter_map(|t| {
+                let (section, _) = TOWER_SETS.iter().find(|(_, s)| Some(*s) == t.set)?;
+                Some(Tile { kind: Kind::Tower, id: t.id.clone(), name: self.name_of(&t.id), icon: t.icon.clone().or_else(|| Some(format!("{}Icon", t.id))), section: section.to_string(), modded: modded(Kind::Tower, &t.id) })
+            }).collect(),
+            Rail::Bloons => c.bloons.iter().map(|b| {
+                let section = if b.groups.iter().any(|g| g == "Boss") { "Bosses" } else if b.groups.iter().any(|g| g == "Moab") { "MOABs" } else { "Bloons" };
+                let base = b.base_id.clone().unwrap_or_else(|| b.id.clone());
+                Tile { kind: Kind::Bloon, id: b.id.clone(), name: self.name_of(&b.id), icon: b.icon.clone(), section: section.into(), modded: modded(Kind::Bloon, &base) || modded(Kind::Bloon, &b.id) }
+            }).collect(),
+            Rail::Knowledge => c.knowledge.iter().map(|k| {
+                let section = KNOWLEDGE_SETS.get(k.category.unwrap_or(0) as usize).copied().unwrap_or("Primary");
+                Tile { kind: Kind::Knowledge, id: k.id.clone(), name: self.name_of(&k.id), icon: k.icon.clone(), section: section.into(), modded: modded(Kind::Knowledge, &k.id) }
+            }).collect(),
+            Rail::Powers => c.powers.iter().map(|p| Tile { kind: Kind::Power, id: p.id.clone(), name: self.name_of(&p.id), icon: p.icon.clone(), section: "Powers".into(), modded: modded(Kind::Power, &p.id) }).collect(),
+        };
+        out.retain(|t| (filter == "All" || t.section == filter) && (q.is_empty() || t.name.to_lowercase().contains(&q) || t.id.to_lowercase().contains(&q)));
+        out
+    }
+
+    // ---- building the tree ------------------------------------------------------------------------
+    fn bind(&mut self) {
+        let Some(mut n) = self.node.take() else { return };
+        n.set_active("ModPackageView", self.view == View::Manifest);
+        n.set_active("GameEditorEntityView", self.view != View::Manifest);
+        text_of(&mut n, STATUS, &self.status.clone());
+        if self.view == View::Manifest {
+            self.bind_manifest(&mut n);
+        } else {
+            self.bind_frame(&mut n);
+            if self.rebuild {
+                if let Some(c) = n.find_mut(COMP) {
+                    c.children.clear();
+                    let view = if self.view == View::Browse { self.game_view.clone() } else { self.tower_view.clone() };
+                    c.children.extend(view);
+                }
+                match self.view {
+                    View::Browse => self.bind_browser(&mut n),
+                    View::Entity => self.bind_entity(&mut n),
+                    View::Manifest => {}
+                }
+            }
+            self.bind_param(&mut n);
+            self.bind_side(&mut n);
+        }
+        self.rebuild = false;
+        self.node = Some(n);
+    }
+
+    fn bind_manifest(&mut self, n: &mut Node) {
+        let caret = |on: bool| if on && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+        let name = format!("{}{}", self.draft.name, caret(self.focus == Some(Focus::Name)));
+        text_of(n, &format!("{MP}/Background/TopInfo/ModNameInput/Text Area/Text"), &name);
+        let desc = if self.draft.description.is_empty() && self.focus != Some(Focus::Description) {
+            "Click to describe what your mod does.".to_owned()
+        } else {
+            format!("{}{}", self.draft.description, caret(self.focus == Some(Focus::Description)))
+        };
+        text_of(n, &format!("{MP}/Content/DescriptionColumn/ModDescription/DescriptionInput/Text Area/Text"), &desc);
+        text_of(n, &format!("{MP}/Content/DescriptionColumn/DescriptionTitle"), &self.text("Description", "Description"));
+        text_of(n, &format!("{MP}/Content/ModContent/ContentTitle"), &self.text("Changes", "Changes"));
+        n.set_active(&format!("{MP}/Content/DescriptionColumn/ModDescription/EditDescriptionIcon"), self.focus != Some(Focus::Description));
+        n.set_active(&format!("{MP}/Content/DescriptionColumn/ModDescription/DoneDescriptionIcon"), self.focus == Some(Focus::Description));
+        text_of(n, &format!("{MP}/Content/ButtonGroup/EditBtn/Text"), &self.text("EditMod", "Edit Mod"));
+        text_of(n, &format!("{MP}/Content/ButtonGroup/PreviewContentBtn/Text"), &self.text("Save", "Save"));
+        n.set_sprite(&format!("{MP}/Content/ButtonGroup/PreviewContentBtn/Image"), Some("GreenBtnLong"));
+        n.set_sprite(&format!("{MP}/Content/ButtonGroup/EditBtn/Image"), Some("BlueBtnLong"));
+        n.set_sprite(&format!("{MP}/Content/ModImage/Thumbnail/Icon"), Some(MOD_ICON));
+        if self.rebuild {
+            let edited = self.draft.edited();
+            let items: Vec<Node> = edited.iter().enumerate().filter_map(|(i, (kind, base, name))| {
+                let mut it = self.t_item.clone()?;
+                it.name = format!("I{i}");
+                it.active = true;
+                let (title, icon) = self.entity_face(*kind, base, name);
+                it.set_text("ItemLbl", &title);
+                it.set_sprite("Icon", Some(icon.as_deref().unwrap_or(MOD_ICON)));
+                Some(it)
+            }).collect();
+            if let Some(c) = n.find_mut(&format!("{MP}/Content/ModContent/ModContentPreview/ContentLayout")) {
+                c.children = items;
+            }
+        }
+        text_of(n, &format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn/Txt"), "Delete");
+    }
+
+    /// An edited entity's title and icon.
+    fn entity_face(&self, kind: Kind, base: &str, name: &str) -> (String, Option<String>) {
+        let c = self.catalog.as_ref();
+        match kind {
+            Kind::Tower => {
+                let icon = c.and_then(|c| c.towers.iter().find(|t| t.id == base)).and_then(|t| t.icon.clone()).or_else(|| Some(format!("{base}Icon")));
+                let tiers = pkg::tiers_of_name(name);
+                let title = if name == base { self.name_of(base) } else if name.contains('-') { format!("{} {}-{}-{}", self.name_of(base), tiers[0], tiers[1], tiers[2]) } else { self.name_of(name) };
+                (title, icon)
+            }
+            Kind::Bloon => (self.name_of(name), c.and_then(|c| c.bloons.iter().find(|b| b.id == name || b.base_id.as_deref() == Some(name))).and_then(|b| b.icon.clone())),
+            Kind::Power => (self.name_of(name), c.and_then(|c| c.powers.iter().find(|b| b.id == name)).and_then(|b| b.icon.clone())),
+            Kind::Knowledge => (self.name_of(name), None),
+            Kind::Upgrade => (self.name_of(name), None),
+        }
+    }
+
+    fn bind_frame(&mut self, n: &mut Node) {
+        text_of(n, &format!("{TOP}/TitleBanner/Title"), &self.draft.name);
+        text_of(n, &format!("{TOP}/ModListBtn/ModListLabel"), &self.text("ModList", "Mod List"));
+        n.set_active(CRUMBS, self.view == View::Entity);
+        if self.view == View::Entity {
+            let title = match &self.sel {
+                Some(Sel::Tower { family, .. }) => self.name_of(&family.id),
+                Some(Sel::Simple { entity, .. }) => self.name_of(&entity.id),
+                None => String::new(),
+            };
+            if let Some(b) = n.find_mut(&format!("{CRUMBS}/Mask/Content")) {
+                if let Some(c) = b.children.first_mut() {
+                    c.active = true;
+                    c.set_text("Button/Text", &title);
+                }
+            }
+        }
+    }
+
+    fn bind_browser(&mut self, n: &mut Node) {
+        // The rail: each kind with how many of its entities this mod changes.
+        let edited = self.draft.edited();
+        for (node, title, rail) in RAILS {
+            let p = format!("{RAIL}/{node}");
+            let kind = match rail { Rail::Monkeys => Kind::Tower, Rail::Bloons => Kind::Bloon, Rail::Knowledge => Kind::Knowledge, Rail::Powers => Kind::Power };
+            let count = edited.iter().filter(|(k, ..)| *k == kind).count();
+            text_of(n, &format!("{p}/Content/TextCol/Title"), title);
+            text_of(n, &format!("{p}/Content/TextCol/Row/Modded/ModdedAmountTxt"), &count.to_string());
+            n.set_active(&format!("{p}/Content/TextCol/Row/Modded"), count > 0);
+            text_of(n, &format!("{p}/Content/TextCol/Row/LastEdited"), "");
+            n.set_active(&format!("{p}/BgSelected"), rail == self.rail);
+        }
+        let (_, title, _) = RAILS.iter().find(|r| r.2 == self.rail).copied().unwrap_or(RAILS[0]);
+        text_of(n, &format!("{GSCROLL}/Header/HeaderTypeTxt"), title);
+        let modded = self.tiles.iter().filter(|t| t.modded).count();
+        text_of(n, &format!("{GSCROLL}/Header/Modded/ModdedAmountTxt"), &modded.to_string());
+        n.set_active(&format!("{GSCROLL}/Header/Modded"), modded > 0);
+        let search = if self.search.is_empty() && self.focus != Some(Focus::Search) { String::new() } else { format!("{}{}", self.search, if self.focus == Some(Focus::Search) { "|" } else { "" }) };
+        text_of(n, &format!("{GSCROLL}/Header/SearchPanel/SearchBar/Text Area/SearchText"), &search);
+        text_of(n, &format!("{GSCROLL}/Header/SearchPanel/SearchBar/Text Area/SearchPlaceholder"), if search.is_empty() { "Search..." } else { "" });
+        let filters: Vec<Node> = self.filters().iter().enumerate().filter_map(|(i, f)| {
+            let mut t = self.t_filter.clone()?;
+            t.name = format!("F{i}");
+            t.set_text("FilterLabel", f);
+            t.set_active("FillSelected", i == self.filter);
+            Some(t)
+        }).collect();
+        if let Some(c) = n.find_mut(&format!("{GSCROLL}/ContentFilters")) {
+            c.children = filters;
+        }
+        // Sections in the filters' order, each a grid of tiles.
+        let mut order: Vec<String> = Vec::new();
+        for t in &self.tiles {
+            if !order.contains(&t.section) {
+                order.push(t.section.clone());
+            }
+        }
+        let filters = self.filters();
+        order.sort_by_key(|s| filters.iter().position(|f| f == s).unwrap_or(99));
+        let mut sections = Vec::new();
+        for (si, s) in order.iter().enumerate() {
+            let Some(mut sec) = self.t_section.clone() else { break };
+            sec.name = format!("S{si}");
+            sec.set_text("HeaderRow/Label", s);
+            let count = self.tiles.iter().filter(|t| &t.section == s).count();
+            sec.set_text("HeaderRow/Count", &count.to_string());
+            let tiles: Vec<Node> = self.tiles.iter().enumerate().filter(|(_, t)| &t.section == s).filter_map(|(i, t)| {
+                let mut b = self.t_tile.clone()?;
+                b.name = format!("T{i}");
+                b.active = true;
+                b.set_text("Container/Content/Name", &t.name);
+                b.set_sprite("Container/Content/IconSlot/Icon", Some(t.icon.as_deref().unwrap_or(MOD_ICON)));
+                b.set_active("Modded", t.modded);
+                b.set_active("Delete", false);
+                Some(b)
+            }).collect();
+            if let Some(g) = sec.find_mut("ComponentGrid") {
+                // (A flexible GridLayoutGroup's height: rows at the width it has.)
+                let rows = tiles.len().div_ceil(self.grid_cols.max(1)) as f32;
+                let h = rows * 452.44 + (rows - 1.0).max(0.0) * 24.0;
+                g.le_min.y = h;
+                g.le_pref.y = h;
+                g.children = tiles;
+            }
+            sections.push(sec);
+        }
+        if sections.is_empty() {
+            let mut msg = text_node("Empty", 70.0);
+            msg.le_pref = vec2(2000.0, 300.0);
+            if let Some(t) = &mut msg.txt {
+                t.text = if self.catalog.is_none() { "Reading the game's data...".into() } else { "Nothing matches.".into() };
+            }
+            sections.push(msg);
+        }
+        if let Some(c) = n.find_mut(GLIST) {
+            c.children = sections;
+        }
+    }
+
+    /// The fields an entity view shows: (target, fields).
+    fn entity_fields(&self) -> Option<(Target, Vec<Field>)> {
+        match self.sel.as_ref()? {
+            Sel::Tower { family, tier } => {
+                let t = family.tiers.get(*tier)?;
+                let mut fields = t.fields.clone();
+                // Its own upgrade's cost (BuildUpgradeCostSlider): an Upgrade entity's fields.
+                if let Some(u) = t.upgrade.as_ref().and_then(|u| family.upgrades.iter().find(|x| &x.name == u)) {
+                    fields.extend(u.fields.iter().cloned().map(|mut f| { f.g = "Upgrade".into(); f }));
+                }
+                Some((Target { kind: Kind::Tower, name: t.name.clone(), base: family.id.clone(), guid: t.guid.clone(), tiers: t.tiers3() }, fields))
+            }
+            Sel::Simple { kind, entity } => Some((Target { kind: *kind, name: entity.id.clone(), base: entity.base_id.clone().unwrap_or_else(|| entity.id.clone()),
+                guid: entity.guid.clone().unwrap_or_default(), tiers: [0; 3] }, entity.fields.clone())),
+        }
+    }
+    /// The target a field's change is made on (an upgrade's cost: the Upgrade entity).
+    fn target_for(&self, target: &Target, f: &Field) -> Target {
+        if f.g == "Upgrade" {
+            if let Some(Sel::Tower { family, tier }) = &self.sel {
+                if let Some(u) = family.tiers.get(*tier).and_then(|t| t.upgrade.as_ref()).and_then(|u| family.upgrades.iter().find(|x| &x.name == u)) {
+                    return Target { kind: Kind::Upgrade, name: u.name.clone(), base: u.name.clone(), guid: u.guid.clone().unwrap_or_default(), tiers: [0; 3] };
+                }
+            }
+        }
+        target.clone()
+    }
+    fn field_change(&self, target: &Target, f: &Field) -> Option<&Change> {
+        let t = self.target_for(target, f);
+        self.draft.change_for(&t.name, &f.k)
+    }
+    fn value_text(f: &Field, v: f64) -> String {
+        if f.t == "i" || v.fract() == 0.0 { format!("{}", v.round() as i64) } else { format!("{}", (v * 10000.0).round() / 10000.0) }
+    }
+    fn reach_name(&self, r: Reach) -> String {
+        self.label(r.label_key())
+    }
+
+    fn slider(&self, f: &Field, change: Option<&Change>, i: usize) -> Option<Node> {
+        let mut s = self.t_slider.clone()?;
+        s.name = format!("P{i}");
+        s.set_text("Container/ParameterInfo/ParameterLabel", &self.label(&f.l));
+        let shown = match change {
+            Some(c) => match &c.value { Amount::Num(v) => Self::value_text(f, c.op.apply(f.number(), *v)), Amount::Bool(b) => b.to_string() },
+            None => Self::value_text(f, f.number()),
+        };
+        s.set_text("Container/ParameterAmount/ParameterAmountTxt", &shown);
+        let off = f.x.is_some();
+        s.set_active("Container/ContainerStates/OriginalValueState", !off && change.is_none());
+        s.set_active("Container/ContainerStates/BehaviourOffState", off);
+        s.set_active("Container/ContainerStates/ModUpdatedState", change.is_some());
+        s.set_active("Container/ContainerStates/ModLinkedState", false);
+        if let Some(c) = change {
+            let tag = format!("{} {}", c.op.label(), self.reach_name(c.reach));
+            s.set_text("Container/ContainerStates/ModUpdatedState/UpdatedTag/TagLabel", &tag);
+            s.set_sprite("Container/ContainerStates/ModUpdatedState/UpdatedTag/LinkTypeIcon", Some(c.reach.icon()));
+        }
+        s.set_active("Container/EditParameterBtn", !off);
+        if off {
+            s.alpha = 0.55;
+        }
+        Some(s)
+    }
+
+    fn tag(&self, name: String, label: &str, on: bool, changed: Option<Reach>, off: bool) -> Option<Node> {
+        let mut t = self.t_tag.clone()?;
+        t.name = name;
+        t.active = true;
+        t.set_text("Container/TagLabel", label);
+        t.set_active("Container/TagIcon", false);
+        t.set_active("Container/ContainerStates/AvailableState", !on && !off);
+        t.set_active("Container/ContainerStates/TagSelected", on && !off);
+        t.set_active("Container/ContainerStates/BehaviourOffState", off);
+        t.set_active("LockedState", off);
+        t.set_active("ModLinkedState", false);
+        t.set_active("ModUpdatedState", changed.is_some());
+        if let Some(r) = changed {
+            t.set_sprite("ModUpdatedState/UpdatedTag/LinkTypeIcon", Some(r.icon()));
+        }
+        if off {
+            t.alpha = 0.55;
+        }
+        Some(t)
+    }
+
+    fn header(&self, name: &str, title: &str, reset: bool) -> Option<Node> {
+        let mut h = self.t_header.clone()?;
+        h.name = name.into();
+        h.set_text("SectionTitle", title);
+        for p in ["RenameBtn", "RemoveButton", "ExpandBtn", "Actions", "Icon"] {
+            h.set_active(p, false);
+        }
+        h.set_active("ResetBtn", reset);
+        Some(h)
+    }
+
+    fn bind_entity(&mut self, n: &mut Node) {
+        let Some((target, fields)) = self.entity_fields() else { return };
+        // The left panel: portrait, name, tier; a tower's tiers (base, paragon, paths / levels).
+        let (title, icon) = self.entity_face(target.kind, &target.base, &target.base);
+        text_of(n, &format!("{LEFT}/GameAssetDisplay/ItemLabel"), &title);
+        n.set_sprite(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage"), Some(icon.as_deref().unwrap_or(MOD_ICON)));
+        n.set_img_color(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage"), WHITE);
+        if let Some(img) = n.find_mut(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage")).and_then(|x| x.img.as_mut()) {
+            img.preserve = true;
+        }
+        let sel = self.sel.clone();
+        match &sel {
+            Some(Sel::Tower { family, tier }) => {
+                let t = &family.tiers[*tier];
+                let hero = self.is_hero(family);
+                text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeName"), &self.tier_title(family, t));
+                let up = t.upgrade.as_deref().map(|u| self.name_of(u)).unwrap_or_default();
+                text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeDescription"), &up);
+                n.set_active(&format!("{LEFT}/HeroLevels"), hero);
+                n.set_active(&format!("{LEFT}/TowerUpgradeButtons"), !hero);
+                n.set_active(&format!("{LEFT}/PathSelection"), !hero);
+                text_of(n, &format!("{LEFT}/TowerUpgradeButtons/UpgradesLabel"), &self.text("Upgrades", "Upgrades"));
+                text_of(n, &format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton/Container/BaseTowerLbl"), &self.text("BaseTower", "Base"));
+                n.set_active(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton/Container/BaseTowerSelected"), t.tiers3() == [0, 0, 0] && !t.paragon);
+                let paragon = family.tiers.iter().any(|x| x.paragon);
+                n.set_active(&format!("{LEFT}/TowerUpgradeButtons/ParagonButton"), paragon);
+                n.set_active(&format!("{LEFT}/TowerUpgradeButtons/ParagonButton/SelectedUpgrade"), t.paragon);
+                let edited: Vec<String> = self.draft.edited().into_iter().filter(|(k, b, _)| *k == Kind::Tower && *b == family.id).map(|x| x.2).collect();
+                if hero {
+                    text_of(n, &format!("{LEFT}/HeroLevels/HeroTierTxt"), &self.text("HeroTier", "Hero Tier"));
+                    let rows: Vec<Node> = family.tiers.iter().enumerate().filter_map(|(i, x)| {
+                        let mut r = self.t_hero.clone()?;
+                        r.name = format!("L{i}");
+                        r.set_text("GroupLayout/LevelContainer/Text", &x.tiers3()[0].to_string());
+                        r.set_text("GroupLayout/Description", &x.upgrade.as_deref().map(|u| self.name_of(u)).unwrap_or_else(|| self.name_of(&family.id)));
+                        r.set_active("GroupLayout/Ability", false);
+                        r.set_active("Container/HeroUpgradeSelected", i == *tier);
+                        r.set_active("GroupLayout/LevelContainer/BadgeIconGold20", false);
+                        r.set_active("GroupLayout/LevelContainer/BadgeIconGold", edited.contains(&x.name));
+                        Some(r)
+                    }).collect();
+                    if let Some(h) = n.find_mut(&format!("{LEFT}/HeroLevels")) {
+                        h.children.retain(|c| !c.name.starts_with('L'));
+                        h.children.extend(rows);
+                    }
+                } else {
+                    let cur = t.tiers3();
+                    for (p, row) in ["TopPath", "MiddlePath", "BottomPath"].iter().enumerate() {
+                        let label = [self.text("Top", "Top"), self.text("Middle", "Middle"), self.text("Bottom", "Bottom")][p].clone();
+                        text_of(n, &format!("{LEFT}/PathSelection/{row}/PathTxt"), &label);
+                        let buttons: Vec<Node> = (1..=5).filter_map(|k| {
+                            let mut b = self.t_upgrade.clone()?;
+                            b.name = format!("U{k}");
+                            let up = family.upgrades.iter().find(|u| u.path == p && u.tier == k as i64);
+                            let icon = up.and_then(|u| crate::ui::find_icon(&self.upgrade_icons, &u.name, &family.id, p, k - 1)
+                                .or_else(|| self.upgrade_icons.get(&crate::ui::icon_key(&u.name)).cloned()));
+                            b.set_sprite("UpgradeButton/UpgradeIcon", icon.as_deref());
+                            b.set_active("UpgradeButton/UpgradeIcon", icon.is_some());
+                            b.set_text("UpgradeButton/LevelLabel", &k.to_string());
+                            b.set_active("UpgradeButton/ActiveUpgrade", cur[p] >= k as i64);
+                            b.set_active("UpgradeButton/AvailableUpgrade", cur[p] < k as i64);
+                            b.set_active("UpgradeButton/SelectedUpgrade", cur[p] == k as i64 && !t.paragon);
+                            let mut tiers = [0i64; 3];
+                            tiers[p] = k as i64;
+                            let name = family.tiers.iter().find(|x| x.tiers3() == tiers && !x.paragon).map(|x| x.name.clone()).unwrap_or_default();
+                            b.set_active("UpgradeButton/Linked", edited.contains(&name));
+                            Some(b)
+                        }).collect();
+                        if let Some(r) = n.find_mut(&format!("{LEFT}/PathSelection/{row}")) {
+                            r.children.retain(|c| !c.name.starts_with('U'));
+                            r.children.extend(buttons);
+                        }
+                    }
+                }
+            }
+            Some(Sel::Simple { kind, entity }) => {
+                text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeName"), &self.name_of(&entity.id));
+                text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeDescription"), kind.name());
+                for p in ["HeroLevels", "TowerUpgradeButtons", "PathSelection"] {
+                    n.set_active(&format!("{LEFT}/{p}"), false);
+                }
+            }
+            None => {}
+        }
+        // The right side: Stats, Properties, then the weapon / ability tabs.
+        let mut kids: Vec<Node> = Vec::new();
+        let stats: Vec<&Field> = fields.iter().filter(|f| (f.g == "Stats" || f.g == "Upgrade") && !f.is_bool()).collect();
+        let props: Vec<&Field> = fields.iter().filter(|f| f.is_bool() && !f.g.starts_with('w') && !f.g.starts_with('a')).collect();
+        let changed = |f: &Field| self.field_change(&target, f).is_some();
+        if !stats.is_empty() {
+            kids.extend(self.header("StatsHeader", &self.text("Stats", "Stats"), stats.iter().any(|f| changed(f))));
+            if let Some(mut c) = self.t_params.clone() {
+                c.name = "Stats".into();
+                c.children = stats.iter().enumerate().filter_map(|(i, f)| self.slider(f, self.field_change(&target, f), i)).collect();
+                kids.push(c);
+            }
+        }
+        if !props.is_empty() {
+            if let Some(mut c) = self.t_tags.clone() {
+                c.name = "Properties".into();
+                c.set_text("SectionHeader/SectionTitle", &self.text("Properties", "Properties"));
+                c.set_active("SectionHeader", true);
+                c.set_active("SectionHeader/ResetBtn", props.iter().any(|f| changed(f)));
+                for (i, f) in props.iter().enumerate() {
+                    let ch = self.field_change(&target, f);
+                    let on = match ch.map(|c| &c.value) { Some(Amount::Bool(b)) => *b, _ => f.v.as_bool() == Some(true) };
+                    c.children.extend(self.tag(format!("G{i}"), &self.label(&f.l), on, ch.map(|c| c.reach), f.x.is_some()));
+                }
+                kids.push(c);
+            }
+        }
+        let (weapons, abilities) = match &sel {
+            Some(Sel::Tower { family, tier }) => (family.tiers[*tier].weapons.clone(), family.tiers[*tier].abilities.clone()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let tabs = weapons.len() + abilities.len();
+        if tabs > 0 {
+            let tab = self.tab.min(tabs - 1);
+            if let Some(mut tg) = self.t_tabs.clone() {
+                tg.name = "Tabs".into();
+                let tab_nodes: Vec<Node> = (0..tabs).filter_map(|i| {
+                    let mut t = self.t_tab.clone()?;
+                    t.name = format!("Tab{i}");
+                    let title = if i < weapons.len() {
+                        let w = weapons[i].name.clone().filter(|n| !n.is_empty() && n != "Weapon").unwrap_or_else(|| format!("{} {}", self.text("Weapon", "Weapon"), i + 1));
+                        crate::spaced(&w)
+                    } else {
+                        let a = &abilities[i - weapons.len()];
+                        a.name.clone().map(|n| crate::spaced(&n)).unwrap_or_else(|| format!("{} {}", self.text("Ability", "Ability"), i - weapons.len() + 1))
+                    };
+                    t.set_text("Text", &title);
+                    t.set_active("BgSelected", i == tab);
+                    t.set_active("Pip", false);
+                    Some(t)
+                }).collect();
+                if let Some(t) = tg.find_mut("Tabs") {
+                    t.children = tab_nodes;
+                }
+                let group = if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
+                let tab_fields: Vec<&Field> = fields.iter().filter(|f| f.g == group).collect();
+                let mut main = Vec::new();
+                let title = if tab < weapons.len() { self.text("WeaponParameters", "Weapon Parameters") } else { self.text("AbilityParameters", "Ability Parameters") };
+                main.extend(self.header("TabHeader", &title, tab_fields.iter().any(|f| changed(f))));
+                if let Some(mut c) = self.t_params.clone() {
+                    c.name = "TabParams".into();
+                    c.children = tab_fields.iter().filter(|f| !f.is_bool()).enumerate().filter_map(|(i, f)| self.slider(f, self.field_change(&target, f), i)).collect();
+                    main.push(c);
+                }
+                if let Some(w) = weapons.get(tab) {
+                    // Effects: the ready-made options (seeds) for this weapon's projectile / itself.
+                    if let Some(mut c) = self.t_tags.clone() {
+                        c.name = "Effects".into();
+                        c.set_text("SectionHeader/SectionTitle", &self.text("Effects", "Effects"));
+                        c.set_active("SectionHeader", true);
+                        c.set_active("SectionHeader/ResetBtn", self.draft.seeds.iter().any(|s| s.target.name == target.name && (Some(&s.segs) == w.projectile.as_ref() || s.segs == w.seg)));
+                        for (i, (seed, segs, present)) in self.seed_slots(w).into_iter().enumerate() {
+                            let ch = self.draft.seed_for(&target.name, &segs, &seed);
+                            let on = match ch.map(|c| c.action) { Some(pkg::SeedAction::Remove) => false, Some(_) => true, None => present };
+                            c.children.extend(self.tag(format!("E{i}"), &self.seed_label(&seed), on, ch.map(|c| c.reach), segs.is_empty()));
+                        }
+                        main.push(c);
+                    }
+                }
+                if let Some(m) = tg.find_mut("MainSectionContent") {
+                    m.children = main;
+                }
+                kids.push(tg);
+            }
+        }
+        if kids.is_empty() {
+            let mut msg = text_node("Nothing", 60.0);
+            msg.le_pref = vec2(2000.0, 200.0);
+            if let Some(t) = &mut msg.txt {
+                t.text = "BTD6's editor shows nothing to change here.".into();
+            }
+            kids.push(msg);
+        }
+        if let Some(e) = n.find_mut(EDITS) {
+            e.children = kids;
+        }
+    }
+
+    /// A weapon's seed slots: (seed, trail to the slot's owner, whether it holds one now).
+    fn seed_slots(&self, w: &pkg::Weapon) -> Vec<(String, Vec<(String, String)>, bool)> {
+        let Some(c) = &self.catalog else { return Vec::new() };
+        let mut out = Vec::new();
+        let proj = w.projectile.clone().unwrap_or_default();
+        for s in &c.seeds.projectile {
+            out.push((s.clone(), proj.clone(), w.has.contains(s)));
+        }
+        for s in &c.seeds.weapon {
+            out.push((s.clone(), w.seg.clone(), w.has.contains(s)));
+        }
+        let now = w.emission.as_deref().and_then(|t| EMISSION_TYPES.iter().find(|(ty, _)| *ty == t)).map(|x| x.1);
+        for s in &c.seeds.emission {
+            out.push((s.clone(), w.seg.clone(), now == Some(s.as_str())));
+        }
+        out
+    }
+    fn slot_member(seed: &str) -> &'static str {
+        if seed.starts_with("emission.") { "emission" } else { "behaviors" }
+    }
+
+    fn bind_param(&mut self, n: &mut Node) {
+        let Some(p) = self.param.clone() else {
+            n.set_active(PARAM, false);
+            return;
+        };
+        n.set_active(PARAM, true);
+        n.set_active(&format!("{PARAM}/Panel/LinkedChangesGroup"), false);
+        let toggle = p.field.is_bool();
+        n.set_active(PV, !toggle);
+        n.set_active(PT, toggle);
+        let label = self.label(&p.field.l);
+        if toggle {
+            text_of(n, &format!("{PT}/ParameterInfo/ParameterLabel"), &label);
+            n.set_active(&format!("{PT}/ParameterInfo/ParameterIcon"), false);
+            text_of(n, &format!("{PT}/ParameterInfo/LinkTypeGroup/LinkedState/CascadeTag/TagLabel"), &self.reach_name(p.reach));
+            n.set_sprite(&format!("{PT}/ParameterInfo/LinkTypeGroup/LinkedState/CascadeTag/Icon"), Some(p.reach.icon()));
+            n.set_active(&format!("{PT}/ParameterInfo/LinkTypeGroup/UpdatedState"), false);
+            text_of(n, &format!("{PT}/Bottom/OriginalStateGroup/OriginalStateLabel"), &self.text("OgState", "OG state"));
+            let base = p.field.v.as_bool() == Some(true);
+            text_of(n, &format!("{PT}/Bottom/OriginalStateGroup/OriginalState/OriginalValueTxt"), if base { "On" } else { "Off" });
+            let now = p.text == "true";
+            if let Some(b) = n.find_mut(&format!("{PT}/Bottom/Toggle/BtnOn")) {
+                b.rt.pos.x = if now { 60.0 } else { -60.0 };
+            }
+            return;
+        }
+        text_of(n, &format!("{PV}/ParameterInfo/ParameterHeader/ParameterLabel"), &label);
+        for x in ["LinkBtn", "Options", "InfoBtn"] {
+            n.set_active(&format!("{PV}/ParameterInfo/ParameterHeader/FieldLink/{x}"), false);
+        }
+        n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkedState"), false);
+        n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/UpdatedState"), false);
+        n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn"), true);
+        n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn"), true);
+        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeLabel"), &format!("{} {}", self.text("LinkType", "Link type:"), self.reach_name(p.reach)));
+        n.set_sprite(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeIcon"), Some(p.reach.icon()));
+        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn/LinkTypeLabel"), &format!("{} {}", self.text("ModOp", "Mod OP:"), p.op.label()));
+        text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValueLabel"), &self.text("OgValue", "OG value"));
+        text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValue/OriginalValueTxt"), &Self::value_text(&p.field, p.field.number()));
+        let caret = if self.focus == Some(Focus::Value) && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+        text_of(n, &format!("{PV}/Bottom/EditableValueGroup/ParameterAmount/Text Area/ParameterAmountTxt"), &format!("{}{caret}", p.text));
+        n.set_active(&format!("{PV}/Bottom/EditableValueGroup/ParameterEmptyState"), false);
+        text_of(n, &format!("{PV}/Bottom/ValueModifiedGroup/ValueModifiedLabel"), &self.text("ModChange", "Change:"));
+        let result = p.text.trim().parse::<f64>().ok().map(|v| Self::value_text(&p.field, p.op.apply(p.field.number(), v))).unwrap_or_else(|| "?".into());
+        text_of(n, &format!("{PV}/Bottom/ValueModifiedGroup/ValueModifiedTxt"), &result);
+    }
+
+    fn bind_side(&mut self, n: &mut Node) {
+        n.set_active(SIDE, self.side);
+        if !self.side || !self.rebuild {
+            return;
+        }
+        text_of(n, &format!("{SIDE}/TopGroup/Header"), &self.text("ModList", "Mod List"));
+        let count = self.draft.changes.len() + self.draft.seeds.len();
+        text_of(n, &format!("{SIDE}/TopGroup/ModsListed/ModsAmountTxt"), &count.to_string());
+        let mut lines: Vec<(String, Color)> = Vec::new();
+        let head = Color::from_rgba(255, 220, 90, 255);
+        let grey = Color::new(0.75, 0.78, 0.82, 1.0);
+        let bad = Color::from_rgba(255, 176, 92, 255);
+        lines.push((self.text("Changes", "Changes"), head));
+        for c in &self.draft.changes {
+            let (who, _) = self.entity_face(c.target.kind, &c.target.base, &c.target.name);
+            let label = self.field_label(c);
+            let v = match &c.value { Amount::Num(v) => format!("{} {}", c.op.label(), (v * 10000.0).round() / 10000.0), Amount::Bool(b) => if *b { "On".into() } else { "Off".into() } };
+            lines.push((format!("{who} \u{b7} {label}: {v} ({})", self.reach_name(c.reach)), WHITE));
+        }
+        for s in &self.draft.seeds {
+            let (who, _) = self.entity_face(s.target.kind, &s.target.base, &s.target.name);
+            let what = match s.action { pkg::SeedAction::Add => "added", pkg::SeedAction::Remove => "removed", pkg::SeedAction::Retype => "set" };
+            lines.push((format!("{who} \u{b7} {} {what} ({})", self.seed_label(&s.seed), self.reach_name(s.reach)), WHITE));
+        }
+        if count == 0 {
+            lines.push(("No changes yet: pick something to change.".into(), grey));
+        }
+        lines.push(("What it changes in the game".into(), head));
+        let running = self.imports_at_save.is_some();
+        match (&self.summary, running) {
+            (_, true) => lines.push(("Checking with the importer...".into(), grey)),
+            (None, false) => lines.push(((if self.saved.is_some() { "Not imported yet." } else { "Save to see what it changes." }).into(), grey)),
+            (Some(s), false) => {
+                if !s.current || self.dirty {
+                    lines.push(("(From the last save: save again to update.)".into(), grey));
+                }
+                if s.imported {
+                    for (path, before, after) in &s.changes {
+                        lines.push((format!("{}: {}", pkg::describe_path(path), change_text(before, after)), WHITE));
+                    }
+                } else {
+                    lines.push(("Can't apply yet:".into(), bad));
+                    for w in &s.why {
+                        lines.push((w.clone(), grey));
+                    }
+                }
+            }
+        }
+        let rows: Vec<Node> = lines.into_iter().enumerate().filter_map(|(i, (text, color))| {
+            let mut r = self.t_row.clone()?;
+            r.name = format!("R{i}");
+            r.set_text("ModListLabel", &text);
+            r.set_text_color("ModListLabel", color);
+            let lines = 1 + text.chars().count() / 38;
+            r.le_pref = vec2(-1.0, 70.0 * lines as f32 + 30.0);
+            r.rt.size.y = r.le_pref.y;
+            if let Some(t) = r.find_mut("ModListLabel") {
+                t.rt.amin = Vec2::ZERO;
+                t.rt.amax = Vec2::ONE;
+                t.rt.size = vec2(-30.0, -10.0);
+                t.rt.pos = Vec2::ZERO;
+                if let Some(t) = &mut t.txt {
+                    t.wrap = true;
+                    t.auto = true;
+                    t.min = 34.0;
+                    t.max = 50.0;
+                    t.h = 1;
+                }
+            }
+            Some(r)
+        }).collect();
+        if let Some(c) = n.find_mut(SIDE_LIST) {
+            c.children = rows;
+        }
+    }
+
+    fn field_label(&self, c: &Change) -> String {
+        let fam = if c.target.kind == Kind::Tower { self.families.get(&c.target.base) } else { None };
+        let field = fam.and_then(|f| f.tier_named(&c.target.name)).and_then(|t| t.fields.iter().find(|f| f.k == c.key))
+            .or_else(|| self.catalog.as_ref().and_then(|cat| cat.bloons.iter().chain(&cat.powers).chain(&cat.knowledge).flat_map(|e| &e.fields).find(|f| f.k == c.key)));
+        field.map(|f| self.label(&f.l)).unwrap_or_else(|| crate::spaced(&c.field))
+    }
+
+    // ---- actions ----------------------------------------------------------------------------------
+    fn open_entity(&mut self, tile: &Tile) {
+        let sel = match tile.kind {
+            Kind::Tower => self.family(&tile.id).map(|family| Sel::Tower { family, tier: 0 }),
+            kind => {
+                let c = self.catalog.as_ref();
+                let list = match kind { Kind::Bloon => c.map(|c| &c.bloons), Kind::Power => c.map(|c| &c.powers), _ => c.map(|c| &c.knowledge) };
+                list.and_then(|l| l.iter().find(|e| e.id == tile.id)).cloned().map(|entity| Sel::Simple { kind, entity })
+            }
+        };
+        if let Some(sel) = sel {
+            self.sel = Some(sel);
+            self.view = View::Entity;
+            self.tab = 0;
+            self.scroll[1] = 0.0;
+            self.scroll[2] = 0.0;
+            self.param = None;
+            self.rebuild = true;
+        }
+    }
+    fn set_tier(&mut self, tiers: [i64; 3], paragon: bool) {
+        if let Some(Sel::Tower { family, tier }) = &mut self.sel {
+            if let Some(i) = family.tiers.iter().position(|t| t.paragon == paragon && (paragon || t.tiers3() == tiers)) {
+                *tier = i;
+                self.tab = 0;
+                self.param = None;
+                self.rebuild = true;
+            }
+        }
+    }
+    fn reaches(&self, target: &Target, f: Option<&Field>) -> Vec<Reach> {
+        let upgrade = f.is_some_and(|f| f.g == "Upgrade");
+        match target.kind {
+            Kind::Tower | Kind::Bloon if !upgrade => Reach::ALL.to_vec(),
+            _ => vec![Reach::Direct, Reach::Isolate],
+        }
+    }
+    fn open_param(&mut self, f: &Field) {
+        let Some((target, _)) = self.entity_fields() else { return };
+        if let Some(why) = &f.x {
+            self.status = format!("Can't change {}: {why}", self.label(&f.l));
+            return;
+        }
+        let t = self.target_for(&target, f);
+        let reaches = self.reaches(&t, Some(f));
+        let (op, reach, text) = match self.draft.change_for(&t.name, &f.k) {
+            Some(c) => (c.op, c.reach, match &c.value { Amount::Num(v) => Self::value_text(f, *v), Amount::Bool(b) => b.to_string() }),
+            None => (Op::Set, if reaches.contains(&self.reach) { self.reach } else { reaches[0] },
+                     if f.is_bool() { (f.v.as_bool() == Some(true)).to_string() } else { Self::value_text(f, f.number()) }),
+        };
+        self.param = Some(ParamEdit { field: f.clone(), target: t, op, reach, text });
+        self.focus = if f.is_bool() { None } else { Some(Focus::Value) };
+        self.status.clear();
+    }
+    /// Writes the open value editor's change into the draft (or takes it back when it changes nothing).
+    fn commit_param(&mut self) {
+        let Some(p) = self.param.clone() else { return };
+        let f = &p.field;
+        let value = if f.is_bool() {
+            Amount::Bool(p.text == "true")
+        } else {
+            match p.text.trim().parse::<f64>() {
+                Ok(v) if v.is_finite() => Amount::Num(v),
+                _ => {
+                    self.status = "Type a number.".into();
+                    return;
+                }
+            }
+        };
+        let neutral = match (&value, p.op) {
+            (Amount::Bool(b), _) => Some(*b) == f.v.as_bool(),
+            (Amount::Num(v), Op::Set) => (*v as f32) == (f.number() as f32),
+            (Amount::Num(v), Op::Add) => *v == 0.0,
+            (Amount::Num(v), Op::Mul) => *v == 1.0,
+        };
+        let old = self.draft.change_for(&p.target.name, &f.k).cloned();
+        if neutral {
+            self.draft.remove_change(&p.target.name, &f.k);
+        } else {
+            self.draft.set_change(Change {
+                id: old.as_ref().map(|c| c.id.clone()).unwrap_or_else(pkg::new_id),
+                target: p.target.clone(), key: f.k.clone(), field: f.p.clone(), node: f.n.clone(), segs: f.s.clone(), op: p.op, value, reach: p.reach,
+            });
+        }
+        self.reach = p.reach;
+        self.dirty = true;
+        self.rebuild = true;
+    }
+    fn toggle_bool(&mut self, f: &Field) {
+        let Some((target, _)) = self.entity_fields() else { return };
+        if let Some(why) = &f.x {
+            self.status = format!("Can't change {}: {why}", self.label(&f.l));
+            return;
+        }
+        let t = self.target_for(&target, f);
+        let cur = match self.draft.change_for(&t.name, &f.k).map(|c| c.value.clone()) { Some(Amount::Bool(b)) => b, _ => f.v.as_bool() == Some(true) };
+        let reaches = self.reaches(&t, Some(f));
+        let reach = self.draft.change_for(&t.name, &f.k).map(|c| c.reach).unwrap_or(if reaches.contains(&self.reach) { self.reach } else { reaches[0] });
+        self.param = Some(ParamEdit { field: f.clone(), target: t, op: Op::Set, reach, text: (!cur).to_string() });
+        self.commit_param();
+        self.param = None;
+    }
+    fn toggle_seed(&mut self, seed: &str, segs: Vec<(String, String)>, present: bool) {
+        let Some((target, _)) = self.entity_fields() else { return };
+        if segs.is_empty() {
+            self.status = "This weapon has no projectile to add that to.".into();
+            return;
+        }
+        let reach = if self.reach == Reach::Isolate { Reach::CascadeAll } else { self.reach };
+        let reach = if target.kind == Kind::Tower { reach } else { Reach::Direct };
+        self.draft.toggle_seed(&target, &segs, Self::slot_member(seed), seed, present, reach);
+        self.dirty = true;
+        self.rebuild = true;
+    }
+    fn save(&mut self) {
+        if self.draft.name.trim().is_empty() {
+            self.draft.name = self.text("NewMod", "New Mod");
+        }
+        if self.dirty && self.saved.is_some() {
+            self.draft.version = self.draft.version.max(1) + 1;
+        }
+        match self.draft.save(&self.root) {
+            Ok(path) => {
+                self.saved = Some(path);
+                self.dirty = false;
+                self.status = "Saved. Checking what it changes...".into();
+                self.imports_at_save = Some(crate::official_mods::finished());
+                crate::official_mods::refresh_in_background(&self.root);
+            }
+            Err(e) => self.status = format!("Couldn't save: {e}"),
+        }
+        self.rebuild = true;
+    }
+    fn delete(&mut self) {
+        if let Some(p) = self.saved.take() {
+            let _ = std::fs::remove_file(&p);
+            crate::official_mods::refresh_in_background(&self.root);
+        }
+    }
+
+    // ---- input ------------------------------------------------------------------------------------
+    fn typing(&mut self) {
+        let Some(focus) = self.focus else { return };
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        let mut typed = String::new();
+        while let Some(c) = get_char_pressed() {
+            if !ctrl && !c.is_control() {
+                typed.push(c);
+            }
+        }
+        if ctrl && is_key_pressed(KeyCode::V) {
+            typed.push_str(&macroquad::miniquad::window::clipboard_get().unwrap_or_default());
+        }
+        let erase = crate::text_input::backspace_repeat();
+        let enter = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
+        let (text, limit, numeric): (&mut String, usize, bool) = match focus {
+            Focus::Name => (&mut self.draft.name, 40, false),
+            Focus::Description => (&mut self.draft.description, 500, false),
+            Focus::Search => (&mut self.search, 30, false),
+            Focus::Value => match self.param.as_mut() { Some(p) => (&mut p.text, 16, true), None => return },
+        };
+        let before = text.clone();
+        for c in typed.chars() {
+            if numeric && !(c.is_ascii_digit() || c == '.' || c == '-') {
+                continue;
+            }
+            if text.chars().count() < limit && (c != '\n') {
+                text.push(c);
+            }
+        }
+        if erase {
+            text.pop();
+        }
+        let changed = *text != before;
+        if changed && matches!(focus, Focus::Name | Focus::Description) {
+            self.dirty = true;
+        }
+        if changed && focus == Focus::Search {
+            self.filter_changed();
+        }
+        if enter {
+            if focus == Focus::Value {
+                self.commit_param();
+                self.param = None;
+            }
+            self.focus = None;
+        }
+    }
+    fn filter_changed(&mut self) {
+        self.tiles = self.make_tiles();
+        self.scroll[0] = 0.0;
+        self.rebuild = true;
+    }
+
+    /// Scrolls `content` inside `viewport` with the wheel (offset in canvas units, kept in range).
+    fn scroll_area(n: &mut Node, viewport: &str, content: &str, offset: &mut f32, k: f32) {
+        let (Some(v), Some(c)) = (n.find(viewport).map(|x| x.screen), n.find(content).map(|x| x.unclipped_screen)) else { return };
+        let (mx, my) = mouse_position();
+        let wheel = mouse_wheel().1;
+        if wheel != 0.0 && v.contains(vec2(mx, my)) {
+            *offset -= wheel.signum() * 250.0;
+        }
+        let max = if k > 0.0 { ((c.h - v.h) / k).max(0.0) } else { 0.0 };
+        *offset = offset.clamp(0.0, max);
+        if let Some(c) = n.find_mut(content) {
+            c.rt.pos.y = *offset;
+        }
+    }
+
+    /// Draws the open editor over everything; Some when it closes.
+    pub fn draw(&mut self, full: R, ctx: &mut Ctx) -> Option<Closed> {
+        if !self.open {
+            return None;
+        }
+        if let Some(job) = &self.catalog_job {
+            let s = job.load(std::sync::atomic::Ordering::SeqCst);
+            if s != 0 || self.catalog.is_none() {
+                if self.catalog.is_none() || s == 1 {
+                    self.catalog = Catalog::load(&pkg::catalog_dir(&self.root));
+                    if self.catalog.is_some() {
+                        self.tiles = self.make_tiles();
+                        self.rebuild = true;
+                    }
+                }
+                if s == 2 && self.catalog.is_none() {
+                    self.status = "The editor needs BTD6 58.0 data (run setup) and Python.".into();
+                }
+                if s != 0 {
+                    self.catalog_job = None;
+                }
+            }
+        }
+        if let Some(at) = self.imports_at_save {
+            if crate::official_mods::finished() > at && !crate::official_mods::running() {
+                self.imports_at_save = None;
+                self.summary = self.saved.as_ref().and_then(|p| pkg::summary(&crate::modding::directory(&self.root), p));
+                self.status = match &self.summary {
+                    Some(s) if s.imported => format!("Saved: {} changes to the game's data. It's in your Mods list.", s.changes.len()),
+                    Some(s) => format!("Saved, but it can't apply yet: {}", s.why.first().cloned().unwrap_or_default()),
+                    None => "Saved.".into(),
+                };
+                self.rebuild = true;
+            }
+        }
+        self.autotest_step();
+        self.typing();
+        if !self.icons_registered {
+            self.icons_registered = true;
+            for stem in self.upgrade_icons.values() {
+                if !ctx.sprites.has(stem) {
+                    ctx.sprites.register_file(stem, &self.root.join(format!("ui/upgrades/{stem}.png")), MOD_ICON);
+                }
+            }
+        }
+        self.bind();
+        let Some(mut node) = self.node.take() else { return None };
+        let k = ctx.scale;
+        match self.view {
+            View::Browse => Self::scroll_area(&mut node, &format!("{GSCROLL}/Viewport"), GLIST, &mut self.scroll[0], k),
+            View::Entity => {
+                Self::scroll_area(&mut node, &format!("{TV}/ScrollRect/Mask"), EDITS, &mut self.scroll[1], k);
+                Self::scroll_area(&mut node, &format!("{TV}/ModDisplay/Mask"), LEFT, &mut self.scroll[2], k);
+            }
+            View::Manifest => {}
+        }
+        if self.side {
+            Self::scroll_area(&mut node, &format!("{SIDE}/ScrollRect/Viewport"), SIDE_LIST, &mut self.scroll[3], k);
+        }
+        crate::uitree::block_input(false);
+        draw_tree(&mut node, full, ctx);
+        if self.view == View::Browse {
+            if let Some(w) = node.find(GLIST).map(|c| c.unclipped_screen.w / k.max(1e-3)).filter(|w| *w > 100.0) {
+                let cols = (((w - 20.0 + 33.0) / 433.0).floor() as usize).max(1);
+                if cols != self.grid_cols {
+                    self.grid_cols = cols;
+                    self.rebuild = true;
+                }
+            }
+        }
+        let closed = if is_mouse_button_pressed(MouseButton::Left) { self.click(&mut node) } else { None };
+        let closed = closed.or_else(|| if is_key_pressed(KeyCode::Escape) { self.escape() } else { None });
+        self.node = Some(node);
+        if closed.is_some() {
+            self.open = false;
+        }
+        crate::uitree::block_input(self.open);
+        closed
+    }
+
+    fn escape(&mut self) -> Option<Closed> {
+        if self.focus.is_some() {
+            self.focus = None;
+        } else if self.param.is_some() {
+            self.param = None;
+        } else if self.side {
+            self.side = false;
+        } else if self.view == View::Entity {
+            self.view = View::Browse;
+            self.rebuild = true;
+        } else if self.view == View::Browse {
+            self.view = View::Manifest;
+            self.rebuild = true;
+        } else {
+            return self.leave();
+        }
+        None
+    }
+
+    /// Closes the editor, unless there are unsaved changes and this is the first try.
+    fn leave(&mut self) -> Option<Closed> {
+        if self.dirty && !self.confirm_leave && !(self.saved.is_none() && self.draft.changes.is_empty() && self.draft.seeds.is_empty()) {
+            self.confirm_leave = true;
+            self.status = "This mod has unsaved changes: Save keeps them; leave again to drop them.".into();
+            return None;
+        }
+        Some(Closed::Done)
+    }
+
+    fn click(&mut self, n: &mut Node) -> Option<Closed> {
+        let (mx, my) = mouse_position();
+        let at = vec2(mx, my);
+        let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let was_focus = self.focus.take();
+        // (A click elsewhere commits what was being typed.)
+        if was_focus == Some(Focus::Value) && !hit(&format!("{PV}/Bottom/EditableValueGroup/ParameterAmount")) {
+            self.commit_param();
+        }
+        if self.view == View::Manifest {
+            if hit(&format!("{MP}/Background/TopInfo/ModNameInput")) || hit(&format!("{MP}/Background/TopInfo/EditModNameIcon")) {
+                self.focus = Some(Focus::Name);
+            } else if hit(&format!("{MP}/Content/DescriptionColumn/ModDescription")) {
+                self.focus = if was_focus == Some(Focus::Description) && hit(&format!("{MP}/Content/DescriptionColumn/ModDescription/DoneDescriptionIcon")) { None } else { Some(Focus::Description) };
+            } else if hit(&format!("{MP}/Content/ButtonGroup/EditBtn")) || hit(&format!("{MP}/Content/ModContent")) {
+                self.view = View::Browse;
+                self.tiles = self.make_tiles();
+                self.rebuild = true;
+            } else if hit(&format!("{MP}/Content/ButtonGroup/PreviewContentBtn")) {
+                self.save();
+            } else if hit(&format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn")) {
+                if self.confirm_delete || self.saved.is_none() {
+                    self.delete();
+                    return Some(Closed::Done);
+                }
+                self.confirm_delete = true;
+                self.status = "Click Delete again to delete this mod.".into();
+            } else if hit(&format!("{MP}/Background/CloseBtn")) {
+                return self.leave();
+            }
+            if !hit(&format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn")) {
+                self.confirm_delete = false;
+            }
+            return None;
+        }
+        // The frame.
+        if hit(&format!("{TOP}/HomeButton")) {
+            self.param = None;
+            self.view = View::Manifest;
+            self.rebuild = true;
+            return None;
+        }
+        if hit(&format!("{TOP}/ModListBtn")) {
+            self.side = !self.side;
+            self.rebuild = true;
+            return None;
+        }
+        if hit(&format!("{TOP}/SaveButton")) {
+            self.save();
+            return None;
+        }
+        if hit(&format!("{TOP}/ResetButton")) {
+            match self.entity_fields() {
+                Some((t, _)) if self.view == View::Entity => {
+                    self.draft.reset_entity(&t.name);
+                    if let Some(Sel::Tower { family, tier }) = &self.sel {
+                        if let Some(u) = family.tiers[*tier].upgrade.clone() {
+                            self.draft.reset_entity(&u);
+                        }
+                    }
+                    self.status = "This entity's changes were taken back.".into();
+                }
+                _ => self.status = "Open something to reset its changes.".into(),
+            }
+            self.param = None;
+            self.dirty = true;
+            self.rebuild = true;
+            return None;
+        }
+        if self.side {
+            if hit(&format!("{SIDE}/TopGroup/CloseBtn")) {
+                self.side = false;
+                return None;
+            }
+            if hit(SIDE) {
+                return None;
+            }
+        }
+        if self.param.is_some() {
+            if self.param_click(n, at, was_focus) {
+                return None;
+            }
+            // Outside the value editor: it closes (what was typed is kept).
+            if !hit(PARAM) {
+                if was_focus != Some(Focus::Value) {
+                    self.commit_param();
+                }
+                self.param = None;
+                self.rebuild = true;
+            }
+            return None;
+        }
+        if self.view == View::Entity && hit(&format!("{CRUMBS}/BackButton")) {
+            self.view = View::Browse;
+            self.tiles = self.make_tiles();
+            self.rebuild = true;
+            return None;
+        }
+        match self.view {
+            View::Browse => self.browse_click(n, at),
+            View::Entity => self.entity_click(n, at),
+            View::Manifest => {}
+        }
+        None
+    }
+
+    fn param_click(&mut self, n: &Node, at: Vec2, was_focus: Option<Focus>) -> bool {
+        let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let Some(mut p) = self.param.clone() else { return false };
+        let reaches = self.reaches(&p.target, Some(&p.field));
+        let next_reach = |r: Reach| reaches[(reaches.iter().position(|x| *x == r).unwrap_or(0) + 1) % reaches.len()];
+        if p.field.is_bool() {
+            if hit(&format!("{PT}/Bottom/Toggle")) {
+                p.text = if p.text == "true" { "false".into() } else { "true".into() };
+            } else if hit(&format!("{PT}/ParameterInfo/LinkTypeGroup")) {
+                p.reach = next_reach(p.reach);
+            } else if hit(&format!("{PT}/Bottom/OriginalStateGroup/ResetBtn")) {
+                self.draft.remove_change(&p.target.name, &p.field.k);
+                self.param = None;
+                self.dirty = true;
+                self.rebuild = true;
+                return true;
+            } else {
+                return hit(PARAM);
+            }
+            self.param = Some(p);
+            self.commit_param();
+            return true;
+        }
+        if hit(&format!("{PV}/Bottom/EditableValueGroup/ParameterAmount")) {
+            if was_focus != Some(Focus::Value) {
+                p.text.clear();
+            }
+            self.param = Some(p);
+            self.focus = Some(Focus::Value);
+            return true;
+        }
+        if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn")) {
+            p.reach = next_reach(p.reach);
+        } else if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn")) {
+            p.op = Op::ALL[(Op::ALL.iter().position(|o| *o == p.op).unwrap_or(0) + 1) % 3];
+            // (Add starts from nothing, Multiply from one; Set from the value.)
+            p.text = match p.op { Op::Set => Self::value_text(&p.field, p.field.number()), Op::Add => "0".into(), Op::Mul => "1".into() };
+        } else if hit(&format!("{PV}/Bottom/OriginalValueGroup/ResetBtn")) {
+            self.draft.remove_change(&p.target.name, &p.field.k);
+            self.param = None;
+            self.dirty = true;
+            self.rebuild = true;
+            return true;
+        } else {
+            return hit(PARAM);
+        }
+        self.param = Some(p);
+        self.commit_param();
+        true
+    }
+
+    fn browse_click(&mut self, n: &Node, at: Vec2) {
+        let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        for (node, _, rail) in RAILS {
+            if hit(&format!("{RAIL}/{node}")) {
+                self.rail = rail;
+                self.filter = 0;
+                self.filter_changed();
+                return;
+            }
+        }
+        if hit(&format!("{GSCROLL}/Header/SearchPanel/SearchBar")) {
+            self.focus = Some(Focus::Search);
+            self.rebuild = true;
+            return;
+        }
+        if let Some(i) = (0..self.filters().len()).find(|i| hit(&format!("{GSCROLL}/ContentFilters/F{i}"))) {
+            self.filter = i;
+            self.filter_changed();
+            return;
+        }
+        let sections = n.find(GLIST).map(|c| c.children.len()).unwrap_or(0);
+        for s in 0..sections {
+            if let Some(i) = (0..self.tiles.len()).find(|i| hit(&format!("{GLIST}/S{s}/ComponentGrid/T{i}"))) {
+                let tile = self.tiles[i].clone();
+                self.open_entity(&tile);
+                return;
+            }
+        }
+    }
+
+    fn entity_click(&mut self, n: &Node, at: Vec2) {
+        let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let Some((target, fields)) = self.entity_fields() else { return };
+        // Tiers.
+        if let Some(Sel::Tower { family, tier }) = self.sel.clone() {
+            if hit(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton")) {
+                return self.set_tier([0; 3], false);
+            }
+            if hit(&format!("{LEFT}/TowerUpgradeButtons/ParagonButton")) {
+                return self.set_tier([0; 3], true);
+            }
+            let cur = family.tiers[tier].tiers3();
+            for (p, row) in ["TopPath", "MiddlePath", "BottomPath"].iter().enumerate() {
+                for k in 1..=5i64 {
+                    if hit(&format!("{LEFT}/PathSelection/{row}/U{k}")) {
+                        // The same crosspath when the game has it, else this path alone.
+                        let mut want = cur;
+                        want[p] = if cur[p] == k { k - 1 } else { k };
+                        let exists = |t: [i64; 3]| family.tiers.iter().any(|x| !x.paragon && x.tiers3() == t);
+                        if !exists(want) {
+                            want = [0; 3];
+                            want[p] = k;
+                        }
+                        return self.set_tier(want, false);
+                    }
+                }
+            }
+            if let Some(i) = (0..family.tiers.len()).find(|i| hit(&format!("{LEFT}/HeroLevels/L{i}"))) {
+                if let Some(Sel::Tower { tier, .. }) = &mut self.sel {
+                    *tier = i;
+                }
+                self.tab = 0;
+                self.rebuild = true;
+                return;
+            }
+        }
+        let stats: Vec<Field> = fields.iter().filter(|f| (f.g == "Stats" || f.g == "Upgrade") && !f.is_bool()).cloned().collect();
+        for (i, f) in stats.iter().enumerate() {
+            if hit(&format!("{EDITS}/Stats/P{i}")) {
+                return self.open_param(f);
+            }
+        }
+        if hit(&format!("{EDITS}/StatsHeader/ResetBtn")) {
+            for f in &stats {
+                let t = self.target_for(&target, f);
+                self.draft.remove_change(&t.name, &f.k);
+            }
+            self.dirty = true;
+            self.rebuild = true;
+            return;
+        }
+        let props: Vec<Field> = fields.iter().filter(|f| f.is_bool() && !f.g.starts_with('w') && !f.g.starts_with('a')).cloned().collect();
+        for (i, f) in props.iter().enumerate() {
+            if hit(&format!("{EDITS}/Properties/G{i}/EditParameterBtn")) {
+                return self.open_param(f);
+            }
+            if hit(&format!("{EDITS}/Properties/G{i}")) {
+                return self.toggle_bool(f);
+            }
+        }
+        if hit(&format!("{EDITS}/Properties/SectionHeader/ResetBtn")) {
+            for f in &props {
+                self.draft.remove_change(&target.name, &f.k);
+            }
+            self.dirty = true;
+            self.rebuild = true;
+            return;
+        }
+        let (weapons, abilities) = match &self.sel {
+            Some(Sel::Tower { family, tier }) => (family.tiers[*tier].weapons.clone(), family.tiers[*tier].abilities.len()),
+            _ => (Vec::new(), 0),
+        };
+        let tabs = weapons.len() + abilities;
+        if let Some(i) = (0..tabs).find(|i| hit(&format!("{EDITS}/Tabs/Tabs/Tab{i}"))) {
+            self.tab = i;
+            self.rebuild = true;
+            return;
+        }
+        if tabs > 0 {
+            let tab = self.tab.min(tabs - 1);
+            let group = if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
+            let tab_fields: Vec<Field> = fields.iter().filter(|f| f.g == group && !f.is_bool()).cloned().collect();
+            for (i, f) in tab_fields.iter().enumerate() {
+                if hit(&format!("{EDITS}/Tabs/MainSectionContent/TabParams/P{i}")) {
+                    return self.open_param(f);
+                }
+            }
+            if hit(&format!("{EDITS}/Tabs/MainSectionContent/TabHeader/ResetBtn")) {
+                for f in fields.iter().filter(|f| f.g == group) {
+                    self.draft.remove_change(&target.name, &f.k);
+                }
+                self.dirty = true;
+                self.rebuild = true;
+                return;
+            }
+            if let Some(w) = weapons.get(tab) {
+                if hit(&format!("{EDITS}/Tabs/MainSectionContent/Effects/SectionHeader/ResetBtn")) {
+                    let proj = w.projectile.clone().unwrap_or_default();
+                    self.draft.seeds.retain(|s| !(s.target.name == target.name && (s.segs == proj || s.segs == w.seg)));
+                    self.dirty = true;
+                    self.rebuild = true;
+                    return;
+                }
+                for (i, (seed, segs, present)) in self.seed_slots(w).into_iter().enumerate() {
+                    if hit(&format!("{EDITS}/Tabs/MainSectionContent/Effects/E{i}")) {
+                        return self.toggle_seed(&seed, segs, present);
+                    }
+                }
+            }
+        }
+    }
+
+    /// RRBTD6_MOD_EDITOR (autotest): browse | tower | param | summary | manifest, once the catalog is in.
+    fn autotest_step(&mut self) {
+        let Some(step) = self.autotest.clone() else { return };
+        if self.catalog.is_none() {
+            return;
+        }
+        self.autotest = None;
+        if step == "manifest" {
+            self.draft.name = "Sharper Darts".into();
+            self.draft.description = "Dart Monkeys pierce one more bloon, and their darts seek.".into();
+        }
+        if step == "manifest" || step == "summary" || step == "param" || step == "tower" {
+            if let Some(f) = self.family("DartMonkey") {
+                let t = &f.tiers[0];
+                let target = Target { kind: Kind::Tower, name: t.name.clone(), base: f.id.clone(), guid: t.guid.clone(), tiers: t.tiers3() };
+                if let Some(p) = t.fields.iter().find(|x| x.p == "pierce") {
+                    self.draft.set_change(Change { id: pkg::new_id(), target: target.clone(), key: p.k.clone(), field: p.p.clone(), node: p.n.clone(), segs: p.s.clone(), op: Op::Add, value: Amount::Num(1.0), reach: Reach::CascadeAll });
+                }
+                if let Some(w) = t.weapons.first() {
+                    if let Some(proj) = w.projectile.clone() {
+                        self.draft.toggle_seed(&target, &proj, "behaviors", "homing", false, Reach::CascadeAll);
+                    }
+                }
+            }
+        }
+        match step.as_str() {
+            "browse" => {
+                self.view = View::Browse;
+                self.tiles = self.make_tiles();
+            }
+            "tower" | "param" | "summary" => {
+                self.view = View::Browse;
+                self.tiles = self.make_tiles();
+                if let Some(t) = self.tiles.iter().find(|t| t.id == "DartMonkey").cloned() {
+                    self.open_entity(&t);
+                }
+                if step == "param" {
+                    if let Some(Sel::Tower { family, .. }) = &self.sel {
+                        if let Some(f) = family.tiers[0].fields.iter().find(|x| x.p == "pierce").cloned() {
+                            self.open_param(&f);
+                            self.focus = None;
+                        }
+                    }
+                }
+                if step == "summary" {
+                    if let Ok(path) = std::env::var("RRBTD6_MOD_EDITOR_SOURCE") {
+                        self.summary = pkg::summary(&crate::modding::directory(&self.root), Path::new(&path));
+                        self.saved = Some(PathBuf::from(path));
+                        self.dirty = false;
+                    }
+                    self.side = true;
+                }
+            }
+            _ => {}
+        }
+        self.rebuild = true;
+    }
+}
+
+/// A summary line's before / after: numbers and flags as they are; for a whole object, the
+/// members that differ.
+fn change_text(before: &serde_json::Value, after: &serde_json::Value) -> String {
+    use serde_json::Value;
+    if let (Value::Object(a), Value::Object(b)) = (before, after) {
+        let mut parts = Vec::new();
+        for (k, v) in b {
+            match a.get(k) {
+                Some(old) if old == v => {}
+                Some(old) if !old.is_object() && !old.is_array() && !v.is_object() && !v.is_array() => parts.push(format!("{k} {} -> {}", pkg::show_value(old), pkg::show_value(v))),
+                Some(_) => parts.push(format!("{k} changed")),
+                None => parts.push(format!("{k} added")),
+            }
+        }
+        for k in a.keys().filter(|k| !b.contains_key(*k)) {
+            parts.push(format!("{k} removed"));
+        }
+        let more = parts.len().saturating_sub(4);
+        parts.truncate(4);
+        if more > 0 {
+            parts.push(format!("+{more} more"));
+        }
+        return parts.join(", ");
+    }
+    format!("{} -> {}", pkg::show_value(before), pkg::show_value(after))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn summary_lines_say_what_changed() {
+        assert_eq!(change_text(&json!(0.95), &json!(0.475)), "0.95 -> 0.475");
+        assert_eq!(change_text(&json!({"pierce": 2.0, "a": [1], "b": 1}), &json!({"pierce": 3.0, "a": [2], "c": true})),
+                   "a changed, c added, pierce 2 -> 3, b removed");
+    }
+
+    #[test]
+    fn the_editor_loads_from_the_games_prefabs_when_present() {
+        // (Only where an extraction with the Mod Editor's prefabs exists: the test machine's.)
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/ComponentTowerView.json").is_file() {
+            return;
+        }
+        let e = ModEditor::load(&root, HashMap::new());
+        assert!(e.available());
+        assert!(e.t_slider.is_some() && e.t_tag.is_some() && e.t_tile.is_some() && e.t_upgrade.is_some());
+    }
+}

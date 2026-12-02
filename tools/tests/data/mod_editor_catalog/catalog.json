@@ -1,0 +1,50 @@
+{
+ "towers": [
+  {
+   "id": "DartMonkey",
+   "guid": "0000000000000000000000000000000b",
+   "set": 1,
+   "icon": "DartMonkeyIcon",
+   "count": 2
+  }
+ ],
+ "bloons": [],
+ "powers": [],
+ "knowledge": [],
+ "seeds": {
+  "projectile": [
+   "homing",
+   "slow",
+   "freeze",
+   "knockback",
+   "pushBack",
+   "bounce",
+   "wind",
+   "pierceRegen",
+   "reHit",
+   "acidPool",
+   "cleanse",
+   "dot",
+   "cash",
+   "cashOnPop",
+   "extraDamage.moab",
+   "extraDamage.ceramic",
+   "extraDamage.fortified",
+   "extraDamage.camo",
+   "extraDamage.lead"
+  ],
+  "weapon": [
+   "burst",
+   "crit",
+   "spread"
+  ],
+  "emission": [
+   "emission.single",
+   "emission.aimed",
+   "emission.arc",
+   "emission.randomArc",
+   "emission.parallel",
+   "emission.random"
+  ]
+ }
+}

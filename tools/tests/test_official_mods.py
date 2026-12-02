@@ -1655,12 +1655,148 @@ class ImportTests(unittest.TestCase):
             om.Importer(str(fx.root), str(fx.mods), build=fx.build).run(sources)
             self.assertFalse((fx.mods / "btd6-a1b2").exists())
 
+    def test_created_mods_import_with_their_changes(self):
+        # RustTD6's own Mod Editor saves into <install>/mods_btd6_created/<id>.json (plain
+        # ModPackageModel JSON); the report lists what each import changed, before and after,
+        # also when it was unchanged since (the editor's summary reads it).
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(d)
+            self.assertEqual(om.created_sources(str(fx.root)), [])
+            created = fx.base / om.CREATED
+            created.mkdir()
+            (created / "a1b2.json").write_text(json.dumps(package([{"op": "Set", "path": "cost", "value": 250}])), encoding="utf-8")
+            sources = om.created_sources(str(fx.root))
+            self.assertEqual(sources, [str(created)])
+            report = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run(sources)
+            entry = report["imported"][0]
+            self.assertEqual((entry["id"], entry["changes"]), ("btd6-a1b2", [["/towers/DartMonkey/cost", 200.0, 250.0]]))
+            again = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run(sources)["imported"][0]
+            self.assertTrue(again["unchanged"])
+            self.assertEqual(again["changes"], entry["changes"])
+            self.assertEqual(om.pointer({"a": [{"b~/c": 3}]}, "/a/0/b~0~1c"), 3)
+            self.assertIsNone(om.pointer({"a": []}, "/a/0"))
+
     def test_guid_table_from_another_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             fx = Fixture(d)
             (fx.root / "game_model/sim_guids.bytes").write_bytes(guid_table([G_TOWER]))
             with self.assertRaisesRegex(ValueError, "different BTD6 versions"):
                 om.Importer(str(fx.root), str(fx.mods), build=fx.build).model()
+
+
+EDITOR_DATA = ROOT / "tools/tests/data"
+_EDITOR_EXTRA = {
+    MD + "Towers.TowerModel": _props("cost", "range", "displayScale")
+    + _props("isGlobalRange", "blockSelling", "ignoreBlockers", "ignoreStun", "isParagon", "isSubTower", typ="bool")
+    + _props("towerSet", typ="int") + _props("icon", "appliedUpgrades", typ="string"),
+    MD + "Towers.Behaviors.Attack.AttackModel": _props("range"),
+    MD + "Towers.Weapons.WeaponModel": _props("rate"),
+    MD + "Towers.Projectiles.ProjectileModel": _props("maxPierce", "radius", "scale")}
+EDITOR_TYPES = [dict(t, props=t["props"] + _EDITOR_EXTRA.get(t["name"], [])) for t in ADD_TYPES]
+
+
+def editor_world():
+    """add_world with what the Mod Editor's catalog reads: names, stats and flags on both towers,
+    an attack range, weapon rates, projectile stats and a DamageModel on the base projectile."""
+    m = add_world()
+    o = m.objs
+    for t, name, cost in ((11, "DartMonkey", 200.0), (12, "DartMonkey-100", 200.0)):
+        o[t]["f"].update(_name=name, cost=cost, range=32.0, displayScale=1.0, isGlobalRange=False, blockSelling=False,
+                         ignoreBlockers=False, ignoreStun=False, isParagon=False, isSubTower=False, towerSet=1,
+                         icon="MonkeyIcons[DartMonkeyIcon]")
+    for a in (21, 22):
+        o[a]["f"]["range"] = 32.0
+    for w in (31, 32):
+        o[w]["f"]["rate"] = 0.95
+    for p in (41, 42):
+        o[p]["f"].update(maxPierce=0.0, radius=2.0, scale=1.0)
+    return m
+
+
+class EditorTests(unittest.TestCase):
+    """RustTD6's Mod Editor (renderer/src/mod_package.rs): its catalog of this synthetic world is
+    tools/tests/data/mod_editor_catalog (the Rust tests build a package from it); the package
+    it builds, tools/tests/data/mod_editor_package.json, imports exactly. RRBTD6_BLESS=1 rewrites
+    the catalog; `RRBTD6_BLESS=1 cargo test mod_package` the package."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        p = Path(cls.tmp.name) / "types.jsonl"
+        p.write_text("".join(json.dumps(t) + "\n" for t in EDITOR_TYPES), encoding="utf-8")
+        _, _, cls.chains = om.Model.model_type_names(str(p))
+        cls.info = om.Model.field_info(str(p))
+        cls.flags = om.Model.type_flags(str(p))
+        cls.saved, om._EXPORTED = om._EXPORTED, ADD_READS
+
+    @classmethod
+    def tearDownClass(cls):
+        om._EXPORTED = cls.saved
+        cls.tmp.cleanup()
+
+    def engine(self, m):
+        eng = om.RuleEngine(m, self.chains, self.info)
+        eng.flags = self.flags
+        return eng
+
+    def test_catalog_names_each_field_and_its_trail(self):
+        index, files = om.EditorCatalog(self.engine(editor_world())).build()
+        out = EDITOR_DATA / "mod_editor_catalog"
+        if os.environ.get("RRBTD6_BLESS"):
+            om.write_catalog_files(str(out), index, files, indent=1)
+        self.assertEqual(json.loads((out / "catalog.json").read_text(encoding="utf-8")), json.loads(json.dumps(index)))
+        self.assertEqual(json.loads((out / "towers/DartMonkey.json").read_text(encoding="utf-8")),
+                         json.loads(json.dumps(files["DartMonkey"])))
+        self.assertEqual(index["towers"], [{"id": "DartMonkey", "guid": g(11), "set": 1, "icon": "DartMonkeyIcon", "count": 2}])
+        base, up = files["DartMonkey"]["tiers"]
+        self.assertEqual((base["name"], base["tiers"], up["name"], up["tiers"]), ("DartMonkey", [0, 0, 0], "DartMonkey-100", [1, 0, 0]))
+        by = {(f["g"], f["p"]): f for f in base["fields"]}
+        self.assertEqual(by[("Stats", "cost")]["s"], [])
+        self.assertEqual(by[("w0", "range")]["s"], [["behaviors", g(21)]])
+        self.assertEqual(by[("w0", "rate")]["s"], [["behaviors", g(21)], ["weapons", g(31)]])
+        self.assertEqual(by[("w0", "pierce")]["s"], [["behaviors", g(21)], ["weapons", g(31)], ["projectile", g(41)]])
+        self.assertEqual((by[("w0", "pierce")]["n"], by[("w0", "pierce")]["v"], by[("Properties", "isGlobalRange")]["t"]),
+                         (g(41), 1.0, "b"))
+        # The 100's projectile already holds a Moabs tag modifier: its seed shows as there.
+        self.assertEqual((base["weapons"][0]["has"], up["weapons"][0]["has"]), ([], ["extraDamage.moab"]))
+        self.assertEqual(base["weapons"][0]["projectile"], [["behaviors", g(21)], ["weapons", g(31)], ["projectile", g(41)]])
+        self.assertEqual(base["weapons"][0]["emission"], "ArcEmissionModel")
+        # A field the import can't change says why.
+        m = editor_world()
+        del m.objs[41]["f"]["radius"]
+        self.assertNotIn(("w0", "radius"), {(f["g"], f["p"]) for f in
+                                             om.EditorCatalog(self.engine(m)).build()[1]["DartMonkey"]["tiers"][0]["fields"]})
+        eng = self.engine(editor_world())
+        eng.setters = {"TowerModel": {"Cost"}}
+        cost = [f for f in om.EditorCatalog(eng).build()[1]["DartMonkey"]["tiers"][0]["fields"] if f["p"] == "cost"][0]
+        self.assertEqual(cost["x"], "'cost' has derived values (not supported yet)")
+
+    def test_the_editors_package_imports_exactly(self):
+        pkg = json.loads((EDITOR_DATA / "mod_editor_package.json").read_text(encoding="utf-8"))
+        self.assertEqual(om.check(pkg), [])
+        m = editor_world()
+        undo = []
+        failed = om.apply_packages([pkg], m, undo=undo, chains=self.chains, info=self.info, flags=self.flags)
+        self.assertEqual(failed, [])
+        o = m.objs
+        # Pierce +1, Cascade All from the base tower: both towers' projectile copies.
+        self.assertEqual((o[41]["f"]["pierce"], o[42]["f"]["pierce"]), (2.0, 2.0))
+        # Attack speed x0.5, Direct on the 100: its weapon only.
+        self.assertEqual((o[31]["f"]["rate"], o[32]["f"]["rate"]), (0.95, om._f32(om._f32(0.95) * 0.5)))
+        # Range 50, Isolate: a patch on the base tower's node.
+        self.assertEqual((o[11]["f"]["range"], o[12]["f"]["range"]), (50.0, 32.0))
+        # Global range on, Direct on the base tower: crosspathTiers [0, 0, 0] (0 = any tier) reach
+        # every tier, as in the game.
+        self.assertEqual((o[11]["f"]["isGlobalRange"], o[12]["f"]["isGlobalRange"]), (True, True))
+        # Homing added on every copy; the base weapon's emission retyped to the arc seed.
+        homing = [[o[i]["type"] for i in om._resolve(m, o[p]["f"]["behaviors"])["items"]] for p in (41, 42)]
+        self.assertEqual(homing, [["TrackTargetModel"], ["DamageModifierForTagModel", "TrackTargetModel"]])
+        arc = o[o[31]["f"]["emission"]["$ref"]]
+        self.assertEqual((arc["type"], arc["f"]["_name"]), ("ArcEmissionModel", "ArcEmissionModel_MOD_" + pkg["manifest"]["id"] + "_emission.arc"))
+        # (Direct on the base tower: crosspathTiers [0, 0, 0], the 100 too.)
+        self.assertEqual(o[o[32]["f"]["emission"]["$ref"]]["f"]["_name"], arc["f"]["_name"])
+        self.assertNotEqual(o[32]["f"]["emission"], {"$ref": 67})
+        om.restore(undo)
 
 
 if __name__ == "__main__":

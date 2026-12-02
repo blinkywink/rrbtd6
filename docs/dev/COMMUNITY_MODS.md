@@ -212,9 +212,20 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
   (hyphen removed, LinkCodeSignInPanel.GetAuthToken) in one `POST /user/login/token`, data
   `{"token","sessionTicket":null}`, `auth.session` null; the answer's `data` must pass
   HMAC-SHA1 with the parameter. The session is saved DPAPI-encrypted under
-  `%LOCALAPPDATA%/rrbtd6/native-account/session-community.dpapi`; `--sign-out` deletes it; an
-  expired one prompts again. The code, session and parameter are never printed, logged or stored
-  elsewhere.
+  `%LOCALAPPDATA%/rrbtd6/native-account/session-community.dpapi` (Linux / macOS: owner-only
+  `~/.config/rusttd6-indexer/session-community.json`, folder 0700); `--sign-out` deletes it; an
+  expired one prompts again; `--sign-in` only signs in. The code, session and parameter are never
+  printed, logged or stored elsewhere.
+- **Session lifetime / renewal**: a linking-code session's `expires` is sign-in + 365 days
+  (8760 h, seen 2026-12-02). 58.0 never renews it: `Api.LoadSessionFromModel` builds a plain
+  `Session` (StandardSession), whose `Renew` @0x1833ea770 returns a completed task; only
+  `SecureSession.Renew` @0x1833ea570 (<Renew>d__4 @0x1833f1020) re-logs in, with
+  `User_LoginSession` (`POST /user/login/session`, the session's encrypted id plus a fresh ticket
+  from the platform provider it was built with), and only `Api.ConvertToSecureSession`
+  (PlayStation storage) makes one. `User_RefreshSession.Call` throws NotImplementedException. On
+  Steam the game signs in again with a Steam ticket, which a headless host can't make. So the
+  indexer doesn't renew: `--session-status` (no network) exits 0 ok, 2 under 30 days left, 3 none /
+  expired, and the host job turns 2 / 3 into a notice (below).
 - **Search**: `Utils_ESFullSearch.Call`'s data model `{index, query, options, limit, offset, hint}`
   (anonymous type 171 in NinjaKiwi.LiNK), index `mods`, signed with the session
   (`MD5(session + parameter + data + nonce)`). Query: `ElasticQuery.boolQuery` serialises as
@@ -237,8 +248,10 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
   only if the listing document carries one (PlayerContentInfo has only `owner`, an account id,
   which is never read; the game resolves names with a separate account lookup the tool doesn't
   make). Deleted, superseded and pending versions are dropped.
-- **Publish**: `--publish <rusttd6-mods checkout>` writes `community.json` (no network); commit and
-  push that repo by hand. The client fetches it once when the Community tab opens
+- **Publish**: `--publish <dir>` writes `community.json` (no network; header, then one mod per
+  line, most upvoted first, so it is deterministic). The indexer host force-pushes it as a single
+  orphan commit to the catalogue's `community` branch (see "Indexer host"); main keeps the README
+  and index.json. The client fetches it once when the Community tab opens
   (community_mods::LISTING_URL) and lists it (sorts: Most upvoted (default), Most played, Newest;
   the toolbar search; 50 rows per Show More); Add downloads through the CDN path above.
 - **Not verified** (no live request was made while building it): the exact JSON shape of the
@@ -247,6 +260,28 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
   the trending sort (`ContentBrowserTrendingQuery` needs the server's day weights, so it isn't
   used), and the game's exact curation / version filters per tab (TabSettings from live settings).
   The first run tells: a rejected query stops after one request.
+
+## Indexer host (tools/indexer/, README there)
+
+A lingering systemd user timer on an always-on Linux box (the user's mini PC) runs
+`tools/indexer/run.sh` at 03:00 and 15:00 UTC plus up to 2 h random delay (Persistent): flock
+(never two runs), `--check-install`, `--session-status` (no usable session: the NK listing pass is
+skipped), the listing pass (resume, popular first, 8 s apart, at most 2,000 hits), `--details`
+only if `DETAILS=1` in its config.env, `--publish`, and, only when the mods or the status changed (run
+timestamps ignored), one orphan commit of `community.json` + `status.json` force-pushed to
+`community` with a write deploy key for that repo only, as blinkywink. History never grows there.
+
+- Listing URL: `https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/community.json`
+  (clients fall back to main/community.json). Size, listing fields only: about 230 B per mod,
+  ~0.85 MB for all ~3,600 mods (measured 2026-12-02; had package details / icons been merged in,
+  ~1,100 B per such mod, ~4.0 MB, at the client's 4 MiB MAX_LISTING).
+- Notices: `NOTICE.txt` on the host, the run log, and `status.json` on the branch
+  (`needs_linking_code`, `notices`; no account data). The deploy key can't open GitHub issues, so
+  `status.json` is the public flag.
+- Game files: the user's own `GameAssembly.dll` and `global-metadata.dat` in the host's private
+  `~/rusttd6-indexer/game` (0600), copied by `tools/indexer/deploy.sh <host> --game-only` when
+  their SHA-256 changed (after a BTD6 update). Never in a repository.
+- Sign-in, first time and yearly: `ssh -t <user>@<host> ~/rusttd6-indexer/sign-in.sh`.
 
 ## Risks
 
