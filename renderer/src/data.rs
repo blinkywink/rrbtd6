@@ -773,6 +773,9 @@ pub struct Tier {
     /// MagusPerfectusGraveyardStateManagerModel: max mana and each state's attack names.
     #[serde(default)]
     pub magus: Option<Magus>,
+    /// BloonscrapperModel (58.0's Bloonscrapper).
+    #[serde(default)]
+    pub scrapper: Option<std::sync::Arc<Scrapper>>,
     /// TowerCreateParagonTowerModel: the tower a paragon makes once active, by degree / 20.
     #[serde(default)]
     pub paragon_towers: Vec<std::sync::Arc<SubTowerSpec>>,
@@ -1206,6 +1209,9 @@ pub struct Necro {
 
 #[derive(Deserialize, Clone)]
 pub struct Attack {
+    /// FilterOfftrackModel in its AttackFilterModel: no off-track (offTrackCount) target.
+    #[serde(default)]
+    pub offtrack_filter: bool,
     /// The Navarch's grapples (TargetGrapplableModel + a MoabTakedownModel shot): its shot is a hook.
     #[serde(default)]
     pub grapple: Option<Takedown>,
@@ -2392,6 +2398,15 @@ pub struct Retarget {
 
 #[derive(Deserialize, Clone)]
 pub struct Proj {
+    /// FilterConeAngleModel (58.0's Bloonscrapper): (angle in degrees, inclusive). FilterConeAngle
+    /// .FilterBloon (VERIFIED-DECOMP @0x180f3f780): the bloon's bearing from the projectile against
+    /// its rotation, within angle x 0.5 passes when inclusive (fails when not); angle <= 0: all pass.
+    #[serde(default)]
+    pub cone_angle: Option<(f32, bool)>,
+    /// AddToScrapperModel (58.0's Bloonscrapper suction): the hit bloon goes into its tower's
+    /// scrapper (AddToScrapper.Collide @0x180fa2c10, Bloonscrapper.AddToScrapper @0x181024cc0).
+    #[serde(default)]
+    pub scrapper_add: Option<ScrapperAdd>,
     /// AddBehaviorToBloonModel with a HauntModel (Corvus's Haunt).
     #[serde(default)]
     pub haunt: Option<std::sync::Arc<HauntSpec>>,
@@ -4014,6 +4029,52 @@ pub struct AdoraSpec {
     pub after_delay: Option<f32>,
     #[serde(default)]
     pub target_type: String,
+}
+
+/// AddToScrapperModel's fields (build_game_data.py).
+#[derive(Deserialize, Clone, Debug)]
+pub struct ScrapperAdd {
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    #[serde(default)]
+    pub scrap_mode: bool,
+    #[serde(default)]
+    pub scrap_per_layer: f32,
+    #[serde(default)]
+    pub scrap_on_damage: bool,
+    #[serde(default)]
+    pub pass: i32,
+}
+
+/// BloonscrapperModel (58.0's Bloonscrapper; build_game_data.py's tier key `scrapper`).
+#[derive(Deserialize, Clone)]
+pub struct Scrapper {
+    pub capacity: i32,
+    pub suction_speed: f32,
+    pub shred_hits: i32,
+    pub moab_damage_inc: f32,
+    pub max_moab_damage: f32,
+    pub scrap_mode: bool,
+    pub moab_dist_mult: f32,
+    pub deposit: f32,
+    pub scrap_per_deposit: f32,
+    pub overfill: f32,
+    pub charging: bool,
+    pub moab_limit: i32,
+    pub moabs_block: bool,
+    pub max_shred_frames: i32,
+    pub max_shred_time: f32,
+    pub shred_rate: f32,
+    pub shred_rate_frames: i32,
+    pub overfill_decay: f32,
+    pub cash_mult: f32,
+    #[serde(default)]
+    pub mutation_id: String,
+    pub eject_wind: Option<Wind>,
+    pub shred_hit: Option<std::sync::Arc<Proj>>,
+    /// BloonscrapperDisplayBehaviorModel's suction offset (x, y, height).
+    #[serde(default)]
+    pub suction: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize, Clone)]

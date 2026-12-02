@@ -25,34 +25,24 @@ permissions:
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  # A newer push cancels the run still building an older one: only the newest code is released.
+  cancel-in-progress: true
 
 env:
   # The embeddable Python the launcher sets up (launcher/src/main.rs PYTHON_VERSION; checked below).
   PYTHON_EMBED: "3.13.1"
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  # Decides the version and whether it is released; everything else runs in parallel after it.
+  version:
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
-      runtime: ${{ steps.runtime.outputs.tag }}
     env:
-      RUSTFLAGS: -C target-feature=+crt-static
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: game
 
       - name: Version
         id: version
@@ -70,6 +60,26 @@ jobs:
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"; echo "Version $version will be released."
           fi
+
+
+  # The tooling and updater tests on their own machine, beside the builds (they used to run before
+  # the Windows build, doubling its time). A failure still stops the release.
+  tests:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests
 
       - name: Install storage test dependencies
         shell: bash
@@ -104,9 +114,35 @@ jobs:
           cargo test --release -p btd6-game frontend::mod_browser:: --locked
           cargo test --release -p btd6-game platform:: --locked
 
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    outputs:
+      runtime: ${{ steps.runtime.outputs.tag }}
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: game
+
       - name: Build game and launcher
         shell: bash
         run: cargo build -p btd6-game -p rrbtd6-launcher --release
+
+      - name: Install storage test dependencies
+        shell: bash
+        run: python -m pip install soundfile==0.13.1 numpy==2.5.4 zstandard==0.25.0
 
       - name: Test lossless storage
         shell: bash
@@ -122,7 +158,7 @@ jobs:
 
       # Downloads Python and PyPI packages, so only for a build that will be released.
       - name: Test embedded Python bootstrap
-        if: steps.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'true'
         shell: bash
         run: python -I tools/tests/test_launcher_bootstrap.py target/release/rrbtd6-launcher.exe
 
@@ -135,7 +171,7 @@ jobs:
           dotnet build installer_mod/RRBTD6Installer.csproj -c Release -p:MelonLoaderDir="$PWD/ml" -o installer_out
 
       - name: Package
-        if: steps.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'true'
         shell: bash
         run: |
           mkdir -p dist
@@ -148,7 +184,7 @@ jobs:
           python -I tools/extract_all.py --asset-revision > dist/assets_revision.txt
 
       - name: Upload Windows files
-        if: steps.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -159,7 +195,7 @@ jobs:
       # the Python version (launcher runtime_tag), so it is only built when those change.
       - name: Prepared Python runtime
         id: runtime
-        if: steps.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'true'
         shell: bash
         run: |
           key="$(python -I -c "import hashlib; print(hashlib.sha256((open('tools/requirements.txt', encoding='utf-8', newline='').read() + '$PYTHON_EMBED').encode()).hexdigest()[:16])")"
@@ -189,8 +225,8 @@ jobs:
   # The macOS game and launcher (Apple Silicon), and RustTD6.app: the launcher as an app players drag
   # into Applications. It installs to ~/Library/Application Support/RustTD6 and updates from there.
   macos:
-    needs: windows
-    if: needs.windows.outputs.publish == 'true'
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -248,8 +284,8 @@ jobs:
   # The Linux game and launcher (x86-64; built on an older Ubuntu so they run on older systems too),
   # and RustTD6-linux.tar.gz: the launcher, ready to run, which installs to ~/.local/share/RustTD6.
   linux:
-    needs: windows
-    if: needs.windows.outputs.publish == 'true'
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -279,8 +315,8 @@ jobs:
   # The release: every system's files and one version.json listing each file's SHA-256. A system
   # whose build failed is left out rather than holding up the others.
   publish:
-    needs: [windows, macos, linux]
-    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.windows.outputs.publish == 'true' }}
+    needs: [version, tests, windows, macos, linux]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.windows.result == 'success' && needs.version.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -307,12 +343,12 @@ jobs:
           PY
         env:
           RUN: ${{ github.run_number }}
-          VERSION: ${{ needs.windows.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
           COMMIT: ${{ github.sha }}
 
       - name: Publish release
         run: |
-          version="${{ needs.windows.outputs.version }}"
+          version="${{ needs.version.outputs.version }}"
           notes="RustTD6 version $version (${{ github.sha }}).
 
           Windows: download RustTD6Setup.exe and run it. It finds BTD6, installs itself and sets everything up.
@@ -324,7 +360,7 @@ jobs:
       # Only the current version (and the current Python runtime) stay on the releases page.
       - name: Remove older releases
         run: |
-          keep_version="v${{ needs.windows.outputs.version }}"
+          keep_version="v${{ needs.version.outputs.version }}"
           keep_runtime="${{ needs.windows.outputs.runtime }}"
           gh release list -R "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' | while read -r tag; do
             if [ "$tag" = "$keep_version" ] || [ "$tag" = "$keep_runtime" ]; then continue; fi

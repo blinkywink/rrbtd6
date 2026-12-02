@@ -126,6 +126,8 @@ places the clone is meant to differ, by the owner's request.
   player's BloonsTD6.exe during setup; the executable itself carries no icon (nothing of the
   game's art is shipped).
 - The title screen shows the original BTD6 logo, from the player's own game files.
+- The settings screen's bottom line (BTD6: "© Ninja Kiwi Version …") shows only "Version" and the
+  installed BTD6's version (game_version.json, e.g. 58.0), without the copyright text.
 
 ## 9. User requirements: mod platform, co-op and updates (2026-10-28)
 

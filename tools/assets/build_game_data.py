@@ -18,6 +18,11 @@ import sys
 
 # Towers whose attacks the prototype's rules cover (straight-travel projectiles, arc/parallel
 # emissions, stationary rings, on-contact explosions and frags, instant shots, bounces, follow paths).
+# Model types this file reads only through prefixes or fields, named here so tools/assets/official_mods.py
+# (the BTD6 Mod Editor import, which scans this source for quoted type names) recognises them.
+READ_THROUGH_TYPES = ("TargetFirstPrioCamoModel", "TargetLastPrioCamoModel", "TargetClosePrioCamoModel",
+                      "TargetStrongPrioCamoModel", "WeaponModel", "SingleEmissionModel")
+
 PLAYABLE = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "BoomerangMonkey", "IceMonkey", "GlueGunner", "NinjaMonkey",
             "WizardMonkey", "SuperMonkey", "SpikeFactory", "BananaFarm", "MonkeyVillage", "Druid", "Alchemist", "Desperado",
             "MortarMonkey", "DartlingGunner", "EngineerMonkey", "HeliPilot", "MonkeyAce", "BeastHandler", "Skywarden", "MonkeySub", "MonkeyBuccaneer", "Mermonkey", "Bloonscrapper"]
@@ -1871,9 +1876,13 @@ def main():
             prio_moab = any(x and x["type"] == "TargetMoabModel" for x in items(af["behaviors"]))
             glue_filter, skip_frozen, cant_hit, only_camo, offscreen = 0, False, 0, False, 0
             intel_camo = False
+            offtrack_filter = False
             for x in items(af["behaviors"]):
                 if x and x["type"] == "AttackFilterModel":
                     for flt in items(x["f"]["filters"]):
+                        # FilterOfftrackModel: no off-track target (the Bloonscrapper's held bloons).
+                        if flt and flt["type"] == "FilterOfftrackModel":
+                            offtrack_filter = True
                         # FilterBloonIfDamageTypeModel: won't target bloons its shots can't hurt.
                         if flt and flt["type"] == "FilterBloonIfDamageTypeModel":
                             cant_hit |= flt["f"].get("ifCantHitBloonProperties", 0)
@@ -2329,7 +2338,7 @@ def main():
                            "bad": grap.get("badHooksRequired", 9999999), "mult": mt_att.get("multiplier", 1.0),
                            "add": mt_att.get("additive", 0.0), "increase": bool(mt_att.get("increaseMoabBloonWorth", True)),
                            "range": af.get("range", 0.0)}
-            return {"hand": hand, "necro": necro, "brew": attack_brew, "pool_fallback": pool_fallback, "min_range": min_range, "extra_rotation": extra_rotation, "shared_range": shared_range, "shared_los": shared_los, "intel_camo": intel_camo,
+            return {"offtrack_filter": offtrack_filter, "hand": hand, "necro": necro, "brew": attack_brew, "pool_fallback": pool_fallback, "min_range": min_range, "extra_rotation": extra_rotation, "shared_range": shared_range, "shared_los": shared_los, "intel_camo": intel_camo,
                     # (Attack.InitTargetPathSegments @0x180daeef0: with addsToSharedGrid its segments in
                     # range (sharedGridRange when it is non-zero, else its range) go to the
                     # SharedTowerGrid that Advanced Intel's TargetSupplierSharedRange presses.)
@@ -3570,7 +3579,11 @@ def main():
                                                                    "tag_scale": w["f"].get("distanceScaleForTags", 0.0),
                                                                    "tags": [t for t in str(w["f"].get("distanceScaleForTagsTags") or "").split(",") if t],
                                                                    "tag_inclusive": bool(w["f"].get("tagInclusive"))})(deref(b["f"].get("ejectWindModel"))),
-                                   "shred_hit": (lambda q: q and projectile(q))(deref(b["f"].get("shredHitProjectileModel")))}
+                                   "shred_hit": (lambda q: q and projectile(q))(deref(b["f"].get("shredHitProjectileModel"))),
+                                   # BloonscrapperDisplayBehaviorModel's suction offset (x, y, height): the bloons'
+                                   # suction centre (BloonscrapperDisplayBehavior.get_SuctionCentre @0x181024890).
+                                   "suction": next(([d["f"].get("?None@2", 0.0), d["f"].get("?None@3", 0.0), d["f"].get("bloonSuctionOffset", 0.0)]
+                                                    for d in items(tobj["f"]["behaviors"]) if d and d["type"] == "BloonscrapperDisplayBehaviorModel"), None)}
                                   for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "BloonscrapperModel"), None),
                 # HoverMovementModel (the Bloonscrapper's flight; HoverMovement @ research/dumps/decomp/HoverMovement).
                 "hover": next(({k: b["f"].get(k) for k in ("minSpeed", "maxSpeed", "decelerateAngle", "minTurnSpeed", "maxTurnSpeed",
