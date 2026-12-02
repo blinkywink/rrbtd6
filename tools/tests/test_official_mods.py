@@ -597,6 +597,224 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(om.guid_links(data), ["", G_TOWER, outside])
 
 
+def seg_patch(anchor, ops, mid="p", **extra):
+    pkg = {"manifest": {"id": mid, "name": mid.upper(), "version": "1"},
+           "patches": [{"rootType": "TowerModel", "rootId": "DartMonkey",
+                        "targets": [{"type": "TowerModel", "selector": {"guid": anchor}, "operations": ops}]}]}
+    pkg.update(extra)
+    return pkg
+
+
+DART_SEGS = [{"member": "behaviors", "guid": g(21)}, {"member": "weapons", "guid": g(31)}, {"member": "projectile", "guid": g(41)}]
+
+
+class PatchSegmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        p = Path(cls.tmp.name) / "types.jsonl"
+        p.write_text("".join(json.dumps(t) + "\n" for t in SEG_TYPES), encoding="utf-8")
+        _, _, cls.chains = om.Model.model_type_names(str(p))
+        cls.info = om.Model.field_info(str(p))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def apply(self, pkg, m=None):
+        m = m or seg_world()
+        return m, om.apply(pkg, m, chains=self.chains, info=self.info)
+
+    def test_segments_walk_from_the_anchor_exactly(self):
+        m, failed = self.apply(seg_patch(g(11), [{"op": "Inc", "id": "a", "path": "pierce", "value": 2, "segments": DART_SEGS}]))
+        self.assertEqual(failed, [])
+        self.assertEqual([m.objs[i]["f"]["pierce"] for i in (41, 42, 43)], [4.0, 3.0, 4.0])
+        # No guid index for patches: an upgrade's copies don't stand in for the recorded nodes.
+        _, failed = self.apply(seg_patch(g(12), [{"op": "Inc", "path": "pierce", "value": 2, "segments": DART_SEGS}]))
+        self.assertTrue(failed and "doesn't resolve" in failed[0])
+        # The leaf must be a member of the node the trail ends on.
+        _, failed = self.apply(seg_patch(g(11), [{"op": "Set", "path": "nothing", "value": 2, "segments": DART_SEGS}]))
+        self.assertTrue(failed and "no such field" in failed[0])
+        # A Set whose last step selects an element of the list its path names replaces it.
+        segs = [{"member": "behaviors", "whereIndex": 0}]
+        _, failed = self.apply(seg_patch(g(11), [{"op": "Set", "path": "behaviors", "value": 1, "segments": segs}]))
+        self.assertTrue(failed and "list element" in failed[0])
+        # An empty segment list takes the dotted path.
+        m, failed = self.apply(seg_patch(g(21), [{"op": "Mul", "path": "weapons.0.rate", "value": 2, "segments": []}]))
+        self.assertEqual((failed, m.objs[31]["f"]["rate"]), ([], om._f32(1.9)))
+
+    def test_ops_that_change_nothing_in_the_game(self):
+        ops = [{"op": k, "path": "pierce", "value": 5, "segments": DART_SEGS} for k in ("Transform", "Retype", "Logic", "Frobnicate")]
+        ops += [{"op": "Set", "path": "", "value": 1}, {"op": "Add", "value": {}}, None]
+        pkg = seg_patch(g(11), ops)
+        self.assertEqual(om.check(pkg), [])
+        m, failed = self.apply(pkg)
+        self.assertEqual(failed, [])
+        self.assertEqual(m.objs, seg_world().objs)
+        self.assertTrue(om.check(seg_patch(g(11), [{"op": "Remove", "path": "behaviors"}])))
+        self.assertTrue(om.check(seg_patch(g(11), [{"op": "Set", "path": "pierce", "value": 1, "segments": "x"}])))
+
+    def test_protected_fields_follow_the_trail(self):
+        protected = set()
+        m = seg_world()
+        om.apply(seg_patch(g(11), [{"op": "Set", "path": "pierce", "value": 1, "segments": DART_SEGS}]), m,
+                 protected=protected, chains=self.chains, info=self.info)
+        self.assertEqual(protected, {(41, "pierce")})
+
+
+def slot(pkg, order, field, guids, combine=0):
+    return {"pkg": pkg, "order": order, "key": f"p{pkg}:{order}", "field": field, "combine": combine, "guids": guids}
+
+
+class ConflictTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        PatchSegmentTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_field_keys(self):
+        self.assertEqual(om.segments_text(None, ""), "")
+        segs = [{"member": "behaviors", "guid": g(21).upper()}, None, {"member": "weapons", "whereEquals": "Weapon", "dupIndex": 1},
+                {"whereEquals": "x"}, {"member": "emission", "whereIndex": 2}, {"member": "a", "guid": "0" * 32, "whereIndex": 0}]
+        self.assertEqual(om.segments_text(segs, ""), "behaviors{%s}.weapons[Weapon#1].?[x].emission[2].a[0]." % g(21))
+        with self.assertRaises(om.Unsupported):
+            om.segments_text([{"member": "x", "guid": "mod_1"}], "")
+        r = rule("Inc", "pierce", 1, filters={"ids": ["DartMonkey"]})
+        r["patch"]["operations"][0]["segments"] = DART_SEGS
+        pkg = {"manifest": {"id": "m"}, "modifiers": [{"enabled": False, "rules": [r, {"enabled": False}, rule("Add", "behaviors", {})]},
+                                                      {"rootType": "TowerFamilyModel", "rules": [rule("Mul", "range", 2, entity="Bloon")]}]}
+        del r["target"]["entityType"]
+        slots = om.rule_slots([pkg], om.RuleEngine(seg_world(), self.chains, self.info))
+        self.assertEqual([(s["key"], s["field"], s["guids"]) for s in slots], [
+            ("m:0:0", "Tower.behaviors{%s}.weapons{%s}.projectile{%s}.pierce" % (g(21), g(31), g(41)),
+             {g(i) for i in range(11, 17)}),
+            ("m:1:0", "Bloon.range", None)])
+
+    def test_rule_skips(self):
+        a, b, c = {"x", "y"}, {"x"}, {"y", "z"}
+        # A later package wins when it covers the earlier rule's entities; partial overlap: both run.
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", b), slot(1, 0, "F", a)]), {"p0:0"})
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(1, 0, "F", b)]), set())
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(1, 0, "F", c)]), set())
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(1, 0, "G", a)]), set())
+        # Unknown sets (other roots) always cover; an empty set is covered by anything.
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(1, 0, "F", None)]), {"p0:0"})
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", set()), slot(1, 0, "F", b)]), {"p0:0"})
+        # Within a package only a later Override rule wins.
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(0, 1, "F", a)]), set())
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a), slot(0, 1, "F", a, 1)]), {"p0:0"})
+        self.assertEqual(om.rule_skips([slot(0, 0, "F", a, 1), slot(0, 1, "F", a)]), set())
+        self.assertEqual(om.combine_mode("override"), 1)
+        self.assertEqual(om.combine_mode(None), 0)
+        self.assertEqual(om.combine_mode("Sideways"), -1)
+
+    def test_packages_together(self):
+        def cost_and_pierce(mid, op_id, kind, value, rule_kind, rule_value, **rule_extra):
+            r = rule(rule_kind, "pierce", rule_value, filters={"ids": ["DartMonkey"]}, **rule_extra)
+            r["patch"]["operations"][0]["segments"] = DART_SEGS
+            return seg_patch(g(21), [{"op": kind, "id": op_id, "path": "range", "value": value}], mid,
+                             modifiers=[{"name": mid, "rules": [r]}])
+        a = cost_and_pierce("a", "o1", "Set", 40, "Inc", 1)
+        b = cost_and_pierce("b", "o2", "Inc", 5, "Set", 7)
+        kw = dict(chains=self.chains, info=self.info)
+        m = seg_world()
+        self.assertEqual(om.apply_packages([a, b], m, **kw), [])
+        # a's rule is turned off (b's covers the same towers), a's range op is skipped (b's later
+        # op on the same field): b alone, on the unmodded range.
+        self.assertEqual(m.objs[21]["f"]["range"], 37.0)
+        self.assertEqual([m.objs[i]["f"]["pierce"] for i in (41, 42, 43)], [7.0, 7.0, 4.0])
+        m = seg_world()
+        self.assertEqual(om.apply_packages([b, a], m, **kw), [])
+        self.assertEqual(m.objs[21]["f"]["range"], 40.0)
+        self.assertEqual([m.objs[i]["f"]["pierce"] for i in (41, 42, 43)], [3.0, 4.0, 4.0])
+        # One package alone: no skips, its rules and ops all run.
+        m = seg_world()
+        two = seg_patch(g(21), [{"op": "Inc", "id": "x", "path": "range", "value": 1}, {"op": "Inc", "id": "y", "path": "range", "value": 2}])
+        self.assertEqual(om.apply_packages([two], m, **kw), [])
+        self.assertEqual(m.objs[21]["f"]["range"], 35.0)
+        # With another mod loaded the earlier of two ops on one field is skipped, even in one package.
+        m = seg_world()
+        self.assertEqual(om.apply_packages([two, seg_patch(g(11), [], "z")], m, **kw), [])
+        self.assertEqual(m.objs[21]["f"]["range"], 34.0)
+        self.assertEqual(om.patch_skips([two, two], seg_world(), om.RuleEngine(seg_world(), self.chains, self.info), None),
+                         {("p", "TowerModel", "x"), ("p", "TowerModel", "y")})
+
+    def test_load_order(self):
+        self.assertIsNone(om.load_order({}))
+        mm = {"mods": [{"id": "b", "enabled": True}, {"id": "a", "enabled": True}, {"id": "c", "enabled": False},
+                       {"id": "d"}, {"id": "a", "enabled": True}, {"id": ""}, None]}
+        self.assertEqual(om.load_order({"modManagerData": mm}), ["b", "a"])
+        mm["mods"].append({"id": "b", "enabled": False})  # (a later entry of an id decides it)
+        self.assertEqual(om.load_order({"modManagerData": mm}), ["a"])
+        self.assertEqual(om.load_order({"modManagerData": dict(mm, modsOff=True)}), [])
+
+
+# ---- AES (encryption, for the tests' profiles) ---------------------------------------------------
+
+def aes_encrypt_cbc(data, key, iv):
+    sbox, _, _ = om._aes_tables()
+    nk = len(key) // 4
+    nr = nk + 6
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
+    rcon = 1
+    for i in range(nk, 4 * (nr + 1)):
+        t = list(w[i - 1])
+        if i % nk == 0:
+            t = [sbox[b] for b in t[1:] + t[:1]]
+            t[0] ^= rcon
+            rcon = om._xtime(rcon)
+        elif nk > 6 and i % nk == 4:
+            t = [sbox[b] for b in t]
+        w.append([a ^ b for a, b in zip(w[i - nk], t)])
+    rk = [sum((w[4 * r + c] for c in range(4)), []) for r in range(nr + 1)]
+    pad = 16 - len(data) % 16
+    data = data + bytes([pad]) * pad
+    out, prev = b"", iv
+    for off in range(0, len(data), 16):
+        s = [a ^ b ^ k for a, b, k in zip(data[off:off + 16], prev, rk[0])]
+        for r in range(1, nr + 1):
+            s = [sbox[s[((i // 4 + i % 4) % 4) * 4 + i % 4]] for i in range(16)]
+            if r < nr:
+                t = []
+                for c in range(4):
+                    a0, a1, a2, a3 = s[4 * c:4 * c + 4]
+                    t += [om._gmul(a0, 2) ^ om._gmul(a1, 3) ^ a2 ^ a3, a0 ^ om._gmul(a1, 2) ^ om._gmul(a2, 3) ^ a3,
+                          a0 ^ a1 ^ om._gmul(a2, 2) ^ om._gmul(a3, 3), om._gmul(a0, 3) ^ a1 ^ a2 ^ om._gmul(a3, 2)]
+                s = t
+            s = [b ^ k for b, k in zip(s, rk[r])]
+        prev = bytes(s)
+        out += prev
+    return out
+
+
+def profile_save(profile):
+    import hashlib
+    import zlib
+    salt = bytes(range(24))
+    d = hashlib.pbkdf2_hmac("sha1", b"11", salt, 10, 32)
+    body = struct.pack("<Q", 2) + salt + aes_encrypt_cbc(zlib.compress(json.dumps(profile).encode()), d[16:], d[:16])
+    return struct.pack("<ii", 2, 5) + b"hello" + body
+
+
+class ProfileTests(unittest.TestCase):
+    def test_aes_known_answers(self):
+        # FIPS-197 appendix C.1 / C.3.
+        pt = bytes.fromhex("00112233445566778899aabbccddeeff")
+        for key, ct in ((bytes(range(16)), "69c4e0d86a7b0430d8cdb78070b4c55a"),
+                        (bytes(range(32)), "8ea2b7ca516745bfeafc49904b496089")):
+            self.assertEqual(om.aes_cbc_decrypt(bytes.fromhex(ct), key, bytes(16), unpad=False), pt)
+            self.assertEqual(aes_encrypt_cbc(pt, key, bytes(16))[:16].hex(), ct)
+
+    def test_profile_round_trip(self):
+        prof = {"modManagerData": {"mods": [{"id": "x", "enabled": True}], "modsOff": False}, "other": [1, 2]}
+        self.assertEqual(om.decode_profile(profile_save(prof)), prof)
+        with self.assertRaises(ValueError):
+            om.decode_profile(b"\x02\x00\x00\x00\x00\x00\x00\x00" + b"\x00" * 40)
+
+
 class ImportTests(unittest.TestCase):
     def test_import_writes_updates_and_removes_mods(self):
         with tempfile.TemporaryDirectory() as d:
@@ -639,6 +857,40 @@ class ImportTests(unittest.TestCase):
             os.remove(src)
             om.Importer(str(fx.root), str(fx.mods), build=fx.build).run([str(fx.saves)])
             self.assertFalse((fx.mods / "btd6-a1b2").exists())
+
+    def test_mod_manager_mods_import_together(self):
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(d)
+            a = package([{"op": "Set", "id": "s", "path": "cost", "value": 300}])
+            b = package([{"op": "Inc", "id": "i", "path": "cost", "value": 50}], manifest={"id": "b", "name": "B"})
+            (fx.saves / "m_a").write_text(json.dumps({"modPackage": a}), encoding="utf-8")
+            (fx.saves / "m_b").write_bytes(om.encode_dgdata(json.dumps(b)))
+            (fx.saves / "c_1").write_bytes(om.encode_dgdata(json.dumps({"challenge": {}, "creationId": "c"})))
+            prof = Path(d) / "Profile.Save"
+
+            def run(mods):
+                prof.write_bytes(profile_save({"modManagerData": {"mods": mods, "modsOff": False}}))
+                return om.Importer(str(fx.root), str(fx.mods), build=fx.build, profile=str(prof)).run([str(fx.saves)])
+
+            def cost():
+                m = json.loads((fx.mods / "btd6-mod-manager/mod.json").read_text(encoding="utf-8"))
+                return [c["value"] for c in m["content"] if c["path"] == "/towers/DartMonkey/cost"]
+            report = run([{"id": "b", "enabled": True}, {"id": "a1b2", "enabled": True}])
+            self.assertEqual(sorted(i["id"] for i in report["imported"]), ["btd6-a1b2", "btd6-b", "btd6-mod-manager"])
+            self.assertEqual(report["skipped"], [])  # (a challenge the player made isn't a mod)
+            # b loads first, a last: a's Set owns the field, b's Inc is skipped.
+            self.assertEqual(cost(), [300.0])
+            m = json.loads((fx.mods / "btd6-mod-manager/mod.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["name"], "BTD6 Mod Manager (2 mods)")
+            self.assertIn("B, Test Mod", m["description"])
+            run([{"id": "a1b2", "enabled": True}, {"id": "b", "enabled": True}])
+            self.assertEqual(cost(), [250.0])
+            # One mod on: its own import is the whole story.
+            run([{"id": "a1b2", "enabled": True}, {"id": "b", "enabled": False}])
+            self.assertFalse((fx.mods / "btd6-mod-manager").exists())
+            report = run([{"id": "a1b2", "enabled": True}, {"id": "gone", "enabled": True}])
+            self.assertEqual(report["skipped"][0]["name"], "BTD6 Mod Manager (2 mods)")
+            self.assertIn("isn't in its save folder", report["skipped"][0]["why"][0])
 
     def test_guid_table_from_another_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

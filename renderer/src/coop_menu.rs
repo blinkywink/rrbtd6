@@ -160,7 +160,8 @@ impl Lobby{
         let mods=format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton");
         node.set_active(&mods,self.editable);
         node.set_text(&format!("{mods}/Text"),"Mods");
-        node.set_sprite(&format!("{mods}/Image"),Some("MenuChrome/GameEditorBtn"));
+        // (58.0 has no GameEditorBtn; ModsIconSmall is its Mod Manager icon.)
+        node.set_sprite(&format!("{mods}/Image"),Some("MenuChrome/ModsIconSmall"));
         // CHIMPS never has Powers: no Powers row there.
         let chimps=self.chimps();
         node.set_active(&format!("{SETTINGS}/PowersLbl"),!chimps);

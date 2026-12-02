@@ -648,7 +648,7 @@ impl Menus {
         }
         let mut fore = scene(&dir.join("CommonForeground.json"));
         if let Some(f) = fore.as_mut() {
-            for n in ["Heading", "CashInfo", "Knowledge", "ChangeHeroButton", "PerksButton", "ExtraSettings"] {
+            for n in crate::frontend::FORE_HIDDEN {
                 f.set_active(&format!("{FORE}/{n}"), false);
             }
         }

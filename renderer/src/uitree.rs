@@ -42,6 +42,10 @@ pub struct Img {
     pub enabled: bool,
     /// Drawn with the GrayscaleUI material (TowerPurchaseButton2D.SetNotEnoughCash).
     pub gray: bool,
+    /// The prefab named a sprite setup couldn't resolve (a raw "?<path id>", e.g. after a game
+    /// update moved it to another bundle): drawn as nothing rather than a solid white box, until
+    /// code gives it a sprite.
+    pub unresolved: bool,
     /// The prefab's sprite name and its atlas-qualified name ("PowersIcon", "Ui/PowersIcon"):
     /// Unity's Image references one sprite asset, and atlases / loose art share names.
     pub atlas: Option<(String, String)>,
@@ -149,6 +153,8 @@ pub struct CommonPanel {
     pub heading: String,
     pub money: bool, pub buy_money: bool, pub knowledge: bool, pub buy_knowledge: bool,
     pub back: bool, pub change_hero: bool, pub extras: bool,
+    /// showModManagerButton (58.0): the foreground's Mod Manager button.
+    pub mod_manager: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -299,6 +305,7 @@ impl Node {
                         knowledge: b(&c["showKnowledge"]), buy_knowledge: b(&c["showBuyKnowledge"]),
                         back: b(&c["showBackButton"]), change_hero: b(&c["showChangeHeroButton"]),
                         extras: b(&c["showExtraSettings"]),
+                        mod_manager: b(&c["showModManagerButton"]),
                     }));
                 }
                 "Image" => {
@@ -315,6 +322,7 @@ impl Node {
                         ppum: f(&c["m_PixelsPerUnitMultiplier"], 1.0).max(0.01),
                         enabled,
                         gray: false,
+                        unresolved: c["sprite"].as_str().is_some_and(|s| s.starts_with('?')),
                     })
                 }
                 "TextMeshProUGUI" => {
@@ -446,11 +454,16 @@ impl Node {
         if let Some(s) = self.find_mut(path).and_then(|n| n.selectable.as_mut()) { s.interactable = on; }
     }
 
-    /// Descendant by '/'-separated child names (first match at each level).
+    /// Descendant by '/'-separated child names (first match at each level). A name that isn't
+    /// a direct child is looked for a few levels further down ([`MOVED_DEPTH`]): a game update
+    /// that wraps nodes in a new group (58.0's ForegroundScreen/ButtonsLayoutGroup) keeps working.
     pub fn find(&self, path: &str) -> Option<&Node> {
         let mut n = self;
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            n = n.children.iter().find(|c| c.name == part)?;
+            n = match n.children.iter().position(|c| c.name == part) {
+                Some(i) => &n.children[i],
+                None => n.child_route(part)?.iter().fold(n, |at, &i| &at.children[i]),
+            };
         }
         Some(n)
     }
@@ -458,9 +471,39 @@ impl Node {
     pub fn find_mut(&mut self, path: &str) -> Option<&mut Node> {
         let mut n = self;
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            n = n.children.iter_mut().find(|c| c.name == part)?;
+            n = match n.children.iter().position(|c| c.name == part) {
+                Some(i) => &mut n.children[i],
+                None => {
+                    let route = n.child_route(part)?;
+                    route.iter().fold(n, |at, &i| &mut at.children[i])
+                }
+            };
         }
         Some(n)
+    }
+
+    /// Child indices to the shallowest descendant named `name` within [`MOVED_DEPTH`] levels
+    /// below the direct children (breadth first, first match in child order).
+    fn child_route(&self, name: &str) -> Option<Vec<usize>> {
+        let mut level: Vec<(Vec<usize>, &Node)> = self.children.iter().enumerate().map(|(i, c)| (vec![i], c)).collect();
+        for _ in 0..MOVED_DEPTH {
+            let mut next = Vec::new();
+            for (route, n) in &level {
+                for (i, c) in n.children.iter().enumerate() {
+                    let mut r = route.clone();
+                    r.push(i);
+                    if c.name == name {
+                        return Some(r);
+                    }
+                    next.push((r, c));
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        None
     }
 
     /// Deactivates every descendant with one of these names.
@@ -509,12 +552,24 @@ impl Node {
         }
     }
 
-    /// Screen rect of a descendant from the last layout, if it was active.
+    /// Screen rect of a descendant from the last layout, if it was active (and every node on
+    /// the way, including the groups a moved node is found under).
     pub fn rect(&self, path: &str) -> Option<Rect> {
         let mut n = self;
         if !n.active { return None; }
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            n = n.children.iter().find(|c| c.name == part)?;
+            n = match n.children.iter().position(|c| c.name == part) {
+                Some(i) => &n.children[i],
+                None => {
+                    let route = n.child_route(part)?;
+                    let mut at = n;
+                    for i in route {
+                        at = &at.children[i];
+                        if !at.active { return None; }
+                    }
+                    at
+                }
+            };
             if !n.active { return None; }
         }
         Some(n.screen)
@@ -527,6 +582,9 @@ impl Node {
             && self.rect(path).is_some_and(|r| r.contains(vec2(mx, my)))
     }
 }
+
+/// How many levels below a node's children a path step looks for a moved node.
+pub const MOVED_DEPTH: usize = 2;
 
 /// While set, `Node::clicked` reports nothing (a modal popup owns the input).
 static INPUT_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1019,7 +1077,7 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
     tint.a *= alpha;
     // An Image without a sprite draws its colour as a solid rect (Unity's default UI sprite).
     let Some(name) = img.key() else {
-        if tint.a > 0.0 {
+        if tint.a > 0.0 && !img.unresolved {
             match spin {
                 Some((a, p)) if r.w > 0.0 && r.h > 0.0 => draw_rectangle_ex(p.x, p.y, r.w, r.h, DrawRectangleParams {
                     offset: vec2((p.x - r.x) / r.w, (p.y - r.y) / r.h),
@@ -1157,5 +1215,43 @@ mod selectable_regressions {
         assert!(first.tint_target(2,RED));
         assert_eq!(first.children[0].img.as_ref().unwrap().tint,RED);
         assert_eq!(second.children[0].img.as_ref().unwrap().tint,WHITE);
+    }
+}
+
+#[cfg(test)]
+mod moved_node_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tree() -> Node {
+        // 58.0's CommonForeground: the Change Hero button moved into ButtonsLayoutGroup, Perks'
+        // button one level further (ButtonsLayoutGroup/Perks/PerksButton).
+        Node::from_json(&json!({"name":"Canvas","active":true,"children":[{"name":"ForegroundScreen","active":true,"children":[
+            {"name":"ButtonsLayoutGroup","active":true,"children":[
+                {"name":"ChangeHeroButton","active":true,"children":[
+                    {"name":"HeroIcon","active":true,"comps":[{"type":"Image","enabled":true,"sprite":"?189651073613753190"}]}]},
+                {"name":"Perks","active":true,"children":[{"name":"PerksButton","active":true}]}]},
+            {"name":"Back","active":true}]}]}))
+    }
+
+    #[test]
+    fn a_path_finds_a_node_moved_into_a_new_group() {
+        let mut n = tree();
+        assert!(n.find("ForegroundScreen/ChangeHeroButton/HeroIcon").is_some());
+        n.set_active("ForegroundScreen/PerksButton", false);
+        assert!(!n.find("ForegroundScreen/ButtonsLayoutGroup/Perks/PerksButton").unwrap().active);
+        // The exact path still wins, and a missing name stays missing.
+        assert_eq!(n.find("ForegroundScreen/Back").unwrap().name, "Back");
+        assert!(n.find("ForegroundScreen/NoSuchButton").is_none());
+        assert!(n.find_mut("ForegroundScreen/ChangeHeroButton").is_some());
+    }
+
+    #[test]
+    fn an_unresolved_sprite_reference_is_marked_and_cleared_by_code() {
+        let mut n = tree();
+        let img = n.find("ForegroundScreen/ChangeHeroButton/HeroIcon").unwrap().img.as_ref().unwrap();
+        assert!(img.unresolved && img.sprite.is_none());
+        n.set_sprite("ForegroundScreen/ChangeHeroButton/HeroIcon", Some("HeroIconQuincy"));
+        assert_eq!(n.find("ForegroundScreen/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon").unwrap().img.as_ref().unwrap().key(), Some("HeroIconQuincy"));
     }
 }

@@ -2,7 +2,9 @@
 use crate::{modding::{self,Catalog,SandboxRules,SandboxSettings,Overrides},uitree::Node};
 use macroquad::prelude::*;
 use std::{collections::HashSet,path::{Path,PathBuf}};
-const MODS_BUTTON_SPRITE:&str="MainMenuUiAtlas/CreateChallengeIcon";
+// (58.0 dropped CreateChallengeIcon from MainMenuUiAtlas; its blueprint-and-pen
+// EditChallengeIcon, the same round home-button art, is in 57.4 and 58.0.)
+const MODS_BUTTON_SPRITE:&str="MainMenuUiAtlas/EditChallengeIcon";
 const BASE:&str="Canvas/JukeboxScreen";
 const LIST:&str="Canvas/JukeboxScreen/AvailableTracks/Scroll/Container/Content";
 const DETAILS:&str="Canvas/JukeboxScreen/Playlist/Scroll/Container/Content";

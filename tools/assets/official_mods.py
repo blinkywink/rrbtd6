@@ -14,14 +14,16 @@ guids are game_model/sim_guids.bytes beside sim_model.bytes (node k = the k-th M
 model file).
 
 How it imports: every operation the importer can reproduce exactly (Set / Inc / Mul of a number or
-bool field of a shipped model, addressed by guid and a dotted member path) is applied to a copy of
+bool field of a shipped model, addressed by guid and a dotted member path or segments) is applied to a copy of
 the decoded game model, build_game_data.py compiles it like game.json, and the difference to the
 unmodded compile becomes the content `set` edits of mods/btd6-<id>/mod.json. Modifier rules of the
 Values pass (Set / Inc / Mul across the entities a rule's filters match, or the nodes inside them its
 segments reach through the guid index, folded, clamped and written as ModifierApplier does, with the
 derived-field refresh) run after the patches. Anything else (added, removed or retyped behaviours,
 structural / logic rules, seeds, property setters not ported, fields the decoded data only guessed
-the name of) is not guessed at: that mod is left out and the report says why. Generated folders carry .btd6_official.json (source path,
+the name of) is not guessed at: that mod is left out and the report says why. The mods switched on
+in BTD6's Mod Manager (the profile's ModManagerData; BTD6_PROFILE overrides where Profile.Save is)
+also import together as mods/btd6-mod-manager, in its load order with the game's conflict skips. Generated folders carry .btd6_official.json (source path,
 source hash, data key); a source that no longer exists removes its folder. Output stays local: it
 holds values from the game's data.
 """
@@ -35,6 +37,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -42,10 +45,15 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 # PatchOpKind (Assets.Scripts.Unity.GameEditor.Modding), serialized by name (TolerantEnumConverter).
 OP_KINDS = {"Unknown": -1, "Set": 0, "Add": 1, "Remove": 2, "Inc": 3, "Mul": 4, "Transform": 5, "Retype": 6, "Logic": 7}
 EXACT_OPS = {"Set", "Inc", "Mul"}
+# Patch ops that change nothing in 58.0: TryLocateOp refuses Retype / Logic ("a rule operation,
+# not a patch operation") and Unknown ("comes from a newer build"); Transform locates but
+# TryApplyOpWithTracking applies none ("This build applies no transform op").
+NOOP_OPS = {"Transform", "Retype", "Logic", "Unknown"}
 # Roots a RustTD6 content `set` may address (renderer/src/mod_content.rs, Edit::Set validate).
 SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "freeplay"}
 MAX_MANIFEST = 64 * 1024
 MARKER = ".btd6_official.json"
+COMBINED_ID = "mod-manager"  # mods/btd6-mod-manager: the Mod Manager's enabled mods together
 REPORT = ".btd6_official_import.json"
 # ModPolicy's entity identity fields and its type stamp: never patched by a leaf write here.
 IDENTITY = {"$type", "id", "baseId", "type", "name", "_name"}
@@ -88,6 +96,10 @@ def decode_dgdata(data):
     return body.decode("utf-8")
 
 
+class NotAPackage(ValueError):
+    """A creation that isn't a mod (PlayerCreations also holds challenges and odysseys)."""
+
+
 def read_package(raw):
     """A ModPackageModel dict from a storage file: plain or DGDATA JSON of the package itself or of
     a wrapper holding it as "modPackage" (ModPackageCreatorModel, ModContentModel)."""
@@ -97,6 +109,8 @@ def read_package(raw):
         if isinstance(obj, dict) and isinstance(obj.get("modPackage"), dict):
             obj = obj["modPackage"]
     if not isinstance(obj, dict) or not isinstance(obj.get("manifest"), dict):
+        if isinstance(obj, dict) and ("challenge" in obj or "odyssey" in obj):
+            raise NotAPackage("a challenge or odyssey, not a mod")
         raise ValueError("not a BTD6 mod package (no manifest)")
     return obj
 
@@ -119,20 +133,25 @@ def check(pkg):
     """Reasons this package can't be applied exactly (empty: it can)."""
     why = rule_reasons(pkg)
     for _, ps, op in operations(pkg):
+        if not isinstance(op, dict):
+            continue  # ApplySetGeneric skips a null operation
         kind = op_name(op.get("op", "Set"))
         sel = ps.get("selector") or {}
+        path = op.get("path")
+        if kind in NOOP_OPS or path is None or path == "":
+            continue  # TryLocateOp refuses it / Transform applies nothing: no change in the game
         if kind not in EXACT_OPS:
             why.append(f"{kind} operations aren't supported yet")
-        elif op.get("segments"):
-            why.append(f"operation {op.get('id') or op.get('path')}: list-element steps aren't supported yet")
+        elif not isinstance(path, str):
+            why.append("an operation's path isn't text")
+        elif op.get("segments") is not None and not isinstance(op.get("segments"), list):
+            why.append(f"operation {op.get('id') or path}: its segments aren't a list")
         elif not sel.get("guid"):
-            why.append(f"operation {op.get('id') or op.get('path')}: its target has no guid")
-        elif not isinstance(op.get("path"), str) or not op["path"]:
-            why.append("an operation has no path")
+            why.append(f"operation {op.get('id') or path}: its target has no guid")
         elif isinstance(op.get("value"), bool) and kind != "Set":
             why.append(f"{kind} of a true/false value")
         elif not isinstance(op.get("value"), (int, float)) or (isinstance(op.get("value"), float) and not math.isfinite(op["value"]) and kind != "Set"):
-            why.append(f"operation {op.get('path')}: only number and true/false values are supported yet")
+            why.append(f"operation {path}: only number and true/false values are supported yet")
     return sorted(set(why))
 
 
@@ -400,30 +419,97 @@ def _convert(old, new):
     return 0.0 if not math.isfinite(v) else v
 
 
+def package_id(pkg):
+    """ModPackageModel.Id: the manifest's id."""
+    m = pkg.get("manifest") if isinstance(pkg, dict) else None
+    v = m.get("id") if isinstance(m, dict) else None
+    return v if isinstance(v, str) else ""
+
+
+def root_key(bundle):
+    """ModGuidScope.RootKeyOf: the root type (default GameModel), plus '/' + rootId for a
+    TowerFamilyModel or RoundSetModel root."""
+    t = bundle.get("rootType") or "GameModel"
+    rid = bundle.get("rootId")
+    if rid and isinstance(t, str) and t.lower() in ("towerfamilymodel", "roundsetmodel"):
+        return f"{t}/{rid}"
+    return t
+
+
+def scoped_op(pkg, bundle, op):
+    """ScopedOpId (PackageId, RootKey, OpId): what a patch conflict skips."""
+    return package_id(pkg), root_key(bundle), op.get("id")
+
+
+def locate(model, rec, op, engine, setters, where):
+    """PackageApplier.TryLocateOp for a Set / Inc / Mul: (owner record, field). TryLocateField:
+    an op with segments walks them from the anchor (TryNavigateBySegments: exact, no guid index,
+    so a list element is found by its own guid only) and names one member of the node it ends
+    on; an op without segments takes its dotted path (TryNavigateToLeaf). A Set whose last
+    segment selects an element of the list its path names replaces that element instead
+    (TryLocateElement)."""
+    path = op["path"]
+    segs = op.get("segments")
+    if isinstance(segs, list) and segs:
+        last = segs[-1]
+        if (op_name(op.get("op", "Set")) == "Set" and isinstance(last, dict) and last.get("whereIndex") is not None
+                and last.get("member") == path):
+            raise Unsupported(f"{where}: replaces a list element (not supported yet)")
+        if engine is None:
+            raise Unsupported(f"{where}: segments need the model's types")
+        node = engine.navigate(rec, segs, None, where)
+        if node is None:
+            raise Unsupported(f"{where}: its trail doesn't resolve on this game data")
+        if path not in node["f"]:
+            if path in (setters or {}).get(node.get("type"), ()):
+                raise Unsupported(f"{where}: writes the property '{path}' (not supported yet)")
+            raise Unsupported(f"{where}: no such field")
+        return node, path
+    parts = path.split(".")
+    for p in parts[:-1]:
+        rec = _step(model, rec, p)
+    leaf = parts[-1]
+    f = rec.get("f") if isinstance(rec, dict) else None
+    if not isinstance(f, dict) or leaf not in f:
+        raise Unsupported(f"{where}: no such field")
+    return rec, leaf
+
+
 def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None, info=None,
-          stored=None):
+          stored=None, engine=None, skips=None):
     """Applies the package's patch operations (in order) to `model`; returns failures. Each write
     appends (field dict, name, old value) to `undo`. model_fields / setters: decoded type name ->
     declared field names / property names with a setter (None: not checked). `protected` collects
     (node, field) of every Set / Inc / Mul whose patch set anchors on an entity (ProtectedFields:
-    the package's modifier rules leave those alone); `chains` (type -> ancestor full names) tells
-    entities apart; `info` (type -> field -> (declaring type, type)) finds derived fields; `stored`
-    (decoded type -> reliably named fields, None: unchecked) guards against guessed names."""
+    the package's modifier rules leave those alone, written or not); `chains` (type -> ancestor
+    full names) tells entities apart; `info` (type -> field -> (declaring type, type)) finds
+    derived fields; `stored` (decoded type -> reliably named fields, None: unchecked) guards
+    against guessed names; `engine` (a RuleEngine on `model`) walks segments; `skips` holds the
+    ScopedOpIds a later mod's op on the same field takes over (RuntimeModService.AddOpConflict)."""
     failed = []
-    for _, ps, op in operations(pkg):
+    if engine is None and chains is not None and info is not None:
+        engine = RuleEngine(model, chains, info, setters, None, stored)
+    for bundle, ps, op in operations(pkg):
+        if not isinstance(op, dict):
+            continue
         kind = op_name(op.get("op", "Set"))
-        node = model.by_guid.get((ps.get("selector") or {}).get("guid", "").lower())
+        if kind in NOOP_OPS or op.get("path") is None or op.get("path") == "":
+            continue  # nothing happens in the game (TryLocateOp fails / no transform op)
+        node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
         where = f"{op.get('path')} on {ps.get('type') or 'node'} {(ps.get('selector') or {}).get('guid')}"
+        if kind not in EXACT_OPS:
+            failed.append(f"{where}: {kind} operations aren't supported yet")
+            continue
         if node is None:
             failed.append(f"{where}: no shipped node has that guid")
             continue
-        parts = op["path"].split(".")
-        rec = model.objs[node]
-        for p in parts[:-1]:
-            rec = _step(model, rec, p)
-        leaf = parts[-1]
-        f = rec.get("f") if isinstance(rec, dict) else None
-        if not isinstance(f, dict) or leaf not in f or leaf in IDENTITY:
+        try:
+            rec, leaf = locate(model, model.objs[node], op, engine, setters, where)
+        except Unsupported as e:
+            failed.append(str(e))
+            continue
+        f = rec["f"]
+        if leaf in IDENTITY:
             failed.append(f"{where}: no such field")
             continue
         if not _stored(stored, rec, leaf):
@@ -443,6 +529,10 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
         if not isinstance(old, (int, float)) or (isinstance(old, bool) and kind != "Set"):
             failed.append(f"{where}: not a number or true/false field")
             continue
+        if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
+            protected.add((rec.get("i"), leaf))
+        if skips and op.get("id") and scoped_op(pkg, bundle, op) in skips:
+            continue  # "A later mod edits the same place. The last mod to load wins."
         value = op["value"]
         if kind == "Set":
             new = value
@@ -455,8 +545,6 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
             if undo is not None:
                 undo.append((f, leaf, old))
             f[leaf] = converted
-            if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
-                protected.add((rec.get("i"), leaf))
             refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
         except (ValueError, Unsupported) as e:
             failed.append(f"{where}: {e}")
@@ -540,6 +628,13 @@ def entity_kind_of(rec, chains):
         return None
     c = chains.get(rec.get("type"), ())
     return next((name for name, _, typ in KINDS if typ in c), None)
+
+
+def entity_type_of(rule):
+    """ModifierResolver.EntityTypeOf(rule): the target's entityType; a missing one is Tower."""
+    t = rule.get("target")
+    et = t.get("entityType") if isinstance(t, dict) else None
+    return "Tower" if et is None else et
 
 
 def kind_named(entity_type):
@@ -1047,15 +1142,16 @@ class RuleEngine:
         return (v[0] * 300 + v[1]) * 300 + v[2]  # UpgradeTree.PrecedenceOf
 
     # -- one bundle --------------------------------------------------------------------------------
-    def run_bundle(self, bundle, protected, undo, where):
+    def run_bundle(self, bundle, protected, undo, where, off=()):
         """ApplySteps for the Values pass: the rules in InApplyOrder (stable by priority), their
-        buckets, then ApplyBuckets."""
-        rules = [r for r in bundle.get("rules") or [] if isinstance(r, dict)]
-        order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i].get("priority")), i))
+        buckets, then ApplyBuckets. `off`: indices of rules the conflict resolution turned off
+        (FilterModifierBundles: ModifierRule.TurnedOff)."""
+        rules = [(n, r) for n, r in enumerate(bundle.get("rules") or []) if isinstance(r, dict)]
+        order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i][1].get("priority")), i))
         buckets = {}  # FieldBucketKey (entity type, node, field) -> bucket
         for i in order:
-            rule = rules[i]
-            if rule.get("enabled", True) is False:
+            n, rule = rules[i]
+            if rule.get("enabled", True) is False or n in off:
                 continue
             ops = ((rule.get("patch") or {}).get("operations") or [])
             op = ops[0] if ops else None  # only the primary op counts
@@ -1067,7 +1163,7 @@ class RuleEngine:
             target = rule.get("target") or {}
             if not isinstance(target, dict):
                 raise Unsupported(f"{where}: a rule target isn't an object")
-            et = target.get("entityType") or "Tower"
+            et = entity_type_of(rule)
             kind = kind_named(et)
             label = f"{where}, rule '{rule.get('label') or i}'"
             if kind is None:
@@ -1372,18 +1468,322 @@ def rule_reasons(pkg):
     return sorted(set(why))
 
 
-def apply_rules(pkg, engine, protected, undo=None):
+def apply_rules(pkg, engine, protected, undo=None, off=frozenset()):
     """RuntimeModService.ApplyModifiers, Values pass: the GameModel-rooted bundles in package
-    order, each on the model the previous ones left. Returns failures."""
+    order, each on the model the previous ones left. `off`: RuleKeys the conflict resolution
+    turned off. Returns failures."""
     failed = []
+    pid = package_id(pkg)
     for n, bundle in enumerate(pkg.get("modifiers") or []):
         if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
             continue
+        dead = {r for r in range(len(bundle.get("rules") or [])) if rule_key(pid, n, r) in off}
         try:
-            engine.run_bundle(bundle, protected, undo, f"modifier bundle '{bundle.get('name') or n}'")
+            engine.run_bundle(bundle, protected, undo, f"modifier bundle '{bundle.get('name') or n}'", dead)
         except Unsupported as e:
             failed.append(str(e))
     return failed
+
+
+# ---- several BTD6 mods at once -------------------------------------------------------------------
+#
+# PackageApply.RunPhase: the Mod Manager's enabled mods in load order (ModRegistry.EnabledInLoadOrder)
+# run one after another on the model the previous ones left, after
+# RuntimeModService.BuildConflictResolution computed, on the unmodded model, which rules
+# (ModifierConflictResolver.ComputeSkips) and which patch ops (AddPatchConflicts) a later mod takes
+# over. Both only apply with 2+ mods (one mod: no skips).
+
+# CombineMode (TolerantEnumConverter: unknown names read as Unknown).
+COMBINE = {"unknown": -1, "accumulate": 0, "override": 1}
+
+
+def rule_key(pid, bundle, rule):
+    """RuntimeModService.RuleKey: '{0}:{1}:{2}' (package id, bundle index, rule index)."""
+    return f"{pid}:{bundle}:{rule}"
+
+
+def combine_mode(v):
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, int):
+        return v
+    if isinstance(v, str):
+        return COMBINE.get(v.lower(), -1)
+    return 0  # (missing: the constructor's Accumulate)
+
+
+def segments_text(segs, where):
+    """FieldKeyBuilder.ResolvedSegmentsText: per step its member ('?' for none), a hint, '.'. The
+    hint is '{guid}' (ResolvedGuidText: the step's guid as ModelGuid text), else
+    '[whereEquals#dupIndex]' / '[whereEquals]', else '[whereIndex]'. Guids a mod made (seed and
+    recipe nodes) aren't built by the import (refused)."""
+    if not isinstance(segs, list):
+        return ""
+    out = []
+    for st in segs:
+        if not isinstance(st, dict):
+            continue
+        m = st.get("member")
+        out.append(m if isinstance(m, str) else "?")
+        g = st.get("guid")
+        hint = _guid_text(g, f"{where}: segment '{m}'") if isinstance(g, str) and g else None
+        if hint and int(hint, 16):
+            out.append("{" + hint + "}")
+        elif isinstance(st.get("whereEquals"), str) and st["whereEquals"]:
+            di = st.get("dupIndex")
+            out.append("[" + st["whereEquals"] + (f"#{di}" if isinstance(di, int) and not isinstance(di, bool) else "") + "]")
+        elif isinstance(st.get("whereIndex"), int) and not isinstance(st.get("whereIndex"), bool):
+            out.append(f"[{st['whereIndex']}]")
+        out.append(".")
+    return "".join(out)
+
+
+def rule_slots(pkgs, engine):
+    """RuntimeModService.AddRuleSlots for every package: a RuleSlot per enabled, non-structural rule
+    with a primary op and a path (bundles enabled or not): package index, order (bundle index *
+    100000 + rule index), RuleKey, field key (RuleFieldKey: entity type + '.' + segments text +
+    path), combine mode and the guids of the entities it matches (GameModel roots only; None
+    otherwise, which every slot covers)."""
+    slots = []
+    for p, pkg in enumerate(pkgs):
+        pid = package_id(pkg)
+        for b, bundle in enumerate(pkg.get("modifiers") or []):
+            if not isinstance(bundle, dict):
+                continue
+            game_root = (bundle.get("rootType") or "GameModel") == "GameModel"
+            for r, rule in enumerate(bundle.get("rules") or []):
+                if not isinstance(rule, dict) or rule.get("enabled", True) is False:
+                    continue
+                ops = ((rule.get("patch") or {}).get("operations") or [])
+                op = ops[0] if ops else None
+                if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
+                    continue
+                if op_name(op.get("op", "Set")) in ("Add", "Remove", "Retype"):
+                    continue
+                et = entity_type_of(rule)
+                where = f"{pid or 'a mod'}, rule '{rule.get('label') or r}'"
+                field = f"{et}.{segments_text(op.get('segments'), where)}{op['path']}"
+                guids = None
+                if game_root:
+                    target = rule.get("target") or {}
+                    if not isinstance(target, dict):
+                        raise Unsupported(f"{where}: a rule target isn't an object")
+                    kind = kind_named(et)
+                    ents = engine.match(kind, target, where) if kind else []
+                    guids = {engine.model.guid_of[e["i"]] for e in ents if engine.model.guid_of.get(e["i"])}
+                slots.append({"pkg": p, "order": b * 100000 + r, "key": rule_key(pid, b, r), "field": field,
+                              "combine": combine_mode(rule.get("combineMode")), "guids": guids})
+    return slots
+
+
+def rule_skips(slots):
+    """ModifierConflictResolver.ComputeSkips: slots grouped by field key; a slot loses when a slot
+    of its group from a later package, or from the same package with combine mode Override and a
+    later order, covers it (Covers: either guid set unknown, or the loser's a subset of the
+    winner's: ISet.IsSubsetOf). Returns the losing RuleKeys."""
+    groups = {}
+    for s in slots:
+        if s["field"] and s["key"]:
+            groups.setdefault(s["field"], []).append(s)
+    out = set()
+    for group in groups.values():
+        for s in group:
+            for o in group:
+                later = s["pkg"] < o["pkg"] or (s["pkg"] == o["pkg"] and o["combine"] == 1 and s["order"] < o["order"])
+                if later and (o["guids"] is None or s["guids"] is None or s["guids"] <= o["guids"]):
+                    out.add(s["key"])
+                    break
+    return out
+
+
+def patch_skips(pkgs, model, engine, setters):
+    """RuntimeModService.AddPatchConflicts / AddOpConflict in load order: every Set / Inc / Mul op
+    with an id is located (TryLocateOp) on its anchor; the op that owned that (node, field) before
+    is skipped and the new one owns it. (Within one package too.) Returns the skipped
+    ScopedOpIds."""
+    owners, out = {}, set()
+    for pkg in pkgs:
+        for bundle in pkg.get("patches") or []:
+            if not isinstance(bundle, dict):
+                continue
+            for ps in bundle.get("targets") or []:
+                if not isinstance(ps, dict):
+                    continue
+                node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
+                if node is None:
+                    continue
+                for op in ps.get("operations") or []:
+                    if not isinstance(op, dict) or not op.get("id") or op_name(op.get("op", "Set")) not in EXACT_OPS:
+                        continue
+                    if not isinstance(op.get("path"), str) or not op["path"]:
+                        continue
+                    try:
+                        rec, leaf = locate(model, model.objs[node], op, engine, setters, "")
+                    except Unsupported:
+                        continue  # (apply refuses the same op)
+                    k = (rec["i"], leaf)
+                    if k in owners:
+                        out.add(owners[k])
+                    owners[k] = scoped_op(pkg, bundle, op)
+    return out
+
+
+def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=None, info=None, stored=None, getters=None):
+    """PackageApply.RunPhase on the GameModel: the conflict resolution (2+ packages), then each
+    package's ApplyInOrder: its patches (minus skipped ops), then its Values pass (minus turned-off
+    rules) leaving alone the fields its own patches set on entities. Returns failures."""
+    engine = RuleEngine(model, chains or {}, info or {}, setters, getters, stored)
+    off, skips = set(), set()
+    if len(pkgs) >= 2:
+        try:
+            off = rule_skips(rule_slots(pkgs, engine))
+        except Unsupported as e:
+            return [str(e)]
+        skips = patch_skips(pkgs, model, engine, setters)
+    for pkg in pkgs:
+        protected = set()
+        failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips)
+        if not failed:
+            failed = apply_rules(pkg, engine, protected, undo, off)
+        if failed:
+            return failed
+    return []
+
+
+# ---- the Mod Manager (ModManagerData in the BTD6 profile) ----------------------------------------
+
+def _xtime(a):
+    return ((a << 1) ^ 0x1B) & 0xFF if a & 0x80 else a << 1
+
+
+def _gmul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a, b = _xtime(a), b >> 1
+    return r
+
+
+def _aes_tables():
+    inv = [0] * 256
+    for a in range(1, 256):
+        inv[a] = next(b for b in range(1, 256) if _gmul(a, b) == 1)
+    sbox = []
+    for a in range(256):
+        x = inv[a]
+        s = x ^ ((x << 1 | x >> 7) & 0xFF) ^ ((x << 2 | x >> 6) & 0xFF) ^ ((x << 3 | x >> 5) & 0xFF) ^ ((x << 4 | x >> 4) & 0xFF) ^ 0x63
+        sbox.append(s)
+    isbox = [0] * 256
+    for a, s in enumerate(sbox):
+        isbox[s] = a
+    mul = {k: [_gmul(a, k) for a in range(256)] for k in (9, 11, 13, 14)}
+    return sbox, isbox, mul
+
+
+def aes_cbc_decrypt(data, key, iv, unpad=True):
+    """AES-CBC decryption (FIPS-197, any key size), PKCS#7 padding removed (unpad)."""
+    sbox, isbox, mul = _aes_tables()
+    nk = len(key) // 4
+    nr = nk + 6
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
+    rcon = 1
+    for i in range(nk, 4 * (nr + 1)):
+        t = list(w[i - 1])
+        if i % nk == 0:
+            t = [sbox[b] for b in t[1:] + t[:1]]
+            t[0] ^= rcon
+            rcon = _xtime(rcon)
+        elif nk > 6 and i % nk == 4:
+            t = [sbox[b] for b in t]
+        w.append([a ^ b for a, b in zip(w[i - nk], t)])
+    rk = [sum((w[4 * r + c] for c in range(4)), []) for r in range(nr + 1)]
+    m9, m11, m13, m14 = mul[9], mul[11], mul[13], mul[14]
+    out, prev = bytearray(), bytes(iv)
+    for off in range(0, len(data) - len(data) % 16, 16):
+        block = data[off:off + 16]
+        s = [b ^ k for b, k in zip(block, rk[nr])]
+        for r in range(nr - 1, -1, -1):
+            # InvShiftRows + InvSubBytes (column-major state: byte i is row i % 4, column i // 4)
+            s = [isbox[s[((i // 4 - i % 4) % 4) * 4 + i % 4]] for i in range(16)]
+            s = [b ^ k for b, k in zip(s, rk[r])]
+            if r:
+                t = []
+                for c in range(4):
+                    a0, a1, a2, a3 = s[4 * c:4 * c + 4]
+                    t += [m14[a0] ^ m11[a1] ^ m13[a2] ^ m9[a3], m9[a0] ^ m14[a1] ^ m11[a2] ^ m13[a3],
+                          m13[a0] ^ m9[a1] ^ m14[a2] ^ m11[a3], m11[a0] ^ m13[a1] ^ m9[a2] ^ m14[a3]]
+                s = t
+        out += bytes(a ^ b for a, b in zip(s, prev))
+        prev = block
+    if not unpad:
+        return bytes(out)
+    pad = out[-1] if out else 0
+    if not 1 <= pad <= 16 or out[-pad:] != bytes([pad]) * pad:
+        raise ValueError("bad padding")
+    return bytes(out[:-pad])
+
+
+def decode_profile(raw):
+    """A local Profile.Save (NK's LiNK file storage): int32 2, int32 n, n header bytes, then the
+    encrypted body: uint64 2, a 24-byte salt, AES-128-CBC (key and IV from PBKDF2-SHA1 of the
+    password '11' over the salt, 10 rounds: IV = bytes 0-15, key = 16-31) of zlib-compressed JSON
+    (the ProfileModel)."""
+    if len(raw) < 8:
+        raise ValueError("profile too short")
+    ver, n = struct.unpack_from("<ii", raw)
+    body = raw[8 + n:] if ver == 2 and 0 <= n < len(raw) else raw
+    if len(body) < 48 or struct.unpack_from("<Q", body)[0] != 2 or (len(body) - 32) % 16:
+        raise ValueError("unknown profile framing")
+    d = hashlib.pbkdf2_hmac("sha1", b"11", body[8:32], 10, 32)
+    plain = zlib.decompress(aes_cbc_decrypt(body[32:], d[16:], d[:16]))
+    obj = json.loads(plain.decode("utf-8-sig"))
+    if not isinstance(obj, dict):
+        raise ValueError("not a profile")
+    return obj
+
+
+def default_profile():
+    """The BTD6 profile (BTD6_PROFILE overrides): Steam keeps it in
+    userdata/<account>/960090/local/link/PRODUCTION/current/Profile.Save; the newest one wins."""
+    if os.environ.get("BTD6_PROFILE"):
+        return os.environ["BTD6_PROFILE"]
+    steam = []
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            steam.append(winreg.QueryValueEx(k, "SteamPath")[0])
+    except (ImportError, OSError):
+        pass
+    steam += [r"C:\Program Files (x86)\Steam", os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Steam")]
+    found = []
+    for s in steam:
+        users = os.path.join(s, "userdata")
+        if os.path.isdir(users):
+            for u in os.listdir(users):
+                p = os.path.join(users, u, "960090", "local", "link", "PRODUCTION", "current", "Profile.Save")
+                if os.path.isfile(p):
+                    found.append(p)
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def load_order(profile):
+    """ModRegistry.EnabledInLoadOrder as RuntimeModService sees it: nothing when the Mod Manager's
+    switch is off (modsOff); else the ids of the enabled entries (SyncWithProfile: an entry's
+    enabled flag), ordered by their first place in the entry list (GetProfileOrder: TryAdd).
+    None: the profile has no Mod Manager data."""
+    mm = profile.get("modManagerData") if isinstance(profile, dict) else None
+    if not isinstance(mm, dict):
+        return None
+    if mm.get("modsOff") is True:
+        return []
+    order, enabled = {}, {}
+    for i, e in enumerate(mm.get("mods") or []):
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not e["id"]:
+            continue
+        order.setdefault(e["id"], i)
+        enabled[e["id"]] = e.get("enabled") is True  # (a later entry of the same id decides)
+    return sorted((i for i, on in enabled.items() if on), key=lambda i: order[i])
 
 
 # ---- compile and diff ----------------------------------------------------------------------------
@@ -1481,8 +1881,9 @@ def source_files(sources):
 
 
 class Importer:
-    def __init__(self, root, mods_dir, build=build_json):
-        self.root, self.mods, self.build = root, mods_dir, build
+    def __init__(self, root, mods_dir, build=build_json, profile=None):
+        """profile: the BTD6 Profile.Save whose Mod Manager order makes the combined mod (None: none)."""
+        self.root, self.mods, self.build, self.profile = root, mods_dir, build, profile
         self._model = self._base = None
 
     def model(self):
@@ -1530,22 +1931,26 @@ class Importer:
 
     def convert(self, pkg):
         """(manifest, None) or (None, reasons)."""
-        why = check(pkg)
+        return self.convert_many([pkg], pkg)
+
+    def convert_many(self, pkgs, head):
+        """`pkgs` applied as the game applies them in this load order (apply_packages), as one
+        RustTD6 mod described by `head`'s manifest: (manifest, None) or (None, reasons)."""
+        many = len(pkgs) > 1
+        why = []
+        for p in pkgs:
+            name = (p.get("manifest") or {}).get("name") or package_id(p) or "a mod"
+            why += [f"{name}: {w}" if many else w for w in check(p)]
         if why:
             return None, why
         model = self.model()
         if self._base is None:
             self._base = self.compile(model)
         # Written in place and put back afterwards (undo log), so one decoded set serves every mod.
-        undo, protected = [], set()
+        undo = []
         try:
-            # PackageApplier.ApplyInOrder: the patches, then the modifier rules' Values pass, which
-            # leaves the fields the patches wrote on entities alone (ProtectedFields).
-            failed = apply(pkg, model, self.fields, undo, self.setters, protected, self.chains, self.field_info,
-                           self.stored)
-            if not failed:
-                engine = RuleEngine(model, self.chains, self.field_info, self.setters, self.getters, self.stored)
-                failed = apply_rules(pkg, engine, protected, undo)
+            failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
+                                    self.stored, self.getters)
             if failed:
                 return None, failed
             modded = self.compile(model)
@@ -1558,15 +1963,45 @@ class Importer:
             return None, [f"changes {', '.join(bad)}, which RustTD6 content mods can't set yet"]
         if not sets:
             return None, ["changes nothing RustTD6's game data holds"]
-        m = manifest_for(pkg, sets)
+        m = manifest_for(head, sets)
         if len(json.dumps(m, indent=1).encode()) > MAX_MANIFEST:
             return None, ["too many changes for one RustTD6 mod (64 KiB)"]
         return m, None
 
+    def _emit(self, mid, stamp, name, convert, report, before):
+        """Writes mods/<mid> from convert() unless its stamp is unchanged; records the outcome."""
+        folder = os.path.join(self.mods, mid)
+        source = stamp["source"]
+        try:
+            with open(os.path.join(folder, MARKER), encoding="utf-8") as f:
+                if json.load(f) == stamp:
+                    report["imported"].append({"id": mid, "source": source, "unchanged": True})
+                    return
+        except (OSError, ValueError):
+            pass
+        if os.path.isdir(folder) and not os.path.exists(os.path.join(folder, MARKER)):
+            report["skipped"].append({"source": source, "name": name, "why": [f"mods/{mid} exists and isn't an imported BTD6 mod"]})
+            return
+        known = before.get((source, stamp["sha256"], stamp["data"]))
+        m, why = (None, known["why"]) if known else convert()
+        if m is None:
+            if os.path.exists(os.path.join(folder, MARKER)):
+                shutil.rmtree(folder, ignore_errors=True)
+            report["skipped"].append({"source": source, "name": name, "why": why, "sha256": stamp["sha256"],
+                                      "data": stamp["data"]})
+            return
+        m["id"] = mid
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "mod.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f, indent=1)
+        with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
+            json.dump(stamp, f)
+        report["imported"].append({"id": mid, "source": source, "edits": len(m["content"])})
+
     def run(self, sources):
         os.makedirs(self.mods, exist_ok=True)
         key = data_key(self.root)
-        report, seen = {"imported": [], "skipped": []}, set()
+        report, seen, by_id = {"imported": [], "skipped": []}, set(), {}
         # Packages left out last time, unchanged since (same file, same data): not converted again.
         try:
             with open(os.path.join(self.mods, REPORT), encoding="utf-8") as f:
@@ -1579,41 +2014,46 @@ class Importer:
             digest = hashlib.sha256(raw).hexdigest()
             try:
                 pkg = read_package(raw)
+            except NotAPackage:
+                continue  # a challenge or odyssey the player made (PlayerCreations holds those too)
             except (ValueError, UnicodeDecodeError) as e:
                 report["skipped"].append({"source": path, "why": [str(e)]})
                 continue
+            by_id.setdefault(package_id(pkg), (pkg, digest))
             mid = slug((pkg["manifest"].get("id") or pkg["manifest"].get("name") or os.path.basename(path)))
             if mid in seen:  # (two sources with one package id: a draft and its published copy)
                 mid = slug(f"{mid[5:]}-{hashlib.sha256(path.encode()).hexdigest()[:8]}")
-            folder = os.path.join(self.mods, mid)
             seen.add(mid)
-            stamp = {"source": path, "sha256": digest, "data": key}
+            self._emit(mid, {"source": path, "sha256": digest, "data": key}, pkg["manifest"].get("name"),
+                       lambda pkg=pkg: self.convert(pkg), report, before)
+        # The mods switched on in BTD6's Mod Manager, together in its load order (2+ of them: one
+        # mod plays exactly as its own import).
+        order = None
+        if self.profile:
             try:
-                with open(os.path.join(folder, MARKER), encoding="utf-8") as f:
-                    same = json.load(f) == stamp
-                if same:
-                    report["imported"].append({"id": mid, "source": path, "unchanged": True})
-                    continue
-            except (OSError, ValueError):
-                pass
-            if os.path.isdir(folder) and not os.path.exists(os.path.join(folder, MARKER)):
-                report["skipped"].append({"source": path, "why": [f"mods/{mid} exists and isn't an imported BTD6 mod"]})
-                continue
-            known = before.get((path, digest, key))
-            m, why = (None, known["why"]) if known else self.convert(pkg)
-            if m is None:
-                if os.path.exists(os.path.join(folder, MARKER)):
-                    shutil.rmtree(folder, ignore_errors=True)
-                report["skipped"].append({"source": path, "name": pkg["manifest"].get("name"), "why": why,
-                                          "sha256": digest, "data": key})
-                continue
-            m["id"] = mid
-            os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, "mod.json"), "w", encoding="utf-8") as f:
-                json.dump(m, f, indent=1)
-            with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
-                json.dump(stamp, f)
-            report["imported"].append({"id": mid, "source": path, "edits": len(m["content"])})
+                with open(self.profile, "rb") as f:
+                    order = load_order(decode_profile(f.read()))
+            except Exception:  # (an unreadable profile: no combined mod)
+                order = None
+        if order and len(order) >= 2:
+            mid = slug(COMBINED_ID)
+            if mid in seen:
+                mid = slug(COMBINED_ID + "-mods")
+            seen.add(mid)
+            found = [by_id.get(i) for i in order]
+            names = [(x[0]["manifest"].get("name") or i) if x else i for i, x in zip(order, found)]
+            digest = hashlib.sha256(json.dumps([[i, x[1] if x else None] for i, x in zip(order, found)]).encode()).hexdigest()
+            stamp = {"source": self.profile, "sha256": digest, "data": key}
+            name = f"BTD6 Mod Manager ({len(order)} mods)"
+            missing = [i for i, x in zip(order, found) if x is None]
+            if missing:
+                report["skipped"].append({"source": self.profile, "name": name, "why": [
+                    f"{i} is switched on in BTD6's Mod Manager but isn't in its save folder" for i in missing]})
+            else:
+                head = {"manifest": {"id": COMBINED_ID, "name": name, "version": "1", "description":
+                                     "The mods switched on in BTD6's Mod Manager, together, in its load order: "
+                                     + ", ".join(names) + "."}}
+                self._emit(mid, stamp, name, lambda: self.convert_many([x[0] for x in found], head), report, before)
         # A source that is gone takes its generated folder with it.
         for d in os.listdir(self.mods):
             if d not in seen and os.path.exists(os.path.join(self.mods, d, MARKER)):
@@ -1639,7 +2079,7 @@ def main():
     sources = [args[i + 1] for i, a in enumerate(args) if a == "--source"] or default_sources()
     if not os.path.exists(os.path.join(root, "game_model", "sim_guids.bytes")):
         raise SystemExit("No game_model/sim_guids.bytes: the game data is older than BTD6 58.0 (rerun setup)")
-    report = Importer(root, mods).run(sources)
+    report = Importer(root, mods, profile=default_profile()).run(sources)
     print(f"{len(report['imported'])} imported, {len(report['skipped'])} skipped")
 
 

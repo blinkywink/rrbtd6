@@ -69,7 +69,7 @@ const ROWS: [&[(&str, &str)]; 4] = [
     &[],
     &[("IngameUi/FastForwardBtn", "Runs about five times faster, with an uncapped frame rate, VSync and more graphics options."),
       ("MainMenuUiAtlas/Coop4PlayerIcon", "Private co-op with friends in encrypted rooms. The host can share their mods with everyone."),
-      ("MainMenuUiAtlas/CreateChallengeIcon", "Mods in a few lines of Python: towers, bloons, rounds, modes and even your own UI.")],
+      ("MainMenuUiAtlas/EditChallengeIcon", "Mods in a few lines of Python: towers, bloons, rounds, modes and even your own UI.")],
     &[("MainMenuUiAtlas/HomeMonkeysBtn", "Every tower, upgrade and hero is unlocked from the start."),
       ("MainMenuUiAtlas/EventLeaderboardBtn", "No store, Races, Boss Rush, Contested Territory, Odyssey or Legends, to keep out cheating and piracy."),
       ("MainMenuUiAtlas/SaveGameIcon", "Your BTD6 save and account are never touched. RUSTTD6 keeps its own progress.")],

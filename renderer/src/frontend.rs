@@ -50,6 +50,13 @@ const MAPS: &str = "MapSelectCanvas/MapSelectScreen";
 const DIFF: &str = "DifficultySelectCanvas/DifficultySelectScreen";
 const MODES: &str = "ModeSelectCanvas/ModeSelectScreen";
 const FORE: &str = "Canvas/ForegroundScreen";
+/// The CommonForeground controls each screen's CommonPanel turns on; off until a screen asks.
+/// 58.0 stacks Mod Manager, Perks and Change Hero in ButtonsLayoutGroup (a VerticalLayoutGroup).
+/// Social Season Perks are removed (DEVIATIONS.md 10), and so is 58.0's all-mods switch in the
+/// extra settings (RustTD6's Mods page turns mods on and off; DEVIATIONS.md 7).
+pub(crate) const FORE_HIDDEN: [&str; 9] = ["Heading", "CashInfo", "Knowledge", "ButtonsLayoutGroup/ChangeHeroButton",
+    "ButtonsLayoutGroup/Perks", "ButtonsLayoutGroup/ModManager", "ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",
+    "ExtraSettings", "ExtraSettings/Mods"];
 const SETTINGS: &str = "Canvas/SettingsScreen";
 const ACC: &str = "Canvas/AccessibilitySettings";
 const HOTKEYS: &str = "Canvas/HotkeysScreen";
@@ -380,6 +387,9 @@ pub struct FrontEnd {
     save_warning:save_warning::Warning,
     modes: Option<Node>,
     mods_room:bool,
+    /// Where Back from the Mods page returns after the foreground's Mod Manager button opened it
+    /// (map / difficulty / mode select); None: the home screen.
+    mods_from:Option<Screen>,
     /// Create Match (Mods): the Mods page picks the room's mods before the map select.
     mods_pick:bool,mods_pick_open:bool,
     /// A room link's code to join (links.rs), from any menu; and links opened while the game runs.
@@ -797,7 +807,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_from:None,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1105,7 +1115,7 @@ impl FrontEnd {
         if self.fore.is_none() {
             self.fore = scene(&d.join("CommonForeground.json"));
             if let Some(f) = self.fore.as_mut() {
-                for n in ["Heading", "CashInfo", "Knowledge", "ChangeHeroButton", "PerksButton", "ExtraSettings"] {
+                for n in FORE_HIDDEN {
                     f.set_active(&format!("{FORE}/{n}"), false);
                 }
             }
@@ -1446,7 +1456,7 @@ impl Hud {
                     // Our main menu toggles (Advanced settings, see DEVIATIONS.md).
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
                     m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton"),!fe.adv.hide_mailbox);
-                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
+                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
                     // The Mailbox stays, empty for now: no new-mail glow or pip.
                     for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
@@ -1628,11 +1638,10 @@ impl Hud {
                             m.set_text(&format!("{base}/{path}"),loc.get(key).map(String::as_str).unwrap_or(key));
                         }
                     } else if page == MenuPage::Social {
-                        let base="PlaySocialCanvas/PlaySocialScreen/TopGroup/Social/Buttons";
-                        // Rejoin Co-op, while the last match can be rejoined; four cards narrow to fit.
+                        let base=menu_pages::SOCIAL_BUTTONS;
+                        // Rejoin Co-op, while the last match can be rejoined (three 480 cards fit).
                         let can_rejoin=FrontEnd::coop_can_rejoin(&fe.root)&&!fe.net.active();
                         m.set_active(&format!("{base}/RejoinMatch"),can_rejoin);
-                        if let Some(b)=m.find_mut(base){for card in &mut b.children{card.le_pref.x=if can_rejoin{355.0}else{470.0};}}
                         if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
@@ -1693,6 +1702,7 @@ impl Hud {
                     MenuPage::Jukebox=>Screen::Settings,
                     MenuPage::Mods if picking=>Screen::Menu(MenuPage::CoopLobby),
                     MenuPage::Mods if fe.mods_room=>Screen::Menu(MenuPage::CoopLobby),
+                    MenuPage::Mods=>fe.mods_from.take().unwrap_or(Screen::Main),
                     _=>Screen::Main,
                 }); }
             }
@@ -2401,7 +2411,7 @@ impl Hud {
             // are removed (DEVIATIONS.md), so their buttons stay hidden.
             // (The main menu's tree is the runtime export, without the scene's CommonPanel: the game's
             // MainMenuUI CommonPanel shows Monkey Money (showMonkeyMoney 1) and nothing else.)
-            let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false};
+            let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false,mod_manager:false};
             let panel=n.common_panel().cloned().or_else(||(fe.screen==Screen::Main).then_some(main_panel));
             let editing=self.challenge_editor.is_open();
             if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
@@ -2412,8 +2422,11 @@ impl Hud {
                     ("Knowledge",panel.knowledge),("Knowledge/MorePointsBtn",false),
                     // (The Custom rules editor covers the lobby: its own Done / Reset, no lobby Back
                     // or Change Hero over it.)
-                    ("Back",panel.back&&!editing),("ChangeHeroButton",panel.change_hero&&!editing),("Friends",false),
-                    ("ExtraSettings",panel.extras),("PerksButton",false),("Heading",!panel.heading.is_empty())] {
+                    ("Back",panel.back&&!editing),("ButtonsLayoutGroup/ChangeHeroButton",panel.change_hero&&!editing),("Friends",false),
+                    // 58.0's Mod Manager (showModManagerButton; the game also needs mods visible,
+                    // Btd6Player.CanSeeMods): RustTD6's Mods page.
+                    ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
+                    ("ExtraSettings",panel.extras),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty())] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
@@ -2470,9 +2483,9 @@ impl Hud {
         if let Some(f)=fe.fore.as_mut(){
             let hero=fe.selected_hero.as_deref().or_else(||fe.heroes.first().map(|h|h.id.as_str()));
             let icon=hero.and_then(|id|selected_skin(&fe.hero_data,&fe.hero_skins,id)["icon"].as_str()).map(|s|s.strip_suffix(".png").unwrap_or(s));
-            f.set_sprite(&format!("{FORE}/ChangeHeroButton/HeroIcon"),icon);
-            f.set_active(&format!("{FORE}/ChangeHeroButton/HeroIcon"),icon.is_some());
-            f.set_active(&format!("{FORE}/ChangeHeroButton/NoHeroIcon"),icon.is_none());
+            f.set_sprite(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon"),icon);
+            f.set_active(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon"),icon.is_some());
+            f.set_active(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/NoHeroIcon"),icon.is_none());
         }
         if let Some(f) = fe.fore.as_mut() {
             account_preview::bind(&fe.root,f);
@@ -2524,8 +2537,13 @@ impl Hud {
                 next = Some(Screen::Main);
             }
         }
-        if fe.screen!=Screen::Main && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ChangeHeroButton"))) {
+        if fe.screen!=Screen::Main && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton"))) {
             fe.hero_from=fe.screen;next=Some(Screen::Heroes);
+        }
+        // CommonForegroundScreen.ModManagerButtonClicked opens the game's Mod Manager; ours is the
+        // Mods page, and Back returns here.
+        if !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
+            fe.mods_room=false;fe.mods_pick=false;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
         }
         if let Some(n) = next {
             if let Screen::Menu(page)=n {if let Some(page)=fe.pages.get_mut(&page){page.reopen();}}

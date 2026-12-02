@@ -804,7 +804,9 @@ def builtin_ui_sprites(c):
     Background, InputFieldBackground and UIMask (scrollbars, input fields, dropdowns) and
     PowerProBundleBanner. After every UI step, so a later dump can't bring the raw ids back."""
     names = sorted(p.stem for p in (c.out / "ui/prefabs").glob("*.json"))
-    for pattern in ("*_unitybuiltinassets_*.bundle", "ui_assets_all_*.bundle"):
+    # (58.0 moved most menu sprites a scene references - the hero button's portrait, panels,
+    # icons - out of the atlases into asset_library_assets_all: 2,200 Images had raw ids.)
+    for pattern in ("*_unitybuiltinassets_*.bundle", "ui_assets_all_*.bundle", "asset_library_assets_all_*.bundle"):
         c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, pattern, *names)
     c.py("tools/assets/export_buff_icons.py", c.game, c.out)
     # Sprites named by a prefab dumped after the earlier chrome passes (SquareRadialShadow).
@@ -812,6 +814,12 @@ def builtin_ui_sprites(c):
     # Each prefab Image's sprite atlas ("atlas"), for dumps from before dump_ui_prefab.py wrote it:
     # a sprite name can be in several atlases / loose art (Ui/PowersIcon, the Trophy Store's).
     c.py("tools/assets/dump_ui_prefab.py", c.game, c.out / "ui/prefabs", "--annotate-atlases")
+    # The node paths, sprites and fields our UI code uses, against this extraction: after a game
+    # update the log lists what moved or went missing. A warning only; it never stops setup.
+    try:
+        c.py("tools/ui_refs_check.py", "--data", c.out, "--warn")
+    except Exception as e:  # noqa: BLE001
+        print("  UI reference check skipped:", e, flush=True)
 
 
 def pending_models(c):
@@ -1005,6 +1013,8 @@ STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the P
 STEP_VERSIONS["map_mechanics"] = 8
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
+# builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.
+STEP_VERSIONS["builtin_ui_sprites"] = 4
 STEP_VERSIONS["frontend"] = 19  # 2: game/trophy_changes.json (what Trophy Store items change); 3: bloon skin models; 4: pop effects; 5: decals; 6: tower props; 7: tower placement / upgrade effects; 8: projectile skins; 9: their explosion effects; 10: pets; 11: Power skins; 12: sound names; 13: Power tower looks; 14: co-op emotes; 15: Power skin icons and portraits; 16: heroes' Place & Upgrade clip swaps (models/<hero>/tiers/<level>@<item>); 17: the full-screen co-op emotes (effects, buttons); 18: the upgrade cards' ability badges (ui/runtime/upgrade_abilities.json). 19: pets' outlines (outline.bin by the outline pass's vertex colour rule) and their own particle systems (effects/pet_<display>).
 # Outlines as the game draws them (export_animated.py: only NinjaKiwi/SimpleUnlitOutline has an
 # Outline pass; its width is vertex alpha x _OutlineColor.a, not _Outline): tower_models 3 drops

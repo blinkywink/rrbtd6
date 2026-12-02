@@ -85,6 +85,7 @@ jobs:
           python -I tools/tests/test_package_tools.py
           python -I tools/tests/test_shader_imports.py
           python -I tools/tests/test_extraction_plan.py
+          python -I tools/tests/test_ui_refs.py
           python -I tools/tests/test_setup_progress.py
           python -I tools/tests/test_animation_precompute.py
           python -I tools/tests/test_clip_sampling.py

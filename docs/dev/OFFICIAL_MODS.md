@@ -79,7 +79,18 @@ folder, on Windows `%USERPROFILE%\AppData\LocalLow\Ninja Kiwi\BloonsTD6`):
 - mods added from the Content Browser: `Mods/ContentData/<id>` (`PlayerContentManager.ModDataStorage`),
   `ModContentModel { modPackage }`;
 - which mods are installed / enabled / in which order: `ModManagerData { mods: [ModEntry { id, enabled,
-  ownership, localCreationId, contentId, contentVersionId, ... }], modsOff, ... }` in the profile.
+  ownership, localCreationId, contentId, contentVersionId, seenVersionId, installedDate,
+  excludedAssets }], likedIds, modsOff, stickers, lastPermissionChoice }`, the profile's
+  `modManagerData` (`ProfileModel`; seen in the user's real 58.0 profile, still empty there).
+  PlayerCreations_ also holds the player's challenges (`c_<id>`) and odysseys (`o_<id>`): no
+  manifest, ignored by the import.
+
+The profile (Steam: `<Steam>/userdata/<account>/960090/local/link/PRODUCTION/current/Profile.Save`;
+`BTD6_PROFILE` overrides) is NK's LiNK file storage: int32 2, int32 n, n header bytes, then uint64
+2, a 24-byte salt and AES-128-CBC (PBKDF2-SHA1 of the password "11" over the salt, 10 rounds, 32
+bytes: IV = bytes 0-15, key = 16-31) of zlib-compressed ProfileModel JSON, PKCS#7 padded (the cloud
+codec's body, behind a local header; the import decrypts it in pure Python, checked against
+Windows CNG on the real profile).
 
 DGDATA (`CreatorUtils.Encode` / `Decode`): `"DGDATA" + crc8hex(utf8 text)` (14 bytes), then byte i of
 the UTF-8 text + 21 + (i % 6). The CRC (`TheRealStephenCypher.GetHexCrc`) is reflected 0xEDB88320
@@ -102,10 +113,13 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    unwrapping `modPackage`.
 2. `check` lists what it can't reproduce exactly; such a package is left out with its reasons in
    `mods/.btd6_official_import.json`. Supported now: patches doing Set / Inc / Mul on a number or
-   true/false field (anchor by shipped guid, dotted path of members / array indices, no `segments`),
-   and **modifier rules of the Values pass** on GameModel-rooted bundles (Set / Inc / Mul, any
-   entity kind and filter, written to a field of the matched entity or, through `segments`, of a
-   node inside it: weapons, projectiles, behaviours; sections below).
+   true/false field (anchor by shipped guid; a dotted path of members / array indices, or
+   `segments` walked from the anchor, section "Patches with segments"), patch ops the game applies
+   as nothing (Transform, Retype, Logic, unknown kinds, empty paths), **modifier rules of the Values
+   pass** on GameModel-rooted bundles (Set / Inc / Mul, any entity kind and filter, written to a
+   field of the matched entity or, through `segments`, of a node inside it: weapons, projectiles,
+   behaviours; sections below), and **several mods at once** in the Mod Manager's order with the
+   game's conflict skips (section "Several BTD6 mods at once").
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
    integer half-to-even / bool, NaN and infinity -> 0) and the game's derived-field refresh
    (section "Derived fields"). Fields the decoded data names only by a guess are refused (section
@@ -120,7 +134,11 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
 5. Output: `mods/btd6-<package id>/mod.json` (author "BTD6 Mod Editor", the package's name, version,
    description) plus `.btd6_official.json` (source path, sha256, data key). Unchanged sources are
    skipped; a removed source removes its folder; a hand-made folder of the same name is never
-   overwritten.
+   overwritten. When the profile's Mod Manager has 2+ mods switched on, they also import together
+   as `mods/btd6-mod-manager` ("BTD6 Mod Manager (n mods)"), applied in its load order with the
+   game's conflict skips; switch that one on alone to play them as BTD6 does (each per-mod import is
+   exactly that mod on its own; RustTD6's own composition of several imports is not the game's).
+   Its stamp hashes the order and the packages' files.
 6. The client (`renderer/src/official_mods.rs`) runs the import in the background with the
    launcher's Python at startup and on Reload Mods when 58.0 data (sim_guids.bytes) and a source
    folder exist. The imported mods then list, toggle, travel to co-op rooms and apply like any mod.
@@ -235,10 +253,9 @@ fold-neutral kind) writing a number or true/false field of the matched entity or
 (`mod_...`), fields whose property setter isn't ported (below), fields that are neither numbers nor
 bools, fields the decoded data only guessed the name of, segment steps that select a list element by
 identity / position (only reached when a step has no matching guid and kept those selectors), and a
-field one bundle reaches through two spellings of an entity type. Each package imports as if it
-were the only BTD6 mod enabled (no conflict skips; that is also what the game does with one
-package: `RunPhase` only passes skips on when 2+ packages run); RustTD6 composes the imported mods
-with its own content rules.
+field one bundle reaches through two spellings of an entity type. A package's own import has no
+conflict skips (what the game does with one package: `RunPhase` only passes skips on when 2+
+packages run); the combined Mod Manager import applies them (section "Several BTD6 mods at once").
 
 ## Segments: writing inside an entity (from the 58.0 decompiles)
 
@@ -317,48 +334,133 @@ neighbours pair off one to one in order with matching types (TravelStraitModel's
 lifespan, WeaponModel's rate); patches, rules, segment steps and derived writes on any other
 guessed name are refused / left alone.
 
-## Several BTD6 mods at once (decompiled, not imported)
+## Patches with segments (from the 58.0 decompiles)
 
-`PackageApply.RunPhase` -> `RuntimeModService.BuildConflictResolution(packages in load order,
-roots, guids per package)`: `BuildModifierConflictResolution` always runs, but its skips only reach
-`FilterModifierBundles` when 2+ packages run; patch conflicts (`AddPatchConflicts` -> `AddOpConflict`
-per op on its resolved anchor) are built only then too. `AddRuleSlots` makes a `RuleSlot` per
-enabled non-structural rule with a primary op: (package index, order = bundle index * 100000 + rule
-index, `RuleKey` "packageId:bundle:rule", field key = entity type + "." +
-`FieldKeyBuilder.ResolvedSegmentsText(segments)` + path, combineMode, the guids of the entities the
-rule matches). `ModifierConflictResolver.ComputeSkips` groups the slots by field key; a slot loses
-(`LosesWithin`) when another slot of its group is from a later package, or from the same package
-with combineMode Override and a later order, and `Covers` holds (an interface call on the loser's
-guid set with the winner's: they share entities). Losing rules are turned off
-(`ModifierRule.TurnedOff`). The load order is ModRegistry's (`EnabledInLoadOrder`,
-`ApplyLoadOrder`), kept in the profile's `ModManagerData`.
+`PackageApplier.ApplySetGeneric` -> `ApplyOp` -> `TryApplyOpWithTracking` -> `TryLocateOp`, by op kind:
+- Set / Inc / Mul: `TryLocateField`. With segments (non-empty list, non-empty path):
+  `PatchResolveUtil.TryNavigateBySegments(anchor, op, scope)` = `TryWalk(exact = true, guid index =
+  null)`, the same walk as rules (section "Segments") without the index: a list element is taken
+  only by its own guid (`GuidCandidates`), else by identity / position when the step kept them (the
+  import refuses those), and a single node must be the recorded one (no `SharesRoot`). The leaf is
+  the op's `path` (`MappingRegistry` rename, then `MemberOf`: a field or a writable property; the
+  import writes fields, refuses properties) on the node the walk ends on. No segments: the dotted
+  path (`TryNavigateToLeaf`). A Set whose last step has a `whereIndex` and names the op's path
+  replaces that list element (`TryLocateElement`; refused). Then `WriteField` as before.
+- Transform: located, then "This build applies no transform op" (success, nothing written).
+- Retype / Logic: "a rule operation, not a patch operation"; Unknown: "comes from a newer build";
+  an empty path: "The op or its path is empty". All fail: nothing changes, so the import passes
+  over them.
+- Add (`TryLocateAdd`, `AddAt`) and Remove (`NamesListElement` + `TryLocateElement`; removes are
+  deferred: section "Not done yet").
 
-Not imported because RustTD6 toggles each imported mod on its own: reproducing two packages exactly
-means importing the enabled set as one combined mod in the Mod Manager's order (reading
-`ModManagerData` from the profile, which the import doesn't do yet), plus porting
-`FieldKeyBuilder.ResolvedSegmentsText`, `Covers`' exact set call and `AddOpConflict`.
+A walk that misses fails the op in the game (nothing written); the import refuses such a package
+instead of guessing that its own walk missed for the same reason. `ProtectedFields.AddFieldOf`
+locates every Set / Inc / Mul the same way (the walked node and the path), so a package's rules
+leave a segment patch's field alone too.
+
+## Several BTD6 mods at once (from the 58.0 decompiles)
+
+**Which and in what order.** `RuntimeModService.EnabledInLoadOrder`: nothing while the Mod
+Manager's switch is off (`ModSwitches`; the profile's `modsOff`), else
+`ModRegistry.EnabledInLoadOrder`: the installed packages whose id (`ModPackageModel.Id` = the
+manifest's id) is in `_enabled`, ordered (`OrderBy`, stable) by `GetProfileOrder` (entry id ->
+its first index in `modManagerData.mods`, `TryAdd`; missing: int.MaxValue). `_enabled` comes from
+`SyncWithProfile`: each entry with a non-empty id adds or removes its package by the entry's
+`enabled` (a later entry of the same id decides). The import does the same over the packages in
+the save folders (by manifest id; an enabled id with no package there leaves the combined mod out,
+with that reason).
+
+**What runs.** `PackageApply.RunPhase` -> `RuntimeModService.BuildConflictResolution(packages,
+roots, guids)` on the unmodded model, then `ApplyWork`: each package's `ApplyContent` ->
+`ApplyInOrder` on the model the previous ones left (structural pass, patches, Values pass with
+`ProtectedFields` of its own patches, Logic pass); patch Removes of all packages run after all of
+them (`ApplyDeferredRemoves`).
+
+**Rule skips.** `BuildModifierConflictResolution` always runs; its skips are used only with 2+
+packages. `AddRuleSlots` per package (`HasModifiers`): every rule (bundles enabled or not) that is
+enabled, has a patch, a primary op with a non-empty path and a non-structural kind (not
+Add / Remove / Retype: `IsStructural`; Logic rules count) makes a `RuleSlot`: package index, order =
+bundle index * 100000 + rule index, `RuleKey` = "{package id}:{bundle}:{rule}", field key
+(`RuleFieldKey`) = `EntityTypeOf(rule)` (the target's entityType; null: "Tower") + "." +
+`FieldKeyBuilder.ResolvedSegmentsText(segments)` + path, `combineMode` (constructor default
+Accumulate), and the guids of the entities the rule matches (`MatchEntities` + `GuidsOf`, empty
+guids dropped; only when the bundle's root is the GameModel, else null).
+`ResolvedSegmentsText`: per non-null step its member ("?" when null), a hint, then "."; the hint
+(`AppendHint`) is "{" + `ResolvedGuidText` + "}" (the step's guid through the scope as ModelGuid
+text; for a guid a mod's recipe made, "seed:" + seed + "-" + guid + rest), else "[" + whereEquals +
+"#" + dupIndex + "]" (the "#..." only with a dupIndex), else "[" + whereIndex + "]".
+`ModifierConflictResolver.ComputeSkips`: slots with a field key and a rule key, grouped by field key
+(ordinal); a slot loses (`LosesWithin`) when another slot of its group is from a later package, or
+from the same package with **its** combineMode Override and a later order, and `Covers` it:
+either guid set null, or the loser's `ISet.IsSubsetOf` the winner's (ISet`1 keeps only Add and
+IsSubsetOf in 58.0's metadata; the call is slot 1). `FilterModifierBundles` turns the losing rules
+off (`ModifierRule.TurnedOff`). So a later mod's rule on the same field and the same (or more)
+entities replaces an earlier one; overlapping-but-not-covering rules both run.
+
+**Patch skips.** Only with 2+ packages: `AddPatchConflicts` per package in load order, per patch
+bundle whose root resolves, per patch set whose anchor resolves (`ResolveAnchor`), per op
+(`AddOpConflict`) with a non-empty id and kind Set / Inc / Mul that `TryLocateOp` places: the site
+key is the owner node and field (an element site "field[index]"); when the site already has an
+owner, the owner's `ScopedOpId` (PackageId, RootKey = `ModGuidScope.RootKeyOf`: root type, plus
+"/rootId" for TowerFamilyModel / RoundSetModel, OpId) goes into the skip set ("the package at
+index {0} wins over index {1}"), and the new op owns the site. This also skips the earlier of two
+ops on one field inside one package. `ApplySetGeneric` passes over an op whose ScopedOpId is in the
+set ("A later mod edits the same place. The last mod to load wins."); `ProtectedFields` still
+counts it.
+
+**The import** (`apply_packages`, `rule_slots`, `rule_skips`, `patch_skips`, `load_order`,
+`decode_profile`): exactly the above for what each package's own import supports, computed on the
+unmodded decoded model before any package runs. Checked on the 58.0 decode with editor-style
+samples: mod A (rule: Dart Monkey projectile pierce +1 on all upgrades, segments from DartMonkey's
+guids; patch Set cost 300) and mod B (the same rule with Set 7; patch Inc cost 50) in order A, B:
+A's rule and A's patch op are skipped (pierce 7 on every Dart Monkey projectile copy the walk
+reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 300).
 
 ## Not done yet (in order of value)
 
-1. **Structural rules and Add / Remove / Retype patches**: `CascadeStructural` (`AddOn`, `RemoveOn`,
-   `RetypeOn`), `PackageApplier.ApplyDeferredRemoves` / `RemovesIn`, and the seeds (`Seeds.TryBuild`:
-   ~50 builders that construct new behaviour nodes, named `MOD_...`). RustTD6 could express a removal
-   or a known added behaviour only after build_game_data.py exports the touched behaviour types; an
-   unknown added behaviour has no RustTD6 counterpart.
-2. Several BTD6 mods at once as one combined import (section above).
-3. Patches with `segments` (PackageApplier's walk with exact = true and its own anchor
-   resolution); selector fallbacks (key / equals / index / dupIndex) when a guid is missing or
-   stale; MappingRegistry member renames (a renamed member is skipped as "no such field" today);
-   segment steps that select by identity / position.
-4. Logic rules (`LogicRules`, `ApplyLogic`), Transform ops.
-5. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
+1. **Structural rules and Add / Remove patches** (decompiled in part, not imported; such packages
+   are left out, the report says "Add / Remove operations" or "structural modifier rules"):
+   - Patch Remove: `TryLocateOp` -> `NamesListElement` (the last step names the op's path and has a
+     guid, whereEquals or whereIndex) -> `TryLocateElement` (`TryNavigateToElement`); deferred:
+     `ApplyInOrder` returns `RemovesIn` (PlacedRemove entries), `ApplyWork` runs all packages'
+     through `ApplyDeferredRemoves` after the last package (`InListOrder`; "An earlier Remove took
+     this entry", `PlacedRemove.StillNames` re-locates), `TryRemoveWhere` (keep / removed lists),
+     `NodeNeeds.Blocker` (58.0's three needs: a WeaponModel whose emission is a
+     LineProjectileEmissionModel keeps its LineEffectModel, one with a RandomArcEmissionModel keeps
+     its BurstWeaponIncreasingArcBehaviorModel, a ProjectileModel with a TrackTargetModel keeps its
+     TravelStraitModel, each through a `<>c` predicate not yet read), then `TryWriteWithout` writes
+     the shorter array / list. To port: `TryNavigateToElement`, the two iterators' MoveNext, the
+     NodeNeeds predicates, `TryWriteWithout`; the importer must then also write `values.json`
+     containers (it compiles changed objects only today).
+   - Patch Add: `TryLocateAdd` / `AddAt` / `TryBuildObject` build a model from the op's JSON value
+     and its recorded type names (`ReadTypeNames`, `FindRecordedType`, `CopyRecordedMembers`), or a
+     seed (`Seeds.TryBuild`: ~50 builders, nodes named `MOD_...`). New records would need ids the
+     decoded set doesn't have and every default field of their type.
+   - Structural rules (`CascadeStructural`: `AddOn` / `RemoveOn` / `RetypeOn` per matched entity
+     that `PassScope.MayChange` allows and `RulePass.Reaches` through `CascadeLineageRegistry`,
+     `ModGuidScope.CascadeNode`, `TryRemoveCascadedNode` / `TryRemoveCascadedTypes` /
+     `TryRemoveSeedMatches`, `TryAddCascadedNode`, `TryRetypeCascadedNode`; `RuleSkipReasons`).
+   - RustTD6's game data: build_game_data.py names 549 model types it reads (plus behaviours it
+     copies by type name, e.g. projectile behaviours and filters). A removal or addition of a type
+     it doesn't read changes nothing in RustTD6 while it changes the game, so such an op must stay
+     refused even once the pipeline is ported; build_game_data.py / data.rs belong to another
+     session.
+2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
+   `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
+   select by identity / position (rules and patches), Set of a whole list element.
+3. Logic rules (`LogicRules`, `ApplyLogic`).
+4. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
    `TowerLook`, icons); the mod icon (`ModIconModel` layers) in the Mods screen.
 
 ## Open questions
 
-- No real package has been seen yet (the user's save folder has no PlayerCreations_ / Mods folder):
-  the JSON shape comes from the types, and the guid text byte order (each half read as a
+- No real mod package has been seen yet (the user's PlayerCreations_ folder holds a challenge and an
+  odyssey only; the profile's `modManagerData.mods` is empty): the JSON shape comes from the types, and the guid text byte order (each half read as a
   little-endian uint64) from `ShippedGuids.ReadGuid` / `ModelGuid.ToString`. One saved draft (any
   small stat edit) would confirm both, and show whether the editor saves edits as patches or rules.
 - Whether Mods/ContentData files are DGDATA or plain JSON (both are read).
+- Where the Epic build keeps Profile.Save (only Steam's userdata is searched; `BTD6_PROFILE` points
+  at another one).
+- Two installed packages with one id (a draft and its published copy): which one ModRegistry holds
+  isn't known; the combined import takes the first source read.
 - Share codes / the online browser need an NK session: out of scope unless a public endpoint exists.

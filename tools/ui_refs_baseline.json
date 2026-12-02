@@ -1,0 +1,36 @@
+{
+ "fields": [
+  "m_Alpha",
+  "m_enableWordWrapping"
+ ],
+ "paths": [
+  "Anim/TxtOn",
+  "AnimatedObject/Empty",
+  "AnimatedObject/Next",
+  "AnimatedObject/Page",
+  "AnimatedObject/Prev",
+  "AnimatedObject/Status",
+  "Button/PowerBg",
+  "Button/ProBg",
+  "Button/StoreBg",
+  "Canvas/AccessibilitySettings/Panel/Scroll/Viewport/Content/DropdownList",
+  "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/KnowledgeLbl",
+  "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/PowersDropdown",
+  "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/PowersLbl",
+  "Canvas/HotkeysScreen/RestoreBtn/AnimatedObject",
+  "Canvas/InstaTowerScreen/TopInfo/TitleBox/Title",
+  "Canvas/JukeboxScreen/,",
+  "Canvas/PlayerStatsScreen/SettingsMenu/Panel/Container/avatars",
+  "Canvas/PlayerStatsScreen/SettingsMenu/Panel/Container/banners",
+  "MainMenuCanvas/UpgradeScreen/+",
+  "ModeSelectCanvas/ModeSelectScreen/CustomNext",
+  "ModeSelectCanvas/ModeSelectScreen/CustomPlay",
+  "ModeSelectCanvas/ModeSelectScreen/CustomPrev",
+  "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/CamoToggle",
+  "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/Fortified Toggle",
+  "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/Regen Toggle"
+ ],
+ "sprites": [
+  "Atlas/Name"
+ ]
+}

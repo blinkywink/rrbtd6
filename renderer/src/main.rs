@@ -876,7 +876,14 @@ async fn game_main() {
     uniq.dedup();
     let sprite_path = |s: &str| if s.starts_with("bloon_displays/") { root.join(format!("{s}.png")) } else { root.join("sprites").join(format!("{s}.png")) };
     let mut paths: Vec<PathBuf> = uniq.iter().map(|s| sprite_path(s)).collect();
-    paths.extend(game.tower_defs.iter().map(|(_, d)| root.join("sprites").join("MonkeyIcons").join(format!("{}.png", d.icon))));
+    // (58.0 keeps the Power towers' icons, BananaFarmerIcon and CaveMonkeyIcon, with the other
+    // Power icons: PowerIcons, not MonkeyIcons.)
+    paths.extend(game.tower_defs.iter().map(|(_, d)| {
+        let file = format!("{}.png", d.icon);
+        let monkey = root.join("sprites").join("MonkeyIcons").join(&file);
+        let power = root.join("sprites").join("PowerIcons").join(&file);
+        if !monkey.exists() && power.exists() { power } else { monkey }
+    }));
     let decode_paths = paths.clone();
     let images = boot!(1, "Inflating Bloons...", load_work::spawn(move || render3d::decode_batch(&decode_paths)));
     // Every bloon sprite in one atlas: a crowd of mixed bloons stays one batch in painter's

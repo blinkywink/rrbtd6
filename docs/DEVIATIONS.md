@@ -113,6 +113,12 @@ places the clone is meant to differ, by the owner's request.
   initial state. Official-server interoperability remains unimplemented.
 - Local content mods bypass official events; co-op uses room mods rather than individual
   local selections. The original Sandbox cash/lives hook remains Sandbox-only.
+- 58.0's Mod Manager button (map, difficulty and mode select, beside Change Hero) opens this
+  Mods page instead of the game's Mod Manager popup; Back returns to the screen it came from. It
+  shows when Show Mods Button is on (the game: when mods can be seen). Its update pip and 58.0's
+  all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden: mods are
+  turned on and off one by one on the Mods page. 58.0's Perks button there is Social Season
+  Perks, removed with Social Seasons (section 10).
 
 ## 8. RustTD6 branding
 
