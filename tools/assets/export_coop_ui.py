@@ -6,8 +6,9 @@ env=dict(os.environ,RRBTD6_UI_BUNDLES='*_monoscripts_*.bundle;ui_scenes_all_*.bu
 def run(script,*args,bundles=None):
     run_env=dict(env,RRBTD6_UI_BUNDLES=bundles) if bundles else env
     subprocess.run([sys.executable,str(tools/script),*map(str,args)],env=run_env,check=True)
-# CoopManager lives in asset_references (large; extract_all streams it through a disk cache).
-refs='*_monoscripts_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;asset_references_assets_all_*.bundle'
+# CoopManager lives in an asset bundle (@assets: every bundle holding art, bundle_index.py; large ones
+# stream through extract_all's disk cache).
+refs='*_monoscripts_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;@assets'
 scenes=['CoopMapSelectUI','CoopLobbyUI','CoopQuickMatchUI','CoopJoinMatchUI']
 sys.path.insert(0,str(tools))
 from run_together import together
@@ -17,8 +18,8 @@ together([job('dump_ui_prefab.py',game,root/'ui/prefabs',*[f'scenefile:Assets/UI
           job('dump_ui_prefab.py',game,root/'ui/prefabs','Assets/UI - New/InGameUi/Prefabs/CoopManager.prefab',bundles=refs),
           job('export_ui_runtime.py',game,root/'ui/runtime',*scenes,bundles='*_monoscripts_*.bundle;ui_scenes_all_*.bundle'),
           job('export_ui_runtime.py',game,root/'ui/runtime','prefab:Assets/UI - New/InGameUi/Prefabs/CoopManager.prefab',
-              bundles='*_monoscripts_*.bundle;asset_references_assets_all_*.bundle')])
+              bundles='*_monoscripts_*.bundle;@assets')])
 env['RRBTD6_UI_BUNDLES']='*_monoscripts_*.bundle;ui_scenes_all_*.bundle'
-run('resolve_ui_sprites.py',game,root,'asset_references_assets_all_*.bundle',*scenes)
+run('resolve_ui_sprites.py',game,root,'@assets',*scenes)
 run('export_menu_chrome.py',game,root)
 run('prepare_coop_ui.py',root)

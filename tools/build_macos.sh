@@ -46,22 +46,22 @@ if [ "$copy" = 1 ]; then
   dest="$app/Contents/MacOS/local_extracted"
   mkdir -p "$dest"
   find "$data" -maxdepth 1 -type f -exec cp {} "$dest/" \;
-  for d in ui game models maps text data shaders effects audio fonts sprites engine_data online bloon_displays brand; do
+  for d in ui game models maps text data shaders effects audio fonts sprites engine_data online bloon_displays; do
     [ -d "$data/$d" ] && cp -R "$data/$d" "$dest/$d"
   done
 else
   ln -s "$data" "$app/Contents/MacOS/local_extracted"
 fi
 
-# The window icon (brand/icon.png) as the app icon.
+# RustTD6's icon (assets/icon/rusttd6.png, 1024 px) as the app icon.
 icon=""
-if [ -f "$data/brand/icon.png" ]; then
+if [ -f assets/icon/rusttd6.png ]; then
   set_dir=$(mktemp -d)/RustTD6.iconset
   mkdir -p "$set_dir"
   for s in 16 32 128 256 512; do
-    sips -z $s $s "$data/brand/icon.png" --out "$set_dir/icon_${s}x${s}.png" >/dev/null
+    sips -z $s $s assets/icon/rusttd6.png --out "$set_dir/icon_${s}x${s}.png" >/dev/null
     d=$((s * 2))
-    sips -z $d $d "$data/brand/icon.png" --out "$set_dir/icon_${s}x${s}@2x.png" >/dev/null
+    sips -z $d $d assets/icon/rusttd6.png --out "$set_dir/icon_${s}x${s}@2x.png" >/dev/null
   done
   iconutil -c icns "$set_dir" -o "$app/Contents/Resources/RustTD6.icns" && icon=RustTD6
   rm -rf "$(dirname "$set_dir")"

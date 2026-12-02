@@ -493,6 +493,103 @@ pub struct Bloon {
 
 /// List<T>.Sort(Comparison<T>) as IL2CPP's mscorlib does it (ArraySortHelper.IntrospectiveSort):
 /// unstable, so equal keys land where the game's do.
+/// Path.CalcPointInfo (VERIFIED-DECOMP 58.0 @0x1812a5a90) for a path the map data has no game dump
+/// for: the points' distances (Vector3.Distance in 3D, summed in f32), and pointInfos every
+/// CacheDistance: at k x 0.01 the segment whose end is past it, lerped as a x (1 - t) + b x t,
+/// with that segment's rotation (Vector2.get_Rotation of b - a, Math.CapAngle'd); the last entry
+/// a copy of the one before. Speeds and invulnerable stretches as export_map.py wrote them.
+pub(crate) fn complete_map_path(p: &mut crate::data::MapPath) {
+    if !p.quick.is_empty() || p.points.len() < 2 {
+        return;
+    }
+    let n = p.points.len();
+    // (Game frame: y negated back; heights default 0.)
+    let pt = |i: usize| -> [f32; 3] { let q = p.points[i]; [q[0], -q[1], p.points_z.get(i).copied().unwrap_or(0.0)] };
+    let mut cum = Vec::with_capacity(n);
+    let mut total = 0.0f32;
+    for i in 0..n {
+        cum.push(total);
+        if i + 1 < n {
+            let (a, b) = (pt(i), pt(i + 1));
+            let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            total = (dx * dx + dy * dy + dz * dz).sqrt() + total;
+        }
+    }
+    let rot = |a: [f32; 3], b: [f32; 3]| -> f32 {
+        let mut r = RAD2DEG * crt_atan2(b[0] - a[0], b[1] - a[1]);
+        while r < 0.0 {
+            r += 360.0;
+        }
+        while 360.0 <= r {
+            r += -360.0;
+        }
+        r
+    };
+    let count = (total / CACHE_DISTANCE) as i32;
+    let mut quick = Vec::with_capacity(2 * (count.max(0) as usize + 1));
+    let (mut qr, mut qz) = (Vec::new(), Vec::new());
+    let (mut a, mut b) = (pt(0), pt(1));
+    let mut r = rot(a, b);
+    let (mut lo, mut hi) = (cum[0], cum[1]);
+    let mut u = 1usize;
+    for k in 0..count {
+        let d = k as f32 * CACHE_DISTANCE;
+        while !(d < cum[u]) && u + 1 < n {
+            a = pt(u);
+            b = pt(u + 1);
+            r = rot(a, b);
+            lo = cum[u];
+            hi = cum[u + 1];
+            u += 1;
+        }
+        let t = (d - lo) / (hi - lo);
+        let s = 1.0 - t;
+        let q = [a[0] * s + b[0] * t, a[1] * s + b[1] * t, a[2] * s + b[2] * t];
+        quick.extend([q[0], -q[1]]);
+        qr.push(r);
+        qz.push(q[2]);
+    }
+    if count >= 1 {
+        let k = quick.len();
+        quick.extend([quick[k - 2], quick[k - 1]]);
+        qr.push(*qr.last().unwrap());
+        qz.push(*qz.last().unwrap());
+    }
+    p.dists = cum;
+    // (bloonSpeedMultiplier per point as exported; 1 without PointSource settings.)
+    if p.speeds.len() != n {
+        p.speeds = vec![1.0; n];
+    }
+    p.quick = quick;
+    p.quick_rot = qr;
+    if p.points_z.iter().any(|&z| z != 0.0) {
+        p.quick_z = qz;
+    }
+}
+
+#[cfg(test)]
+mod path_table_tests {
+    /// The built tables against the game's own (a recorder dump's, imported into local_extracted).
+    #[test]
+    fn complete_map_path_matches_the_dump() {
+        let Ok(t) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/maps/Tutorial/map.json")) else { return };
+        let m: crate::data::MapData = serde_json::from_str(&t).unwrap();
+        let game = m.paths[0].clone();
+        if game.quick.is_empty() {
+            return;
+        }
+        let mut p = game.clone();
+        p.quick.clear();
+        p.dists.clear();
+        super::complete_map_path(&mut p);
+        assert_eq!(p.quick.len(), game.quick.len());
+        let bad = p.quick.iter().zip(&game.quick).position(|(a, b)| (a - b).abs() > 1e-4);
+        assert_eq!(bad, None, "first quick difference at {:?}", bad.map(|k| (k / 2, p.quick[k], game.quick[k])));
+        let rbad = p.quick_rot.iter().zip(&game.quick_rot).position(|(a, b)| (a - b).abs() > 1e-3);
+        assert_eq!(rbad, None, "first rotation difference at {:?}", rbad.map(|k| (k, p.quick_rot[k], game.quick_rot[k])));
+    }
+}
+
 /// CollisionGrid.orderedNeighborOffsets, built as the grid's ctor does (VERIFIED-DECOMP @0x182ab99a0):
 /// [x, y] for x in -w..=w, y in -h..=h (w, h: the map's cells across and down, 40 and 33 on a
 /// standard map), then List.Sort by squared length (HYPOTHESIS P-GRIDORDER: the comparer compares
@@ -5926,7 +6023,10 @@ macro_rules! collide_pass {
             // in its Process, after ArriveAtTarget's, from the shot's first frame: recording
             // spike_500 rt 227, a Super Mines pile meets a Black in the air, z 44, and its small
             // explosion goes off there.)
-            || ($s.projectiles[$p].moving > 0.0 && $s.projectiles[$p].spec.arrive.as_ref().is_some_and(|a| a.filter_moving)
+            // (A ScrapProjectile's mutator, added in OnEmit after ArriveAtTarget.SetTarget, makes the
+            // shot anew with canCollideWithBloons on: recording scrapper_040 rt 120, the ability's shot
+            // meets a MOAB as it leaves the tower and keeps checking through its flight.)
+            || ($s.projectiles[$p].moving > 0.0 && $s.projectiles[$p].spec.arrive.as_ref().is_some_and(|a| a.filter_moving) && $s.projectiles[$p].spec.scrap_proj.is_none()
                 && !({ let pr = &$s.projectiles[$p]; pr.age >= 2.0 && pr.spec.on_contact.iter().any(|c| c.max_count > 0 && c.gap <= 0.0 && !c.map_only) }));
         // Broad phase: the bloons in grid cells within reach, in storage order (the order
         // a full scan would meet them in).
@@ -6177,7 +6277,9 @@ macro_rules! collide_pass {
                 // AddToScrapper.FilterCollision (VERIFIED-DECOMP @0x180fa3100): none with an ignoreTags tag.
                 || pr.spec.scrapper_add.as_ref().is_some_and(|sa| sa.ignore.iter().any(|t| d.tags.contains(t)))
                 // CollideExtraPierceReduction.FilterCollision (VERIFIED-DECOMP @0x180c9ca40).
-                || pr.spec.pierce_tags_need.iter().any(|(t, x)| d.tags.contains(t) && pr.pierce < *x + 1.0)
+                // (bloonTag a comma list: any of them, CollideExtraPierceReduction.HasTag over the split
+                // tags, VERIFIED-DECOMP 58.0 @0x180fbbec0; the Bloonscrapper's "Black,White,Zebra,Lead".)
+                || pr.spec.pierce_tags_need.iter().any(|(t, x)| t.split(',').any(|t| d.tags.iter().any(|g| g == t)) && pr.pierce < *x + 1.0)
                 || !pr.spec.require_tags.iter().all(|t| d.tags.contains(t))
                 || (pr.spec.glue_filter > 0 && b.glue() >= pr.spec.glue_filter)
                 || (pr.spec.skip_frozen && b.frozen())
@@ -6314,7 +6416,7 @@ macro_rules! collide_pass {
             let layer = b.layer;
             let hit_kind = b.kind;
             let hit_pos = b.pos;
-            let tag_extra: f32 = pr.spec.pierce_tags.iter().filter(|(t, _)| d.tags.iter().any(|g| g == t)).map(|x| x.1).sum();
+            let tag_extra: f32 = pr.spec.pierce_tags.iter().filter(|(t, _)| t.split(',').any(|t| d.tags.iter().any(|g| g == t))).map(|x| x.1).sum();
             // DamageInRingRadius.Collide (VERIFIED-DISASM @0xcb1950): Damage.Collide only when
             // the bloon is at least Projectile+0x150 x innerRingRadius from the projectile (Shockwave).
             // Vector3Boxed.Distance (@0xf466b0) is 3D: the bloon's Position.z (`height`, 20 / a MOAB 120)
@@ -6837,7 +6939,9 @@ macro_rules! collide_pass {
                 // here still .round(): with the draw, druid 32/35 and mermonkey 34/35, whose clone
                 // damage has fractions the game's doesn't. OPEN P-DMGROUND.)
                 let scaled = !env_flag!("RRBTD6_NO_SCALEDMGLATE") && !env_flag!("RRBTD6_NO_SCALEDRAW") && $s.projectiles[$p].spec.scale_damage.is_some_and(|s| s[0] > 0.0);
-                let rd = if scaled { dmg.round_ties_even() as i32 } else { dmg.round() as i32 };
+                // (HYPOTHESIS P-SCRAPDRAW: a ScrapProjectile.s damage has scrap.s fractions: Bloon.ExecuteDamageTask.s synced
+                // draw, `round_damage`; recording scrapper_040 rt 120, 0.75 to a MOAB takes nothing.)
+                let rd = if scaled { dmg.round_ties_even() as i32 } else if $s.projectiles[$p].spec.scrap_proj.is_some() { $s.round_damage(dmg) } else { dmg.round() as i32 };
                 let mut n = $s.damage(i, rd, &mut $kids);
                 // ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
                 // canAddExtraShield (the knowledge Mana Shield), shield + shieldPerPop x the layers
@@ -7249,9 +7353,11 @@ macro_rules! collide_pass {
             // AddToScrapper.Collide (VERIFIED-DECOMP @0x180fa2c10): without isScrapMode, the shot's
             // tower's Bloonscrapper.AddToScrapper takes the bloon.
             if let (Some(sa), Some(i)) = ($s.projectiles[$p].spec.scrapper_add.clone(), bloon_idx(&$s.bloons, &$s.bidx, id)) {
+                let owner = $s.projectiles[$p].owner;
                 if !sa.scrap_mode {
-                    let owner = $s.projectiles[$p].owner;
                     $s.add_to_scrapper(owner, i);
+                } else {
+                    $s.scrap_collide(owner, i, &sa);
                 }
             }
             if let (Some(sc), Some(i)) = ($s.projectiles[$p].spec.psi_scream.clone(), bloon_idx(&$s.bloons, &$s.bidx, id)) {
@@ -7789,6 +7895,11 @@ macro_rules! collide_pass {
 
 impl Game {
     pub fn new(mut d: GameData) -> Self {
+        // A path without the game's tables (a fresh setup's export: no recorder dump) gets them
+        // built as Path.CalcPointInfo does.
+        for p in d.map.paths.iter_mut().chain(d.map.reverse_paths.iter_mut()) {
+            complete_map_path(p);
+        }
         // A Custom match's rules on the data (removables, ability cooldowns).
         let challenge_rules = d.challenge.take();
         if let Some(c) = &challenge_rules {
@@ -7810,7 +7921,7 @@ impl Game {
             .filter(|p| p.points.len() > 1 && !(p.hidden && !p.active) && p.name != "PathBoss" && p.exit.is_empty() && p.leak.is_some_and(|l| l >= 0.0))
             .cloned().collect();
         if tracks.is_empty() {
-            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false });
+            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), points_z: Vec::new(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false });
         }
         // Reverse mode (ReverseModel): bloons run every track end to start, so each track is
         // flipped and its splitters swap roles; the old end tracks become the spawn tracks.
@@ -9436,6 +9547,11 @@ impl Game {
                     // The point the centre falls on (last point at or before it).
                     let k = p.dists.iter().rposition(|&d| d <= centre).unwrap_or(0);
                     !p.no_target[k]
+                } else if !p.dists.is_empty() {
+                    // (The game's flag is PointInfo.disablePathTargeting, not the map's edge:
+                    // without any set, every segment; recording scrapper_030 rt 73, a MOAB on segment
+                    // 25, short of Tutorial's spawnDist, is a target.)
+                    true
                 } else {
                     on_map(tr.pos(centre), 0.0)
                 }
@@ -21624,8 +21740,14 @@ impl Game {
                 // A carried parent's children are made at its Position, z included, and carried
                 // on from there (recording super_probe/super_400 rt 229: a blown MOAB's four
                 // Ceramics all at z 120; not when it wasn't carried: druid_500 rt 138).
-                if n == 0 || parent_wind.is_some() {
+                if n == 0 || parent_wind.is_some() || parent_scrap.is_some() {
                     ch.height = parent_height;
+                }
+                // (A held bloon's copies are made where it is, at the suction centre: recording
+                // scrapper_000_r40 rt 1929, a shredded Black's two Pinks fly back from there together.)
+                if parent_scrap.is_some() {
+                    ch.pos = pp0;
+                    ch.prev = pp0;
                 }
                 let j = self.bloons.len() - 1;
                 out_children.push(id);
@@ -28969,9 +29091,19 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // Vector3.Normalize, x speedFrames, x speedMultiplier, + Position.
                 let l = (dx * dx + dy * dy + dz * dz).sqrt();
                 let (nx, ny, nz) = (dx / l, dy / l, dz / l);
-                b.pos = [b.pos[0] + nx * sf * m, b.pos[1] + ny * sf * m];
-                if b.height > 0.0 {
-                    b.height = z + nz * sf * m;
+                // (58.0's MoveWithWind.Process @0x1813535c0: the direction x (speedMultiplier x
+                // speedFrames), one product; RRBTD6_WIND57: 57.4's x speedFrames x speedMultiplier.)
+                if env_flag!("RRBTD6_WIND57") {
+                    b.pos = [b.pos[0] + nx * sf * m, b.pos[1] + ny * sf * m];
+                    if b.height > 0.0 {
+                        b.height = z + nz * sf * m;
+                    }
+                } else {
+                    let v = m * sf;
+                    b.pos = [b.pos[0] + nx * v, b.pos[1] + ny * v];
+                    if b.height > 0.0 {
+                        b.height = z + nz * v;
+                    }
                 }
             }
             return false;
@@ -31520,8 +31652,55 @@ impl Game {
                 }
                 // (NOT MODELLED: ApplyWindToMoab for a let-go MOAB-class bloon.)
             }
+            // (Then, rounds active, an overfilled scrap decays by overfillDecayPerFrame down to the
+            // capacity: Bloonscrapper.Process.)
+            if self.round_active && m.overfill > 0.0 {
+                if let Some(st) = self.scrappers.get_mut(&tid) {
+                    let cap = m.capacity as f32;
+                    if cap < st.scrap {
+                        st.scrap -= m.overfill_decay;
+                        if st.scrap < cap {
+                            st.scrap = cap;
+                        }
+                    }
+                }
+            }
             let room = self.scrap_has_room(t, None);
             self.scrap_pause(t, !room);
+        }
+    }
+
+    /// AddToScrapper.Collide's isScrapMode branch (VERIFIED-DECOMP @0x180fa2c10, amounts from its
+    /// disassembly @0x180fa3023 / 0x180fa3083): scrapPerLayer x (1 + one per property stripped:
+    /// camo, regrow) to Bloonscrapper.AddScrap. NOT MODELLED yet: stripping the camo / regrow
+    /// model, the Lead's Bloon.Damage and the fortified branch (no recording has them yet).
+    fn scrap_collide(&mut self, tower: u64, i: usize, sa: &crate::data::ScrapperAdd) {
+        let Some(t) = self.towers.iter().position(|tw| tw.id == tower) else { return };
+        let Some(m) = self.scrapper_model(t) else { return };
+        let d = &self.defs[self.bloons[i].kind];
+        let mut n = 1;
+        if self.bloons[i].camo(d) {
+            n += 1;
+        }
+        if d.grow.is_some() {
+            n += 1;
+        }
+        let amount = (n as f32 * sa.scrap_per_layer) as i32 as f32;
+        self.add_scrap(t, &m, amount);
+    }
+
+    /// Bloonscrapper.AddScrap (VERIFIED-DECOMP @0x181024b60): scrap + amount, at most the capacity
+    /// (overfilled by overfillPercentage).
+    fn add_scrap(&mut self, t: usize, m: &crate::data::Scrapper, amount: f32) {
+        if amount == 0.0 {
+            return;
+        }
+        let tid = self.towers[t].id;
+        let st = self.scrappers.entry(tid).or_default();
+        st.scrap = amount + st.scrap;
+        let max = if m.overfill == 0.0 { m.capacity as f32 } else { (m.overfill / 100.0 + 1.0) * m.capacity as f32 };
+        if max < st.scrap {
+            st.scrap = max;
         }
     }
 
@@ -31554,7 +31733,7 @@ impl Game {
         // rt 98, 1 then 0, kept spent.)
         if let Some(u) = self.scrappers.get(&owner).and_then(|s| s.proj) {
             if let Some(pr) = self.projectiles.iter_mut().find(|p| p.uid == u) {
-                pr.pierce = (pr.pierce - 1.0).max(0.0);
+                pr.pierce -= 1.0;
             }
         }
         let d = &self.defs[self.bloons[i].kind];
@@ -33610,6 +33789,27 @@ impl Game {
         self.emit_native(from,d.direction.unwrap_or(dir),emission.as_ref().unwrap_or(em),modified.as_ref().unwrap_or(spec),crit,tiers,owner);
     }
     fn emit_native(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+        // ScrapProjectile.OnEmit (VERIFIED-DECOMP @0x180ffac60): scrap = preloadedScrap when >= 0, else
+        // the tower's (then RemoveScrap of it); rbe = scrap / rbeThreshold; its mutator adds
+        // damagePerRBE x rbe damage and radiusPerRBE x rbe radius.
+        let grown;
+        let spec = match spec.scrap_proj.as_ref() {
+            Some(sp) => {
+                let scrap = if sp.preloaded >= 0.0 { sp.preloaded } else { self.scrappers.get(&owner).map_or(0.0, |s| s.scrap) };
+                let rbe = scrap / sp.rbe_threshold;
+                if sp.preloaded < 0.0 {
+                    if let Some(st) = self.scrappers.get_mut(&owner) {
+                        st.scrap -= scrap;
+                    }
+                }
+                // (The damage only onto a DamageModel: the ability's shot has none and deals nothing;
+                // recording scrapper_040 rt 120, a MOAB met at 191 stays 191.)
+                let dmg = if spec.damage_model { spec.damage + sp.damage_per_rbe * rbe } else { spec.damage };
+                grown = Proj { radius: spec.radius + sp.radius_per_rbe * rbe, damage: dmg, ..spec.clone() };
+                &grown
+            }
+            None => spec,
+        };
         // Stationary area hits with no display of their own are drawn as bursts.
         if spec.link_radius || (spec.speed == 0.0 && !spec.instant && em.kind != "AtTarget" && em.kind != "InstantDamage" && spec.display.as_deref().is_none_or(str::is_empty)) {
             let ice = spec.effects.iter().any(|e| e.kind == "freeze");

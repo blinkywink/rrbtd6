@@ -1102,6 +1102,8 @@ impl Hud {
             out.push(Action::Go);
         }
         if !game.sandbox && self.shop.clicked(&format!("{shop_root}/PowersButton")) {
+            // RightMenu.TogglePowersMenu's clickSound.
+            crate::ui_sound::play("RightMenu.clickSound", 1.0, "RightMenu.TogglePowersMenu");
             self.toggle_powers();
         }
         if self.right.clicked("Anim/RoundPanel/PauseButton") {

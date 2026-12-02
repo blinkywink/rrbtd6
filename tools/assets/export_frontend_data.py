@@ -10,10 +10,12 @@ import json
 import sys
 from pathlib import Path
 import UnityPy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundle_index  # noqa: E402
 game, extracted = map(Path,sys.argv[1:3])
 IMAGES_ONLY = "--images-only" in sys.argv
 base = game/"BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
-env = UnityPy.load(*(glob.glob(str(base/"game_data_assets_all_*.bundle")) + glob.glob(str(base/"*_monoscripts_*.bundle"))))
+env = UnityPy.load(bundle_index.game_data(game), *glob.glob(str(base/"*_monoscripts_*.bundle")))
 prefabs = json.loads((extracted/"catalog_prefabs.json").read_text())
 sprite_names = json.loads((extracted/"catalog_sprites.json").read_text())
 gd = env.container["Assets/Data/GameData.asset"]
@@ -188,7 +190,7 @@ if model_file.exists() and not IMAGES_ONLY:
 del env
 import gc
 gc.collect()
-fonts = None if IMAGES_ONLY else UnityPy.load(glob.glob(str(base/"localization_assets_all_*.bundle"))[0])
+fonts = None if IMAGES_ONLY else UnityPy.load(bundle_index.locate(game, prefix="Assets/Data/Localization/", fallback=["localization_assets_all_*.bundle"])[0])
 materials = {}
 for obj in fonts.objects if fonts is not None else ():
     if obj.type.name != "Material": continue

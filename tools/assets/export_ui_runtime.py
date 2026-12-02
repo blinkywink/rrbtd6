@@ -16,8 +16,15 @@ import glob
 import os
 import UnityPy
 base = Path(GAME)/"BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
-patterns = os.environ.get('RRBTD6_UI_BUNDLES', '*_monoscripts_*.bundle;ui_scenes_all_*.bundle;asset_references_assets_all_*.bundle').split(';')
-env = UnityPy.load(*(glob.glob(str(base/p))[0] for p in patterns))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index
+# ("@assets": every bundle holding art, bundle_index.py.) Plus the bundles the container index
+# names for the prefab: sources, wherever an update put them.
+patterns = os.environ.get('RRBTD6_UI_BUNDLES', '*_monoscripts_*.bundle;ui_scenes_all_*.bundle;@assets').split(';')
+bundles = bundle_index.expand(GAME, patterns)
+bundles += [p for p in bundle_index.expand(GAME, bundle_index.bundles_for(
+    [s[7:].partition("=")[0] for s in SCENES if s.startswith("prefab:")])) if p not in bundles]
+env = UnityPy.load(*bundles)
 files = {sf.name.lower():sf for f in env.files.values() for sf in [f,*getattr(f,"files",{}).values()] if hasattr(sf,"objects") and getattr(sf,"name",None)}
 
 def resolve(owner, pointer):

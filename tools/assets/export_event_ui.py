@@ -21,7 +21,7 @@ scenes=['DailyChallengeUI','RaceEventUI','ChallengeRulesUI','BossEventUI','BossE
 sys.path.insert(0,str(tools))
 from run_together import together
 def job(script,*args,bundles):return [sys.executable,str(tools/script),*map(str,args)],dict(env,RRBTD6_UI_BUNDLES=bundles)
-refs='*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle'
+refs='*_monoscripts_*.bundle;@assets;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle'
 # Independent (each writes its own files): side by side where memory allows.
 if not post:
     together([job('dump_ui_prefab.py',game,prefabs,*[f'scenefile:Assets/UI - New/Scenes/{scene}.unity={scene}' for scene in scenes],bundles=env['RRBTD6_UI_BUNDLES']),
@@ -30,7 +30,7 @@ if not post:
 if stage:
     sys.exit(0)
 env['RRBTD6_UI_BUNDLES']=refs
-run('resolve_ui_sprites.py',game,root,'asset_references_assets_all_*.bundle',*scenes,'SmallBaseLootItem','SmallTrophyLootItem','RaceUi')
+run('resolve_ui_sprites.py',game,root,'@assets',*scenes,'SmallBaseLootItem','SmallTrophyLootItem','RaceUi')
 run('export_menu_chrome.py',game,root)
 
 run('export_social_season_art.py',game,root)

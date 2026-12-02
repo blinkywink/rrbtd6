@@ -284,6 +284,7 @@ fn wav_secs(b: &[u8]) -> f64 {
 
 impl Audio {
     pub fn new(root: &std::path::Path) -> Self {
+        crate::ui_sound::init(root);
         Self {
             dir: root.join("audio"),
             context: Rc::new(AudioContext::new()),
@@ -369,12 +370,25 @@ impl Audio {
         }
     }
 
+    /// A UI clip (clicks: ui_sound.rs) at `volume` times the SFX slider's, within the overall limit.
+    fn play_ui(&mut self, name: &str, volume: f32, now: f64) {
+        self.all.retain(|&e| e > now);
+        if self.sfx_volume <= 0.0 || volume <= 0.0 || self.all.len() >= TOTAL_LIMIT { return; }
+        if !self.clips.contains_key(name) {
+            let clip = self.load_effect(name);
+            self.clips.insert(name.to_owned(), clip);
+        }
+        let Some(clip) = self.clips.get(name).and_then(|c| c.as_ref()) else { return };
+        play_sound(&clip.sound, PlaySoundParams { looped: false, volume: self.sfx_volume * volume * gain() });
+        self.all.push(now + clip.secs.max(0.05));
+    }
+
     /// Keeps the playlist going: the next track starts when the current one ends. Also plays the
     /// menus' queued sounds (`queue_ui`), on the home screen as in a game.
     pub fn music(&mut self, now: f64) {
-        let mut ui: Vec<Sfx> = std::mem::take(&mut *UI_QUEUE.lock().unwrap()).into_iter().map(|name| Sfx { name, group: None }).collect();
-        if !ui.is_empty() {
-            self.play(&mut ui, now, false);
+        let ui = due_ui(&mut UI_QUEUE.lock().unwrap(), std::time::Instant::now());
+        for (name, volume) in ui {
+            self.play_ui(&name, volume, now);
         }
         // The account reader is asynchronous. Refresh once per new snapshot, without
         // polling files or cloning the inventory on ordinary frames.
@@ -582,8 +596,39 @@ mod music_tests {
     }
 }
 
-/// Menu sounds to play next frame (a screen opening: the Level Up screen).
-static UI_QUEUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Menu sounds to play (a screen opening: the Level Up screen; clicks, ui_sound.rs): clip, volume
+/// (times the SFX slider's), when it's due.
+struct UiSound { name: String, volume: f32, due: std::time::Instant }
+static UI_QUEUE: std::sync::Mutex<Vec<UiSound>> = std::sync::Mutex::new(Vec::new());
 pub fn queue_ui(name: &str) {
-    UI_QUEUE.lock().unwrap().push(name.to_owned());
+    queue_ui_sound(name, 1.0, 0.0);
+}
+/// A UI clip at `volume` (AudioFactory.PlaySoundFromUnity's: the FX slider's volume times it),
+/// `delay` seconds from now.
+pub fn queue_ui_sound(name: &str, volume: f32, delay: f32) {
+    let due = std::time::Instant::now() + std::time::Duration::from_secs_f32(delay.max(0.0));
+    UI_QUEUE.lock().unwrap().push(UiSound { name: name.to_owned(), volume, due });
+}
+/// The queued UI sounds due by `now`, the same clip once (one click asked twice in a frame).
+fn due_ui(queue: &mut Vec<UiSound>, now: std::time::Instant) -> Vec<(String, f32)> {
+    let mut out: Vec<(String, f32)> = Vec::new();
+    queue.retain(|s| {
+        if s.due > now { return true; }
+        if !out.iter().any(|(n, _)| *n == s.name) { out.push((s.name.clone(), s.volume)); }
+        false
+    });
+    out
+}
+#[cfg(test)]
+mod ui_queue_tests {
+    #[test]
+    fn ui_sounds_wait_for_their_delay_and_play_once_a_frame() {
+        let now = std::time::Instant::now();
+        let s = |name: &str, volume: f32, delay: f32| super::UiSound { name: name.into(), volume, due: now + std::time::Duration::from_secs_f32(delay) };
+        let mut q = vec![s("UIClick02", 1.0, 0.0), s("UIClick02", 1.0, 0.0), s("UIReturn02", 0.5, 0.0), s("UIReturn01", 1.0, 0.2)];
+        assert_eq!(super::due_ui(&mut q, now), vec![("UIClick02".to_string(), 1.0), ("UIReturn02".to_string(), 0.5)]);
+        assert_eq!(q.len(), 1);
+        assert!(super::due_ui(&mut q, now + std::time::Duration::from_millis(100)).is_empty());
+        assert_eq!(super::due_ui(&mut q, now + std::time::Duration::from_millis(250)), vec![("UIReturn01".to_string(), 1.0)]);
+    }
 }

@@ -11,6 +11,8 @@ import os
 import sys
 
 import UnityPy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
 from PIL import Image
 
 
@@ -34,7 +36,7 @@ def main():
     game, out = sys.argv[1:3]
     want = set(sys.argv[3:])
     aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
-    env = UnityPy.load(glob.glob(os.path.join(aa, "sprite_atlases_assets_all_*.bundle"))[0])
+    env = UnityPy.load(*bundle_index.atlases(game))
     # By sprite object, not name: atlases share names (Bloons/Zebra and UiEmoteIcons/Zebra are
     # different sprites) and the name of the last atlas used to win for both.
     atlas_of = {}

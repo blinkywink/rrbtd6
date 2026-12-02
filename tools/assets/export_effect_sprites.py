@@ -5,28 +5,33 @@ Finds the flipbook MonoBehaviour (fields fps, frames[]) and lifespan, exports ea
 
 Usage: tools/.venv/Scripts/python.exe tools/assets/export_effect_sprites.py <game install> <prefab path> <out_dir>
 """
-import glob
 import json
 import os
 import sys
 
 import UnityPy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
+
 
 
 def main():
     game, prefab, out = sys.argv[1:4]
-    aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
-    env = UnityPy.load(glob.glob(os.path.join(aa, "asset_references_assets_all_*.bundle"))[0])
-    senv = UnityPy.load(glob.glob(os.path.join(aa, "sprite_atlases_assets_all_*.bundle"))[0])
+    # The prefab's bundle by the container index (58.0 moved Pop to asset_library_assets_all).
+    holder = bundle_index.bundle_for(prefab)
+    bundles = bundle_index.expand(game, [holder] if holder else [bundle_index.ASSETS])
+    if not bundles:
+        raise SystemExit(f"{prefab}: no bundle holds it")
+    env = UnityPy.load(*bundles)
+    senv = UnityPy.load(bundle_index.expand(game, ["sprite_atlases_assets_all_*.bundle"])[0])
     atlas_data = {}
     for o in senv.objects:
         if o.type.name == "SpriteAtlas":
             for k, v in o.read().m_RenderDataMap:
                 atlas_data[(str(k[0]), k[1])] = v
-    ab = next(o for o in env.objects if o.type.name == "AssetBundle").read_typetree()
-    pid = next(v["asset"]["m_PathID"] for k, v in ab["m_Container"] if k == prefab)
-    root = next(o for o in env.objects if o.path_id == pid)
+    root = env.container[prefab]
+    root = root.deref() if hasattr(root, "deref") else root
     af = root.assets_file
     go = root.read_typetree()
     comps = [af.objects.get(c["component"]["m_PathID"]) for c in go["m_Component"]]

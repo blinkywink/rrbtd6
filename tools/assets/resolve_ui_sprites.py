@@ -1,13 +1,16 @@
 """Resolve missing scene sprite references from a separate bundle, keeping peak RAM low.
 
 Usage: UnityPy-python resolve_ui_sprites.py GAME ROOT BUNDLE_GLOB PREFAB_NAMES...
+(BUNDLE_GLOB: a glob, or @assets for every bundle holding art: bundle_index.py.)
 Outputs proprietary art under ROOT/sprites/MenuChrome only.
 """
-import glob
 import json
 from pathlib import Path
 import sys
+import os
 import UnityPy
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import bundle_index
 from export_sprites import full_rect
 
 game,root,pattern,*names=sys.argv[1:]
@@ -25,7 +28,7 @@ for path in sources:
 destination=root/'sprites/MenuChrome';destination.mkdir(parents=True,exist_ok=True)
 meta=destination/'_borders.json'
 borders=json.loads(meta.read_text()) if meta.exists() else {}
-for bundle in glob.glob(str(Path(game)/'BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full'/pattern)):
+for bundle in bundle_index.expand(game,[pattern]):
     if not wanted:break  # (nothing left to resolve: the bundle needn't be loaded)
     env=UnityPy.load(bundle)
     for obj in env.objects:

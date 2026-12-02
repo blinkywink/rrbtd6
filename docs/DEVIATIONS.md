@@ -122,9 +122,11 @@ places the clone is meant to differ, by the owner's request.
 
 ## 8. RustTD6 branding
 
-- The window title is **RustTD6**. The window and taskbar use the game's own icon, read from the
-  player's BloonsTD6.exe during setup; the executable itself carries no icon (nothing of the
-  game's art is shipped).
+- The window title is **RustTD6**. RustTD6 has its own icon (two grey gears over a blue bloon on a
+  rounded dark-blue square; master assets/icon/rusttd6.png, every size made by
+  tools/assets/make_icon.py): the game and launcher executables, the game window and taskbar, the
+  Desktop / Start menu shortcuts and the installed-apps entry, RustTD6.app on macOS, the iOS app,
+  the Linux app-menu entry, and the website's logo and favicon. Nothing of BTD6's own icon is read.
 - The title screen shows the original BTD6 logo, from the player's own game files.
 - The settings screen's bottom line (BTD6: "© Ninja Kiwi Version …") shows only "Version" and the
   installed BTD6's version (game_version.json, e.g. 58.0), without the copyright text.

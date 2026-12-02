@@ -73,7 +73,7 @@ app = "Payload/RustTD6.app/"
 # What the game reads, as in build_macos.sh. The player's own files are left out: on the phone they live
 # in Documents (see ios_root in renderer/src/main.rs).
 folders = ["ui", "game", "models", "maps", "text", "data", "shaders", "effects", "audio", "fonts", "sprites",
-           "engine_data", "online", "bloon_displays", "brand"]
+           "engine_data", "online", "bloon_displays"]
 player = {"settings.json", "local-profile.json", "local-profile.backup.json", "player-name.json", "tower-xp.json"}
 plist = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -117,7 +117,7 @@ with zipfile.ZipFile("target/ios/RustTD6.ipa.tmp", "w", zipfile.ZIP_DEFLATED, co
     ipa.writestr(exe, open("target/ios/aarch64-apple-ios/game/btd6-game", "rb").read())
     ipa.writestr(app + "Info.plist", plist)
     ipa.writestr(app + "PkgInfo", "APPL????")
-    icon = os.path.join(data, "brand/icon.png")
+    icon = "assets/icon/rusttd6.png"  # RustTD6's icon (tools/assets/make_icon.py)
     if os.path.exists(icon):
         image = Image.open(icon).convert("RGB")
         for name, size in [("AppIcon60x60@2x", 120), ("AppIcon60x60@3x", 180), ("AppIcon76x76@2x", 152)]:

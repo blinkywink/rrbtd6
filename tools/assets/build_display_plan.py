@@ -27,14 +27,23 @@ if os.path.exists(PATHS):
     paths = json.load(open(PATHS))
 else:
     paths = {}
-    for f in glob.glob(os.path.join(AA, "*.bundle")):
+    # Full's bundles, then any that ship only in Half (as cab_index.py reads them).
+    full = sorted(glob.glob(os.path.join(AA, "*.bundle")))
+    names = {os.path.basename(f) for f in full}
+    half = sorted(f for f in glob.glob(os.path.join(os.path.dirname(AA), "Half", "*.bundle")) if os.path.basename(f) not in names)
+    for f in full + half:
         if "map_" in os.path.basename(f) or "music" in f or "videos" in f:
             continue
         for o in UnityPy.load(f).objects:
             if o.type.name == "AssetBundle":
                 for k, _ in o.read_typetree()["m_Container"]:
                     paths.setdefault(k, os.path.basename(f))
-    json.dump(paths, open(PATHS, "w"))
+    pending = PATHS + ".pending"
+    with open(pending, "w") as stream:
+        json.dump(paths, stream)
+    os.replace(pending, PATHS)
+if not TOWERS:
+    sys.exit(0)  # (setup's container_index step: the index only)
 
 guids = json.load(open("local_extracted/catalog_guids.json"))
 CATALOG_PREFABS = "local_extracted/catalog_prefabs.json"

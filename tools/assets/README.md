@@ -8,6 +8,7 @@ The exporters behind [`tools/extract_all.py`](../extract_all.py), which runs the
 | [`audit_visuals.py`](audit_visuals.py) | List every tower / hero visual the clone can't draw, so missing projectiles and effects show up without playing every upgrade. |
 | [`build_display_plan.py`](build_display_plan.py) | Map every tier of the given towers to its tower and projectile display prefabs. |
 | [`build_game_data.py`](build_game_data.py) | Assemble the prototype's game.json from decoded game data. |
+| [`bundle_index.py`](bundle_index.py) | Which bundle holds an asset, from the game's own container table rather than a bundle name. |
 | [`cab_index.py`](cab_index.py) | Index the game's asset bundles by their internal CAB file names, so exporters can load the bundles a prefab's materials / textures / shaders live in (PPtr m_FileID -> externals "archive:/CAB-.../CAB-..." -> bundle file). |
 | [`canonical_anims.py`](canonical_anims.py) | Use the matching client to store legacy floats in its exact runtime format. |
 | [`catalog_audio.py`](catalog_audio.py) | Map Addressables GUIDs to asset file names from catalog.bin via their locations (read-only). |
@@ -33,7 +34,6 @@ The exporters behind [`tools/extract_all.py`](../extract_all.py), which runs the
 | [`export_event_ui.py`](export_event_ui.py) | Prepare original event layouts/art for local builds; live rules use the CDN at runtime. |
 | [`export_font.py`](export_font.py) | Export a TextMeshPro SDF font asset (atlas + glyph table). |
 | [`export_frontend_data.py`](export_frontend_data.py) | Export original frontend SkinData and tower-container sprite references (local only). |
-| [`export_game_icon.py`](export_game_icon.py) | Export the game's own window icon from the user's BloonsTD6.exe. |
 | [`export_game_version.py`](export_game_version.py) | Export the installed BTD6's display version (local only). |
 | [`export_hero_portraits.py`](export_hero_portraits.py) | Export hero portraits to local_extracted/ui/portraits/<HeroId>/ with uniform names. |
 | [`export_home_animations.py`](export_home_animations.py) | Bake original continuous home-world idle clips in scene coordinates; local assets only. |

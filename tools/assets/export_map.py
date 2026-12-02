@@ -109,6 +109,17 @@ def spline_fit_eval(x, y, times):
     return out
 
 
+DEFAULT_SETTINGS = (1.0, 1.0, False, False, 1.0, False)
+
+
+def lerp_f(a, b, t, b_first=False):
+    import numpy as np
+    f = np.float32
+    if b_first:
+        return f(f(f(f(1) - t) * f(a)) + f(f(b) * t))
+    return f(f(f(f(1) - t) * f(a)) + f(t * f(b)))
+
+
 def curved_world(pts, samples):
     """CurvedLineNodes.GetPointInfo (VERIFIED-DECOMP 58.0 @0x181804550) over its PolyLineNodes
     points (Unity world, f32): n = (int)(arc length (x, z) / 100 x samplesPer100Units) points of
@@ -118,6 +129,8 @@ def curved_world(pts, samples):
     f = np.float32
     if len(pts) <= 1:
         return list(pts)
+    sets = [q[1] for q in pts]
+    pts = [q[0] for q in pts]
     cum = [f(0)]
     tot = f(0)
     for i in range(1, len(pts)):
@@ -154,7 +167,11 @@ def curved_world(pts, samples):
             ia += 1
         t = f(f(d - cum[ia]) / f(cum[ib] - cum[ia]))
         yv = f(f(f(f(1) - t) * f(pts[ia][1])) + f(f(pts[ib][1]) * t))
-        out.append(np.array([xs[i], yv, zs[i]], dtype=f))
+        a, b = sets[ia], sets[ib]
+        # (Floats lerped as (1 - t) a + b t; a flag only when both ends have it.)
+        st = (float(lerp_f(a[0], b[0], t, True)), float(lerp_f(a[1], b[1], t, True)), bool(a[2] and b[2]),
+              bool(a[3] and b[3]), float(lerp_f(a[4], b[4], t, True)), bool(a[5] and b[5]))
+        out.append((np.array([xs[i], yv, zs[i]], dtype=f), st))
     return out
 
 
@@ -244,6 +261,21 @@ def main():
                     return sid, mt
         return None, None
 
+    POINT_SOURCE = -716718477306726954
+
+    def point_settings(go):
+        """PointSource.CreatePointInfo (VERIFIED-DECOMP 58.0 @0x181811170): the GameObject's
+        PointSource values, else bloonScale 1, moabScale 1, not invulnerable, speed 1."""
+        for c in go["m_Component"]:
+            co = objs.get(c["component"]["m_PathID"])
+            if co is not None and co.type.name == "MonoBehaviour":
+                mt = tt(co.path_id)
+                if mt["m_Script"]["m_PathID"] == POINT_SOURCE:
+                    return (float(mt.get("bloonScale", 1.0)), float(mt.get("moabScale", 1.0)), bool(mt.get("bloonsInvulnerable", 0)),
+                            bool(mt.get("moabsInvulnerable", 0)), float(mt.get("bloonSpeedMultiplier", 1.0)),
+                            bool(mt.get("disablePathTargeting", 0)))
+        return DEFAULT_SETTINGS
+
     def sim_point(tr_id):
         import numpy as np
         f = np.float32
@@ -257,18 +289,37 @@ def main():
         (@0x181811470): each child's own point source, else its position; CurvedLineNodes: the
         PolyLineNodes points through the cubic spline (curved_world)."""
         import numpy as np
+        f = np.float32
         tr = tt(comp(go, "Transform"))
         kind, mt = node_kind(go)
         kids = [k["m_PathID"] for k in tr["m_Children"]]
-        if kind == BEZIER:
-            return bezier_world([world(k) for k in kids])
         out = []
         for k in kids:
             g = tt(tt(k)["m_GameObject"]["m_PathID"])
             if node_kind(g)[0] is not None:
                 out.extend(node_world(g))
             else:
-                out.append(np.array(world(k), dtype=np.float32))
+                out.append((np.array(world(k), dtype=f), point_settings(g)))
+        if kind == BEZIER:
+            # (BezierLineNodes.GetPointInfo: its PolyLineNodes points as start, (t1, t2, end)*; a
+            # curve's floats lerped from its start's to its end's by k / (n - 1); its flags: the ends'
+            # own, between them both ends' (recording dump DarkCastle PathBoss).)
+            res = []
+            for c in range(0, len(out) - 3, 3):
+                s0, s1 = out[c][1], out[c + 3][1]
+                seg = bezier_world([out[c][0], out[c + 1][0], out[c + 2][0], out[c + 3][0]])
+                n = len(seg)
+                for i, q in enumerate(seg):
+                    fr = f(f(i) / f(n - 1))
+                    fl = (float(lerp_f(s0[0], s1[0], fr)), float(lerp_f(s0[1], s1[1], fr)), float(lerp_f(s0[4], s1[4], fr)))
+                    if i == 0:
+                        st = (fl[0], fl[1], s0[2], s0[3], fl[2], s0[5])
+                    elif i == n - 1:
+                        st = (fl[0], fl[1], s1[2], s1[3], fl[2], s1[5])
+                    else:
+                        st = (fl[0], fl[1], bool(s0[2] and s1[2]), bool(s0[3] and s1[3]), fl[2], bool(s0[5] and s1[5]))
+                    res.append((q, st))
+            return res
         if kind == CURVED:
             return curved_world(out, int(mt.get("samplesPer100Units", 0)))
         return out
@@ -278,7 +329,7 @@ def main():
         import numpy as np
         f = np.float32
         tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
-        return [(float(f(q[0])), float(f(f(q[2]) + f(f(q[1]) / tan60)))) for q in node_world(go)]
+        return [(float(f(q[0])), float(f(f(q[2]) + f(f(q[1]) / tan60))), float(f(q[1])), st) for q, st in node_world(go)]
 
     path_pts, areas, terrain = [], [], None
     raw_path = []  # ordered child entries, for the engine's exact PathModel build
@@ -333,10 +384,19 @@ def main():
             # Path component: its splitters (Splitter.paths lists, resolved below). The exit
             # splitter's paths are where bloons go on (Splitter.Rout, round-robin); a path with no
             # entry splitter is a spawn path.
+            heights, psets = [], []
             if exact is not None:
-                path_pts = exact
+                path_pts = [(q[0], q[1]) for q in exact]
+                heights = [q[2] for q in exact]
+                psets = [q[3] for q in exact]
             paths.append({"name": go["m_Name"], "active": bool(go.get("m_IsActive", 1)) and bool(t.get("isActive", 1)),
-                          "points": path_pts, "id": o.path_id,
+                          "points": path_pts, "points_z": heights if any(h != 0.0 for h in heights) else [],
+                          "hidden": bool(t.get("isHidden", 0)),
+                          # Per point (PointInfo): bloonSpeedMultiplier, bloons- / moabsInvulnerable, disablePathTargeting,
+                          # only when some point differs from the defaults.
+                          **({"speeds": [q[4] for q in psets], "invuln": [q[2] for q in psets], "moab_invuln": [q[3] for q in psets],
+                              "no_target": [q[5] for q in psets]}
+                             if any(q != DEFAULT_SETTINGS for q in psets) else {}), "id": o.path_id,
                           "entry_splitter": t["entrySplitter"]["m_PathID"], "exit_splitter": t["exitSplitter"]["m_PathID"]})
         elif "polygons" in t:
             go_tr = comp(tt(t["m_GameObject"]["m_PathID"]), "Transform")

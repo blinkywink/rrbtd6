@@ -13,13 +13,15 @@ import sys
 from pathlib import Path
 
 import UnityPy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundle_index  # noqa: E402
 
 GAME, ROOT = sys.argv[1], Path(sys.argv[2])
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 
 
 def main():
-    env = UnityPy.load(glob.glob(os.path.join(AA, "game_data_assets_all_*.bundle"))[0])
+    env = UnityPy.load(bundle_index.game_data(GAME))
     table = None
     for o in env.objects:
         if o.type.name == "MonoBehaviour":

@@ -516,16 +516,20 @@ fn standalone_install(dir: &Path) -> Result<bool> {
 fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, menu: bool) {
     // Linux: a .desktop entry in the app menu and/or on the desktop.
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    // RustTD6's icon (renderer/assets/icon/icon.png, tools/assets/make_icon.py) beside the launcher.
+    let icon = dir.join("rusttd6.png");
+    let _ = fs::write(&icon, include_bytes!("../../renderer/assets/icon/icon.png"));
     let entry = format!("[Desktop Entry]
 Type=Application
 Name=RustTD6
 Comment=Bloons TD 6, built to go further
 Exec=\"{}\"
 Path={}
+Icon={}
 Terminal=false
 Categories=Game;
 ",
-        launcher.display(), dir.display());
+        launcher.display(), dir.display(), icon.display());
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
     let mut places = Vec::new();
     if menu {
@@ -683,7 +687,7 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
 fn seed_assets(installed:&Path,payload:&Path)->Result<()>{
     let old=installed.join("local_extracted");if !old.is_dir(){return Ok(());}
     let new=payload.join("local_extracted");fs::create_dir_all(&new)?;
-    for name in ["audio","bloon_displays","brand","data","decoded","display_plans","effects","engine_data","fonts","game","game_model","maps","models","shaders","sprites","text","ui"]{
+    for name in ["audio","bloon_displays","data","decoded","display_plans","effects","engine_data","fonts","game","game_model","maps","models","shaders","sprites","text","ui"]{
         preserve_user_tree(&old.join(name),&new.join(name))?;
     }
     // (The catalogs too: game_data reads them whenever its step version rises; without them it wrote null

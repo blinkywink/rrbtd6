@@ -4,7 +4,6 @@ Usage: python export_menu_chrome.py GAME EXTRACTED
 Outputs only local, proprietary assets under EXTRACTED/sprites/MenuChrome.
 """
 import gc
-import glob
 import json
 import os
 import sys
@@ -14,6 +13,7 @@ import UnityPy
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from export_sprites import full_rect
 from sprite_resolver import SpriteImages
+import bundle_index
 
 
 def cached_names(bundle, root):
@@ -67,10 +67,10 @@ def main():
     # still wanted are usually in neither (Unity's built-in ones): a bundle whose Sprite names
     # (scanned once, kept in the bundle cache) include none of them isn't loaded; that load would
     # have found nothing.
-    for pattern in ('ui_scenes_all_*.bundle', 'asset_references_assets_all_*.bundle'):
+    # (The scenes, then every bundle holding art, bundle_index.py: wherever an update put them.)
+    for bundle in bundle_index.expand(game, ['ui_scenes_all_*.bundle', bundle_index.ASSETS], root):
         if not any(not name.startswith('?') for name in wanted):
             break
-        bundle = glob.glob(str(base/pattern))[0]
         known, names_path = cached_names(bundle, root)
         if known is not None and not (known & wanted):
             continue

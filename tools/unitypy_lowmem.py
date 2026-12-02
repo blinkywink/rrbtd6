@@ -93,9 +93,14 @@ def read_fs(self, reader):
     done = os.path.join(folder, ".complete")
     # A second exporter must never read or overwrite a partially prepared cache.
     with cache_lock(folder + ".lock"):
-        if not os.path.exists(done):
+        # (A file that is gone is written again, alone when the rest is complete: a cache moved
+        # while in use left a .complete without CAB-....resource, and cab_index.py then skipped
+        # the two asset bundles.)
+        complete = os.path.exists(done)
+        missing = [n for n in m_DirectoryInfo if not os.path.exists(os.path.join(folder, _safe(n.path)))]
+        if not complete or missing:
             os.makedirs(folder, exist_ok=True)
-            nodes = sorted(m_DirectoryInfo, key=lambda n: n.offset)
+            nodes = sorted(m_DirectoryInfo if not complete else missing, key=lambda n: n.offset)
             outs = [open(os.path.join(folder, _safe(n.path)), "wb") for n in nodes]
             pos = 0
             for i, b in enumerate(m_BlocksInfo):

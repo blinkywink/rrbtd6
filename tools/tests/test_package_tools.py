@@ -16,7 +16,7 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="rrbtd6-package-test-") as temp:
             root = Path(temp)
             subprocess.run(["git", "init", "--quiet", str(root)], check=True)
-            for name in ["extract_all.py", "requirements.txt", "sitecustomize.py", "unitypy_lowmem.py", "bundle_lock.py", "assets/test.py", "assets/export_cache.py", "assets/export_map_pair.py", "assets/sprite_resolver.py", "assets/export_checkpoint.py", "assets/static_model_batch.py",
+            for name in ["extract_all.py", "requirements.txt", "sitecustomize.py", "unitypy_lowmem.py", "bundle_lock.py", "assets/test.py", "assets/export_cache.py", "assets/export_map_pair.py", "assets/sprite_resolver.py", "assets/export_checkpoint.py", "assets/static_model_batch.py", "assets/bundle_index.py",
                          "assets/private_account.py", "mod/scenarios/example.json"]:
                 path = root / "tools" / name
                 path.parent.mkdir(parents=True, exist_ok=True)

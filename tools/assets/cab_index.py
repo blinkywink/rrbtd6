@@ -27,7 +27,8 @@ for f in full + sorted(f for f in glob.glob(os.path.join(HALF, "*.bundle")) if o
     try:
         env = UnityPy.load(f)
     except Exception as e:  # a broken bundle must not stop the index
-        print("skip", os.path.basename(f), type(e).__name__, flush=True)
+        # (Loudly: the exporters can't follow a reference into a bundle left out here.)
+        print("WARNING cab_index: skipped", os.path.basename(f), type(e).__name__, e, flush=True)
         continue
     for bundle in env.files.values():
         for name in getattr(bundle, "files", {}) or {}:

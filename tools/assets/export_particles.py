@@ -276,7 +276,7 @@ def _pptr(af, pp):
     if pp["m_FileID"] == 0:
         return af.objects.get(pp["m_PathID"])
     ext = af.externals[pp["m_FileID"] - 1].path.lower().rsplit("/", 1)[-1]
-    for sf in _files_named(af.environment, ext):
+    for sf in _files_named(af.environment, ext, loose=True):
         o = sf.objects.get(pp["m_PathID"])
         if o is not None:
             return o
@@ -288,7 +288,9 @@ _named_files = {}
 
 def _files_named(env, name, loose=False):
     """The environment's serialized files called `name` (lowercase), in its own order (loose: also
-    files loaded on their own, by base name, as the material lookup reads them). Scanning every
+    files loaded on their own, by base name, as the material lookup reads them; every lookup of an
+    external file is loose: a big bundle loads from its cached CAB files, which are such files, and
+    since 58.0 a material in asset_references takes its texture from asset_library's). Scanning every
     loaded file per lookup took 2/3 of a map's effects job (scene:encrypted: 89M lower() calls);
     the index is rebuilt only when more files have been loaded. A serialized file loaded on its
     own lists its objects as its files (UnityPy's SerializedFile.files), and an ObjectReader
@@ -427,7 +429,7 @@ def renderer(r, out_tex):
             if mo is None:
                 # In another bundle (load_bundle loads it): look it up as materials are below.
                 ext = r.assets_file.externals[meshes[0]["m_FileID"] - 1].path.lower().rsplit("/", 1)[-1]
-                for sf in _files_named(r.assets_file.environment, ext):
+                for sf in _files_named(r.assets_file.environment, ext, loose=True):
                     mo = sf.objects.get(meshes[0]["m_PathID"]) or mo
             if mo is not None:
                 mesh = mo.read()
@@ -521,7 +523,7 @@ def renderer(r, out_tex):
             to = mo.assets_file.objects.get(tex_pp["m_PathID"]) if tex_pp["m_FileID"] == 0 else None
             if to is None:
                 ext = mo.assets_file.externals[tex_pp["m_FileID"] - 1].path.lower().rsplit("/", 1)[-1]
-                for sf in _files_named(mo.assets_file.environment, ext):
+                for sf in _files_named(mo.assets_file.environment, ext, loose=True):
                     to = sf.objects.get(tex_pp["m_PathID"])
             if to is not None:
                 tx = to.read()
@@ -604,7 +606,7 @@ def trail_material(r, pp, out_tex):
             to = mo.assets_file.objects.get(tex_pp["m_PathID"]) if tex_pp["m_FileID"] == 0 else None
             if to is None:
                 ext = mo.assets_file.externals[tex_pp["m_FileID"] - 1].path.lower().rsplit("/", 1)[-1]
-                for sf in _files_named(mo.assets_file.environment, ext):
+                for sf in _files_named(mo.assets_file.environment, ext, loose=True):
                     to = sf.objects.get(tex_pp["m_PathID"])
             if to is not None:
                 tx = to.read()
@@ -673,23 +675,32 @@ def load_bundle(path):
         env = UnityPy.load(*[os.path.join(dirs[0], f) for f in sorted(os.listdir(dirs[0])) if f.startswith("CAB-")], *mono)
     else:
         env = UnityPy.load(path, *mono)
-    deps = set()
-    for f in list(env.files.values()):
-        for af in getattr(f, "files", {}).values():
-            for ext in getattr(af, "externals", []) or []:
-                cab = os.path.basename(ext.path).lower()
-                if cab in CABS and CABS[cab] != name and bpath(CABS[cab]) not in mono:
-                    deps.add(CABS[cab])
-    for d in sorted(deps):
-        # (A dependency too big to decompress loads from its cache, as above.)
-        dd = [x for x in sorted(glob.glob(os.path.join(cache, glob.escape(d) + "-*"))) if os.path.exists(os.path.join(x, ".complete"))]
-        if dd:
-            for f in sorted(os.listdir(dd[0])):
-                if f.startswith("CAB-"):
-                    env.load_file(os.path.join(dd[0], f))
-        else:
-            env.load_file(bpath(d))
-    return env
+    # The dependencies' own dependencies too: 58.0 split the shared assets, so a generated tower
+    # prefab's clip in asset_library can point into asset_references (Geraldo's, Gwendolin's LOD_1).
+    loaded, scanned = {name}, set()
+    while True:
+        deps = set()
+        for f in list(env.files.values()):
+            for af in [f, *getattr(f, "files", {}).values()]:
+                if id(af) in scanned:
+                    continue
+                scanned.add(id(af))
+                for ext in getattr(af, "externals", []) or []:
+                    cab = os.path.basename(ext.path).lower()
+                    if cab in CABS and CABS[cab] not in loaded and bpath(CABS[cab]) not in mono:
+                        deps.add(CABS[cab])
+        if not deps:
+            return env
+        for d in sorted(deps):
+            loaded.add(d)
+            # (A dependency too big to decompress loads from its cache, as above.)
+            dd = [x for x in sorted(glob.glob(os.path.join(cache, glob.escape(d) + "-*"))) if os.path.exists(os.path.join(x, ".complete"))]
+            if dd:
+                for f in sorted(os.listdir(dd[0])):
+                    if f.startswith("CAB-"):
+                        env.load_file(os.path.join(dd[0], f))
+            else:
+                env.load_file(bpath(d))
 
 
 def container(env):
@@ -827,6 +838,11 @@ def tier_jobs(tower):
     par = (json.load(open(gp, encoding="utf-8")).get("tower_tiers", {}).get(tower) or {}).get("paragon") if os.path.exists(gp) else None
     for name in ([par.get("display"), par.get("top")] + list(par.get("tops") or []) + list(par.get("bases") or [])) if par else []:
         hits = [k for k in INDEX if name and k.endswith("/" + name + ".prefab")]
+        # (58.0 ships the degree-1 Paragon prefabs twice: the source in asset_library and the
+        # generated one the game loads, as 57.4's only copy. Generated first, as the tiers' are.)
+        generated = [k for k in hits if k.startswith("Assets/Generated/")]
+        if len(hits) > 1 and len(generated) == 1:
+            hits = generated
         stem = (name or "").replace(" ", "_")
         if len(hits) == 1 and stem not in seen:
             seen.add(stem)

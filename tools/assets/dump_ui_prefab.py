@@ -18,11 +18,20 @@ import UnityPy
 
 GAME, OUT, *PATHS = sys.argv[1:]
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
+
 # A focused research export can omit large texture bundles. The full export remains the default.
+# ("@assets": every bundle holding art, bundle_index.py; the asset bundles BTD6 moves prefabs between.)
 patterns = os.environ.get("RRBTD6_UI_BUNDLES", "").split(";") if os.environ.get("RRBTD6_UI_BUNDLES") else (
     "*_monoscripts_*.bundle", "sprite_atlases_assets_all_*.bundle", "localization_assets_all_*.bundle",
-    "asset_references_assets_all_*.bundle", "ui_scenes_all_*.bundle")
-env = UnityPy.load(*[glob.glob(os.path.join(AA, p))[0] for p in patterns])
+    bundle_index.ASSETS, "ui_scenes_all_*.bundle")
+# Plus the bundles the container index names for the prefabs asked for by path, wherever an
+# update put them.
+wanted = [p.partition(".prefab=")[0] + ".prefab" if ".prefab=" in p else p for p in PATHS if p.endswith(".prefab") or ".prefab=" in p]
+bundles = bundle_index.expand(GAME, patterns)
+bundles += [p for p in bundle_index.expand(GAME, bundle_index.bundles_for(wanted)) if p not in bundles]
+env = UnityPy.load(*bundles)
 
 
 # Global object index: (file name, path id) -> object reader.

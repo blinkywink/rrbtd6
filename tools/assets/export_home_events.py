@@ -13,7 +13,7 @@ fields={'racePrefab':'HomeRace','odysseyPrefab':'HomeOdyssey','ctPrefab':'HomeCt
         'bossRushPrefab':'HomeBossRush','socialSeasonsPrefab':'HomeSocialSeason'}
 sys.path.insert(0,str(tools))
 from run_together import together
-refs='*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle'
+refs='*_monoscripts_*.bundle;@assets;sprite_atlases_assets_all_*.bundle'
 bosses=['Bloonarius','Vortex','Lych','Dreadbloon','Phayze','Blastapopoulos','Diamondback']
 # The two passes write different files: side by side where memory allows (one after another otherwise).
 together([([sys.executable,str(tools/'dump_ui_prefab.py'),game,str(Path(root)/'ui/prefabs'),
@@ -23,7 +23,7 @@ together([([sys.executable,str(tools/'dump_ui_prefab.py'),game,str(Path(root)/'u
           ([sys.executable,str(tools/'dump_ui_prefab.py'),game,str(Path(root)/'ui/prefabs'),
             *[f'Assets/UI - New/Prefabs/MainMenuEventPanel/{boss}EventPanelBtn.prefab' for boss in bosses]],dict(env,RRBTD6_UI_BUNDLES=refs))])
 env['RRBTD6_UI_BUNDLES']=refs
-run('resolve_ui_sprites.py',game,root,'asset_references_assets_all_*.bundle',
+run('resolve_ui_sprites.py',game,root,'@assets',
     'MainMenuUI','GameEventsUI',*fields.values(),*[f'{boss}EventPanelBtn' for boss in bosses])
 run('export_menu_chrome.py',game,root)
 index=json.loads((Path(root)/'all_container_paths.json').read_text(encoding='utf-8'))

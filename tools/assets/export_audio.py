@@ -1,5 +1,5 @@
 """Every AudioClip of the game into local_extracted/audio (read-only): all sound effects and
-voice lines (asset_references bundle) and every music track (music_assets_* bundles). Reports
+voice lines (the asset bundles, bundle_index.py) and every music track (music_assets_* bundles). Reports
 any sound name in local_extracted/game/game.json that has no clip.
 
 The game stores its clips as FSB5 Vorbis. They become <clip>.ogg with their original audio
@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compress_audio import encode_bytes
 import fsb_vorbis
+import bundle_index
 
 import UnityPy
 from UnityPy.helpers.ResourceReader import get_resource_data
@@ -29,6 +30,7 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else "local_extracted/audio"
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 
 EXTRA = ["UIClick01", "UIClick03", "VictoryCampaign"]
+CLIP_INDEX = {}
 # STAND-IN playlist: the game's track selection logic isn't reversed; these are music_assets bundles.
 MUSIC = ["MusicTitle", "MusicUpbeat1A", "MusicUpbeat2A", "MusicUpbeat3A", "MusicCityA", "MusicBTD5JazzA",
          "MusicSailsAgain"]
@@ -82,6 +84,9 @@ def export(bundle, table, names=None):
         if o.type.name != "AudioClip":
             continue
         c = o.read()
+        # (Every clip's name by its file and path id, for references from other files:
+        # export_ui_sounds.py names the UI's clips through it.)
+        CLIP_INDEX.setdefault(o.assets_file.name, {})[str(o.path_id)] = c.m_Name
         if (names is not None and c.m_Name not in names) or c.m_Name in done:
             continue
         done.add(c.m_Name)
@@ -110,14 +115,19 @@ def main():
     except (OSError, ValueError) as e:
         print("Vorbis setup headers unavailable, decoding clips instead:", e, flush=True)
         table = {}
-    got = export(glob.glob(os.path.join(AA, "asset_references_assets_all_*.bundle"))[0], table)
-    # Three of Adora's BFB warnings are in the asset library instead (some builds ship it only in Half).
-    library = "asset_library_assets_all_*.bundle"
-    for b in (glob.glob(os.path.join(AA, library)) or glob.glob(os.path.join(os.path.dirname(AA), "Half", library)))[:1]:
+    # Every bundle the container index lists a sound for, then every bundle holding art (some clips
+    # have no container entry: three of Adora's BFB warnings are in the asset library), by
+    # bundle_index.py rather than by name, so an update moving them changes nothing here.
+    got = set()
+    for b in bundle_index.expand(GAME, bundle_index.bundles_with((".wav", ".ogg", ".mp3", ".aif")) + [bundle_index.ASSETS]):
         got |= export(b, table)
-    # UI scenes' own clips the client plays (LevelUpScreen.playerLevelUpSound: UIPlayerLevelUp).
+    # The UI scenes' own clips (LevelUpScreen.playerLevelUpSound: UIPlayerLevelUp; MenuManager's
+    # buttonClick2Sound: UIClick02; popups', chests', victory and defeat jingles).
     for b in glob.glob(os.path.join(AA, "ui_scenes_all_*.bundle"))[:1]:
-        got |= export(b, table, {"UIPlayerLevelUp"})
+        got |= export(b, table)
+    index = Path(OUT) / "clip_index.json"
+    index.with_name(index.name + ".pending").write_text(json.dumps(CLIP_INDEX, sort_keys=True), encoding="utf-8")
+    os.replace(index.with_name(index.name + ".pending"), index)
     print("sound clips", len(got), "missing from the game", sorted(wanted() - got - set(MUSIC)))
     for b in sorted(glob.glob(os.path.join(AA, "music_assets_*.bundle"))):
         print(os.path.basename(b).rsplit("_", 1)[0], len(export(b, table)), flush=True)

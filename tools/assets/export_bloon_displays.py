@@ -15,6 +15,8 @@ import os
 import sys
 
 import UnityPy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
 
 
 
@@ -22,7 +24,7 @@ def main():
     game, out = sys.argv[1:3]
     aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
     # Sprites are read in their own environment (atlas lookups only work there), by path id.
-    sprites_env = UnityPy.load(glob.glob(os.path.join(aa, "sprite_atlases_assets_all_*.bundle"))[0])
+    sprites_env = UnityPy.load(*bundle_index.atlases(game))
     sprite_by_id = {o.path_id: o for o in sprites_env.objects if o.type.name == "Sprite"}
     # Late-bound atlas sprites: resolve through SpriteAtlas.m_RenderDataMap by render-data key.
     atlas_data, atlas_img = {}, {}

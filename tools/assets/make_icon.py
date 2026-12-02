@@ -1,55 +1,70 @@
-"""Our app icon: a white Comic Sans "R" on a rounded square of the website's blue (#2f80f5).
+"""RustTD6's icon: two grey gears over a blue bloon on a rounded dark-blue square.
 
-    python -I tools/assets/make_icon.py
+    python -I tools/assets/make_icon.py                 # every icon from the master
+    python -I tools/assets/make_icon.py --from <art>    # first remake the master from the artwork
 
-Writes renderer/assets/icon/: icon.ico (the EXE's icon, all sizes), icon.png (256 px),
-icon{16,32,64}.rgba (the window icon) and icon.res, the .ico compiled by the Windows SDK's
-rc.exe, which renderer/build.rs links into BTD6.exe (and launcher/build.rs into the launcher).
-Comic Sans comes from the system's fonts (Windows: comicbd.ttf).
+The master is assets/icon/rusttd6.png (1024 px, transparent rounded corners). --from takes the
+original square artwork (opaque black corners), brightens it a little (a gamma lift: the dark
+blue background rises most, black outlines stay black and highlights don't clip), cuts its
+corners along the rounded square and writes the master.
+
+From the master it writes:
+- renderer/assets/icon/: icon.ico (16-256 px, the EXEs' icon), icon.png (256 px), icon.res (the
+  .ico compiled by the Windows SDK's rc.exe; renderer/build.rs links it into the game EXE,
+  launcher/build.rs into the launcher), icon{16,32,64}.rgba (the game window's icon, main.rs).
+- website/public/: logo.png (256 px; site header, favicon, apple-touch-icon, README) and
+  favicon.ico (16/32/48).
+The macOS .icns (tools/build_macos.sh, the release workflow) and the iOS icons
+(tools/build_ios.sh) are made from the master when those are packaged.
 """
 import glob
 import os
 import subprocess
+import sys
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+MASTER = os.path.join(ROOT, "assets", "icon", "rusttd6.png")
 OUT = os.path.join(ROOT, "renderer", "assets", "icon")
-BLUE = (0x2F, 0x80, 0xF5, 255)
+SITE = os.path.join(ROOT, "website", "public")
 SIZES = [16, 24, 32, 48, 64, 128, 256]
+# The artwork's rounded square fills the whole image; its corner radius, as a share of the side
+# (measured on the 1254 px original: radius ~250 px).
+RADIUS = 250 / 1254
+GAMMA = 0.85
+SATURATION = 1.04
 
 
-def font_path():
-    windir = os.environ.get("WINDIR", r"C:\Windows")
-    for p in [os.path.join(windir, "Fonts", "comicbd.ttf"), os.path.join(windir, "Fonts", "comic.ttf"),
-              "/System/Library/Fonts/Supplemental/Comic Sans MS Bold.ttf",
-              "/usr/share/fonts/truetype/msttcorefonts/Comic_Sans_MS_Bold.ttf"]:
-        if os.path.exists(p):
-            return p
-    raise SystemExit("Comic Sans not found")
-
-
-def icon(size, font):
-    # Drawn at 4x and scaled down for smooth edges.
-    s = size * 4
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.18), fill=BLUE)
-    f = ImageFont.truetype(font, int(s * 0.78))
-    l, t, r, b = d.textbbox((0, 0), "R", font=f)
-    d.text(((s - (r - l)) / 2 - l, (s - (b - t)) / 2 - t), "R", font=f, fill=(255, 255, 255, 255))
-    return img.resize((size, size), Image.LANCZOS)
+def make_master(src):
+    img = Image.open(src).convert("RGB")
+    lut = [round(255 * (i / 255) ** GAMMA) for i in range(256)]
+    img = ImageEnhance.Color(img.point(lut * 3)).enhance(SATURATION)
+    # The corners: a rounded square drawn at 4x for a smooth edge.
+    n = img.width * 4
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, n - 1, n - 1], radius=round(n * RADIUS), fill=255)
+    mask = mask.resize(img.size, Image.LANCZOS)
+    img = img.convert("RGBA")
+    img.putalpha(mask)
+    os.makedirs(os.path.dirname(MASTER), exist_ok=True)
+    img.resize((1024, 1024), Image.LANCZOS).save(MASTER, optimize=True)
+    print("wrote", MASTER)
 
 
 def main():
+    if "--from" in sys.argv:
+        make_master(sys.argv[sys.argv.index("--from") + 1])
+    master = Image.open(MASTER).convert("RGBA")
+    imgs = {n: master.resize((n, n), Image.LANCZOS) for n in SIZES}
     os.makedirs(OUT, exist_ok=True)
-    font = font_path()
-    imgs = {n: icon(n, font) for n in SIZES}
-    imgs[256].save(os.path.join(OUT, "icon.png"))
-    imgs[256].save(os.path.join(OUT, "icon.ico"), sizes=[(n, n) for n in SIZES])
+    imgs[256].save(os.path.join(OUT, "icon.png"), optimize=True)
+    imgs[256].save(os.path.join(OUT, "icon.ico"), sizes=[(n, n) for n in SIZES], append_images=[imgs[n] for n in SIZES[:-1]])
     for n in (16, 32, 64):
         with open(os.path.join(OUT, f"icon{n}.rgba"), "wb") as fh:
             fh.write(imgs[n].tobytes())
+    imgs[256].save(os.path.join(SITE, "logo.png"), optimize=True)
+    imgs[48].save(os.path.join(SITE, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)], append_images=[imgs[16], imgs[32]])
     rc = os.path.join(OUT, "icon.rc")
     with open(rc, "w") as fh:
         fh.write('1 ICON "icon.ico"\n')
@@ -59,7 +74,7 @@ def main():
     else:
         print("rc.exe not found: icon.res not rebuilt")
     os.remove(rc)
-    print("wrote", OUT)
+    print("wrote", OUT, "and", SITE)
 
 
 if __name__ == "__main__":

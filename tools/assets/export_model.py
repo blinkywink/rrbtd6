@@ -666,7 +666,13 @@ def _prefab_index(env):
 
 
 def main(env=None):
-    bundle = (glob.glob(os.path.join(AA, BUNDLE + "*.bundle")) or glob.glob(os.path.join(os.path.dirname(AA), "Half", BUNDLE + "*.bundle")))[0]
+    name = BUNDLE
+    if MODE == "prefab" and env is None:
+        # The bundle the container index names for the prefab, whatever the caller said: BTD6
+        # updates move prefabs between bundles (58.0: DartMonkey.prefab to asset_library).
+        import bundle_index
+        name = bundle_index.bundle_stem(sys.argv[5], BUNDLE)
+    bundle = (glob.glob(os.path.join(AA, name + "*.bundle")) or glob.glob(os.path.join(os.path.dirname(AA), "Half", name + "*.bundle")))[0]
     if env is None:
         env = UnityPy.load(bundle)
     _envs[os.path.basename(bundle)] = env

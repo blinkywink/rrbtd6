@@ -112,8 +112,12 @@ def main():
                 # static projectile copy exists.)
                 gw = typ == "CreateGreatWhiteEffectModel"
                 kind = "subtowers" if typ == "TowerModel" else "extra"
-                found = key(name) in have and (effect or key(name) in have_models
-                                               or f"{kind}/{name.strip()}" not in exported_before)
+                # (An effect only when exported as one: a fresh install queues it before the model of
+                # the same name exists (TackParagonMeteorUpT1), so a re-run whose effect was dropped
+                # must too.)
+                own = any(f"{k}/{name.strip()}" in exported_before for k in ("extra", "subtowers"))
+                found = ((L / "effects" / name / "effect.json").exists() or (key(name) in have and not own)) if effect else \
+                    key(name) in have and (key(name) in have_models or f"{kind}/{name.strip()}" not in exported_before)
                 if (found and not (gw and not (L / "models/extra" / name.strip() / "meta.json").exists()))                         or key(name) in ("empty", "emptyprefab", "#emptyasset"):
                     continue
                 if effect:

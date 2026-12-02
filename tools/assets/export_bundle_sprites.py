@@ -6,21 +6,28 @@ Usage:
 Writes <out_dir>/<SpriteName>.png and merges [left, bottom, right, top, pixelsPerUnit] into
 <out_dir>/_borders.json (same layout as export_sprites.py). Proprietary art: local use only.
 """
-import glob
 import json
 import os
 import sys
 
 import UnityPy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
 from export_sprites import full_rect
 
+# (<bundle glob>: a glob, or @assets for every bundle holding art, bundle_index.py.)
 GAME, OUT, PATTERN, *NAMES = sys.argv[1:]
-AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 want = set(NAMES)
 os.makedirs(OUT, exist_ok=True)
 bpath = os.path.join(OUT, "_borders.json")
 borders = json.load(open(bpath)) if os.path.exists(bpath) else {}
-for bundle in sorted(glob.glob(os.path.join(AA, PATTERN))):
+# Then the bundles the container index lists an image of that name in (58.0 moved GlowyStar from
+# ui_assets_all, MonkeyMoneyShop from asset_references, to asset_library).
+images = [p for p in bundle_index.index() if os.path.splitext(os.path.basename(p))[0] in want
+          and p.lower().endswith((".png", ".jpg", ".tga", ".psd"))]
+bundles = bundle_index.expand(GAME, [PATTERN])
+bundles += [b for b in bundle_index.expand(GAME, bundle_index.bundles_for(images)) if b not in bundles]
+for bundle in bundles:
     if not want:
         break
     env = UnityPy.load(bundle)

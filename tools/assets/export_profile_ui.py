@@ -14,7 +14,7 @@ import sys
 
 def export(game, root, all_art=True):
     tools = Path(__file__).resolve().parent
-    env = dict(os.environ, RRBTD6_UI_BUNDLES='*_monoscripts_*.bundle;ui_scenes_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;asset_references_assets_all_*.bundle')
+    env = dict(os.environ, RRBTD6_UI_BUNDLES='*_monoscripts_*.bundle;ui_scenes_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;@assets')
 
     def run(script, *arguments):
         subprocess.run([sys.executable, '-X', 'utf8', '-I', str(tools / script), *map(str, arguments)], env=env, check=True)
@@ -33,7 +33,7 @@ def export(game, root, all_art=True):
         ([sys.executable, '-X', 'utf8', '-I', str(tools / 'export_ui_runtime.py'), str(game), str(root / 'ui/runtime'), 'PlayerStatsUI'],
          dict(env, RRBTD6_UI_BUNDLES='*_monoscripts_*.bundle;ui_scenes_all_*.bundle'))])
     env['RRBTD6_UI_BUNDLES'] = '*_monoscripts_*.bundle;ui_scenes_all_*.bundle'
-    run('resolve_ui_sprites.py', game, root, 'asset_references_assets_all_*.bundle',
+    run('resolve_ui_sprites.py', game, root, '@assets',
         'TrophyStoreUI', 'TrophyStoreCard', 'PlayerStatsUI', 'ProfileStat', 'ProfileTopTower', 'ProfileMedal', 'ProfileAvatarItem', 'ProfileBannerItem')
     run('export_rank_info.py', game, root)
     run('export_profile_cosmetics.py', game, root)

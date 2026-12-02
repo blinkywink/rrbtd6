@@ -227,6 +227,8 @@ pub struct Node {
     /// Has a Button (pressed buttons are drawn slightly smaller).
     pub button: bool,
     pub native_button_animation:bool,
+    /// What clicking it plays (ui_sound.rs: a TSMButton's sounds, a Popup's Confirm / Cancel).
+    pub click: Option<crate::ui_sound::Click>,
     /// RectMask2D: children are clipped to this rect.
     pub clip: bool,
     /// ContentSizeFitter per axis: 0 unconstrained, 1 min size, 2 preferred size.
@@ -278,6 +280,7 @@ impl Node {
             alpha: 1.0,
             button: false,
             native_button_animation:false,
+            click: None,
             clip: false,
             fit: [0, 0],
             children: Vec::new(),
@@ -390,6 +393,10 @@ impl Node {
                     if linear&&duration>0.0{n.spin_rate=360.0*f(&c["rotationsPerDuration"],1.0)*f(&c["speedMultiplier"],1.0)/duration;}
                 }
                 "Button" if enabled => n.button = true,
+                // TSMButton.OnButtonPressed plays its sounds (a skinnable one its skin's instead).
+                "TSMButton" if enabled && !b(&c["isSkinnable"]) =>
+                    n.click = Some(crate::ui_sound::Click::Tsm(c["buttonId"].as_str().unwrap_or("").to_owned())),
+                "Popup" if enabled => n.click = Some(crate::ui_sound::Click::Popup),
                 // Mask (image stencil) clipped to its rect: STAND-IN, rounded corners are lost.
                 "RectMask2D" | "Mask" if enabled => n.clip = true,
                 "ContentSizeFitter" if enabled => {
@@ -431,7 +438,9 @@ impl Node {
 
     pub fn load(path: &std::path::Path) -> Option<Node> {
         let s = std::fs::read_to_string(path).ok()?;
-        Some(Node::from_json(&serde_json::from_str(&s).ok()?))
+        let mut n = Node::from_json(&serde_json::from_str(&s).ok()?);
+        crate::ui_sound::annotate(&mut n);
+        Some(n)
     }
 
     fn tint_target(&mut self,id:i64,tint:Color)->bool {
@@ -555,6 +564,11 @@ impl Node {
     /// Screen rect of a descendant from the last layout, if it was active (and every node on
     /// the way, including the groups a moved node is found under).
     pub fn rect(&self, path: &str) -> Option<Rect> {
+        self.active_node(path).map(|n| n.screen)
+    }
+
+    /// A descendant if it and every node on the way are active (as `rect`).
+    fn active_node(&self, path: &str) -> Option<&Node> {
         let mut n = self;
         if !n.active { return None; }
         for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -572,14 +586,20 @@ impl Node {
             };
             if !n.active { return None; }
         }
-        Some(n.screen)
+        Some(n)
     }
 
+    /// Pressed this frame inside the node's rect; the node's click sound (ui_sound.rs) plays.
     pub fn clicked(&self, path: &str) -> bool {
         let (mx, my) = mouse_position();
-        !INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed)
-            && is_mouse_button_pressed(MouseButton::Left)
-            && self.rect(path).is_some_and(|r| r.contains(vec2(mx, my)))
+        if INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) || !is_mouse_button_pressed(MouseButton::Left) {
+            return false;
+        }
+        let Some(n) = self.active_node(path).filter(|n| n.screen.contains(vec2(mx, my))) else { return false };
+        if let Some(click) = &n.click {
+            crate::ui_sound::clicked(click, path);
+        }
+        true
     }
 }
 

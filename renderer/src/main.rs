@@ -26,6 +26,7 @@ mod instanced;
 mod animation_storage;
 mod runtime_anim_export;
 mod audio;
+mod ui_sound;
 mod data;
 mod game;
 mod modding;
@@ -463,9 +464,9 @@ fn win_size() -> (i32, i32) {
         .unwrap_or((1600, 900))
 }
 
-/// The window and taskbar icon: our own "R" (assets/icon, tools/assets/make_icon.py; see
-/// DEVIATIONS.md), not the game's.
-fn game_icon(_root: &std::path::Path) -> Option<miniquad::conf::Icon> {
+/// The window and taskbar icon: RustTD6's own (assets/icon, from the master assets/icon/rusttd6.png
+/// by tools/assets/make_icon.py; see DEVIATIONS.md 8).
+fn game_icon() -> Option<miniquad::conf::Icon> {
     Some(miniquad::conf::Icon {
         small: *include_bytes!("../assets/icon/icon16.rgba"),
         medium: *include_bytes!("../assets/icon/icon32.rgba"),
@@ -515,9 +516,7 @@ fn conf() -> macroquad::conf::Conf {
         sample_count: std::env::var("RRBTD6_MSAA").ok().and_then(|v| v.parse().ok()).unwrap_or(adv.msaa.max(1)),
         // Any window shape: render3d::layout frames the map and HUD as the game does.
         platform: miniquad::conf::Platform { window_aspect_ratio:None, swap_interval: Some(if adv.vsync { 1 } else { 0 }), ..Default::default() },
-        // The game's own icon, taken from the player's BloonsTD6.exe at setup (brand/; nothing
-        // of it is shipped). None until the assets are prepared.
-        icon: game_icon(&root()),
+        icon: game_icon(),
         ..Default::default()
     };
     let mut conf:macroquad::conf::Conf=miniquad_conf.into();
@@ -2691,6 +2690,8 @@ const VINE_END_FRAMES: i32 = 23;
             // CreateSoundOnSelected: a hero says something when clicked.
             if let Some(t) = selected.filter(|&t| was != Some(t)) {
                 game.select_voice(t);
+                // TowerSelectionMenu.SelectTower's returnSound.
+                ui_sound::play("TowerSelectionMenu.returnSound", 1.0, "TowerSelectionMenu.SelectTower");
             }
         }
         place_def = placing;
@@ -5197,8 +5198,15 @@ const VINE_END_FRAMES: i32 = 23;
             h.draw_coop(&game,coop_config.as_ref(),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),front.coop_away(),front.coop_host_slot(),&mut actions);
             hud_time += get_time() - t0;
             for a in actions {
-                if !matches!(a, hud::Action::Upgrade(_) | hud::Action::Sell | hud::Action::Drag(_)) {
-                    game.sfx.push(game::Sfx { name: "UIClick01".into(), group: None });
+                // The handlers' own UI sounds (ui_sound.rs; the Tower Selection Menu's buttons and
+                // popups play theirs as they're clicked): the play / fast forward button
+                // (InGame.PlayFastForwardClicked), menus opened (MenuManager.OpenMenu: the pause
+                // menu, the upgrade screen), the sandbox's bloon menu.
+                match &a {
+                    hud::Action::Go => ui_sound::play("InGame.clickSound", 1.0, "InGame.PlayFastForwardClicked"),
+                    hud::Action::Pause | hud::Action::Upgrades(_) => ui_sound::play("MenuManager.buttonClick2Sound", 1.0, "MenuManager.OpenMenu"),
+                    hud::Action::Sandbox(_) => ui_sound::play("BloonMenu.clickSound", 1.0, "BloonMenu"),
+                    _ => {}
                 }
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},

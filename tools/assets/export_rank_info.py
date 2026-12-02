@@ -5,10 +5,12 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 import UnityPy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundle_index  # noqa: E402
 
 game,root=map(Path,sys.argv[1:3])
 base=game/'BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full'
-env=UnityPy.load(*(glob.glob(str(base/'game_data_assets_all_*.bundle')) + glob.glob(str(base/'*_monoscripts_*.bundle'))))
+env=UnityPy.load(bundle_index.game_data(game), *glob.glob(str(base/'*_monoscripts_*.bundle')))
 obj=env.container['Assets/Data/GameData.asset']
 obj=obj.deref() if hasattr(obj,'deref') else obj
 pointer=obj.read_typetree()['rankInfo']

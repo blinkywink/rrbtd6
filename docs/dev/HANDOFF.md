@@ -1540,6 +1540,29 @@ TOWERS.md has the longer per-tower notes.
   within speedMultiplier x speedFrames x 1.2 (RRBTD6_WIND57: the 57.4 3 x speedFrames). scrapper_000 MATCHES but for
   noise; scrapper_000_r40 OPEN: a MOAB at rt 1834 (clone leaks it; MOABs: ApplyWindToMoab, moabsBlockBloons not modelled).
   Still hidden behind RRBTD6_SCRAPPER. Next: the MOAB path, then record the upgrade tiers.
+  2026-12-02 later: BOTH base recordings MATCH (scrapper_000, scrapper_000_r40) on fresh-export 58.0 data. Fixes on
+  the way: grid order built in the sim, exact track tables built in the sim (complete_map_path), 58.0 MoveWithWind
+  (land within m x sf x 1.2, step dir x (m x sf)), CollideExtraPierceReduction comma tag lists (any), a held
+  bloon's copies start at its spot. Tier recordings scrapper_{100..500,010..050,001..005} (Tutorial, seed 449595945,
+  r10 for tiers 1-2, r40 for 3+) recorded 2026-12-02 into pending/scrapper. New behaviours by tier: 3xx second attack
+  (SingleEmissionAtTower, FilterMutatedTarget); 03x ScrapToCash ability (scrap mode); 04x/05x ScrapProjectile ability
+  (+ ArriveAtTarget, exhaust-fraction projectiles; 050 CreateProjectilesOnTrackOnExpire, AgeRandom); 003+ the hover
+  air unit (HoverMovement, PatrolPointsSetting, SlowBloonsZone, AttackMinimumRange; 005 PushBack, EmissionWithOffsets).
+  First compare: 10 of 17 MATCH (000, 000_r40, 100, 200, 010, 020, 001, 002, 030, 300). Segment targetability fix on
+  the way (ea0fa63c: disablePathTargeting, not the map edge, when the sim builds the tables).
+  OPEN 040 (24 state frames): ScrapProjectile (the ability's shot) at rt 120 hits a MOAB 17 away in the game: its
+  OnEmit (ScrapProjectile @0x180ffac60) puts a mutator on the shot with damage + damagePerRBE x (scrap / rbeThreshold)
+  and radius + radiusPerRBE x that (scrap: the model's fixed +0x60 if >= 0, else the tower's, then RemoveScrap), scale
+  (rbe / maxCapacity) x (maxDisplayScale - 1) + 1; Collide instakills a bloon of health <= instaKillHpThreshold without
+  the kill tags. Needs scrap mode first: AddToScrapper.Collide's isScrapMode branch (camo / regrow stripped, lead
+  damaged, then Bloonscrapper.AddScrap(bloon, amount)); the amount argument is lost in the decompile (xmm2) and
+  tools/il2cpp/disasm.py needs dumpbin (not installed here): get it from the disassembly or a probe.
+  FOUND (capstone, the install's python): the amount is (int) r15 x scrapPerLayer (model +0x4c, int) as float, r15 = 1
+  + one per property the scrap branch strips: 0 at start, 1 at camo (0x180fa2e57), +1 at regrow (0x180fa2efa), +1 on
+  the third branch (0x180fa3023); the other call site passes (r15 + 1) x scrapPerLayer (0x180fa3083). Map each
+  branch to its BloonType test in the decompile (IsCamo / IsRegrow / IsLead -> Bloon.Damage; isFortified +0x92 ->
+  PhayzeBehavior.RemoveCamo?) before porting.
+  OPEN 050, 400, 500 (second attack / ability tiers), 003-005 (hover): not started.
 - FOUND 2026-12-02 (affects every player): game.json's grid_offsets (CollisionGrid.orderedNeighborOffsets) only ever came
   from a recorder dump, kept from the previous game.json, so fresh setups (the user's included) had none and every hit
   order fell back. Fixed in the sim (ordered_neighbor_offsets, equal to the dump). Same story for track points: the

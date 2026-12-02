@@ -3,7 +3,11 @@ to local_extracted/ui. Usage: tools/.venv/Scripts/python.exe -I tools/assets/exp
 """
 import UnityPy, os, sys, glob
 G=sys.argv[1]; AA=os.path.join(G,"BloonsTD6_Data","StreamingAssets","aa","StandaloneWindows64","Full")
-paths=glob.glob(os.path.join(G,"BloonsTD6_Data","*.assets"))+glob.glob(os.path.join(G,"BloonsTD6_Data","level*"))+glob.glob(os.path.join(AA,"*scene*.bundle"))+glob.glob(os.path.join(AA,"asset_ref*.bundle"))
+paths=glob.glob(os.path.join(G,"BloonsTD6_Data","*.assets"))+glob.glob(os.path.join(G,"BloonsTD6_Data","level*"))+glob.glob(os.path.join(AA,"*scene*.bundle"))
+# Then every bundle holding art (bundle_index.py: wherever an update put it).
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import bundle_index
+paths+=[p for p in bundle_index.expand(G,[bundle_index.ASSETS]) if p not in paths]
 for p in paths:
     try: env=UnityPy.load(p)
     except Exception: continue

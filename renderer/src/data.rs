@@ -581,6 +581,9 @@ pub struct MapPath {
     #[serde(default)]
     pub entry_splitter: i64,
     pub points: Vec<[f32; 2]>,
+    /// Each point's height (Unity y; sim z), from tools/assets/export_map.py (empty: 0).
+    #[serde(default)]
+    pub points_z: Vec<f32>,
 }
 
 /// ProjectileBlockerCollisionReboundModel.
@@ -2407,6 +2410,10 @@ pub struct Proj {
     /// scrapper (AddToScrapper.Collide @0x180fa2c10, Bloonscrapper.AddToScrapper @0x181024cc0).
     #[serde(default)]
     pub scrapper_add: Option<ScrapperAdd>,
+    /// ScrapProjectileModel (58.0's Bloonscrapper ability shots): grown by the tower's scrap at
+    /// emission (ScrapProjectile.OnEmit @0x180ffac60).
+    #[serde(default)]
+    pub scrap_proj: Option<ScrapProj>,
     /// AddBehaviorToBloonModel with a HauntModel (Corvus's Haunt).
     #[serde(default)]
     pub haunt: Option<std::sync::Arc<HauntSpec>>,
@@ -4029,6 +4036,23 @@ pub struct AdoraSpec {
     pub after_delay: Option<f32>,
     #[serde(default)]
     pub target_type: String,
+}
+
+/// ScrapProjectileModel's fields (build_game_data.py).
+#[derive(Deserialize, Clone, Debug)]
+pub struct ScrapProj {
+    pub rbe_threshold: f32,
+    pub radius_per_rbe: f32,
+    pub damage_per_rbe: f32,
+    #[serde(default)]
+    pub max_scale: f32,
+    #[serde(default)]
+    pub kill_hp: f32,
+    #[serde(default)]
+    pub kill_tags: Vec<String>,
+    /// The scrap it uses (< 0: the tower's, which it spends).
+    #[serde(default)]
+    pub preloaded: f32,
 }
 
 /// AddToScrapperModel's fields (build_game_data.py).

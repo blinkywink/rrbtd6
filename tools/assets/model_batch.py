@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_animated_batch import complete
+import bundle_index
 
 
 def chunks(jobs, size=16):
@@ -79,6 +80,10 @@ def plan_groups(jobs, size=16):
     their own and queued before the generated ones'."""
     unique = {}
     for job in jobs:
+        # [out, bundle, prefab, ...]: the bundle the container index names for the prefab, whatever
+        # the job said (BTD6 updates move prefabs between bundles; 58.0: DartMonkey to asset_library).
+        if len(job) > 2 and isinstance(job[2], str):
+            job = [job[0], bundle_index.bundle_stem(job[2], job[1]), *job[2:]]
         key = str(Path(job[0]).resolve())
         if key in unique and unique[key] != job:
             raise ValueError("Conflicting model outputs: " + key)

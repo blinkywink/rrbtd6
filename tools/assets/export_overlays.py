@@ -2,19 +2,24 @@
 BloonOverlayScriptable, its displayLayer and its prefab per BloonOverlayClass. Written into
 game.json's "overlays" ({type: {"layer": n, "assets": {class: prefab stem}}}); build_game_data.py
 keeps it. The names don't always follow "<class><type>" (AlchemistGold -> RedRubberToGold).
+Setup's game_data step runs it after build_game_data.py (a fresh install had no table, and planned
+122 of the 279 overlay prefabs).
 
-    tools/.venv/Scripts/python.exe -I tools/assets/export_overlays.py
+    tools/.venv/Scripts/python.exe -I tools/assets/export_overlays.py [<game install>]
 
 Proprietary data: local use only.
 """
-import glob
 import json
 import os
+import sys
 from pathlib import Path
 
 import UnityPy
 
-GAME = r"C:\Program Files (x86)\Steam\steamapps\common\BloonsTD6"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
+
+GAME = sys.argv[1] if len(sys.argv) > 1 else r"C:\Program Files (x86)\Steam\steamapps\common\BloonsTD6"
 L = Path("local_extracted")
 # Il2Cpp.BloonOverlayClass in order (Invalid is -1); same list as build_game_data.py.
 CLASSES = ['Red', 'Blue', 'Green', 'Yellow', 'Pink', 'White', 'RedRegrow', 'BlueRegrow', 'GreenRegrow', 'YellowRegrow',
@@ -23,7 +28,7 @@ CLASSES = ['Red', 'Blue', 'Green', 'Yellow', 'Pink', 'White', 'RedRegrow', 'Blue
 
 
 def main():
-    bundle = glob.glob(os.path.join(GAME, r"BloonsTD6_Data\StreamingAssets\aa\*\Full\game_data_assets_all_*.bundle"))[0]
+    bundle = bundle_index.game_data(GAME, L)
     prefabs = json.loads((L / "catalog_prefabs.json").read_text(encoding="utf-8"))
     env = UnityPy.load(bundle)
     by_id, table = {}, None

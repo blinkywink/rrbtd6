@@ -9,13 +9,15 @@ import os
 import sys
 
 import UnityPy
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bundle_index  # noqa: E402
 
 
 
 def main():
     game, out = sys.argv[1:3]
     aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
-    env = UnityPy.load(glob.glob(os.path.join(aa, "game_data_assets_all_*.bundle"))[0])
+    env = UnityPy.load(bundle_index.game_data(game))
     os.makedirs(out, exist_ok=True)
     rounds, income, modes, mutator_data = {}, {}, {}, {}
     for o in env.objects:

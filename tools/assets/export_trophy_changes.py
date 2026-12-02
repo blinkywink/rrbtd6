@@ -11,7 +11,6 @@ music / avatar / banner / emote items the menus already read. Writes
 with each change's fields as the game stores them (GUID references as {"guidRef": ...}; managed
 references such as a pet's behaviours resolved inline). Proprietary data: local use only.
 """
-import glob
 import json
 import os
 import sys
@@ -377,12 +376,13 @@ def export_emotes(game, root, items, names):
     print(len(emotes), "emotes,", sum("effect" in e for e in emotes), "full-screen", flush=True)
     if not emotes:
         return
-    env = dict(os.environ, RRBTD6_UI_BUNDLES="*_monoscripts_*.bundle;asset_references_assets_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle")
+    # (@assets: every bundle holding art, bundle_index.py; the dumps add the prefabs' own bundles.)
+    env = dict(os.environ, RRBTD6_UI_BUNDLES="*_monoscripts_*.bundle;@assets;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle")
     tools = Path(__file__).resolve().parent
     aliases = [d.rsplit("=", 1)[1] for d in dumps]
     WORK["emotes"] = [(env, [str(tools / "dump_ui_prefab.py"), game, root / "ui/prefabs", *dumps]),
                       (env, [str(tools / "export_ui_runtime.py"), game, root / "ui/runtime", *runtime]),
-                      (env, [str(tools / "resolve_ui_sprites.py"), game, root, "asset_references_assets_all_*.bundle", *aliases])]
+                      (env, [str(tools / "resolve_ui_sprites.py"), game, root, "@assets", *aliases])]
 
 
 def asset_names(game, guids):
@@ -506,8 +506,11 @@ def run_work(game, root):
 
 def main():
     game, root = Path(sys.argv[1]), Path(sys.argv[2])
-    base = game / "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
-    env = UnityPy.load(glob.glob(str(base / "game_data_assets_all_*.bundle"))[0])
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import bundle_index
+    # The bundles holding the Trophy Store items, by the container index (game_data_assets_all).
+    env = UnityPy.load(*bundle_index.locate(game, prefix="Assets/Data/TrophyStore/",
+                                            fallback=["game_data_assets_all_*.bundle"], root=root))
     out, seen = {}, set()
     for path, pointer in sorted(env.container.items()):
         if not path.startswith("Assets/Data/TrophyStore/") or not path.endswith(".asset") or path in seen:

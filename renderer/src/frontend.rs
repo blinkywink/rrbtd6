@@ -1443,8 +1443,13 @@ impl Hud {
         // The support popup (see support_popup.rs) leaves the screen behind it inert.
         let support = self.support_open()||fe.save_warning.is_open()||self.rejoin.is_open();
         crate::uitree::block_input(support);
+        let back_button = fe.screen != Screen::Main && !support && fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back")));
         let back = fe.screen != Screen::Main && !support
-            && (std::mem::take(&mut fe.back_requested) || is_key_pressed(KeyCode::Escape) || fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back"))));
+            && (std::mem::take(&mut fe.back_requested) || is_key_pressed(KeyCode::Escape) || back_button);
+        // The Back button is MenuManager.Back: its return2Sound. (Escape is ProcessEscape, silent.)
+        if back_button {
+            crate::ui_sound::play("MenuManager.return2Sound", 0.5, "MenuManager.Back");
+        }
         // A room link (links.rs): into its lobby from any menu screen (not out of a match under
         // way, nor over a popup: after them).
         if let Some(inbox)=&fe.link_inbox{while let Ok(link)=inbox.try_recv(){if let Some(code)=crate::links::join_code(&link){fe.pending_join=Some(code);}}}
@@ -2537,6 +2542,11 @@ impl Hud {
             fe.mods_room=false;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
         }
         if let Some(n) = next {
+            // A click opening another screen is MenuManager.OpenMenu: its buttonClick2Sound (not
+            // for Back, nor screens changing on their own).
+            if !back && n != fe.screen && is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
+                crate::ui_sound::play("MenuManager.buttonClick2Sound", 1.0, "MenuManager.OpenMenu");
+            }
             if let Screen::Menu(page)=n {if let Some(page)=fe.pages.get_mut(&page){page.reopen();}}
             if n == Screen::Main && fe.main.is_some() { fe.main_open_animation = Some(get_time()); }
             if n == Screen::Heroes && fe.heroes_ui.is_some() { fe.hero_open_animation = Some(get_time()); }

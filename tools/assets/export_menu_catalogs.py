@@ -6,10 +6,12 @@ import glob,json,os,sys,gc,xml.etree.ElementTree as ET
 from pathlib import Path
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import UnityPy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundle_index  # noqa: E402
 from export_sprites import full_rect
 
 game,root=map(Path,sys.argv[1:3]);base=game/'BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full'
-e=UnityPy.load(glob.glob(str(base/'game_data_assets_all_*.bundle'))[0])
+e=UnityPy.load(bundle_index.game_data(game))
 gd=e.container['Assets/Data/GameData.asset'];gd=gd.deref() if hasattr(gd,'deref') else gd
 fields=gd.read_typetree();catalog=json.loads((root/'catalog_sprites.json').read_text());index=json.loads((root/'all_container_paths.json').read_text())
 loc={t.attrib['id']:''.join(t.itertext()) for t in ET.parse(root/'text/English.xml').iter('T') if 'id' in t.attrib}

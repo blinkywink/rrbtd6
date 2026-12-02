@@ -21,8 +21,11 @@ def run(game, jobs, compact=True):
     sys.argv = [sys.argv[0], game, *pending[0][:3]]
     import export_animated as ea
     import compact_anims as ca
+    import bundle_index
     # A job is [out, bundle, prefab], plus environment settings for that export (RRBTD6_ANIM_*).
     for i, (out, bundle, prefab, *settings) in enumerate(pending):
+        # (The bundle the container index names for the prefab: updates move prefabs.)
+        bundle = bundle_index.bundle_stem(prefab, bundle)
         settings = settings[0] if settings else {}
         ea.OUT, ea.BUNDLE, ea.PREFAB = out, bundle, prefab
         ea.em.OUT = out

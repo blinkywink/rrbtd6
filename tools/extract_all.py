@@ -245,7 +245,11 @@ def cab_index(c):
 
 
 def container_index(c):
-    """Addressables container path -> bundle file (what build_display_plan.py builds when missing)."""
+    """Addressables container path -> bundle file (what build_display_plan.py builds when missing),
+    built again on every run of this step: after a BTD6 update the old index named the previous
+    build's bundles (and where its prefabs were), which every exporter that asks it then missed.
+    Before the catalogs, which find sprites by it (index_sprite_guids.py)."""
+    (c.out / "all_container_paths.json").unlink(missing_ok=True)
     c.py("tools/assets/build_display_plan.py", c.game)
 
 
@@ -337,6 +341,25 @@ def drop_skinned_projectiles(c):
     print(f"{dropped} projectile meshes will be exported again", flush=True)
 
 
+def drop_textureless_effects(c):
+    """Once, on installs from before particles 5: remove the effects with a drawn particle
+    material but no texture, so every step that exports effects makes them again. On 58.0 a
+    material in asset_references takes its texture from asset_library, which loads from its cached
+    CAB files: export_particles.py looked only inside bundles, and wrote no texture."""
+    folder = c.out / "effects"
+    dropped = 0
+    for meta in folder.glob("*/effect.json") if folder.is_dir() else []:
+        try:
+            nodes = json.loads(meta.read_text(encoding="utf-8")).get("nodes", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        if any(isinstance(n, dict) and isinstance(n.get("renderer"), dict) and n["renderer"].get("material")
+               and n["renderer"].get("enabled", True) and "texture" not in n["renderer"] for n in nodes):
+            shutil.rmtree(meta.parent, ignore_errors=True)
+            dropped += 1
+    print(f"{dropped} effects will be exported again with their textures", flush=True)
+
+
 def drop_vertex_frame_models(c):
     """Once, on installs from before skin.bin: remove animated models stored as vertex frames so
     the exporters write them again as skinning data (a much smaller form). Maps are static."""
@@ -416,16 +439,19 @@ def repair_dropped_models(c, state):
 
 
 def tower_models(c):
-    # Load shared Unity bundles once per bounded group, rather than once per model.
-    jobs = [[str(c.out / "models/DartMonkey"), "asset_references_assets_all",
-             "Assets/Monkeys/DartMonkey/Graphics/DartMonkey.prefab"]]
+    # Load shared Unity bundles once per bounded group, rather than once per model. Each prefab's
+    # bundle by the container index (58.0 moved DartMonkey.prefab to asset_library).
+    paths = c.containers()
+    holder = lambda prefab, default: paths[prefab].rsplit("_", 1)[0] if prefab in paths else default
+    dart = "Assets/Monkeys/DartMonkey/Graphics/DartMonkey.prefab"
+    jobs = [[str(c.out / "models/DartMonkey"), holder(dart, "asset_references_assets_all"), dart]]
     special = {"WizardMonkey": "Wizard", "MonkeyVillage": "MonkeyVillage", "Desperado": "000-Desperado"}
     folder = {"MonkeyVillage": "graphics"}
     for t in ["WizardMonkey", "MonkeyVillage", "Desperado", "TackShooter", "BombShooter", "SniperMonkey", "BoomerangMonkey",
               "IceMonkey", "GlueGunner", "NinjaMonkey", "SuperMonkey", "SpikeFactory", "BananaFarm", "Druid", "Alchemist",
               "MortarMonkey", "DartlingGunner", "EngineerMonkey"]:
-        jobs.append([str(c.out / f"models/{t}"), "generated_assets_all",
-                     f"Assets/Generated/Assets/Monkeys/{t}/{folder.get(t, 'Graphics')}/{special.get(t, t)}.prefab"])
+        prefab = f"Assets/Generated/Assets/Monkeys/{t}/{folder.get(t, 'Graphics')}/{special.get(t, t)}.prefab"
+        jobs.append([str(c.out / f"models/{t}"), holder(prefab, "generated_assets_all"), prefab])
     plan = c.out / ".base_model_jobs.json"
     atomic_write(plan, json.dumps(jobs))
     try:
@@ -492,16 +518,16 @@ def ingame_ui(c):
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "PauseScreenUI", "TowerUpgradesUI"],
         # RightPanel's CancelPurchase animators (placement cancel / Lock & Drop confirm buttons).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/RightPanel.prefab",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         # GameMessageManager's Animators (the HelperMessage slide, HintMessage controller).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/GameMessageManager.prefab",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         # The in-game Powers menu's Animators (its open / close slide).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/PowersMenu.prefab",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         # Geraldo's shop Animators (its open / close, the item cards' states).
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", f"prefab:{p}/GeraldoShop.prefab",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         ["tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_*.bundle",
          "CircleUi", "ControlBtn", "GlowUi", "GlowyStar", "GodRay", "GodRaySmallUi", "LightGradientWhite", "PerksBtn",
          "ResetIcon", "SmallPanelWhite", "SpeechBubblePoint", "SpeechBubbleSquare", "TowerContainerT5Bottom",
@@ -516,6 +542,10 @@ def ingame_ui(c):
 def game_data(c):
     root_index = struct.unpack("<i", (c.out / "game_model/sim_model.bytes").read_bytes()[-4:])[0]
     c.py("tools/assets/build_game_data.py", c.out, "tutorial", root_index)
+    # The bloon overlay table (game.json "overlays": each overlay type's prefab per bloon class), which
+    # build_game_data.py keeps from the previous game.json: without it a fresh install planned 122
+    # of the 279 overlay prefabs (plan_overlays.py's "<class><type>" guess).
+    c.py("tools/assets/export_overlays.py", c.game)
     # The client's Monkey Knowledge models (game_mk.json) were built from the old game.json: drop
     # their key so the client rebuilds them from the new one.
     (c.out / "game/game_mk.key").unlink(missing_ok=True)
@@ -565,12 +595,12 @@ def core_menus(c):
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime",
          "prefab:Assets/UI - New/Popups/Prefabs/FirstTimePanel.prefab=FirstTimePanel",
          "prefab:Assets/UI - New/Popups/Prefabs/ApopalypsePanel.prefab=ApopalypsePanel",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}]], UI_WORKER)
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}]], UI_WORKER)
     # ApopalypsePanel's sprites outside the atlases (its chain fence, sign panel and pole).
-    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "asset_references_assets_all_*.bundle",
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
          "ChainLinkTile", "WarningPanel", "WarningSignPole")
     c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "SignScrew")
-    c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, "asset_references_assets_all_*.bundle",
+    c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, "@assets",
          *CORE_SCENES, "CommonPopup", "ParagonConfirmationPopup", "SetValuePopup", "SetNamePopup", "SandboxBloonsMenu", "SpawnBloonButton", "BuffManager", "GeraldoShop",
          "BloonCauseDeathDisplay")
 
@@ -636,6 +666,8 @@ def particles(c):
 def audio(c):
     c.py("tools/assets/export_audio.py", c.game)
     c.py("tools/assets/export_jukebox.py", c.game)
+    # The menus' and HUD's click sounds (needs export_audio.py's audio/clip_index.json).
+    c.py("tools/assets/export_ui_sounds.py", c.game)
     c.py("tools/assets/compress_audio.py", c.out / "audio")
 
 
@@ -673,7 +705,7 @@ def frontend(c):
          *[f"scenefile:Assets/UI - New/Scenes/{s}.unity={s}" for s in FRONTEND_SCENES],
          "scenefile:Assets/Main/Scenes/LoadingUI.unity=LoadingUI", "Assets/UI - New/Popups/Prefabs/BloonsMonkeyTalesPopup.prefab"],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs, *backgrounds,
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;asset_references_assets_all_*.bundle"}],
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;@assets"}],
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "MainMenuUi", "LoadingUI", *FRONTEND_SCENES, "DifficultySelectUI", "ModeSelectUI", "SettingsUI", "AccessibilitySettingsUI", "HotkeysUI"],
         # (These read none of the above.) The hero skin images (PNG encoding: most of
         # export_frontend_data) apart from its data, which needs the scenes.
@@ -707,7 +739,7 @@ def frontend(c):
 def startup(c):
     """Splash, initial loading and title screens, account management and the version line."""
     prefabs = c.out / "ui/prefabs"
-    boot = "*_monoscripts_*.bundle;initial_loading_ui_scenes_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;asset_references_assets_all_*.bundle"
+    boot = "*_monoscripts_*.bundle;initial_loading_ui_scenes_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;@assets"
     c.parallel("Startup screens", [
         ["tools/assets/export_startup_plane.py", c.game, c.out],
         ["tools/assets/dump_ui_prefab.py", c.game, prefabs,
@@ -721,9 +753,7 @@ def startup(c):
          "Assets/UI - New/Popups/Prefabs/LogoutPopup.prefab"],
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "NinjaKiwiSplashUI", "InitialLoadingUI",
          "TitleScreenUI", "DataConflictUI", "AccountManagementUI", "LinkAccountUI",
-         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;initial_loading_ui_scenes_all_*.bundle;ui_scenes_all_*.bundle;asset_references_assets_all_*.bundle"}],
-        # The window and taskbar icon, from the player's own BloonsTD6.exe.
-        ["tools/assets/export_game_icon.py", c.game, c.out / "brand"]], UI_WORKER)
+         {"RRBTD6_UI_BUNDLES": "*_monoscripts_*.bundle;initial_loading_ui_scenes_all_*.bundle;ui_scenes_all_*.bundle;@assets"}]], UI_WORKER)
     # One after another: each updates the folder's shared borders file.
     c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "TitleBg", "BTD6Logo")
     # The splash and initial loading screens' sprites live in their own scene bundle.
@@ -788,7 +818,7 @@ def menu_additions(c):
          "RewardsUI"]], UI_WORKER)
     # The rank up screens' sprites outside the atlases.
     c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "ui_scenes_all_*.bundle", "TutorialMonkey02")
-    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "asset_references_assets_all_*.bundle",
+    c.py("tools/assets/export_bundle_sprites.py", c.game, c.out / "sprites/_loose", "@assets",
          "MonkeyMoneyShop", "KnowledgePointShop")
     c.py("tools/assets/export_menu_chrome.py", c.game, c.out)
     c.py("tools/assets/export_home_buttons.py", c.game, c.out)
@@ -805,8 +835,9 @@ def builtin_ui_sprites(c):
     PowerProBundleBanner. After every UI step, so a later dump can't bring the raw ids back."""
     names = sorted(p.stem for p in (c.out / "ui/prefabs").glob("*.json"))
     # (58.0 moved most menu sprites a scene references - the hero button's portrait, panels,
-    # icons - out of the atlases into asset_library_assets_all: 2,200 Images had raw ids.)
-    for pattern in ("*_unitybuiltinassets_*.bundle", "ui_assets_all_*.bundle", "asset_library_assets_all_*.bundle"):
+    # icons - out of the atlases into asset_library_assets_all: 2,200 Images had raw ids. "@assets":
+    # every bundle holding art, tools/assets/bundle_index.py, wherever an update puts them.)
+    for pattern in ("*_unitybuiltinassets_*.bundle", "ui_assets_all_*.bundle", "@assets"):
         c.py("tools/assets/resolve_ui_sprites.py", c.game, c.out, pattern, *names)
     c.py("tools/assets/export_buff_icons.py", c.game, c.out)
     # Sprites named by a prefab dumped after the earlier chrome passes (SquareRadialShadow).
@@ -888,7 +919,7 @@ def prune_achievements(c):
 # (map_mechanics right after the maps: it adds the mechanics to maps/<key>/map.json, which
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
-STEPS = [prune_achievements, metadata, sim_model, cab_index, catalogs, container_index, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
+STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
          ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, finish, gpu_assets, dedupe]
 
 
@@ -943,6 +974,31 @@ STEP_OUTPUTS = {
 PLANNED_OUTPUTS = {"display_plans/Powers.json", "display_plans/Overlays.json"}
 
 
+# What a step must have made, as (glob under local_extracted, what it is): after the step, a pattern
+# matching nothing is logged as a warning (it never stops setup). 58.0 moved prefabs between bundles
+# and exporters that named a bundle exported nothing for them, silently.
+EXPECTED = {
+    "catalogs": [("catalog_sprite_paths.json", "Sprite GUID index")],
+    "tower_models": [("models/DartMonkey/meta.json", "Dart Monkey model"), ("models/*/tiers/*/meta.json", "tower tier models")],
+    "misc_art": [("bloon_displays/*.png", "bloon display sprites"), ("effects/pop/effect.json", "pop effect")],
+    "ingame_ui": [("ui/prefabs/TowerSelectionMenu.json", "upgrade panel dump")],
+    "extended_towers": [("models/projectiles/*/meta.json", "projectile models"), ("models/air/*/meta.json", "air unit models")],
+    "particles": [("effects/*/effect.json", "effects")],
+    "audio": [("audio/*.ogg", "sound clips"), ("ui/runtime/ui_sounds.json", "UI click sounds")],
+    "bloon_models": [("models/bloons/*/meta.json", "bloon models"), ("models/bosses/*/meta.json", "boss models")],
+    "frontend": [("models/pets/*/meta.json", "pet models"), ("ui/hero_skins/*", "hero skin images"),
+                 ("ui/menu_icons/*", "menu icons"), ("game/trophy_changes.json", "Trophy Store changes")],
+    "home": [("models/mainmenu/meta.json", "home world model")],
+}
+
+
+def check_outputs(c, name):
+    """Warn (the log and the console) about an expected export that came out empty."""
+    for pattern, what in EXPECTED.get(name, []):
+        if not any(Path(p).is_file() and Path(p).stat().st_size for p in glob.iglob(str(c.out / pattern))):
+            print(f"WARNING {name}: no {what} ({pattern}); an exporter may be looking in the wrong bundle", flush=True)
+
+
 def output_missing(c, path):
     """A step output later steps need is absent, or (a display plan that must plan something) empty."""
     file = c.out / path
@@ -964,7 +1020,8 @@ STEP_VERSIONS["startup"] = 5
 # rounds_maps 2: renderers with a RectTransform are kept. particles 2: override controllers' clips.
 # rounds_maps 3: one-bone skinned meshes posed by their bones (Candy Falls' trees, Tinkerton's robots).
 # rounds_maps 4: track points built as the game does (Bezier / PolyLine / CurvedLineNodes), all 269 paths equal to its dumps.
-STEP_VERSIONS["rounds_maps"] = 4
+# rounds_maps 5: point heights, PointSource settings (speed, invulnerable, disablePathTargeting), isHidden.
+STEP_VERSIONS["rounds_maps"] = 5
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 4  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers.
@@ -1000,7 +1057,7 @@ STEP_VERSIONS["game_data"] = 20  # 20: the bloons' display sprites again (misc_a
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
-STEP_VERSIONS["audio"] = 6  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/music.json (title theme, bosses' music)
+STEP_VERSIONS["audio"] = 7  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/music.json (title theme, bosses' music); 7: all the UI scenes' clips, audio/clip_index.json, ui/runtime/ui_sounds.json (click sounds)
 STEP_VERSIONS["dedupe"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
@@ -1012,7 +1069,7 @@ STEP_VERSIONS["bloon_models"] = 9  # 3: also game/powers.json; 4: keyed by the P
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 9  # 9: again over the exact track points (rounds_maps 4)
+STEP_VERSIONS["map_mechanics"] = 10  # 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.
@@ -1023,6 +1080,22 @@ STEP_VERSIONS["frontend"] = 19  # 2: game/trophy_changes.json (what Trophy Store
 # every animated model exported before (drop_outline_models) and the steps that make them run again.
 for _step in ("tower_models", "extended_towers", "bloon_models", "frontend", "startup", "home", "menu_additions",
               "pending_models", "anim_states"):
+    STEP_VERSIONS[_step] += 1
+# Assets found by the container index, not by a bundle's name (tools/assets/bundle_index.py: 58.0 moved
+# prefabs and 2,300 sprites from asset_references to asset_library). container_index 2: rebuilt on
+# every run of the step (an update kept the previous build's index), and a changed index re-runs every
+# later step. catalogs: 4,480 Sprite GUID paths (2,116). misc_art: the pop effect, the cursor.
+# ingame_ui / core_menus / startup / home / social / menu_additions / profile_menu / builtin_ui_sprites:
+# UI dumps and sprites from every bundle holding art (GlowyStar, MonkeyMoneyShop, KnowledgePointShop).
+# game_data: the bloon overlay table (export_overlays.py; a fresh install had none). particles: the
+# dependencies' dependencies (clips into asset_references), textures from a cached CAB file (an
+# asset_references material's asset_library texture; drop_textureless_effects) and the degree-1
+# Paragon displays (two copies in 58.0); pending_models makes its dropped effects again. audio: every bundle with sounds. bloon_models: 279 overlays (122). frontend: hero
+# skin and menu icons from catalog_sprite_paths. tower_models / anim_states: models by the index.
+STEP_VERSIONS["container_index"] = 2
+for _step in ("catalogs", "tower_models", "misc_art", "ingame_ui", "core_menus", "game_data", "particles", "audio",
+              "bloon_models", "frontend", "startup", "home", "social", "menu_additions", "profile_menu",
+              "builtin_ui_sprites", "pending_models", "anim_states"):
     STEP_VERSIONS[_step] += 1
 STEP_VERSIONS["gpu_assets"] = 11  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
@@ -1072,6 +1145,14 @@ def cleanup_bundle_cache(c):
         return 0
     print(f"== removed {size / 1e9:.2f} GB of temporary bundle data", flush=True)
     return size
+
+
+def read_index(path):
+    """The container index ({path: bundle}), None when absent or unreadable."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def fingerprint(c):
@@ -1175,6 +1256,8 @@ def main():
                 drop_map_models(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
+            if name == "particles" and not args.only and state["done"].get(name, 5) < 5:
+                drop_textureless_effects(c)
             if name not in POST_STEPS and name != "dedupe" and not args.only:
                 # The steps that process every earlier step's output (builtin_ui_sprites: every
                 # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
@@ -1195,7 +1278,15 @@ def main():
             print(f"== {name}", flush=True)
             c.progress.start(name)
             began = time.time()
+            index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
             step(c)
+            if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
+                # Assets moved between bundles (or the index was a previous build's): every later
+                # step looked them up there, so each runs again, as after a game update.
+                later = [t for t in names[names.index(name) + 1:] if state["done"].pop(t, None) is not None]
+                if later:
+                    print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
+            check_outputs(c, name)
             print(f"== {name}: {time.time() - began:.0f}s", flush=True)
             c.progress.complete(name)
             state["done"][name] = STEP_VERSIONS[name]
