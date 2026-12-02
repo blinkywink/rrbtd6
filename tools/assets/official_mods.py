@@ -28,9 +28,11 @@ copy (NodeNeeds blockers; rewritten lists compile from the new values). Added no
 structural Add rules with the ported seeds (homing, slow, freeze, knockback, extraDamage.*: new
 decoded records built as the Seeds builders' constructors do) or a recorded type, and patch Adds of
 a recorded type (built uninitialized, as the game's catch around Activator.CreateInstance does)
-with their follow-up ops. Anything else (retyped nodes, other seeds, logic rules, property setters
-not ported, fields the decoded data only guessed the name of, added or removed nodes of types
-build_game_data.py doesn't read) is not guessed at:
+with their follow-up ops; retyped nodes (keeping the replaced node's guid); logic rules
+(range.fromTower); text, enum and asset-reference values. Anything else (property setters not
+ported, fields the decoded data only guessed the name of, added or removed nodes of types
+build_game_data.py doesn't read, nodes a rule added named by later rules, round sets, new towers)
+is not guessed at:
 that mod is left out and the report says why. The mods switched on
 in BTD6's Mod Manager (the profile's ModManagerData; BTD6_PROFILE overrides where Profile.Save is)
 also import together as mods/btd6-mod-manager, in its load order with the game's conflict skips. Generated folders carry .btd6_official.json (source path,
@@ -61,7 +63,7 @@ EXACT_OPS = {"Set", "Inc", "Mul"}
 NOOP_OPS = {"Transform", "Retype", "Logic", "Unknown"}
 # Roots a RustTD6 content `set` may address (renderer/src/mod_content.rs, Edit::Set validate).
 SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "freeplay"}
-MAX_MANIFEST = 64 * 1024
+MAX_MANIFEST = 4 * 1024 * 1024  # renderer/src/modding.rs MAX_MANIFEST
 MARKER = ".btd6_official.json"
 COMBINED_ID = "mod-manager"  # mods/btd6-mod-manager: the Mod Manager's enabled mods together
 REPORT = ".btd6_official_import.json"
@@ -178,6 +180,8 @@ def check(pkg):
             why.append(f"operation {op.get('id') or path}: its target has no guid")
         elif isinstance(op.get("value"), bool) and kind != "Set":
             why.append(f"{kind} of a true/false value")
+        elif kind == "Set" and (op.get("value") is None or isinstance(op.get("value"), (str, dict))):
+            pass  # text, asset references, null: apply checks them against the field's type
         elif not isinstance(op.get("value"), (int, float)) or (isinstance(op.get("value"), float) and not math.isfinite(op["value"]) and kind != "Set"):
             why.append(f"operation {path}: only number and true/false values are supported yet")
     return sorted(set(why))
@@ -300,6 +304,17 @@ class Model:
         return out
 
     @staticmethod
+    def enum_names(types_jsonl):
+        """Names of the enum types (extending System.Enum) as field types name them."""
+        out = set()
+        with open(types_jsonl, encoding="utf-8") as f:
+            for line in f:
+                t = json.loads(line)
+                if t.get("extends") == "System.Enum":
+                    out.add(t["name"])
+        return out
+
+    @staticmethod
     def model_type_names(types_jsonl):
         """Decoded type names (short, or the underscored full name when the short one is shared)
         of every Assets.Scripts.Models.Model subclass, plus their declared fields."""
@@ -367,6 +382,28 @@ def property_setters(methods_jsonl, wanted, prefix="set_"):
             if m.get("type") in wanted and m.get("name", "").startswith(prefix):
                 out.setdefault(m["type"], set()).add(m["name"][4:])
     return out
+
+
+DUMP_FILES = ("types.jsonl", "methods-all.jsonl", "field_offsets.json", "setter_schemas.json")
+
+
+def ensure_dumps(install):
+    """<install>/research/dumps, made again from the player's BTD6 when a file is missing (a finished
+    install doesn't keep them): setup's metadata step, with the game folder from rrbtd6.json."""
+    dumps = os.path.join(install, "research", "dumps")
+    if all(os.path.isfile(os.path.join(dumps, n)) for n in DUMP_FILES):
+        return dumps
+    try:
+        with open(os.path.join(install, "rrbtd6.json"), encoding="utf-8") as f:
+            game = json.load(f).get("game")
+    except (OSError, ValueError):
+        game = None
+    script = os.path.join(install, "tools", "extract_all.py")
+    if game and os.path.isdir(game) and os.path.isfile(script):
+        print("Making the game metadata the import needs (once)...", flush=True)
+        subprocess.run([sys.executable, "-X", "utf8", "-I", script, "--game", game, "--root", install,
+                        "--only", "metadata", "--force"], cwd=install, check=False)
+    return dumps
 
 
 def stored_fields(dumps):
@@ -482,6 +519,13 @@ def _stored(stored, rec, key):
     return names is not None and key in names
 
 
+def _through_property(setters, rec, key):
+    """A guessed decoded key that a property of another case names (Lifespan, TurnRate): the loader
+    stored the value through that property, whose setter writes this field (as build_records takes
+    it for a seed's node)."""
+    return any(p != key and p.lower() == key.lower() for p in (setters or {}).get(rec.get("type"), ()))
+
+
 def _step(model, rec, member):
     """One dotted step from a record: a field, or (on an array record value) an element."""
     if rec is None:
@@ -523,6 +567,52 @@ def _convert(old, new):
     return 0.0 if not math.isfinite(v) else v
 
 
+# NinjaKiwi.Common.ResourceUtils structs implementing IAssetReference (a guidRef field, a
+# constructor taking it): what FieldValueClassifier calls AssetReference. The decoded data holds the
+# guidRef text.
+ASSET_REFS = {"NinjaKiwi.Common.ResourceUtils." + n for n in (
+    "PrefabReference", "SpriteReference", "AudioClipReference", "TextAssetReference", "TMP_FontAssetReference")}
+
+
+def value_class(ftype, enums):
+    """FieldValueClassifier.Classify by the field's declared type: number (NumericFieldWriter.
+    IsNumeric), bool, enum, asset (IAssetReference), string, else None (Unsupported)."""
+    if ftype in ("float", "int", "double", "long", "short", "byte"):
+        return "number"
+    if ftype == "bool":
+        return "bool"
+    if ftype in (enums or ()):
+        return "enum"
+    if ftype in ASSET_REFS:
+        return "asset"
+    if ftype == "string":
+        return "string"
+    return None
+
+
+def convert_leaf(value, cls, where):
+    """PackageApplier.ConvertValue (CoerceLeafValue) of a JSON value to a string / asset reference /
+    enum field, as the decoded data holds it. A string is an instance of string (kept as is), null
+    the type's default (null); an IAssetReference type goes through TryBuildObject: a string, or a
+    JObject's "guidRef" (JToken.ToString), passed to the struct's constructor (the guidRef text);
+    an enum from a JSON integer: Convert.ChangeType to the underlying int, Enum.ToObject (any value).
+    Other conversions (number formatting, Enum.Parse by name, an empty guid) aren't ported."""
+    if cls == "string":
+        if value is None or isinstance(value, str):
+            return value
+        raise Unsupported(f"{where}: a {type(value).__name__} written to a text field (not supported yet)")
+    if cls == "asset":
+        g = value.get("guidRef") if isinstance(value, dict) else value
+        if isinstance(g, str) and g:
+            return g
+        raise Unsupported(f"{where}: an asset reference with no guid text (not supported yet)")
+    if cls == "enum":
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2 ** 31:
+            return value
+        raise Unsupported(f"{where}: an enum value {value!r} (only whole numbers are supported yet)")
+    raise Unsupported(f"{where}: not a number or true/false field")
+
+
 def package_id(pkg):
     """ModPackageModel.Id: the manifest's id."""
     m = pkg.get("manifest") if isinstance(pkg, dict) else None
@@ -545,6 +635,13 @@ def scoped_op(pkg, bundle, op):
     return package_id(pkg), root_key(bundle), op.get("id")
 
 
+def site_name(op):
+    """The member an OpSite names: the op's path with segments, else its last dotted part
+    (TryNavigateToLeaf's leaf), as written (ProtectedFields and patch conflicts key on it)."""
+    path = op["path"]
+    return path if isinstance(op.get("segments"), list) and op["segments"] else path.split(".")[-1]
+
+
 def locate(model, rec, op, engine, setters, where):
     """PackageApplier.TryLocateOp for a Set / Inc / Mul: (owner record, field). TryLocateField:
     an op with segments walks them from the anchor (TryNavigateBySegments: exact, no guid index,
@@ -564,19 +661,33 @@ def locate(model, rec, op, engine, setters, where):
         node = engine.navigate(rec, segs, None, where)
         if node is None:
             raise Unsupported(f"{where}: its trail doesn't resolve on this game data")
-        if path not in node["f"]:
-            if path in (setters or {}).get(node.get("type"), ()):
-                raise Unsupported(f"{where}: writes the property '{path}' (not supported yet)")
-            raise Unsupported(f"{where}: no such field")
-        return node, path
+        return _leaf(node, path, engine, setters, where)
     parts = path.split(".")
     for p in parts[:-1]:
         rec = _step(model, rec, p)
-    leaf = parts[-1]
-    f = rec.get("f") if isinstance(rec, dict) else None
-    if not isinstance(f, dict) or leaf not in f:
+    if not isinstance(rec, dict) or not isinstance(rec.get("f"), dict):
         raise Unsupported(f"{where}: no such field")
-    return rec, leaf
+    return _leaf(rec, parts[-1], engine, setters, where)
+
+
+def _leaf(node, name, engine, setters, where):
+    """WriteLeaf's member for `name` on `node`: (node, field, decoded key). A name that is no field
+    of the node's type but a writable property FindPropertyForLeaf finds is written through it:
+    PROPERTY_LEAVES' field (other properties are refused). The decoded key comes from
+    decoded_key (None: a member the decoded data doesn't hold)."""
+    chains = engine.chains if engine is not None else {}
+    fields = engine.info.get(node.get("type"), {}) if engine is not None else {}
+    field = name
+    if name not in fields and name not in node["f"]:
+        field = property_leaf(chains, node, name)
+        if field is None:
+            if name in (setters or {}).get(node.get("type"), ()):
+                raise Unsupported(f"{where}: writes the property '{name}' (not supported yet)")
+            raise Unsupported(f"{where}: no such field")
+    key, _ = decoded_key(chains, node, field)
+    if key is not None and key not in node["f"]:
+        raise Unsupported(f"{where}: no such field")
+    return node, field, key
 
 
 def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None, info=None,
@@ -641,7 +752,7 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             failed.append(f"{where}: no shipped node has that guid")
             continue
         try:
-            rec, leaf = locate(model, model.objs[node], op, engine, setters, where)
+            rec, leaf, key = locate(model, model.objs[node], op, engine, setters, where)
         except Unsupported as e:
             failed.append(str(e))
             continue
@@ -649,10 +760,15 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         if leaf in IDENTITY:
             failed.append(f"{where}: no such field")
             continue
-        if not _stored(stored, rec, leaf):
+        if key is None:  # (ArcEmissionModel's SliceSize: the refresh's set_count recomputes it)
+            if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
+                protected.add((rec.get("i"), site_name(op)))
+            continue
+        if not decoded_key(chains, rec, leaf)[1] and not _stored(stored, rec, key) and not _through_property(
+                setters, rec, key):
             failed.append(f"{where}: the decoded data doesn't name that field for sure")
             continue
-        old = f[leaf]
+        old = f[key]
         t = rec.get("type", "")
         declared = (model_fields or {}).get(t)
         props = (setters or {}).get(t, set())
@@ -663,11 +779,36 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         if why or (declared is not None and leaf not in declared):
             failed.append(f"{where}: {why or 'the field has derived values (not supported yet)'}")
             continue
+        cls = value_class(((info or {}).get(t) or {}).get(leaf, (None, None))[1], getattr(engine, "enums", ()))
+        if cls in ("string", "asset", "enum"):
+            if kind != "Set":
+                failed.append(f"{where}: {kind} of a {cls} field (not supported yet)")
+                continue
+            try:
+                converted = convert_leaf(op.get("value"), cls, where)
+            except Unsupported as e:
+                failed.append(str(e))
+                continue
+            if cls == "enum" and (not isinstance(old, int) or isinstance(old, bool)):
+                failed.append(f"{where}: the decoded enum isn't a whole number")
+                continue
+            if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
+                protected.add((rec.get("i"), site_name(op)))
+            if skips and op.get("id") and scoped_op(pkg, bundle, op) in skips:
+                continue
+            if undo is not None:
+                undo.append((f, key, old))
+            f[key] = converted
+            refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
+            continue
         if not isinstance(old, (int, float)) or (isinstance(old, bool) and kind != "Set"):
             failed.append(f"{where}: not a number or true/false field")
             continue
+        if not isinstance(op.get("value"), (int, float)):
+            failed.append(f"{where}: a {type(op.get('value')).__name__} written to a number field (not supported yet)")
+            continue
         if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
-            protected.add((rec.get("i"), leaf))
+            protected.add((rec.get("i"), site_name(op)))  # ProtectedFields.AddFieldOf: the OpSite's member
         if skips and op.get("id") and scoped_op(pkg, bundle, op) in skips:
             continue  # "A later mod edits the same place. The last mod to load wins."
         value = op["value"]
@@ -680,8 +821,8 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         try:
             converted = _convert(old, new if not isinstance(old, bool) else bool(new))
             if undo is not None:
-                undo.append((f, leaf, old))
-            f[leaf] = converted
+                undo.append((f, key, old))
+            f[key] = converted
             refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
         except (ValueError, Unsupported) as e:
             failed.append(f"{where}: {e}")
@@ -986,6 +1127,35 @@ ARC = "Assets.Scripts.Models.Towers.Behaviors.Emissions.ArcEmissionModel"
 ALT_ARC = "Assets.Scripts.Models.Towers.Behaviors.Emissions.AlternatingArcEmissionModel"
 ENTITY = "Assets.Scripts.Models.Entities.EntityModel"
 MODELS = "Assets.Scripts.Models."
+# Game members whose decoded key differs (section "Guessed field names"): (base type, member) ->
+# the decoded key, None when the decoded data doesn't hold the member. ArcEmissionModel's loader
+# (Set_v_ArcEmissionModel_Fields) stores its last read, an i32, by reflection; the only int field of
+# that window is Count (field_offsets: SliceSize float @72, Count int @76), which name_records
+# guessed as "SliceSize". The real SliceSize (and offsetStart) is what set_count derives: not
+# serialized, recomputed by every write's DerivedFields refresh.
+KEY_ALIASES = {(ARC, "Count"): "SliceSize", (ARC, "SliceSize"): None}
+# Writable properties PackageApplier.FindPropertyForLeaf finds for a patch leaf that names no field
+# (GetProperty(name, Instance | Public | NonPublic), case-sensitive): (base type, property) -> the
+# field its getter reads and its setter stores. ArcEmissionModel.get_count = `mov eax, [rcx+0x4c]`
+# (Count); set_count stores Count, then the slice recompute; set_sliceSize stores SliceSize (NaN ->
+# 0), which the refresh's set_count recompute then overwrites.
+PROPERTY_LEAVES = {(ARC, "count"): "Count", (ARC, "sliceSize"): "SliceSize"}
+
+
+def decoded_key(chains, rec, name):
+    """(decoded key of game member `name` on `rec`, whether the alias table named it): the key
+    itself for an ordinary member; KEY_ALIASES' key (None: not serialized) for a guessed one."""
+    c = (chains or {}).get(rec.get("type"), ())
+    for (base, member), key in KEY_ALIASES.items():
+        if member == name and base in c:
+            return key, True
+    return name, False
+
+
+def property_leaf(chains, rec, name):
+    """PROPERTY_LEAVES' field for property `name` of `rec` (None: not one of them)."""
+    c = (chains or {}).get(rec.get("type"), ())
+    return next((f for (base, p), f in PROPERTY_LEAVES.items() if p == name and base in c), None)
 
 
 def _cvtt(x):
@@ -1054,10 +1224,13 @@ def refresh(rec, field, chains, info, undo, stored=None):
         # set_count: count 1 -> no slices; else angle / (count - 1 unless a full circle), the
         # start at +-angle / 2. Only the stored ones are written (the decoded data has neither
         # ArcEmissionModel's slice nor its start: readers derive them from count and angle).
-        if not any(k in f and _stored(stored, rec, k) for k in (slice_key, "offsetStart")):
+        # (KEY_ALIASES: ArcEmissionModel's Count is the decoded "SliceSize"; its SliceSize isn't held.)
+        count_key, count_sure = decoded_key(chains, rec, count_key)
+        slice_key = decoded_key(chains, rec, slice_key)[0]
+        if not any(k is not None and k in f and _stored(stored, rec, k) for k in (slice_key, "offsetStart")):
             return
         count, angle = f.get(count_key), f.get("angle")
-        if not (count_key in f and _stored(stored, rec, count_key)) or isinstance(count, bool)                 or not isinstance(count, int) or not isinstance(angle, float):
+        if not (count_key in f and (count_sure or _stored(stored, rec, count_key))) or isinstance(count, bool)                 or not isinstance(count, int) or not isinstance(angle, float):
             raise Unsupported(f"an emission's slices from a count the decoded data doesn't name for sure")
         if count == 1:
             put(slice_key, 0.0)
@@ -2359,7 +2532,28 @@ def retype_rule(engine, pid, rule, op, label, undo):
         if ftype in _model_types(engine) and not _is_a(engine, spec["type"], ftype):
             continue  # "seed '{0}' builds a {1}, which '{2}' cannot hold"
         new = build_records(engine, spec, undo, label, top=False)
+        take_identity(engine.model, new, cur["i"], undo)
         replace_node(engine, owner, field, new, undo, label)
+
+
+def take_identity(model, new, old, undo):
+    """Model.CopyIdentityFrom(old): the new node takes the old one's _nodeNumber, and NodeGuids.GuidOf /
+    LinkOf read a node's guid and link by that number (a shipped one: the guid table's row), so a
+    retyped node answers to the guid and link of the node it replaced (a later trail naming that
+    guid walks on into it, as the editor records it). IdentifyChildren only gives guids to the new
+    node's children that have none."""
+    for table in (model.guid_of, model.link_of):
+        if undo is not None:
+            undo.append((table, new, table.get(new, ABSENT)))
+        if old in table:
+            table[new] = table[old]
+        else:
+            table.pop(new, None)
+    g = model.guid_of.get(new)
+    if g and model.by_guid.get(g) == old:
+        if undo is not None:
+            undo.append((model.by_guid, g, old))
+        model.by_guid[g] = new
 
 
 def apply_structural(pkg, engine, undo):
@@ -2407,6 +2601,7 @@ class RuleEngine:
         self._ents, self._index, self._roots = {}, None, {}
         self.exported = None  # what build_game_data.py reads (exported_types(); None: from its source)
         self.flags = {}  # type full name -> TypeAttributes (abstract / interface types can't be instantiated)
+        self.enums = set()  # enum type names (field types that FieldValueClassifier calls Enum)
         self._layout = {}  # decoded type -> (a record of it, its '?' keys' values)
 
     # -- entities ----------------------------------------------------------------------------------
@@ -2646,7 +2841,7 @@ class RuleEngine:
                 if t is None:
                     continue
                 b = buckets.setdefault((et, node["i"], op["path"]), {
-                    "node": node, "field": op["path"], "base": t[0], "class": t[1], "ops": []})
+                    "node": node, "field": op["path"], "key": t[2], "base": t[0], "class": t[1], "ops": []})
                 if not any(o[3] is rule for o in b["ops"]):  # FieldBucket.Add: once per rule
                     b["ops"].append((kind_name, _operand(op.get("value")), op.get("value"), rule, rank))
         spelled = {}
@@ -2658,6 +2853,49 @@ class RuleEngine:
             if (b["node"]["i"], b["field"]) in protected:  # ProtectedFields.Covers
                 continue
             self.write(b, undo, where)
+
+    def run_logic(self, rule, op, args, undo, label):
+        """ModifierApplier.ApplyLogic for a range.fromTower rule: Resolve's targets, in entity
+        order, each written with RangeFromTowerLogic's value (apply_logic)."""
+        target = rule.get("target") or {}
+        if not isinstance(target, dict):
+            raise Unsupported(f"{label}: a rule target isn't an object")
+        kind = kind_named(entity_type_of(rule))
+        if kind is None:
+            return
+        segs = op.get("segments")
+        if segs is not None and not isinstance(segs, list):
+            raise Unsupported(f"{label}: segments aren't a list")
+        index = self.guid_index() if segs and any(
+            isinstance(st, dict) and isinstance(st.get("guid"), str) and st["guid"] for st in segs) else None
+        field = op["path"]
+        for e in self.match(kind, target, label):
+            node = self.navigate(e, segs, index, label) if segs else e
+            if node is None:
+                continue
+            t = self.resolve(node, field, label)
+            if t is None or t[2] is None:
+                continue
+            if not self._is(node, ATTACK_MODEL):
+                continue  # "range.fromTower reached a X, not an attack"
+            if self._exactly(e, TOWER_MODEL):
+                value = GLOBAL_RANGE if e["f"].get("isGlobalRange") is True else e["f"].get("range")
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    raise Unsupported(f"{label}: a tower range that isn't a number")
+            else:
+                rec = args.get("recorded")
+                if not isinstance(rec, (int, float)) or isinstance(rec, bool):
+                    continue  # "found no tower and has no recorded range"
+                value = rec
+            if t[1] != "number":
+                raise Unsupported(f"{label}: logic writes '{field}', which isn't a number field")
+            decl, typ = self.info.get(node.get("type"), {}).get(field, (None, None))
+            new = coerce(clamp(_f32(float(value)), None, None, POLICY.get((decl, field))), typ)
+            f = node["f"]
+            if undo is not None:
+                undo.append((f, t[2], f[t[2]]))
+            f[t[2]] = new
+            refresh(node, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign
 
     # -- segments ----------------------------------------------------------------------------------
     def _is_model(self, rec):
@@ -3032,43 +3270,52 @@ class RuleEngine:
 
     def resolve(self, e, name, where):
         """ModifierResolver.TryResolveOpTarget on the node: `name` is a field of it.
-        Returns (base value, class) or None (the node is skipped)."""
+        Returns (base value, class, decoded key) or None (the node is skipped)."""
         if name in BLOCKED_RULE or name.lower() in BLOCKED_ANY_CASE:
             return None  # "mods may not change ..."
         info = self.info.get(e.get("type"), {})
         if name not in info:
             return None  # "... has no field ..."
         typ = info[name][1]
-        if typ == "bool":
-            cls = "bool"
-        elif typ in NUMERIC:
-            cls = "number"
-        else:
-            raise Unsupported(f"{where}: writes '{name}', a {typ} field (only numbers and true/false are supported)")
+        cls = value_class(typ, self.enums)
+        if cls is None:
+            raise Unsupported(f"{where}: writes '{name}', a {typ} field (only numbers, true/false, text, enums "
+                              "and asset references are supported)")
         f, t = e["f"], e.get("type", "")
-        if name not in f:
+        key, sure = decoded_key(self.chains, e, name)
+        if key is None:
+            # Not serialized (ArcEmissionModel's SliceSize): the write's DerivedFields.Assign ends in
+            # set_count's recompute, which overwrites it.
+            return 0.0, "derived", None
+        if key not in f:
             raise Unsupported(f"{where}: '{name}' isn't in the decoded {t}")
-        if not _stored(self.stored, e, name):
+        if not sure and not _stored(self.stored, e, key) and not _through_property(self.setters, e, key):
             raise Unsupported(f"{where}: the decoded data doesn't name '{name}' of a {t} for sure")
         why = derived_refusal(t, name, self.setters.get(t, ()), self.info)
         if why:
             raise Unsupported(f"{where}: {why}")
         if cls == "number":
-            v = f[name]
+            v = f[key]
             if not isinstance(v, (int, float)) or isinstance(v, bool):
                 raise Unsupported(f"{where}: '{name}' holds no number")
-            return _f32(float(v)), cls  # Convert.ToSingle
-        return f[name], cls
+            return _f32(float(v)), cls, key  # Convert.ToSingle
+        return f[key], cls, key
 
     def write(self, b, undo, where):
-        e, field = b["node"], b["field"]
+        e, field, key = b["node"], b["field"], b["key"]
         f = e["f"]
+        if key is None:
+            return  # recomputed by the refresh (resolve)
         ordered = sorted(b["ops"], key=lambda o: o[4])  # FieldBucket.Ordered: stable by author rank
         if b["class"] == "bool":
             raw = ordered[-1][2]  # LastRawValue, written by CascadeValueWriter.WriteSet
             if not isinstance(raw, bool):
                 raise Unsupported(f"{where}: '{field}' set to {raw!r} (only true/false is supported)")
             new = raw
+        elif b["class"] in ("string", "asset", "enum"):
+            new = convert_leaf(ordered[-1][2], b["class"], where)  # WriteSet: CoerceLeafValue(LastRawValue)
+            if b["class"] == "enum" and (not isinstance(f[key], int) or isinstance(f[key], bool)):
+                raise Unsupported(f"{where}: the decoded enum '{field}' isn't a whole number")
         else:
             v, i = b["base"], 0
             while i < len(ordered):  # ResolveNodeValue: each author-rank group folds the last result
@@ -3082,10 +3329,9 @@ class RuleEngine:
             v = clamp(v, rule.get("clampMin"), rule.get("clampMax"), POLICY.get((decl, field)))
             new = coerce(v, typ)
         if undo is not None:
-            undo.append((f, field, f[field]))
-        f[field] = new
-        if b["class"] != "bool":
-            refresh(e, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign
+            undo.append((f, key, f[key]))
+        f[key] = new
+        refresh(e, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign / WriteSet's refresh
 
 
 def _int_or_zero(v):
@@ -3127,8 +3373,6 @@ def rule_reasons(pkg):
                         _builder(seed)
                 except Unsupported as e:
                     why.append(str(e))
-            elif kind == "Logic":
-                why.append("logic modifier rules aren't supported yet")
     return sorted(set(why))
 
 
@@ -3147,6 +3391,87 @@ def apply_rules(pkg, engine, protected, undo=None, off=frozenset()):
         except Unsupported as e:
             failed.append(str(e))
     return failed
+
+
+# ---- logic rules ---------------------------------------------------------------------------------
+#
+# ApplyInOrder (4): the Logic pass (PassesOf(Logic); InPhase: IsLogic, the primary op's kind 7).
+# Per bundle (a disabled one runs nothing) PassSteps takes its rules in InApplyOrder (disabled /
+# turned-off rules skipped); CollectRule only lists each Logic rule, and FinishPass runs
+# ModifierApplier.ApplyLogic on them in that order after the (empty) buckets:
+# - LogicRules.TryReadHeader(op): op kind Logic, Args = the value (a JObject, or a string starting
+#   "{" parsed as one), "logic" a JSON string (the id; empty: nothing), "v" an integer
+#   (FilterParseUtil.TryReadInt; else 1);
+# - LogicRules.TryGet(id): the registry (LogicRules.cctor) holds one rule, RangeFromTowerLogic, Id
+#   "range.fromTower" (String.Equals, Ordinal); another id: "names logic ... which this build does
+#   not have", nothing written;
+# - ModifierResolver.Resolve(rule, op): the Values pass's targets (entities by filters, the segments
+#   walked with the guid index, the path a field: GetField);
+# - per target (PassScope.MayChange: no scope on a plain apply) LogicContext(entity, node, field,
+#   args, version) -> TryCompute -> WriteLogicResult: a Numeric field gets TryToFloat(result),
+#   ModifierPolicy.ClampToPolicy(field, v, no rule clamps), NumericFieldWriter.Coerce,
+#   DerivedFields.Assign; ProtectedFields aren't consulted.
+# RangeFromTowerLogic.TryCompute: the node must be an AttackModel (IsInstanceOfType; else "reached a
+# X, not an attack", nothing); an entity of exactly TowerModel gives its range (TowerModel +0x64),
+# or 9999999f (.rdata 0x1843e8de8) when isGlobalRange (+0x69); any other entity the args' "recorded"
+# when it is a JSON integer or float (LogicContext.HasNumber / Number: Value<float>); else nothing.
+LOGIC_IDS = {"range.fromTower"}
+TOWER_MODEL = "Assets.Scripts.Models.Towers.TowerModel"
+ATTACK_MODEL = "Assets.Scripts.Models.Towers.AttackModel"
+GLOBAL_RANGE = 9999999.0
+
+
+def _logic_args(value):
+    """LogicRules.Args: the op value as a JObject (a string starting with '{' parsed), else None."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.startswith("{"):
+        try:
+            v = json.loads(value)
+        except ValueError:
+            return None
+        return v if isinstance(v, dict) else None
+    return None
+
+
+def logic_header(op):
+    """LogicRules.TryReadHeader: (id, version) or None."""
+    if op_name(op.get("op", "Set")) != "Logic":
+        return None
+    args = _logic_args(op.get("value"))
+    if args is None:
+        return None
+    lid = args.get("logic")
+    lid = lid if isinstance(lid, str) else None
+    v = args.get("v")
+    version = v if isinstance(v, int) and not isinstance(v, bool) and -2 ** 31 <= v < 2 ** 31 else 1
+    return (lid, version) if lid else None
+
+
+def apply_logic(pkg, engine, undo=None, off=frozenset()):
+    """The Logic pass of one package (see above). Returns failures."""
+    pid = package_id(pkg)
+    for n, bundle in enumerate(pkg.get("modifiers") or []):
+        if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
+            continue
+        name = f"modifier bundle '{bundle.get('name') or n}'"
+        rules = [(i, r) for i, r in enumerate(bundle.get("rules") or []) if isinstance(r, dict)]
+        try:
+            for i in apply_order(engine, rules, name):
+                k, rule = rules[i]
+                if rule.get("enabled", True) is False or rule_key(pid, n, k) in off:
+                    continue
+                ops = ((rule.get("patch") or {}).get("operations") or [])
+                op = ops[0] if ops else None
+                if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
+                    continue
+                head = logic_header(op)
+                if op_name(op.get("op", "Set")) != "Logic" or head is None or head[0] not in LOGIC_IDS:
+                    continue  # not a logic rule / no header / a logic this build doesn't have
+                engine.run_logic(rule, op, _logic_args(op.get("value")), undo, f"{name}, rule '{rule.get('label') or k}'")
+        except Unsupported as e:
+            return [str(e)]
+    return []
 
 
 # ---- several BTD6 mods at once -------------------------------------------------------------------
@@ -3282,10 +3607,10 @@ def patch_skips(pkgs, model, engine, setters):
                     if not isinstance(op.get("path"), str) or not op["path"]:
                         continue
                     try:
-                        rec, leaf = locate(model, model.objs[node], op, engine, setters, "")
+                        rec, _, _ = locate(model, model.objs[node], op, engine, setters, "")
                     except Unsupported:
                         continue  # (apply refuses the same op)
-                    k = (rec["i"], leaf)
+                    k = (rec["i"], site_name(op))
                     if k in owners:
                         out.add(owners[k])
                     owners[k] = scoped_op(pkg, bundle, op)
@@ -3293,12 +3618,13 @@ def patch_skips(pkgs, model, engine, setters):
 
 
 def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=None, info=None, stored=None, getters=None,
-                   flags=None):
+                   flags=None, enums=None):
     """PackageApply.RunPhase on the GameModel: the conflict resolution (2+ packages), then each
     package's ApplyInOrder: its patches (minus skipped ops), then its Values pass (minus turned-off
     rules) leaving alone the fields its own patches set on entities. Returns failures."""
     engine = RuleEngine(model, chains or {}, info or {}, setters, getters, stored)
     engine.flags = flags or {}
+    engine.enums = enums or set()
     off, skips = set(), set()
     if len(pkgs) >= 2:
         try:
@@ -3314,6 +3640,8 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
             failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips, removes)
         if not failed:
             failed = apply_rules(pkg, engine, protected, undo, off)
+        if not failed:
+            failed = apply_logic(pkg, engine, undo, off)
         if failed:
             return failed
     # ApplyWork: every package's patch Removes after the last package (ApplyDeferredRemoves).
@@ -3753,13 +4081,25 @@ def slug(text):
     return ("btd6-" + s)[:64].rstrip("-._") or "btd6-mod"
 
 
+def manifest_text(value, limit, fallback):
+    """Text RustTD6's Manifest::parse accepts (renderer/src/modding.rs: Name 80, Version 32,
+    Description 1024 UTF-8 bytes, no char::is_control, name / version not blank): control characters
+    (newlines, tabs, C1) become spaces, runs of spaces collapse, cut to `limit` bytes on a character
+    boundary; blank -> `fallback`."""
+    text = value if isinstance(value, str) else ("" if value is None else str(value))
+    text = " ".join("".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).split())
+    while len(text.encode("utf-8")) > limit:
+        text = text[:-1].rstrip()
+    return text or fallback
+
+
 def manifest_for(pkg, sets):
     m = pkg.get("manifest") or {}
-    name = (m.get("name") or "BTD6 mod").strip()[:60] or "BTD6 mod"
-    desc = (m.get("description") or "").strip()
+    name = manifest_text(m.get("name"), 60, "BTD6 mod")
     note = "Made with BTD6's Mod Editor; imported by RustTD6."
+    desc = manifest_text(m.get("description"), 1024 - len(note) - 1, "")
     return {"api_version": 1, "id": slug(m.get("id") or name), "name": name,
-            "version": (str(m.get("version") or "1"))[:32], "description": (desc + "\n\n" + note if desc else note)[:1024],
+            "version": manifest_text(m.get("version"), 32, "1"), "description": desc + " " + note if desc else note,
             "author": "BTD6 Mod Editor", "content": content_edits(sets)}
 
 
@@ -3891,13 +4231,14 @@ class Importer:
             with open(os.path.join(dec, "values.json"), encoding="utf-8") as f:
                 values = {int(k): v for k, v in json.load(f).items()}
             # The dumps setup wrote beside this data (<install>/research/dumps), else the repo's.
-            dumps = os.path.join(os.path.dirname(os.path.abspath(self.root)), "research", "dumps")
+            dumps = ensure_dumps(os.path.dirname(os.path.abspath(self.root)))
             if not os.path.exists(os.path.join(dumps, "types.jsonl")):
                 dumps = os.path.join(REPO, "research", "dumps")
             names, self.fields, chains = Model.model_type_names(os.path.join(dumps, "types.jsonl"))
             self.chains = chains
             self.field_info = Model.field_info(os.path.join(dumps, "types.jsonl"))
             self.flags = Model.type_flags(os.path.join(dumps, "types.jsonl"))
+            self.enums = Model.enum_names(os.path.join(dumps, "types.jsonl"))
             wanted = {t for c in chains.values() for t in c}
             by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), wanted)
             self.setters = {a: {p for t in c for p in by_type.get(t, ())} for a, c in chains.items()}
@@ -3949,7 +4290,7 @@ class Importer:
         undo = []
         try:
             failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
-                                    self.stored, self.getters, self.flags)
+                                    self.stored, self.getters, self.flags, self.enums)
             if failed:
                 return None, failed
             modded = self.compile(model)
@@ -3963,8 +4304,9 @@ class Importer:
         if not sets:
             return None, ["changes nothing RustTD6's game data holds"]
         m = manifest_for(head, sets)
-        if len(json.dumps(m, indent=1).encode()) > MAX_MANIFEST:
-            return None, ["too many changes for one RustTD6 mod (64 KiB)"]
+        # mod.json is written compact; 128 bytes spare for the folder id written into it (_emit).
+        if len(json.dumps(m, separators=(",", ":")).encode()) + 128 > MAX_MANIFEST:
+            return None, ["too many changes for one RustTD6 mod (4 MiB)"]
         # What it changes, before and after (the Mod Editor's summary, mod_editor.rs).
         self.last_changes = [[p, pointer(self._base, p), v] for p, v in sets[:CHANGES]]
         return m, None
@@ -3999,7 +4341,7 @@ class Importer:
         m["id"] = mid
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "mod.json"), "w", encoding="utf-8") as f:
-            json.dump(m, f, indent=1)
+            json.dump(m, f, separators=(",", ":"))  # compact: the client reads at most 4 MiB (modding.rs)
         with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
             json.dump(stamp, f)
         entry = {"id": mid, "source": source, "edits": len(m["content"])}

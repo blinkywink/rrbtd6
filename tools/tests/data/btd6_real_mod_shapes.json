@@ -1,0 +1,389 @@
+{
+ "retype_count": {
+  "_shape": "A 58.0 Creator Hub package as the Content Browser serves it (ModContentModel): a structural Retype rule (emission.arc on every Dart Monkey weapon, authored on the base tower), a Values rule that names the retyped emission by the guid of the node it replaced, and editor patches that write both the field Count and the property count of it, with the identity selectors the editor records. Guids are synthetic (the test model's), the rest of the shape is a real package's.",
+  "modPackage": {
+   "manifest": {
+    "capabilities": [
+     "mod:inc@1",
+     "mod:retype@1",
+     "mod:set@1",
+     "root:GameModel@1",
+     "seed:emission.arc@1"
+    ],
+    "contentTypes": [
+     "GameModel",
+     "ModifierBundle"
+    ],
+    "gameVersion": "58.0",
+    "id": "0123456789abcdef0123456789abcd01",
+    "name": "Arc Every Upgrade",
+    "version": "1"
+   },
+   "modifiers": [
+    {
+     "name": "editor",
+     "rootType": "GameModel",
+     "rules": [
+      {
+       "authoredOnGuid": "0000000000000000000000000000000b",
+       "cascade": "AllDescendants",
+       "target": {
+        "entityType": "Tower",
+        "filters": {
+         "ids": [
+          "DartMonkey"
+         ],
+         "minTiers": [
+          0,
+          0,
+          0
+         ]
+        }
+       },
+       "patch": {
+        "operations": [
+         {
+          "id": "fx01",
+          "op": "Retype",
+          "path": "emission",
+          "segments": [
+           {
+            "guid": "00000000000000000000000000000015",
+            "member": "behaviors"
+           },
+           {
+            "guid": "0000000000000000000000000000001f",
+            "member": "weapons"
+           }
+          ],
+          "value": {
+           "seed": "emission.arc",
+           "version": 1
+          }
+         }
+        ]
+       }
+      },
+      {
+       "authoredOnGuid": "0000000000000000000000000000000b",
+       "cascade": "AllDescendants",
+       "target": {
+        "entityType": "Tower",
+        "filters": {
+         "ids": [
+          "DartMonkey"
+         ],
+         "minTiers": [
+          0,
+          0,
+          0
+         ]
+        }
+       },
+       "patch": {
+        "operations": [
+         {
+          "op": "Set",
+          "path": "angle",
+          "segments": [
+           {
+            "guid": "00000000000000000000000000000015",
+            "member": "behaviors"
+           },
+           {
+            "guid": "0000000000000000000000000000001f",
+            "member": "weapons"
+           },
+           {
+            "guid": "00000000000000000000000000000042",
+            "member": "emission"
+           }
+          ],
+          "value": 60.0,
+          "valueType": "Single"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "patches": [
+    {
+     "rootType": "GameModel",
+     "targets": [
+      {
+       "type": "TowerModel",
+       "selector": {
+        "equals": "DartMonkey",
+        "guid": "0000000000000000000000000000000b",
+        "isSingleton": false,
+        "key": "name",
+        "member": "towers",
+        "whereIndex": 0
+       },
+       "operations": [
+        {
+         "id": "p1",
+         "op": "Set",
+         "path": "Count",
+         "value": 4,
+         "valueType": "Int32",
+         "segments": [
+          {
+           "guid": "00000000000000000000000000000015",
+           "member": "behaviors",
+           "whereEquals": "AttackModel_Attack_",
+           "whereKey": "name",
+           "whereIndex": 0
+          },
+          {
+           "guid": "0000000000000000000000000000001f",
+           "member": "weapons",
+           "whereEquals": "WeaponModel_Weapon",
+           "whereKey": "name",
+           "whereIndex": 0
+          },
+          {
+           "guid": "00000000000000000000000000000042",
+           "member": "emission",
+           "whereEquals": "ArcEmissionModel_MOD_0123456789abcdef0123456789abcd01_emission.arc",
+           "whereKey": "name"
+          }
+         ]
+        },
+        {
+         "id": "p2",
+         "op": "Inc",
+         "path": "count",
+         "value": 1.0,
+         "valueType": "Single",
+         "segments": [
+          {
+           "guid": "00000000000000000000000000000015",
+           "member": "behaviors"
+          },
+          {
+           "guid": "0000000000000000000000000000001f",
+           "member": "weapons"
+          },
+          {
+           "guid": "00000000000000000000000000000042",
+           "member": "emission"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "TowerModel",
+       "selector": {
+        "equals": "DartMonkey-100",
+        "guid": "0000000000000000000000000000000c",
+        "isSingleton": false,
+        "key": "name",
+        "member": "towers",
+        "whereIndex": 1
+       },
+       "operations": [
+        {
+         "id": "p3",
+         "op": "Set",
+         "path": "count",
+         "value": 8.0,
+         "valueType": "Single",
+         "segments": [
+          {
+           "guid": "00000000000000000000000000000016",
+           "member": "behaviors"
+          },
+          {
+           "guid": "00000000000000000000000000000020",
+           "member": "weapons"
+          },
+          {
+           "guid": "00000000000000000000000000000043",
+           "member": "emission"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "values_and_logic": {
+  "_shape": "Editor value shapes from real 58.0 packages: an asset reference written as {AssetGUID, guidRef}, one as {guidRef, $type}, an enum (BloonProperties) as a whole number with its valueType label, a text field, and a logic rule (range.fromTower) with its recorded range. Synthetic guids.",
+  "modPackage": {
+   "manifest": {
+    "id": "0123456789abcdef0123456789abcd02",
+    "name": "Looks And Logic",
+    "version": "1",
+    "gameVersion": "58.0"
+   },
+   "modifiers": [
+    {
+     "name": "editor",
+     "rootType": "GameModel",
+     "rules": [
+      {
+       "authoredOnGuid": "0000000000000000000000000000000b",
+       "cascade": "AllDescendants",
+       "target": {
+        "entityType": "Tower",
+        "filters": {
+         "ids": [
+          "DartMonkey"
+         ],
+         "minTiers": [
+          0,
+          0,
+          0
+         ]
+        }
+       },
+       "patch": {
+        "operations": [
+         {
+          "op": "Set",
+          "path": "display",
+          "value": {
+           "guidRef": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+           "$type": "NinjaKiwi.Common.ResourceUtils.PrefabReference, NinjaKiwi.Common, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "authoredOnGuid": "0000000000000000000000000000000b",
+       "cascade": "AllDescendants",
+       "target": {
+        "entityType": "Tower",
+        "filters": {
+         "ids": [
+          "DartMonkey"
+         ],
+         "minTiers": [
+          0,
+          0,
+          0
+         ]
+        }
+       },
+       "patch": {
+        "operations": [
+         {
+          "op": "Set",
+          "path": "immuneBloonProperties",
+          "value": 5,
+          "valueType": "BloonProperties:Lead, White",
+          "segments": [
+           {
+            "guid": "00000000000000000000000000000015",
+            "member": "behaviors"
+           },
+           {
+            "guid": "0000000000000000000000000000001f",
+            "member": "weapons"
+           },
+           {
+            "guid": "00000000000000000000000000000029",
+            "member": "projectile"
+           },
+           {
+            "guid": "00000000000000000000000000000033",
+            "member": "behaviors"
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "authoredOnGuid": "0000000000000000000000000000000b",
+       "cascade": "AllDescendants",
+       "target": {
+        "entityType": "Tower",
+        "filters": {
+         "ids": [
+          "DartMonkey"
+         ],
+         "minTiers": [
+          0,
+          0,
+          0
+         ]
+        }
+       },
+       "patch": {
+        "operations": [
+         {
+          "op": "Logic",
+          "id": "l1",
+          "path": "range",
+          "segments": [
+           {
+            "guid": "00000000000000000000000000000015",
+            "member": "behaviors"
+           }
+          ],
+          "value": {
+           "logic": "range.fromTower",
+           "v": 1,
+           "recorded": 32.0
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "patches": [
+    {
+     "rootType": "GameModel",
+     "targets": [
+      {
+       "type": "TowerModel",
+       "selector": {
+        "equals": "DartMonkey",
+        "guid": "0000000000000000000000000000000b",
+        "isSingleton": false,
+        "key": "name",
+        "member": "towers",
+        "whereIndex": 0
+       },
+       "operations": [
+        {
+         "id": "p1",
+         "op": "Set",
+         "path": "portrait",
+         "value": {
+          "AssetGUID": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+          "guidRef": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6"
+         }
+        },
+        {
+         "id": "p2",
+         "op": "Set",
+         "path": "range",
+         "value": 50.0,
+         "valueType": "Single"
+        },
+        {
+         "id": "p3",
+         "op": "Set",
+         "path": "towerName",
+         "value": "Sharp Monkey"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

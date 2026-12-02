@@ -19,6 +19,27 @@ pub fn finished() -> u64 { FINISHED.load(Ordering::SeqCst) }
 /// Whether an import is running now.
 pub fn running() -> bool { RUNNING.load(Ordering::SeqCst) }
 
+/// The running import's last progress line (what official_mods.py printed) and its start.
+static STAGE: std::sync::Mutex<(String, Option<std::time::Instant>)> = std::sync::Mutex::new((String::new(), None));
+/// Why the last import failed (its last error line), until one succeeds.
+static FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The running import's last progress line and the seconds it has run (the Mods page's status).
+pub fn progress() -> (String, u64) {
+    let s = STAGE.lock().unwrap_or_else(|e| e.into_inner());
+    (s.0.clone(), s.1.map_or(0, |t| t.elapsed().as_secs()))
+}
+/// Why the last import failed, in its own words (None after a successful one).
+pub fn last_error() -> Option<String> { FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+/// The line of an import's error output worth showing: the exception's message, else the last line.
+fn failure_line(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let line = lines.iter().rev().find(|l| l.contains("Error") || l.contains("error")).or(lines.last()).copied().unwrap_or("");
+    let line: String = line.chars().take(240).collect();
+    if line.is_empty() { "the importer stopped without saying why".into() } else { line }
+}
+
 /// BTD6's persistent data folder (Application.persistentDataPath; BTD6_SAVE_DIR overrides).
 fn save_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BTD6_SAVE_DIR") {
@@ -105,8 +126,35 @@ pub fn refresh_in_background(root: &Path) {
         let mut cmd = std::process::Command::new(&python);
         // (No console window: CREATE_NO_WINDOW.)
         #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
-        let ok = cmd.arg("-I").arg(&script).arg("import").arg(&root).env("BTD6_SAVE_DIR", &save)
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), Some(std::time::Instant::now()));
+        // (Its printed lines are the progress the Mods page shows; its error output says why it failed.)
+        let ok = match cmd.arg("-I").arg(&script).arg("import").arg(&root).env("BTD6_SAVE_DIR", &save).env("PYTHONUNBUFFERED", "1")
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+            Ok(mut child) => {
+                let err = child.stderr.take().map(|mut e| std::thread::spawn(move || {
+                    let mut s = String::new();
+                    let _ = std::io::Read::read_to_string(&mut e, &mut s);
+                    s
+                }));
+                if let Some(out) = child.stdout.take() {
+                    for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
+                        let line = line.trim();
+                        if !line.is_empty() {
+                            STAGE.lock().unwrap_or_else(|e| e.into_inner()).0 = line.chars().take(160).collect();
+                        }
+                    }
+                }
+                let ok = child.wait().is_ok_and(|s| s.success());
+                let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
+                *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = (!ok).then(|| failure_line(&stderr));
+                ok
+            }
+            Err(e) => {
+                *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("Python couldn't be started ({e})"));
+                false
+            }
+        };
+        *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), None);
         eprintln!("BTD6 Mod Editor mods imported: {ok}");
         RUNNING.store(false, Ordering::SeqCst);
         FINISHED.fetch_add(1, Ordering::SeqCst);

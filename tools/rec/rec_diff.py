@@ -18,11 +18,14 @@ def frames(path):
     for line in open(path, encoding="utf-8", errors="ignore"):
         if line.startswith("F "):
             f = line.split()
-            cur = [" ".join(f[1:5])]
+            # (f[1], the absolute frame, moves with load timing; the round time onwards is the game.)
+            cur = [" ".join(f[2:5])]
             out.append(cur)
         elif cur is not None and line.startswith("B "):
             f = line.split()
-            cur.append(" ".join(f[1:8]))
+            # (Without the id: a version that makes one more object first shifts every id by
+            # one, 58.0's +1, with the same game.)
+            cur.append(" ".join(f[2:8]))
     return out
 
 

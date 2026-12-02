@@ -1605,6 +1605,13 @@ TOWERS.md has the longer per-tower notes.
   58.0 RE-RECORDINGS: druid / sky sets moved to recordings/pending_574 (they hold 57.4 behaviour: 58.0's MoveWithWind,
   RRBTD6_WIND57 restores 35/35, 39/39); re-recorded on 58.0 2026-12-02 into pending/druid, pending/sky. Next wind sets:
   ninja (Distraction), pat, psi, heli.
+  DONE 2026-12-02: sky 25/25 on 58.0 (druid 33/35: druid_040 state-only, druid_420_last). What it took: galvanize
+  emitCooldown; Thunder Charge counts a rod expiring that frame (towers before projectiles) and its zap lines skip
+  bloons made by this frame's collisions; Windlash in 58: a degrade copy already carried still turns windActive on
+  (IsBloonValidForPushback has no wind check), nested-pop copies spaced from the pre-push distance (P-WLPRE), no push
+  when the hit destroys the bloon (RRBTD6_NO_WLKILL), a hit keeps the Wind carry (separate mutator).
+  rec_diff --sort now ignores the absolute frame and bloon ids (58 shifts ids by one): rerec58 so far 71 replaced
+  (57 copies in pending_574/<set>), 75 kept.
   (old) OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
   differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
   from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.

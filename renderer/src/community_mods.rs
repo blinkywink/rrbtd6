@@ -117,8 +117,12 @@ pub struct Info {
     pub version: String,
     pub game_version: String,
     pub description: String,
-    /// The Icon Studio icon's visible layers (not drawn yet: docs/DEVIATIONS.md).
+    /// The Icon Studio icon's visible layers.
     pub icon_layers: usize,
+    /// The manifest's icon (ModIconModel; drawn by mod_icon.rs).
+    pub icon: Option<crate::mod_icon::Icon>,
+    /// What the package changes (preview_of).
+    pub preview: Preview,
     pub path: PathBuf,
     /// Unix seconds of the last download / check.
     pub fetched: u64,
@@ -143,7 +147,8 @@ pub fn list(root: &Path) -> Vec<Info> {
         Some(Info {
             name: if title.is_empty() { format!("Mod {code}") } else { title },
             version: text(&m["version"], 32), game_version: text(&m["gameVersion"], 32), description: text(&m["description"], 1024),
-            icon_layers: layers, fetched: read_state(&dir, &code).fetched, path: e.path(), code,
+            icon_layers: layers, icon: crate::mod_icon::Icon::parse(&m["icon"]), preview: preview_of(&v["modPackage"]),
+            fetched: read_state(&dir, &code).fetched, path: e.path(), code,
         })
     }).collect();
     out.sort_by(|a, b| b.fetched.cmp(&a.fetched).then(a.code.cmp(&b.code)));
@@ -357,7 +362,10 @@ impl Worker {
 // indexed. Players only download that file (one GET when the tab first opens); Add then fetches
 // the mod from NK's CDN as above.
 
-pub const LISTING_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/community.json";
+/// The indexer publishes to the catalogue's `community` branch (one orphan commit, every 12 h);
+/// main's copy is the fallback.
+pub const LISTING_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/community.json";
+pub const LISTING_FALLBACK_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/community.json";
 const MAX_LISTING: u64 = 4 * 1024 * 1024;
 const MAX_LISTED: usize = 20_000;
 
@@ -378,6 +386,26 @@ pub struct Listed {
     pub plays: u64,
     #[serde(default)]
     pub upvotes: u64,
+    /// The listing's other public counts (PlayerContentInfo.stats / rawAccolades).
+    #[serde(default)]
+    pub players: u64,
+    #[serde(default)]
+    pub wins: u64,
+    #[serde(default)]
+    pub winners: u64,
+    #[serde(default)]
+    pub losses: u64,
+    #[serde(default)]
+    pub restarts: u64,
+    #[serde(default)]
+    pub awesome: u64,
+    #[serde(default)]
+    pub fun: u64,
+    /// When the current version was published (versionCreatedAt), UTC ISO-8601.
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub version_index: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -404,7 +432,7 @@ pub fn parse_listing(bytes: &[u8]) -> Result<Listing, String> {
     let plain = |s: &str, n: usize| s.chars().count() <= n && !s.chars().any(char::is_control);
     l.mods.retain(|m| {
         valid_id(&m.id) && !m.name.trim().is_empty() && plain(&m.name, 80) && plain(&m.author, 64) && plain(&m.created, 32)
-            && plain(&m.game_version, 16) && plain(&m.mod_type, 16)
+            && plain(&m.game_version, 16) && plain(&m.mod_type, 16) && plain(&m.updated, 32)
     });
     let mut seen = std::collections::HashSet::new();
     l.mods.retain(|m| seen.insert(m.id.clone()));
@@ -419,9 +447,17 @@ pub enum Sort {
     Popular,
     Played,
     Newest,
+    Updated,
 }
 impl Sort {
-    pub const ALL: [(Sort, &'static str, &'static str); 3] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Played, "SortPlayed", "Most played"), (Sort::Newest, "SortNewest", "Newest")];
+    pub const ALL: [(Sort, &'static str, &'static str); 4] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Played, "SortPlayed", "Most played"),
+        (Sort::Newest, "SortNewest", "Newest"), (Sort::Updated, "SortUpdated", "Recently updated")];
+}
+impl Listed {
+    /// The last publish: the current version's date, else the first.
+    pub fn last_update(&self) -> &str {
+        if self.updated.is_empty() { &self.created } else { &self.updated }
+    }
 }
 
 /// The listed mods matching every word of `query` (name, author, code, mod type), in `sort` order.
@@ -435,6 +471,7 @@ pub fn view<'a>(l: &'a Listing, query: &str, sort: Sort) -> Vec<&'a Listed> {
         Sort::Popular => out.sort_by(|a, b| b.upvotes.cmp(&a.upvotes).then(b.plays.cmp(&a.plays)).then(a.id.cmp(&b.id))),
         Sort::Played => out.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.upvotes.cmp(&a.upvotes)).then(a.id.cmp(&b.id))),
         Sort::Newest => out.sort_by(|a, b| b.created.cmp(&a.created).then(a.id.cmp(&b.id))),
+        Sort::Updated => out.sort_by(|a, b| b.last_update().cmp(a.last_update()).then(a.id.cmp(&b.id))),
     }
     out
 }
@@ -450,14 +487,268 @@ pub fn count(n: u64) -> String {
     out
 }
 
-/// A row's second line: "by X • 1,234 plays • 56 upvotes • 2026-11-30".
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", count(n), if n == 1 { one } else { many })
+}
+
+/// A row's second line: "by X • 1,234 plays • 56 upvotes • 2026-11-30" (the last update's day).
 pub fn summary(m: &Listed) -> String {
     let mut parts = Vec::new();
     if !m.author.is_empty() { parts.push(format!("by {}", m.author)); }
-    parts.push(format!("{} play{}", count(m.plays), if m.plays == 1 { "" } else { "s" }));
-    parts.push(format!("{} upvote{}", count(m.upvotes), if m.upvotes == 1 { "" } else { "s" }));
-    if let Some(day) = m.created.get(..10) { parts.push(day.to_owned()); }
+    parts.push(plural(m.plays, "play", "plays"));
+    parts.push(plural(m.upvotes, "upvote", "upvotes"));
+    if let Some(day) = m.last_update().get(..10) { parts.push(day.to_owned()); }
     parts.join(" \u{2022} ")
+}
+
+/// The picked mod's counts: "1,234 plays by 800 players. 300 wins, 40 losses, 20 restarts. 55 upvotes."
+pub fn stats_line(m: &Listed) -> String {
+    let mut s = plural(m.plays, "play", "plays");
+    if m.players > 0 { s.push_str(&format!(" by {}", plural(m.players, "player", "players"))); }
+    s.push('.');
+    let mut games = Vec::new();
+    if m.wins > 0 || m.losses > 0 {
+        games.push(plural(m.wins, "win", "wins"));
+        games.push(plural(m.losses, "loss", "losses"));
+    }
+    if m.restarts > 0 { games.push(plural(m.restarts, "restart", "restarts")); }
+    if !games.is_empty() { s.push_str(&format!(" {}.", games.join(", "))); }
+    s.push_str(&format!(" {}.", plural(m.upvotes, "upvote", "upvotes")));
+    let mut acc = Vec::new();
+    if m.awesome > 0 { acc.push(format!("Awesome x{}", count(m.awesome))); }
+    if m.fun > 0 { acc.push(format!("Fun x{}", count(m.fun))); }
+    if !acc.is_empty() { s.push_str(&format!(" Accolades: {}.", acc.join(", "))); }
+    s
+}
+
+// ---- Package previews: each visible listed mod's package, fetched lazily from the CDN ----
+//
+// BTD6's browser shows a card's icon and description from the mod's package, which it downloads
+// from the CDN as cards come into view. The Community tab does the same: Previews::schedule takes
+// the codes on screen plus a short lookahead, keeps at most MAX_IN_FLIGHT requests running, never
+// asks for a code again within REFETCH_SECS (the CDN's max-age) and revalidates older copies with
+// their ETag. Only what the preview shows is kept, in `<folder>/.preview/<code>.json`.
+
+pub const MAX_IN_FLIGHT: usize = 2;
+/// Rows below the visible ones whose packages are fetched ahead.
+pub const LOOKAHEAD: usize = 4;
+const PREVIEW: &str = ".preview";
+/// After a 429 no preview request is made for this long.
+const BACKOFF_SECS: u64 = 300;
+
+/// What a package says about itself (from its manifest and patches).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub game_version: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// (kind, count): towers / bloons / rounds / heroes / powers / knowledge touched, operations, rules.
+    #[serde(default)]
+    pub changes: Vec<(String, u64)>,
+    #[serde(default)]
+    pub open_source: Option<bool>,
+    /// manifest.icon as written (ModIconModel JSON).
+    #[serde(default)]
+    pub icon: Option<serde_json::Value>,
+}
+impl Preview {
+    /// "Changes 16 towers, 21 bloons and 1 round set (189 edits, 44 rules)."
+    pub fn changes_line(&self) -> String {
+        let named: Vec<String> = self.changes.iter().filter(|(k, _)| !matches!(k.as_str(), "operations" | "rules")).map(|(k, n)| {
+            let one = match k.as_str() { "towers" => "tower", "bloons" => "bloon", "rounds" => "round set", "heroes" => "hero", "powers" => "power", "knowledge" => "knowledge", o => o };
+            let many = match k.as_str() { "rounds" => "round sets", "knowledge" => "Monkey Knowledge", o => o };
+            plural(*n, one, many)
+        }).collect();
+        let get = |k: &str| self.changes.iter().find(|(x, _)| x == k).map_or(0, |(_, n)| *n);
+        let mut extra = Vec::new();
+        if get("operations") > 0 { extra.push(plural(get("operations"), "edit", "edits")); }
+        if get("rules") > 0 { extra.push(plural(get("rules"), "rule", "rules")); }
+        if named.is_empty() && extra.is_empty() { return String::new(); }
+        let list = match named.len() {
+            0 => String::new(),
+            1 => named[0].clone(),
+            n => format!("{} and {}", named[..n - 1].join(", "), named[n - 1]),
+        };
+        match (list.is_empty(), extra.is_empty()) {
+            (false, false) => format!("Changes {list} ({}).", extra.join(", ")),
+            (false, true) => format!("Changes {list}."),
+            (true, _) => format!("{}.", extra.join(", ")),
+        }
+    }
+}
+
+/// Which kind of entity a root / target / entity type name is.
+fn kind_of(type_name: &str) -> Option<&'static str> {
+    let t = type_name.to_lowercase();
+    [("hero", "heroes"), ("tower", "towers"), ("upgrade", "towers"), ("bloon", "bloons"), ("round", "rounds"), ("power", "powers"), ("knowledge", "knowledge")]
+        .into_iter().find(|(n, _)| t.contains(n)).map(|(_, k)| k)
+}
+
+/// A ModPackageModel's preview: the manifest's public fields and what its patches and modifier rules
+/// touch (distinct roots / selectors per kind; a rule without an entityType targets towers,
+/// ModifierResolver.EntityTypeOf).
+pub fn preview_of(pkg: &serde_json::Value) -> Preview {
+    let m = &pkg["manifest"];
+    let mut seen: std::collections::BTreeMap<&'static str, std::collections::HashSet<String>> = Default::default();
+    let (mut ops, mut rules) = (0u64, 0u64);
+    for b in pkg["patches"].as_array().into_iter().flatten() {
+        let root = b["rootType"].as_str().unwrap_or("GameModel");
+        let root_kind = kind_of(root);
+        for t in b["targets"].as_array().into_iter().flatten() {
+            ops += t["operations"].as_array().map_or(0, |o| o.len() as u64);
+            let ty = t["type"].as_str().unwrap_or_default();
+            let kind = kind_of(ty).or(root_kind);
+            let sel = &t["selector"];
+            let ident = match (root_kind, b["rootId"].as_str()) {
+                (Some(_), Some(id)) if kind == root_kind => id.to_owned(),
+                _ => [&sel["equals"], &sel["guid"], &sel["key"]].iter().find_map(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| ty.to_owned()),
+            };
+            if let Some(k) = kind { seen.entry(k).or_default().insert(format!("{root}/{ident}")); }
+        }
+    }
+    for b in pkg["modifiers"].as_array().into_iter().flatten() {
+        for r in b["rules"].as_array().into_iter().flatten() {
+            rules += 1;
+            let t = &r["target"];
+            if let Some(k) = kind_of(t["entityType"].as_str().unwrap_or("Tower")) {
+                seen.entry(k).or_default().insert(format!("{}|{}|{}", b["rootId"], t["filters"], t["exclude"]));
+            }
+        }
+    }
+    let mut changes: Vec<(String, u64)> = seen.into_iter().map(|(k, v)| (k.to_owned(), v.len() as u64)).collect();
+    if ops > 0 { changes.push(("operations".into(), ops)); }
+    if rules > 0 { changes.push(("rules".into(), rules)); }
+    let mut tags: Vec<String> = Vec::new();
+    for t in m["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {
+        let t = text(&serde_json::Value::from(t), 24);
+        if !t.is_empty() && !tags.contains(&t) && tags.len() < 12 { tags.push(t); }
+    }
+    let version = match &m["version"] { serde_json::Value::Number(n) => n.to_string(), v => text(v, 16) };
+    Preview {
+        description: text(&m["description"], 1000), version, game_version: text(&m["gameVersion"], 16), tags, changes,
+        open_source: m["openSource"].as_bool(), icon: m["icon"].is_object().then(|| m["icon"].clone()),
+    }
+}
+
+/// A preview's cache record.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PreviewRecord {
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub fetched: u64,
+    /// The CDN has no such mod (404 / 410).
+    #[serde(default)]
+    pub missing: bool,
+    #[serde(default)]
+    pub preview: Option<Preview>,
+}
+fn read_preview(dir: &Path, code: &str) -> Option<PreviewRecord> {
+    std::fs::read(dir.join(PREVIEW).join(format!("{code}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+fn write_preview(dir: &Path, code: &str, r: &PreviewRecord) -> Result<(), String> {
+    let d = dir.join(PREVIEW);
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let tmp = d.join(format!("{code}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(r).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, d.join(format!("{code}.json"))).map_err(|e| e.to_string())
+}
+
+/// One preview request (`fetch` is https_fetch in the client): a conditional GET when a copy
+/// exists. Err only for answers that change nothing (rate limit, server / network errors).
+pub fn fetch_preview(dir: &Path, code: &str, now: u64, fetch: impl FnOnce(&str, Option<&str>) -> Result<rrbtd6_coop::codes::Fetched, String>) -> Result<PreviewRecord, String> {
+    if !valid_id(code) { return Err("not a mod code".into()); }
+    let old = read_preview(dir, code).unwrap_or_default();
+    let tag = old.preview.as_ref().and(old.etag.as_deref());
+    let r = fetch(&format!("{CDN_MODS}{code}"), tag)?;
+    let rec = match r.status {
+        200..=299 => {
+            let v = decode(&r.body)?;
+            PreviewRecord { etag: r.etag, fetched: now, missing: false, preview: Some(preview_of(&v["modPackage"])) }
+        }
+        304 if old.preview.is_some() => PreviewRecord { etag: r.etag.or(old.etag), fetched: now, ..old },
+        404 | 410 => PreviewRecord { etag: None, fetched: now, missing: true, preview: None },
+        429 => return Err("429".into()),
+        n => return Err(format!("HTTP {n}")),
+    };
+    write_preview(dir, code, &rec)?;
+    Ok(rec)
+}
+
+/// The tab's preview loader: memory + disk cache, at most MAX_IN_FLIGHT background requests.
+pub struct Previews {
+    tx: mpsc::Sender<(String, Result<PreviewRecord, String>)>,
+    rx: mpsc::Receiver<(String, Result<PreviewRecord, String>)>,
+    known: std::cell::RefCell<std::collections::HashMap<String, PreviewRecord>>,
+    pub in_flight: std::collections::HashSet<String>,
+    paused_until: u64,
+    /// Requests started (tests and the autotest log).
+    pub started: usize,
+}
+impl Default for Previews {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self { tx, rx, known: Default::default(), in_flight: Default::default(), paused_until: 0, started: 0 }
+    }
+}
+impl Previews {
+    /// The cached preview record of `code` (memory, else disk), if any.
+    pub fn record(&self, root: &Path, code: &str) -> Option<PreviewRecord> {
+        if let Some(r) = self.known.borrow().get(code) { return Some(r.clone()); }
+        let r = read_preview(&folder(root), code)?;
+        self.known.borrow_mut().insert(code.to_owned(), r.clone());
+        Some(r)
+    }
+    pub fn get(&self, root: &Path, code: &str) -> Option<Preview> {
+        self.record(root, code).and_then(|r| r.preview)
+    }
+    /// Starts requests for the first due codes of `wanted` (on screen first, then the lookahead).
+    pub fn schedule(&mut self, root: &Path, wanted: &[String], now: u64) {
+        // (Unit tests never go online.)
+        if cfg!(test) { return; }
+        self.schedule_with(root, wanted, now, |url, tag| rrbtd6_coop::codes::https_fetch(url, MAX_BLOB, tag, TIMEOUT));
+    }
+    pub fn schedule_with(&mut self, root: &Path, wanted: &[String], now: u64, fetch: impl Fn(&str, Option<&str>) -> Result<rrbtd6_coop::codes::Fetched, String> + Send + Clone + 'static) {
+        if now < self.paused_until { return; }
+        let dir = folder(root);
+        for code in wanted {
+            if self.in_flight.len() >= MAX_IN_FLIGHT { break; }
+            if self.in_flight.contains(code) || !valid_id(code) { continue; }
+            let due = self.record(root, code).is_none_or(|r| now.saturating_sub(r.fetched) >= REFETCH_SECS);
+            if !due { continue; }
+            self.in_flight.insert(code.clone());
+            self.started += 1;
+            let (tx, dir, code, fetch) = (self.tx.clone(), dir.clone(), code.clone(), fetch.clone());
+            std::thread::spawn(move || {
+                let r = fetch_preview(&dir, &code, now, fetch);
+                let _ = tx.send((code, r));
+            });
+        }
+    }
+    /// Finished requests; true when something new can be shown.
+    pub fn poll(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        while let Ok((code, r)) = self.rx.try_recv() {
+            self.in_flight.remove(&code);
+            match r {
+                Ok(rec) => { self.known.borrow_mut().insert(code, rec); changed = true; }
+                // Rate limited: no preview requests for a while. Other failures: the code is
+                // tried again only after REFETCH_SECS (kept in memory, not on disk).
+                Err(e) => {
+                    if e == "429" { self.paused_until = now + BACKOFF_SECS; }
+                    let mut k = self.known.borrow_mut();
+                    let old = k.get(&code).cloned().unwrap_or_default();
+                    k.insert(code, PreviewRecord { fetched: now, ..old });
+                }
+            }
+        }
+        changed
+    }
 }
 
 /// The list's header: "Indexed 1,234 of 5,678 BTD6 mods (updated 2026-12-02)".
@@ -489,7 +780,8 @@ impl ListingFetch {
         self.busy = true;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(rrbtd6_coop::codes::https_get(LISTING_URL, MAX_LISTING).and_then(|b| parse_listing(&b)));
+            let get = |url| rrbtd6_coop::codes::https_get(url, MAX_LISTING).and_then(|b| parse_listing(&b));
+            let _ = tx.send(get(LISTING_URL).or_else(|_| get(LISTING_FALLBACK_URL)));
         });
     }
     pub fn poll(&mut self) -> Option<Result<Listing, String>> {
@@ -522,6 +814,7 @@ mod tests {
         assert_eq!(ids(view(&l, "", Sort::Popular)), ["POPULAR", "PLAYEDA", "NEWESTM"]);
         assert_eq!(ids(view(&l, "", Sort::Played)), ["PLAYEDA", "POPULAR", "NEWESTM"]);
         assert_eq!(ids(view(&l, "", Sort::Newest)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
+        assert_eq!(ids(view(&l, "", Sort::Updated)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
         assert_eq!(ids(view(&l, "maker gameplay", Sort::Popular)), ["POPULAR"]);
         assert_eq!(ids(view(&l, "newestm", Sort::Popular)), ["NEWESTM"]);
         assert_eq!(summary(&l.mods[0]), "by Maker \u{2022} 5,000 plays \u{2022} 900 upvotes \u{2022} 2026-11-01");
@@ -548,6 +841,75 @@ mod tests {
     }
     fn ok(body: Vec<u8>, etag: &str) -> Result<Fetched, String> {
         Ok(Fetched { status: 200, etag: Some(etag.into()), body })
+    }
+
+    const RICH: &str = r#"{"modPackage":{"manifest":{"name":"Rich","version":4,"gameVersion":"58.0","description":"Line one\nLine two\u0007","tags":["Towers","Towers","Fun"],"openSource":true,
+        "icon":{"bg":"g-blue","layers":[{"kind":"Sprite","sprite":"Bloons[Red]"}]}},
+        "patches":[{"rootType":"GameModel","targets":[{"type":"BloonModel","selector":{"guid":"g1"},"operations":[{"op":"Set"},{"op":"Mul"}]},
+                                                     {"type":"BloonModel","selector":{"guid":"g1"},"operations":[{"op":"Set"}]},
+                                                     {"type":"BloonModel","selector":{"guid":"g2"},"operations":[{"op":"Set"}]}]},
+                   {"rootType":"RoundSetModel","rootId":"DefaultRoundSet","targets":[{"type":"RoundSetModel","operations":[{"op":"Add"}]}]},
+                   {"rootType":"TowerFamilyModel","rootId":"mod_1","targets":[{"type":"TowerModel","operations":[{"op":"Set"}]},{"type":"UpgradeModel","operations":[{"op":"Set"}]}]}],
+        "modifiers":[{"rootType":"GameModel","rules":[{"target":{"entityType":"Tower","filters":{"set":"Primary"}}},{"target":{"filters":{"set":"Primary"}}},
+                                                     {"target":{"entityType":"Bloon","filters":{"tags":["Moabs"]}}}]}]}}"#;
+
+    #[test]
+    fn packages_preview_their_manifest_and_what_they_change() {
+        let v: serde_json::Value = serde_json::from_str(RICH).unwrap();
+        let p = preview_of(&v["modPackage"]);
+        assert_eq!((p.description.as_str(), p.version.as_str(), p.game_version.as_str()), ("Line one\nLine two", "4", "58.0"));
+        assert_eq!(p.tags, ["Towers", "Fun"]);
+        assert_eq!(p.open_source, Some(true));
+        assert_eq!(p.changes, [("bloons".to_owned(), 3), ("rounds".to_owned(), 1), ("towers".to_owned(), 2), ("operations".to_owned(), 7), ("rules".to_owned(), 3)]);
+        assert_eq!(p.changes_line(), "Changes 3 bloons, 1 round set and 2 towers (7 edits, 3 rules).");
+        assert!(crate::mod_icon::Icon::parse(p.icon.as_ref().unwrap()).is_some());
+        assert_eq!(Preview::default().changes_line(), "");
+    }
+
+    #[test]
+    fn previews_load_lazily_two_at_a_time_and_are_not_refetched_within_20_minutes() {
+        let base = temp("previews");
+        let root = base.join("local_extracted");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = folder(&root);
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>)>::new()));
+        let fetcher = |calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>, status: u16| move |url: &str, tag: Option<&str>| {
+            calls.lock().unwrap().push((url.to_owned(), tag.map(str::to_owned)));
+            Ok(Fetched { status, etag: Some("W/\"1\"".into()), body: if status == 200 { blob(RICH) } else { vec![] } })
+        };
+        let codes: Vec<String> = ["AAAAAAA", "BBBBBBB", "CCCCCCC"].map(str::to_owned).to_vec();
+        let mut p = Previews::default();
+        let t0 = 10_000_000;
+        p.schedule_with(&root, &codes, t0, fetcher(calls.clone(), 200));
+        assert_eq!(p.in_flight.len(), MAX_IN_FLIGHT);
+        let wait = |p: &mut Previews| { for _ in 0..500 { p.poll(t0); if p.in_flight.is_empty() { return; } std::thread::sleep(Duration::from_millis(5)); } panic!("stuck") };
+        wait(&mut p);
+        assert_eq!(p.get(&root, "AAAAAAA").unwrap().version, "4");
+        assert!(read_preview(&dir, "BBBBBBB").is_some());
+        // The third goes next; the first two are not asked again within 20 minutes.
+        p.schedule_with(&root, &codes, t0 + 60, fetcher(calls.clone(), 200));
+        wait(&mut p);
+        assert_eq!(calls.lock().unwrap().len(), 3);
+        p.schedule_with(&root, &codes, t0 + REFETCH_SECS - 1, fetcher(calls.clone(), 200));
+        assert!(p.in_flight.is_empty());
+        // Later: a conditional GET; 304 keeps the preview. A fresh Previews reads the disk cache.
+        let mut q = Previews::default();
+        assert_eq!(q.get(&root, "CCCCCCC").unwrap().tags, ["Towers", "Fun"]);
+        q.schedule_with(&root, &codes[..1], t0 + REFETCH_SECS, fetcher(calls.clone(), 304));
+        wait(&mut q);
+        assert_eq!(calls.lock().unwrap()[3].1.as_deref(), Some("W/\"1\""));
+        assert_eq!(q.get(&root, "AAAAAAA").unwrap().version, "4");
+        // 404: shown as unavailable; 429 pauses all preview requests.
+        q.schedule_with(&root, &["MISSING".to_owned()], t0, fetcher(calls.clone(), 404));
+        wait(&mut q);
+        assert!(q.record(&root, "MISSING").unwrap().missing);
+        q.schedule_with(&root, &["LIMITED".to_owned()], t0, fetcher(calls.clone(), 429));
+        wait(&mut q);
+        let n = calls.lock().unwrap().len();
+        q.schedule_with(&root, &["OTHERMD".to_owned()], t0 + 10, fetcher(calls.clone(), 200));
+        assert_eq!(calls.lock().unwrap().len(), n);
+        assert!(q.in_flight.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

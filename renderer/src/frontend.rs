@@ -1518,6 +1518,8 @@ impl Hud {
                         let room=if fe.mods_room{fe.net.room.as_ref().map(|r|(r.mods.as_slice(),fe.net.host))}else{None};
                         browser.bind_room(&mut menu.node,room);
                         if fe.mods_room&&fe.net.error{browser.report_error(&mut menu.node,fe.net.status.clone());}
+                        // (The Mod Manager popup's OK and its dimmed background close it as Back does.)
+                        if browser.take_close(){back=true;}
                     }
                     if let Some(ids)=menu.mods.as_mut().and_then(|m|m.pending.take()){
                         if fe.mods_room{fe.net.select_mods(&fe.root,ids);}

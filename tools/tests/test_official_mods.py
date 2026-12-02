@@ -151,7 +151,10 @@ class FormatTests(unittest.TestCase):
         # A rule with no operation is skipped by the game too; a value rule imports.
         self.assertEqual(om.check(package([], modifiers=[{"rules": [{"enabled": True}, rule("Mul", "range", 2)]}])), [])
         self.assertTrue(om.check(package([{"op": "Set", "path": "cost", "value": 5}], guid="")))
-        self.assertTrue(om.check(package([{"op": "Set", "path": "display", "value": "abc"}])))
+        # Text / asset-reference values are checked against the field's type when applied; an Inc of
+        # one is refused up front.
+        self.assertEqual(om.check(package([{"op": "Set", "path": "display", "value": "abc"}])), [])
+        self.assertTrue(om.check(package([{"op": "Inc", "path": "display", "value": "abc"}])))
         # Disabled modifier bundles / rules change nothing.
         self.assertEqual(om.check(package([], modifiers=[{"enabled": False, "rules": [{}]}, {"rules": [{"enabled": False}]}])), [])
 
@@ -189,7 +192,7 @@ class ApplyTests(unittest.TestCase):
     def test_derived_fields(self):
         m = model_of()
         fields = {"TowerModel": {"cost", "range", "radius", "<RadiusSquared>k__BackingField", "tier", "isGlobalRange", "weapons", "_name"},
-                  "WeaponModel": {"rate", "speed", "_name"}, "ArcEmissionModel": {"angle", "_name"}}
+                  "WeaponModel": {"rate", "speed", "_name"}, "ArcEmissionModel": {"angle", "_name", "SliceSize", "Count"}}
         setters = {"WeaponModel": {"Rate"}}
         self.assertEqual(om.apply(package([{"op": "Set", "path": "radius", "value": 1.5}]), m, fields, None, setters), [])
         self.assertEqual(m.objs[10]["f"]["<RadiusSquared>k__BackingField"], 2.25)
@@ -205,15 +208,38 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(om.apply(package([{"op": "Mul", "path": "weapons.0.rate", "value": 0.5}]), m, fields, None, setters,
                                   chains=chains, info=info), [])
         self.assertEqual((m.objs[11]["f"]["rate"], m.objs[11]["f"]["rateFrames"]), (0.4749999940395355, 28))
-        # Any ArcEmissionModel write recomputes its slices (set_count).
-        m.objs[12]["f"].update({"Count": 3, "SliceSize": 45.0, "offsetStart": 45.0})
+        # Any ArcEmissionModel write recomputes its slices (set_count); the decoded data holds neither
+        # slice nor start (its "SliceSize" is the int Count the loader stores by reflection), so only
+        # the written field changes. Count (and the property count) write that key.
+        m.objs[12]["f"].update({"SliceSize": 3})
         self.assertEqual(om.apply(package([{"op": "Set", "path": "angle", "value": 120}], guid=G_EMIT), m, fields, None, setters,
                                   chains=chains, info=info), [])
-        self.assertEqual({k: m.objs[12]["f"][k] for k in ("angle", "Count", "SliceSize", "offsetStart")},
-                         {"angle": 120.0, "Count": 3, "SliceSize": 60.0, "offsetStart": 60.0})
+        self.assertEqual(om.apply(package([{"op": "Inc", "path": "count", "value": 1.0}], guid=G_EMIT), m, fields, None, setters,
+                                  chains=chains, info=info), [])
+        self.assertEqual(m.objs[12]["f"], {"_name": "", "angle": 120.0, "SliceSize": 4})
         # A field the decoded data only guessed the name of is never written.
         self.assertTrue(om.apply(package([{"op": "Set", "path": "angle", "value": 1}], guid=G_EMIT), m, fields, None, setters,
                                  chains=chains, info=info, stored={"ArcEmissionModel": {"_name"}}))
+
+    def test_manifest_text_is_what_the_client_accepts(self):
+        """renderer/src/modding.rs Manifest::parse: no control characters (BTD6 descriptions have
+        newlines), Name <= 80 / Version <= 32 / Description <= 1024 UTF-8 bytes, name and version not
+        blank. A RustTD6 Mod Editor package with description "x" once got "x\\n\\n<note>"."""
+        sets = [("/towers/DartMonkey/cost", 5)]
+        for manifest in ({"id": "feedface", "name": "Real test", "version": "1", "description": "x"},
+                         {"id": "a", "name": "\t\n", "version": "\x00", "description": "line one\r\nline\ttwo\x85"},
+                         {"id": "b", "name": "é" * 100, "version": "9" * 50, "description": "ü" * 2000},
+                         {"id": "c"}):
+            m = om.manifest_for({"manifest": manifest}, sets)
+            for key, limit in (("name", 80), ("version", 32), ("description", 1024)):
+                text = m[key]
+                self.assertTrue(text.strip(), key)
+                self.assertLessEqual(len(text.encode("utf-8")), limit, key)
+                self.assertFalse(any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text), (key, text))
+        m = om.manifest_for({"manifest": {"name": "Real test", "description": "x"}}, sets)
+        self.assertEqual(m["description"], "x Made with BTD6's Mod Editor; imported by RustTD6.")
+        m = om.manifest_for({"manifest": {"name": "\n", "version": "", "description": "a\n\nb"}}, sets)
+        self.assertEqual((m["name"], m["version"], m["description"][:4]), ("BTD6 mod", "1", "a b "))
 
     def test_diff_is_minimal(self):
         base = {"towers": {"A": {"cost": 1, "tiers": [1, 2]}, "B": {"cost": 2}}}
@@ -399,8 +425,12 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(m.objs[12]["f"]["cost"], 200.0)  # a patch wrote it: ProtectedFields
         self.assertEqual(m.objs[16]["f"]["<RadiusSquared>k__BackingField"], 144.0)
         self.assertIs(m.objs[17]["f"]["isGlobalRange"], True)
-        _, failed = self.run_rules([rule("Set", "display", "x", filters=dart)])
-        self.assertTrue(failed and "string field" in failed[0])
+        # A text field takes the last rule's raw value (CascadeValueWriter.WriteSet); a number there
+        # isn't converted.
+        m, failed = self.run_rules([rule("Set", "display", "x", filters=dart)])
+        self.assertEqual((failed, m.objs[11]["f"]["display"]), ([], "x"))
+        _, failed = self.run_rules([rule("Set", "display", 5, filters=dart)])
+        self.assertTrue(failed and "text field" in failed[0])
         _, failed = self.run_rules([rule("Set", "towerSet", 2, filters=dart)])
         self.assertTrue(failed and "TowerSet field" in failed[0])
         # Disabled rules and bundles do nothing.
@@ -410,8 +440,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(m.objs[11]["f"]["cost"], 200.0)
 
     def test_reasons(self):
-        self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [rule("Logic", "x", 1)]}]}),
-                         ["logic modifier rules aren't supported yet"])
+        self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [rule("Logic", "x", 1)]}]}), [])  # the Logic pass
         seg = rule("Mul", "rate", 2)
         seg["patch"]["operations"][0]["segments"] = [{"member": "behaviors"}]
         self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [seg]}]}), [])  # segments import now
@@ -1797,6 +1826,149 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(o[o[32]["f"]["emission"]["$ref"]]["f"]["_name"], arc["f"]["_name"])
         self.assertNotEqual(o[32]["f"]["emission"], {"$ref": 67})
         om.restore(undo)
+
+
+REAL_SHAPES = json.loads((ROOT / "tools/tests/data/btd6_real_mod_shapes.json").read_text(encoding="utf-8"))
+NK = "NinjaKiwi.Common.ResourceUtils."
+LOOK_TYPES = [
+    {"name": MD + "Model", "extends": "object", "props": [{"name": "childDependants", "type": LIST_MODEL},
+                                                          {"name": "_name", "type": "string"}]},
+    {"name": MD + "GameModel", "extends": MD + "Model", "props": [{"name": "towers", "type": MD + "Towers.TowerModel[]"}]},
+    {"name": MD + "Towers.TowerModel", "extends": MD + "Model",
+     "props": [{"name": "baseId", "type": "string"}, {"name": "tiers", "type": "int[]"}, {"name": "behaviors", "type": MD + "Model[]"},
+               {"name": "display", "type": NK + "PrefabReference"}, {"name": "portrait", "type": NK + "SpriteReference"},
+               {"name": "towerName", "type": "string"}, {"name": "range", "type": "float"},
+               {"name": "isGlobalRange", "type": "bool"}]},
+    {"name": MD + "Towers.AttackModel", "extends": MD + "Model",
+     "props": [{"name": "weapons", "type": MD + "Model[]"}, {"name": "range", "type": "float"}]},
+    {"name": MD + "Towers.Weapons.WeaponModel", "extends": MD + "Model",
+     "props": [{"name": "projectile", "type": MD + "Towers.Projectiles.ProjectileModel"}]},
+    {"name": MD + "Towers.Projectiles.ProjectileModel", "extends": MD + "Model", "props": [{"name": "behaviors", "type": MD + "Model[]"}]},
+    {"name": PB + "DamageModel", "extends": MD + "Model", "props": [{"name": "immuneBloonProperties", "type": "BloonProperties"}]},
+    {"name": "BloonProperties", "extends": "System.Enum", "props": []},
+]
+
+
+def look_world():
+    """Dart Monkey (11) and its 100 copy (12): towers, attacks (21, 22), weapons (31, 32), projectiles
+    (41, 42) and their DamageModels (51, 52); every 100 node links to its base one."""
+    objs, values, links = {1: {"i": 1, "type": "GameModel", "f": {"_name": "", "towers": {"$ref": 900}}}}, {}, {}
+    values[900] = {"_container": "array", "items": [11, 12]}
+    for t, tiers, rng in ((11, [0, 0, 0], 32.0), (12, [1, 0, 0], 40.0)):
+        a, w, p, d = t + 10, t + 20, t + 30, t + 40
+        values[800 + t], values[700 + t], values[600 + a] = tiers, {"_container": "array", "items": [a]}, {
+            "_container": "array", "items": [w]}
+        values[500 + p] = {"_container": "array", "items": [d]}
+        objs[t] = {"i": t, "type": "TowerModel", "f": {"_name": "DartMonkey", "baseId": "DartMonkey", "tiers": {"$ref": 800 + t},
+                                                       "behaviors": {"$ref": 700 + t}, "display": "c0", "portrait": "c1",
+                                                       "towerName": "", "range": rng, "isGlobalRange": False}}
+        objs[a] = {"i": a, "type": "AttackModel", "f": {"_name": "Attack", "weapons": {"$ref": 600 + a}, "range": rng}}
+        objs[w] = {"i": w, "type": "WeaponModel", "f": {"_name": "Weapon", "projectile": {"$ref": p}}}
+        objs[p] = {"i": p, "type": "ProjectileModel", "f": {"_name": "", "behaviors": {"$ref": 500 + p}}}
+        objs[d] = {"i": d, "type": "DamageModel", "f": {"_name": "", "immuneBloonProperties": 1}}
+        if t == 12:
+            links.update({i: i - 1 for i in (t, a, w, p, d)})
+    names = {o["type"] for o in objs.values()}
+    nodes = sorted(objs)
+    return om.Model(objs, values, names, [g(i) for i in nodes], [g(links[i]) if i in links else "" for i in nodes])
+
+
+class RealShapeTests(unittest.TestCase):
+    """Package shapes of real 58.0 Creator Hub mods (tools/tests/data/btd6_real_mod_shapes.json:
+    synthetic guids and values, the structure as the Content Browser serves them)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        for name, types in (("add", ADD_TYPES), ("look", LOOK_TYPES)):
+            p = Path(cls.tmp.name) / f"{name}.jsonl"
+            p.write_text("".join(json.dumps(t) + "\n" for t in types), encoding="utf-8")
+            _, _, chains = om.Model.model_type_names(str(p))
+            setattr(cls, name, (chains, om.Model.field_info(str(p)), om.Model.type_flags(str(p)), om.Model.enum_names(str(p))))
+        cls.saved, om._EXPORTED = om._EXPORTED, ADD_READS
+
+    @classmethod
+    def tearDownClass(cls):
+        om._EXPORTED = cls.saved
+        cls.tmp.cleanup()
+
+    def run_pkg(self, pkg, m, types):
+        chains, info, flags, enums = types
+        self.assertEqual(om.check(pkg), [])
+        undo = []
+        failed = om.apply_packages([pkg], m, undo=undo, chains=chains, info=info, flags=flags, enums=enums)
+        return failed, undo
+
+    def test_retyped_emission_keeps_its_guid_and_count_reaches_its_backing_field(self):
+        """Model.CopyIdentityFrom: the retyped node answers to the replaced node's guid (and link), so
+        the editor's later patches and rules that name it walk on into it. 'Count' is the field (the
+        decoded 'SliceSize'), 'count' the property set_count, both the same int."""
+        pkg = om.read_package(json.dumps(REAL_SHAPES["retype_count"]).encode())
+        m = add_world()
+        failed, undo = self.run_pkg(pkg, m, self.add)
+        self.assertEqual(failed, [])
+        # The rule names the base emission's guid: the 100 copy's emission (67) has no link to it in
+        # this world, so only the base one turns to 60 degrees (a miss there, as in the game).
+        for w, old, count, angle in ((31, 66, 5, 60.0), (32, 67, 8, 90.0)):
+            new = m.objs[w]["f"]["emission"]["$ref"]
+            f = m.objs[new]["f"]
+            self.assertNotEqual(new, old)
+            self.assertEqual((m.objs[new]["type"], f["SliceSize"], f["angle"]), ("ArcEmissionModel", count, angle))
+            self.assertEqual(m.guid_of[new], g(old))
+            self.assertNotIn("Count", f)
+        self.assertNotIn(m.objs[32]["f"]["emission"]["$ref"], m.link_of)
+        om.restore(undo)
+        self.assertEqual((m.objs, m.values, m.guid_of, m.link_of), (add_world().objs, add_world().values,
+                                                                   add_world().guid_of, add_world().link_of))
+        # SliceSize itself isn't serialized (set_count recomputes it): a write there changes nothing.
+        op = pkg["patches"][0]["targets"][0]["operations"][0]
+        op.update(path="SliceSize", value=9.0)
+        m = add_world()
+        failed, _ = self.run_pkg(pkg, m, self.add)
+        self.assertEqual((failed, m.objs[m.objs[31]["f"]["emission"]["$ref"]]["f"]["SliceSize"]), ([], 3))
+
+    def test_asset_references_enums_text_and_range_logic(self):
+        """ConvertValue: an asset reference from its guidRef (a string or an object's), an enum from a
+        whole number, text as is; RangeFromTowerLogic: an attack's range follows its tower's (the
+        patched one: the Logic pass runs after patches and values), 9999999 for a global range."""
+        pkg = om.read_package(json.dumps(REAL_SHAPES["values_and_logic"]).encode())
+        m = look_world()
+        failed, undo = self.run_pkg(pkg, m, self.look)
+        self.assertEqual(failed, [])
+        o = m.objs
+        self.assertEqual([o[t]["f"]["display"] for t in (11, 12)], ["a5" * 16] * 2)
+        self.assertEqual((o[11]["f"]["portrait"], o[12]["f"]["portrait"]), ("b6" * 16, "c1"))
+        self.assertEqual((o[11]["f"]["towerName"], o[11]["f"]["range"]), ("Sharp Monkey", 50.0))
+        self.assertEqual([o[d]["f"]["immuneBloonProperties"] for d in (51, 52)], [5, 5])
+        self.assertEqual([o[a]["f"]["range"] for a in (21, 22)], [50.0, 40.0])
+        om.restore(undo)
+        m = look_world()
+        m.objs[12]["f"]["isGlobalRange"] = True
+        self.assertEqual(self.run_pkg(pkg, m, self.look)[0], [])
+        self.assertEqual(m.objs[22]["f"]["range"], 9999999.0)
+        # Another logic id, or a node that isn't an attack: nothing is written.
+        for path, value, segs in (("range", {"logic": "range.fromHero"}, None), ("range", None, [])):
+            p = json.loads(json.dumps(pkg))
+            op = p["modifiers"][0]["rules"][2]["patch"]["operations"][0]
+            op["value"] = value or op["value"]
+            if segs is not None:
+                op["segments"] = segs
+            p["patches"] = []
+            m = look_world()
+            self.assertEqual(self.run_pkg(p, m, self.look)[0], [])
+            self.assertEqual((m.objs[21]["f"]["range"], m.objs[11]["f"]["range"]), (32.0, 32.0))
+        # Not ported: an enum by name, a number written to text, an asset reference with no guid.
+        for path, value in (("towerName", 5), ("portrait", {"$type": "x"})):
+            p = json.loads(json.dumps(pkg))
+            p["patches"][0]["targets"][0]["operations"] = [{"op": "Set", "path": path, "value": value}]
+            p["modifiers"] = []
+            failed, _ = self.run_pkg(p, look_world(), self.look)
+            self.assertTrue(failed, path)
+        p = json.loads(json.dumps(pkg))
+        p["modifiers"][0]["rules"] = [p["modifiers"][0]["rules"][1]]
+        p["modifiers"][0]["rules"][0]["patch"]["operations"][0]["value"] = "Lead"
+        p["patches"] = []
+        self.assertTrue(self.run_pkg(p, look_world(), self.look)[0])
 
 
 if __name__ == "__main__":

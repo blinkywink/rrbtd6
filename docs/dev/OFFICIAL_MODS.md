@@ -114,7 +114,7 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    Mod Editor, docs/dev/MOD_EDITOR.md), plain or DGDATA, unwrapping `modPackage`.
 2. `check` lists what it can't reproduce exactly; such a package is left out with its reasons in
    `mods/.btd6_official_import.json`. Supported now: patches doing Set / Inc / Mul on a number or
-   true/false field (anchor by shipped guid; a dotted path of members / array indices, or
+   true/false field, or Set of a text / enum / asset-reference field (anchor by shipped guid; a dotted path of members / array indices, or
    `segments` walked from the anchor, section "Patches with segments"), patch ops the game applies
    as nothing (Transform, Retype, Logic, unknown kinds, empty paths), **modifier rules of the Values
    pass** on GameModel-rooted bundles (Set / Inc / Mul, any entity kind and filter, written to a
@@ -123,9 +123,10 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    rules, section "Removing list elements"), **added nodes** (structural Add rules with any of
    58.0's 34 seeds or a recorded type, into a list or a single-node slot such as a weapon's
    emission; patch Adds of a recorded type and their follow-up ops: section "Adding nodes"),
-   **retyped nodes** (structural Retype rules: section "Retyping nodes"), and **several mods at
-   once** in the Mod Manager's order with the game's conflict skips (section "Several BTD6 mods at
-   once").
+   **retyped nodes** (structural Retype rules: section "Retyping nodes"), **logic rules** (section
+   "Logic rules"), **text, enum and asset-reference values** (section "Values that aren't numbers"),
+   and **several mods at once** in the Mod Manager's order with the game's conflict skips (section
+   "Several BTD6 mods at once").
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
    integer half-to-even / bool, NaN and infinity -> 0) and the game's derived-field refresh
    (section "Derived fields"). Fields the decoded data names only by a guess are refused (section
@@ -138,8 +139,8 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    `{"op":"set","path":...,"value":...}` edits. Shop cost / icon copies are dropped (content
    compilation re-syncs them). A diff touching roots `set` can't address, an empty diff, or more than
    64 KiB is reported instead.
-5. Output: `mods/btd6-<package id>/mod.json` (author "BTD6 Mod Editor", the package's name, version,
-   description) plus `.btd6_official.json` (source path, sha256, data key). The report
+5. Output: `mods/btd6-<package id>/mod.json` (compact JSON: the client reads at most 64 KiB,
+   `renderer/src/modding.rs`; author "BTD6 Mod Editor", the package's name, version, description) plus `.btd6_official.json` (source path, sha256, data key). The report
    (`mods/.btd6_official_import.json`) lists each import's changes as `[path, before, after]` of
    the compiled data (up to 200; kept for an unchanged source), which the Mod Editor's summary
    shows. Unchanged sources are
@@ -262,12 +263,12 @@ reassignment, emission refresh, RadiusSquared), and other kinds' last raw value 
 
 **What the import does with it** (`official_mods.py`, `RuleEngine`): exactly the above for the
 Values pass, on GameModel-rooted bundles, for rules whose primary op is Set / Inc / Mul (or another
-fold-neutral kind) writing a number or true/false field of the matched entity or of the node its
+fold-neutral kind) writing a number, true/false, text, enum or asset-reference field of the matched entity or of the node its
 `segments` reach, after the package's patches. Remove rules of the Structural pass are ported too
 (section "Removing list elements"), Add rules (section "Adding nodes") and Retype rules (section
-"Retyping nodes"). Refused (with the reason in the report): what "Adding nodes" lists, Logic rules,
-bundles rooted elsewhere, guids a mod made (`mod_...`), fields whose property setter isn't ported (below), fields that are neither numbers nor
-bools, fields the decoded data only guessed the name of, segment steps that select a list element by
+"Retyping nodes"). Refused (with the reason in the report): what "Adding nodes" lists,
+bundles rooted elsewhere, guids a mod made (`mod_...`), fields whose property setter isn't ported (below), fields of other kinds
+(FieldValueClassifier's Unsupported), fields the decoded data only guessed the name of, segment steps that select a list element by
 identity / position (only reached when a step has no matching guid and kept those selectors), and a
 field one bundle reaches through two spellings of an entity type. A package's own import has no
 conflict skips (what the game does with one package: `RunPhase` only passes skips on when 2+
@@ -351,9 +352,21 @@ lifespan, WeaponModel's rate). A type whose own reads all have no recognised sto
 reference written with a write barrier: AttackFilterModel's / ProjectileFilterModel's `filters`) is
 sure the same way when those reads and its own fields pair off one to one in order, types
 matching. Patches, rules, segment steps, list rewrites and derived writes on any other guessed name
-are refused / left alone. A node a seed builds may fill a guessed key only when the builder names
-which value the loader reads there (section "Adding nodes": RetargetOnContactModel, ArcEmissionModel,
-DisplayModel).
+are refused / left alone, except a guessed key that a property of another case names (TurnRate,
+Lifespan: the loader stored the value through that property, whose setter writes this field; a
+TrackTargetModel's `turnRate` window also holds `turnRatePerFrame`). A node a seed builds may fill a
+guessed key only when the builder names which value the loader reads there (section "Adding
+nodes": RetargetOnContactModel, ArcEmissionModel, DisplayModel).
+
+**Member names vs decoded keys** (`KEY_ALIASES`, `decoded_key`). ArcEmissionModel (field_offsets:
+angle 56, offsetStart 60, offset 64, two bools 68 / 69, SliceSize float 72, Count int 76;
+`Set_v_ArcEmissionModel_Fields` reads f32 56, f32 64, bool 68, bool 69, then one i32 stored by
+reflection): the reflected i32 can only be the int Count, which name_records named "SliceSize". So a
+patch or rule on the game member `Count` writes the decoded key "SliceSize" (an int); the real
+SliceSize and offsetStart aren't serialized (set_count derives them, and every write's
+DerivedFields refresh ends in set_count's recompute, so a write to SliceSize changes nothing).
+Real editor packages write both spellings: `Count` (the field, valueType Int32 or Single) and
+`count` (the property, section "Patches with segments").
 
 ## Patches with segments (from the 58.0 decompiles)
 
@@ -363,8 +376,19 @@ DisplayModel).
   null)`, the same walk as rules (section "Segments") without the index: a list element is taken
   only by its own guid (`GuidCandidates`), else by identity / position when the step kept them (the
   import refuses those), and a single node must be the recorded one (no `SharesRoot`). The leaf is
-  the op's `path` (`MappingRegistry` rename, then `MemberOf`: a field or a writable property; the
-  import writes fields, refuses properties) on the node the walk ends on. No segments: the dotted
+  the op's `path` on the node the walk ends on. `WriteLeaf` (SetLeaf / IncLeaf / MulLeaf) picks the
+  member with `FindPropertyForLeaf`: `Type.GetProperty(name, Instance | Public | NonPublic)`
+  (case-sensitive), else the `MapMemberName` name, else (a name starting lower case) the name with its
+  first letter upper case; a property found and writable takes the write (`old = GetValue`, the op's
+  delegate, `ConvertValue` to the property type, `PropertyInfo.SetValue`, `SyncChildDependants`,
+  `DerivedFields.Refresh(node, property name)`); a read-only one or none: `GetField(name)` (then the
+  mapped name) and the same with the field. The import writes fields, and the one property route
+  real packages use: ArcEmissionModel's `count` (`PROPERTY_LEAVES`: get_count is `mov eax,
+  [rcx+0x4c]`, set_count stores Count then recomputes the slices) writes Count; `sliceSize` changes
+  nothing (set_sliceSize, then the refresh's recompute). Other properties are refused. For a name
+  that is also a field spelled with a lower first letter (`rate` with a property `Rate`) the game
+  writes through the property; the import writes the field and runs the same setter's derived
+  write (DERIVED), which ends the same. No segments: the dotted
   path (`TryNavigateToLeaf`). A Set whose last step has a `whereIndex` and names the op's path
   replaces that list element (`TryLocateElement`; refused). Then `WriteField` as before.
 - Transform: located, then "This build applies no transform op" (success, nothing written).
@@ -734,8 +758,20 @@ rank), so a rule authored on an upgrade retypes after one authored on its base. 
    the old one's place). `RuleSkipReasons.AddRetyped` only explains later misses (`ApplyOp`,
    `JudgeMisses`).
 
+**The retyped node keeps the replaced node's identity.** `Model.CopyIdentityFrom(old)` copies
+`_nodeNumber` (+0x28), and `NodeGuids.GuidOf(node)` reads a node's guid by that number (0: none; up
+to 0xFFFFF the shipped table's row, `ShippedGuids.GuidAt`; above, the own table of guids mods
+made); `LinkOf` likewise. So the new node answers to the old node's guid and link: the editor
+records later edits of a retyped emission with the guid of the emission it replaced (the
+`Count` / `angle` ops of a real "double projectiles every upgrade" package), and an exact patch walk
+(`IsRecordedNode`: the node is the step's guid) walks on into it. `IdentifyChildren(new, cascade
+guid, link)` gives guids only to children without one (`<>c__DisplayClass75_0.<IdentifyChildren>b__0`
+returns when `GuidOf(child)` isn't empty), so the old emission's behaviours (the same array) keep
+theirs. The import (`take_identity`) gives the new record the old one's guid and link (and the
+anchor table entry).
+
 **The import** (`apply_order`, `retype_rule`, `_emission`, `_count_of` / `_angle_of` /
-`_behaviors_of`): exactly the above. Checked on the 58.0 decode: "Tack Shooter shoots randomly"
+`_behaviors_of`, `take_identity`): exactly the above. Checked on the 58.0 decode: "Tack Shooter shoots randomly"
 (emission.random on all Tack Shooters) -> each tier's random emission keeps its count and angle
 (8 x 360 on the base tower and the 100 / 200 tiers, the paragon's 2 x 180); emission.parallel on
 the Dart Monkeys -> 3-wide parallel darts on 62 tiers.
@@ -803,6 +839,79 @@ guids; patch Set cost 300) and mod B (the same rule with Set 7; patch Inc cost 5
 A's rule and A's patch op are skipped (pierce 7 on every Dart Monkey projectile copy the walk
 reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 300).
 
+## Logic rules (from the 58.0 decompiles)
+
+`ApplyInOrder` (4) runs the Logic pass when a rule is Logic (`InPhase(3)` = `IsLogic`: the primary
+op's kind 7). Per bundle (`ApplySteps`; a disabled bundle runs nothing), `PassSteps` takes the rules
+in `InApplyOrder` (disabled / turned-off rules skipped) and `CollectRule` only appends each Logic
+rule to the pass's list; `FinishPass` (after `InheritedGuidIndex.TakeChanges`,
+`CloseUnusedCollections` and the empty buckets) runs `ModifierApplier.ApplyLogic` on them in order:
+- `LogicRules.TryReadHeader(op)`: kind Logic; `Args` = the value as a JObject (or a string starting
+  "{" parsed as one); "logic" a JSON string (the id; empty: nothing), "v" a JSON integer
+  (`FilterParseUtil.TryReadInt`; else 1).
+- `LogicRules.TryGet(id)`: the registry (`LogicRules..cctor`, an array of one) holds
+  `RangeFromTowerLogic` (`get_Id` "range.fromTower"; `String.Equals` Ordinal). Another id: "Rule '..'
+  names logic '..' which this build does not have", nothing written.
+- `ModifierResolver.Resolve(rule, op)`: the Values pass's targets (entities by the filters, the
+  segments walked with the guid index, the path a field through `GetField`, classified).
+- Per target (`PassScope.MayChange`: no scope on a plain apply): `LogicContext(entity, node, field,
+  args, version)` -> `TryCompute` -> `WriteLogicResult`: a Numeric field gets
+  `NumericFieldWriter.TryToFloat(result)`, `ModifierPolicy.ClampToPolicy(field, v)` (no rule clamps;
+  AttackModel range >= 1), `NumericFieldWriter.Coerce`, `DerivedFields.Assign`; other kinds
+  `CoerceLeafValue` + Assign. `ProtectedFields` aren't consulted.
+
+`RangeFromTowerLogic.TryCompute(ctx)`: the node must be an AttackModel (IsInstanceOfType; else
+"range.fromTower reached a X, not an attack", nothing); an entity whose type is exactly TowerModel
+gives its `range` (+0x64), or 9999999f (.rdata 0x1843e8de8) when `isGlobalRange` (+0x69); any other
+entity the args' "recorded" when it is a JSON integer or float (`LogicContext.HasNumber` / `Number`);
+else "found no tower and has no recorded range", nothing. The editor writes it as
+`{"logic": "range.fromTower", "v": 1, "recorded": <range>}` on an attack's `range` with the attack's
+guid as the one segment ("attack range follows tower range"); 83 rules of the first 41 real
+packages are this one. The tower range is read when the Logic pass runs: after the package's
+patches and Values pass. The import (`apply_logic`, `RuleEngine.run_logic`): exactly the above.
+
+## Values that aren't numbers (from the 58.0 decompiles)
+
+`FieldValueClassifier.Classify(field type)`: Numeric 0 (`NumericFieldWriter.IsNumeric`), bool 1,
+enum 2, `NinjaKiwi.Common.ResourceUtils.IAssetReference` 3 (`PrefabReference`, `SpriteReference`,
+`AudioClipReference`, `TextAssetReference`, `TMP_FontAssetReference`: structs with a `guidRef`
+field and a `(string)` constructor), string 4, else Unsupported 5 (a fault). A rule's non-numeric
+bucket writes its last op's raw value through `CascadeValueWriter.WriteSet` ->
+`CoerceLeafValue` (= `ConvertValue`) -> `SetValue` -> the derived refresh; a patch Set converts the
+same way (`ConvertValue`): a JValue is unwrapped; a value already of the field's type (a string for a
+string) is kept; `TryBuildObject`: for an IAssetReference type the value's text (a string, or a
+JObject's `"guidRef"` through `JToken.ToString`; empty -> null) goes to the struct's constructor; an
+enum from a string is `Enum.Parse(type, s, ignoreCase)`, from a number `Convert.ChangeType` to the
+underlying type + `Enum.ToObject`; else `Convert.ChangeType` (invariant culture). The decoded data
+holds an asset reference as its guidRef text and an enum as its integer, so the import writes those
+(`value_class`, `convert_leaf`): text as is (or null), an asset reference's non-empty guid text
+(`{"guidRef": ..}` with or without `$type`, `{"AssetGUID": .., "guidRef": ..}`, or a bare string), an
+enum from a whole number in [0, 2^31) (the loader reads these enums as i32). Not ported (refused):
+Inc / Mul on them, an enum by name, numbers written to text, an empty guid.
+
+## Real packages (58.0 Content Browser, December 2026)
+
+The Community tab downloads a package by its share code (`static-api.nkstatic.com/appdocs/11/es/mods/<code>`:
+base64 of zlib of `{"modPackage": ...}`). The 41 most upvoted of the community list, run through the
+import against the 58.0 data: 3 imported before the fixes above, 14 after (Bigger Beacons, Dart
+Monkey Buff, the free dart monkey, lore accurate dart monkey, display / skin swaps, money and
+targeting mods...). The shapes they use: patch selectors with `key` / `equals` / `whereIndex` beside
+the guid, segment steps with `whereKey` / `whereEquals` / `whereIndex` / `dupCount` / `dupIndex`
+beside their guids (the guids resolve, so the identity fallbacks aren't reached), `valueType`
+labels ("Single", "Int32", "BloonProperties:Lead, White"), `parentAddOpId` on ops inside a node a
+rule added, `cascade` "AllDescendants" with `minTiers`, `exclude` guid lists. Left out, by frequency:
+- bundles rooted on a TowerFamilyModel (new towers; their patch sets have no guid) - 8;
+- patches rooted on a RoundSetModel (round editing: Set `bloon`, Add `groups` of a recorded
+  BloonGroupModel, Remove `rounds`): round sets aren't in the decoded GameModel - 6;
+- rule segments naming nodes an earlier Add rule made (`mod_<op id>-<entity guid>`, children
+  `<that>/weapons.0.projectile.behaviors.0`) - 5 (section "Not done yet");
+- Adds of plain values into lists (BloonModel `children` strings: `AddToList`'s ConvertValue) - 4;
+- more than 64 KiB of RustTD6 edits (the client's manifest cap) - 3 (ZFVDAXG "Double Projectiles
+  Every Upgrade" applies exactly but is 1,763 edits / 260 KB compact);
+- changes RustTD6 content `set` can't address (heroes, power_towers) - 2; ApplyModModel (Monkey
+  Knowledge links) not read by build_game_data.py - 1.
+Regression shapes: `tools/tests/data/btd6_real_mod_shapes.json` (synthetic guids and values).
+
 ## Not done yet (in order of value)
 
 1. **More of adding and retyping nodes** (section "Adding nodes"):
@@ -816,16 +925,29 @@ reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 
 2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
    `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
    select by identity / position (rules and patches), Set of a whole list element.
-3. Logic rules (`LogicRules`, `ApplyLogic`).
-4. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
-   `TowerLook`, icons); the mod icon (`ModIconModel` layers) in the Mods screen.
+3. Nodes a rule added, named by later rules (`mod_` guids). Read so far: `AddOn` gives the node
+   for entity E the guid of the recipe `"mod_" + op id + "-" + guid text of E`
+   (`ModGuidScope.CascadeNode`; empty without an op id or an entity guid) and links it to the
+   recipe of E's lineage parent when the rule matched that parent too (`CascadeStructural`:
+   `CascadeLineageRegistry.Get` -> `TowerCascadeLineage.GetParent`, the UpgradeTree family's parent
+   tiers by `UpgradeTree.GetParentTiers`: each non-zero path one lower, the largest `PrecedenceOf`;
+   `RulePass.Reaches`); `IdentifyChildren` names its children `recipe + "/" + path` (`EachPart`:
+   `Join(path, field)`, list elements `"{0}.{1}"`, a node once, fields of the type's child-node
+   field list in order) with links the same way; a seed that holds an existing node instead
+   (`MatchIn`) records the recipe for it (`RecordHeld`; `ModGuidScope.GuidOf(text)` =
+   `PlainName` (`NameRecipe` for "mod_" texts, else `ModelGuid.TryParse`, xor'd with the scope's
+   derive mask on mod roots) through `ThroughHeld`). Still to read: when the guid index takes the
+   new nodes (`InheritedGuidIndex.TakeChanges` in FinishPass vs `ForgetGuidIndexWhereNodesChanged`)
+   and the child-node field order.
+4. Round sets (RoundSetModel roots: their guids and decoded form).
+5. Bundles rooted on a TowerFamilyModel (new towers); `TowerLook` edits; the mod icon
+   (`ModIconModel` layers) in the Mods screen.
 
 ## Open questions
 
-- No real mod package has been seen yet (the user's PlayerCreations_ folder holds a challenge and an
-  odyssey only; the profile's `modManagerData.mods` is empty): the JSON shape comes from the types, and the guid text byte order (each half read as a
-  little-endian uint64) from `ShippedGuids.ReadGuid` / `ModelGuid.ToString`. One saved draft (any
-  small stat edit) would confirm both, and show whether the editor saves edits as patches or rules.
+- Real packages (section "Real packages") confirm the JSON shape and the guid text (their guids
+  resolve against `sim_guids.bytes`); the editor saves an edit both as patches (a tier's own value)
+  and as rules (a cascade to the upgrades).
 - Whether Mods/ContentData files are DGDATA or plain JSON (both are read).
 - Where the Epic build keeps Profile.Save (only Steam's userdata is searched; `BTD6_PROFILE` points
   at another one).

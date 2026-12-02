@@ -1060,6 +1060,10 @@ def main():
                                           # GalvanizedBehavior.Process / IsTargetInSeekAngleRange / UpdateRotation
                                           # (VERIFIED-DECOMP @0x180feefb0 / @0x180fee990 / @0x180fef420): the magnet.
                                           "magnet": [gf.get("radius", 0.0), gf.get("turnStrength", 0.0), gf.get("maxAngle", 0.0)],
+                                          # 58.0's emitCooldown (s): OnBloonDamaged (@0x181326900) emits only
+                                          # while the behaviour's countdown is 0, then sets it to
+                                          # (int)(emitCooldown x 60); Process (@0x181326d20) counts it down.
+                                          "cooldown": gf.get("emitCooldown", 0.0),
                                           "magnet_props": sum({"Lead": 1, "Black": 2, "White": 4, "Purple": 8, "Frozen": 16, "Immune": 32, "Glass": 64}.get(t, 0) for t in items(gf.get("magnetBloonProperties")))}
         # WindlashModel (Skywarden 3xx and 4xx / 5xx bolts; Windlash.Collide @0x180cf8360, the bloon's
         # WindlashBehavior @0x18103c220): duration, distances, windInterval, speedMultiplier,

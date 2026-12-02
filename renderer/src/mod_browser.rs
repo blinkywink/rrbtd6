@@ -23,14 +23,17 @@ const FOOTER_Y:f32=-1000.0;
 /// A pane's title strip, the gap between a pane's scroll view and its edges.
 const TITLE_H:f32=125.0;
 const SCROLL_INSET:f32=30.0;
-/// The list's search box over its four filter buttons.
+/// The list's search box over its three section tabs.
 const TOOLBAR_H:f32=245.0;
-/// Height taken from the bottom of the details list for the Enable All / Disable All buttons.
-const BULK_STRIP:f32=180.0;
-const BULK:[(&str,&str,f32);2]=[("EnableAll","Enable All",-1.0),("DisableAll","Disable All",1.0)];
 /// List rows and the details' blocks (the scroll views' widths less a margin).
 const ROW_W:f32=LIST_PANE.1-LIST_PANE.0-2.0*SCROLL_INSET-20.0;
 const ROW_H:f32=230.0;
+/// 58.0's Mod Manager sub-header blue (ModManagerUI.prefab: Panel/SubHeader).
+const MM_SUBHEADER:Color=Color::new(0.0702,0.3671,0.6302,1.0);
+/// The Mod Manager's own list order (`.mod_order.json` in the mods folder: card keys, top first).
+const ORDER_FILE:&str=".mod_order.json";
+/// The Content Browser's cards drawn at this scale, so a page's two rows fit without scrolling.
+const CB_SCALE:f32=0.9;
 const DW:f32=DETAILS_PANE.1-DETAILS_PANE.0-2.0*SCROLL_INSET-80.0;
 /// Canvas kept clear above the panel (the CommonPanel's back button) and at the other edges.
 const TOP_RESERVE:f32=290.0;
@@ -67,42 +70,107 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
     /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.
     switches:Vec<(String,bool)>,
     /// Made in RustTD6's Mod Editor: its package file (Edit Mod opens it there).
-    created:Option<PathBuf>}
+    created:Option<PathBuf>,
+    /// A BTD6-format mod (imported from a Mod Editor package: BTD6's saves, a community download
+    /// or RustTD6's own editor), listed under Mod Manager; the rest are RustTD6 mods.
+    btd6:bool,
+    /// Downloaded from the community list by this code (Remove deletes the download).
+    community:Option<String>,
+    /// A community download the import hasn't reached yet.
+    pending:bool,
+    /// Its Icon Studio icon (community downloads; mod_icon.rs draws it).
+    studio:Option<crate::mod_icon::Icon>}
+impl Card{
+    fn blank(key:String,name:String)->Self{
+        Card{key,id:None,name,version:String::new(),description:String::new(),error:None,rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,
+            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None}
+    }
+    /// Can't be switched on (and isn't): greyed with its reason.
+    fn blocked(&self)->bool{self.id.is_none()||self.error.is_some()}
+}
+/// The code of a community download, from the source path the import recorded.
+fn community_code(source:&Path)->Option<String>{
+    let parent=source.parent().and_then(Path::file_name)?;
+    if parent.to_string_lossy()!=crate::community_mods::FOLDER{return None;}
+    let stem=source.file_stem()?.to_string_lossy().into_owned();
+    (stem.len()==crate::community_mods::CODE_LEN).then_some(stem)
+}
+/// The package an imported mod came from (official_mods.py's `.btd6_official.json` marker).
+fn import_source(dir:&Path)->Option<PathBuf>{
+    let marker:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join(".btd6_official.json")).ok()?).ok()?;
+    Some(PathBuf::from(marker["source"].as_str()?))
+}
+/// An import's reason, said plainly (official_mods.py writes them for its own log).
+fn plain_reason(why:&str)->String{
+    let w=why.trim().trim_end_matches('.');
+    let lower=w.to_lowercase();
+    if lower.contains("crc")||lower.contains("decode")||lower.contains("corrupt"){return "Its package file is damaged. Remove it and add it again.".into();}
+    if lower.contains("newer")&&lower.contains("game"){return "It was made for a newer BTD6 than this install's data. Update BTD6, then run setup again.".into();}
+    if lower.contains("doesn't resolve")||lower.contains("no guid"){return format!("It changes something this BTD6 version's data doesn't have ({w}).");}
+    if lower.contains("supported"){return format!("It uses a Mod Editor feature RustTD6 can't reproduce exactly yet ({w}).");}
+    let mut s=w.to_owned();if let Some(c)=s.get_mut(..1){c.make_ascii_uppercase();}s.push('.');s
+}
 fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
     let mut found=HashSet::new();
-    let mut rows:Vec<_>=catalog.entries.iter().map(|e|match &e.manifest{
+    let downloads=crate::community_mods::list(root);
+    let studio=|code:&Option<String>|code.as_ref().and_then(|c|downloads.iter().find(|d|&d.code==c)).and_then(|d|d.icon.clone());
+    let mut rows:Vec<_>=catalog.entries.iter().map(|e|{
+        let source=mod_dir(root,&e.folder).and_then(|d|import_source(&d));
+        let community=source.as_deref().and_then(community_code);
+        match &e.manifest{
         Ok(m)=>{found.insert(m.id.clone());Card{key:m.id.clone(),id:Some(m.id.clone()),name:m.name.clone(),version:m.version.clone(),
             description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder,m.icon.as_deref()),
             author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
             switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
-            created:mod_dir(root,&e.folder).and_then(|d|crate::mod_package::source_of_import(&d))}},
-        Err(error)=>Card{key:format!("invalid:{}",e.folder),id:None,name:e.folder.clone(),version:String::new(),description:String::new(),
-            error:Some(error.clone()),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
-            author:String::new(),accent:None,gallery:Vec::new(),created:None},
-    }).collect();
+            created:source.clone().filter(|p|crate::mod_package::is_created_source(p)),btd6:source.is_some(),studio:studio(&community),community,pending:false}},
+        Err(error)=>{
+            // (An imported mod whose result doesn't load: the import's output, not the player's file.)
+            let error=if source.is_some(){format!("RustTD6 imported this mod but can't load the result ({error}). Press Reload Mods to import it again.")}else{error.clone()};
+            Card{error:Some(error),btd6:source.is_some(),studio:studio(&community),community,..Card::blank(format!("invalid:{}",e.folder),e.folder.clone())}
+        }
+    }}).collect();
     let mut missing:Vec<_>=enabled.difference(&found).cloned().collect();missing.sort();
-    for id in missing{rows.push(Card{key:format!("missing:{id}"),id:Some(id.clone()),name:id,version:String::new(),description:String::new(),
-        error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new(),
-        author:String::new(),accent:None,gallery:Vec::new(),created:None});}
-    // BTD6 Mod Editor mods the import couldn't convert yet: listed greyed out with the reason
+    for id in missing{rows.push(Card{id:Some(id.clone()),missing:true,btd6:id.starts_with("btd6-"),
+        error:Some("This mod is switched on but its files are missing or invalid. Restore them, or switch it off here.".into()),..Card::blank(format!("missing:{id}"),id)});}
+    // BTD6 Mod Editor mods the import couldn't convert yet: listed greyed out with the reasons
     // (one made in RustTD6's own editor can be opened there again).
     for s in crate::official_mods::skipped(&modding::directory(root)){
         let created=Some(PathBuf::from(&s.source)).filter(|p|crate::mod_package::is_created_source(p)&&p.is_file());
-        let made=if created.is_some(){"Made in RustTD6's Mod Editor; it can't apply yet"}else{"Made with BTD6's Mod Editor; RustTD6 can't import it yet"};
-        rows.push(Card{key:format!("btd6:{}",s.source),id:None,name:s.name,version:String::new(),description:String::new(),
-            error:Some(format!("{made}: {}.",s.why.join("; "))),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
-            author:"BTD6 Mod Editor".into(),accent:None,gallery:Vec::new(),created});
+        let community=community_code(Path::new(&s.source));
+        let head=if created.is_some(){"RustTD6 can't apply this mod yet. Edit Mod to change or remove what it can't apply:"}
+            else{"RustTD6 can't apply this mod yet; it stays here greyed out until it can:"};
+        let reasons:Vec<String>=s.why.iter().map(|w|format!("\u{2022} {}",plain_reason(w))).collect();
+        rows.push(Card{error:Some(format!("{head}\n{}",reasons.join("\n"))),author:"BTD6 Mod Editor".into(),created,btd6:true,studio:studio(&community),community,
+            ..Card::blank(format!("btd6:{}",s.source),s.name)});
+    }
+    // Community downloads the import hasn't reached yet.
+    for d in &downloads{
+        if rows.iter().any(|c|c.community.as_deref()==Some(d.code.as_str())){continue;}
+        if !matches!(crate::community_mods::import_state(root,&d.code),crate::community_mods::Import::Pending){continue;}
+        rows.push(Card{description:d.description.clone(),version:d.version.clone(),btd6:true,pending:true,community:Some(d.code.clone()),studio:d.icon.clone(),
+            ..Card::blank(format!("pending:{}",d.code),d.name.clone())});
     }
     rows
 }
-#[derive(Clone,Copy,PartialEq,Eq)]
-enum ModFilter{All,Enabled,Disabled,Online,Community}
+/// Ranks rows by the saved order (unlisted ones after, as found).
+fn apply_order(rows:&mut [Card],order:&[String]){
+    let rank=|c:&Card|order.iter().position(|k|*k==c.key).unwrap_or(usize::MAX);
+    rows.sort_by_key(|c|rank(c));
+}
+fn read_order(root:&Path)->Vec<String>{
+    std::fs::read(modding::directory(root).join(ORDER_FILE)).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+/// The Mods page's sections (its list's tabs): 58.0's Mod Manager (BTD6-format mods), its Content
+/// Browser's mods (the community list and add by code), and RustTD6's own mods (with the online
+/// catalogue).
+#[derive(Clone,Copy,PartialEq,Eq,Debug)]
+enum ModFilter{Manager,Browse,RustTD6}
 /// BTD6's Enter Code icon (ui/menu_icons), registered under this name by warm_icons.
 const CODE_SPRITE:&str="mod-browser/EnterCodeIcon";
-/// The list's tabs: node name, label, icon, filter.
-const TABS:[(&str,&str,&str,ModFilter);5]=[("All","All",MODS_BUTTON_SPRITE,ModFilter::All),("Enabled","Enabled","TickGreenIcon",ModFilter::Enabled),
-    ("Disabled","Disabled","CloseIcon",ModFilter::Disabled),("Online","Online","ShareAndroidIcon",ModFilter::Online),("Community","Community",CODE_SPRITE,ModFilter::Community)];
-/// The Online tab (mod_catalog.rs) and the gallery's place.
+/// The list's tabs: node name, label, icon, section.
+const TABS:[(&str,&str,&str,ModFilter);3]=[("Manager","Mod Manager",MODS_BUTTON_SPRITE,ModFilter::Manager),
+    ("Browse","Browse Mods","SearchIcon",ModFilter::Browse),("RustTD6","RustTD6 Mods","ShareAndroidIcon",ModFilter::RustTD6)];
+/// The online catalogue (mod_catalog.rs) and the gallery's place.
 #[derive(Default)]
 struct Extra{
     /// The gallery image shown (both tabs).
@@ -110,8 +178,18 @@ struct Extra{
     /// The catalogue: None until fetched (or while fetching), else its index or why not.
     index:Option<Result<crate::mod_catalog::Index,String>>,fetching:bool,
     worker:Option<crate::mod_catalog::Worker>,
-    /// The listed mod shown.
-    online_focus:usize,
+    /// The listed mod shown, and whether the RustTD6 section shows it (else an installed mod).
+    online_focus:usize,online_picked:bool,
+    /// The saved list order (card keys, top first) and when the import status was last painted.
+    order:Vec<String>,status_tick:Option<std::time::Instant>,
+    /// 58.0's Mod Manager popup (ModManagerUI.prefab, grafted as `{BASE}/ModManager`): its row
+    /// (SubscribedModItem), whether it is the view shown (else RustTD6's full Mods screen), the
+    /// list parts' own layout in either view, and OK / the dimmed background was pressed.
+    mm_row:Option<Node>,popup:bool,views:Vec<(String,[crate::uitree::Rt;2],[Option<crate::uitree::Layout>;2],[[i64;2];2])>,close:bool,
+    /// 58.0's Content Browser (ContentBrowserUI, grafted as `{BASE}/ContentBrowser`) on its Mods
+    /// tab: its mod card (ContentBrowserModPanel), whether it shows, its page, the Library tab
+    /// (the mods added here) and its search field's text and focus.
+    cb_card:Option<Node>,cb:bool,cb_page:usize,cb_library:bool,cb_query:String,cb_focus:bool,
     /// Catalogue images: asked for, and ready as sprites (and those to register).
     art_asked:HashSet<String>,art_ready:HashSet<String>,art_new:Vec<(String,PathBuf)>,
     /// The mod being installed.
@@ -119,11 +197,16 @@ struct Extra{
     /// The Community tab (community_mods.rs): the Add job, the code field, the listed download
     /// shown, and the import runs already reflected in the list.
     community:crate::community_mods::Worker,
-    code:String,code_focus:bool,code_select_all:bool,community_focus:usize,imports_seen:u64,
+    code:String,code_focus:bool,code_select_all:bool,imports_seen:u64,
     /// The browsable list (community.json from the catalogue repo; community_mods.rs): None until
     /// fetched, its order, how many rows show, and the listed mod shown (by code) when one is picked.
     listing:Option<Result<crate::community_mods::Listing,String>>,listing_fetch:crate::community_mods::ListingFetch,
     listing_sort:crate::community_mods::Sort,listing_limit:usize,listing_pick:Option<String>,
+    /// Listed mods' packages (description, changes, icon), fetched as their rows come into view,
+    /// and their Icon Studio icons composed from the player's own art (mod_icon.rs): the icon
+    /// keys asked for, those registered as sprites, and those waiting to be.
+    previews:crate::community_mods::Previews,painter:crate::mod_icon::Painter,
+    icons_ready:HashSet<String>,icons_new:Vec<(String,PathBuf)>,icons_repaint:bool,preview_tick:Option<std::time::Instant>,
     /// Create Mod / Edit Mod asked for RustTD6's Mod Editor: a mod made there (Some(file)) or a new one (None).
     editor:Option<Option<PathBuf>>,
 }
@@ -206,16 +289,15 @@ fn native_theme(node:&mut Node){
     if let Some(bg)=node.find_mut(&format!("{BASE}/JukeboxBg")){place(bg,centre,centre,Vec2::ZERO,PANEL);}
     if let Some(header)=node.find_mut(&format!("{BASE}/TopInfo")){header.rt.pos=vec2(0.0,HEADER_Y);}
     // The title starts just right of the Mods icon.
-    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=230.0;title.rt.size.x=650.0;if let Some(t)=&mut title.txt{t.h=1;}}
+    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=230.0;title.rt.size.x=650.0;if let Some(t)=&mut title.txt{t.h=1;t.auto=true;t.min=48.0;t.max=t.size.max(48.0);t.wrap=false;}}
     let top=vec2(0.5,1.0);
     for (path,(x0,x1),list) in [("AvailableTracks",LIST_PANE,true),("Playlist",DETAILS_PANE,false)]{
         let w=x1-x0;
         if let Some(pane)=node.find_mut(&format!("{BASE}/{path}")){place(pane,centre,centre,vec2((x0+x1)*0.5,PANES_TOP-PANE_H*0.5),vec2(w,PANE_H));}
         if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Title")){place(n,top,centre,vec2(0.0,-TITLE_H*0.5),vec2(w-80.0,110.0));}
         if let Some(n)=node.find_mut(&format!("{BASE}/{path}/InnerBg")){place(n,top,top,vec2(0.0,-TITLE_H),vec2(w,PANE_H-TITLE_H));}
-        // The list's scroll view starts under its toolbar; the details' ends over the
-        // Enable All / Disable All strip.
-        let (from,to)=if list{(TITLE_H+20.0+TOOLBAR_H+20.0,25.0)}else{(TITLE_H+20.0,BULK_STRIP)};
+        // The list's scroll view starts under its toolbar.
+        let (from,to)=if list{(TITLE_H+20.0+TOOLBAR_H+20.0,25.0)}else{(TITLE_H+20.0,25.0)};
         if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Scroll")){place(n,top,top,vec2(0.0,-from),vec2(w-2.0*SCROLL_INSET,PANE_H-from-to));}
         if let Some(n)=node.find_mut(&format!("{BASE}/{path}/Scroll/Container/Content")){n.rt.size.x=w-2.0*SCROLL_INSET;}
     }
@@ -233,11 +315,13 @@ fn native_theme(node:&mut Node){
         if let Some(mut b)=side.children.iter().find(|c|c.name=="RemoveAllBtn").cloned(){
             b.name="CreateModBtn".into();b.rt.pos.x-=700.0;
             if let Some(inner)=b.find_mut("RemoveAllBtn"){inner.name="CreateModBtn".into();}
+            text_all(&mut b,"Create Mod");
             side.children.retain(|c|c.name!="CreateModBtn");side.children.push(b);
         }
     }
     if let Some(footer)=node.find_mut(FOOTER){place(footer,centre,centre,vec2(0.0,FOOTER_Y),vec2(PANEL.x-100.0,120.0));}
     if let Some(base)=node.find_mut(BASE){
+        base.children.retain(|c|c.name!="ModsIcon");
         let mut icon=panel("ModsIcon",vec2(220.0,220.0),WHITE);
         if let Some(img)=&mut icon.img{img.sprite=Some(MODS_BUTTON_SPRITE.into());img.preserve=true;}
         place(&mut icon,centre,centre,vec2(-185.0,HEADER_Y+10.0),vec2(150.0,150.0));base.children.push(icon);
@@ -253,40 +337,61 @@ impl Browser {
         let mut button=node.find(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn"))?.clone();native_button(&mut button);
         let body=template.find("TrackName")?.clone();let title=node.find(&format!("{BASE}/AvailableTracks/Title"))?.clone();
         for path in ["BlockClicks","JewelBar","Playlist/EditTrack","AvailableTracks/FoundNothingTxt","Playlist/FoundNothingTxt"]{node.set_active(&format!("{BASE}/{path}"),false);}
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"MODS");
-        node.set_text(&format!("{BASE}/AvailableTracks/Title"),"INSTALLED");
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
         node.set_text(&format!("{BASE}/Playlist/Title"),"DETAILS");
         for (path,text) in [("AvailableTracks/AddAllBtn/AddAllBtn","Open Mods Folder"),("Playlist/RemoveAllBtn/RemoveAllBtn","Reload Mods")]{
             if let Some(b)=node.find_mut(&format!("{BASE}/{path}")){text_all(b,text);native_button(b);b.rt.size.x=600.0;
                 if let Some(t)=b.find_mut("Text"){t.rt.size.x=550.0;}}
         }
         native_theme(node);
-        // Enable All / Disable All, side by side in the strip under the details list.
-        if let Some(side)=node.find_mut(&format!("{BASE}/Playlist")){
-            side.children.retain(|c|!BULK.iter().any(|(name,_,_)|c.name==*name));
-            let quarter=(DETAILS_PANE.1-DETAILS_PANE.0-2.0*SCROLL_INSET)*0.25;
-            for (name,text,side_x) in BULK{
-                let mut b=button.clone();b.name=name.into();b.active=true;text_all(&mut b,text);native_button(&mut b);
-                place(&mut b,vec2(0.5,0.0),vec2(0.5,0.5),vec2(side_x*quarter,BULK_STRIP*0.5),vec2(760.0,140.0));
-                if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(700.0,115.0);if let Some(t)=&mut t.txt{t.auto=true;t.min=36.0;t.max=56.0;}}
-                side.children.push(b);
-            }
-        }
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),
             carousel:crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")),design:Vec::new()};
         browser.extra.imports_seen=crate::official_mods::finished();
-        // Autotest: RRBTD6_MODS_TAB=community opens the Community tab, RRBTD6_MODS_CODE=<text>
-        // types into its code field (no request is sent).
+        browser.extra.order=read_order(root);
+        // The Mods page opens on 58.0's Mod Manager popup (its prefab, when setup exported it).
+        let popup=browser.graft_manager(node);
+        browser.graft_browser(node);
+        browser.set_view(node,popup);
+        // Autotest: RRBTD6_MODS_TAB=browse (or community) / rusttd6 / manager opens that section
+        // of RustTD6's screen, RRBTD6_MODS_CODE=<text> types into the code field (no request is sent).
         if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
-            if std::env::var("RRBTD6_MODS_TAB").is_ok_and(|t|t.eq_ignore_ascii_case("community")){browser.filter=ModFilter::Community;}
+            if std::env::var_os("RRBTD6_MODS_TAB").is_some(){browser.set_view(node,false);}
+            match std::env::var("RRBTD6_MODS_TAB").unwrap_or_default().to_ascii_lowercase().as_str(){
+                "community"|"browse"=>browser.filter=ModFilter::Browse,
+                "rusttd6"|"online"=>{browser.filter=ModFilter::RustTD6;browser.fetch_index();}
+                // (The game's Content Browser; RRBTD6_COMMUNITY_LISTING lists a file instead.)
+                "content"=>{
+                    if let Some(f)=std::env::var_os("RRBTD6_COMMUNITY_LISTING"){browser.extra.listing=Some(std::fs::read(f).map_err(|e|e.to_string()).and_then(|b|crate::community_mods::parse_listing(&b)));}
+                    browser.show_browser(node);
+                }
+                _=>{}
+            }
             if let Ok(code)=std::env::var("RRBTD6_MODS_CODE"){browser.extra.code=code;browser.extra.code_focus=true;}
+            // RRBTD6_MODS_PICK=<code> shows that listed mod's page once the list arrives.
+            if let Ok(code)=std::env::var("RRBTD6_MODS_PICK"){browser.extra.listing_pick=Some(code);}
+            // RRBTD6_COMMUNITY_LISTING=<community.json> lists that file instead of downloading it.
+            if browser.filter==ModFilter::Browse{
+                match std::env::var_os("RRBTD6_COMMUNITY_LISTING"){
+                    Some(f)=>browser.extra.listing=Some(std::fs::read(f).map_err(|e|e.to_string()).and_then(|b|crate::community_mods::parse_listing(&b))),
+                    None=>browser.extra.listing_fetch.fetch(),
+                }
+            }
             // RRBTD6_MOD_EDITOR=<screen> opens the Mod Editor on a new mod (mod_editor.rs).
             if std::env::var_os("RRBTD6_MOD_EDITOR").is_some(){browser.extra.editor=Some(None);}
         }
         // (A 16:9 window's canvas until the first frame says otherwise.)
         browser.fit(node,vec2(4622.0,2600.0));
-        browser.rebuild(node);Some(browser)
+        browser.rebuild(node);
+        // Autotest: RRBTD6_MODS_BLOCKED shows the first greyed mod's blocked-reason popup.
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_BLOCKED").is_some(){
+            if let Some(card)=browser.rows.iter().find(|c|c.btd6&&c.blocked()&&!c.pending){
+                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Banner/Title"),&card.name);
+                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Body"),card.error.as_deref().unwrap_or(""));
+                node.set_active(&format!("{BASE}/BlockedPopup"),true);
+            }
+        }
+        Some(browser)
     }
     /// Scales the screen's design to the canvas (canvas units): each centred part of the screen
     /// by the same factor about the canvas centre, the panel's top kept under the back button.
@@ -301,11 +406,12 @@ impl Browser {
         }
     }
     pub fn reopen(&mut self,node:&mut Node){
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"MODS");
-        node.set_text(&format!("{BASE}/AvailableTracks/Title"),"INSTALLED");
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),true);node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),true);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),true);
         self.catalog=Catalog::scan(&modding::directory(&self.root));self.selected=modding::enabled(&self.root);self.overrides=modding::overrides(&self.root);
+        self.extra.order=read_order(&self.root);
+        self.room=None;self.set_view(node,true);
         self.edit=None;self.search_focus=false;self.reset_list=true;self.room=None;self.notice=None;self.icons_dirty=true;self.rebuild(node);
     }
     pub fn bind_room(&mut self,node:&mut Node,room:Option<(&[rrbtd6_coop::ModPackage],bool)>){
@@ -324,12 +430,351 @@ impl Browser {
         self.edit=None;self.room=Some(signature);self.overrides=Overrides::new();
         self.catalog=if host{Catalog::scan(&modding::directory(&self.root))}else{Catalog{entries:packages.iter().map(|p|crate::modding::Entry{
             folder:p.id.clone(),manifest:crate::modding::Manifest::parse(p.manifest.as_bytes())}).collect()}};
+        // (The room's mods: Mod Manager and RustTD6 Mods only, no browsing.)
+        if self.filter==ModFilter::Browse{self.filter=ModFilter::Manager;}
+        // (A room's mods: RustTD6's screen, which shows them read-only to a guest.)
+        if self.extra.popup{self.set_view(node,false);}
         self.selected=packages.iter().map(|p|p.id.clone()).collect();self.notice=None;self.icons_dirty=true;self.rebuild(node);
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"MODS");
-        node.set_text(&format!("{BASE}/AvailableTracks/Title"),if host{"AVAILABLE MODS"}else{"HOST'S MODS"});
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),host);
         node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),host);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),false);
+    }
+    /// OK or the dimmed background of the Mod Manager popup was pressed: close the page as Back does.
+    pub fn take_close(&mut self)->bool{std::mem::take(&mut self.extra.close)}
+    /// Grafts 58.0's Mod Manager popup (ModManagerUI.prefab) into the page as `{BASE}/ModManager`,
+    /// its own list emptied (rows are SubscribedModItem clones in the page's scroll view, which
+    /// takes the list's place while the popup shows). False when setup didn't export it.
+    fn graft_manager(&mut self,node:&mut Node)->bool{
+        let Some(mut mm)=Node::load(&self.root.join("ui/prefabs/ModManagerUI.json")) else{return false};
+        let row=mm.find("Panel/List/Mask/Sorter/SubscribedModItem").cloned();
+        let Some(row)=row else{return false};
+        // (List/Mask/Sorter: its rect and layout are the scroll content's in the popup view.)
+        let parts:Vec<(&str,&str)>=vec![("AvailableTracks","Panel"),("AvailableTracks/Scroll","Panel/List"),
+            ("AvailableTracks/Scroll/Container","Panel/List/Mask"),("AvailableTracks/Scroll/Container/Content","Panel/List/Mask/Sorter")];
+        let mut views=Vec::new();
+        for (ours,theirs) in parts{
+            let (Some(a),Some(b))=(node.find(&format!("{BASE}/{ours}")),mm.find(theirs)) else{return false};
+            views.push((ours.to_owned(),[a.rt,b.rt],[a.layout.clone(),b.layout.clone()],[a.fit,b.fit]));
+        }
+        if let Some(s)=mm.find_mut("Panel/List/Mask/Sorter"){s.children.clear();}
+        // ("All Mods" on one line, as the game shows it; this font's glyphs run a little wider.)
+        if let Some(t)=mm.find_mut("Panel/AllModsToggle/Anim/TxtOn").and_then(|n|n.txt.as_mut()){t.wrap=false;t.min=36.0;}
+        mm.name="ModManager".into();mm.active=false;
+        let Some(base)=node.find_mut(BASE) else{return false};
+        base.children.retain(|c|c.name!="ModManager");
+        // (Under the scroll view, so the rows draw over the list's blue.)
+        let at=base.children.iter().position(|c|c.name=="AvailableTracks").unwrap_or(base.children.len());
+        base.children.insert(at,mm);
+        // RustTD6's own mods are a separate screen: a button beside OK opens it.
+        if let Some(buttons)=node.find_mut(&format!("{BASE}/ModManager/Panel/Buttons")){
+            if let Some(mut b)=buttons.children.iter().find(|c|c.name=="OkButton").cloned(){
+                b.name="RustTD6Button".into();
+                if let Some(img)=&mut b.img{img.sprite=Some("BlueBtnLong".into());}
+                if let Some(t)=b.find_mut("ConfirmText").and_then(|n|n.txt.as_mut()){t.text="RustTD6 Mods".into();t.auto=true;t.min=40.0;}
+                buttons.children.insert(0,b);
+            }
+        }
+        self.extra.mm_row=Some(row);self.extra.views=views;
+        // The play-blocked notice pip's popup (ModItemView.ShowPlayBlockReason): the game's
+        // CommonPopup with OK, over the Mod Manager.
+        if let Some(mut p)=Node::load(&self.root.join("ui/prefabs/CommonPopup.json")){
+            p.hide_named(&["Jewel","CashInfo","UserId","GameVersion","Cross","Tick","Spinner"]);
+            p.set_active("AnimatedObject/Layout/Buttons/CancelButton",false);
+            p.set_text("AnimatedObject/Layout/Buttons/ConfirmButton/ConfirmText","OK");
+            if let Some(a)=p.find_mut("AnimatedObject"){a.rt.scale=Vec2::ONE;}
+            let mut dim=panel("Dim",Vec2::ZERO,Color::new(0.0,0.0,0.0,0.45));
+            dim.rt.amin=Vec2::ZERO;dim.rt.amax=Vec2::ONE;if let Some(img)=&mut dim.img{img.sprite=Some("SmallSquareWhite".into());}
+            p.children.insert(0,dim);
+            p.name="BlockedPopup".into();p.active=false;p.rt.amin=Vec2::ZERO;p.rt.amax=Vec2::ONE;p.rt.size=Vec2::ZERO;p.rt.pos=Vec2::ZERO;
+            if let Some(base)=node.find_mut(BASE){base.children.retain(|c|c.name!="BlockedPopup");base.children.push(p);}
+        }
+        true
+    }
+    /// Shows the Mod Manager popup (`popup`) or RustTD6's full Mods screen.
+    fn set_view(&mut self,node:&mut Node,popup:bool){
+        let popup=popup&&self.extra.mm_row.is_some()&&self.room.is_none();
+        self.extra.popup=popup;
+        if std::mem::take(&mut self.extra.cb){
+            node.set_active(&format!("{BASE}/ContentBrowser"),false);node.set_active(&format!("{BASE}/AvailableTracks"),true);
+            if self.extra.mm_row.is_none(){for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon"]{node.set_active(&format!("{BASE}/{part}"),true);}}
+        }
+        if popup{self.filter=ModFilter::Manager;self.search_focus=false;self.extra.code_focus=false;}
+        if self.extra.mm_row.is_none(){return;}
+        let k=usize::from(popup);
+        for (path,rt,layout,fit) in &self.extra.views{
+            if let Some(n)=node.find_mut(&format!("{BASE}/{path}")){n.rt=rt[k];n.layout=layout[k].clone();n.fit=fit[k];}
+        }
+        node.set_active(&format!("{BASE}/ModManager"),popup);
+        for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon"]{node.set_active(&format!("{BASE}/{part}"),!popup);}
+        for part in ["Title","InnerBg","BrowserTools","AddAllBtn"]{node.set_active(&format!("{BASE}/AvailableTracks/{part}"),!popup);}
+        if !popup{self.design.retain(|(n,_)|n!="AvailableTracks");}
+        self.reset_list=true;
+    }
+    /// The Mod Manager's rows (BTD6-format mods, in the list's order): SubscribedModItem clones.
+    fn refresh_popup(&mut self,node:&mut Node){
+        let Some(template)=self.extra.mm_row.clone() else{return};
+        let mut list=Vec::new();
+        if let Some((text,bad,spin))=self.import_status(){
+            let mut s=self.status_row(&text,bad,spin);
+            let w=template.rt.size.x;s.rt.size.x=w;s.le_pref.x=w;
+            if let Some(t)=s.find_mut("Text"){t.rt.size.x=w-200.0;}
+            list.push(s);
+        }
+        let ids:Vec<usize>=self.rows.iter().enumerate().filter(|(_,c)|c.btd6).map(|(i,_)|i).collect();
+        for (k,&i) in ids.iter().enumerate(){
+            let card=&self.rows[i];
+            let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
+            let mut row=template.clone();row.name=format!("Mod{i}");row.active=true;
+            let b="Button";
+            row.set_text(&format!("{b}/Content/ModNameTxt"),&card.name);
+            let icon=if card.studio.is_some(){self.icon_sprite(card.studio.as_ref())}else{card_sprite(card)};
+            // (The spinner while an Icon Studio icon is still being drawn, as the game's while it loads.)
+            let loading=card.studio.is_some()&&icon==MODS_BUTTON_SPRITE;
+            row.set_sprite(&format!("{b}/Content/ImageGroup/Mask/Img"),Some(if loading{"ModLoadingImage"}else{icon.as_str()}));
+            if let Some(img)=row.find_mut(&format!("{b}/Content/ImageGroup/Mask/Img")).and_then(|n|n.img.as_mut()){img.preserve=true;}
+            row.set_active(&format!("{b}/Content/ImageGroup/Mask/LoadingSpinner"),loading||card.pending);
+            if let Some(n)=row.find_mut(&format!("{b}/Content/ImageGroup/Mask/LoadingSpinner")){n.spin_rate=-270.0;}
+            // (No likes offline; the notice pip is the game's play-blocked button: why it can't apply.)
+            row.set_active(&format!("{b}/Content/FavouriteIcon"),false);
+            row.set_active(&format!("{b}/Content/NotificationPip"),card.blocked()&&!card.pending);
+            row.set_active(&format!("{b}/EditMod"),card.created.is_some());
+            row.set_active(&format!("{b}/ActionButtons/ExpandBtn"),false);
+            row.set_active(&format!("{b}/ActionButtons/UpdateMod"),false);
+            row.set_active(&format!("{b}/ActionButtons/CosmeticSlot"),false);
+            row.set_active(&format!("{b}/SelectedBg"),false);
+            row.set_active("AllAssets",false);
+            let usable=card.id.is_some()&&(card.error.is_none()||on);
+            row.set_active(&format!("{b}/ActionButtons/ModEnabledToggle/InsertImage/Tick"),on);
+            if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle")){if !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}}
+            for (name,allowed) in [("MoveUpButton",k>0),("MoveDownButton",k+1<ids.len())]{
+                if let Some(n)=row.find_mut(&format!("{b}/ListOrderButtons/{name}")){n.button=allowed;if !allowed{n.alpha=0.4;}}
+            }
+            list.push(row);
+        }
+        if ids.is_empty(){
+            let mut p=self.para("Empty","No mods yet. Mods you add from BTD6's Content Browser (Browse Mods under RustTD6 Mods), make with Create Mod, or made in BTD6 itself show here.",56.0,template.rt.size.x);
+            if let Some(t)=&mut p.txt{t.color=WHITE;t.h=2;}
+            list.push(p);
+        }
+        if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
+        // All Mods: on when every mod that can be is on (ExtraSettingsPanel's switch).
+        let all=self.rows.iter().filter(|c|c.btd6&&!c.blocked()).collect::<Vec<_>>();
+        let on=!all.is_empty()&&all.iter().all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
+        let toggle=format!("{BASE}/ModManager/Panel/AllModsToggle/Anim");
+        if let Some(n)=node.find_mut(&format!("{toggle}/BtnOn")){n.rt.pos.x=if on{90.0}else{-90.0};}
+        node.set_img_color(&format!("{toggle}/Bg"),if on{Color::from_rgba(129,255,0,255)}else{Color::new(0.2196,0.1255,0.0588,1.0)});
+        self.footer(node);
+    }
+    /// The popup's clicks: OK / the background, All Mods, a row's Enable / order / Edit / notice
+    /// pip / the row itself (its page, in RustTD6's screen), RustTD6 Mods.
+    fn click_popup(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let p=format!("{BASE}/ModManager");
+        // (The blocked-reason popup takes every click until OK.)
+        if node.find(&format!("{BASE}/BlockedPopup")).is_some_and(|n|n.active){
+            if hit(node,&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Buttons/ConfirmButton")){node.set_active(&format!("{BASE}/BlockedPopup"),false);}
+            return true;
+        }
+        if hit(node,&format!("{p}/Panel/Buttons/OkButton")){self.extra.close=true;return true;}
+        if hit(node,&format!("{p}/Panel/Buttons/RustTD6Button")){self.set_view(node,false);self.refresh_list(node);return true;}
+        if hit(node,&format!("{p}/Panel/AllModsToggle")){
+            let on=self.rows.iter().filter(|c|c.btd6&&!c.blocked()).all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
+            let ids:Vec<String>=self.rows.iter().filter(|c|c.btd6).filter_map(|c|c.id.clone()).collect();
+            if on{for id in &ids{self.selected.remove(id);}}
+            else{self.selected.extend(self.rows.iter().filter(|c|c.btd6&&!c.blocked()).filter_map(|c|c.id.clone()));}
+            let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);self.notice=None;self.rebuild(node);return true;
+        }
+        let ids:Vec<usize>=self.rows.iter().enumerate().filter(|(_,c)|c.btd6).map(|(i,_)|i).collect();
+        for (k,&i) in ids.iter().enumerate(){
+            let row=format!("{LIST}/Mod{i}/Button");
+            if hit(node,&format!("{row}/ActionButtons/ModEnabledToggle")){self.toggle(node,i);return true;}
+            for (name,up) in [("MoveUpButton",true),("MoveDownButton",false)]{
+                if hit(node,&format!("{row}/ListOrderButtons/{name}")){
+                    let j=if up{k.checked_sub(1)}else{Some(k+1).filter(|j|*j<ids.len())};
+                    if let Some(j)=j{self.swap_rows(ids[k],ids[j]);self.refresh_popup(node);}
+                    return true;
+                }
+            }
+            if hit(node,&format!("{row}/Content/NotificationPip"))&&node.find(&format!("{BASE}/BlockedPopup")).is_some(){
+                let card=&self.rows[i];
+                let body=card.error.clone().unwrap_or_default();
+                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Banner/Title"),&card.name);
+                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Body"),&body);
+                node.set_active(&format!("{BASE}/BlockedPopup"),true);
+                return true;
+            }
+            if hit(node,&format!("{row}/EditMod/EditButton")){
+                if let Some(path)=self.rows[i].created.clone(){self.extra.editor=Some(Some(path));}
+                return true;
+            }
+            if hit(node,&row){
+                // (The game opens the mod's page; RustTD6's screen shows it, with why it can't apply.)
+                self.focus=Some(i);self.filter=ModFilter::Manager;self.reset_details=true;self.set_view(node,false);self.refresh_list(node);return true;
+            }
+        }
+        // (Outside the panel: the dimmed background closes the popup.)
+        if hit(node,&format!("{p}/Close"))&&!hit(node,&format!("{p}/Panel/BG")){self.extra.close=true;return true;}
+        false
+    }
+    /// Swaps two rows' places in the list order and saves it (`.mod_order.json`).
+    fn swap_rows(&mut self,a:usize,b:usize){
+        let focus=self.focus.map(|f|if f==a{b}else if f==b{a}else{f});
+        self.rows.swap(a,b);self.focus=focus;
+        self.extra.order=self.rows.iter().map(|c|c.key.clone()).collect();
+        if self.room.is_none(){
+            let dir=modding::directory(&self.root);
+            if std::fs::create_dir_all(&dir).is_ok(){let _=std::fs::write(dir.join(ORDER_FILE),serde_json::to_vec(&self.extra.order).unwrap_or_default());}
+        }
+    }
+    /// Grafts 58.0's Content Browser (ContentBrowserUI's ContentBrowser, its mod card from
+    /// ContentBrowserModPanel) as `{BASE}/ContentBrowser`, on its Mods tab: the other content
+    /// types, advanced search, accolades and the Nexus / curation buttons are left out (no NK
+    /// account). False when setup didn't export it.
+    fn graft_browser(&mut self,node:&mut Node)->bool{
+        let Some(scene)=Node::load(&self.root.join("ui/prefabs/ContentBrowserUI.json")) else{return false};
+        let Some(card)=Node::load(&self.root.join("ui/prefabs/ContentBrowserModPanel.json")) else{return false};
+        let Some(mut cb)=scene.find("Canvas/ContentBrowser").cloned() else{return false};
+        cb.common=None;cb.active=false;
+        cb.children.retain(|c|c.name!="AccoladeNotificationsPanel");
+        let c="Container";let vl=format!("{c}/CenterGroup/VerticalLayout");
+        for part in ["JewelBar","CenterGroup/AdvancedSearchPanel","AccoladeNexusBtnGroup","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
+        for part in ["FiltersBar/FiltersLayout/ChallengesTog","FiltersBar/FiltersLayout/OdysseysTog","FiltersBar/FiltersLayout/MapsTog","SearchBar/AdvancedSearchBtn","SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
+        if let Some(g)=cb.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){
+            g.children.clear();
+            // (ContentBrowser sets the cell to its panel template's size.)
+            if let Some(crate::uitree::Layout::Grid{cell,spacing,..})=&mut g.layout{*cell=card.rt.size;if spacing.x<20.0{*spacing=vec2(40.0,40.0);}}
+        }
+        let Some(base)=node.find_mut(BASE) else{return false};
+        base.children.retain(|c|c.name!="ContentBrowser");cb.name="ContentBrowser".into();base.children.push(cb);
+        self.extra.cb_card=Some(card);
+        true
+    }
+    /// Shows the Content Browser (its Mods tab), or not.
+    fn show_browser(&mut self,node:&mut Node){
+        if self.extra.cb_card.is_none()||self.room.is_some(){self.set_view(node,false);self.filter=ModFilter::Browse;self.refresh_list(node);return;}
+        self.set_view(node,false);self.extra.cb=true;
+        for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon","AvailableTracks"]{node.set_active(&format!("{BASE}/{part}"),false);}
+        node.set_active(&format!("{BASE}/ContentBrowser"),true);
+        if !self.extra.listing_fetch.busy&&!matches!(self.extra.listing,Some(Ok(_))){self.extra.listing=None;self.extra.listing_fetch.fetch();}
+        self.refresh_browser(node);
+    }
+    /// Content Browser cards shown per page (4 x 2 of its 910-unit panels).
+    const CB_PAGE:usize=8;
+    /// The listed mods the Content Browser shows (Library: the ones added here), in its order.
+    fn browser_list(&self)->Vec<crate::community_mods::Listed>{
+        use crate::community_mods as cm;
+        let Some(Ok(l))=&self.extra.listing else{return Vec::new()};
+        let shown=cm::view(l,&self.extra.cb_query,self.extra.listing_sort);
+        if self.extra.cb_library{let added:HashSet<String>=cm::list(&self.root).into_iter().map(|d|d.code).collect();
+            shown.into_iter().filter(|m|added.contains(&m.id)).cloned().collect()}else{shown.into_iter().cloned().collect()}
+    }
+    fn refresh_browser(&mut self,node:&mut Node){
+        use crate::community_mods as cm;
+        let Some(template)=self.extra.cb_card.clone() else{return};
+        let c=format!("{BASE}/ContentBrowser/Container");let vl=format!("{c}/CenterGroup/VerticalLayout");
+        // The tabs (Content Browser / Library) and the Mods filter, selected as the game shows them.
+        for (tab,on) in [("ContentBrowserTab",!self.extra.cb_library),("LibraryTab",self.extra.cb_library)]{
+            node.set_active(&format!("{c}/TopTabs/{tab}/BgSelected"),on);node.set_active(&format!("{c}/TopTabs/{tab}/Bg"),!on);
+        }
+        node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/ModsTog/BgSelected"),true);
+        node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/ModsTog/Bg"),false);
+        // Search: the game's "Code / Search..." field (a 7-letter code adds that mod).
+        let q=&self.extra.cb_query;
+        node.set_active(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),q.is_empty()&&!self.extra.cb_focus);
+        node.set_text(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),"Code / Search...");
+        node.set_text(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchText"),&if self.extra.cb_focus{format!("{q}|")}else{q.clone()});
+        // Sort (the flavor dropdown): its label; a press moves to the next.
+        let label=cm::Sort::ALL.iter().find(|(s,_,_)|*s==self.extra.listing_sort).map_or("",|(_,_,l)|*l);
+        node.set_text(&format!("{c}/FlavorDropdown/Text"),label);
+        if let Some(t)=node.find_mut(&format!("{c}/FlavorDropdown/Text")).and_then(|n|n.txt.as_mut()){t.size=72.0;t.max=72.0;t.min=36.0;t.auto=true;}
+        let list=self.browser_list();
+        let pages=list.len().div_ceil(Self::CB_PAGE).max(1);
+        self.extra.cb_page=self.extra.cb_page.min(pages-1);
+        let at=self.extra.cb_page*Self::CB_PAGE;
+        let added:HashSet<String>=cm::list(&self.root).into_iter().map(|d|d.code).collect();
+        let mut cards=Vec::new();
+        for (k,m) in list.iter().enumerate().skip(at).take(Self::CB_PAGE){
+            let mut card=template.clone();card.name=format!("Card{k}");card.active=true;
+            let (_,icon)=self.listed_icon(&m.id);
+            let ready=icon!=MODS_BUTTON_SPRITE;
+            let b="Background";
+            card.set_text(&format!("{b}/ChalNameTxt"),&m.name);
+            card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),Some(if ready{icon.as_str()}else{"ModLoadingImage"}));
+            if let Some(img)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_mut()){img.preserve=true;}
+            card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),!ready);
+            if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
+            card.set_active(&format!("{b}/MapGroup/ModInfo/UpdateAvailablePip"),false);
+            card.set_active(&format!("{b}/MapGroup/ModInfo/InstalledIcon"),added.contains(&m.id));
+            // (The maker's name from the published listing; no avatars, banners or follows offline.)
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),&m.author);
+            for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame","SecondaryActions/FavouriteToggle"]{card.set_active(&format!("{b}/{part}"),false);}
+            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);
+            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&cm::count(m.upvotes));
+            cards.push(card);
+        }
+        if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children=cards;g.rt.scale=Vec2::splat(CB_SCALE);}
+        let loading=self.extra.listing.is_none();
+        node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
+        let nothing=match &self.extra.listing{
+            Some(Err(e))=>Some(format!("The community list couldn't be loaded ({e}). A mod's code still adds it.")),
+            Some(Ok(_)) if list.is_empty()=>Some(if self.extra.cb_library{"No mods added yet. Pick one in Content Browser, or type its code.".to_owned()}else{"No data found.".to_owned()}),
+            _=>None};
+        node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),nothing.is_some());
+        if let Some(t)=&nothing{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),t);}
+        node.set_text(&format!("{c}/Pagination/PageTxt"),&format!("Page: {} of {}",self.extra.cb_page+1,pages));
+        node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
+        node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
+        // (Create opens RustTD6's Mod Editor, as the game's opens its own.)
+        node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),true);
+        if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
+    }
+    fn click_browser(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let c=format!("{BASE}/ContentBrowser/Container");let vl=format!("{c}/CenterGroup/VerticalLayout");
+        let was=self.extra.cb_focus;self.extra.cb_focus=false;
+        if hit(node,&format!("{vl}/SearchBar/SearchPanel/SearchField")){self.extra.cb_focus=true;self.refresh_browser(node);return true;}
+        for (tab,library) in [("ContentBrowserTab",false),("LibraryTab",true)]{
+            if hit(node,&format!("{c}/TopTabs/{tab}")){self.extra.cb_library=library;self.extra.cb_page=0;self.refresh_browser(node);return true;}
+        }
+        if hit(node,&format!("{c}/FlavorDropdown")){
+            let all=crate::community_mods::Sort::ALL;
+            let i=all.iter().position(|(s,_,_)|*s==self.extra.listing_sort).unwrap_or(0);
+            self.extra.listing_sort=all[(i+1)%all.len()].0;self.extra.cb_page=0;self.refresh_browser(node);return true;
+        }
+        for (btn,step) in [("PreviousPageBtn",-1i64),("NextPageBtn",1)]{
+            if hit(node,&format!("{c}/Pagination/{btn}")){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
+        }
+        if hit(node,&format!("{c}/RefreshBtn")){self.extra.listing=None;self.extra.listing_fetch.fetch();self.refresh_browser(node);return true;}
+        if hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.extra.editor=Some(None);return true;}
+        let list=self.browser_list();
+        for (k,m) in list.iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
+            if hit(node,&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}")){
+                // (The game opens the mod's page; RustTD6's shows it, with Add.)
+                self.extra.cb=false;node.set_active(&format!("{BASE}/ContentBrowser"),false);
+                self.extra.listing_pick=Some(m.id.clone());self.set_view(node,false);self.filter=ModFilter::Browse;self.reset_details=true;self.refresh_list(node);return true;
+            }
+        }
+        if was{self.refresh_browser(node);}
+        false
+    }
+    /// Typing in the Content Browser's search field: Enter with a mod's code adds it (as the
+    /// game's "Code / Search" field opens it), otherwise the text searches the list.
+    fn browser_text(&mut self,node:&mut Node,text:&str,erase:bool,enter:bool){
+        if erase{self.extra.cb_query.pop();}
+        for ch in text.chars().filter(|c|!c.is_control()){if self.extra.cb_query.chars().count()<128{self.extra.cb_query.push(ch);}}
+        if enter{
+            self.extra.cb_focus=false;
+            let q=self.extra.cb_query.trim().to_owned();
+            let listed=matches!(&self.extra.listing,Some(Ok(l)) if l.mods.iter().any(|m|m.name.eq_ignore_ascii_case(&q)));
+            if !listed{
+                if let Ok(code)=crate::community_mods::parse_code(&q){
+                    let root=self.root.clone();
+                    self.notice=Some(match self.extra.community.add(&root,code.clone()){Ok(())=>format!("Adding {code}..."),Err(e)=>e});
+                }
+            }
+        }
+        self.extra.cb_page=0;self.refresh_browser(node);
     }
     pub fn report_error(&mut self,node:&mut Node,error:String){self.notice=Some(error);self.footer(node);}
     /// Create Mod / Edit Mod was clicked: open the Mod Editor on this (None: a new mod).
@@ -354,7 +799,14 @@ impl Browser {
     }
     /// A list row (the Jukebox track item, rethemed): the icon, the name on top and a two-line
     /// summary under it (`summary`: its node name, text, colour), and a switch at the right end.
-    fn list_row(&self,name:String,selected:bool,icon:&str,title:&str,summary:Option<(&str,String,Color)>,switch:Option<Node>)->Node{
+    /// A list row in the Mod Manager's SubscribedModItem look: the teal EditorTabBlue strip (a glow
+    /// when selected), the icon in its BlueprintapBorder frame, the name on top and a two-line
+    /// summary under it (`summary`: its node name, text, colour), and `toggle` (the Enable
+    /// button) at the right end; `lead` leaves room at the left for the order buttons.
+    fn list_row(&self,name:String,selected:bool,icon:&str,title:&str,summary:Option<(&str,String,Color)>,toggle:Option<Node>)->Node{
+        self.row(name,selected,icon,title,summary,toggle,0.0)
+    }
+    fn row(&self,name:String,selected:bool,icon:&str,title:&str,summary:Option<(&str,String,Color)>,toggle:Option<Node>,lead:f32)->Node{
         let mut row=self.template.clone();row.name=name;row.active=true;
         row.rt.size=vec2(ROW_W,ROW_H);row.le_pref=vec2(ROW_W,ROW_H);
         if let Some(img)=&mut row.img{img.sprite=Some(if selected{"MainBGPanelYellow"}else{"MainBGPanelBlue"}.into());img.color=WHITE;img.kind=1;}
@@ -366,29 +818,45 @@ impl Browser {
         }
         for path in ["TrackEQ","TrophyLockBtn","AddButton","RemoveButton","SelectTrackButton/BtnImg"]{row.set_active(path,false);}
         row.set_sprite("TrackIcon",Some(icon));
-        if let Some(n)=row.find_mut("TrackIcon"){place(n,vec2(0.0,0.5),vec2(0.5,0.5),vec2(115.0,0.0),vec2(150.0,150.0));if let Some(img)=&mut n.img{img.preserve=true;}}
-        let text_w=ROW_W-215.0-if switch.is_some(){365.0}else{40.0};
+        if let Some(n)=row.find_mut("TrackIcon"){place(n,vec2(0.0,0.5),vec2(0.5,0.5),vec2(lead+110.0,0.0),vec2(150.0,150.0));if let Some(img)=&mut n.img{img.preserve=true;}}
+        let x=lead+215.0;
+        let text_w=ROW_W-x-if toggle.is_some(){toggle.as_ref().map_or(0.0,|t|t.rt.size.x)+70.0}else{40.0};
         row.set_text("TrackName",&short_preview(title,52));
         if let Some(n)=row.find_mut("TrackName"){
-            if summary.is_some(){place(n,vec2(0.0,1.0),vec2(0.0,1.0),vec2(215.0,-28.0),vec2(text_w,80.0));}
-            else{place(n,vec2(0.0,0.5),vec2(0.0,0.5),vec2(215.0,0.0),vec2(text_w,90.0));}
+            if summary.is_some(){place(n,vec2(0.0,1.0),vec2(0.0,1.0),vec2(x,-28.0),vec2(text_w,80.0));}
+            else{place(n,vec2(0.0,0.5),vec2(0.0,0.5),vec2(x,0.0),vec2(text_w,90.0));}
             if let Some(t)=&mut n.txt{t.style=Default::default();t.size=58.0;t.auto=true;t.min=36.0;t.max=58.0;t.wrap=false;t.h=1;t.v=512;t.color=WHITE;}
         }
         if let Some((name,text,color))=summary{
             let mut line=self.text(name,&short_preview(&text,96),96.0,false);
-            place(&mut line,vec2(0.0,1.0),vec2(0.0,1.0),vec2(215.0,-112.0),vec2(text_w,96.0));
+            place(&mut line,vec2(0.0,1.0),vec2(0.0,1.0),vec2(x,-112.0),vec2(text_w,96.0));
             if let Some(t)=&mut line.txt{t.size=36.0;t.max=36.0;t.min=26.0;t.auto=true;t.wrap=true;t.v=256;t.color=color;}
             row.children.push(line);
         }
-        if let Some(mut switch)=switch{
-            place(&mut switch,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-40.0,0.0),vec2(300.0,165.0));
-            row.children.push(switch);
+        if let Some(mut toggle)=toggle{
+            let size=toggle.rt.size;
+            place(&mut toggle,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-30.0,0.0),size);
+            row.children.push(toggle);
         }
         row
     }
+    /// The row's on / off switch (the Extras switch), faded when the mod can't be switched.
+    fn enable_toggle(&self,on:bool,usable:bool)->Node{
+        let mut t=native_switch(on);t.button=usable;if !usable{t.alpha=0.35;}
+        t.rt.size=vec2(300.0,165.0);t
+    }
+    /// A round blue button with BTD6's small arrow turned up or down (ListOrderButtons).
+    fn order_button(name:&str,up:bool,enabled:bool)->Node{
+        let mut b=panel(name,vec2(96.0,96.0),WHITE);
+        if let Some(img)=&mut b.img{img.sprite=Some("BlueButtonRound".into());img.kind=0;img.preserve=true;}
+        let mut icon=panel("Icon",vec2(80.0,80.0),WHITE);
+        if let Some(img)=&mut icon.img{img.sprite=Some("NextArrowSmall".into());img.kind=0;img.preserve=true;}
+        icon.rt.rot=if up{90.0}else{-90.0};
+        b.children.push(icon);b.button=enabled;if !enabled{b.alpha=0.35;}
+        b
+    }
     fn matches(&self,card:&Card)->bool{
-        let enabled=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
-        if (self.filter==ModFilter::Enabled&&!enabled)||(self.filter==ModFilter::Disabled&&enabled){return false;}
+        if card.btd6!=(self.filter==ModFilter::Manager){return false;}
         if self.query.trim().is_empty(){return true;}
         let haystack=format!("{} {} {}",card.name,card.id.as_deref().unwrap_or(""),card.description).to_lowercase();
         self.query.to_lowercase().split_whitespace().all(|term|haystack.contains(term))
@@ -439,9 +907,12 @@ impl Browser {
         for (name,_,_,filter) in TABS{
             node.set_sprite(&format!("{TOOLS}/{name}"),Some(if self.filter==filter{"GreenBtnLong"}else{"BlueBtnLong"}));
         }
-        // (Browsing online and adding by code are the local player's: not while viewing a room's mods.)
-        node.set_active(&format!("{TOOLS}/Online"),self.room.is_none());
-        node.set_active(&format!("{TOOLS}/Community"),self.room.is_none());
+        // (Browsing and adding by code are the local player's: not while viewing a room's mods.)
+        node.set_active(&format!("{TOOLS}/Browse"),self.room.is_none());
+        let title=match (self.filter,&self.room){
+            (ModFilter::Manager,Some((false,_)))=>"HOST'S BTD6 MODS",(ModFilter::RustTD6,Some((false,_)))=>"HOST'S RUSTTD6 MODS",
+            (ModFilter::Manager,_)=>"YOUR BTD6 MODS",(ModFilter::Browse,_)=>"CONTENT BROWSER",(ModFilter::RustTD6,_)=>"RUSTTD6 MODS"};
+        node.set_text(&format!("{BASE}/AvailableTracks/Title"),title);
     }
     fn search_text(&mut self,node:&mut Node,text:&str,erase:bool,select_all:bool){
         let previous=self.query.clone();
@@ -454,43 +925,155 @@ impl Browser {
         if self.query!=previous{self.reset_list=true;self.refresh_list(node);}else{self.paint_toolbar(node);}
     }
     pub fn dismiss(&mut self,node:&mut Node)->bool{
+        if self.extra.cb_focus{self.extra.cb_focus=false;self.refresh_browser(node);return true;}
         if self.cancel_edit(node){return true;}
         if self.extra.code_focus{self.extra.code_focus=false;self.refresh_community(node);return true;}
         if self.search_focus{self.search_focus=false;self.paint_toolbar(node);return true;}false
     }
     fn rebuild(&mut self,node:&mut Node){
-        let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
-        self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
-        self.focus=key.and_then(|k|self.rows.iter().position(|r|r.key==k)).or_else(||(!self.rows.is_empty()).then_some(0));
+        self.load_rows();
         self.refresh_list(node);
     }
+    /// The cards again (in the saved order), the selection kept by key.
+    fn load_rows(&mut self){
+        let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
+        self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
+        apply_order(&mut self.rows,&self.extra.order);
+        self.focus=key.and_then(|k|self.rows.iter().position(|r|r.key==k)).or_else(||(!self.rows.is_empty()).then_some(0));
+    }
+    /// Moves the visible row `k` of the Mod Manager list one place up or down and saves the order.
+    fn move_row(&mut self,node:&mut Node,k:usize,up:bool){
+        let visible=self.visible();
+        let Some(j)=(if up{k.checked_sub(1)}else{Some(k+1)}).filter(|j|*j<visible.len()) else{return};
+        self.swap_rows(visible[k],visible[j]);
+        self.refresh_list(node);
+    }
+    /// The section's rows (indices into `rows`) that the search matches, in list order.
+    fn visible(&self)->Vec<usize>{self.rows.iter().enumerate().filter(|(_,card)|self.matches(card)).map(|(i,_)|i).collect()}
+    /// Whether every mod of the section that can be switched on is on (the All Mods switch).
+    fn all_on(&self)->bool{
+        let usable:Vec<_>=self.rows.iter().filter(|c|c.btd6==(self.filter==ModFilter::Manager)&&!c.blocked()).collect();
+        !usable.is_empty()&&usable.iter().all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)))
+    }
+    /// Where the import of BTD6 mods stands, when there is something to say: the text, whether
+    /// it's a problem, whether it's running (a spinner).
+    fn import_status(&self)->Option<(String,bool,bool)>{
+        let waiting:Vec<&str>=self.rows.iter().filter(|c|c.pending).map(|c|c.name.as_str()).collect();
+        let names=|v:&[&str]|{let mut s=v.iter().take(3).copied().collect::<Vec<_>>().join(", ");if v.len()>3{s.push_str(&format!(" and {} more",v.len()-3));}s};
+        if crate::official_mods::running(){
+            let (stage,secs)=crate::official_mods::progress();
+            let mut s=format!("Importing BTD6 mods... {secs} s");
+            if !stage.is_empty(){s.push_str(&format!(" \u{2022} {stage}"));}
+            if !waiting.is_empty(){s.push_str(&format!("\nWaiting: {}",names(&waiting)));}
+            return Some((s,false,true));
+        }
+        if let Some(e)=crate::official_mods::last_error(){
+            return Some((format!("The last import of BTD6 mods failed: {e}\nPress Reload Mods to try again."),true,false));
+        }
+        if waiting.is_empty(){return None;}
+        if !self.root.join("game_model/sim_guids.bytes").is_file(){
+            return Some(("BTD6 mods can't be imported: this install's game data is older than BTD6 58.0. Run setup again.".into(),true,false));
+        }
+        Some((format!("Not imported yet: {}. Press Reload Mods to import.",names(&waiting)),false,false))
+    }
+    /// The import's status strip at the top of the Mod Manager list (a spinner while it runs).
+    fn status_row(&self,text:&str,bad:bool,spinning:bool)->Node{
+        let h=text_height(text,ROW_W-200.0,44.0).max(130.0);
+        let mut row=panel("ImportStatus",vec2(ROW_W,h),if bad{Color::new(0.45,0.16,0.08,0.9)}else{MM_SUBHEADER});
+        if let Some(img)=&mut row.img{img.sprite=Some("SmallSquareWhite".into());}
+        row.le_pref=row.rt.size;
+        if spinning{
+            let mut wheel=panel("Spinner",vec2(90.0,90.0),Color::new(0.6887,0.6887,0.6887,1.0));
+            if let Some(img)=&mut wheel.img{img.sprite=Some("LoadingWheel".into());img.kind=0;img.preserve=true;}
+            wheel.spin_rate=-270.0;
+            place(&mut wheel,vec2(0.0,0.5),vec2(0.5,0.5),vec2(80.0,0.0),vec2(90.0,90.0));row.children.push(wheel);
+        }
+        let mut t=self.para("Text",text,44.0,ROW_W-200.0);
+        place(&mut t,vec2(0.0,0.5),vec2(0.0,0.5),vec2(if spinning{150.0}else{40.0},0.0),vec2(ROW_W-200.0,h-10.0));
+        if let Some(x)=&mut t.txt{x.color=if bad{BAD}else{WHITE};x.v=512;}
+        row.children.push(t);row
+    }
+    /// The Mod Manager's sub-header strip with its All Mods switch at the right end.
+    fn list_head(&self,text:&str)->Node{
+        let mut head=block();head.name="ListHead".into();head.rt.size=vec2(ROW_W,190.0);head.le_pref=head.rt.size;
+        let mut strip=panel("SubHeader",vec2(ROW_W-560.0,150.0),MM_SUBHEADER);
+        if let Some(img)=&mut strip.img{img.sprite=Some("SmallSquareWhite".into());}
+        place(&mut strip,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(ROW_W-580.0,150.0));
+        let mut t=self.para("SubHeaderTxt",text,40.0,ROW_W-620.0);
+        place(&mut t,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(ROW_W-620.0,130.0));
+        if let Some(x)=&mut t.txt{x.color=WHITE;x.h=2;x.v=512;x.min=26.0;}
+        strip.children.push(t);head.children.push(strip);
+        // AllModsToggle: StatsTabBlue with "All Mods" and the Extras switch.
+        let mut all=panel("AllMods",vec2(560.0,182.0),WHITE);
+        if let Some(img)=&mut all.img{img.sprite=Some("StatsTabBlue".into());}
+        place(&mut all,vec2(1.0,0.5),vec2(1.0,0.5),Vec2::ZERO,vec2(560.0,182.0));
+        let mut label=self.text("TxtOn","All Mods",120.0,true);
+        place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),vec2(25.0,0.0),vec2(250.0,120.0));
+        if let Some(x)=&mut label.txt{x.size=56.0;x.auto=true;x.min=36.0;x.max=56.0;x.wrap=false;x.h=2;}
+        all.children.push(label);
+        let mut toggle=native_switch(self.all_on());toggle.button=self.editable();if !self.editable(){toggle.alpha=0.4;}
+        place(&mut toggle,vec2(1.0,0.5),vec2(1.0,0.5),vec2(-20.0,0.0),vec2(280.0,150.0));
+        toggle.rt.scale=Vec2::splat(0.85);
+        all.children.push(toggle);head.children.push(all);
+        head
+    }
     fn refresh_list(&mut self,node:&mut Node){
+        if self.extra.cb{self.refresh_browser(node);return;}
+        if self.extra.popup{self.refresh_popup(node);return;}
         self.ensure_toolbar(node);self.paint_toolbar(node);
-        // (Enable All / Disable All act on installed mods: not under the Community tab's downloads.)
-        for (name,_,_) in BULK{node.set_active(&format!("{BASE}/Playlist/{name}"),self.filter!=ModFilter::Community);}
-        if self.filter==ModFilter::Online{self.refresh_online(node);return;}
-        if self.filter==ModFilter::Community{self.refresh_community(node);return;}
-        let visible:Vec<_>=self.rows.iter().enumerate().filter(|(_,card)|self.matches(card)).map(|(i,_)|i).collect();
+        if self.filter==ModFilter::Browse{self.refresh_community(node);return;}
+        let visible=self.visible();
         let previous=self.focus;
         if self.focus.is_none_or(|i|!visible.contains(&i)){self.focus=visible.first().copied();}
         self.reset_details|=previous!=self.focus;
+        let manager=self.filter==ModFilter::Manager;
         let mut list=Vec::new();
-        for &i in &visible{let card=&self.rows[i];
+        if manager{if let Some((text,bad,spin))=self.import_status(){list.push(self.status_row(&text,bad,spin));}}
+        let any=self.rows.iter().any(|c|c.btd6==manager);
+        if any{
+            list.push(self.list_head(if manager{"Mods made with BTD6's Mod Editor: from the Content Browser, your BTD6 creations, or Create Mod. Switch them on to play with them."}
+                else{"RustTD6's own mods: content, rules and visual mods from the Mods folder or the catalogue below."}));
+        }
+        // (The order buttons: the Mod Manager list's own order, not in a guest's view.)
+        let ordering=manager&&self.editable()&&self.query.trim().is_empty();
+        let running=crate::official_mods::running();
+        for (k,&i) in visible.iter().enumerate(){let card=&self.rows[i];
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
-            let summary=if card.key.starts_with("btd6:"){Some(("Warning","BTD6 mod \u{2022} can't import yet".to_owned(),BAD))}
-                else if card.error.is_some(){Some(("Warning","Needs attention".to_owned(),BAD))}
+            let summary=if card.pending{Some(("Status",if running{"Importing...".to_owned()}else{"Waiting to be imported \u{2022} press Reload Mods".to_owned()},YELLOW))}
+                else if card.key.starts_with("btd6:"){Some(("Warning","Can't be applied yet \u{2022} select it to see why".to_owned(),BAD))}
+                else if card.error.is_some(){Some(("Warning","Needs attention \u{2022} select it to see why".to_owned(),BAD))}
                 else if !card.description.trim().is_empty()||!card.author.is_empty(){
                     let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
                     Some(("Summary",format!("{by}{}",card.description),Color::from_rgba(212,230,250,255)))
                 }else{None};
-            let mut switch=native_switch(on);
-            switch.button=self.editable()&&card.id.is_some()&&(card.error.is_none()||on);
-            if !self.editable()||card.id.is_none()||(card.error.is_some()&&!on){switch.alpha=0.35;}
-            list.push(self.list_row(format!("Mod{i}"),self.focus==Some(i),&card_sprite(card),&card.name,summary,Some(switch)));
+            // (A broken mod that is on can still be switched off.)
+            let usable=self.editable()&&card.id.is_some()&&(card.error.is_none()||on);
+            let toggle=self.enable_toggle(on,usable);
+            let icon=if card.studio.is_some(){self.icon_sprite(card.studio.as_ref())}else{card_sprite(card)};
+            let mut row=self.row(format!("Mod{i}"),self.focus==Some(i),&icon,&card.name,summary,Some(toggle),if ordering{110.0}else{0.0});
+            if ordering{
+                for (name,up,y,allowed) in [("MoveUp",true,52.0,k>0),("MoveDown",false,-52.0,k+1<visible.len())]{
+                    let mut b=Self::order_button(name,up,allowed);
+                    place(&mut b,vec2(0.0,0.5),vec2(0.5,0.5),vec2(70.0,y),vec2(96.0,96.0));row.children.push(b);
+                }
+            }
+            if card.pending&&running{
+                let mut wheel=panel("Spinner",vec2(70.0,70.0),Color::new(0.6887,0.6887,0.6887,1.0));
+                if let Some(img)=&mut wheel.img{img.sprite=Some("LoadingWheel".into());img.kind=0;img.preserve=true;}
+                wheel.spin_rate=-270.0;
+                place(&mut wheel,vec2(0.0,0.5),vec2(0.5,0.5),vec2(if ordering{220.0}else{110.0},0.0),vec2(80.0,80.0));row.children.push(wheel);
+            }
+            list.push(row);
         }
-        if list.is_empty(){let message=if self.rows.is_empty(){"No mods installed yet.\nOpen the Mods folder, add a mod, then press Reload Mods."}else if !self.query.trim().is_empty(){"No mods match your search."}else if self.filter==ModFilter::Enabled{"No enabled mods."}else{"No disabled mods."};list.push(self.para("Empty",message,55.0,ROW_W));}
+        if visible.is_empty(){
+            let message=if !self.query.trim().is_empty()&&any{"No mods match your search."}
+                else if manager{"No BTD6 mods yet.\nPress Browse Mods to add one from the community, or Create Mod to make your own. Mods you made or added in BTD6 itself show here after Reload Mods."}
+                else{"No RustTD6 mods installed yet.\nInstall one from the catalogue below, or put a mod in the Mods folder and press Reload Mods."};
+            list.push(self.para("Empty",message,50.0,ROW_W));
+        }
+        if !manager&&self.room.is_none(){self.catalog_rows(&mut list);}
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
-        self.details(node);
+        if !manager&&self.extra.online_picked{self.online_details(node);}else{self.details(node);}
         self.footer(node);
     }
     /// The details' header: the icon, the name (in the page's accent) and a version / author line,
@@ -525,18 +1108,34 @@ impl Browser {
                 children.push(self.gallery_block(&sprites));
             }
             let can_reset=self.room.is_none()&&card.error.is_none()&&(card.settings.starting_cash.is_some()||card.settings.starting_lives.is_some()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
-            let mut version=if card.version.is_empty(){"Local mod".to_owned()}else{format!("Version {}",card.version)};
+            let mut version=if card.version.is_empty(){if card.btd6{"BTD6 mod".to_owned()}else{"Local mod".to_owned()}}else{format!("Version {}",card.version)};
+            if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} Code {code}"));}
             if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
             let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)))
-                .or_else(||(card.created.is_some()&&self.room.is_none()).then(||self.control_button("EditMod","Edit Mod",vec2(560.0,120.0))));
-            children.push(self.detail_header(&card_sprite(card),&card.name,accent(card.accent.as_deref()),&version,reset));
+                .or_else(||(card.created.is_some()&&self.room.is_none()).then(||self.control_button("EditMod","Edit Mod",vec2(560.0,120.0))))
+                .or_else(||(card.community.is_some()&&self.room.is_none()).then(||self.control_button("RemoveCommunity","Remove",vec2(560.0,120.0))));
+            let icon=if card.studio.is_some(){self.icon_sprite(card.studio.as_ref())}else{card_sprite(card)};
+            children.push(self.detail_header(&icon,&card.name,accent(card.accent.as_deref()),&version,reset));
+            // (Pending and greyed BTD6 mods: where the import stands, in plain words.)
+            if card.pending{
+                let state=if crate::official_mods::running(){"Importing it now; it can be switched on when that's done."}
+                    else if !self.root.join("game_model/sim_guids.bytes").is_file(){"It can't be imported: this install's game data is older than BTD6 58.0. Run setup again."}
+                    else{"Not imported yet. Press Reload Mods to import it."};
+                children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
+                children.push(self.para("ImportState",state,50.0,0.0));
+            }
+            if card.error.is_some(){children.push(self.text("ImportTitle",if card.btd6{"WHY IT CAN'T BE APPLIED"}else{"NEEDS ATTENTION"},110.0,true));}
             let description=card.error.as_deref().unwrap_or(&card.description);
             if !description.is_empty(){
-                let mut desc=self.para("Description",description,52.0,0.0);
+                let mut desc=self.para(if card.error.is_some(){"ImportState"}else{"Description"},description,52.0,0.0);
                 if card.error.is_some(){if let Some(t)=&mut desc.txt{t.color=BAD;}}
                 children.push(desc);
             }
-            if card.error.is_none(){
+            if card.error.is_some()&&!card.description.is_empty(){children.push(self.para("Description",&card.description,48.0,0.0));}
+            if let Some(code)=card.community.as_ref().filter(|_|card.error.is_none()&&!card.pending){
+                children.push(self.para("About",&format!("From BTD6's Content Browser (code {code}): downloaded once from Ninja Kiwi's public content server, kept on this PC and imported like a mod made with BTD6's Mod Editor. Remove deletes the download and its import."),42.0,0.0));
+            }
+            if card.error.is_none()&&!card.pending{
                 let mut effects=Vec::new();
                 if let Some(cash)=card.rules.starting_cash.filter(|_|card.settings.starting_cash.is_none()){effects.push(format!("Starting cash: ${}",super::account_preview::number(cash)));}
                 if let Some(lives)=card.rules.starting_lives.filter(|_|card.settings.starting_lives.is_none()){effects.push(format!("Starting lives: {}",super::account_preview::number(lives)));}
@@ -655,10 +1254,17 @@ impl Browser {
         place(&mut status,vec2(0.0,0.5),vec2(0.0,0.5),vec2(60.0,0.0),vec2(PANEL.x-100.0-60.0-700.0,110.0));
         if let Some(t)=&mut status.txt{t.size=44.0;t.max=44.0;t.min=28.0;t.auto=true;t.color=BAD;}
         let mut action=block();action.name="Action".into();action.active=false;
-        if let Some(footer)=node.find_mut(FOOTER){footer.active=issue.is_some();footer.children=vec![status,action];}
+        // (The popup says it on its sub-header strip instead, its own line otherwise.)
+        if self.extra.popup{
+            let sub=format!("{BASE}/ModManager/Panel/SubHeader/SubHeaderTxt");
+            node.set_text(&sub,issue.as_deref().unwrap_or("Mods at the top of the list will be applied first"));
+            if let Some(t)=node.find_mut(&sub).and_then(|n|n.txt.as_mut()){t.color=if issue.is_some(){BAD}else{WHITE};}
+        }
+        if let Some(footer)=node.find_mut(FOOTER){footer.active=issue.is_some()&&!self.extra.popup;footer.children=vec![status,action];}
     }
     pub fn warm_icons(&mut self,sprites:&mut crate::ui::Sprites){
         for (name,path) in self.extra.art_new.drain(..){sprites.register_file(&name,&path,MODS_BUTTON_SPRITE);self.extra.art_ready.insert(name);}
+        for (key,path) in self.extra.icons_new.drain(..){sprites.register_file(&crate::mod_icon::sprite_name(&key),&path,MODS_BUTTON_SPRITE);self.extra.icons_ready.insert(key);self.extra.icons_repaint=true;}
         if !sprites.has(CODE_SPRITE){
             let icon=self.root.join("ui/menu_icons/EnterCodeIcon.png");
             if icon.is_file(){sprites.register_file(CODE_SPRITE,&icon,"ShareAndroidIcon");}
@@ -724,6 +1330,15 @@ impl Browser {
         self.fit(node,vec2(w,h)/crate::render3d::canvas_scale(w,h));
         self.poll_catalog(node);
         self.poll_community(node);
+        if self.extra.cb&&self.extra.cb_focus{
+            let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
+            let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
+            if ctrl&&is_key_pressed(KeyCode::V){text=macroquad::miniquad::window::clipboard_get().unwrap_or_default();}
+            let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
+            let enter=is_key_pressed(KeyCode::Enter)||is_key_pressed(KeyCode::KpEnter);
+            if !text.is_empty()||erase||enter{self.browser_text(node,&text,erase,enter);}
+            return;
+        }
         if self.extra.code_focus{
             let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
@@ -764,9 +1379,11 @@ impl Browser {
         if card.error.is_some()&&!self.selected.contains(&id){return;}
         if !self.selected.remove(&id){self.selected.insert(id);}
         let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();
-        self.pending=Some(ids);self.notice=None;self.reset_list|=self.filter!=ModFilter::All;self.rebuild(node);
+        self.pending=Some(ids);self.notice=None;self.rebuild(node);
     }
     pub fn click(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        if self.extra.cb{return self.click_browser(node,pointer);}
+        if self.extra.popup{return self.click_popup(node,pointer);}
         if node.rect(&format!("{DETAILS}/Header/ResetSettings")).is_some_and(|r|r.contains(pointer)){self.edit=None;}
         let input=["starting_cash","starting_lives"].into_iter().find(|key|node.rect(&format!("{DETAILS}/{key}/Input")).is_some_and(|r|r.contains(pointer)));
         if let Some(edit)=&self.edit{
@@ -778,24 +1395,31 @@ impl Browser {
             self.query.clear();self.search_focus=true;self.search_select_all=true;self.reset_list=true;self.refresh_list(node);return true;
         }
         if node.rect(&format!("{TOOLS}/Search")).is_some_and(|r|r.contains(pointer)){
-            if self.extra.code_focus{self.extra.code_focus=false;if self.filter==ModFilter::Community{self.refresh_community(node);}}
+            if self.extra.code_focus{self.extra.code_focus=false;if self.filter==ModFilter::Browse{self.refresh_community(node);}}
             self.search_focus=true;self.search_select_all=true;self.paint_toolbar(node);return true;
         }
         if self.search_focus{self.search_focus=false;self.paint_toolbar(node);}
         for (name,_,_,filter) in TABS{
             if node.rect(&format!("{TOOLS}/{name}")).is_some_and(|r|r.contains(pointer)){
-                if matches!(filter,ModFilter::Online|ModFilter::Community)&&self.room.is_some(){return true;}
+                if filter==ModFilter::Browse&&self.room.is_some(){return true;}
+                // (Mod Manager and Browse Mods are the game's own popup and Content Browser.)
+                if filter==ModFilter::Manager&&self.room.is_none()&&self.extra.mm_row.is_some(){self.set_view(node,true);self.refresh_list(node);return true;}
+                if filter==ModFilter::Browse&&self.extra.cb_card.is_some(){self.show_browser(node);return true;}
                 self.extra.code_focus=false;
-                // (The catalogue is fetched when first opened, and again after a failure.)
-                if filter==ModFilter::Online&&!self.extra.fetching&&!matches!(self.extra.index,Some(Ok(_))){self.fetch_index();}
-                if filter==ModFilter::Community&&!self.extra.listing_fetch.busy&&!matches!(self.extra.listing,Some(Ok(_))){self.extra.listing=None;self.extra.listing_fetch.fetch();}
-                self.filter=filter;self.extra.gallery_at=0;self.reset_list=true;self.refresh_list(node);return true;
+                // (The catalogue and the community list are fetched when first opened, and again
+                // after a failure.)
+                if filter==ModFilter::RustTD6&&self.room.is_none()&&!self.extra.fetching&&!matches!(self.extra.index,Some(Ok(_))){self.fetch_index();}
+                if filter==ModFilter::Browse&&!self.extra.listing_fetch.busy&&!matches!(self.extra.listing,Some(Ok(_))){self.extra.listing=None;self.extra.listing_fetch.fetch();}
+                if filter!=self.filter{self.extra.online_picked=false;}
+                self.filter=filter;self.extra.gallery_at=0;self.reset_list=true;self.reset_details=true;self.refresh_list(node);return true;
             }
         }
-        if self.filter==ModFilter::Online{return self.click_online(node,pointer);}
-        if self.filter==ModFilter::Community&&self.click_community(node,pointer){return true;}
-        if let Some(n)=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.gallery.len()).filter(|&n|n>1){
-            if self.gallery_click(node,pointer,n){return true;}
+        if self.filter==ModFilter::Browse&&self.click_community(node,pointer){return true;}
+        if self.filter==ModFilter::RustTD6&&self.room.is_none()&&self.click_online(node,pointer){return true;}
+        if self.filter!=ModFilter::Browse{
+            if let Some(n)=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.gallery.len()).filter(|&n|n>1){
+                if self.gallery_click(node,pointer,n){return true;}
+            }
         }
         let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
         if self.editable()&&hit(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn")){
@@ -813,13 +1437,27 @@ impl Browser {
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
             self.rebuild(node);return true;
         }
+        if self.filter==ModFilter::Browse{return false;}
         if let Some(i)=(0..self.rows.len()).find(|i|hit(&format!("{LIST}/Mod{i}/Toggle"))){self.toggle(node,i);return true;}
-        if let Some(enable)=[true,false].into_iter().find(|&on|hit(&format!("{BASE}/Playlist/{}",if on{"EnableAll"}else{"DisableAll"}))){
+        let visible=self.visible();
+        for (name,up) in [("MoveUp",true),("MoveDown",false)]{
+            if let Some(k)=visible.iter().position(|i|hit(&format!("{LIST}/Mod{i}/{name}"))){self.move_row(node,k,up);return true;}
+        }
+        if hit(&format!("{LIST}/ListHead/AllMods/Toggle")){
             if !self.editable(){return true;}
-            // Every mod that loads (as a toggle allows), or none.
-            if enable{self.selected.extend(self.rows.iter().filter(|c|c.error.is_none()).filter_map(|c|c.id.clone()));}else{self.selected.clear();}
+            // All Mods: every mod of this section that loads (as a toggle allows) on, or all off.
+            let manager=self.filter==ModFilter::Manager;
+            let ids:Vec<String>=self.rows.iter().filter(|c|c.btd6==manager).filter_map(|c|c.id.clone()).collect();
+            if self.all_on(){for id in &ids{self.selected.remove(id);}}
+            else{self.selected.extend(self.rows.iter().filter(|c|c.btd6==manager&&!c.blocked()).filter_map(|c|c.id.clone()));}
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();
-            self.pending=Some(ids);self.notice=None;self.reset_list|=self.filter!=ModFilter::All;self.rebuild(node);return true;
+            self.pending=Some(ids);self.notice=None;self.rebuild(node);return true;
+        }
+        if self.room.is_none()&&hit(&format!("{DETAILS}/Header/RemoveCommunity")){
+            if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned(){
+                if let Some(code)=&card.community{self.remove_download(code,&card.name);}
+            }
+            self.reset_details=true;self.rebuild(node);return true;
         }
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned().filter(|c|c.error.is_none()) {
             if self.room.is_none() {
@@ -860,7 +1498,10 @@ impl Browser {
             if !self.selected.remove(&id){self.selected.insert(id);}
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);self.notice=None;self.rebuild(node);return true;
         }
-        if let Some(i)=(0..self.rows.len()).find(|i|hit(&format!("{LIST}/Mod{i}"))){self.reset_details=self.focus!=Some(i);if self.focus!=Some(i){self.extra.gallery_at=0;}self.focus=Some(i);self.rebuild(node);return true;}
+        if let Some(i)=(0..self.rows.len()).find(|i|hit(&format!("{LIST}/Mod{i}"))){
+            self.reset_details=self.focus!=Some(i)||self.extra.online_picked;if self.focus!=Some(i){self.extra.gallery_at=0;}
+            self.focus=Some(i);self.extra.online_picked=false;self.rebuild(node);return true;
+        }
         false
     }
 
@@ -902,7 +1543,7 @@ impl Browser {
         let to=if hit(&format!("{DETAILS}/Gallery/GalleryPrev")){(at+n-1)%n}else if hit(&format!("{DETAILS}/Gallery/GalleryNext")){(at+1)%n}
             else if let Some(i)=(0..n).find(|i|hit(&format!("{DETAILS}/Gallery/GalleryPips/Pip{i}"))){i}else{return false};
         self.extra.gallery_at=to;
-        if self.filter==ModFilter::Online{self.refresh_online(node);}else{self.details(node);}
+        if self.filter==ModFilter::RustTD6&&self.extra.online_picked{self.online_details(node);}else{self.details(node);}
         true
     }
 
@@ -929,21 +1570,27 @@ impl Browser {
                 crate::mod_catalog::Done::Installed(id,r)=>{
                     self.extra.installing=None;
                     self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
-                    self.notice=Some(match r{Ok(v)=>format!("Installed {id} {v}. Turn it on in the All tab."),Err(e)=>format!("Couldn't install {id}: {e}")});
+                    self.notice=Some(match r{Ok(v)=>format!("Installed {id} {v}. Switch it on in the list."),Err(e)=>format!("Couldn't install {id}: {e}")});
                     // (An enabled mod that changed is reloaded, as Reload Mods does.)
                     let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
                 }
             }
         }
         // (Art that just arrived is registered by warm_icons first: paint on the next frame.)
-        if self.filter==ModFilter::Online{self.refresh_online(node);}
+        if self.filter==ModFilter::RustTD6{self.refresh_list(node);}
     }
-    fn refresh_online(&mut self,node:&mut Node){
-        let mut list=Vec::new();
+    /// The online catalogue under the installed RustTD6 mods: its title, its state, and a row per
+    /// mod (`Cat{i}`).
+    fn catalog_rows(&mut self,list:&mut Vec<Node>){
+        let mut title=self.text("CatalogTitle","GET MORE RUSTTD6 MODS",110.0,true);
+        title.rt.size.x=ROW_W;title.le_pref.x=ROW_W;
+        if let Some(t)=&mut title.txt{t.size=60.0;t.max=60.0;t.min=40.0;t.auto=true;}
+        list.push(title);
         let entries=match &self.extra.index{Some(Ok(i))=>i.mods.clone(),_=>Vec::new()};
         let message=match &self.extra.index{
-            None=>Some("Loading the mod catalogue...".to_owned()),
-            Some(Err(e))=>Some(format!("The mod catalogue couldn't be loaded: {e}\nYour installed mods still work. Press Online to try again.")),
+            None if self.extra.fetching=>Some("Loading the mod catalogue...".to_owned()),
+            None=>Some("The catalogue loads when you open this section.".to_owned()),
+            Some(Err(e))=>Some(format!("The mod catalogue couldn't be loaded: {e}\nYour installed mods still work. Press RustTD6 Mods to try again.")),
             Some(Ok(_)) if entries.is_empty()=>Some("The catalogue has no mods for this version yet.".to_owned()),
             _=>None,
         };
@@ -957,11 +1604,14 @@ impl Browser {
             let state=match standing{crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update available",_=>"Not installed"};
             let by=if m.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",m.author)};
             let color=if standing==crate::mod_catalog::Standing::Update{YELLOW}else{Color::from_rgba(212,230,250,255)};
-            list.push(self.list_row(format!("Cat{i}"),self.extra.online_focus==i,&icon,&m.name,Some(("Summary",format!("{by}v{} \u{2022} {state}",m.version),color)),None));
+            let picked=self.extra.online_picked&&self.extra.online_focus==i;
+            list.push(self.list_row(format!("Cat{i}"),picked,&icon,&m.name,Some(("Summary",format!("{by}v{} \u{2022} {state}",m.version),color)),None));
         }
-        if let Some(message)=&message{list.push(self.para("Empty",message,55.0,ROW_W));}
-        if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
-        // The selected listing's page.
+        if let Some(message)=&message{list.push(self.para("CatalogState",message,46.0,ROW_W));}
+    }
+    /// The picked catalogue mod's page (Install / Update).
+    fn online_details(&mut self,node:&mut Node){
+        let entries=match &self.extra.index{Some(Ok(i))=>i.mods.clone(),_=>Vec::new()};
         let mut children=Vec::new();
         if let Some(m)=entries.get(self.extra.online_focus).cloned(){
             if !m.gallery.is_empty(){
@@ -975,29 +1625,29 @@ impl Browser {
                 crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update",_=>"Install"}};
             let mut action=self.control_button("CatalogAction",label,vec2(560.0,120.0));
             if standing==crate::mod_catalog::Standing::Installed||self.extra.installing.is_some(){action.alpha=0.5;}
+            else if let Some(img)=&mut action.img{img.sprite=Some("GreenBtnLong".into());}
             children.push(self.detail_header(&icon,&m.name,GOOD,&v,Some(action)));
             if !m.description.is_empty(){children.push(self.para("Description",&m.description,52.0,0.0));}
             if !m.tags.is_empty(){children.push(self.para("Tags",&format!("Tags: {}",m.tags.join(", ")),48.0,0.0));}
-            children.push(self.para("Safety","Downloads are checked against the catalogue's size and checksum, and installed only if the mod is valid. A mod changes the game only once you turn it on.",44.0,0.0));
+            children.push(self.para("Safety","From RustTD6's mod catalogue. Downloads are checked against the catalogue's size and checksum, and installed only if the mod is valid. A mod changes the game only once you switch it on in the list above.",44.0,0.0));
         }
         if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
-        self.footer(node);
     }
     fn click_online(&mut self,node:&mut Node,pointer:Vec2)->bool{
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
         let entries=match &self.extra.index{Some(Ok(i))=>i.mods.clone(),_=>return false};
-        if let Some(m)=entries.get(self.extra.online_focus){
+        if let Some(m)=entries.get(self.extra.online_focus).filter(|_|self.extra.online_picked){
             if self.gallery_click(node,pointer,m.gallery.len().max(1)){return true;}
             if hit(node,&format!("{DETAILS}/Header/CatalogAction")){
                 if self.extra.installing.is_none()&&crate::mod_catalog::standing(m,&self.catalog)!=crate::mod_catalog::Standing::Installed{
-                    self.extra.installing=Some(m.id.clone());self.notice=None;let e=m.clone();self.worker().install(e);self.refresh_online(node);
+                    self.extra.installing=Some(m.id.clone());self.notice=None;let e=m.clone();self.worker().install(e);self.refresh_list(node);
                 }
                 return true;
             }
         }
         if let Some(i)=(0..entries.len()).find(|i|hit(node,&format!("{LIST}/Cat{i}"))){
-            if self.extra.online_focus!=i{self.extra.gallery_at=0;}
-            self.extra.online_focus=i;self.reset_details=true;self.refresh_online(node);return true;
+            if self.extra.online_focus!=i||!self.extra.online_picked{self.extra.gallery_at=0;self.reset_details=true;}
+            self.extra.online_focus=i;self.extra.online_picked=true;self.refresh_list(node);return true;
         }
         false
     }
@@ -1028,13 +1678,44 @@ impl Browser {
     fn poll_community(&mut self,node:&mut Node){
         let mut changed=false;
         if let Some(r)=self.extra.listing_fetch.poll(){self.extra.listing=Some(r);changed=true;}
+        // Composed icons arrive next frame as sprites (warm_icons), then the rows repaint.
+        let ready=self.extra.painter.take_ready();
+        if !ready.is_empty(){self.extra.icons_new.extend(ready);}
+        if std::mem::take(&mut self.extra.icons_repaint){changed=true;}
+        // (The import's status and elapsed time, once a second while it runs, and once after.)
+        if self.filter==ModFilter::Manager{
+            let running=crate::official_mods::running();
+            if (running||self.extra.status_tick.is_some())&&self.extra.status_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_secs(1)){
+                self.extra.status_tick=running.then(std::time::Instant::now);changed=true;
+            }
+        }
+        if self.extra.cb{
+            // (The Content Browser's page of cards: their packages and icons, a few times a second.)
+            let now=crate::community_mods::now();
+            if self.extra.previews.poll(now){changed=true;}
+            if self.extra.preview_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_millis(250))&&self.extra.previews.in_flight.len()<crate::community_mods::MAX_IN_FLIGHT{
+                self.extra.preview_tick=Some(std::time::Instant::now());
+                let wanted:Vec<String>=self.browser_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).map(|m|m.id).collect();
+                if !wanted.is_empty(){let root=self.root.clone();self.extra.previews.schedule(&root,&wanted,now);}
+            }
+        }else if self.filter==ModFilter::Browse{
+            let now=crate::community_mods::now();
+            if self.extra.previews.poll(now){changed=true;}
+            // (What is on screen is checked a few times a second, not every frame.)
+            if self.extra.preview_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_millis(250))&&self.extra.previews.in_flight.len()<crate::community_mods::MAX_IN_FLIGHT{
+                self.extra.preview_tick=Some(std::time::Instant::now());
+                let wanted=self.visible_listed(node);
+                if !wanted.is_empty(){let root=self.root.clone();self.extra.previews.schedule(&root,&wanted,now);}
+            }
+        }
         if let Some((code,r))=self.extra.community.poll(){
             use crate::community_mods::Outcome;
-            let name=crate::community_mods::list(&self.root).into_iter().enumerate().find(|(_,m)|m.code==code);
-            if let Some((i,_))=&name{self.extra.community_focus=*i;}
-            let name=name.map_or(code.clone(),|(_,m)|m.name);
+            let name=crate::community_mods::list(&self.root).into_iter().find(|m|m.code==code);
+            let name=name.map_or(code.clone(),|m|m.name);
+            // (Added: its page shows where it stands; the Mod Manager lists it.)
+            if r.is_ok(){self.extra.listing_pick=Some(code.clone());self.catalog=Catalog::scan(&modding::directory(&self.root));self.load_rows();}
             self.notice=Some(match r{
-                Ok(Outcome::Downloaded)=>{self.extra.code.clear();format!("Added {name} ({code}). Importing it...")}
+                Ok(Outcome::Downloaded)=>{self.extra.code.clear();format!("Added {name} ({code}). Importing it; it shows in Mod Manager.")}
                 Ok(Outcome::Unchanged)=>{self.extra.code.clear();format!("{name} ({code}) is up to date.")}
                 Ok(Outcome::Recent(_))=>{self.extra.code.clear();format!("{name} ({code}) was checked less than 20 minutes ago; using the downloaded copy.")}
                 Err(e)=>e,
@@ -1048,19 +1729,47 @@ impl Browser {
             self.extra.imports_seen=finished;
             self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
             // (Rows, the greyed BTD6 mods included, come from the new import.)
-            let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
-            self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
-            self.focus=key.and_then(|k|self.rows.iter().position(|r|r.key==k)).or_else(||(!self.rows.is_empty()).then_some(0));
+            // (A download that was waiting stays selected as the mod it became.)
+            let code=self.focus.and_then(|i|self.rows.get(i)).and_then(|r|r.community.clone());
+            self.load_rows();
+            if let Some(i)=code.and_then(|c|self.rows.iter().position(|r|r.community.as_deref()==Some(c.as_str()))){self.focus=Some(i);}
             changed=true;
         }
-        if changed{if self.filter==ModFilter::Community{self.refresh_community(node);}else if self.filter!=ModFilter::Online{self.refresh_list(node);}}
+        if changed{if self.extra.cb{self.refresh_browser(node);}else if self.filter==ModFilter::Browse{self.refresh_community(node);}else{self.refresh_list(node);}}
+    }
+    /// The listed mods whose rows are on screen (laid out inside the list's mask), then a few
+    /// rows ahead, and the picked one: whose packages to preview.
+    fn visible_listed(&self,node:&Node)->Vec<String>{
+        let Some(Ok(l))=&self.extra.listing else{return Vec::new()};
+        let shown=crate::community_mods::view(l,&self.query,self.extra.listing_sort);
+        let limit=self.extra.listing_limit.max(LISTING_PAGE).min(shown.len());
+        let mut out:Vec<String>=self.extra.listing_pick.iter().cloned().collect();
+        let mut last=None;
+        for (k,m) in shown.iter().take(limit).enumerate(){
+            let on=node.find(&format!("{LIST}/Lst{k}")).is_some_and(|n|n.screen.w>0.0&&n.screen.h>0.0);
+            if on{if !out.contains(&m.id){out.push(m.id.clone());}last=Some(k);}
+        }
+        if let Some(k)=last{
+            for m in shown.iter().take(limit).skip(k+1).take(crate::community_mods::LOOKAHEAD){if !out.contains(&m.id){out.push(m.id.clone());}}
+        }
+        out
+    }
+    /// The sprite for an icon (asking the painter for it), else the Mods icon until it is ready.
+    fn icon_sprite(&self,icon:Option<&crate::mod_icon::Icon>)->String{
+        let Some(icon)=icon else{return MODS_BUTTON_SPRITE.to_owned()};
+        let key=self.extra.painter.request(&self.root,icon);
+        if self.extra.icons_ready.contains(&key){crate::mod_icon::sprite_name(&key)}else{MODS_BUTTON_SPRITE.to_owned()}
+    }
+    fn listed_icon(&self,code:&str)->(Option<crate::community_mods::Preview>,String){
+        let p=self.extra.previews.get(&self.root,code);
+        let icon=p.as_ref().and_then(|p|p.icon.as_ref()).and_then(crate::mod_icon::Icon::parse);
+        let sprite=self.icon_sprite(icon.as_ref());
+        (p,sprite)
     }
     fn refresh_community(&mut self,node:&mut Node){
         use crate::community_mods::{self as cm,Import};
         self.ensure_toolbar(node);self.paint_toolbar(node);
-        let query=self.query.to_lowercase();
         let all=cm::list(&self.root);
-        if self.extra.community_focus>=all.len(){self.extra.community_focus=0;}
         let mut list=Vec::new();
         // The code field and Add, over the downloaded mods.
         let mut entry=block();entry.name="CodeEntry".into();entry.rt.size=vec2(ROW_W,250.0);entry.le_pref=entry.rt.size;
@@ -1091,25 +1800,9 @@ impl Browser {
         place(&mut add,vec2(1.0,0.0),vec2(1.0,0.0),vec2(0.0,15.0),vec2(370.0,130.0));
         if busy{add.alpha=0.5;}
         entry.children.push(add);list.push(entry);
-        let mut shown_any=false;
-        for (i,m) in all.iter().enumerate(){
-            let hay=format!("{} {} {}",m.name,m.code,m.description).to_lowercase();
-            if !query.split_whitespace().all(|t|hay.contains(t)){continue;}
-            shown_any=true;
-            let (state,color)=match cm::import_state(&self.root,&m.code){
-                Import::Imported(_)=>("Imported".to_owned(),Color::from_rgba(212,230,250,255)),
-                Import::Skipped(_)=>("can't import yet".to_owned(),BAD),
-                Import::Pending=>(if crate::official_mods::running(){"Importing..."}else{"Not imported yet"}.to_owned(),YELLOW),
-            };
-            list.push(self.list_row(format!("Com{i}"),self.extra.community_focus==i,MODS_BUTTON_SPRITE,&m.name,Some(("Summary",format!("Code {} \u{2022} {state}",m.code),color)),None));
-        }
-        if !shown_any{
-            let message=if all.is_empty(){"No community mods added yet.\nPick one from the list below, or paste the 7-letter code of a mod someone shared from BTD6 (or its join.btd6.com/Mod link) and press Add."}else{"No added mods match your search."};
-            list.push(self.para("Empty",message,50.0,ROW_W));
-        }
         self.listing_rows(&mut list);
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
-        // The picked listed mod's page, else the selected download's.
+        // The picked listed mod's page (added ones: where they stand in the Mod Manager).
         let mut children=Vec::new();
         let picked=self.extra.listing_pick.as_ref().and_then(|code|match &self.extra.listing{Some(Ok(l))=>l.mods.iter().find(|m|&m.id==code).cloned(),_=>None});
         if let Some(m)=picked{
@@ -1117,39 +1810,49 @@ impl Browser {
             let busy=self.extra.community.busy.as_deref()==Some(m.id.as_str());
             let mut add=self.control_button("AddListed",if busy{"Adding..."}else if added{"Added"}else{"Add"},vec2(560.0,120.0));
             if added||self.extra.community.busy.is_some(){add.alpha=0.5;}
+            let (preview,icon)=self.listed_icon(&m.id);
+            let record=self.extra.previews.record(&self.root,&m.id);
+            let has_icon=preview.as_ref().is_some_and(|p|p.icon.is_some());
+            if has_icon{children.push(self.gallery_block(&[(icon!=MODS_BUTTON_SPRITE).then(||icon.clone())]));}
             let mut line=format!("Code {}",m.id);
+            if let Some(v)=preview.as_ref().map(|p|p.version.as_str()).filter(|v|!v.is_empty()){line.push_str(&format!(" \u{2022} Version {v}"));}
             if !m.author.is_empty(){line.push_str(&format!(" \u{2022} by {}",m.author));}
             if !m.game_version.is_empty(){line.push_str(&format!(" \u{2022} BTD6 {}",m.game_version));}
-            children.push(self.detail_header(MODS_BUTTON_SPRITE,&m.name,GOOD,&line,Some(add)));
-            let mut stats=vec![format!("{} plays, {} upvotes in BTD6.",cm::count(m.plays),cm::count(m.upvotes))];
+            children.push(self.detail_header(&icon,&m.name,GOOD,&line,Some(add)));
+            match (&preview,&record){
+                (Some(p),_)=>{
+                    if !p.description.is_empty(){children.push(self.para("Description",&p.description,52.0,0.0));}
+                    let changes=p.changes_line();
+                    if !changes.is_empty(){children.push(self.para("Changes",&changes,48.0,0.0));}
+                    if !p.tags.is_empty(){children.push(self.para("Tags",&format!("Tags: {}",p.tags.join(", ")),44.0,0.0));}
+                }
+                (None,Some(r)) if r.missing=>children.push(self.para("Description","Ninja Kiwi's content server no longer has this mod (deleted or replaced by its maker).",48.0,0.0)),
+                _=>children.push(self.para("Description","Loading its description...",48.0,0.0)),
+            }
+            let mut stats=vec![cm::stats_line(&m)];
             if !m.mod_type.is_empty(){stats.push(format!("Type: {}.",m.mod_type));}
             if let Some(day)=m.created.get(..10){stats.push(format!("Published {day}."));}
-            children.push(self.para("ListedStats",&stats.join(" "),50.0,0.0));
-            children.push(self.para("About",&format!("From BTD6's Content Browser (Mods). Add downloads it once from Ninja Kiwi's public content server (no account), keeps it on this PC and imports it like a mod made with BTD6's Mod Editor.{}",if added{" It's in your added mods above."}else{""}),42.0,0.0));
-        }else if let Some(m)=all.get(self.extra.community_focus){
-            let mut line=format!("Code {}",m.code);
-            if !m.version.is_empty(){line.push_str(&format!(" \u{2022} Version {}",m.version));}
-            if !m.game_version.is_empty(){line.push_str(&format!(" \u{2022} BTD6 {}",m.game_version));}
-            let remove=self.control_button("RemoveCommunity","Remove",vec2(560.0,120.0));
-            children.push(self.detail_header(MODS_BUTTON_SPRITE,&m.name,GOOD,&line,Some(remove)));
-            if !m.description.is_empty(){children.push(self.para("Description",&m.description,52.0,0.0));}
-            children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
-            let (status,bad)=match cm::import_state(&self.root,&m.code){
-                Import::Imported(id)=>(format!("Imported as the mod \"{id}\". Switch it on in the All tab."),false),
-                Import::Skipped(why)=>(format!("RustTD6 can't import this mod exactly yet, so it's greyed out in the All tab: {}.",why.join("; ")),true),
-                Import::Pending if crate::official_mods::running()=>("Importing...".to_owned(),false),
-                Import::Pending if !self.root.join("game_model/sim_guids.bytes").is_file()=>("Not imported: this install's game data is older than BTD6 58.0. Run setup again.".to_owned(),true),
-                Import::Pending=>("Not imported yet. Press Reload Mods.".to_owned(),false),
-            };
-            let mut p=self.para("ImportState",&status,50.0,0.0);
-            if bad{if let Some(t)=&mut p.txt{t.color=BAD;}}
-            children.push(p);
-            let when=if m.fetched==0{String::new()}else{let ago=crate::community_mods::now().saturating_sub(m.fetched)/60;
-                if ago<2{" just now".into()}else if ago<120{format!(" {ago} minutes ago")}else{format!(" {} hours ago",ago/60)}};
-            let icon=if m.icon_layers>0{format!(" Its Icon Studio icon ({} layer{}) isn't drawn yet.",m.icon_layers,if m.icon_layers==1{""}else{"s"})}else{String::new()};
-            children.push(self.para("About",&format!("Downloaded from Ninja Kiwi's public content server{when}; kept only on this PC. BTD6 shows the maker's name from Ninja Kiwi's account service, which RustTD6 doesn't use, so it isn't shown here.{icon}"),42.0,0.0));
+            if let Some(day)=m.updated.get(..10).filter(|d|Some(*d)!=m.created.get(..10)){stats.push(format!("Updated {day}."));}
+            children.push(self.para("ListedStats",&stats.join(" "),46.0,0.0));
+            if added{
+                children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
+                let (status,bad)=match cm::import_state(&self.root,&m.id){
+                    Import::Imported(_)=>("Added and imported: switch it on in Mod Manager.".to_owned(),false),
+                    Import::Skipped(why)=>(format!("Added, but RustTD6 can't apply it yet, so Mod Manager shows it greyed out:\n{}",
+                        why.iter().map(|w|format!("\u{2022} {}",plain_reason(w))).collect::<Vec<_>>().join("\n")),true),
+                    Import::Pending if crate::official_mods::running()=>("Added; importing it now. It shows in Mod Manager.".to_owned(),false),
+                    Import::Pending if !self.root.join("game_model/sim_guids.bytes").is_file()=>("Added, but it can't be imported: this install's game data is older than BTD6 58.0. Run setup again.".to_owned(),true),
+                    Import::Pending=>("Added, not imported yet. Press Reload Mods.".to_owned(),false),
+                };
+                let mut p=self.para("ImportState",&status,48.0,0.0);
+                if bad{if let Some(t)=&mut p.txt{t.color=BAD;}}
+                children.push(p);
+            }
+            children.push(self.para("About","From BTD6's Content Browser (Mods). Add downloads it once from Ninja Kiwi's public content server (no account), keeps it on this PC and imports it like a mod made with BTD6's Mod Editor; it then shows in Mod Manager, where Remove deletes it.",42.0,0.0));
         }else{
-            children.push(self.para("About","Pick a mod from BTD6's community list, or add one someone shared by its 7-letter code. RustTD6 downloads it once from Ninja Kiwi's public content server (no account, no login), keeps it on this PC and imports it like a mod made with BTD6's Mod Editor.\n\nThe search box above searches the list too.",48.0,0.0));
+            let added=all.len();
+            let mine=if added==0{String::new()}else{format!("\n\nYou've added {added} community mod{}: they're in Mod Manager.",if added==1{""}else{"s"})};
+            children.push(self.para("About",&format!("Browse BTD6's community mods, or add one someone shared by its 7-letter code. RustTD6 downloads it once from Ninja Kiwi's public content server (no account, no login), keeps it on this PC and imports it like a mod made with BTD6's Mod Editor; it then shows in Mod Manager.\n\nThe search box above searches the list too.{mine}"),48.0,0.0));
         }
         if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
         self.footer(node);
@@ -1159,20 +1862,21 @@ impl Browser {
     fn listing_rows(&self,list:&mut Vec<Node>){
         use crate::community_mods as cm;
         let mut title=self.text("BrowseTitle","BTD6 COMMUNITY MODS",110.0,true);
+        title.rt.size.x=ROW_W;title.le_pref.x=ROW_W;
         if let Some(t)=&mut title.txt{t.size=60.0;t.max=60.0;t.min=40.0;t.auto=true;}
         list.push(title);
         let l=match &self.extra.listing{
             Some(Ok(l))=>l,
-            Some(Err(e))=>{list.push(self.para("BrowseState",&format!("The community list couldn't be loaded: {e}\nAdding by code still works. Press Community to try again."),46.0,ROW_W));return;}
+            Some(Err(e))=>{list.push(self.para("BrowseState",&format!("The community list couldn't be loaded: {e}\nAdding by code still works. Press Browse Mods to try again."),46.0,ROW_W));return;}
             None=>{list.push(self.para("BrowseState","Loading the community list...",46.0,ROW_W));return;}
         };
         list.push(self.para("BrowseState",&cm::indexed_line(l),44.0,ROW_W));
         let mut sorts=block();sorts.name="Sorts".into();sorts.rt.size=vec2(ROW_W,150.0);sorts.le_pref=sorts.rt.size;
-        let w=(ROW_W-40.0)/3.0;
+        let n=cm::Sort::ALL.len() as f32;let w=(ROW_W-20.0*(n-1.0))/n;
         for (i,(sort,name,label)) in cm::Sort::ALL.iter().enumerate(){
             let mut b=self.control_button(name,label,vec2(w,130.0));
             place(&mut b,vec2(0.0,0.5),vec2(0.0,0.5),vec2(i as f32*(w+20.0),0.0),vec2(w,130.0));
-            if let Some(t)=b.find_mut("Text").and_then(|n|n.txt.as_mut()){t.size=48.0;t.max=48.0;t.min=30.0;}
+            if let Some(t)=b.find_mut("Text").and_then(|n|n.txt.as_mut()){t.size=44.0;t.max=44.0;t.min=26.0;}
             if *sort==self.extra.listing_sort{if let Some(img)=&mut b.img{img.sprite=Some("GreenBtnLong".into());}}
             sorts.children.push(b);
         }
@@ -1181,7 +1885,10 @@ impl Browser {
         let limit=self.extra.listing_limit.max(LISTING_PAGE);
         for (k,m) in shown.iter().take(limit).enumerate(){
             let picked=self.extra.listing_pick.as_deref()==Some(m.id.as_str());
-            list.push(self.list_row(format!("Lst{k}"),picked,MODS_BUTTON_SPRITE,&m.name,Some(("Summary",cm::summary(m),Color::from_rgba(212,230,250,255))),None));
+            let (preview,icon)=self.listed_icon(&m.id);
+            let mut line=cm::summary(m);
+            if let Some(d)=preview.as_ref().map(|p|p.description.lines().find(|l|!l.trim().is_empty()).unwrap_or_default().trim()).filter(|d|!d.is_empty()){line.push_str(&format!("\n{d}"));}
+            list.push(self.list_row(format!("Lst{k}"),picked,&icon,&m.name,Some(("Summary",line,Color::from_rgba(212,230,250,255))),None));
         }
         if shown.is_empty(){list.push(self.para("BrowseEmpty",if l.mods.is_empty(){"The community list is empty for now."}else{"No listed mods match your search."},46.0,ROW_W));}
         if shown.len()>limit{
@@ -1231,29 +1938,22 @@ impl Browser {
         }
         if self.click_listing(node,pointer){return true;}
         let was=std::mem::take(&mut self.extra.code_focus);
-        let all=crate::community_mods::list(&self.root);
-        if let Some(m)=all.get(self.extra.community_focus).filter(|_|self.extra.listing_pick.is_none()){
-            if hit(node,&format!("{DETAILS}/Header/RemoveCommunity")){
-                match crate::community_mods::remove(&self.root,&m.code){
-                    Ok(ids)=>{
-                        let before=self.selected.len();
-                        for id in &ids{self.selected.remove(id);}
-                        if self.selected.len()!=before{let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);}
-                        self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
-                        self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
-                        self.notice=Some(format!("Removed {} ({}).",m.name,m.code));
-                    }
-                    Err(e)=>self.notice=Some(e),
-                }
-                self.reset_details=true;self.refresh_community(node);return true;
-            }
-        }
-        if let Some(i)=(0..all.len()).find(|i|hit(node,&format!("{LIST}/Com{i}"))){
-            self.reset_details|=self.extra.community_focus!=i||self.extra.listing_pick.is_some();
-            self.extra.community_focus=i;self.extra.listing_pick=None;self.refresh_community(node);return true;
-        }
         if was{self.refresh_community(node);}
         false
+    }
+    /// Remove (Mod Manager, a community download): the download, its import, and its place in the
+    /// enabled list.
+    fn remove_download(&mut self,code:&str,name:&str){
+        match crate::community_mods::remove(&self.root,code){
+            Ok(ids)=>{
+                let before=self.selected.len();
+                for id in &ids{self.selected.remove(id);}
+                if self.selected.len()!=before{let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);}
+                self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
+                self.notice=Some(format!("Removed {name} ({code})."));
+            }
+            Err(e)=>self.notice=Some(e),
+        }
     }
 }
 fn open_folder(path:&Path)->Result<(),String>{
@@ -1361,19 +2061,157 @@ mod tests {
         assert_eq!(browser.query,long);assert!(node.find(&format!("{TOOLS}/Search/Text")).unwrap().txt.as_ref().unwrap().text.chars().count()<=56);
     }
     #[test]
-    fn status_filters_combine_with_search_and_toggling_does_not_drop_hidden_enabled_mods(){
+    fn search_and_toggling_in_a_section_keep_the_other_sections_mods(){
         let (mut browser,mut node)=fixture(vec![entry("alpha"),entry("beta"),entry("gamma")],HashSet::from(["alpha".into(),"gamma".into()]));
-        click(&mut browser,&mut node,&format!("{TOOLS}/Enabled"));
-        assert!(node.find(&format!("{LIST}/Mod1")).is_none());assert!(node.find(&format!("{LIST}/Mod2")).is_some());
         browser.search_text(&mut node,"alpha",false,true);
+        assert!(node.find(&format!("{LIST}/Mod1")).is_none());
         click(&mut browser,&mut node,&format!("{LIST}/Mod0/Toggle"));
-        assert_eq!(browser.pending.take().unwrap(),vec!["gamma"]);assert!(browser.focus.is_none());
-        click(&mut browser,&mut node,&format!("{TOOLS}/Disabled"));
-        assert_eq!(browser.focus,Some(0));assert!(node.find(&format!("{LIST}/Mod1")).is_none());
+        assert_eq!(browser.pending.take().unwrap(),vec!["gamma"]);
         browser.search_text(&mut node,"",true,true);
-        assert!(node.find(&format!("{LIST}/Mod0")).is_some());assert!(node.find(&format!("{LIST}/Mod1")).is_some());
-        assert!(node.find(&format!("{LIST}/Mod2")).is_none());
-        click(&mut browser,&mut node,&format!("{TOOLS}/All"));assert!(node.find(&format!("{LIST}/Mod2")).is_some());
+        for i in 0..3{assert!(node.find(&format!("{LIST}/Mod{i}")).is_some());}
+        // All Mods: every RustTD6 mod on, then all off.
+        click(&mut browser,&mut node,&format!("{LIST}/ListHead/AllMods/Toggle"));
+        assert_eq!(browser.pending.take().unwrap(),vec!["alpha","beta","gamma"]);
+        click(&mut browser,&mut node,&format!("{LIST}/ListHead/AllMods/Toggle"));
+        assert!(browser.pending.take().unwrap().is_empty());
+        // (No BTD6-format mods: the Mod Manager section says how to get some.)
+        click(&mut browser,&mut node,&format!("{TOOLS}/Manager"));
+        assert!(node.find(&format!("{LIST}/Mod0")).is_none());assert!(node.find(&format!("{LIST}/Empty")).is_some());
+    }
+    #[test]
+    fn the_mod_manager_popup_is_the_games_prefab_with_its_toggles_order_and_ok(){
+        let base=std::env::temp_dir().join(format!("rusttd6-mm-popup-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);
+        let root=base.join("local_extracted");std::fs::create_dir_all(root.join("ui/prefabs")).unwrap();
+        fn n(name:&str,children:Vec<serde_json::Value>)->serde_json::Value{json!({"name":name,"active":true,"children":children})}
+        let row=n("SubscribedModItem",vec![n("Button",vec![n("EditMod",vec![n("EditButton",vec![])]),
+            n("ListOrderButtons",vec![n("MoveUpButton",vec![]),n("MoveDownButton",vec![])]),
+            n("Content",vec![n("ImageGroup",vec![n("Mask",vec![n("Img",vec![]),n("LoadingSpinner",vec![])])]),n("ModNameTxt",vec![])]),
+            n("ActionButtons",vec![n("ModEnabledToggle",vec![n("InsertImage",vec![n("Tick",vec![])])])])])]);
+        let mm=n("ModManagerUI",vec![n("Close",vec![]),n("Panel",vec![n("BG",vec![]),n("SubHeader",vec![n("SubHeaderTxt",vec![])]),
+            n("List",vec![n("Mask",vec![n("Sorter",vec![row])])]),n("Buttons",vec![n("OkButton",vec![n("ConfirmText",vec![])])]),
+            n("AllModsToggle",vec![n("Anim",vec![n("BtnOn",vec![]),n("Bg",vec![])])])])]);
+        std::fs::write(root.join("ui/prefabs/ModManagerUI.json"),mm.to_string()).unwrap();
+        let mods=modding::directory(&root);
+        for id in ["btd6-a","btd6-b"]{
+            let d=mods.join(id);std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(".btd6_official.json"),json!({"source":base.join("x").join(format!("{id}.json")).to_string_lossy()}).to_string()).unwrap();
+        }
+        let (mut browser,mut node)=fixture(vec![entry("btd6-a"),entry("btd6-b"),entry("plain")],HashSet::new());
+        browser.root=root.clone();
+        assert!(browser.graft_manager(&mut node));browser.set_view(&mut node,true);browser.rebuild(&mut node);
+        assert!(node.find(&format!("{BASE}/ModManager")).unwrap().active);
+        // Only the BTD6-format mods, as SubscribedModItem rows named by card.
+        let a=browser.rows.iter().position(|c|c.key=="btd6-a").unwrap();
+        let b=browser.rows.iter().position(|c|c.key=="btd6-b").unwrap();
+        assert_eq!(node.find(&format!("{LIST}/Mod{a}/Button/Content/ModNameTxt")).unwrap().name,"ModNameTxt");
+        assert!(node.find(&format!("{LIST}/Mod2")).is_none()||browser.rows[2].btd6);
+        click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle"));
+        assert_eq!(browser.pending.take().unwrap(),vec!["btd6-a"]);
+        assert!(node.find(&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle/InsertImage/Tick")).unwrap().active);
+        click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/AllModsToggle"));
+        assert_eq!(browser.pending.take().unwrap(),vec!["btd6-a","btd6-b"]);
+        // Move Down on the top row: saved, and the game data applies in that order.
+        click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ListOrderButtons/MoveDownButton"));
+        assert_eq!(read_order(&root)[..2],["btd6-b".to_owned(),"btd6-a".to_owned()]);
+        let _=b;
+        click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/Buttons/OkButton"));
+        assert!(browser.take_close());
+        // RustTD6 Mods: the full screen, its parts back where they were.
+        click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/Buttons/RustTD6Button"));
+        assert!(!browser.extra.popup);assert!(!node.find(&format!("{BASE}/ModManager")).unwrap().active);
+        assert!(node.find(&format!("{TOOLS}/Manager")).is_some());
+        let _=std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn the_content_browser_pages_cards_from_the_listing_and_adds_by_code(){
+        let base=std::env::temp_dir().join(format!("rusttd6-cb-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);
+        let root=base.join("local_extracted");std::fs::create_dir_all(root.join("ui/prefabs")).unwrap();
+        fn n(name:&str,children:Vec<serde_json::Value>)->serde_json::Value{json!({"name":name,"active":true,"children":children})}
+        fn t(name:&str)->serde_json::Value{json!({"name":name,"active":true,"comps":[{"type":"TextMeshProUGUI","enabled":true,"m_text":"","m_fontSize":55}]})}
+        let vl=n("VerticalLayout",vec![n("SearchBar",vec![n("SearchPanel",vec![n("SearchField",vec![n("Text Area",vec![n("SearchPlaceholder",vec![]),n("SearchText",vec![])])])])]),
+            n("FiltersBar",vec![n("FiltersLayout",vec![n("ModsTog",vec![n("Bg",vec![]),n("BgSelected",vec![])])])]),
+            n("ScrollArea",vec![n("FoundNothingTxt",vec![]),n("SearchingImg",vec![]),n("Viewport",vec![n("GridLayoutGroup",vec![])])])]);
+        let scene=n("ContentBrowserUI",vec![n("Canvas",vec![n("ContentBrowser",vec![n("Container",vec![
+            n("TopTabs",vec![n("ContentBrowserTab",vec![n("Bg",vec![]),n("BgSelected",vec![])]),n("LibraryTab",vec![n("Bg",vec![]),n("BgSelected",vec![])])]),
+            n("CenterGroup",vec![vl]),n("FlavorDropdown",vec![t("Text")]),n("RefreshBtn",vec![]),
+            n("Pagination",vec![n("PreviousPageBtn",vec![]),t("PageTxt"),n("NextPageBtn",vec![])]),n("ButtonsGroup",vec![n("CreateBtn",vec![])])])])])]);
+        let card=n("ModTemplate",vec![n("Background",vec![t("ChalNameTxt"),n("MapGroup",vec![n("MapMask",vec![n("MapImg",vec![]),n("MapLoadingSpinner",vec![])]),
+            n("ModInfo",vec![n("InstalledIcon",vec![])])]),n("SecondaryActions",vec![t("RatingTxt")])])]);
+        std::fs::write(root.join("ui/prefabs/ContentBrowserUI.json"),scene.to_string()).unwrap();
+        std::fs::write(root.join("ui/prefabs/ContentBrowserModPanel.json"),card.to_string()).unwrap();
+        let (mut browser,mut node)=fixture(Vec::new(),HashSet::new());
+        browser.root=root.clone();
+        assert!(browser.graft_browser(&mut node));
+        let mods:Vec<_>=(0..20u64).map(|i|json!({"id":format!("MODA{}XY",(b'A'+i as u8) as char),"name":format!("Mod {i}"),"created":"2026-11-01T00:00:00Z","plays":i,"upvotes":100-i})).collect();
+        browser.extra.listing=Some(crate::community_mods::parse_listing(json!({"community_version":1,"updated":"2026-12-02T00:00:00Z","total":20,"mods":mods}).to_string().as_bytes()));
+        browser.show_browser(&mut node);
+        let cb=format!("{BASE}/ContentBrowser/Container");let grid=format!("{cb}/CenterGroup/VerticalLayout/ScrollArea/Viewport/GridLayoutGroup");
+        assert!(node.find(&format!("{BASE}/ContentBrowser")).unwrap().active);
+        let name=|node:&Node,k:usize|node.find(&format!("{grid}/Card{k}/Background/ChalNameTxt")).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
+        assert_eq!(name(&node,0).as_deref(),Some("Mod 0"));assert!(name(&node,8).is_none());
+        assert_eq!(node.find(&format!("{cb}/Pagination/PageTxt")).unwrap().txt.as_ref().unwrap().text,"Page: 1 of 3");
+        click(&mut browser,&mut node,&format!("{cb}/Pagination/NextPageBtn"));
+        assert_eq!(name(&node,8).as_deref(),Some("Mod 8"));
+        // The sort dropdown steps to the next order; search narrows the list.
+        click(&mut browser,&mut node,&format!("{cb}/FlavorDropdown"));
+        assert_eq!(name(&node,0).as_deref(),Some("Mod 19"));
+        click(&mut browser,&mut node,&format!("{cb}/CenterGroup/VerticalLayout/SearchBar/SearchPanel/SearchField"));
+        assert!(browser.extra.cb_focus);
+        browser.browser_text(&mut node,"Mod 17",false,false);
+        assert_eq!(name(&node,0).as_deref(),Some("Mod 17"));assert!(name(&node,1).is_none());
+        // A bad code is refused before any request.
+        browser.extra.cb_query.clear();browser.browser_text(&mut node,"ABC",false,true);
+        assert!(browser.extra.community.busy.is_none());
+        // Create opens the Mod Editor; a card opens the mod's page on RustTD6's screen.
+        click(&mut browser,&mut node,&format!("{cb}/ButtonsGroup/CreateBtn"));
+        assert_eq!(browser.take_editor_request(),Some(None));
+        browser.extra.cb_query.clear();browser.refresh_browser(&mut node);
+        click(&mut browser,&mut node,&format!("{grid}/Card0"));
+        assert!(!browser.extra.cb);assert!(browser.extra.listing_pick.is_some());assert!(browser.filter==ModFilter::Browse);
+        let _=std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn mod_manager_lists_btd6_mods_apart_with_order_buttons_and_plain_reasons(){
+        let base=std::env::temp_dir().join(format!("rusttd6-mod-manager-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);
+        let root=base.join("local_extracted");std::fs::create_dir_all(&root).unwrap();
+        let mods=modding::directory(&root);
+        for (id,code) in [("btd6-a","AAAAAAA"),("btd6-b","BBBBBBB")]{
+            let d=mods.join(id);std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(".btd6_official.json"),json!({"source":base.join(crate::community_mods::FOLDER).join(format!("{code}.json")).to_string_lossy()}).to_string()).unwrap();
+        }
+        std::fs::write(mods.join(".btd6_official_import.json"),json!({"imported":[],"skipped":[
+            {"source":base.join("x/PlayerCreations_1/c.json").to_string_lossy(),"name":"Broken","why":["modifier rules (x) aren't supported yet"]}]}).to_string()).unwrap();
+        let (mut browser,mut node)=fixture(vec![entry("btd6-a"),entry("btd6-b"),entry("plain")],HashSet::new());
+        browser.root=root.clone();browser.filter=ModFilter::Manager;browser.rebuild(&mut node);
+        // The two imports and the greyed one; the RustTD6 mod only in its own section.
+        let names:Vec<String>=browser.visible().iter().map(|&i|browser.rows[i].name.clone()).collect();
+        assert_eq!(names,vec!["btd6-a","btd6-b","Broken"]);
+        assert_eq!(browser.rows.iter().find(|c|c.key=="btd6-a").unwrap().community.as_deref(),Some("AAAAAAA"));
+        let broken=browser.rows.iter().position(|c|c.name=="Broken").unwrap();
+        assert!(!node.find(&format!("{LIST}/Mod{broken}/Toggle")).unwrap().button);
+        click(&mut browser,&mut node,&format!("{LIST}/Mod{broken}"));
+        let why=node.find(&format!("{DETAILS}/ImportState")).unwrap().txt.as_ref().unwrap().text.clone();
+        assert!(why.contains("can't reproduce exactly yet"),"{why}");
+        // Order: Move Down on the first row swaps it with the second and is saved.
+        let first=browser.visible()[0];
+        click(&mut browser,&mut node,&format!("{LIST}/Mod{first}/MoveDown"));
+        let names:Vec<String>=browser.visible().iter().map(|&i|browser.rows[i].name.clone()).collect();
+        assert_eq!(names,vec!["btd6-b","btd6-a","Broken"]);
+        assert_eq!(read_order(&root)[..2],["btd6-b".to_owned(),"btd6-a".to_owned()]);
+        browser.rebuild(&mut node);
+        assert_eq!(browser.rows[browser.visible()[0]].name,"btd6-b");
+        // A community import's page has Remove.
+        let a=browser.rows.iter().position(|c|c.key=="btd6-a").unwrap();
+        click(&mut browser,&mut node,&format!("{LIST}/Mod{a}"));
+        assert!(node.find(&format!("{DETAILS}/Header/RemoveCommunity")).is_some());
+        click(&mut browser,&mut node,&format!("{TOOLS}/RustTD6"));
+        let names:Vec<String>=browser.visible().iter().map(|&i|browser.rows[i].name.clone()).collect();
+        assert_eq!(names,vec!["plain"]);
+        assert_eq!(plain_reason("bad CRC - expected 0"),"Its package file is damaged. Remove it and add it again.");
+        let _=std::fs::remove_dir_all(&base);
     }
     #[test]
     fn leaving_search_for_a_number_field_moves_keyboard_focus_without_clearing_the_query(){
@@ -1452,7 +2290,7 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::All,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::RustTD6,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),
             carousel:crate::welcome_popup::Carousel::built(),design:Vec::new()};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
@@ -1477,13 +2315,15 @@ mod tests {
         let made=modding::directory(&root).join("btd6-fast-darts");std::fs::create_dir_all(&made).unwrap();
         std::fs::write(made.join(".btd6_official.json"),json!({"source":dir.join("ABCDEFG.json").to_string_lossy()}).to_string()).unwrap();
         let (mut browser,mut node)=fixture(vec![entry("btd6-fast-darts")],HashSet::from(["btd6-fast-darts".to_owned()]));
-        browser.root=root.clone();
-        click(&mut browser,&mut node,&format!("{TOOLS}/Community"));
-        assert!(browser.filter==ModFilter::Community);
+        browser.root=root.clone();browser.rebuild(&mut node);
+        // The download's import is in the Mod Manager section.
+        click(&mut browser,&mut node,&format!("{TOOLS}/Manager"));
+        assert_eq!(browser.rows[0].community.as_deref(),Some("ABCDEFG"));
+        assert!(node.find(&format!("{LIST}/Mod0/TrackName")).is_some());
+        click(&mut browser,&mut node,&format!("{TOOLS}/Browse"));
+        assert!(browser.filter==ModFilter::Browse);
         assert!(node.find(&format!("{LIST}/CodeEntry/AddCode")).is_some());
-        assert!(node.find(&format!("{LIST}/Com0/TrackName")).unwrap().txt.as_ref().unwrap().text.contains("Fast Darts"));
-        assert_eq!(node.find(&format!("{DETAILS}/Header/Name")).unwrap().txt.as_ref().unwrap().text,"Fast Darts");
-        assert!(node.find(&format!("{DETAILS}/ImportState")).unwrap().txt.as_ref().unwrap().text.contains("btd6-fast-darts"));
+        assert!(node.find(&format!("{DETAILS}/About")).unwrap().txt.as_ref().unwrap().text.contains("1 community mod"));
         // The field takes typing; a bad code or a map link is refused before any request.
         click(&mut browser,&mut node,&format!("{LIST}/CodeEntry/Code"));
         assert!(browser.extra.code_focus);
@@ -1492,14 +2332,18 @@ mod tests {
         assert!(browser.notice.as_deref().unwrap().contains("7 letters"));assert!(browser.extra.community.busy.is_none());
         browser.code_text("https://join.btd6.com/Map/ZFVDWEO",false,true);browser.submit_code(&mut node);
         assert!(browser.notice.as_deref().unwrap().contains("map"));assert!(browser.extra.community.busy.is_none());
-        // Remove: the download, the imported mod, and its place in the enabled list.
+        // Remove (the Mod Manager's page): the download, the imported mod, and its place in the
+        // enabled list.
+        click(&mut browser,&mut node,&format!("{TOOLS}/Manager"));
+        click(&mut browser,&mut node,&format!("{LIST}/Mod0"));
         click(&mut browser,&mut node,&format!("{DETAILS}/Header/RemoveCommunity"));
         assert!(!dir.join("ABCDEFG.json").exists());assert!(!made.exists());
         assert_eq!(browser.pending.take().unwrap(),Vec::<String>::new());
-        assert!(node.find(&format!("{LIST}/Com0")).is_none());
+        // (Its catalogue entry stays until Reload: the test's catalogue is fixed.)
+        assert!(browser.rows.iter().all(|c|c.community.is_none()));
         // (Adding by code is the local player's: hidden while viewing a room's mods.)
         browser.room=Some((true,Vec::new()));browser.paint_toolbar(&mut node);
-        assert!(!node.find(&format!("{TOOLS}/Community")).unwrap().active);
+        assert!(!node.find(&format!("{TOOLS}/Browse")).unwrap().active);
         let _=std::fs::remove_dir_all(&base);
     }
     #[test]
@@ -1511,7 +2355,7 @@ mod tests {
         browser.root=root.clone();
         let text=|node:&Node,path:&str|node.find(&format!("{LIST}/{path}")).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()).or_else(||n.find("TrackName").and_then(|t|t.txt.as_ref()).map(|t|t.text.clone()))).unwrap_or_default();
         // Opening the tab asks for the list (no request in unit tests) and says so.
-        click(&mut browser,&mut node,&format!("{TOOLS}/Community"));
+        click(&mut browser,&mut node,&format!("{TOOLS}/Browse"));
         assert!(text(&node,"BrowseState").contains("Loading"));
         // 120 synthetic mods: upvotes fall with i, plays rise with i, newest last.
         let mods:Vec<_>=(0..120u64).map(|i|json!({"id":format!("MOD{}{}{}{}",(b'A'+(i/26%26) as u8) as char,(b'A'+(i%26) as u8) as char,'X','Y'),"name":format!("Mod {i}"),
@@ -1738,20 +2582,20 @@ mod tests {
         let reload=within(base.find("Playlist/RemoveAllBtn").unwrap(),details);
         let top=design("TopInfo");let title=within(base.find("TopInfo/Title").unwrap(),top);
         for (n,r) in [("open",open),("reload",reload),("title",title)]{assert!(inside(r,panel),"{n} {r:?}");}
-        apart(&[("list",list),("details",details),("footer",footer),("open",open),("reload",reload),("title",title),("icon",design("ModsIcon"))]);
+        apart(&[("list",list),("details",details),("footer",footer),("open",open),("reload",reload),("title",title)]);
         // Inside the panes: the title, toolbar / bulk buttons and scroll view.
         let tools=within(base.find("AvailableTracks/BrowserTools").unwrap(),list);
         let parts=|pane:&str,r:Rect,extra:&[&str]|{
             let mut v:Vec<(String,Rect)>=["Title","Scroll"].iter().chain(extra).map(|p|(p.to_string(),within(base.find(&format!("{pane}/{p}")).unwrap(),r))).collect();
             if pane=="AvailableTracks"{v.push(("tools".into(),tools));}v};
-        for (pane,r,extra) in [("AvailableTracks",list,&[][..]),("Playlist",details,&["EnableAll","DisableAll"][..])]{
+        for (pane,r,extra) in [("AvailableTracks",list,&[][..]),("Playlist",details,&[][..])]{
             let v=parts(pane,r,extra);
             for (p,pr) in &v{assert!(inside(*pr,r),"{pane}/{p} {pr:?} in {r:?}");}
             let named:Vec<(&str,Rect)>=v.iter().map(|(p,r)|(p.as_str(),*r)).collect();apart(&named);
         }
         // The toolbar's search box and filters don't overlap.
         let t=Rect::new(0.0,0.0,tools.w,tools.h);
-        let named:Vec<(&str,Rect)>=["Search","All","Enabled","Disabled","Online","Community"].into_iter().map(|p|(p,within(base.find(&format!("AvailableTracks/BrowserTools/{p}")).unwrap(),t))).collect();
+        let named:Vec<(&str,Rect)>=["Search","Manager","Browse","RustTD6"].into_iter().map(|p|(p,within(base.find(&format!("AvailableTracks/BrowserTools/{p}")).unwrap(),t))).collect();
         for (p,pr) in &named{assert!(inside(*pr,t),"{p}");}
         apart(&named);
         // Scaled: the panel is centred under the back button's strip.

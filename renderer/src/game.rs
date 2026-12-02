@@ -4998,6 +4998,14 @@ pub struct Game {
     /// 58.0 Windlash pushes made by this frame's hits: (bloon id, distance before the push, frame
     /// stamp). A pop in the same hit spaces its copies from there (see `start_stage1`).
     wl_pre: Vec<(u64, f32, u64)>,
+    /// 58.0 GalvanizedBehavior.emitCooldown: per galvanized bloon id, the frame its chain lightning
+    /// can be emitted again.
+    galv_ready: HashMap<u64, u64>,
+    /// Lightning rods live at the frame's start (uid, owner, position, z): ActivateLightningRodZap
+    /// still counts a rod whose lifespan ends this frame (see `rod_zap_step`).
+    rod_snap: Vec<(u64, u64, [f32; 2], f32)>,
+    /// 58.0: the Windlash hit being worked out destroys its bloon (no push: see `start_stage1`).
+    wl_kills: bool,
     /// Bloon.Damage with blockSpawnChildren for this hit (MorphBloon).
     block_children: bool,
     /// A hexed bloon's pop in progress: every child, the first too, unmade (Hex.ModifyDamageResult).
@@ -7011,7 +7019,15 @@ macro_rules! collide_pass {
                 // tower, the bloon already in its collidedWith); recording sky_galv_dart rt 83.
                 if let Some((c, bp, bid)) = galv_pre {
                     let spec = &$s.projectiles[$p].spec;
-                    if spec.damage_model && c.types.contains(&spec.immune) {
+                    // 58.0 (VERIFIED-DECOMP OnBloonDamaged @0x181326900, Process @0x181326d20): not
+                    // while its emitCooldown counts down; an emission sets it to (int)(emitCooldown
+                    // x 60) frames, one off per Process.
+                    let ready = c.cooldown <= 0.0 || $s.galv_ready.get(&bid).map_or(true, |&f| f <= $s.sim_elapsed);
+                    if ready && spec.damage_model && c.types.contains(&spec.immune) {
+                        if c.cooldown > 0.0 {
+                            let cd = (c.cooldown * 60.0) as i32 as u64;
+                            $s.galv_ready.insert(bid, $s.sim_elapsed + cd);
+                        }
                         let owner = $s.projectiles[$p].owner;
                         let by = $s.projectiles[$p].emitted_by;
                         let tiers = $s.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
@@ -8326,6 +8342,9 @@ impl Game {
             shared_lists: Vec::new(),
             wind_copy_draws: Vec::new(),
             wl_pre: Vec::new(),
+            galv_ready: HashMap::new(),
+            rod_snap: Vec::new(),
+            wl_kills: false,
             block_children: false,
             hex_through: false,
             pop_nested: false,
@@ -14611,8 +14630,12 @@ impl Game {
                 st.zc -= 1.0;
                 if old <= 0.0 {
                     let owner = self.towers[t].id;
-                    let next = self.projectiles.iter().filter(|q| q.owner == owner && q.spec.rod.is_some() && q.frames_left > 0.0)
-                        .map(|q| (q.uid, q.pos, q.z)).filter(|r| !st.ign.contains(&r.0)).min_by_key(|r| r.0);
+                    // (A rod whose lifespan ends this frame still counts: the towers' Process runs
+                    // before the projectiles' in the game; recording sky_250 rt 768, rod 469 shown
+                    // destroyed only from 769, zapped in the cycle starting at 768.)
+                    let live = self.projectiles.iter().filter(|q| q.owner == owner && q.spec.rod.is_some() && q.frames_left > 0.0).map(|q| (q.uid, q.pos, q.z));
+                    let ending = self.rod_snap.iter().filter(|r| r.1 == owner && !self.projectiles.iter().any(|q| q.uid == r.0 && q.frames_left > 0.0)).map(|r| (r.0, r.2, r.3));
+                    let next = live.chain(ending).filter(|r| !st.ign.contains(&r.0)).min_by_key(|r| r.0);
                     match next {
                         None => {
                             st.zc = st.spec.rate * FPS;
@@ -14675,6 +14698,11 @@ impl Game {
                     // (A bloon the spawner emitted last frame is in the CollisionGrid by the
                     // towers' turn (recording sky_052 rt 456: a Black emitted at 455 on the zap's
                     // line is hit); the clone's grid only takes it after this frame's collisions.)
+                    // (A bloon made by this frame's collisions isn't in the grid yet: a popped Black's
+                    // second Pink, the first being the parent object; recording sky_250 rt 839.)
+                    if b.id >= self.step_first_id {
+                        continue;
+                    }
                     let cell = if b.cell_pos[0].is_finite() { b.cell_pos } else { b.pos };
                     if grid_hit(c, r, b.pos, cell, df.radius)
                         && (!self.has_grid_rank || !b.cell_pos[0].is_finite() || self.ggrid.visits(c, r, i, b.cell_pos))
@@ -14801,7 +14829,9 @@ impl Game {
         // clone's wind); the new one is Initialised and runs StartStage1 at once, before the
         // hit's damage (recording sky_400 rt 2008: a bolt's first hit draws its push on a Blue the
         // hit destroys; sky_300_wl rt 2643: WI / WS on the Black, then on its copy).)
-        if self.bloons[j].wl.as_ref().is_some_and(|x| x.active) && self.bloons[j].wind.is_some() {
+        // (58.0: the carry is the Wind mutator, which Windlash's RemoveMutatorsById leaves:
+        // recording sky_400 rt 3318, a carried Green hit to a Red stays carried at 650.84.)
+        if self.bloons[j].wl.as_ref().is_some_and(|x| x.active) && self.bloons[j].wind.is_some() && self.bloons[j].wind_model.is_none() {
             let b = &mut self.bloons[j];
             // (The next collision pass still meets it where it was carried: recordings
             // sky_420_strong rt 2720, arrows 7 from its track spot pass a Blue blown 20 off;
@@ -14820,7 +14850,18 @@ impl Game {
         let (obj, interval) = self.wlf_create();
         self.create_seq += 1;
         let mut st = Box::new(WlState { stage, life: 0, interval, apply: first, active: false, fresh: true, start: false, at_parent: false, obj, spec: std::sync::Arc::new(w.clone()), seq: self.create_seq });
+        // (58.0: does this hit destroy the bloon object, its health down the first-child chain?)
+        self.wl_kills = {
+            let b = &self.bloons[j];
+            let (mut k, mut total) = (b.kind, b.hp as f32);
+            while let Some(&c) = self.child_kinds[k].first() {
+                total += self.defs[c].max_health as f32;
+                k = c;
+            }
+            dmg >= total
+        };
         self.start_stage1(j, &mut st, true);
+        self.wl_kills = false;
         self.bloons[j].wl = Some(st);
     }
 
@@ -14924,6 +14965,11 @@ impl Game {
             let entering = first.is_some_and(|f| b.dist < f + 10.0);
             b.hp > 0 && b.wind.is_none() && on_map(b.pos, 0.0) && !behind && !entering
         };
+        // 58.0: the push (the Wind mutator's MoveWithWind draw) lands after the hit's damage, and
+        // IsBloonValidForPushback (VERIFIED-DECOMP @0x1812eb8e0) fails on a destroyed bloon: a hit
+        // that destroys it draws nothing (recording sky_400 rt 2015: Blue 1206, stage 3, WI but no
+        // draw; the next hit's pierce draw is the next R line). RRBTD6_NO_WLKILL.
+        let valid = valid && !(attach && self.wl_kills && !env_flag!("RRBTD6_NO_WLKILL"));
         if (st.spec.moab || !is_moab) && valid && !env_flag!("RRBTD6_WIND57") {
             // 58.0: WindlashBehavior.AddWindMutator (VERIFIED-DECOMP @0x181372c70, from Attatched
             // @0x181372df0 and Process @0x181372ee0): windActive, interval 0, then the model's
@@ -14948,6 +14994,20 @@ impl Game {
                 self.bloons[i].wind_new = false;
             }
             return;
+        }
+        // 58.0's IsBloonValidForPushback (VERIFIED-DECOMP @0x1812eb8e0) doesn't look at wind: a
+        // degrade copy already carried by the parent's copied Wind still turns windActive on, so its
+        // interval never re-pushes it (recording sky_300 rt 2673: Pink 870, copied at 2642, not
+        // blown again at windInterval). Its own draw is NOT MODELLED (positions match without it).
+        if (st.spec.moab || !is_moab) && !env_flag!("RRBTD6_WIND57") && self.bloons[i].wind.is_some() {
+            let b = &self.bloons[i];
+            let d = &self.defs[b.kind];
+            let behind = self.track_ends.get(b.path as usize).and_then(|e| e.0).is_some_and(|sd| b.dist < sd - d.radius * 1.25);
+            if b.hp > 0 && on_map(b.pos, 0.0) && !behind {
+                st.active = true;
+                st.interval = 0;
+                return;
+            }
         }
         if (st.spec.moab || !is_moab) && valid {
             st.active = true;
@@ -21402,7 +21462,14 @@ impl Game {
                     // (A carried parent's copies: spaced in the final list, where the wind has
                     // them; their own draws follow. Recording heli_250 rt 2412: a Zebra's two
                     // layers at once, four Pinks 6.675 apart from the blown parent's 596.33.)
-                    b.dist = d0;
+                    // (P-WLPRE: a parent this very hit's Windlash pushed spaces them from before
+                    // the push; recording sky_400 rt 1928, a Black hit two layers at 239.22, pushed
+                    // 16.79, its copied Yellow at 239.22 - 8.6 - its own draw 12.03 = 218.59.)
+                    let stamp = self.sim_elapsed * 4 + self.phase as u64;
+                    b.dist = match self.wl_pre.iter().find(|e| e.0 == parent_id && e.2 == stamp) {
+                        Some(e) if !env_flag!("RRBTD6_NO_WLPRE") => (e.1 - k as f32 * sp).dmax(0.0),
+                        _ => d0,
+                    };
                 }
                 b.prev_dist = d0;
                 b.seg_dist = if b.id == parent_id { parent_seg } else { d0 };
@@ -34812,6 +34879,8 @@ impl Game {
         // The collision pass (CollisionChecker.Process), as a macro so InstantDamageEmission can run it
         // again for its own projectiles after the towers act.
         self.retire_born.clear();
+        self.rod_snap.clear();
+        self.rod_snap.extend(self.projectiles.iter().filter(|q| q.spec.rod.is_some() && q.frames_left > 0.0).map(|q| (q.uid, q.owner, q.pos, q.z)));
         collide_pass!(None::<&[u64]>, self, p, kids, exhausted, subs, contacts, cand, sim_now);
         let retire_born = std::mem::take(&mut self.retire_born);
         // HYPOTHESIS P-EFFECTPOOL: GetPositionOfTarget reads the Target's pooled Bloon object, which a

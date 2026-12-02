@@ -4610,6 +4610,9 @@ pub struct GalvChain {
     pub magnet: [f32; 3],
     #[serde(default)]
     pub magnet_props: u32,
+    /// 58.0 GalvanizedBehaviorModel.emitCooldown (s): the chain lightning at most once per it.
+    #[serde(default)]
+    pub cooldown: f32,
     pub projectile: Proj,
     pub emission: Emission,
 }

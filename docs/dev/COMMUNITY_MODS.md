@@ -181,11 +181,9 @@ Other ContentBrowser endpoints (`/contentBrowser/getInfo`, `/curation/*`, `/acco
 - Remove deletes the download, its `.state` record, the `mods/` folder whose
   `.btd6_official.json` names that file, its lines in the import report, and takes the mod out of
   the enabled list.
-- Not done: the maker's name (needs the account service) and drawing the Icon Studio icon
-  (`ModIconModel { background, backgroundShade, backgroundPattern, backgroundArt, layers[] }`,
-  layers of stickers / text with transforms and tints; needs ModIconPresets' backgrounds and the
-  sticker sprites): the Mods icon stands in (docs/DEVIATIONS.md, Mods). Adding the same code again
-  after 20 minutes is the "Update" (a conditional GET).
+- Not done: the maker's name (needs the account service). The Icon Studio icon is drawn (see
+  "Previews and icons" below). Adding the same code again after 20 minutes is the "Update" (a
+  conditional GET).
 - Live check: see "Requests made" below.
 
 **Phase 2 (browsing list), only with a public route:** a list with name, author, icon,
@@ -244,7 +242,18 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
   offset reached and whether it ended; the next run continues there, a finished sort starts over
   (refreshing plays / upvotes of known mods). It also keeps the search's `totalItems`, shown as
   "indexed N of TOTAL" in the tool, in community.json and in the tab's header.
-- **Kept**: code, name, created, gameVersion, modType, plays, upvotes, and an author display name
+- **Listing fields** (`--show-fields`: one search, prints only the answer's key names, nested,
+  no values; ran once 2026-12-02): the answer is `{found, next, results, total}`; an item has
+  `availabilityScore, challengeName, createdAt, curations[], gameVersion, gameVersionNumber, groupId,
+  id, isArcadePlayer, isDeleted, isNetflixPlayer, isOpenUse, isPending, isSwitchPlayer, isUnlosable,
+  isUnwinable, latestVersionBeaten, map, modType, odysseyDifficulty, owner, pageFile, properties{...},
+  rawAccolades{Awesomer_qt, Awesomer_ts, Fun_qt, Fun_ts}, rejectionCount, stats{firstWin, latestWin,
+  losses, lossesUnique, plays, playsUnique, restarts, upvotes, wins, winsUnique}, topContributors{top1,
+  top2}, validationCount, versionCreatedAt, versionIndex`. No description, tags or icon: those are
+  in the package.
+- **Kept**: code, name, created, updated (`versionCreatedAt`), version_index, gameVersion,
+  modType, open_use, and the counts plays, players (playsUnique), upvotes, wins, winners, losses,
+  losers, restarts, awesome / fun (accolade quantities); an author display name
   only if the listing document carries one (PlayerContentInfo has only `owner`, an account id,
   which is never read; the game resolves names with a separate account lookup the tool doesn't
   make). Deleted, superseded and pending versions are dropped.
@@ -252,8 +261,12 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
   line, most upvoted first, so it is deterministic). The indexer host force-pushes it as a single
   orphan commit to the catalogue's `community` branch (see "Indexer host"); main keeps the README
   and index.json. The client fetches it once when the Community tab opens
-  (community_mods::LISTING_URL) and lists it (sorts: Most upvoted (default), Most played, Newest;
-  the toolbar search; 50 rows per Show More); Add downloads through the CDN path above.
+  (community_mods::LISTING_URL, falling back to main's copy) and lists it (sorts: Most upvoted
+  (default), Most played, Newest, Recently updated; the toolbar search; 50 rows per Show More); Add
+  downloads through the CDN path above. community.json carries listing fields only.
+- **`--details`** (optional maintainer tool, never published): fetches listed mods' packages from
+  the CDN into `research/dumps/community/packages` (one request >= 1.5 s apart, most upvoted first,
+  ETag, resumable, 429 / errors stop) to check package formats offline.
 - **Not verified** (no live request was made while building it): the exact JSON shape of the
   search answer (`PagedCollection<ESDocument>`: `totalItems`, `itemList`; the item's document key
   is read tolerantly), whether `SortBy` writes `{field: {"order": "desc"}}` or `{field: "desc"}`,
@@ -282,6 +295,26 @@ timestamps ignored), one orphan commit of `community.json` + `status.json` force
   `~/rusttd6-indexer/game` (0600), copied by `tools/indexer/deploy.sh <host> --game-only` when
   their SHA-256 changed (after a BTD6 update). Never in a repository.
 - Sign-in, first time and yearly: `ssh -t <user>@<host> ~/rusttd6-indexer/sign-in.sh`.
+
+## Previews and icons in the Community tab (renderer/src/community_mods.rs, mod_icon.rs)
+
+- Like BTD6's browser, a row's description, version, what it changes and its icon come from the
+  mod's package, fetched from the CDN as rows come into view: `Previews::schedule` gets the rows
+  laid out inside the list's mask (checked 4 times a second) plus 4 rows ahead and the picked mod;
+  at most 2 requests in flight; never the same code within 20 minutes (the CDN's max-age); older
+  copies revalidated with their ETag; 404 shows "no longer has this mod"; a 429 pauses previews for
+  5 minutes. Kept per code in `mods_btd6_community/.preview/<code>.json` (only the preview).
+- What it changes (`preview_of`): distinct entities per kind from the patches (a root id, else the
+  target's selector) and modifier rules (target entityType, default Tower), plus operation / rule
+  counts: "Changes 16 towers, 21 bloons and 1 round set (189 edits, 44 rules).".
+- Icons: `mod_icon.rs` ports `ModIconRenderer.Build` (module notes: area 679 x 394,
+  ModIconPresets backgrounds / patterns, PlaceElement transforms, BoxOf sizing, StickerArt bake:
+  fade, HSV tint, outline, shadow; TMP SDF text with the dumped look materials and IconTextCurve).
+  Package JSON names: `bg, bgShade, bgPattern, bgArt, layers[{kind, x, y, scale, rot, flipX, flipY,
+  hidden, sz, opacity, outline, shadow, sprite, tint, color, text, font, ...}]`. Sprite references
+  (`Atlas[Name]` or a GUID via catalog_sprites.json) resolve to the player's exported PNGs; icons
+  are composed on a background thread into `mods_btd6_community/.icons/<hash>.png` and registered
+  as sprites; nothing of the game's art is published. Downloaded mods use the same composer.
 
 ## Risks
 

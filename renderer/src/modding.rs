@@ -6,7 +6,7 @@ use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 pub mod content;
 
 pub const API_VERSION:u32=1;
-const MAX_MANIFEST:u64=64*1024;
+const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
@@ -184,7 +184,7 @@ impl SandboxRules {
 }
 impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
-        if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 64 KiB".into());}
+        if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
         if m.api_version!=API_VERSION{return Err(format!("Requires mod API {}; this client supports {API_VERSION}",m.api_version));}
         if m.id.is_empty()||m.id.len()>64||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
@@ -252,7 +252,7 @@ impl Catalog {
         let mut entries:Vec<_>=folders.into_iter().take(MAX_MODS).map(|folder|{
             let path=folder.join("mod.json");
             let manifest=std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|m|{
-                if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 64 KiB".into());}
+                if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
@@ -291,7 +291,10 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let catalog=Catalog::scan(&directory(root));
     if ids.iter().any(|id|!catalog.entries.iter().any(|e|e.manifest.as_ref().is_ok_and(|m|m.id==*id))){return Err("An enabled mod is missing or invalid".into());}
     let mut mods:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
-    mods.sort_by(|a,b|a.id.cmp(&b.id));
+    // (The Mod Manager's list order: mods at the top are applied first, as 58.0's says; the rest by id.)
+    let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
+    mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
     if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
     content::compile(json,&mods).map(Some)
 }

@@ -129,24 +129,64 @@ places the clone is meant to differ, by the owner's request.
   initial state. Official-server interoperability remains unimplemented.
 - Local content mods bypass official events; co-op uses room mods rather than individual
   local selections. The original Sandbox cash/lives hook remains Sandbox-only.
-- 58.0's Mod Manager button (map, difficulty and mode select, beside Change Hero) opens this
-  Mods page instead of the game's Mod Manager popup; Back returns to the screen it came from. It
-  shows when Show Mods Button is on (the game: when mods can be seen). Its update pip and 58.0's
-  all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden: mods are
-  turned on and off one by one on the Mods page. 58.0's Perks button there is Social Season
-  Perks, removed with Social Seasons (section 10).
-- BTD6 community mods (58.0's Content Browser > Mods) can only be added **by code**: the Mods
-  page's Community tab (next to Online) has a code field and Add (a 7-letter code, or a
+- The Mods page (the home screen's Mods button, and 58.0's Mod Manager button on map, difficulty
+  and mode select, beside Change Hero) opens on **58.0's own Mod Manager popup**, built from its
+  prefab (ModManagerUI / SubscribedModItem, exported by setup): the title, "Mods at the top of the
+  list will be applied first", All Mods, a row per BTD6-format mod (imported from BTD6's saves, a
+  community download or RustTD6's Mod Editor) with its icon, name, Enable toggle, move up / down
+  and, for a mod made in RustTD6's editor, Edit; OK and the dimmed background close it (Back
+  returns to the screen it came from). Differences: All Mods switches every mod that can be on
+  on or off (the game keeps each mod's choice under a master switch); the list order is saved in
+  `<install>/mods/.mod_order.json` and the game data applies enabled mods in that order (mods
+  not in it after, by id), while two mods setting the same value still can't be on together;
+  rows have no like heart, update button, cosmetic slot or expandable parts list (no NK account,
+  versions or per-part switches); a mod RustTD6 can't apply shows the game's notice pip and a
+  greyed toggle, and pressing a row opens its page on RustTD6's screen (the game opens its
+  Content Browser page) with the reasons in plain words; while the import runs a status strip with
+  a spinner, the seconds so far, the importer's last progress line and the mods waiting tops the
+  list, and if the import failed it says why and to press Reload Mods. Messages show on the
+  sub-header strip. A **RustTD6 Mods** button beside OK opens RustTD6's own Mods screen (below);
+  in a co-op room the room's mods show on that screen. 58.0's update pip on the Mod Manager button
+  and its all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden.
+  58.0's Perks button there is Social Season Perks, removed with Social Seasons (section 10).
+- RustTD6's own Mods screen (RustTD6 Mods) has three sections: **Mod Manager** (back to the
+  popup; a mod's page with its description, settings, why it can't apply, Edit Mod, and Remove for
+  a community download), **Browse Mods** (the game's Content Browser, below) and
+  **RustTD6 Mods** (mods in RustTD6's own format: content, UI and visual mods and the RustTD6
+  Utility with its switches and settings, All Mods, and the online catalogue's mods with Install /
+  Update under them), plus Open Mods Folder, Create Mod and Reload Mods. The Enabled / Disabled
+  filters of earlier versions are gone (search remains).
+- **Browse Mods** opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
+  ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
+  (Library: the mods added here), the "Code / Search..." field (a 7-letter code adds that mod,
+  other text searches the list), the sort dropdown (a press steps through Most upvoted / Most
+  played / Newest / Recently updated: the published list's orders, not NK's flavors), Refresh,
+  Create (RustTD6's Mod Editor), pages of 8 cards with the Icon Studio icon, name, maker and
+  upvote count and the installed tick, and Page X of Y. Left out (no NK account): the Challenges /
+  Odysseys / Maps tabs, advanced search, the mod type filter, likes, favourites, avatars and
+  banners, accolades, Nexus, curation and Continue. Pressing a card shows the mod's page on
+  RustTD6's screen (description, what it changes, Add) instead of the game's detail page.
+- The Mod Manager's notice pip opens the game's CommonPopup with the mod's name and why it can't
+  apply, with OK (the game's play-blocked popup, ModItemView.ShowPlayBlockReason; its exact text
+  isn't known). There is no Creator Hub yet: Create Mod (RustTD6's screen) and the Content
+  Browser's Create open the Mod Editor.
+- The community list (below) is also on RustTD6's screen's Browse Mods section, reached from a
+  Content Browser card; it has a code field and Add (a 7-letter code, or a
   join.btd6.com/Mod/<code> link, read as BTD6 reads it). Add downloads that one mod from Ninja
   Kiwi's public content server (the same anonymous CDN request BTD6 makes; no NK account, session
   or login), keeps it in `<install>/mods_btd6_community/<code>.json` (RustTD6's own folder, not
   BTD6's saves) and imports it like a Mod Editor mod (greyed with the reason when it can't be
-  reproduced exactly). Remove deletes the download and its imported mod. There is no browse /
-  search / sort / like / report: BTD6's list comes from NK's signed account API, which RustTD6
-  doesn't use. A code is fetched at most once per 20 minutes (cached with its ETag), one request at
+  reproduced exactly); it then lists in the Mod Manager. Remove (its page) deletes the download and its imported mod. There is no
+  like / report / live search: BTD6's list comes from NK's signed account API, which RustTD6
+  doesn't use (the list's search and sorts work on the published copy below). A code is fetched at most once per 20 minutes (cached with its ETag), one request at
   a time, only on Add. The card shows the package's name, version, game version and description;
-  the maker's name (BTD6 looks it up through the NK account service) isn't shown, and the Icon
-  Studio icon (a layered composition) isn't drawn yet: the Mods icon stands in
+  the maker's name (BTD6 looks it up through the NK account service) isn't shown. The browsable
+  list is a maintainer-published copy of the search listing (community.json: names, counts, dates),
+  not NK's live search; each visible row's package (description, version, what it changes, the Icon
+  Studio icon) is fetched from the same CDN as rows scroll into view (at most 2 at a time, not again
+  within 20 minutes). Icons are composed on the CPU from the player's own extracted art
+  (renderer/src/mod_icon.rs, a port of ModIconRenderer); text styles use the dumped TMP materials,
+  and StickerArt's large-sprite downscale and the exact fade radius are not modelled
   (docs/dev/COMMUNITY_MODS.md).
 
 ## 8. RustTD6 branding
