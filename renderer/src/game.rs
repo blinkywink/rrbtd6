@@ -4728,6 +4728,10 @@ pub struct Game {
     carry_pending: std::cell::Cell<bool>,
     /// Bloons destroyed this frame and where (Game::bloon_destroyed).
     destroyed_now: FastMap<u64, [f32; 2]>,
+    /// The towers phase's current tower's place in the process list (`cseq`), and the bloons it
+    /// destroyed this frame: (spot, that place). See P-LATEKILL.
+    turn_cseq: Option<u64>,
+    destroyed_late: FastMap<u64, ([f32; 2], u64)>,
     /// The objects live projectiles held as the frame began (only kept while a spawner needs it).
     proj_objs_start: FastSet<u32>,
     /// EmissionOverTime on an air unit's attack, per (tower id, weapon index): its shots left.
@@ -8032,6 +8036,8 @@ impl Game {
             bidx: Default::default(),
             carry_pending: Default::default(),
             destroyed_now: Default::default(),
+            turn_cseq: None,
+            destroyed_late: Default::default(),
             proj_objs_start: Default::default(),
             over_time: Default::default(),
             over_time_seq: 0,
@@ -10289,6 +10295,11 @@ impl Game {
             let now = self.sim_elapsed;
             let (pb, pc) = (self.projectiles[p].born, self.projectiles[p].cseq);
             self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == now && (x.3 > pb || (x.3 == pb && x.4 > pc)))).map(|x| x.1)
+                // HYPOTHESIS P-LATEKILL: a Target a tower newer than the bolt destroyed this frame (its
+                // Process comes after the bolt's) is still there for the bolt (recording
+                // hero_maps9/map_blons_adora_l10_r40 rt 400: the Ball of Light's beam kills Green 297 after
+                // the bolts turned for it). RRBTD6_NO_LATEKILL.
+                .or_else(|| if env_flag!("RRBTD6_NO_LATEKILL") { None } else { self.projectiles[p].seek.and_then(|id| self.destroyed_late.get(&id).filter(|x| x.1 > pc).map(|x| x.0)) })
         } else {
             None
         };
@@ -23469,6 +23480,9 @@ impl Game {
         #[cfg(test)] let _destroy_timer=sim_profile::Timer::new(5);
         let (now, cursor) = (self.sim_elapsed, self.proj_cursor);
         self.destroyed_now.insert(id, at);
+        if let (1, Some(c)) = (self.phase, self.turn_cseq) {
+            self.destroyed_late.insert(id, (at, c));
+        }
         for (q, pr) in self.projectiles.iter_mut().enumerate() {
             if pr.aim != Some(id) {
                 continue;
@@ -23618,6 +23632,7 @@ impl Game {
         let mut inited: Vec<u64> = Vec::new();
         for t in only_temp.map_or_else(|| (0..self.towers.len()).collect::<Vec<_>>(), |t| vec![t]) {
             self.emit_by = None;
+            self.turn_cseq = Some(self.towers[t].cseq);
             if only_temp.is_none() {
                 if let Some(pt) = prev.replace(t) {
                     self.track_sets_init(pt);
@@ -31087,8 +31102,12 @@ impl Game {
         }
         let pd = self.projectiles[p].spec.psi_destroy.clone();
         let b = &mut self.bloons[i];
+        // HYPOTHESIS P-PSINEWCOPY: a bloon made this frame (a Resonance's copy) is held a frame longer
+        // (recordings hero_maps11/map_coveredgarden_psi_l10_r40 rt 2964: copy 2770 made at 2919 and held
+        // by splash 2753 the same frame goes at 2965; hero_maps4/map_blons_psi rt 3251). RRBTD6_NO_PSINEWCOPY.
+        let late = (!env_flag!("RRBTD6_NO_PSINEWCOPY") && b.born / 4 == now) as u64;
         b.effects.clear();
-        b.psi = Some(((now + frames as u64).saturating_sub(1), owner));
+        b.psi = Some(((now + frames as u64 + late).saturating_sub(1), owner));
         b.psi_destroy = pd;
         b.psi_since = now;
         b.psi_active = false;
@@ -33804,6 +33823,7 @@ impl Game {
             eprintln!("BFC {} {}", self.round_clock, l.join(","));
         }
         self.destroyed_now.clear();
+        self.destroyed_late.clear();
         // Simulation.Simulate: roundTime counts only while rounds are active (always in sandbox).
         if self.rounds_active() {
             self.round_clock += 1;
@@ -34026,6 +34046,7 @@ impl Game {
         self.plist_mark = self.path_lists.iter().map(Vec::len).collect();
         self.fact_mark = self.fact.len();
         self.phase = 1;
+        self.turn_cseq = None;
         // The zone exits' DamageOverTime.OnDestroy ticks (`exit_ticks`): in the Spirit's turn, before
         // the bloons move; Bloon.Damage's PreCheckDamageOutcome as for any tick.
         for (id, damage, mods, immune, owner, distribute) in std::mem::take(&mut self.exit_ticks) {
@@ -34235,6 +34256,7 @@ impl Game {
             }
         }
         self.phase = 2;
+        self.turn_cseq = None;
         // Movement + leaks, in the process order: creation order (cseq; a first child keeps its
         // parent's place), not this Vec's, which swap_remove reorders, nor the factory list's
         // (recordings sky_502_last rt 2533 / sky_400 rt 3076: two Windlash pushes in one frame

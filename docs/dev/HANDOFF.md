@@ -1495,6 +1495,18 @@ TOWERS.md has the longer per-tower notes.
   isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
   it as an unarmor effect.
 
+### HERO MAPS 11 (2026-12-01, pending/hero_maps11: nine more, one new map each): first compare 7/9
+- OPEN map_cubism_silas rt 460 (MOAB 141 health 127 game, 106 clone): Silas's shot 184 (BaseProjectile, fired 410, Frostbite
+  active 400-880: detonate Freeze, 15 dps) hits after the Rime puts Ice:Regular:Freeze on; the game deals 10 and no
+  detonation, the clone 10 + 21 (DetonateEffect on a Freeze-keyed mutator with 84 frames left). The game's MOAB had
+  Silas:Regular:Freeze from Frozen Burial's Ice Walls (H 225 / 285, "time 60 layers 10 before 56 after 56", then
+  "before 40 after 40": re-adds that don't refresh, the MOAB time_mult 1/3). Next: which Freeze-keyed timed mutator
+  GetTimedMutatorByKey finds at 460 (the Ice freeze the Rime just added replacing the key's slot? a MOAB's Ice freeze
+  not timed?) and why the clone's Silas freeze has 84 frames left.
+- FIXED map_coveredgarden_psi and map_blons_psi (HYPOTHESIS P-PSINEWCOPY, RRBTD6_NO_PSINEWCOPY; full Mac regression
+  2832 -> 2834, nothing lost): a bloon made this frame (a Resonance's copy) held by Psi the same frame is held one frame
+  longer (copy 2770 made at 2919, held by splash 2753, goes at 2965 not 2964).
+
 ### HERO MAPS 10 (2026-12-01, pending/hero_maps10: nine more heroes, one new map each): first compare 7/9, now 8/9
 - FIXED map_bazaar_pat (HYPOTHESIS P-ONESHOTLIFE, RRBTD6_NO_ONESHOTLIFE; full Mac regression 2453 -> 2454, nothing lost):
   ActivateAttack.Process (VERIFIED-DECOMP @0x180e03360) removes the attacks once roundTime - createdAt reaches
@@ -1529,6 +1541,10 @@ TOWERS.md has the longer per-tower notes.
   phase (the Ball's beam) before the projectiles, so its bolts have no Target and accelerate (4.33). Next: let
   adora_step treat a Target destroyed this frame by a tower / projectile newer than the bolt as still there (its
   frame-start spot), like `leaked_now` does for leaks.
+  PARTLY DONE (HYPOTHESIS P-LATEKILL, RRBTD6_NO_LATEKILL; full Mac regression 2457 both ways, nothing lost): a bolt keeps a
+  Target a newer tower destroyed in the towers phase (`destroyed_late`, the tower's `turn_cseq`), at its death spot:
+  blons_adora 6 -> 0 bloon frames; bolts 234 / 242 (older than Green 297) still 0.04 off at 400 (its frame-start spot
+  instead changed nothing).
 
 ### HERO MAPS 5 (2026-12-01, pending/hero_maps5: nine more heroes, one new map each): first compare 6/9
 - FIXED map_balance_pat (HYPOTHESIS P-KNOCKROUTE, RRBTD6_NO_KNOCKROUTE): a bloon knocked back past its path's start goes
@@ -1564,7 +1580,7 @@ TOWERS.md has the longer per-tower notes.
   jump (the `jumped` rule).
 
 ### HERO MAPS 4 (2026-12-01, pending/hero_maps4: Corvus / Psi / Rosalia, 3 more maps each): first compare 4/9
-- OPEN map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
+- FIXED (P-PSINEWCOPY, see HERO MAPS 11) map_blons_psi rt 3251 (1 frame): Zebra 4255 is split by Resonance 4315 into Black 4255 + copy White 4323 (block
   3197); Psi's shot 4331 hits the White the same block; next block its splash 4343 hits the White AND the Black; both
   stay put 54 frames and release together at 3252. The clone holds the White at sim 3217 (from 4331) and the Black at
   3218 (splash), so the White releases a frame early: its splash doesn't reach / refresh the held White (held bloons

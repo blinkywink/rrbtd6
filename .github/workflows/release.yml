@@ -78,6 +78,7 @@ jobs:
       - name: Test tooling and updater
         shell: bash
         run: |
+          python -I tools/tests/test_tools_lint.py
           python -I tools/tests/test_modsdk.py
           python -I tools/tests/test_mod_model.py
           python -I tools/tests/test_extraction_bootstrap.py

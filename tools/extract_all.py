@@ -371,9 +371,40 @@ def drop_outline_models(c):
             except (OSError, ValueError, AttributeError):
                 fresh = False
             if not fresh:
-                meta.unlink(missing_ok=True)
+                clear_model(Path(directory))
                 dropped += 1
     print(f"{dropped} animated models will be exported again with the game's outlines", flush=True)
+
+
+def clear_model(folder):
+    """A model to export again: its own files and tex/ (a re-export kept the old textures, which
+    the new one names differently), not the models below it (a tower's tiers/); the folder itself
+    once empty, so pending_models (which skips a name with a folder) exports its ones again."""
+    for entry in list(folder.iterdir()):
+        if entry.is_file() or entry.is_symlink():
+            entry.unlink(missing_ok=True)
+        elif entry.name == "tex":
+            shutil.rmtree(entry, ignore_errors=True)
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def repair_dropped_models(c, state):
+    """Once, on installs updated by 0.815-0.818: drop_outline_models removed only meta.json, so the
+    models no step re-exported (pending_models skips a name with a folder) were left without it.
+    Those folders are cleared and the steps that own them run again."""
+    models = c.out / "models"
+    if state.get("repaired_dropped_models") or not models.is_dir():
+        return False
+    broken = [Path(d) for d, folders, files in os.walk(models) if "outline.bin" in files and "meta.json" not in files]
+    for folder in broken:
+        clear_model(folder)
+    state["repaired_dropped_models"] = 1
+    if broken:
+        for step in ("extended_towers", "frontend", "pending_models", "anim_states"):
+            state["done"].pop(step, None)
+    print(f"{len(broken)} models without their meta.json will be exported again", flush=True)
+    return True
 
 
 def tower_models(c):
@@ -876,6 +907,8 @@ def load_state(path, fp):
 
 # Raise a step's number when its output must be regenerated for existing installs (a fixed or
 # extended exporter). Other tools changes do not make players re-extract.
+# Steps over every earlier step's output, run again after any earlier step does (main()).
+POST_STEPS = ("builtin_ui_sprites", "finish", "gpu_assets")
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # Files a step writes that later steps read (checked before a step is skipped).
 STEP_OUTPUTS = {
@@ -1102,6 +1135,8 @@ def main():
     c.progress.begin()
     success = False
     try:
+        if not args.only and repair_dropped_models(c, state):
+            atomic_write(state_file, json.dumps(state))
         split = False
         for step in STEPS:
             name = step.__name__
@@ -1119,13 +1154,15 @@ def main():
                 drop_map_models(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
-            if name not in ("finish", "gpu_assets", "dedupe") and not args.only:
-                # The steps that process every earlier step's output (finish: animation packing,
-                # JSON compaction; gpu_assets: compressed textures; dedupe, below) run again after
-                # any earlier one: an update re-running a step otherwise left its new files unlike
-                # a fresh install's (uncompacted JSON, unpacked animations). Recorded before the
-                # step runs, so an interrupted update still runs them next time.
-                if any([state["done"].pop(t, None) is not None for t in ("finish", "gpu_assets")]):
+            if name not in POST_STEPS and name != "dedupe" and not args.only:
+                # The steps that process every earlier step's output (builtin_ui_sprites: every
+                # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
+                # gpu_assets: compressed textures; dedupe, below) run again after any earlier
+                # one: an update re-running a step otherwise left its new files unlike a fresh
+                # install's (unresolved sprites, uncompacted JSON, unpacked animations). Recorded
+                # before the step runs, so an interrupted update still runs them next time.
+                later = names[names.index(name) + 1:]
+                if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
                     atomic_write(state_file, json.dumps(state))
             if name != "dedupe" and not split:
                 # Exporters overwrite files in place: if an earlier run linked duplicates, give them
