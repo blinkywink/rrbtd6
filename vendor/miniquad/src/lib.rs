@@ -49,6 +49,11 @@ impl<T> ResourceManager<T> {
         self.id - 1
     }
 
+    /// (rrbtd6) Removes a resource if it is still there (a second delete is a no-op).
+    pub fn take(&mut self, id: usize) -> Option<T> {
+        self.resources.remove(&id)
+    }
+
     pub fn remove(&mut self, id: usize) -> T {
         // Let it crash if the resource is not found
         self.resources.remove(&id).unwrap()

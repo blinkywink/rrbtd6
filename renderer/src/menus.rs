@@ -1430,11 +1430,11 @@ impl Hud {
         let at = towers.iter().position(|&i| i == menus.tower).unwrap_or(0);
         let n = towers.len().max(1);
         if u.clicked(&format!("{UPG}/TowerInfo/NextTower/Button")) {
-            menus.tower = towers[(at + 1) % n];
+            if let Some(&t) = towers.get((at + 1) % n) { menus.tower = t; }
             menus.pick = None;
         }
         if u.clicked(&format!("{UPG}/TowerInfo/PrevTower/Button")) {
-            menus.tower = towers[(at + n - 1) % n];
+            if let Some(&t) = towers.get((at + n - 1) % n) { menus.tower = t; }
             menus.pick = None;
         }
         if let Some(f) = menus.fore.as_ref() {
@@ -1522,7 +1522,7 @@ impl Hud {
 
 /// MonkeyPortraits sprite for a tier key ("300") or the paragon.
 pub(crate) fn portrait_name(sprites: &mut Sprites, id: &str, key: &str, paragon: Option<&str>) -> Option<String> {
-    let mut names = vec![format!("{key}-{id}"), format!("{key}-{}{}", &id[..1], id[1..].to_lowercase())];
+    let mut names = vec![format!("{key}-{id}"), format!("{key}-{}{}", id.get(..1).unwrap_or(""), id.get(1..).unwrap_or("").to_lowercase())];
     if key == "Paragon" {
         names = vec![format!("Paragon-{}", paragon.unwrap_or("").replace(' ', ""))];
     }

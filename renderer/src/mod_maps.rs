@@ -21,14 +21,17 @@ impl Definition {
             let area:f32=p.iter().zip(p.iter().cycle().skip(1)).take(p.len()).map(|(a,b)|a[0]*b[1]-b[0]*a[1]).sum();
             area.abs()>0.001
         }
-        let path=|p:&[[f32;2]]| (2..=2048).contains(&p.len())&&p.iter().all(point)&&p.windows(2).any(|p|p[0]!=p[1]);
+        // At most 20,000 units long: the game caches each route every 0.01 units (a zig-zag
+        // across the arena could otherwise ask for gigabytes).
+        let length=|p:&[[f32;2]]|p.windows(2).map(|w|(w[1][0]-w[0][0]).hypot(w[1][1]-w[0][1])).sum::<f32>();
+        let path=|p:&[[f32;2]]| (2..=2048).contains(&p.len())&&p.iter().all(point)&&p.windows(2).any(|p|p[0]!=p[1])&&length(p)<=20000.;
         if !path(&map.path)||map.paths.len()>32||map.areas.is_empty()||map.areas.len()>128{return Err("Map needs a nonzero path and 1–128 placement areas; at most 32 routes".into());}
         let bounds=map.terrain.as_ref().ok_or("Custom maps need terrain min/max bounds")?;
         if !point(&bounds.min)||!point(&bounds.max)||bounds.min[0]>=bounds.max[0]||bounds.min[1]>=bounds.max[1]
             ||bounds.min[0]< -150.||bounds.max[0]>150.||bounds.min[1]< -116.||bounds.max[1]>116.{return Err("Custom map bounds must fit the current 300 × 232 game arena".into());}
         let mut ids=std::collections::HashSet::new();
         for p in &map.paths{
-            if !ids.insert(p.id)||!path(&p.points)||(!p.dists.is_empty()&&(p.dists.len()!=p.points.len()||p.dists.iter().any(|v|!v.is_finite()||*v<0.)||p.dists.windows(2).any(|v|v[0]>v[1])))
+            if !ids.insert(p.id)||!path(&p.points)||(!p.points_z.is_empty()&&(p.points_z.len()!=p.points.len()||p.points_z.iter().any(|z|!z.is_finite()||z.abs()>1000.)))||(!p.dists.is_empty()&&(p.dists.len()!=p.points.len()||p.dists.iter().any(|v|!v.is_finite()||*v<0.)||p.dists.windows(2).any(|v|v[0]>v[1])))
                 ||(!p.speeds.is_empty()&&(p.speeds.len()!=p.points.len()||p.speeds.iter().any(|v|!v.is_finite()||*v<0.)))
                 ||!p.quick.is_empty()||!p.quick_rot.is_empty()||(!p.no_target.is_empty()&&p.no_target.len()!=p.points.len()){
                 return Err("Invalid custom path IDs, point data or cache fields; supply control points, not native quick caches".into());
@@ -75,5 +78,13 @@ pub(crate) fn terrain_file(root:&Path,id:&str)->PathBuf{
             let mut d=example();*d.data.pointer_mut(pointer).unwrap()=value;assert!(d.validate().is_err());
         }
         let mut d=example();d.model="mod:../escape".into();assert!(d.validate().is_err());
+    }
+    /// A zig-zag route millions of units long, or one with an infinite height, is refused (the
+    /// path cache asked for gigabytes).
+    #[test]fn rejects_huge_routes_and_bad_heights(){
+        let zigzag:Vec<[f32;2]>=(0..2048).map(|i|if i%2==0{[-1000.,-1000.]}else{[1000.,1000.]}).collect();
+        let mut d=example();d.data["path"]=serde_json::json!(zigzag);assert!(d.validate().is_err());
+        let mut d=example();d.data["paths"]=serde_json::json!([{"active":true,"id":1,"points":[[-150,0],[150,0]],"points_z":[0.0,1e30]}]);assert!(d.validate().is_err());
+        let mut d=example();d.data["paths"]=serde_json::json!([{"active":true,"id":1,"points":[[-150,0],[150,0]],"points_z":[0.0]}]);assert!(d.validate().is_err());
     }
 }

@@ -85,7 +85,7 @@ impl MapMotion {
             let elapsed = time * clip.speed + clip.phase;
             let t = rig.start + if rig.looped { elapsed.rem_euclid(duration) } else { elapsed.min(duration) };
             for (i, node) in rig.nodes.iter().enumerate() {
-                clip.worlds[i] = node.parent.map_or(parent, |p| clip.worlds[p]) * local_pose(node, t);
+                clip.worlds[i] = node.parent.and_then(|p| clip.worlds.get(p).copied()).unwrap_or(parent) * local_pose(node, t);
                 if clip.rigid[i].is_empty() { continue; }
                 let matrix = reflection * clip.worlds[i] * clip.inverse_rest[i] * reflection;
                 for (part, original) in &clip.rigid[i] {

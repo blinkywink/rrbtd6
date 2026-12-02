@@ -439,7 +439,7 @@ impl Sprites {
                 let name = f.file_name().to_string_lossy().to_string();
                 if let Some(stem) = name.strip_suffix(".png") {
                     let m = meta.get(stem);
-                    let b = m.map(|v| [v[0], v[1], v[2], v[3]]).unwrap_or([0.0; 4]);
+                    let b = m.and_then(|v| v.get(..4)).map(|v| [v[0], v[1], v[2], v[3]]).unwrap_or([0.0; 4]);
                     let ppu = m.and_then(|v| v.get(4).copied()).unwrap_or(10.8);
                     index.entry(stem.to_string()).or_insert((f.path(), b, ppu));
                     // Also "Atlas/Name": atlases share sprite names (Bloons/Zebra, UiEmoteIcons/Zebra).

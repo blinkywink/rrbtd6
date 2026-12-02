@@ -45,6 +45,13 @@ pub fn message_box(title: &str, text: &str, error: bool) {
     }
     #[cfg(not(windows))]
     eprintln!("{title}: {text}");
+    // A Mac app has no console: an alert (text through argv, so nothing in it needs quoting).
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", "on run argv", "-e", if error { "display alert (item 1 of argv) message (item 2 of argv) as critical" } else { "display alert (item 1 of argv) message (item 2 of argv)" }, "-e", "end run", title, text])
+            .status();
+    }
 }
 
 /// What a panic says, for the player.
@@ -97,7 +104,7 @@ pub fn crash_text(reason: &str, log: Option<&std::path::Path>) -> (&'static str,
         );
         return ("RustTD6: graphics driver needed", text);
     }
-    let mut text = format!("RustTD6 stopped because of an error.\n\n{reason}");
+    let mut text = format!("RustTD6 {} stopped because of an error.\n\n{reason}", env!("RRBTD6_VERSION"));
     if let Some(log) = log {
         text.push_str(&format!("\n\nThe details were saved to:\n{}\n\nPlease include that file if you report this.", log.display()));
     }
@@ -112,5 +119,12 @@ mod tests {
         assert_eq!(t("WGL: ARB_create_context required!\n(vendor\\miniquad\\src\\native\\windows\\wgl.rs:401:13)"), "RustTD6: graphics driver needed");
         assert_eq!(t("called `Option::unwrap()` on a `None` value\n(C:\\x\\vendor\\miniquad\\src\\native\\gl.rs:324:17)"), "RustTD6: graphics driver needed");
         assert_eq!(t("index out of bounds\n(renderer\\src\\game.rs:1:1)"), "RustTD6 crashed");
+    }
+
+    #[test]
+    fn the_crash_message_names_the_version_and_the_log() {
+        let (_, text) = super::crash_text("boom", Some(std::path::Path::new("C:/Users/x/RustTD6-crash.log")));
+        assert!(text.contains(env!("RRBTD6_VERSION")), "{text}");
+        assert!(text.contains("RustTD6-crash.log"), "{text}");
     }
 }

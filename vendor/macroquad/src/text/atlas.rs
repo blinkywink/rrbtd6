@@ -122,8 +122,23 @@ impl Atlas {
         })
     }
 
+    /// (rrbtd6) The atlas never grows past this (a glyph cache for every size of every
+    /// character ever drawn would otherwise double it without end, and past 32768 the u16 size
+    /// wrapped to 0 and recursed forever). When full it starts over empty: the fonts re-cache
+    /// the glyphs they draw next (`Font::glyph_rect`).
+    pub const MAX_SIZE: u16 = 4096;
+
     pub fn cache_sprite(&mut self, key: SpriteKey, sprite: Image) {
         let (width, height) = (sprite.width as usize, sprite.height as usize);
+        // A sprite that can't fit even an empty atlas of the largest size: kept as an empty
+        // rectangle (nothing drawn) rather than growing forever.
+        if width + 2 * Self::GAP as usize > Self::MAX_SIZE as usize
+            || height + 2 * Self::GAP as usize > Self::MAX_SIZE as usize
+        {
+            crate::quad_gl::warn_once("text atlas: a glyph larger than the atlas; not drawn");
+            self.sprites.insert(key, Sprite { rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
+            return;
+        }
 
         let x = if self.cursor_x + (width as u16) < self.image.width {
             if height as u16 > self.max_line_height {
@@ -142,6 +157,21 @@ impl Atlas {
 
         // texture bounds exceeded
         if y + sprite.height > self.image.height || x + sprite.width > self.image.width {
+            // (rrbtd6) Full at the largest size: start over empty (same size) and cache this one.
+            if self.image.width >= Self::MAX_SIZE || self.image.height >= Self::MAX_SIZE {
+                self.sprites.clear();
+                self.cursor_x = 0;
+                self.cursor_y = 0;
+                self.max_line_height = 0;
+                self.image = Image::gen_image_color(
+                    self.image.width,
+                    self.image.height,
+                    Color::new(0.0, 0.0, 0.0, 0.0),
+                );
+                self.dirty = true;
+                self.cache_sprite(key, sprite);
+                return;
+            }
             // reset glyph cache state
             let sprites = self.sprites.drain().collect::<Vec<_>>();
             self.cursor_x = 0;
@@ -154,8 +184,8 @@ impl Atlas {
             // note: if we tried to fit gigantic texture into a small atlas,
             // new_width will still be not enough. But its fine, it will
             // be regenerated on the recursion call.
-            let new_width = self.image.width * 2;
-            let new_height = self.image.height * 2;
+            let new_width = self.image.width.saturating_mul(2).min(Self::MAX_SIZE);
+            let new_height = self.image.height.saturating_mul(2).min(Self::MAX_SIZE);
 
             self.image =
                 Image::gen_image_color(new_width, new_height, Color::new(0.0, 0.0, 0.0, 0.0));

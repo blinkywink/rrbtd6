@@ -1633,6 +1633,28 @@ class ImportTests(unittest.TestCase):
             self.assertFalse(imp.model().values_changed)
             self.assertEqual(imp.model().values, {1: {"_container": "array", "len": 1, "items": [11]}})
 
+    def test_community_tab_downloads_import_like_added_mods(self):
+        # The Community tab writes <install>/mods_btd6_community/<code>.json (plain ModContentModel
+        # JSON); the default import reads it beside BTD6's own folders, and a removed file takes
+        # its generated mod with it.
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(d)
+            self.assertEqual(om.community_sources(str(fx.root)), [])
+            community = fx.base / "mods_btd6_community"
+            (community / ".state").mkdir(parents=True)
+            (community / ".state/ABCDEFG.json").write_text('{"etag": "W/\\"1\\""}', encoding="utf-8")
+            pkg = package([{"op": "Set", "path": "cost", "value": 250}])
+            (community / "ABCDEFG.json").write_text(json.dumps({"modPackage": pkg}), encoding="utf-8")
+            sources = om.community_sources(str(fx.root))
+            self.assertEqual(sources, [str(community)])
+            report = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run(sources)
+            self.assertEqual(report["skipped"], [])
+            marker = json.loads((fx.mods / "btd6-a1b2" / om.MARKER).read_text(encoding="utf-8"))
+            self.assertEqual(marker["source"], str(community / "ABCDEFG.json"))
+            (community / "ABCDEFG.json").unlink()
+            om.Importer(str(fx.root), str(fx.mods), build=fx.build).run(sources)
+            self.assertFalse((fx.mods / "btd6-a1b2").exists())
+
     def test_guid_table_from_another_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             fx = Fixture(d)

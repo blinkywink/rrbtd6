@@ -296,7 +296,7 @@ impl TweenAnim {
             Some([k.first()?.as_f64()? as f32, k.get(1)?.as_f64()? as f32, k.get(2)?.as_f64()? as f32, k.get(3)?.as_f64()? as f32])
         }).collect();
         let f = |n: &str, d: f64| v[n].as_f64().unwrap_or(d) as f32;
-        let axis = v["axis"].as_array().map_or(Vec3::Y, |a| vec3(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(1.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32));
+        let axis = v["axis"].as_array().map_or(Vec3::Y, |a| { let c = |i: usize, d: f64| a.get(i).and_then(|x| x.as_f64()).unwrap_or(d) as f32; vec3(c(0, 0.0), c(1, 1.0), c(2, 0.0)) });
         Some(TweenAnim { curve: Curve(keys), duration: f("duration", 1.0), speed: f("speed", 1.0), looping: v["loop"].as_bool().unwrap_or(false), turns: f("turns", 1.0), offset: f("offset", 0.0), axis })
     }
 }
@@ -507,12 +507,18 @@ impl Model {
         for (part_index, p) in meta["parts"].as_array()?.iter().enumerate() {
             let (voff, vcount) = (p["voff"].as_u64()? as usize, p["vcount"].as_u64()? as usize);
             let (ioff, icount) = (p["ioff"].as_u64()? as usize, p["icount"].as_u64()? as usize);
+            // A part past the end of verts.bin / idx.bin (a truncated or stale export): skipped
+            // (slicing past the end panicked).
+            let end = |off: usize, count: usize, size: usize| off.checked_add(count).and_then(|n| n.checked_mul(size));
+            if end(voff, vcount, 20).is_none_or(|e| e > vb.len()) || end(ioff, icount, 4).is_none_or(|e| e > ib.len()) {
+                eprintln!("model {}: part {part_index} lies past the end of its data; skipped", dir.display());
+                continue;
+            }
             // Material tint: one colour, or Gradient_3Color's bottom / mid / top ramp.
             let tint: Vec<[f32; 4]> = p["tint"]
                 .as_array()
                 .map(|a| a.iter().map(|c| {
-                    let c = c.as_array().unwrap();
-                    [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(1.0) as f32)
+                    [0, 1, 2, 3].map(|i| c.get(i).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32)
                 }).collect())
                 .unwrap_or_else(|| vec![[1.0; 4]]);
             // Exports before "middle" was recorded: Gradient_3Color's default.
@@ -543,6 +549,11 @@ impl Model {
                 .collect();
             let tex = p["texture"].as_str().and_then(|t| cache.get(t).cloned().flatten());
             if idx.is_empty(){continue;}
+            // An index past the part's vertices (a bad export) would read another mesh's.
+            if idx.iter().any(|&i| i as usize >= verts.len()) {
+                eprintln!("model {}: part {part_index} has indices past its vertices; skipped", dir.display());
+                continue;
+            }
             let chunks=if vertex_capacity()==10000&&verts.len()<=9990{
                 // Retain the original redundant arrays for a faithful same-build A/B.
                 idx.chunks(4998).map(|i|(Vec::new(),i.to_vec())).collect()
@@ -1644,6 +1655,20 @@ pub async fn cache_tex_cooperative(key:&TexKey,img:&Image)->Texture2D{
     TEX_CACHE.with(|c|c.borrow_mut().insert(key.clone(),texture.clone()));mark_uploaded(key);texture
 }
 
+#[cfg(test)]mod atlas_limit_tests{
+    use super::*;
+    /// A zero-size sprite is left out (its clamp index wrapped), and an atlas taller than a GPU
+    /// texture isn't built (its u16 size wrapped, then failed an assert on upload).
+    #[test]fn empty_and_oversized_sprites_dont_panic(){
+        let empty=Image{bytes:Vec::new(),width:0,height:0};
+        let one=Image{bytes:vec![255;4],width:1,height:1};
+        let (_,uv)=pack_atlas(&[Some(&empty),Some(&one)]).unwrap();
+        assert!(uv[0].is_none()&&uv[1].is_some());
+        let tall=Image{bytes:vec![0;2000*4],width:1,height:2000};
+        let many:Vec<Option<&Image>>=(0..20000).map(|_|Some(&tall)).collect();
+        assert!(pack_atlas(&many).is_none());
+    }
+}
 #[cfg(test)]mod decode_claim_tests{
     use super::*;
     #[test]fn completed_uploads_keep_their_decode_claim_when_a_stage_owner_drops(){
@@ -1676,7 +1701,8 @@ pub fn pack_atlas(images: &[Option<&Image>]) -> Option<(Image, Vec<Option<[f32; 
     let widest = images.iter().flatten().map(|i| i.width as usize + 2 * pad).max()?;
     let width = widest.max(2048);
     // Shelf packing, tallest first.
-    let mut order: Vec<usize> = (0..images.len()).filter(|&i| images[i].is_some()).collect();
+    // (An empty image has no pixel to clamp to: left out, drawn on its own.)
+    let mut order: Vec<usize> = (0..images.len()).filter(|&i| images[i].is_some_and(|im| im.width > 0 && im.height > 0)).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(images[i].unwrap().height));
     let mut spots = vec![None; images.len()];
     let (mut x, mut y, mut shelf) = (0usize, 0usize, 0usize);
@@ -1693,9 +1719,16 @@ pub fn pack_atlas(images: &[Option<&Image>]) -> Option<(Image, Vec<Option<[f32; 
         shelf = shelf.max(h);
     }
     let height = y + shelf;
+    // Larger than a GPU texture can be (and than u16 sizes hold): no atlas, each sprite is drawn
+    // from its own texture.
+    if width > 16384 || height > 16384 {
+        eprintln!("sprite atlas: {width}x{height} is too large; sprites drawn separately");
+        return None;
+    }
     let mut bytes = vec![0u8; width * height * 4];
     for (i, spot) in spots.iter().enumerate() {
         let (Some((ox, oy)), Some(im)) = (spot, images[i]) else { continue };
+        if im.bytes.len() < im.width as usize * im.height as usize * 4 { continue; }
         let (w, h) = (im.width as usize, im.height as usize);
         for yy in 0..h + 2 * pad {
             let sy = yy.saturating_sub(pad).min(h - 1);

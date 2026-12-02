@@ -1522,7 +1522,7 @@ impl Hud {
                 .into_iter()
                 .chain(model_portrait)
                 .chain(hero_portrait)
-                .chain([format!("{key}-{name}"), format!("{key}-{}{}", &name[..1], name[1..].to_lowercase())])
+                .chain([format!("{key}-{name}"), format!("{key}-{}{}", name.get(..1).unwrap_or(""), name.get(1..).unwrap_or("").to_lowercase())])
                 .find(|n| self.sprites.get(n).is_some());
             self.tsm.set_sprite(&format!("{th}/MonkeyImage"), portrait.as_deref());
             // The portrait's frame follows the tower set (PortraitContainer<Set>), purple for a

@@ -371,6 +371,7 @@ struct Uniform {
 #[derive(Clone)]
 struct PipelineExt {
     pipeline: miniquad::Pipeline,
+    shader: miniquad::ShaderId,
     wants_screen_texture: bool,
     uniforms: Vec<Uniform>,
     uniforms_data: Vec<u8>,
@@ -455,9 +456,27 @@ impl PipelineExt {
     }
 }
 
+/// (rrbtd6) The most vertices one draw call can hold: its indices are u16.
+const MAX_U16_VERTICES: usize = 65536;
+
+/// (rrbtd6) A warning logged once per message (things that used to panic, now skipped, can
+/// otherwise repeat every frame).
+pub(crate) fn warn_once(message: &'static str) {
+    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&message) {
+        seen.push(message);
+        eprintln!("macroquad: {message}");
+    }
+}
+
 struct PipelinesStorage {
     pipelines: Vec<Option<PipelineExt>>,
     pipelines_amount: usize,
+    /// (rrbtd6) Pipelines whose Material was dropped: freed after the next flush, so a draw call
+    /// queued with one earlier in the frame still finds it (a dropped material used to panic the
+    /// flush, or hand its slot to a new material mid-frame).
+    pending_delete: Vec<GlPipeline>,
 }
 
 impl PipelinesStorage {
@@ -496,6 +515,7 @@ impl PipelinesStorage {
         let mut storage = PipelinesStorage {
             pipelines: Vec::new(),
             pipelines_amount: 0,
+            pending_delete: Vec::new(),
         };
 
         let triangles_pipeline = storage.make_pipeline(
@@ -611,6 +631,7 @@ impl PipelinesStorage {
 
         self.pipelines[id] = Some(PipelineExt {
             pipeline,
+            shader,
             wants_screen_texture,
             uniforms,
             uniforms_data: vec![0; max_offset],
@@ -631,12 +652,28 @@ impl PipelinesStorage {
         }
     }
 
-    fn get_quad_pipeline_mut(&mut self, pip: GlPipeline) -> &mut PipelineExt {
-        self.pipelines[pip.0].as_mut().unwrap()
+    /// (rrbtd6) None for a pipeline that no longer exists (was a panic).
+    fn get_quad_pipeline_mut(&mut self, pip: GlPipeline) -> Option<&mut PipelineExt> {
+        self.pipelines.get_mut(pip.0).and_then(Option::as_mut)
     }
 
     fn delete_pipeline(&mut self, pip: GlPipeline) {
-        self.pipelines[pip.0] = None;
+        // The four built-in pipelines are never freed.
+        if pip.0 > Self::LINES_DEPTH_PIPELINE.0 && !self.pending_delete.contains(&pip) {
+            self.pending_delete.push(pip);
+        }
+    }
+
+    /// Frees the pipelines deleted since the last flush (and their GPU objects: each material
+    /// pipeline has a shader of its own).
+    fn free_pending(&mut self, ctx: &mut dyn RenderingBackend) {
+        for pip in std::mem::take(&mut self.pending_delete) {
+            if let Some(p) = self.pipelines.get_mut(pip.0).and_then(Option::take) {
+                ctx.delete_pipeline(p.pipeline);
+                ctx.delete_shader(p.shader);
+                self.pipelines_amount -= 1;
+            }
+        }
     }
 }
 
@@ -723,15 +760,11 @@ impl QuadGl {
         }
 
         for texture in &textures {
-            if texture == "Texture" {
-                panic!(
-                    "you can't use name `Texture` for your texture. This name is reserved for the texture that will be drawn with that material"
-                );
-            }
-            if texture == "_ScreenTexture" {
-                panic!(
-                    "you can't use name `_ScreenTexture` for your texture in shaders. This name is reserved for screen texture"
-                );
+            // (rrbtd6) An error (was a panic): the names are reserved.
+            if texture == "Texture" || texture == "_ScreenTexture" {
+                return Err(Error::UnknownError(
+                    "material texture names `Texture` and `_ScreenTexture` are reserved",
+                ));
             }
             shader_meta.images.push(texture.clone());
         }
@@ -855,7 +888,11 @@ impl QuadGl {
                         },
                     },
                 )
-                .expect("instanced mesh shader");
+                ;
+            // (rrbtd6) A driver that can't compile it: instancing off (the game then draws
+            // meshes the ordinary way from the next frame), this frame's instanced calls skipped.
+            match shader {
+                Ok(shader) => {
             let blend = Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -883,12 +920,24 @@ impl QuadGl {
                 )
             };
             self.inst_pipelines = Some([make(ctx, false), make(ctx, true)]);
+                }
+                Err(e) => {
+                    warn!("instanced mesh shader failed to compile ({e:?}); instancing off");
+                    self.instancing = false;
+                }
+            }
         }
         for (dc, bindings) in self.draw_calls[0..self.draw_calls_count]
             .iter_mut()
             .zip(self.draw_calls_bindings.iter_mut())
         {
-            let pipeline = self.pipelines.get_quad_pipeline_mut(dc.pipeline);
+            // (rrbtd6) A pipeline that no longer exists: the call is skipped (was a panic).
+            let Some(pipeline) = self.pipelines.get_quad_pipeline_mut(dc.pipeline) else {
+                warn_once("a draw call's material no longer exists; skipped");
+                dc.vertices_count = 0;
+                dc.indices_count = 0;
+                continue;
+            };
 
             let (width, height) = if let Some(render_pass) = dc.render_pass {
                 let render_texture = ctx.render_pass_texture(render_pass);
@@ -924,7 +973,10 @@ impl QuadGl {
                 inst_slot += 1;
                 ctx.buffer_update(ibuf, BufferSource::slice(&list[..]));
                 let depth = dc.pipeline == PipelinesStorage::TRIANGLES_DEPTH_PIPELINE;
-                ctx.apply_pipeline(&self.inst_pipelines.as_ref().unwrap()[depth as usize]);
+                let Some(inst) = self.inst_pipelines.as_ref() else {
+                    continue;
+                };
+                ctx.apply_pipeline(&inst[depth as usize]);
                 applied = None;
                 if let Some((x, y, w, h)) = dc.viewport {
                     ctx.apply_viewport(x, y, w, h);
@@ -1017,9 +1069,8 @@ impl QuadGl {
             ctx.apply_bindings(bindings);
 
             if let Some(ref uniforms) = dc.uniforms {
-                for i in 0..uniforms.len() {
-                    pipeline.uniforms_data[i] = uniforms[i];
-                }
+                let n = uniforms.len().min(pipeline.uniforms_data.len());
+                pipeline.uniforms_data[..n].copy_from_slice(&uniforms[..n]);
             }
             pipeline.set_uniform("Projection", projection);
             pipeline.set_uniform("Model", dc.model);
@@ -1050,6 +1101,7 @@ impl QuadGl {
         self.draw_calls_count = 0;
         self.batch_index_buffer.clear();
         self.batch_vertex_buffer.clear();
+        self.pipelines.free_pending(ctx);
     }
 
     pub(crate) fn capture(&mut self, capture: bool) {
@@ -1130,8 +1182,17 @@ impl QuadGl {
     }
 
     pub fn geometry(&mut self, vertices: &[Vertex], indices: &[u16]) {
-        if vertices.len() >= self.max_vertices || indices.len() >= self.max_indices {
-            warn!("geometry() exceeded max drawcall size, clamping");
+        // (rrbtd6) A mesh bigger than a draw call holds: the caps grow to fit it (each slot's GPU
+        // buffers grow lazily in `draw`), up to what u16 indices can address (65536 vertices);
+        // only past that is the mesh cut (indices then can't reach the rest anyway).
+        if vertices.len() >= self.max_vertices {
+            if vertices.len() > MAX_U16_VERTICES {
+                warn_once("geometry(): a mesh has more vertices than u16 indices address; cut");
+            }
+            self.max_vertices = (vertices.len() + 1).min(MAX_U16_VERTICES);
+        }
+        if indices.len() >= self.max_indices {
+            self.max_indices = indices.len() + 1;
         }
 
         let vertices = &vertices[0..self.max_vertices.min(vertices.len())];
@@ -1163,13 +1224,10 @@ impl QuadGl {
                 || draw_call.instanced.is_some()
                 || self.state.break_batching
         }) {
-            let uniforms = self.state.pipeline.map_or(None, |pipeline| {
-                Some(
-                    self.pipelines
-                        .get_quad_pipeline_mut(pipeline)
-                        .uniforms_data
-                        .clone(),
-                )
+            let uniforms = self.state.pipeline.and_then(|pipeline| {
+                self.pipelines
+                    .get_quad_pipeline_mut(pipeline)
+                    .map(|p| p.uniforms_data.clone())
             });
 
             if self.draw_calls_count >= self.draw_calls.len() {
@@ -1204,7 +1262,7 @@ impl QuadGl {
 
         self.batch_vertex_buffer.extend(vertices);
         self.batch_index_buffer
-            .extend(indices.iter().map(|x| *x + dc.vertices_count as u16));
+            .extend(indices.iter().map(|x| x.wrapping_add(dc.vertices_count as u16)));
 
         dc.vertices_count += vertices.len();
         dc.indices_count += indices.len();
@@ -1285,9 +1343,9 @@ impl QuadGl {
     pub fn set_uniform<T>(&mut self, pipeline: GlPipeline, name: &str, uniform: T) {
         self.state.break_batching = true;
 
-        self.pipelines
-            .get_quad_pipeline_mut(pipeline)
-            .set_uniform(name, uniform);
+        if let Some(p) = self.pipelines.get_quad_pipeline_mut(pipeline) {
+            p.set_uniform(name, uniform);
+        }
     }
     pub fn set_uniform_array<T: ToBytes>(
         &mut self,
@@ -1297,23 +1355,18 @@ impl QuadGl {
     ) {
         self.state.break_batching = true;
 
-        self.pipelines
-            .get_quad_pipeline_mut(pipeline)
-            .set_uniform_array(name, uniform);
+        if let Some(p) = self.pipelines.get_quad_pipeline_mut(pipeline) {
+            p.set_uniform_array(name, uniform);
+        }
     }
 
     pub fn set_texture(&mut self, pipeline: GlPipeline, name: &str, texture: Texture2D) {
-        let pipeline = self.pipelines.get_quad_pipeline_mut(pipeline);
-        pipeline
-            .textures
-            .iter()
-            .find(|x| *x == name)
-            .unwrap_or_else(|| {
-                panic!(
-                    "can't find texture with name '{}', there is only this names: {:?}",
-                    name, pipeline.textures
-                )
-            });
+        let Some(pipeline) = self.pipelines.get_quad_pipeline_mut(pipeline) else { return };
+        // (rrbtd6) A texture name the material doesn't have is ignored (was a panic).
+        if !pipeline.textures.iter().any(|x| x == name) {
+            warn_once("set_texture: the material has no texture by that name; ignored");
+            return;
+        }
         let quad_texture = texture.raw_miniquad_id();
         *pipeline
             .textures_data

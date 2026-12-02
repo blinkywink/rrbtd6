@@ -136,7 +136,7 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
         if !zip_path_ok(f.name(), &entry.folder) {
             return Err(format!("The mod's zip has a file outside its folder: {}", f.name()));
         }
-        total += f.size();
+        total = total.saturating_add(f.size());
         if total > MAX_UNPACKED {
             return Err("The mod's zip unpacks too big".into());
         }
@@ -156,7 +156,7 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
             if let Some(p) = out.parent() {
                 std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
             }
-            let mut buf = Vec::with_capacity(f.size() as usize);
+            let mut buf = Vec::with_capacity(f.size().min(MAX_UNPACKED) as usize);
             std::io::copy(&mut (&mut f).take(MAX_UNPACKED), &mut buf).map_err(|_| "The mod's zip can't be unpacked".to_owned())?;
             std::fs::write(&out, buf).map_err(|e| e.to_string())?;
         }

@@ -1567,7 +1567,16 @@ TOWERS.md has the longer per-tower notes.
   TotalSpeedFrames x timeShredded x health factor x moabDistanceMultiplier, constantSpeed = suctionSpeed: 2.0 a frame
   in 3D), maxShredTimeFrames = maxShredTime x 60. Field offsets for 58.0 now in research/dumps/field_offsets.json
   (was 57.4: decompile annotations were stale).
-  OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
+  UPDATE 2: 13 of 17 (400 matches: game_data 21 makes the MoabCloseAttack (RotateToTarget useMainAttackRotation) not
+  turn the tower; a popped held MOAB's hold ends with it, new children moving from the next frame; a held bloon's copies,
+  through copied layers too, start at its spot). OPEN 500: there the MoabCloseAttack (attack 1) DOES turn the tower to
+  its own target every frame (onlyRotateDuringThrow false; recording scrapper_500 rt 83-84: AT 393 1 = held MOAB 441,
+  rotation -67.16665 -> -67.08784 -> -67.006485 with attack 0 targetless), while in 400 attack 1 loses its target the frame
+  after the capture (rt 80, AT 393 1 -1) and the tower holds. So the right model: attack 1 rotates the tower (undo the
+  game_data 21 exclusion) and find why 400's attack 1 drops the just-held MOAB at rt 80 but 500's keeps it (its
+  AttackFilterModel; the attack offsets (-441, 462 / 538, 370) look like garbage but are what the model holds). Also in
+  500 the release at rt 82 aims from the rotation before that frame's turn.
+  (old) OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
   differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
   from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.
 - FOUND 2026-12-02 (affects every player): game.json's grid_offsets (CollisionGrid.orderedNeighborOffsets) only ever came

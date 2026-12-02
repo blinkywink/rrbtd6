@@ -29,7 +29,7 @@ pub fn normalize(text:&str)->Option<String>{
     (code.len()==CODE_LEN&&code.bytes().all(|b|ALPHABET.contains(&b))).then_some(code)
 }
 /// A code as shown: two groups of four.
-pub fn display(code:&str)->String{if code.len()==CODE_LEN{format!("{}-{}",&code[..4],&code[4..])}else{code.to_owned()}}
+pub fn display(code:&str)->String{if code.len()==CODE_LEN&&code.is_ascii(){format!("{}-{}",&code[..4],&code[4..])}else{code.to_owned()}}
 /// The link that opens the game into the room (the site's join page only opens the game; its
 /// social embed says "Join my game on RustTD6!").
 pub fn link(code:&str)->String{format!("{SITE}/join?{code}")}
@@ -87,7 +87,42 @@ pub(crate) async fn unlist(listing:&Listing){
         for text in ["K7QPM3XD","k7qp-m3xd"," K7QP M3XD ","rrbtd6://join/K7QPM3XD","https://rusttd6.com/join/k7qpm3xd/","https://rusttd6.com/join?K7QP-M3XD"]{assert_eq!(normalize(text).as_deref(),Some("K7QPM3XD"),"{text}");}
         for text in ["K7QPM3X","K7QPM3XDD","K7QPM3X0","RR1-abc-def","",&format!("rrbtd6://join/{}","A".repeat(200))]{assert_eq!(normalize(text),None,"{text}");}
         assert_eq!(display("K7QPM3XD"),"K7QP-M3XD");
+        // Eight bytes that aren't eight ASCII letters: shown as is (slicing split a character).
+        assert_eq!(display("ÄÄÄÄ"),"ÄÄÄÄ");
     }
+}
+
+/// One plain HTTPS GET's answer: the status, its ETag, and the body (2xx only).
+#[derive(Clone,Debug,PartialEq)]
+pub struct Fetched{pub status:u16,pub etag:Option<String>,pub body:Vec<u8>}
+/// One HTTPS GET, blocking: no redirects, no cookies, no credentials, a generic User-Agent, an
+/// optional If-None-Match. Every status is returned (the caller words 304 / 404 itself); the body
+/// of a 2xx is read up to `max` bytes. Used by the Mods screen's Community tab (community_mods.rs).
+pub fn https_fetch(url:&str,max:u64,if_none_match:Option<&str>,timeout:Duration)->Result<Fetched,String>{
+    if !url.starts_with("https://"){return Err("Only https downloads".into());}
+    let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|e.to_string())?;
+    rt.block_on(async{
+        let roots=rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let tls=rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e|e.to_string())?
+            .with_root_certificates(roots).with_no_client_auth();
+        let client=reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(timeout).user_agent("RustTD6")
+            .redirect(reqwest::redirect::Policy::none()).build().map_err(|_|"Could not start the download".to_owned())?;
+        let mut request=client.get(url);
+        if let Some(tag)=if_none_match.filter(|t|t.len()<=256&&t.bytes().all(|b|(b' '..0x7f).contains(&b))){request=request.header("If-None-Match",tag);}
+        let mut response=request.send().await.map_err(|e|if e.is_timeout(){"timed out".to_owned()}else{"unreachable".to_owned()})?;
+        let status=response.status().as_u16();
+        let etag=response.headers().get("etag").and_then(|v|v.to_str().ok()).filter(|t|t.len()<=256).map(str::to_owned);
+        let mut body=Vec::new();
+        if response.status().is_success(){
+            if response.content_length().is_some_and(|n|n>max){return Err("too big".into());}
+            while let Some(chunk)=response.chunk().await.map_err(|_|"cut off".to_owned())?{
+                body.extend_from_slice(&chunk);
+                if body.len() as u64>max{return Err("too big".into());}
+            }
+        }
+        Ok(Fetched{status,etag,body})
+    })
 }
 
 /// A small HTTPS download (the mod catalogue: index, art, zips), blocking, at most `max` bytes.

@@ -635,7 +635,7 @@ impl Fetch{
             let f=self.queue.remove(0);self.active=Some((f,Vec::new(),0));
         }
         let Some((f,bytes,asked))=&mut self.active else{return Ok(())};
-        while *asked<f.size&&(*asked-bytes.len() as u64)<4*mods::ASSET_CHUNK as u64&&self.window.len()<8{
+        while *asked<f.size&&asked.saturating_sub(bytes.len() as u64)<4*mods::ASSET_CHUNK as u64&&self.window.len()<8{
             write(send,&Wire::AssetRequest{digest:f.digest.clone(),offset:*asked}).await?;
             *asked+=mods::ASSET_CHUNK as u64;self.window.push(Instant::now());
         }
@@ -845,7 +845,7 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(Command::PublicProfile(data))=>{if data.len()<=MAX_PUBLIC_PROFILE{send!(Wire::PublicProfile{slot:st.slot,data});}},
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
-                for f in files{if st.room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total+=f.size;fetch.queue.push(f);}}
+                for f in files{if st.room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total=fetch.total.saturating_add(f.size);fetch.queue.push(f);}}
                 if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             Some(Command::Start)=>emit(events,Event::Error("Only the host can start the match".into())),

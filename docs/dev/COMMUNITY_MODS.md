@@ -44,10 +44,22 @@ weak ETag; body `eJzt...` = base64 of a zlib stream (`78 9c`) of
 `{"customMapModel":{...},"name":...,"mode":...,"difficulty":...}`. A mod is expected to decode to
 `{"modPackage":{"manifest":...,"patches":[...],"modifiers":[...]}}`.
 
-Not verified (no mod id was available): that a mod's in-game share code equals its content id
-(it does for maps: the Open Data map `id` is the map code and the CDN key), and what the CDN returns
-for a deleted / superseded mod (likely 404 or the old blob; `PlayerContentInfo.isDeleted` /
-`isSuperseded` live in the search index, not the blob).
+**Share code = content id (settled from the 58.0 decompiles, 2026-12-02).** What the player types
+into the Content Browser's search box goes `ContentBrowser.RunSearch` (`<RunSearch>d__165`):
+`BrowserBase.TryReadShareLink(text)` first: for each `ContentType` (Challenge, Odyssey, Map, Mod,
+Game: `NinjaKiwi.GUTS.Models.ContentBrowser.ContentType`) `ShareLinkAt` builds the prefix
+`string.Format("{0}/{1}/", "https://join.btd6.com", type)`, finds its last ordinal
+(case-sensitive) occurrence, takes the 7 characters after it and keeps them if
+`ContentBrowserLoader.IsValidContentId` passes; the rightmost match wins and opens that type's tab.
+Otherwise the text itself is used after `String.Trim()`. `IsValidContentId`: length exactly 7 and
+the static `Regex("^[a-zA-Z]+$")` (ContentBrowserLoader .cctor). That string then goes unchanged
+(no ToUpper anywhere on the way: `TabOfCodeAsync`, `ShowCode`, `GetContentWithId`,
+`DownloadContentData`) into the CDN path. So the in-game code *is* the content id: 7 ASCII
+letters, case as typed (BTD6 shows codes in capitals). No conversion is needed.
+
+Not verified (no public mod id was at hand): what the CDN returns for a deleted / superseded mod
+(likely 404 or the old blob; `PlayerContentInfo.isDeleted` / `isSuperseded` live in the search
+index, not the blob). The client treats 404 / 410 as "no such mod".
 
 The importer reads plain or DGDATA JSON, not base64+zlib, so the download step must decode to JSON
 before writing the file (or the importer learns a third envelope).
@@ -142,21 +154,105 @@ Other ContentBrowser endpoints (`/contentBrowser/getInfo`, `/curation/*`, `/acco
   ~6-request burst once got the home IP blocked; this is the CDN, not the account API, but the same
   rule applies).
 
+**Phase 1 as built (2026-12-02):** `renderer/src/community_mods.rs` + the Community tab in
+`renderer/src/mod_browser.rs`.
+
+- The tab (fifth list tab, BTD6's EnterCodeIcon) shows a code field (typing, Ctrl+V, Enter) and
+  Add over the downloaded mods; the details pane shows the manifest's name, code, version, game
+  version and description, the import state ("Imported as the mod btd6-<id>", the importer's
+  reasons when it can't, "Importing...", or "needs 58.0 game data") and Remove. With nothing
+  added it explains the feature. Hidden while viewing a co-op room's mods, like Online.
+- `parse_code` reads text exactly as RunSearch does (above): a join.btd6.com/Mod link or a
+  trimmed 7-letter code; links of other types say "that's a map / challenge ...". Nothing but a
+  valid id is ever put in the URL.
+- `Worker::add` (one job at a time; a new request at most every 5 s) -> `add_with`: a code
+  fetched in the last 20 minutes (found or 404) answers from the cache with no request; else one
+  `rrbtd6_coop::codes::https_fetch` GET (20 s timeout, 4 MB cap, no redirects, User-Agent
+  "RustTD6", `If-None-Match` with the stored ETag when a copy exists). 200: Base64 -> zlib ->
+  JSON (16 MB cap), must be `{"modPackage": {"manifest": ...}}`, written pretty-printed to
+  `<install>/mods_btd6_community/<code>.json` (tmp + rename); 304: copy kept; 404/410: "No BTD6 mod
+  has the code X ..." (a copy downloaded before stays); 429 / other / network error: a clear
+  message, nothing changed, not cached. The ETag and check time live in `.state/<code>.json` (a
+  subfolder, which the importer doesn't read).
+- After a download the normal import runs (`official_mods::refresh_in_background`, queued if one
+  is running): `official_mods.py import` reads `mods_btd6_community` beside BTD6's own folders
+  (`community_sources`), so the mod becomes `mods/btd6-<id>` or a greyed entry with its reasons;
+  the Mods page rescans when the import finishes.
+- Remove deletes the download, its `.state` record, the `mods/` folder whose
+  `.btd6_official.json` names that file, its lines in the import report, and takes the mod out of
+  the enabled list.
+- Not done: the maker's name (needs the account service) and drawing the Icon Studio icon
+  (`ModIconModel { background, backgroundShade, backgroundPattern, backgroundArt, layers[] }`,
+  layers of stickers / text with transforms and tints; needs ModIconPresets' backgrounds and the
+  sticker sprites): the Mods icon stands in (docs/DEVIATIONS.md, Mods). Adding the same code again
+  after 20 minutes is the "Update" (a conditional GET).
+- Live check: see "Requests made" below.
+
 **Phase 2 (browsing list), only with a public route:** a list with name, author, icon,
 upvotes / plays and sort (newest / trending / most liked) needs the ES search. Options:
 
 1. Wait for / ask NK for a mods feed on Open Data (it has the map equivalent). If it appears, the
    tab lists `data.ninjakiwi.com/btd6/mods/filter/<newest|trending|mostLiked>` pages (25 per page,
    `next` / `prev` links), cached for minutes, then Add downloads from the CDN as above.
-2. Do not reimplement LiNK signing: it means copying BTD6's `skuSignature` out of the binary,
-   creating or borrowing an NK (anonymous) account, and sending traffic that claims to be BTD6.
-   That is impersonation of NK's client, risks the user's real account / IP, and is outside the
-   "read-only, no credentials" scope this feature was approved for.
+2. (Chosen by the user, 2026-12-02, on their own account and at their own risk.) A maintainer-run
+   indexer signed in with the user's own BTD6 linking code, publishing only public listing fields
+   to the catalogue repo; players never sign in. See "Indexer" below.
+
+## Indexer (tools/assets/index_community_mods.py, maintainer-run)
+
+Run by hand in an interactive terminal (`python -I tools/assets/index_community_mods.py`); nothing
+in the game client calls it. Offline tests: `python -I tools/assets/test_index_community_mods.py`.
+
+- **Client parameters**, per build, in memory only: `PlayerService.GetDefaultApi` (located through
+  the metadata) builds LiNK's `Api` with appID 11 (`mov r8d,0Bh`) and, as its 5th argument
+  (`mov [rsp+20h],rcx`), a 16-character string literal loaded from a metadata-usage slot: that is
+  the signing parameter. `--check-install` finds it without sending anything. SKU: 58.0's
+  `PlayerService.get_SKU_ID`, Windows desktop: Steam 35 (0x23), Epic 1136 (0x470).
+- **Sign-in** (as the removed link_account.py did, commit 1807fa00): the typed linking code
+  (hyphen removed, LinkCodeSignInPanel.GetAuthToken) in one `POST /user/login/token`, data
+  `{"token","sessionTicket":null}`, `auth.session` null; the answer's `data` must pass
+  HMAC-SHA1 with the parameter. The session is saved DPAPI-encrypted under
+  `%LOCALAPPDATA%/rrbtd6/native-account/session-community.dpapi`; `--sign-out` deletes it; an
+  expired one prompts again. The code, session and parameter are never printed, logged or stored
+  elsewhere.
+- **Search**: `Utils_ESFullSearch.Call`'s data model `{index, query, options, limit, offset, hint}`
+  (anonymous type 171 in NinjaKiwi.LiNK), index `mods`, signed with the session
+  (`MD5(session + parameter + data + nonce)`). Query: `ElasticQuery.boolQuery` serialises as
+  `bool` (its JsonProperty, read from the metadata's attribute data; `PainlessScript.parameters`
+  is `params`, `PlayerContentInfo.contentName` is `challengeName`), with
+  GetPlayerContentSearchResult's `isDeleted: false` term and, with `--min-availability N`, the
+  curation floor in the game's own Painless form `doc['availabilityScore'].value >= N`.
+  Options: `ElasticQueryOptions.sort` by `stats.upvotes`, then `stats.plays`, then `createdAt`,
+  each descending (popular first), `_id` as a tie-break.
+- **Pace and stops**: one request at a time, at least 5 s apart (default 8 s; the server's
+  `minSearchInterval` / `minPageLoadInterval` come with the live settings, which the tool doesn't
+  fetch; raise `--gap` if they are larger), 25 per page, at most 2,000 hits per run (`--cap`).
+  HTTP 429, any other HTTP error, an error envelope, an unsigned / unverifiable answer or a format
+  change stops the run at once; there are no retries. Progress is kept after every page.
+- **Resume and refresh**: `research/dumps/community/state.json` (git-ignored) keeps, per sort, the
+  offset reached and whether it ended; the next run continues there, a finished sort starts over
+  (refreshing plays / upvotes of known mods). It also keeps the search's `totalItems`, shown as
+  "indexed N of TOTAL" in the tool, in community.json and in the tab's header.
+- **Kept**: code, name, created, gameVersion, modType, plays, upvotes, and an author display name
+  only if the listing document carries one (PlayerContentInfo has only `owner`, an account id,
+  which is never read; the game resolves names with a separate account lookup the tool doesn't
+  make). Deleted, superseded and pending versions are dropped.
+- **Publish**: `--publish <rusttd6-mods checkout>` writes `community.json` (no network); commit and
+  push that repo by hand. The client fetches it once when the Community tab opens
+  (community_mods::LISTING_URL) and lists it (sorts: Most upvoted (default), Most played, Newest;
+  the toolbar search; 50 rows per Show More); Add downloads through the CDN path above.
+- **Not verified** (no live request was made while building it): the exact JSON shape of the
+  search answer (`PagedCollection<ESDocument>`: `totalItems`, `itemList`; the item's document key
+  is read tolerantly), whether `SortBy` writes `{field: {"order": "desc"}}` or `{field: "desc"}`,
+  the trending sort (`ContentBrowserTrendingQuery` needs the server's day weights, so it isn't
+  used), and the game's exact curation / version filters per tab (TabSettings from live settings).
+  The first run tells: a rejected query stops after one request.
 
 ## Risks
 
 - **Account / signing:** browsing needs signed LiNK calls (MD5 over session + SKU secret + body +
-  nonce). Not done; documented only. The SKU secret is deliberately not written down here.
+  nonce). Only the maintainer-run indexer signs, with the user's own session; the client never
+  does. The SKU secret is deliberately not written down here or anywhere in the repository.
 - **NK terms:** automated or third-party access to NK services is NK's call. The CDN blob is what
   the game itself downloads anonymously and Open Data is NK's published API, but neither is a
   promise for third-party clients; keep the feature opt-in and easy to switch off, and stop if NK

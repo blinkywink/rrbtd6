@@ -956,13 +956,19 @@ impl RenderingBackend for GlContext {
     }
 
     fn delete_shader(&mut self, program: ShaderId) {
-        unsafe { glDeleteProgram(self.shaders[program.0].program) };
-        self.shaders.remove(program.0);
+        // (rrbtd6) A shader already gone is a no-op (was a panic).
+        let Some(shader) = self.shaders.take(program.0) else { return };
+        unsafe { glDeleteProgram(shader.program) };
         self.cache.cur_pipeline = None;
     }
 
     fn delete_pipeline(&mut self, pipeline: Pipeline) {
-        self.pipelines.remove(pipeline.0);
+        // (rrbtd6) A pipeline already gone is a no-op (was a panic), and the cache forgets the
+        // deleted one so nothing later looks it up.
+        self.pipelines.take(pipeline.0);
+        if self.cache.cur_pipeline == Some(pipeline) {
+            self.cache.cur_pipeline = None;
+        }
     }
 
     fn texture_set_wrap(&mut self, texture: TextureId, wrap_x: TextureWrap, wrap_y: TextureWrap) {
@@ -1197,7 +1203,8 @@ impl RenderingBackend for GlContext {
     fn delete_render_pass(&mut self, render_pass: RenderPass) {
         let pass_id = render_pass.0;
 
-        let render_pass = self.passes.remove(pass_id);
+        // (rrbtd6) A render pass already gone is a no-op (was a panic).
+        let Some(render_pass) = self.passes.take(pass_id) else { return };
 
         unsafe { glDeleteFramebuffers(1, &render_pass.gl_fb as *const _) }
 
@@ -1460,11 +1467,12 @@ impl RenderingBackend for GlContext {
     /// There is no protection against using deleted textures later. However its not an UB in OpenGl and thats why
     /// this function is not marked as unsafe
     fn delete_buffer(&mut self, buffer: BufferId) {
-        crate::gpu_mem::BUFFERS.fetch_sub(self.buffers[buffer.0].size, std::sync::atomic::Ordering::Relaxed);
-        unsafe { glDeleteBuffers(1, &self.buffers[buffer.0].gl_buf as *const _) }
+        // (rrbtd6) A buffer already gone is a no-op (was a panic).
+        let Some(b) = self.buffers.take(buffer.0) else { return };
+        crate::gpu_mem::BUFFERS.fetch_sub(b.size, std::sync::atomic::Ordering::Relaxed);
+        unsafe { glDeleteBuffers(1, &b.gl_buf as *const _) }
         self.cache.clear_buffer_bindings();
         self.cache.clear_vertex_attributes();
-        self.buffers.remove(buffer.0);
     }
 
     /// Set a new viewport rectangle.

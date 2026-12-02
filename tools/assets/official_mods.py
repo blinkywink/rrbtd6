@@ -1,6 +1,8 @@
 """Import mods made with BTD6's own Mod Editor (58.0's Creator Hub) as RustTD6 content mods.
 
     python -I tools/assets/official_mods.py import <local_extracted> [--mods <dir>] [--source <dir or file> ...]
+    (no --source: BTD6's save folders plus <install>/mods_btd6_community, the mods the Mods
+    screen's Community tab downloaded by code)
     python -I tools/assets/official_mods.py show <file>
 
 What the game stores (docs/dev/OFFICIAL_MODS.md has the details and where each fact comes from):
@@ -3560,6 +3562,17 @@ def default_sources():
     return [d for d in out if os.path.isdir(d)]
 
 
+COMMUNITY = "mods_btd6_community"
+
+
+def community_sources(root):
+    """The community mods the Mods screen's Community tab downloaded by code
+    (renderer/src/community_mods.rs): <install>/mods_btd6_community/<code>.json, each plain
+    {"modPackage": ...} JSON. RustTD6's own folder beside mods/, never BTD6's save folders."""
+    d = os.path.join(os.path.dirname(os.path.abspath(root)), COMMUNITY)
+    return [d] if os.path.isdir(d) else []
+
+
 def source_files(sources):
     for s in sources:
         if os.path.isfile(s):
@@ -3772,7 +3785,7 @@ def main():
     root = sys.argv[2]
     args = sys.argv[3:]
     mods = args[args.index("--mods") + 1] if "--mods" in args else os.path.join(os.path.dirname(os.path.abspath(root)), "mods")
-    sources = [args[i + 1] for i, a in enumerate(args) if a == "--source"] or default_sources()
+    sources = [args[i + 1] for i, a in enumerate(args) if a == "--source"] or (default_sources() + community_sources(root))
     if not os.path.exists(os.path.join(root, "game_model", "sim_guids.bytes")):
         raise SystemExit("No game_model/sim_guids.bytes: the game data is older than BTD6 58.0 (rerun setup)")
     report = Importer(root, mods, profile=default_profile()).run(sources)

@@ -119,6 +119,19 @@ places the clone is meant to differ, by the owner's request.
   all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden: mods are
   turned on and off one by one on the Mods page. 58.0's Perks button there is Social Season
   Perks, removed with Social Seasons (section 10).
+- BTD6 community mods (58.0's Content Browser > Mods) can only be added **by code**: the Mods
+  page's Community tab (next to Online) has a code field and Add (a 7-letter code, or a
+  join.btd6.com/Mod/<code> link, read as BTD6 reads it). Add downloads that one mod from Ninja
+  Kiwi's public content server (the same anonymous CDN request BTD6 makes; no NK account, session
+  or login), keeps it in `<install>/mods_btd6_community/<code>.json` (RustTD6's own folder, not
+  BTD6's saves) and imports it like a Mod Editor mod (greyed with the reason when it can't be
+  reproduced exactly). Remove deletes the download and its imported mod. There is no browse /
+  search / sort / like / report: BTD6's list comes from NK's signed account API, which RustTD6
+  doesn't use. A code is fetched at most once per 20 minutes (cached with its ETag), one request at
+  a time, only on Add. The card shows the package's name, version, game version and description;
+  the maker's name (BTD6 looks it up through the NK account service) isn't shown, and the Icon
+  Studio icon (a layered composition) isn't drawn yet: the Mods icon stands in
+  (docs/dev/COMMUNITY_MODS.md).
 
 ## 8. RustTD6 branding
 

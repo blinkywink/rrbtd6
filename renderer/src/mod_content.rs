@@ -223,6 +223,11 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         if !tower.cost.is_finite()||tower.cost<0.0||!tower.range.is_finite()||tower.range<0.0||!tower.radius.is_finite()||tower.radius<0.0
             ||tower.model.as_ref().is_some_and(|m|!identifier(m)&&crate::mod_assets::segments(m).is_none()){return Err(format!("Invalid tower {id}"));}
     }
+    // Ids are plain ASCII (the HUD slices them by byte) and starting cash a sane number (co-op
+    // splits it in i32: an out-of-range amount used to stop every player's match with a panic).
+    if data.towers.keys().chain(data.bloons.keys()).any(|id|!identifier(id)){return Err("Tower and bloon IDs must be plain ASCII identifiers".into());}
+    let cash_ok=|c:f64|c.is_finite()&&(0.0..=1e9).contains(&c);
+    if !cash_ok(data.start.cash)||data.modes.values().any(|m|!cash_ok(m.cash)||!cash_ok(m.cash*m.cash_start_mult)){return Err("Starting cash must be between 0 and 1,000,000,000".into());}
     for tiers in data.tower_tiers.values(){
         if tiers.visuals.iter().any(|(key,model)|key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||crate::mod_assets::segments(model).is_none()) {return Err("Invalid per-tier model reference".into());}
     }

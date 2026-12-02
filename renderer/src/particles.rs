@@ -879,7 +879,7 @@ impl EffectDef {
                         (f.len() >= 5).then(|| (vec3(f[0], f[1], f[2]), vec2(f[3], f[4])))
                     }).collect()).unwrap_or_default();
                     let idx: Vec<u16> = mesh["i"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect()).unwrap_or_default();
-                    if verts.len() <= u16::MAX as usize && !idx.is_empty() {
+                    if verts.len() <= u16::MAX as usize && !idx.is_empty() && idx.iter().all(|&i| (i as usize) < verts.len()) {
                         meshes.push(MeshDef { node: ni, order: mp.order, tex, tint: mp.tint.unwrap_or([1.0; 4]), verts, idx });
                     }
                 }

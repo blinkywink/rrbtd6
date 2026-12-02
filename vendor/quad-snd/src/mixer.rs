@@ -27,7 +27,8 @@ pub struct SoundState {
 
 impl SoundState {
     fn get_samples(&mut self, n: usize) -> &[f32] {
-        let data = &self.data[self.sample..];
+        // (rrbtd6) Past the end gives nothing (slicing past it panicked the audio thread).
+        let data = self.data.get(self.sample..).unwrap_or(&[]);
 
         self.sample += n;
 
@@ -75,7 +76,8 @@ impl Playback {
 
 impl MixerControl {
     pub fn load(&self, data: &[u8]) -> u32 {
-        self.load_samples(load_samples_from_file(data).unwrap().into())
+        // (rrbtd6) Bytes that don't decode load as a silent sound (was a panic).
+        self.load_samples(load_samples_from_file(data).unwrap_or_default().into())
     }
 
     pub fn load_samples(&self, samples: Arc<[f32]>) -> u32 {
@@ -154,7 +156,11 @@ impl Mixer {
         while let Ok(message) = self.rx.try_recv() {
             match message {
                 AudioMessage::AddSound(id, data) => {
-                    self.sounds.insert(id, data);
+                    // (rrbtd6) An empty sound is never played: a looped one would rewind forever
+                    // without producing a sample (an audio thread spinning at 100%).
+                    if !data.is_empty() {
+                        self.sounds.insert(id, data);
+                    }
                 }
                 AudioMessage::Play(sound_id, play_id, looped, volume) => {
                     if let Some(data) = self.sounds.get(&sound_id) {
@@ -225,7 +231,7 @@ impl Mixer {
 
                 remainder -= samples.len();
 
-                if remainder > 0 && sound.looped {
+                if remainder > 0 && sound.looped && !sound.data.is_empty() {
                     sound.rewind();
                     continue;
                 }
@@ -265,6 +271,10 @@ pub fn load_samples_from_file(bytes: &[u8]) -> Result<Vec<f32>, ()> {
     }
 
     let sample_rate = description.sample_rate();
+    // (rrbtd6) A header with no sample rate is an error (it divided by zero into a huge length).
+    if sample_rate == 0 {
+        return Err(());
+    }
 
     // stupid nearest-neighbor resampler
     if sample_rate != 44100 {
@@ -277,8 +287,11 @@ pub fn load_samples_from_file(bytes: &[u8]) -> Result<Vec<f32>, ()> {
 
         for (n, sample) in resampled.chunks_exact_mut(2).enumerate() {
             let ix = 2 * ((n as f32 / new_length as f32) * frames.len() as f32) as usize;
-            sample[0] = frames[ix];
-            sample[1] = frames[ix + 1];
+            // (rrbtd6) f32 rounding on a very long sound can land on the end: the last frame
+            // (indexing past it panicked). Unchanged everywhere it didn't.
+            let ix = ix.min(frames.len().saturating_sub(2));
+            sample[0] = frames.get(ix).copied().unwrap_or(0.0);
+            sample[1] = frames.get(ix + 1).copied().unwrap_or(0.0);
         }
         return Ok(resampled);
     }
@@ -304,5 +317,26 @@ mod prepared_tests {
         assert_eq!(output,[0.0;4]);
         assert!(mixer.sounds.is_empty());
         assert!(mixer.mixer_state.is_empty());
+    }
+
+    /// (rrbtd6) Stress: an empty looped sound (it spun the audio thread forever), hundreds of
+    /// voices at once, a voice past its end, and undecodable bytes (a panic before).
+    #[test]
+    fn empty_looped_many_voices_and_bad_bytes_never_panic_or_hang() {
+        let (builder,control)=Mixer::new();
+        let mut mixer=builder.build();
+        let empty=control.load_samples(Vec::<f32>::new().into());
+        control.play(empty,PlaySoundParams{looped:true,volume:1.0});
+        let short=control.load_samples(vec![0.5,0.5].into());
+        for _ in 0..500{control.play(short,PlaySoundParams{looped:true,volume:0.001});}
+        let bad=control.load(b"not a sound file");
+        control.play(bad,PlaySoundParams{looped:true,volume:1.0});
+        let mut output=vec![0.0;8192];
+        for _ in 0..4{mixer.fill_audio_buffer(&mut output,4096);}
+        assert!(output.iter().all(|s|s.is_finite()));
+        assert_eq!(mixer.mixer_state.len(),500,"the looped short voices keep playing; nothing empty joins");
+        let mut state=SoundState{sound_id:0,play_id:0,sample:10,data:vec![1.0,2.0].into(),looped:false,volume:1.0};
+        assert!(state.get_samples(4).is_empty());
+        assert!(load_samples_from_file(&[]).is_err());
     }
 }

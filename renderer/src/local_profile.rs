@@ -126,9 +126,9 @@ pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
     // (Items switched off at the Knowledge panel's tick aren't played with.)
     all.into_iter().filter(|k|!p.knowledge_off.contains(k)).collect()
 }
-pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap().clone()}
+pub(crate) fn get(root:&Path)->Profile{state(root).lock().unwrap_or_else(|e|e.into_inner()).clone()}
 pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),String>{
-    let mut current=state(root).lock().unwrap();
+    let mut current=state(root).lock().unwrap_or_else(|e|e.into_inner());
     let mut next=current.clone();change(&mut next);next.revision+=1;
     save(root,&next).map_err(|_|"Could not save the local profile. Your previous profile is unchanged.".to_owned())?;
     *current=next;Ok(())
@@ -147,7 +147,7 @@ pub(crate) fn save_current(root:&Path)->std::io::Result<()>{save(root,&get(root)
 /// local-profile.backup.json).
 pub(crate) fn write(root:&Path,profile:&Profile)->std::io::Result<()>{save(root,profile)}
 /// Loads the profile again as a start would (after a restore).
-pub(crate) fn reload(root:&Path){if let Some(current)=LOCAL.get(){*current.lock().unwrap()=load(root);}}
+pub(crate) fn reload(root:&Path){if let Some(current)=LOCAL.get(){*current.lock().unwrap_or_else(|e|e.into_inner())=load(root);}}
 pub(crate) fn rename(root:&Path,name:&str)->Result<(),String>{
     let name=name.trim();
     if !valid_name(name){return Err("Use a name with 1–24 characters.".into());}
@@ -282,7 +282,7 @@ pub(crate) fn monkey_name(p:&Profile,key:&str,default:&str)->String{
 }
 /// monkey_name from the loaded profile, without copying it (the tower panel asks every frame).
 pub(crate) fn monkey_name_at(root:&Path,key:&str,default:&str)->String{
-    monkey_name(&state(root).lock().unwrap(),key,default)
+    monkey_name(&state(root).lock().unwrap_or_else(|e|e.into_inner()),key,default)
 }
 /// Adds a game's stats to named monkey `key` (sums; "highestRound" keeps the most).
 pub(crate) fn add_named_stats(p:&mut Profile,key:&str,stats:&[(&str,u64)]){
@@ -369,8 +369,8 @@ fn migrate_ranks(p:&mut Profile,r:&Ranks){
 /// changes (Profile.revision), so per-frame callers compare it by pointer.
 pub(crate) fn enabled_trophy_items(root:&Path)->std::sync::Arc<Vec<String>>{
     static CACHE:Mutex<Option<(u64,std::sync::Arc<Vec<String>>)>>=Mutex::new(None);
-    let profile=state(root).lock().unwrap();
-    let mut cache=CACHE.lock().unwrap();
+    let profile=state(root).lock().unwrap_or_else(|e|e.into_inner());
+    let mut cache=CACHE.lock().unwrap_or_else(|e|e.into_inner());
     if let Some((revision,ids))=cache.as_ref().filter(|(r,_)|*r==profile.revision){let _=revision;return ids.clone();}
     let ids=std::sync::Arc::new(profile.trophy_items.iter().filter(|(_,f)|f.0).map(|(id,_)|id.clone()).collect::<Vec<_>>());
     *cache=Some((profile.revision,ids.clone()));
@@ -405,7 +405,15 @@ pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool
     let Some((difficulty,variant,_))=medal_mode(mode).filter(|_|won) else{return};
     // One bit represents completion. Replaying a map does not multiply medal counts.
     // Black CHIMPS is intentionally not awarded without a verified no-retry run.
-    p.maps[map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][variant]=json!(1u64<<20);
+    // Each level an object first (`v[k]=..` panics on an array, number or string from an older
+    // or hand-edited profile).
+    let mut v=&mut p.maps;
+    for key in [map,"difficult",difficulty,if coop{"coopModes"}else{"modes"}]{
+        if !v.is_object()&&!v.is_null(){*v=json!({});}
+        v=&mut v[key];
+    }
+    if !v.is_object()&&!v.is_null(){*v=json!({});}
+    v[variant]=json!(1u64<<20);
 }
 pub(crate) fn preview(root:&Path)->Value {
     let p=get(root);
@@ -493,6 +501,15 @@ fn preview_of(p:Profile)->Value {
 }
 
 #[cfg(test)] mod tests {
+    /// A profile whose map entries aren't objects (older, hand-edited) records a medal anyway
+    /// (assigning through them panicked, on the end-of-game thread holding the profile lock).
+    #[test] fn medals_record_over_malformed_map_entries(){
+        for maps in [serde_json::json!([]),serde_json::json!({"logs":5}),serde_json::json!({"logs":{"difficult":"x"}}),serde_json::json!({"logs":{"difficult":{"Easy":[1]}}})]{
+            let mut p=super::Profile::default();p.maps=maps;
+            super::record_result(&mut p,"logs","Easy",false,true,40);
+            assert_eq!(p.maps["logs"]["difficult"]["Easy"]["modes"]["Standard"],serde_json::json!(1u64<<20));
+        }
+    }
     use super::*;
     #[test] fn prices_are_the_games_monkey_money(){
         assert_eq!(power_price(375),375);

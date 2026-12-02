@@ -31,6 +31,7 @@ mod data;
 mod game;
 mod modding;
 mod official_mods;
+mod community_mods;
 mod mod_assets;
 mod mod_runtime;
 mod mod_entities;
@@ -303,7 +304,8 @@ fn simulation_path(root:&std::path::Path,relative:impl AsRef<std::path::Path>)->
 }
 /// Volume sliders and preferences normally live in local_extracted/settings.json.
 fn read_settings(root: &std::path::Path) -> serde_json::Value {
-    std::fs::read_to_string(settings_path(root)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::json!({}))
+    // (Only an object: `v[key] = value` on anything else panics.)
+    std::fs::read_to_string(settings_path(root)).ok().and_then(|s| serde_json::from_str(&s).ok()).filter(serde_json::Value::is_object).unwrap_or(serde_json::json!({}))
 }
 
 fn load_settings(root: &std::path::Path) -> Option<[f32; 3]> {
@@ -415,11 +417,16 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     // (RustTD6 Utility's All Monkey Knowledge: every item, local games only.)
     let owned = if local_mods { local_profile::playing_knowledge(root) } else { local_profile::get(root).knowledge };
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
+    let base = json;
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
     let compiled=match modding::game_json(root,json,local_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
     // Enabled Trophy Store projectile skins' explosions (the skinned towers' effect names).
     let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
-    let mut d = with_hero(skinned.as_deref().or(compiled.as_deref()).unwrap_or(json), hero);
+    // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
+    // that no longer matches the data format falls back to the plain game data (was a panic).
+    let mut d = [skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
+        .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
+        .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
@@ -431,9 +438,11 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
         .and_then(|r| r["difficulty"].as_u64()).map(|x| x as usize);
     if let Some(custom)=d.mod_maps.get(map){
         d.map_difficulty = None;
-        custom.validate().expect("validated custom map");
-        d.map=serde_json::from_value(custom.data.clone()).expect("validated map geometry");
-        return d;
+        // (Validated when the mod loaded; one that still doesn't load uses the normal map path.)
+        match custom.validate().and_then(|()|serde_json::from_value(custom.data.clone()).map_err(|e|e.to_string())){
+            Ok(m)=>{d.map=m;return d;}
+            Err(e)=>eprintln!("custom map {map}: {e}; using the normal map data"),
+        }
     }
     match std::fs::read_to_string(simulation_path(root,PathBuf::from("maps").join(map).join("map.json"))).map(|s| serde_json::from_str(&s)) {
         Ok(Ok(m)) => d.map = m,
@@ -444,14 +453,14 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
 }
 
 /// The game data with `hero` in the shop's hero slot (the default hero if unknown).
-fn with_hero(json: &str, hero: Option<&str>) -> data::GameData {
-    let mut d: data::GameData = serde_json::from_str(json).expect("bad game.json");
+fn with_hero(json: &str, hero: Option<&str>) -> Result<data::GameData, serde_json::Error> {
+    let mut d: data::GameData = serde_json::from_str(json)?;
     if let Some(h) = hero.and_then(|h| d.heroes.iter().find(|x| x.id == h)).cloned() {
         if let Some(slot) = d.shop.iter_mut().find(|s| s.hero) {
             *slot = h;
         }
     }
-    d
+    Ok(d)
 }
 
 fn win_size() -> (i32, i32) {
@@ -596,7 +605,7 @@ fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut fram
 }
 
 async fn tex(path: PathBuf) -> Option<Texture2D> {
-    match load_texture(path.to_str().unwrap()).await {
+    match load_texture(&path.to_string_lossy()).await {
         Ok(t) => {
             t.set_filter(FilterMode::Linear);
             Some(t)
@@ -790,7 +799,10 @@ fn main() {
             use std::io::Write;
             let path = PathBuf::from(home).join("RustTD6-crash.log");
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                let _ = writeln!(f, "RustTD6 {}: {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
+                // (With the thread: a panic off the main thread, in a loader or the simulation
+                // worker, is logged and the game goes on where it can.)
+                let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
+                let _ = writeln!(f, "RustTD6 {} (thread {thread}): {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
                 saved = Some(path);
             }
         }
@@ -1791,7 +1803,7 @@ const VINE_END_FRAMES: i32 = 23;
             hud = loading_task(Hud::load(&root, &game),&mut front,&mut hud,&mut audio,adv.fps_cap).await;
             // A new Hud's menus start at full volume: the settings' sliders are one set.
             if let Some(h) = hud.as_mut() { h.menus.volumes = [front.sliders[0], front.sliders[1], front.sliders[2]]; }
-            if let Some(config)=&coop_config{
+            if let Some(config)=&coop_config{'coop_start:{
                 game.freeplay_seed=config.seed;
                 if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&autotest.is_some(){
                     game.cash=10000.0;coop_test_stage=0;
@@ -1804,7 +1816,12 @@ const VINE_END_FRAMES: i32 = 23;
                     }}
                     coop_test_position=spots.get(front.coop_slot() as usize).copied();
                 }
-                let mut runtime=coop_game::Runtime::new(config.room.players.iter().map(|p|p.slot).collect(),&mut game).expect("validated room");
+                // (A room whose mods make the match's starting cash invalid: the match stops with
+                // the reason, rather than every player crashing.)
+                let mut runtime=match coop_game::Runtime::new(config.room.players.iter().map(|p|p.slot).collect(),&mut game){
+                    Ok(runtime)=>runtime,
+                    Err(e)=>{eprintln!("Co-op match couldn't start: {e}");coop_error=Some(format!("The match couldn't start: {e}"));front.coop_stop();break 'coop_start;}
+                };
                 // Each player's hero (a known one only) and the Powers' behaviours.
                 for p in &config.room.players{
                     if game.heroes.iter().any(|h|h.id==p.profile.hero){runtime.replica.heroes[p.slot as usize]=Some(p.profile.hero.clone());}
@@ -1828,7 +1845,7 @@ const VINE_END_FRAMES: i32 = 23;
                 coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=false;acc=0.0;
                 // Each match: the names go again (the HUD, with the others' names, is new).
                 monkey_names_sent=false;
-            }
+            }}
             // Behind the loading screen, load what the first seconds of play would otherwise load
             // on the fly (a hitch as the map appears): every tower's base model, each shop tower's
             // first-tier model (the one in hand when placing) and the MOAB-class models. The
@@ -3571,7 +3588,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     continue;
                 }
-                match &bloon_tex[b.kind] {
+                match bloon_tex.get(b.kind).and_then(Option::as_ref) {
                     // Display height: Path.DistanceToPointInfoBloon gives y -= 4, height +20.
                     Some(t) => match d.display.first() {
                         // Sim position: y -= 4, height 20 (Path.DistanceToPointInfoBloon); Unity from
@@ -3604,7 +3621,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 continue;
                             }
                             sprite_batch.shift_next(l.trim);
-                            match (&atlas, bloon_uv[b.kind]) {
+                            match (&atlas, bloon_uv.get(b.kind).copied().flatten()) {
                                 (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, tint),
                                 _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w, l.h, tint),
                             }
@@ -3651,11 +3668,11 @@ const VINE_END_FRAMES: i32 = 23;
                 const LIST: [&str; 9] = ["Red", "Blue", "Green", "Yellow", "Pink", "Black", "Zebra", "Rainbow", "Ceramic"];
                 let name = format!("{}{}{}", LIST[v.2], if v.4 { "Regrow" } else { "" }, if v.3 { "Camo" } else { "" });
                 let Some(k) = game.bloon_kind(&name).or_else(|| game.bloon_kind(LIST[v.2])) else { continue };
-                let (Some(t), Some(l)) = (&bloon_tex[k], game.defs[k].display.first()) else { continue };
+                let (Some(t), Some(l)) = (bloon_tex.get(k).and_then(Option::as_ref), game.defs[k].display.first()) else { continue };
                 let p = v.1;
                 let y = p[1] - 20.0 / 60f32.to_radians().tan();
                 sprite_batch.shift_next(l.trim);
-                match (&atlas, bloon_uv[k]) {
+                match (&atlas, bloon_uv.get(k).copied().flatten()) {
                     (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, [255; 4]),
                     _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w, l.h, [255; 4]),
                 }
@@ -4119,7 +4136,8 @@ const VINE_END_FRAMES: i32 = 23;
                 let fit = opts.iter().map(|o| o.0).filter(|&h| h >= dist).fold(f32::MAX, f32::min);
                 let want = if fit == f32::MAX { opts.iter().map(|o| o.0).fold(0.0, f32::max) } else { fit };
                 let same: Vec<_> = opts.iter().filter(|o| o.0 == want).collect();
-                let (_, w, t) = same[(*uid as usize) % same.len()];
+                // (Empty when every height is NaN: nothing to draw.)
+                let Some(&&(_, ref w, t)) = same.get((*uid as usize) % same.len().max(1)) else { continue };
                 let (mx, mz) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 - 10.0 * tilt);
                 render3d::flat_sprite(t, mx, 12.0, mz, *w, dist, [0.5, 0.5], [dx / dist, dy / dist]);
             }
@@ -4976,7 +4994,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let c = view.to_screen(t.pos);
                 // STAND-IN: sentries as small grey copies of their Engineer.
                 let (size, tint) = if t.sub.is_some() { (10.0 * view.s, GRAY) } else { (20.0 * view.s, WHITE) };
-                if let Some(tx) = &tower_tex[t.def] {
+                if let Some(tx) = tower_tex.get(t.def).and_then(Option::as_ref) {
                     draw_texture_ex(tx, c.x - size / 2.0, c.y - size / 2.0, tint, DrawTextureParams {
                         dest_size: Some(vec2(size, size)),
                         rotation: -t.angle - std::f32::consts::FRAC_PI_2,
@@ -4995,7 +5013,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let d = &game.defs[b.kind];
                 let c = view.to_screen(game.bloon_pos(b));
                 let size = d.radius * 1.9 * view.s;
-                match &bloon_tex[b.kind] {
+                match bloon_tex.get(b.kind).and_then(Option::as_ref) {
                     Some(t) => {
                         let aspect = t.height() / t.width();
                         draw_texture_ex(t, c.x - size / 2.0, c.y - size * aspect / 2.0, WHITE, DrawTextureParams {
@@ -5029,7 +5047,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // Range.png lookup colours (see render3d::range_disc).
                     let col = if ok { Color::from_rgba(0, 59, 99, 51) } else { Color::from_rgba(255, 9, 8, 89) };
                     draw_circle(c.x, c.y, placement_radius(&game.tower_defs[def].1) * view.s, col);
-                    if let Some(tx) = &tower_tex[def] {
+                    if let Some(tx) = tower_tex.get(def).and_then(Option::as_ref) {
                         let size = 20.0 * view.s;
                         draw_texture_ex(tx, c.x - size / 2.0, c.y - size / 2.0, WHITE, DrawTextureParams {
                             dest_size: Some(vec2(size, size)),
@@ -5462,7 +5480,7 @@ const VINE_END_FRAMES: i32 = 23;
             draw_text(message, 12.0, 24.0, 22.0, WHITE);
         }
         // The game has no co-op status bar; only a stopped match says why.
-        if let (Some(_),Some(e))=(&coop_runtime,coop_error.as_deref()){
+        if let (true,Some(e))=(coop_runtime.is_some()||coop_config.is_some(),coop_error.as_deref()){
             let message=format!("Co-op stopped: {e}. Esc opens Home.");
             draw_rectangle(0.0,screen_height()-30.0,screen_width()-Hud::panel_px(),30.0,Color::from_rgba(0,0,0,190));
             draw_text(&message,12.0,screen_height()-9.0,19.0,RED);

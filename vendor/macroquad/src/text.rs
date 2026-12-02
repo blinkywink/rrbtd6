@@ -85,14 +85,32 @@ impl Font {
     }
 
     pub(crate) fn ascent(&self, font_size: f32) -> f32 {
-        self.font.horizontal_line_metrics(font_size).unwrap().ascent
+        self.font.horizontal_line_metrics(font_size).map_or(font_size, |m| m.ascent)
     }
 
     pub(crate) fn descent(&self, font_size: f32) -> f32 {
-        self.font
-            .horizontal_line_metrics(font_size)
-            .unwrap()
-            .descent
+        self.font.horizontal_line_metrics(font_size).map_or(0.0, |m| m.descent)
+    }
+
+    /// (rrbtd6) A character's info and its rectangle in the atlas, cached first if needed. The
+    /// atlas starts over when full (`Atlas::MAX_SIZE`), so a glyph cached before is cached again
+    /// when its sprite is gone (indexing used to panic then).
+    pub(crate) fn glyph_rect(&self, character: char, size: u16) -> (CharacterInfo, Rect) {
+        for _ in 0..2 {
+            if !self.contains(character, size) {
+                self.cache_glyph(character, size);
+            }
+            if let Some(info) = self.get(character, size) {
+                if let Some(sprite) = self.atlas.lock().unwrap_or_else(|e| e.into_inner()).get(info.sprite) {
+                    return (info, sprite.rect);
+                }
+            }
+            self.characters.lock().unwrap_or_else(|e| e.into_inner()).remove(&(character, size));
+        }
+        (
+            CharacterInfo { advance: 0.0, offset_x: 0, offset_y: 0, sprite: SpriteKey::Id(0) },
+            Rect::new(0.0, 0.0, 0.0, 0.0),
+        )
     }
 
     pub(crate) fn cache_glyph(&self, character: char, size: u16) {
@@ -166,15 +184,8 @@ impl Font {
         let mut max_y = f32::MIN;
 
         for character in text.chars() {
-            if !self.contains(character, font_size) {
-                self.cache_glyph(character, font_size);
-            }
-
-            let font_data = &self.characters.lock().unwrap()[&(character, font_size)];
+            let (font_data, glyph) = self.glyph_rect(character, font_size);
             let offset_y = font_data.offset_y as f32 * font_scale_y;
-
-            let atlas = self.atlas.lock().unwrap();
-            let glyph = atlas.get(font_data.sprite).unwrap().rect;
             let advance = font_data.advance * font_scale_x;
             glyph_callback(advance);
             width += advance;
@@ -351,21 +362,17 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
     let mut last_character = None;
 
     for character in text.chars() {
-        if !font.contains(character, font_size) {
-            font.cache_glyph(character, font_size);
-        }
+        let (char_data, glyph) = font.glyph_rect(character, font_size);
 
         let kerning_offset = last_character
             .and_then(|left| font.font.horizontal_kern(left, character, font_size_f32))
             .unwrap_or(0.0);
         last_character = Some(character);
 
-        let char_data = &font.characters.lock().unwrap()[&(character, font_size)];
         let offset_x = char_data.offset_x as f32 * font_scale_x;
         let offset_y = char_data.offset_y as f32 * font_scale_y;
 
-        let mut atlas = font.atlas.lock().unwrap();
-        let glyph = atlas.get(char_data.sprite).unwrap().rect;
+        let mut atlas = font.atlas.lock().unwrap_or_else(|e| e.into_inner());
         let glyph_scaled_h = glyph.h * font_scale_y;
 
         min_offset_y = min_offset_y.min(offset_y);

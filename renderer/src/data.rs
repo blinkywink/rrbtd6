@@ -705,6 +705,8 @@ impl TowerTiers {
 
 /// Every triple whose decimal key (no leading zeros) is `k`.
 fn tier_key_splits(k: &str) -> Vec<[u8; 3]> {
+    // (Byte offsets below: a non-ASCII key would split a character.)
+    if !k.is_ascii() { return Vec::new(); }
     let part = |s: &str| -> Option<u8> { if s.is_empty() || (s.len() > 1 && s.starts_with('0')) || !s.bytes().all(|b| b.is_ascii_digit()) { None } else { s.parse().ok() } };
     let mut out = Vec::new();
     for i in 1..k.len() {
@@ -1212,6 +1214,9 @@ pub struct Necro {
 
 #[derive(Deserialize, Clone)]
 pub struct Attack {
+    /// RotateToTargetModel.useMainAttackRotation: paused with the main attack (P-ROTMAIN).
+    #[serde(default)]
+    pub rot_main: bool,
     /// FilterOfftrackModel in its AttackFilterModel: no off-track (offTrackCount) target.
     #[serde(default)]
     pub offtrack_filter: bool,

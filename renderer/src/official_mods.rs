@@ -6,9 +6,18 @@
 //! like any other mod. This runs it in the background (the launcher's Python, as the Monkey
 //! Knowledge build does) when there is something to read; unchanged packages are skipped quickly.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// An import was asked for while one ran: run again when it ends (a mod added meanwhile).
+static AGAIN: AtomicBool = AtomicBool::new(false);
+/// Imports finished so far (the Mods screen rescans when this changes).
+static FINISHED: AtomicU64 = AtomicU64::new(0);
+
+/// How many imports have finished (changes when new results are on disk).
+pub fn finished() -> u64 { FINISHED.load(Ordering::SeqCst) }
+/// Whether an import is running now.
+pub fn running() -> bool { RUNNING.load(Ordering::SeqCst) }
 
 /// BTD6's persistent data folder (Application.persistentDataPath; BTD6_SAVE_DIR overrides).
 fn save_dir() -> Option<PathBuf> {
@@ -34,10 +43,12 @@ pub fn sources(save: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether an import can do anything: 58.0 game data (its guid table) and at least one source
-/// folder, or generated folders left to remove.
+/// folder (BTD6's, or the Community tab's downloads in <install>/mods_btd6_community), or
+/// generated folders left to remove.
 pub fn worth_running(root: &Path, save: &Path) -> bool {
     root.join("game_model/sim_guids.bytes").is_file()
-        && (!sources(save).is_empty() || crate::modding::directory(root).join(".btd6_official_import.json").is_file())
+        && (!sources(save).is_empty() || crate::community_mods::has_files(root)
+            || crate::modding::directory(root).join(".btd6_official_import.json").is_file())
 }
 
 /// Starts one import in the background (none while one runs). Its mods show after Reload Mods.
@@ -45,12 +56,17 @@ pub fn refresh_in_background(root: &Path) {
     let Some(save) = save_dir() else { return };
     let install = root.parent().map(Path::to_path_buf).unwrap_or_default();
     let script = install.join("tools/assets/official_mods.py");
-    if !script.is_file() || !worth_running(root, &save) || RUNNING.swap(true, Ordering::SeqCst) {
+    if !script.is_file() || !worth_running(root, &save) {
+        return;
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        AGAIN.store(true, Ordering::SeqCst);
         return;
     }
     let python = [install.join("python/python.exe"), install.join("tools/.venv/Scripts/python.exe"), install.join("python/bin/python3")]
         .into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python"));
     let root = root.to_path_buf();
+    let rerun = root.clone();
     std::thread::spawn(move || {
         let mut cmd = std::process::Command::new(&python);
         // (No console window: CREATE_NO_WINDOW.)
@@ -59,6 +75,10 @@ pub fn refresh_in_background(root: &Path) {
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
         eprintln!("BTD6 Mod Editor mods imported: {ok}");
         RUNNING.store(false, Ordering::SeqCst);
+        FINISHED.fetch_add(1, Ordering::SeqCst);
+        if AGAIN.swap(false, Ordering::SeqCst) {
+            refresh_in_background(&rerun);
+        }
     });
 }
 
@@ -119,6 +139,12 @@ mod tests {
         std::fs::write(root.join("game_model/sim_guids.bytes"), b"").unwrap();
         assert!(worth_running(&root, &dir));
         assert!(!worth_running(&root, &dir.join("missing")));
+        // A code the Community tab downloaded is a source too (<install>/mods_btd6_community).
+        std::fs::create_dir_all(dir.join("install/mods_btd6_community")).unwrap();
+        std::fs::write(dir.join("install/mods_btd6_community/notes.txt"), b"x").unwrap();
+        assert!(!worth_running(&root, &dir.join("missing")));
+        std::fs::write(dir.join("install/mods_btd6_community/ABCDEFG.json"), b"{}").unwrap();
+        assert!(worth_running(&root, &dir.join("missing")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

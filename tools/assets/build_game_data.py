@@ -1816,6 +1816,9 @@ def main():
             af = b["f"]
             camo = True
             rotate = any(x and x["type"] in ("RotateToTargetModel", "RotateToPointerModel", "RotateToTargetAirUnitModel") for x in items(af["behaviors"]))
+            # RotateToTargetModel.useMainAttackRotation (the Bloonscrapper's MoabCloseAttack): it acts
+            # only while the main attack isn't paused (HYPOTHESIS P-ROTMAIN).
+            rot_main = any(x and x["type"] == "RotateToTargetModel" and x["f"].get("useMainAttackRotation") for x in items(af["behaviors"]))
             # RotateToTargetModel with onlyRotateDuringThrow and rotateOnlyOnThrow off: it turns to
             # its target every frame (RotateToTarget.Process), not only during a throw.
             rotate_always = any(x and x["type"] == "RotateToTargetModel" and not x["f"].get("onlyRotateDuringThrow", True)
@@ -2338,7 +2341,7 @@ def main():
                            "bad": grap.get("badHooksRequired", 9999999), "mult": mt_att.get("multiplier", 1.0),
                            "add": mt_att.get("additive", 0.0), "increase": bool(mt_att.get("increaseMoabBloonWorth", True)),
                            "range": af.get("range", 0.0)}
-            return {"offtrack_filter": offtrack_filter, "hand": hand, "necro": necro, "brew": attack_brew, "pool_fallback": pool_fallback, "min_range": min_range, "extra_rotation": extra_rotation, "shared_range": shared_range, "shared_los": shared_los, "intel_camo": intel_camo,
+            return {"rot_main": rot_main, "offtrack_filter": offtrack_filter, "hand": hand, "necro": necro, "brew": attack_brew, "pool_fallback": pool_fallback, "min_range": min_range, "extra_rotation": extra_rotation, "shared_range": shared_range, "shared_los": shared_los, "intel_camo": intel_camo,
                     # (Attack.InitTargetPathSegments @0x180daeef0: with addsToSharedGrid its segments in
                     # range (sharedGridRange when it is non-zero, else its range) go to the
                     # SharedTowerGrid that Advanced Intel's TargetSupplierSharedRange presses.)

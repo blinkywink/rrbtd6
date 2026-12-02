@@ -127,6 +127,11 @@ impl Image {
         } else {
             image::load_from_memory(bytes)?.to_rgba8()
         };
+        // (rrbtd6) Sizes are u16: a larger image is an error (it used to wrap, then fail an
+        // assert on the byte count when uploaded).
+        if img.width() > u16::MAX as u32 || img.height() > u16::MAX as u32 {
+            return Err(Error::UnknownError("image larger than 65535 pixels"));
+        }
         let width = img.width() as u16;
         let height = img.height() as u16;
         let bytes = img.into_raw();
@@ -699,21 +704,17 @@ impl Texture2D {
     ///     );
     /// # }
     /// ```
+    ///
+    /// (rrbtd6) Bytes that don't decode (a truncated or corrupt file) give a 1x1 transparent
+    /// texture and a log line, rather than a panic.
     pub fn from_file_with_format(bytes: &[u8], format: Option<image::ImageFormat>) -> Texture2D {
-        let img = if let Some(fmt) = format {
-            image::load_from_memory_with_format(bytes, fmt)
-                .unwrap_or_else(|e| panic!("{}", e))
-                .to_rgba8()
-        } else {
-            image::load_from_memory(bytes)
-                .unwrap_or_else(|e| panic!("{}", e))
-                .to_rgba8()
-        };
-        let width = img.width() as u16;
-        let height = img.height() as u16;
-        let bytes = img.into_raw();
-
-        Self::from_rgba8(width, height, &bytes)
+        match Image::from_file_with_format(bytes, format) {
+            Ok(image) => Self::from_rgba8(image.width, image.height, &image.bytes),
+            Err(e) => {
+                eprintln!("macroquad: a texture failed to decode ({e:?}); drawn transparent");
+                Self::from_rgba8(1, 1, &[0, 0, 0, 0])
+            }
+        }
     }
 
     /// Creates a Texture2D from an [Image].

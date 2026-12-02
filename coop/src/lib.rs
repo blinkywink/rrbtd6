@@ -327,6 +327,15 @@ impl State{
 
 #[cfg(test)] mod tests{
     use super::*;
+    /// Whatever another player sends decodes to an error, not a panic (deep nesting included:
+    /// serde_json's recursion limit).
+    #[test]fn malformed_messages_are_errors(){
+        let deep="[".repeat(100_000);
+        for text in ["","{","null","[]","\"Leave\"x",r#"{"Ack":{"frame":-1,"digest":[]}}"#,r#"{"Input":{"sequence":1,"action":{"Place":{}}}}"#,r#"{"Frame":{"number":1,"actions":"x"}}"#,deep.as_str()]{
+            assert!(serde_json::from_str::<Wire>(text).is_err(),"{text:.40}");
+        }
+        for bytes in [&[0xff,0xfe,0x00][..],&[b'{';4096][..]]{assert!(serde_json::from_slice::<Wire>(bytes).is_err());}
+    }
     #[test]fn join_refusals_say_why(){
         let host=Build{app:"0.825".into(),commit:"c".into(),btd6:"58.0".into(),platform:"windows-x86_64".into()};
         assert_eq!(join_refusal(VERSION,true,true,&host,Some(&host)),None);

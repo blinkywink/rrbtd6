@@ -259,7 +259,7 @@ impl Flow{
                     let acks=*acks;self.check_digests(&acks);
                 },
                 // The latest frame issued, every one before it acknowledged by the rest: caught up too.
-                None if frame+1>=self.next=>{self.away[i]=false;self.progress+=1;},
+                None if frame.saturating_add(1)>=self.next=>{self.away[i]=false;self.progress+=1;},
                 _=>{},
             }
             return self.pop_acknowledged();
@@ -390,6 +390,13 @@ name"));
         let mut f=running();f.advance().unwrap().unwrap();
         f.ack(1,1,[1;32]).unwrap();f.ack(0,1,[1;32]).unwrap();assert!(f.take_diverged().is_empty());
         assert!(f.ack(1,99,[1;32]).is_err());
+    }
+    /// A rejoining player's acknowledgement of frame u64::MAX (overflowed `frame+1`).
+    #[test]fn huge_frame_numbers_from_a_peer_are_harmless(){
+        let mut f=running();f.set_away(1).unwrap();
+        let _=f.ack(1,u64::MAX,[1;32]);
+        let _=f.ack(0,u64::MAX,[1;32]);
+        assert!(f.input(1,u64::MAX,Action::StartRound).is_err());
     }
     #[test]fn invalid_coordinates_and_per_player_input_cap(){let mut f=running();assert!(f.input(1,1,Action::Pointer{at:[f32::NAN,0.0]}).is_err());for n in 1..=INPUTS_PER_PLAYER{f.input(1,n as u64,Action::StartRound).unwrap();}assert!(f.input(1,33,Action::StartRound).is_err());}
 }

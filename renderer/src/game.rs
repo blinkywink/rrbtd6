@@ -5418,7 +5418,7 @@ pub struct Game {
     /// Bloonscrapper behaviours (58.0) by tower id.
     scrappers: HashMap<u64, ScrapTower>,
     /// Children of a held bloon's degrade waiting for its PostDegrade (`scrap_post_degrade`).
-    scrap_kids: Vec<(u64, Box<ScrapBloon>)>,
+    scrap_kids: Vec<(u64, Box<ScrapBloon>, [f32; 2], f32)>,
     /// ComancheDefence helis decided this frame (tower, spot in the game frame), made after the towers.
     comanche_due: Vec<(usize, [f32; 2])>,
     pub(crate) coop_wallets: Option<rrbtd6_coop::economy::Wallets>,
@@ -8433,9 +8433,6 @@ impl Game {
                 .shop
                 .iter()
                 .filter(|it| it.hero || (!mode.locked_sets.contains(&it.set) && !mode.locked.contains(&it.id)))
-                // (BTD6 58.0's Bloonscrapper isn't simulated yet: out of the shop until it is; RRBTD6_SCRAPPER
-                // shows it for the port.)
-                .filter(|it| it.id != "Bloonscrapper" || env_flag!("RRBTD6_SCRAPPER"))
                 .cloned()
                 .collect(),
             heroes: (d.heroes).into(),
@@ -21618,7 +21615,8 @@ impl Game {
                     parent_wl: None,
                     parent_seg: vseg,
                     parent_at: vat,
-                    pp0: vpos,
+                    // (A held bloon's layers are made where it is held.)
+                    pp0: if parent_scrap.is_some() { pp0 } else { vpos },
                     parent_prev: vprev,
                     parent_hold: vhold,
                     parent_order: vorder,
@@ -21631,7 +21629,7 @@ impl Game {
                     parent_wind_since: 0,
                     parent_wind_model: None,
                     parent_wind_seq: 0,
-                    parent_height: vheight,
+                    parent_height: if parent_scrap.is_some() { parent_height } else { vheight },
                     src_is_copy: src_v,
                     parent_place: vplace,
                     inherited: inherit_effects(&vkeep, galv_moab),
@@ -21799,12 +21797,12 @@ impl Game {
             child.squeeze = parent_squeeze.filter(|(st, _, _)| *st == self.sim_elapsed + 1);
             // (The first child is the bloon object: its ScrapperBloonBehavior goes on; the others
             // get theirs at PostDegrade, `scrap_post_degrade`.)
-            if n == 0 {
+            if n == 0 && !src_is_copy {
                 child.scrap = parent_scrap.clone();
             } else if let Some(ps) = parent_scrap.clone() {
                 child.scrap = None;
                 let cid = child.id;
-                self.scrap_kids.push((cid, ps));
+                self.scrap_kids.push((cid, ps, pp0, parent_height));
             }
             // (The Haunt is on every layer: each child haunted too.)
             if parent_haunt.is_some() {
@@ -26352,7 +26350,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     // (An emission rotation offset of 0 (Skywarden's) turns it as any other: recording
                     // sky_052 rt 496, the tower at its Black as the throw starts.)
                     if st.anim >= 0 && aim_id != 0 && attack.rotate && !turning && weapon.aim_offset.is_none_or(|o| o == 0.0) && extra_rot == 0.0 && newest == w && in_list {
-                        if let Some(b) = bloon_idx(&self.bloons, &self.bidx, aim_id).map(|j| &self.bloons[j]) {
+                        // (Not to a bloon the attack's FilterOfftrack now refuses: its Target is no longer
+                        // valid; recording scrapper_500 rt 82, the release after the MOAB was taken keeps
+                        // the facing.)
+                        if let Some(b) = bloon_idx(&self.bloons, &self.bidx, aim_id).map(|j| &self.bloons[j]).filter(|b| !(attack.offtrack_filter && b.off_track())) {
                             let target = [b.pos[0] + aim_off[0], b.pos[1] + aim_off[1]];
                             let aim_from = [pos[0], aim_origin_y(pos[1], stand_z, attack.marker_z.unwrap_or(DISPLAY_TOWER_HEIGHT))];
                             let r = RAD2DEG * crt_atan2(target[0] - aim_from[0], -(target[1] - aim_from[1]));
@@ -31770,10 +31771,18 @@ impl Game {
         let st = self.scrappers.get_mut(&tid).unwrap();
         st.paused = pause;
         let Some(name) = self.tier(t).and_then(|tr| tr.attacks.first()).map(|a| a.model_name.clone()) else { return };
-        if pause {
-            self.towers[t].paused_attacks.push(name);
-        } else if let Some(k) = self.towers[t].paused_attacks.iter().position(|x| *x == name) {
-            self.towers[t].paused_attacks.remove(k);
+        // (HYPOTHESIS P-ROTMAIN: an attack turning by the main attack's rotation (RotateToTarget
+        // useMainAttackRotation, ignoreMainAttackIfPaused off) rests with it: recordings scrapper_400 rt 80,
+        // the MoabCloseAttack drops the MOAB that filled the scrapper, scrapper_500 rt 83, with room left,
+        // it turns the tower to it.)
+        let mut names = vec![name];
+        names.extend(self.tier(t).map_or(Vec::new(), |tr| tr.attacks.iter().skip(1).filter(|a| a.rot_main).map(|a| a.model_name.clone()).collect()));
+        for name in names {
+            if pause {
+                self.towers[t].paused_attacks.push(name);
+            } else if let Some(k) = self.towers[t].paused_attacks.iter().position(|x| *x == name) {
+                self.towers[t].paused_attacks.remove(k);
+            }
         }
     }
 
@@ -31834,8 +31843,13 @@ impl Game {
     /// bloon's degrade made: one its scrapper has room for (and the parent wasn't due to go) takes
     /// over the parent's state and joins the list; else it gets the eject wind (not a MOAB).
     fn scrap_post_degrade(&mut self) {
-        for (cid, ps) in std::mem::take(&mut self.scrap_kids) {
+        for (cid, ps, at, z) in std::mem::take(&mut self.scrap_kids) {
             let Some(j) = bloon_idx(&self.bloons, &self.bidx, cid) else { continue };
+            // (Where its held parent was: recording scrapper_400 rt 2009, a held Black's two Yellows,
+            // one through a copied Pink layer, both blown back from the suction centre.)
+            self.bloons[j].pos = at;
+            self.bloons[j].prev = at;
+            self.bloons[j].height = z;
             let Some(t) = self.towers.iter().position(|tw| tw.id == ps.tower) else { continue };
             let Some(m) = self.scrapper_model(t) else { continue };
             let mut gone = !self.scrap_has_room(t, Some(j));

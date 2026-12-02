@@ -275,7 +275,7 @@ impl Lobby{
         // link), else the long invite.
         let shown=match (&session.room_code,&session.invite){
             (Some(code),_)=>Some((rrbtd6_coop::codes::display(code),"Copy Link")),
-            (None,Some(code))=>Some((if code.len()>25{format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()},"Copy Invite")),
+            (None,Some(code))=>Some((if code.len()>25&&code.is_ascii(){format!("{}...{}",&code[..12],&code[code.len()-6..])}else{code.clone()},"Copy Invite")),
             _ if preview=>Some(("ABCD-1234".to_owned(),"Copy Link")),
             _=>None,
         };

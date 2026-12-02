@@ -682,10 +682,21 @@ impl AnimModel {
         for (part_index, p) in meta["parts"].as_array()?.iter().enumerate() {
             let (voff, vcount) = (p["voff"].as_u64()? as usize, p["vcount"].as_u64()? as usize);
             let (ioff, icount) = (p["ioff"].as_u64()? as usize, p["icount"].as_u64()? as usize);
+            // A part past the end of its data or the model's vertices (a truncated or stale
+            // export): the model doesn't load (indexing past the end panicked, here or per frame).
+            let end = |off: usize, count: usize, size: usize| off.checked_add(count).and_then(|n| n.checked_mul(size));
+            if end(voff, vcount, 20).is_none_or(|e| e > vb.len()) || end(ioff, icount, 4).is_none_or(|e| e > ib.len()) || voff + vcount > nverts {
+                eprintln!("model {}: part {part_index} lies past the end of its data", dir.display());
+                return None;
+            }
             let uv = (0..vcount).map(|k| vec2(f(&vb, (voff + k) * 20 + 12), 1.0 - f(&vb, (voff + k) * 20 + 16))).collect();
             let idx: Vec<u16> = (0..icount)
                 .map(|k| u32::from_le_bytes(ib[(ioff + k) * 4..(ioff + k) * 4 + 4].try_into().unwrap()) as u16)
                 .collect();
+            if idx.iter().any(|&i| i as usize >= vcount) {
+                eprintln!("model {}: part {part_index} has indices past its vertices", dir.display());
+                return None;
+            }
             let tex = p["texture"].as_str().and_then(|t| {
                 let path = dir.join(t);
                 let key = crate::render3d::tex_key(&path, true)?;
@@ -702,7 +713,7 @@ impl AnimModel {
             }
             let oc = p["outline_color"].as_array();
             let outline_color = match oc {
-                Some(c) => [0, 1, 2, 3].map(|i| (c[i].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) * 255.0) as u8),
+                Some(c) => [0, 1, 2, 3].map(|i| (c.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 1.0) * 255.0) as u8),
                 None => [30, 20, 15, 255],
             };
             let name = p["name"].as_str().unwrap_or("");
@@ -754,7 +765,8 @@ impl AnimModel {
             .iter()
             .map(|a| Clip {
                 name: a["name"].as_str().unwrap_or("").to_string(),
-                frames: a["frames"].as_u64().unwrap_or(1) as usize,
+                // (At least one: frame indices are taken modulo it.)
+                frames: (a["frames"].as_u64().unwrap_or(1) as usize).max(1),
                 fps: a["fps"].as_f64().unwrap_or(60.0) as f32,
                 looping: a["loop"].as_bool().unwrap_or(false),
                 offset: a["offset"].as_u64().unwrap_or(0) as usize,
@@ -764,10 +776,14 @@ impl AnimModel {
                 weight: a["weight"].as_f64().unwrap_or(0.0) as f32,
             })
             .collect();
+        // (No clip: nothing to pose it with; drawing indexed clip 0.)
+        if clips.is_empty() {
+            return None;
+        }
         let frames = shared_frames_for_model(&ab,quant,nverts);
         let shadow = match meta["shadow"].as_object() {
             Some(s) => decode(&dir.join("shadow.png")).map(|tex| {
-                let pos = s["pos"].as_array().map_or([0.0, 0.0], |p| [p[0].as_f64().unwrap_or(0.0) as f32, p[1].as_f64().unwrap_or(0.0) as f32]);
+                let pos = s["pos"].as_array().map_or([0.0, 0.0], |p| [0, 1].map(|i| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32));
                 Shadow { tex, size: s["size"].as_f64().unwrap_or(0.0) as f32, pos }
             }),
             None => None,

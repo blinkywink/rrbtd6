@@ -252,7 +252,7 @@ impl HomeMotion {
             let time=clip.data.start+if clip.data.looped {elapsed.rem_euclid(duration)} else {elapsed.min(duration)};
             for (i,node) in clip.data.nodes.iter().enumerate() {
                 let local=local_pose(node,time);
-                clip.worlds[i]=node.parent.map_or(clip.parent,|p|clip.worlds[p])*local;
+                clip.worlds[i]=node.parent.and_then(|p|clip.worlds.get(p).copied()).unwrap_or(clip.parent)*local;
                 let matrix=reflection*clip.worlds[i]*clip.inverse_rest[i]*reflection;
                 for (part,original) in &clip.parts[i] {
                     for (vertex,position) in world.parts[*part].vertices.iter_mut().zip(original) {
@@ -266,7 +266,7 @@ impl HomeMotion {
             let elapsed=get_time() as f32*clip.speed+clip.phase;
             let time=clip.rig.start+if clip.rig.looped {elapsed.rem_euclid(duration)}else{elapsed.min(duration)};
             for (i,node) in clip.rig.nodes.iter().enumerate() {
-                clip.worlds[i]=node.parent.map_or(clip.parent,|p|clip.worlds[p])*local_pose(node,time);
+                clip.worlds[i]=node.parent.and_then(|p|clip.worlds.get(p).copied()).unwrap_or(clip.parent)*local_pose(node,time);
             }
             for part in &mut clip.parts {
                 for (i,matrix) in part.matrices.iter_mut().enumerate(){*matrix=reflection*clip.worlds[part.bones[i]]*part.binds[i];}

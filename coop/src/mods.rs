@@ -73,7 +73,7 @@ fn windows_device(segment:&str)->bool{
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
     if mods.len()>16||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>24*1024{return Err("Room mods exceed the current 16-mod / 24 KiB data limit".into());}
     let files:Vec<&AssetFile>=mods.iter().flat_map(|m|m.files()).collect();
-    if files.len()>MAX_ASSET_FILES||files.iter().map(|f|f.size).sum::<u64>()>MAX_ASSET_BYTES{return Err("Room mod art exceeds 128 files / 32 MiB".into());}
+    if files.len()>MAX_ASSET_FILES||files.iter().try_fold(0u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>MAX_ASSET_BYTES){return Err("Room mod art exceeds 128 files / 32 MiB".into());}
     let hashed=|f:&AssetFile|f.digest.len()==64&&f.digest.bytes().all(|b|b.is_ascii_hexdigit());
     if mods.iter().flat_map(|m|&m.assets).any(|f|!asset_path_ok(&f.path)||!hashed(f)){return Err("Invalid room mod art file".into());}
     if mods.iter().any(|m|m.images.len()>MAX_IMAGES||m.images.iter().any(|f|!image_path_ok(&f.path)||!hashed(f)||f.size>IMAGE_BYTES)){return Err("Invalid room mod picture".into());}
@@ -110,6 +110,14 @@ mod tests{
         let mut bad=p.clone();bad.manifest.push(' ');assert!(validate(&[bad]).is_err());
         let mut bad=p;bad.id="../../file".into();assert!(validate(&[bad]).is_err());
         assert!(ModPackage::new("x".repeat(25*1024)).is_err());
+    }
+    /// Listed art sizes that overflow a u64 sum are refused (they wrapped past the cap before).
+    #[test]
+    fn art_sizes_that_overflow_are_refused(){
+        let m=r#"{"api_version":1,"id":"example","name":"Example","version":"1"}"#.to_string();
+        let file=|p:&str,size:u64|AssetFile{path:p.into(),size,digest:"a".repeat(64)};
+        let package=ModPackage::with_assets(m,vec![file("assets/robot/a.bin",1<<63),file("assets/robot/b.bin",1<<63)]);
+        assert!(package.map_or(true,|p|validate(&[p]).is_err()));
     }
     #[test]
     fn art_paths_stay_inside_the_mods_assets(){
