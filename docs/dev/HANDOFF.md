@@ -194,6 +194,14 @@ TOWERS.md has the longer per-tower notes.
 
 ## Now (top = next)
 
+- 58.0 UI (2026-12-02): the user's install showed a broken heroes screen. Cause: setup for 58.0 stopped at
+  76.7% (export_game_version.py needs research/dumps/methods-all.jsonl, which an install doesn't keep; fixed
+  0.832), so the install kept build 1024's extraction, made before the container index (c354f340):
+  catalog_sprite_paths 2,116 entries, hero icon / icon_square both "HeroIconX.png". After 0.832 installs,
+  re-check the heroes screen. REAL 58.0 change still unmodelled: every screen's SafeArea component lost
+  safeValue / ignoreX / ignoreY / isCustom and gained minLeft / minRight / minBottom 50, minTop 0 (e.g.
+  HeroDetailsUI Canvas/HeroDetailsScreen); our renderer has no SafeArea at all. Decompile 58.0 SafeArea
+  (its Update / ApplySafeArea) to see if the minimums inset the screen on a plain 16:9 monitor.
 - GERALDO ITEMS IN RECORDINGS (2026-11-30): SimRecorder scenario `geraldo` [{item, frame, x, y}] calls
   UnityToSimulation.PurchaseGeraldoItem(geraldoId, point, GeraldoItemModel) after the frame and writes
   '# geraldo ...'. First try (dart_paragon_totem{0,1,2}_r40, top level of recordings): the calls run

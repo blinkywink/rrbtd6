@@ -208,6 +208,14 @@ class Ctx:
 UI_WORKER = 3 << 29
 
 
+def ensure_metadata(c):
+    """The game metadata dumps a later step reads, made again when they're missing: an update re-runs
+    a bumped step in a staged tree, and a finished install doesn't keep research/dumps."""
+    dumps = c.root / "research/dumps"
+    if not all((dumps / n).is_file() for n in ("methods-all.jsonl", "types.jsonl", "field_offsets.json", "setter_schemas.json")):
+        metadata(c)
+
+
 def metadata(c):
     dumps = c.root / "research/dumps"
     dumps.mkdir(parents=True, exist_ok=True)
@@ -221,6 +229,7 @@ def metadata(c):
 
 
 def sim_model(c):
+    ensure_metadata(c)
     dumps = c.root / "research/dumps"
     gm = c.out / "game_model"
     c.py("tools/unityfs/unityfs.py", "extract", c.bundle("game_model_assets_all_*.bundle"), gm)
@@ -738,6 +747,7 @@ def frontend(c):
 
 def startup(c):
     """Splash, initial loading and title screens, account management and the version line."""
+    ensure_metadata(c)
     prefabs = c.out / "ui/prefabs"
     boot = "*_monoscripts_*.bundle;initial_loading_ui_scenes_all_*.bundle;sprite_atlases_assets_all_*.bundle;localization_assets_all_*.bundle;@assets"
     c.parallel("Startup screens", [
@@ -796,6 +806,13 @@ def social(c):
     c.py("tools/assets/export_event_ui.py", c.game, c.out, "--post")
 
 
+MOD_EDITOR_PREFABS = ("ModPackageView", "ModPackageItemDisplay", "GameEditorEntityView", "ComponentGameView",
+                      "ComponentTowerView", "ComponentBloonView", "ParameterEditorPanel", "ParameterModListPanel",
+                      "ModEditorSidePanel", "ModEditorSectionHeader", "ModEditorParameterSlider",
+                      "ModEditorParameterContainer", "ModEditorTag", "ModEditorTagContainer", "ModEditorTab",
+                      "ModEditorTabGroup", "ModEditorUpgrade", "ModEditorItemDisplay", "IconStudio/IconStudio")
+
+
 def menu_additions(c):
     """New menu assets without invalidating already completed map/tower bakes."""
     c.parallel("Menu additions", [
@@ -811,6 +828,11 @@ def menu_additions(c):
          # Insta Monkeys' round-100 gift screen (insta.rs; the collection is PowersSelectUI's).
          "scenefile:Assets/UI - New/Scenes/RewardsUI.unity=RewardsUI",
          "field:JukeboxScreen/JukeBoxScreen.trackItemPrefab=JukeboxTrack",
+         # 58.0's Mod Editor (mod_editor.rs): the mod's page, the editor's frame, the entity
+         # browser, the tower / entity view, the value editor, the side panel and the pieces
+         # its views clone; the Icon Studio's for later (docs/dev/MOD_EDITOR.md).
+         *(f"Assets/UI - New/Prefabs/GameEditor/{p}.prefab" for p in MOD_EDITOR_PREFABS),
+         *(f"Assets/UI - New/InGameUi/Prefabs/GameEditor/{p}.prefab" for p in ("GameEditorGridView", "GridListItemIcon")),
          "Assets/UI - New/Prefabs/Store/Loot/MediumBaseLootItem.prefab",
          "Assets/UI - New/Prefabs/Store/Loot/MediumInstaTowerLootItem.prefab"],
         ["tools/assets/export_ui_runtime.py", c.game, c.out / "ui/runtime", "DailyRewardUI", "JukeboxUI",
@@ -1030,8 +1052,8 @@ STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 5)):
-    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 6)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its
