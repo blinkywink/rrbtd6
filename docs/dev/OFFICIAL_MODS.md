@@ -118,13 +118,15 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    as nothing (Transform, Retype, Logic, unknown kinds, empty paths), **modifier rules of the Values
    pass** on GameModel-rooted bundles (Set / Inc / Mul, any entity kind and filter, written to a
    field of the matched entity or, through `segments`, of a node inside it: weapons, projectiles,
-   behaviours; sections below), and **several mods at once** in the Mod Manager's order with the
-   game's conflict skips (section "Several BTD6 mods at once").
+   behaviours; sections below), **removed list elements** (patch Removes and structural Remove
+   rules, section "Removing list elements"), and **several mods at once** in the Mod Manager's
+   order with the game's conflict skips (section "Several BTD6 mods at once").
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
    integer half-to-even / bool, NaN and infinity -> 0) and the game's derived-field refresh
    (section "Derived fields"). Fields the decoded data names only by a guess are refused (section
-   "Guessed field names"). The model is restored afterwards (undo log), so one load serves every
-   mod.
+   "Guessed field names"). A removal writes a new collection record (a new `values.json` id: the
+   old one may be shared) to the owner's field, and the compile then writes the values as they
+   are. The model is restored afterwards (undo log), so one load serves every mod.
    Then the modifier rules run as the game's Values pass does (section below), leaving alone what
    the patches wrote on entities.
 4. build_game_data.py compiles base and modded sets; the diff (deepest differing value) becomes
@@ -147,7 +149,12 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
 
 What an imported mod does is exactly the official package's patch on the base model, as far as
 build_game_data.py exports the touched fields (fields RustTD6 doesn't export change nothing, and
-the report says so when the whole diff is empty).
+the report says so when the whole diff is empty). A removed node of a type build_game_data.py
+doesn't read is refused instead (the game would change, RustTD6 wouldn't): `exported_types()`
+reads that set from build_game_data.py's source on each run (the `...Model` names it compares
+types with; the prefixes / suffixes / parts it matches types by; plus the types it reads through a
+field without naming them: `WeaponModel`, `SingleEmissionModel`, the targeting loop's `Target` +
+First / Last / Close / Strong), so types the other session adds there are picked up as they land.
 
 ## Modifier rules (from the 58.0 decompiles)
 
@@ -248,8 +255,9 @@ reassignment, emission refresh, RadiusSquared), and other kinds' last raw value 
 **What the import does with it** (`official_mods.py`, `RuleEngine`): exactly the above for the
 Values pass, on GameModel-rooted bundles, for rules whose primary op is Set / Inc / Mul (or another
 fold-neutral kind) writing a number or true/false field of the matched entity or of the node its
-`segments` reach, after the package's patches. Refused (with the reason in the report): Add / Remove
-/ Retype rules (the Structural pass), Logic rules, bundles rooted elsewhere, guids a mod made
+`segments` reach, after the package's patches. Remove rules of the Structural pass are ported too
+(section "Removing list elements"). Refused (with the reason in the report): Add / Retype rules
+(section "Adding nodes"), Logic rules, bundles rooted elsewhere, guids a mod made
 (`mod_...`), fields whose property setter isn't ported (below), fields that are neither numbers nor
 bools, fields the decoded data only guessed the name of, segment steps that select a list element by
 identity / position (only reached when a step has no matching guid and kept those selectors), and a
@@ -331,8 +339,11 @@ guessed name (the next unused field between the neighbouring known stores), whic
 once: ArcEmissionModel's int Count is decoded as "SliceSize" (build_game_data.py reads it as the
 count). `stored_fields` keeps a guessed name only when the reads and the fields between those
 neighbours pair off one to one in order with matching types (TravelStraitModel's speed and
-lifespan, WeaponModel's rate); patches, rules, segment steps and derived writes on any other
-guessed name are refused / left alone.
+lifespan, WeaponModel's rate). A type whose own reads all have no recognised store (an object
+reference written with a write barrier: AttackFilterModel's / ProjectileFilterModel's `filters`) is
+sure the same way when those reads and its own fields pair off one to one in order, types
+matching. Patches, rules, segment steps, list rewrites and derived writes on any other guessed name
+are refused / left alone.
 
 ## Patches with segments (from the 58.0 decompiles)
 
@@ -350,13 +361,149 @@ guessed name are refused / left alone.
 - Retype / Logic: "a rule operation, not a patch operation"; Unknown: "comes from a newer build";
   an empty path: "The op or its path is empty". All fail: nothing changes, so the import passes
   over them.
-- Add (`TryLocateAdd`, `AddAt`) and Remove (`NamesListElement` + `TryLocateElement`; removes are
-  deferred: section "Not done yet").
+- Remove (`NamesListElement` + `TryLocateElement`; deferred: section "Removing list elements") and
+  Add (`TryLocateAdd`, `AddAt`: section "Adding nodes").
 
 A walk that misses fails the op in the game (nothing written); the import refuses such a package
 instead of guessing that its own walk missed for the same reason. `ProtectedFields.AddFieldOf`
 locates every Set / Inc / Mul the same way (the walked node and the path), so a package's rules
 leave a segment patch's field alone too.
+
+## Removing list elements (from the 58.0 decompiles)
+
+**Patch Removes.** `TryLocateOp` takes a Remove only when `NamesListElement`: the op's last segment
+names the op's `path` (ordinal) and selects an element (a guid, a whereEquals or a whereIndex);
+otherwise "The trail does not end in an element of the list the op names" and nothing happens (no
+segments at all: the same). `PackageApplier.ApplyInOrder` doesn't run them: it returns
+`RemovesIn(bundle)` for every patch bundle (iterator `<RemovesIn>d__110`: each Remove op of each
+patch set, in order, as a `DeferredRemove { patch set, op, root type, guids }`), and `ApplyWork`
+hands every package's list (load order) to `ApplyDeferredRemoves` after the last package: a
+Remove runs after every patch, modifier rule and package. `ApplyDeferredRemoves(InListOrder(...))`:
+- `InListOrder` (iterator `<InListOrder>d__112`) locates each Remove on the model the packages
+  left (`ResolveAnchor` + `TryLocateOp` -> `TryLocateElement` ->
+  `PatchResolveUtil.TryNavigateToElement`: `TryWalk` over every segment but the last, exact, no
+  guid index; the last step's member as an IList (`GetMemberValue`); `TryMatchElement` with no
+  index: the element by its own guid), giving an `OpSite { kind 2, owner, field, list, index }`.
+  The Removes are grouped by owner (reference comparer) and field (ordinal), groups in
+  first-appearance order, as `PlacedRemove { remove, index, owner, NodeAt(site), taken }` (one
+  that doesn't locate gets a group of its own, index -1); each group is yielded
+  `OrderByDescending(index)` (stable), one whose index equals the previous one's `AsTaken`.
+- A taken one reports "An earlier Remove took this entry". The others run `ApplyDeferredRemove`:
+  anchor and site are located again; when that fails, or `PlacedRemove.StillNames` says no
+  (another owner; with no node recorded another index; else another node at that index): "An
+  earlier Remove took a node on this trail", nothing happens; else `ApplyOp` ->
+  `TryApplyOpWithTracking` -> `TryRemoveWhere(owner, field, list, (x, i) => i == index)`
+  (`<>c__DisplayClass20_0.<RemoveElement>b__0`).
+
+**TryRemoveWhere** splits the list into kept and removed (the predicate on element and index);
+none removed: done. `NodeNeeds.Blocker(owner, field, removed, kept)` can stop it. Its needs
+(`.cctor`): (WeaponModel, `emission`, LineProjectileEmissionModel, reader: exactly a
+LineEffectModel with `useLineProjectileEmissionShowEffect`), (WeaponModel, `emission`,
+RandomArcEmissionModel, exactly a BurstWeaponIncreasingArcBehaviorModel), (ProjectileModel,
+`behaviors`, TravelStraitModel, a TrackTargetModel or subclass with `useLifetimeAsDistance`). When
+the owner is of the need's type, the field is the need's, a removed node is of the needed type and
+no kept one is, and a node of the owner's `behaviors` (not a removed one) passes the reader:
+"<label> on this <Owner> reads its <Needed>", nothing written (the op fails / that entity is
+skipped). Only the third can meet a list removal (the emission ones guard retypes,
+`RetypeBlocker`). Else `TryWriteWithout`: `OfSameKind` (an array: `Array.CreateInstance` of the
+element type; a list: a new instance of the list's type) with the kept elements, written by
+`TrySetMember` (`FindPropertyForLeaf`: a property named like the field, its mapped name, or the
+name with its first letter upper case takes the write when writable and refuses it when not; else
+the field: `ConvertValue`, `FieldInfo.SetValue`), then `ModelGraph.SyncChildDependants(owner, old,
+new)` drops the removed nodes from the owner's `childDependants` (build_game_data.py reads those
+only for an OverclockPermanentModel's BuffIndicatorModel: the import refuses removing a
+BuffIndicatorModel); the removed models go into the caller's removed set.
+
+**Structural Remove rules.** `ApplyInOrder` runs the Structural pass first (before the patches)
+when the package has a structural rule: `PassesOf` gives the passes Add, Retype, Remove; each runs
+every bundle (a disabled bundle runs nothing), each bundle's rules in `InApplyOrder` whose primary
+op is of the pass's kind (`<PassSteps>d__14`), through `CollectRule` -> `CascadeStructural`:
+`MatchEntities` (the Values pass's filters), and for each entity `PassScope.MayChange` lets (no
+scope sets on a plain apply) `RemoveOn`: a rule with `replaces` goes to `TryRemoveCascadedTypes`,
+a value that is a seed reference `Seeds.CanMatch` accepts to `TryRemoveSeedMatches` (the import
+refuses both), else `TryRemoveCascadedNode(entity, op, removed, guid index, scope)` (the index
+when a step names a guid, `NeedsGuidIndex`): `NamesListElement` (else "the trail names no list
+element"), `TryResolveOpSlot` (the segments but the last walked from the entity with the index,
+as in the Values pass: an upgrade's own copy answers through `SharesRoot`), the last member's
+list, `TryMatchElement(list, step, index, strict)`: the element whose guid is the step's or shares
+its root (`NearestLines` among several); a guid that no element answers is a miss with no
+identity / position fallback; then `TryRemoveWhere`. A miss only skips that entity (`EntityMiss`;
+`JudgeMisses` reports). So "camo detection for every Dart Monkey", authored on DartMonkey (`ids
+[DartMonkey]`, `minTiers [0,0,0]`, steps with the base tower's guids), removes each upgrade's own
+copy of the filter.
+
+**The import** (`apply_removes`, `apply_structural`, `RuleEngine.remove_rule` / `remove_where` /
+`blocker` / `locate_element`): exactly the above. Each package's structural Remove rules run
+before its patches; every package's patch Removes after the last package. A Remove trail that
+doesn't resolve on the data before any Remove ran is refused (as for Set ops); one an earlier
+Remove broke does nothing, as in the game. A rewritten list is a new `values.json` record (same
+container kind, `len` updated) on the owner's field; `compile` writes the values when one changed.
+Refused: removing a node of a type build_game_data.py doesn't read, a BuffIndicatorModel, a list
+written through a property, element selection by identity / position, rules with `replaces` or
+seed matches. Checked on the 58.0 decode: DartMonkey's three FilterInvisibleModels (attack filter,
+projectile filter behaviour, projectile filters) as patches -> camo on the base tower
+(`/tower_tiers/DartMonkey/tiers/000/attacks/0/camo` true, its projectile's filters empty); the
+same as rules on all Dart Monkeys -> 38 tiers (the upgrades whose nodes descend from the base
+ones); BoomerangMonkey-500's second attack (OrbitAttack) removed; both its attacks plus a repeat of
+the second -> no attacks (the repeat takes nothing); a TargetFirstPrioCamoModel removed (the
+targeting modes lose First); a MonkeySub projectile's TravelStraitModel beside a distance-homing
+TrackTargetModel -> blocked, no change.
+
+## Adding nodes (from the 58.0 decompiles; not imported yet)
+
+**Patch Add** (`TryLocateOp` kind 1 -> `TryLocateAdd`): no value: "Missing add value"; no
+segments: `TryResolveList` on the dotted path; else the whole trail walked
+(`TryNavigateBySegments`) and the op's `path` read on the node it ends on: a list (`OpSite` kind
+3), or null (kind 4: `AddAt` opens an empty array / `List` of the member's type,
+`TryOpenEmptyList`), else "is already set and is not a collection". `AddAt` -> `AddToList(list,
+element type, op, owner, field, scope)`: `TryInstantiateRecordedType(value, element type)` =
+`Activator.CreateInstance` of `ResolveRecordedType` (a `System.Type`, or `ReadTypeNames` from a
+`TypeHint` / JObject / dictionary (`fullName`, `name`, `assembly`) / type string, cached by
+`FindRecordedType`: `Type.GetType(fullName[, assembly])`, else the one loaded type of that full
+name, else of that short name, narrowed to the element type), when it is assignable to the
+element type and `ModPolicy.IsModInstantiable` (not abstract / interface / generic definition, a
+Model), with **no members copied**; then `FillEmptyGuid` (the recorded guid text through the
+package's `ModGuidScope`) and `TryListInsert` (`ElementsOf` + the node, `OfSameKind`,
+`TrySetMember`: appended). With no recorded type, a value the element type can't hold becomes
+`CreateInstance(element type)` + `CopyRecordedMembers` (every JSON property but the blocked guid
+fields, through `TrySetMember`); other values go through `ConvertValue`. The editor records an
+added class instance exactly that way (`PackageEditingSession.RecordAdd` -> `RecordedValue` /
+`BuildTypeHint`: `TypeHint { guid (its mod_ text), name, fullName, assembly }`) and its values as
+further ops on the new node's `mod_` guid (`RecordAddedLeafValues`, `parentAddOpId`).
+`Activator.CreateInstance` needs a parameterless constructor: 439 types in `Assets.Scripts.Models`
+have one, almost no gameplay model among them (FilterInvisibleModel, AttackModel, DamageModel,
+SlowModel, TrackTargetModel... have only their full constructors), so for those the game throws
+(what the caller does then isn't read yet). The import refuses every Add with a value: it would
+need each type's parameterless-constructor defaults, the `ModGuidScope` naming of `mod_` guids
+for the follow-up ops, and new decoded records (ids, `runtimeTypeIndex`, every serialized field).
+
+**Structural Add rules** (`CascadeStructural` -> `AddOn`): with `replaces`, `ReplaceBlocker`
+first; per entity the added node's guid comes from `ModGuidScope.CascadeNode(scope, op, entity)`
+(from the op and the entity's guid, cached; text `mod_<op>-<guid>`), the cascade one when
+`RulePass.Reaches` (the rule entity type's `ICascadeLineage`); `TryAddCascadedNode` ->
+`TryResolveSlot` (the trail to the slot's owner) -> `TryAddInSlot`: in a list, `AlreadyAdded` (a
+node with that guid or an equal recorded one: done) and `Seeds.MatchIn` (a node the seed already
+matches: held, not added), else `TryPlaceRuleNode` -> `BuildRuleNode`: a seed reference `{id,
+version, values}` -> `Seeds.TryBuild` (`BuilderOf(id)`, "Seed '{0}' is not in this game build";
+the node named `MOD_<name>_<id>` or `MOD_<id>`; it must fit the slot: "seed '{0}' builds a {1},
+which does not fit a {2} slot"), else `TryInstantiateRecordedType` as above; `NodeChanges.Added`;
+a single-node slot goes to `TryAddSingleNode`; then `RecordHeld`, and with `replaces` `RemoveOn`
+of the replaced types. A seed builder is a constructor call with constants (`Seeds.Homing(name)` =
+`new TrackTargetModel(name, ...)`, `Seeds.Slow` = `new SlowModel(name, ..., "Slow", ...)`). Their
+output types (`Seeds.*` decompiles): AcidPoolModel; SingleEmmisionTowardsTarget / Arc / Random /
+RandomArc / Parallel / Single emissions (EmissionModel); WindModel; RetargetOnContactModel;
+BurstWeaponBehaviorModel; CashModel; GiveCashOnPopModel; RemoveBloonModifiersModel;
+CritMultiplierModel + DisplayModel; DamageOverTimeModel; the dart attack / weapon (AttackModel,
+AttackFilterModel, FilterInvisibleModel, RotateToTargetModel, the four Target*PrioCamoModels,
+WeaponModel, ProjectileModel, DamageModel, TravelStraitModel, ProjectileFilterModel, DisplayModel,
+SingleEmissionModel); DamageModifierForTagModel; FreezeModel (+ DamageModel, GrowBlockModel);
+AddBehaviorToBloonModel; ClearHitBloonsModel; TrackTargetModel; KnockbackModel; ApplyModModel
+(knowledge links); FilterInvisibleModel (no camo); RefreshPierceModel; PushBackModel;
+RandomAngleOffsetModel; RotateToTargetModel; SlowModel. **Structural Retype rules** (`RetypeOn`
+-> `TryRetypeCascadedNode`, `NodeNeeds.RetypeBlocker`, `RuleSkipReasons.AddRetyped`) build the new
+type the same way. Not imported: each seed needs its builder's constants (float literals in the
+binary), its model constructor (which argument fills which field, derived fields), the added
+record's every serialized field, and the cascade naming above.
 
 ## Several BTD6 mods at once (from the 58.0 decompiles)
 
@@ -374,7 +521,7 @@ with that reason).
 roots, guids)` on the unmodded model, then `ApplyWork`: each package's `ApplyContent` ->
 `ApplyInOrder` on the model the previous ones left (structural pass, patches, Values pass with
 `ProtectedFields` of its own patches, Logic pass); patch Removes of all packages run after all of
-them (`ApplyDeferredRemoves`).
+them (`ApplyDeferredRemoves`, section "Removing list elements"; the import does the same).
 
 **Rule skips.** `BuildModifierConflictResolution` always runs; its skips are used only with 2+
 packages. `AddRuleSlots` per package (`HasModifiers`): every rule (bundles enabled or not) that is
@@ -418,33 +565,30 @@ reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 
 
 ## Not done yet (in order of value)
 
-1. **Structural rules and Add / Remove patches** (decompiled in part, not imported; such packages
-   are left out, the report says "Add / Remove operations" or "structural modifier rules"):
-   - Patch Remove: `TryLocateOp` -> `NamesListElement` (the last step names the op's path and has a
-     guid, whereEquals or whereIndex) -> `TryLocateElement` (`TryNavigateToElement`); deferred:
-     `ApplyInOrder` returns `RemovesIn` (PlacedRemove entries), `ApplyWork` runs all packages'
-     through `ApplyDeferredRemoves` after the last package (`InListOrder`; "An earlier Remove took
-     this entry", `PlacedRemove.StillNames` re-locates), `TryRemoveWhere` (keep / removed lists),
-     `NodeNeeds.Blocker` (58.0's three needs: a WeaponModel whose emission is a
-     LineProjectileEmissionModel keeps its LineEffectModel, one with a RandomArcEmissionModel keeps
-     its BurstWeaponIncreasingArcBehaviorModel, a ProjectileModel with a TrackTargetModel keeps its
-     TravelStraitModel, each through a `<>c` predicate not yet read), then `TryWriteWithout` writes
-     the shorter array / list. To port: `TryNavigateToElement`, the two iterators' MoveNext, the
-     NodeNeeds predicates, `TryWriteWithout`; the importer must then also write `values.json`
-     containers (it compiles changed objects only today).
-   - Patch Add: `TryLocateAdd` / `AddAt` / `TryBuildObject` build a model from the op's JSON value
-     and its recorded type names (`ReadTypeNames`, `FindRecordedType`, `CopyRecordedMembers`), or a
-     seed (`Seeds.TryBuild`: ~50 builders, nodes named `MOD_...`). New records would need ids the
-     decoded set doesn't have and every default field of their type.
-   - Structural rules (`CascadeStructural`: `AddOn` / `RemoveOn` / `RetypeOn` per matched entity
-     that `PassScope.MayChange` allows and `RulePass.Reaches` through `CascadeLineageRegistry`,
-     `ModGuidScope.CascadeNode`, `TryRemoveCascadedNode` / `TryRemoveCascadedTypes` /
-     `TryRemoveSeedMatches`, `TryAddCascadedNode`, `TryRetypeCascadedNode`; `RuleSkipReasons`).
-   - RustTD6's game data: build_game_data.py names 549 model types it reads (plus behaviours it
-     copies by type name, e.g. projectile behaviours and filters). A removal or addition of a type
-     it doesn't read changes nothing in RustTD6 while it changes the game, so such an op must stay
-     refused even once the pipeline is ported; build_game_data.py / data.rs belong to another
-     session.
+1. **Adding and retyping nodes** (section "Adding nodes": decompiled, not imported; such packages
+   are left out with "an Add ... isn't supported yet" / "structural modifier rules (Add|Retype)"):
+   - Patch Add: the TypeHint path ends in `Activator.CreateInstance` with no members; to port, the
+     parameterless-constructor defaults of the types that have one (and what the caller does when
+     `CreateInstance` throws for the others), the `ModGuidScope` text -> guid mapping the follow-up
+     ops on `mod_` guids use, and building decoded records (id, `runtimeTypeIndex`, every field).
+   - Seeds and structural Add rules: per seed its builder's constants (float literals in .rdata)
+     and model constructor (argument -> field, derived fields); `AlreadyAdded`, `Seeds.MatchIn` /
+     `Matches`, `TryPlaceRuleNode` (+ its `<TryAddInSlot>b__0` predicate), `TryAddSingleNode`,
+     `ReplaceBlocker`, `RecordHeld`, `ModGuidScope.CascadeNode` / `NameRecipe` naming. First ones
+     worth porting (types build_game_data.py already reads): homing (TrackTargetModel), slow
+     (SlowModel), freeze (FreezeModel + DamageModel + GrowBlockModel), knockback, pushBack, cash,
+     cashOnPop, bounce (RetargetOnContactModel), pierceRegen (RefreshPierceModel), reHit
+     (ClearHitBloonsModel), acidPool, cleanse (RemoveBloonModifiersModel), dot, burst, crit
+     (CritMultiplierModel), extraDamage.* (DamageModifierForTagModel), wind (WindModel), spread
+     (RandomAngleOffsetModel), rotateToTarget.
+   - Structural Retype rules (`TryRetypeCascadedNode`, `RetypeBlocker`) and Remove rules with
+     `replaces` (`TryRemoveCascadedTypes`, `<>c__DisplayClass59_0.<TryRemoveCascadedTypes>b__0`) or
+     seed matches (`TryRemoveSeedMatches`, `Seeds.CanMatch`).
+   - Types the seeds / dart presets add that build_game_data.py doesn't read yet (another session
+     owns it; until it does, such an add must stay refused): ApplyModModel (the knowledge.link
+     seeds), and EmissionModel (named by the emission seeds, maybe only as a type check).
+     TargetFirst / Last / Close / StrongPrioCamoModel, WeaponModel and SingleEmissionModel are read
+     through prefixes / fields (`exported_types`).
 2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
    `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
    select by identity / position (rules and patches), Set of a whole list element.
@@ -464,3 +608,9 @@ reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 
 - Two installed packages with one id (a draft and its published copy): which one ModRegistry holds
   isn't known; the combined import takes the first source read.
 - Share codes / the online browser need an NK session: out of scope unless a public endpoint exists.
+- What the apply does when an Add's `Activator.CreateInstance` throws (the recorded type has no
+  parameterless constructor: most gameplay models): the catch site above `ApplySetGeneric` isn't
+  read yet. And whether the editor offers a patch-level Add for such types at all, or only seeds
+  through structural rules.
+- `PassScope` (the allowed / excluded node-guid sets `MayChange` checks): taken as empty on a plain
+  apply; who fills them (an editor preview, the Mod Manager) isn't read yet.

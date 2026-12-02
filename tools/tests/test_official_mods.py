@@ -101,8 +101,11 @@ class Fixture:
             for line in f:
                 r = json.loads(line)
                 objs[r["i"]] = r
+        with open(os.path.join(decoded, "values.json"), encoding="utf-8") as f:
+            values = json.load(f)
         t, w = objs[10]["f"], objs[11]["f"]
-        return {"towers": {"DartMonkey": {"cost": t["cost"], "range": t["range"], "rate": w["rate"]}},
+        weapons = len(values[str(t["weapons"]["$ref"])]["items"])
+        return {"towers": {"DartMonkey": {"cost": t["cost"], "range": t["range"], "rate": w["rate"], "weapons": weapons}},
                 "shop": [{"id": "DartMonkey", "cost": t["cost"]}], "heroes": [{"radius": t["radius"]}]}
 
 
@@ -144,7 +147,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(om.check(package([{"op": "Set", "path": "cost", "value": 5}, {"op": 3, "path": "range", "value": 1}])), [])
         why = om.check(package([{"op": "Add", "path": "behaviors", "value": {}}],
                                modifiers=[{"name": "Faster", "rules": [rule("Retype", "behaviors", {})]}]))
-        self.assertTrue(any("Add operations" in w for w in why))
+        self.assertTrue(any("an Add isn't supported yet" in w for w in why))
         self.assertTrue(any("structural modifier rules (Retype)" in w for w in why))
         # A rule with no operation is skipped by the game too; a value rule imports.
         self.assertEqual(om.check(package([], modifiers=[{"rules": [{"enabled": True}, rule("Mul", "range", 2)]}])), [])
@@ -574,19 +577,26 @@ class SegmentTests(unittest.TestCase):
                 {"name": "speed", "type": "float"}, {"name": "speedFrames", "type": "int"},
                 {"name": "lifespan", "type": "float"}, {"name": "pierce", "type": "float"}]},
                 {"name": "A.Models.Arc", "extends": "object", "props": [
-                    {"name": "angle", "type": "float"}, {"name": "SliceSize", "type": "float"}, {"name": "Count", "type": "int"}]}]
+                    {"name": "angle", "type": "float"}, {"name": "SliceSize", "type": "float"}, {"name": "Count", "type": "int"}]},
+                {"name": "A.Models.Filter", "extends": "object", "props": [{"name": "filters", "type": "F[]"}]},
+                {"name": "A.Models.Pair", "extends": "object", "props": [{"name": "a", "type": "F[]"}, {"name": "b", "type": "F[]"}]}]
             (Path(d) / "types.jsonl").write_text("".join(json.dumps(t) + "\n" for t in types), encoding="utf-8")
             (Path(d) / "field_offsets.json").write_text(json.dumps({
                 "A.Models.Travel": [["speed", 56], ["speedFrames", 60], ["lifespan", 64], ["pierce", 72]],
-                "A.Models.Arc": [["angle", 56], ["SliceSize", 72], ["Count", 76]]}), encoding="utf-8")
+                "A.Models.Arc": [["angle", 56], ["SliceSize", 72], ["Count", 76]],
+                "A.Models.Filter": [["filters", 40]], "A.Models.Pair": [["a", 40], ["b", 48]]}), encoding="utf-8")
             (Path(d) / "setter_schemas.json").write_text(json.dumps({
                 "Set_v_Travel_Fields": {"ops": [{"loop": 0, "ops": [{"op": "f32", "store": "reflect"}, {"op": "f32", "store": "reflect"},
                                                                      {"op": "f32", "store": 72}]}]},
-                "Set_v_Arc_Fields": {"ops": [{"loop": 0, "ops": [{"op": "f32", "store": 56}, {"op": "i32", "store": "reflect"}]}]}}),
+                "Set_v_Arc_Fields": {"ops": [{"loop": 0, "ops": [{"op": "f32", "store": 56}, {"op": "i32", "store": "reflect"}]}]},
+                # An object reference stored with a write barrier: no recognised store.
+                "Set_v_Filter_Fields": {"ops": [{"base": "Set_v_Model_Fields"}, {"loop": 1, "ops": [{"op": "i32"}]}]},
+                "Set_v_Pair_Fields": {"ops": [{"loop": 1, "ops": [{"op": "i32"}]}]}}),
                 encoding="utf-8")
             got = om.stored_fields(d)
         self.assertEqual(got["A.Models.Travel"], {"speed", "lifespan", "pierce"})
         self.assertEqual(got["A.Models.Arc"], {"angle"})  # one int read, two fields: not sure
+        self.assertEqual((got["A.Models.Filter"], got["A.Models.Pair"]), ({"filters"}, set()))
         self.assertIsNone(om.stored_fields(os.path.join(d, "missing")))
 
     def test_guid_links(self):
@@ -651,7 +661,9 @@ class PatchSegmentTests(unittest.TestCase):
         m, failed = self.apply(pkg)
         self.assertEqual(failed, [])
         self.assertEqual(m.objs, seg_world().objs)
-        self.assertTrue(om.check(seg_patch(g(11), [{"op": "Remove", "path": "behaviors"}])))
+        # A Remove whose trail doesn't end in an element of the list it names fails in the game.
+        self.assertEqual(om.check(seg_patch(g(11), [{"op": "Remove", "path": "behaviors"}])), [])
+        self.assertEqual(om.check(seg_patch(g(11), [{"op": "Remove", "path": "weapons", "segments": DART_SEGS[:2]}])), [])
         self.assertTrue(om.check(seg_patch(g(11), [{"op": "Set", "path": "pierce", "value": 1, "segments": "x"}])))
 
     def test_protected_fields_follow_the_trail(self):
@@ -660,6 +672,183 @@ class PatchSegmentTests(unittest.TestCase):
         om.apply(seg_patch(g(11), [{"op": "Set", "path": "pierce", "value": 1, "segments": DART_SEGS}]), m,
                  protected=protected, chains=self.chains, info=self.info)
         self.assertEqual(protected, {(41, "pierce")})
+
+
+MD = "Assets.Scripts.Models."
+RM_TYPES = SEG_TYPES[:3] + [
+    {"name": MD + "Towers.Behaviors.Attack.AttackModel", "extends": MD + "Model",
+     "props": [{"name": "behaviors", "type": "x[]"}, {"name": "weapons", "type": "x[]"}, {"name": "range", "type": "float"}]},
+    {"name": MD + "Towers.Weapons.WeaponModel", "extends": MD + "Model", "props": [{"name": "projectile", "type": "x"}]},
+    {"name": MD + "Towers.Projectiles.ProjectileModel", "extends": MD + "Model",
+     "props": [{"name": "behaviors", "type": "x[]"}, {"name": "filters", "type": "x[]"}]},
+    {"name": MD + "Towers.Behaviors.Attack.Behaviors.AttackFilterModel", "extends": MD + "Model",
+     "props": [{"name": "filters", "type": "x[]"}]},
+    {"name": MD + "Towers.Filters.FilterInvisibleModel", "extends": MD + "Model", "props": [{"name": "isActive", "type": "bool"}]},
+    {"name": MD + "Towers.Projectiles.Behaviors.TravelStraitModel", "extends": MD + "Model", "props": [{"name": "speed", "type": "float"}]},
+    {"name": MD + "Towers.Projectiles.Behaviors.TrackTargetModel", "extends": MD + "Model",
+     "props": [{"name": "useLifetimeAsDistance", "type": "bool"}]},
+    {"name": MD + "Towers.Behaviors.UnreadThingModel", "extends": MD + "Model", "props": []},
+    {"name": MD + "GenericBehaviors.BuffIndicatorModel", "extends": MD + "Model", "props": []},
+]
+# What the stand-in build_game_data.py reads (exported_types(): names, prefixes, suffixes, parts).
+RM_READS = (frozenset({"AttackModel", "WeaponModel", "ProjectileModel", "AttackFilterModel", "FilterInvisibleModel",
+                       "TravelStraitModel", "TrackTargetModel", "BuffIndicatorModel"}), (), (), ())
+
+
+def rm_world():
+    """Dart Monkey (11) and its 100 copy (12, every node linked to the base one), a tower with
+    two attacks (13). 11's projectile homes by distance (its TrackTargetModel reads the
+    TravelStraitModel); 12's doesn't."""
+    objs, values, links = {1: {"i": 1, "type": "GameModel", "f": {"_name": "", "towers": {"$ref": 900}}}}, {}, {}
+    values[900] = {"_container": "array", "len": 3, "items": [11, 12, 13]}
+
+    def node(i, typ, link=None, **f):
+        objs[i] = {"i": i, "type": typ, "f": dict({"_name": typ}, **f)}
+        if link:
+            links[i] = link
+
+    def arr(k, items, kind="array"):
+        values[k] = {"_container": kind, "len": len(items), "items": items}
+        return {"$ref": k}
+    for t, tiers, a, af, fi, w, p, ts, tt, pf, homing, link in (
+            (11, [0, 0, 0], 21, 61, 71, 31, 41, 81, 82, 74, True, None),
+            (12, [1, 0, 0], 22, 62, 72, 32, 42, 83, 84, 75, False, 0)):
+        up = (lambda i: i - 1) if link is not None else (lambda i: None)
+        node(t, "TowerModel", up(t), baseId="DartMonkey", tiers=arr(800 + t, tiers), behaviors=arr(700 + t, [a, 51 + t - 11]))
+        node(51 + t - 11, "UnreadThingModel", up(51 + t - 11))
+        node(a, "AttackModel", up(a), behaviors=arr(600 + a, [af]), weapons=arr(500 + a, [w]), range=32.0)
+        node(af, "AttackFilterModel", up(af), filters=arr(400 + af, [fi], "list"))
+        node(fi, "FilterInvisibleModel", up(fi), isActive=True)
+        node(w, "WeaponModel", up(w), projectile={"$ref": p})
+        node(p, "ProjectileModel", up(p), behaviors=arr(300 + p, [ts, tt]), filters=arr(200 + p, [pf]))
+        node(ts, "TravelStraitModel", ts - 2 if link is not None else None, speed=300.0)
+        node(tt, "TrackTargetModel", tt - 2 if link is not None else None, useLifetimeAsDistance=homing)
+        node(pf, "FilterInvisibleModel", up(pf), isActive=True)
+    node(13, "TowerModel", baseId="TackShooter", tiers=arr(813, [0, 0, 0]), behaviors=arr(713, [23, 24, 25]))
+    node(23, "AttackModel", behaviors=arr(623, [63]), weapons=arr(523, []), range=10.0)
+    node(24, "AttackModel", behaviors=arr(624, []), weapons=arr(524, []), range=20.0)
+    node(25, "BuffIndicatorModel")
+    node(63, "AttackFilterModel", filters=arr(463, []))
+    names = {o["type"] for o in objs.values()}
+    nodes = sorted(i for i in objs if objs[i]["type"] in names)
+    return om.Model(objs, values, names, [g(i) for i in nodes], [g(links[i]) if i in links else "" for i in nodes])
+
+
+def rm_patch(anchor, segs, oid="r", mid="p", path=None):
+    return seg_patch(anchor, [{"op": "Remove", "id": oid, "path": path or segs[-1]["member"], "segments": segs}], mid=mid)
+
+
+def steps(*pairs):
+    return [{"member": m, "guid": g(i)} for m, i in pairs]
+
+
+class RemoveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        p = Path(cls.tmp.name) / "types.jsonl"
+        p.write_text("".join(json.dumps(t) + "\n" for t in RM_TYPES), encoding="utf-8")
+        _, _, cls.chains = om.Model.model_type_names(str(p))
+        cls.info = om.Model.field_info(str(p))
+        cls.saved, om._EXPORTED = om._EXPORTED, RM_READS
+
+    @classmethod
+    def tearDownClass(cls):
+        om._EXPORTED = cls.saved
+        cls.tmp.cleanup()
+
+    def run_pkgs(self, pkgs, m=None):
+        m = m or rm_world()
+        undo = []
+        failed = om.apply_packages(pkgs, m, undo=undo, chains=self.chains, info=self.info)
+        return m, failed, undo
+
+    def items(self, m, i, field):
+        return om._resolve(m, m.objs[i]["f"][field])["items"]
+
+    def test_patch_remove_rewrites_the_list(self):
+        segs = steps(("behaviors", 21), ("behaviors", 61), ("filters", 71))
+        m, failed, undo = self.run_pkgs([rm_patch(g(11), segs)])
+        self.assertEqual(failed, [])
+        self.assertEqual(self.items(m, 61, "filters"), [])
+        new = m.objs[61]["f"]["filters"]["$ref"]
+        self.assertEqual((m.values[new]["_container"], m.values[new]["len"]), ("list", 0))  # same kind
+        self.assertEqual(self.items(m, 62, "filters"), [72])  # a patch walks exactly: 100 keeps its copy
+        self.assertTrue(m.values_changed)
+        om.restore(undo)
+        self.assertEqual((m.objs, m.values), (rm_world().objs, rm_world().values))
+
+    def test_removes_run_last_in_list_order(self):
+        # Both attacks and a repeat of the second: highest index first, the repeat takes nothing.
+        ops = [{"op": "Remove", "id": k, "path": "behaviors", "segments": steps(("behaviors", a))}
+               for k, a in (("a", 23), ("b", 24), ("c", 24))]
+        m, failed, _ = self.run_pkgs([seg_patch(g(13), ops)])
+        self.assertEqual((failed, self.items(m, 13, "behaviors")), ([], [25]))
+        # A Remove inside a node an earlier Remove took: its trail breaks, nothing happens.
+        inner = {"op": "Remove", "path": "behaviors", "segments": steps(("behaviors", 23), ("behaviors", 63))}
+        m, failed, _ = self.run_pkgs([seg_patch(g(13), [ops[0], inner])])
+        self.assertEqual((failed, self.items(m, 13, "behaviors"), self.items(m, 23, "behaviors")), ([], [24, 25], [63]))
+        m, failed, _ = self.run_pkgs([seg_patch(g(13), [inner])])
+        self.assertEqual((failed, self.items(m, 23, "behaviors")), ([], []))
+        # Deferred until every package ran: a later package still edits the attack first.
+        later = seg_patch(g(13), [{"op": "Set", "id": "s", "path": "range", "value": 5, "segments": steps(("behaviors", 23))}], mid="q")
+        m, failed, _ = self.run_pkgs([seg_patch(g(13), [ops[0]]), later])
+        self.assertEqual((failed, m.objs[23]["f"]["range"], self.items(m, 13, "behaviors")), ([], 5.0, [24, 25]))
+        # A trail that doesn't resolve on the data is refused (as for Set ops); one that doesn't
+        # end in an element of the list the op names fails in the game too (no change).
+        _, failed, _ = self.run_pkgs([rm_patch(g(13), steps(("behaviors", 21)))])
+        self.assertTrue(failed and "doesn't resolve" in failed[0])
+        m, failed, _ = self.run_pkgs([rm_patch(g(13), steps(("behaviors", 23)), path="weapons")])
+        self.assertEqual((failed, self.items(m, 13, "behaviors")), ([], [23, 24, 25]))
+
+    def test_node_needs_and_refusals(self):
+        # 11's TrackTargetModel reads the TravelStraitModel by distance: the Remove does nothing.
+        segs = steps(("behaviors", 21), ("weapons", 31), ("projectile", 41), ("behaviors", 81))
+        m, failed, _ = self.run_pkgs([rm_patch(g(11), segs)])
+        self.assertEqual((failed, self.items(m, 41, "behaviors")), ([], [81, 82]))
+        segs = steps(("behaviors", 22), ("weapons", 32), ("projectile", 42), ("behaviors", 83))
+        m, failed, _ = self.run_pkgs([rm_patch(g(12), segs)])
+        self.assertEqual((failed, self.items(m, 42, "behaviors")), ([], [84]))
+        # A node build_game_data.py doesn't read; a BuffIndicatorModel (childDependants re-sync).
+        _, failed, _ = self.run_pkgs([rm_patch(g(11), steps(("behaviors", 51)))])
+        self.assertTrue(failed and "doesn't read" in failed[0])
+        _, failed, _ = self.run_pkgs([rm_patch(g(13), steps(("behaviors", 25)))])
+        self.assertTrue(failed and "childDependants" in failed[0])
+        # A property named like the list takes the write: refused.
+        m = rm_world()
+        eng = om.RuleEngine(m, self.chains, self.info, setters={"TowerModel": {"Behaviors"}})
+        with self.assertRaisesRegex(om.Unsupported, "property"):
+            eng.remove_where(m.objs[13], "behaviors", om._resolve(m, m.objs[13]["f"]["behaviors"]), lambda i, x: i == 0, [], "x")
+        # Removes by identity / position aren't ported.
+        _, failed, _ = self.run_pkgs([rm_patch(g(13), [{"member": "behaviors", "whereIndex": 0}])])
+        self.assertTrue(failed and "by position" in failed[0])
+
+    def test_structural_remove_rules_cascade(self):
+        """'Add camo detection to every Dart Monkey': rules authored on the base tower remove each
+        upgrade's own copy of the FilterInvisibleModel (guid index: SharesRoot)."""
+        def rrule(segs, **extra):
+            r = rule("Remove", segs[-1]["member"], None, filters={"ids": ["DartMonkey"], "minTiers": [0, 0, 0]}, **extra)
+            r["patch"]["operations"][0]["segments"] = segs
+            return r
+        attack = steps(("behaviors", 21), ("behaviors", 61), ("filters", 71))
+        proj = steps(("behaviors", 21), ("weapons", 31), ("projectile", 41), ("filters", 74))
+        track = steps(("behaviors", 21), ("weapons", 31), ("projectile", 41), ("behaviors", 81))
+        pkg = {"manifest": {"id": "camo"}, "modifiers": [{"name": "camo", "rules": [rrule(attack), rrule(proj), rrule(track)]}]}
+        self.assertEqual(om.check(pkg), [])
+        m, failed, _ = self.run_pkgs([pkg])
+        self.assertEqual(failed, [])
+        self.assertEqual([self.items(m, i, "filters") for i in (61, 62, 41, 42)], [[], [], [], []])
+        # The TravelStraitModel goes where nothing reads it (12), stays where it is read (11).
+        self.assertEqual([self.items(m, i, "behaviors") for i in (41, 42)], [[81, 82], [84]])
+        # Structural before the package's patches: a patch on the removed filter misses.
+        pkg["patches"] = seg_patch(g(11), [{"op": "Set", "path": "isActive", "value": False, "segments": attack}])["patches"]
+        _, failed, _ = self.run_pkgs([pkg])
+        self.assertTrue(failed and "doesn't resolve" in failed[0])
+        # Not ported: replaced types, seed matches, structural Add / Retype rules.
+        for r, why in ((rrule(attack, replaces=["FilterInvisibleModel"]), "replace types"),
+                       (dict(rrule(attack), patch={"operations": [dict(rrule(attack)["patch"]["operations"][0], value={"id": "homing"})]}),
+                        "seed"), (rule("Add", "behaviors", {"id": "homing"}), "(Add)"), (rule("Retype", "emission", {}), "(Retype)")):
+            self.assertTrue(any(why in w for w in om.check({"modifiers": [{"rules": [r]}]})), why)
 
 
 def slot(pkg, order, field, guids, combine=0):
@@ -821,7 +1010,8 @@ class ImportTests(unittest.TestCase):
             fx = Fixture(d)
             src = fx.saves / "creation-1"
             src.write_bytes(om.encode_dgdata(json.dumps({"modPackage": package([{"op": "Inc", "path": "cost", "value": 50}])})))
-            (fx.saves / "creation-2").write_text(json.dumps(package([{"op": "Remove", "path": "weapons"}])), encoding="utf-8")
+            (fx.saves / "creation-2").write_text(json.dumps(package([{"op": "Add", "path": "weapons", "value": {
+                "guid": "mod_x", "name": "WeaponModel", "fullName": "Assets.Scripts.Models.Towers.Weapons.WeaponModel"}}])), encoding="utf-8")
             (fx.saves / "creation-3").write_text(json.dumps(package([{"op": "Set", "path": "radius", "value": 3}], manifest={"id": "r", "name": "Radius"})), encoding="utf-8")
             # (This fixture's model has no GameModel root, so a value rule reaches no entity.)
             (fx.saves / "creation-4").write_text(json.dumps(package([], manifest={"id": "m", "name": "Rules"}, modifiers=[
@@ -830,7 +1020,7 @@ class ImportTests(unittest.TestCase):
             report = imp.run([str(fx.saves)])
             self.assertEqual([i["id"] for i in report["imported"]], ["btd6-a1b2"])
             why = {s["name"]: s["why"] for s in report["skipped"]}
-            self.assertTrue(any("Remove" in w for w in why["Test Mod"]))
+            self.assertTrue(any("an Add of a WeaponModel" in w for w in why["Test Mod"]))
             self.assertEqual(why["Radius"], ["changes heroes, which RustTD6 content mods can't set yet"])
             self.assertEqual(why["Rules"], ["changes nothing RustTD6's game data holds"])
             m = json.loads((fx.mods / "btd6-a1b2/mod.json").read_text(encoding="utf-8"))
@@ -891,6 +1081,20 @@ class ImportTests(unittest.TestCase):
             report = run([{"id": "a1b2", "enabled": True}, {"id": "gone", "enabled": True}])
             self.assertEqual(report["skipped"][0]["name"], "BTD6 Mod Manager (2 mods)")
             self.assertIn("isn't in its save folder", report["skipped"][0]["why"][0])
+
+    def test_removed_elements_compile_from_the_new_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(d)
+            (fx.saves / "c").write_text(json.dumps(package([{"op": "Remove", "path": "weapons",
+                                                               "segments": [{"member": "weapons", "guid": G_WEAPON}]}])), encoding="utf-8")
+            imp = om.Importer(str(fx.root), str(fx.mods), build=fx.build)
+            report = imp.run([str(fx.saves)])
+            self.assertEqual(report["skipped"], [])
+            m = json.loads((fx.mods / "btd6-a1b2/mod.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["content"], [{"op": "set", "path": "/towers/DartMonkey/weapons", "value": 0}])
+            # The decoded set is put back: the next compile is the unmodded one again.
+            self.assertFalse(imp.model().values_changed)
+            self.assertEqual(imp.model().values, {1: {"_container": "array", "len": 1, "items": [11]}})
 
     def test_guid_table_from_another_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

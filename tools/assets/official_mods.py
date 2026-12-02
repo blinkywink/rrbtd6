@@ -19,9 +19,12 @@ the decoded game model, build_game_data.py compiles it like game.json, and the d
 unmodded compile becomes the content `set` edits of mods/btd6-<id>/mod.json. Modifier rules of the
 Values pass (Set / Inc / Mul across the entities a rule's filters match, or the nodes inside them its
 segments reach through the guid index, folded, clamped and written as ModifierApplier does, with the
-derived-field refresh) run after the patches. Anything else (added, removed or retyped behaviours,
-structural / logic rules, seeds, property setters not ported, fields the decoded data only guessed
-the name of) is not guessed at: that mod is left out and the report says why. The mods switched on
+derived-field refresh) run after the patches. Removed list elements are ported too: patch Removes
+after every package in the game's list order, structural Remove rules down each upgrade's own
+copy (NodeNeeds blockers; rewritten lists compile from the new values). Anything else (added or
+retyped nodes, seeds, logic rules, property setters not ported, fields the decoded data only
+guessed the name of, removed nodes of types build_game_data.py doesn't read) is not guessed at:
+that mod is left out and the report says why. The mods switched on
 in BTD6's Mod Manager (the profile's ModManagerData; BTD6_PROFILE overrides where Profile.Save is)
 also import together as mods/btd6-mod-manager, in its load order with the game's conflict skips. Generated folders carry .btd6_official.json (source path,
 source hash, data key); a source that no longer exists removes its folder. Output stays local: it
@@ -140,6 +143,18 @@ def check(pkg):
         path = op.get("path")
         if kind in NOOP_OPS or path is None or path == "":
             continue  # TryLocateOp refuses it / Transform applies nothing: no change in the game
+        if kind == "Remove":
+            if not names_list_element(op):
+                continue  # "The trail does not end in an element of the list the op names": no change
+            if not isinstance(path, str):
+                why.append("an operation's path isn't text")
+            elif not sel.get("guid"):
+                why.append(f"operation {op.get('id') or path}: its target has no guid")
+            continue  # deferred removes (section "Removing list elements")
+        if kind == "Add":
+            if op.get("value") is not None:  # (no value: "Missing add value", nothing happens)
+                why.append(add_refusal(op))
+            continue
         if kind not in EXACT_OPS:
             why.append(f"{kind} operations aren't supported yet")
         elif not isinstance(path, str):
@@ -198,6 +213,19 @@ def guid_links(data):
     return out
 
 
+ABSENT = object()  # an undo entry's old value for a key that didn't exist
+
+
+def restore(undo):
+    """Puts back every write `undo` logged (newest first)."""
+    for d, k, old in reversed(undo):
+        if old is ABSENT:
+            d.pop(k, None)
+        else:
+            d[k] = old
+    del undo[:]
+
+
 class Model:
     """The decoded game model (decoded/named/objects.jsonl + values.json) with its node guids."""
 
@@ -213,6 +241,20 @@ class Model:
         self.link_of = {i: link for i, link in zip(nodes, links or ()) if link}
         self.root = nodes[0] if nodes else None  # node 0: the GameModel
         self.fields = {}  # decoded type name -> declared field names (with ancestors)
+        self.values_changed = False  # a list was rewritten (compile writes values.json then)
+        self._next = None
+
+    def new_value(self, value, undo):
+        """A new decoded value record (a collection the game wrote in place of another): its id."""
+        if self._next is None:
+            self._next = max([0, *self.objs, *self.values]) + 1
+        k = self._next
+        self._next += 1
+        self.values[k] = value
+        if undo is not None:
+            undo.append((self.values, k, ABSENT))
+        self.values_changed = True
+        return k
 
     @staticmethod
     def model_type_names(types_jsonl):
@@ -319,6 +361,17 @@ def stored_fields(dumps):
                 if isinstance(v, list):
                     yield from flat(v, cond or k.startswith("if_"))
 
+    def raw(ops):
+        """Every own read (Set_v_* bases apart), store or not, in read order."""
+        for op in ops or ():
+            if not isinstance(op, dict) or "base" in op:
+                continue
+            if "op" in op:
+                yield op
+            for v in op.values():
+                if isinstance(v, list):
+                    yield from raw(v)
+
     def is_int(x):
         return isinstance(x, int) and not isinstance(x, bool)
 
@@ -367,6 +420,14 @@ def stored_fields(dumps):
             if len(cands) == len(rs) and not any(c for _, c in rs) and all(
                     fits(kind, ptypes.get(full, {}).get(n)) for (kind, _), n in zip(rs, cands)):
                 names.update(cands)
+        # A type whose own reads all have no recognised store (an object reference written with a
+        # write barrier: AttackFilterModel / ProjectileFilterModel's filters array) is sure the
+        # same way: its reads and its own fields pair off one to one in order, types matching.
+        bare = list(raw(sch.get("ops")))
+        cands = [n for n, o in sorted(own, key=lambda x: x[1]) if not n.endswith("Frames")]
+        if bare and all("store" not in r for r in bare) and len(bare) == len(cands) and all(
+                fits(r.get("op"), ptypes.get(full, {}).get(n)) for r, n in zip(bare, cands)):
+            names.update(cands)
     return out
 
 
@@ -476,7 +537,7 @@ def locate(model, rec, op, engine, setters, where):
 
 
 def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None, info=None,
-          stored=None, engine=None, skips=None):
+          stored=None, engine=None, skips=None, removes=None):
     """Applies the package's patch operations (in order) to `model`; returns failures. Each write
     appends (field dict, name, old value) to `undo`. model_fields / setters: decoded type name ->
     declared field names / property names with a setter (None: not checked). `protected` collects
@@ -485,10 +546,22 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
     full names) tells entities apart; `info` (type -> field -> (declaring type, type)) finds
     derived fields; `stored` (decoded type -> reliably named fields, None: unchecked) guards
     against guessed names; `engine` (a RuleEngine on `model`) walks segments; `skips` holds the
-    ScopedOpIds a later mod's op on the same field takes over (RuntimeModService.AddOpConflict)."""
+    ScopedOpIds a later mod's op on the same field takes over (RuntimeModService.AddOpConflict).
+    `removes` collects the package's Remove ops (pkg, bundle, patch set, op) for
+    apply_removes after every package; None: they run at the end of this call."""
     failed = []
     if engine is None and chains is not None and info is not None:
         engine = RuleEngine(model, chains, info, setters, None, stored)
+    deferred = [] if removes is None else removes
+    failed += _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info, stored, engine, skips,
+                         deferred)
+    if removes is None and not failed and deferred:
+        failed += apply_removes(deferred, model, engine, undo)
+    return failed
+
+
+def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info, stored, engine, skips, deferred):
+    failed = []
     for bundle, ps, op in operations(pkg):
         if not isinstance(op, dict):
             continue
@@ -497,6 +570,17 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
             continue  # nothing happens in the game (TryLocateOp fails / no transform op)
         node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
         where = f"{op.get('path')} on {ps.get('type') or 'node'} {(ps.get('selector') or {}).get('guid')}"
+        if kind == "Remove":
+            # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
+            # (ApplyDeferredRemoves). An op whose trail doesn't end in a list element fails.
+            if names_list_element(op):
+                deferred.append((pkg, bundle, ps, op))
+            continue
+        if kind == "Add" and op.get("value") is None:
+            continue  # "Missing add value"
+        if kind == "Add":
+            failed.append(f"{where}: {add_refusal(op)}")
+            continue
         if kind not in EXACT_OPS:
             failed.append(f"{where}: {kind} operations aren't supported yet")
             continue
@@ -938,6 +1022,217 @@ def refresh(rec, field, chains, info, undo, stored=None):
         put("<RadiusSquared>k__BackingField", _f32(float(f["radius"]) * float(f["radius"])))
 
 
+# ---- structural edits ----------------------------------------------------------------------------
+#
+# docs/dev/OFFICIAL_MODS.md, "Removing list elements" and "Adding nodes": patch Removes run after
+# every package (ApplyDeferredRemoves over InListOrder), structural Remove rules in each package's
+# Structural pass (CascadeStructural -> RemoveOn -> TryRemoveCascadedNode); both end in
+# TryRemoveWhere (NodeNeeds.Blocker, TryWriteWithout).
+
+M = "Assets.Scripts.Models."
+BUFF_INDICATOR = M + "GenericBehaviors.BuffIndicatorModel"
+
+
+def _flag(field):
+    return lambda eng, b: b["f"].get(field) is True
+
+
+# NodeNeeds.cctor: (owner type, field, needed type, reader, label). Blocker: removing the owner's
+# last `needed` node from `field` while a behaviour of the owner (its `behaviors` list, the removed
+# ones aside) that `reader` accepts stays. The readers (<>c.<.cctor>b__11_0..2): a LineEffectModel
+# (exactly) with useLineProjectileEmissionShowEffect; a BurstWeaponIncreasingArcBehaviorModel
+# (exactly); a TrackTargetModel (or subclass) with useLifetimeAsDistance.
+NODE_NEEDS = [
+    (M + "Towers.Weapons.WeaponModel", "emission", M + "Towers.Behaviors.Emissions.LineProjectileEmissionModel",
+     lambda eng, b: eng._exactly(b, M + "Towers.Weapons.Behaviors.LineEffectModel")
+     and b["f"].get("useLineProjectileEmissionShowEffect") is True, "LineEffectModel"),
+    (M + "Towers.Weapons.WeaponModel", "emission", M + "Towers.Behaviors.Emissions.RandomArcEmissionModel",
+     lambda eng, b: eng._exactly(b, M + "Towers.Weapons.Behaviors.BurstWeaponIncreasingArcBehaviorModel"),
+     "BurstWeaponIncreasingArcBehaviorModel"),
+    (M + "Towers.Projectiles.ProjectileModel", "behaviors", M + "Towers.Projectiles.Behaviors.TravelStraitModel",
+     lambda eng, b: eng._is(b, M + "Towers.Projectiles.Behaviors.TrackTargetModel")
+     and b["f"].get("useLifetimeAsDistance") is True, "TrackTargetModel"),
+]
+_EXPORTED = None
+# Types build_game_data.py reads through a field without naming them: every WeaponModel of an
+# attack's `weapons`, the plain SingleEmissionModel (emission_kind's default), and the targeting
+# loop's "Target" + First / Last / Close / Strong prefixes.
+READ_THROUGH_FIELDS = {"WeaponModel", "SingleEmissionModel"}
+READ_PREFIXES = ("TargetFirst", "TargetLast", "TargetClose", "TargetStrong")
+
+
+def exported_types():
+    """What tools/assets/build_game_data.py reads, from its source: (type names it compares types
+    with, prefixes / suffixes / parts it matches types by). A node of another type added or
+    removed changes the game but not RustTD6, so such an edit is refused."""
+    global _EXPORTED
+    if _EXPORTED is None:
+        try:
+            with open(os.path.join(HERE, "build_game_data.py"), encoding="utf-8") as f:
+                src = f.read()
+        except OSError:
+            src = ""
+        names = set(re.findall(r"[\"']([A-Z][A-Za-z0-9_]*Model)[\"']", src)) | READ_THROUGH_FIELDS
+        pre, suf = set(READ_PREFIXES), set()
+        for kind, args in re.findall(r"\[\"type\"\]\.(startswith|endswith)\(\(?((?:\s*\"[A-Za-z0-9_]+\"\s*,?)+)\)?\)", src):
+            (pre if kind == "startswith" else suf).update(re.findall(r"\"([A-Za-z0-9_]+)\"", args))
+        parts = set(re.findall(r"\"([A-Za-z0-9_]+)\" in \w+\[\"type\"\]", src))
+        _EXPORTED = (frozenset(names), tuple(sorted(pre)), tuple(sorted(suf)), tuple(sorted(parts)))
+    return _EXPORTED
+
+
+def reads_type(decoded_type, exported=None):
+    """build_game_data.py reads nodes of this decoded type (its short name, or the full name with
+    underscores when the short one is shared)."""
+    names, pre, suf, parts = exported or exported_types()
+    return (decoded_type in names or decoded_type.startswith(pre) or decoded_type.endswith(suf)
+            or any(p in decoded_type for p in parts))
+
+
+def names_list_element(op):
+    """PackageApplier.NamesListElement: the op's last segment names the op's path (ordinal) and
+    selects an element (a guid, a whereEquals or a whereIndex)."""
+    segs = op.get("segments") if isinstance(op, dict) else None
+    if not isinstance(segs, list) or not segs or not isinstance(segs[-1], dict):
+        return False
+    last = segs[-1]
+    path = op.get("path")
+    if not isinstance(path, str) or last.get("member") != path:
+        return False
+    return bool(last.get("guid")) or last.get("whereIndex") is not None or bool(last.get("whereEquals"))
+
+
+def add_refusal(op):
+    """Why an Add patch op isn't imported (58.0: PackageApplier.TryLocateAdd -> AddAt -> AddToList).
+    The editor records an added class instance as a TypeHint {guid, name, fullName, assembly}
+    (PackageEditingSession.RecordAdd / RecordedValue) and the node's values as later Set ops on
+    its mod_ guid (RecordAddedLeafValues); the game rebuilds it with Activator.CreateInstance of
+    the recorded type (TryInstantiateRecordedType: no members copied), which needs a parameterless
+    constructor that almost no gameplay model has. Not ported."""
+    v = op.get("value")
+    name = (v.get("name") or v.get("fullName")) if isinstance(v, dict) else None
+    what = f"an Add of a {name}" if isinstance(name, str) and name else "an Add"
+    return (f"{what} isn't supported yet (BTD6 builds the node with Activator.CreateInstance of its recorded "
+            "type and fills it from later ops on its mod_ guid)")
+
+
+def _where(ps, op):
+    sel = ps.get("selector") or {}
+    return f"{op.get('path')} on {ps.get('type') or 'node'} {sel.get('guid')}"
+
+
+def apply_removes(deferred, model, engine, undo):
+    """PackageApplier.ApplyDeferredRemoves(InListOrder(removes)) after every package: each Remove
+    (pkg, bundle, patch set, op; load order) is located on the model the packages left
+    (TryLocateOp -> TryLocateElement) and grouped by its list (owner node, field: first
+    appearance order); each group runs by index, highest first (OrderByDescending, stable), a
+    second Remove of an index already taken does nothing ("An earlier Remove took this entry").
+    Each is then located again (ApplyDeferredRemove): a trail an earlier Remove broke, another
+    owner or another node at that index (PlacedRemove.StillNames) does nothing ("An earlier Remove
+    took a node on this trail"); else ApplyOp removes that index (TryRemoveWhere). Returns
+    failures (a trail that doesn't resolve on the data, before any Remove ran, is refused as for
+    Set ops)."""
+    if not deferred:
+        return []
+    if engine is None:
+        return ["Remove operations need the model's types"]
+
+    def locate(item):
+        _, _, ps, op = item
+        node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
+        if node is None:
+            return "no shipped node has that guid"
+        return engine.locate_element(model.objs[node], op, _where(ps, op))
+
+    groups, by_site = [], {}
+    try:
+        for item in deferred:
+            site = locate(item)
+            if isinstance(site, str):
+                return [f"{_where(item[2], item[3])}: its trail doesn't resolve on this game data ({site})"]
+            owner, field, k = site
+            items = engine._items(engine.list_value(owner, field, ""))
+            node = engine._rec(items[k])
+            key = (owner["i"], field)
+            if key not in by_site:
+                by_site[key] = []
+                groups.append(by_site[key])
+            by_site[key].append({"item": item, "index": k, "owner": owner["i"], "node": node["i"] if node else None})
+        for group in groups:
+            last = None
+            for p in sorted(group, key=lambda p: -p["index"]):
+                taken = p["index"] == last
+                last = p["index"]
+                if taken:
+                    continue  # "An earlier Remove took this entry"
+                site = locate(p["item"])
+                if isinstance(site, str):
+                    continue  # "An earlier Remove took a node on this trail"
+                owner, field, k = site
+                holder = engine.list_value(owner, field, "")
+                node = engine._rec(engine._items(holder)[k])
+                if owner["i"] != p["owner"] or (k != p["index"] if p["node"] is None
+                                                else (node["i"] if node else None) != p["node"]):
+                    continue  # PlacedRemove.StillNames
+                engine.remove_where(owner, field, holder, lambda i, x, k=k: i == k, undo,
+                                    _where(p["item"][2], p["item"][3]))
+    except Unsupported as e:
+        return [str(e)]
+    return []
+
+
+def structural_kinds(pkg):
+    """The kinds of the package's enabled structural rules (ModifierApplier.HasStructural)."""
+    out = set()
+    for bundle in pkg.get("modifiers") or []:
+        if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
+            continue
+        for r in bundle.get("rules") or []:
+            if not isinstance(r, dict) or r.get("enabled", True) is False:
+                continue
+            ops = ((r.get("patch") or {}).get("operations") or [])
+            op = ops[0] if ops else None
+            if isinstance(op, dict) and isinstance(op.get("path"), str) and op["path"]:
+                k = op_name(op.get("op", "Set"))
+                if k in ("Add", "Remove", "Retype"):
+                    out.add(k)
+    return out
+
+
+def apply_structural(pkg, engine, undo):
+    """ApplyInOrder (1): the Structural pass, when the package has a structural rule: the passes
+    Add, Retype, Remove (PassesOf), each over the bundles in order (a disabled bundle runs
+    nothing), each bundle's rules of that kind in InApplyOrder (CollectRule ->
+    CascadeStructural). Only Remove rules are ported (rule_reasons refuses the others). Returns
+    failures."""
+    if not structural_kinds(pkg):
+        return []
+    try:
+        for kind in ("Add", "Retype", "Remove"):
+            for n, bundle in enumerate(pkg.get("modifiers") or []):
+                if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
+                    continue
+                rules = [(i, r) for i, r in enumerate(bundle.get("rules") or []) if isinstance(r, dict)]
+                order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i][1].get("priority")), i))
+                for i in order:
+                    rule = rules[i][1]
+                    if rule.get("enabled", True) is False:
+                        continue
+                    ops = ((rule.get("patch") or {}).get("operations") or [])
+                    op = ops[0] if ops else None
+                    if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
+                        continue
+                    if op_name(op.get("op", "Set")) != kind:
+                        continue
+                    label = f"modifier bundle '{bundle.get('name') or n}', rule '{rule.get('label') or i}'"
+                    if kind != "Remove":
+                        raise Unsupported(f"{label}: structural {kind} rules aren't supported yet")
+                    engine.remove_rule(rule, op, label, undo)
+    except Unsupported as e:
+        return [str(e)]
+    return []
+
+
 class RuleEngine:
     """The Values pass of ModifierApplier on the decoded model (rules writing a field of the
     matched entity, or of the node its segments reach)."""
@@ -946,6 +1241,7 @@ class RuleEngine:
         self.model, self.chains, self.info, self.setters = model, chains, field_info, setters or {}
         self.getters, self.stored = getters or {}, stored
         self._ents, self._index, self._roots = {}, None, {}
+        self.exported = None  # what build_game_data.py reads (exported_types(); None: from its source)
 
     # -- entities ----------------------------------------------------------------------------------
     def _array(self, rec, field):
@@ -1281,8 +1577,10 @@ class RuleEngine:
         rec = self.model.objs.get(x) if isinstance(x, int) and not isinstance(x, bool) else None
         return self.model.guid_of.get(x, "") if self._is_model(rec) else ""
 
-    def match_element(self, items, step, named, index, label):
-        """PatchResolveUtil.TryMatchElement (exact = false): the element's index, or None (a miss)."""
+    def match_element(self, items, step, named, index, label, strict=False):
+        """PatchResolveUtil.TryMatchElement: the element's index, or None (a miss). `strict` (the
+        structural Remove's call): a step with a guid that no element answers is a miss, with no
+        identity / position fallback."""
         if named:
             guids = [self._elem_guid(x) for x in items]
             cands = [i for i, g in enumerate(guids) if g == named]  # GuidCandidates
@@ -1300,6 +1598,8 @@ class RuleEngine:
                 cands = shared
             if cands:  # TakeGuidCandidate
                 return cands[0] if len(cands) == 1 else self.pick_duplicate(cands, step, label)
+            if strict:
+                return None
         wk, we = step.get("whereKey"), step.get("whereEquals")
         if isinstance(wk, str) and wk and we is not None:
             raise Unsupported(f"{label}: a segment that selects a list element by identity")
@@ -1378,6 +1678,163 @@ class RuleEngine:
                     return None  # "holds a different node than the one recorded"
             cur = value
         return cur if self._is_model(cur) else None  # "the trail ends on no node with a field"
+
+    # -- removing list elements --------------------------------------------------------------------
+    def list_value(self, owner, field, where):
+        """PatchResolveUtil.GetMemberValue(owner, field) as an IList: the decoded collection (a
+        container record, or a plain list of primitives), None when the field holds none."""
+        f = owner.get("f") or {}
+        if field not in f:
+            if field in self.getters.get(owner.get("type"), ()):
+                raise Unsupported(f"{where}: '{field}' is a property (not supported yet)")
+            return None
+        if not _stored(self.stored, owner, field):
+            raise Unsupported(f"{where}: the decoded data doesn't name '{field}' for sure")
+        v = self._value(f[field])
+        if isinstance(v, dict) and v.get("_container") in ("array", "list") and isinstance(v.get("items"), list):
+            return v
+        return v if isinstance(v, list) else None
+
+    @staticmethod
+    def _items(holder):
+        return holder["items"] if isinstance(holder, dict) else holder
+
+    def _rec(self, x):
+        rec = self.model.objs.get(x) if isinstance(x, int) and not isinstance(x, bool) else None
+        return rec if self._is_model(rec) else None
+
+    def _is(self, rec, full):
+        """Type.IsInstanceOfType: `rec` is a `full` (or a subclass)."""
+        return rec is not None and full in self.chains.get(rec.get("type"), ())
+
+    @staticmethod
+    def _exactly(rec, full):
+        """obj.GetType() == typeof(full) (the decoded name is the short one, or the full one with
+        underscores when the short one is shared)."""
+        t = rec.get("type") if rec else None
+        return t is not None and t in (full.split(".")[-1], re.sub(r"[./]", "_", full))
+
+    def blocker(self, owner, field, removed, kept):
+        """NodeNeeds.Blocker: a need of the owner's type on this field whose needed node goes (and
+        none stays) while a behaviour of the owner that reads it stays: the reason, else None."""
+        for otype, ofield, needed, reads, label in NODE_NEEDS:
+            if not self._is(owner, otype) or field != ofield:
+                continue
+            if not any(self._is(r, needed) for r in removed):
+                continue
+            if any(self._is(r, needed) for r in kept):
+                continue
+            gone = {r["i"] for r in removed if r is not None}
+            holder = self.list_value(owner, "behaviors", "NodeNeeds") if "behaviors" in owner["f"] else None
+            for x in self._items(holder) if holder is not None else ():
+                b = self._rec(x)
+                if b is not None and b["i"] not in gone and reads(self, b):
+                    return f"{label} on this {owner['type'].split('_')[-1]} reads its {needed.split('.')[-1]}"
+        return None
+
+    def remove_where(self, owner, field, holder, pred, undo, where):
+        """PackageApplier.TryRemoveWhere: the elements `pred(index, element)` picks leave the list
+        (none: nothing to do); NodeNeeds.Blocker can stop it (the reason is returned, nothing is
+        written); else TryWriteWithout writes the shorter collection of the same kind (a new array /
+        list) to the owner's field. Removing a node of a type RustTD6's game data doesn't read
+        (build_game_data.py) is refused: the game would change and RustTD6 wouldn't."""
+        items = self._items(holder)
+        keep, gone = [], []
+        for i, x in enumerate(items):
+            (gone if pred(i, x) else keep).append(x)
+        if not gone:
+            return None
+        removed, kept = [self._rec(x) for x in gone], [self._rec(x) for x in keep]
+        for r in removed:
+            if r is None:
+                continue
+            if self._is(r, BUFF_INDICATOR):
+                raise Unsupported(f"{where}: removes a BuffIndicatorModel (the game also re-syncs the owner's "
+                                  "childDependants, ModelGraph.SyncChildDependants: not ported)")
+            if not reads_type(r["type"], self.exported):
+                raise Unsupported(f"{where}: removes a {r['type']}, which RustTD6's game data doesn't read "
+                                  "(build_game_data.py doesn't export it yet)")
+        why = self.blocker(owner, field, removed, kept)
+        if why:
+            return why  # EntityMiss.Skip: the op / rule leaves this list alone
+        self.write_list(owner, field, holder, keep, undo, where)
+        return None
+
+    def write_list(self, owner, field, holder, items, undo, where):
+        """PackageApplier.TryWriteWithout / TryListInsert: OfSameKind (a new array of the element
+        type, or a new list of the list's type) holding `items`, set through TrySetMember: a
+        property named like the field (FindPropertyForLeaf: the name, or its first letter upper
+        case) would take the write (refused), else the field."""
+        props = self.setters.get(owner.get("type"), set()) | self.getters.get(owner.get("type"), set())
+        if field in props or (field[:1].islower() and field[:1].upper() + field[1:] in props):
+            raise Unsupported(f"{where}: '{field}' is written through a property (not supported yet)")
+        f = owner["f"]
+        if isinstance(holder, dict):
+            new = dict(holder, items=list(items))
+            if "len" in new:
+                new["len"] = len(items)
+        else:
+            new = list(items)
+        value = {"$ref": self.model.new_value(new, undo)} if isinstance(f.get(field), dict) else new
+        if undo is not None:
+            undo.append((f, field, f[field]))
+        f[field] = value
+
+    def locate_element(self, anchor, op, where):
+        """PackageApplier.TryLocateElement -> PatchResolveUtil.TryNavigateToElement: walk every
+        segment but the last from the anchor (exact, no guid index), take the last one's member
+        as a list and match its element (by its own guid). (owner, field, index), or a reason
+        string when the op fails."""
+        segs = op["segments"]
+        last = segs[-1]
+        owner = self.navigate(anchor, segs[:-1], None, where)
+        if owner is None:
+            return "Trail did not resolve"
+        holder = self.list_value(owner, last["member"], where)
+        if holder is None:
+            return f"'{owner['type']}' has no list '{last['member']}'."
+        text = last.get("guid")
+        if text is not None and not isinstance(text, str):
+            raise Unsupported(f"{where}: segment '{last['member']}' has a guid that isn't text")
+        named = _guid_text(text, f"{where}: segment '{last['member']}'") if text else ""
+        k = self.match_element(self._items(holder), last, named, None, where)
+        if k is None:
+            return "The trail names no element"
+        return owner, last["member"], k
+
+    def remove_rule(self, rule, op, label, undo):
+        """ModifierApplier.CascadeStructural for a Remove rule: on every entity the rule's target
+        matches (ModifierResolver.MatchEntities), RemoveOn -> PackageApplier.TryRemoveCascadedNode:
+        the op's trail (NamesListElement) resolved from the entity (TryResolveOpSlot: the segments
+        but the last walked with the guid index when a step names a guid, so each upgrade's own
+        copy answers), the last step matched in that list (TryMatchElement, strict: its guid or a
+        node sharing its root), and that element removed (TryRemoveWhere). A miss leaves that
+        entity alone."""
+        target = rule.get("target") or {}
+        if not isinstance(target, dict):
+            raise Unsupported(f"{label}: a rule target isn't an object")
+        kind = kind_named(entity_type_of(rule))
+        if kind is None or not names_list_element(op):
+            return  # matches 0 targets / "the trail names no list element" on every entity
+        segs = op["segments"]
+        last = segs[-1]
+        index = self.guid_index() if any(isinstance(s, dict) and isinstance(s.get("guid"), str) and s["guid"]
+                                         for s in segs) else None
+        text = last.get("guid")
+        if text is not None and not isinstance(text, str):
+            raise Unsupported(f"{label}: segment '{last['member']}' has a guid that isn't text")
+        named = _guid_text(text, f"{label}: segment '{last['member']}'") if text else ""
+        for e in self.match(kind, target, label):
+            owner = self.navigate(e, segs[:-1], index, label)
+            if owner is None:
+                continue
+            holder = self.list_value(owner, last["member"], label)
+            if holder is None:
+                continue  # "' holds no node" / "' is not a collection"
+            k = self.match_element(self._items(holder), last, named, index, label, strict=True)
+            if k is None:
+                continue  # "' holds no node the trail names"
+            self.remove_where(owner, last["member"], holder, lambda i, x, k=k: i == k, undo, label)
 
     def resolve(self, e, name, where):
         """ModifierResolver.TryResolveOpTarget on the node: `name` is a field of it.
@@ -1461,7 +1918,12 @@ def rule_reasons(pkg):
             if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
                 continue  # skipped by the game too
             kind = op_name(op.get("op", "Set"))
-            if kind in ("Add", "Remove", "Retype"):
+            if kind == "Remove":
+                if r.get("replaces"):
+                    why.append("structural Remove rules that replace types (TryRemoveCascadedTypes) aren't supported yet")
+                elif isinstance(op.get("value"), dict) and "id" in op["value"]:
+                    why.append("structural Remove rules that remove a seed's nodes (TryRemoveSeedMatches) aren't supported yet")
+            elif kind in ("Add", "Retype"):
                 why.append(f"structural modifier rules ({kind}) aren't supported yet")
             elif kind == "Logic":
                 why.append("logic modifier rules aren't supported yet")
@@ -1640,14 +2102,18 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
         except Unsupported as e:
             return [str(e)]
         skips = patch_skips(pkgs, model, engine, setters)
+    removes = []
     for pkg in pkgs:
         protected = set()
-        failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips)
+        failed = apply_structural(pkg, engine, undo)
+        if not failed:
+            failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips, removes)
         if not failed:
             failed = apply_rules(pkg, engine, protected, undo, off)
         if failed:
             return failed
-    return []
+    # ApplyWork: every package's patch Removes after the last package (ApplyDeferredRemoves).
+    return apply_removes(removes, model, engine, undo)
 
 
 # ---- the Mod Manager (ModManagerData in the BTD6 profile) ----------------------------------------
@@ -1924,7 +2390,11 @@ class Importer:
             with open(os.path.join(tmp, "named", "objects.jsonl"), "w", encoding="utf-8") as f:
                 for i in sorted(model.objs):
                     f.write(json.dumps(model.objs[i]) + "\n")
-            shutil.copyfile(os.path.join(self.root, "decoded", "values.json"), os.path.join(tmp, "values.json"))
+            if model.values_changed:  # a list was rewritten: the values as they are now
+                with open(os.path.join(tmp, "values.json"), "w", encoding="utf-8") as f:
+                    json.dump(model.values, f)
+            else:
+                shutil.copyfile(os.path.join(self.root, "decoded", "values.json"), os.path.join(tmp, "values.json"))
             return self.build(self.root, tmp, os.path.basename(tmp) + ".json")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1955,8 +2425,8 @@ class Importer:
                 return None, failed
             modded = self.compile(model)
         finally:
-            for f, leaf, old in reversed(undo):
-                f[leaf] = old
+            restore(undo)
+            model.values_changed = False
         sets = [(p, v) for p, v in diff(self._base, modded) if not shop_synced(modded, p)]
         bad = sorted({p.split("/")[1] for p, _ in sets if p.split("/")[1] not in SET_ROOTS})
         if bad:
