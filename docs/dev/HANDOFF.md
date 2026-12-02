@@ -1576,6 +1576,17 @@ TOWERS.md has the longer per-tower notes.
   game_data 21 exclusion) and find why 400's attack 1 drops the just-held MOAB at rt 80 but 500's keeps it (its
   AttackFilterModel; the attack offsets (-441, 462 / 538, 370) look like garbage but are what the model holds). Also in
   500 the release at rt 82 aims from the rotation before that frame's turn.
+  2026-12-02: Bloonscrapper IN THE SHOP (afd1c4ed, the user asked to play it; 13 of 17 exact). P-ROTMAIN in place: 400
+  still matches; 500's rotation now matches frame by frame, its rt 82 shot position still off (the release aims from
+  the rotation before attack 1's turn that frame?). Next: hover (003-005): HoverMovement Process @0x181056020 /
+  ApplyMovement @0x181054b00, PatrolPointsSetting (GetPatrolPosition: next point within its +0x40 radius, z 250).
+  500 rt 82: the shot released then leaves from the eject turned by -67.243 (the rotation before this frame's turns);
+  the clone turns by -67.16665 first. Tried: releasing along the tower facing when the aimed MOAB is off-track (no
+  change: the clone's eject isn't from that dir). Look at where attack 1's rotate_always turn (towers_phase ~24730 /
+  ~25766) runs relative to attack 0's release: in the game attack 0 releases, then attack 1's RotateToTarget turns.
+  58.0 RE-RECORDINGS: druid / sky sets moved to recordings/pending_574 (they hold 57.4 behaviour: 58.0's MoveWithWind,
+  RRBTD6_WIND57 restores 35/35, 39/39); re-recorded on 58.0 2026-12-02 into pending/druid, pending/sky. Next wind sets:
+  ninja (Distraction), pat, psi, heli.
   (old) OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
   differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
   from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.
@@ -1594,6 +1605,20 @@ TOWERS.md has the longer per-tower notes.
   (2-3 f32 steps: world transforms here are double). The other 42 (castlerevenge, darkcastle, enchantedglade,
   springspring) have no dump to compare: their 57.4 points are the old exporter's. Verify those with a 58.0 recorder
   path dump (tools/mod/import_paths.py input) before bumping the maps step.
+
+### 58.0 RE-RECORDING PLAN (2026-12-02, the user: "make new ones first, then discard the specific outdated ones")
+- Real 58.0 changes (game.json 57.4 vs 58.0, value changes only): Dart x4x (rate 0.239 -> 0.477), Glue (lifespan 11 -> 9, all
+  tiers), Sniper x4x (pierce), Village xx3+ (support mult 1.5 -> 0.5), Desperado (MOAB knockback), Dartling x5x (ability),
+  Skywarden (pierce 4 -> 3, stance range), Sub x5x / 4xx, Buccaneer x1x+ (lifespans), Mermonkey (water range 1.35 -> 1.3),
+  Super 4xx / 5xx (temple), Bomb 032, heroes Pat 7+, Brickell 4+, Etienne 8+, Rosalia (range 60 -> 50, lvl 1 laser), DanD 2+;
+  the 58.0 MoveWithWind (druid / sky). Not changed: bloons, rounds (only a new stamp field), MK, Ice (upgrade effect only),
+  Beast Handler, Silas.
+- Queued 2026-12-02: re-record the 363 recordings using a changed tower / hero level (seeds pinned from the old recordings),
+  then 147 new scenarios (changed tiers with no recording, and _mk58 MK checks). Logs: $TEMP/rerec58.log, $TEMP/new58.log.
+- Then: python tools/rec/rec_diff.py --sort research/dumps/recordings/pending research/dumps/recordings (keeps an old
+  recording the game played the same, moves an outdated one to recordings/pending_574/<set>/ and puts the new one in its
+  place). The druid / sky sets were moved to pending_574 before this check: run rec_diff old vs new for them and restore any
+  SAME ones. New scenarios' recordings go to pending/update58/.
 
 ### BTD6 58.0 (2026-12-01 14:42): Steam updated the game (buildid 27023642, globalgamemanagers '58.0'; GameAssembly.dll,
 UnityPlayer.dll, BloonsTD6.exe new; version.dll (MelonLoader) still there). The project targets 57.4 (BTD6_VERSION). Since

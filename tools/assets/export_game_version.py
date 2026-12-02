@@ -55,13 +55,26 @@ def literal(slot_va):
     return meta[str_base + s:str_base + bounds[bisect.bisect_right(bounds, s)]].decode("utf-8", "replace")
 
 
-va = next(int(r["va"], 16) for r in map(json.loads, methods.open(encoding="utf-8"))
-          if r["type"] == "Assets.Scripts.Unity.Game" and r["name"] == "GetLocalizedDisplayVersion" and r["va"])
+def only_build_literal():
+    """Without the method dump: the one string literal shaped like a build suffix (58.0 has a
+    single one, ".12416", the literal GetLocalizedDisplayVersion loads); "" unless unique."""
+    ends = sorted(set(starts) | {str_len})
+    hits = {meta[str_base + a:str_base + b] for a, b in zip(ends, ends[1:])
+            if re.fullmatch(rb"\.\d{3,6}", meta[str_base + a:str_base + b])}
+    return hits.pop().decode() if len(hits) == 1 else ""
+
+
+# (An install keeps no research/dumps: the metadata step's methods-all.jsonl may be gone when this
+# step runs again for a new game version, which stopped 58.0 updates at 76.7%.)
+va = None
+if methods.exists():
+    va = next((int(r["va"], 16) for r in map(json.loads, methods.open(encoding="utf-8"))
+               if r["type"] == "Assets.Scripts.Unity.Game" and r["name"] == "GetLocalizedDisplayVersion" and r["va"]), None)
 md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
 md.detail = True
-off = pe.rva_to_off(va - pe.base)
-build = ""
-for ins in md.disasm(pe.d[off:off + 0x200], va):
+off = pe.rva_to_off(va - pe.base) if va else 0
+build = "" if va else only_build_literal()
+for ins in (md.disasm(pe.d[off:off + 0x200], va) if va else []):
     if ins.mnemonic == "ret":
         break
     for op in ins.operands:
@@ -71,6 +84,9 @@ for ins in md.disasm(pe.d[off:off + 0x200], va):
                 build = text
     if build:
         break
+if not build:
+    # (A dump from another game version points at other code.)
+    build = only_build_literal()
 
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({"version": version, "build": build, "display": version + build}), encoding="utf-8")
