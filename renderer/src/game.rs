@@ -493,6 +493,40 @@ pub struct Bloon {
 
 /// List<T>.Sort(Comparison<T>) as IL2CPP's mscorlib does it (ArraySortHelper.IntrospectiveSort):
 /// unstable, so equal keys land where the game's do.
+/// CollisionGrid.orderedNeighborOffsets, built as the grid's ctor does (VERIFIED-DECOMP @0x182ab99a0):
+/// [x, y] for x in -w..=w, y in -h..=h (w, h: the map's cells across and down, 40 and 33 on a
+/// standard map), then List.Sort by squared length (HYPOTHESIS P-GRIDORDER: the comparer compares
+/// x*x + y*y; checked against the recorder's dump by `grid_order_tests`). For a game.json without
+/// the dumped list (a fresh 58.0 setup).
+pub(crate) fn ordered_neighbor_offsets(w: i32, h: i32) -> Vec<i32> {
+    let mut v: Vec<[i32; 2]> = Vec::new();
+    for x in -w..=w {
+        for y in -h..=h {
+            v.push([x, y]);
+        }
+    }
+    dotnet_sort(&mut v, &|a: &[i32; 2], b: &[i32; 2]| {
+        let (p, q) = (a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1]);
+        if p < q { -1 } else { (p > q) as i32 }
+    });
+    v.into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod grid_order_tests {
+    #[test]
+    fn ordered_neighbor_offsets_match_the_dump() {
+        let Ok(t) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")) else { return };
+        let g: serde_json::Value = serde_json::from_str(&t).unwrap();
+        let Some(d) = g["grid_offsets"].as_array() else { return };
+        let d: Vec<i32> = d.iter().map(|x| x.as_i64().unwrap() as i32).collect();
+        let o = super::ordered_neighbor_offsets(40, 33);
+        let first = d.iter().zip(&o).position(|(a, b)| a != b);
+        assert_eq!(first, None, "first difference at {:?} (pair {:?})", first, first.map(|k| k / 2));
+        assert_eq!(d.len(), o.len());
+    }
+}
+
 pub(crate) fn dotnet_sort<T>(v: &mut [T], cmp: &impl Fn(&T, &T) -> i32) {
     fn swap_if_greater<T>(v: &mut [T], cmp: &impl Fn(&T, &T) -> i32, a: usize, b: usize) {
         if a != b && cmp(&v[a], &v[b]) > 0 {
@@ -7996,6 +8030,8 @@ impl Game {
         let shop_pos = |n: &str| d.shop.iter().position(|s| s.id == n).unwrap_or(usize::MAX);
         tower_defs.sort_by(|a, b| shop_pos(&a.0).cmp(&shop_pos(&b.0)).then(a.0.cmp(&b.0)));
         let tower_tiers = tower_defs.iter().map(|(n, _)| d.tower_tiers.get(n).cloned()).collect();
+        // (The recorder's dumped list when game.json has it, else built as the game does.)
+        let grid_offs: Vec<i32> = if d.grid_offsets.is_empty() { ordered_neighbor_offsets(40, 33) } else { d.grid_offsets.clone() };
         let mut game=Self {
             mod_runtime:crate::mod_runtime::Runtime::new(std::mem::take(&mut d.mod_scripts)),
             base_defs: defs.iter().map(|d| (d.speed, d.max_health)).collect(),
@@ -8012,8 +8048,8 @@ impl Game {
             emit_depth: 0,
             destroyed_tally: 0,
             last_destroyed: 0,
-            has_grid_rank: !d.grid_offsets.is_empty(),
-            grid_offsets: (d.grid_offsets.clone()).into(),
+            has_grid_rank: !grid_offs.is_empty(),
+            grid_offsets: (grid_offs.clone()).into(),
             type_bonus: (d.effect_type_bonus.clone()).into(),
             cross_streams: d.mk_sim.iter().find(|x| x["type"] == "CrossTheStreamsModModel").and_then(|x| {
                 let proj: crate::data::Proj = serde_json::from_value(x["projectile"].clone()).ok()?;
@@ -8050,7 +8086,7 @@ impl Game {
             ggrid: GameGrid::default(),
             grid_rank: {
                 let mut r = vec![u16::MAX; 129 * 129];
-                for (k, w) in d.grid_offsets.chunks(2).enumerate() {
+                for (k, w) in grid_offs.chunks(2).enumerate() {
                     if let [dx, dy] = w {
                         if dx.abs() <= 64 && dy.abs() <= 64 {
                             r[((dx + 64) * 129 + (dy + 64)) as usize] = k.dmin(u16::MAX as usize - 1) as u16;

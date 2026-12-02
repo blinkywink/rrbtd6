@@ -21,9 +21,13 @@ Values pass (Set / Inc / Mul across the entities a rule's filters match, or the 
 segments reach through the guid index, folded, clamped and written as ModifierApplier does, with the
 derived-field refresh) run after the patches. Removed list elements are ported too: patch Removes
 after every package in the game's list order, structural Remove rules down each upgrade's own
-copy (NodeNeeds blockers; rewritten lists compile from the new values). Anything else (added or
-retyped nodes, seeds, logic rules, property setters not ported, fields the decoded data only
-guessed the name of, removed nodes of types build_game_data.py doesn't read) is not guessed at:
+copy (NodeNeeds blockers; rewritten lists compile from the new values). Added nodes too:
+structural Add rules with the ported seeds (homing, slow, freeze, knockback, extraDamage.*: new
+decoded records built as the Seeds builders' constructors do) or a recorded type, and patch Adds of
+a recorded type (built uninitialized, as the game's catch around Activator.CreateInstance does)
+with their follow-up ops. Anything else (retyped nodes, other seeds, logic rules, property setters
+not ported, fields the decoded data only guessed the name of, added or removed nodes of types
+build_game_data.py doesn't read) is not guessed at:
 that mod is left out and the report says why. The mods switched on
 in BTD6's Mod Manager (the profile's ModManagerData; BTD6_PROFILE overrides where Profile.Save is)
 also import together as mods/btd6-mod-manager, in its load order with the game's conflict skips. Generated folders carry .btd6_official.json (source path,
@@ -153,7 +157,13 @@ def check(pkg):
             continue  # deferred removes (section "Removing list elements")
         if kind == "Add":
             if op.get("value") is not None:  # (no value: "Missing add value", nothing happens)
-                why.append(add_refusal(op))
+                w = add_refusal(op)
+                if w:
+                    why.append(w)
+                elif not isinstance(path, str):
+                    why.append("an operation's path isn't text")
+                elif not sel.get("guid"):
+                    why.append(f"operation {op.get('id') or path}: its target has no guid")
             continue
         if kind not in EXACT_OPS:
             why.append(f"{kind} operations aren't supported yet")
@@ -243,18 +253,43 @@ class Model:
         self.fields = {}  # decoded type name -> declared field names (with ancestors)
         self.values_changed = False  # a list was rewritten (compile writes values.json then)
         self._next = None
+        # Nodes a package added (section "Adding nodes"): record id -> its cascade key (AlreadyAdded),
+        # and (package id, recorded guid text) -> record id (a patch Add's follow-up ops anchor there).
+        self.added_key, self.mod_nodes = {}, {}
 
-    def new_value(self, value, undo):
-        """A new decoded value record (a collection the game wrote in place of another): its id."""
+    def _id(self):
         if self._next is None:
             self._next = max([0, *self.objs, *self.values]) + 1
         k = self._next
         self._next += 1
+        return k
+
+    def new_value(self, value, undo):
+        """A new decoded value record (a collection the game wrote in place of another): its id."""
+        k = self._id()
         self.values[k] = value
         if undo is not None:
             undo.append((self.values, k, ABSENT))
         self.values_changed = True
         return k
+
+    def new_object(self, typ, fields, undo):
+        """A new decoded Model record (a node a mod added): its id."""
+        k = self._id()
+        self.objs[k] = {"i": k, "type": typ, "f": fields}
+        if undo is not None:
+            undo.append((self.objs, k, ABSENT))
+        return k
+
+    @staticmethod
+    def type_flags(types_jsonl):
+        """Type full name -> TypeAttributes (Abstract 0x80, Interface 0x20)."""
+        out = {}
+        with open(types_jsonl, encoding="utf-8") as f:
+            for line in f:
+                t = json.loads(line)
+                out[t["name"]] = t.get("flags") or 0
+        return out
 
     @staticmethod
     def model_type_names(types_jsonl):
@@ -568,7 +603,10 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         kind = op_name(op.get("op", "Set"))
         if kind in NOOP_OPS or op.get("path") is None or op.get("path") == "":
             continue  # nothing happens in the game (TryLocateOp fails / no transform op)
-        node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
+        text = str((ps.get("selector") or {}).get("guid") or "").lower()
+        node = model.by_guid.get(text)
+        if node is None:  # a node an earlier Add of this package recorded with that guid text
+            node = model.mod_nodes.get((package_id(pkg), text))
         where = f"{op.get('path')} on {ps.get('type') or 'node'} {(ps.get('selector') or {}).get('guid')}"
         if kind == "Remove":
             # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
@@ -579,7 +617,14 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         if kind == "Add" and op.get("value") is None:
             continue  # "Missing add value"
         if kind == "Add":
-            failed.append(f"{where}: {add_refusal(op)}")
+            why = add_refusal(op)
+            if why or engine is None or node is None:
+                failed.append(f"{where}: {why or ('no shipped node has that guid' if node is None else 'Adds need the model types')}")
+                continue
+            try:
+                patch_add(engine, pkg, model.objs[node], op, undo, where)
+            except Unsupported as e:
+                failed.append(str(e))
             continue
         if kind not in EXACT_OPS:
             failed.append(f"{where}: {kind} operations aren't supported yet")
@@ -1102,20 +1147,6 @@ def names_list_element(op):
     return bool(last.get("guid")) or last.get("whereIndex") is not None or bool(last.get("whereEquals"))
 
 
-def add_refusal(op):
-    """Why an Add patch op isn't imported (58.0: PackageApplier.TryLocateAdd -> AddAt -> AddToList).
-    The editor records an added class instance as a TypeHint {guid, name, fullName, assembly}
-    (PackageEditingSession.RecordAdd / RecordedValue) and the node's values as later Set ops on
-    its mod_ guid (RecordAddedLeafValues); the game rebuilds it with Activator.CreateInstance of
-    the recorded type (TryInstantiateRecordedType: no members copied), which needs a parameterless
-    constructor that almost no gameplay model has. Not ported."""
-    v = op.get("value")
-    name = (v.get("name") or v.get("fullName")) if isinstance(v, dict) else None
-    what = f"an Add of a {name}" if isinstance(name, str) and name else "an Add"
-    return (f"{what} isn't supported yet (BTD6 builds the node with Activator.CreateInstance of its recorded "
-            "type and fills it from later ops on its mod_ guid)")
-
-
 def _where(ps, op):
     sel = ps.get("selector") or {}
     return f"{op.get('path')} on {ps.get('type') or 'node'} {sel.get('guid')}"
@@ -1199,6 +1230,496 @@ def structural_kinds(pkg):
     return out
 
 
+# ---- adding nodes --------------------------------------------------------------------------------
+#
+# From the 58.0 decompiles (docs/dev/OFFICIAL_MODS.md, "Adding nodes"). A structural Add rule:
+# CascadeStructural -> AddOn -> PackageApplier.TryAddCascadedNode -> TryResolveSlot -> TryAddInSlot:
+# AlreadyAdded, Seeds.MatchIn, TryPlaceRuleNode -> BuildRuleNode (Seeds.TryBuild, else
+# TryInstantiateRecordedType), OpenChildCollections, TryListInsert (TrySetMember +
+# ModelGraph.SyncChildDependants). A patch Add: TryLocateAdd -> AddAt -> AddToList ->
+# TryInstantiateRecordedType, FillEmptyGuid, TryListInsert.
+
+# Every builder of Seeds..cctor (Builders["<id>@1"]: Projectile<T> / Weapon<T> / Emission<T> and the
+# look / knowledge / dart ones).
+SEED_IDS = ("homing", "slow", "freeze", "cash", "knockback", "pushBack", "extraDamage.moab", "extraDamage.ceramic",
+            "extraDamage.fortified", "extraDamage.camo", "extraDamage.lead", "bounce", "wind", "pierceRegen", "reHit",
+            "acidPool", "cleanse", "dot", "cashOnPop", "emission.single", "emission.aimed", "emission.arc",
+            "emission.randomArc", "emission.parallel", "emission.random", "burst", "crit", "spread", "rotateToTarget",
+            "look.part", "look.attackPart", "knowledge.link", "weapon.dart", "attack.dart")
+P = M + "Towers.Projectiles.Behaviors."
+# Model types with a public parameterless constructor (58.0 metadata, 105 of 1,738): Activator.
+# CreateInstance runs it (its field initializers aren't ported). Every other Model has none, so
+# CreateInstance throws and TryInstantiateRecordedType's catch builds
+# FormatterServices.GetUninitializedObject + Model.OnAfterDeserialize instead.
+PARAMLESS = frozenset("""AbsorbTowerBuffsActionModel AddHeatActionModel AnimDamageStateModel BadImmunityModel
+BloonBehaviorTriggerModel BloonDeathEffectModel BloonSpawnEffectModel BloonSpeedUpZoneModel BuffBloonSpeedModel
+BuffBloonsInRadiusActionModel CarryProjectileModel ChangeGrowTypeModel ChilledBehaviorModel ColorModel
+CreateEffectActionModel CreateEffectOnBloonOverTimeModel CreateEffectOnPopModel CreatePropsOnBloonActionModel
+CreateSoundOnActionModel CreateSoundOnBreakArmourModel CreateSoundOnDamageArmourModel CreateSoundOnDamageBloonModel
+CreateSoundOnSpawnBloonModel DamageBloonsInRadiusActionModel DamageOverTimeModel DamageStateModel
+DartTimeBloonBehaviorModel DestroyOnDegradeModel DestroyProjectilesInRadiusActionModel DestroySelfActionModel
+DiamondbackRushBehaviorModel DisableDisplaysOnBloonModel DistributeCashModel DrainLivesActionModel EffectOnPopModel
+EmitOnDestroyModel EmitOnPopModel FireballActionModel FollowCursorModel FreezeImmunityRemovalModel
+FrontierQuestModeModel GalvanizedBehaviorModel GiveCashOnPopModel GiveLifeModel GoldenBloonModel GrowBlockModel
+GrowModel HealBloonActionModel HealOnTowerSellActionModel HealSelfActionModel HealthPercentTriggerModel HexModel
+IgnoreDmgImmunityModel IncreaseWorthTextEffectModel KnockOutOfBoundsModel LychRushBehaviorModel
+LychTombstoneSpawnActionModel MermonkeyTranceModel MinibossImmunityModel MoabBarrageBloonBehaviorModel
+MoveToBossModel MoveWithAirUnitModel MoveWithAnimatorModel MoveWithWindModel MutationImunityDef
+OnDamagedTriggerModel PatsBigSqueezeWindModel PauseTimeTriggerActionModel PerformActionsActionModel
+PhayzeBehaviorModel PhayzeRushBehaviorModel PhayzeTimerActionModel PlayAnimTriggerActionModel PopEffectModel
+ProjectileOverTimeModel PsiBloonBehaviorModel QuickEntryModel RangeReductionZoneModel ReanimateMoabsActionModel
+RedirectBloonSpawnActionModel ReduceLeakDamageModel ReflectProjectilesInRadiusActionModel
+RefreshHeroCooldownsOnRoundEndModel RemoveAllDotActionModel RemoveAllMutatorsActionModel RogueQuestModeModel
+ScrapperBloonBehaviorModel SellTowersInRadiusActionModel SetImmuneActionModel SetInvulnerableActionModel
+SetPositionActionModel SetSpeedPercentActionModel ShowDamageTextModel SlowTowersOnPopModel SpawnBloonsActionModel
+SpawnChildrenModel SpawnDeathAnimModel SpawnTombstoneBloonsActionModel StunTowersInRadiusActionModel
+ThrowBloonsActionModel TombstoneSpawnerModel TriggerVictoryOnBossDefeatModel WaitForSecondsActionModel
+WindlashBehaviorModel WorthReductionModel""".split())
+
+
+def _node(typ, name, fields, derived=(), deps=None):
+    """A node a seed builder constructs: its type (full name), the name given to its Model
+    constructor, its fields (a nested _node for a model reference, ("values", [...]) for a primitive
+    array), the derived fields the constructor also sets that the decoded data doesn't hold, and
+    the models its constructor adds to childDependants (None: the list stays null)."""
+    return {"type": typ, "name": name, "f": fields, "derived": set(derived), "deps": deps}
+
+
+def _homing(name):
+    # Seeds.Homing: new TrackTargetModel(name, 2000, true, false, 360, true, 360, false, false, false);
+    # the constructor also sets turnRatePerFrame = turnRate * (1/60f).
+    return _node(P + "TrackTargetModel", name, {
+        "collisionPass": 0, "distance": 2000.0, "trackNewTargets": True, "constantlyAquireNewTarget": False,
+        "maxSeekAngle": 360.0, "ignoreSeekAngle": True, "turnRate": 360.0, "overrideRotation": False,
+        "useLifetimeAsDistance": False, "expireOnContactTarget": False}, ("turnRatePerFrame",))
+
+
+def _slow(name):
+    # Seeds.Slow: new SlowModel(name, 0.5, 3, "Slow", 2, "", true, false, null, true, false, false, 0, 0,
+    # false, false, false, false); lifespanFrames = (int)(3 * 60), collisionPass = applyAfterDamage ? 1 : -1.
+    return _node(P + "SlowModel", name, {
+        "collisionPass": -1, "overlayType": "", "multiplier": 0.5, "lifespan": 3.0, "mutationId": "Slow", "layers": 2,
+        "isUnique": True, "dontRefreshDuration": False, "effectModel": None, "cascadeMutators": True,
+        "removeMutatorIfNotMatching": False, "countGlueAchievement": False, "chance": 0.0, "glueLevel": 0,
+        "matchLayersWithDamage": False, "dontRemoveOnBloonDegrade": False, "checkFilterBeforeApplying": False},
+        ("lifespanFrames", "mutator"))
+
+
+def _freeze(name):
+    # Seeds.Freeze: new GrowBlockModel(name); new DamageModel(name, 1, -1, true, false, true, 5, 5,
+    # false, false) (as Seeds.FreezeDamage); new FreezeModel(name, 0, 1.5, "Ice:Regular:Freeze", 2,
+    # "Ice", true, grow, damage, 1, false, false, false, true): lifespanFrames = (int)(1.5 * 60),
+    # collisionPass 1, _mutator null, AddChildDependant(damageModel) (not the grow block).
+    grow = _node(M + "Bloons.Behaviors.GrowBlockModel", name, {})
+    dmg = _node(P + "DamageModel", name, {
+        "collisionPass": 0, "damage": 1.0, "maxDamage": -1.0, "distributeToChildren": True,
+        "overrideDistributeBlocker": False, "createPopEffect": True, "immuneBloonProperties": 5,
+        "immuneBloonPropertiesOriginal": 5, "ignoreImmunityDestroy": False, "ignoreDamageMultipliers": False})
+    return _node(P + "FreezeModel", name, {
+        "collisionPass": 1, "overlayType": "Ice", "speed": 0.0, "lifespan": 1.5, "mutationId": "Ice:Regular:Freeze",
+        "layers": 2, "cascadeMutators": True, "growBlockModel": grow, "damageModel": dmg, "percentChanceToFreeze": 1.0,
+        "enablePercentChanceToFreeze": False, "canFreezeMoabs": False, "bossImmunity": False, "applyAfterDamage": True},
+        ("lifespanFrames", "_mutator"), deps=[dmg])
+
+
+def _knockback(name):
+    # Seeds.Knockback: new KnockbackModel(name, 0, 2, 4, 0.5, "Knockback", null): lifespanFrames =
+    # (int)(0.5 * 60), collisionPass -1.
+    return _node(P + "KnockbackModel", name, {
+        "collisionPass": -1, "moabMultiplier": 0.0, "heavyMultiplier": 2.0, "lightMultiplier": 4.0,
+        "lifespan": 0.5, "mutationId": "Knockback"}, ("lifespanFrames", "_mutator"))
+
+
+def _extra_damage(tag, add):
+    # <>c.<.cctor>b__129_0..4 -> Seeds.ExtraDamage(name, tag, add): new DamageModifierForTagModel(name,
+    # tag, 1, add, false, false, false); tags = CommaSeperatedListToStringArray(tag) (one word: [tag]).
+    def build(name):
+        return _node(P + "DamageModifierForTagModel", name, {
+            "collisionPass": 0, "tag": tag, "tags": ("values", [tag]), "damageMultiplier": 1.0, "damageAddative": add,
+            "mustIncludeAllTags": False, "applyOverMaxDamage": False, "ignoreTag": False})
+    return build
+
+
+def _one(typ):
+    """Seeds.One<T>: the node's exact type is T."""
+    return lambda eng, rec: eng._exactly(rec, typ)
+
+
+def _one_for_tag(tag):
+    """Seeds.OneForTag: an exact DamageModifierForTagModel whose tag equals it (ordinal)."""
+    return lambda eng, rec: eng._exactly(rec, P + "DamageModifierForTagModel") and rec["f"].get("tag") == tag
+
+
+# Ported builders: id -> (build(name), matches(engine, record)). All are Projectile<T> builders
+# (build(name), the seed's values unused); the slot the rule names decides where the node goes.
+SEEDS = {
+    "homing": (_homing, _one(P + "TrackTargetModel")),
+    "slow": (_slow, _one(P + "SlowModel")),
+    "freeze": (_freeze, _one(P + "FreezeModel")),
+    "knockback": (_knockback, _one(P + "KnockbackModel")),
+    "extraDamage.moab": (_extra_damage("Moabs", 3.0), _one_for_tag("Moabs")),
+    "extraDamage.ceramic": (_extra_damage("Ceramic", 3.0), _one_for_tag("Ceramic")),
+    "extraDamage.fortified": (_extra_damage("Fortified", 2.0), _one_for_tag("Fortified")),
+    "extraDamage.camo": (_extra_damage("Camo", 2.0), _one_for_tag("Camo")),
+    "extraDamage.lead": (_extra_damage("Lead", 2.0), _one_for_tag("Lead")),
+}
+
+
+def seed_ref(value):
+    """SeedReference.TryRead: a JSON object with a "seed" member (its text: the id; "version" read
+    as an int, else 0; "values" when an object). (id, version, values), or None when there is no
+    seed or its id is empty."""
+    if not isinstance(value, dict) or "seed" not in value:
+        return None
+    v = value["seed"]
+    if v is None:
+        text = ""
+    elif isinstance(v, bool):
+        text = "True" if v else "False"
+    elif isinstance(v, (str, int)):
+        text = str(v)
+    else:
+        raise Unsupported("a seed id that isn't text")
+    if not text:
+        return None
+    ver = _try_int(value["version"]) if value.get("version") is not None else None
+    return text, ver or 0, value.get("values") if isinstance(value.get("values"), dict) else None
+
+
+def _builder(seed):
+    """Seeds.BuilderOf: the builder of '<id>@<version>' (None: "not in this game build"); a builder
+    the game has but the import doesn't port raises Unsupported."""
+    sid, ver, _ = seed
+    if ver != 1 or sid not in SEED_IDS:
+        return None
+    if sid not in SEEDS:
+        raise Unsupported(f"seed '{sid}' isn't ported yet")
+    return SEEDS[sid]
+
+
+def _recorded_names(value):
+    """PackageApplier.ReadTypeNames from a recorded TypeHint object: (fullName, name), or None."""
+    if not isinstance(value, dict) or "seed" in value:
+        return None
+    full, name = value.get("fullName"), value.get("name")
+    full = full if isinstance(full, str) and full else None
+    name = name if isinstance(name, str) and name else None
+    return (full, name) if full or name else None
+
+
+def add_value_reasons(value, rule):
+    """check(): why an Add's value can't be imported (empty: it can, if it resolves on the data)."""
+    if value is None:
+        return []  # "Missing add value" / "the op carries no value": nothing happens
+    try:
+        seed = seed_ref(value)
+        if seed is not None:
+            if not rule:
+                return ["a patch Add of a seed isn't supported (AddToList has no seed builder)"]
+            _builder(seed)
+            return []
+    except Unsupported as e:
+        return [str(e)]
+    if _recorded_names(value) is None:
+        return ["an Add of a value that isn't a seed or a recorded type isn't supported yet"]
+    return []
+
+
+def add_refusal(op):
+    """Why an Add patch op can't be imported, or None."""
+    why = add_value_reasons(op.get("value"), rule=False)
+    return why[0] if why else None
+
+
+def _elem_type(typ):
+    """The element type and container kind of a field type: 'X[]' (array) or List`1<X> (list)."""
+    if not isinstance(typ, str):
+        return None, None
+    if typ.endswith("[]"):
+        return typ[:-2], "array"
+    m = re.fullmatch(r"System\.Collections\.Generic\.List`1<(.+)>", typ)
+    return (m.group(1), "list") if m else (None, None)
+
+
+def _short(full):
+    return full.split(".")[-1].split("/")[-1]
+
+
+def _alias(engine, full):
+    """The decoded type name of a type: its short name, or the full one with underscores when
+    another Model type has the same short name."""
+    short = _short(full)
+    if sum(1 for t in _model_types(engine) if _short(t) == short) == 1:
+        return short
+    return re.sub(r"[./]", "_", full)
+
+
+def _model_types(engine):
+    if getattr(engine, "_model_fulls", None) is None:
+        engine._model_fulls = {t for c in engine.chains.values() if MODEL in c for t in c}
+    return engine._model_fulls
+
+
+def _is_a(engine, full, base):
+    return base in engine.chains.get(_alias(engine, full), ())
+
+
+def resolve_recorded(engine, value, elem):
+    """PackageApplier.ResolveRecordedType: the recorded type (FindRecordedType: the type of that
+    full name, else the one Model type of that short name), assignable to the element type; None."""
+    names = _recorded_names(value)
+    if names is None:
+        return None
+    full, name = names
+    types = _model_types(engine)
+    found = None
+    if full and full.replace("+", "/") in types:
+        found = full.replace("+", "/")
+    elif name:
+        c = [t for t in types if _short(t) == name and (elem is None or _is_a(engine, t, elem))]
+        found = c[0] if len(c) == 1 else None
+    if found is None or (elem is not None and not _is_a(engine, found, elem)):
+        return None
+    return found
+
+
+def _uninitialized(engine, full, where):
+    """TryInstantiateRecordedType: Activator.CreateInstance(type) needs a public parameterless
+    constructor; without one it throws, the catch builds FormatterServices.GetUninitializedObject
+    (every field zero / null) and Model.OnAfterDeserialize sets runtimeTypeIndex and isTower. No
+    member of the recorded value is copied. None: not instantiable (IsModInstantiable)."""
+    if engine.flags.get(full, 0) & 0xA0 or "`" in full:
+        return None  # abstract, interface or a generic definition: null ("could not build a ...")
+    if _short(full) in PARAMLESS:
+        raise Unsupported(f"{where}: adds a {_short(full)}, whose parameterless constructor isn't ported")
+    return {"type": full, "name": None, "f": {}, "derived": set(), "deps": None, "uninit": True}
+
+
+def _layout(engine, typ, where):
+    """A decoded record of the type (its key order, runtimeTypeIndex, isTower) and the values of
+    its '?' keys (serializer flags with no field) across every record of the type."""
+    if typ not in engine._layout:
+        first, odd = None, {}
+        for rec in engine.model.objs.values():
+            if rec.get("type") != typ:
+                continue
+            first = first or rec
+            for k, v in rec["f"].items():
+                if k.startswith("?"):
+                    odd.setdefault(k, set()).add(json.dumps(v))
+        engine._layout[typ] = (first, odd)
+    first, odd = engine._layout[typ]
+    if first is None:
+        raise Unsupported(f"{where}: no decoded {typ} to take its layout from")
+    return first, odd
+
+
+def _zero(v):
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return 0
+    if isinstance(v, float):
+        return 0.0
+    return None
+
+
+def build_records(engine, spec, undo, where, top=True):
+    """New decoded records for a constructed node (and the nodes its fields hold): the decoded
+    layout of a record of its type; the Model constructor's name (TypeName_ + name unless it starts
+    with that; empty stays empty); the fields the constructor sets, the rest zero; childDependants
+    as the constructor left it, and on the added node itself (`top`) OpenChildCollections: every
+    null model-array / List<Model> field becomes an empty one. Returns the new record id."""
+    model, full = engine.model, spec["type"]
+    typ = _alias(engine, full)
+    short = _short(full)
+    if not reads_type(typ, engine.exported):
+        raise Unsupported(f"{where}: adds a {short}, which RustTD6's game data doesn't read "
+                          "(build_game_data.py doesn't export it yet)")
+    first, odd = _layout(engine, typ, where)
+    info = engine.info.get(typ, {})
+    for k in spec["f"]:
+        if k not in first["f"]:
+            raise Unsupported(f"{where}: the decoded {typ} has no '{k}'")
+        # A guessed name is taken when a property named like it (another case) exists: the loader
+        # stored the value through that property, whose setter writes this field (Lifespan,
+        # TurnRate, Multiplier: the decoded values are seconds / degrees / factors, not frames).
+        if not _stored(engine.stored, first, k) and not any(
+                p.lower() == k.lower() and p != k for p in engine.setters.get(typ, ())):
+            raise Unsupported(f"{where}: the decoded data doesn't name '{k}' of a {typ} for sure")
+    for k in spec["derived"]:
+        if k in first["f"]:
+            raise Unsupported(f"{where}: the decoded {typ} holds '{k}', which the constructor derives")
+    out = {}
+    for k, base in first["f"].items():
+        if k in ("runtimeTypeIndex", "isTower"):
+            out[k] = base  # Model ctor / OnAfterDeserialize: from the type's ModelTypeInfo
+        elif k.startswith("?"):
+            if spec.get("uninit") or len(odd.get(k, ())) != 1:
+                raise Unsupported(f"{where}: the decoded {typ} has a serializer value '{k}' the import can't fill")
+            out[k] = json.loads(next(iter(odd[k])))
+        elif k == "_name":
+            name, prefix = spec["name"], short + "_"
+            out[k] = name if not name or name.startswith(prefix) else prefix + name
+        elif k == "childDependants":
+            deps = spec["deps"]
+            out[k] = None if deps is None else {"$ref": model.new_value(
+                {"_container": "list", "len": len(deps), "items": [build_records(engine, d, undo, where, False)
+                                                                   for d in deps]}, undo)}
+        elif k in spec["f"]:
+            v = spec["f"][k]
+            if isinstance(v, dict) and "type" in v:
+                v = {"$ref": v["id"] if "id" in v else build_records(engine, v, undo, where, False)}
+            elif isinstance(v, tuple) and v[0] == "values":
+                v = {"$ref": model.new_value(list(v[1]), undo)}
+            elif isinstance(v, float):
+                v = _f32(v)
+            out[k] = v
+        else:
+            out[k] = _zero(base)
+        if top and out[k] is None:
+            elem, kind = _elem_type(info.get(k, (None, None))[1])
+            if elem in _model_types(engine):  # OpenChildCollections
+                out[k] = {"$ref": model.new_value({"_container": kind, "len": 0, "items": []}, undo)}
+    spec["id"] = model.new_object(typ, out, undo)
+    return spec["id"]
+
+
+def insert_node(engine, owner, field, holder, kind, new_id, undo, where):
+    """PackageApplier.TryListInsert: the elements and the node, OfSameKind, TrySetMember (a property
+    named like the field: refused), then ModelGraph.SyncChildDependants(owner, old, new): the new
+    element goes into the owner's childDependants (Model.AddChildDependant: a null list is opened,
+    a node already there isn't added twice)."""
+    model = engine.model
+    items = list(engine._items(holder) if holder is not None else []) + [new_id]
+    f = owner["f"]
+    if holder is None:  # TryOpenEmptyList: a new empty array / list of the member's type
+        holder = {"_container": kind, "len": 0, "items": []}
+        if undo is not None:
+            undo.append((f, field, f[field]))
+        f[field] = {"$ref": model.new_value(dict(holder), undo)}
+    engine.write_list(owner, field, holder, items, undo, where)
+    if "childDependants" in f:
+        old = _resolve(model, f["childDependants"]) if f["childDependants"] is not None else None
+        have = list(old["items"]) if isinstance(old, dict) else []
+        if new_id not in have:
+            ref = {"$ref": model.new_value({"_container": "list", "len": len(have) + 1, "items": have + [new_id]}, undo)}
+            if undo is not None:
+                undo.append((f, "childDependants", f["childDependants"]))
+            f["childDependants"] = ref
+
+
+def _slot(engine, owner, field, where):
+    """TryAddInSlot's slot: (holder or None, element type, kind), None when the owner has no such
+    member (the entity is skipped); refusals for what isn't ported."""
+    typ = owner.get("type")
+    if field not in owner["f"]:
+        if field in engine.getters.get(typ, ()):
+            raise Unsupported(f"{where}: '{field}' is a property (not supported yet)")
+        return None  # "' is not a member of ..."
+    elem, kind = _elem_type(engine.info.get(typ, {}).get(field, (None, None))[1])
+    if elem is None:
+        raise Unsupported(f"{where}: adds into '{field}', which isn't a list (a single-node slot: TryAddSingleNode "
+                          "isn't supported yet)")
+    if elem not in _model_types(engine):
+        raise Unsupported(f"{where}: adds a value to the list '{field}' (only model nodes are supported yet)")
+    return engine.list_value(owner, field, where), elem, kind
+
+
+def add_rule(engine, pid, rule, op, label, undo):
+    """ModifierApplier.CascadeStructural for an Add rule: on every entity the rule's target matches,
+    AddOn -> TryAddCascadedNode: the slot (the op's segments walked from the entity with the guid
+    index, its path the list), AlreadyAdded (a node this rule already added there for this entity),
+    Seeds.MatchIn (a node the seed already matches: held), else the built node (a seed's builder, or
+    the recorded type uninitialized), which must fit the element type, appended (TryListInsert).
+    A miss (no value, a trail that doesn't resolve, an unknown seed, a type that can't be built or
+    doesn't fit) leaves that entity alone."""
+    target = rule.get("target") or {}
+    if not isinstance(target, dict):
+        raise Unsupported(f"{label}: a rule target isn't an object")
+    kind = kind_named(entity_type_of(rule))
+    value = op.get("value")
+    if kind is None or value is None:
+        return
+    segs = op.get("segments")
+    if segs is not None and not isinstance(segs, list):
+        raise Unsupported(f"{label}: segments aren't a list")
+    index = engine.guid_index() if segs and any(
+        isinstance(s, dict) and isinstance(s.get("guid"), str) and s["guid"] for s in segs) else None
+    seed = seed_ref(value)
+    builder = _builder(seed) if seed is not None else None
+    if seed is not None and builder is None:
+        return  # "Seed '{0}' is not in this game build": nothing is added anywhere
+    model = engine.model
+    for e in engine.match(kind, target, label):
+        owner = engine.navigate(e, segs, index, label) if segs else e
+        if owner is None:
+            continue
+        slot = _slot(engine, owner, op["path"], label)
+        if slot is None:
+            continue
+        holder, elem, ckind = slot
+        items = engine._items(holder) if holder is not None else []
+        key = (pid, str(op.get("id") or ""), model.guid_of.get(e["i"], str(e["i"])))
+        if any(model.added_key.get(x) == key for x in items):
+            continue  # AlreadyAdded
+        if builder is not None:
+            if any(builder[1](engine, r) for r in (engine._rec(x) for x in items) if r is not None):
+                continue  # Seeds.MatchIn: held
+            spec = builder[0]("MOD_" + (pid + "_" if pid else "") + seed[0])  # TryBuild's node name
+        else:
+            full = resolve_recorded(engine, value, None)
+            spec = _uninitialized(engine, full, label) if full else None
+            if spec is None:
+                continue  # "could not build a ... from the recorded type"
+        if not _is_a(engine, spec["type"], elem):
+            continue  # "seed '{0}' builds a {1}, which does not fit a {2} slot"
+        new = build_records(engine, spec, undo, label)
+        insert_node(engine, owner, op["path"], holder, ckind, new, undo, label)
+        if undo is not None:
+            undo.append((model.added_key, new, ABSENT))
+        model.added_key[new] = key
+
+
+def patch_add(engine, pkg, rec, op, undo, where):
+    """PackageApplier.TryLocateAdd -> AddAt -> AddToList for a recorded type: the list (the op's
+    segments walked exactly from the anchor, or its dotted path; a null list opened empty), the
+    recorded type uninitialized (TryInstantiateRecordedType), FillEmptyGuid with the recorded guid
+    text (later ops of the package anchor on it), appended (TryListInsert)."""
+    model = engine.model
+    path = op["path"]
+    segs = op.get("segments")
+    if isinstance(segs, list) and segs:
+        owner, field = engine.navigate(rec, segs, None, where), path
+    else:
+        parts = path.split(".")
+        owner = rec
+        for p in parts[:-1]:
+            owner = _step(model, owner, p)
+        field = parts[-1]
+        if not engine._is_model(owner):
+            owner = None
+    if owner is None:
+        raise Unsupported(f"{where}: its trail doesn't resolve on this game data")
+    slot = _slot(engine, owner, field, where)
+    if slot is None:
+        raise Unsupported(f"{where}: no such field")
+    holder, elem, ckind = slot
+    full = resolve_recorded(engine, op["value"], elem)
+    spec = _uninitialized(engine, full, where) if full else None
+    if spec is None:
+        raise Unsupported(f"{where}: the recorded type doesn't resolve to a {_short(elem)} "
+                          "(AddToList's conversion of the value isn't ported)")
+    new = build_records(engine, spec, undo, where, top=False)  # (a patch Add opens no child collections)
+    insert_node(engine, owner, field, holder, ckind, new, undo, where)
+    text = op["value"].get("guid")
+    if isinstance(text, str) and text:
+        k = (package_id(pkg), text.lower())
+        if undo is not None:
+            undo.append((model.mod_nodes, k, model.mod_nodes.get(k, ABSENT)))
+        model.mod_nodes[k] = new
+
+
 def apply_structural(pkg, engine, undo):
     """ApplyInOrder (1): the Structural pass, when the package has a structural rule: the passes
     Add, Retype, Remove (PassesOf), each over the bundles in order (a disabled bundle runs
@@ -1225,9 +1746,12 @@ def apply_structural(pkg, engine, undo):
                     if op_name(op.get("op", "Set")) != kind:
                         continue
                     label = f"modifier bundle '{bundle.get('name') or n}', rule '{rule.get('label') or i}'"
-                    if kind != "Remove":
-                        raise Unsupported(f"{label}: structural {kind} rules aren't supported yet")
-                    engine.remove_rule(rule, op, label, undo)
+                    if kind == "Retype":
+                        raise Unsupported(f"{label}: structural Retype rules aren't supported yet")
+                    if kind == "Add":
+                        add_rule(engine, package_id(pkg), rule, op, label, undo)
+                    else:
+                        engine.remove_rule(rule, op, label, undo)
     except Unsupported as e:
         return [str(e)]
     return []
@@ -1242,6 +1766,8 @@ class RuleEngine:
         self.getters, self.stored = getters or {}, stored
         self._ents, self._index, self._roots = {}, None, {}
         self.exported = None  # what build_game_data.py reads (exported_types(); None: from its source)
+        self.flags = {}  # type full name -> TypeAttributes (abstract / interface types can't be instantiated)
+        self._layout = {}  # decoded type -> (a record of it, its '?' keys' values)
 
     # -- entities ----------------------------------------------------------------------------------
     def _array(self, rec, field):
@@ -1921,10 +2447,15 @@ def rule_reasons(pkg):
             if kind == "Remove":
                 if r.get("replaces"):
                     why.append("structural Remove rules that replace types (TryRemoveCascadedTypes) aren't supported yet")
-                elif isinstance(op.get("value"), dict) and "id" in op["value"]:
+                elif seed_ref(op.get("value")) is not None:
                     why.append("structural Remove rules that remove a seed's nodes (TryRemoveSeedMatches) aren't supported yet")
-            elif kind in ("Add", "Retype"):
-                why.append(f"structural modifier rules ({kind}) aren't supported yet")
+            elif kind == "Add":
+                if r.get("replaces"):
+                    why.append("structural Add rules that replace types (ReplaceBlocker) aren't supported yet")
+                else:
+                    why += add_value_reasons(op.get("value"), rule=True)
+            elif kind == "Retype":
+                why.append("structural modifier rules (Retype) aren't supported yet")
             elif kind == "Logic":
                 why.append("logic modifier rules aren't supported yet")
     return sorted(set(why))
@@ -2090,11 +2621,13 @@ def patch_skips(pkgs, model, engine, setters):
     return out
 
 
-def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=None, info=None, stored=None, getters=None):
+def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=None, info=None, stored=None, getters=None,
+                   flags=None):
     """PackageApply.RunPhase on the GameModel: the conflict resolution (2+ packages), then each
     package's ApplyInOrder: its patches (minus skipped ops), then its Values pass (minus turned-off
     rules) leaving alone the fields its own patches set on entities. Returns failures."""
     engine = RuleEngine(model, chains or {}, info or {}, setters, getters, stored)
+    engine.flags = flags or {}
     off, skips = set(), set()
     if len(pkgs) >= 2:
         try:
@@ -2295,7 +2828,31 @@ def manifest_for(pkg, sets):
     note = "Made with BTD6's Mod Editor; imported by RustTD6."
     return {"api_version": 1, "id": slug(m.get("id") or name), "name": name,
             "version": (str(m.get("version") or "1"))[:32], "description": (desc + "\n\n" + note if desc else note)[:1024],
-            "author": "BTD6 Mod Editor", "content": [{"op": "set", "path": p, "value": v} for p, v in sets]}
+            "author": "BTD6 Mod Editor", "content": content_edits(sets)}
+
+
+def content_edits(sets):
+    """The `set` edits, a large replaced object or list written as a `copy` of an earlier one of the
+    same shape plus the `set`s that differ, when that is shorter (an added node changes the keys of
+    every upgrade's copy of a projectile: each one is otherwise written whole)."""
+    out, seen = [], []
+    for p, v in sets:
+        whole = json.dumps(v)
+        if isinstance(v, (dict, list)) and len(whole) > 200:
+            best = None
+            for sp, sv in seen[-64:]:
+                if type(sv) is type(v) and (sv.keys() == v.keys() if isinstance(v, dict) else len(sv) == len(v)):
+                    d = diff(sv, v, p)
+                    size = sum(len(json.dumps(x)) + 40 for x in d)
+                    if best is None or size < best[0]:
+                        best = (size, sp, d)
+            seen.append((p, v))
+            if best is not None and best[0] + 80 < len(whole):
+                out.append({"op": "copy", "from": best[1], "path": p})
+                out += [{"op": "set", "path": dp, "value": dv} for dp, dv in best[2]]
+                continue
+        out.append({"op": "set", "path": p, "value": v})
+    return out
 
 
 def build_json(root, decoded, name):
@@ -2369,6 +2926,7 @@ class Importer:
             names, self.fields, chains = Model.model_type_names(os.path.join(dumps, "types.jsonl"))
             self.chains = chains
             self.field_info = Model.field_info(os.path.join(dumps, "types.jsonl"))
+            self.flags = Model.type_flags(os.path.join(dumps, "types.jsonl"))
             wanted = {t for c in chains.values() for t in c}
             by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), wanted)
             self.setters = {a: {p for t in c for p in by_type.get(t, ())} for a, c in chains.items()}
@@ -2420,7 +2978,7 @@ class Importer:
         undo = []
         try:
             failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
-                                    self.stored, self.getters)
+                                    self.stored, self.getters, self.flags)
             if failed:
                 return None, failed
             modded = self.compile(model)

@@ -180,6 +180,8 @@ jobs:
           # The same program under the name players download: run it and it installs itself.
           cp target/release/rrbtd6-launcher.exe dist/RustTD6Setup.exe
           cp installer_out/RRBTD6Installer.dll dist/RRBTD6Installer.dll
+          # The UI reference list setup checks against: rescanned from this commit's renderer.
+          python -I tools/ui_refs_check.py --scan
           python -I tools/package_tools.py dist/rrbtd6-tools.zip
           python -I tools/extract_all.py --asset-revision > dist/assets_revision.txt
 

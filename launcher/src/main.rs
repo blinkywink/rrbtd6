@@ -439,6 +439,18 @@ fn standalone_install(dir: &Path) -> Result<bool> {
     if installed || std::env::args().any(|a| a == "--from-installer" || a == "--here") || dir == target {
         return Ok(false);
     }
+    // A first install asks where to go (the recommended per-user folder, or the player's own).
+    if !target.join(LAUNCHER).is_file() && !unattended() {
+        let text = format!("RustTD6 will be installed to:\n{}\n\nYou can move the RustTD6 folder somewhere else later (close RustTD6 first; the shortcuts then need making again).", target.display());
+        match ui::ask("Install RustTD6", &text, &["Install here", "Choose another folder", "Cancel"]) {
+            0 => {}
+            1 => match system::pick_folder("Choose where to install RustTD6 (a RustTD6 folder is made inside it)") {
+                Some(p) => target = p.join("RustTD6"),
+                None => std::process::exit(0),
+            },
+            _ => std::process::exit(0),
+        }
+    }
     while let Some(problem) = folder_problem(&target) {
         let text = format!("RustTD6 can't install to {}.\n\n{problem}\n\nChoose another folder? A short path like C:\\Games works well.", target.display());
         if system::ask("RustTD6 Setup", &text, true) != 6 {

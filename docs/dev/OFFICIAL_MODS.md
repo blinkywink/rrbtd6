@@ -35,7 +35,7 @@ TargetSelector { guid, key, equals, isSingleton, whereIndex?, dupIndex?, member 
 PatchOperation { op, id, path, value, valueType, segments: [SelectorStep], parentAddOpId }
 SelectorStep   { member, guid, whereKey, whereEquals, whereIndex?, dupCount?, dupIndex? }
 ModifierTarget { entityType, filterMode ("any"...), filters{}, exclude{} }
-SeedReference  { id, version, values{} }   ids: homing, slow, freeze, cash, knockback, pushBack,
+SeedReference  { seed, version, values{} }   (JSON members; SeedReference.TryRead) ids: homing, slow, freeze, cash, knockback, pushBack,
                extraDamage.{moab,ceramic,fortified,camo,lead}, bounce, wind, pierceRegen, reHit,
                acidPool, cleanse, dot, cashOnPop, emission.{single,aimed,arc,randomArc,parallel,random},
                burst, crit, spread, rotateToTarget, look.part, look.attackPart, knowledge.link,
@@ -119,8 +119,10 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    pass** on GameModel-rooted bundles (Set / Inc / Mul, any entity kind and filter, written to a
    field of the matched entity or, through `segments`, of a node inside it: weapons, projectiles,
    behaviours; sections below), **removed list elements** (patch Removes and structural Remove
-   rules, section "Removing list elements"), and **several mods at once** in the Mod Manager's
-   order with the game's conflict skips (section "Several BTD6 mods at once").
+   rules, section "Removing list elements"), **added nodes** (structural Add rules with the ported
+   seeds or a recorded type, patch Adds of a recorded type and their follow-up ops: section
+   "Adding nodes"), and **several mods at once** in the Mod Manager's order with the game's
+   conflict skips (section "Several BTD6 mods at once").
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
    integer half-to-even / bool, NaN and infinity -> 0) and the game's derived-field refresh
    (section "Derived fields"). Fields the decoded data names only by a guess are refused (section
@@ -256,8 +258,8 @@ reassignment, emission refresh, RadiusSquared), and other kinds' last raw value 
 Values pass, on GameModel-rooted bundles, for rules whose primary op is Set / Inc / Mul (or another
 fold-neutral kind) writing a number or true/false field of the matched entity or of the node its
 `segments` reach, after the package's patches. Remove rules of the Structural pass are ported too
-(section "Removing list elements"). Refused (with the reason in the report): Add / Retype rules
-(section "Adding nodes"), Logic rules, bundles rooted elsewhere, guids a mod made
+(section "Removing list elements"), and Add rules (section "Adding nodes"). Refused (with the
+reason in the report): Retype rules and what "Adding nodes" lists, Logic rules, bundles rooted elsewhere, guids a mod made
 (`mod_...`), fields whose property setter isn't ported (below), fields that are neither numbers nor
 bools, fields the decoded data only guessed the name of, segment steps that select a list element by
 identity / position (only reached when a step has no matching guid and kept those selectors), and a
@@ -420,8 +422,8 @@ every bundle (a disabled bundle runs nothing), each bundle's rules in `InApplyOr
 op is of the pass's kind (`<PassSteps>d__14`), through `CollectRule` -> `CascadeStructural`:
 `MatchEntities` (the Values pass's filters), and for each entity `PassScope.MayChange` lets (no
 scope sets on a plain apply) `RemoveOn`: a rule with `replaces` goes to `TryRemoveCascadedTypes`,
-a value that is a seed reference `Seeds.CanMatch` accepts to `TryRemoveSeedMatches` (the import
-refuses both), else `TryRemoveCascadedNode(entity, op, removed, guid index, scope)` (the index
+a value that is a seed reference (`{"seed": ...}`) `Seeds.CanMatch` accepts to
+`TryRemoveSeedMatches` (the import refuses both), else `TryRemoveCascadedNode(entity, op, removed, guid index, scope)` (the index
 when a step names a guid, `NeedsGuidIndex`): `NamesListElement` (else "the trail names no list
 element"), `TryResolveOpSlot` (the segments but the last walked from the entity with the index,
 as in the Values pass: an upgrade's own copy answers through `SharesRoot`), the last member's
@@ -449,61 +451,121 @@ the second -> no attacks (the repeat takes nothing); a TargetFirstPrioCamoModel 
 targeting modes lose First); a MonkeySub projectile's TravelStraitModel beside a distance-homing
 TrackTargetModel -> blocked, no change.
 
-## Adding nodes (from the 58.0 decompiles; not imported yet)
+## Adding nodes (from the 58.0 decompiles)
 
-**Patch Add** (`TryLocateOp` kind 1 -> `TryLocateAdd`): no value: "Missing add value"; no
-segments: `TryResolveList` on the dotted path; else the whole trail walked
-(`TryNavigateBySegments`) and the op's `path` read on the node it ends on: a list (`OpSite` kind
-3), or null (kind 4: `AddAt` opens an empty array / `List` of the member's type,
-`TryOpenEmptyList`), else "is already set and is not a collection". `AddAt` -> `AddToList(list,
-element type, op, owner, field, scope)`: `TryInstantiateRecordedType(value, element type)` =
-`Activator.CreateInstance` of `ResolveRecordedType` (a `System.Type`, or `ReadTypeNames` from a
-`TypeHint` / JObject / dictionary (`fullName`, `name`, `assembly`) / type string, cached by
-`FindRecordedType`: `Type.GetType(fullName[, assembly])`, else the one loaded type of that full
-name, else of that short name, narrowed to the element type), when it is assignable to the
-element type and `ModPolicy.IsModInstantiable` (not abstract / interface / generic definition, a
-Model), with **no members copied**; then `FillEmptyGuid` (the recorded guid text through the
-package's `ModGuidScope`) and `TryListInsert` (`ElementsOf` + the node, `OfSameKind`,
-`TrySetMember`: appended). With no recorded type, a value the element type can't hold becomes
-`CreateInstance(element type)` + `CopyRecordedMembers` (every JSON property but the blocked guid
-fields, through `TrySetMember`); other values go through `ConvertValue`. The editor records an
-added class instance exactly that way (`PackageEditingSession.RecordAdd` -> `RecordedValue` /
-`BuildTypeHint`: `TypeHint { guid (its mod_ text), name, fullName, assembly }`) and its values as
-further ops on the new node's `mod_` guid (`RecordAddedLeafValues`, `parentAddOpId`).
-`Activator.CreateInstance` needs a parameterless constructor: 439 types in `Assets.Scripts.Models`
-have one, almost no gameplay model among them (FilterInvisibleModel, AttackModel, DamageModel,
-SlowModel, TrackTargetModel... have only their full constructors), so for those the game throws
-(what the caller does then isn't read yet). The import refuses every Add with a value: it would
-need each type's parameterless-constructor defaults, the `ModGuidScope` naming of `mod_` guids
-for the follow-up ops, and new decoded records (ids, `runtimeTypeIndex`, every serialized field).
+**Structural Add rules** (`ApplyInOrder` (1), the Add pass first: `CascadeStructural` -> `AddOn`).
+A rule with `replaces` runs `ReplaceBlocker` first (refused by the import). Per matched entity
+(`MatchEntities`, `PassScope.MayChange`) the added node's guid is `ModGuidScope.CascadeNode(scope,
+op.id, entity)` (a mod guid; its link another mod guid, so it never shares a root with a shipped
+node). `TryAddCascadedNode`: no value -> "the op carries no value" (a miss); `TryResolveSlot`: no
+segments -> the entity and the op's path; else `TryNavigateBySegments` (exact = false, the guid
+index when a step names a guid, as in the Values pass) to the slot's owner, the op's path the
+member. `TryAddInSlot` (`<>c__DisplayClass56_0`): the member's value as an IList; a null member of a
+Model type goes to `TryAddSingleNode` (replaces the node: refused); a null list is opened empty
+(`TryOpenEmptyList`: `Array.CreateInstance` / a new list). Then:
+1. `AlreadyAdded(list, cascade guid, ...)`: an element with that guid (this rule's node for this
+   entity) -> done.
+2. `SeedReference.TryRead(value)`: a JSON object with a `"seed"` member (its text the id;
+   `"version"` through `TryReadInt`, else 0; `"values"` when an object; an empty id: no seed);
+   `Seeds.MatchIn(seed, list)`: the first Model element the seed's matcher accepts -> held, nothing
+   added.
+3. For a list of Model elements, `TryPlaceRuleNode` -> `BuildRuleNode`: a seed ->
+   `Seeds.TryBuild(seed, name = ModGuidScope's package id)`: `BuilderOf` = `Builders["<id>@<version>"]`
+   (missing: "Seed '{0}' is not in this game build", a miss everywhere), the node named `"MOD_" +
+   package id + "_" + id` (`"MOD_" + id` without a package id); no seed -> `TryInstantiateRecordedType`
+   (below). The node must be an instance of the element type ("seed '{0}' builds a {1}, which does
+   not fit a {2} slot"). Then `NodeGuids.SetGuid` / `SetLink` / `IdentifyChildren` (guids only),
+   `OpenChildCollections(node)`: every null field of the new node (`GetFields(Instance | Public |
+   NonPublic)`) whose type is a Model array or `List<Model>` becomes an empty one (only the added
+   node, not the nodes it holds), and the insert (`<TryAddInSlot>b__0` -> `TryListInsert`: the elements
+   + the node, `OfSameKind`, `TrySetMember` -> `FieldInfo.SetValue` + `ModelGraph.SyncChildDependants
+   (owner, old, new)`: each model of the new list not in the old one -> `owner.AddChildDependant`
+   (opens a null list, skips one already there)). A list of values goes to `AddToList` instead
+   (refused).
 
-**Structural Add rules** (`CascadeStructural` -> `AddOn`): with `replaces`, `ReplaceBlocker`
-first; per entity the added node's guid comes from `ModGuidScope.CascadeNode(scope, op, entity)`
-(from the op and the entity's guid, cached; text `mod_<op>-<guid>`), the cascade one when
-`RulePass.Reaches` (the rule entity type's `ICascadeLineage`); `TryAddCascadedNode` ->
-`TryResolveSlot` (the trail to the slot's owner) -> `TryAddInSlot`: in a list, `AlreadyAdded` (a
-node with that guid or an equal recorded one: done) and `Seeds.MatchIn` (a node the seed already
-matches: held, not added), else `TryPlaceRuleNode` -> `BuildRuleNode`: a seed reference `{id,
-version, values}` -> `Seeds.TryBuild` (`BuilderOf(id)`, "Seed '{0}' is not in this game build";
-the node named `MOD_<name>_<id>` or `MOD_<id>`; it must fit the slot: "seed '{0}' builds a {1},
-which does not fit a {2} slot"), else `TryInstantiateRecordedType` as above; `NodeChanges.Added`;
-a single-node slot goes to `TryAddSingleNode`; then `RecordHeld`, and with `replaces` `RemoveOn`
-of the replaced types. A seed builder is a constructor call with constants (`Seeds.Homing(name)` =
-`new TrackTargetModel(name, ...)`, `Seeds.Slow` = `new SlowModel(name, ..., "Slow", ...)`). Their
-output types (`Seeds.*` decompiles): AcidPoolModel; SingleEmmisionTowardsTarget / Arc / Random /
-RandomArc / Parallel / Single emissions (EmissionModel); WindModel; RetargetOnContactModel;
-BurstWeaponBehaviorModel; CashModel; GiveCashOnPopModel; RemoveBloonModifiersModel;
-CritMultiplierModel + DisplayModel; DamageOverTimeModel; the dart attack / weapon (AttackModel,
-AttackFilterModel, FilterInvisibleModel, RotateToTargetModel, the four Target*PrioCamoModels,
-WeaponModel, ProjectileModel, DamageModel, TravelStraitModel, ProjectileFilterModel, DisplayModel,
-SingleEmissionModel); DamageModifierForTagModel; FreezeModel (+ DamageModel, GrowBlockModel);
-AddBehaviorToBloonModel; ClearHitBloonsModel; TrackTargetModel; KnockbackModel; ApplyModModel
-(knowledge links); FilterInvisibleModel (no camo); RefreshPierceModel; PushBackModel;
-RandomAngleOffsetModel; RotateToTargetModel; SlowModel. **Structural Retype rules** (`RetypeOn`
--> `TryRetypeCascadedNode`, `NodeNeeds.RetypeBlocker`, `RuleSkipReasons.AddRetyped`) build the new
-type the same way. Not imported: each seed needs its builder's constants (float literals in the
-binary), its model constructor (which argument fills which field, derived fields), the added
-record's every serialized field, and the cascade naming above.
+**Seeds** (`Seeds..cctor`, all version 1): homing, slow, freeze, cash, knockback, pushBack,
+extraDamage.{moab, ceramic, fortified, camo, lead}, bounce, wind, pierceRegen, reHit, acidPool,
+cleanse, dot, cashOnPop (`Projectile<T>`: slot ProjectileModel.behaviors, `build(name)` with the
+seed's values unused), emission.{single, aimed, arc, randomArc, parallel, random} (`Emission<T>`),
+burst, crit, spread (`Weapon<T>`), rotateToTarget, look.part, look.attackPart, knowledge.link,
+weapon.dart, attack.dart. Matchers: `One<T>` = the node's exact type is T; `OneForTag(tag)` = an
+exact DamageModifierForTagModel whose `tag` equals it (ordinal); `OneGiven<T>` (dot, cashOnPop) = an
+exact AddBehaviorToBloonModel whose behaviors hold a T. Every constructor runs `Model(name)`:
+runtimeTypeIndex and isTower from the type's ModelTypeInfo, `_name` = TypeName + "_" + name unless
+the name already starts with that (an empty name stays empty), `childDependants` null. Ported
+(arguments read from the disassembly of each builder, field stores from each constructor's
+disassembly, float constants from .rdata):
+- homing: `TrackTargetModel(name, distance 2000, trackNewTargets true, constantlyAquireNewTarget
+  false, maxSeekAngle 360, ignoreSeekAngle true, turnRate 360, overrideRotation false,
+  useLifetimeAsDistance false, expireOnContactTarget false)`, turnRatePerFrame = turnRate / 60,
+  collisionPass 0.
+- slow: `SlowModel(name, multiplier 0.5, lifespan 3, "Slow", layers 2, overlayType "", isUnique true,
+  dontRefreshDuration false, effectModel null, cascadeMutators true, removeMutatorIfNotMatching
+  false, countGlueAchievement false, chance 0, glueLevel 0, matchLayersWithDamage false,
+  dontRemoveOnBloonDegrade false, checkFilterBeforeApplying false, applyAfterDamage false)`,
+  lifespanFrames (int)(lifespan * 60), collisionPass = applyAfterDamage ? 1 : -1.
+- freeze: `GrowBlockModel(name)`; `DamageModel(name, 1, maxDamage -1, distributeToChildren true,
+  false, createPopEffect true, immune 5, 5, false, false)`; `FreezeModel(name, speed 0, lifespan 1.5,
+  "Ice:Regular:Freeze", layers 2, "Ice", cascadeMutators true, grow, damage, percentChanceToFreeze 1,
+  false, false, false, applyAfterDamage true)`: collisionPass 1, lifespanFrames, `_mutator` null,
+  `AddChildDependant(damageModel)` (the grow block isn't added).
+- knockback: `KnockbackModel(name, moab 0, heavy 2, light 4, lifespan 0.5, "Knockback", null)`,
+  collisionPass -1.
+- extraDamage.*: `Seeds.ExtraDamage(name, tag, add)` = `DamageModifierForTagModel(name, tag, 1, add,
+  false, false, false)`, tags = `CommaSeperatedListToStringArray(tag)`: Moabs 3, Ceramic 3,
+  Fortified 2, Camo 2, Lead 2.
+
+**TryInstantiateRecordedType** (a rule's or a patch's recorded type): `ResolveRecordedType` (the
+TypeHint's `fullName` / `name` / `assembly`; assignable to the element type), `IsModInstantiable`
+(not abstract / interface / generic definition, a Model; else null: "could not build a ... from the
+recorded type", a miss), then, inside try/catch (C++ EH tables of the function: two catch-all
+blocks, `catch (object)`): `Activator.CreateInstance(type)`; when that throws (no public
+parameterless constructor: all but 105 of the 1,738 Model types in 58.0), the catch returns
+`WithTypeInfo(FormatterServices.GetUninitializedObject(type))` (`Model.OnAfterDeserialize`:
+runtimeTypeIndex and isTower only), and when that throws too, null. No member of the recorded value
+is copied. So the game adds a node whose every field is zero / null (`_name` null), and the editor's
+follow-up ops (`RecordAddedLeafValues`, anchored on the node's recorded `mod_` guid text) fill it.
+
+**Patch Add** (`TryLocateOp` kind 1 -> `TryLocateAdd`): no value: "Missing add value"; no segments:
+`TryResolveList` on the dotted path; else the trail walked exactly and the op's path read on the
+node it ends on: a list, or null (opened empty), else "is already set and is not a collection".
+`AddAt` -> `AddToList(list, element type, op, owner, field, scope)`: the guid is the recorded text
+through `ModGuidScope.GuidOf`; `TryInstantiateRecordedType`; a node -> `FillEmptyGuid` +
+`TryListInsert` (no `OpenChildCollections`). With no recorded type the value is converted
+(`ConvertValue`; not ported). A seed in a patch Add isn't a recorded type (no seed builder there).
+
+**The import** (`add_rule`, `patch_add`, `build_records`, `insert_node`, `SEEDS`): exactly the above.
+A new node is a new decoded record (`Model.new_object`): the key order, runtimeTypeIndex and isTower
+of a decoded record of its type, the constructor's fields (float32), the rest zero by the decoded
+value's kind, `'?'` serializer keys from the type's records when they all agree (refused for an
+uninitialized node), derived fields the decoded data doesn't hold (frames, mutators) left out,
+child nodes their own records; a guessed field name is taken when a property named like it exists
+(the loader stored the value through it: Lifespan, TurnRate, Multiplier). The list and the owner's
+childDependants are new value records. AlreadyAdded is kept per (package, op id, entity); a patch
+Add's node answers later ops of the same package whose selector guid is its recorded text.
+Refused: seeds not ported yet (cash, pushBack, bounce, wind, pierceRegen, reHit, acidPool, cleanse,
+dot, cashOnPop, the emission / weapon / look / knowledge / dart seeds), rules with `replaces`,
+single-node slots (`TryAddSingleNode`), lists of values, types with a public parameterless
+constructor (`PARAMLESS`: their field initializers), types build_game_data.py doesn't read
+(`exported_types()`), a patch Add of a seed or of a value with no recorded type. A seed id or
+version the game doesn't have, a missing value, a trail that misses, a type that can't be built or
+doesn't fit: nothing is added there, as in the game.
+
+Checked on the 58.0 decode (editor-style rules authored on the base tower, segments with its
+attack / weapon / projectile guids): "add homing to Dart Monkey darts" on all upgrades -> a seek on
+every Dart Monkey projectile copy the walk reaches (65 towers, paragon included; 195 edits, 41 KB
+with `copy` compaction); freeze on the base Tack Shooter -> its projectile's freeze effect
+(Ice:Regular:Freeze, 1.5 s, 2 layers, after damage, immune 5); slow + knockback + extra MOAB damage
+on the base Dart Monkey -> its slow effect, knockback and the Moabs tag modifier; extra ceramic
+damage on all Dart Monkeys -> a Ceramic +3 tag modifier everywhere the projectile had none; version 2
+of a seed -> nothing changes; a recorded GrowModel (parameterless constructor) -> refused.
+
+**Compact output.** An added node changes the key set of each projectile copy it lands in, so the
+diff replaces each copy whole; `content_edits` writes such a replacement as a `copy` of an earlier
+replaced value of the same shape plus the `set`s that differ, when shorter.
+
+**Structural Retype rules** (`RetypeOn` -> `TryRetypeCascadedNode`, `NodeNeeds.RetypeBlocker`,
+`RuleSkipReasons.AddRetyped`) build the new type the same way; not imported yet.
 
 ## Several BTD6 mods at once (from the 58.0 decompiles)
 
@@ -565,30 +627,23 @@ reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 
 
 ## Not done yet (in order of value)
 
-1. **Adding and retyping nodes** (section "Adding nodes": decompiled, not imported; such packages
-   are left out with "an Add ... isn't supported yet" / "structural modifier rules (Add|Retype)"):
-   - Patch Add: the TypeHint path ends in `Activator.CreateInstance` with no members; to port, the
-     parameterless-constructor defaults of the types that have one (and what the caller does when
-     `CreateInstance` throws for the others), the `ModGuidScope` text -> guid mapping the follow-up
-     ops on `mod_` guids use, and building decoded records (id, `runtimeTypeIndex`, every field).
-   - Seeds and structural Add rules: per seed its builder's constants (float literals in .rdata)
-     and model constructor (argument -> field, derived fields); `AlreadyAdded`, `Seeds.MatchIn` /
-     `Matches`, `TryPlaceRuleNode` (+ its `<TryAddInSlot>b__0` predicate), `TryAddSingleNode`,
-     `ReplaceBlocker`, `RecordHeld`, `ModGuidScope.CascadeNode` / `NameRecipe` naming. First ones
-     worth porting (types build_game_data.py already reads): homing (TrackTargetModel), slow
-     (SlowModel), freeze (FreezeModel + DamageModel + GrowBlockModel), knockback, pushBack, cash,
-     cashOnPop, bounce (RetargetOnContactModel), pierceRegen (RefreshPierceModel), reHit
-     (ClearHitBloonsModel), acidPool, cleanse (RemoveBloonModifiersModel), dot, burst, crit
-     (CritMultiplierModel), extraDamage.* (DamageModifierForTagModel), wind (WindModel), spread
-     (RandomAngleOffsetModel), rotateToTarget.
+1. **More of adding and retyping nodes** (section "Adding nodes"):
+   - The other seeds, each a constructor call to read the same way (arguments from the builder's
+     disassembly, stores from the constructor's): pushBack, cash (CashModel), bounce
+     (RetargetOnContactModel; its decoded `delayFrames` key is a guessed name to check first),
+     pierceRegen, reHit, acidPool, cleanse, dot / cashOnPop (AddBehaviorToBloonModel holding the
+     DamageOverTimeModel / GiveCashOnPopModel, `OneGiven` matcher), burst / crit / spread
+     (`Weapon<T>`), the emission seeds (`Emission<T>`, read the seed's values and the current
+     emission; single-node slot `WeaponModel.emission` via `TryAddSingleNode`), crit / dot / look
+     seeds read display references from `GameData.editorData` (not in the decoded model).
+   - `TryAddSingleNode` (single-node slots), `ReplaceBlocker` + `replaces`, lists of values
+     (`AddToList`'s `ConvertValue`), the field initializers of the 105 types with a public
+     parameterless constructor, string values in a patch Add's follow-up ops.
    - Structural Retype rules (`TryRetypeCascadedNode`, `RetypeBlocker`) and Remove rules with
      `replaces` (`TryRemoveCascadedTypes`, `<>c__DisplayClass59_0.<TryRemoveCascadedTypes>b__0`) or
      seed matches (`TryRemoveSeedMatches`, `Seeds.CanMatch`).
    - Types the seeds / dart presets add that build_game_data.py doesn't read yet (another session
-     owns it; until it does, such an add must stay refused): ApplyModModel (the knowledge.link
-     seeds), and EmissionModel (named by the emission seeds, maybe only as a type check).
-     TargetFirst / Last / Close / StrongPrioCamoModel, WeaponModel and SingleEmissionModel are read
-     through prefixes / fields (`exported_types`).
+     owns it; until it does, such an add stays refused): ApplyModModel (the knowledge.link seeds).
 2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
    `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
    select by identity / position (rules and patches), Set of a whole list element.
@@ -608,9 +663,8 @@ reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 
 - Two installed packages with one id (a draft and its published copy): which one ModRegistry holds
   isn't known; the combined import takes the first source read.
 - Share codes / the online browser need an NK session: out of scope unless a public endpoint exists.
-- What the apply does when an Add's `Activator.CreateInstance` throws (the recorded type has no
-  parameterless constructor: most gameplay models): the catch site above `ApplySetGeneric` isn't
-  read yet. And whether the editor offers a patch-level Add for such types at all, or only seeds
-  through structural rules.
+- Whether the editor offers a patch-level Add of gameplay types at all, or only seeds through
+  structural rules. (What the game does with one is settled: `TryInstantiateRecordedType` catches
+  `Activator.CreateInstance`'s exception itself and builds the node uninitialized.)
 - `PassScope` (the allowed / excluded node-guid sets `MayChange` checks): taken as empty on a plain
   apply; who fills them (an editor preview, the Mod Manager) isn't read yet.
