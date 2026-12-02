@@ -1,6 +1,8 @@
 //! Private client-to-client rooms over encrypted QUIC, with automatic NAT traversal/relay.
 //! Network work starts explicitly, off the renderer thread. No official account credentials.
 mod transport;
+pub mod identity;
+pub use identity::Build;
 pub mod mods;
 pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
@@ -11,7 +13,9 @@ pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
 /// 24: lobby profiles carry Monkey Knowledge (a match runs with every player's).
-pub const VERSION:u32=24;
+/// 25: join requests carry the player's versions (Build) and the identity is hashed from the
+/// simulation data canonically (identity.rs), so a refusal can say what differs.
+pub const VERSION:u32=25;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -188,10 +192,41 @@ pub const RECONNECT_ATTEMPTS:u32=20;
 pub(crate) const REJOIN_BATCH:usize=100;
 /// The game's YouWereRemoved: the slot can't be rejoined (left, removed, or the match is over).
 pub(crate) const YOU_WERE_REMOVED:&str="Your co-op position was closed in your last game, unable to rejoin.";
+/// Join refusals, as the joining player reads them.
+pub(crate) const WRONG_CODE:&str="That room code or invite is wrong, or the room has closed. Ask the host for a new code.";
+pub(crate) const ROOM_FULL:&str="This room is full.";
+pub(crate) const IN_PROGRESS:&str="This room's match has already started, so it can't be joined now.";
+/// A join request from another co-op protocol version (`guest`: its versions, if it sent them).
+pub(crate) fn protocol_mismatch(host:&Build,version:u32,guest:Option<&Build>)->String{
+    if let Some(g)=guest.filter(|g|g.app!=host.app&&!g.app.is_empty()){return identity::mismatch(host,Some(g));}
+    let app=if host.app.is_empty(){String::new()}else{format!(" (RustTD6 {})",host.app)};
+    if version<VERSION{format!("Your RustTD6 is older than the host's{app}. Both players need the same version: {}.",identity::UPDATE_HINT)}
+    else{format!("Your RustTD6 is newer than the host's{app}. Both players need the same version: {}",identity::HOST_UPDATE)}
+}
+/// Why a host refuses a join request before the room's own rules (full, under way); None: it may
+/// come in. `token_ok`/`identity_ok`: the invite's secret and the identity match this host's.
+pub(crate) fn join_refusal(version:u32,token_ok:bool,identity_ok:bool,host:&Build,guest:Option<&Build>)->Option<String>{
+    if version!=VERSION{return Some(protocol_mismatch(host,version,guest));}
+    if !token_ok{return Some(WRONG_CODE.into());}
+    if !identity_ok{return Some(identity::mismatch(host,guest));}
+    None
+}
+/// A host's refusal in words for this player: older hosts' terse ones made clear.
+pub(crate) fn explain_refusal(reason:String)->String{
+    match reason.as_str(){
+        "Client protocol versions differ"=>format!("You and the host are on different RustTD6 versions. Both players need the same version: {} (the host too).",identity::UPDATE_HINT),
+        "Invite is invalid or has expired"=>WRONG_CODE.into(),
+        "Room is full"=>ROOM_FULL.into(),
+        "Match is already in progress"=>IN_PROGRESS.into(),
+        _=>reason,
+    }
+}
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 enum Wire{
-    Hello{version:u32,token:String,identity:String,name:String},
+    /// `build`: the joining player's versions, so a refusal can say what differs (older clients
+    /// don't send it; a host ignores fields it doesn't know, so they get the version refusal).
+    Hello{version:u32,token:String,identity:String,name:String,#[serde(default)]build:Option<Build>},
     /// `key`: the secret a dropped player rejoins this slot with.
     Welcome{version:u32,slot:u8,room:Room,key:String},Room(Room),
     /// Back into a running match after a drop: the first frame not received, and the frames'
@@ -201,7 +236,8 @@ enum Wire{
         /// The last frames this player has: a new host may lack some the old one sent.
         #[serde(default)]ahead:Vec<Frame>,
         /// Sent by a host that lost every player, looking for one who took the match over.
-        #[serde(default)]host:bool},
+        #[serde(default)]host:bool,
+        #[serde(default)]build:Option<Build>},
     Resume{sequence:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,
@@ -257,7 +293,7 @@ impl State{
     #[cfg(test)]fn join(&mut self,player:&str)->Result<u8,String>{self.join_from(player,String::new(),String::new())}
     /// A player joins from `endpoint` with rejoin key hash `key_hash` (host takeover).
     fn join_from(&mut self,player:&str,endpoint:String,key_hash:String)->Result<u8,String>{
-        let slot=(1..MAX_PLAYERS).find(|&s|!self.room.settings.closed[s]&&!self.room.players.iter().any(|p|p.slot as usize==s)).ok_or("Room is full")?;
+        let slot=(1..MAX_PLAYERS).find(|&s|!self.room.settings.closed[s]&&!self.room.players.iter().any(|p|p.slot as usize==s)).ok_or(ROOM_FULL)?;
         self.room.players.push(Player{slot:slot as u8,name:name(player),ready:false,connected:true,profile:Default::default(),endpoint,key_hash});
         self.room.revision+=1;Ok(slot as u8)
     }
@@ -291,6 +327,36 @@ impl State{
 
 #[cfg(test)] mod tests{
     use super::*;
+    #[test]fn join_refusals_say_why(){
+        let host=Build{app:"0.825".into(),commit:"c".into(),btd6:"58.0".into(),platform:"windows-x86_64".into()};
+        assert_eq!(join_refusal(VERSION,true,true,&host,Some(&host)),None);
+        // An older client (no versions sent) and a newer one.
+        assert!(join_refusal(24,true,true,&host,None).unwrap().contains("Your RustTD6 is older than the host's (RustTD6 0.825)"));
+        assert!(join_refusal(VERSION+1,true,true,&host,None).unwrap().contains("the host should"));
+        let old=Build{app:"0.824".into(),..host.clone()};
+        assert!(join_refusal(24,true,true,&host,Some(&old)).unwrap().contains("You're on RustTD6 0.824, the host is on RustTD6 0.825"));
+        // Protocol first, then the code, then the identity.
+        assert_eq!(join_refusal(VERSION,false,false,&host,Some(&host)).unwrap(),WRONG_CODE);
+        assert!(join_refusal(VERSION,true,false,&host,Some(&Build{btd6:"57.1".into(),..host.clone()})).unwrap().contains("BTD6 57.1"));
+        assert!(join_refusal(VERSION,true,false,&host,Some(&host)).unwrap().contains("game data differs"));
+        // Older hosts' refusals, in words.
+        assert_eq!(explain_refusal("Invite is invalid or has expired".into()),WRONG_CODE);
+        assert!(explain_refusal("Client protocol versions differ".into()).contains("different RustTD6 versions"));
+        assert_eq!(explain_refusal("Something else".into()),"Something else");
+        let mut s=State::new(Settings::default(),"Host").unwrap();for _ in 1..4{s.join("Guest").unwrap();}
+        assert_eq!(s.join("Extra").unwrap_err(),ROOM_FULL);
+    }
+    #[test]fn join_requests_from_older_clients_still_parse_and_newer_ones_parse_on_older_hosts(){
+        // A v24 Hello (no build): parsed, build None.
+        let old=r#"{"Hello":{"version":24,"token":"t","identity":"i","name":"n"}}"#;
+        assert!(matches!(serde_json::from_str::<Wire>(old).unwrap(),Wire::Hello{version:24,build:None,..}));
+        // A v25 Hello read as a v24 host would (unknown fields ignored): the version still checks.
+        #[derive(serde::Deserialize)] enum OldWire{Hello{version:u32,#[allow(dead_code)]token:String,#[allow(dead_code)]identity:String,#[allow(dead_code)]name:String}}
+        let new=serde_json::to_string(&Wire::Hello{version:VERSION,token:"t".into(),identity:"i".into(),name:"n".into(),build:Some(Build::default())}).unwrap();
+        assert!(matches!(serde_json::from_str::<OldWire>(&new).unwrap(),OldWire::Hello{version:VERSION,..}));
+        // A refusal reads the same in both.
+        assert!(matches!(serde_json::from_str::<Wire>(r#"{"Reject":"x"}"#).unwrap(),Wire::Reject(r) if r=="x"));
+    }
     #[test]fn host_permissions_capacity_and_setting_changes_clear_ready(){
         let mut s=State::new(Settings::default(),"Host").unwrap();
         for i in 1..4{assert_eq!(s.join("Guest").unwrap(),i);}

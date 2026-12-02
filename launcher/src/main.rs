@@ -18,6 +18,7 @@ mod transaction;
 mod compatibility;
 mod system;
 mod ui;
+mod uninstall;
 #[cfg(target_os = "macos")]
 mod macos_link;
 
@@ -136,6 +137,19 @@ fn app() {
         Some(d) => d,
         None => { system::ask("RustTD6", "RustTD6 couldn't tell which folder it's in. Download it again and run it from your Downloads folder.", false); return }
     };
+    // Windows' installed apps list: --uninstall (and the copy that finishes it), --register.
+    let args: Vec<String> = std::env::args().collect();
+    match uninstall::mode(&args) {
+        uninstall::Mode::Play => {}
+        uninstall::Mode::Uninstall { quiet } => std::process::exit(uninstall::uninstall(&dir, quiet)),
+        uninstall::Mode::Finish { dir, wait, quiet, backup } => std::process::exit(uninstall::finish(&dir, wait, quiet, backup.as_deref())),
+        uninstall::Mode::Register => {
+            if let Some(sizing) = uninstall::register(&dir) {
+                let _ = sizing.join();
+            }
+            return;
+        }
+    }
     // Run from a download: install into the recommended folder and continue from there.
     match standalone_install(&dir) {
         Ok(true) => return,
@@ -146,12 +160,21 @@ fn app() {
         }
     }
     open_log(&dir);
+    // Listed (and kept current) in Windows' installed apps, so it can be uninstalled from there.
+    let mut sizing = uninstall::register(&dir);
     let mut attempt = 0u32;
     loop {
         let outcome = run(&dir);
         stop_children();
         let error = match outcome {
-            Ok(()) => { ui::close(); return; }
+            Ok(()) => {
+                ui::close();
+                // The install's size for the apps list, measured now and then (the game is already up).
+                if let Some(sizing) = sizing.take() {
+                    let _ = sizing.join();
+                }
+                return;
+            }
             Err(e) => e,
         };
         say!("Setup stopped: {error}");
@@ -327,7 +350,11 @@ fn run(dir: &Path) -> Result<()> {
 
     if !skip_update {
         match update(dir,&game,refresh_assets) {
-            Ok(Update::Installed) => say!("Updated to the latest build."),
+            Ok(Update::Installed) => {
+                say!("Updated to the latest build.");
+                // The apps list shows the new version.
+                let _ = uninstall::register(dir);
+            }
             Ok(Update::Current) => say!("Up to date."),
             Ok(Update::KeepInstalled) => say!("Starting the installed version."),
             // Offline or GitHub unreachable: keep playing the installed build if there is one.
@@ -478,7 +505,8 @@ fn standalone_install(dir: &Path) -> Result<bool> {
         #[cfg(target_os = "macos")]
         let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&copy).output();
     }
-    Command::new(&copy).current_dir(&target).spawn()?;
+    // --here: a folder the player chose isn't the recommended one, and that copy mustn't offer to install again.
+    Command::new(&copy).arg("--here").current_dir(&target).spawn()?;
     Ok(true)
 }
 

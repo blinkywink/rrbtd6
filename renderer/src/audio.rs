@@ -388,7 +388,8 @@ impl Audio {
         // For the jukebox screen: what plays and how far through it is.
         let progress=self.music.as_ref().and_then(|(i,c,end)|Some((self.playlist.get(*i)?.0.as_str(),((c.secs-(end-now))/c.secs.max(1e-3)).clamp(0.0,1.0) as f32)));
         crate::frontend::jukebox::publish(progress);
-        if self.music_volume <= 0.0 || !self.music_enabled || self.playlist.is_empty() {
+        // (Volume 0 keeps the track playing silently, as in BTD6: raising it again doesn't restart it.)
+        if !self.music_enabled || self.playlist.is_empty() {
             self.prepared_music=None;
             if let Some((_, c, _)) = self.music.take() {
                 stop_sound(&c.sound);

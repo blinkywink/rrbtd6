@@ -73,7 +73,7 @@ fn autotest_env(name:&str)->Option<String>{std::env::var_os("RRBTD6_AUTOTEST").a
 /// without a room (layout screenshots).
 pub(crate) fn preview()->bool{autotest_env("RRBTD6_COOP_PREVIEW").is_some()}
 /// A co-op refusal for a different RustTD6 / BTD6 version (coop transport's Hello check).
-fn version_mismatch(status:&str)->bool{status.contains("extracted data differ")}
+fn version_mismatch(status:&str)->bool{status.contains(rrbtd6_coop::identity::UPDATE_HINT)}
 /// Start the launcher (it checks for and installs updates, then starts the game again) and quit.
 fn update_through_launcher(){
     let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) else{return};
@@ -265,9 +265,10 @@ impl Lobby{
         let starting=!failed&&session.room.as_ref().is_some_and(|r|r.players.len()>1&&r.players.iter().all(|p|p.ready));
         node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting);
         self.update_offer=failed&&version_mismatch(&session.status);
-        let status=if self.update_offer{"You and the host are on different versions. Click here to update RustTD6 (it restarts)."}
-            else if starting{"Game starting soon ..."}else{session.status.as_str()};
-        node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),status);
+        // (The host's reason, then the offer.)
+        let status=if self.update_offer{format!("{} Click here to update RustTD6 (it restarts).",session.status)}
+            else if starting{"Game starting soon ...".into()}else{session.status.clone()};
+        node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),&status);
         let preview=preview();
         node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
         // The short code when the room code service listed the room (its button copies the room's
@@ -352,9 +353,13 @@ mod tests{
     use serde_json::json;
     #[test]
     fn only_a_version_refusal_offers_the_update(){
-        assert!(version_mismatch("You and the host are on different versions (game builds or extracted data differ). Close RustTD6 and open it again to update it, and keep BTD6 updated in Steam or Epic."));
-        assert!(version_mismatch("Game builds or extracted data differ"));
-        assert!(!version_mismatch("Invite is invalid"));
+        // (The host's refusals: an update offered only when updating this copy is the fix.)
+        let host=rrbtd6_coop::Build{app:"0.825".into(),commit:"c".into(),btd6:"58.0".into(),platform:"windows-x86_64".into()};
+        assert!(version_mismatch(&rrbtd6_coop::identity::mismatch(&host,Some(&rrbtd6_coop::Build{app:"0.824".into(),..host.clone()}))));
+        assert!(!version_mismatch(&rrbtd6_coop::identity::mismatch(&host,Some(&rrbtd6_coop::Build{app:"0.826".into(),..host.clone()}))),"the host is the one to update");
+        assert!(!version_mismatch(&rrbtd6_coop::identity::mismatch(&host,Some(&rrbtd6_coop::Build{btd6:"57.1".into(),..host.clone()}))));
+        assert!(!version_mismatch(&rrbtd6_coop::identity::mismatch(&host,Some(&host))));
+        assert!(!version_mismatch("That room code or invite is wrong, or the room has closed. Ask the host for a new code."));
     }
     #[test]
     fn powers_rule_is_the_hosts_choice_and_off_in_chimps(){

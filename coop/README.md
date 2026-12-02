@@ -3,7 +3,16 @@
 This crate connects up to four copies of this client using encrypted QUIC via
 iroh. The native Create Match / Join Match screens host and join a private lobby.
 Copy Invite copies the complete temporary RR1 invite; guests paste it into Join
-Match. Both copies must have identical executables and extracted game data.
+Match. Both copies must be on the same RustTD6 version (and release build), the same
+BTD6 version and the same kind of system, with the same simulation data: the
+identity a join request carries is hashed from those (`src/identity.rs`). Data files
+are hashed canonically (key order, number spelling and null fields don't count;
+`grid_offsets`, `overlays` and `notes`, which the simulation doesn't read or builds the
+same itself, are left out), so a fresh install and an updated one of the same versions
+match. A refused player is told why: which RustTD6 or BTD6 versions differ (theirs and
+the host's), a different system, differing data, an older or newer co-op protocol, a
+wrong or expired code, a full room, a match already under way, or a host that can't
+be reached or closed the connection without answering.
 
 Connections try direct peer communication and use an automatic relay when needed.
 No port forwarding, router configuration or separate player installation is needed.
@@ -14,7 +23,8 @@ Port mapping is disabled. Networking starts only when hosting or joining, on a
 background worker. Queues, frame sizes, handshake work and request rates are bounded.
 
 Invites contain a random 128-bit room secret and expire when the host leaves.
-Public display names, room settings, readiness, a build/data fingerprint, gameplay
+Public display names, room settings, readiness, a build/data fingerprint and the
+RustTD6/BTD6 version numbers, gameplay
 commands and diagnostic checksums are exchanged. Official account credentials and
 cloud saves are never exchanged.
 The host owns settings and player slots. Changing settings clears readiness.

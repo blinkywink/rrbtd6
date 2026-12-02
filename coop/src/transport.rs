@@ -8,11 +8,16 @@ pub struct Options{
     pub name:String,pub identity:String,pub force_relay:bool,
     /// List a hosted room with the room code service for a short code (codes.rs).
     pub room_codes:bool,
-    /// Hashed on the worker, never read on a render frame. Missing files fail closed.
+    /// The simulation's data files (JSON), hashed canonically into the identity with `build`
+    /// (identity.rs) on the worker, never on a render frame. A missing file counts as missing.
     pub identity_files:Vec<PathBuf>,
+    /// This copy's versions: in the identity, and sent so a host can say what differs.
+    pub build:crate::Build,
 }
-impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),force_relay:false,room_codes:true,identity_files:Vec::new()}}}
+impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self{Self{name:name.into(),identity:identity.into(),force_relay:false,room_codes:true,identity_files:Vec::new(),build:Default::default()}}}
 pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicBool>,
+    /// The worker is done, its last event (why it stopped) already sent.
+    finished:Arc<AtomicBool>,
     /// Closed without leaving the match (suspend).
     quiet:bool}
 impl Client{
@@ -26,23 +31,31 @@ impl Client{
     fn spawn(options:Options,role:Role)->Self{
         let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
         let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let failed=events.clone();
+        let finished=Arc::new(AtomicBool::new(false));let done=Finished(finished.clone());let spawn_failed=finished.clone();
         if std::thread::Builder::new().name("private-coop".into()).spawn(move||{
+            // (Set once the thread ends, even by a panic: after its last event.)
+            let _done=done;
             let result=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
             match result{
                 Ok(runtime)=>{if let Err(error)=runtime.block_on(run(options,role,commands,&events,shutdown)){emit(&events,Event::Error(error));}},
                 Err(_)=>emit(&events,Event::Error("Could not start networking".into())),
             }
-        }).is_err(){emit(&failed,Event::Error("Could not start the connection worker".into()));}
-        Self{tx,rx,stop,quiet:false}
+        }).is_err(){emit(&failed,Event::Error("Could not start the connection worker".into()));spawn_failed.store(true,Ordering::Release);}
+        Self{tx,rx,stop,finished,quiet:false}
     }
     pub fn send(&self,command:Command)->Result<(),String>{self.tx.try_send(command).map_err(|_|"Connection is busy or closed".into())}
-    pub fn is_closed(&self)->bool{self.tx.is_closed()}
+    /// The connection worker has stopped. Its last events (why: a refusal, a lost connection)
+    /// were sent before this turns true, so poll once more after it does to read them.
+    pub fn is_closed(&self)->bool{self.finished.load(Ordering::Acquire)}
     /// Closes the connection without leaving the match: as closing the game, it can be rejoined.
     pub fn suspend(mut self){self.quiet=true;}
     pub fn poll(&self)->impl Iterator<Item=Event>+'_ {self.rx.try_iter()}
 }
 impl Drop for Client{fn drop(&mut self){self.stop.store(true,Ordering::Relaxed);if !self.quiet{let _=self.tx.try_send(Command::Leave);}}}
 fn emit(events:&SyncSender<Event>,event:Event){let _=events.try_send(event);}
+/// Marks the worker finished when dropped (after its last event).
+struct Finished(Arc<AtomicBool>);
+impl Drop for Finished{fn drop(&mut self){self.0.store(true,Ordering::Release);}}
 fn error(e:impl std::fmt::Display)->String{format!("{e}")}
 async fn read(recv:&mut RecvStream)->Result<Wire,String>{
     let mut length=[0;4];recv.read_exact(&mut length).await.map_err(error)?;
@@ -62,16 +75,9 @@ async fn write(send:&mut SendStream,message:&Wire)->Result<(),String>{
 /// What a client does: host a room, join one (by invite or short code), or rejoin a match.
 enum Role{Host(Settings),Join(Invite),Code(String),Rejoin(Invite,Ticket)}
 async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicBool>)->Result<(),String>{
-    if !options.identity_files.is_empty(){
-        use std::io::Read;
-        let mut hash=blake3::Hasher::new();hash.update(options.identity.as_bytes());
-        let mut buffer=[0;64*1024];
-        for path in &options.identity_files{
-            let mut file=std::fs::File::open(path).map_err(|_|"Game data could not be checked".to_owned())?;
-            hash.update(&file.metadata().map_err(error)?.len().to_le_bytes());
-            loop{let n=file.read(&mut buffer).map_err(error)?;if n==0{break;}hash.update(&buffer[..n]);}
-        }
-        options.identity=hash.finalize().to_hex().to_string();
+    {
+        let files:Vec<&std::path::Path>=options.identity_files.iter().map(PathBuf::as_path).collect();
+        options.identity=crate::identity::identity(&options.identity,&options.build,&files)?;
     }
     let mut builder=Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
     // Rejoining: the same network identity as before (Ticket::secret).
@@ -286,11 +292,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             message=inbox.recv()=>match message{
                 Some(Inbound::Join{hello,peer,tx,reply})=>{
                     let result=match hello{
-                        Wire::Hello{version,token:provided,identity,name}=>{
-                            if version!=VERSION{Err("Client protocol versions differ".into())}
-                            else if !same_token(&token,&provided){Err("Invite is invalid or has expired".into())}
-                            else if identity!=options.identity{Err("You and the host are on different versions (game builds or extracted data differ). Close RustTD6 and open it again to update it, and keep BTD6 updated in Steam or Epic.".into())}
-                            else if flow.start.is_some(){Err("Match is already in progress".into())}
+                        Wire::Hello{version,token:provided,identity,name,build}=>{
+                            if let Some(why)=join_refusal(version,same_token(&token,&provided),identity==options.identity,&options.build,build.as_ref()){Err(why)}
+                            else if flow.start.is_some(){Err(IN_PROGRESS.into())}
                             else{
                                 let key=secret()?;
                                 state.join_from(&name,peer,key_hash(&key)).map(|slot|{
@@ -303,14 +307,12 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                         },
                         // A player dropped mid-match, back with their key: the frames they missed
                         // follow, after what this player's inputs the host has.
-                        Wire::Rejoin{version,token:provided,identity,slot,key,next_frame,acks,ahead,host:probing}=>'rejoin:{
+                        Wire::Rejoin{version,token:provided,identity,slot,key,next_frame,acks,ahead,host:probing,build}=>'rejoin:{
                             // Keys are checked against the room's hashes (a new host never knew them).
                             // ...and only from that slot's own endpoint (the connection's id, proven by
                             // TLS): a key another player has seen can't take the slot.
                             let listed=flow.start.as_ref().and_then(|s|s.room.players.iter().find(|p|p.slot==slot)).is_some_and(|p|!p.key_hash.is_empty()&&same_token(&p.key_hash,&key_hash(&key))&&!p.endpoint.is_empty()&&p.endpoint==peer);
-                            if version!=VERSION{break 'rejoin Err("Client protocol versions differ".into());}
-                            if !same_token(&token,&provided){break 'rejoin Err("Invite is invalid or has expired".into());}
-                            if identity!=options.identity{break 'rejoin Err("You and the host are on different versions".into());}
+                            if let Some(why)=join_refusal(version,same_token(&token,&provided),identity==options.identity,&options.build,build.as_ref()){break 'rejoin Err(why);}
                             if !flow.running||slot==me||flow.slots_left(slot)||!listed{break 'rejoin Err(YOU_WERE_REMOVED.into());}
                             // Two hosts that both lost everyone: the lower slot's match goes on.
                             if probing&&lost.is_some()&&slot<me{break 'rejoin Err(YIELD.into());}
@@ -436,7 +438,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             let candidates:Vec<(u8,Invite)>=start.room.players.iter().filter(|p|p.slot!=me&&!flow.slots_left(p.slot))
                 .filter_map(|p|Some((p.slot,Invite{endpoint:p.endpoint.parse().ok()?,token:token.clone()}))).collect();
             let hello=Wire::Rejoin{version:VERSION,token:token.clone(),identity:options.identity.clone(),slot:me,key:own_key.clone(),
-                next_frame:published as u64+1,acks:Vec::new(),ahead:history[published.saturating_sub(IN_FLIGHT)..published].to_vec(),host:true};
+                next_frame:published as u64+1,acks:Vec::new(),ahead:history[published.saturating_sub(IN_FLIGHT)..published].to_vec(),host:true,build:Some(options.build.clone())};
             probe=Some(tokio::spawn(find_host(endpoint.clone(),candidates,hello,me)));
         }
         // No one else to wait for: this host's game has every frame.
@@ -577,7 +579,17 @@ impl Drop for Handshaking{fn drop(&mut self){self.done();}}
 async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handshaking:Handshaking){
     let result=async{
         let (mut send,mut recv)=tokio::time::timeout(Duration::from_secs(5),conn.accept_bi()).await.map_err(error)?.map_err(error)?;
-        let hello=tokio::time::timeout(Duration::from_secs(5),read(&mut recv)).await.map_err(error)??;
+        let hello=match tokio::time::timeout(Duration::from_secs(5),read(&mut recv)).await.map_err(error)?{
+            Ok(hello)=>hello,
+            // A join request this version can't read (another protocol): said so, not just closed.
+            Err(e)=>{
+                if e.starts_with("Invalid network message"){
+                    let _=write(&mut send,&Wire::Reject(explain_refusal("Client protocol versions differ".into()))).await;let _=send.finish();
+                    let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
+                }
+                return Err(e);
+            },
+        };
         let (tx,mut messages)=channel::channel(32);let (reply,answer)=oneshot::channel();
         incoming.send(Inbound::Join{hello,peer:conn.remote_id().to_string(),tx,reply}).await.map_err(error)?;
         let accepted=answer.await.map_err(error)?;
@@ -676,18 +688,26 @@ impl GuestState{
 /// How a connection's session ended: the player left, or the connection dropped (why).
 enum SessionEnd{Left,Dropped(String)}
 
+/// Couldn't reach the host at all (before any answer).
+pub(crate) const UNREACHABLE:&str="Couldn't reach the host. Check that their room is still open (the code changes each time they create one) and that you're both online, then try again.";
+/// The host's game closed the connection without answering.
+pub(crate) const CLOSED_UNANSWERED:&str="The host closed the connection without answering. Their room may have just closed or be busy: try again, and make sure you're both on the same RustTD6 version.";
+/// The host's answer isn't one this version knows.
+pub(crate) const UNREADABLE:&str="The host's answer couldn't be read. Make sure you're both on the same RustTD6 version.";
 async fn open(endpoint:&Endpoint,invite:&Invite,hello:&Wire,timeout:u64)->Result<(Connection,SendStream,RecvStream,Wire),String>{
-    let conn=tokio::time::timeout(Duration::from_secs(timeout),endpoint.connect(invite.endpoint,ALPN)).await.map_err(|_|"Could not reach this room. The invite may have expired.".to_owned())?.map_err(|_|"Could not connect to the host".to_owned())?;
-    let (mut send,mut recv)=conn.open_bi().await.map_err(error)?;
-    write(&mut send,hello).await?;
-    let welcome=tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the join request".to_owned())??;
+    let conn=tokio::time::timeout(Duration::from_secs(timeout),endpoint.connect(invite.endpoint,ALPN)).await.map_err(|_|UNREACHABLE.to_owned())?
+        .map_err(|e|format!("Couldn't connect to the host ({e}). Check that their room is still open and that you're both online, then try again."))?;
+    let (mut send,mut recv)=conn.open_bi().await.map_err(|_|CLOSED_UNANSWERED.to_owned())?;
+    write(&mut send,hello).await.map_err(|_|CLOSED_UNANSWERED.to_owned())?;
+    let welcome=tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"The host didn't answer the join request. Their game may be busy or their connection poor: try again.".to_owned())?
+        .map_err(|e|if e.starts_with("Invalid network"){UNREADABLE.to_owned()}else{CLOSED_UNANSWERED.to_owned()})?;
     Ok((conn,send,recv,welcome))
 }
 
 async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<Ticket>,commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<Next,String>{
     let hello=match &ticket{
-        Some(t)=>Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:t.slot,key:t.key.clone(),next_frame:1,acks:Vec::new(),ahead:Vec::new(),host:false},
-        None=>Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name)},
+        Some(t)=>Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:t.slot,key:t.key.clone(),next_frame:1,acks:Vec::new(),ahead:Vec::new(),host:false,build:Some(options.build.clone())},
+        None=>Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name),build:Some(options.build.clone())},
     };
     // Back after closing the game: the room's host, or (after a host takeover) another player's.
     let hosts=ticket.as_ref().map(|t|t.hosts.clone()).unwrap_or_default();
@@ -699,7 +719,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
     // Never ourselves: a host back after a crash has its old identity (Ticket::secret), and its
     // ticket's invite is that identity; the room is now with whoever took over.
     candidates.retain(|c|c.endpoint!=endpoint.id());
-    let mut opened=Err("Could not reach this room. The invite may have expired.".to_owned());
+    let mut opened=Err(UNREACHABLE.to_owned());
     // Only a hosting player accepts connections, and after the host is gone the takeover takes a
     // while: a rejoin with several possible hosts goes round them until one answers (a minute).
     let deadline=tokio::time::Instant::now()+Duration::from_secs(if ticket.is_some()&&candidates.len()>1{60}else{0});
@@ -723,7 +743,10 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
             GuestState{room,slot,key,prepared:false,running:false,next_frame:1,input_sequences:[0;MAX_PLAYERS],rejoined:ticket_given(&hello),acks:VecDeque::new(),unconfirmed:VecDeque::new(),
                 start:None,history:Vec::new(),away:Vec::new(),left:[false;MAX_PLAYERS],host,host_left:false,ticket}
         },
-        Wire::Reject(reason)=>return Err(reason),_=>return Err("Invalid room response".into()),
+        Wire::Reject(reason)=>return Err(explain_refusal(reason)),
+        // (A host of another protocol version that let it in anyway.)
+        Wire::Welcome{version,..} if version!=VERSION=>return Err(format!("The host is on another RustTD6 version{}. Both players need the same version: {} (the host too).",if version>VERSION{" (newer)"}else{" (older)"},crate::identity::UPDATE_HINT)),
+        _=>return Err(UNREADABLE.into()),
     };
     if st.rejoined{
         match tokio::time::timeout(Duration::from_secs(12),read(&mut recv)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??{
@@ -769,10 +792,10 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,events:&Syn
                     // A new host may lack the last frames the old one sent: this player's go along.
                     let ahead=if target_slot!=st.host{st.history[st.history.len().saturating_sub(IN_FLIGHT)..].to_vec()}else{Vec::new()};
                     let rejoin=Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:st.slot,key:st.key.clone(),
-                        next_frame:st.next_frame,acks:st.acks.iter().copied().collect(),ahead,host:false};
+                        next_frame:st.next_frame,acks:st.acks.iter().copied().collect(),ahead,host:false,build:Some(options.build.clone())};
                     match open(endpoint,&target,&rejoin,4).await{
                         Ok((c,s,r,Wire::Welcome{version,slot,..})) if version==VERSION&&slot==st.slot=>{back=Some((c,s,r,target,target_slot));break;},
-                        Ok((_,_,_,Wire::Reject(reason)))=>{emit(events,Event::Disconnected(reason));return Ok(Next::Done);},
+                        Ok((_,_,_,Wire::Reject(reason)))=>{emit(events,Event::Disconnected(explain_refusal(reason)));return Ok(Next::Done);},
                         _=>tokio::time::sleep(Duration::from_secs(1)).await,
                     }
                 }

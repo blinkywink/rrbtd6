@@ -38,13 +38,20 @@ const TICKET_FILE:&str="coop-rejoin.json";
 impl Session{
     fn options(root:&Path)->Options{
         let mut options=Options::new(crate::local_profile::get(root).name,"rrbtd6-private-coop-1");
-        options.identity_files.push(root.join("game/game.json"));
-        if let Ok(exe)=std::env::current_exe(){options.identity_files.push(exe);}
-        for path in [root.parent().unwrap_or(root).join("version.json"),root.join("assets_version.json")]{
-            if path.is_file(){options.identity_files.push(path);}
-        }
-
+        options.build=Self::build(root);
+        // What the simulation loads (hashed canonically on the worker: rrbtd6_coop::identity).
+        for name in ["game.json","powers.json","bosses.json","coop_areas.json"]{options.identity_files.push(root.join("game").join(name));}
         options.force_relay=std::env::var_os("RRBTD6_COOP_RELAY_ONLY").is_some();options
+    }
+    /// This copy's versions: RustTD6's, its release build (version.json beside the install, when
+    /// it is this version's), the BTD6 version its data was read from, and the system.
+    fn build(root:&Path)->rrbtd6_coop::Build{
+        let json=|path:std::path::PathBuf|std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+        let app=env!("RRBTD6_VERSION").to_owned();
+        let release=json(root.parent().unwrap_or(root).join("version.json"));
+        let commit=if release["version"].as_str()==Some(app.as_str()){release["commit"].as_str().unwrap_or_default().to_owned()}else{String::new()};
+        let btd6=json(root.join("game_version.json"))["version"].as_str().unwrap_or_default().to_owned();
+        rrbtd6_coop::Build{app,commit,btd6,platform:format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)}
     }
     pub fn active(&self)->bool{self.client.is_some()}
     pub fn code_hidden(&self)->bool{self.code_hidden.unwrap_or(false)}
@@ -261,6 +268,10 @@ impl Session{
             }
         }
         if self.client.as_ref().is_some_and(Client::is_closed){
+            // Why it stopped (a host's refusal, a lost connection) was sent just before: read it
+            // rather than a bare "Connection closed".
+            let last:Vec<_>=self.client.as_ref().map(|c|c.poll().collect()).unwrap_or_default();
+            for event in last{if let Event::Error(e)|Event::Disconnected(e)=event{self.status=e;self.error=true;}}
             self.client=None;self.room=None;self.slot=None;self.invite=None;
             if !self.error{self.status="Connection closed".into();self.error=true;}
             self.revision+=1;

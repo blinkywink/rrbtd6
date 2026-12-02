@@ -9,7 +9,9 @@ fn run()->Result<(),String>{
     if !(2..=4).contains(&players){return Err("Player count must be 2 to 4".into());}
     let mut own_slot=0u8;
     let dir=PathBuf::from(args.get(2).ok_or("Expected output directory")?);std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-    let mut options=Options::new(if role=="host"{"Probe Host"}else{"Probe Guest"},if args.iter().any(|a|a=="--mismatch"){ "wrong-build"}else{"probe-1"});
+    let mut options=Options::new(if role=="host"{"Probe Host"}else{"Probe Guest"},"probe-1");
+    // --mismatch: another RustTD6 version (the host's refusal says which).
+    options.build=rrbtd6_coop::Build{app:if args.iter().any(|a|a=="--mismatch"){"0.001"}else{"0.002"}.into(),commit:String::new(),btd6:"58.0".into(),platform:String::new()};
     options.force_relay=args.iter().any(|a|a=="--relay-only");
     // --codes: the host lists its room with the room code service (RRBTD6_ROOM_SERVICE), and
     // guests join by the short code it gets.
@@ -137,7 +139,7 @@ fn run()->Result<(),String>{
                 }
                 if match_test&&role=="host"&&frames==120&&e.contains("disconnected"){return Ok(());}
                 if args.iter().any(|a|a=="--expect-reject"){
-                    let expected=if args.iter().any(|a|a=="--wrong-token"){"Invite is invalid"}else{"builds or extracted data differ"};
+                    let expected=if args.iter().any(|a|a=="--wrong-token"){"room code or invite is wrong"}else{"You're on RustTD6 0.001, the host is on RustTD6 0.002"};
                     if !e.contains(expected){return Err(format!("Expected specific rejection, got: {e}"));}
                     let body=serde_json::json!({"rejected":true,"reason":e});
                     std::fs::write(dir.join("reject-result.json"),body.to_string()).map_err(|e|e.to_string())?;return Ok(());
