@@ -1168,15 +1168,22 @@ TOWERS.md has the longer per-tower notes.
   corner 44.97); druid_502_strong rt 1903, cell (6, 14) at 49.3 (nearest corner 43.11) is taken. druid_400_mk
   831 -> 320 bloon frames (first 2674 -> 3040), nothing else changes. RRBTD6_NO_CELLCIRCLE. (A plain cell-square
   vs circle test breaks druid_502_strong; the real rule may be another, both fit this.)
-  Next in druid_400_mk, rt 3039 (first bloon diff 3040): two Yellows 4256 / 4264 at 178.6 are each zapped (4272 /
-  4283, Ice:Regular:Freeze time 90 layers 4 then deplete 3 to Red) and both Reds are at 180.27 at 3040, held from
-  3041: the game's freeze lets the popped Red make one more move. In the clone, zap 251 hits its 715 at -155
-  (frame start) and that Red stays at 178.6; zap 252 hits 718 already moved (-153.34). Check the freeze-on-pop
-  timing (applyAfterDamage freeze put on the degraded Red: held from its next Process?) against the ice sets.
-  More likely: 251 is a bounce (it hit 651 at 3036, jumps again at 3040) and the clone lands that jump on 715's
-  frame-start spot (-155), while the new zap 252 lands after the move (-153.34); in the game both Yellows are
-  hit and both Reds sit at the moved 180.27, so the game's bounce lands after the bloons move too. Look at
-  where the clone resolves a delayed BallLightningProj bounce (before vs after movement) in lightning_phase.
+  (2026-12-01) druid_400_mk now to rt 3571 (bloon frames 320 -> 27). Fixed:
+  - rt 3040: a lightning split (CreateSplit) was stamped `born` = frame x 4 (phase 0), so Yellows a
+    lightning pop made earlier in the same pass (phase 2, lower cseq) counted as newer and the hit
+    rolled them back to their frame-start spot. Splits now take the current phase, so cseq orders
+    them (game ids: Yellows 4256 / 4264 < split 4272). RRBTD6_NO_SPLITPHASE.
+  - rt 3312 HYPOTHESIS P-LTWINDPREV: a bounce's carried (wind) candidates are tested at their spot at
+    the bolt's turn, the frame-start one when their MoveWithWind is newer than the bolt (as
+    `carried_key` already sorted them): split 5099 leaves Yellows 4643 / 4635 51.18 / 51.19 away
+    (range 43 + radius 8), split 5221 takes them. RRBTD6_NO_LTWINDPREV.
+  - rt 3408 P-CELLCIRCLE's limit is now range + the bloon's radius (8), not + half a cell's diagonal
+    (7.07): Blue 5584's cell centre 50.1 from Ball 4880 is taken in the game (2673's 51.96 is
+    still left, druid_502_strong's 49.3 taken). RRBTD6_CELLHALFDIAG restores the old limit.
+  - OPEN rt 3571: split 6234 (clone uid 371, from -120.63) bounces to carried Blue 1075 (game, at
+    -86.89 after the move), the clone to 1077 (-93.56): both in grid cell (11, 14) with 1080 in
+    (10, 14); same-cell order (slot / P-OFFCELL) or the hit-by list differs. DBGE=1 prints the
+    candidates ("DBGAIM bounce").
 - DONE (2026-12-01, P-DOTSAMEMODEL, RRBTD6_NO_DOTSAMEMODEL) combo4_dartling_sky_mk (ZOMG 5238 vs 5239 at rt 244): a
   DamageOverTime put on again by the same model (same damage, interval and lifespan) refreshes the mutator it has
   (M lines "LaserShock1 ... before 48 after 60"), which keeps its own damage and tag modifiers: the Laser Shock from
@@ -1282,9 +1289,19 @@ TOWERS.md has the longer per-tower notes.
   (4.75, -2.10) / (2.70, 0.09) in the game, (4.20, -1.23) / (1.76, 0.52) in the clone, so their lengths differ too
   (5.19 / 2.70 vs 4.38 / 1.84), not only the turn: check the MK sentry's eject points. combo3_mortar_heli_mk: 1e-5
   float only.
-- churchill_l10_mk rt 1307: shell 3622 (pierce 9999999) leaves along the turret's angle after this
-  frame's turn in the game (-69.284), the clone's before it (-69.784); first bloon diff rt 3078. The
-  non-knowledge churchill recordings match, so look at what knowledge adds to his attacks' order.
+- churchill_l10_mk rt 1307 (2026-12-01: bloons now exact, 9 position frames left): the shell is 0.5 deg
+  off because the base is one step ahead since rt 797. Game W: the base steps at 797 (-81.67) and is
+  paused from 798; the clone steps once more (-81.17). Both sides have the same bloons: Blue 2367
+  popped at 796, 2395 at 797's collisions. ChurchillBaseRotation.Process (decomp) steps, then pauses
+  when BloonManager.GetGlobalBest(tower position, 99999, ...) is null (current build: range literal
+  99999.0 at 0x1843e910c, capped to 2000.0 (0x1843e8dbc) inside GetGlobalBest @0x181303a70, so
+  distance is no factor). GetGlobalBest (decomp @0x180fca710) only looks at PathManager.targets' ONE
+  bloon of the type and fails if that one is destroyed (+0x21). So at game 797 the filed best was
+  presumably still 2367, destroyed at 796. Tried (reverted): "the First after this frame's moves,
+  still alive" for Churchill's turn: churchill_l10_mk 9 -> 18 position frames and churchill_l03_mk
+  breaks (non-mk sets still match). Next: find when PathManager files `targets` (PathManager.Process
+  / FindGlobalBest) and which type key the base's call passes (static at +0x18..0x28), and whether
+  a popped First's object (the first child keeps it) still counts.
 - map_alpinerun_adora rt 623: shot 1311 (made 622) hits 926 / 991 / 88 / 744 / 983 / 975 and keeps
   pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
@@ -1494,6 +1511,12 @@ TOWERS.md has the longer per-tower notes.
   that no clone export has (no "unarmor" effect anywhere under Silas in game.json), so the clone's White copy
   isn't held on its first move. Next: find Silas's RemoveBloonPropertyModel (which projectile / behaviour) and export
   it as an unarmor effect.
+
+### BTD6 58.0 (2026-12-01 14:42): Steam updated the game (buildid 27023642, globalgamemanagers '58.0'; GameAssembly.dll,
+UnityPlayer.dll, BloonsTD6.exe new; version.dll (MelonLoader) still there). The project targets 57.4 (BTD6_VERSION). Since
+then record.sh can't record: the game never writes MelonLoader/Latest.log (two tries of map_alpinerun_benjamin_l10_r40,
+16:19-16:26; batch hero_maps12 stopped, nothing recorded). Recording is blocked until either the game is rolled back to
+57.4 or SimRecorder / the addresses (tools/il2cpp) are brought to 58.0 (the user's call). Existing recordings still compare.
 
 ### HERO MAPS 11 (2026-12-01, pending/hero_maps11: nine more, one new map each): first compare 7/9
 - OPEN map_cubism_silas rt 460 (MOAB 141 health 127 game, 106 clone): Silas's shot 184 (BaseProjectile, fired 410, Frostbite
@@ -2062,16 +2085,15 @@ TOWERS.md has the longer per-tower notes.
     The clone's bloon list is swap-removed, so its last mover was DDT 19 (263.3). A move now
     sets the family's `kind_rot` only if no newer bloon (create_seq) set it this step
     (`kind_rot_cseq`). Probe engineer_502_rotprobe_1258 (RP lines).
-  - OPEN at rt 1602: Sentry 7404's Target on 9227 has the front circle (ATP offset (-0.07,
-    10.4)); the clone aims at the back circle (-9.6), the family rotation 180 apart. Likely
-    another order case: which DDT's SetRotation was last when the sentry looked (sentries are
-    newer than most bloons: `process_bloons_before`).
-    - More: the sentry's range is 55 (50 x 1.1, the parent's village buff). From its rt 1601 spot
-      the front circle is 75.34 away, out of reach (55 + 19.85); from its rt 1600 spot 73.32,
-      in reach. So the game's Target (with its offset) was taken a frame earlier than the
-      clone's (Weapon.Process' throw start vs the search).
-    - Tried and wrong: keeping the old offset while the target id is the same (breaks engineer
-      rt 325 and sub_052 rt 1455).
+  - rt 1602 FIXED (MATCHES now, engineer_open 1/1): Bloon.Process (VERIFIED-DECOMP @0x180fb5be0)
+    sends a bloon past leakDistance (distance - radius) or at Path.IsEndOfMap straight to Leaked,
+    without SetRotation. DDT 6899 (older than Sentry 7404) leaked at 1602 before the sentry looked,
+    so the family's shared circle offsets kept DDT 11834's +x rotation: the throw's Target is the
+    back circle (-9.6, 0) at 9227's frame-start spot, aimed from 10 / tan 60 down (heading 24.79).
+    The clone set `kind_rot` before its leak test (offset (0.07, -9.6), heading 14.4). Now
+    `move_bloon` skips the rotation for a leaking move.
+    - Eject geometry, for reference: a Sentry Champion shot appears at tower + (0, -9.89 / tan 60)
+      + 8.74 x D in the game's frame (eject (0, 8.74, 9.89)); fits every shot of 7404 exactly.
 
 ### DONE (2026-11-20): round-102 village batch 2 (tack 502, alch 502 MATCH; glue fixes)
 - New sets: tack 26, alch 35. Glue Gunner 2-0-5 fixes (VERIFIED-DECOMP):

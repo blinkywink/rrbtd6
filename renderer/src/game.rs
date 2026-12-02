@@ -9650,6 +9650,7 @@ impl Game {
                 }
             }
             let bolt_born0 = self.projectiles[k].born;
+            let phase = self.phase as u64;
             let mut cands: Vec<(usize, &Bloon)> = self
                 .bloons
                 .iter()
@@ -9683,7 +9684,13 @@ impl Game {
                     // recording druid_300 (probe b) rt 875, a carried Red 93.5 away at range 86.)
                     if b.wind.is_some() {
                         let rr = range + d.radius;
-                        return (b.pos[0] - from[0]).powi(2) + (b.pos[1] - from[1]).powi(2) <= rr * rr;
+                        // HYPOTHESIS P-LTWINDPREV: where it is at the bolt's turn, as `carried_key` below:
+                        // carried by a MoveWithWind made after the bolt, it hasn't moved yet (recording
+                        // mk_up/druid_400_mk rt 3312: split 5099 (made 3304) leaves Yellows 4643 / 4635,
+                        // carried from 3309 / 3306, 51.18 / 51.19 away at their frame-start spots, over
+                        // range 43 + 8; split 5221 then takes them). RRBTD6_NO_LTWINDPREV.
+                        let p = if b.wind_since > bolt_born0 && b.prev[0].is_finite() && !env_flag!("RRBTD6_NO_LTWINDPREV") { b.prev } else { b.pos };
+                        return (p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) <= rr * rr;
                     }
                     let kk = (b.prev_dist / 7.0).dmax(0.0) as usize;
                     // (PathManager.GetPathSegmentsInRange lists only targetable segments.)
@@ -9832,7 +9839,11 @@ impl Game {
                 // (A new projectile: its own collidedWith empty.)
                 sp.hit = HitSet::default();
                 sp.target = Some(*id);
-                sp.born = now4;
+                // (Its place in the process list: made now, in this step's phase, after what the
+                // frame made before it (cseq). Recording mk_up/druid_400_mk rt 3040: split 4272,
+                // made at 3035 after lightning 4206's hit made Yellows 4256 / 4264, comes after them,
+                // so they move before it hits them. RRBTD6_NO_SPLITPHASE: stamped at phase 0.)
+                sp.born = if env_flag!("RRBTD6_NO_SPLITPHASE") { now4 } else { now4 + phase };
                 splits_made.push(sp);
             }
         }
@@ -28938,7 +28949,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // Bloon.UpdatePositionAlongTrack (VERIFIED-DISASM @0xfd5e80, inlined in Process): a
         // rotateToFollowPath bloon turns Math.LerpAngle(prevRot, the point's rotation,
         // TotalSpeedFrames x 0.5) of the way to the path's heading.
-        if let Some(tsf) = moved.filter(|_| self.defs[b.kind].rotate_to_follow_path) {
+        // Bloon.Process (VERIFIED-DECOMP @0x180fb5be0): a bloon past leakDistance (distance -
+        // radius) or at Path.IsEndOfMap goes straight to Leaked, with no SetRotation, so it leaves
+        // the family's shared circle offsets as they were (recording engineer_502_village_r102 rt
+        // 1602: DDT 6899 leaks before Sentry 7404 looks; its Target's circle keeps DDT 11834's
+        // rotation from the frame before). RRBTD6_NO_LEAKNOROT: the old order.
+        let leaking = !env_flag!("RRBTD6_NO_LEAKNOROT") && {
+            let leak_at = self.track_ends.get(b.path as usize).and_then(|e| e.1);
+            let at_leak = self.track_exit.get(b.path as usize).is_none_or(|e| e.0.is_empty()) && leak_at.is_some_and(|l| b.dist == l);
+            leak_at.is_some_and(|l| b.dist - self.defs[b.kind].radius >= l) || b.dist >= tr.length() || at_leak
+        };
+        if let Some(tsf) = moved.filter(|_| self.defs[b.kind].rotate_to_follow_path && !leaking) {
             if let Some(r) = self.track_rot.get(b.path as usize).filter(|v| !v.is_empty()).map(|v| v[((b.dist / 0.01).dmax(0.0) as usize).dmin(v.len() - 1)]) {
                 b.rot = lerp_angle(b.rot, r, tsf * 0.5);
                 let (k, rr, cs) = (b.kind, b.rot, b.cseq);
@@ -32827,14 +32848,15 @@ impl Game {
             // in a cell inside it taken at range 43.)
             let (lo, hi) = (grid_cell([pos[0] - range, pos[1] + range]), grid_cell([pos[0] + range, pos[1] - range]));
             let c = grid_cell(self.bloons[i].pos);
-            // HYPOTHESIS P-CELLCIRCLE: only cells whose centre is within range + half a cell's diagonal of
-            // the point (recordings mk_up/druid_400_mk rt 2673: carried Black 2969's cell (7, 14), centre
-            // 51.96 from the Ball Lightning, left at range 43; druid_502_strong rt 1903: cell (6, 14) at 49.3
-            // taken). RRBTD6_NO_CELLCIRCLE.
+            // HYPOTHESIS P-CELLCIRCLE: only cells whose centre is within range + the bloon's radius of the
+            // point (recordings mk_up/druid_400_mk rt 2673: carried Black 2969's cell (7, 14), centre 51.96
+            // from the Ball Lightning, left at range 43; druid_502_strong rt 1903: cell (6, 14) at 49.3
+            // taken; druid_400_mk rt 3408: Blue 5584's cell (10, 14) at 50.1 taken, past range + half a
+            // cell's diagonal (50.07, the earlier limit: RRBTD6_CELLHALFDIAG)). RRBTD6_NO_CELLCIRCLE.
             let in_circle = env_flag!("RRBTD6_NO_CELLCIRCLE") || {
                 let (cx, cy) = (c.0 as f32 * GAME_GRID_CELL - 202.0 + GAME_GRID_CELL * 0.5, c.1 as f32 * GAME_GRID_CELL - 168.0 + GAME_GRID_CELL * 0.5);
                 let (dx, dy) = (cx - pos[0], cy + pos[1]);
-                let lim = range + GAME_GRID_CELL * 0.5 * std::f32::consts::SQRT_2;
+                let lim = if env_flag!("RRBTD6_CELLHALFDIAG") { range + GAME_GRID_CELL * 0.5 * std::f32::consts::SQRT_2 } else { range + self.defs[self.bloons[i].kind].radius };
                 dx * dx + dy * dy <= lim * lim
             };
             in_circle && c.0 >= lo.0 && c.0 <= hi.0 && c.1 >= lo.1 && c.1 <= hi.1
