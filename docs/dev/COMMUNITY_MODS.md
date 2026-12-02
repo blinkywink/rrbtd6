@@ -1,0 +1,182 @@
+# BTD6 community mods (Content Browser) in RustTD6
+
+Goal: let players see the mods other BTD6 players published through 58.0's Content Browser
+(Mods tab) and add them to RustTD6 through the existing importer (OFFICIAL_MODS.md,
+tools/assets/official_mods.py). Read-only: no uploads, likes, reports or account changes.
+
+This file records how BTD6 58.0 does it (from GameAssembly.dll / global-metadata.dat of the Steam
+58.0 build, Ghidra decompiles under research/dumps/decomp, string literals resolved with
+tools/il2cpp/literal.py) and four read-only requests made on 2026-12-01 to check the formats.
+
+## Short answer
+
+| | How BTD6 does it | Needs an NK account / signing? |
+|---|---|---|
+| **Download one mod** (by id / share code) | `GET https://static-api.nkstatic.com/appdocs/11/es/mods/<id>` (public CDN) | **No.** Plain GET, no headers, no session |
+| **List / search / sort mods** | `POST https://api.ninjakiwi.com/utility/es/search/full` (LiNK API, Elasticsearch query, index `mods`) | **Yes, in practice.** Every LiNK request is signed with BTD6's per-SKU secret and the current session |
+| Public listing without signing | NK Open Data has `GET https://data.ninjakiwi.com/btd6/maps/filter/newest` for maps | No `mods` feed exists (`/btd6/mods/filter/newest` returns 404) |
+
+So: downloading a community mod whose code you know is anonymous and easy; *browsing* the list is
+only possible by acting as the BTD6 client on NK's account API. Recommendation at the end.
+
+## Downloading a mod (anonymous, verified)
+
+`PlayerContentManager.DownloadContentData` (`<DownloadContentData>d__63.MoveNext`):
+
+1. `SocialBoundaryUtils.TryPassSocialBoundary(8, ...)` (the game's age / social gate, client side).
+2. URL: `string.Format("/appdocs/{0}/es/{1}/{2}", appID, ContentType.GetEsIndex(), contentId)`
+   resolved against `EnvironmentExtensions.GetUriForCdn(environment, path)`. Production CDN host
+   (the `UrlsDefinitionAttribute` blob in global-metadata.dat): `static-api.nkstatic.com`; BTD6's
+   appID is 11 (also what tools/assets/fetch_live_events.py uses).
+3. `HttpRequestFactory.Get(url)`: a plain GET with no auth envelope.
+4. `PlayerContentManager.DecompressAndDeserialise`: Base64 (`FromBase64Transform`) -> zlib
+   (`ZlibStream`, DotNetZip) -> JSON (Newtonsoft). For mods the model is `ModContentModel`
+   (one member, `modPackage`: the same `ModPackageModel` the importer already reads); then
+   `PackageCapabilities.ReadsAll` and the package is saved to `ModDataStorage`
+   (`Mods/ContentData/<id>`, which official_mods.py already scans).
+
+`ContentTypeExtensions.GetEsIndex`: 0 `challenges`, 1 `odysseys`, 2 `maps`, 3 `mods`.
+
+Checked with one map (no public mod id was at hand; maps take the identical code path):
+`GET https://static-api.nkstatic.com/appdocs/11/es/maps/ZFVDWEO` (id from the Open Data newest
+list) -> 200, `text/plain`, 3,080 bytes, `Server: BunnyCDN`, `Cache-Control: public, max-age=1200`,
+weak ETag; body `eJzt...` = base64 of a zlib stream (`78 9c`) of
+`{"customMapModel":{...},"name":...,"mode":...,"difficulty":...}`. A mod is expected to decode to
+`{"modPackage":{"manifest":...,"patches":[...],"modifiers":[...]}}`.
+
+Not verified (no mod id was available): that a mod's in-game share code equals its content id
+(it does for maps: the Open Data map `id` is the map code and the CDN key), and what the CDN returns
+for a deleted / superseded mod (likely 404 or the old blob; `PlayerContentInfo.isDeleted` /
+`isSuperseded` live in the search index, not the blob).
+
+The importer reads plain or DGDATA JSON, not base64+zlib, so the download step must decode to JSON
+before writing the file (or the importer learns a third envelope).
+
+## Listing, searching and sorting (LiNK API, signed)
+
+Call chain: `ContentBrowserLoader.RunContentSearch` -> `ContentBrowserQueries.Search`
+(`<Search>d__38`) -> `PlayerContentManager.GetPlayerContentSearchResult` (`d__79`) ->
+`NinjaKiwi.LiNK.Api.utils_ESFullSearch.Call(index, query, options, limit, offset, ...)` ->
+`EndpointBase.SendAndReceive` -> `EndpointBase.Send` -> `Authority.Authorise` ->
+`HttpRequestFactory` POST.
+
+- **Endpoint:** `https://api.ninjakiwi.com/utility/es/search/full` (path literal; host from the
+  production `UrlsDefinition`: api `api.ninjakiwi.com`, cdn `static-api.nkstatic.com`, priority cdn
+  `fast-static-api.nkstatic.com/storage/static`, webview `webview.ninjakiwi.com`; staging hosts
+  also ship). `/utility/es/search` (Utils_ESSearch, body plus an `options` object) is the smaller
+  sibling; the browser uses `/full`.
+- **Query** (NinjaKiwi.GUTS.Utils.ElasticSearch): a raw Elasticsearch bool query built client side.
+  `ElasticQuery { boolQuery: QueryObjects { must, must_not, filter, should, minimum_should_match } }`
+  with `term`, `match`, `exists` and Painless `script` clauses (`PainlessScript { lang, source,
+  parameters }`), `ElasticQueryOptions { sort, search_type }` (SortType asc/desc; SearchType
+  query_then_fetch / dfs_query_then_fetch). Mod-specific parts (`ContentBrowserQueries`):
+  `ApplyMods` adds `exists: mods` (or filters it out); `ApplySearchFilters` adds `owner`, `modType`
+  (WriteModType: gameplay vs cosmetic) and `customMaps` terms; `ApplyCurationFilters` adds
+  Painless scripts over `availabilityScore`, `validationCount`, `rejectionCount`
+  (e.g. `doc['availabilityScore'].value >= {n}`); `GetPlayerContentSearchResult` adds
+  `isDeleted: false`; featured uses sort `createdAt` + a `featured` id list; time spans
+  (`AdvSearchTimeSpan` last24Hours / lastWeek / lastMonth / allTime) and version filters come from
+  `ContentBrowserQuery.GetTimeFilter / GetVersionFilter`; "trending" is
+  `ContentBrowserTrendingQuery` (day weights).
+- **Paging:** `limit` + `offset` arguments; the page size and the minimum spacing between searches
+  and page loads are server settings (`ContentBrowserSettings`: `minSearchInterval`,
+  `minPageLoadInterval`, `maxListSize`, `maxCacheMb`, `maxCacheCount`, `featuredQueryCacheTime`,
+  `requireAcctToLike`), delivered with the live game settings.
+- **Response:** total + a list of `ESDocument { ID, CreatedAt, Document }`; the game maps it to
+  `PlayerContentSearchResult { totalItems, playerContentInfos }`. Each `PlayerContentInfo` has
+  `id, owner (nkapiID), contentName, createdAt, gameVersion, gameVersionNumber, stats { plays,
+  playsUnique, wins, losses, upvotes, restarts, ... }, isDeleted, contentType, availabilityScore,
+  curations, validationCount, rejectionCount, groupId, isSuperseded, isPending, versionIndex,
+  sourceId, canCopy, isOpenUse, versionCreatedAt, mods, customMaps, modType, ...`. The mod's icon
+  is not in the listing; it is `manifest.icon` inside the package (so a card's icon needs the CDN
+  blob). The author's display name is resolved separately (`PlayerContentManager.GetAuthorName`).
+- **Envelope / auth** (`EndpointBase.Send`, `Authority.Authorise`, `Transfer.Auth`): the JSON body
+  is wrapped with `auth { session, appID, skuID, deviceID }`, a nonce (`Generate64BitNonce`, 19
+  digits) and `sig = MD5(sessionString + skuSignature + data + nonce)` (hex). `skuSignature` is a
+  per-SKU secret the BTD6 client carries (`ApiParameters { appID, skuID, skuSignature }`).
+- **Session:** `utils_ESSearch` / `utils_ESFullSearch` sit on `NinjaKiwi.LiNK.Api` (built with the
+  same parameters object as the login / create-account endpoints), not on `LiNKAccount` (where
+  `storage_Load`, `user_Current`, `utils_ESCreate/Update` live). So the client does not insist on a
+  logged-in session for search, but `Authorise` always reads a string from the current `Session`
+  object, and every BTD6 install has at least an anonymous LiNK account (`/user/create/anonymous`).
+  Whether the server accepts a search with no session id was not tested (it would need the signing
+  secret; see below).
+
+Other ContentBrowser endpoints (`/contentBrowser/getInfo`, `/curation/*`, `/accolades/*`,
+`/report`) are account actions and out of scope.
+
+## What is possible without an account
+
+- **Add by code:** yes. A player who has a mod's code (shared on Discord / Reddit / in game) can
+  paste it and RustTD6 fetches the package from the public CDN. No NK account, no session, no
+  secret, one cacheable GET.
+- **Browse / search / sort:** not without signing requests as the BTD6 client. NK Open Data
+  (`data.ninjakiwi.com/btd6/...`, NK's official public read-only API) lists maps and challenges
+  but has no mods feed in 58.0 (404). Its root page is behind a Cloudflare challenge; the JSON
+  routes are not.
+
+## Proposed design for RustTD6
+
+**Phase 1 (do now, anonymous):** a "Community" tab next to "Online" in the Mods screen
+(renderer/src/mod_browser.rs; the Online tab is the rusttd6-mods catalogue in mod_catalog.rs).
+
+- A code field + "Add". On Add: validate the code (A-Z / 0-9, short; never put anything else in
+  the URL), `GET https://static-api.nkstatic.com/appdocs/11/es/mods/<CODE>` on a background thread
+  (one request, 20 s timeout, no retry loop, 4 MB cap like fetch_live_events.py), decode
+  base64 -> zlib -> JSON, require a `modPackage` with a `manifest`, and write it as plain JSON to
+  RustTD6's own folder (e.g. `<RustTD6 data>/community_mods/<CODE>.json`, not BTD6's
+  `Mods/ContentData`, so BTD6's own files are never touched). Add that folder to
+  `official_mods.py`'s sources (or pass it in) so the normal import turns it into
+  `mods/btd6-<id>/mod.json` with the same exactness rules and error reporting.
+- Card: name / description / version / `gameVersion` from the manifest, the icon rendered from
+  `manifest.icon` (ModIconModel; the Icon Studio format, already parsed for local mods if the
+  importer handles icons, else a placeholder), "Imported from code XXXX", Update (re-fetch with
+  If-None-Match on the stored ETag) and Remove.
+- Caching: keep the raw blob + ETag + fetch time; never fetch the same code more than once per
+  20 min (the CDN's own max-age=1200); a re-import works fully offline from the cache.
+- Offline: the tab shows the cached mods and their import state; Add shows "Needs an internet
+  connection" without retrying. Nothing online runs at startup; only the Add / Update click sends a
+  request.
+- Politeness: one request at a time, a minimum gap of a few seconds between user-triggered fetches,
+  a fixed generic User-Agent, no parallel downloads (see memory note: NK rate-limits by IP and a
+  ~6-request burst once got the home IP blocked; this is the CDN, not the account API, but the same
+  rule applies).
+
+**Phase 2 (browsing list), only with a public route:** a list with name, author, icon,
+upvotes / plays and sort (newest / trending / most liked) needs the ES search. Options:
+
+1. Wait for / ask NK for a mods feed on Open Data (it has the map equivalent). If it appears, the
+   tab lists `data.ninjakiwi.com/btd6/mods/filter/<newest|trending|mostLiked>` pages (25 per page,
+   `next` / `prev` links), cached for minutes, then Add downloads from the CDN as above.
+2. Do not reimplement LiNK signing: it means copying BTD6's `skuSignature` out of the binary,
+   creating or borrowing an NK (anonymous) account, and sending traffic that claims to be BTD6.
+   That is impersonation of NK's client, risks the user's real account / IP, and is outside the
+   "read-only, no credentials" scope this feature was approved for.
+
+## Risks
+
+- **Account / signing:** browsing needs signed LiNK calls (MD5 over session + SKU secret + body +
+  nonce). Not done; documented only. The SKU secret is deliberately not written down here.
+- **NK terms:** automated or third-party access to NK services is NK's call. The CDN blob is what
+  the game itself downloads anonymously and Open Data is NK's published API, but neither is a
+  promise for third-party clients; keep the feature opt-in and easy to switch off, and stop if NK
+  objects. RustTD6 must not redistribute downloaded mods (they stay on the player's machine).
+- **Rate limits:** NK blocks by IP (2026-10-26 incident). Client limits above; the server-side
+  `minSearchInterval` / `minPageLoadInterval` values were not read (they come with live settings).
+- **Format drift:** the content blob is base64+zlib JSON today; a later BTD6 update can change the
+  envelope, the index name or the path. Fail with a clear message; never guess.
+- **Exactness:** a community mod may use operations the importer refuses (OFFICIAL_MODS.md, open
+  items); the card shows the import errors like a local mod's.
+- **Content:** community mods are user content; NK's curation (availabilityScore / reports) is
+  applied server side to listings, not to direct code downloads. Show the author-given name and
+  description as plain text only.
+
+## Requests made for this note (2026-12-01, one at a time)
+
+1. `GET data.ninjakiwi.com/btd6/mods/filter/newest` -> 404 (`Cannot GET`).
+2. `GET data.ninjakiwi.com/` -> 403 Cloudflare challenge page (not pursued).
+3. `GET data.ninjakiwi.com/btd6/maps/filter/newest` -> 200, `{error, success, body[25], model,
+   next, prev}`, rows `{name, createdAt, id, creator, metadata}`.
+4. `GET static-api.nkstatic.com/appdocs/11/es/maps/ZFVDWEO` -> 200, base64 zlib JSON (above).
+
+No login, no LiNK API call, no account or session data read.

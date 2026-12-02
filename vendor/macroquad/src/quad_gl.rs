@@ -456,12 +456,13 @@ impl PipelineExt {
 }
 
 struct PipelinesStorage {
-    pipelines: [Option<PipelineExt>; Self::MAX_PIPELINES],
+    pipelines: Vec<Option<PipelineExt>>,
     pipelines_amount: usize,
 }
 
 impl PipelinesStorage {
-    const MAX_PIPELINES: usize = 32;
+    // RustTD6: no fixed limit (was 32): one pipeline per distinct effect shader and material, and a
+    // long co-op match ran out ("Pipelines amount exceeded"). The list grows as needed.
     const TRIANGLES_PIPELINE: GlPipeline = GlPipeline(0);
     const LINES_PIPELINE: GlPipeline = GlPipeline(1);
     const TRIANGLES_DEPTH_PIPELINE: GlPipeline = GlPipeline(2);
@@ -493,7 +494,7 @@ impl PipelinesStorage {
         };
 
         let mut storage = PipelinesStorage {
-            pipelines: Default::default(),
+            pipelines: Vec::new(),
             pipelines_amount: 0,
         };
 
@@ -577,11 +578,13 @@ impl PipelinesStorage {
             params,
         );
 
-        let id = self
-            .pipelines
-            .iter()
-            .position(|p| p.is_none())
-            .unwrap_or_else(|| panic!("Pipelines amount exceeded"));
+        let id = match self.pipelines.iter().position(|p| p.is_none()) {
+            Some(free) => free,
+            None => {
+                self.pipelines.push(None);
+                self.pipelines.len() - 1
+            }
+        };
 
         let mut max_offset = 0;
 

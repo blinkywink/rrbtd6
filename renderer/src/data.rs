@@ -4116,6 +4116,10 @@ pub struct Wind {
     /// WindModel.speedMultiplier: MoveWithWind carries the bloon at speedFrames x this.
     #[serde(default = "one")]
     pub speed_mult: f32,
+    /// WindModel.constantSpeed (58.0): MoveWithWind carries at this a frame instead (0: speedFrames x
+    /// speedMultiplier).
+    #[serde(default)]
+    pub constant_speed: f32,
     /// WindModel.tagFilter / tagInclusive (Wind.Collide's filter).
     #[serde(default)]
     pub tag_filter: Vec<String>,

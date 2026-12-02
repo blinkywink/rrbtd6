@@ -1562,7 +1562,14 @@ TOWERS.md has the longer per-tower notes.
   the third branch (0x180fa3023); the other call site passes (r15 + 1) x scrapPerLayer (0x180fa3083). Map each
   branch to its BloonType test in the decompile (IsCamo / IsRegrow / IsLead -> Bloon.Damage; isFortified +0x92 ->
   PhayzeBehavior.RemoveCamo?) before porting.
-  OPEN 050, 400, 500 (second attack / ability tiers), 003-005 (hover): not started.
+  UPDATE 2026-12-02: 12 of 17 MATCH (+ 030, 040, 050): scrap mode, ScrapProjectile (radius / damage from scrap, damage
+  only onto a DamageModel, collides through its flight, instakill = the whole bloon), ApplyWindToMoab (forward by
+  TotalSpeedFrames x timeShredded x health factor x moabDistanceMultiplier, constantSpeed = suctionSpeed: 2.0 a frame
+  in 3D), maxShredTimeFrames = maxShredTime x 60. Field offsets for 58.0 now in research/dumps/field_offsets.json
+  (was 57.4: decompile annotations were stale).
+  OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
+  differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
+  from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.
 - FOUND 2026-12-02 (affects every player): game.json's grid_offsets (CollisionGrid.orderedNeighborOffsets) only ever came
   from a recorder dump, kept from the previous game.json, so fresh setups (the user's included) had none and every hit
   order fell back. Fixed in the sim (ordered_neighbor_offsets, equal to the dump). Same story for track points: the

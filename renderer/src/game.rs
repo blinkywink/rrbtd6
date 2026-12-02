@@ -1814,6 +1814,12 @@ fn empty_raise(attack: &crate::data::Attack, weapon: &crate::data::Weapon) -> f3
 /// An attack's offsetX / offsetY as its transform carries it: Vector2.Rotate by the tower's
 /// rotation (game frame; recorder ATE line, brickell_l10_r40 rt 1007: (0, 4) at -32.46 is
 /// (-2.147, 3.375)).
+/// BloonscrapperModel.maxShredTimeFrames: as exported, else maxShredTime x 60 (the model's own,
+/// computed at load: recording scrapper_400, a MOAB let go once 180 frames shredded).
+fn scrap_max_shred_frames(m: &crate::data::Scrapper) -> i32 {
+    if m.max_shred_frames != 0 { m.max_shred_frames } else { (m.max_shred_time * 60.0).round() as i32 }
+}
+
 /// FilterConeAngle.FilterBloon's test (VERIFIED-DECOMP @0x180f3f780), positions in the clone's
 /// frame: true when it filters the bloon out.
 fn cone_out(pp: [f32; 2], bp: [f32; 2], rot: f32, angle: f32, inclusive: bool) -> bool {
@@ -7347,6 +7353,27 @@ macro_rules! collide_pass {
                             $s.create_seq += 1;
                             b.wind_seq = $s.create_seq;
                         }
+                    }
+                }
+            }
+            // ScrapProjectile.Collide (VERIFIED-DECOMP @0x180ffaac0): with instaKillHpThreshold > 0, a
+            // bloon without an instaKillTagFilter tag and health at most that takes Bloon.Damage of its
+            // health and all below (HYPOTHESIS P-SCRAPKILL: the amount; the decompile drops it).
+            if let (Some(sp), Some(i)) = ($s.projectiles[$p].spec.scrap_proj.clone(), bloon_idx(&$s.bloons, &$s.bidx, id)) {
+                let d = &$s.defs[$s.bloons[i].kind];
+                if sp.kill_hp > 0.0 && !sp.kill_tags.iter().any(|t| d.tags.contains(t)) && ($s.bloons[i].hp as f32) <= sp.kill_hp {
+                    let owner = $s.projectiles[$p].owner;
+                    // (Every layer goes: recording scrapper_050 rt 160, Ceramics leave no children; the
+                    // bloon's whole remaining health, as `psi_scream_hit` counts it.)
+                    let hp = { let b = &$s.bloons[i]; b.hp as i32 - $s.defs[b.kind].max_health as i32 + $s.total_health_model(b.kind) as i32 };
+                    $s.hit_cash = $s.hit_cash_for(owner);
+                    $s.hit_tower = Some(owner);
+                    let n = $s.damage(i, hp, &mut $kids);
+                    $s.hit_cash = (1.0, 0.0);
+                    $s.hit_tower = None;
+                    if let Some(tw) = $s.towers.iter_mut().find(|t| t.id == owner) {
+                        tw.pops += n;
+                        $s.stats.pops += n;
                     }
                 }
             }
@@ -21022,7 +21049,9 @@ impl Game {
         // (A carried bloon's degrade keeps the bird's hold: the first child is the same object.)
         let parent_held = (b.held_at, b.held_prev);
         let parent_squeeze = b.squeeze;
-        let parent_scrap = b.scrap.clone();
+        // (A MOAB-class bloon's hold ends with it: recording scrapper_400 rt 1606, a held MOAB's
+        // Ceramics come out spaced on the track, none held or blown.)
+        let parent_scrap = if self.defs[kind].is_moab { None } else { b.scrap.clone() };
         let parent_haunt = b.haunt.clone();
         let lineage: std::sync::Arc<[u64]> = {
             let l = b.lineage.as_deref().unwrap_or(&[]);
@@ -29080,7 +29109,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // BTD6 58.0's MoveWithWind.Process (VERIFIED-DECOMP @0x1813535c0): it lands within speed x
             // 1.2, the speed being speedMultiplier x speedFrames (recording scrapper_000 rt 189: an
             // ejected Red stops 1.677 short, past 57.4's 3 x speedFrames, 1.5625). RRBTD6_WIND57: the old.
-            let lim = if env_flag!("RRBTD6_WIND57") { sf * 3.0 } else { sf * m * 1.2 };
+            // (constantSpeed when the WindModel has one: Bloonscrapper.ApplyWindToMoab's suctionSpeed,
+            // recording scrapper_400 rt 331, a let-go MOAB 2.0 a frame in 3D.)
+            let cs = b.wind_model.as_ref().map_or(0.0, |w| w.constant_speed);
+            let lim = if env_flag!("RRBTD6_WIND57") { sf * 3.0 } else if cs != 0.0 { cs * 1.2 } else { sf * m * 1.2 };
             if dx * dx + dy * dy + dz * dz <= lim * lim {
                 b.wind = None;
                 b.wind_end = self.sim_elapsed;
@@ -29099,7 +29131,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         b.height = z + nz * sf * m;
                     }
                 } else {
-                    let v = m * sf;
+                    let v = if cs != 0.0 { cs } else { m * sf };
                     b.pos = [b.pos[0] + nx * v, b.pos[1] + ny * v];
                     if b.height > 0.0 {
                         b.height = z + nz * v;
@@ -31635,10 +31667,16 @@ impl Game {
                     continue;
                 };
                 let lost = (hp0 - self.bloons[i].hp) as f32;
-                let sb = self.bloons[i].scrap.as_mut().unwrap();
+                // (A MOAB the shred popped: its hold went with it, the list drops it next.)
+                let Some(sb) = self.bloons[i].scrap.as_mut() else {
+                    k += 1;
+                    continue;
+                };
                 sb.dmg += lost;
                 let keep = if is_moab { sb.dmg < m.max_moab_damage } else { sb.hits < m.shred_hits };
-                let release = !keep || (m.max_shred_frames != 0 && m.max_shred_frames <= sb.chips);
+                let max_frames = scrap_max_shred_frames(&m);
+                let release = !keep || (max_frames != 0 && max_frames <= sb.chips);
+                let shredded = sb.chips;
                 if !release {
                     k += 1;
                     continue;
@@ -31649,8 +31687,9 @@ impl Game {
                     if let Some(w) = m.eject_wind.as_ref() {
                         self.scrap_eject(i, w);
                     }
+                } else {
+                    self.scrap_wind_moab(i, shredded, &m);
                 }
-                // (NOT MODELLED: ApplyWindToMoab for a let-go MOAB-class bloon.)
             }
             // (Then, rounds active, an overfilled scrap decays by overfillDecayPerFrame down to the
             // capacity: Bloonscrapper.Process.)
@@ -31668,6 +31707,22 @@ impl Game {
             let room = self.scrap_has_room(t, None);
             self.scrap_pause(t, !room);
         }
+    }
+
+    /// Bloonscrapper.ApplyWindToMoab (VERIFIED-DECOMP @0x181024eb0; its frames argument the
+    /// ScrapperBloonBehavior's timeShredded, from the disassembly @0x181026145): a let-go MOAB-class
+    /// bloon is blown forward TotalSpeedFrames x frames x (1 - (int)((100 - health% x 100) x 0.25) /
+    /// 100) x moabDistanceMultiplier along its path (a WindModel with that as its negative distance;
+    /// recording scrapper_400 rt 330: 0.5208 x 194 x 0.92 x 0.5 = 46.48).
+    fn scrap_wind_moab(&mut self, i: usize, frames: i32, m: &crate::data::Scrapper) {
+        let b = &self.bloons[i];
+        let d = &self.defs[b.kind];
+        let pct = b.hp as f32 / d.max_health as f32;
+        let f5 = 1.0 - ((100.0 - pct * 100.0) * 0.25) as i32 as f32 / 100.0;
+        let sf = speed_frames(b.model_speed(d, b.frozen_speed(d, d.speed)) * b.speed_mult(d)) * b.track_mult * self.map_speed;
+        let dist = -(sf * frames as f32 * f5 * m.moab_dist_mult);
+        let w = crate::data::Wind { first: false, min: dist, max: dist, chance: 0.0, moabs: true, tag_scale: 0.0, tags: Vec::new(), speed_mult: 1.0, tag_filter: Vec::new(), tag_inclusive: false, constant_speed: m.suction_speed };
+        self.scrap_eject(i, &w);
     }
 
     /// AddToScrapper.Collide's isScrapMode branch (VERIFIED-DECOMP @0x180fa2c10, amounts from its
@@ -31750,6 +31805,7 @@ impl Game {
         self.hit_cash = self.hit_cash_for(owner);
         self.hit_tower = Some(owner);
         let mut kids = Vec::new();
+        let was_moab = self.defs[self.bloons[i].kind].is_moab;
         let n = self.damage(i, dmg.round() as i32, &mut kids);
         self.hit_cash = (1.0, 0.0);
         self.hit_tower = None;
@@ -31762,6 +31818,15 @@ impl Game {
             self.stats.damage += dealt;
         }
         self.scrap_post_degrade();
+        // (A held MOAB the shred pops: its new children first move the next frame, its own object
+        // moves on; recording scrapper_400 rt 1606.)
+        if n > 0 && was_moab {
+            for k in kids.iter().copied().filter(|&k| k != id) {
+                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, k) {
+                    self.bloons[j].fresh = true;
+                }
+            }
+        }
         bloon_idx(&self.bloons, &self.bidx, id)
     }
 
@@ -31777,7 +31842,7 @@ impl Game {
             if !gone {
                 let is_moab = self.defs[self.bloons[j].kind].is_moab;
                 gone = !(ps.hits < m.shred_hits && (!is_moab || ps.dmg < m.max_moab_damage))
-                    || (0 < m.max_shred_frames && m.max_shred_frames <= ps.chips);
+                    || (0 < scrap_max_shred_frames(&m) && scrap_max_shred_frames(&m) <= ps.chips);
             }
             if !gone {
                 let mut c = ps.clone();
