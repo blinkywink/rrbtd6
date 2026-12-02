@@ -2509,37 +2509,7 @@ static class WindlashInitProbe
     }
 }
 
-[HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.Bloons.Behaviors.WindlashBehavior), "OnDestroy")]
-static class WindlashDestroyProbe
-{
-    static void Prefix(Il2CppAssets.Scripts.Simulation.Bloons.Behaviors.WindlashBehavior __instance)
-    {
-        var w = Recorder.Out;
-        if (w == null || Recorder.Sc == null || Recorder.Recorded >= Recorder.Sc.frames) return;
-        try
-        {
-            var b = __instance.bloon;
-            w.WriteLine($"WD {__instance.Pointer.ToInt64():x} {Recorder.F(__instance.interval)} {__instance.windActive} {(b == null ? -1 : b.Id.Id)}");
-        }
-        catch (Exception) { }
-    }
-}
-
-[HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.Bloons.Behaviors.WindlashBehavior), "StartStage1")]
-static class WindlashStartProbe
-{
-    static void Prefix(Il2CppAssets.Scripts.Simulation.Bloons.Behaviors.WindlashBehavior __instance)
-    {
-        var w = Recorder.Out;
-        if (w == null || Recorder.Sc == null || Recorder.Recorded >= Recorder.Sc.frames) return;
-        try
-        {
-            var b = __instance.bloon;
-            w.WriteLine($"WS {__instance.Pointer.ToInt64():x} {Recorder.F(__instance.interval)} {(b == null ? -1 : b.Id.Id)}");
-        }
-        catch (Exception) { }
-    }
-}
+// (58.0 removed WindlashBehavior.OnDestroy and StartStage1 (AddWindMutator now): their WD / WS probes are gone.)
 
 // TrackTargetAfterDelay.Initialise (Sniper Paragon shrapnel): "TI projectile emmisionIndex time"
 // (the inputs of its System.Random seed).

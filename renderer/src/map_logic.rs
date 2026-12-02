@@ -26,6 +26,98 @@ pub struct LogicDef {
     /// RegenRemovables: id and isActive at the start.
     #[serde(default)]
     pub regens: Vec<RegenDef>,
+    /// MovingPlatformActions (Sanctuary).
+    #[serde(default)]
+    pub platforms: Vec<PlatformDef>,
+}
+
+/// A MovingPlatformAction: its areas, triggerNumToStateNum, stateTimes, the x / z position and y
+/// rotation AnimationCurves ([time, value, inSlope, outSlope] keys) and the areas' authored
+/// outlines.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct PlatformDef {
+    pub id: i64,
+    pub areas: Vec<i64>,
+    pub map: Vec<usize>,
+    pub times: Vec<f32>,
+    /// startingState (GotoPreAction's; not run at a game's start: recording
+    /// map_features_new/map_sanctuary_platforms_r40, the catch-up from the authored pose alone
+    /// gives the game's outlines to the bit).
+    #[serde(default)]
+    pub start: usize,
+    #[serde(default)]
+    pub x: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub z: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub r: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub authored: Vec<AuthoredArea>,
+}
+
+/// An Area's outline as the scene has it: local (x, z) points and its Transform's world position.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct AuthoredArea {
+    pub id: i64,
+    pub pos: [f32; 3],
+    #[serde(default)]
+    pub rot: Option<[f32; 4]>,
+    #[serde(default)]
+    pub scale: Option<[f32; 3]>,
+    pub points: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub holes: Vec<Vec<[f32; 2]>>,
+}
+
+/// One MovingPlatformAction's state: currentTime, destinationTime (doubles), triggerCount,
+/// processMovement, needToUpdateThrowCache.
+#[derive(Clone, Copy, Default, Debug)]
+struct PlatformState {
+    current: f64,
+    dest: f64,
+    count: i32,
+    process: bool,
+    need_end: bool,
+}
+
+/// AnimationCurve.Evaluate for a curve of plain (unweighted, finite-tangent) keys, clamped
+/// outside them (pre / postWrapMode Clamp). HYPOTHESIS P-CURVEEVAL: Unity's segment cache
+/// (dx = max(rhs.time - lhs.time, 0.0001), dy, length = 1 / dx^2, d1 = outSlope x dx, d2 = inSlope x
+/// dx, c0 = (d1 + d2 - dy - dy) x length / dx, c1 = (dy + dy + dy - d1 - d1 - d2) x length,
+/// c2 = outSlope, c3 = value; t' = t - lhs.time; ((c0 t' + c1) t' + c2) t' + c3) in f32;
+/// RRBTD6_HERMITE_BASIS evaluates the Hermite basis form instead. An empty curve is 0
+/// (MoveSimAreas reads a missing curve as 0).
+pub(crate) fn curve_eval(keys: &[[f32; 4]], t: f32) -> f32 {
+    if keys.is_empty() {
+        return 0.0;
+    }
+    if keys.len() == 1 || t <= keys[0][0] {
+        return keys[0][1];
+    }
+    let last = keys[keys.len() - 1];
+    if t >= last[0] {
+        return last[1];
+    }
+    let i = keys.iter().rposition(|k| k[0] <= t).unwrap_or(0).min(keys.len() - 2);
+    let (lhs, rhs) = (keys[i], keys[i + 1]);
+    if env_flag!("RRBTD6_HERMITE_BASIS") {
+        let dx = rhs[0] - lhs[0];
+        let u = (t - lhs[0]) / dx;
+        let (u2, m0, m1) = (u * u, lhs[3] * dx, rhs[2] * dx);
+        let u3 = u2 * u;
+        return (2.0 * u3 - 3.0 * u2 + 1.0) * lhs[1] + (u3 - 2.0 * u2 + u) * m0 + (u3 - u2) * m1 + (-2.0 * u3 + 3.0 * u2) * rhs[1];
+    }
+    let dx = (rhs[0] - lhs[0]).max(0.0001);
+    let dy = rhs[1] - lhs[1];
+    let length = 1.0 / (dx * dx);
+    let (d1, d2) = (lhs[3] * dx, rhs[2] * dx);
+    let c0 = (d1 + d2 - dy - dy) * length / dx;
+    let c1 = (dy + dy + dy - d1 - d1 - d2) * length;
+    let tt = t - lhs[0];
+    if env_flag!("RRBTD6_CURVE_FMA") {
+        return tt.mul_add(tt.mul_add(tt.mul_add(c0, c1), lhs[3]), lhs[1]);
+    }
+    (tt * (tt * (tt * c0 + c1) + lhs[3])) + lhs[1]
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -113,6 +205,8 @@ pub enum Action {
     AreaActive { id: i64, active: bool },
     /// SetRegenRemovableActiveAction: the RegenRemovable's isActive.
     RegenActive { id: i64, active: bool },
+    /// MovingPlatformAction: LogicDef::platforms' `id`.
+    MovingPlatform { id: i64 },
     /// PlayMusicUnityAction: InGameMusicFactory.SwitchNewMusicTrack(id) (`LogicState::music`).
     Music { id: String },
     /// A newer export's kind: does nothing, and the map still loads.
@@ -173,6 +267,10 @@ pub struct LogicState {
     area_off: Vec<i64>,
     /// RegenRemovable isActive per id.
     regen_active: Vec<(i64, bool)>,
+    /// Per LogicDef::platforms.
+    platforms: Vec<PlatformState>,
+    /// The platforms' authored outlines are in place.
+    platforms_placed: bool,
 }
 
 impl LogicState {
@@ -192,6 +290,8 @@ impl LogicState {
             in_round_end: false,
             area_off: Vec::new(),
             regen_active: def.regens.iter().map(|r| (r.id, r.active)).collect(),
+            platforms: vec![PlatformState::default(); def.platforms.len()],
+            platforms_placed: false,
             pool: map.areas.clone().into(),
             paths: paths.into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
@@ -376,6 +476,12 @@ impl Game {
     /// StartMapTrigger and the catch-up of AfterRoundTrigger.CheckIfTriggered at a later start round.
     pub(super) fn logic_start(&mut self) {
         let round = self.round as i32;
+        // (WORK IN PROGRESS: MovingPlatformAction only with RRBTD6_PLATFORMS until Sanctuary's
+        // recordings all match with it.)
+        if env_flag!("RRBTD6_PLATFORMS") {
+            self.logic_platforms_authored();
+            self.logic_platforms_goto(round, false);
+        }
         // CheckIfTriggered: TriggerCond(0) || TriggerCond(1), then the trigger count.
         let hits = self.logic_after_round_hits(|r, at, nth, primes, missed, skip| {
             let hit = LogicState::after_round_cond(r - 1, at, nth, primes, missed, skip)
@@ -484,6 +590,9 @@ impl Game {
 
     pub(crate) fn logic_round_set(&mut self) {
         let round = self.round as i32;
+        if env_flag!("RRBTD6_PLATFORMS") {
+            self.logic_platforms_goto(round, true);
+        }
         // ShipCaptureController.OnRoundSet (@0x180f8eef0): the ships for the round now.
         self.logic_ship_capture(round);
         let hits = self.logic_after_round_hits(|r, at, nth, primes, missed, skip| LogicState::after_round_cond(r, at, nth, primes, missed, skip), round);
@@ -516,6 +625,13 @@ impl Game {
         if self.logic.def.events.is_empty() {
             return;
         }
+        // MovingPlatformAction.Process runs before the towers' attacks (recording
+        // map_features_new/map_sanctuary_platforms_r40: the riding Dart throws at rt 320 from where
+        // the platform has carried it that frame; after the towers it throws a frame late).
+        // RRBTD6_PLAT_LATE: after the towers, as RotateAreaAction.
+        if env_flag!("RRBTD6_PLATFORMS") && !env_flag!("RRBTD6_PLAT_LATE") && !env_flag!("RRBTD6_PLAT_NOPROC") {
+            self.logic_platforms_process();
+        }
         let lost = std::mem::take(&mut self.logic.lives_lost);
         if lost > 0.0 {
             self.logic_lives_lost(lost, self.start_lives);
@@ -541,6 +657,9 @@ impl Game {
     pub(crate) fn logic_spin(&mut self) {
         if self.logic.def.events.is_empty() {
             return;
+        }
+        if env_flag!("RRBTD6_PLATFORMS") && env_flag!("RRBTD6_PLAT_LATE") {
+            self.logic_platforms_process();
         }
         let now = self.steps as i64;
         for k in 0..self.logic.spins.len() {
@@ -656,10 +775,217 @@ impl Game {
             for t in on {
                 // (Tower.PositionTower with updateThrowCache off: on the move.)
                 self.towers[t].on_the_move = true;
-                self.towers[t].pos = turn(self.towers[t].pos);
+                // Tower.PositionTower (VERIFIED-DECOMP @0x180c15230): delta = new - Position, then
+                // MoveTower's Position += delta, in the game's frame (recording
+                // map_features_new/map_sanctuary_platforms_r40: the riding Dart's y). RRBTD6_NO_POSDELTA.
+                let old = self.towers[t].pos;
+                let new = turn(old);
+                self.towers[t].pos = if env_flag!("RRBTD6_NO_POSDELTA") {
+                    new
+                } else {
+                    let (gx, gy) = (old[0], -old[1]);
+                    let (dx, dy) = (new[0] - gx, -new[1] - gy);
+                    [dx + gx, -(dy + gy)]
+                };
                 self.towers[t].game_rot = Some(self.towers[t].game_rot.unwrap_or(0.0) + deg);
             }
         }
+    }
+
+    /// The MovingPlatformActions' areas get the outline the scene authors (Area.ToModel: the
+    /// Transform's world point of each local point, Vector3.ToSimulationSpace: y = -z - y / tan60),
+    /// for currentTime 0; map.json's outlines are a dump taken mid-game. (Only Transforms without
+    /// rotation or scale, as Sanctuary's.)
+    fn logic_platforms_authored(&mut self) {
+        if self.logic.platforms_placed || env_flag!("RRBTD6_PLAT_NOAUTH") {
+            return;
+        }
+        self.logic.platforms_placed = true;
+        let defs = self.logic.def.platforms.clone();
+        for a in defs.iter().flat_map(|p| p.authored.iter()) {
+            let plain = a.rot.is_none_or(|q| q == [0.0, 0.0, 0.0, 1.0]) && a.scale.is_none_or(|s| s == [1.0, 1.0, 1.0]);
+            if !plain || a.points.len() < 3 {
+                continue;
+            }
+            let [px, py, pz] = a.pos;
+            let conv = |q: &[f32; 2]| -> [f32; 2] {
+                let (wx, wz) = (q[0] + px, q[1] + pz);
+                let sim_y = -wz - py / TAN60;
+                [wx, -sim_y]
+            };
+            let pts: Vec<[f32; 2]> = a.points.iter().map(conv).collect();
+            let holes: Vec<Vec<[f32; 2]>> = a.holes.iter().map(|h| h.iter().map(conv).collect()).collect();
+            for ar in self.areas.iter_mut().chain(self.logic.pool.iter_mut()).filter(|ar| ar.id == a.id) {
+                ar.points = pts.clone();
+                ar.holes = holes.clone();
+            }
+        }
+    }
+
+    /// MovingPlatformAction.GotoPostAction (VERIFIED-DECOMP @0x180f87bb0) for every platform whose
+    /// event has a StartRound trigger, with that trigger's count at round index `r` (the round
+    /// index for Sanctuary's every-round triggers: recording map_features_new/
+    /// map_sanctuary_platforms_r40, a CHIMPS game made at index 5 and set to 39 starts its platforms
+    /// at triggerNumToStateNum[4 % n] and then [38 % n]): triggerCount = count, destinationTime =
+    /// stateTimes[triggerNumToStateNum[(count - 1) mod n]], MoveSimAreas from currentTime with the
+    /// towers when `towers` (the round set; none on the map at its creation), currentTime = it.
+    fn logic_platforms_goto(&mut self, r: i32, towers: bool) {
+        for k in 0..self.logic.def.platforms.len() {
+            let id = self.logic.def.platforms[k].id;
+            let trig = self.logic.def.events.iter().find(|e| e.actions.iter().any(|a| matches!(a, Action::MovingPlatform { id: i } if *i == id))).and_then(|e| {
+                e.triggers.iter().find_map(|t| match t {
+                    Trigger::StartRound { round, nth, primes, from_start } => Some((*round, *nth, *primes, *from_start)),
+                    _ => None,
+                })
+            });
+            let Some((at, nth, primes, from_start)) = trig else { continue };
+            let rr = r - if from_start { self.start_round as i32 } else { 0 };
+            let count = LogicState::after_round_count(rr, at, nth, primes);
+            let def = &self.logic.def.platforms[k];
+            if def.map.is_empty() {
+                continue;
+            }
+            let n = def.map.len() as i32;
+            let idx = (count - 1).rem_euclid(n) as usize;
+            let Some(&dest) = def.times.get(def.map[idx]) else { continue };
+            let cur = self.logic.platforms[k].current as f32;
+            self.logic.platforms[k].count = count;
+            self.logic.platforms[k].dest = dest as f64;
+            self.logic_platform_move(k, cur, dest, towers, false);
+            self.logic.platforms[k].current = dest as f64;
+            if env_flag!("RRBTD6_DBGPLAT") {
+                for &a in &self.logic.def.platforms[k].areas {
+                    if let Some(ar) = self.areas.iter().find(|ar| ar.id == a) {
+                        eprintln!("GOTO {} {} {} {:?}", count, a, dest, ar.points.iter().map(|p| (p[0], -p[1])).collect::<Vec<_>>());
+                    }
+                }
+            }
+        }
+    }
+
+    /// MovingPlatformAction.Process (VERIFIED-DISASM @0x180f88680), each frame after the towers:
+    /// while processMovement, currentTime steps (double) by +-1 x (1/60 f32) toward the destination
+    /// (overshooting: clamped, and that step updates the towers' throw cache), MoveSimAreas from the
+    /// old time to the new; once there, processMovement off and EndTowerMovementOnArea on its
+    /// areas (Map @0x180f56b70: their towers' UpdateThrowLocation, on-the-move targeting off).
+    fn logic_platforms_process(&mut self) {
+        for k in 0..self.logic.platforms.len() {
+            let st = self.logic.platforms[k];
+            if !st.process {
+                continue;
+            }
+            if st.current != st.dest {
+                let sign: f32 = if st.dest > st.current || st.current == st.dest { 1.0 } else { -1.0 };
+                let old = st.current;
+                let mut new = (sign * (1.0f32 / 60.0)) as f64 + old;
+                let under = if st.dest <= old && old != st.dest { st.dest < new } else { new < st.dest };
+                let clamp = !under && new != st.dest;
+                if clamp {
+                    new = st.dest;
+                }
+                self.logic.platforms[k].current = new;
+                self.logic_platform_move(k, old as f32, new as f32, true, clamp);
+                self.logic.platforms[k].need_end = true;
+                if env_flag!("RRBTD6_DBGPLAT") {
+                    for &a in &self.logic.def.platforms[k].areas {
+                        if let Some(ar) = self.areas.iter().find(|ar| ar.id == a) {
+                            eprintln!("PLAT {} {} {} {:?}", self.round_clock, a, new, ar.points.iter().map(|p| (p[0], -p[1])).collect::<Vec<_>>());
+                            for t in 0..self.towers.len() {
+                                if self.on_area(t, a) {
+                                    eprintln!("PTW {} {} {} {} {:?}", self.round_clock, self.towers[t].id, self.towers[t].pos[0], -self.towers[t].pos[1], self.towers[t].game_rot);
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            self.logic.platforms[k].process = false;
+            if st.need_end {
+                let areas = self.logic.def.platforms[k].areas.clone();
+                for a in areas {
+                    for t in 0..self.towers.len() {
+                        if self.on_area(t, a) {
+                            self.towers[t].on_the_move = false;
+                        }
+                    }
+                }
+                self.logic.platforms[k].need_end = false;
+            }
+        }
+    }
+
+    /// MovingPlatformAction.MoveSimAreas (VERIFIED-DECOMP @0x180f88220): the curves at `t0` and
+    /// `t1`; a rotation of (r1 - r0) x 0.017453292 x -1 turns each area about (x0, -z0)
+    /// (Map.RotateAreaAroundPivot @0x180f5dca0: Polygon.Rotate, the outline only, then the area's
+    /// towers by Tower.RotateAroundPivot); then a move of (x1 - x0, -(z1 - z0)) (Map.MoveArea
+    /// @0x180f5ce40: outline and holes, then Tower.MoveTower @0x180c11a30, position += delta,
+    /// UpdateThrowLocation when `update`, on-the-move targeting = !update). Not modelled: pets,
+    /// grounded air units and created areas carried along, UpdateThrowLocation itself.
+    fn logic_platform_move(&mut self, k: usize, t0: f32, t1: f32, towers: bool, update: bool) {
+        let def = self.logic.def.platforms[k].clone();
+        let (x0, x1) = (curve_eval(&def.x, t0), curve_eval(&def.x, t1));
+        let (z0, z1) = (curve_eval(&def.z, t0), curve_eval(&def.z, t1));
+        let (r0, r1) = (curve_eval(&def.r, t0), curve_eval(&def.r, t1));
+        let rot = (r1 - r0) * 0.017453292f32 * -1.0f32;
+        if rot != 0.0 {
+            for &a in &def.areas {
+                // (Pivot (x0, -z0) in the game's frame: (x0, z0) in the clone's.)
+                let holes: Vec<(usize, Vec<Vec<[f32; 2]>>)> = self.areas.iter().enumerate().filter(|(_, ar)| ar.id == a).map(|(i, ar)| (i, ar.holes.clone())).collect();
+                let pool_holes: Vec<(usize, Vec<Vec<[f32; 2]>>)> = self.logic.pool.iter().enumerate().filter(|(_, ar)| ar.id == a).map(|(i, ar)| (i, ar.holes.clone())).collect();
+                self.logic_turn_area(a, [x0, z0], rot, towers);
+                // (Polygon.Rotate turns the outline only.)
+                for (i, h) in holes {
+                    self.areas[i].holes = h;
+                }
+                for (i, h) in pool_holes {
+                    self.logic.pool[i].holes = h;
+                }
+                if towers {
+                    for t in 0..self.towers.len() {
+                        if self.on_area(t, a) {
+                            self.towers[t].on_the_move = !update;
+                        }
+                    }
+                }
+            }
+        }
+        let (dx, dy) = (x1 - x0, -(z1 - z0));
+        if (dx * dx + dy * dy).sqrt() != 0.0 {
+            for &a in &def.areas {
+                // (Game y = -clone y: +dy there is -dy here.)
+                for ar in self.areas.iter_mut().chain(self.logic.pool.iter_mut()).filter(|ar| ar.id == a) {
+                    for p in ar.points.iter_mut().chain(ar.holes.iter_mut().flatten()) {
+                        *p = [p[0] + dx, -(-p[1] + dy)];
+                    }
+                }
+                if towers {
+                    for t in 0..self.towers.len() {
+                        if self.on_area(t, a) {
+                            let p = self.towers[t].pos;
+                            self.towers[t].pos = [dx + p[0], -(dy + -p[1])];
+                            self.towers[t].on_the_move = !update;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// On a map with MovingPlatformActions a tower keeps the Position.z it was placed at: a
+    /// platform moving under it or carrying it changes no tower's z (Map.MoveArea /
+    /// RotateAreaAroundPivot move x and y only; recording maps/map_sanctuary_dart_205_r40, a Dart
+    /// on the ground a platform sweeps under first throws at rt 44 as from z 0).
+    pub(crate) fn logic_platform_fix_z(&mut self, t: usize) {
+        if !env_flag!("RRBTD6_PLATFORMS") || self.logic.def.platforms.is_empty() || self.towers[t].z_fixed.is_some() {
+            return;
+        }
+        let z = self.terrain_z(self.towers[t].pos);
+        self.towers[t].z_fixed = Some(z);
+        // (And one placed on the base area stays there: Map.areaTowers is by areaPlacedOn, so a
+        // platform sweeping under it doesn't carry it; recording maps/map_sanctuary_dart_205_r40.)
+        let id = self.towers[t].id;
+        self.area_of.entry(id).or_insert(0);
     }
 
     /// LivesLowerThanTrigger.OnLivesLost: the health went from above the limit to at or below it.
@@ -730,6 +1056,24 @@ impl Game {
             Action::Other => {}
             Action::Music { id } => self.logic.music = Some(id),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
+            Action::MovingPlatform { .. } if !env_flag!("RRBTD6_PLATFORMS") => {}
+            Action::MovingPlatform { id } => {
+                // PerformAction (VERIFIED-DECOMP @0x180f88600): destinationTime =
+                // stateTimes[triggerNumToStateNum[triggerCount % n]], triggerCount + 1,
+                // processMovement on.
+                if let Some(k) = self.logic.def.platforms.iter().position(|p| p.id == id) {
+                    let def = &self.logic.def.platforms[k];
+                    let st = &mut self.logic.platforms[k];
+                    if !def.map.is_empty() {
+                        let idx = st.count.rem_euclid(def.map.len() as i32) as usize;
+                        if let Some(&tm) = def.times.get(def.map[idx]) {
+                            st.dest = tm as f64;
+                        }
+                    }
+                    st.count += 1;
+                    st.process = true;
+                }
+            }
             Action::RegenActive { id, active } => {
                 if let Some(r) = self.logic.regen_active.iter_mut().find(|r| r.0 == id) {
                     r.1 = active;
@@ -1095,7 +1439,7 @@ mod tests {
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
         let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
         g.cash = 499.0;
         assert!(!g.sell_removeable(0), "not enough cash");
@@ -1115,7 +1459,7 @@ mod tests {
         // switches the music (SwitchNewMusicTrack).
         let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Music { id: "MusicTribesJaloonMix".into() }] };
-        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
         assert_eq!(g.logic.music, None);
         g.cash = 10.0;
         assert!(g.sell_removeable(0));
@@ -1126,7 +1470,7 @@ mod tests {
     fn after_round_fires_at_the_end_of_that_round_index() {
         let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
         g.round = 38;
         g.logic_round_end();
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
@@ -1141,7 +1485,7 @@ mod tests {
     fn missed_after_round_fires_once_at_a_later_start() {
         let mk = |missed| EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 18, nth: 0, primes: false, missed }], actions: vec![Action::Area { ids: vec![10], create: false }] };
         for missed in [false, true] {
-            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![area(10, 1.0)]);
+            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
             g.round = 40;
             g.logic_start();
             assert_eq!(g.areas.iter().any(|a| a.id == 10), !missed, "missed {missed}");
@@ -1209,7 +1553,7 @@ mod tests {
     fn start_round_and_lives_triggers_fire_at_their_moment() {
         let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![] };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.round = 4;
         g.logic_round_start(0);
@@ -1218,7 +1562,7 @@ mod tests {
         g.logic_round_start(0);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
 
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![] };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.lives = 60.0;
         g.logic_lives_lost(10.0, 100.0);
@@ -1240,7 +1584,7 @@ mod tests {
         let lid = area(10, 45.0);
         let off = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::StartMap], actions: vec![Action::AreaActive { id: 10, active: false }] };
         let on = EventDef { id: 3, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 6, nth: 10, primes: false, missed: false }], actions: vec![Action::AreaActive { id: 10, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![] }, vec![lid, water]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![lid, water]);
         assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(10));
         assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
         g.logic_start();

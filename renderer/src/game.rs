@@ -11362,6 +11362,7 @@ impl Game {
             if let Some(t) = self.towers.iter().rposition(|t| t.sub.is_none() && t.id >= id0) {
                 let id = self.towers[t].id;
                 self.register_area(t);
+                self.logic_platform_fix_z(t);
                 self.logic_placed_on_caught_area(id);
                 // (GeraldoShopInventory.OnTowerCreated: a Geraldo unlocks his shop's items.)
                 self.geraldo_unlock_items(t, self.round as i32, false);

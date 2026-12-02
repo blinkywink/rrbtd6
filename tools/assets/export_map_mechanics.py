@@ -20,6 +20,8 @@ import sys
 import UnityPy
 
 GAME, OUT, *KEYS = sys.argv[1:]
+# GameObject id -> its Transform's world (pos, rot, scale) as computed, unrounded (node() fills it).
+RAW_WORLD = {}
 AA = os.path.join(GAME, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
 # Serialized by Unity for every MonoBehaviour; nothing of the game's.
 BOILERPLATE = {"m_ObjectHideFlags", "m_CorrespondingSourceObject", "m_PrefabInstance", "m_PrefabAsset",
@@ -203,6 +205,8 @@ def map_logic(by, components, nodes, parts):
                 out.append({"kind": "ThrowCache"})
             elif k == "EnablePathTargetZoneAction":
                 out.append({"kind": "EnableTargetZone", "id": a["id"]})
+            elif k == "MovingPlatformAction":
+                out.append({"kind": "MovingPlatform", "id": a["id"]})
             elif k == "TriggerMapActionsAction" and depth < 8 and comp_id(f.get("mapActions")) in by:
                 out += actions(ids(by[comp_id(f["mapActions"])]["fields"].get("actions")), depth + 1)
         return out
@@ -232,6 +236,35 @@ def map_logic(by, components, nodes, parts):
             zones.append({"id": c["id"], "pos": [wp[0], wp[2]], "range": c["fields"].get("range", 0.0),
                           "init": bool(c["fields"].get("enableOnInit"))})
     out = {"removeables": removeables, "events": events}
+    # MovingPlatformAction (Sanctuary): its areas, triggerNumToStateNum / stateTimes, the x / z
+    # position and y rotation AnimationCurves as [time, value, inSlope, outSlope] keys, and each
+    # area's authored outline (local points and its Transform's world position, f32 as serialized:
+    # the runtime makes the simulation outline from them, map.json's being a mid-game dump).
+    def keys(curve):
+        return [[k["time"], k["value"], k["inSlope"], k["outSlope"]] for k in ((curve or {}).get("m_Curve") or [])]
+    platforms = []
+    for c in components:
+        if short(c) != "MovingPlatformAction":
+            continue
+        f = c["fields"]
+        authored = []
+        for aid in ids(f.get("areasToMove")):
+            a = by.get(aid)
+            if a is None:
+                continue
+            node = nodes[a["go"]]
+            # (Unrounded: the Transform's own f32 values when its parents are at the origin.)
+            pos, rot, scale = RAW_WORLD.get(a["go"], (node.get("pos"), node.get("rot"), node.get("scale")))
+            polys = a["fields"].get("polygons") or []
+            authored.append({"id": aid, "pos": pos, "rot": rot, "scale": scale,
+                             "points": [[q["x"], q["z"]] for q in (polys[0]["points"] if polys else [])],
+                             "holes": [[[q["x"], q["z"]] for q in h["points"]] for h in polys[1:]]})
+        platforms.append({"id": c["id"], "areas": ids(f.get("areasToMove")), "map": list(f.get("triggerNumToStateNum") or []),
+                          "times": list(f.get("stateTimes") or []), "start": f.get("startingState", 0),
+                          "x": keys(f.get("xPosCurve")), "z": keys(f.get("zPosCurve")), "r": keys(f.get("yRotCurve")),
+                          "authored": authored})
+    if platforms:
+        out["platforms"] = platforms
     # RegenRemovables (Polyphemus's eye lid, Ancient Portal's switches, Castle Revenge's engine):
     # id and isActive (bought by the player; not modelled beyond their active state).
     regens = [{"id": c["id"], "active": bool(c["fields"].get("isActive"))} for c in components if short(c) == "RegenRemovable"]
@@ -244,7 +277,7 @@ def map_logic(by, components, nodes, parts):
     ship = next((c for c in components if short(c) == "ShipCaptureController"), None)
     if ship:
         out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths"))}
-    return out if removeables or events or zones or ship else None
+    return out if removeables or events or zones or ship or platforms else None
 
 
 # TowerSet flags (TowerSetHelpers): the names filterInTowerSets lists.
@@ -344,6 +377,13 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
     elif len(areas) == len(data["areas"]) and {c["id"] for c in areas} == {a.get("id") for a in data["areas"]}:
         # (Areas already carrying their ids, put in Map.areas' runtime order by import_paths.py.)
         logic = map_logic(by, components, nodes, parts)
+    elif len(areas) == len(data["areas"]) and len({nodes[c["go"]]["name"] for c in areas}) == len(areas)             and {nodes[c["go"]]["name"] for c in areas} == {a["name"] for a in data["areas"]}:
+        # (Unique names in another order: import_paths.py put the dump's areas in Map.areas' runtime
+        # order; Sanctuary.)
+        by_name = {nodes[c["go"]]["name"]: c["id"] for c in areas}
+        for a in data["areas"]:
+            a["id"] = by_name[a["name"]]
+        logic = map_logic(by, components, nodes, parts)
     else:
         print("areas don't line up with map.json:", os.path.basename(d), len(areas), len(data["areas"]), flush=True)
     buffs_changed = logic is not None and area_buffs(components, data["areas"])
@@ -413,6 +453,7 @@ def export(key, scripts):
         n = nodes[go_id] = {"name": go["m_Name"], "active": bool(go["m_IsActive"]), "parent": parent}
         if tid:
             pos, rot, scale = world(tid)
+            RAW_WORLD[go_id] = (list(pos), list(rot), list(scale))
             n.update(pos=[round(x, 4) for x in pos], rot=[round(x, 5) for x in rot],
                      scale=[round(x, 4) for x in scale])
         kinds = sorted({objs[c["component"]["m_PathID"]].type.name for c in go["m_Component"]

@@ -101,13 +101,16 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    (PlayerCreations_*, Mods/ContentData; `BTD6_SAVE_DIR` overrides the folder), plain or DGDATA,
    unwrapping `modPackage`.
 2. `check` lists what it can't reproduce exactly; such a package is left out with its reasons in
-   `mods/.btd6_official_import.json`. Supported now: Set / Inc / Mul on a number or true/false field,
-   anchor by shipped guid, dotted path (members, array indices) with no `segments`, no enabled
-   modifier rules.
+   `mods/.btd6_official_import.json`. Supported now: patches doing Set / Inc / Mul on a number or
+   true/false field (anchor by shipped guid, dotted path of members / array indices, no `segments`),
+   and **modifier rules of the Values pass** on GameModel-rooted bundles (Set / Inc / Mul, any
+   entity kind and filter, written to a field of the matched entity itself; section below).
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
    integer half-to-even / bool, NaN and infinity -> 0, RadiusSquared kept); fields whose write the
    game follows with a property reassignment or emission refresh are refused. The model is restored
    afterwards (undo log), so one load serves every mod.
+   Then the modifier rules run as the game's Values pass does (section below), leaving alone what
+   the patches wrote on entities.
 4. build_game_data.py compiles base and modded sets; the diff (deepest differing value) becomes
    `{"op":"set","path":...,"value":...}` edits. Shop cost / icon copies are dropped (content
    compilation re-syncs them). A diff touching roots `set` can't address, an empty diff, or more than
@@ -126,71 +129,129 @@ What an imported mod does is exactly the official package's patch on the base mo
 build_game_data.py exports the touched fields (fields RustTD6 doesn't export change nothing, and
 the report says so when the whole diff is empty).
 
-## Modifier rules: what the decompiles show so far
+## Modifier rules (from the 58.0 decompiles)
 
-Read so far (Ghidra on a scratch copy of the project; `tidy.py`-style annotation of metadata
-slots gives the string / type / method names):
-- `ModifierApplier.CollectRule(rule, pass)`: a rule without `target` or without a first operation
-  with a path is skipped ("Rule '...' has no target / no operation"). Op kind Logic (7) goes to the
-  logic list; Add / Remove / Retype (1, 2, 6) go to `CascadeStructural`; everything else is resolved
-  (`ModifierResolver.Resolve`) and bucketed (`AddToBuckets`). "matched 0 targets" is reported.
-- `ModifierResolver.Resolve(target, op, roots, guids)`: entities = `MatchEntities`: the kind
-  `ResolveKind(target.entityType)` (default entity type "Tower") lists its entities from
-  `EntityRoots` (towers, upgrades, bloons, knowledge, powers), filters them with `filters`
-  (`filterMode` "any" = OR, else AND, compared OrdinalIgnoreCase) and removes those `exclude`
-  matches. For each entity `TryResolveOpTarget`: only the rule patch's **first** operation counts;
-  its `path` is one member of the entity itself (renamed through MappingRegistry), or `segments`
-  navigate from it (`PatchResolveUtil.TryNavigateBySegments`); blocked fields
-  (`ModPolicy.IsModifierFieldBlocked`) are a fault "mods may not change '<f>' on a <type>"; the field
-  is classified (`FieldValueClassifier`: Numeric, Bool, Enum, Reference, Verbatim, Unsupported ->
-  "a rule cannot write ..."). A numeric target's base value is `Convert.ToSingle(field)`.
-- `AddToBuckets`: one bucket per (entity type, node, field); each holds (rule, author precedence)
-  where precedence = `CascadeLineageRegistry.PrecedenceOfAuthor(entity type, guid of
-  rule.authoredOnGuid)` (long.MinValue when none). `PassScope.MayChange` limits a pass's writes.
-- `ApplyBuckets` (after `OrderBuckets`: buckets grouped by entity type, ranked by lineage with
-  `RankByLineage`, sorted): skips `ProtectedFields`; Numeric fields get `ResolveNodeValue` ->
-  `NumericFieldWriter.Coerce` -> `DerivedFields.Assign`; other kinds get the last raw value
-  (`CascadeValueWriter.WriteSet`).
-- `ResolveNodeValue`: the bucket's ops in `FieldBucket.Ordered`, folded group by group (a group =
-  consecutive ops of one precedence) with `FoldValues` (float: last Set in the group wins, else
-  value * every Mul, then + every Inc), each group starting from the previous result; then
-  `ModifierPolicy.ClampToPolicy(field, value, clampMin, clampMax of the last op's rule)`.
-- Tower filter keys seen: `includeParagon` (bool; paragons are left out unless true), `tiersIn`
-  (tier vectors), set and tier predicates (`AddSetPredicate`, `AddTierPredicates`), guid / id
-  predicates (`FilterParseUtil.AddGuidPredicates`, `AddIdPredicate`); an unknown key matches nothing
-  (`MatchNothingIfUnknown` / `MatchNothingIfUnread`).
+Ghidra on a scratch copy of the project (the shared one may be locked); the annotation of metadata
+slots (`tidy.py`-style: string literals, types, methods) names everything below. Generic methods
+(`EntityKind<T>`, `NamedEntityFilter.Filter<T>`, `FilterParseUtil.*<T>`, `StableSortBy`) have no
+row in the method map: their code addresses come from `Il2CppMetadataRegistration.genericMethodTable`
+(methodSpec -> pointer index, located 6 qwords before `fieldOffsetsCount`) into
+`Il2CppCodeRegistration.genericMethodPointers`.
 
-- `FieldBucket.Add(rule, precedence)`: once per rule; stores (op kind, `TryToFloat(op.value)` or 0,
-  raw value, rule, precedence). `Ordered` = a stable sort by a key lambda (`<>c.<get_Ordered>b__7_0`,
-  the precedence by its use in grouping), so within one precedence the insertion (rule) order holds.
-  `DecidingRule` = the last ordered op's rule; `LastRawValue` likewise for non-numeric fields.
-- `CascadeLineageRegistry.Build(guids, nodes, upgrades)` registers a `TowerCascadeLineage` and a
-  `BloonCascadeLineage` by entity type; `PrecedenceOfAuthor(type, guid)` finds the entity with
-  that guid and asks its lineage for its precedence (none: long.MinValue).
-- `ResolveKind(entityType)`: the registered kind whose name equals it, OrdinalIgnoreCase.
+**Order of everything.** `RuntimeModService.ApplyPackages` -> `PackageApply.Run` -> `RunPhase`
+(`WorkFor`: the chosen mods in Mod Manager load order, `ModRegistry.EnabledInLoadOrder`) ->
+`ApplyWork` applies each package in turn (`ApplyContent`), each on the model the previous ones left.
+Per package `PackageApplier.ApplyInOrder`: (1) if any rule is structural, the Structural pass;
+(2) the patch bundles; (3) if the package has modifier bundles, the **Values** pass, given
+`ProtectedFields.Build(patches)` when the package has patches; (4) if any rule is Logic, the Logic
+pass. A pass is `RuntimeModService.ApplyModifiers`: bundles grouped by root key (`rootType`, default
+`GameModel`; TowerFamilyModel / RoundSetModel append `/rootId`), each group on its root
+(`PatchResolveUtil.ResolveRoot`) through `ModifierApplier.ApplyAll` -> for each pass of the phase
+(`PassesOf`: Structural expands to Add, Retype, Remove) -> for each bundle `ApplySteps` (a disabled
+bundle only reports its rules turned off) -> `PassSteps`: the rules in `InApplyOrder` (a stable sort
+by `priority`, ascending; Retype rules then re-sorted among their own slots by author precedence),
+disabled rules skipped, rules of the pass's phase (`InPhase`: Values = not Add/Remove/Retype/Logic)
+collected (`CollectRule`), then `FinishPass` -> `ApplyBuckets`. So a bundle's rules fold together;
+the next bundle sees the result.
 
-Still to read before rules can be applied exactly: the sort key lambda, the lineages
-(`TowerCascadeLineage.Order` / `Precedence`,
-`UpgradeTree.BuildParentMap`), the `ApplySteps` state machine (`<ApplySteps>d__12.MoveNext`: rule
-order from `GetSortedRules` / `InApplyOrder`, phases), the entity kinds (`EntityKind<T>` virtual
-Filter / Entities per type), the filter lambdas and the shared-generic `FilterParseUtil` methods
-(decompile by address: their `FUN_181bc...` instantiations), `ModifierPolicy` (its `.cctor`
-registers per-field min / max), `ModifierConflictResolver.ComputeSkips` and
-`RuntimeModService.ApplyModifiers` / `EnabledInLoadOrder` (how several mods' rules interleave).
+When two or more BTD6 mods are enabled, `BuildConflictResolution` (`ModifierConflictResolver`)
+computes rule skips (`RuleKey` "package:bundle:rule") and `FilterModifierBundles` turns those rules
+off; with one package there are no skips.
+
+**Rule defaults** (constructors; Newtonsoft ignores nulls when reading): a rule has a PatchSet and a
+`ModifierTarget` (entityType null = Tower, filterMode null = all predicates, no filters = every
+entity), enabled = true, priority 0, no clamps. A bundle: rootType "GameModel", enabled = true.
+Only the rule's **first operation** counts (`PrimaryOp`); a rule without one, or with an empty
+path, is skipped.
+
+**Entities** (`ModifierResolver` .cctor: `Kinds` = Tower, Bloon, Upgrade, Power, Knowledge;
+`ResolveKind` by name OrdinalIgnoreCase; `EntityRoots.From(GameModel)`): towers, bloons, upgrades,
+powers + powersPro (joined, repeats dropped), allKnowledge; typed to TowerModel / BloonModel /
+UpgradeModel / PowerModel / KnowledgeModel. `MatchEntities`: `kind.Filter(all, filters, filterMode
+== "any" ignoring case, guids)`, minus `kind.Filter(matched, exclude, all)` when exclude has keys.
+A filter is a list of predicates (`FilterParseUtil.EvaluatePredicates`: none -> true; any / all):
+- every kind: a key outside its list adds "match nothing" (`MatchNothingIfUnknown`, ordinal keys);
+  a known key present but unreadable adds "match nothing" too (`MatchNothingIfUnread`);
+  `guid` (one string: the entity's node guid equals it), `guids` (string list: contains);
+- `ids` (string list, `StringComparer.Ordinal`): Tower `baseId`; Bloon `IdOf` = baseId, or the
+  name when baseId is empty; Upgrade / Power / Knowledge the model name;
+- Tower (`TowerFilterEvaluator`, keys ids, sets, guid, guids, minTier, maxTier, minTiers,
+  exactTierAtPath, tierAtPathAtLeast, crosspathTiers, includeParagon, tiersIn):
+  `includeParagon` only when present (bool, or text parsed by bool.TryParse; null / unparsable ->
+  nothing); false adds "not isParagon"; `sets`: names OR'd through `TowerSetHelpers.FromString`
+  (Primary 1, Military 2, Magic 4, Support 8, Hero 16, Paragon 32, Items 64, ordinal; none -> nothing)
+  and `towerSet & mask != 0`; `minTier` / `maxTier` (ints): max of tiers within [min, max] (0 = open,
+  applied when either > 0); `minTiers` (3 ints): every path >=; `crosspathTiers` (3 ints): 0 = any,
+  else equal; `exactTierAtPath` / `tierAtPathAtLeast` ([path, tier]); `tiersIn` (list of 3-int
+  vectors): tiers equal one. Tier lists shorter than needed match nothing. Lists read through
+  `GetIntList` (a non-empty array, every item `Int32.TryParse(NumberStyles.Integer)` of its
+  invariant text, else null), `GetStringList` (a non-empty string, or the non-empty texts of an
+  array), `GetTierVectors` (arrays of 3+ items; bad ones skipped).
+- Bloon (keys ids, guid, guids, groups, tags): `groups` (OrdinalIgnoreCase) Moab / Boss / Camo /
+  Fortified / Regrow -> isMoab / isBoss / isCamo / isFortified / isGrow, any; `tags`:
+  `BloonModel.HasTag` (ordinal, over the tags array), any.
+The editor writes tower rules through `CascadeAuthoring.BuildRule` / `TowerFilters`:
+`{"ids": [baseId], "minTiers" | "crosspathTiers": [t0, t1, t2]}` (AllDescendants / DirectCrosspaths),
+`authoredOnGuid` = the tower node the rule was made on, clamps from the editor.
+
+**Targets** (`Resolve` -> `TryResolveTarget` -> `TryResolveOpTarget`): the op's `path` is one member
+name of the entity (`MapMemberName`, then `GetField(Instance | Public | NonPublic)`), or `segments`
+navigate from it first (`TryNavigateBySegments`, with an `InheritedGuidIndex` when a step has a
+guid). Blocked: `ModPolicy.IsFieldBlocked` (modelGuid, _guid, inheritedFromGuid,
+_inheritedFromGuid, _nodeNumber, ignoring case) and the rule-only name, baseId (ordinal) -> a fault,
+nothing written there. `FieldValueClassifier`: Numeric (float, int, double, long, short, byte),
+Bool, Enum, AssetReference, String, Unsupported (fault). A numeric base is `Convert.ToSingle(value)`
+read when the rule is collected (so the whole bundle folds from the pre-bundle values).
+
+**Buckets and folding.** `AddToBuckets`: one `FieldBucket` per (entity type text, node, field); each
+rule adds one `FieldOp` (kind, `TryToFloat(value)` = a number as float32 else 0, raw value, rule,
+author rank) once. Author rank = `CascadeLineageRegistry.PrecedenceOfAuthor(entityType,
+authoredOnGuid)`: long.MinValue without an author or lineage; lineages exist for Tower
+(`UpgradeTree.PrecedenceOf`: v_i = 3 * tier_i - i + 2, sorted largest first, ((v0 * 300) + v1) *
+300 + v2; 0 for a non-TowerModel author) and Bloon (1 if the author has a variantPrefix, else 0);
+the author is the entity of any kind with that guid. `FieldBucket.Ordered` = stable sort by rank
+(ascending; `Int64.CompareTo`, ties by insertion). `ResolveNodeValue`: each run of equal rank folds
+the previous result with `FoldValues` (float32: the last Set wins; else value * each Mul, then + each
+Inc; Transform / Unknown add nothing), then `ModifierPolicy.ClampToPolicy(field, v, clampMin,
+clampMax of the last ordered op's rule)`: NaN / infinity -> 0, rule min, rule max, then the policy
+table (`ModifierPolicy` .cctor, by declaring type and field): TowerModel cost >= 0, tier in [0, 20],
+range >= 1; UpgradeModel cost >= 0; DamageModel damage >= 0; AttackModel range >= 1; WeaponModel
+rate >= 0.01; ProjectileModel pierce >= 0; AgeModel lifespan >= 0; BloonModel maxHealth >= 1,
+speed >= 0.1, radius >= 0.1, leakDamage >= 0, danger >= 0. `ApplyBuckets` (order: `OrderBuckets` by
+entity type and lineage rank; it only matters for fields that feed each other) skips
+`ProtectedFields.Covers(node, field)` (a patch Set / Inc / Mul whose patch set anchors on an
+entity), writes numerics through `NumericFieldWriter.Coerce` (float as is, double widened, integers
+`Math.Round` half to even then clamped to the type) and `DerivedFields.Assign` (SetValue, property
+reassignment, emission refresh, RadiusSquared), and other kinds' last raw value through
+`CascadeValueWriter.WriteSet`.
+
+**What the import does with it** (`official_mods.py`, `RuleEngine`): exactly the above for the
+Values pass, on GameModel-rooted bundles, for rules whose primary op is Set / Inc / Mul (or another
+fold-neutral kind) writing a number or true/false field of the matched entity itself, after the
+package's patches. Refused (with the reason in the report): Add / Remove / Retype rules (the
+Structural pass), Logic rules, rules with `segments`, bundles rooted elsewhere, guids a mod made
+(`mod_...`), fields with derived values (a like-named property setter, emissions), fields that are
+neither numbers nor bools, and a field one bundle reaches through two spellings of an entity type.
+Each package imports as if it were the only BTD6 mod enabled (no conflict skips); RustTD6 composes
+the imported mods with its own content rules.
 
 ## Not done yet (in order of value)
 
-1. **Modifier rules** (most stat edits made across upgrades are rules: `BuildSpreadRule`):
-   entity resolution (`ModifierResolver`, `TowerFilterEvaluator` / `BloonFilterEvaluator` filter
-   keys), cascade (`CascadeAuthoring`, lineage), fold order / priority / Override vs Accumulate,
-   clamp, `ProtectedFields`. Needs decompiles of those classes and sample packages.
-2. Add / Remove / Retype ops and seeds (new behaviours built by `Seeds.TryBuild`), Transform, Logic.
-3. Selector fallbacks (key / equals / index / `segments`), when a guid is missing or stale.
-4. Load order and conflicts between several official mods (`ModManagerData` order; RustTD6 content
-   compilation rejects two mods setting one path), ApplyModPhase vs Monkey Knowledge.
-5. Cosmetic edits (displays, `TowerLook`, icons), new towers / heroes cloned from existing ones,
-   round sets.
-6. Reading the mod icon (`ModIconModel` layers) into the Mods screen.
+1. **Rules with `segments`** (most weapon / projectile stat rules: the field is inside the tower):
+   `PatchResolveUtil.TryNavigateBySegments` and `InheritedGuidIndex` (41 methods: how a guid of the
+   authoring tower's node finds the copies in its upgrades, from `ShippedGuids` links) aren't read.
+2. **Structural rules and Add / Remove / Retype patches**: `CascadeStructural` (`AddOn`, `RemoveOn`,
+   `RetypeOn`), `PackageApplier.ApplyDeferredRemoves` / `RemovesIn`, and the seeds (`Seeds.TryBuild`:
+   ~50 builders that construct new behaviour nodes, named `MOD_...`). RustTD6 could express a removal
+   or a known added behaviour only after build_game_data.py exports the touched behaviour types; an
+   unknown added behaviour has no RustTD6 counterpart.
+3. Logic rules (`LogicRules`, `ApplyLogic`), Transform ops.
+4. Selector fallbacks (key / equals / index / dupIndex) when a guid is missing or stale; MappingRegistry
+   member renames (a renamed member is refused as "no such field" today).
+5. Several BTD6 mods at once: `ModifierConflictResolver.ComputeSkips` (rule skips between packages,
+   `combineMode`, `replaces`) and Mod Manager order; Monkey Knowledge vs mod phases.
+6. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
+   `TowerLook`, icons); the mod icon (`ModIconModel` layers) in the Mods screen.
 
 ## Open questions
 

@@ -16,9 +16,11 @@ model file).
 How it imports: every operation the importer can reproduce exactly (Set / Inc / Mul of a number or
 bool field of a shipped model, addressed by guid and a dotted member path) is applied to a copy of
 the decoded game model, build_game_data.py compiles it like game.json, and the difference to the
-unmodded compile becomes the content `set` edits of mods/btd6-<id>/mod.json. Anything else (added,
-removed or retyped behaviours, modifier rules, seeds, logic, derived fields) is not guessed at: that
-mod is left out and the report says why. Generated folders carry .btd6_official.json (source path,
+unmodded compile becomes the content `set` edits of mods/btd6-<id>/mod.json. Modifier rules of the
+Values pass (Set / Inc / Mul across the entities a rule's filters match, folded, clamped and written
+as ModifierApplier does) run after the patches. Anything else (added, removed or retyped behaviours,
+structural / logic rules, rules writing inside an entity, seeds, derived fields) is not guessed at:
+that mod is left out and the report says why. Generated folders carry .btd6_official.json (source path,
 source hash, data key); a source that no longer exists removes its folder. Output stays local: it
 holds values from the game's data.
 """
@@ -114,11 +116,7 @@ def operations(pkg):
 
 def check(pkg):
     """Reasons this package can't be applied exactly (empty: it can)."""
-    why = []
-    for bundle in pkg.get("modifiers") or []:
-        if bundle and bundle.get("enabled", True) is not False and any(
-                r and r.get("enabled", True) is not False for r in bundle.get("rules") or []):
-            why.append(f"modifier rules ({bundle.get('name') or bundle.get('rootId') or 'unnamed'}) aren't supported yet")
+    why = rule_reasons(pkg)
     for _, ps, op in operations(pkg):
         kind = op_name(op.get("op", "Set"))
         sel = ps.get("selector") or {}
@@ -163,6 +161,8 @@ class Model:
             raise ValueError(f"the guid table names {len(guids)} nodes and the decoded model has {len(nodes)} "
                              "Models: they are from different BTD6 versions (rerun setup)")
         self.by_guid = {g: i for g, i in zip(guids, nodes) if int(g, 16)}
+        self.guid_of = {i: g for g, i in self.by_guid.items()}
+        self.root = nodes[0] if nodes else None  # node 0: the GameModel
         self.fields = {}  # decoded type name -> declared field names (with ancestors)
 
     @staticmethod
@@ -193,6 +193,32 @@ class Model:
                 fields.setdefault(alias, set()).update(fs)
                 chains.setdefault(alias, set()).update(c)
         return names, fields, chains
+
+    @staticmethod
+    def field_info(types_jsonl):
+        """Decoded type name -> {field: (declaring type full name, field type)}, the most derived
+        declaration of each field (ModifierPolicy keys a field by its declaring type)."""
+        ext, props = {}, {}
+        with open(types_jsonl, encoding="utf-8") as f:
+            for line in f:
+                t = json.loads(line)
+                ext[t["name"]] = (t.get("extends") or "").split("<")[0]
+                props[t["name"]] = [(p["name"], p.get("type")) for p in t.get("props", [])]
+        out = {}
+        for full in ext:
+            n, c = full, []
+            while n and n in ext and len(c) < 64:
+                c.append(n)
+                n = ext[n]
+            if "Assets.Scripts.Models.Model" not in c:
+                continue
+            info = {}
+            for t in reversed(c):
+                for name, typ in props.get(t, []):
+                    info[name] = (t, typ)
+            for alias in (full.split(".")[-1].split("/")[-1], re.sub(r"[./]", "_", full)):
+                out.setdefault(alias, {}).update(info)
+        return out
 
 
 def property_setters(methods_jsonl, wanted):
@@ -250,10 +276,13 @@ def _convert(old, new):
     return 0.0 if not math.isfinite(v) else v
 
 
-def apply(pkg, model, model_fields=None, undo=None, setters=None):
+def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None):
     """Applies the package's patch operations (in order) to `model`; returns failures. Each write
     appends (field dict, name, old value) to `undo`. model_fields / setters: decoded type name ->
-    declared field names / property names with a setter (None: not checked)."""
+    declared field names / property names with a setter (None: not checked). `protected` collects
+    (node, field) of every Set / Inc / Mul whose patch set anchors on an entity (ProtectedFields:
+    the package's modifier rules leave those alone); `chains` (type -> ancestor full names) tells
+    entities apart."""
     failed = []
     for _, ps, op in operations(pkg):
         kind = op_name(op.get("op", "Set"))
@@ -297,6 +326,8 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None):
             if undo is not None:
                 undo.append((f, leaf, old))
             f[leaf] = converted
+            if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
+                protected.add((rec.get("i"), leaf))
             # DerivedFields.Refresh: a model's radius keeps RadiusSquared = radius * radius (float).
             sq = "<RadiusSquared>k__BackingField"
             if leaf == "radius" and sq in f:
@@ -305,6 +336,585 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None):
                 f[sq] = _convert(0.0, float(converted) * float(converted))
         except ValueError as e:
             failed.append(f"{where}: {e}")
+    return failed
+
+
+# ---- modifier rules ------------------------------------------------------------------------------
+#
+# Everything below follows the 58.0 GameAssembly (docs/dev/OFFICIAL_MODS.md, "Modifier rules"):
+# RuntimeModService.ApplyModifiers -> ModifierApplier.ApplyAll -> per bundle ApplySteps -> PassSteps
+# (rules in InApplyOrder) -> CollectRule -> ModifierResolver.Resolve -> AddToBuckets -> FinishPass ->
+# ApplyBuckets (ResolveNodeValue = FoldValues per author-rank group, ModifierPolicy.ClampToPolicy,
+# NumericFieldWriter.Coerce, DerivedFields.Assign).
+
+class Unsupported(Exception):
+    """A rule uses something the import can't reproduce exactly (the package is left out)."""
+
+
+# ModifierResolver.Kinds, in order (KindOf takes the first kind that claims a model): name, the
+# GameModel arrays its entities come from (EntityRoots.From; Power joins powers and powersPro,
+# dropping repeats) and the model type the kind is typed to (EntityKind<T>.Typed / Claims).
+KINDS = [
+    ("Tower", ("towers",), "Assets.Scripts.Models.Towers.TowerModel"),
+    ("Bloon", ("bloons",), "Assets.Scripts.Models.Bloons.BloonModel"),
+    ("Upgrade", ("upgrades",), "Assets.Scripts.Models.Towers.Upgrades.UpgradeModel"),
+    ("Power", ("powers", "powersPro"), "Assets.Scripts.Models.Powers.PowerModel"),
+    ("Knowledge", ("allKnowledge",), "Assets.Scripts.Models.Knowledge.KnowledgeModel"),
+]
+# The filter keys each kind reads (TowerFilterEvaluator / BloonFilterEvaluator / NamedEntityFilter
+# .cctor); any other key makes the filter match nothing (FilterParseUtil.MatchNothingIfUnknown).
+TOWER_KEYS = ("ids", "sets", "guid", "guids", "minTier", "maxTier", "minTiers", "exactTierAtPath",
+              "tierAtPathAtLeast", "crosspathTiers", "includeParagon", "tiersIn")
+BLOON_KEYS = ("ids", "guid", "guids", "groups", "tags")
+NAMED_KEYS = ("ids", "guid", "guids")
+# TowerSetHelpers.FromString (ordinal); other names add nothing.
+TOWER_SETS = {"Primary": 1, "Military": 2, "Magic": 4, "Support": 8, "Hero": 0x10, "Paragon": 0x20, "Items": 0x40}
+# BloonFilterEvaluator.cctor: group name (OrdinalIgnoreCase) -> BloonModel flag.
+BLOON_GROUPS = {"moab": "isMoab", "boss": "isBoss", "camo": "isCamo", "fortified": "isFortified", "regrow": "isGrow"}
+# ModPolicy: fields no rule writes (IsFieldBlocked's global set, OrdinalIgnoreCase, and
+# IsModifierFieldBlocked's own, Ordinal).
+BLOCKED_ANY_CASE = {"modelguid", "_guid", "inheritedfromguid", "_inheritedfromguid", "_nodenumber"}
+BLOCKED_RULE = {"name", "baseId"}
+UNRANKED = -(2 ** 63)  # CascadeLineageRegistry.UnrankedAuthor (long.MinValue)
+
+
+def _f32(x):
+    try:
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+    except OverflowError:
+        return math.inf if x > 0 else -math.inf
+
+
+# ModifierPolicy.cctor: (declaring type, field) -> (min, max) as float32 (None: open).
+POLICY = {
+    ("Assets.Scripts.Models.Towers.TowerModel", "cost"): (0.0, None),
+    ("Assets.Scripts.Models.Towers.Upgrades.UpgradeModel", "cost"): (0.0, None),
+    ("Assets.Scripts.Models.Towers.Projectiles.Behaviors.DamageModel", "damage"): (0.0, None),
+    ("Assets.Scripts.Models.Towers.TowerModel", "tier"): (0.0, 20.0),
+    ("Assets.Scripts.Models.Towers.TowerModel", "range"): (1.0, None),
+    ("Assets.Scripts.Models.Towers.Behaviors.Attack.AttackModel", "range"): (1.0, None),
+    ("Assets.Scripts.Models.Towers.Weapons.WeaponModel", "rate"): (_f32(0.01), None),
+    ("Assets.Scripts.Models.Towers.Projectiles.ProjectileModel", "pierce"): (0.0, None),
+    ("Assets.Scripts.Models.Towers.Projectiles.Behaviors.AgeModel", "lifespan"): (0.0, None),
+    ("Assets.Scripts.Models.Bloons.BloonModel", "maxHealth"): (1.0, None),
+    ("Assets.Scripts.Models.Bloons.BloonModel", "speed"): (_f32(0.1), None),
+    ("Assets.Scripts.Models.Bloons.BloonModel", "radius"): (_f32(0.1), None),
+    ("Assets.Scripts.Models.Bloons.BloonModel", "leakDamage"): (0.0, None),
+    ("Assets.Scripts.Models.Bloons.BloonModel", "danger"): (0.0, None),
+}
+# NumericFieldWriter.IsNumeric / Coerce: float, int, double, long, short, byte (others: bool is
+# written raw, anything else isn't a value a rule can fold).
+NUMERIC = {"float", "int", "double", "long", "short", "byte"}
+_INT_RANGE = {"int": (-2147483648.0, 2147483647.0), "short": (-32768.0, 32767.0), "byte": (0.0, 255.0)}
+_WS = "\t\n\v\f\r "
+
+
+def entity_kind_of(rec, chains):
+    """ModifierResolver.KindOf: the first kind whose model type the record is (None: not an entity)."""
+    if not chains or not isinstance(rec, dict):
+        return None
+    c = chains.get(rec.get("type"), ())
+    return next((name for name, _, typ in KINDS if typ in c), None)
+
+
+def kind_named(entity_type):
+    """ModifierResolver.ResolveKind: by name, OrdinalIgnoreCase; null / empty means Tower."""
+    name = entity_type or "Tower"
+    if not isinstance(name, str):
+        return None
+    return next((k for k in KINDS if k[0].lower() == name.lower()), None)
+
+
+def _text_of(v):
+    """FilterParseUtil.TextOf: a JValue's IConvertible.ToString(InvariantCulture); None otherwise."""
+    if v is None or isinstance(v, (list, dict)):
+        return None
+    if isinstance(v, bool):
+        return "True" if v else "False"
+    if isinstance(v, float):
+        if v.is_integer() and abs(v) < 1e15:
+            return str(int(v))
+        raise Unsupported("a fractional number in a filter list")
+    return str(v)
+
+
+def _try_int(v):
+    """FilterParseUtil.TryReadInt: Int32.TryParse(TextOf, NumberStyles.Integer, invariant)."""
+    if isinstance(v, float) and not v.is_integer():
+        return None
+    try:
+        t = _text_of(v)
+    except Unsupported:
+        return None
+    if t is None:
+        return None
+    m = re.fullmatch(f"[{_WS}]*([+-]?[0-9]+)[{_WS}]*", t)
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n if -2 ** 31 <= n < 2 ** 31 else None
+
+
+def _string_list(filters, key):
+    """FilterParseUtil.GetStringList: a non-empty string, or the non-empty texts of an array."""
+    v = filters.get(key)
+    if isinstance(v, str):
+        return [v] if v else None
+    if isinstance(v, list):
+        out = [t for t in (_text_of(x) for x in v) if t]
+        return out or None
+    return None
+
+
+def _int_list(filters, key):
+    """FilterParseUtil.GetIntList: a non-empty array whose items all read as int."""
+    v = filters.get(key)
+    if not isinstance(v, list) or not v:
+        return None
+    out = [_try_int(x) for x in v]
+    return None if any(x is None for x in out) else out
+
+
+def _tier_vectors(filters, key):
+    """FilterParseUtil.GetTierVectors: arrays of 3+ items read as 3 ints; others skipped."""
+    v = filters.get(key)
+    if not isinstance(v, list):
+        return None
+    out = []
+    for item in v:
+        if isinstance(item, list) and len(item) > 2:
+            vec = [_try_int(x) for x in item[:3]]
+            if all(x is not None for x in vec):
+                out.append(vec)
+    return out or None
+
+
+def _parse_bool(text):
+    """bool.TryParse: 'True' / 'False' ignoring case and surrounding white space."""
+    return {"true": True, "false": False}.get(text.strip(_WS + "\0").lower())
+
+
+def _guid_text(text, where):
+    """ModGuidScope.GuidOf for a shipped node: 32 hex digits. Guids a mod made ('mod_...') name
+    nodes the import never builds."""
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", text):
+        raise Unsupported(f"{where}: '{text}' isn't a shipped node guid")
+    return text.lower()
+
+
+def _operand(value):
+    """NumericFieldWriter.TryToFloat: a JSON number as float32, anything else 0."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _f32(float(value))
+    return 0.0
+
+
+def fold(base, ops):
+    """ModifierApplier.FoldValues in float32: the last Set wins; else base * every Mul, then + every
+    Inc (each in order). Other kinds (Transform, Unknown) change nothing."""
+    sets = [o[1] for o in ops if o[0] == "Set"]
+    if sets:
+        return sets[-1]
+    v = base
+    for o in ops:
+        if o[0] == "Mul":
+            v = _f32(v * o[1])
+    for o in ops:
+        if o[0] == "Inc":
+            v = _f32(v + o[1])
+    return v
+
+
+def _clamp_bound(b):
+    return _f32(float(b)) if isinstance(b, (int, float)) and not isinstance(b, bool) else None
+
+
+def clamp(v, lo, hi, policy):
+    """ModifierPolicy.ClampToPolicy: NaN / infinity -> 0, the rule's clampMin / clampMax, then the
+    field's policy constraint (NaN / infinity -> 0 again)."""
+    if not math.isfinite(v):
+        v = 0.0
+    lo, hi = _clamp_bound(lo), _clamp_bound(hi)
+    if lo is not None and v < lo:
+        v = lo
+    if hi is not None and hi < v:
+        v = hi
+    if not math.isfinite(v):
+        v = 0.0
+    if policy:
+        if policy[0] is not None and v < policy[0]:
+            v = policy[0]
+        if policy[1] is not None and policy[1] < v:
+            v = policy[1]
+    return v
+
+
+def coerce(v, typ):
+    """NumericFieldWriter.Coerce: float as is; double widened; integers Math.Round (half to even)
+    then clamped to the type's range."""
+    if not math.isfinite(v):
+        v = 0.0
+    if typ in ("float", "double"):
+        return float(v)
+    r = float(round(v))  # Python's round(float) is half to even, like Math.Round(double)
+    if typ == "long":
+        if not -9.223372036854776e18 < r < 9.223372036854776e18:
+            raise Unsupported("a long field out of range")
+        return int(r)
+    lo, hi = _INT_RANGE[typ]
+    return int(min(max(r, lo), hi))
+
+
+class RuleEngine:
+    """The Values pass of ModifierApplier on the decoded model (rules writing a field of the
+    matched entity itself)."""
+
+    def __init__(self, model, chains, field_info, setters=None):
+        self.model, self.chains, self.info, self.setters = model, chains, field_info, setters or {}
+        self._ents = {}
+
+    # -- entities ----------------------------------------------------------------------------------
+    def _array(self, rec, field):
+        v = rec["f"].get(field) if isinstance(rec, dict) else None
+        arr = _resolve(self.model, v) if v is not None else None
+        if isinstance(arr, dict) and arr.get("_container") == "array":
+            return arr.get("items") or []
+        return arr if isinstance(arr, list) else None  # (arrays of primitives decode as lists)
+
+    def entities(self, kind):
+        """EntityKind.All on the GameModel root, typed to the kind's model type."""
+        name, roots, typ = kind
+        if name not in self._ents:
+            root = self.model.objs.get(self.model.root)
+            out, seen = [], set()
+            for field in roots:
+                for i in self._array(root, field) or []:
+                    rec = self.model.objs.get(i) if isinstance(i, int) else None
+                    if rec is None or rec["i"] in seen:  # EntityRoots.Join drops repeats
+                        continue
+                    seen.add(rec["i"])
+                    if typ in self.chains.get(rec.get("type"), ()):
+                        out.append(rec)
+            self._ents[name] = out
+        return self._ents[name]
+
+    def _tiers(self, e):
+        t = self._array(e, "tiers")
+        return list(t) if t is not None and len(t) >= 3 else None
+
+    # -- filters -----------------------------------------------------------------------------------
+    def predicates(self, kind, filters, where):
+        """The predicates a kind's filter evaluator builds from `filters` (a JSON object)."""
+        preds = []
+
+        def nothing(e):
+            return False
+        keys = TOWER_KEYS if kind == "Tower" else BLOON_KEYS if kind == "Bloon" else NAMED_KEYS
+        if any(k not in keys for k in filters):  # MatchNothingIfUnknown (keys compared ordinally)
+            preds.append(nothing)
+
+        def unread(read, key):  # MatchNothingIfUnread
+            if not read and key in filters:
+                preds.append(nothing)
+        if kind == "Tower" and "includeParagon" in filters:
+            v = filters["includeParagon"]
+            if v is None:
+                unread(False, "includeParagon")
+            else:
+                if isinstance(v, bool):
+                    val = v
+                elif isinstance(v, str):
+                    val = _parse_bool(v)
+                elif isinstance(v, int):
+                    val = None  # an integer's text never parses as a bool
+                else:
+                    raise Unsupported(f"{where}: includeParagon {v!r}")
+                unread(val is not None, "includeParagon")
+                if val is False:
+                    preds.append(lambda e: not e["f"].get("isParagon"))
+        # FilterParseUtil.AddGuidPredicates
+        g = filters.get("guid")
+        if g is not None and not isinstance(g, str):
+            raise Unsupported(f"{where}: guid {g!r}")
+        unread(bool(g), "guid")
+        if g:
+            gt = _guid_text(g, where)
+            preds.append(lambda e: self.model.guid_of.get(e["i"]) == gt)
+        gs = _string_list(filters, "guids")
+        unread(gs is not None, "guids")
+        if gs is not None:
+            gset = {_guid_text(x, where) for x in gs}
+            preds.append(lambda e: self.model.guid_of.get(e["i"]) in gset)
+        if kind == "Tower":
+            vectors = _tier_vectors(filters, "tiersIn")
+            unread(vectors is not None, "tiersIn")
+            if vectors is not None:
+                preds.append(lambda e: (t := self._tiers(e)) is not None and t[:3] in vectors)
+        ids = _string_list(filters, "ids")
+        unread(ids is not None, "ids")
+        if ids is not None:
+            idset = set(ids)  # StringComparer.Ordinal
+            if kind == "Tower":
+                def idof(e):
+                    return e["f"].get("baseId")
+            elif kind == "Bloon":
+                def idof(e):  # BloonFilterEvaluator.IdOf
+                    return e["f"].get("baseId") or e["f"].get("_name")
+            else:
+                def idof(e):  # NamedEntityFilter: the model's name
+                    return e["f"].get("_name")
+            preds.append(lambda e: bool(idof(e)) and idof(e) in idset)
+        if kind == "Tower":
+            self._tower_predicates(filters, preds, unread)
+        elif kind == "Bloon":
+            groups, tags = _string_list(filters, "groups"), _string_list(filters, "tags")
+            unread(groups is not None, "groups")
+            unread(tags is not None, "tags")
+            if groups is not None:
+                preds.append(lambda e: any(BLOON_GROUPS.get(n.lower()) and e["f"].get(BLOON_GROUPS[n.lower()]) is True
+                                           for n in groups))
+            if tags is not None:
+                def has_tag(e):  # BloonModel.HasTag: ordinal, over the tags array
+                    have = self._array(e, "tags")
+                    return have is not None and any(isinstance(x, str) and x in tags for x in have)
+                preds.append(has_tag)
+        return preds
+
+    def _tower_predicates(self, filters, preds, unread):
+        mask = 0
+        for s in _string_list(filters, "sets") or []:
+            mask |= TOWER_SETS.get(s, 0)
+        unread(mask != 0, "sets")
+        if mask:
+            preds.append(lambda e: isinstance(e["f"].get("towerSet"), int) and (e["f"]["towerSet"] & mask) != 0)
+        mn = _try_int(filters["minTier"]) if filters.get("minTier") is not None else None
+        mx = _try_int(filters["maxTier"]) if filters.get("maxTier") is not None else None
+        unread(mn is not None, "minTier")
+        unread(mx is not None, "maxTier")
+        mn, mx = mn or 0, mx or 0
+        if mn > 0 or mx > 0:
+            def tier_range(e):
+                t = self._tiers(e)
+                if t is None:
+                    return False
+                top = max(t[0], max(t[1], t[2]))
+                if mn > 0 and top < mn:
+                    return False
+                return True if mx < 1 else top <= mx
+            preds.append(tier_range)
+
+        def tier_list(key, n):  # TowerFilterEvaluator.TierList
+            lst = _int_list(filters, key)
+            ok = lst is not None and len(lst) >= n
+            unread(ok, key)
+            return lst if ok else None
+        mins = tier_list("minTiers", 3)
+        if mins is not None:
+            preds.append(lambda e: (t := self._tiers(e)) is not None and all(t[i] >= mins[i] for i in range(3)))
+        exact = tier_list("exactTierAtPath", 2)
+        if exact is not None:
+            preds.append(lambda e: (t := self._array(e, "tiers")) is not None
+                         and 0 <= exact[0] < len(t) and t[exact[0]] == exact[1])
+        least = tier_list("tierAtPathAtLeast", 2)
+        if least is not None:
+            preds.append(lambda e: (t := self._array(e, "tiers")) is not None
+                         and 0 <= least[0] < len(t) and t[least[0]] >= least[1])
+        cross = tier_list("crosspathTiers", 3)
+        if cross is not None:
+            preds.append(lambda e: (t := self._tiers(e)) is not None and all(
+                (t[i] >= 0) if cross[i] < 1 else (t[i] == cross[i]) for i in range(3)))
+
+    def match(self, kind, target, where):
+        """ModifierResolver.MatchEntities: the kind's entities through `filters` (filterMode 'any',
+        ignoring case: any predicate; else all; none: every entity), minus those `exclude` matches
+        (always all)."""
+        filters = target.get("filters") or {}
+        exclude = target.get("exclude") or {}
+        if not isinstance(filters, dict) or not isinstance(exclude, dict):
+            raise Unsupported(f"{where}: filters aren't an object")
+        mode = target.get("filterMode")
+        test = any if isinstance(mode, str) and mode.lower() == "any" else all
+        preds = self.predicates(kind[0], filters, where)
+        out = [e for e in self.entities(kind) if not preds or test(p(e) for p in preds)]
+        if exclude:
+            xp = self.predicates(kind[0], exclude, where)
+            out = [e for e in out if not all(p(e) for p in xp)]
+        return out
+
+    # -- precedence --------------------------------------------------------------------------------
+    def precedence(self, entity_type, authored, where):
+        """CascadeLineageRegistry.PrecedenceOfAuthor: lineages exist for Tower and Bloon; the
+        author is the entity (of any kind) with that guid."""
+        if not authored:
+            return UNRANKED
+        g = _guid_text(authored, f"{where}: authoredOnGuid")
+        lineage = next((n for n in ("Tower", "Bloon") if n.lower() == entity_type.lower()), None)
+        if lineage is None:
+            return UNRANKED
+        author = None
+        for kind in KINDS:  # EntitiesByGuid: a later kind overwrites an earlier one
+            for e in self.entities(kind):
+                if self.model.guid_of.get(e["i"]) == g:
+                    author = e
+        if author is None:
+            return UNRANKED
+        c = self.chains.get(author.get("type"), ())
+        if lineage == "Bloon":  # BloonCascadeLineage.Precedence: variants after base bloons
+            return 1 if KINDS[1][2] in c and author["f"].get("variantPrefix") else 0
+        if KINDS[0][2] not in c:
+            return 0
+        tiers = self._array(author, "tiers") or []
+        v = sorted(((tiers[i] if i < len(tiers) else 0) * 3 - i + 2 for i in range(3)), reverse=True)
+        return (v[0] * 300 + v[1]) * 300 + v[2]  # UpgradeTree.PrecedenceOf
+
+    # -- one bundle --------------------------------------------------------------------------------
+    def run_bundle(self, bundle, protected, undo, where):
+        """ApplySteps for the Values pass: the rules in InApplyOrder (stable by priority), their
+        buckets, then ApplyBuckets."""
+        rules = [r for r in bundle.get("rules") or [] if isinstance(r, dict)]
+        order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i].get("priority")), i))
+        buckets = {}  # FieldBucketKey (entity type, node, field) -> bucket
+        for i in order:
+            rule = rules[i]
+            if rule.get("enabled", True) is False:
+                continue
+            ops = ((rule.get("patch") or {}).get("operations") or [])
+            op = ops[0] if ops else None  # only the primary op counts
+            if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
+                continue  # "has no operation"
+            kind_name = op_name(op.get("op", "Set"))
+            if kind_name in ("Add", "Remove", "Retype", "Logic"):
+                continue  # other passes (check() refuses them)
+            target = rule.get("target") or {}
+            if not isinstance(target, dict):
+                raise Unsupported(f"{where}: a rule target isn't an object")
+            et = target.get("entityType") or "Tower"
+            kind = kind_named(et)
+            label = f"{where}, rule '{rule.get('label') or i}'"
+            if kind is None:
+                continue  # matches 0 targets
+            rank = self.precedence(et, rule.get("authoredOnGuid"), label)
+            for e in self.match(kind, target, label):
+                t = self.resolve(e, op["path"], label)
+                if t is None:
+                    continue
+                b = buckets.setdefault((et, e["i"], op["path"]), {
+                    "entity": e, "field": op["path"], "base": t[0], "class": t[1], "ops": []})
+                if not any(o[3] is rule for o in b["ops"]):  # FieldBucket.Add: once per rule
+                    b["ops"].append((kind_name, _operand(op.get("value")), op.get("value"), rule, rank))
+        spelled = {}
+        for (et, node, field) in buckets:
+            if spelled.setdefault((node, field), et) != et:
+                raise Unsupported(f"{where}: one field is reached through entity types "
+                                  f"'{spelled[(node, field)]}' and '{et}'")
+        for b in buckets.values():
+            if (b["entity"]["i"], b["field"]) in protected:  # ProtectedFields.Covers
+                continue
+            self.write(b, undo, where)
+
+    def resolve(self, e, name, where):
+        """ModifierResolver.TryResolveOpTarget without segments: `name` is a field of the entity.
+        Returns (base value, class) or None (the entity is skipped)."""
+        if name in BLOCKED_RULE or name.lower() in BLOCKED_ANY_CASE:
+            return None  # "mods may not change ..."
+        info = self.info.get(e.get("type"), {})
+        if name not in info:
+            return None  # "... has no field ..."
+        typ = info[name][1]
+        if typ == "bool":
+            cls = "bool"
+        elif typ in NUMERIC:
+            cls = "number"
+        else:
+            raise Unsupported(f"{where}: writes '{name}', a {typ} field (only numbers and true/false are supported)")
+        f, t = e["f"], e.get("type", "")
+        if name not in f:
+            raise Unsupported(f"{where}: '{name}' isn't in the decoded {t}")
+        if "Emission" in t or any(p != name and p.lower() == name.lower() for p in self.setters.get(t, ())):
+            raise Unsupported(f"{where}: '{name}' has derived values (not supported yet)")
+        if cls == "number":
+            v = f[name]
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                raise Unsupported(f"{where}: '{name}' holds no number")
+            return _f32(float(v)), cls  # Convert.ToSingle
+        return f[name], cls
+
+    def write(self, b, undo, where):
+        e, field = b["entity"], b["field"]
+        f = e["f"]
+        ordered = sorted(b["ops"], key=lambda o: o[4])  # FieldBucket.Ordered: stable by author rank
+        if b["class"] == "bool":
+            raw = ordered[-1][2]  # LastRawValue, written by CascadeValueWriter.WriteSet
+            if not isinstance(raw, bool):
+                raise Unsupported(f"{where}: '{field}' set to {raw!r} (only true/false is supported)")
+            new = raw
+        else:
+            v, i = b["base"], 0
+            while i < len(ordered):  # ResolveNodeValue: each author-rank group folds the last result
+                j = i
+                while j < len(ordered) and ordered[j][4] == ordered[i][4]:
+                    j += 1
+                v = fold(v, ordered[i:j])
+                i = j
+            rule = ordered[-1][3]  # the deciding rule's clamps
+            decl, typ = self.info.get(e.get("type"), {}).get(field, (None, None))
+            v = clamp(v, rule.get("clampMin"), rule.get("clampMax"), POLICY.get((decl, field)))
+            new = coerce(v, typ)
+        if undo is not None:
+            undo.append((f, field, f[field]))
+        f[field] = new
+        # DerivedFields.Assign -> Refresh: an EntityModel keeps RadiusSquared = radius * radius.
+        sq = "<RadiusSquared>k__BackingField"
+        if field == "radius" and sq in f:
+            if undo is not None:
+                undo.append((f, sq, f[sq]))
+            f[sq] = _f32(float(new) * float(new))
+
+
+def _int_or_zero(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+def rule_reasons(pkg):
+    """Reasons the package's enabled modifier rules can't be reproduced (empty: they can)."""
+    why = []
+    for bundle in pkg.get("modifiers") or []:
+        if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
+            continue
+        name = bundle.get("name") or bundle.get("rootId") or "unnamed"
+        live = [r for r in bundle.get("rules") or [] if isinstance(r, dict) and r.get("enabled", True) is not False]
+        if not live:
+            continue
+        root = bundle.get("rootType") or "GameModel"
+        if root != "GameModel":
+            why.append(f"modifier rules on a {root} ({name}) aren't supported yet")
+            continue
+        for r in live:
+            ops = ((r.get("patch") or {}).get("operations") or [])
+            op = ops[0] if ops else None
+            if not isinstance(op, dict) or not isinstance(op.get("path"), str) or not op["path"]:
+                continue  # skipped by the game too
+            kind = op_name(op.get("op", "Set"))
+            if kind in ("Add", "Remove", "Retype"):
+                why.append(f"structural modifier rules ({kind}) aren't supported yet")
+            elif kind == "Logic":
+                why.append("logic modifier rules aren't supported yet")
+            elif op.get("segments"):
+                why.append(f"modifier rules that write inside an entity (segments) aren't supported yet ({name})")
+    return sorted(set(why))
+
+
+def apply_rules(pkg, engine, protected, undo=None):
+    """RuntimeModService.ApplyModifiers, Values pass: the GameModel-rooted bundles in package
+    order, each on the model the previous ones left. Returns failures."""
+    failed = []
+    for n, bundle in enumerate(pkg.get("modifiers") or []):
+        if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
+            continue
+        try:
+            engine.run_bundle(bundle, protected, undo, f"modifier bundle '{bundle.get('name') or n}'")
+        except Unsupported as e:
+            failed.append(str(e))
     return failed
 
 
@@ -422,6 +1032,8 @@ class Importer:
             if not os.path.exists(os.path.join(dumps, "types.jsonl")):
                 dumps = os.path.join(REPO, "research", "dumps")
             names, self.fields, chains = Model.model_type_names(os.path.join(dumps, "types.jsonl"))
+            self.chains = chains
+            self.field_info = Model.field_info(os.path.join(dumps, "types.jsonl"))
             by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), {t for c in chains.values() for t in c})
             self.setters = {a: {p for t in c for p in by_type.get(t, ())} for a, c in chains.items()}
             with open(os.path.join(self.root, "game_model", "sim_guids.bytes"), "rb") as f:
@@ -451,9 +1063,14 @@ class Importer:
         if self._base is None:
             self._base = self.compile(model)
         # Written in place and put back afterwards (undo log), so one decoded set serves every mod.
-        undo = []
+        undo, protected = [], set()
         try:
-            failed = apply(pkg, model, self.fields, undo, self.setters)
+            # PackageApplier.ApplyInOrder: the patches, then the modifier rules' Values pass, which
+            # leaves the fields the patches wrote on entities alone (ProtectedFields).
+            failed = apply(pkg, model, self.fields, undo, self.setters, protected, self.chains)
+            if not failed:
+                engine = RuleEngine(model, self.chains, self.field_info, self.setters)
+                failed = apply_rules(pkg, engine, protected, undo)
             if failed:
                 return None, failed
             modded = self.compile(model)
