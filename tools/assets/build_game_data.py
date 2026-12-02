@@ -415,6 +415,7 @@ def main():
         skip_mutated, need_mutated = [], []
         glue_filter, skip_frozen, cant_hit = 0, False, 0
         filter_chance = None
+        cone_angle = None
         out_require_effects = None
         for fm in pb.get("ProjectileFilterModel", []):
             for x in items(fm["f"]["filters"]):
@@ -430,6 +431,9 @@ def main():
                     # filterChance > Simulation.syncedRandom.NextDouble(), one draw per bloon it's asked about.
                     if x["type"] == "FilterWithChanceModel":
                         filter_chance = x["f"].get("filterChance", 1.0)
+                    # FilterConeAngleModel (58.0, the Bloonscrapper's suction): angle (degrees), inclusive.
+                    if x["type"] == "FilterConeAngleModel":
+                        cone_angle = [x["f"].get("angle", 0.0), bool(x["f"].get("inclusive", True))]
                     if x["type"] == "FilterOutBloonModel":
                         exclude_bloons.append(x["f"]["bloonId"])
                     if x["type"] == "FilterOutTagModel":
@@ -888,6 +892,19 @@ def main():
                   "moabMultiplier": float(b["f"].get("heavyMultiplier", 0)), "lifespan": b["f"].get("lifespan", 0.0)}
                  for b in pb.get("BloonSlapModel", [])), None),
             "slap": next(([b["f"].get("valueForNormalBloons", 1), b["f"].get("valueForCeramicBloons", 1)] for b in pb.get("BloonSlapModel", [])), None),
+            # Bloonscrapper (58.0): the projectile's cone filter, its AddToScrapperModel (the hit bloon goes
+            # into the scrapper) and ScrapProjectileModel (a shot grown by the scrap it carries).
+            "cone_angle": cone_angle,
+            "scrapper_add": next(({"ignore": [t for t in str(b["f"].get("ignoreTags") or "").split(",") if t],
+                                   "scrap_mode": bool(b["f"].get("isScrapMode")), "scrap_per_layer": b["f"].get("scrapPerLayer", 0),
+                                   "scrap_on_damage": bool(b["f"].get("giveScrapOnDamage")), "pass": b["f"].get("collisionPass", 0)}
+                                  for b in pb.get("AddToScrapperModel", [])), None),
+            "scrap_proj": next(({"rbe_threshold": b["f"].get("rbeThreshold", 0.0), "radius_per_rbe": b["f"].get("radiusPerRBE", 0.0),
+                                 "damage_per_rbe": b["f"].get("damagePerRBE", 0.0), "max_scale": b["f"].get("maxDisplayScale", 0.0),
+                                 "kill_hp": b["f"].get("instaKillHpThreshold", 0.0),
+                                 "kill_tags": [t for t in str(b["f"].get("instaKillTagFilter") or "").split(",") if t],
+                                 "preloaded": b["f"].get("preLoadedScrap", 0.0)}
+                                for b in pb.get("ScrapProjectileModel", [])), None),
             "filters": filters,
             "filter_chance": filter_chance,
             # (Or canCollideWithBloons off: recording dand_l20_r80, the Macaque's BasePlusLightning
@@ -3534,6 +3551,35 @@ def main():
                                        "camo": bool(b["f"].get("onlyAttractsCamo")), "wait": int(b["f"].get("minEmitWaitTimeFrames", 0)),
                                        "filter": b["f"].get("towerFilter") or ""}
                                       for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CollectCashZoneModel"), None),
+                # BloonscrapperModel (58.0's Bloonscrapper): capacity, suction, shredding, scrap and its
+                # deposit, the eject WindModel and the shred hit projectile (Bloonscrapper.Process
+                # @0x181025e50, AddToScrapper @0x181024cc0, HasRoom @0x181025650, AddScrap @0x181024b60).
+                "scrapper": next(({"capacity": b["f"].get("maxCapacity", 0), "suction_speed": b["f"].get("suctionSpeed", 0.0),
+                                   "shred_hits": b["f"].get("shredBloonHits", 0), "moab_damage_inc": b["f"].get("moabDamageIncrease", 0.0),
+                                   "max_moab_damage": b["f"].get("maxMoabDamage", 0.0), "scrap_mode": bool(b["f"].get("isScrapMode")),
+                                   "moab_dist_mult": b["f"].get("moabDistanceMultiplier", 0.0), "deposit": b["f"].get("depositAmount", 0.0),
+                                   "scrap_per_deposit": b["f"].get("scrapPerDeposit", 0.0), "overfill": b["f"].get("overfillPercentage", 0.0),
+                                   "charging": bool(b["f"].get("isCharging")), "moab_limit": b["f"].get("moabLimit", 0),
+                                   "moabs_block": bool(b["f"].get("moabsBlockBloons")), "max_shred_frames": b["f"].get("maxShredTimeFrames", 0),
+                                   "max_shred_time": b["f"].get("maxShredTime", 0.0), "shred_rate": b["f"].get("shredRate", 0.0),
+                                   "shred_rate_frames": b["f"].get("shredRateFrames", 0), "overfill_decay": b["f"].get("overfillDecayPerFrame", 0.0),
+                                   "cash_mult": b["f"].get("cashMultiplier", 1.0), "mutation_id": b["f"].get("MutationId") or "",
+                                   "eject_wind": (lambda w: w and {"min": w["f"].get("distanceMin", 0.0), "max": w["f"].get("distanceMax", 0.0),
+                                                                   "speed_mult": w["f"].get("speedMultiplier", 1.0), "chance": w["f"].get("chance", 0.0),
+                                                                   "moabs": bool(w["f"].get("affectMoab")),
+                                                                   "tag_scale": w["f"].get("distanceScaleForTags", 0.0),
+                                                                   "tags": [t for t in str(w["f"].get("distanceScaleForTagsTags") or "").split(",") if t],
+                                                                   "tag_inclusive": bool(w["f"].get("tagInclusive"))})(deref(b["f"].get("ejectWindModel"))),
+                                   "shred_hit": (lambda q: q and projectile(q))(deref(b["f"].get("shredHitProjectileModel")))}
+                                  for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "BloonscrapperModel"), None),
+                # HoverMovementModel (the Bloonscrapper's flight; HoverMovement @ research/dumps/decomp/HoverMovement).
+                "hover": next(({k: b["f"].get(k) for k in ("minSpeed", "maxSpeed", "decelerateAngle", "minTurnSpeed", "maxTurnSpeed",
+                                                         "acceleration", "deceleration", "maxTiltAngle", "stayInTowerRange",
+                                                         "chargeSpeedMultiplier", "chargeSuctionRateMultiplier", "chargeRadius",
+                                                         "speedBoostPerRedPopped", "speedBoostPerRainbowPopped", "speedBoostPerBfbPopped",
+                                                         "speedBoostMax", "terrainSpeedModifier", "chargeCooldownFrames",
+                                                         "chargeRefreshAfterLeakFrames", "maxChargeDurationFrames", "speedBoostDurationFrames")}
+                               for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "HoverMovementModel"), None),
                 # ActivateAbilityAfterIntervalModel (Carpet of Spikes): the tower's ability goes
                 # off by itself every `interval` seconds.
                 "auto_ability": next((b["f"].get("interval", 0.0) for b in items(tobj["f"]["behaviors"])

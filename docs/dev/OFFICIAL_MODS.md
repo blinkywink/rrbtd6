@@ -104,11 +104,13 @@ apply_mk / build_mk), and turns the difference into an ordinary RustTD6 mod:
    `mods/.btd6_official_import.json`. Supported now: patches doing Set / Inc / Mul on a number or
    true/false field (anchor by shipped guid, dotted path of members / array indices, no `segments`),
    and **modifier rules of the Values pass** on GameModel-rooted bundles (Set / Inc / Mul, any
-   entity kind and filter, written to a field of the matched entity itself; section below).
+   entity kind and filter, written to a field of the matched entity or, through `segments`, of a
+   node inside it: weapons, projectiles, behaviours; sections below).
 3. The ops are written into the decoded model in order with the game's conversions (float32 /
-   integer half-to-even / bool, NaN and infinity -> 0, RadiusSquared kept); fields whose write the
-   game follows with a property reassignment or emission refresh are refused. The model is restored
-   afterwards (undo log), so one load serves every mod.
+   integer half-to-even / bool, NaN and infinity -> 0) and the game's derived-field refresh
+   (section "Derived fields"). Fields the decoded data names only by a guess are refused (section
+   "Guessed field names"). The model is restored afterwards (undo log), so one load serves every
+   mod.
    Then the modifier rules run as the game's Values pass does (section below), leaving alone what
    the patches wrote on entities.
 4. build_game_data.py compiles base and modded sets; the diff (deepest differing value) becomes
@@ -156,7 +158,7 @@ the next bundle sees the result.
 
 When two or more BTD6 mods are enabled, `BuildConflictResolution` (`ModifierConflictResolver`)
 computes rule skips (`RuleKey` "package:bundle:rule") and `FilterModifierBundles` turns those rules
-off; with one package there are no skips.
+off; with one package there are no skips (section "Several BTD6 mods at once").
 
 **Rule defaults** (constructors; Newtonsoft ignores nulls when reading): a rule has a PatchSet and a
 `ModifierTarget` (entityType null = Tower, filterMode null = all predicates, no filters = every
@@ -227,30 +229,129 @@ reassignment, emission refresh, RadiusSquared), and other kinds' last raw value 
 
 **What the import does with it** (`official_mods.py`, `RuleEngine`): exactly the above for the
 Values pass, on GameModel-rooted bundles, for rules whose primary op is Set / Inc / Mul (or another
-fold-neutral kind) writing a number or true/false field of the matched entity itself, after the
-package's patches. Refused (with the reason in the report): Add / Remove / Retype rules (the
-Structural pass), Logic rules, rules with `segments`, bundles rooted elsewhere, guids a mod made
-(`mod_...`), fields with derived values (a like-named property setter, emissions), fields that are
-neither numbers nor bools, and a field one bundle reaches through two spellings of an entity type.
-Each package imports as if it were the only BTD6 mod enabled (no conflict skips); RustTD6 composes
-the imported mods with its own content rules.
+fold-neutral kind) writing a number or true/false field of the matched entity or of the node its
+`segments` reach, after the package's patches. Refused (with the reason in the report): Add / Remove
+/ Retype rules (the Structural pass), Logic rules, bundles rooted elsewhere, guids a mod made
+(`mod_...`), fields whose property setter isn't ported (below), fields that are neither numbers nor
+bools, fields the decoded data only guessed the name of, segment steps that select a list element by
+identity / position (only reached when a step has no matching guid and kept those selectors), and a
+field one bundle reaches through two spellings of an entity type. Each package imports as if it
+were the only BTD6 mod enabled (no conflict skips; that is also what the game does with one
+package: `RunPhase` only passes skips on when 2+ packages run); RustTD6 composes the imported mods
+with its own content rules.
+
+## Segments: writing inside an entity (from the 58.0 decompiles)
+
+`ModifierResolver.Resolve` builds a guid index when any step of the op's `segments` has a guid
+(`NeedsGuidIndex`): `InheritedGuidIndex.For(root, scope.Nodes)` (cached per root). Then per matched
+entity `TryResolveTarget` -> `TryResolveOpTarget` -> `PatchResolveUtil.TryNavigateBySegments(entity,
+op, exact = false, index, scope)` -> `TryWalk`; the node it ends on gets the op's `path` field
+(`MapMemberName`, then the same field checks as on an entity). A failed walk is a miss: that entity
+is skipped (`JudgeMisses` only reports). Per step (`SelectorStep { member, guid, whereKey,
+whereEquals, whereIndex?, dupCount?, dupIndex? }`; the editor's `CascadeAuthoring.SlimSegments`
+clears everything but member and guid on steps that have a guid):
+- an empty member, or nothing left to walk: miss. On a list, a numeric member is a legacy index
+  (`Int32.TryParse`; outside the list: miss).
+- the member's value (`GetMemberValue`: a property first, else a field; the import refuses steps
+  that name a property). Null: `NamesCurrent` (whereKey / whereEquals naming the current node keeps
+  it; the import refuses that form), else miss.
+- a list: `TryMatchElement`: `GuidCandidates` = the elements whose node guid equals the step's guid;
+  none, and an index: the elements that `SharesRoot` with it; more than one of those: `NearestLines`
+  keeps the ones with the smallest `MeetDepth(stepGuid, elementGuid)` >= 0 (steps up from the step's
+  guid to the first guid on the element's line; meeting at a guid with no parent is -1), all of
+  them when none qualifies. One candidate: taken; several: `PickDuplicate` (whereIndex when it is a
+  candidate, else the dupIndex-th candidate, else -1: a miss). No candidate: identity
+  (`TryMatchByIdentity`) or position (`TryMatchByPosition`) when the step kept them (the import
+  refuses those), else miss.
+- a single node: `IsRecordedNode`: no guid on the step, or the node has none, or it is the step's
+  guid, or `SharesRoot`: walk on; else miss.
+
+**The guid index** (`InheritedGuidIndex.Build`): every Model reachable from the entities of every
+kind (`AllEntities`; `Collect` through each Model's fields that can hold models, lists and
+enumerables of them: `ModelFields` / `CanHoldModels`) is `Hold(GuidOf(node), LinkOf(node))` (first
+wins). `LinkOf` is the node's entry in the guid file's link table (`ShippedGuids.LinkAt`: k > 0 is
+node k's guid, node numbers counting from 1 in record order; k < 0 the outside guid ~k; 0 none). In
+58.0 a link names the node this one was copied from: DartMonkey-200's projectile links to
+DartMonkey-100's, which links to DartMonkey's (199,492 of 229,957 nodes have one; no outside
+guids). `RootOf(g)` follows the parents while the index knows the guid (cached); `SharesRoot(a, b)`
+= both non-empty and equal, or equal roots. So "Dart Monkey projectile pierce +1 on all upgrades"
+(authored on DartMonkey: `ids [DartMonkey]`, `minTiers [0,0,0]`, steps behaviors / weapons /
+projectile with DartMonkey's guids) reaches each upgrade's own copy of the projectile (on the 58.0
+decode: all 65 Dart Monkey towers, paragon included); an upgrade that replaced the node
+(BombShooter-005's Recursive Cluster projectile has no link to the base one) is a miss, as in the
+game. A node reached from several entities gets a rule's op once (`FieldBucket` per node).
+
+## Derived fields (from the 58.0 decompiles)
+
+After each write `DerivedFields.Refresh` (patches) / `Assign` (rules) runs, in this order:
+1. `ReassignThroughProperty`: the first public instance property with getter and setter whose name
+   differs from the field's but equals it ignoring case is set to its own value, so its setter runs.
+   60 such properties exist on 58.0 models; their setters were decompiled one by one. 54 store the
+   value and a frames field: `(int)(v * 60f)` (cvttss2si: truncation, NaN / out of range ->
+   int.MinValue; WeaponModel.Rate -> rateFrames, AbilityModel.Cooldown, most Lifespans...),
+   `(int)(v * 60f + 0.5f)` (TravelStraitModel / LinearTravelModel / tracking lifespans),
+   `v * (1/60f)` (speeds, turn rates; BloonModel.Speed's slow-immunity guard always passes on a
+   reassignment), `(int)Math.Round((double)(v * 60f))` (AgeModel). AbilityModel.CooldownSpeedScale
+   caps at 0.7. ArcEmissionModel's Count / SliceSize end in the slice recompute anyway. Refused:
+   PowerModel.Cost (its getter reads the store's SKU prices), PropModel.TargetTypes (rebuilt from
+   behaviours), SlowModel.Multiplier (builds a cached SlowMutator). Table: `DERIVED` in
+   official_mods.py.
+2. An ArcEmissionModel (or subclass) runs `set_count(Count)`: Count 1 -> SliceSize = offsetStart =
+   0; else n = Count, minus 1 unless |angle - 360| <= 0.01 (float32), SliceSize = angle / n (NaN ->
+   0), offsetStart = angle * 0.5. An AlternatingArcEmissionModel (exact type) the same inline on
+   its own fields, offsetStart = -angle * 0.5, no NaN check.
+3. Else an EntityModel's `radius` keeps `RadiusSquared = radius * radius`.
+
+A derived field the decoded data doesn't hold (rateFrames and the other frames fields, an
+ArcEmissionModel's slice and start: never serialized) is left to what reads the data, which derives
+it the same way.
+
+## Guessed field names
+
+The decoded model names each value the model loader stores at a known field offset
+(`setter_schemas.json`, `tools/sim_model/name_records.py`). Values stored through reflection get a
+guessed name (the next unused field between the neighbouring known stores), which is wrong at least
+once: ArcEmissionModel's int Count is decoded as "SliceSize" (build_game_data.py reads it as the
+count). `stored_fields` keeps a guessed name only when the reads and the fields between those
+neighbours pair off one to one in order with matching types (TravelStraitModel's speed and
+lifespan, WeaponModel's rate); patches, rules, segment steps and derived writes on any other
+guessed name are refused / left alone.
+
+## Several BTD6 mods at once (decompiled, not imported)
+
+`PackageApply.RunPhase` -> `RuntimeModService.BuildConflictResolution(packages in load order,
+roots, guids per package)`: `BuildModifierConflictResolution` always runs, but its skips only reach
+`FilterModifierBundles` when 2+ packages run; patch conflicts (`AddPatchConflicts` -> `AddOpConflict`
+per op on its resolved anchor) are built only then too. `AddRuleSlots` makes a `RuleSlot` per
+enabled non-structural rule with a primary op: (package index, order = bundle index * 100000 + rule
+index, `RuleKey` "packageId:bundle:rule", field key = entity type + "." +
+`FieldKeyBuilder.ResolvedSegmentsText(segments)` + path, combineMode, the guids of the entities the
+rule matches). `ModifierConflictResolver.ComputeSkips` groups the slots by field key; a slot loses
+(`LosesWithin`) when another slot of its group is from a later package, or from the same package
+with combineMode Override and a later order, and `Covers` holds (an interface call on the loser's
+guid set with the winner's: they share entities). Losing rules are turned off
+(`ModifierRule.TurnedOff`). The load order is ModRegistry's (`EnabledInLoadOrder`,
+`ApplyLoadOrder`), kept in the profile's `ModManagerData`.
+
+Not imported because RustTD6 toggles each imported mod on its own: reproducing two packages exactly
+means importing the enabled set as one combined mod in the Mod Manager's order (reading
+`ModManagerData` from the profile, which the import doesn't do yet), plus porting
+`FieldKeyBuilder.ResolvedSegmentsText`, `Covers`' exact set call and `AddOpConflict`.
 
 ## Not done yet (in order of value)
 
-1. **Rules with `segments`** (most weapon / projectile stat rules: the field is inside the tower):
-   `PatchResolveUtil.TryNavigateBySegments` and `InheritedGuidIndex` (41 methods: how a guid of the
-   authoring tower's node finds the copies in its upgrades, from `ShippedGuids` links) aren't read.
-2. **Structural rules and Add / Remove / Retype patches**: `CascadeStructural` (`AddOn`, `RemoveOn`,
+1. **Structural rules and Add / Remove / Retype patches**: `CascadeStructural` (`AddOn`, `RemoveOn`,
    `RetypeOn`), `PackageApplier.ApplyDeferredRemoves` / `RemovesIn`, and the seeds (`Seeds.TryBuild`:
    ~50 builders that construct new behaviour nodes, named `MOD_...`). RustTD6 could express a removal
    or a known added behaviour only after build_game_data.py exports the touched behaviour types; an
    unknown added behaviour has no RustTD6 counterpart.
-3. Logic rules (`LogicRules`, `ApplyLogic`), Transform ops.
-4. Selector fallbacks (key / equals / index / dupIndex) when a guid is missing or stale; MappingRegistry
-   member renames (a renamed member is refused as "no such field" today).
-5. Several BTD6 mods at once: `ModifierConflictResolver.ComputeSkips` (rule skips between packages,
-   `combineMode`, `replaces`) and Mod Manager order; Monkey Knowledge vs mod phases.
-6. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
+2. Several BTD6 mods at once as one combined import (section above).
+3. Patches with `segments` (PackageApplier's walk with exact = true and its own anchor
+   resolution); selector fallbacks (key / equals / index / dupIndex) when a guid is missing or
+   stale; MappingRegistry member renames (a renamed member is skipped as "no such field" today);
+   segment steps that select by identity / position.
+4. Logic rules (`LogicRules`, `ApplyLogic`), Transform ops.
+5. Bundles rooted on a TowerFamilyModel (new towers) or RoundSetModel; cosmetic edits (displays,
    `TowerLook`, icons); the mod icon (`ModIconModel` layers) in the Mods screen.
 
 ## Open questions

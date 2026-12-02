@@ -17,10 +17,11 @@ How it imports: every operation the importer can reproduce exactly (Set / Inc / 
 bool field of a shipped model, addressed by guid and a dotted member path) is applied to a copy of
 the decoded game model, build_game_data.py compiles it like game.json, and the difference to the
 unmodded compile becomes the content `set` edits of mods/btd6-<id>/mod.json. Modifier rules of the
-Values pass (Set / Inc / Mul across the entities a rule's filters match, folded, clamped and written
-as ModifierApplier does) run after the patches. Anything else (added, removed or retyped behaviours,
-structural / logic rules, rules writing inside an entity, seeds, derived fields) is not guessed at:
-that mod is left out and the report says why. Generated folders carry .btd6_official.json (source path,
+Values pass (Set / Inc / Mul across the entities a rule's filters match, or the nodes inside them its
+segments reach through the guid index, folded, clamped and written as ModifierApplier does, with the
+derived-field refresh) run after the patches. Anything else (added, removed or retyped behaviours,
+structural / logic rules, seeds, property setters not ported, fields the decoded data only guessed
+the name of) is not guessed at: that mod is left out and the report says why. Generated folders carry .btd6_official.json (source path,
 source hash, data key); a source that no longer exists removes its folder. Output stays local: it
 holds values from the game's data.
 """
@@ -151,10 +152,37 @@ def guid_strings(data):
     return out
 
 
+def guid_links(data):
+    """The link of every node of game_model/sim_guids.bytes as guid text ('' for none):
+    ShippedGuids.LinkAt: link k > 0 is node k's guid (node numbers count from 1 in record order),
+    k < 0 the outside guid ~k. A link names the node this one was copied from (an upgrade's copy of
+    its parent tower's attack, weapon, projectile...); InheritedGuidIndex follows them."""
+    guids = guid_strings(data)
+    n = len(guids)
+    links = struct.unpack_from(f"<{n}i", data, 20 + 16 * n)
+    outside = []
+    if len(data) >= 24 + 20 * n:
+        m = struct.unpack_from("<i", data, 20 + 20 * n)[0]
+        for k in range(max(0, m)):
+            if 24 + 20 * n + 16 * (k + 1) <= len(data):
+                a, b = struct.unpack_from("<QQ", data, 24 + 20 * n + 16 * k)
+                outside.append(f"{a:016x}{b:016x}")
+    out = []
+    for link in links:
+        if 0 < link <= n:
+            g = guids[link - 1]
+        elif link < 0 and ~link < len(outside):
+            g = outside[~link]
+        else:
+            g = ""
+        out.append(g if g and int(g, 16) else "")
+    return out
+
+
 class Model:
     """The decoded game model (decoded/named/objects.jsonl + values.json) with its node guids."""
 
-    def __init__(self, objs, values, model_types, guids):
+    def __init__(self, objs, values, model_types, guids, links=None):
         self.objs, self.values = objs, values
         nodes = [i for i in sorted(objs) if objs[i].get("type") in model_types]
         if len(nodes) != len(guids):
@@ -162,6 +190,8 @@ class Model:
                              "Models: they are from different BTD6 versions (rerun setup)")
         self.by_guid = {g: i for g, i in zip(guids, nodes) if int(g, 16)}
         self.guid_of = {i: g for g, i in self.by_guid.items()}
+        # NodeGuids.LinkOf: node -> the guid it links to ('' or missing: none).
+        self.link_of = {i: link for i, link in zip(nodes, links or ()) if link}
         self.root = nodes[0] if nodes else None  # node 0: the GameModel
         self.fields = {}  # decoded type name -> declared field names (with ancestors)
 
@@ -221,18 +251,112 @@ class Model:
         return out
 
 
-def property_setters(methods_jsonl, wanted):
-    """Type full name -> property names with a setter (methods-all.jsonl: set_<Name>), for the
-    types in `wanted`."""
+def property_setters(methods_jsonl, wanted, prefix="set_"):
+    """Type full name -> property names with a setter (methods-all.jsonl: set_<Name>; prefix
+    "get_": with a getter), for the types in `wanted`."""
     out = {}
     with open(methods_jsonl, encoding="utf-8") as f:
         for line in f:
-            if '"set_' not in line:
+            if '"' + prefix not in line:
                 continue
             m = json.loads(line)
-            if m.get("type") in wanted and m.get("name", "").startswith("set_"):
+            if m.get("type") in wanted and m.get("name", "").startswith(prefix):
                 out.setdefault(m["type"], set()).add(m["name"][4:])
     return out
+
+
+def stored_fields(dumps):
+    """Type full name -> the decoded field names the model loader stores at a known offset
+    (setter_schemas.json: Set_v_<Type>_Fields stores, named through field_offsets.json, as
+    tools/sim_model/name_records.py names them). Values the loader stores through reflection get a
+    guessed name in the decoded data (ArcEmissionModel's Count reads as "SliceSize"): a write
+    there could land on the wrong field. None when the dumps aren't there."""
+    try:
+        with open(os.path.join(dumps, "setter_schemas.json"), encoding="utf-8") as f:
+            schemas = json.load(f)
+        with open(os.path.join(dumps, "field_offsets.json"), encoding="utf-8") as f:
+            offsets = json.load(f)
+    except (OSError, ValueError):
+        return None
+    by_short = {}
+    for full in offsets:
+        by_short.setdefault(full.replace("/", ".").split(".")[-1], []).append(full)
+        by_short.setdefault(full.replace(".", "_").replace("/", "_"), []).append(full)
+    parent, ptypes = {}, {}
+    with open(os.path.join(dumps, "types.jsonl"), encoding="utf-8") as f:
+        for line in f:
+            t = json.loads(line)
+            parent[t["name"]] = (t.get("extends") or "").split("<")[0]
+            ptypes[t["name"]] = {p["name"]: p.get("type") for p in t.get("props", [])}
+
+    def flat(ops, cond=False):
+        """(read kind, store, inside a branch) in read order (Set_v_* own reads, bases apart)."""
+        for op in ops or ():
+            if not isinstance(op, dict) or "base" in op:
+                continue
+            if "store" in op:
+                yield op.get("op"), op["store"], cond
+            for k, v in op.items():
+                if isinstance(v, list):
+                    yield from flat(v, cond or k.startswith("if_"))
+
+    def is_int(x):
+        return isinstance(x, int) and not isinstance(x, bool)
+
+    def fits(kind, typ):
+        if kind == "f32":
+            return typ == "float"
+        if kind == "bool":
+            return typ == "bool"
+        if kind == "i32":
+            return typ not in ("float", "bool", "double", "string", "long", None)
+        return False
+    out = {}
+    for key, sch in schemas.items():
+        if not (key.startswith("Set_v_") and key.endswith("_Fields")) or not isinstance(sch, dict):
+            continue
+        c = by_short.get(key[6:-7], [])
+        full = ([x for x in c if ".Models." in x or ".Data." in x] or c or [None])[0]
+        if full is None:
+            continue
+        by_off, cur, seen = {}, full, set()
+        while cur and cur not in seen:  # the type's own fields and its bases' (name_records.fields_of)
+            seen.add(cur)
+            for n, o in offsets.get(cur, []):
+                if o is not None and o >= 16:
+                    by_off.setdefault(o, n)
+            cur = parent.get(cur)
+        own = [(n, o) for n, o in offsets.get(full, []) if o is not None and o >= 16]
+        by_off.update({o: n for n, o in own})
+        reads = list(flat(sch.get("ops")))
+        names = out.setdefault(full, set())
+        names.update(by_off[s] for _, s, _ in reads if is_int(s) and s in by_off)
+        # Reflection stores: name_records gives each the first unused field between the
+        # neighbouring known stores (*Frames fields last), in read order. A window (bounds from
+        # the stores outside branches) is sure when its reads and its fields pair off one to one,
+        # each read of its field's type, none in a branch (TravelStraitModel: speed, lifespan).
+        # ArcEmissionModel's one int read between SliceSize and Count is not.
+        windows = {}
+        for k, (kind, s, cond) in enumerate(reads):
+            if is_int(s):
+                continue
+            lo = max([x for _, x, c in reads[:k] if is_int(x) and not c] or [0])
+            hi = min([x for _, x, c in reads[k + 1:] if is_int(x) and not c] or [1 << 30])
+            windows.setdefault((lo, hi), []).append((kind, cond))
+        for (lo, hi), rs in windows.items():
+            cands = [n for n, o in own if lo < o < hi and not n.endswith("Frames")]
+            if len(cands) == len(rs) and not any(c for _, c in rs) and all(
+                    fits(kind, ptypes.get(full, {}).get(n)) for (kind, _), n in zip(rs, cands)):
+                names.update(cands)
+    return out
+
+
+def _stored(stored, rec, key):
+    """The decoded `key` of `rec` holds that field (not a guessed reflection store)."""
+    if stored is None:
+        return True
+    names = stored.get(rec.get("type"))
+    return names is not None and key in names
 
 
 def _step(model, rec, member):
@@ -276,13 +400,15 @@ def _convert(old, new):
     return 0.0 if not math.isfinite(v) else v
 
 
-def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None):
+def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None, chains=None, info=None,
+          stored=None):
     """Applies the package's patch operations (in order) to `model`; returns failures. Each write
     appends (field dict, name, old value) to `undo`. model_fields / setters: decoded type name ->
     declared field names / property names with a setter (None: not checked). `protected` collects
     (node, field) of every Set / Inc / Mul whose patch set anchors on an entity (ProtectedFields:
     the package's modifier rules leave those alone); `chains` (type -> ancestor full names) tells
-    entities apart."""
+    entities apart; `info` (type -> field -> (declaring type, type)) finds derived fields; `stored`
+    (decoded type -> reliably named fields, None: unchecked) guards against guessed names."""
     failed = []
     for _, ps, op in operations(pkg):
         kind = op_name(op.get("op", "Set"))
@@ -300,16 +426,19 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
         if not isinstance(f, dict) or leaf not in f or leaf in IDENTITY:
             failed.append(f"{where}: no such field")
             continue
+        if not _stored(stored, rec, leaf):
+            failed.append(f"{where}: the decoded data doesn't name that field for sure")
+            continue
         old = f[leaf]
         t = rec.get("type", "")
         declared = (model_fields or {}).get(t)
         props = (setters or {}).get(t, set())
         # After a write the game's DerivedFields.Refresh reassigns the value through a property
-        # named like the field (OrdinalIgnoreCase, another spelling): its setter may compute more
-        # fields; and it recomputes emission slices. Neither is ported: such ops are refused.
-        if "Emission" in t or (declared is not None and leaf not in declared) or any(
-                p != leaf and p.lower() == leaf.lower() for p in props):
-            failed.append(f"{where}: the field has derived values (not supported yet)")
+        # named like the field and recomputes emission slices / RadiusSquared (refresh below);
+        # setters that aren't ported are refused.
+        why = derived_refusal(t, leaf, props, info)
+        if why or (declared is not None and leaf not in declared):
+            failed.append(f"{where}: {why or 'the field has derived values (not supported yet)'}")
             continue
         if not isinstance(old, (int, float)) or (isinstance(old, bool) and kind != "Set"):
             failed.append(f"{where}: not a number or true/false field")
@@ -328,13 +457,8 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
             f[leaf] = converted
             if protected is not None and entity_kind_of(model.objs[node], chains) is not None:
                 protected.add((rec.get("i"), leaf))
-            # DerivedFields.Refresh: a model's radius keeps RadiusSquared = radius * radius (float).
-            sq = "<RadiusSquared>k__BackingField"
-            if leaf == "radius" and sq in f:
-                if undo is not None:
-                    undo.append((f, sq, f[sq]))
-                f[sq] = _convert(0.0, float(converted) * float(converted))
-        except ValueError as e:
+            refresh(rec, leaf, chains, info, undo, stored)  # DerivedFields.Refresh
+        except (ValueError, Unsupported) as e:
             failed.append(f"{where}: {e}")
     return failed
 
@@ -376,6 +500,7 @@ BLOON_GROUPS = {"moab": "isMoab", "boss": "isBoss", "camo": "isCamo", "fortified
 BLOCKED_ANY_CASE = {"modelguid", "_guid", "inheritedfromguid", "_inheritedfromguid", "_nodenumber"}
 BLOCKED_RULE = {"name", "baseId"}
 UNRANKED = -(2 ** 63)  # CascadeLineageRegistry.UnrankedAuthor (long.MinValue)
+MODEL = "Assets.Scripts.Models.Model"
 
 
 def _f32(x):
@@ -565,13 +690,167 @@ def coerce(v, typ):
     return int(min(max(r, lo), hi))
 
 
+# ---- derived fields ------------------------------------------------------------------------------
+#
+# After a write the game runs DerivedFields.Refresh (patches) / DerivedFields.Assign (modifier rules):
+# (1) ReassignThroughProperty: a public read/write instance property whose name equals the field's
+# ignoring case (another spelling) is set to its own value, so its setter runs; (2) an
+# ArcEmissionModel (or subclass) recomputes its slices through set_count, an
+# AlternatingArcEmissionModel the same inline; (3) else an EntityModel's radius keeps RadiusSquared.
+# The 58.0 setters of those properties (decompiled one by one) store the value and one more field:
+# "int_mul" (int)(v * 60f), "half_mul" (int)(v * 60f + 0.5f) (both truncating, cvttss2si), "f32_mul"
+# v * (1 / 60f) in float32, "round_mul" (int)Math.Round((double)(v * 60f)) (AgeModel), "cap_0.7"
+# v > 0.7f -> 0.7f. Keyed by the field's declaring type (under Assets.Scripts.Models.).
+DERIVED = {
+    "Bloons.Behaviors.CreateEffectOnBloonOverTimeModel": {"interval": ("intervalFrames", "int_mul")},
+    "Bloons.Behaviors.DamageOverTimeModel": {"interval": ("intervalFrames", "int_mul")},
+    "Bloons.Behaviors.MoabBarrageBloonBehaviorModel": {"initialDelay": ("initialDelayFrames", "int_mul"), "interval": ("intervalFrames", "int_mul")},
+    "Bloons.Behaviors.ProjectileOverTimeModel": {"interval": ("intervalFrames", "int_mul")},
+    "Bloons.BloonModel": {"speed": ("speedFrames", "f32_mul")},
+    "Powers.MonkeyBoostModel": {"duration": ("durationFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.AbilityModel": {"animationOffset": ("animationOffsetFrames", "int_mul"), "cooldown": ("cooldownFrames", "int_mul"),
+                                                "cooldownSpeedScale": ("cooldownSpeedScale", "cap_0.7")},
+    "Towers.Behaviors.Abilities.Behaviors.ActivateAttackModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.CallToArmsModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.CreateEffectOnAbilityEndModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.DetectCamoOnAbilityModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.LongArmOfLightModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.MorphTowerModel": {"lifespan": ("lifespanFrames", "int_mul"), "morphDelay": ("morphDelayFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.MutateRemoveAllAttacksOnAbilityActivateModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.PauseAllOtherAttacksModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.SniperAmmoSwapBehaviorModel": {"abilityDuration": ("abilityDurationFrames", "int_mul"), "initialDelay": ("initialDelayFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.SwitchDisplayModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.Abilities.Behaviors.TurboModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Behaviors.AbilityOverchargeModel": {"buffDuration": ("buffDurationFrames", "int_mul")},
+    "Towers.Behaviors.HeroesWrathModel": {"buffDuration": ("buffDurationFrames", "int_mul"), "triggerCooldownDuration": ("triggerCooldownDurationFrames", "int_mul")},
+    "Towers.Behaviors.SpiritTowerMovementModel": {"delayBetweenIdleMax": ("delayBetweenIdleMaxFrames", "int_mul"), "delayBetweenIdleMin": ("delayBetweenIdleMinFrames", "int_mul"), "delayUntilNoTargetRetreat": ("delayUntilNoTargetRetreatFrames", "int_mul"), "searchDelay": ("searchDelayFrames", "int_mul")},
+    "Towers.Behaviors.StartOfRoundRateBuffModel": {"duration": ("durationFrames", "int_mul")},
+    "Towers.Behaviors.TowerExpireModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Mods.GrantCamoDetectForAbilityModModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.AcidPoolModel": {"lifespan": ("lifespanFrames", "int_mul"), "lifespanIfMisses": ("lifespanFramesIfMisses", "int_mul")},
+    "Towers.Projectiles.Behaviors.AddTagToBloonModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.AdoraTrackTargetModel": {"lifespan": ("lifespanFrames", "half_mul")},
+    "Towers.Projectiles.Behaviors.AgeModel": {"lifespan": ("lifespanFrames", "round_mul")},
+    "Towers.Projectiles.Behaviors.BrickellFreezeOtherMinesModel": {"freezeDuration": ("freezeDurationFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.DelayBloonChildrenSpawningModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.FollowPathModel": {"speed": ("speedFrames", "f32_mul")},
+    "Towers.Projectiles.Behaviors.FreezeModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.KnockbackModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.LinearTravelModel": {"lifespan": ("lifespanFrames", "half_mul"), "speed": ("speedFrames", "f32_mul")},
+    "Towers.Projectiles.Behaviors.SilasTrackTargetModel": {"lifespan": ("lifespanFrames", "half_mul")},
+    "Towers.Projectiles.Behaviors.SlowModel": {"lifespan": ("lifespanFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.TrackTargetAfterDelayModel": {"lifespan": ("lifespanFrames", "half_mul")},
+    "Towers.Projectiles.Behaviors.TrackTargetModel": {"turnRate": ("turnRatePerFrame", "f32_mul")},
+    "Towers.Projectiles.Behaviors.TrackTargetOrOrbitTowerModel": {"searchDelay": ("searchDelayFrames", "int_mul")},
+    "Towers.Projectiles.Behaviors.TravelCurvyModel": {"turnRate": ("turnRatePerFrame", "f32_mul")},
+    "Towers.Projectiles.Behaviors.TravelStraitModel": {"lifespan": ("lifespanFrames", "half_mul"), "speed": ("speedFrames", "f32_mul")},
+    "Towers.Weapons.Behaviors.ClearProjectileHitListModel": {"rate": ("rateFrames", "int_mul")},
+    "Towers.Weapons.WeaponModel": {"rate": ("rateFrames", "int_mul")},
+}
+# Properties named like a field whose setter does something else: PowerModel.Cost (its getter reads
+# the store's SKU prices), PropModel.TargetTypes (rebuilt from the prop's behaviours),
+# SlowModel.Multiplier (builds a cached SlowMutator). Writes to those fields are refused.
+ARC = "Assets.Scripts.Models.Towers.Behaviors.Emissions.ArcEmissionModel"
+ALT_ARC = "Assets.Scripts.Models.Towers.Behaviors.Emissions.AlternatingArcEmissionModel"
+ENTITY = "Assets.Scripts.Models.Entities.EntityModel"
+MODELS = "Assets.Scripts.Models."
+
+
+def _cvtt(x):
+    """cvttss2si / cvttsd2si: truncation; NaN or out of int range -> int.MinValue."""
+    if not math.isfinite(x) or not -2147483649.0 < x < 2147483648.0:
+        return -2147483648
+    return int(x)
+
+
+def _derive(kind, v):
+    v = float(v)
+    if kind == "int_mul":
+        return _cvtt(_f32(v * 60.0))
+    if kind == "half_mul":
+        return _cvtt(_f32(_f32(v * 60.0) + 0.5))
+    if kind == "f32_mul":
+        return _f32(v * _f32(1 / 60))
+    if kind == "round_mul":
+        x = _f32(v * 60.0)
+        return _cvtt(float(round(x)) if math.isfinite(x) else x)
+    if kind == "cap_0.7":
+        return _f32(0.7) if _f32(0.7) < v else v
+    raise ValueError(kind)
+
+
+def _f32_div(a, n):
+    if n == 0:
+        return math.nan if a == 0 or math.isnan(a) else math.copysign(math.inf, a)
+    return _f32(a / n)
+
+
+def _declaring(info, t, field):
+    d = ((info or {}).get(t) or {}).get(field)
+    return d[0] if d else None
+
+
+def derived_refusal(t, field, props, info):
+    """Why a write to `field` of a `t` can't be reproduced (None: it can): a property named like it
+    whose setter isn't ported."""
+    if not any(p != field and p.lower() == field.lower() for p in props or ()):
+        return None
+    decl = _declaring(info, t, field)
+    if decl and decl.startswith(MODELS) and field in DERIVED.get(decl[len(MODELS):], {}):
+        return None
+    if decl == ARC and field in ("Count", "SliceSize"):
+        return None  # set_count / set_sliceSize, then the slice recompute anyway
+    return f"'{field}' has derived values (not supported yet)"
+
+
+def refresh(rec, field, chains, info, undo, stored=None):
+    """DerivedFields.Refresh / Assign after `field` of `rec` was written."""
+    f = rec["f"]
+
+    def put(k, v):
+        if k not in f or not _stored(stored, rec, k):
+            return  # not serialized (rateFrames, Count...): what reads the data derives it the same way
+        if undo is not None:
+            undo.append((f, k, f[k]))
+        f[k] = v
+    decl = _declaring(info, rec.get("type"), field)
+    spec = DERIVED.get(decl[len(MODELS):], {}).get(field) if decl and decl.startswith(MODELS) else None
+    if spec:
+        put(spec[0], _derive(spec[1], f[field]))
+    c = (chains or {}).get(rec.get("type"), ())
+    def slices(count_key, slice_key, sign, nan_to_zero):
+        # set_count: count 1 -> no slices; else angle / (count - 1 unless a full circle), the
+        # start at +-angle / 2. Only the stored ones are written (the decoded data has neither
+        # ArcEmissionModel's slice nor its start: readers derive them from count and angle).
+        if not any(k in f and _stored(stored, rec, k) for k in (slice_key, "offsetStart")):
+            return
+        count, angle = f.get(count_key), f.get("angle")
+        if not (count_key in f and _stored(stored, rec, count_key)) or isinstance(count, bool)                 or not isinstance(count, int) or not isinstance(angle, float):
+            raise Unsupported(f"an emission's slices from a count the decoded data doesn't name for sure")
+        if count == 1:
+            put(slice_key, 0.0)
+            put("offsetStart", 0.0)
+            return
+        n = count - 1 if _f32(abs(_f32(angle - 360.0))) > _f32(0.01) else count
+        sl = _f32_div(angle, n)
+        put(slice_key, 0.0 if nan_to_zero and math.isnan(sl) else sl)
+        put("offsetStart", _f32(sign * angle * 0.5))
+    if ARC in c:  # ArcEmissionModel.set_count(Count)
+        slices("Count", "SliceSize", 1.0, True)
+    elif ALT_ARC in c:  # the same inline, with no NaN check
+        slices("count", "sliceSize", -1.0, False)
+    elif field == "radius" and "<RadiusSquared>k__BackingField" in f and (not chains or ENTITY in c):
+        put("<RadiusSquared>k__BackingField", _f32(float(f["radius"]) * float(f["radius"])))
+
+
 class RuleEngine:
     """The Values pass of ModifierApplier on the decoded model (rules writing a field of the
-    matched entity itself)."""
+    matched entity, or of the node its segments reach)."""
 
-    def __init__(self, model, chains, field_info, setters=None):
+    def __init__(self, model, chains, field_info, setters=None, getters=None, stored=None):
         self.model, self.chains, self.info, self.setters = model, chains, field_info, setters or {}
-        self._ents = {}
+        self.getters, self.stored = getters or {}, stored
+        self._ents, self._index, self._roots = {}, None, {}
 
     # -- entities ----------------------------------------------------------------------------------
     def _array(self, rec, field):
@@ -794,12 +1073,22 @@ class RuleEngine:
             if kind is None:
                 continue  # matches 0 targets
             rank = self.precedence(et, rule.get("authoredOnGuid"), label)
+            # ModifierResolver.Resolve: the guid index only when a segment names a guid
+            # (NeedsGuidIndex).
+            segs = op.get("segments")
+            if segs is not None and not isinstance(segs, list):
+                raise Unsupported(f"{label}: segments aren't a list")
+            index = self.guid_index() if segs and any(
+                isinstance(st, dict) and isinstance(st.get("guid"), str) and st["guid"] for st in segs) else None
             for e in self.match(kind, target, label):
-                t = self.resolve(e, op["path"], label)
+                node = self.navigate(e, segs, index, label) if segs else e
+                if node is None:
+                    continue  # a miss (JudgeMisses only reports it)
+                t = self.resolve(node, op["path"], label)
                 if t is None:
                     continue
-                b = buckets.setdefault((et, e["i"], op["path"]), {
-                    "entity": e, "field": op["path"], "base": t[0], "class": t[1], "ops": []})
+                b = buckets.setdefault((et, node["i"], op["path"]), {
+                    "node": node, "field": op["path"], "base": t[0], "class": t[1], "ops": []})
                 if not any(o[3] is rule for o in b["ops"]):  # FieldBucket.Add: once per rule
                     b["ops"].append((kind_name, _operand(op.get("value")), op.get("value"), rule, rank))
         spelled = {}
@@ -808,13 +1097,195 @@ class RuleEngine:
                 raise Unsupported(f"{where}: one field is reached through entity types "
                                   f"'{spelled[(node, field)]}' and '{et}'")
         for b in buckets.values():
-            if (b["entity"]["i"], b["field"]) in protected:  # ProtectedFields.Covers
+            if (b["node"]["i"], b["field"]) in protected:  # ProtectedFields.Covers
                 continue
             self.write(b, undo, where)
 
+    # -- segments ----------------------------------------------------------------------------------
+    def _is_model(self, rec):
+        return isinstance(rec, dict) and "f" in rec and MODEL in self.chains.get(rec.get("type"), ())
+
+    def _value(self, v):
+        """A field value as the walk sees it: a record, a container, a primitive list, a primitive."""
+        if isinstance(v, dict) and "$ref" in v:
+            return _resolve(self.model, v)
+        return v
+
+    def guid_index(self):
+        """InheritedGuidIndex.For(GameModel): guid -> the guid its node links to, for every node
+        reachable from the entities of every kind (Build: AllEntities, then Collect through each
+        Model's fields that hold models or lists of them; Walk: Hold(GuidOf, LinkOf))."""
+        if self._index is None:
+            parent, seen = {}, set()
+            stack = [e for k in KINDS for e in reversed(self.entities(k))]
+            while stack:
+                rec = stack.pop()
+                if rec["i"] in seen:
+                    continue
+                seen.add(rec["i"])
+                g = self.model.guid_of.get(rec["i"])
+                if g:
+                    parent.setdefault(g, self.model.link_of.get(rec["i"], ""))
+                kids = []
+                for v in rec["f"].values():
+                    v = self._value(v)
+                    if self._is_model(v):
+                        kids.append(v)
+                    elif isinstance(v, dict) and isinstance(v.get("items"), list):
+                        kids += [self.model.objs[x] for x in v["items"] if isinstance(x, int)
+                                 and not isinstance(x, bool) and self._is_model(self.model.objs.get(x))]
+                stack += reversed(kids)
+            self._index, self._roots = parent, {}
+        return self._index
+
+    def _root(self, g):
+        """InheritedGuidIndex.RootOf: follow the links while the index knows the guid."""
+        if g in self._roots:
+            return self._roots[g]
+        cur, path = g, []
+        for _ in range(len(self._index) + 1):
+            if cur in self._roots:
+                cur = self._roots[cur]
+                break
+            path.append(cur)
+            p = self._index.get(cur)
+            if not p:
+                break
+            cur = p
+        for x in path:
+            self._roots[x] = cur
+        return cur
+
+    def shares_root(self, a, b):
+        """InheritedGuidIndex.SharesRoot."""
+        if not a or not b:
+            return False
+        return a == b or self._root(a) == self._root(b)
+
+    def _up(self, g):
+        """InheritedGuidIndex.Up: the guid, then its parents."""
+        out = []
+        while g and len(out) <= len(self._index):
+            out.append(g)
+            g = self._index.get(g)
+        return out
+
+    def meet_depth(self, a, b):
+        """InheritedGuidIndex.MeetDepth: steps up from a to the first guid on b's line; -1 when
+        there is none or it has no parent."""
+        if not a or not b:
+            return -1
+        line = set(self._up(b))
+        for d, g in enumerate(self._up(a)):
+            if g in line:
+                return d if self._index.get(g) else -1
+        return -1
+
+    def _elem_guid(self, x):
+        rec = self.model.objs.get(x) if isinstance(x, int) and not isinstance(x, bool) else None
+        return self.model.guid_of.get(x, "") if self._is_model(rec) else ""
+
+    def match_element(self, items, step, named, index, label):
+        """PatchResolveUtil.TryMatchElement (exact = false): the element's index, or None (a miss)."""
+        if named:
+            guids = [self._elem_guid(x) for x in items]
+            cands = [i for i, g in enumerate(guids) if g == named]  # GuidCandidates
+            if not cands and index is not None:
+                shared = [i for i, g in enumerate(guids) if g and self.shares_root(g, named)]
+                if len(shared) > 1:  # NearestLines: the shallowest meeting point wins
+                    best, near = None, []
+                    for i in shared:
+                        d = self.meet_depth(named, guids[i])
+                        if d >= 0 and (best is None or d <= best):
+                            if best is None or d < best:
+                                best, near = d, []
+                            near.append(i)
+                    shared = near or shared
+                cands = shared
+            if cands:  # TakeGuidCandidate
+                return cands[0] if len(cands) == 1 else self.pick_duplicate(cands, step, label)
+        wk, we = step.get("whereKey"), step.get("whereEquals")
+        if isinstance(wk, str) and wk and we is not None:
+            raise Unsupported(f"{label}: a segment that selects a list element by identity")
+        if step.get("whereIndex") is not None:
+            raise Unsupported(f"{label}: a segment that selects a list element by position")
+        return None  # "records no guid, identity or position" / "no element matches guid"
+
+    def pick_duplicate(self, cands, step, label):
+        """PatchResolveUtil.PickDuplicate: whereIndex when it is a candidate, else the dupIndex-th
+        candidate, else -1 (a miss)."""
+        wi, di = step.get("whereIndex"), step.get("dupIndex")
+        for v in (wi, di):
+            if v is not None and (not isinstance(v, int) or isinstance(v, bool)):
+                raise Unsupported(f"{label}: a segment's position isn't a whole number")
+        if wi is not None and wi in cands:
+            return wi
+        if di is not None and 0 <= di < len(cands):
+            if isinstance(step.get("whereKey"), str) and step["whereKey"] and step.get("whereEquals") is not None:
+                raise Unsupported(f"{label}: a segment that counts duplicates by identity")
+            return cands[di]
+        return None
+
+    def navigate(self, e, segs, index, label):
+        """PatchResolveUtil.TryNavigateBySegments from entity `e` (TryWalk; exact = false): the
+        node the op's field is written on, or None (a miss)."""
+        cur = e
+        for step in segs:
+            if not isinstance(step, dict):
+                raise Unsupported(f"{label}: a segment isn't an object")
+            member = step.get("member")
+            if member is not None and not isinstance(member, str):
+                raise Unsupported(f"{label}: a segment's member isn't a name")
+            if not member or cur is None:
+                return None  # "Segment has no member name." / "Trail ran off the end of the graph"
+            text = step.get("guid")
+            if text is not None and not isinstance(text, str):
+                raise Unsupported(f"{label}: segment '{member}' has a guid that isn't text")
+            named = _guid_text(text, f"{label}: segment '{member}'") if text else ""
+            if isinstance(cur, list) or (isinstance(cur, dict) and "_container" in cur):
+                # A list: a numeric member is a legacy index; anything else leads nowhere.
+                items = cur if isinstance(cur, list) else cur.get("items") or []
+                n = _try_int(member)
+                if n is None or not 0 <= n < len(items):
+                    return None  # "Legacy numeric segment {0} is outside a list of {1}."
+                x = items[n]
+                cur = self.model.objs.get(x) if isinstance(x, int) and not isinstance(x, bool) else x
+                continue
+            if not isinstance(cur, dict) or "f" not in cur:
+                return None  # a primitive has no members
+            if member in cur["f"]:
+                if not _stored(self.stored, cur, member):
+                    raise Unsupported(f"{label}: the decoded data doesn't name segment '{member}' for sure")
+                value = self._value(cur["f"][member])
+            elif member in self.getters.get(cur.get("type"), ()):
+                raise Unsupported(f"{label}: segment '{member}' reads a property")
+            else:
+                value = None
+            if value is None:
+                # NamesCurrent: a step whose identity names the current node keeps it.
+                wk, we = step.get("whereKey"), step.get("whereEquals")
+                if isinstance(wk, str) and wk and we is not None:
+                    raise Unsupported(f"{label}: a segment that names the current node by identity")
+                return None
+            if isinstance(value, list) or (isinstance(value, dict) and "_container" in value):
+                items = value if isinstance(value, list) else value.get("items") or []
+                k = self.match_element(items, step, named, index, label)
+                if k is None:
+                    return None
+                x = items[k]
+                cur = self.model.objs.get(x) if isinstance(x, int) and not isinstance(x, bool) else x
+                continue
+            # IsRecordedNode: a model must be the recorded one or share its root.
+            if self._is_model(value) and named:
+                g = self.model.guid_of.get(value["i"], "")
+                if g and g != named and not (index is not None and self.shares_root(g, named)):
+                    return None  # "holds a different node than the one recorded"
+            cur = value
+        return cur if self._is_model(cur) else None  # "the trail ends on no node with a field"
+
     def resolve(self, e, name, where):
-        """ModifierResolver.TryResolveOpTarget without segments: `name` is a field of the entity.
-        Returns (base value, class) or None (the entity is skipped)."""
+        """ModifierResolver.TryResolveOpTarget on the node: `name` is a field of it.
+        Returns (base value, class) or None (the node is skipped)."""
         if name in BLOCKED_RULE or name.lower() in BLOCKED_ANY_CASE:
             return None  # "mods may not change ..."
         info = self.info.get(e.get("type"), {})
@@ -830,8 +1301,11 @@ class RuleEngine:
         f, t = e["f"], e.get("type", "")
         if name not in f:
             raise Unsupported(f"{where}: '{name}' isn't in the decoded {t}")
-        if "Emission" in t or any(p != name and p.lower() == name.lower() for p in self.setters.get(t, ())):
-            raise Unsupported(f"{where}: '{name}' has derived values (not supported yet)")
+        if not _stored(self.stored, e, name):
+            raise Unsupported(f"{where}: the decoded data doesn't name '{name}' of a {t} for sure")
+        why = derived_refusal(t, name, self.setters.get(t, ()), self.info)
+        if why:
+            raise Unsupported(f"{where}: {why}")
         if cls == "number":
             v = f[name]
             if not isinstance(v, (int, float)) or isinstance(v, bool):
@@ -840,7 +1314,7 @@ class RuleEngine:
         return f[name], cls
 
     def write(self, b, undo, where):
-        e, field = b["entity"], b["field"]
+        e, field = b["node"], b["field"]
         f = e["f"]
         ordered = sorted(b["ops"], key=lambda o: o[4])  # FieldBucket.Ordered: stable by author rank
         if b["class"] == "bool":
@@ -863,12 +1337,8 @@ class RuleEngine:
         if undo is not None:
             undo.append((f, field, f[field]))
         f[field] = new
-        # DerivedFields.Assign -> Refresh: an EntityModel keeps RadiusSquared = radius * radius.
-        sq = "<RadiusSquared>k__BackingField"
-        if field == "radius" and sq in f:
-            if undo is not None:
-                undo.append((f, sq, f[sq]))
-            f[sq] = _f32(float(new) * float(new))
+        if b["class"] != "bool":
+            refresh(e, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign
 
 
 def _int_or_zero(v):
@@ -899,8 +1369,6 @@ def rule_reasons(pkg):
                 why.append(f"structural modifier rules ({kind}) aren't supported yet")
             elif kind == "Logic":
                 why.append("logic modifier rules aren't supported yet")
-            elif op.get("segments"):
-                why.append(f"modifier rules that write inside an entity (segments) aren't supported yet ({name})")
     return sorted(set(why))
 
 
@@ -1034,11 +1502,17 @@ class Importer:
             names, self.fields, chains = Model.model_type_names(os.path.join(dumps, "types.jsonl"))
             self.chains = chains
             self.field_info = Model.field_info(os.path.join(dumps, "types.jsonl"))
-            by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), {t for c in chains.values() for t in c})
+            wanted = {t for c in chains.values() for t in c}
+            by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), wanted)
             self.setters = {a: {p for t in c for p in by_type.get(t, ())} for a, c in chains.items()}
+            by_type = property_setters(os.path.join(dumps, "methods-all.jsonl"), wanted, "get_")
+            self.getters = {a: {p for t in c for p in by_type.get(t, ())} for a, c in chains.items()}
+            full = stored_fields(dumps)
+            self.stored = None if full is None else {
+                a: {n for t in c for n in full.get(t, ())} for a, c in chains.items()}
             with open(os.path.join(self.root, "game_model", "sim_guids.bytes"), "rb") as f:
-                guids = guid_strings(f.read())
-            self._model = Model(objs, values, names, guids)
+                table = f.read()
+            self._model = Model(objs, values, names, guid_strings(table), guid_links(table))
         return self._model
 
     def compile(self, model):
@@ -1067,9 +1541,10 @@ class Importer:
         try:
             # PackageApplier.ApplyInOrder: the patches, then the modifier rules' Values pass, which
             # leaves the fields the patches wrote on entities alone (ProtectedFields).
-            failed = apply(pkg, model, self.fields, undo, self.setters, protected, self.chains)
+            failed = apply(pkg, model, self.fields, undo, self.setters, protected, self.chains, self.field_info,
+                           self.stored)
             if not failed:
-                engine = RuleEngine(model, self.chains, self.field_info, self.setters)
+                engine = RuleEngine(model, self.chains, self.field_info, self.setters, self.getters, self.stored)
                 failed = apply_rules(pkg, engine, protected, undo)
             if failed:
                 return None, failed

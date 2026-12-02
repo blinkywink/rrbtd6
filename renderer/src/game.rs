@@ -8179,6 +8179,9 @@ impl Game {
                 .shop
                 .iter()
                 .filter(|it| it.hero || (!mode.locked_sets.contains(&it.set) && !mode.locked.contains(&it.id)))
+                // (BTD6 58.0's Bloonscrapper isn't simulated yet: out of the shop until it is; RRBTD6_SCRAPPER
+                // shows it for the port.)
+                .filter(|it| it.id != "Bloonscrapper" || env_flag!("RRBTD6_SCRAPPER"))
                 .cloned()
                 .collect(),
             heroes: (d.heroes).into(),

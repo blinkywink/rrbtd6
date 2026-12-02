@@ -36,9 +36,10 @@ TYPES = [
      "props": [{"name": n, "type": "float"} for n in ("cost", "range", "radius", "<RadiusSquared>k__BackingField")]
      + [{"name": "tier", "type": "int"}, {"name": "isGlobalRange", "type": "bool"}, {"name": "weapons", "type": "x"}]},
     {"name": "Assets.Scripts.Models.Towers.Weapons.WeaponModel", "extends": "Assets.Scripts.Models.Model",
-     "props": [{"name": "rate", "type": "float"}, {"name": "speed", "type": "float"}]},
+     "props": [{"name": "rate", "type": "float"}, {"name": "rateFrames", "type": "int"}, {"name": "speed", "type": "float"}]},
     {"name": "Assets.Scripts.Models.Towers.Behaviors.Emissions.ArcEmissionModel", "extends": "Assets.Scripts.Models.Model",
-     "props": [{"name": "angle", "type": "float"}]},
+     "props": [{"name": "angle", "type": "float"}, {"name": "offsetStart", "type": "float"}, {"name": "SliceSize", "type": "float"},
+               {"name": "Count", "type": "int"}]},
 ]
 # WeaponModel.Rate: a property named like the rate field (DerivedFields reassigns through it).
 METHODS = [{"type": "Assets.Scripts.Models.Towers.Weapons.WeaponModel", "name": "set_Rate"}]
@@ -190,8 +191,27 @@ class ApplyTests(unittest.TestCase):
         setters = {"WeaponModel": {"Rate"}}
         self.assertEqual(om.apply(package([{"op": "Set", "path": "radius", "value": 1.5}]), m, fields, None, setters), [])
         self.assertEqual(m.objs[10]["f"]["<RadiusSquared>k__BackingField"], 2.25)
+        # A property named like the field whose setter isn't known (no declaring type here): refused.
         self.assertTrue(om.apply(package([{"op": "Set", "path": "weapons.0.rate", "value": 1}]), m, fields, None, setters))
-        self.assertTrue(om.apply(package([{"op": "Set", "path": "angle", "value": 1}], guid=G_EMIT), m, fields, None, setters))
+        # WeaponModel.set_Rate stores rateFrames = (int)(rate * 60f) as well.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "types.jsonl"
+            p.write_text("".join(json.dumps(t) + "\n" for t in TYPES), encoding="utf-8")
+            _, _, chains = om.Model.model_type_names(str(p))
+            info = om.Model.field_info(str(p))
+        m.objs[11]["f"]["rateFrames"] = 57
+        self.assertEqual(om.apply(package([{"op": "Mul", "path": "weapons.0.rate", "value": 0.5}]), m, fields, None, setters,
+                                  chains=chains, info=info), [])
+        self.assertEqual((m.objs[11]["f"]["rate"], m.objs[11]["f"]["rateFrames"]), (0.4749999940395355, 28))
+        # Any ArcEmissionModel write recomputes its slices (set_count).
+        m.objs[12]["f"].update({"Count": 3, "SliceSize": 45.0, "offsetStart": 45.0})
+        self.assertEqual(om.apply(package([{"op": "Set", "path": "angle", "value": 120}], guid=G_EMIT), m, fields, None, setters,
+                                  chains=chains, info=info), [])
+        self.assertEqual({k: m.objs[12]["f"][k] for k in ("angle", "Count", "SliceSize", "offsetStart")},
+                         {"angle": 120.0, "Count": 3, "SliceSize": 60.0, "offsetStart": 60.0})
+        # A field the decoded data only guessed the name of is never written.
+        self.assertTrue(om.apply(package([{"op": "Set", "path": "angle", "value": 1}], guid=G_EMIT), m, fields, None, setters,
+                                 chains=chains, info=info, stored={"ArcEmissionModel": {"_name"}}))
 
     def test_diff_is_minimal(self):
         base = {"towers": {"A": {"cost": 1, "tiers": [1, 2]}, "B": {"cost": 2}}}
@@ -392,7 +412,7 @@ class RuleTests(unittest.TestCase):
                          ["logic modifier rules aren't supported yet"])
         seg = rule("Mul", "rate", 2)
         seg["patch"]["operations"][0]["segments"] = [{"member": "behaviors"}]
-        self.assertTrue(om.rule_reasons({"modifiers": [{"rules": [seg]}]}))
+        self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [seg]}]}), [])  # segments import now
         self.assertTrue(om.rule_reasons({"modifiers": [{"rootType": "TowerFamilyModel", "rules": [rule("Mul", "cost", 2)]}]}))
         self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [dict(rule("Add", "behaviors", {}), enabled=False)]}]}), [])
 
@@ -403,6 +423,178 @@ class RuleTests(unittest.TestCase):
                                          "operations": [{"op": "Set", "path": "cost", "value": 5}]}]}]}
         self.assertEqual(om.apply(pkg, m, protected=protected, chains=self.chains), [])
         self.assertEqual(protected, {(12, "cost")})
+
+
+SEG_TYPES = [
+    {"name": "Assets.Scripts.Models.Model", "extends": "object", "props": [{"name": "_name", "type": "string"}]},
+    {"name": "Assets.Scripts.Models.GameModel", "extends": "Assets.Scripts.Models.Model",
+     "props": [{"name": "towers", "type": "x[]"}]},
+    {"name": "Assets.Scripts.Models.Towers.TowerModel", "extends": "Assets.Scripts.Models.Model",
+     "props": [{"name": "baseId", "type": "string"}, {"name": "tiers", "type": "int[]"}, {"name": "behaviors", "type": "x[]"}]},
+    {"name": "Assets.Scripts.Models.Towers.Behaviors.Attack.AttackModel", "extends": "Assets.Scripts.Models.Model",
+     "props": [{"name": "weapons", "type": "x[]"}, {"name": "range", "type": "float"}]},
+    {"name": "Assets.Scripts.Models.Towers.Weapons.WeaponModel", "extends": "Assets.Scripts.Models.Model",
+     "props": [{"name": "rate", "type": "float"}, {"name": "projectile", "type": "x"}]},
+    {"name": "Assets.Scripts.Models.Towers.Projectiles.ProjectileModel", "extends": "Assets.Scripts.Models.Model",
+     "props": [{"name": "pierce", "type": "float"}]},
+]
+
+
+def seg_world():
+    """Dart Monkey 000 / 100 / 200 / 300 / 010 / 001. Each upgrade's attack, weapons and projectile
+    link to the copy they were made from; 200 adds a second weapon cloned from its first (300
+    inherits both); 010 replaced its projectile (no link); 001 shares 100's projectile node."""
+    objs = {1: {"i": 1, "type": "GameModel", "f": {"_name": "", "towers": {"$ref": 900}}}}
+    values = {900: {"_container": "array", "items": [11, 12, 13, 14, 15, 16]}}
+    links = {}
+
+    def tower(i, name, tiers, attack, link=None):
+        objs[i] = {"i": i, "type": "TowerModel", "f": {"_name": name, "baseId": "DartMonkey", "tiers": {"$ref": 800 + i},
+                                                       "behaviors": {"$ref": 700 + i}}}
+        values[800 + i], values[700 + i] = tiers, {"_container": "array", "items": [attack]}
+        if link:
+            links[i] = link
+
+    def attack(i, weapons, link=None):
+        objs[i] = {"i": i, "type": "AttackModel", "f": {"_name": "Attack", "weapons": {"$ref": 600 + i}, "range": 32.0}}
+        values[600 + i] = {"_container": "array", "items": weapons}
+        if link:
+            links[i] = link
+
+    def weapon(i, proj, link=None):
+        objs[i] = {"i": i, "type": "WeaponModel", "f": {"_name": "Weapon", "rate": 0.95, "projectile": {"$ref": proj}}}
+        if link:
+            links[i] = link
+
+    def proj(i, pierce, link=None):
+        objs[i] = {"i": i, "type": "ProjectileModel", "f": {"_name": "Projectile", "pierce": pierce}}
+        if link:
+            links[i] = link
+    tower(11, "DartMonkey", [0, 0, 0], 21), attack(21, [31]), weapon(31, 41), proj(41, 2.0)
+    tower(12, "DartMonkey-100", [1, 0, 0], 22, 11), attack(22, [32], 21), weapon(32, 42, 31), proj(42, 3.0, 41)
+    tower(13, "DartMonkey-200", [2, 0, 0], 23, 12), attack(23, [33, 34], 22), weapon(33, 43, 32), weapon(34, 44, 33)
+    proj(43, 4.0, 42), proj(44, 4.0, 43)
+    tower(14, "DartMonkey-300", [3, 0, 0], 24, 13), attack(24, [35, 36], 23), weapon(35, 45, 33), weapon(36, 46, 34)
+    proj(45, 5.0, 43), proj(46, 5.0, 44)
+    tower(15, "DartMonkey-010", [0, 1, 0], 25, 11), attack(25, [37], 21), weapon(37, 47, 31), proj(47, 9.0)
+    tower(16, "DartMonkey-001", [0, 0, 1], 26, 11), attack(26, [38], 21), weapon(38, 42, 31)
+    names = {o["type"] for o in objs.values()}
+    nodes = sorted(i for i in objs if objs[i]["type"] in names)
+    guids = [f"{i:032x}" for i in nodes]
+    return om.Model(objs, values, names, guids, [f"{links[i]:032x}" if i in links else "" for i in nodes])
+
+
+def g(i):
+    return f"{i:032x}"
+
+
+class SegmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        p = Path(cls.tmp.name) / "types.jsonl"
+        p.write_text("".join(json.dumps(t) + "\n" for t in SEG_TYPES), encoding="utf-8")
+        _, _, cls.chains = om.Model.model_type_names(str(p))
+        cls.info = om.Model.field_info(str(p))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_rule(self, path, kind, value, segs, getters=None, **extra):
+        m = seg_world()
+        r = rule(kind, path, value, filters={"ids": ["DartMonkey"]}, **extra)
+        r["patch"]["operations"][0]["segments"] = segs
+        eng = om.RuleEngine(m, self.chains, self.info, getters=getters)
+        failed = om.apply_rules({"modifiers": [{"name": "b", "rules": [r]}]}, eng, set())
+        return m, failed, eng
+
+    def pierce(self, m):
+        return {i: m.objs[i]["f"]["pierce"] for i in (41, 42, 43, 44, 45, 46, 47)}
+
+    def test_base_guids_reach_every_upgrade_copy(self):
+        # As the editor records it on the base tower: each step names its node's guid
+        # (CascadeAuthoring.SlimSegments drops the other selectors).
+        segs = [{"member": "behaviors", "guid": g(21)}, {"member": "weapons", "guid": g(31)},
+                {"member": "projectile", "guid": g(41)}]
+        m, failed, eng = self.run_rule("pierce", "Inc", 1, segs)
+        self.assertEqual(failed, [])
+        # 000 and 100 by their linked copies; 001 shares 100's projectile node: one op per node.
+        # 200 / 300 hold two weapons that share the base weapon's root and meet it only at the
+        # root (MeetDepth -1): no position recorded, a miss. 010's projectile isn't a copy.
+        self.assertEqual(self.pierce(m), {41: 3.0, 42: 4.0, 43: 4.0, 44: 4.0, 45: 5.0, 46: 5.0, 47: 9.0})
+        self.assertTrue(eng.shares_root(g(46), g(41)))
+        self.assertFalse(eng.shares_root(g(47), g(41)))
+        self.assertEqual(eng.meet_depth(g(33), g(35)), 0)
+        self.assertEqual(eng.meet_depth(g(31), g(35)), -1)  # they meet at a root
+
+    def test_duplicates_take_the_recorded_position(self):
+        segs = [{"member": "behaviors", "guid": g(21)}, {"member": "weapons", "guid": g(31), "dupIndex": 1},
+                {"member": "projectile", "guid": g(41)}]
+        m, failed, _ = self.run_rule("pierce", "Mul", 2, segs)
+        self.assertEqual(failed, [])
+        self.assertEqual(self.pierce(m), {41: 4.0, 42: 6.0, 43: 4.0, 44: 8.0, 45: 5.0, 46: 10.0, 47: 9.0})
+        # Recorded on 200's second weapon: 200 exactly, 300 by its copy of it; the line below
+        # (000 / 100) holds no copy of that weapon (only its ancestor): the shared-root one.
+        segs = [{"member": "behaviors", "guid": g(23)}, {"member": "weapons", "guid": g(34)}]
+        m, failed, _ = self.run_rule("rate", "Set", 0.5, segs)
+        self.assertEqual(failed, [])
+        self.assertEqual({i: m.objs[i]["f"]["rate"] for i in (31, 32, 33, 34, 35, 36, 37, 38)},
+                         {31: 0.5, 32: 0.5, 33: 0.95, 34: 0.5, 35: 0.95, 36: 0.5, 37: 0.5, 38: 0.5})
+
+    def test_misses_and_refusals(self):
+        # A wrong guid on a single member is a miss; no guid at all takes the member as it is.
+        m, failed, _ = self.run_rule("range", "Set", 50, [{"member": "behaviors", "guid": g(21)}])
+        self.assertEqual(failed, [])
+        self.assertEqual({m.objs[i]["f"]["range"] for i in (21, 22, 23, 24, 25, 26)}, {50.0})
+        m, _, _ = self.run_rule("pierce", "Set", 1, [{"member": "behaviors", "guid": g(21)}, {"member": "weapons", "guid": g(31)},
+                                                     {"member": "projectile", "guid": g(47)}])
+        self.assertEqual(self.pierce(m)[47], 1.0)
+        self.assertEqual(self.pierce(m)[41], 2.0)
+        m, _, _ = self.run_rule("pierce", "Set", 1, [{"member": "behaviors", "guid": g(21)}, {"member": "weapons", "guid": g(31)},
+                                                     {"member": "projectile"}])
+        self.assertEqual(self.pierce(m), {41: 1.0, 42: 1.0, 43: 4.0, 44: 4.0, 45: 5.0, 46: 5.0, 47: 1.0})
+        # A list step without a guid selects nothing; a legacy numeric step indexes the list.
+        m, _, _ = self.run_rule("range", "Set", 7, [{"member": "behaviors"}])
+        self.assertEqual(m.objs[21]["f"]["range"], 32.0)
+        # Missing members / fields: skipped. Guids a mod made, properties: refused.
+        _, failed, _ = self.run_rule("pierce", "Set", 1, [{"member": "nothing"}])
+        self.assertEqual(failed, [])
+        _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "behaviors", "guid": "mod_abc"}])
+        self.assertTrue(failed and "isn't a shipped node guid" in failed[0])
+        _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "Behaviors"}], getters={"TowerModel": {"Behaviors"}})
+        self.assertTrue(failed and "reads a property" in failed[0])
+        _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "behaviors", "whereIndex": 0}])
+        self.assertTrue(failed and "by position" in failed[0])
+
+    def test_stored_fields(self):
+        """Guessed (reflection-stored) names are kept only when reads and fields pair off."""
+        with tempfile.TemporaryDirectory() as d:
+            types = [{"name": "A.Models.Travel", "extends": "object", "props": [
+                {"name": "speed", "type": "float"}, {"name": "speedFrames", "type": "int"},
+                {"name": "lifespan", "type": "float"}, {"name": "pierce", "type": "float"}]},
+                {"name": "A.Models.Arc", "extends": "object", "props": [
+                    {"name": "angle", "type": "float"}, {"name": "SliceSize", "type": "float"}, {"name": "Count", "type": "int"}]}]
+            (Path(d) / "types.jsonl").write_text("".join(json.dumps(t) + "\n" for t in types), encoding="utf-8")
+            (Path(d) / "field_offsets.json").write_text(json.dumps({
+                "A.Models.Travel": [["speed", 56], ["speedFrames", 60], ["lifespan", 64], ["pierce", 72]],
+                "A.Models.Arc": [["angle", 56], ["SliceSize", 72], ["Count", 76]]}), encoding="utf-8")
+            (Path(d) / "setter_schemas.json").write_text(json.dumps({
+                "Set_v_Travel_Fields": {"ops": [{"loop": 0, "ops": [{"op": "f32", "store": "reflect"}, {"op": "f32", "store": "reflect"},
+                                                                     {"op": "f32", "store": 72}]}]},
+                "Set_v_Arc_Fields": {"ops": [{"loop": 0, "ops": [{"op": "f32", "store": 56}, {"op": "i32", "store": "reflect"}]}]}}),
+                encoding="utf-8")
+            got = om.stored_fields(d)
+        self.assertEqual(got["A.Models.Travel"], {"speed", "lifespan", "pierce"})
+        self.assertEqual(got["A.Models.Arc"], {"angle"})  # one int read, two fields: not sure
+        self.assertIsNone(om.stored_fields(os.path.join(d, "missing")))
+
+    def test_guid_links(self):
+        n = [G_TOWER, G_WEAPON, G_EMIT]
+        outside = "00000000000000dd" + "0000000000000004"
+        data = (b"\x11" * 16 + struct.pack("<i", 3) + b"".join(guid_bytes(x) for x in n) + struct.pack("<3i", 0, 1, -1)
+                + struct.pack("<i", 1) + guid_bytes(outside))
+        self.assertEqual(om.guid_links(data), ["", G_TOWER, outside])
 
 
 class ImportTests(unittest.TestCase):
