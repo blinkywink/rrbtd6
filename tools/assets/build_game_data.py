@@ -20,7 +20,7 @@ import sys
 # emissions, stationary rings, on-contact explosions and frags, instant shots, bounces, follow paths).
 PLAYABLE = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "BoomerangMonkey", "IceMonkey", "GlueGunner", "NinjaMonkey",
             "WizardMonkey", "SuperMonkey", "SpikeFactory", "BananaFarm", "MonkeyVillage", "Druid", "Alchemist", "Desperado",
-            "MortarMonkey", "DartlingGunner", "EngineerMonkey", "HeliPilot", "MonkeyAce", "BeastHandler", "Skywarden", "MonkeySub", "MonkeyBuccaneer", "Mermonkey"]
+            "MortarMonkey", "DartlingGunner", "EngineerMonkey", "HeliPilot", "MonkeyAce", "BeastHandler", "Skywarden", "MonkeySub", "MonkeyBuccaneer", "Mermonkey", "Bloonscrapper"]
 # Heroes: TowerModels "<id>", "<id> 2" ... "<id> 20" with tiers [level, 0, 0]; levels come from XP.
 HEROES = ["Quincy", "Gwendolin", "StrikerJones", "ObynGreenfoot", "CaptainChurchill", "Benjamin", "Ezili", "PatFusty",
           "Adora", "AdmiralBrickell", "Etienne", "Sauda", "Psi", "Geraldo", "Corvus", "Rosalia", "Silas", "DanDMonke"]
@@ -3834,6 +3834,8 @@ def main():
         sub_cache[key] = spec
         return spec
 
+    present_towers = {r["f"]["_name"] for r in objs.values() if r["type"] == "TowerModel"}
+
     def tower(name):
         t = next(r for r in objs.values() if r["type"] == "TowerModel" and r["f"]["_name"] == name)
         f = t["f"]
@@ -4247,8 +4249,9 @@ def main():
         "start": {"mode": "Medium", "cash": medium["StartingCashModModel"]["changeBase"],
                   "lives": medium["StartingHealthModModel"]["addition"], "mods": list(medium.values())},
         "bloons": bloons,
-        "towers": {name: tower(name) for name in PLAYABLE},
-        "tower_tiers": {name: tower_tiers(name) for name in PLAYABLE},
+        # (A tower the installed build doesn't have is left out: Bloonscrapper is 58.0's, a 57.4 install lacks it.)
+        "towers": {name: tower(name) for name in PLAYABLE if name in present_towers},
+        "tower_tiers": {name: tower_tiers(name) for name in PLAYABLE if name in present_towers},
         "rounds": [r["bloonGroups"] for r in rounds],
         # RoundSetModModel sets (Alternate Bloons Rounds).
         "round_sets": {k: [r["bloonGroups"] for r in v["rounds"]] for k, v in

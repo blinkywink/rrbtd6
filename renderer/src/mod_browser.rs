@@ -80,6 +80,12 @@ fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrid
     for id in missing{rows.push(Card{key:format!("missing:{id}"),id:Some(id.clone()),name:id,version:String::new(),description:String::new(),
         error:Some("This enabled mod is missing or invalid. Restore its files, or remove it from the enabled list below.".into()),rules:Default::default(),settings:Default::default(),changes:0,missing:true,icon:None,switches:Vec::new(),
         author:String::new(),accent:None,gallery:Vec::new()});}
+    // BTD6 Mod Editor mods the import couldn't convert yet: listed greyed out with the reason.
+    for s in crate::official_mods::skipped(&modding::directory(root)){
+        rows.push(Card{key:format!("btd6:{}",s.source),id:None,name:s.name,version:String::new(),description:String::new(),
+            error:Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.",s.why.join("; "))),rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,switches:Vec::new(),
+            author:"BTD6 Mod Editor".into(),accent:None,gallery:Vec::new()});
+    }
     rows
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
@@ -438,7 +444,8 @@ impl Browser {
         let mut list=Vec::new();
         for &i in &visible{let card=&self.rows[i];
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
-            let summary=if card.error.is_some(){Some(("Warning","Needs attention".to_owned(),BAD))}
+            let summary=if card.key.starts_with("btd6:"){Some(("Warning","BTD6 mod \u{2022} can't import yet".to_owned(),BAD))}
+                else if card.error.is_some(){Some(("Warning","Needs attention".to_owned(),BAD))}
                 else if !card.description.trim().is_empty()||!card.author.is_empty(){
                     let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
                     Some(("Summary",format!("{by}{}",card.description),Color::from_rgba(212,230,250,255)))
@@ -742,6 +749,8 @@ impl Browser {
             self.notice=open_folder(&modding::directory(&self.root)).err();self.footer(node);return true;
         }
         if self.editable()&&hit(&format!("{BASE}/Playlist/RemoveAllBtn/RemoveAllBtn")){
+            // (Reload Mods also re-imports BTD6 Mod Editor mods; they list on the next reload.)
+            crate::official_mods::refresh_in_background(&self.root);
             self.catalog=Catalog::scan(&modding::directory(&self.root));self.notice=None;self.reset_details=true;self.reset_list=true;self.icons_dirty=true;
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
             self.rebuild(node);return true;

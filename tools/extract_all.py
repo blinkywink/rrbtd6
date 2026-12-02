@@ -453,7 +453,7 @@ def upgrade_art(c):
     jobs = []
     portraits_all = [p for p in paths if p.startswith("Assets/ResizedImages/MonkeyPortraits/")]
     # Keep the original tower order for names shared by multiple towers.
-    for t in TOWERS + ["MonkeySub", "MonkeyBuccaneer", "BeastHandler", "Skywarden", "Mermonkey"]:
+    for t in TOWERS + ["MonkeySub", "MonkeyBuccaneer", "BeastHandler", "Skywarden", "Mermonkey", "Bloonscrapper"]:
         icon_dir = {"Druid": "DruidMonkey", "DartlingGunner": "DartlingMonkey"}.get(t, t)
         icons = [p for p in paths if p.startswith(f"Assets/ResizedImages/UI/UpgradeIcons/{icon_dir}/")]
         if icons:

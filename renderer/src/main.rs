@@ -29,6 +29,7 @@ mod audio;
 mod data;
 mod game;
 mod modding;
+mod official_mods;
 mod mod_assets;
 mod mod_runtime;
 mod mod_entities;
@@ -809,6 +810,8 @@ async fn game_main() {
     // again whenever the Mods screen changes them.
     modding::install_bundled(&root);
     modding::refresh_utility(&root);
+    // Mods made with BTD6's own Mod Editor, imported in the background (docs/dev/OFFICIAL_MODS.md).
+    official_mods::refresh_in_background(&root);
     uitree::set_loc(menus::load_loc(&root.join("text").join("English.xml")));
     render3d::init_compressed_textures();
     mark("json");
