@@ -268,7 +268,7 @@ def check(refs, data):
             continue  # relative to a node the code holds, or a tree the code builds itself
         if any(prefabs[o].find(path, False) for o in owners):
             continue
-        moved = next((r for o in owners if (r := prefabs[o].find(path, True))), None)
+        moved = next(filter(None, (prefabs[o].find(path, True) for o in owners)), None)
         if moved:
             out["paths"].append(("moved", path, moved, where))
         elif not any(p in created for p in parts):
