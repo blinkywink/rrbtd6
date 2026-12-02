@@ -1,6 +1,7 @@
 """Export each bloon display prefab's sprite(s) with their in-world size.
 
-Reads Assets/Bloons/Graphics/Prefabs/*.prefab from asset_references. For every
+Reads Assets/Bloons/Graphics/Prefabs/*.prefab from the bundles that hold them (asset_references;
+58.0 moved most of them, Red... Ceramic, to asset_library). For every
 SpriteRenderer in the prefab: the sprite image (resolved by object, not by
 name, since names repeat across atlases), its world size (sprite rect /
 pixelsPerUnit, times the renderer transform scale), local offset and sorting order.
@@ -20,7 +21,6 @@ import UnityPy
 def main():
     game, out = sys.argv[1:3]
     aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
-    env = UnityPy.load(glob.glob(os.path.join(aa, "asset_references_assets_all_*.bundle"))[0])
     # Sprites are read in their own environment (atlas lookups only work there), by path id.
     sprites_env = UnityPy.load(glob.glob(os.path.join(aa, "sprite_atlases_assets_all_*.bundle"))[0])
     sprite_by_id = {o.path_id: o for o in sprites_env.objects if o.type.name == "Sprite"}
@@ -57,19 +57,36 @@ def main():
         elif rot == 4:
             crop = crop.rotate(90, expand=True)
         return crop
-    cab = json.load(open(os.path.join(os.path.dirname(out.rstrip("/\\")), "cab_index.json")))
+    root_dir = os.path.dirname(out.rstrip("/\\"))
+    cab = json.load(open(os.path.join(root_dir, "cab_index.json")))
+    # The bundles holding bloon display prefabs, by the container index {path: bundle file}.
+    index = json.load(open(os.path.join(root_dir, "all_container_paths.json")))
+    bundles = sorted({f for p, f in index.items() if p.startswith("Assets/Bloons/Graphics/Prefabs/") and p.endswith(".prefab")})
+    os.makedirs(out, exist_ok=True)
+    result = {}
+    for bundle in bundles or [os.path.basename(glob.glob(os.path.join(aa, "asset_references_assets_all_*.bundle"))[0])]:
+        env = UnityPy.load(os.path.join(aa, bundle))
+        export_bundle(env, result, out, cab, sprite_by_id, sprite_image)
+        del env
+    json.dump(result, open(os.path.join(out, "displays.json"), "w"), indent=1)
+    print(len(result), "bloon displays")
+    for k in ("Red", "Blue", "Pink", "Ceramic", "Lead", "RedCamo", "RedRegrow", "Moab"):
+        print(k, json.dumps(result.get(k)))
+
+
+def export_bundle(env, result, out, cab, sprite_by_id, sprite_image):
     objects = env.objects  # (UnityPy builds this list again on every access)
     ab = next(o for o in objects if o.type.name == "AssetBundle").read_typetree()
     # Each path id's first object, as a scan of env.objects finds it.
     first = {}
     for o in objects:
         first.setdefault(o.path_id, o)
-    os.makedirs(out, exist_ok=True)
-    result = {}
     for path, v in ab["m_Container"]:
         if not (path.startswith("Assets/Bloons/Graphics/Prefabs/") and path.endswith(".prefab")):
             continue
         name = os.path.splitext(os.path.basename(path))[0]
+        if name in result:
+            continue  # (already exported from an earlier bundle)
         root = first.get(v["asset"]["m_PathID"]) or next(o for o in env.objects if o.path_id == v["asset"]["m_PathID"])
         af = root.assets_file
         layers = []
@@ -127,10 +144,6 @@ def main():
         if layers:
             layers.sort(key=lambda l: l["order"])
             result[name] = layers
-    json.dump(result, open(os.path.join(out, "displays.json"), "w"), indent=1)
-    print(len(result), "bloon displays")
-    for k in ("Red", "Blue", "Pink", "Ceramic", "Lead", "RedCamo", "RedRegrow", "Moab"):
-        print(k, json.dumps(result.get(k)))
 
 
 if __name__ == "__main__":

@@ -93,7 +93,8 @@ def main():
             continue
         out = ROOT / "models/bosses" / boss["model"]
         if not (out / "meta.json").exists():
-            jobs.append([str(out), "asset_references_assets_all", prefab])
+            # (Its bundle by the container index: 58.0 moved some tiers to asset_library.)
+            jobs.append([str(out), paths[prefab].rsplit("_", 1)[0], prefab])
     if jobs:
         run(sys.argv[1], jobs)
     # Most of a boss model's size; tiers in a family share theirs, which the dedupe step links.

@@ -964,6 +964,8 @@ pub struct ScrapTower {
     pub scrap: f32,
     /// SetMainAttackPaused's state (+0xb8): the main attack's pause it added.
     pub paused: bool,
+    /// +0xa8: its shredHit projectile (UpdateProjectile), made in its first Process (uid).
+    pub proj: Option<u64>,
 }
 
 /// MermonkeyTrance (the bloon behaviour TranceBloon.Collide's mutator adds), VERIFIED-DECOMP
@@ -31453,13 +31455,24 @@ impl Game {
     /// shredBloonHits (a MOAB: its shred damage maxMoabDamage) or, with maxShredTimeFrames, its chips
     /// that. Then SetMainAttackPaused(!HasRoom).
     fn scrapper_step(&mut self) {
-        if self.scrappers.is_empty() {
-            return;
-        }
         let now = self.round_clock as i64;
         for t in 0..self.towers.len() {
             let tid = self.towers[t].id;
             let Some(m) = self.scrapper_model(t) else { continue };
+            // Bloonscrapper.UpdateProjectile (VERIFIED-DECOMP @0x181026830), as Process starts with
+            // none: the shredHit projectile made at the tower and parented to it (recording
+            // scrapper_000: projectile 403 standing at the tower from rt 1).
+            let live = self.scrappers.get(&tid).and_then(|s| s.proj).is_some_and(|u| self.projectiles.iter().any(|p| p.uid == u));
+            if !live {
+                if let Some(spec) = m.shred_hit.clone() {
+                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+                    let (pos, tiers) = (self.towers[t].pos, self.towers[t].tiers);
+                    let n0 = self.projectiles.len();
+                    self.emit_native(pos, 0.0, &single, &spec, None, tiers, tid);
+                    let uid = self.projectiles.get(n0).map(|p| p.uid);
+                    self.scrappers.entry(tid).or_default().proj = uid;
+                }
+            }
             if !self.scrappers.contains_key(&tid) {
                 continue;
             }
@@ -31537,6 +31550,13 @@ impl Game {
         let Some(spec) = m.shred_hit.clone() else { return Some(i) };
         let id = self.bloons[i].id;
         let owner = self.towers[t].id;
+        // (Projectile.CollideBloon spends the standing projectile's pierce: recording scrapper_000
+        // rt 98, 1 then 0, kept spent.)
+        if let Some(u) = self.scrappers.get(&owner).and_then(|s| s.proj) {
+            if let Some(pr) = self.projectiles.iter_mut().find(|p| p.uid == u) {
+                pr.pierce = (pr.pierce - 1.0).max(0.0);
+            }
+        }
         let d = &self.defs[self.bloons[i].kind];
         if spec.immune & self.bloons[i].properties(d) != 0 {
             return Some(i);
@@ -37894,7 +37914,8 @@ mod beast_tests {
     fn buff_icons_in_model_order() {
         let mut g = game();
         g.cash = 1e7;
-        assert_eq!(g.buff_order.len(), 99);
+        // (99 buff icons in 57.4, 101 in 58.0.)
+        assert!(g.buff_order.len() >= 99, "{}", g.buff_order.len());
         let v = g.tower_defs.iter().position(|(n, _)| n == "MonkeyVillage").unwrap();
         let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
         let d = place_near(&mut g, dart, 300.0);
@@ -38498,7 +38519,8 @@ mod beast_tests {
         assert!(g.place(def, c));
         let t = g.towers.len() - 1;
         g.buffs = g.compute_buffs();
-        assert!(g.range(t) > g.range(land) * 1.3, "water range bonus");
+        // (58.0: x 1.3 on water, 57.4 x 1.35.)
+        assert!(g.range(t) > g.range(land) * 1.25, "water range bonus");
         for _ in 0..3 {
             assert!(g.upgrade(t, 2));
         }

@@ -963,7 +963,8 @@ STEP_VERSIONS["startup"] = 5
 # finish 9: remove runtime JSON whitespace while preserving every value token.
 # rounds_maps 2: renderers with a RectTransform are kept. particles 2: override controllers' clips.
 # rounds_maps 3: one-bone skinned meshes posed by their bones (Candy Falls' trees, Tinkerton's robots).
-STEP_VERSIONS["rounds_maps"] = 3
+# rounds_maps 4: track points built as the game does (Bezier / PolyLine / CurvedLineNodes), all 269 paths equal to its dumps.
+STEP_VERSIONS["rounds_maps"] = 4
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 4  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers.
@@ -994,8 +995,8 @@ STEP_VERSIONS["ingame_ui"] = 8  # 8: LeastCashUsed (Cash Spent Tracker); 3: the 
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
-STEP_VERSIONS["misc_art"] = 3
-STEP_VERSIONS["game_data"] = 19  # 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
+STEP_VERSIONS["game_data"] = 20  # 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1003,14 +1004,15 @@ STEP_VERSIONS["audio"] = 6  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/m
 STEP_VERSIONS["dedupe"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
-STEP_VERSIONS["bloon_models"] = 8  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
-# 8: bloon overlays (glue, ice...).
+STEP_VERSIONS["bloon_models"] = 9  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
+# 8: bloon overlays (glue, ice...). 9: each model from the bundle the container index names (58.0 moved
+# Moab3D... ZomgFortified3D and many boss tiers to asset_library; they exported as empty folders).
 # map_mechanics 4: part ids, animators, clips, the spawner and logic in map.json; more triggers.
 # map_mechanics 5: area "buffs" in map.json, SetAreaActiveAction (AreaActive) and ToggleSplitterAction.
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 8
+STEP_VERSIONS["map_mechanics"] = 9  # 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.

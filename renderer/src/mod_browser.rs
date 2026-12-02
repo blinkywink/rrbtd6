@@ -10,7 +10,6 @@ const LIST:&str="Canvas/JukeboxScreen/AvailableTracks/Scroll/Container/Content";
 const DETAILS:&str="Canvas/JukeboxScreen/Playlist/Scroll/Container/Content";
 const TOOLS:&str="Canvas/JukeboxScreen/AvailableTracks/BrowserTools";
 const FOOTER:&str="Canvas/JukeboxScreen/TrackPlayer";
-pub const CONTINUE:&str="Canvas/JukeboxScreen/ContinueBtn";
 // The screen's design (canvas units around the canvas centre, y up), which `fit_scale` scales to
 // the canvas: the panel (JukeboxBg), a header row (Open Mods Folder, the title, Reload Mods), the
 // list and details panes side by side, and a status strip under them.
@@ -261,23 +260,6 @@ impl Browser {
             c.rt.pos=design*k+vec2(0.0,dy);c.rt.scale=Vec2::splat(k);
         }
     }
-    /// Create Match (Mods): choosing the mods of a room that doesn't exist yet, finished with
-    /// a Continue button (`picked`, then the map select). Nothing is enabled locally.
-    pub fn begin_pick(&mut self,node:&mut Node){
-        self.bind_room(node,Some((&[],true)));
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"GAME MODS");
-        if node.find(CONTINUE).is_none(){
-            let mut b=self.button.clone();b.name="ContinueBtn".into();b.active=true;text_all(&mut b,"Continue");native_button(&mut b);
-            // (At the status strip's right end, which leaves it room; `fit` scales it with the rest.)
-            place(&mut b,vec2(0.5,0.5),vec2(0.5,0.5),vec2(PANEL.x*0.5-50.0-300.0,FOOTER_Y),vec2(600.0,130.0));
-            if let Some(t)=b.find_mut("Text"){t.rt.size=vec2(550.0,110.0);}
-            if let Some(base)=node.find_mut(BASE){base.children.push(b);}
-        }
-        node.set_active(CONTINUE,true);
-    }
-    pub fn end_pick(&mut self,node:&mut Node){node.set_active(CONTINUE,false);}
-    /// The mods ticked while picking, sorted.
-    pub fn picked(&self)->Vec<String>{let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();ids}
     pub fn reopen(&mut self,node:&mut Node){
         node.set_text(&format!("{BASE}/TopInfo/Title"),"MODS");
         node.set_text(&format!("{BASE}/AvailableTracks/Title"),"INSTALLED");

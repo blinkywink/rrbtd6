@@ -274,11 +274,16 @@ class Model:
         return k
 
     def new_object(self, typ, fields, undo):
-        """A new decoded Model record (a node a mod added): its id."""
+        """A new decoded Model record (a node a mod added): its id. It gets a guid of its own that
+        no shipped guid equals or shares a root with (the game gives an added node a mod guid,
+        ModGuidScope, linked to mod guids only), so a later trail through it with a shipped guid
+        misses, as in the game."""
         k = self._id()
         self.objs[k] = {"i": k, "type": typ, "f": fields}
         if undo is not None:
             undo.append((self.objs, k, ABSENT))
+            undo.append((self.guid_of, k, ABSENT))
+        self.guid_of[k] = f"mod:{k}"
         return k
 
     @staticmethod
@@ -1277,12 +1282,14 @@ ThrowBloonsActionModel TombstoneSpawnerModel TriggerVictoryOnBossDefeatModel Wai
 WindlashBehaviorModel WorthReductionModel""".split())
 
 
-def _node(typ, name, fields, derived=(), deps=None):
+def _node(typ, name, fields, derived=(), deps=None, sure=()):
     """A node a seed builder constructs: its type (full name), the name given to its Model
     constructor, its fields (a nested _node for a model reference, ("values", [...]) for a primitive
-    array), the derived fields the constructor also sets that the decoded data doesn't hold, and
-    the models its constructor adds to childDependants (None: the list stays null)."""
-    return {"type": typ, "name": name, "f": fields, "derived": set(derived), "deps": deps}
+    array, ("nodes", "array" | "list", [_node...]) for a model collection), the derived fields the
+    constructor also sets that the decoded data doesn't hold, the models its constructor adds to
+    childDependants (None: the list stays null), and the decoded keys whose guessed names were
+    checked against the loader's reads (setter_schemas: which value each one is)."""
+    return {"type": typ, "name": name, "f": fields, "derived": set(derived), "deps": deps, "sure": set(sure)}
 
 
 def _homing(name):
@@ -1340,28 +1347,519 @@ def _extra_damage(tag, add):
     return build
 
 
+BB = M + "Bloons.Behaviors."
+EM = M + "Towers.Behaviors.Emissions."
+WB = M + "Towers.Weapons.Behaviors."
+AB = M + "Towers.Behaviors.Attack.Behaviors."
+DISPLAY = M + "GenericBehaviors.DisplayModel"
+# GameData.gameEditorData (a GameEditorData asset, Assets/Data/GameData.asset's reference, in
+# game_data_assets_all_*.bundle; read from the 58.0 bundle with UnityPy): the display references
+# Seeds.EffectDisplay (defaultEffectDisplay, +0x328), Seeds.DotDisplay (defaultDotDisplay, +0x330) and
+# Seeds.DartProjectileDisplay (dartProjectileDisplay, +0x340) read. PrefabReference guids, as the
+# decoded model writes a display reference.
+EDITOR_EFFECT_DISPLAY = "252e82e70578330429a758339e10fd25"
+EDITOR_DOT_DISPLAY = "252e82e70578330429a758339e10fd25"
+EDITOR_DART_PROJECTILE_DISPLAY = "bdbeaa256e6c63b45829535831843376"
+
+
+def _cash(name):
+    # Seeds.CashOnHit: new CashModel(name, 10, 10, 0, 0, false, false, false, true, false, 1, false)
+    # (ProjectileBehaviorModel(name): collisionPass 0).
+    return _node(P + "CashModel", name, {
+        "collisionPass": 0, "minimum": 10.0, "maximum": 10.0, "bonusMultiplier": 0.0, "salvage": 0.0,
+        "noTransformCash": False, "distributeSalvage": False, "forceCreateProjectile": False, "isDoubleable": True,
+        "distributeBonusIncome": False, "emittedByCashEarnedMultiplier": 1.0, "isPowerCash": False})
+
+
+def _push_back(name):
+    # Seeds.PushBack: new PushBackModel(name, 20, "", 0, 0, 0, 0, true).
+    return _node(P + "PushBackModel", name, {
+        "collisionPass": 0, "pushAmount": 20.0, "tag": "", "multiplierMOAB": 0.0, "multiplierBFB": 0.0,
+        "multiplierDDT": 0.0, "multiplierZOMG": 0.0, "onlyIfDamaged": True})
+
+
+def _bounce(name):
+    # Seeds.Bounce: new RetargetOnContactModel(name, 60, 0, 3, "Close", 0, true): distance, minDistance,
+    # maxBounces, targetType = new TargetType("Close", false, false, false) (a struct at 0x50),
+    # delay, delayFrames = (int)(delay * 60) (not serialized), expireIfNoTargetFound. The decoded
+    # record's names after maxBounces are guesses; the loader (Set_v_RetargetOnContactModel_Fields)
+    # reads f32 -> reflection (the one float field there: delay), str (targetType's id), bool ->
+    # store 96 (= 0x50 + 0x10: targetType.continueToNextPriority), so "delay" is delay, "targetType"
+    # the TargetType's id and the decoded "delayFrames" its continueToNextPriority.
+    return _node(P + "RetargetOnContactModel", name, {
+        "collisionPass": 0, "distance": 60.0, "minDistance": 0.0, "maxBounces": 3, "delay": 0.0,
+        "targetType": "Close", "delayFrames": False, "expireIfNoTargetFound": True},
+        sure=("delay", "targetType", "delayFrames"))
+
+
+def _wind(name):
+    # Seeds.BlowBack: new WindModel(name, 20, 60, 0.5, false, "", 1, "", 1, null, false, 0):
+    # ProjectileBehaviorWithOverlayModel(name, overlayType), distanceScaleForTagsTagsList =
+    # CommaSeperatedListToStringArray("") (empty: every decoded WindModel with "" tags holds []),
+    # _mutator null (not serialized).
+    return _node(P + "WindModel", name, {
+        "collisionPass": 0, "overlayType": "", "distanceMin": 20.0, "distanceMax": 60.0, "chance": 0.5,
+        "affectMoab": False, "distanceScaleForTags": 1.0, "distanceScaleForTagsTags": "",
+        "distanceScaleForTagsTagsList": ("values", []), "speedMultiplier": 1.0, "tagFilter": None,
+        "tagInclusive": False, "constantSpeed": 0.0}, ("_mutator",))
+
+
+def _pierce_regen(name):
+    # Seeds.PierceRegen: new RefreshPierceModel(name, 1, false); intervalFrames (not serialized).
+    return _node(P + "RefreshPierceModel", name, {"collisionPass": 0, "interval": 1.0, "isBuffedByRate": False},
+                 ("intervalFrames",))
+
+
+def _re_hit(name):
+    # Seeds.HitBloonsAgain: new ClearHitBloonsModel(name, 0.5); intervalFrames (not serialized).
+    return _node(P + "ClearHitBloonsModel", name, {"collisionPass": 0, "interval": 0.5}, ("intervalFrames",))
+
+
+def _acid_pool(name):
+    # Seeds.AcidPool: new AcidPoolModel(name, 3, 3, 7, 5): lifespan, lifespanIfMisses (their frames
+    # fields: not serialized), radiusIfMisses, pierce.
+    return _node(P + "AcidPoolModel", name, {
+        "collisionPass": 0, "lifespan": 3.0, "lifespanIfMisses": 3.0, "radiusIfMisses": 7.0, "pierce": 5.0},
+        ("lifespanFrames", "lifespanFramesIfMisses"))
+
+
+def _cleanse(name):
+    # Seeds.Cleanse: new RemoveBloonModifiersModel(name, true, true, false, false, true,
+    # Array.Empty<string>(), Array.Empty<string>()); the constructor sets collisionPass -1.
+    return _node(P + "RemoveBloonModifiersModel", name, {
+        "collisionPass": -1, "cleanseRegen": True, "cleanseCamo": True, "cleanseLead": False,
+        "cleanseFortified": False, "cleanseOnlyIfDamaged": True, "bloonTagExcludeList": ("values", []),
+        "bloonTagExplicitList": ("values", [])})
+
+
+def _given_to_bloon(name, mutation, lifespan, overlay, node):
+    # Seeds.GivenToBloon: new AddBehaviorToBloonModel(name, mutationId, lifespan, 1, null, null,
+    # new BloonBehaviorModel[] { node }, overlayType, true, false, true, true, 0, true, 0, null, false,
+    # 0, false): lifespanFrames and mutators (not serialized), AddChild(behaviors) +
+    # AddChildDependant(null) -> childDependants [node], collisionPass = collideThisFrame ? -1 : 1.
+    return _node(P + "AddBehaviorToBloonModel", name, {
+        "collisionPass": -1, "overlayType": overlay, "mutationId": mutation, "layers": 1, "lifespan": lifespan,
+        "filter": None, "filters": None, "behaviors": ("nodes", "array", [node]), "isUnique": True,
+        "lastAppliesFirst": False, "collideThisFrame": True, "cascadeMutators": True, "glueLevel": 0,
+        "applyOnlyIfDamaged": True, "stackCount": 0, "dontCopy": False, "parentDamageModel": None, "chance": 0.0,
+        "dontRemoveOnBloonDegrade": False}, ("lifespanFrames", "mutators"), deps=[node])
+
+
+def _dot(name):
+    # Seeds.DamageOverTime: new DamageOverTimeModel(name, 1, 1, 0, 0, DotDisplay(), 4, false,
+    # ObjectId.Invalid, false, 0, false, false, true, null, true) (tower, intervalFrames,
+    # initialDelayFrames: not serialized), then GivenToBloon(name, "Dot:Burn", 4, "Fire", dot).
+    dot = _node(BB + "DamageOverTimeModel", name, {
+        "damage": 1.0, "payloadCount": 0, "immuneBloonProperties": 0, "immuneBloonPropertiesOriginal": 0,
+        "interval": 1.0, "displayPath": EDITOR_DOT_DISPLAY, "displayLifetime": 4.0, "triggerImmediate": False,
+        "rotateEffectWithBloon": False, "initialDelay": 0.0, "damageOnDestroy": False,
+        "overrideDistributionBlocker": False, "distributeToChildren": True, "damageModifierModels": None,
+        "isFireBased": True}, ("tower", "intervalFrames", "initialDelayFrames"))
+    return _given_to_bloon(name, "Dot:Burn", 4.0, "Fire", dot)
+
+
+def _cash_on_pop(name):
+    # Seeds.CashOnPop: new GiveCashOnPopModel(name, ObjectId.Invalid, 5, 1, default(PrefabReference),
+    # 5, true) (tower: not serialized), then GivenToBloon(name, "CashOnPop", 5, "", it).
+    gift = _node(BB + "GiveCashOnPopModel", name, {
+        "flatCashAmount": 5.0, "cashMultiplier": 1.0, "assetId": None, "lifespan": 5.0, "allowDoubleCash": True},
+        ("tower",))
+    return _given_to_bloon(name, "CashOnPop", 5.0, "", gift)
+
+
+# Emission<T> builders get (name, the current node). BuildRuleNode (an Add) calls Seeds.TryBuild with
+# no current node (null): Seeds.CountOf / AngleOf / BehaviorsOf give their defaults and the
+# emission's behaviors are null (OpenChildCollections then opens them: the added node).
+# TryRetypeCascadedNode passes the node it replaces: its count (Seeds.CountOf: an ArcEmissionModel
+# or subclass -> Count, an exact ParallelEmissionModel / RandomEmissionModel -> count, used when > 1),
+# angle (an ArcEmissionModel or subclass, or an exact RandomEmissionModel) and behaviors (any
+# EmissionModel: the same array).
+def _count_of(eng, cur, default):
+    if cur is None:
+        return default
+    if eng._is(cur, EM + "ArcEmissionModel"):
+        n = cur["f"].get("SliceSize")  # the decoded Count (section "Guessed field names")
+    elif eng._exactly(cur, EM + "ParallelEmissionModel") or eng._exactly(cur, EM + "RandomEmissionModel"):
+        n = cur["f"].get("count")
+    else:
+        return default
+    if not isinstance(n, int) or isinstance(n, bool):
+        raise Unsupported(f"a current {cur['type']} whose count isn't an int")
+    return n if n > 1 else default
+
+
+def _angle_of(eng, cur, default):
+    if cur is not None and (eng._is(cur, EM + "ArcEmissionModel") or eng._exactly(cur, EM + "RandomEmissionModel")):
+        return cur["f"].get("angle")
+    return default
+
+
+def _behaviors_of(eng, cur):
+    """Seeds.BehaviorsOf: the current emission's behaviors (the same array: ("raw", its value))."""
+    if cur is not None and eng._is(cur, EM + "EmissionModel"):
+        v = cur["f"].get("behaviors")
+        return None if v is None else ("raw", v)
+    return None
+
+
+def _single_emission(name, eng=None, cur=None):
+    # Seeds.SingleEmission: new SingleEmissionModel(name, BehaviorsOf(current)) (EmissionModel(name,
+    # behaviors)).
+    return _node(EM + "SingleEmissionModel", name, {"behaviors": _behaviors_of(eng, cur)})
+
+
+def _aimed_emission(name, eng=None, cur=None):
+    # Seeds.AimedEmission: new SingleEmmisionTowardsTargetModel(name, BehaviorsOf(current), 0).
+    return _node(EM + "SingleEmmisionTowardsTargetModel", name, {"behaviors": _behaviors_of(eng, cur), "offset": 0.0})
+
+
+def _arc_fields(count, angle, behaviors, offset=0.0):
+    # ArcEmissionModel(name, count, offset, angle, behaviors, false, false): Count, SliceSize and
+    # offsetStart (set_count's recompute; not serialized). The decoded "SliceSize" is the int the
+    # loader writes through reflection (Set_v_ArcEmissionModel_Fields' last read): Count.
+    return {"behaviors": behaviors, "angle": angle, "offset": offset, "useProjectileRotation": False,
+            "useAirUnitRotation": False, "SliceSize": count}
+
+
+def _arc_emission(name, eng=None, cur=None):
+    # Seeds.ArcEmission: new ArcEmissionModel(name, CountOf(current, 3), 0, AngleOf(current) ?? 30,
+    # BehaviorsOf(current), false, false).
+    return _node(EM + "ArcEmissionModel", name, _arc_fields(_count_of(eng, cur, 3), _angle_of(eng, cur, 30.0),
+                                                            _behaviors_of(eng, cur)),
+                 ("offsetStart", "Count"), sure=("SliceSize",))
+
+
+def _random_arc_emission(name, eng=None, cur=None):
+    # Seeds.RandomArcEmission: new RandomArcEmissionModel(name, CountOf(current, 3), 0, AngleOf ?? 30,
+    # 8, 1, BehaviorsOf(current)) (the ArcEmissionModel constructor, then randomAngle, startOffset).
+    return _node(EM + "RandomArcEmissionModel", name,
+                 dict(_arc_fields(_count_of(eng, cur, 3), _angle_of(eng, cur, 30.0), _behaviors_of(eng, cur)),
+                      randomAngle=8.0, startOffset=1.0), ("offsetStart", "Count"), sure=("SliceSize",))
+
+
+def _parallel_emission(name, eng=None, cur=None):
+    # Seeds.ParallelEmission: new ParallelEmissionModel(name, CountOf(current, 2), 3, 1, false,
+    # BehaviorsOf(current)): offsetStart = (float)(1 - count) * spreadLength * 0.5.
+    n = _count_of(eng, cur, 2)
+    return _node(EM + "ParallelEmissionModel", name, {
+        "behaviors": _behaviors_of(eng, cur), "spreadLength": 3.0, "yOffset": 1.0, "count": n, "linear": False,
+        "offsetStart": _f32(_f32(float(_f32(1 - n)) * 3.0) * 0.5)})
+
+
+def _random_emission(name, eng=None, cur=None):
+    # Seeds.RandomEmission: new RandomEmissionModel(name, CountOf(current, 3), AngleOf ?? 35, 0,
+    # BehaviorsOf(current), true, 0.85, 1.15, 5, false).
+    return _node(EM + "RandomEmissionModel", name, {
+        "behaviors": _behaviors_of(eng, cur), "angle": _angle_of(eng, cur, 35.0), "count": _count_of(eng, cur, 3),
+        "startOffset": 0.0, "useSpeedMultiplier": True, "speedMultiplierMin": 0.85, "speedMultiplierMax": 1.15,
+        "ejectPointRandomness": 5.0, "useMainAttackRotation": False})
+
+
+def _burst(name):
+    # Seeds.BurstFire: new BurstWeaponBehaviorModel(name, 0.1, 3, false): intervalFrames =
+    # (int)(interval * 60f) (cvttss2si; the decoded data holds it).
+    return _node(WB + "BurstWeaponBehaviorModel", name, {
+        "interval": 0.1, "intervalFrames": _cvtt(_f32(_f32(0.1) * 60.0)), "count": 3, "alwaysEmptyClip": False})
+
+
+def _display(name, display, layer, category, offset=(0.0, 0.0, 0.0), scale=1.0):
+    # new DisplayModel(name, display, layer, category, positionOffset, scale, false, 0, false, false)
+    # (animationChanges null). The loader (Set_v_DisplayModel_Fields) reads positionOffset as three
+    # floats, decoded "?None@2", "?None@3", "positionOffset" (x, y, z), and the category as a u16
+    # with no store, decoded "category".
+    return _node(DISPLAY, name, {
+        "display": display, "layer": layer, "?None@2": offset[0], "?None@3": offset[1], "positionOffset": offset[2],
+        "scale": scale, "ignoreRotation": False, "animationChanges": None, "delayedReveal": 0.0, "category": category,
+        "isAnimationPaused": False, "lockDisplayDelayModification": False}, sure=("?None@2", "?None@3", "category"))
+
+
+def _crit(name):
+    # Seeds.CriticalHits: new DisplayModel(name, EffectDisplay(), 0, (DisplayCategory)0x20, zero, 1,
+    # false, 0, false, false); new CritMultiplierModel(name, 10, 8, 12, display, true):
+    # AddChildDependant(display).
+    display = _display(name, EDITOR_EFFECT_DISPLAY, 0, 0x20)
+    return _node(WB + "CritMultiplierModel", name, {
+        "damage": 10.0, "lower": 8, "upper": 12, "displayModel": display, "distributeToChildren": True}, deps=[display])
+
+
+def _spread(name):
+    # Seeds.RandomSpread: new RandomAngleOffsetModel(name, -5, 5).
+    return _node(WB + "RandomAngleOffsetModel", name, {"minOffset": -5, "maxOffset": 5})
+
+
+def _json_bool(values, key, where):
+    """values.Value<bool?>(key) == true (JToken.Value<bool?>: a missing key or JSON null -> null)."""
+    v = values.get(key) if isinstance(values, dict) else None
+    if v is None or isinstance(v, bool):
+        return v is True
+    raise Unsupported(f"{where}: a seed value '{key}' that isn't true / false (JToken.Value<bool?>'s conversion "
+                      "isn't ported)")
+
+
+def _rotate_to_target(name, values, where, eng=None, cur=None):
+    # <>c.<.cctor>b__129_5 -> Seeds.RotateToTarget(name, values): new RotateToTargetModel(name, true,
+    # false, false, 0, values.Value<bool?>("tower") == true, false, false).
+    return _node(AB + "RotateToTargetModel", name, {
+        "onlyRotateDuringThrow": True, "useThrowMarkerHeight": False, "rotateOnlyOnThrow": False,
+        "additionalRotation": 0, "rotateTower": _json_bool(values, "tower", where), "useMainAttackRotation": False,
+        "ignoreMainAttackIfPaused": False})
+
+
+# DisplayCategory (a ushort enum; 58.0 metadata's default values).
+DISPLAY_CATEGORY = {"None": 0, "Default": 1, "Bloon": 2, "Tower": 4, "Prop": 8, "Projectile": 16, "Effect": 32,
+                    "Buff": 64, "Overlay": 128, "Pet": 256}
+
+
+def _enum_try_parse(text, members, bits=16):
+    """Enum.TryParse<T>(text, out v) (case-sensitive): a number (first character a digit, '+' or
+    '-'; it must fit the enum's underlying type), or names separated by commas OR'd together; None
+    when it fails (null, empty, an unknown name)."""
+    if not isinstance(text, str):
+        return None
+    s = text.strip()
+    if not s:
+        return None
+    if s[0].isdigit() or s[0] in "+-":
+        try:
+            v = int(s)
+        except ValueError:
+            return None
+        return v if 0 <= v < (1 << bits) else None
+    v = 0
+    for part in s.split(","):
+        part = part.strip()
+        if part not in members:
+            return None
+        v |= members[part]
+    return v
+
+
+def _json_value(values, key, kind, where):
+    """values.Value<T>(key) for the seed's values object: None for a missing key, a JSON null or
+    no values; else the value when it is a JSON `kind` ('string', 'int', 'number'). Other
+    conversions (JToken's Convert) aren't ported."""
+    v = values.get(key) if isinstance(values, dict) else None
+    if v is None:
+        return None
+    ok = {"string": isinstance(v, str), "int": isinstance(v, int) and not isinstance(v, bool),
+          "number": isinstance(v, (int, float)) and not isinstance(v, bool)}[kind]
+    if not ok:
+        raise Unsupported(f"{where}: a seed value '{key}' that isn't JSON {kind} (JToken.Value's conversion isn't "
+                          "ported)")
+    return float(v) if kind == "number" else v
+
+
+def _look_part(name, values, where, eng=None, cur=None):
+    # <>c.<.cctor>b__129_6 / _7 -> Seeds.DisplayPart(name, current, values): display =
+    # new PrefabReference(values.Value<string>("display")), layer = Value<int?>("layer") ?? -1,
+    # category = Enum.TryParse<DisplayCategory>(Value<string>("category")) else Tower (4),
+    # positionOffset = new Vector3(offset[0..2]) when values["offset"] is a JArray of 3+ (else
+    # zero), scale = Value<float?>("scale") ?? 1; new DisplayModel(name, display, layer, category,
+    # positionOffset, scale, false, 0, false, false).
+    display = _json_value(values, "display", "string", where)
+    layer = _json_value(values, "layer", "int", where)
+    cat = _enum_try_parse(_json_value(values, "category", "string", where), DISPLAY_CATEGORY)
+    off = values.get("offset") if isinstance(values, dict) else None
+    offset = (0.0, 0.0, 0.0)
+    if isinstance(off, list) and len(off) >= 3:
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in off[:3]):
+            raise Unsupported(f"{where}: a seed offset that isn't three numbers (JToken.Value's conversion isn't ported)")
+        offset = tuple(float(x) for x in off[:3])
+    scale = _json_value(values, "scale", "number", where)
+    return _display(name, display, -1 if layer is None else layer, 4 if cat is None else cat, offset,
+                    1.0 if scale is None else scale)
+
+
+FILTERS = M + "Towers.Filters."
+
+
+def _numbered(name, values, where):
+    """Seeds.NumberedName: name + values.Value<int?>("number") (Nullable<int>.ToString: "" for null)."""
+    n = _json_value(values, "number", "int", where)
+    return name + ("" if n is None else str(n))
+
+
+def _invisible_filter(name):
+    # new FilterInvisibleModel(name, true, false).
+    return _node(FILTERS + "FilterInvisibleModel", name, {"isActive": True, "ignoreBroadPhase": False})
+
+
+def _dart_weapon(name):
+    # Seeds.DartWeapon(name) (58.0 disassembly; every node is given the same name):
+    #   behaviors = new Model[4] {
+    #     new DamageModel(name, 1, 0, true, false, true, 0x11, 0x11, false, false),
+    #     new TravelStraitModel(name, 300, 0.25) (speedFrames, lifespanFrames: not serialized),
+    #     new ProjectileFilterModel(name, new FilterModel[] { FilterInvisibleModel(name, true, false) })
+    #       (AddChild(filters)),
+    #     new DisplayModel(name, DartProjectileDisplay(), 0, Projectile (0x10), zero, 1, false, 0, false, false) };
+    #   projectile = new ProjectileModel(DartProjectileDisplay(), name, 2, 0, 2, 0, behaviors,
+    #     new FilterModel[] { FilterInvisibleModel(name, true, false) }, false, false, false, 1, new int[1],
+    #     false, 0, false, false, null, null, false): Model(id); checkCollisionIntervalFrames (not
+    #     serialized); AddChild(behaviors), AddChild(filters); canCollideWithBloons = no FilterAllModel
+    #     in filters; hasDamageModifiers = GetChild<DamageModifierModel>() != null (on the 58.0 decode
+    #     it is true exactly where a DamageModifierModel is a child);
+    #   new WeaponModel(name, 1, 0.95, projectile, -0.8, 18.3, 7, 0.1, false, false,
+    #     new SingleEmissionModel(name, null), null, false, false, 0, false, false, false): modelName =
+    #     name, the frames fields (not serialized), AddChild(null), AddChildDependant(projectile),
+    #     AddChildDependant(emission).
+    dmg = _node(P + "DamageModel", name, {
+        "collisionPass": 0, "damage": 1.0, "maxDamage": 0.0, "distributeToChildren": True,
+        "overrideDistributeBlocker": False, "createPopEffect": True, "immuneBloonProperties": 0x11,
+        "immuneBloonPropertiesOriginal": 0x11, "ignoreImmunityDestroy": False, "ignoreDamageMultipliers": False})
+    travel = _node(P + "TravelStraitModel", name, {"collisionPass": 0, "speed": 300.0, "lifespan": 0.25},
+                   ("speedFrames", "lifespanFrames"))
+    inv = _invisible_filter(name)
+    pfilter = _node(P + "ProjectileFilterModel", name, {"collisionPass": 0, "filters": ("nodes", "array", [inv])},
+                    deps=[inv])
+    display = _display(name, EDITOR_DART_PROJECTILE_DISPLAY, 0, DISPLAY_CATEGORY["Projectile"])
+    inv2 = _invisible_filter(name)
+    behaviors = [dmg, travel, pfilter, display]
+    proj = _node(M + "Towers.Projectiles.ProjectileModel", name, {
+        "display": EDITOR_DART_PROJECTILE_DISPLAY, "id": name, "maxPierce": 0.0, "pierce": 2.0, "scale": 1.0,
+        "ignoreBlockers": False, "usePointCollisionWithBloons": False, "canCollisionBeBlockedByMapLos": False,
+        "filters": ("nodes", "array", [inv2]), "behaviors": ("nodes", "array", behaviors),
+        "collisionPasses": ("values", [0]), "canCollideWithBloons": True, "radius": 2.0, "vsBlockerRadius": 0.0,
+        "hasDamageModifiers": False, "dontUseCollisionChecker": False, "checkCollisionInterval": 0.0,
+        "ignoreNonTargetable": False, "ignorePierceExhaustion": False, "saveId": None, "displayModel": None,
+        "cantCreateSubProjectiles": False}, ("checkCollisionIntervalFrames",), deps=behaviors + [inv2])
+    emission = _node(EM + "SingleEmissionModel", name, {"behaviors": None})
+    return _node(M + "Towers.Weapons.WeaponModel", name, {
+        "animation": 1, "animationOffset": 0.1, "emission": emission, "ejectX": -0.8, "ejectY": 18.3, "ejectZ": 7.0,
+        "projectile": proj, "fireWithoutTarget": False, "fireBetweenRounds": False, "behaviors": None, "rate": 0.95,
+        "useAttackPosition": False, "startInCooldown": False, "customStartCooldown": 0.0, "animateOnMainAttack": False,
+        "storeTargetOnAnimationStart": False, "isStunned": False, "modelName": name},
+        ("animationOffsetFrames", "rateFrames", "customStartCooldownFrames"), deps=[proj, emission])
+
+
+def _weapon_dart(name, values, where, eng=None, cur=None):
+    # <>c.<.cctor>b__129_9: Seeds.DartWeapon(Seeds.NumberedName(name, values)).
+    return _dart_weapon(_numbered(name, values, where))
+
+
+def _attack_dart(name, values, where, eng=None, cur=None):
+    # <>c.<.cctor>b__129_10 (Seeds.DartAttack inlined), name = NumberedName(name, values):
+    # new AttackModel(name, new WeaponModel[] { DartWeapon(name) }, 32, new Model[6] {
+    #   new RotateToTargetModel(name, true, false, false, 0, true, false, false),
+    #   new AttackFilterModel(name, new FilterModel[] { FilterInvisibleModel(name, true, false) }),
+    #   new TargetFirstPrioCamoModel / TargetLastPrioCamoModel / TargetClosePrioCamoModel /
+    #     TargetStrongPrioCamoModel(name, isSelectable true, isOnSubTower false, false) },
+    #   null, 0, 0, 0, false, false, 0, true, 0, false, false, false): AddChildDependant(null
+    #   targetProvider), AddChild(behaviors), AddChild(weapons).
+    name = _numbered(name, values, where)
+    weapon = _dart_weapon(name)
+    rotate = _node(AB + "RotateToTargetModel", name, {
+        "onlyRotateDuringThrow": True, "useThrowMarkerHeight": False, "rotateOnlyOnThrow": False,
+        "additionalRotation": 0, "rotateTower": True, "useMainAttackRotation": False,
+        "ignoreMainAttackIfPaused": False})
+    inv = _invisible_filter(name)
+    afilter = _node(AB + "AttackFilterModel", name, {"filters": ("nodes", "array", [inv])}, deps=[inv])
+    targets = [_node(AB + t, name, {"isOnSubTower": False, "cantPrioritiseCamoOverride": False, "isSelectable": True})
+               for t in ("TargetFirstPrioCamoModel", "TargetLastPrioCamoModel", "TargetClosePrioCamoModel",
+                         "TargetStrongPrioCamoModel")]
+    behaviors = [rotate, afilter] + targets
+    return _node(M + "Towers.Behaviors.Attack.AttackModel", name, {
+        "weapons": ("nodes", "array", [weapon]), "behaviors": ("nodes", "array", behaviors), "range": 32.0,
+        "targetProvider": None, "offsetX": 0.0, "offsetY": 0.0, "offsetZ": 0.0, "attackThroughWalls": False,
+        "fireWithoutTarget": False, "framesBeforeRetarget": 0, "addsToSharedGrid": True, "sharedGridRange": 0.0,
+        "drawRangeCircle": False, "disableOnCreate": False, "fixedRange": False}, deps=behaviors + [weapon])
+
+
+def _knowledge_link(name, values, where, eng=None, cur=None):
+    # <>c.<.cctor>b__129_8 (Seeds.LinkToKnowledge inlined): knowledge = values.Value<string>
+    # ("knowledge"); null or empty -> null ("Seed '{0}' built nothing": a miss); else
+    # new ApplyModModel(name, knowledge, ""), whose constructor sets name again through set_name
+    # (String.Intern: no TypeName_ prefix).
+    knowledge = _json_value(values, "knowledge", "string", where)
+    if not knowledge:
+        return None
+    spec = _node(M + "Towers.Mods.ApplyModModel", name, {"mod": knowledge, "target": ""})
+    spec["raw_name"] = True
+    return spec
+
+
+def _links_knowledge(eng, rec, values):
+    """Seeds.LinksKnowledge: an exact ApplyModModel whose mod is the seed's values.Value<string>
+    ("knowledge") (string equality; both null: equal)."""
+    if not eng._exactly(rec, M + "Towers.Mods.ApplyModModel"):
+        return False
+    v = values.get("knowledge") if isinstance(values, dict) else None
+    return rec["f"].get("mod") == (v if isinstance(v, str) else None)
+
+
 def _one(typ):
     """Seeds.One<T>: the node's exact type is T."""
-    return lambda eng, rec: eng._exactly(rec, typ)
+    return lambda eng, rec, values: eng._exactly(rec, typ)
 
 
 def _one_for_tag(tag):
     """Seeds.OneForTag: an exact DamageModifierForTagModel whose tag equals it (ordinal)."""
-    return lambda eng, rec: eng._exactly(rec, P + "DamageModifierForTagModel") and rec["f"].get("tag") == tag
+    return lambda eng, rec, values: eng._exactly(rec, P + "DamageModifierForTagModel") and rec["f"].get("tag") == tag
 
 
-# Ported builders: id -> (build(name), matches(engine, record)). All are Projectile<T> builders
-# (build(name), the seed's values unused); the slot the rule names decides where the node goes.
+def _one_given(typ):
+    """Seeds.OneGiven<T>: an exact AddBehaviorToBloonModel whose behaviors hold a node of exactly
+    type T (Array.Exists with <>c__58`1.<OneGiven>b__58_0: x.GetType() == typeof(T))."""
+    def match(eng, rec, values):
+        if not eng._exactly(rec, P + "AddBehaviorToBloonModel"):
+            return False
+        held = eng._value(rec["f"].get("behaviors"))
+        return any(eng._exactly(eng._rec(x), typ) for x in (eng._items(held) if isinstance(held, (dict, list)) else ()))
+    return match
+
+
+def _plain(build):
+    """Projectile<T> / Weapon<T>: the builder takes the name only (the seed's values and the
+    current node unused)."""
+    return lambda name, values, where, eng=None, cur=None: build(name)
+
+
+def _emission(build):
+    """Emission<T>: build(name, the current node) (the seed's values unused)."""
+    return lambda name, values, where, eng=None, cur=None: build(name, eng, cur)
+
+
+def _no_match(eng, rec, values):
+    """Emission<T> and the look / dart seeds have no matcher: MatchIn holds nothing."""
+    return False
+
+
+# Ported builders: id -> (build(name, values, where), matches(engine, record)). The slot the rule
+# names decides where the node goes (a list: appended; a single node: replaced, TryAddSingleNode).
 SEEDS = {
-    "homing": (_homing, _one(P + "TrackTargetModel")),
-    "slow": (_slow, _one(P + "SlowModel")),
-    "freeze": (_freeze, _one(P + "FreezeModel")),
-    "knockback": (_knockback, _one(P + "KnockbackModel")),
-    "extraDamage.moab": (_extra_damage("Moabs", 3.0), _one_for_tag("Moabs")),
-    "extraDamage.ceramic": (_extra_damage("Ceramic", 3.0), _one_for_tag("Ceramic")),
-    "extraDamage.fortified": (_extra_damage("Fortified", 2.0), _one_for_tag("Fortified")),
-    "extraDamage.camo": (_extra_damage("Camo", 2.0), _one_for_tag("Camo")),
-    "extraDamage.lead": (_extra_damage("Lead", 2.0), _one_for_tag("Lead")),
+    "homing": (_plain(_homing), _one(P + "TrackTargetModel")),
+    "slow": (_plain(_slow), _one(P + "SlowModel")),
+    "freeze": (_plain(_freeze), _one(P + "FreezeModel")),
+    "cash": (_plain(_cash), _one(P + "CashModel")),
+    "knockback": (_plain(_knockback), _one(P + "KnockbackModel")),
+    "pushBack": (_plain(_push_back), _one(P + "PushBackModel")),
+    "extraDamage.moab": (_plain(_extra_damage("Moabs", 3.0)), _one_for_tag("Moabs")),
+    "extraDamage.ceramic": (_plain(_extra_damage("Ceramic", 3.0)), _one_for_tag("Ceramic")),
+    "extraDamage.fortified": (_plain(_extra_damage("Fortified", 2.0)), _one_for_tag("Fortified")),
+    "extraDamage.camo": (_plain(_extra_damage("Camo", 2.0)), _one_for_tag("Camo")),
+    "extraDamage.lead": (_plain(_extra_damage("Lead", 2.0)), _one_for_tag("Lead")),
+    "bounce": (_plain(_bounce), _one(P + "RetargetOnContactModel")),
+    "wind": (_plain(_wind), _one(P + "WindModel")),
+    "pierceRegen": (_plain(_pierce_regen), _one(P + "RefreshPierceModel")),
+    "reHit": (_plain(_re_hit), _one(P + "ClearHitBloonsModel")),
+    "acidPool": (_plain(_acid_pool), _one(P + "AcidPoolModel")),
+    "cleanse": (_plain(_cleanse), _one(P + "RemoveBloonModifiersModel")),
+    "dot": (_plain(_dot), _one_given(BB + "DamageOverTimeModel")),
+    "cashOnPop": (_plain(_cash_on_pop), _one_given(BB + "GiveCashOnPopModel")),
+    "emission.single": (_emission(_single_emission), _no_match),
+    "emission.aimed": (_emission(_aimed_emission), _no_match),
+    "emission.arc": (_emission(_arc_emission), _no_match),
+    "emission.randomArc": (_emission(_random_arc_emission), _no_match),
+    "emission.parallel": (_emission(_parallel_emission), _no_match),
+    "emission.random": (_emission(_random_emission), _no_match),
+    "burst": (_plain(_burst), _one(WB + "BurstWeaponBehaviorModel")),
+    "crit": (_plain(_crit), _one(WB + "CritMultiplierModel")),
+    "spread": (_plain(_spread), _one(WB + "RandomAngleOffsetModel")),
+    "rotateToTarget": (_rotate_to_target, _one(AB + "RotateToTargetModel")),
+    "look.part": (_look_part, _no_match),
+    "look.attackPart": (_look_part, _no_match),
+    "knowledge.link": (_knowledge_link, _links_knowledge),
+    "weapon.dart": (_weapon_dart, _no_match),
+    "attack.dart": (_attack_dart, _no_match),
 }
 
 
@@ -1393,8 +1891,12 @@ def _builder(seed):
     if ver != 1 or sid not in SEED_IDS:
         return None
     if sid not in SEEDS:
-        raise Unsupported(f"seed '{sid}' isn't ported yet")
+        raise Unsupported(f"seed '{sid}' isn't ported yet ({UNPORTED.get(sid, 'its builder')})")
     return SEEDS[sid]
+
+
+# Every builder of Seeds..cctor is ported (SEEDS); UNPORTED names any that isn't.
+UNPORTED = {}
 
 
 def _recorded_names(value):
@@ -1524,6 +2026,12 @@ def _zero(v):
     return None
 
 
+def _built(engine, spec, undo, where):
+    """The record of a constructed child node: one record per constructed object (a node both
+    held in a field and in childDependants is the same record)."""
+    return spec["id"] if "id" in spec else build_records(engine, spec, undo, where, False)
+
+
 def build_records(engine, spec, undo, where, top=True):
     """New decoded records for a constructed node (and the nodes its fields hold): the decoded
     layout of a record of its type; the Model constructor's name (TypeName_ + name unless it starts
@@ -1544,7 +2052,7 @@ def build_records(engine, spec, undo, where, top=True):
         # A guessed name is taken when a property named like it (another case) exists: the loader
         # stored the value through that property, whose setter writes this field (Lifespan,
         # TurnRate, Multiplier: the decoded values are seconds / degrees / factors, not frames).
-        if not _stored(engine.stored, first, k) and not any(
+        if not _stored(engine.stored, first, k) and k not in spec.get("sure", ()) and not any(
                 p.lower() == k.lower() and p != k for p in engine.setters.get(typ, ())):
             raise Unsupported(f"{where}: the decoded data doesn't name '{k}' of a {typ} for sure")
     for k in spec["derived"]:
@@ -1554,24 +2062,29 @@ def build_records(engine, spec, undo, where, top=True):
     for k, base in first["f"].items():
         if k in ("runtimeTypeIndex", "isTower"):
             out[k] = base  # Model ctor / OnAfterDeserialize: from the type's ModelTypeInfo
-        elif k.startswith("?"):
+        elif k.startswith("?") and k not in spec["f"]:
             if spec.get("uninit") or len(odd.get(k, ())) != 1:
                 raise Unsupported(f"{where}: the decoded {typ} has a serializer value '{k}' the import can't fill")
             out[k] = json.loads(next(iter(odd[k])))
         elif k == "_name":
             name, prefix = spec["name"], short + "_"
-            out[k] = name if not name or name.startswith(prefix) else prefix + name
+            out[k] = name if not name or spec.get("raw_name") or name.startswith(prefix) else prefix + name
         elif k == "childDependants":
             deps = spec["deps"]
             out[k] = None if deps is None else {"$ref": model.new_value(
-                {"_container": "list", "len": len(deps), "items": [build_records(engine, d, undo, where, False)
-                                                                   for d in deps]}, undo)}
+                {"_container": "list", "len": len(deps), "items": [_built(engine, d, undo, where) for d in deps]},
+                undo)}
         elif k in spec["f"]:
             v = spec["f"][k]
             if isinstance(v, dict) and "type" in v:
-                v = {"$ref": v["id"] if "id" in v else build_records(engine, v, undo, where, False)}
+                v = {"$ref": _built(engine, v, undo, where)}
             elif isinstance(v, tuple) and v[0] == "values":
                 v = {"$ref": model.new_value(list(v[1]), undo)}
+            elif isinstance(v, tuple) and v[0] == "raw":
+                v = dict(v[1]) if isinstance(v[1], dict) else v[1]  # the object the current node holds
+            elif isinstance(v, tuple) and v[0] == "nodes":
+                v = {"$ref": model.new_value({"_container": v[1], "len": len(v[2]),
+                                              "items": [_built(engine, d, undo, where) for d in v[2]]}, undo)}
             elif isinstance(v, float):
                 v = _f32(v)
             out[k] = v
@@ -1609,18 +2122,23 @@ def insert_node(engine, owner, field, holder, kind, new_id, undo, where):
             f["childDependants"] = ref
 
 
-def _slot(engine, owner, field, where):
+def _slot(engine, owner, field, where, single=False):
     """TryAddInSlot's slot: (holder or None, element type, kind), None when the owner has no such
-    member (the entity is skipped); refusals for what isn't ported."""
+    member (the entity is skipped); with `single` (a rule's add) a member of a Model type that
+    isn't a list gives ("single", its type, None); refusals for what isn't ported."""
     typ = owner.get("type")
     if field not in owner["f"]:
         if field in engine.getters.get(typ, ()):
             raise Unsupported(f"{where}: '{field}' is a property (not supported yet)")
         return None  # "' is not a member of ..."
-    elem, kind = _elem_type(engine.info.get(typ, {}).get(field, (None, None))[1])
+    ftype = engine.info.get(typ, {}).get(field, (None, None))[1]
+    elem, kind = _elem_type(ftype)
     if elem is None:
-        raise Unsupported(f"{where}: adds into '{field}', which isn't a list (a single-node slot: TryAddSingleNode "
-                          "isn't supported yet)")
+        if single and ftype in _model_types(engine):
+            return "single", ftype, None  # TryAddInSlot: no IList and a Model member -> TryAddSingleNode
+        raise Unsupported(f"{where}: adds into '{field}', which isn't a list of nodes (AddToList's conversion "
+                          "of a value isn't ported)" if single else
+                          f"{where}: adds into '{field}', which isn't a list (a patch Add needs a collection)")
     if elem not in _model_types(engine):
         raise Unsupported(f"{where}: adds a value to the list '{field}' (only model nodes are supported yet)")
     return engine.list_value(owner, field, where), elem, kind
@@ -1632,8 +2150,9 @@ def add_rule(engine, pid, rule, op, label, undo):
     index, its path the list), AlreadyAdded (a node this rule already added there for this entity),
     Seeds.MatchIn (a node the seed already matches: held), else the built node (a seed's builder, or
     the recorded type uninitialized), which must fit the element type, appended (TryListInsert).
-    A miss (no value, a trail that doesn't resolve, an unknown seed, a type that can't be built or
-    doesn't fit) leaves that entity alone."""
+    A member that holds a single node (no IList, a Model type) goes to TryAddSingleNode instead:
+    the built node replaces it (replace_node). A miss (no value, a trail that doesn't resolve, an
+    unknown seed, a type that can't be built or doesn't fit) leaves that entity alone."""
     target = rule.get("target") or {}
     if not isinstance(target, dict):
         raise Unsupported(f"{label}: a rule target isn't an object")
@@ -1655,30 +2174,73 @@ def add_rule(engine, pid, rule, op, label, undo):
         owner = engine.navigate(e, segs, index, label) if segs else e
         if owner is None:
             continue
-        slot = _slot(engine, owner, op["path"], label)
+        slot = _slot(engine, owner, op["path"], label, single=True)
         if slot is None:
             continue
         holder, elem, ckind = slot
+        if holder == "single":
+            # TryAddSingleNode: no AlreadyAdded, no MatchIn; the node is built (TryPlaceRuleNode),
+            # must be a `elem`, and replaces the member's node (<>c__DisplayClass57_0.b__0).
+            spec = _rule_node(engine, pid, seed, builder, value, label)
+            if spec is None or not _is_a(engine, spec["type"], elem):
+                continue
+            new = build_records(engine, spec, undo, label)
+            replace_node(engine, owner, op["path"], new, undo, label)
+            continue
         items = engine._items(holder) if holder is not None else []
         key = (pid, str(op.get("id") or ""), model.guid_of.get(e["i"], str(e["i"])))
         if any(model.added_key.get(x) == key for x in items):
             continue  # AlreadyAdded
-        if builder is not None:
-            if any(builder[1](engine, r) for r in (engine._rec(x) for x in items) if r is not None):
-                continue  # Seeds.MatchIn: held
-            spec = builder[0]("MOD_" + (pid + "_" if pid else "") + seed[0])  # TryBuild's node name
-        else:
-            full = resolve_recorded(engine, value, None)
-            spec = _uninitialized(engine, full, label) if full else None
-            if spec is None:
-                continue  # "could not build a ... from the recorded type"
-        if not _is_a(engine, spec["type"], elem):
+        if builder is not None and any(builder[1](engine, r, seed[2]) for r in (engine._rec(x) for x in items) if r is not None):
+            continue  # Seeds.MatchIn: held
+        spec = _rule_node(engine, pid, seed, builder, value, label)
+        if spec is None or not _is_a(engine, spec["type"], elem):
             continue  # "seed '{0}' builds a {1}, which does not fit a {2} slot"
         new = build_records(engine, spec, undo, label)
         insert_node(engine, owner, op["path"], holder, ckind, new, undo, label)
         if undo is not None:
             undo.append((model.added_key, new, ABSENT))
         model.added_key[new] = key
+
+
+def _rule_node(engine, pid, seed, builder, value, label):
+    """PackageApplier.BuildRuleNode: a seed -> Seeds.TryBuild (the node named "MOD_<package id>_<seed
+    id>", the seed's values; no current node); else the recorded type uninitialized. None: nothing
+    built ("could not build a ... from the recorded type", "Seed '{0}' built nothing")."""
+    if builder is not None:
+        return builder[0]("MOD_" + (pid + "_" if pid else "") + seed[0], seed[2], label)
+    full = resolve_recorded(engine, value, None)
+    return _uninitialized(engine, full, label) if full else None
+
+
+def replace_node(engine, owner, field, new_id, undo, where):
+    """<>c__DisplayClass57_0.<TryAddSingleNode>b__0: FindPropertyForLeaf (a property named like the
+    member takes the write: refused), else the field (GetField Instance | Public | NonPublic):
+    SetValue, then ModelGraph.SyncChildDependants(owner, old, new): the new node takes the old one's
+    place in the owner's childDependants (SamePositions + SwapChildDependants), else it is added
+    (AddChildDependant: a null list is opened, a node already there isn't added twice)."""
+    model = engine.model
+    props = engine.setters.get(owner.get("type"), set()) | engine.getters.get(owner.get("type"), set())
+    if field in props or (field[:1].islower() and field[:1].upper() + field[1:] in props):
+        raise Unsupported(f"{where}: '{field}' is written through a property (not supported yet)")
+    f = owner["f"]
+    old = f.get(field)
+    old_id = old.get("$ref") if isinstance(old, dict) else None
+    if undo is not None:
+        undo.append((f, field, old))
+    f[field] = {"$ref": new_id}
+    if "childDependants" in f and old_id != new_id:
+        cur = _resolve(model, f["childDependants"]) if f["childDependants"] is not None else None
+        have = list(cur["items"]) if isinstance(cur, dict) else []
+        if old_id is not None and old_id in have and new_id not in have:
+            have[have.index(old_id)] = new_id
+        elif old_id is not None and old_id in have:
+            have.remove(old_id)
+        elif new_id not in have:
+            have.append(new_id)
+        if undo is not None:
+            undo.append((f, "childDependants", f["childDependants"]))
+        f["childDependants"] = {"$ref": model.new_value({"_container": "list", "len": len(have), "items": have}, undo)}
 
 
 def patch_add(engine, pkg, rec, op, undo, where):
@@ -1720,12 +2282,88 @@ def patch_add(engine, pkg, rec, op, undo, where):
         model.mod_nodes[k] = new
 
 
+def _primary_kind(rule):
+    ops = ((rule.get("patch") or {}).get("operations") or []) if isinstance(rule.get("patch"), dict) else []
+    op = ops[0] if ops else None
+    return op_name(op.get("op", "Set")) if isinstance(op, dict) else None
+
+
+def apply_order(engine, rules, where):
+    """ModifierApplier.InApplyOrder: the rules stably sorted by priority (GetSortedRules), then the
+    Retype rules (primary op Retype) re-sorted among their own places, stably, by their author's
+    precedence (CascadeLineageRegistry.PrecedenceOfAuthor of the target's entityType, default Tower,
+    and authoredOnGuid; none: long.MinValue; <>c.<InApplyOrder>b__21_0 reads it, ascending), so a
+    rule authored on a later upgrade retypes after one authored on its base."""
+    order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i][1].get("priority")), i))
+    slots = [k for k, i in enumerate(order) if _primary_kind(rules[i][1]) == "Retype"]
+    if len(slots) > 1:
+        def rank(i):
+            rule = rules[i][1]
+            authored = rule.get("authoredOnGuid")
+            return engine.precedence(entity_type_of(rule), authored if isinstance(authored, str) else None, where)
+        for k, i in zip(slots, sorted((order[k] for k in slots), key=rank)):
+            order[k] = i
+    return order
+
+
+def retype_rule(engine, pid, rule, op, label, undo):
+    """ModifierApplier.RetypeOn -> PackageApplier.TryRetypeCascadedNode on every entity the rule's
+    target matches: the op's value must be a seed ("the retype names no seed": a miss);
+    TryGetSlotNode (the op's segments walked from the entity with the guid index when a step names a
+    guid; the op's path the member) must hold a node; NodeNeeds (as RetypeBlocker: the node goes,
+    a behaviour of the owner reads it) can skip it; Seeds.TryBuild(seed, the current node, name)
+    (an Emission<T> builder reads it); the node must fit the member's type ("seed '{0}' builds a
+    {1}, which '{2}' cannot hold"); CopyIdentityFrom (the node number: not serialized),
+    IdentifyChildren (guids), TrySetMember (replace_node). No OpenChildCollections.
+    RuleSkipReasons.AddRetyped only explains later misses."""
+    target = rule.get("target") or {}
+    if not isinstance(target, dict):
+        raise Unsupported(f"{label}: a rule target isn't an object")
+    kind = kind_named(entity_type_of(rule))
+    seed = seed_ref(op.get("value"))
+    if kind is None or seed is None:
+        return
+    builder = _builder(seed)
+    segs = op.get("segments")
+    if segs is not None and not isinstance(segs, list):
+        raise Unsupported(f"{label}: segments aren't a list")
+    index = engine.guid_index() if segs and any(
+        isinstance(s, dict) and isinstance(s.get("guid"), str) and s["guid"] for s in segs) else None
+    field = op["path"]
+    for e in engine.match(kind, target, label):
+        owner = engine.navigate(e, segs, index, label) if segs else e
+        if owner is None:
+            continue
+        f = owner["f"]
+        if field not in f:
+            if field in engine.getters.get(owner.get("type"), ()):
+                raise Unsupported(f"{label}: '{field}' is a property (not supported yet)")
+            continue  # "'{0}' holds no node"
+        if not _stored(engine.stored, owner, field):
+            raise Unsupported(f"{label}: the decoded data doesn't name '{field}' for sure")
+        ref = f[field].get("$ref") if isinstance(f[field], dict) else None
+        cur = engine._rec(ref)
+        if cur is None:
+            continue  # "'{0}' holds no node"
+        if engine.blocker(owner, field, [cur], []):
+            continue  # EntityMiss.Skip: "<label> on this <Owner> reads its <Needed>"
+        if builder is None:
+            continue  # "Seed '{0}' is not in this game build"
+        spec = builder[0]("MOD_" + (pid + "_" if pid else "") + seed[0], seed[2], label, engine, cur)
+        if spec is None:
+            continue  # "Seed '{0}' built nothing"
+        ftype = engine.info.get(owner.get("type"), {}).get(field, (None, None))[1]
+        if ftype in _model_types(engine) and not _is_a(engine, spec["type"], ftype):
+            continue  # "seed '{0}' builds a {1}, which '{2}' cannot hold"
+        new = build_records(engine, spec, undo, label, top=False)
+        replace_node(engine, owner, field, new, undo, label)
+
+
 def apply_structural(pkg, engine, undo):
     """ApplyInOrder (1): the Structural pass, when the package has a structural rule: the passes
     Add, Retype, Remove (PassesOf), each over the bundles in order (a disabled bundle runs
     nothing), each bundle's rules of that kind in InApplyOrder (CollectRule ->
-    CascadeStructural). Only Remove rules are ported (rule_reasons refuses the others). Returns
-    failures."""
+    CascadeStructural). Returns failures."""
     if not structural_kinds(pkg):
         return []
     try:
@@ -1734,8 +2372,7 @@ def apply_structural(pkg, engine, undo):
                 if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
                     continue
                 rules = [(i, r) for i, r in enumerate(bundle.get("rules") or []) if isinstance(r, dict)]
-                order = sorted(range(len(rules)), key=lambda i: (_int_or_zero(rules[i][1].get("priority")), i))
-                for i in order:
+                for i in apply_order(engine, rules, f"modifier bundle '{bundle.get('name') or n}'"):
                     rule = rules[i][1]
                     if rule.get("enabled", True) is False:
                         continue
@@ -1747,8 +2384,8 @@ def apply_structural(pkg, engine, undo):
                         continue
                     label = f"modifier bundle '{bundle.get('name') or n}', rule '{rule.get('label') or i}'"
                     if kind == "Retype":
-                        raise Unsupported(f"{label}: structural Retype rules aren't supported yet")
-                    if kind == "Add":
+                        retype_rule(engine, package_id(pkg), rule, op, label, undo)
+                    elif kind == "Add":
                         add_rule(engine, package_id(pkg), rule, op, label, undo)
                     else:
                         engine.remove_rule(rule, op, label, undo)
@@ -2340,6 +2977,12 @@ class RuleEngine:
         if not isinstance(target, dict):
             raise Unsupported(f"{label}: a rule target isn't an object")
         kind = kind_named(entity_type_of(rule))
+        seed = seed_ref(op.get("value"))
+        builder = _builder(seed) if seed is not None else None
+        if kind is not None and builder is not None and builder[1] is not _no_match:
+            # RemoveOn: RemovesSeedMatches (a seed whose builder has a matcher: Seeds.CanMatch).
+            self.remove_seed_matches(kind, target, op, seed, builder[1], label, undo)
+            return
         if kind is None or not names_list_element(op):
             return  # matches 0 targets / "the trail names no list element" on every entity
         segs = op["segments"]
@@ -2361,6 +3004,28 @@ class RuleEngine:
             if k is None:
                 continue  # "' holds no node the trail names"
             self.remove_where(owner, last["member"], holder, lambda i, x, k=k: i == k, undo, label)
+
+    def remove_seed_matches(self, kind, target, op, seed, matches, label, undo):
+        """PackageApplier.TryRemoveSeedMatches on every matched entity: the slot (TryResolveSlot: the
+        op's segments walked from the entity with the guid index when a step names a guid, else the
+        entity; the op's path the member), its value null -> nothing; a list -> TryRemoveWhere of
+        every element the seed's matcher accepts (<>c__DisplayClass62_0.b__0 -> Seeds.Matches: a
+        Model and matcher(node, values)); anything else -> "is not a collection" (a miss)."""
+        segs = op.get("segments")
+        if segs is not None and not isinstance(segs, list):
+            raise Unsupported(f"{label}: segments aren't a list")
+        index = self.guid_index() if segs and any(
+            isinstance(s, dict) and isinstance(s.get("guid"), str) and s["guid"] for s in segs) else None
+        for e in self.match(kind, target, label):
+            owner = self.navigate(e, segs, index, label) if segs else e
+            if owner is None:
+                continue
+            holder = self.list_value(owner, op["path"], label)
+            if holder is None:
+                continue
+            self.remove_where(owner, op["path"], holder,
+                              lambda i, x: (lambda r: r is not None and matches(self, r, seed[2]))(self._rec(x)),
+                              undo, label)
 
     def resolve(self, e, name, where):
         """ModifierResolver.TryResolveOpTarget on the node: `name` is a field of it.
@@ -2447,15 +3112,18 @@ def rule_reasons(pkg):
             if kind == "Remove":
                 if r.get("replaces"):
                     why.append("structural Remove rules that replace types (TryRemoveCascadedTypes) aren't supported yet")
-                elif seed_ref(op.get("value")) is not None:
-                    why.append("structural Remove rules that remove a seed's nodes (TryRemoveSeedMatches) aren't supported yet")
             elif kind == "Add":
                 if r.get("replaces"):
                     why.append("structural Add rules that replace types (ReplaceBlocker) aren't supported yet")
                 else:
                     why += add_value_reasons(op.get("value"), rule=True)
-            elif kind == "Retype":
-                why.append("structural modifier rules (Retype) aren't supported yet")
+            elif kind == "Retype":  # (RetypeOn doesn't look at replaces)
+                try:
+                    seed = seed_ref(op.get("value"))
+                    if seed is not None:
+                        _builder(seed)
+                except Unsupported as e:
+                    why.append(str(e))
             elif kind == "Logic":
                 why.append("logic modifier rules aren't supported yet")
     return sorted(set(why))

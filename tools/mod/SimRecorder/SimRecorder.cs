@@ -284,6 +284,9 @@ public class Recorder : MelonMod
         Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path));
         // Keep simulating while the window is in the background.
         Application.runInBackground = true;
+        // Recording runs are silent (user's rule): AudioListener.volume is runtime only, the player's
+        // saved BTD6 audio settings stay as they are. Not when idle (no scenario.json): normal play.
+        AudioListener.volume = 0f;
         LoggerInstance.Msg($"scenario {Sc.name}: {Sc.map} {Sc.difficulty} round {Sc.round}, {Sc.towers.Count} towers, {Sc.frames} frames");
     }
 
@@ -291,6 +294,7 @@ public class Recorder : MelonMod
     {
         if (phase < 0) return;
         Application.runInBackground = true;
+        if (AudioListener.volume != 0f) AudioListener.volume = 0f;
         try
         {
             Step();

@@ -245,8 +245,9 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
   cards and opening/button animations. Remove Quick Match, team/event, creator and accolade
   sections from this entry screen. Create opens map setup; Join opens room-code entry.
 - A room starts with no mods. The host's Mods button in the lobby (the boss button's place)
-  opens the Mods page to pick them, and they can change until the match starts; they apply to
-  every player (there are no client-only mods).
+  opens the Custom Rules editor, whose Mods row at the bottom picks them (see the co-op Custom
+  Rules entries below), and they can change until the match starts; they apply to every player
+  (there are no client-only mods).
 - A player in a room that uses mods gets a popup listing them: Download keeps a copy of each
   one they don't have in their mods folder (left disabled) and joins; Leave leaves. Mods on
   the reviewed list built into the client (mods/trusted.json: each exact version's manifest
@@ -573,21 +574,34 @@ claimed from the single final capture (concurrent asset work affects timings).
   Farmer & Tech Bot only (Banana Farmer, Banana Farmer Pro, Tech Bot, Tech Bot Prime). CHIMPS has
   no Powers row: none, as in the game. A co-op match is apart from the profiles: the Powers it
   allows are infinite and none is taken from anyone's own.
-- A co-op host picks the room's game type from the lobby banner's list: Standard (the difficulty
-  and mode) or Custom Rules, whose rules are made in the game's own Challenge Editor (start cash,
-  lives, max lives, start and end round, least cash / least tiers, the seven sliders, the
-  modifiers, the towers available with their counts and path limits, max towers; the map,
-  difficulty and mode stay the lobby's). They apply as the game applies a challenge
-  (game/challenge.rs). The host changes them from the lobby's Edit Rules button; every other
-  player sees them from its Rules button (the editor, view only). The editor (titled Custom
-  Rules) has no map select, name, Random or Undo; its rules are centred in the map select's place,
-  Play is Done (beside Reset), empty fields read Default, the lobby's difficulty and mode are
-  shown without dropdown arrows, the Monkeys Available strip shows the towers allowed, it scrolls
-  with the mouse wheel, and the lobby's Back / Change Hero buttons are hidden while it is open. A
-  mod's own game mode is Standard's: Custom hides them. Room mods apply on top of the Custom
-  rules. The editor's Restrict button (or shift-clicking an included tower) opens the path limits,
-  with the available towers (no heroes) listed on the left and each tier's circle labelled
-  Tier 1 to 5 (the upgrades' own icons and names aren't shown).
+- A co-op match is Standard (the difficulty and mode) unless the host sets Custom Rules. The
+  lobby's Mods button (the boss button's place) opens the game's own Challenge Editor for the host
+  (every other player sees it view only); it has no game type list (the banner under the map's
+  name isn't a dropdown, as in the game with one game type). Rules left at the editor's defaults
+  are Standard; anything else makes the match Custom: start cash, lives, max lives, start and end
+  round, least cash / least tiers, the seven sliders, the modifiers, the towers available with
+  their counts and path limits, max towers (the map, difficulty and mode stay the lobby's). They
+  apply as the game applies a challenge (game/challenge.rs). The banner says what the match is:
+  Standard or Custom Rules, with "+ N Mods" when it has mods. The editor (titled Custom Rules) has
+  no map select, name, Random or Undo; its rules are centred in the map select's place, Play is
+  Done (beside Reset, which also removes the mods), empty fields read Default, the lobby's
+  difficulty and mode are shown without dropdown arrows, the Monkeys Available strip shows the
+  towers allowed, it scrolls with the mouse wheel, and the lobby's Back / Change Hero buttons are
+  hidden while it is open. The editor's Restrict button (or shift-clicking an included tower)
+  opens the path limits, with the available towers (no heroes) listed on the left and each tier's
+  circle labelled Tier 1 to 5 (the upgrades' own icons and names aren't shown).
+- The editor's own Add Mods row (58.0's, above the modifiers; before 58.0 the modifiers' row
+  again under them, "Mods Included: ...") picks the match's mods, in place of picking them on the
+  Mods page. Its strip shows each mod added as the game's mod cell (the mod's icon over its name,
+  the cell's remove button; not the game's creation thumbnail and author bar). Add / Edit open the
+  modifiers screen again with the host's mods (the Mods page's list: RustTD6 mods and BTD6 Mod
+  Editor imports, each with its icon; the imports RustTD6 can't convert yet greyed out, saying
+  why) in its Excluded / Included grids, a click moving one across, Remove All emptying Included,
+  and the info panel naming the mod under the pointer with its description. Mods start off; a
+  guest sees only the room's. On Done the mods are checked as a room takes them (a mod that can't
+  be shared says why and the room keeps its mods) and every player gets them as before. A mod's
+  own game mode is Standard's: Custom Rules hide them (setting rules goes back to the plain mode).
+  Room mods apply on top of the Custom rules.
 - A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
   for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
   plays each player's own learned items.)

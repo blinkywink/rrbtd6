@@ -1531,6 +1531,30 @@ TOWERS.md has the longer per-tower notes.
   Sniper 0-4-0 ammo 6 -> 24, Bomb Paragon ability 150k -> 200k, Village 0-0-3+ support mult 1.5 -> 0.5, Spike / Wizard
   upgrade costs, Rosalia lvl 1 laser, Brickell / DanD / Etienne / Pat / Mermonkey / Skywarden / Buccaneer tweaks. They come
   in with the data switch; recordings must be redone for those towers.
+- 2026-12-02 base port (024f88be, c617818e): AddToScrapper capture, FilterConeAngle (projectile rotation = the tower's
+  for a speed-0 Single shot), suction centre (display offset (0, 19.6, 10) Vector2.Rotate-d by the tower's rotation,
+  y - z/tan60, z + 10), Move at suctionSpeed in 3D, Chip (3 synced draws x 3), shred every shredRate x 60 frames with
+  the shredHit projectile, release with the eject wind; PostDegrade copies; SetMainAttackPaused; the standing shredHit
+  projectile (UpdateProjectile) whose pierce the first shred spends. Held bloons process in behaviour creation order
+  (P-SCRAPORDER). FilterOfftrack on attacks (attacks.offtrack_filter, game_data 19) and shots. 58.0 MoveWithWind lands
+  within speedMultiplier x speedFrames x 1.2 (RRBTD6_WIND57: the 57.4 3 x speedFrames). scrapper_000 MATCHES but for
+  noise; scrapper_000_r40 OPEN: a MOAB at rt 1834 (clone leaks it; MOABs: ApplyWindToMoab, moabsBlockBloons not modelled).
+  Still hidden behind RRBTD6_SCRAPPER. Next: the MOAB path, then record the upgrade tiers.
+- FOUND 2026-12-02 (affects every player): game.json's grid_offsets (CollisionGrid.orderedNeighborOffsets) only ever came
+  from a recorder dump, kept from the previous game.json, so fresh setups (the user's included) had none and every hit
+  order fell back. Fixed in the sim (ordered_neighbor_offsets, equal to the dump). Same story for track points: the
+  57.4 maps here were patched from recorder dumps (tools/mod/import_paths.py); setup's export_map.py sampled curves at
+  16 steps. The game: BezierLineNodes 60 steps (t = i/59), f32, shared ends twice, ToSimulationSpace tilt; export_map.py
+  now does that and 70 of 269 paths equal the 57.4 dumps (to print precision). The other 199 have other node kinds
+  (straight runs the game subdivides, PointSource settings: PolyLineNodes.GetPointInfo @0x1814A7330 in 57.4, not yet
+  transcribed); e.g. alpinerun Path 600 game points vs 31 exported. Until done, fresh setups' tracks differ slightly.
+  The maps step version isn't bumped yet (a re-export would overwrite the dumped exact paths on machines that have them).
+  UPDATE: export_map.py now builds every path as the game: node components by MonoScript path id (BezierLineNodes
+  3379854572401624756, PolyLineNodes -7984048801271634057, CurvedLineNodes 4273315148634419817 with samplesPer100Units:
+  CubicSpline.FitParametric on (x, z), y along the arc). 227 of 269 paths equal the 57.4 dumps in count and to ~3e-5
+  (2-3 f32 steps: world transforms here are double). The other 42 (castlerevenge, darkcastle, enchantedglade,
+  springspring) have no dump to compare: their 57.4 points are the old exporter's. Verify those with a 58.0 recorder
+  path dump (tools/mod/import_paths.py input) before bumping the maps step.
 
 ### BTD6 58.0 (2026-12-01 14:42): Steam updated the game (buildid 27023642, globalgamemanagers '58.0'; GameAssembly.dll,
 UnityPlayer.dll, BloonsTD6.exe new; version.dll (MelonLoader) still there). The project targets 57.4 (BTD6_VERSION). Since

@@ -360,7 +360,7 @@ impl Audio {
                 let clip=self.load_effect(&s.name);self.clips.insert(s.name.clone(),clip);
             }
             let Some(clip)=self.clips.get(&s.name).and_then(|c|c.as_ref()) else{continue};
-            play_sound(&clip.sound, PlaySoundParams { looped: false, volume: self.sfx_volume });
+            play_sound(&clip.sound, PlaySoundParams { looped: false, volume: self.sfx_volume * gain() });
             let end = now + clip.secs.max(0.05);
             let slot=self.playing.get_mut(&key).unwrap();
             slot.0.push(end);
@@ -426,7 +426,7 @@ impl Audio {
         self.requested_track=Some(next);
         if self.music.as_ref().is_some_and(|(i,_,_)|*i==next) && self.skip==0{
             let (_,c,end)=self.music.as_mut().unwrap();
-            stop_sound(&c.sound);play_sound(&c.sound,PlaySoundParams{looped:false,volume:self.music_volume});
+            stop_sound(&c.sound);play_sound(&c.sound,PlaySoundParams{looped:false,volume:self.music_volume * gain()});
             *end=now+c.secs.max(1.0);self.requested_track=None;self.prepared_music=None;return;
         }
         let name=self.playlist[next].0.clone();
@@ -436,7 +436,7 @@ impl Audio {
         let c=self.install(prepared);
         self.skip=0;self.requested_track=None;
         if let Some((_,old,_))=self.music.take(){stop_sound(&old.sound);}
-        play_sound(&c.sound,PlaySoundParams{looped:false,volume:self.music_volume});
+        play_sound(&c.sound,PlaySoundParams{looped:false,volume:self.music_volume * gain()});
         let end=now+c.secs.max(1.0);self.music=Some((next,c,end));
     }
 
@@ -525,9 +525,16 @@ impl Audio {
     pub fn set_music_volume(&mut self, v: f32) {
         self.music_volume = v;
         if let Some((_, c, _)) = &self.music {
-            set_sound_volume(&c.sound, v);
+            set_sound_volume(&c.sound, v * gain());
         }
     }
+}
+
+/// Output gain: 0 for screenshot and test runs (RRBTD6_AUTOTEST, or RRBTD6_MUTE), which play
+/// everything as usual but silently; 1 otherwise.
+fn gain() -> f32 {
+    static MUTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *MUTED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_some() || std::env::var_os("RRBTD6_MUTE").is_some()) { 0.0 } else { 1.0 }
 }
 
 /// Where the player is, for `Audio::set_place`.

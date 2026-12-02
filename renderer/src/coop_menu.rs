@@ -4,13 +4,21 @@ use macroquad::prelude::*;
 pub(super) const BASE:&str="Canvas/CoopLobbyScreen";
 const PANEL:&str="Canvas/CoopLobbyScreen/BgPanel";
 const SETTINGS:&str="Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI";
-/// The game type banner (Standard / Custom): a dropdown like the rows', DROPS index 4.
+/// The game type banner under the map's name: not a list here (the game's isn't with one valid
+/// type); it says whether the match has Custom rules or mods (`match_label`).
 const GAME_TYPE:&str="Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg";
-const DROPS:[&str;5]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown","CoopGameTypeDropdown"];
+/// The Mods button (the boss button's place; no bosses here): the Custom rules editor, with the
+/// match's mods at its bottom.
+const MODS_BUTTON:&str="Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton";
+const DROPS:[&str;4]=["DiffDropdown","GameModeDropdown","PowersDropdown","KnowledgeDropdown"];
 /// Each row's label (DROPS order).
 const LABELS:[&str;4]=["DiffLbl","GameModeLbl","PowersLbl","KnowledgeLbl"];
-/// The game type list: Standard (the difficulty and mode) or Custom (the host's own rules).
-const GAME_TYPES:[&str;2]=["Standard","Custom Rules"];
+/// The game type banner's text: Standard or Custom Rules (the host set rules in the editor), and
+/// the match's mods when it has any.
+fn match_label(custom:bool,mods:usize)->String{
+    let kind=if custom{"Custom Rules"}else{"Standard"};
+    match mods{0=>kind.to_owned(),1=>format!("{kind} + 1 Mod"),n=>format!("{kind} + {n} Mods")}
+}
 /// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
 const KNOWLEDGE:[&str;2]=["All Knowledge","No Knowledge"];
 /// The Powers dropdown (not in BTD6; DEVIATIONS.md): rrbtd6_coop::POWERS_* order.
@@ -45,19 +53,20 @@ pub(crate) fn mode_name(difficulty:u8,mode:u8)->Option<String>{
 /// game/coop_areas.json's name for the lobby's division.
 pub(crate) fn division_name(division:u8)->Option<&'static str>{DIVISIONS.get(division as usize).copied()}
 pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,powers:usize,knowledge:usize,
-    /// Game type Custom: the rules (None: Standard).
+    /// The host's Custom rules (None: Standard; the editor's defaults are Standard).
     pub(super) challenge:Option<rrbtd6_coop::Challenge>,
-    /// The Custom rules to show: Some(view only) (frontend opens the editor).
+    /// The match's mods (IDs): the room's, or the host's just picked while the room takes them.
+    pub(super) mods:Vec<String>,
+    /// Mods pressed: the rules editor to show, Some(view only) (frontend opens it).
     pub(super) edit_request:Option<bool>,
-    /// The host pressed Mods (frontend opens the mod picker).
-    pub(super) mods_request:bool,open:Option<usize>,closed:[bool;4],division:usize,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
+    open:Option<usize>,closed:[bool;4],division:usize,editable:bool,pub(super) changed:bool,net_revision:u64,network_room:Option<rrbtd6_coop::Room>,
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
     /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
-    template_h:[Option<f32>;5]}
+    template_h:[Option<f32>;4]}
 /// The dropdown's node (DROPS index).
-fn drop_path(which:usize)->String{if which==4{format!("{GAME_TYPE}/{}",DROPS[4])}else{format!("{SETTINGS}/{}",DROPS[which])}}
+fn drop_path(which:usize)->String{format!("{SETTINGS}/{}",DROPS[which])}
 /// Autotest only: an env hook's value.
 fn autotest_env(name:&str)->Option<String>{std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var(name).ok())}
 /// RRBTD6_COOP_PREVIEW=1 (autotest): the lobby as a host sees it, with a lobby code and rewards,
@@ -85,11 +94,13 @@ impl Lobby{
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
         Self::layout(node);
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,edit_request:None,mods_request:false,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;5]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
-        // Autotest: RRBTD6_COOP_CUSTOM=1 starts on Custom; RRBTD6_CHALLENGE_EDITOR=1 also opens
-        // the rules editor (screenshots).
-        if autotest_env("RRBTD6_COOP_CUSTOM").is_some()||autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.challenge=Some(rrbtd6_coop::Challenge::default());}
+        // Autotest: RRBTD6_COOP_CUSTOM=1 starts with Custom rules (100 starting cash);
+        // RRBTD6_COOP_MODS=id,id with those mods; RRBTD6_CHALLENGE_EDITOR=1 opens the rules editor
+        // (screenshots).
+        if autotest_env("RRBTD6_COOP_CUSTOM").is_some(){lobby.challenge=Some(rrbtd6_coop::Challenge{cash:100,..Default::default()});}
+        if let Some(ids)=autotest_env("RRBTD6_COOP_MODS"){lobby.mods=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}
         if autotest_env("RRBTD6_CHALLENGE_EDITOR").is_some(){lobby.edit_request=Some(false);}
         lobby.refresh(node);lobby
     }
@@ -141,27 +152,23 @@ impl Lobby{
         if which==0{DIFFICULTIES.iter().map(|s|s.to_string()).collect()}
         else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
         else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
-        else if which==4{GAME_TYPES.iter().map(|s|s.to_string()).collect()}
         // (A Custom match takes no mod game mode: those are Standard's.)
         else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned().filter(|_|self.challenge.is_none())).collect()}
     }
     fn refresh(&mut self,node:&mut Node){
-        // The game type: Standard, or Custom (the host's Challenge Editor rules, shown to all by
-        // the Rules button).
+        // The game type banner: Standard or Custom Rules, and the mods (its list isn't
+        // interactable: no other game types here, as UpdateButtonStates with one valid type).
         let custom=self.challenge.is_some();
-        node.set_text(&format!("{GAME_TYPE}/Text"),if custom{"Custom Rules"}else{"Standard"});
-        node.set_interactable(&format!("{GAME_TYPE}/{}",DROPS[4]),self.editable);
-        node.set_active(&format!("{GAME_TYPE}/{}/Arrow",DROPS[4]),self.editable);
-        // The Rules button: the host edits the rules, everyone else reads them.
-        node.set_active(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules"),custom);
-        node.set_text(&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules/RulesButton/Text"),if self.editable{"Edit Rules"}else{"Rules"});
-        // The host's Mods button (the boss button's place; no bosses here): the room's mods,
-        // off until picked, changeable until the match starts.
-        let mods=format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton");
-        node.set_active(&mods,self.editable);
-        node.set_text(&format!("{mods}/Text"),"Mods");
+        node.set_text(&format!("{GAME_TYPE}/Text"),&match_label(custom,self.mods.len()));
+        node.set_interactable(&format!("{GAME_TYPE}/CoopGameTypeDropdown"),false);
+        node.set_active(&format!("{GAME_TYPE}/CoopGameTypeDropdown/Arrow"),false);
+        node.set_active(&format!("{GAME_TYPE}/CoopGameTypeDropdown/Template"),false);
+        // The Mods button: the host's Custom rules and mods (the editor); everyone else reads
+        // them. Changeable until the match starts.
+        node.set_active(MODS_BUTTON,true);
+        node.set_text(&format!("{MODS_BUTTON}/Text"),"Mods");
         // (58.0 has no GameEditorBtn; ModsIconSmall is its Mod Manager icon.)
-        node.set_sprite(&format!("{mods}/Image"),Some("MenuChrome/ModsIconSmall"));
+        node.set_sprite(&format!("{MODS_BUTTON}/Image"),Some("MenuChrome/ModsIconSmall"));
         // CHIMPS never has Powers: no Powers row there.
         let chimps=self.chimps();
         node.set_active(&format!("{SETTINGS}/PowersLbl"),!chimps);
@@ -169,8 +176,8 @@ impl Lobby{
         if chimps&&self.open==Some(2){self.open=None;}
         for which in 0..DROPS.len(){
             let path=drop_path(which);let choices=self.choices(which);
-            let selected=[self.difficulty,self.mode,self.powers,self.knowledge,custom as usize][which];
-            if which<4{node.set_text(&format!("{path}/Text"),&choices[selected]);}
+            let selected=[self.difficulty,self.mode,self.powers,self.knowledge][which];
+            node.set_text(&format!("{path}/Text"),&choices[selected]);
             let content=format!("{path}/Template/Viewport/Content");
             let template=node.find(&content).and_then(|n|n.children.first()).cloned();
             if let (Some(template),Some(group))=(template,node.find_mut(&content)){
@@ -192,19 +199,18 @@ impl Lobby{
         }
         // Unity puts an open TMP dropdown on an override-sorting canvas. Within this
         // absolute-positioned panel, drawing that dropdown last preserves the same overlap.
-        if let Some(which)=self.open.filter(|&w|w<4) {
+        if let Some(which)=self.open {
             if let Some(panel)=node.find_mut(SETTINGS){
                 if let Some(i)=panel.children.iter().position(|n|n.name==DROPS[which]){
                     let dropdown=panel.children.remove(i);panel.children.push(dropdown);
                 }
             }
         }
-        // The game type banner sits under the map's name (drawn after it), except while its list
-        // is open: then over everything.
+        // The game type banner sits under the map's name (drawn after it).
         if let Some(panel)=node.find_mut(PANEL){
             if let Some(i)=panel.children.iter().position(|n|n.name=="CoopGameTypeBg"){
                 let banner=panel.children.remove(i);
-                let at=if self.open==Some(4){panel.children.len()}else{panel.children.iter().position(|n|n.name=="MapGroup").unwrap_or(panel.children.len())};
+                let at=panel.children.iter().position(|n|n.name=="MapGroup").unwrap_or(panel.children.len());
                 panel.children.insert(at,banner);
             }
         }
@@ -237,13 +243,20 @@ impl Lobby{
     /// CHIMPS picked (Hard's last built-in mode).
     fn chimps(&self)->bool{self.difficulty==2&&self.mode==MODES[2].len()-1}
     pub fn take_changed(&mut self)->bool{std::mem::take(&mut self.changed)}
+    /// The host's Done in the rules editor: the editor's defaults are Standard, anything else
+    /// Custom (a mod's game mode is Standard's: Custom rules go back to the plain mode).
+    pub(super) fn set_rules(&mut self,rules:rrbtd6_coop::Challenge,mods:Vec<String>){
+        self.challenge=(rules!=rrbtd6_coop::Challenge::default()).then_some(rules);
+        if self.challenge.is_some()&&self.mode>=MODES[self.difficulty].len(){self.mode=0;}
+        self.mods=mods;self.changed=true;
+    }
     pub(super) fn difficulty_name(&self)->String{DIFFICULTIES[self.difficulty].to_owned()}
     pub(super) fn mode_label(&self)->String{self.choices(1).get(self.mode).cloned().unwrap_or_default()}
     pub fn bind_session(&mut self,node:&mut Node,session:&super::coop_session::Session){
         if self.net_revision!=session.revision{
             self.net_revision=session.revision;self.editable=!session.active()||session.host;
             self.network_room=session.room.clone();if !self.editable{self.open=None;}
-            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();}
+            if let Some(room)=&self.network_room{self.custom_modes=rrbtd6_coop::mods::mode_ids(&room.mods);self.difficulty=room.settings.difficulty as usize;self.mode=room.settings.custom_mode.as_ref().and_then(|id|self.custom_modes.iter().position(|m|m==id)).map_or(room.settings.mode as usize,|i|MODES[self.difficulty].len()+i);self.division=room.settings.division as usize;self.closed=room.settings.closed;self.powers=(room.settings.powers as usize).min(POWERS.len()-1);self.knowledge=(room.settings.knowledge as usize).min(KNOWLEDGE.len()-1);self.challenge=room.settings.challenge.clone();self.mods=room.mods.iter().map(|m|m.id.clone()).collect();}
             self.refresh(node);
         }
         let waiting=session.active()&&session.room.is_none();let failed=session.error;
@@ -315,21 +328,13 @@ impl Lobby{
                 // (Picking CHIMPS turns Monkey Knowledge off, as the mode has it; the host may
                 // turn it back on.)
                 1=>{self.mode=i;if self.chimps(){self.knowledge=rrbtd6_coop::KNOWLEDGE_OFF as usize;}},
-                2=>self.powers=i,3=>self.knowledge=i,
-                // Game type: Standard, or Custom (opens the rules editor; a mod's mode is
-                // Standard's).
-                _=>if i==0{self.challenge=None;}else{
-                    if self.mode>=MODES[self.difficulty].len(){self.mode=0;}
-                    if self.challenge.is_none(){self.challenge=Some(rrbtd6_coop::Challenge::default());}
-                    self.edit_request=Some(false);
-                }}self.changed=true;}
+                2=>self.powers=i,_=>self.knowledge=i,
+                }self.changed=true;}
             self.open=None;self.refresh(node);return;
         }
-        if self.challenge.is_some()&&hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/ChallengeRules")){self.edit_request=Some(!self.editable);return;}
+        // Mods: the host edits the rules and mods, everyone else reads them.
+        if hit(node,MODS_BUTTON){self.edit_request=Some(!self.editable);return;}
         if !self.editable{return;}
-        if hit(node,&format!("{BASE}/BgPanel/TopRightButtonGroup/BossSelectButton")){self.mods_request=true;return;}
-        // The game type banner opens its list (Standard / Custom Rules).
-        if hit(node,GAME_TYPE){self.open=Some(4);self.refresh(node);return;}
         for i in 0..4{if (i!=2||!self.chimps())&&hit(node,&drop_path(i)){self.open=Some(i);self.refresh(node);return;}}
         for (name,delta) in [("LeftBtn",DIVISIONS.len()-1),("RightBtn",1)]{
             if hit(node,&format!("{BASE}/BgPanel/MapGroup/CoopDivision/{name}")){self.division=(self.division+delta)%DIVISIONS.len();self.changed=true;self.refresh(node);return;}
@@ -374,6 +379,22 @@ mod tests{
         let _lobby=Lobby::new(&mut node);
         // Mods are chosen before the room opens (Create Match (Mods)), not in the lobby.
         assert!(node.find(&format!("{BASE}/BgPanel/RoomMods")).is_none());
+    }
+    #[test]
+    fn rules_from_the_editor_set_the_match_type_and_label(){
+        let mut node=Node::from_json(&json!({"name":"Scene","active":true}));
+        let mut lobby=Lobby::new(&mut node);
+        lobby.custom_modes=vec!["my_mode".into()];lobby.mode=MODES[1].len();
+        // The editor's defaults: Standard, the mod's mode kept.
+        lobby.set_rules(rrbtd6_coop::Challenge::default(),vec!["a".into()]);
+        assert!(lobby.challenge.is_none());assert_eq!(lobby.mode,MODES[1].len());
+        assert_eq!(lobby.settings("Logs".into()).custom_mode.as_deref(),Some("my_mode"));
+        assert_eq!(match_label(false,lobby.mods.len()),"Standard + 1 Mod");
+        // Custom rules: no mod mode.
+        lobby.set_rules(rrbtd6_coop::Challenge{lives:5,..Default::default()},vec!["a".into(),"b".into()]);
+        assert!(lobby.challenge.is_some());assert_eq!(lobby.mode,0);
+        assert_eq!(match_label(true,lobby.mods.len()),"Custom Rules + 2 Mods");
+        assert_eq!(match_label(true,0),"Custom Rules");
     }
     #[test]
     fn dropdown_release_changes_difficulty_and_discards_incompatible_mode(){

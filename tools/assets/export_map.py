@@ -28,6 +28,164 @@ def qrot(q, v):
     return (vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx))
 
 
+def bezier_world(ctrl, n=60):
+    """BezierLineNodes.GetPoints in Unity world space, f32 (see game_bezier)."""
+    import numpy as np
+    f = np.float32
+    w = [np.array(p, dtype=f) for p in ctrl]
+    out = []
+    if not w:
+        return out
+    d = w[0]
+    den = f(n - 1)
+    for k in range(1, len(w) - 2, 3):
+        t1, t2, e = w[k], w[k + 1], w[k + 2]
+        for i in range(n):
+            t = f(f(i) / den)
+            u = f(f(1) - t)
+            tt, uu = f(t * t), f(u * u)
+            uuu, ttt = f(uu * u), f(tt * t)
+            out.append(((d * uuu + ((t1 * uu) * t) * f(3)) + ((t2 * u) * tt) * f(3)) + e * ttt)
+        d = e
+    return out
+
+
+def spline_fit_eval(x, y, times):
+    """SMath.CubicSpline.FitAndEval with NaN end slopes (natural ends), f32, in the game's
+    operation order (VERIFIED-DECOMP 58.0: Fit @0x181255a30, TriDiagonalMatrixF.Solve @0x18127d500,
+    EvalSpline @0x1812552e0, GetNextXIndex @0x181256100)."""
+    import numpy as np
+    f = np.float32
+    n = len(x)
+    A = [f(0)] * n
+    B = [f(0)] * n
+    C = [f(0)] * n
+    r = [f(0)] * n
+    dx1 = f(x[1] - x[0])
+    C[0] = f(f(1) / dx1)
+    B[0] = f(C[0] + C[0])
+    r[0] = f(f(f(y[1] - y[0]) * f(3)) / f(dx1 * dx1))
+    for i in range(1, n - 1):
+        dx2 = f(x[i + 1] - x[i])
+        dx1 = f(x[i] - x[i - 1])
+        A[i] = f(f(1) / dx1)
+        C[i] = f(f(1) / dx2)
+        sm = f(C[i] + A[i])
+        B[i] = f(sm + sm)
+        r[i] = f(f(f(f(y[i] - y[i - 1]) / f(dx1 * dx1)) + f(f(y[i + 1] - y[i]) / f(dx2 * dx2))) * f(3))
+    dx1 = f(x[n - 1] - x[n - 2])
+    A[n - 1] = f(f(1) / dx1)
+    B[n - 1] = f(A[n - 1] + A[n - 1])
+    r[n - 1] = f(f(f(y[n - 1] - y[n - 2]) / f(dx1 * dx1)) * f(3))
+    cp = [f(0)] * n
+    dp = [f(0)] * n
+    cp[0] = f(C[0] / B[0])
+    for i in range(1, n):
+        cp[i] = f(C[i] / f(B[i] - f(cp[i - 1] * A[i])))
+    dp[0] = f(r[0] / B[0])
+    for i in range(1, n):
+        dp[i] = f(f(r[i] - f(dp[i - 1] * A[i])) / f(B[i] - f(cp[i - 1] * A[i])))
+    k = [f(0)] * n
+    k[n - 1] = dp[n - 1]
+    for i in range(n - 2, -1, -1):
+        k[i] = f(dp[i] - f(cp[i] * k[i + 1]))
+    a = []
+    b = []
+    for i in range(1, n):
+        dx = f(x[i] - x[i - 1])
+        dy = f(y[i] - y[i - 1])
+        a.append(f(f(dx * k[i - 1]) - dy))
+        b.append(f(f(f(-k[i]) * dx) + dy))
+    out = []
+    last = 0
+    for tv in times:
+        while last < n - 2 and not (tv <= x[last + 1]):
+            last += 1
+        j = last
+        t = f(f(tv - x[j]) / f(x[j + 1] - x[j]))
+        u = f(f(1) - t)
+        v = f(f(f(f(f(t * b[j]) + f(u * a[j])) * u) * t) + f(u * y[j]))
+        out.append(f(v + f(y[j + 1] * t)))
+    return out
+
+
+def curved_world(pts, samples):
+    """CurvedLineNodes.GetPointInfo (VERIFIED-DECOMP 58.0 @0x181804550) over its PolyLineNodes
+    points (Unity world, f32): n = (int)(arc length (x, z) / 100 x samplesPer100Units) points of
+    CubicSpline.FitParametric (@0x1812556e0) on x and z; y interpolated along the arc between the
+    original points."""
+    import numpy as np
+    f = np.float32
+    if len(pts) <= 1:
+        return list(pts)
+    cum = [f(0)]
+    tot = f(0)
+    for i in range(1, len(pts)):
+        dx = f(pts[i][0] - pts[i - 1][0])
+        dz = f(pts[i][2] - pts[i - 1][2])
+        tot = f(tot + f(np.sqrt(f(f(dx * dx) + f(dz * dz)))))
+        cum.append(tot)
+    n = int(f(f(tot / f(100)) * f(samples)))
+    if n <= 0:
+        return []
+    xs_in = [f(q[0]) for q in pts]
+    zs_in = [f(q[2]) for q in pts]
+    # FitParametric: its own cumulative distances (the same sums), times 0, dt, 2 dt...
+    dists = [f(0)]
+    t2 = f(0)
+    for i in range(1, len(pts)):
+        ddx = f(xs_in[i] - xs_in[i - 1])
+        ddz = f(zs_in[i] - zs_in[i - 1])
+        t2 = f(t2 + f(np.sqrt(f(f(ddx * ddx) + f(ddz * ddz)))))
+        dists.append(t2)
+    dt = f(t2 / f(n - 1)) if n > 1 else f(0)
+    times = [f(0)]
+    for i in range(1, n):
+        times.append(f(dt + times[i - 1]))
+    xs = spline_fit_eval(dists, xs_in, times)
+    zs = spline_fit_eval(dists, zs_in, times)
+    out = []
+    ia, ib = 0, 1
+    step = f(tot / f(n - 1)) if n > 1 else f(0)
+    for i in range(n):
+        d = f(f(i) * step)
+        while cum[ib] < d and ib != len(cum) - 1:
+            ib += 1
+            ia += 1
+        t = f(f(d - cum[ia]) / f(cum[ib] - cum[ia]))
+        yv = f(f(f(f(1) - t) * f(pts[ia][1])) + f(f(pts[ib][1]) * t))
+        out.append(np.array([xs[i], yv, zs[i]], dtype=f))
+    return out
+
+
+def game_bezier(ctrl, n=60):
+    """BezierLineNodes.GetPoints: control points start, (t1, t2, end)*, each triple
+    Math.MakeBezierPoints(prevEnd, end, t1, t2, n) with t = i / (n - 1), both ends included (a
+    shared end twice), in f32 with the game's operation order, then Vector3.ToSimulationSpace
+    (tilt 60) in our Unity-ground (x, z') frame: z' = z + y / tan 60. n = 60: equal to the points
+    the recorder dumps from the game (Tutorial, to 6.5e-6)."""
+    import numpy as np
+    f = np.float32
+    tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
+    w = [np.array(p, dtype=f) for p in ctrl]
+    out = []
+    if not w:
+        return out
+    d = w[0]
+    den = f(n - 1)
+    for k in range(1, len(w) - 2, 3):
+        t1, t2, e = w[k], w[k + 1], w[k + 2]
+        for i in range(n):
+            t = f(f(i) / den)
+            u = f(f(1) - t)
+            tt, uu = f(t * t), f(u * u)
+            uuu, ttt = f(uu * u), f(tt * t)
+            q = ((d * uuu + ((t1 * uu) * t) * f(3)) + ((t2 * u) * tt) * f(3)) + e * ttt
+            out.append((float(q[0]), float(f(q[2] + f(q[1] / tan60)))))
+        d = e
+    return out
+
+
 def bezier(pts, n):
     out = []
     for k in range(n + 1):
@@ -73,6 +231,55 @@ def main():
             tr_id = tr["m_Father"]["m_PathID"]
         return p
 
+    # The node-list MonoBehaviours, by their MonoScript's path id (the same in every map bundle).
+    BEZIER, POLY, CURVED = 3379854572401624756, -7984048801271634057, 4273315148634419817
+
+    def node_kind(go):
+        for c in go["m_Component"]:
+            co = objs.get(c["component"]["m_PathID"])
+            if co is not None and co.type.name == "MonoBehaviour":
+                mt = tt(co.path_id)
+                sid = mt["m_Script"]["m_PathID"]
+                if sid in (BEZIER, POLY, CURVED):
+                    return sid, mt
+        return None, None
+
+    def sim_point(tr_id):
+        import numpy as np
+        f = np.float32
+        tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
+        p = world(tr_id)
+        return (float(f(p[0])), float(f(f(p[2]) + f(f(p[1]) / tan60))))
+
+    def node_world(go):
+        """IPointSource.GetPointInfo of a GameObject, Unity world (f32): BezierLineNodes over its
+        children's positions (VERIFIED-DECOMP 58.0 @0x181803cc0, 60 steps); PolyLineNodes
+        (@0x181811470): each child's own point source, else its position; CurvedLineNodes: the
+        PolyLineNodes points through the cubic spline (curved_world)."""
+        import numpy as np
+        tr = tt(comp(go, "Transform"))
+        kind, mt = node_kind(go)
+        kids = [k["m_PathID"] for k in tr["m_Children"]]
+        if kind == BEZIER:
+            return bezier_world([world(k) for k in kids])
+        out = []
+        for k in kids:
+            g = tt(tt(k)["m_GameObject"]["m_PathID"])
+            if node_kind(g)[0] is not None:
+                out.extend(node_world(g))
+            else:
+                out.append(np.array(world(k), dtype=np.float32))
+        if kind == CURVED:
+            return curved_world(out, int(mt.get("samplesPer100Units", 0)))
+        return out
+
+    def node_points(go):
+        """Path.get_Def: Vector3.ToSimulationSpace(p, true, 60) of each point, in our (x, z') frame."""
+        import numpy as np
+        f = np.float32
+        tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
+        return [(float(f(q[0])), float(f(f(q[2]) + f(f(q[1]) / tan60)))) for q in node_world(go)]
+
     path_pts, areas, terrain = [], [], None
     raw_path = []  # ordered child entries, for the engine's exact PathModel build
     # One entry per entrySplitter (a map's separate tracks), with its GameObject's active flag.
@@ -85,6 +292,7 @@ def main():
             go = tt(t["m_GameObject"]["m_PathID"])
             root = tt(comp(go, "Transform"))
             path_pts = []
+            exact = None if os.environ.get("RRBTD6_OLD_PATHS") else node_points(go)
             for ch in root["m_Children"]:
                 cid = ch["m_PathID"]
                 c = tt(cid)
@@ -105,15 +313,28 @@ def main():
                 })
                 if c["m_Children"]:
                     ctrl = [world(k["m_PathID"]) for k in c["m_Children"]]
-                    seg = bezier([(p[0], p[2]) for p in ctrl], 16)
-                    path_pts.extend(seg if not path_pts else seg[1:] if path_pts[-1] == seg[0] else seg)
+                    # (Every point, a shared end twice, as PolyLineNodes.GetPointInfo lists them;
+                    # RRBTD6_OLD_PATHS: the old 16-step sampling.)
+                    if os.environ.get("RRBTD6_OLD_PATHS"):
+                        seg = bezier([(p[0], p[2]) for p in ctrl], 16)
+                        path_pts.extend(seg if not path_pts else seg[1:] if path_pts[-1] == seg[0] else seg)
+                    else:
+                        path_pts.extend(game_bezier(ctrl))
                 else:
                     p = world(cid)
-                    path_pts.append((p[0], p[2]))
+                    if os.environ.get("RRBTD6_OLD_PATHS"):
+                        path_pts.append((p[0], p[2]))
+                    else:
+                        import numpy as np
+                        f = np.float32
+                        tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
+                        path_pts.append((float(f(p[0])), float(f(f(p[2]) + f(f(p[1]) / tan60)))))
                     g  # node name unused
             # Path component: its splitters (Splitter.paths lists, resolved below). The exit
             # splitter's paths are where bloons go on (Splitter.Rout, round-robin); a path with no
             # entry splitter is a spawn path.
+            if exact is not None:
+                path_pts = exact
             paths.append({"name": go["m_Name"], "active": bool(go.get("m_IsActive", 1)) and bool(t.get("isActive", 1)),
                           "points": path_pts, "id": o.path_id,
                           "entry_splitter": t["entrySplitter"]["m_PathID"], "exit_splitter": t["exitSplitter"]["m_PathID"]})

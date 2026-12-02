@@ -146,9 +146,8 @@ class FormatTests(unittest.TestCase):
     def test_check_names_what_cannot_be_reproduced(self):
         self.assertEqual(om.check(package([{"op": "Set", "path": "cost", "value": 5}, {"op": 3, "path": "range", "value": 1}])), [])
         why = om.check(package([{"op": "Add", "path": "behaviors", "value": {}}],
-                               modifiers=[{"name": "Faster", "rules": [rule("Retype", "behaviors", {})]}]))
-        self.assertTrue(any("isn't a seed or a recorded type" in w for w in why))
-        self.assertTrue(any("structural modifier rules (Retype)" in w for w in why))
+                               modifiers=[{"name": "Faster", "rules": [rule("Retype", "behaviors", {}, replaces=["X"])]}]))
+        self.assertEqual(why, ["an Add of a value that isn't a seed or a recorded type isn't supported yet"])
         # A rule with no operation is skipped by the game too; a value rule imports.
         self.assertEqual(om.check(package([], modifiers=[{"rules": [{"enabled": True}, rule("Mul", "range", 2)]}])), [])
         self.assertTrue(om.check(package([{"op": "Set", "path": "cost", "value": 5}], guid="")))
@@ -844,15 +843,32 @@ class RemoveTests(unittest.TestCase):
         pkg["patches"] = seg_patch(g(11), [{"op": "Set", "path": "isActive", "value": False, "segments": attack}])["patches"]
         _, failed, _ = self.run_pkgs([pkg])
         self.assertTrue(failed and "doesn't resolve" in failed[0])
-        # Not ported: replaced types, seed matches, structural Add / Retype rules.
-        for r, why in ((rrule(attack, replaces=["FilterInvisibleModel"]), "replace types"),
-                       (dict(rrule(attack), patch={"operations": [dict(rrule(attack)["patch"]["operations"][0], value={"seed": "homing", "version": 1})]}),
-                        "seed"), (rule("Add", "behaviors", {"seed": "dot", "version": 1}), "seed 'dot' isn't ported"),
-                       (rule("Retype", "emission", {}), "(Retype)")):
-            self.assertTrue(any(why in w for w in om.check({"modifiers": [{"rules": [r]}]})), why)
+        # Not ported: Remove rules that replace types.
+        self.assertTrue(any("replace types" in w for w in om.check(
+            {"modifiers": [{"rules": [rrule(attack, replaces=["FilterInvisibleModel"])]}]})))
+
+    def test_structural_remove_of_a_seeds_nodes(self):
+        """RemoveOn -> TryRemoveSeedMatches: a Remove rule whose value is a seed with a matcher
+        (Seeds.CanMatch) removes every node of the slot the matcher accepts (homing: exactly a
+        TrackTargetModel) on every matched entity; a seed with no matcher takes the plain path."""
+        def srule(value):
+            r = rule("Remove", "behaviors", value, filters={"ids": ["DartMonkey"], "minTiers": [0, 0, 0]})
+            r["patch"]["operations"][0]["segments"] = steps(("behaviors", 21), ("weapons", 31), ("projectile", 41))
+            return {"manifest": {"id": "nohome"}, "modifiers": [{"name": "n", "rules": [r]}]}
+        pkg = srule({"seed": "homing", "version": 1})
+        self.assertEqual(om.check(pkg), [])
+        m, failed, undo = self.run_pkgs([pkg])
+        self.assertEqual(failed, [])
+        self.assertEqual([self.items(m, i, "behaviors") for i in (41, 42)], [[81], [83]])
+        om.restore(undo)
+        self.assertEqual(m.objs, rm_world().objs)
+        for value in ({"seed": "emission.single", "version": 1}, {"seed": "homing", "version": 2}):
+            m, failed, _ = self.run_pkgs([srule(value)])
+            self.assertEqual((failed, [self.items(m, i, "behaviors") for i in (41, 42)]), ([], [[81, 82], [83, 84]]))
 
 
 PB = MD + "Towers.Projectiles.Behaviors."
+EMD = MD + "Towers.Behaviors.Emissions."
 LIST_MODEL = "System.Collections.Generic.List`1<Assets.Scripts.Models.Model>"
 
 
@@ -866,10 +882,14 @@ ADD_TYPES = [
                {"name": "childDependants", "type": LIST_MODEL}, {"name": "_name", "type": "string"}]},
     {"name": MD + "GameModel", "extends": MD + "Model", "props": [{"name": "towers", "type": MD + "Towers.TowerModel[]"}]},
     {"name": MD + "Towers.TowerModel", "extends": MD + "Model",
-     "props": [{"name": "baseId", "type": "string"}, {"name": "tiers", "type": "int[]"}, {"name": "behaviors", "type": MD + "Model[]"}]},
-    {"name": MD + "Towers.Behaviors.Attack.AttackModel", "extends": MD + "Model", "props": [{"name": "weapons", "type": MD + "Model[]"}]},
+     "props": [{"name": "baseId", "type": "string"}, {"name": "tiers", "type": "int[]"}, {"name": "behaviors", "type": MD + "Model[]"},
+               {"name": "mods", "type": MD + "Towers.Mods.ApplyModModel[]"}]},
+    {"name": MD + "Towers.Mods.ApplyModModel", "extends": MD + "Model", "props": _props("mod", "target", typ="string")},
+    {"name": MD + "Towers.Behaviors.Attack.AttackModel", "extends": MD + "Model",
+     "props": [{"name": "weapons", "type": MD + "Model[]"}, {"name": "behaviors", "type": MD + "Model[]"}]},
     {"name": MD + "Towers.Weapons.WeaponModel", "extends": MD + "Model",
-     "props": [{"name": "projectile", "type": MD + "Towers.Projectiles.ProjectileModel"}]},
+     "props": [{"name": "projectile", "type": MD + "Towers.Projectiles.ProjectileModel"},
+               {"name": "emission", "type": EMD + "EmissionModel"}]},
     {"name": MD + "Towers.Projectiles.ProjectileModel", "extends": MD + "Model",
      "props": [{"name": "behaviors", "type": MD + "Model[]"}, {"name": "pierce", "type": "float"}]},
     {"name": MD + "Towers.Projectiles.ProjectileBehaviorModel", "extends": MD + "Model", "flags": 0x80,
@@ -898,9 +918,49 @@ ADD_TYPES = [
      "props": _props("speed") + [{"name": "kids", "type": MD + "Model[]"}]},
     {"name": PB + "UnreadWidgetModel", "extends": MD + "Towers.Projectiles.ProjectileBehaviorModel", "props": _props("speed")},
     {"name": MD + "Bloons.Behaviors.GrowModel", "extends": MD + "Model", "props": []},
+    {"name": PB + "RetargetOnContactModel", "extends": MD + "Towers.Projectiles.ProjectileBehaviorModel",
+     "props": _props("distance", "minDistance") + _props("maxBounces", typ="int") + _props("delay")
+     + _props("delayFrames", typ="int") + _props("targetType", typ=MD + "Towers.TargetType")
+     + _props("expireIfNoTargetFound", typ="bool")},
+    {"name": MD + "Bloons.BloonBehaviorModel", "extends": MD + "Model", "flags": 0x80, "props": []},
+    {"name": MD + "Bloons.Behaviors.DamageOverTimeModel", "extends": MD + "Bloons.BloonBehaviorModel",
+     "props": _props("tower", typ="ObjectId") + _props("damage") + _props("payloadCount", typ="int")
+     + _props("immuneBloonProperties", "immuneBloonPropertiesOriginal", typ="BloonProperties") + _props("interval")
+     + _props("intervalFrames", typ="int") + _props("displayPath", typ="PrefabReference") + _props("displayLifetime")
+     + _props("triggerImmediate", "rotateEffectWithBloon", typ="bool") + _props("initialDelay")
+     + _props("initialDelayFrames", typ="int")
+     + _props("damageOnDestroy", "overrideDistributionBlocker", "distributeToChildren", typ="bool")
+     + _props("damageModifierModels", typ=MD + "Towers.Projectiles.DamageModifierModel[]") + _props("isFireBased", typ="bool")},
+    {"name": PB + "AddBehaviorToBloonModel", "extends": MD + "Towers.Projectiles.ProjectileBehaviorWithOverlayModel",
+     "props": _props("mutationId", typ="string") + _props("layers", typ="int") + _props("lifespan")
+     + _props("lifespanFrames", typ="int") + _props("filter", typ="x") + _props("filters", typ="x[]")
+     + _props("behaviors", typ=MD + "Bloons.BloonBehaviorModel[]")
+     + _props("isUnique", "lastAppliesFirst", "collideThisFrame", "cascadeMutators", typ="bool")
+     + _props("glueLevel", typ="int") + _props("applyOnlyIfDamaged", typ="bool") + _props("stackCount", typ="int")
+     + _props("dontCopy", typ="bool") + _props("parentDamageModel", typ=PB + "DamageModel") + _props("chance")
+     + _props("dontRemoveOnBloonDegrade", typ="bool") + _props("mutators", typ="x")},
+    {"name": EMD + "EmissionBehaviorModel", "extends": MD + "Model", "flags": 0x80, "props": []},
+    {"name": EMD + "EmissionModel", "extends": MD + "Model", "flags": 0x80,
+     "props": _props("behaviors", typ=EMD + "EmissionBehaviorModel[]")},
+    {"name": EMD + "SingleEmissionModel", "extends": EMD + "EmissionModel", "props": []},
+    {"name": EMD + "ArcEmissionModel", "extends": EMD + "EmissionModel",
+     "props": _props("angle", "offsetStart", "offset") + _props("useProjectileRotation", "useAirUnitRotation", typ="bool")
+     + _props("SliceSize") + _props("Count", typ="int")},
+    {"name": MD + "Towers.Behaviors.Attack.Behaviors.RotateToTargetModel", "extends": MD + "Model",
+     "props": _props("onlyRotateDuringThrow", "useThrowMarkerHeight", "rotateOnlyOnThrow", typ="bool")
+     + _props("additionalRotation", typ="int")
+     + _props("rotateTower", "useMainAttackRotation", "ignoreMainAttackIfPaused", typ="bool")},
+    {"name": MD + "GenericBehaviors.DisplayModel", "extends": MD + "Model",
+     "props": _props("display", typ="PrefabReference") + _props("layer", typ="int") + _props("positionOffset", typ="Vector3")
+     + _props("scale") + _props("ignoreRotation", typ="bool") + _props("animationChanges", typ="List`1<AnimationChange>")
+     + _props("delayedReveal") + _props("category", typ="DisplayCategory")
+     + _props("isAnimationPaused", "lockDisplayDelayModification", typ="bool")},
 ]
 ADD_READS = (frozenset({"AttackModel", "WeaponModel", "ProjectileModel", "TrackTargetModel", "DamageModifierForTagModel",
-                        "DamageModel", "GrowBlockModel", "FreezeModel", "WidgetModel", "GrowModel"}), (), (), ())
+                        "DamageModel", "GrowBlockModel", "FreezeModel", "WidgetModel", "GrowModel", "RetargetOnContactModel",
+                        "DamageOverTimeModel", "AddBehaviorToBloonModel", "ArcEmissionModel", "RotateToTargetModel", "SingleEmissionModel",
+                        "DisplayModel"}),
+             (), (), ())
 
 
 def add_world(shared=False):
@@ -921,9 +981,11 @@ def add_world(shared=False):
         return {"$ref": k}
     for t, tiers, a, w, p, link in ((11, [0, 0, 0], 21, 31, 41, None), (12, [1, 0, 0], 22, 32, 42, 11)):
         up = (lambda i: i - 1) if link else (lambda i: None)
-        node(t, "TowerModel", up(t), baseId="DartMonkey", tiers=arr(800 + t, tiers), behaviors=arr(700 + t, [a]))
-        node(a, "AttackModel", up(a), weapons=arr(500 + a, [w]))
-        node(w, "WeaponModel", up(w), projectile={"$ref": 41 if shared else p})
+        node(t, "TowerModel", up(t), baseId="DartMonkey", tiers=arr(800 + t, tiers), behaviors=arr(700 + t, [a]),
+             mods=arr(850 + t, [73] if t == 12 else []))
+        node(a, "AttackModel", up(a), weapons=arr(500 + a, [w]), behaviors=arr(600 + a, []))
+        node(w, "WeaponModel", up(w), projectile={"$ref": 41 if shared else p}, emission={"$ref": 66 if t == 11 else 67},
+             childDependants=arr(400 + w, [41 if shared else p, 66], "list") if t == 11 else None)
         node(p, "ProjectileModel", up(p), behaviors=arr(300 + p, [] if t == 11 else [52]), pierce=1.0,
              childDependants=None if t == 11 else arr(200 + p, [52], "list"))
     node(52, "DamageModifierForTagModel", collisionPass=0, tag="Moabs", tags={"$ref": 950}, damageMultiplier=1.0,
@@ -943,6 +1005,30 @@ def add_world(shared=False):
         "cascadeMutators": False, "growBlockModel": None, "applyAfterDamage": False, "lifespan": 1.0}}
     node(64, "WidgetModel", collisionPass=0, speed=3.0, kids=None)
     node(65, "UnreadWidgetModel", collisionPass=0, speed=3.0)
+    for e in (66, 67):
+        node(e, "ArcEmissionModel", behaviors=None, angle=90.0, offset=0.0, useProjectileRotation=False,
+             useAirUnitRotation=False, SliceSize=2)
+    node(68, "RetargetOnContactModel", collisionPass=0, distance=1.0, minDistance=0.0, maxBounces=1, delay=0.5,
+         targetType="First", delayFrames=True, expireIfNoTargetFound=False)
+    objs[69] = {"i": 69, "type": "AddBehaviorToBloonModel", "f": {
+        "runtimeTypeIndex": 11, "isTower": False, "childDependants": None, "_name": "", "collisionPass": 1, "?None@0": False,
+        "overlayType": "", "mutationId": "", "layers": 0, "lifespan": 0.0, "filter": None, "filters": None, "behaviors": None,
+        "isUnique": False, "lastAppliesFirst": False, "collideThisFrame": False, "cascadeMutators": False, "glueLevel": 0,
+        "applyOnlyIfDamaged": False, "stackCount": 0, "dontCopy": False, "parentDamageModel": None, "chance": 0.0,
+        "dontRemoveOnBloonDegrade": False}}
+    node(70, "DamageOverTimeModel", damage=0.0, payloadCount=0, immuneBloonProperties=0, immuneBloonPropertiesOriginal=0,
+         interval=0.0, displayPath="", displayLifetime=0.0, triggerImmediate=False, rotateEffectWithBloon=False,
+         initialDelay=0.0, damageOnDestroy=False, overrideDistributionBlocker=False, distributeToChildren=False,
+         damageModifierModels=None, isFireBased=False)
+    node(71, "RotateToTargetModel", onlyRotateDuringThrow=False, useThrowMarkerHeight=False, rotateOnlyOnThrow=False,
+         additionalRotation=0, rotateTower=False, useMainAttackRotation=False, ignoreMainAttackIfPaused=False)
+    node(72, "DisplayModel", display="", layer=0, **{"?None@2": 0.0, "?None@3": 1.0}, positionOffset=0.0, scale=1.0,
+         ignoreRotation=False, animationChanges=None, delayedReveal=0.0, category=16, isAnimationPaused=False,
+         lockDisplayDelayModification=False)
+    node(73, "ApplyModModel", _name="DartMonkeyUpgrades", mod="MonkeyEducation", target="")
+    node(74, "SingleEmissionModel", behaviors=None)
+    values[990] = {"_container": "array", "len": 0, "items": []}
+    objs[67]["f"]["behaviors"] = {"$ref": 990}
     names = {o["type"] for o in objs.values()}
     nodes = sorted(i for i in objs if objs[i]["type"] in names)
     return om.Model(objs, values, names, [g(i) for i in nodes], [g(links[i]) if i in links else "" for i in nodes])
@@ -1051,13 +1137,207 @@ class AddTests(unittest.TestCase):
         # A trail that misses leaves that entity alone; the slot is the op's path on the node.
         m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("homing"), segs=steps(("behaviors", 21), ("weapons", 99))))])
         self.assertEqual((failed, self.items(m, 41, "behaviors")), ([], []))
-        # Seeds the game has but the import doesn't port, rules with replaces, single-node slots.
-        self.assertIn("seed 'dot' isn't ported yet", om.check(self.rules(add_rule_of(seed("dot")))))
+        # Every seed of Seeds..cctor is ported; rules with replaces aren't.
+        self.assertEqual(sorted(om.SEEDS), sorted(om.SEED_IDS))
         self.assertTrue(om.check(self.rules(add_rule_of(seed("homing"), replaces=["TrackTargetModel"]))))
+        # A single-node slot (TryAddSingleNode) whose type the seed's node doesn't fit: a miss.
         r = add_rule_of(seed("homing"), segs=steps(("behaviors", 21), ("weapons", 31)))
         r["patch"]["operations"][0]["path"] = "projectile"
+        m, failed, _ = self.run_pkgs([self.rules(r)])
+        self.assertEqual((failed, m.objs[31]["f"]["projectile"]), ([], {"$ref": 41}))
+
+    def test_dot_is_given_to_the_bloon(self):
+        """dot: Seeds.DamageOverTime wraps its DamageOverTimeModel in an AddBehaviorToBloonModel
+        (GivenToBloon); OneGiven matches such a wrapper, so a second package's rule is held."""
+        m, failed, undo = self.run_pkgs([self.rules(add_rule_of(seed("dot"), tiers=False))])
+        self.assertEqual(failed, [])
+        ab = m.objs[self.items(m, 41, "behaviors")[0]]
+        f = ab["f"]
+        self.assertEqual((ab["type"], f["_name"], f["collisionPass"], f["?None@0"], f["overlayType"], f["mutationId"],
+                          f["layers"], f["lifespan"], f["isUnique"], f["collideThisFrame"], f["cascadeMutators"],
+                          f["applyOnlyIfDamaged"], f["filters"], f["runtimeTypeIndex"]),
+                         ("AddBehaviorToBloonModel", "AddBehaviorToBloonModel_MOD_hm_dot", -1, False, "Fire", "Dot:Burn",
+                          1, 4.0, True, True, True, True, None, 11))
+        beh = om._resolve(m, f["behaviors"])
+        self.assertEqual((beh["_container"], beh["len"]), ("array", 1))
+        dot = m.objs[beh["items"][0]]["f"]
+        self.assertEqual((dot["_name"], dot["damage"], dot["interval"], dot["displayPath"], dot["displayLifetime"],
+                          dot["distributeToChildren"], dot["isFireBased"], dot["childDependants"]),
+                         ("DamageOverTimeModel_MOD_hm_dot", 1.0, 1.0, om.EDITOR_DOT_DISPLAY, 4.0, True, True, None))
+        self.assertEqual(om._resolve(m, f["childDependants"])["items"], beh["items"])  # AddChild(behaviors)
+        m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("dot"), tiers=False)),
+                                      self.rules(add_rule_of(seed("dot"), tiers=False), mid="b")])
+        self.assertEqual((failed, len(self.items(m, 41, "behaviors"))), ([], 1))
+
+    def test_bounce_names_its_guessed_keys(self):
+        """The decoded RetargetOnContactModel names delay / targetType / delayFrames by a guess;
+        the loader's reads say which value each holds (TargetType's id and continueToNextPriority)."""
+        m, undo = add_world(), []
+        stored = {}
+        for o in m.objs.values():
+            stored.setdefault(o["type"], set()).update(o["f"])
+        stored["RetargetOnContactModel"] -= {"delay", "targetType", "delayFrames"}
+        failed = om.apply_packages([self.rules(add_rule_of(seed("bounce"), tiers=False))], m, undo=undo, chains=self.chains,
+                                   info=self.info, flags=self.flags, stored=stored)
+        self.assertEqual(failed, [])
+        f = m.objs[self.items(m, 41, "behaviors")[0]]["f"]
+        self.assertEqual((f["distance"], f["minDistance"], f["maxBounces"], f["delay"], f["targetType"], f["delayFrames"],
+                          f["expireIfNoTargetFound"]), (60.0, 0.0, 3, 0.0, "Close", False, True))
+
+    def test_emission_seed_replaces_the_single_node(self):
+        """emission.arc in WeaponModel.emission: TryAddSingleNode builds it (no current node: count 3,
+        angle 30) and replaces the member's node every time (no AlreadyAdded, no matcher); the new
+        node takes the old one's place in childDependants."""
+        r = add_rule_of(seed("emission.arc"), segs=steps(("behaviors", 21), ("weapons", 31)))
+        r["patch"]["operations"][0]["path"] = "emission"
+        m, failed, undo = self.run_pkgs([self.rules(r)])
+        self.assertEqual(failed, [])
+        a, b = m.objs[31]["f"]["emission"]["$ref"], m.objs[32]["f"]["emission"]["$ref"]
+        self.assertNotIn(a, (66, 67))
+        self.assertNotIn(b, (66, 67, a))
+        f = m.objs[a]["f"]
+        self.assertEqual((f["_name"], f["angle"], f["offset"], f["SliceSize"], f["useProjectileRotation"]),
+                         ("ArcEmissionModel_MOD_hm_emission.arc", 30.0, 0.0, 3, False))
+        self.assertEqual(om._resolve(m, f["behaviors"])["items"], [])  # OpenChildCollections
+        self.assertEqual(self.items(m, 31, "childDependants"), [41, a])  # swapped in place
+        self.assertEqual(self.items(m, 32, "childDependants"), [b])  # a null list opened
+        m2, failed, _ = self.run_pkgs([self.rules(r), self.rules(r, mid="b")])
+        self.assertEqual(failed, [])
+        self.assertEqual(m2.objs[m2.objs[31]["f"]["emission"]["$ref"]]["f"]["_name"], "ArcEmissionModel_MOD_b_emission.arc")
+        om.restore(undo)
+        self.assertEqual((m.objs, m.values), (add_world().objs, add_world().values))
+
+    def test_rotate_to_target_reads_its_values(self):
+        segs = steps(("behaviors", 21))
+        for values, tower in (({"tower": True}, True), ({}, False), ({"tower": None}, False)):
+            r = add_rule_of(dict(seed("rotateToTarget"), values=values), segs=segs, tiers=False)
+            m, failed, _ = self.run_pkgs([self.rules(r)])
+            self.assertEqual(failed, [])
+            f = m.objs[self.items(m, 21, "behaviors")[0]]["f"]
+            self.assertEqual((f["rotateTower"], f["onlyRotateDuringThrow"], f["additionalRotation"]), (tower, True, 0))
+        r = add_rule_of(dict(seed("rotateToTarget"), values={"tower": "yes"}), segs=segs, tiers=False)
         _, failed, _ = self.run_pkgs([self.rules(r)])
-        self.assertTrue(failed and "single-node slot" in failed[0])
+        self.assertTrue(failed and "isn't true / false" in failed[0])
+
+    def test_look_part_reads_its_values(self):
+        """look.part: Seeds.DisplayPart builds a DisplayModel from the seed's values (Value<T>,
+        Enum.TryParse<DisplayCategory>), defaults when a value is missing; no matcher (MatchIn holds
+        nothing), AlreadyAdded per rule."""
+        def run(values):
+            v = dict(seed("look.part"), values=values) if values is not None else {"seed": "look.part", "version": 1}
+            m, failed, _ = self.run_pkgs([self.rules(add_rule_of(v, segs=[], tiers=False))])
+            self.assertEqual(failed, [])
+            new = [x for x in self.items(m, 11, "behaviors") if x != 21]
+            self.assertEqual(len(new), 1)
+            f = m.objs[new[0]]["f"]
+            return (f["_name"], f["display"], f["layer"], f["category"], f["?None@2"], f["?None@3"], f["positionOffset"],
+                    f["scale"], f["animationChanges"])
+        self.assertEqual(run({"display": "abc", "layer": 2, "category": "Effect, Buff", "offset": [1, 2.5, 3, 9], "scale": 2}),
+                         ("DisplayModel_MOD_hm_look.part", "abc", 2, 96, 1.0, 2.5, 3.0, 2.0, None))
+        self.assertEqual(run(None)[1:], (None, -1, 4, 0.0, 0.0, 0.0, 1.0, None))
+        self.assertEqual(run({"category": "Nope", "offset": [1, 2], "layer": None})[2:4], (-1, 4))
+        self.assertEqual(run({"category": " 8 "})[3], 8)
+        _, failed, _ = self.run_pkgs([self.rules(add_rule_of(dict(seed("look.part"), values={"layer": "2"}), segs=[],
+                                                             tiers=False))])
+        self.assertTrue(failed and "isn't JSON int" in failed[0])
+
+    def test_knowledge_link(self):
+        """knowledge.link: Seeds.LinkToKnowledge builds an ApplyModModel naming the seed's knowledge
+        (none: nothing built, a miss); LinksKnowledge holds a tower that has that mod already. RustTD6
+        doesn't read ApplyModModel yet, so a link that would be added is refused."""
+        def link(values, tiers=True):
+            r = add_rule_of(dict(seed("knowledge.link"), values=values), segs=[], tiers=tiers)
+            r["patch"]["operations"][0]["path"] = "mods"
+            return self.rules(r)
+        m, failed, _ = self.run_pkgs([link({})])
+        self.assertEqual((failed, self.items(m, 11, "mods")), ([], []))
+        m, failed, _ = self.run_pkgs([link({"knowledge": "MonkeyEducation"}, tiers=False)])
+        self.assertTrue(failed and "ApplyModModel, which RustTD6's game data doesn't read" in failed[0])
+        # 12 has MonkeyEducation: held there (and only there).
+        m = add_world()
+        engine = om.RuleEngine(m, self.chains, self.info)
+        self.assertTrue(om.SEEDS["knowledge.link"][1](engine, m.objs[73], {"knowledge": "MonkeyEducation"}))
+        self.assertFalse(om.SEEDS["knowledge.link"][1](engine, m.objs[73], {"knowledge": "BigBloonSabotage"}))
+        saved = om._EXPORTED
+        om._EXPORTED = (ADD_READS[0] | {"ApplyModModel"},) + ADD_READS[1:]
+        try:
+            m, failed, _ = self.run_pkgs([link({"knowledge": "MonkeyEducation"})])
+        finally:
+            om._EXPORTED = saved
+        self.assertEqual((failed, self.items(m, 12, "mods")), ([], [73]))
+        f = m.objs[self.items(m, 11, "mods")[0]]["f"]
+        self.assertEqual((f["_name"], f["mod"], f["target"]), ("MOD_hm_knowledge.link", "MonkeyEducation", ""))
+
+    def test_dart_seeds_build_a_whole_weapon_and_attack(self):
+        """weapon.dart / attack.dart: Seeds.DartWeapon / DartAttack under NumberedName(name, values);
+        one constructed object per node (a node held in a field and in childDependants is the same)."""
+        w = om.SEEDS["weapon.dart"][0]("MOD_x_weapon.dart", {"number": 2}, "w")
+        f = w["f"]
+        self.assertEqual((w["type"].split(".")[-1], w["name"], f["modelName"], f["rate"], f["animation"], f["ejectX"],
+                          f["ejectY"], f["ejectZ"], f["animationOffset"], f["behaviors"]),
+                         ("WeaponModel", "MOD_x_weapon.dart2", "MOD_x_weapon.dart2", 0.95, 1, -0.8, 18.3, 7.0, 0.1, None))
+        proj, em = f["projectile"], f["emission"]
+        self.assertEqual(w["deps"], [proj, em])
+        self.assertEqual((em["type"].split(".")[-1], em["f"]["behaviors"]), ("SingleEmissionModel", None))
+        pf = proj["f"]
+        beh = pf["behaviors"][2]
+        self.assertEqual([b["type"].split(".")[-1] for b in beh],
+                         ["DamageModel", "TravelStraitModel", "ProjectileFilterModel", "DisplayModel"])
+        self.assertEqual(proj["deps"], beh + pf["filters"][2])
+        self.assertEqual((pf["id"], pf["display"], pf["radius"], pf["pierce"], pf["collisionPasses"], beh[3]["f"]["display"],
+                          beh[3]["f"]["category"], beh[0]["f"]["immuneBloonProperties"], beh[1]["f"]["speed"]),
+                         ("MOD_x_weapon.dart2", om.EDITOR_DART_PROJECTILE_DISPLAY, 2.0, 2.0, ("values", [0]),
+                          om.EDITOR_DART_PROJECTILE_DISPLAY, 16, 0x11, 300.0))
+        self.assertIsNot(pf["filters"][2][0], beh[2]["f"]["filters"][2][0])  # two FilterInvisibleModels
+        a = om.SEEDS["attack.dart"][0]("MOD_x_attack.dart", None, "w")
+        af = a["f"]
+        self.assertEqual((a["name"], af["range"], af["addsToSharedGrid"], af["weapons"][2][0]["name"]),
+                         ("MOD_x_attack.dart", 32.0, True, "MOD_x_attack.dart"))
+        self.assertEqual([b["type"].split(".")[-1] for b in af["behaviors"][2]],
+                         ["RotateToTargetModel", "AttackFilterModel", "TargetFirstPrioCamoModel", "TargetLastPrioCamoModel",
+                          "TargetClosePrioCamoModel", "TargetStrongPrioCamoModel"])
+        self.assertEqual(a["deps"], af["behaviors"][2] + af["weapons"][2])
+        self.assertTrue(af["behaviors"][2][0]["f"]["rotateTower"])
+        with self.assertRaises(om.Unsupported):
+            om.SEEDS["attack.dart"][0]("n", {"number": "2"}, "w")
+
+    def test_retype_rules(self):
+        """Structural Retype rules: TryRetypeCascadedNode builds the seed with the current node (an
+        Emission<T> builder reads its count, angle and behaviors), no OpenChildCollections, and
+        replaces it; InApplyOrder runs Retype rules by their author's precedence (a rule authored on
+        an upgrade after one authored on its base, whatever their order in the bundle)."""
+        def retype(value, authored=11):
+            r = rule("Retype", "emission", value, filters={"ids": ["DartMonkey"], "minTiers": [0, 0, 0]},
+                     authoredOnGuid=g(authored))
+            r["patch"]["operations"][0]["segments"] = steps(("behaviors", 21), ("weapons", 31))
+            return r
+        m, failed, undo = self.run_pkgs([self.rules(retype(seed("emission.arc")))])
+        self.assertEqual(failed, [])
+        for w, old in ((31, 66), (32, 67)):
+            new = m.objs[w]["f"]["emission"]["$ref"]
+            f = m.objs[new]["f"]
+            self.assertEqual((f["_name"], f["SliceSize"], f["angle"], f["behaviors"]),
+                             ("ArcEmissionModel_MOD_hm_emission.arc", 2, 90.0, m.objs[old]["f"]["behaviors"]))
+        self.assertEqual(self.items(m, 31, "childDependants"), [41, m.objs[31]["f"]["emission"]["$ref"]])
+        om.restore(undo)
+        self.assertEqual((m.objs, m.values), (add_world().objs, add_world().values))
+        # Listed first but authored on the 100 upgrade: it runs after the base tower's rule.
+        m, failed, _ = self.run_pkgs([self.rules(retype(seed("emission.single"), authored=12),
+                                                 retype(seed("emission.arc")))])
+        self.assertEqual(failed, [])
+        self.assertEqual([m.objs[m.objs[w]["f"]["emission"]["$ref"]]["type"] for w in (31, 32)],
+                         ["SingleEmissionModel", "SingleEmissionModel"])
+        m, failed, _ = self.run_pkgs([self.rules(retype(seed("emission.single")), retype(seed("emission.arc"), authored=12))])
+        self.assertEqual([m.objs[m.objs[w]["f"]["emission"]["$ref"]]["type"] for w in (31, 32)],
+                         ["ArcEmissionModel", "ArcEmissionModel"])
+        # No seed, a seed that doesn't fit the member (homing into an emission), a member that holds no
+        # node: nothing changes.
+        for value, path in (({"fullName": PB + "WidgetModel"}, "emission"), (seed("homing"), "emission"),
+                            (seed("emission.arc"), "projectilez")):
+            r = retype(value)
+            r["patch"]["operations"][0]["path"] = path
+            m, failed, _ = self.run_pkgs([self.rules(r)])
+            self.assertEqual((failed, m.objs[31]["f"]["emission"]), ([], {"$ref": 66}))
 
     def test_recorded_types_are_built_uninitialized(self):
         """TryInstantiateRecordedType: no public parameterless constructor -> Activator throws, the

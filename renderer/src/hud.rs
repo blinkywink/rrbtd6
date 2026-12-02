@@ -185,7 +185,7 @@ pub struct Hud {
     /// The co-op host's Custom match editor (challenge_editor.rs), and the towers it lists.
     pub(crate) challenge_editor: crate::challenge_editor::ChallengeEditor,
     pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
-    pub(crate) challenge_done: Option<rrbtd6_coop::Challenge>,
+    pub(crate) challenge_done: Option<(rrbtd6_coop::Challenge, Vec<String>)>,
     /// The Powers page's Insta Monkeys tab (insta_collection.rs).
     pub(crate) insta_collection: crate::insta_collection::Collection,
     pub(crate) geraldo: crate::geraldo_shop::GeraldoShop,

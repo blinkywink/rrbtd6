@@ -3,19 +3,31 @@
 //! condition, the seven sliders, the modifiers (ChallengeModifierSettings), the towers available
 //! with their counts (TowerSelect) and each tower's path limits (TowerRestrictions). The map,
 //! difficulty and mode are the lobby's (shown, not edited here); no name, Random or Undo (a room
-//! has no saved challenges). Ranges are the editor's (rrbtd6_coop::Challenge::valid). Not in BTD6
-//! as a co-op lobby feature (DEVIATIONS.md).
+//! has no saved challenges). Ranges are the editor's (rrbtd6_coop::Challenge::valid). Under the
+//! modifiers, the match's mods: a Mods row like the modifiers' opening the modifiers screen again
+//! with the mods in its Excluded / Included grids. Not in BTD6 as a co-op lobby feature
+//! (DEVIATIONS.md).
 
 use crate::uitree::{draw_tree, Ctx, Node, R};
 use macroquad::prelude::*;
 use rrbtd6_coop::{Challenge, ChallengeTower, REMOVABLE_DISABLED};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ROOT: &str = "Canvas/ChallengeEditor";
 const MAIN: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything";
 const RULES: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/TopArea/GameModeRules";
 const SLIDERS: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/CollapsibleArea/ChallengeSliderSettings/Sliders";
 const MODS: &str = "Canvas/ChallengeEditor/ChallengeModifierSettings";
+/// The match's mods: the modifiers screen again (cloned in load), its grids holding the mods.
+const MOD_SCREEN: &str = "Canvas/ChallengeEditor/ChallengeModSettings";
+const MOD_SLOTS: &str = "Canvas/ChallengeEditor/ChallengeModSettings/Content/ScrollRect/Content";
+/// The main screen's Mods row: 58.0's own (AddModsSettingsDisplay: Add Mods, its Add and Edit
+/// buttons and a strip of the mods added, above the modifiers), or before 58.0
+/// ModifierSettingsDisplay's again under the modifiers (its title naming the mods).
+const GAME_MOD_ROW: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/CollapsibleArea/AddModsSettingsDisplay";
+const MOD_ROW: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/CollapsibleArea/ModsDisplay";
+/// The game's row's strip of mods (ChallengeEditorModCell's).
+const MOD_STRIP: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/CollapsibleArea/AddModsSettingsDisplay/Bg/Scroll/Viewport/Content";
 const SELECT: &str = "Canvas/ChallengeEditor/TowerSelect";
 const RESTRICT: &str = "Canvas/ChallengeEditor/TowerRestrictions";
 /// The special condition's amount (beside its dropdown, in its own group).
@@ -29,6 +41,12 @@ const DEFAULT_TEXT: &str = "Default";
 /// The towers grid on the restrictions screen.
 const RESTRICT_GRID: &str = "Canvas/ChallengeEditor/TowerRestrictions/ScrollRect/Content/IncludedTowers";
 const MODIFIERS_HINT: &str = "Click a modifier to move it between Excluded and Included.";
+const MODS_HINT: &str = "Click a mod to move it between Excluded and Included. Mods start off and apply on top of these rules.";
+const MODS_VIEW_HINT: &str = "The host's mods for this match.";
+/// A mod without its own icon: the Mods page's (mod_browser.rs MODS_BUTTON_SPRITE).
+const MOD_ICON: &str = "MainMenuUiAtlas/EditChallengeIcon";
+/// The modifier grids' row pitch (GridLayoutGroup: 210 tall cells, 35 apart).
+const SLOT_ROW: f32 = 245.0;
 
 /// The editor's sliders: panel name and its (min, max) in percent (server editor settings).
 const SLIDER_RANGES: [(&str, u32, u32); 7] = [
@@ -57,14 +75,15 @@ const SPECIAL: [&str; 3] = ["None", "Least Cash", "Least Tiers"];
 enum Sub {
     Main,
     Modifiers,
+    Mods,
     Towers,
     Restrictions,
 }
 
 /// What closing the editor did.
 pub enum Closed {
-    /// Done: use these rules.
-    Done(Challenge),
+    /// Done: use these rules and these mods (their IDs, sorted).
+    Done(Challenge, Vec<String>),
     /// Back without changes.
     Cancel,
 }
@@ -88,6 +107,98 @@ pub struct ChallengeEditor {
     /// The main screen's scroll (content units down), and the towers strip's tile.
     scroll: f32,
     strip_tile: Option<Node>,
+    /// The mods the host can add (or, viewing, the room's), the ones added, the guest's look at
+    /// them, the mods grid's tile and scroll, and whether their icons are registered.
+    mods: Vec<ModEntry>,
+    picked: Vec<String>,
+    view_mods: Option<Vec<String>>,
+    mod_tile: Option<Node>,
+    /// The game's Add Mods row's cell (58.0), and the row's path.
+    mod_cell: Option<Node>,
+    mod_row: &'static str,
+    mods_scroll: f32,
+    mod_icons: bool,
+}
+
+/// A mod the Mods section lists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub icon: Option<PathBuf>,
+    /// Why it can't be added (a BTD6 Mod Editor mod RustTD6 can't import yet).
+    pub issue: Option<String>,
+}
+
+/// The mods for the Mods section: the room's (`room`, a guest's view), or the host's installed
+/// ones (the Mods page's list: RustTD6 mods and BTD6 Mod Editor imports; the ones the import
+/// couldn't convert listed with why). Invalid folders aren't listed.
+pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec<ModEntry> {
+    let dir = crate::modding::directory(root);
+    let icon = |folder: &str, rel: Option<&str>| crate::modding::mod_png(&dir.join(folder), rel.unwrap_or("icon.png"), 1024 * 1024, 512);
+    if let Some(packages) = room {
+        return packages.iter().map(|p| {
+            let m = crate::modding::Manifest::parse(p.manifest.as_bytes()).ok();
+            ModEntry { id: p.id.clone(), name: m.as_ref().map_or_else(|| p.id.clone(), |m| m.name.clone()), description: m.as_ref().map(|m| m.description.clone()).unwrap_or_default(),
+                icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None }
+        }).collect();
+    }
+    let catalog = crate::modding::Catalog::scan(&dir);
+    let mut out: Vec<ModEntry> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok().map(|m| ModEntry {
+        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None })).collect();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    for s in crate::official_mods::skipped(&dir) {
+        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None,
+            issue: Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.", s.why.join("; "))) });
+    }
+    out
+}
+fn place(n: &mut Node, anchor: Vec2, pivot: Vec2, pos: Vec2, size: Vec2) {
+    n.rt.amin = anchor;
+    n.rt.amax = anchor;
+    n.rt.pivot = pivot;
+    n.rt.pos = pos;
+    n.rt.size = size;
+}
+/// 58.0's ChallengeEditorModCell as a mod added: its panel with the mod's icon over its name and
+/// the cell's remove button in the corner (the cell's creation thumbnail and author bar are
+/// the game's online creations': not here).
+fn mod_sprite(m: &ModEntry) -> String {
+    if m.icon.is_some() { format!("coop-mods/{}/icon", m.id) } else { MOD_ICON.to_owned() }
+}
+fn mod_cell(row: &Node) -> Option<Node> {
+    let mut cell = row.find("Bg/Scroll/Viewport/Content/ChallengeEditorModCell")?.clone();
+    let mut remove = cell.find("RemoveBtn")?.clone();
+    let mut icon = row.find("AddBtn/Bg/Icon")?.clone();
+    let mut name = row.find("Title")?.clone();
+    cell.layout = None;
+    cell.active = true;
+    cell.le_pref = vec2(670.0, 582.0);
+    cell.rt.size = vec2(670.0, 582.0);
+    let centre = vec2(0.5, 0.5);
+    icon.name = "Icon".into();
+    place(&mut icon, centre, centre, vec2(0.0, 60.0), vec2(330.0, 330.0));
+    if let Some(img) = &mut icon.img {
+        img.preserve = true;
+    }
+    name.name = "Name".into();
+    place(&mut name, centre, centre, vec2(0.0, -205.0), vec2(620.0, 120.0));
+    if let Some(t) = &mut name.txt {
+        t.h = 2;
+        t.auto = true;
+        t.min = 30.0;
+        t.max = t.size.max(60.0);
+    }
+    place(&mut remove, vec2(1.0, 1.0), vec2(1.0, 1.0), vec2(-15.0, -15.0), vec2(100.0, 100.0));
+    remove.active = true;
+    cell.children = vec![icon, name, remove];
+    Some(cell)
+}
+/// The Mods row's title: the mods added, by name.
+fn mods_title(mods: &[ModEntry], picked: &[String]) -> String {
+    let names: Vec<&str> = mods.iter().filter(|m| picked.contains(&m.id)).map(|m| m.name.as_str()).collect();
+    if names.is_empty() { "Mods Included: none".to_owned() } else { format!("Mods Included: {}", names.join(", ")) }
 }
 
 fn slider_get(c: &Challenge, i: usize) -> u32 {
@@ -167,12 +278,49 @@ impl ChallengeEditor {
             // The modifiers' info panel: what to do (a hovered modifier's name over it).
             n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), "Modifiers");
             n.set_text(&format!("{MODS}/Content/InfoPanel/Description"), MODIFIERS_HINT);
+            // The Mods section: 58.0's own row, else the modifiers' row again at the bottom; and
+            // the modifiers' screen again for the mods.
+            if let Some(area) = n.find_mut(&format!("{MAIN}/CollapsibleArea")).filter(|a| !a.children.iter().any(|c| c.name == "AddModsSettingsDisplay")) {
+                if let Some(mut row) = area.children.iter().find(|c| c.name == "ModifierSettingsDisplay").cloned() {
+                    row.name = "ModsDisplay".into();
+                    area.children.push(row);
+                }
+            }
+            if let Some(editor) = n.find_mut(ROOT) {
+                if let Some(at) = editor.children.iter().position(|c| c.name == "ChallengeModifierSettings") {
+                    let mut screen = editor.children[at].clone();
+                    screen.name = "ChallengeModSettings".into();
+                    editor.children.insert(at + 1, screen);
+                }
+            }
+            n.set_text(&format!("{MOD_SCREEN}/Content/ExcludedBanner/ExcludedLbl"), "Mods Excluded");
+            n.set_text(&format!("{MOD_SCREEN}/Content/IncludedBanner/IncludedLbl"), "Mods Included");
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Title"), "Mods");
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), MODS_HINT);
             n
         });
         let mut node = node;
         // The towers strip's tile; the strip lists the towers available (filled in bind).
         let strip_tile = node.as_mut().and_then(|n| n.find_mut(STRIP)).and_then(|s| std::mem::take(&mut s.children).into_iter().next());
-        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile }
+        // The mods grids' tile (a modifier's), the grids emptied.
+        let mut mod_tile = None;
+        let mod_cell = node.as_ref().and_then(|n| n.find(GAME_MOD_ROW)).and_then(mod_cell);
+        let mod_row = if node.as_ref().is_some_and(|n| n.find(GAME_MOD_ROW).is_some()) { GAME_MOD_ROW } else { MOD_ROW };
+        if let Some(n) = node.as_mut() {
+            if let Some(strip) = n.find_mut(MOD_STRIP) {
+                strip.children.clear();
+            }
+            for grid in ["ExcludedSlots", "IncludedSlots"] {
+                if let Some(g) = n.find_mut(&format!("{MOD_SLOTS}/{grid}")) {
+                    let tiles = std::mem::take(&mut g.children);
+                    if mod_tile.is_none() {
+                        mod_tile = tiles.into_iter().next();
+                    }
+                }
+            }
+        }
+        Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile,
+            mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false }
     }
 
     pub fn available(&self) -> bool {
@@ -183,10 +331,17 @@ impl ChallengeEditor {
     }
 
     /// Opens on `rules` (a room's, or the defaults), with the lobby's difficulty and mode names
-    /// shown and every tower the shop has.
-    pub fn open(&mut self, rules: Challenge, view_only: bool, difficulty: &str, mode: &str, towers: Vec<(String, Option<String>, bool)>) {
+    /// shown, every tower the shop has, the mods that can be added (`mod_entries`) and the ones
+    /// added (`picked`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(&mut self, rules: Challenge, view_only: bool, difficulty: &str, mode: &str, towers: Vec<(String, Option<String>, bool)>, mods: Vec<ModEntry>, picked: Vec<String>) {
         self.view = view_only.then(|| rules.clone());
         self.rules = rules;
+        self.view_mods = view_only.then(|| picked.clone());
+        self.mods = mods;
+        self.picked = picked;
+        self.mods_scroll = 0.0;
+        self.mod_icons = false;
         // (A shop entry without an icon: its MonkeyIcons sprite by id.)
         self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| Some(format!("{id}Icon"))); (id, icon, hero) }).collect();
         // Heroes have no upgrade paths: the restrictions open on the first tower.
@@ -199,6 +354,7 @@ impl ChallengeEditor {
                 Ok("modifiers") => Sub::Modifiers,
                 Ok("towers") => Sub::Towers,
                 Ok("restrictions") => Sub::Restrictions,
+                Ok("mods") => Sub::Mods,
                 _ => Sub::Main,
             };
         }
@@ -212,7 +368,37 @@ impl ChallengeEditor {
             n.set_interactable(&format!("{RULES}/GameModeDropdown"), false);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), if view_only { "Close" } else { "Done" });
             n.set_active(&format!("{ROOT}/Reset"), !view_only);
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), if view_only { MODS_VIEW_HINT } else { MODS_HINT });
+            n.set_active(&format!("{MOD_SCREEN}/Content/InfoPanel/RemoveBtn"), !view_only);
+            n.set_active(&format!("{GAME_MOD_ROW}/AddBtn"), !view_only);
         }
+    }
+
+    /// The mods grids' tiles: (included, excluded); a guest sees only the room's.
+    fn mod_tiles(&self) -> (Vec<Node>, Vec<Node>) {
+        let Some(proto) = self.mod_tile.as_ref() else { return Default::default() };
+        let (mut inc, mut exc) = (Vec::new(), Vec::new());
+        for (i, m) in self.mods.iter().enumerate() {
+            let on = self.picked.contains(&m.id);
+            if !on && self.view.is_some() {
+                continue;
+            }
+            let mut t = proto.clone();
+            t.name = format!("M{i}");
+            t.active = true;
+            t.set_text("Lbl", &m.name);
+            t.set_sprite("Icon", Some(&mod_sprite(m)));
+            // (ModifierSettingsButton: the add jewel while excluded, the remove one included;
+            // neither on one that can't be added, nor for a guest.)
+            t.set_active("AddBtn", !on && m.issue.is_none() && self.view.is_none());
+            t.set_active("RemoveBtn", on && self.view.is_none());
+            if m.issue.is_some() {
+                t.set_img_color("BG", Color::new(0.6, 0.6, 0.6, 1.0));
+                t.set_img_color("Icon", Color::new(1.0, 1.0, 1.0, 0.5));
+            }
+            if on { inc.push(t) } else { exc.push(t) }
+        }
+        (inc, exc)
     }
 
     fn name(&self, id: &str) -> String {
@@ -265,6 +451,20 @@ impl ChallengeEditor {
         let inc = self.included();
         let restricting = self.restricting;
         let tiles = self.node.as_ref().map(|n| (self.tiles(n, true), self.tiles(n, false))).unwrap_or_default();
+        let mod_tiles = if sub == Sub::Mods { Some(self.mod_tiles()) } else { None };
+        let mods_title = if self.mod_row == GAME_MOD_ROW { (if self.view.is_some() { "Mods Included" } else { "Add Mods" }).to_owned() } else { mods_title(&self.mods, &self.picked) };
+        let view = self.view.is_some();
+        // The game's row: a cell for each mod added.
+        let cells: Option<Vec<Node>> = self.mod_cell.as_ref().map(|proto| self.mods.iter().enumerate().filter(|(_, m)| self.picked.contains(&m.id)).map(|(i, m)| {
+            let mut c = proto.clone();
+            c.name = format!("C{i}");
+            c.set_sprite("Icon", Some(&mod_sprite(m)));
+            c.set_text("Name", &m.name);
+            c.set_active("RemoveBtn", !view);
+            c
+        }).collect());
+        let mod_row = self.mod_row;
+        let mods_scroll = self.mods_scroll;
         let restrict_name = self.towers.get(restricting).map(|t| self.name(&t.0)).unwrap_or_default();
         let restrict_id = self.towers.get(restricting).map(|t| t.0.clone()).unwrap_or_default();
         // The restrictions screen's towers (no heroes): the one shown is selected.
@@ -341,9 +541,25 @@ impl ChallengeEditor {
         // The modifiers included, by name.
         let on: Vec<&str> = MODIFIERS.iter().enumerate().filter(|(i, _)| { let mut r = rules.clone(); *modifier(&mut r, *i) }).map(|(_, m)| m.1).collect();
         n.set_text(&format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/Title"), &if on.is_empty() { "Modifiers Included: none".to_owned() } else { format!("Modifiers Included: {}", on.join(", ")) });
+        n.set_text(&format!("{mod_row}/Title"), &mods_title);
+        if let (Some(cells), Some(strip)) = (cells, n.find_mut(MOD_STRIP)) {
+            strip.children = cells;
+        }
         // (A sub-screen hides the main rules, not the editor's background.)
         n.set_active(&format!("{ROOT}/Container/ScrollArea"), sub == Sub::Main);
         n.set_active(&format!("{ROOT}/ChallengeModifierSettings"), sub == Sub::Modifiers);
+        n.set_active(MOD_SCREEN, sub == Sub::Mods);
+        if let Some((inc, exc)) = mod_tiles {
+            if let Some(g) = n.find_mut(&format!("{MOD_SLOTS}/IncludedSlots")) {
+                g.children = inc;
+            }
+            if let Some(g) = n.find_mut(&format!("{MOD_SLOTS}/ExcludedSlots")) {
+                g.children = exc;
+            }
+            if let Some(c) = n.find_mut(MOD_SLOTS) {
+                c.rt.pos.y = mods_scroll;
+            }
+        }
         n.set_active(&format!("{ROOT}/TowerSelect"), sub == Sub::Towers);
         n.set_active(&format!("{ROOT}/TowerRestrictions"), sub == Sub::Restrictions);
         // ChallengeModifierSettings: a toggle sits in the Included grid when on.
@@ -444,10 +660,10 @@ impl ChallengeEditor {
         // The main screen scrolls (ScrollArea): the wheel, within the content's height.
         if self.sub == Sub::Main {
             let wheel = mouse_wheel().1;
-            // (The last row, the modifiers, ends the content: Everything's own height runs on.)
+            // (The last row, the mods, ends the content: Everything's own height runs on.)
             let view = n.find(VIEWPORT).map(|v| v.screen);
             let scale = n.find(MAIN).map_or(0.0, |e| if e.rt.size.y > 0.0 { e.unclipped_screen.h / e.rt.size.y } else { 0.0 });
-            let last = n.find(&format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay")).map(|m| m.unclipped_screen);
+            let last = n.find(MOD_ROW).or_else(|| n.find(&format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay"))).map(|m| m.unclipped_screen);
             let max = match (view, last) {
                 (Some(v), Some(m)) if scale > 0.0 && m.h > 0.0 => (self.scroll + (m.bottom() + 40.0 * scale - v.bottom()) / scale).max(0.0),
                 _ => f32::MAX,
@@ -458,6 +674,29 @@ impl ChallengeEditor {
             self.scroll = self.scroll.clamp(0.0, max);
             if let Some(c) = n.find_mut(CONTENT) {
                 c.rt.pos.y = self.scroll;
+            }
+        }
+        // The mods grid scrolls (its ScrollRect) when it has more rows than show.
+        if self.sub == Sub::Mods {
+            let wheel = mouse_wheel().1;
+            let rows = |grid: &str| n.find(&format!("{MOD_SLOTS}/{grid}")).map_or(0, |g| g.children.len().div_ceil(2));
+            let shown = n.find(&format!("{MOD_SCREEN}/Content/ScrollRect")).map_or(0.0, |r| r.rt.size.y);
+            let max = (rows("ExcludedSlots").max(rows("IncludedSlots")) as f32 * SLOT_ROW - shown).max(0.0);
+            if wheel != 0.0 {
+                self.mods_scroll -= wheel.signum() * SLOT_ROW;
+            }
+            self.mods_scroll = self.mods_scroll.clamp(0.0, max);
+            if let Some(c) = n.find_mut(MOD_SLOTS) {
+                c.rt.pos.y = self.mods_scroll;
+            }
+        }
+        // The mods' own icons (as the Mods page's).
+        if !self.mod_icons {
+            self.mod_icons = true;
+            for m in &self.mods {
+                if let Some(path) = &m.icon {
+                    ctx.sprites.register_file(&format!("coop-mods/{}/icon", m.id), path, MOD_ICON);
+                }
             }
         }
         crate::uitree::block_input(false);
@@ -471,6 +710,15 @@ impl ChallengeEditor {
             let slots = format!("{MODS}/Content/ScrollRect/Content");
             let hovered = MODIFIERS.iter().find(|(m, _)| hit(n, &format!("{slots}/ExcludedSlots/{m}")) || hit(n, &format!("{slots}/IncludedSlots/{m}")));
             n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), hovered.map_or("Modifiers", |m| m.1));
+        }
+        // The mods' info panel: the one under the pointer, what it does (or why it can't be
+        // added).
+        if self.sub == Sub::Mods {
+            let hovered = (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_SLOTS}/ExcludedSlots/M{i}")) || hit(n, &format!("{MOD_SLOTS}/IncludedSlots/M{i}")));
+            let hint = if self.view.is_some() { MODS_VIEW_HINT } else { MODS_HINT };
+            let (title, text) = hovered.map(|i| &self.mods[i]).map_or(("Mods".to_owned(), hint.to_owned()), |m| (m.name.clone(), m.issue.clone().unwrap_or_else(|| m.description.clone())));
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Title"), &title);
+            n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), &text);
         }
         // Sliders: drag along the bar; arrows one step; the default button 100 %.
         if self.sub == Sub::Main {
@@ -523,6 +771,11 @@ impl ChallengeEditor {
                         }
                     } else if hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
                         self.sub = Sub::Modifiers;
+                    } else if hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row)) {
+                        self.sub = Sub::Mods;
+                    } else if let Some(i) = (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/RemoveBtn"))) {
+                        let id = self.mods[i].id.clone();
+                        self.picked.retain(|p| *p != id);
                     } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddMonkeyButton")) {
                         self.sub = Sub::Towers;
                     } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddRestrictionsButton")) {
@@ -534,9 +787,12 @@ impl ChallengeEditor {
                         self.sub = Sub::Restrictions;
                     } else if hit(n, &format!("{ROOT}/Reset/ClearBtn")) {
                         self.rules = Challenge::default();
+                        self.picked.clear();
                     } else if hit(n, &format!("{ROOT}/Play/PlayBtn")) {
                         self.commit_focus();
-                        closed = Some(Closed::Done(self.rules.clone()));
+                        let mut mods = self.picked.clone();
+                        mods.sort();
+                        closed = Some(Closed::Done(self.rules.clone(), mods));
                     }
                 }
                 Sub::Modifiers => {
@@ -550,6 +806,21 @@ impl ChallengeEditor {
                             *modifier(&mut self.rules, i) = false;
                         }
                     } else if !hit(n, &format!("{MODS}/Content")) {
+                        self.sub = Sub::Main;
+                    }
+                }
+                Sub::Mods => {
+                    let i = (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_SLOTS}/ExcludedSlots/M{i}")) || hit(n, &format!("{MOD_SLOTS}/IncludedSlots/M{i}")));
+                    if let Some(i) = i {
+                        let m = &self.mods[i];
+                        if let Some(at) = self.picked.iter().position(|id| *id == m.id) {
+                            self.picked.remove(at);
+                        } else if m.issue.is_none() {
+                            self.picked.push(m.id.clone());
+                        }
+                    } else if hit(n, &format!("{MOD_SCREEN}/Content/InfoPanel/RemoveBtn")) {
+                        self.picked.clear();
+                    } else if !hit(n, &format!("{MOD_SCREEN}/Content")) {
                         self.sub = Sub::Main;
                     }
                 }
@@ -639,14 +910,15 @@ impl ChallengeEditor {
         // (Viewing: whatever was clicked changes nothing; Done only closes.)
         if let Some(v) = &self.view {
             self.rules = v.clone();
-            if matches!(closed, Some(Closed::Done(_))) {
+            self.picked = self.view_mods.clone().unwrap_or_default();
+            if matches!(closed, Some(Closed::Done(..))) {
                 closed = Some(Closed::Cancel);
             }
         }
         if closed.is_some() {
             self.open = false;
             // (An empty "keep one out" marker is no tower.)
-            if let Some(Closed::Done(c)) = closed.as_mut() {
+            if let Some(Closed::Done(c, _)) = closed.as_mut() {
                 let single = c.towers.len() == 1;
                 c.towers.retain(|t| !t.tower.is_empty() || single);
             }
@@ -678,6 +950,15 @@ mod tests {
         input_set(&mut c, 3, "");
         assert_eq!(c.start_round, -1);
         assert!(c.valid());
+    }
+
+    #[test]
+    fn mods_row_names_the_mods_added() {
+        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None };
+        let mods = [entry("a", "Alpha"), entry("b", "Beta")];
+        assert_eq!(mods_title(&mods, &[]), "Mods Included: none");
+        assert_eq!(mods_title(&mods, &["b".into(), "a".into()]), "Mods Included: Alpha, Beta");
+        assert_eq!(mod_sprite(&mods[0]), MOD_ICON);
     }
 
     #[test]

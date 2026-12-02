@@ -390,8 +390,6 @@ pub struct FrontEnd {
     /// Where Back from the Mods page returns after the foreground's Mod Manager button opened it
     /// (map / difficulty / mode select); None: the home screen.
     mods_from:Option<Screen>,
-    /// Create Match (Mods): the Mods page picks the room's mods before the map select.
-    mods_pick:bool,mods_pick_open:bool,
     /// A room link's code to join (links.rs), from any menu; and links opened while the game runs.
     pub pending_join:Option<String>,pub link_inbox:Option<std::sync::mpsc::Receiver<String>>,
     /// Create Match was pressed: the room opens on the lobby's first frame (create_coop_room).
@@ -807,7 +805,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_from:None,mods_pick:false,mods_pick_open:false,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -1512,17 +1510,12 @@ impl Hud {
                 let mut back=back;
                 if let Some(menu) = fe.pages.get_mut(&page) {
                     if let Some(browser)=&mut menu.mods {
-                        if fe.mods_pick {
-                            if !fe.mods_pick_open{browser.begin_pick(&mut menu.node);fe.mods_pick_open=true;}
-                        } else {
-                            let room=if fe.mods_room{fe.net.room.as_ref().map(|r|(r.mods.as_slice(),fe.net.host))}else{None};
-                            browser.bind_room(&mut menu.node,room);
-                            if fe.mods_room&&fe.net.error{browser.report_error(&mut menu.node,fe.net.status.clone());}
-                        }
+                        let room=if fe.mods_room{fe.net.room.as_ref().map(|r|(r.mods.as_slice(),fe.net.host))}else{None};
+                        browser.bind_room(&mut menu.node,room);
+                        if fe.mods_room&&fe.net.error{browser.report_error(&mut menu.node,fe.net.status.clone());}
                     }
                     if let Some(ids)=menu.mods.as_mut().and_then(|m|m.pending.take()){
-                        if fe.mods_pick{}
-                        else if fe.mods_room{fe.net.select_mods(&fe.root,ids);}
+                        if fe.mods_room{fe.net.select_mods(&fe.root,ids);}
                         else{
                             out=Some(FrontAction::Mods(ids));
                             fe.main=None;fe.maps=None;fe.modes=None;fe.diff=None;fe.settings=None;fe.mod_ui_dirty=true;
@@ -1537,19 +1530,6 @@ impl Hud {
                         held:!support&&is_mouse_button_down(MouseButton::Left),released:!support&&is_mouse_button_released(MouseButton::Left),
                         wheel:if support {0.0} else {crate::hud::wheel_notches()},dt:get_frame_time(),scale:s });
                     if std::mem::take(&mut menu.home_requested){fe.net.leave();next=Some(Screen::Main);}
-                    if page==MenuPage::Mods&&fe.mods_pick&&menu.node.clicked(mod_browser::CONTINUE){
-                        let ids=menu.mods.as_ref().map(|b|b.picked()).unwrap_or_default();
-                        match crate::modding::room_packages(&fe.root,&ids){
-                            Ok(_)=>{
-                                fe.mods_pick=false;fe.mods_pick_open=false;
-                                if let Some(b)=&mut menu.mods{b.end_pick(&mut menu.node);}
-                                // (Picked from the open lobby: the room's mods change for everyone.)
-                                fe.net.select_mods(&fe.root,ids);
-                                next=Some(Screen::Menu(MenuPage::CoopLobby));
-                            },
-                            Err(e)=>{if let Some(b)=&mut menu.mods{b.report_error(&mut menu.node,e);}},
-                        }
-                    }
                     // The Powers page's Insta Monkeys tab (browse only).
                     if page==MenuPage::Powers{
                         if self.insta_collection.frame(&mut menu.node,&fe.root,&self.challenge_towers,&mut self.sprites,&self.menus.loc,back){back=false;}
@@ -1564,14 +1544,26 @@ impl Hud {
                             Some(crate::coop_mods_popup::Choice::Leave)=>{fe.net.leave();self.coop_mods.reset();next=Some(Screen::Menu(MenuPage::Social));},
                             None=>{},
                         }
-                        // The Custom rules editor: opened by the lobby, its result back into it.
-                        if let Some(rules)=self.challenge_done.take(){menu.coop_set_challenge(rules);}
-                        if let Some((view,rules,difficulty,mode))=menu.coop_edit_request(){
-                            let towers=self.challenge_towers.clone();
-                            self.challenge_editor.open(rules,view,&difficulty,&mode,towers);
+                        // The Custom rules editor (the lobby's Mods button), its result back into
+                        // the lobby. Its mods go to the room once they can (room_packages: a mod
+                        // that can't be shared says why and the room's stay); before the room
+                        // exists, they wait for it.
+                        if let Some((rules,mods))=self.challenge_done.take(){
+                            let sorted=|mut v:Vec<String>|{v.sort();v};
+                            let current=sorted(fe.net.room.as_ref().map_or_else(||fe.net.queued_mods.clone(),|r|r.mods.iter().map(|m|m.id.clone()).collect()));
+                            let mods=if mods==current{mods}else{match crate::modding::room_packages(&fe.root,&mods){
+                                Ok(_)=>{if fe.net.active(){fe.net.select_mods(&fe.root,mods.clone());}else{fe.net.queued_mods=mods.clone();}mods},
+                                Err(e)=>{self.welcome.show("",&e);current},
+                            }};
+                            menu.coop_set_rules(rules,mods);
                         }
-                        // The host's Mods button: pick the room's mods (they start off).
-                        if menu.coop_mods_request(){fe.mods_pick=true;fe.mods_pick_open=false;fe.mods_room=false;next=Some(Screen::Menu(MenuPage::Mods));}
+                        if let Some((view,rules,difficulty,mode,picked))=menu.coop_edit_request(){
+                            let towers=self.challenge_towers.clone();
+                            // The host picks from every mod it has; a guest sees the room's.
+                            let room=view.then(||fe.net.room.as_ref().map_or(&[][..],|r|r.mods.as_slice()));
+                            let mods=crate::challenge_editor::mod_entries(&fe.root,room);
+                            self.challenge_editor.open(rules,view,&difficulty,&mode,towers,mods,picked);
+                        }
                         if menu.coop_changed(){if let Some((entry,_))=fe.list.get(fe.map){fe.net.send(rrbtd6_coop::Command::Settings(menu.coop_settings(entry.id.clone())));}}
                         menu.bind_coop(&fe.net);
                     }
@@ -1692,11 +1684,6 @@ impl Hud {
                         menu.sync_knowledge_category(fe.knowledge_category);
                     }
                 }
-                let picking=page==MenuPage::Mods&&fe.mods_pick;
-                if back&&picking{
-                    fe.mods_pick=false;fe.mods_pick_open=false;
-                    if let Some(menu)=fe.pages.get_mut(&page){if let Some(b)=&mut menu.mods{b.end_pick(&mut menu.node);}}
-                }
                 if back&&page==MenuPage::Profile&&fe.from_lobby{
                     // Back from a profile opened in the lobby: to the lobby; the own profile next time.
                     fe.from_lobby=false;account_preview::view_other(None);fe.lobby_profile=None;fe.drop_profile=true;
@@ -1705,7 +1692,6 @@ impl Hud {
                     MenuPage::KnowledgeTree=>Screen::Menu(MenuPage::Knowledge),
                     MenuPage::CoopLobby|MenuPage::QuickMatch|MenuPage::JoinMatch=>Screen::Menu(MenuPage::Social),
                     MenuPage::Jukebox=>Screen::Settings,
-                    MenuPage::Mods if picking=>Screen::Menu(MenuPage::CoopLobby),
                     MenuPage::Mods if fe.mods_room=>Screen::Menu(MenuPage::CoopLobby),
                     MenuPage::Mods=>fe.mods_from.take().unwrap_or(Screen::Main),
                     _=>Screen::Main,
@@ -2520,7 +2506,7 @@ impl Hud {
         // MainMenu.CheckRankUp: a rank owed shows its Level Up on the home screen, one per visit.
         self.menus.level_up.home(fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() && !self.rejoin.is_open());
         self.menus.level_up.draw(full, &mut ctx);
-        if let Some(crate::challenge_editor::Closed::Done(rules)) = self.challenge_editor.draw(full, &mut ctx) { self.challenge_done = Some(rules); }
+        if let Some(crate::challenge_editor::Closed::Done(rules, mods)) = self.challenge_editor.draw(full, &mut ctx) { self.challenge_done = Some((rules, mods)); }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
             if fe.net.error {
@@ -2548,7 +2534,7 @@ impl Hud {
         // CommonForegroundScreen.ModManagerButtonClicked opens the game's Mod Manager; ours is the
         // Mods page, and Back returns here.
         if !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
-            fe.mods_room=false;fe.mods_pick=false;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
+            fe.mods_room=false;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
         }
         if let Some(n) = next {
             if let Screen::Menu(page)=n {if let Some(page)=fe.pages.get_mut(&page){page.reopen();}}
