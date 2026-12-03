@@ -30,6 +30,17 @@ if ($InstallShortcut) {
     return
 }
 
+# A click in a console window starts a text selection ("Select" in the title) that freezes the
+# script at its next output until Esc: turn QuickEdit off for this window so a stray click can't stall runs.
+try {
+    Add-Type -Namespace RTD -Name Con -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+    $h = [RTD.Con]::GetStdHandle(-10); $m = 0
+    if ([RTD.Con]::GetConsoleMode($h, [ref]$m)) { [void][RTD.Con]::SetConsoleMode($h, ($m -band (-bnot 0x40)) -bor 0x80) }
+} catch {}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
