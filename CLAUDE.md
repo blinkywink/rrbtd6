@@ -28,7 +28,13 @@ then open that part with a line range. Don't read whole large files (`docs/dev/h
 - **Keep tool output small:** targeted reads (line ranges), `grep -n`/`head`, `| tail` on builds.
   Unit tests: `sh tools/check.sh` (one line per test file, failure tails only; `--rust` adds
   cargo tests, `--only <name>`). Recordings: `sh tools/rec/compare.sh <sets>` (prints one summary
-  line per set; per-set counts persist in `website/regression_last.txt`). Never paste full logs.
+  line per set; per-set counts persist in `website/regression_last.txt`); `--brief` lists only the
+  differing names; for a before/after check save the "before" output and run the "after" with
+  `RRBTD6_BASELINE=<before file>`, which prints only "newly differ" / "newly match". Never paste
+  full logs.
+- **Effort:** the agents set their own (`scout` low, `implementer` medium, `sim-researcher`
+  default). For routine main-session work (docs, UI tweaks, publishing) a lower effort in the app's
+  model picker is enough; keep high effort for sim/RE work.
 - **Use existing research before investigating:** HANDOFF's map, `docs/dev/research/`,
   `docs/dev/history/sim-fixes-done.md` (grep the P-NAME / method / address), `research/dumps/decomp/`.
 - **Write findings down once:** a one-line status in HANDOFF, details in the topic file. Checkpoint

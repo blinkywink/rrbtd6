@@ -2,6 +2,7 @@
 name: scout
 description: Cheap read-only lookup. Use to find files, search docs/dev, research notes, decompiles, recordings or logs, extract the relevant passage, or summarise a long log. Not for code changes or judging sim behaviour.
 model: haiku
+effort: low
 tools: Glob, Grep, Read, Bash
 ---
 

@@ -2,6 +2,7 @@
 name: implementer
 description: Routine implementation on RustTD6 - ordinary bug fixes, UI work, tests, asset extraction changes, doc restructuring, moderate investigations - when the brief names the files and the expected result. Not for subtle sim mismatches or reverse engineering (use sim-researcher).
 model: sonnet
+effort: medium
 ---
 
 You implement one narrowly scoped change in the RustTD6 repository, as briefed.

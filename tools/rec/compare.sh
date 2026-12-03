@@ -4,6 +4,9 @@
 #   sh tools/rec/compare.sh wizard sub          # research/dumps/recordings/pending/<set>/*.rec
 #   sh tools/rec/compare.sh --root dart boomerang   # research/dumps/recordings/<prefix>_*.rec
 #   sh tools/rec/compare.sh --one pending/wizard/wizard_005.rec   # one recording, full report
+#   sh tools/rec/compare.sh --brief wizard sub  # names only: "DIFF <recording>" (no details)
+#   RRBTD6_BASELINE=old.txt sh tools/rec/compare.sh wizard   # then only what changed vs an earlier
+#       run's saved output: "newly differ" / "newly match" (recordings of this run only)
 #
 # Builds the test with -j 2, no debug info and 16 codegen units in target/check-lite (sets: once,
 # then the recordings run RRBTD6_JOBS at a time, default 12): the
@@ -33,8 +36,12 @@ if [ -z "$EXE" ]; then
 fi
 OUTD=$(mktemp -d)
 root=0
+brief=0
 summary=""
+if [ "${1:-}" = "--brief" ]; then brief=1; shift; fi
 if [ "${1:-}" = "--root" ]; then root=1; shift; fi
+if [ "${1:-}" = "--brief" ]; then brief=1; shift; fi
+ran="$OUTD/ran.txt"; diffs="$OUTD/diffs.txt"; : > "$ran"; : > "$diffs"
 list=()
 for name in "$@"; do
   if [ $root = 1 ]; then files=("$REC"/${name}_*.rec); else files=("$REC"/pending/$name/*.rec); fi
@@ -55,16 +62,29 @@ for name in "$@"; do
   for o in "$OUTD/$name"/*.out; do
     [ -e "$o" ] || continue
     line=$(cat "$o"); n=$((n+1))
+    rn=$(basename "$o" .rec.out); echo "$rn" >> "$ran"
     case "$line" in
       MATCH*) m=$((m+1));;
-      "") echo "NO RESULT $(basename "$o" .out) (run with --one to see)";;
-      *) echo "${line:0:220}";;
+      "") echo "NO RESULT $rn (run with --one to see)"; echo "$rn" >> "$diffs";;
+      *) echo "$rn" >> "$diffs"
+         if [ $brief = 1 ]; then echo "DIFF $rn"; else echo "${line:0:220}"; fi;;
     esac
   done
   echo "== $name: $m/$n match"
   summary="$summary== $name: $m/$n match
 "
 done
+# RRBTD6_BASELINE: an earlier run's output (DIFF lines); report only the changes among this run's
+# recordings, so a before/after check doesn't need the whole list.
+if [ -n "${RRBTD6_BASELINE:-}" ] && [ -f "$RRBTD6_BASELINE" ]; then
+  sed -nE 's/^(DIFF|NO RESULT) +([^: ]+).*/\2/p' "$RRBTD6_BASELINE" | sort -u > "$OUTD/old.txt"
+  sort -u "$diffs" > "$OUTD/new.txt"; sort -u "$ran" > "$OUTD/ran.s"
+  grep -x -F -f "$OUTD/ran.s" "$OUTD/old.txt" > "$OUTD/old.r" || true
+  echo "newly differ: $(comm -13 "$OUTD/old.r" "$OUTD/new.txt" | tr '
+' ' ')"
+  echo "newly match: $(comm -23 "$OUTD/old.r" "$OUTD/new.txt" | tr '
+' ' ')"
+fi
 rm -rf "$OUTD"
 # The website's progress (website/count_progress.py) reads the last result of every set: merge these.
 SITE="$(cd .. && pwd)/website/regression_last.txt"
