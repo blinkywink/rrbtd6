@@ -10,7 +10,7 @@
 # never written to disk, a log, the console or the clipboard, and cleared when the run ends.
 # Normal Claude Max use (the desktop app, `claude`) is untouched: nothing global changes.
 # Started from the desktop shortcut "RustTD6 Claude (API credits)" (made by -InstallShortcut).
-param([switch]$InstallShortcut, [switch]$Auto, [string]$Lane = 'any', [string]$Model = 'sonnet', [double]$Total = 100, [switch]$ForgetKey)
+param([switch]$InstallShortcut, [switch]$Auto, [Alias('Lane')][string]$AutoLane = 'any', [Alias('Model')][string]$AutoModel = 'sonnet', [Alias('Total')][double]$AutoTotal = 100, [switch]$ForgetKey)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -61,8 +61,8 @@ if ($Auto) {
     $sec = Get-Content $keyFile -Raw | ConvertTo-SecureString
     $apiKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
     $prompt = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). Reply only NOTHING_LEFT if every unchecked chunk needs the owner."
-    $modelName = $Model; $maxUsd = [string]$Total
-    $laneName = $Lane
+    $modelName = $AutoModel; $maxUsd = [string]$AutoTotal
+    $laneName = $AutoLane
     $resume = [pscustomobject]@{ Checked = $false }
     if ($laneName -ne 'any') {
         $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
