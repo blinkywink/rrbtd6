@@ -12,7 +12,7 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Work in `C:\Users\Admin\Desktop\rrbtd6` on `master`. No worktrees, no branches, no pushing branches.
 - Commit only your own paths (`git commit -- <paths>`); whole files are fine if they build.
-  `sh tools/checkpoint.sh "<line>"` commits + publishes; after a plain commit run `sh tools/publish.sh`
+  `sh tools/checkpoint.sh "<line>" <your paths>` commits only those (+ HANDOFF); run `sh tools/publish.sh`
   once per batch, not per commit. VERSION +0.001 once per batch of player-facing fixes; 1.0 only
   on the owner's word. The iOS IPA is never published.
 - Never guess: behaviour comes from the decompile or a recording. Unproven rules are

@@ -78,14 +78,34 @@ $prompt = $task.Text; $modelName = [string]$model.SelectedItem; $maxUsd = [strin
 $form.Dispose()
 
 try {
+    # A paste often carries quotes, spaces or a line break, or a whole "ANTHROPIC_API_KEY=..." line.
+    $apiKey = ($apiKey -replace '^\s*(\$env:)?ANTHROPIC_API_KEY\s*=\s*', '') -replace '[\s"''`]', ''
+    if ($apiKey -notmatch '^sk-ant-api\d+-') {
+        # Only the start is shown (e.g. sk-ant-oat01 is a Claude login token, not an API key).
+        $start = if ($apiKey.Length -ge 12) { $apiKey.Substring(0, 12) } else { "(only $($apiKey.Length) characters)" }
+        Show-Box "That doesn't look like an Anthropic API key: they start with sk-ant-api03-, this starts with $start.`nCreate one at platform.claude.com > Settings > API keys, in the organization linked to your Max plan. Nothing was run." 'OK' 'Error' | Out-Null
+        return
+    }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     # ---- which organization does this key bill? (GET /v1/models: free, no tokens) ----
     try {
         $resp = Invoke-WebRequest -UseBasicParsing -Uri 'https://api.anthropic.com/v1/models?limit=1' -Method Get `
             -Headers @{ 'x-api-key' = $apiKey; 'anthropic-version' = '2023-06-01' }
         $org = [string]$resp.Headers['anthropic-organization-id']
     } catch {
-        $code = $null; try { $code = [int]$_.Exception.Response.StatusCode } catch {}
-        Show-Box "The key was refused (HTTP $code). Nothing was run." 'OK' 'Error' | Out-Null
+        $code = $null; $why = $_.Exception.Message
+        try {
+            $code = [int]$_.Exception.Response.StatusCode
+            $err = ($_.ErrorDetails.Message | ConvertFrom-Json).error
+            if ($err) { $why = "$($err.type): $($err.message)" }
+        } catch {}
+        $hint = switch ($code) {
+            401 { "The key isn't valid: it may have been disabled or deleted, or copied incompletely. Make a new one at platform.claude.com > Settings > API keys." }
+            403 { "The key's organization or workspace isn't allowed to use the API (check the organization in the Console)." }
+            $null { "No answer from api.anthropic.com (network, proxy or firewall)." }
+            default { "" }
+        }
+        Show-Box "The API refused the key (HTTP $code).`n$why`n`n$hint`nNothing was run." 'OK' 'Error' | Out-Null
         return
     }
     if (-not $org) { Show-Box 'The API did not report an organization id. Nothing was run.' 'OK' 'Error' | Out-Null; return }

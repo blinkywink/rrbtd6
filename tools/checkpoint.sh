@@ -1,26 +1,29 @@
 #!/bin/sh
-# Save progress so another session can continue exactly here (see docs/dev/HANDOFF.md).
+# Save a verified step so another session can continue from it (see docs/dev/HANDOFF.md).
 #
-#   sh tools/checkpoint.sh "Wizard 0-0-5: undead spawn on the First segment list"
+#   sh tools/checkpoint.sh "Wizard 0-0-5: undead spawn on the First segment list" renderer/src/game.rs docs/dev/research/towers/wizard.md
 #
-# Commits every tracked change plus docs/dev/HANDOFF.md and any new files under renderer/src, launcher/src, coop/src, engine/src, installer_mod, .github, tools/
-# and research/*.md, on the current branch (master). Run it after a verified step, with
-# a one-line status in docs/dev/HANDOFF.md and the detail in its topic file (docs/dev/research/). Then publishes it to the public
-# repo (tools/publish.sh): every commit goes there, not just this machine.
+# Commits only the paths given (new files included), never another session's work in the shared
+# checkout. docs/dev/HANDOFF.md is added when it has changes, since the step's one-line status goes
+# there. Publishing is separate and once per batch: `sh tools/publish.sh` (or --publish here).
 set -e
 cd "$(dirname "$0")/.."
-msg="${1:?usage: sh tools/checkpoint.sh \"what changed\"}"
-git add -u
-git add docs/dev/HANDOFF.md 2>/dev/null || true
-# New source / tool / note files (never local_extracted or research/dumps: both git-ignored).
-git ls-files --others --exclude-standard -- renderer/src launcher/src coop/src engine/src installer_mod .github tools research VERSION '*.md' | while read -r f; do
-  case "$f" in *.log|*.tmp) continue;; esac
-  git add -- "$f"
+msg="${1:?usage: sh tools/checkpoint.sh \"what changed\" <paths...> [--publish]}"
+shift
+publish=0; paths=""
+for p in "$@"; do
+  if [ "$p" = "--publish" ]; then publish=1; else paths="$paths $p"; fi
 done
-if git diff --cached --quiet; then
+[ -n "$paths" ] || { echo "checkpoint: name the paths to commit (only your own work)"; exit 2; }
+git diff --quiet -- docs/dev/HANDOFF.md || paths="$paths docs/dev/HANDOFF.md"
+# shellcheck disable=SC2086
+git add -- $paths
+# shellcheck disable=SC2086
+if git diff --cached --quiet -- $paths; then
   echo "checkpoint: nothing to commit"
   exit 0
 fi
-git commit -q -m "$msg" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+# shellcheck disable=SC2086
+git commit -q -m "$msg" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -- $paths
 git log --oneline -1
-sh tools/publish.sh 2>&1 | tail -1
+if [ "$publish" = 1 ]; then sh tools/publish.sh 2>&1 | tail -1; else echo "checkpoint: not published (sh tools/publish.sh once per batch)"; fi

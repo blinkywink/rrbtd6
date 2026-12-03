@@ -13,7 +13,9 @@ read the game install and write under `local_extracted/`, which is never committ
 | `package_tools.py`, `package_desktop.sh` | What the launcher downloads |
 | `publish.sh`, `public_exclude.txt` | Publishes to the public repository, leaving out listed paths |
 | `site_social_card.sh` | Regenerates the site's link preview image |
-| `checkpoint.sh` | Saves progress with an updated `docs/dev/HANDOFF.md` |
+| `checkpoint.sh` | Commits only the paths given (+ HANDOFF.md) after a verified step; publish separately |
+| `check.sh` | Unit tests with one line per test file (`--rust` adds cargo tests) |
+| `claude_api_launch.ps1` | Runs one Claude Code job on the Max plan's API credits (masked key popup) |
 
 ## Setup pipeline
 
