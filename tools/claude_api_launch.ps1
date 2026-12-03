@@ -80,10 +80,16 @@ $form.Dispose()
 try {
     # A paste often carries quotes, spaces or a line break, or a whole "ANTHROPIC_API_KEY=..." line.
     $apiKey = ($apiKey -replace '^\s*(\$env:)?ANTHROPIC_API_KEY\s*=\s*', '') -replace '[\s"''`]', ''
-    if ($apiKey -notmatch '^sk-ant-api\d+-') {
+    if ($apiKey -match '^apikey_') {
+        Show-Box "That is the key's ID from the Console's list, not the key itself.`nThe secret key (it starts with sk-ant-api03-) is shown only once, when the key is created: create a new key at platform.claude.com > Settings > API keys, copy it from that dialog and paste it here. Nothing was run." 'OK' 'Error' | Out-Null
+        return
+    }
+    # Key formats change (sk-ant-api03-, sk-ant-usr...): let the API decide, except for the two
+    # kinds that can't be used here (a Claude login token, an Admin API key).
+    if ($apiKey -notmatch '^sk-ant-' -or $apiKey -match '^sk-ant-(oat|admin)') {
         # Only the start is shown (e.g. sk-ant-oat01 is a Claude login token, not an API key).
         $start = if ($apiKey.Length -ge 12) { $apiKey.Substring(0, 12) } else { "(only $($apiKey.Length) characters)" }
-        Show-Box "That doesn't look like an Anthropic API key: they start with sk-ant-api03-, this starts with $start.`nCreate one at platform.claude.com > Settings > API keys, in the organization linked to your Max plan. Nothing was run." 'OK' 'Error' | Out-Null
+        Show-Box "That isn't an Anthropic API key (a Claude login token sk-ant-oat or an Admin key sk-ant-admin can't be used): it starts with $start.`nCreate one at platform.claude.com > Settings > API keys, in the organization linked to your Max plan. Nothing was run." 'OK' 'Error' | Out-Null
         return
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
