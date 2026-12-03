@@ -57,7 +57,7 @@ Message the other session before editing its files.
 1. Sim: finish the 58.0 re-record (sort with `tools/rec/rec_diff.py --sort`, restore SAME druid/sky
    ones), then match the changed sets. Open: `druid_420_last` on 58.0 (Ball Lightning vs a carried
    Red's grid cell; `research/sim/open-issues.md`).
-2. Sim: 58.0 code re-read list (methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
+2. Sim: 58.0 code re-read list (FlagshipAttackSpeedIncrease.CanBuff done 2026-12-02, clone matches; methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
    Slow.Collide, Windlash, TowerManager costs, ...): `research/sim/current-notes.md`.
 3. Sim: Bloonscrapper exact.
 4. Sim: knowledge subsets (mk_sub) and the other not-full sets above:

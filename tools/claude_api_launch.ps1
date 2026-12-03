@@ -52,16 +52,16 @@ $form.Controls.Add($key)
 Add-Label 'Task for Claude:' 66
 $task = New-Object System.Windows.Forms.TextBox; $task.Multiline = $true; $task.ScrollBars = 'Vertical'
 $task.Location = '16,86'; $task.Size = '510,110'
-$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the top item of 'Now' that belongs to this checkout's open work, finish one verified step of it following CLAUDE.md, commit only your own paths, update HANDOFF in one line, then stop and summarise in under 150 words."
+$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the top item of 'Now' that belongs to this checkout's open work, finish one verified step of it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. If nothing in Now can be advanced without the owner, reply only NOTHING_LEFT."
 $form.Controls.Add($task)
 Add-Label 'Model:' 210
 $model = New-Object System.Windows.Forms.ComboBox; $model.DropDownStyle = 'DropDownList'; $model.Location = '70,206'; $model.Width = 120
 'sonnet', 'haiku', 'opus' | ForEach-Object { [void]$model.Items.Add($_) }; $model.SelectedIndex = 0
 $form.Controls.Add($model)
-Add-Label 'Max spend this run (USD):' 210
+Add-Label 'Total to spend (USD):' 210
 $form.Controls[$form.Controls.Count - 1].Location = '210,210'
 $budget = New-Object System.Windows.Forms.NumericUpDown; $budget.Location = '370,206'; $budget.Width = 70
-$budget.DecimalPlaces = 2; $budget.Minimum = 0.25; $budget.Maximum = 25; $budget.Increment = 0.5; $budget.Value = 3
+$budget.DecimalPlaces = 2; $budget.Minimum = 0.25; $budget.Maximum = 100; $budget.Increment = 5; $budget.Value = 100
 $form.Controls.Add($budget)
 $resume = New-Object System.Windows.Forms.CheckBox; $resume.Text = 'Continue the last API-credit session (keeps its context)'
 $resume.Location = '16,244'; $resume.AutoSize = $true; $resume.Enabled = (Test-Path $sessionFile)
@@ -134,27 +134,43 @@ try {
         Remove-Item "Env:$v" -ErrorAction SilentlyContinue
     }
     $env:CLAUDE_CODE_SUBAGENT_MODEL = 'haiku'
-    $cargs = @('-p', $prompt, '--model', $modelName, '--fallback-model', 'haiku', '--max-budget-usd', $maxUsd,
+    $base = @('-p', $prompt, '--model', $modelName, '--fallback-model', 'haiku',
               '--output-format', 'json', '--permission-mode', 'acceptEdits',
               '--allowedTools', 'Bash(git:*)', 'Bash(sh tools/*)', 'Bash(cargo:*)', 'Bash(python:*)', 'Bash(grep:*)', 'Bash(ls:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep')
-    if ($resume.Checked) { $cargs += @('--resume', (Get-Content $sessionFile -Raw).Trim()) }
     Set-Location $repo
-    Write-Host "Running Claude ($modelName, up to `$$maxUsd) on organization $org ... (this window shows the result when it finishes)"
-    $raw = & $claude @cargs 2>&1 | Out-String
-    $exit = $LASTEXITCODE
-    $result = $null; try { $result = $raw | ConvertFrom-Json } catch {}
-    if ($result) {
-        if ($result.session_id) { Set-Content -Path $sessionFile -Value $result.session_id -Encoding ascii }
-        Write-Host ''; Write-Host $result.result
-        Write-Host ''; Write-Host ("Cost this run: `${0:N2}  turns: {1}  session: {2}" -f $result.total_cost_usd, $result.num_turns, $result.session_id)
-    } else {
-        Write-Host $raw
+    # A series of short runs, each a fresh session (cheap: CLAUDE.md + the short HANDOFF) capped at
+    # $perRun, until the total is spent, the API refuses for billing, Claude reports NOTHING_LEFT,
+    # or two runs in a row commit nothing (no burning credits without progress).
+    $total = [double]$maxUsd; $perRun = 5.0; $spent = 0.0; $idle = 0; $n = 0
+    $first = $resume.Checked
+    while ($spent + 0.25 -lt $total) {
+        $n++
+        $cap = [Math]::Min($perRun, $total - $spent)
+        $cargs = $base + @('--max-budget-usd', ('{0:N2}' -f $cap))
+        if ($first) { $cargs += @('--resume', (Get-Content $sessionFile -Raw).Trim()); $first = $false }
+        $head = (git rev-parse HEAD)
+        Write-Host ("Run {0}: {1}, up to `${2:N2} (spent `${3:N2} of `${4:N2}) on organization {5} ..." -f $n, $modelName, $cap, $spent, $total, $org)
+        $raw = & $claude @cargs 2>&1 | Out-String
+        $exit = $LASTEXITCODE
+        $result = $null; try { $result = $raw | ConvertFrom-Json } catch {}
+        if ($result) {
+            if ($result.session_id) { Set-Content -Path $sessionFile -Value $result.session_id -Encoding ascii }
+            $spent += [double]$result.total_cost_usd
+            Write-Host ''; Write-Host $result.result
+            Write-Host ("Cost: `${0:N2}  turns: {1}  total so far: `${2:N2}" -f $result.total_cost_usd, $result.num_turns, $spent); Write-Host ''
+        } else {
+            Write-Host $raw
+        }
+        if ($raw -match 'credit balance|spend limit|enforced_spend_limit|insufficient|billing') {
+            Show-Box ("The API refused for billing reasons (credits used up or spend limit reached) after `${0:N2}. Stopped.`nSwitch back to the desktop app when your Max allowance resets." -f $spent) 'OK' 'Warning' | Out-Null
+            break
+        }
+        if ($result -and $result.result -match 'NOTHING_LEFT') { Write-Host 'Claude reports nothing left it can do without you. Stopped.'; break }
+        if ($exit -ne 0 -and -not $result) { Write-Host "claude exited with code $exit. Stopped."; break }
+        if ((git rev-parse HEAD) -eq $head) { $idle++ } else { $idle = 0 }
+        if ($idle -ge 2) { Write-Host 'Two runs in a row committed nothing. Stopped to save credits.'; break }
     }
-    if ($raw -match 'credit balance|spend limit|enforced_spend_limit|insufficient|billing') {
-        Show-Box "The API refused for billing reasons (credits used up or spend limit reached). Stopped; nothing else will run.`nSwitch back to the desktop app when your Max allowance resets." 'OK' 'Warning' | Out-Null
-    } elseif ($exit -ne 0) {
-        Write-Host "claude exited with code $exit"
-    }
+    Write-Host ("Done: {0} runs, `${1:N2} spent." -f $n, $spent)
 } finally {
     Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
     $apiKey = $null
