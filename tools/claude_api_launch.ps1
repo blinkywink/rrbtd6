@@ -63,6 +63,9 @@ $form.Controls[$form.Controls.Count - 1].Location = '210,210'
 $budget = New-Object System.Windows.Forms.NumericUpDown; $budget.Location = '370,206'; $budget.Width = 70
 $budget.DecimalPlaces = 2; $budget.Minimum = 0.25; $budget.Maximum = 100; $budget.Increment = 5; $budget.Value = 100
 $form.Controls.Add($budget)
+$lane = New-Object System.Windows.Forms.ComboBox; $lane.DropDownStyle = 'DropDownList'; $lane.Location = '450,206'; $lane.Width = 76
+'lane: any', 'lane: mods', 'lane: research' | ForEach-Object { [void]$lane.Items.Add($_) }; $lane.SelectedIndex = 0
+$form.Controls.Add($lane)
 $resume = New-Object System.Windows.Forms.CheckBox; $resume.Text = 'Continue the last API-credit session (keeps its context)'
 $resume.Location = '16,244'; $resume.AutoSize = $true; $resume.Enabled = (Test-Path $sessionFile)
 $form.Controls.Add($resume)
@@ -75,6 +78,12 @@ if ($form.ShowDialog() -ne 'OK' -or -not $key.Text.Trim()) { $key.Text = ''; ret
 
 $apiKey = $key.Text.Trim(); $key.Text = ''
 $prompt = $task.Text; $modelName = [string]$model.SelectedItem; $maxUsd = [string]$budget.Value
+# Two windows can run at once on different lanes (HANDOFF's Unattended queue tags each chunk).
+$laneName = ([string]$lane.SelectedItem) -replace '^lane: ', ''
+if ($laneName -ne 'any') {
+    $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
+    $sessionFile = Join-Path $stateDir "last_session_$laneName.txt"
+}
 $form.Dispose()
 
 try {

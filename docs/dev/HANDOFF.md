@@ -54,26 +54,29 @@ Message the other session before editing its files.
 
 ## Unattended queue (credit runs: take the first unchecked chunk; tick it with a one-line result)
 
-Small, self-contained pieces of the bigger items below. Each needs no owner, no recording and no
+Small, self-contained pieces of the bigger items below. Lanes let two runs work at once without
+touching the same files: [mods] = importer / mod code (official_mods.py, mod_content.rs,
+build_game_data.py); [research] = decompile reading, notes, sim (game.rs). A run given a lane takes
+only that lane's chunks; edit only your own chunk's line here. New chunks get a lane tag. Each needs no owner, no recording and no
 real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, split it here.
 
-- [ ] 58.0 re-read: the next method on the item-2 list (one per run until the list is done).
-- [ ] Mods: allow the `heroes`, `power_towers`, `power_projectiles` Set roots: `validate` in
+- [ ] [research] 58.0 re-read: the next method on the item-2 list (one per run until the list is done).
+- [ ] [mods] Mods: allow the `heroes`, `power_towers`, `power_projectiles` Set roots: `validate` in
       renderer/src/mod_content.rs + SET_ROOTS in tools/assets/official_mods.py; check UEV, HGE, CRY,
       AMT in research/realmods now import (research/mods-import.md); tests: `sh tools/check.sh --only official_mods`
       and `cargo test -j 2 --bin btd6-game mod`.
-- [ ] Mods: DamageStateModel removal (GSP): what build_game_data.py would need; implement if small.
-- [ ] Mods: ApplyModModel (VXM): same.
-- [ ] Mods: which of the Mastery / Endurance / Accelerated / Rogue round sets setup already exports
+- [ ] [mods] Mods: DamageStateModel removal (GSP): what build_game_data.py would need; implement if small.
+- [ ] [mods] Mods: ApplyModModel (VXM): same.
+- [ ] [mods] Mods: which of the Mastery / Endurance / Accelerated / Rogue round sets setup already exports
       (grep tools/assets/build_game_data.py, local_extracted/game); write the answer in
       research/mods-import.md and add the missing ones as separate chunks here.
-- [ ] Mods: TowerFamily research only: decompile the addresses listed in research/mods-import.md
+- [ ] [research] Mods: TowerFamily research only: decompile the addresses listed in research/mods-import.md
       (TowerFamilySources.*, TowerFamilyModel.*, ModGuidScope.get_DeriveMask, the Derive lambda) and
       write the guid/rename rules there. No code.
-- [ ] Bloonscrapper: scrapper_000_r40's MOAB leak at rt 1834: read ApplyWindToMoab and how
+- [ ] [research] Bloonscrapper: scrapper_000_r40's MOAB leak at rt 1834: read ApplyWindToMoab and how
       moabsBlockBloons is used (decompile), write the rules in research/towers/bloonscrapper.md.
       Port only if it's a contained change behind RRBTD6_SCRAPPER, with `compare.sh` on the scrapper set.
-- [ ] Bloonscrapper: HoverMovement (tiers 003-005): decompile Process @0x181056020 and its model's
+- [ ] [research] Bloonscrapper: HoverMovement (tiers 003-005): decompile Process @0x181056020 and its model's
       fields; transcribe the rules into research/towers/bloonscrapper.md (code in a later chunk).
 
 ## Now (top = next)
