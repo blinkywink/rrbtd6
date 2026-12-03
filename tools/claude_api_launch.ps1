@@ -52,7 +52,7 @@ $form.Controls.Add($key)
 Add-Label 'Task for Claude:' 66
 $task = New-Object System.Windows.Forms.TextBox; $task.Multiline = $true; $task.ScrollBars = 'Vertical'
 $task.Location = '16,86'; $task.Size = '510,110'
-$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the top item of 'Now' that belongs to this checkout's open work, finish one verified step of it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. If nothing in Now can be advanced without the owner, reply only NOTHING_LEFT."
+$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. If no chunk can be done without the owner, reply only NOTHING_LEFT."
 $form.Controls.Add($task)
 Add-Label 'Model:' 210
 $model = New-Object System.Windows.Forms.ComboBox; $model.DropDownStyle = 'DropDownList'; $model.Location = '70,206'; $model.Width = 120

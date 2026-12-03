@@ -52,12 +52,38 @@ Message the other session before editing its files.
 - **Release:** 0.835 published 2026-12-02. Later commits (Creator Hub, round-set import) wait for
   the next batch.
 
+## Unattended queue (credit runs: take the first unchecked chunk; tick it with a one-line result)
+
+Small, self-contained pieces of the bigger items below. Each needs no owner, no recording and no
+real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, split it here.
+
+- [ ] 58.0 re-read: the next method on the item-2 list (one per run until the list is done).
+- [ ] Mods: allow the `heroes`, `power_towers`, `power_projectiles` Set roots: `validate` in
+      renderer/src/mod_content.rs + SET_ROOTS in tools/assets/official_mods.py; check UEV, HGE, CRY,
+      AMT in research/realmods now import (research/mods-import.md); tests: `sh tools/check.sh --only official_mods`
+      and `cargo test -j 2 --bin btd6-game mod`.
+- [ ] Mods: DamageStateModel removal (GSP): what build_game_data.py would need; implement if small.
+- [ ] Mods: ApplyModModel (VXM): same.
+- [ ] Mods: which of the Mastery / Endurance / Accelerated / Rogue round sets setup already exports
+      (grep tools/assets/build_game_data.py, local_extracted/game); write the answer in
+      research/mods-import.md and add the missing ones as separate chunks here.
+- [ ] Mods: TowerFamily research only: decompile the addresses listed in research/mods-import.md
+      (TowerFamilySources.*, TowerFamilyModel.*, ModGuidScope.get_DeriveMask, the Derive lambda) and
+      write the guid/rename rules there. No code.
+- [ ] Bloonscrapper: scrapper_000_r40's MOAB leak at rt 1834: read ApplyWindToMoab and how
+      moabsBlockBloons is used (decompile), write the rules in research/towers/bloonscrapper.md.
+      Port only if it's a contained change behind RRBTD6_SCRAPPER, with `compare.sh` on the scrapper set.
+- [ ] Bloonscrapper: HoverMovement (tiers 003-005): decompile Process @0x181056020 and its model's
+      fields; transcribe the rules into research/towers/bloonscrapper.md (code in a later chunk).
+
 ## Now (top = next)
+
+Unattended runs (claude -p, API credits): take the first unchecked chunk of the Unattended queue above instead.
 
 1. Sim: finish the 58.0 re-record (sort with `tools/rec/rec_diff.py --sort`, restore SAME druid/sky
    ones), then match the changed sets. Open: `druid_420_last` on 58.0 (Ball Lightning vs a carried
    Red's grid cell; `research/sim/open-issues.md`).
-2. Sim: 58.0 code re-read list (FlagshipAttackSpeedIncrease.CanBuff done 2026-12-02, clone matches; methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
+2. Sim: 58.0 code re-read list (FlagshipAttackSpeedIncrease.CanBuff and Slow.Collide (58.0 @0x180ffe470, Permafrost immunity unchanged) done 2026-12-02, clone matches; methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
    Slow.Collide, Windlash, TowerManager costs, ...): `research/sim/current-notes.md`.
 3. Sim: Bloonscrapper exact.
 4. Sim: knowledge subsets (mk_sub) and the other not-full sets above:

@@ -14,7 +14,8 @@
   TowerManager.GetTowerCost / GetTowerUpgradeCost / GetFreeUpgrade (+GetSimulationBehaviorAdditive-
   Discount), ArriveAtTarget.SetTarget, RotateToTarget.Process / ApplyRotation, Pickup.Process,
   FreezeNearbyWater.*, BloonWorthMutator.Mutate, ChimpsModModel.Mutate, Bloon.PreCheckDamageOutcome,
-  MutatorTower.Mutate. (Some CALLS entries are identical-code-folding noise: check the decompile.)
+  MutatorTower.Mutate.   DONE 2026-12-02: Slow.Collide (58.0 @0x180ffe470 vs 57.4 @0x180cde360: same Permafrost/DamageModel immunity flow, only field offsets moved; clone matches; decompile with tools/il2cpp/decompile.py <VA>).
+  (Some CALLS entries are identical-code-folding noise: check the decompile.)
 - 58.0 UI (2026-12-02): the user's install showed a broken heroes screen. Cause: setup for 58.0 stopped at
   76.7% (export_game_version.py needs research/dumps/methods-all.jsonl, which an install doesn't keep; fixed
   0.832), so the install kept build 1024's extraction, made before the container index (c354f340):
