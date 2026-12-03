@@ -1,0 +1,137 @@
+# claude_api_launch.ps1: run one Claude Code job on the Anthropic API credits of the Console
+# organization linked to the owner's Max plan, with the key pasted into a masked popup.
+#
+# Why `claude -p`: Max plan API credits cover only non-interactive Claude Code (`claude -p`, the
+# Agent SDK) started with an API key from the linked Console organization, not interactive Claude
+# Code or the desktop app (support.claude.com/en/articles/17154008). With -p, ANTHROPIC_API_KEY is
+# always used when present (code.claude.com/docs/en/iam).
+#
+# The key lives only in this PowerShell process's memory and its child claude.exe's environment:
+# never written to disk, a log, the console or the clipboard, and cleared when the run ends.
+# Normal Claude Max use (the desktop app, `claude`) is untouched: nothing global changes.
+# Started from the desktop shortcut "RustTD6 Claude (API credits)" (made by -InstallShortcut).
+param([switch]$InstallShortcut)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$stateDir = Join-Path $env:LOCALAPPDATA 'RustTD6Claude'
+New-Item -ItemType Directory -Force $stateDir | Out-Null
+$orgFile = Join-Path $stateDir 'org_id.txt'          # not secret: the org the key belongs to
+$sessionFile = Join-Path $stateDir 'last_session.txt' # not secret: last API run's session id
+
+if ($InstallShortcut) {
+    $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'RustTD6 Claude (API credits).lnk'
+    $sh = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $sh.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $sh.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    $sh.WorkingDirectory = $repo
+    $sh.Save()
+    Write-Host "Shortcut: $lnk"
+    return
+}
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+function Show-Box($text, $buttons = 'OK', $icon = 'Information') {
+    [System.Windows.Forms.MessageBox]::Show($text, 'RustTD6 Claude (API credits)', $buttons, $icon)
+}
+
+$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+if (-not (Test-Path $claude)) { $c = Get-Command claude -ErrorAction SilentlyContinue; if ($c) { $claude = $c.Source } }
+if (-not (Test-Path $claude)) { Show-Box 'claude.exe not found.' 'OK' 'Error' | Out-Null; return }
+
+# ---- the popup ----
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'RustTD6 Claude (API credits)'; $form.Size = New-Object System.Drawing.Size(560, 430)
+$form.StartPosition = 'CenterScreen'; $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.TopMost = $true
+function Add-Label($text, $y) { $l = New-Object System.Windows.Forms.Label; $l.Text = $text; $l.Location = "16,$y"; $l.AutoSize = $true; $form.Controls.Add($l) }
+Add-Label 'Anthropic API key (from the Console org linked to your Max plan):' 12
+$key = New-Object System.Windows.Forms.TextBox; $key.UseSystemPasswordChar = $true; $key.Location = '16,32'; $key.Width = 510
+$form.Controls.Add($key)
+Add-Label 'Task for Claude:' 66
+$task = New-Object System.Windows.Forms.TextBox; $task.Multiline = $true; $task.ScrollBars = 'Vertical'
+$task.Location = '16,86'; $task.Size = '510,110'
+$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the top item of 'Now' that belongs to this checkout's open work, finish one verified step of it following CLAUDE.md, commit only your own paths, update HANDOFF in one line, then stop and summarise in under 150 words."
+$form.Controls.Add($task)
+Add-Label 'Model:' 210
+$model = New-Object System.Windows.Forms.ComboBox; $model.DropDownStyle = 'DropDownList'; $model.Location = '70,206'; $model.Width = 120
+'sonnet', 'haiku', 'opus' | ForEach-Object { [void]$model.Items.Add($_) }; $model.SelectedIndex = 0
+$form.Controls.Add($model)
+Add-Label 'Max spend this run (USD):' 210
+$form.Controls[$form.Controls.Count - 1].Location = '210,210'
+$budget = New-Object System.Windows.Forms.NumericUpDown; $budget.Location = '370,206'; $budget.Width = 70
+$budget.DecimalPlaces = 2; $budget.Minimum = 0.25; $budget.Maximum = 25; $budget.Increment = 0.5; $budget.Value = 3
+$form.Controls.Add($budget)
+$resume = New-Object System.Windows.Forms.CheckBox; $resume.Text = 'Continue the last API-credit session (keeps its context)'
+$resume.Location = '16,244'; $resume.AutoSize = $true; $resume.Enabled = (Test-Path $sessionFile)
+$form.Controls.Add($resume)
+Add-Label "Promotional credits are used first. Keep auto-reload OFF and a spend limit set in the Console`n(platform.claude.com/settings/billing and /settings/spend-limits) so nothing else can be charged." 276
+$ok = New-Object System.Windows.Forms.Button; $ok.Text = 'Confirm'; $ok.Location = '350,340'; $ok.Width = 80; $ok.DialogResult = 'OK'
+$cancel = New-Object System.Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.Location = '446,340'; $cancel.Width = 80; $cancel.DialogResult = 'Cancel'
+$form.Controls.AddRange(@($ok, $cancel)); $form.AcceptButton = $ok; $form.CancelButton = $cancel
+$form.Add_Shown({ $key.Focus() })
+if ($form.ShowDialog() -ne 'OK' -or -not $key.Text.Trim()) { $key.Text = ''; return }
+
+$apiKey = $key.Text.Trim(); $key.Text = ''
+$prompt = $task.Text; $modelName = [string]$model.SelectedItem; $maxUsd = [string]$budget.Value
+$form.Dispose()
+
+try {
+    # ---- which organization does this key bill? (GET /v1/models: free, no tokens) ----
+    try {
+        $resp = Invoke-WebRequest -UseBasicParsing -Uri 'https://api.anthropic.com/v1/models?limit=1' -Method Get `
+            -Headers @{ 'x-api-key' = $apiKey; 'anthropic-version' = '2023-06-01' }
+        $org = [string]$resp.Headers['anthropic-organization-id']
+    } catch {
+        $code = $null; try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+        Show-Box "The key was refused (HTTP $code). Nothing was run." 'OK' 'Error' | Out-Null
+        return
+    }
+    if (-not $org) { Show-Box 'The API did not report an organization id. Nothing was run.' 'OK' 'Error' | Out-Null; return }
+    $known = if (Test-Path $orgFile) { (Get-Content $orgFile -Raw).Trim() } else { '' }
+    if ($known -and $known -ne $org) {
+        Show-Box "This key belongs to organization $org, not the one confirmed before ($known). Nothing was run.`nDelete $orgFile to confirm a different organization." 'OK' 'Warning' | Out-Null
+        return
+    }
+    if (-not $known) {
+        $a = Show-Box "This key bills Console organization:`n`n$org`n`nCheck it is the organization linked to your Max plan (platform.claude.com > Settings > Organization).`nRun Claude on it?" 'YesNo' 'Question'
+        if ($a -ne 'Yes') { return }
+        Set-Content -Path $orgFile -Value $org -Encoding ascii
+    }
+
+    # ---- run claude -p on the API key only ----
+    $env:ANTHROPIC_API_KEY = $apiKey
+    $apiKey = $null
+    # Anything that would win over ANTHROPIC_API_KEY (code.claude.com/docs/en/iam precedence).
+    foreach ($v in 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY') {
+        Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+    }
+    $env:CLAUDE_CODE_SUBAGENT_MODEL = 'haiku'
+    $cargs = @('-p', $prompt, '--model', $modelName, '--fallback-model', 'haiku', '--max-budget-usd', $maxUsd,
+              '--output-format', 'json', '--permission-mode', 'acceptEdits',
+              '--allowedTools', 'Bash(git:*)', 'Bash(sh tools/*)', 'Bash(cargo:*)', 'Bash(python:*)', 'Bash(grep:*)', 'Bash(ls:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep')
+    if ($resume.Checked) { $cargs += @('--resume', (Get-Content $sessionFile -Raw).Trim()) }
+    Set-Location $repo
+    Write-Host "Running Claude ($modelName, up to `$$maxUsd) on organization $org ... (this window shows the result when it finishes)"
+    $raw = & $claude @cargs 2>&1 | Out-String
+    $exit = $LASTEXITCODE
+    $result = $null; try { $result = $raw | ConvertFrom-Json } catch {}
+    if ($result) {
+        if ($result.session_id) { Set-Content -Path $sessionFile -Value $result.session_id -Encoding ascii }
+        Write-Host ''; Write-Host $result.result
+        Write-Host ''; Write-Host ("Cost this run: `${0:N2}  turns: {1}  session: {2}" -f $result.total_cost_usd, $result.num_turns, $result.session_id)
+    } else {
+        Write-Host $raw
+    }
+    if ($raw -match 'credit balance|spend limit|enforced_spend_limit|insufficient|billing') {
+        Show-Box "The API refused for billing reasons (credits used up or spend limit reached). Stopped; nothing else will run.`nSwitch back to the desktop app when your Max allowance resets." 'OK' 'Warning' | Out-Null
+    } elseif ($exit -ne 0) {
+        Write-Host "claude exited with code $exit"
+    }
+} finally {
+    Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
+    $apiKey = $null
+    [GC]::Collect()
+}
+Write-Host ''; Read-Host 'Press Enter to close'

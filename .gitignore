@@ -37,7 +37,9 @@ __pycache__/
 # JVM crash dumps (Ghidra) and local session settings.
 hs_err_pid*.log
 replay_pid*.log
-/.claude/
+/.claude/*
+!/.claude/agents/
+!/.claude/settings.json
 
 .claude/settings.local.json
 .claude/STOP_KEEP_GOING
