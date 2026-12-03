@@ -95,10 +95,110 @@ fn community_code(source:&Path)->Option<String>{
     let stem=source.file_stem()?.to_string_lossy().into_owned();
     (stem.len()==crate::community_mods::CODE_LEN).then_some(stem)
 }
+/// A game script's field in a prefab dump (the first component of type `script`): what the
+/// uitree doesn't keep, like ContentBrowser.createBtnIconSprites.
+fn script_field(path:&Path,script:&str,field:&str)->Option<serde_json::Value>{
+    fn find(n:&serde_json::Value,script:&str,field:&str)->Option<serde_json::Value>{
+        if let Some(c)=n["comps"].as_array().and_then(|cs|cs.iter().find(|c|c["type"]==script)){return c.get(field).cloned();}
+        n["children"].as_array()?.iter().find_map(|c|find(c,script,field))
+    }
+    find(&serde_json::from_slice(&std::fs::read(path).ok()?).ok()?,script,field)
+}
 /// The package an imported mod came from (official_mods.py's `.btd6_official.json` marker).
 fn import_source(dir:&Path)->Option<PathBuf>{
     let marker:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join(".btd6_official.json")).ok()?).ok()?;
     Some(PathBuf::from(marker["source"].as_str()?))
+}
+/// The Mod Manager's play-blocked text (ModItemViewModel.PlayBlockReason): "ModNeedsNewerGame"
+/// when the package needs capabilities this game lacks (PackageCapabilities.CanUse), else
+/// "ThisModHasErrorsAndCannot" (English.xml). The mod's own page says why in plain words.
+fn play_block_reason(card:&Card)->&'static str{
+    let why=card.error.as_deref().unwrap_or_default().to_lowercase();
+    if why.contains("newer btd6")||why.contains("newer version of the game"){"This mod needs a newer version of the game."}
+    else{"This mod has errors and cannot play."}
+}
+/// The Content Browser's mod page node (under `{BASE}/ContentBrowser`).
+const MOD_PAGE:&str="ModPage";
+/// 58.0's mod page (ModPackageView.prefab) as the Content Browser shows a published mod someone
+/// else made (CreationHubService.ShowPublishedModAsync over the browser): its Mod Info panel
+/// (PlayModeStuff), no editing, sharing, versions, report, stats, accolades, permissions or
+/// owner actions (Delete / Duplicate / Export / Import), and Add / Remove (BindBrowserActions).
+/// Preview (the content viewer), Play and the like / favourite toggles need the game's editor
+/// session or an NK account and are left out.
+fn mod_page(root:&Path)->Option<Node>{
+    let mut mp=Node::load(&root.join("ui/prefabs/ModPackageView.json"))?;
+    for p in ["Background/TopInfo/ReportButton","Background/TopInfo/EditModNameIcon","Content/AccoladeDisplayButtons","Content/VersionHistoryBtn",
+              "Content/SubmissionStates","Content/CreateModeStuff","Content/SecondaryActionsLeft","Content/SecondaryActionsRight","Content/StatsPopup",
+              "Content/ModImage/Permissions","Content/ModImage/DownloadsGroup","Content/ModImage/Thumbnail/EditThumbnail",
+              "Content/DescriptionColumn/ModDescription/EditDescriptionIcon","Content/DescriptionColumn/ModDescription/DoneDescriptionIcon",
+              "Content/ButtonGroup/PreviewContentBtn","Content/ButtonGroup/EditBtn","Content/ButtonGroup/PlayBtn","Content/ButtonGroup/PickBtn",
+              "Content/ButtonGroup/ModEnabledToggle","Content/ButtonGroup/RestoreBtn","Content/ButtonGroup/SandboxBtn"]{
+        mp.set_active(&format!("Panel/{p}"),false);
+    }
+    mp.set_active("ModReportConfirmPopup",false);
+    mp.set_active("Panel/Content/PlayModeStuff",true);
+    let info="Panel/Content/PlayModeStuff/PlayerContentInfo";
+    // (No avatars, follows, likes, favourites or stats offline; the copy button, not the phones'
+    // share buttons.)
+    for p in ["AuthorGroup/CustomBanner","AuthorGroup/LoadingStatsSpinner","AuthorGroup/AvatarFrameOld","AuthorGroup/AvatarFrame","AuthorGroup/AvatarImg",
+              "AuthorGroup/VerifiedUser","AuthorGroup/OpenPlayerStatsBtn","AuthorGroup/NameStarGroup/FollowingImg","LikeGroup/Available",
+              "LikeGroup/LikeToggle/Background/Checkmark","FavouriteToggle","OverallStats","OldVersionPanel","VersionHistoryBtn",
+              "CodeAndCopy/Tick","CodeAndCopy/SocialShareBtn/IosShareImg","CodeAndCopy/SocialShareBtn/AndroidShareImg"]{
+        mp.set_active(&format!("{info}/{p}"),false);
+    }
+    // (A page over the browser: its dark backdrop.)
+    mp.set_active("BrowserBackdrop",true);
+    // (The thumbnail is its AspectRatioFitter's, FitInParent 1.72 inside ModImage.)
+    if let Some(img)=mp.find_mut("Panel/Content/ModImage/Thumbnail/Icon").and_then(|n|n.img.as_mut()){img.preserve=true;}
+    if let Some(l)=mp.find_mut("Panel/Content/ModContent/ModContentPreview/ContentLayout"){
+        for c in &mut l.children{c.name="Template".into();c.active=false;}
+        l.children.truncate(1);
+    }
+    mp.set_text("Panel/Content/ButtonGroup/AddBtn/Text","Add");
+    mp.name=MOD_PAGE.into();mp.active=false;
+    Some(mp)
+}
+/// The notice pip's popup (ModItemView.ShowPlayBlockReason -> PopupScreen.ShowOkPopup(reason)):
+/// no title, so Popup.SetTitle hides the banner; the reason and OK.
+fn show_blocked(node:&mut Node,card:&Card){
+    node.set_active(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Banner"),false);
+    node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Body"),play_block_reason(card));
+    node.set_active(&format!("{BASE}/BlockedPopup"),true);
+}
+/// The Creator Hub's node (under `{BASE}`) and its rail rows (CreationKind order in the scene).
+const HUB:&str="CreatorHub";
+const HUB_ROWS:[&str;4]=["Mods","Challenges","Odyssey","Maps"];
+/// CreatorHubText.Ago: how long ago a draft was saved (TimeUtil.OnlineTime minus the date) in
+/// the form AgeKey picks: 0 a draft cell's, 1 a rail row's "Last edited", 2 the Continue header.
+/// Under an hour, under 24 hours, under 2 / 7 / 14 / 31 / 61 days, else months of 30 days.
+fn hub_ago(secs:u64,form:usize)->String{
+    const KEYS:[[&str;8];3]=[
+        ["Just now","{0}h ago","Yesterday","{0} days ago","Last Week","{0} weeks ago","Last Month","{0} months ago"],
+        ["Last edited just now","Last edited {0}h ago","Last edited yesterday","Last edited {0} days ago","Last edited last week",
+         "Last edited {0} weeks ago","Last edited last month","Last edited {0} months ago"],
+        ["CONTINUE - LAST EDITED just now","CONTINUE - LAST EDITED {0}h ago","CONTINUE - LAST EDITED yesterday","CONTINUE - LAST EDITED {0} days ago",
+         "CONTINUE - LAST EDITED last week","CONTINUE - LAST EDITED {0} weeks ago","CONTINUE - LAST EDITED last month","CONTINUE - LAST EDITED {0} months ago"]];
+    let hours=secs as f64/3600.0;let days=hours/24.0;
+    let (kind,n)=if hours<1.0{(0,0.0)}else if hours<24.0{(1,hours)}else if days<2.0{(2,0.0)}else if days<7.0{(3,days)}
+        else if days<14.0{(4,0.0)}else if days<31.0{(5,days/7.0)}else if days<61.0{(6,0.0)}else{(7,days/30.0)};
+    KEYS[form.min(2)][kind].replace("{0}",&(n as i64).to_string())
+}
+/// CreatorHubText.Drafts ("None" / "1 draft" / "{0} drafts") and Assets ("1 asset" / "{0} assets").
+fn hub_drafts_text(n:usize)->String{match n{0=>"None".into(),1=>"1 draft".into(),n=>format!("{n} drafts")}}
+fn hub_assets_text(n:usize)->String{if n==1{"1 asset".into()}else{format!("{n} assets")}}
+/// The mods made in RustTD6's Mod Editor (its packages in mods_btd6_created), the last saved
+/// first: (file, name, version, entities changed, seconds since saved).
+fn hub_drafts(root:&Path)->Vec<(PathBuf,String,u32,usize,u64)>{
+    let now=std::time::SystemTime::now();
+    let mut out:Vec<_>=std::fs::read_dir(crate::mod_package::created_dir(root)).into_iter().flatten().flatten().map(|e|e.path())
+        .filter(|p|p.extension().is_some_and(|x|x=="json"))
+        .filter_map(|p|{
+            let d=crate::mod_package::Draft::load(&p)?;
+            let age=std::fs::metadata(&p).and_then(|m|m.modified()).ok().and_then(|t|now.duration_since(t).ok()).map_or(0,|d|d.as_secs());
+            Some((p,d.name.clone(),d.version,d.edited().len(),age))
+        }).collect();
+    out.sort_by(|a,b|a.4.cmp(&b.4).then_with(||a.1.cmp(&b.1)));
+    out
 }
 /// An import's reason, said plainly (official_mods.py writes them for its own log).
 fn plain_reason(why:&str)->String{
@@ -190,6 +290,9 @@ struct Extra{
     /// tab: its mod card (ContentBrowserModPanel), whether it shows, its page, the Library tab
     /// (the mods added here) and its search field's text and focus.
     cb_card:Option<Node>,cb:bool,cb_page:usize,cb_library:bool,cb_query:String,cb_focus:bool,
+    /// The listed mod whose page (ModPackageView, grafted as `{BASE}/ModPage`) shows over the
+    /// Content Browser, and whether that page was grafted.
+    cb_page_of:Option<String>,mod_page:bool,
     /// Catalogue images: asked for, and ready as sprites (and those to register).
     art_asked:HashSet<String>,art_ready:HashSet<String>,art_new:Vec<(String,PathBuf)>,
     /// The mod being installed.
@@ -209,6 +312,11 @@ struct Extra{
     icons_ready:HashSet<String>,icons_new:Vec<(String,PathBuf)>,icons_repaint:bool,preview_tick:Option<std::time::Instant>,
     /// Create Mod / Edit Mod asked for RustTD6's Mod Editor: a mod made there (Some(file)) or a new one (None).
     editor:Option<Option<PathBuf>>,
+    /// 58.0's Creator Hub (CreatorHubUI, grafted as `{BASE}/CreatorHub`): its draft cell, whether
+    /// it shows (and the page's parts it hid), the drafts shown (the latest first: the Continue
+    /// card, then the cells from `hub_at`), and whether it opened the Mod Editor (closing that
+    /// comes back to it).
+    hub_cell:Option<Node>,hub:bool,hub_hid:Vec<String>,hub_drafts:Vec<(PathBuf,String,u32,usize,u64)>,hub_at:usize,hub_editing:bool,
 }
 /// Listed mods shown at first, and added per Show More.
 const LISTING_PAGE:usize=50;
@@ -277,6 +385,8 @@ fn short_preview(text:&str,limit:usize)->String{
     if let Some(space)=preview.rfind(' '){if space>preview.len()/2{preview.truncate(space);}}
     preview.push('\u{2026}');preview
 }
+/// How far left of the panel's centre the header's icon and title sit (clear of Create Mod).
+const TITLE_SHIFT:f32=-420.0;
 fn native_theme(node:&mut Node){
     for path in ["Panel (1)","Panel (2)"]{node.set_active(&format!("{BASE}/{path}"),false);}
     for (path,sprite) in [("JukeboxBg","MainBGPanelBlue"),("TopInfo/Panel","MainBGPanelBlue"),
@@ -288,8 +398,9 @@ fn native_theme(node:&mut Node){
     let centre=vec2(0.5,0.5);
     if let Some(bg)=node.find_mut(&format!("{BASE}/JukeboxBg")){place(bg,centre,centre,Vec2::ZERO,PANEL);}
     if let Some(header)=node.find_mut(&format!("{BASE}/TopInfo")){header.rt.pos=vec2(0.0,HEADER_Y);}
-    // The title starts just right of the Mods icon.
-    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=230.0;title.rt.size.x=650.0;if let Some(t)=&mut title.txt{t.h=1;t.auto=true;t.min=48.0;t.max=t.size.max(48.0);t.wrap=false;}}
+    // The title starts just right of the Mods icon, the two centred between Open Mods Folder and
+    // Create Mod.
+    if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")){title.rt.pos.x=230.0+TITLE_SHIFT;title.rt.size.x=650.0;if let Some(t)=&mut title.txt{t.h=1;t.auto=true;t.min=48.0;t.max=t.size.max(48.0);t.wrap=false;}}
     let top=vec2(0.5,1.0);
     for (path,(x0,x1),list) in [("AvailableTracks",LIST_PANE,true),("Playlist",DETAILS_PANE,false)]{
         let w=x1-x0;
@@ -324,7 +435,7 @@ fn native_theme(node:&mut Node){
         base.children.retain(|c|c.name!="ModsIcon");
         let mut icon=panel("ModsIcon",vec2(220.0,220.0),WHITE);
         if let Some(img)=&mut icon.img{img.sprite=Some(MODS_BUTTON_SPRITE.into());img.preserve=true;}
-        place(&mut icon,centre,centre,vec2(-185.0,HEADER_Y+10.0),vec2(150.0,150.0));base.children.push(icon);
+        place(&mut icon,centre,centre,vec2(-185.0+TITLE_SHIFT,HEADER_Y+10.0),vec2(150.0,150.0));base.children.push(icon);
     }
     if let Some(title)=node.find_mut(&format!("{BASE}/TopInfo/Title")).and_then(|n|n.txt.as_mut()){title.color=GOOD;}
     for part in ["AvailableTracks/Title","Playlist/Title"]{
@@ -352,6 +463,7 @@ impl Browser {
         // The Mods page opens on 58.0's Mod Manager popup (its prefab, when setup exported it).
         let popup=browser.graft_manager(node);
         browser.graft_browser(node);
+        browser.graft_hub(node);
         browser.set_view(node,popup);
         // Autotest: RRBTD6_MODS_TAB=browse (or community) / rusttd6 / manager opens that section
         // of RustTD6's screen, RRBTD6_MODS_CODE=<text> types into the code field (no request is sent).
@@ -363,6 +475,8 @@ impl Browser {
                 // (The game's Content Browser; RRBTD6_COMMUNITY_LISTING lists a file instead.)
                 "content"=>{
                     if let Some(f)=std::env::var_os("RRBTD6_COMMUNITY_LISTING"){browser.extra.listing=Some(std::fs::read(f).map_err(|e|e.to_string()).and_then(|b|crate::community_mods::parse_listing(&b)));}
+                    // (RRBTD6_MODS_PICK=<code>: that card's mod page.)
+                    if let Ok(code)=std::env::var("RRBTD6_MODS_PICK"){browser.extra.cb_page_of=Some(code);}
                     browser.show_browser(node);
                 }
                 _=>{}
@@ -385,12 +499,10 @@ impl Browser {
         browser.rebuild(node);
         // Autotest: RRBTD6_MODS_BLOCKED shows the first greyed mod's blocked-reason popup.
         if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_BLOCKED").is_some(){
-            if let Some(card)=browser.rows.iter().find(|c|c.btd6&&c.blocked()&&!c.pending){
-                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Banner/Title"),&card.name);
-                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Body"),card.error.as_deref().unwrap_or(""));
-                node.set_active(&format!("{BASE}/BlockedPopup"),true);
-            }
+            if let Some(card)=browser.rows.iter().find(|c|c.btd6&&c.blocked()&&!c.pending){show_blocked(node,card);}
         }
+        // Autotest: RRBTD6_MODS_HUB opens the Creator Hub.
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_HUB").is_some(){browser.show_hub(node);}
         Some(browser)
     }
     /// Scales the screen's design to the canvas (canvas units): each centred part of the screen
@@ -406,6 +518,13 @@ impl Browser {
         }
     }
     pub fn reopen(&mut self,node:&mut Node){
+        // (Back from the Mod Editor the hub opened: the hub again.)
+        let hub=std::mem::take(&mut self.extra.hub_editing)&&self.extra.hub;
+        self.close_hub(node);
+        self.reopen_page(node);
+        if hub{self.show_hub(node);}
+    }
+    fn reopen_page(&mut self,node:&mut Node){
         node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),true);node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),true);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),true);
@@ -496,6 +615,7 @@ impl Browser {
         let popup=popup&&self.extra.mm_row.is_some()&&self.room.is_none();
         self.extra.popup=popup;
         if std::mem::take(&mut self.extra.cb){
+            self.extra.cb_page_of=None;
             node.set_active(&format!("{BASE}/ContentBrowser"),false);node.set_active(&format!("{BASE}/AvailableTracks"),true);
             if self.extra.mm_row.is_none(){for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon"]{node.set_active(&format!("{BASE}/{part}"),true);}}
         }
@@ -597,11 +717,7 @@ impl Browser {
                 }
             }
             if hit(node,&format!("{row}/Content/NotificationPip"))&&node.find(&format!("{BASE}/BlockedPopup")).is_some(){
-                let card=&self.rows[i];
-                let body=card.error.clone().unwrap_or_default();
-                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Banner/Title"),&card.name);
-                node.set_text(&format!("{BASE}/BlockedPopup/AnimatedObject/Layout/Body"),&body);
-                node.set_active(&format!("{BASE}/BlockedPopup"),true);
+                show_blocked(node,&self.rows[i]);
                 return true;
             }
             if hit(node,&format!("{row}/EditMod/EditButton")){
@@ -639,16 +755,191 @@ impl Browser {
         cb.children.retain(|c|c.name!="AccoladeNotificationsPanel");
         let c="Container";let vl=format!("{c}/CenterGroup/VerticalLayout");
         for part in ["JewelBar","CenterGroup/AdvancedSearchPanel","AccoladeNexusBtnGroup","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
-        for part in ["FiltersBar/FiltersLayout/ChallengesTog","FiltersBar/FiltersLayout/OdysseysTog","FiltersBar/FiltersLayout/MapsTog","SearchBar/AdvancedSearchBtn","SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
+        for part in ["SearchBar/AdvancedSearchBtn","SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
+        // The filter tabs: FiltersLayout's children expand (childForceExpandWidth), so it is
+        // flexible in FiltersBar and fills the bar, a quarter for each tab. Mods is the one this
+        // offline browser has: the others show dimmed and don't switch.
+        if let Some(f)=cb.find_mut(&format!("{vl}/FiltersBar/FiltersLayout")){f.le_flex.x=1.0;}
+        for tab in ["ChallengesTog","OdysseysTog","MapsTog"]{if let Some(t)=cb.find_mut(&format!("{vl}/FiltersBar/FiltersLayout/{tab}")){t.alpha=0.5;}}
+        // Create's icon for the Mods tab (ContentBrowser.ShowCreateIcon: createBtnIconSprites,
+        // one per tab; Mods is the fourth).
+        if let Some(icon)=script_field(&self.root.join("ui/prefabs/ContentBrowserUI.json"),"ContentBrowser","createBtnIconSprites").and_then(|v|v.get(3).and_then(|s|s.as_str()).map(str::to_owned)){
+            cb.set_sprite(&format!("{c}/ButtonsGroup/CreateBtn"),Some(&icon));
+        }
         if let Some(g)=cb.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){
             g.children.clear();
             // (ContentBrowser sets the cell to its panel template's size.)
             if let Some(crate::uitree::Layout::Grid{cell,spacing,..})=&mut g.layout{*cell=card.rt.size;if spacing.x<20.0{*spacing=vec2(40.0,40.0);}}
         }
+        // A card's page over the browser (ModPanel.OnOpenClicked -> ShowPublishedModAsync).
+        if let Some(page)=mod_page(&self.root){cb.children.push(page);self.extra.mod_page=true;}
         let Some(base)=node.find_mut(BASE) else{return false};
         base.children.retain(|c|c.name!="ContentBrowser");cb.name="ContentBrowser".into();base.children.push(cb);
         self.extra.cb_card=Some(card);
         true
+    }
+    /// Grafts 58.0's Creator Hub (CreatorHubUI's CreatorHub, which the Content Browser's Create
+    /// opens on the Mods tab) as `{BASE}/CreatorHub`: the rail of creation kinds, the Continue
+    /// card and the draft grid. Accolades, Nexus, the info popup, Play, sharing and deleting
+    /// (NK account, the game's editor session) are left out.
+    fn graft_hub(&mut self,node:&mut Node){
+        let Some(scene)=Node::load(&self.root.join("ui/prefabs/CreatorHubUI.json")) else{return};
+        let Some(mut hub)=scene.find("Canvas/CreatorHub").cloned() else{return};
+        hub.common=None;hub.active=false;hub.name=HUB.into();
+        hub.children.retain(|c|c.name!="AccoladeNotificationsPanel"&&c.name!="PopupLayer");
+        for p in ["Content/TopInfo/InfoPanelButton","Content/AccoladeNexusBtnGroup"]{hub.set_active(p,false);}
+        let root="Content/Panel/HubRoot";
+        if let Some(rail)=hub.find_mut(&format!("{root}/Rail")){for (c,name) in rail.children.iter_mut().zip(HUB_ROWS){c.name=name.into();}}
+        let card=format!("{root}/Detail/Content/ContinueCard");
+        for p in ["Thumb/Fit/SharedGroup","Thumb/Fit/DeleteButton","Thumb/AccoladeDisplay","Buttons/PlayButton"]{hub.set_active(&format!("{card}/{p}"),false);}
+        let Some(grid)=hub.find_mut(&format!("{root}/Detail/Content/DraftGrid")) else{return};
+        let Some(mut cell)=grid.children.iter().find(|c|c.name=="CreatorHubDraftCell").cloned() else{return};
+        grid.children.retain(|c|c.name!="CreatorHubDraftCell");
+        for p in ["Thumb/AccoladeDisplay","Thumb/DeleteButton","Thumb/Fit/SharedGroup"]{cell.set_active(p,false);}
+        let Some(base)=node.find_mut(BASE) else{return};
+        base.children.retain(|c|c.name!=HUB);base.children.push(hub);
+        self.extra.hub_cell=Some(cell);
+    }
+    /// Opens the Creator Hub over the page (RustTD6's Mod Editor when setup didn't export it).
+    fn show_hub(&mut self,node:&mut Node){
+        if self.extra.hub_cell.is_none(){self.extra.editor=Some(None);return;}
+        if !self.extra.hub{
+            let Some(base)=node.find_mut(BASE) else{return};
+            self.extra.hub_hid=base.children.iter().filter(|c|c.active&&c.name!=HUB).map(|c|c.name.clone()).collect();
+            for c in &mut base.children{c.active=c.name==HUB;}
+            self.extra.hub=true;self.extra.hub_at=0;
+        }
+        self.refresh_hub(node);
+    }
+    fn close_hub(&mut self,node:&mut Node){
+        if !std::mem::take(&mut self.extra.hub){return;}
+        node.set_active(&format!("{BASE}/{HUB}"),false);
+        for n in std::mem::take(&mut self.extra.hub_hid){node.set_active(&format!("{BASE}/{n}"),true);}
+    }
+    /// The hub's Mods row (selected: its drafts and when the last was saved; the other kinds
+    /// dimmed), the Continue card (the last saved, Edit Mod) and the draft grid (New, the drafts,
+    /// More when they don't fit: it pages on).
+    fn refresh_hub(&mut self,node:&mut Node){
+        let Some(template)=self.extra.hub_cell.clone() else{return};
+        self.extra.hub_drafts=hub_drafts(&self.root);
+        let drafts=&self.extra.hub_drafts;
+        let h=format!("{BASE}/{HUB}/Content/Panel/HubRoot");
+        for (i,row) in HUB_ROWS.iter().enumerate(){
+            let r=format!("{h}/Rail/{row}");
+            node.set_active(&format!("{r}/BgSelected"),i==0);
+            let (count,last)=if i==0{(drafts.len(),drafts.first().map(|d|hub_ago(d.4,1)).unwrap_or_default())}else{(0,String::new())};
+            node.set_text(&format!("{r}/Content/TextCol/Row/CountPill/Text"),&hub_drafts_text(count));
+            node.set_text(&format!("{r}/Content/TextCol/LastEdited"),&last);
+            if i>0{if let Some(n)=node.find_mut(&r){n.alpha=0.5;}}
+        }
+        let c=format!("{h}/Detail/Content/ContinueCard");
+        node.set_active(&c,!drafts.is_empty());
+        if let Some(d)=drafts.first(){
+            node.set_text(&format!("{c}/TextCol/Header"),&hub_ago(d.4,2));
+            node.set_text(&format!("{c}/TextCol/Name"),&d.1);
+            node.set_text(&format!("{c}/TextCol/MetaRow/Meta"),&hub_assets_text(d.3));
+        }
+        // (A 4 x 2 grid: New, then up to 7 drafts, or 6 and More.)
+        let at=self.extra.hub_at.min(drafts.len());
+        let rest=&drafts[at..];
+        let more=rest.len()>7;
+        let cells:Vec<Node>=rest.iter().take(if more{6}else{7}).enumerate().map(|(k,d)|{
+            let mut cell=template.clone();cell.name=format!("Draft{k}");cell.active=true;
+            cell.set_text("Row/Name",&d.1);cell.set_text("Row/When",&hub_ago(d.4,0));
+            cell
+        }).collect();
+        let more_count=rest.len().saturating_sub(6);
+        if let Some(g)=node.find_mut(&format!("{h}/Detail/Content/DraftGrid")){
+            let new=g.children.iter().find(|c|c.name=="NewCellBtn").cloned();
+            let mut more_cell=g.children.iter().find(|c|c.name=="MoreCell").cloned();
+            if let Some(m)=&mut more_cell{m.active=more;m.set_text("Count",&format!("+{more_count} more"));}
+            g.children=new.into_iter().chain(cells).chain(more_cell).collect();
+        }
+    }
+    /// Clicks on the Creator Hub (it covers the page): Continue / Edit Mod and a draft open it in
+    /// the Mod Editor, New a new mod, More the next drafts.
+    fn click_hub(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let h=format!("{BASE}/{HUB}/Content/Panel/HubRoot/Detail/Content");
+        let at=self.extra.hub_at.min(self.extra.hub_drafts.len());
+        let mut open=None;
+        if hit(node,&format!("{h}/ContinueCard")){open=self.extra.hub_drafts.first().map(|d|Some(d.0.clone()));}
+        else if hit(node,&format!("{h}/DraftGrid/NewCellBtn")){open=Some(None);}
+        else if hit(node,&format!("{h}/DraftGrid/MoreCell")){self.extra.hub_at+=6;self.refresh_hub(node);return true;}
+        else if let Some(d)=self.extra.hub_drafts[at..].iter().take(7).enumerate().find(|(k,_)|hit(node,&format!("{h}/DraftGrid/Draft{k}"))).map(|(_,d)|d){open=Some(Some(d.0.clone()));}
+        if let Some(path)=open{self.extra.editor=Some(path);self.extra.hub_editing=true;}
+        true
+    }
+    /// The listed mod `cb_page_of` on the game's mod page: name, icon, description, maker,
+    /// upvotes, code and version, and Add (or Remove once added; "Adding" while it downloads).
+    fn refresh_mod_page(&mut self,node:&mut Node){
+        use crate::community_mods as cm;
+        let p=format!("{BASE}/ContentBrowser/{MOD_PAGE}");
+        let picked=self.extra.cb_page_of.as_ref().and_then(|code|match &self.extra.listing{Some(Ok(l))=>l.mods.iter().find(|m|&m.id==code).cloned(),_=>None});
+        node.set_active(&p,picked.is_some());
+        let Some(m)=picked else{return};
+        let (preview,icon)=self.listed_icon(&m.id);
+        let record=self.extra.previews.record(&self.root,&m.id);
+        let ready=icon!=MODS_BUTTON_SPRITE;
+        let c=format!("{p}/Panel/Content");
+        node.set_text(&format!("{p}/Panel/Background/TopInfo/ModNameInput/Text Area/Text"),&m.name);
+        node.set_sprite(&format!("{c}/ModImage/Thumbnail/Icon"),Some(if ready{icon.as_str()}else{"ModLoadingImage"}));
+        let desc=match (&preview,&record){
+            (Some(p),_)=>p.description.clone(),
+            (None,Some(r)) if r.missing=>"Ninja Kiwi's content server no longer has this mod.".to_owned(),
+            _=>String::new(),
+        };
+        node.set_text(&format!("{c}/DescriptionColumn/ModDescription/DescriptionInput/Text Area/Text"),&desc);
+        // Mod Info (PlayerContentInfo): the maker, the version, the upvotes and the share code.
+        let info=format!("{c}/PlayModeStuff/PlayerContentInfo");
+        node.set_text(&format!("{info}/AuthorGroup/NameStarGroup/AuthorNameTxt"),&m.author);
+        let version=preview.as_ref().map(|p|p.version.clone()).filter(|v|!v.is_empty());
+        node.set_active(&format!("{info}/VersionTxt"),version.is_some());
+        if let Some(v)=&version{node.set_text(&format!("{info}/VersionTxt"),&format!("v{v}"));}
+        node.set_text(&format!("{info}/LikeGroup/RatingTxt"),&cm::count(m.upvotes));
+        node.set_text(&format!("{info}/CodeAndCopy/Code/Text"),&m.id);
+        // Content: what the package changes, as its items' labels (no per-item icons offline).
+        let changes=preview.as_ref().map(|p|p.changes.clone()).unwrap_or_default();
+        if let Some(t)=node.find(&format!("{c}/ModContent/ModContentPreview/ContentLayout/Template")).cloned(){
+            let mut items:Vec<Node>=changes.iter().filter(|(k,_)|!matches!(k.as_str(),"operations"|"rules")).enumerate().map(|(i,(k,n))|{
+                let mut it=t.clone();it.name=format!("I{i}");it.active=true;
+                let label=match k.as_str(){"rounds"=>"Round sets","knowledge"=>"Knowledge","towers"=>"Towers","bloons"=>"Bloons","heroes"=>"Heroes","powers"=>"Powers",o=>o};
+                it.set_text("ItemLbl",&format!("{label}: {n}"));
+                it.set_sprite("Icon",Some(match k.as_str(){"towers"=>"000-DartMonkey","bloons"=>"Red","heroes"=>"QuincyIcon","powers"=>"MonkeyBoostIcon","knowledge"=>"KnowledgeIcon",_=>MODS_BUTTON_SPRITE}));
+                it
+            }).collect();
+            items.insert(0,t);
+            if let Some(l)=node.find_mut(&format!("{c}/ModContent/ModContentPreview/ContentLayout")){l.children=items;}
+        }
+        node.set_active(&format!("{c}/ModContent"),changes.iter().any(|(k,_)|!matches!(k.as_str(),"operations"|"rules")));
+        // Add / Remove (BindBrowserActions: AddBtn while not added, RemoveBtn once added; ShowAdding
+        // makes both non-interactable while it downloads).
+        let added=cm::list(&self.root).iter().any(|d|d.code==m.id);
+        let adding=self.extra.community.busy.is_some();
+        node.set_active(&format!("{c}/ButtonGroup/AddBtn"),!added);
+        node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added);
+        node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdateSpinner"),adding&&!added);
+        for b in ["AddBtn","RemoveBtn"]{if let Some(n)=node.find_mut(&format!("{c}/ButtonGroup/{b}")){n.alpha=if adding{0.5}else{1.0};}}
+    }
+    /// Clicks while a mod's page shows: Add, Remove, Copy (the code); the rest of the screen
+    /// is under the page's click blocker.
+    fn click_mod_page(&mut self,node:&mut Node,pointer:Vec2){
+        use crate::community_mods as cm;
+        let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let Some(code)=self.extra.cb_page_of.clone() else{return};
+        let c=format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Content");
+        let adding=self.extra.community.busy.is_some();
+        if hit(node,&format!("{c}/ButtonGroup/AddBtn"))&&!adding&&!cm::list(&self.root).iter().any(|d|d.code==code){
+            let root=self.root.clone();
+            self.notice=Some(match self.extra.community.add(&root,code.clone()){Ok(())=>format!("Adding {code}..."),Err(e)=>e});
+        }else if hit(node,&format!("{c}/ButtonGroup/RemoveBtn"))&&!adding{
+            let name=match &self.extra.listing{Some(Ok(l))=>l.mods.iter().find(|m|m.id==code).map_or(code.clone(),|m|m.name.clone()),_=>code.clone()};
+            self.remove_download(&code,&name);self.load_rows();
+        }else if hit(node,&format!("{c}/PlayModeStuff/PlayerContentInfo/CodeAndCopy/SocialShareBtn")){
+            macroquad::miniquad::window::clipboard_set(&code);
+            self.notice=Some(format!("Copied {code}."));
+        }
+        self.refresh_browser(node);
     }
     /// Shows the Content Browser (its Mods tab), or not.
     fn show_browser(&mut self,node:&mut Node){
@@ -677,8 +968,10 @@ impl Browser {
         for (tab,on) in [("ContentBrowserTab",!self.extra.cb_library),("LibraryTab",self.extra.cb_library)]{
             node.set_active(&format!("{c}/TopTabs/{tab}/BgSelected"),on);node.set_active(&format!("{c}/TopTabs/{tab}/Bg"),!on);
         }
-        node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/ModsTog/BgSelected"),true);
-        node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/ModsTog/Bg"),false);
+        for (tab,on) in [("ChallengesTog",false),("OdysseysTog",false),("MapsTog",false),("ModsTog",true)]{
+            node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/BgSelected"),on);
+            node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/Bg"),!on);
+        }
         // Search: the game's "Code / Search..." field (a 7-letter code adds that mod).
         let q=&self.extra.cb_query;
         node.set_active(&format!("{vl}/SearchBar/SearchPanel/SearchField/Text Area/SearchPlaceholder"),q.is_empty()&&!self.extra.cb_focus);
@@ -725,12 +1018,15 @@ impl Browser {
         node.set_text(&format!("{c}/Pagination/PageTxt"),&format!("Page: {} of {}",self.extra.cb_page+1,pages));
         node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
         node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
-        // (Create opens RustTD6's Mod Editor, as the game's opens its own.)
+        // (Create opens the Creator Hub, as the game's does on the Mods tab.)
         node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),true);
         if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
+        self.refresh_mod_page(node);
     }
     fn click_browser(&mut self,node:&mut Node,pointer:Vec2)->bool{
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        // (A mod's page takes every click: its click blocker covers the browser.)
+        if self.extra.cb_page_of.is_some(){self.click_mod_page(node,pointer);return true;}
         let c=format!("{BASE}/ContentBrowser/Container");let vl=format!("{c}/CenterGroup/VerticalLayout");
         let was=self.extra.cb_focus;self.extra.cb_focus=false;
         if hit(node,&format!("{vl}/SearchBar/SearchPanel/SearchField")){self.extra.cb_focus=true;self.refresh_browser(node);return true;}
@@ -746,11 +1042,13 @@ impl Browser {
             if hit(node,&format!("{c}/Pagination/{btn}")){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
         }
         if hit(node,&format!("{c}/RefreshBtn")){self.extra.listing=None;self.extra.listing_fetch.fetch();self.refresh_browser(node);return true;}
-        if hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.extra.editor=Some(None);return true;}
+        // (Create on the Mods tab opens the Creator Hub: ContentBrowser.OnClickCreate.)
+        if hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.show_hub(node);return true;}
         let list=self.browser_list();
         for (k,m) in list.iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
             if hit(node,&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}")){
-                // (The game opens the mod's page; RustTD6's shows it, with Add.)
+                // (The game's mod page over the browser: ModPanel.OnOpenClicked.)
+                if self.extra.mod_page{self.extra.cb_page_of=Some(m.id.clone());self.refresh_browser(node);return true;}
                 self.extra.cb=false;node.set_active(&format!("{BASE}/ContentBrowser"),false);
                 self.extra.listing_pick=Some(m.id.clone());self.set_view(node,false);self.filter=ModFilter::Browse;self.reset_details=true;self.refresh_list(node);return true;
             }
@@ -925,7 +1223,10 @@ impl Browser {
         if self.query!=previous{self.reset_list=true;self.refresh_list(node);}else{self.paint_toolbar(node);}
     }
     pub fn dismiss(&mut self,node:&mut Node)->bool{
+        if self.extra.hub{self.close_hub(node);return true;}
         if self.extra.cb_focus{self.extra.cb_focus=false;self.refresh_browser(node);return true;}
+        // (Back on a mod's page returns to the browser.)
+        if self.extra.cb&&self.extra.cb_page_of.take().is_some(){self.refresh_browser(node);return true;}
         if self.cancel_edit(node){return true;}
         if self.extra.code_focus{self.extra.code_focus=false;self.refresh_community(node);return true;}
         if self.search_focus{self.search_focus=false;self.paint_toolbar(node);return true;}false
@@ -1382,6 +1683,7 @@ impl Browser {
         self.pending=Some(ids);self.notice=None;self.rebuild(node);
     }
     pub fn click(&mut self,node:&mut Node,pointer:Vec2)->bool{
+        if self.extra.hub{return self.click_hub(node,pointer);}
         if self.extra.cb{return self.click_browser(node,pointer);}
         if self.extra.popup{return self.click_popup(node,pointer);}
         if node.rect(&format!("{DETAILS}/Header/ResetSettings")).is_some_and(|r|r.contains(pointer)){self.edit=None;}
@@ -1425,7 +1727,7 @@ impl Browser {
         if self.editable()&&hit(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn")){
             self.notice=open_folder(&modding::directory(&self.root)).err();self.footer(node);return true;
         }
-        if self.room.is_none()&&hit(&format!("{BASE}/Playlist/CreateModBtn/CreateModBtn")){self.extra.editor=Some(None);return true;}
+        if self.room.is_none()&&hit(&format!("{BASE}/Playlist/CreateModBtn/CreateModBtn")){self.show_hub(node);return true;}
         if self.room.is_none()&&hit(&format!("{DETAILS}/Header/EditMod")){
             if let Some(path)=self.focus.and_then(|i|self.rows.get(i)).and_then(|c|c.created.clone()){self.extra.editor=Some(Some(path));}
             return true;
@@ -1695,7 +1997,8 @@ impl Browser {
             if self.extra.previews.poll(now){changed=true;}
             if self.extra.preview_tick.is_none_or(|t|t.elapsed()>=std::time::Duration::from_millis(250))&&self.extra.previews.in_flight.len()<crate::community_mods::MAX_IN_FLIGHT{
                 self.extra.preview_tick=Some(std::time::Instant::now());
-                let wanted:Vec<String>=self.browser_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).map(|m|m.id).collect();
+                let mut wanted:Vec<String>=self.extra.cb_page_of.iter().cloned().collect();
+                wanted.extend(self.browser_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).map(|m|m.id).filter(|id|self.extra.cb_page_of.as_ref()!=Some(id)));
                 if !wanted.is_empty(){let root=self.root.clone();self.extra.previews.schedule(&root,&wanted,now);}
             }
         }else if self.filter==ModFilter::Browse{
@@ -2031,6 +2334,20 @@ mod tests {
     use super::*;
     use crate::modding::{Entry,Manifest};
     use serde_json::json;
+    #[test]
+    fn creator_hub_ages_step_as_creator_hub_text_does(){
+        let h=3600;let d=24*h;
+        assert_eq!(hub_ago(59*60,0),"Just now");
+        assert_eq!(hub_ago(2*h+1800,1),"Last edited 2h ago");
+        assert_eq!(hub_ago(d+h,2),"CONTINUE - LAST EDITED yesterday");
+        assert_eq!(hub_ago(5*d,0),"5 days ago");
+        assert_eq!(hub_ago(10*d,1),"Last edited last week");
+        assert_eq!(hub_ago(20*d,0),"2 weeks ago");
+        assert_eq!(hub_ago(40*d,2),"CONTINUE - LAST EDITED last month");
+        assert_eq!(hub_ago(95*d,0),"3 months ago");
+        assert_eq!((hub_drafts_text(0),hub_drafts_text(1),hub_drafts_text(4)),("None".to_owned(),"1 draft".to_owned(),"4 drafts".to_owned()));
+        assert_eq!((hub_assets_text(1),hub_assets_text(0)),("1 asset".to_owned(),"0 assets".to_owned()));
+    }
     #[test]
     fn selected_button_is_slightly_larger_in_bottom_right_corner(){
         let mut node=Node::from_json(&json!({"name":"Scene","active":true,"children":[{"name":"MainMenuCanvas","active":true,"children":[

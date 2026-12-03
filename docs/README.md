@@ -30,6 +30,8 @@ work next, so they're detailed and change often.
 | Document | What it covers |
 |---|---|
 | [HANDOFF](dev/HANDOFF.md) | Current state and what to do next |
+| [research/](dev/research/) | Topic research moved out of HANDOFF: towers/, heroes, sim/ (open issues, status, current notes), modes, 58.0, owner requests, tools, mods import |
+| [history/](dev/history/) | Solved sim problems, old checkpoint log, old rules and regression baseline |
 | [TOWERS](dev/TOWERS.md) | Tower-by-tower accuracy checklist |
 | [BOSSES](dev/BOSSES.md) | How boss fights work, and the plan to build them |
 | [NOT_BUILT](dev/NOT_BUILT.md) | What the game has that we don't yet |

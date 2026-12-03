@@ -48,6 +48,9 @@ def main():
             # A script's Sprite field (CalloutUiData, the victory screen's award icons).
             if component.get('sprite_name'):
                 wanted.add(component['sprite_name'])
+            # A script's SpriteReference fields (ContentBrowser.createBtnIconSprites): addressable
+            # sprites the script loads itself.
+            wanted.update(n for n in component.get('sprite_refs', []) if isinstance(n, str) and n)
         for child in node.get('children', []):
             walk(child)
     for source in (root/'ui/prefabs').glob('*.json'):

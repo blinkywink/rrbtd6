@@ -490,6 +490,37 @@ the second -> no attacks (the repeat takes nothing); a TargetFirstPrioCamoModel 
 targeting modes lose First); a MonkeySub projectile's TravelStraitModel beside a distance-homing
 TrackTargetModel -> blocked, no change.
 
+## Nodes a rule added (mod guids, from the 58.0 decompiles)
+
+**Naming.** `AddOn` gives the node it adds for entity E the guid of the recipe
+`"mod_" + op id + "-" + guid text of E` (`ModGuidScope.CascadeNode`; none without an op id or an
+entity guid). Its link is the same recipe for E's lineage parent when the rule reaches that parent
+too (`CascadeStructural`: `CascadeLineageRegistry.Get` -> `TowerCascadeLineage.GetParent`: the
+UpgradeTree family of E's baseId, the towers whose name contains it; the parent tiers by
+`UpgradeTree.GetParentTiers`, each non-zero path one lower, the largest `PrecedenceOf`;
+`RulePass.Reaches`). Several towers on one tier tuple (variants) are refused; a bloon recipe
+(`BloonCascadeLineage`) is refused. `IdentifyChildren` names the node's children
+`recipe + "/" + path` (`EachPart`: the type's child-node fields, own type first then each base,
+`Join(path, field)`, list elements `"{field}.{i}"`, a node once), links the same way. A seed that
+holds an existing node (`Seeds.MatchIn`) records the recipe for that node (`RecordHeld`;
+`ThroughHeld` answers it).
+
+**Naming a node later.** A step's guid text goes through `ModGuidScope.NameOn(text, anchor)` from
+`TryWalk`, the anchor being the walk's start node (a rule's matched entity, a patch's target):
+`PlainNameOn` swaps the entity part of a cascade recipe (`ModRecipe.TryGetCascadeOp`: "mod_", an op
+id before the first '-', a non-empty part up to the next '/' or the end) for the anchor's guid text
+(`TextOf`, else `ModelGuid.ToString`). So a rule authored on 500 that names
+`mod_<op>-<500's guid>/weapons.0` walks to each upgrade's own copy, in the same Structural pass too:
+the guid index (`InheritedGuidIndex`) is filled before the pass's first rule (`PassSteps`: phase
+Structural always fills) and takes the pass's new nodes only at `FinishPass` (`TakeChanges`), but
+the retargeted name matches the copy exactly. Real packages confirm it: the editor's patches on
+510 name `mod_<op>-<510's guid>` nodes that a rule authored on 500 added.
+
+**SlowModel.multiplier** (seen in real packages): `set_Multiplier` writes the field and the runtime
+`SlowMutator`'s multiplier (created from the model's fields if there is none): the data holds only
+the field, so the write is the field write. Whether the game builds that mutator before mods apply
+(later writes to its other fields would then not reach it) isn't read yet.
+
 ## Adding nodes (from the 58.0 decompiles)
 
 **Structural Add rules** (`ApplyInOrder` (1), the Add pass first: `CascadeStructural` -> `AddOn`).
@@ -683,6 +714,13 @@ node it ends on: a list, or null (opened empty), else "is already set and is not
 through `ModGuidScope.GuidOf`; `TryInstantiateRecordedType`; a node -> `FillEmptyGuid` +
 `TryListInsert` (no `OpenChildCollections`). With no recorded type the value is converted
 (`ConvertValue`; not ported). A seed in a patch Add isn't a recorded type (no seed builder there).
+A JSON string (`PatchOperation.value` is an `object`: Newtonsoft gives a `System.String`) into a
+`string[]` / `List<string>` is assignable as it is: appended (a null `string[]` opened empty), as
+the editor writes bloon `children` adds (`AddToList`: `elemType.IsAssignableFrom(value.GetType())`,
+else `Activator.CreateInstance` + `CopyRecordedMembers` / `ConvertValue`; those aren't ported). An
+identity step over plain values reads `"type"` as the CLR type's `Name` ("String", "Boolean").
+SpawnChildrenModel's parameterless constructor is only `Model()` (`_name` String.Empty, every field
+null), so a patch Add of one is built.
 
 **The import** (`add_rule`, `_rule_node`, `replace_node`, `patch_add`, `build_records`, `insert_node`,
 `SEEDS`): exactly the above. A new node is a new decoded record (`Model.new_object`): the key order,
@@ -889,6 +927,31 @@ holds an asset reference as its guidRef text and an enum as its integer, so the 
 enum from a whole number in [0, 2^31) (the loader reads these enums as i32). Not ported (refused):
 Inc / Mul on them, an enum by name, numbers written to text, an empty guid.
 
+## Round sets (from the 58.0 decompiles)
+
+A bundle rooted on a RoundSetModel (`rootType` "RoundSetModel", `rootId` a set name) patches a
+round set, which isn't in the decoded GameModel. `PatchResolveUtil.ResolveRoot` ->
+`RoundSetSources.ResolveRoot`: a shipped set (`ShippedSet`: the RoundSet asset) cloned once per load
+(`RoundSetSourceCache`) from `RoundSet.get_Def`: `RoundSetModel(m_Name, rounds, linked income set
+name)`; `RoundData.GetRoundDef`: `RoundModel(name, groups)`; each group
+(`<>c__DisplayClass4_0.<GetRoundDef>b__0`) `BloonGroupModel(bloon, f32(f32(scale * start) * 60),
+f32(f32(scale * f32(duration + start)) * 60), count)`. Guids (`Clone` -> `AttachRoundGuids` /
+`AttachDataGuids` / `StampGuids`): a round's and a group's are their asset stamps
+(`"%016x%016x" % (high, low)`), the set's `ModelGuid.BaseFromSha256("RoundSetModel/" + name)`: the
+first 16 bytes of SHA-256 of the UTF-8 text as a .NET Guid, its top bit cleared
+(DefaultRoundSet: `76185327d028b6f33e3acaed0b03f16a`).
+
+The import (`Importer.round_set_records`, `round_set_content`) builds those records from
+`data/round_sets.json` (export_rounds.py, part of setup), applies the patches as on any node, then
+reads the set back as RustTD6's rounds: DefaultRoundSet -> game data `rounds`, AlternateRoundSet ->
+`round_sets.AlternateRoundSet` (game.rs plays groups from start / duration the same way). An
+unchanged group stays the asset's dict; a changed one is inverted to an f32 start / duration whose
+frames are the same exactly (refused when none is). Refused: other sets (Mastery, Endurance,
+Accelerated, Rogue...: RustTD6 doesn't have them), a set a bundle makes from another (`sourceId`
+other than `rootId`), modifier rules on a RoundSetModel, a changed linked income set, a bloon the
+game data doesn't have. A patch Add's node takes its recorded guid text (`FillEmptyGuid`), so the
+editor's follow-up Sets (segments naming `mod_<op id>`) find it.
+
 ## Real packages (58.0 Content Browser, December 2026)
 
 The Community tab downloads a package by its share code (`static-api.nkstatic.com/appdocs/11/es/mods/<code>`:
@@ -901,11 +964,11 @@ beside their guids (the guids resolve, so the identity fallbacks aren't reached)
 labels ("Single", "Int32", "BloonProperties:Lead, White"), `parentAddOpId` on ops inside a node a
 rule added, `cascade` "AllDescendants" with `minTiers`, `exclude` guid lists. Left out, by frequency:
 - bundles rooted on a TowerFamilyModel (new towers; their patch sets have no guid) - 8;
-- patches rooted on a RoundSetModel (round editing: Set `bloon`, Add `groups` of a recorded
-  BloonGroupModel, Remove `rounds`): round sets aren't in the decoded GameModel - 6;
+- patches rooted on a RoundSetModel: done for DefaultRoundSet / AlternateRoundSet (section "Round
+  sets"); other sets and new sets stay refused - 5;
 - rule segments naming nodes an earlier Add rule made (`mod_<op id>-<entity guid>`, children
   `<that>/weapons.0.projectile.behaviors.0`) - 5 (section "Not done yet");
-- Adds of plain values into lists (BloonModel `children` strings: `AddToList`'s ConvertValue) - 4;
+- Adds of plain values into lists (BloonModel `children` strings): done (strings into string lists);
 - more than 64 KiB of RustTD6 edits (the client's manifest cap) - 3 (ZFVDAXG "Double Projectiles
   Every Upgrade" applies exactly but is 1,763 edits / 260 KB compact);
 - changes RustTD6 content `set` can't address (heroes, power_towers) - 2; ApplyModModel (Monkey
@@ -924,23 +987,11 @@ Regression shapes: `tools/tests/data/btd6_real_mod_shapes.json` (synthetic guids
      does, such an add stays refused): ApplyModModel (knowledge.link).
 2. Patch selector fallbacks (key / equals / index / dupIndex when a guid is missing or stale),
    `MappingRegistry` member renames (a renamed member is "no such field" today), segment steps that
-   select by identity / position (rules and patches), Set of a whole list element.
-3. Nodes a rule added, named by later rules (`mod_` guids). Read so far: `AddOn` gives the node
-   for entity E the guid of the recipe `"mod_" + op id + "-" + guid text of E`
-   (`ModGuidScope.CascadeNode`; empty without an op id or an entity guid) and links it to the
-   recipe of E's lineage parent when the rule matched that parent too (`CascadeStructural`:
-   `CascadeLineageRegistry.Get` -> `TowerCascadeLineage.GetParent`, the UpgradeTree family's parent
-   tiers by `UpgradeTree.GetParentTiers`: each non-zero path one lower, the largest `PrecedenceOf`;
-   `RulePass.Reaches`); `IdentifyChildren` names its children `recipe + "/" + path` (`EachPart`:
-   `Join(path, field)`, list elements `"{0}.{1}"`, a node once, fields of the type's child-node
-   field list in order) with links the same way; a seed that holds an existing node instead
-   (`MatchIn`) records the recipe for it (`RecordHeld`; `ModGuidScope.GuidOf(text)` =
-   `PlainName` (`NameRecipe` for "mod_" texts, else `ModelGuid.TryParse`, xor'd with the scope's
-   derive mask on mod roots) through `ThroughHeld`). Still to read: when the guid index takes the
-   new nodes (`InheritedGuidIndex.TakeChanges` in FinishPass vs `ForgetGuidIndexWhereNodesChanged`)
-   and the child-node field order.
-4. Round sets (RoundSetModel roots: their guids and decoded form).
-5. Bundles rooted on a TowerFamilyModel (new towers); `TowerLook` edits; the mod icon
+   select by position (identity steps are ported: `TryMatchByIdentity` on `GetMemberString`, `type`
+   or a field / `name`; properties other than `name` refused), Set of a whole list element.
+3. Round sets RustTD6 doesn't play (Mastery, Endurance, Accelerated, Rogue, a mod's own set),
+   modifier rules on round sets, the linked income set.
+4. Bundles rooted on a TowerFamilyModel (new towers); `TowerLook` edits; the mod icon
    (`ModIconModel` layers) in the Mods screen.
 
 ## Open questions

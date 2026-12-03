@@ -182,6 +182,25 @@ KEEP = {
 }
 
 
+_sprite_catalog = None
+
+
+def sprite_ref(ref):
+    """A SpriteReference's sprite name (catalog_sprites.json beside ui/prefabs), else its GUID."""
+    global _sprite_catalog
+    if _sprite_catalog is None:
+        path = os.path.join(OUT, os.pardir, os.pardir, "catalog_sprites.json")
+        try:
+            _sprite_catalog = json.load(open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            _sprite_catalog = {}
+    key = ref.get("guidRef", "")
+    if "[" in key:
+        return key.split("[", 1)[1].rstrip("]")
+    name = _sprite_catalog.get(key)
+    return os.path.splitext(name)[0] if name else key
+
+
 def component(owner, t, cls):
     out = {"id": owner.path_id, "type": cls, "enabled": bool(t.get("m_Enabled", 1))}
     if "m_text" in t and "m_fontAsset" in t:
@@ -246,6 +265,14 @@ def component(owner, t, cls):
                 out[k] = [v["r"], v["g"], v["b"], v["a"]]
             elif isinstance(v, dict) and set(v) in ({"x", "y"}, {"x", "y", "z"}, {"x", "y", "z", "w"}):
                 out[k] = [v[a] for a in "xyzw" if a in v]
+            elif isinstance(v, dict) and set(v) == {"guidRef"}:
+                # An addressable SpriteReference: the sprite's name (catalog_sprites.json).
+                out[k] = sprite_ref(v)
+                out.setdefault("sprite_refs", []).append(out[k])
+            elif isinstance(v, list) and v and all(isinstance(x, dict) and set(x) == {"guidRef"} for x in v):
+                # SpriteReference[] (ContentBrowser.createBtnIconSprites, one per tab).
+                out[k] = [sprite_ref(x) for x in v]
+                out.setdefault("sprite_refs", []).extend(out[k])
             elif isinstance(v, dict) and "m_Curve" in v:
                 # AnimationCurve: [time, value, inSlope, outSlope] keys (Hermite), wrap modes.
                 out[k] = {"keys": [[kf["time"], kf["value"], kf["inSlope"], kf["outSlope"]] for kf in v["m_Curve"]],

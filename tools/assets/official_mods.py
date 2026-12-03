@@ -263,6 +263,13 @@ class Model:
         # Nodes a package added (section "Adding nodes"): record id -> its cascade key (AlreadyAdded),
         # and (package id, recorded guid text) -> record id (a patch Add's follow-up ops anchor there).
         self.added_key, self.mod_nodes = {}, {}
+        # Recipes a seed rule held an existing node for (ModifierApplier.RecordHeld): recipe text ->
+        # record id; a step naming the recipe resolves to that node's guid (ModGuidScope.ThroughHeld).
+        self.held = {}
+        # Round sets built from data/round_sets.json (round_set_records): name -> RoundSetModel id;
+        # their records (compile leaves them out: build_game_data reads the asset JSON); group id ->
+        # (the asset's group, its (bloon, start, end, count) as built).
+        self.round_roots, self.round_ids, self.round_groups = {}, set(), {}
 
     def _id(self):
         if self._next is None:
@@ -709,6 +716,8 @@ def apply(pkg, model, model_fields=None, undo=None, setters=None, protected=None
     deferred = [] if removes is None else removes
     failed += _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info, stored, engine, skips,
                          deferred)
+    if engine is not None:
+        engine.invalidate_index()  # ForgetGuidIndexWhereNodesChanged (a patch Add changed nodes)
     if removes is None and not failed and deferred:
         failed += apply_removes(deferred, model, engine, undo)
     return failed
@@ -726,6 +735,10 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         node = model.by_guid.get(text)
         if node is None:  # a node an earlier Add of this package recorded with that guid text
             node = model.mod_nodes.get((package_id(pkg), text))
+        sel = ps.get("selector") or {}
+        if (node is None and not text and sel.get("isSingleton") is True and ps.get("type") == "RoundSetModel"
+                and str(bundle.get("rootType") or "").lower() == "roundsetmodel"):
+            node = model.round_roots.get(bundle.get("rootId"))  # the root itself (ResolveRoot)
         where = f"{op.get('path')} on {ps.get('type') or 'node'} {(ps.get('selector') or {}).get('guid')}"
         if kind == "Remove":
             # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
@@ -1202,6 +1215,10 @@ def derived_refusal(t, field, props, info):
         return None
     if decl == ARC and field in ("Count", "SliceSize"):
         return None  # set_count / set_sliceSize, then the slice recompute anyway
+    if decl == MODELS + "Towers.Projectiles.Behaviors.SlowModel" and field == "multiplier":
+        # set_Multiplier: the field, then the runtime SlowMutator's multiplier (made from the
+        # model's fields when there is none yet): nothing the data holds besides the field.
+        return None
     return f"'{field}' has derived values (not supported yet)"
 
 
@@ -1432,6 +1449,9 @@ P = M + "Towers.Projectiles.Behaviors."
 # CreateInstance runs it (its field initializers aren't ported). Every other Model has none, so
 # CreateInstance throws and TryInstantiateRecordedType's catch builds
 # FormatterServices.GetUninitializedObject + Model.OnAfterDeserialize instead.
+# Types whose public parameterless constructor is only the base Model() (58.0:
+# SpawnChildrenModel..ctor() @0x1814cce60 is the same code as EffectOnPopModel..ctor()).
+MODEL_CTOR_ONLY = frozenset({"SpawnChildrenModel"})
 PARAMLESS = frozenset("""AbsorbTowerBuffsActionModel AddHeatActionModel AnimDamageStateModel BadImmunityModel
 BloonBehaviorTriggerModel BloonDeathEffectModel BloonSpawnEffectModel BloonSpeedUpZoneModel BuffBloonSpeedModel
 BuffBloonsInRadiusActionModel CarryProjectileModel ChangeGrowTypeModel ChilledBehaviorModel ColorModel
@@ -2098,6 +2118,8 @@ def add_value_reasons(value, rule):
             return []
     except Unsupported as e:
         return [str(e)]
+    if not rule and isinstance(value, str):
+        return []  # AddToList: a text appended to a list of strings (patch_add)
     if _recorded_names(value) is None:
         return ["an Add of a value that isn't a seed or a recorded type isn't supported yet"]
     return []
@@ -2168,6 +2190,11 @@ def _uninitialized(engine, full, where):
     member of the recorded value is copied. None: not instantiable (IsModInstantiable)."""
     if engine.flags.get(full, 0) & 0xA0 or "`" in full:
         return None  # abstract, interface or a generic definition: null ("could not build a ...")
+    if _short(full) in MODEL_CTOR_ONLY:
+        # The parameterless constructor is Model(name = null) and nothing else: runtimeTypeIndex,
+        # isTower, _name String.Empty (the name block is skipped for a null name); every field of
+        # the type stays zero / null.
+        return {"type": full, "name": "", "f": {}, "derived": set(), "deps": None, "uninit": True}
     if _short(full) in PARAMLESS:
         raise Unsupported(f"{where}: adds a {_short(full)}, whose parameterless constructor isn't ported")
     return {"type": full, "name": None, "f": {}, "derived": set(), "deps": None, "uninit": True}
@@ -2217,7 +2244,7 @@ def build_records(engine, spec, undo, where, top=True):
     model, full = engine.model, spec["type"]
     typ = _alias(engine, full)
     short = _short(full)
-    if not reads_type(typ, engine.exported):
+    if not reads_type(typ, engine.exported) and typ not in ROUND_TYPES:
         raise Unsupported(f"{where}: adds a {short}, which RustTD6's game data doesn't read "
                           "(build_game_data.py doesn't export it yet)")
     first, odd = _layout(engine, typ, where)
@@ -2346,7 +2373,23 @@ def add_rule(engine, pid, rule, op, label, undo):
     if seed is not None and builder is None:
         return  # "Seed '{0}' is not in this game build": nothing is added anywhere
     model = engine.model
-    for e in engine.match(kind, target, label):
+    matched = engine.match(kind, target, label)
+    ids = {x["i"] for x in matched}
+    opid = op.get("id") if isinstance(op.get("id"), str) else ""
+    for e in matched:
+        # AddOn: the node's guid is ModGuidScope.CascadeNode(op id, entity) = the recipe
+        # "mod_" + op id + "-" + the entity's guid text (none without either); its link the
+        # recipe for the entity's lineage parent when the rule reaches that parent too
+        # (CascadeStructural: CascadeLineageRegistry -> GetParent, RulePass.Reaches).
+        eg = model.guid_of.get(e["i"], "")
+        recipe = f"mod_{opid}-{eg}" if opid and eg and not eg.startswith("mod:") else ""
+        link = ""
+        if recipe and kind[0] == "Tower":
+            parent = engine.lineage_parent(e, label)
+            pg = model.guid_of.get(parent["i"], "") if parent is not None and parent["i"] in ids else ""
+            link = f"mod_{opid}-{pg}" if pg and not pg.startswith("mod:") else ""
+        elif recipe and kind[0] == "Bloon":
+            raise Unsupported(f"{label}: a node added to bloons (BloonCascadeLineage links: not supported yet)")
         owner = engine.navigate(e, segs, index, label) if segs else e
         if owner is None:
             continue
@@ -2361,22 +2404,38 @@ def add_rule(engine, pid, rule, op, label, undo):
             if spec is None or not _is_a(engine, spec["type"], elem):
                 continue
             new = build_records(engine, spec, undo, label)
+            _identify(engine, new, recipe, link, undo)
             replace_node(engine, owner, op["path"], new, undo, label)
             continue
         items = engine._items(holder) if holder is not None else []
         key = (pid, str(op.get("id") or ""), model.guid_of.get(e["i"], str(e["i"])))
         if any(model.added_key.get(x) == key for x in items):
             continue  # AlreadyAdded
-        if builder is not None and any(builder[1](engine, r, seed[2]) for r in (engine._rec(x) for x in items) if r is not None):
-            continue  # Seeds.MatchIn: held
+        held = next((r for r in (engine._rec(x) for x in items) if r is not None and builder is not None
+                     and builder[1](engine, r, seed[2])), None)
+        if held is not None:  # Seeds.MatchIn: held (RecordHeld: the recipe names that node)
+            if recipe:
+                if undo is not None:
+                    undo.append((model.held, recipe, model.held.get(recipe, ABSENT)))
+                model.held[recipe] = held["i"]
+            continue
         spec = _rule_node(engine, pid, seed, builder, value, label)
         if spec is None or not _is_a(engine, spec["type"], elem):
             continue  # "seed '{0}' builds a {1}, which does not fit a {2} slot"
         new = build_records(engine, spec, undo, label)
+        _identify(engine, new, recipe, link, undo)
         insert_node(engine, owner, op["path"], holder, ckind, new, undo, label)
         if undo is not None:
             undo.append((model.added_key, new, ABSENT))
         model.added_key[new] = key
+
+
+def _identify(engine, new, recipe, link, undo):
+    """TryPlaceRuleNode: NodeGuids.SetGuid / SetLink (the recipe and link), IdentifyChildren. With no
+    recipe the node keeps the import's own unmatched guid."""
+    if recipe:
+        set_identity(engine.model, new, recipe, link, undo)
+        engine.name_children(new, recipe, link, undo)
 
 
 def _rule_node(engine, pid, seed, builder, value, label):
@@ -2439,6 +2498,9 @@ def patch_add(engine, pkg, rec, op, undo, where):
             owner = None
     if owner is None:
         raise Unsupported(f"{where}: its trail doesn't resolve on this game data")
+    if isinstance(op["value"], str):
+        _add_text(engine, owner, field, op["value"], undo, where)
+        return
     slot = _slot(engine, owner, field, where)
     if slot is None:
         raise Unsupported(f"{where}: no such field")
@@ -2456,6 +2518,38 @@ def patch_add(engine, pkg, rec, op, undo, where):
         if undo is not None:
             undo.append((model.mod_nodes, k, model.mod_nodes.get(k, ABSENT)))
         model.mod_nodes[k] = new
+        # FillEmptyGuid: the new node's guid is ModGuidScope.GuidOf(text) (no recipe: the text
+        # itself), so a later op's segment naming it matches it.
+        set_identity(model, new, text.lower(), "", undo)
+
+
+def _add_text(engine, owner, field, text, undo, where):
+    """AddToList for a JSON string (PatchOperation.value is an object: Newtonsoft gives a
+    System.String): no recorded type; a list whose element type is string takes it as it is
+    (IsAssignableFrom), FillEmptyGuid does nothing to a string, TryListInsert appends it (OfSameKind,
+    TrySetMember); a null string[] is opened empty first. Other element types (ConvertValue, or a
+    node built by Activator.CreateInstance) and a null List<string> are refused."""
+    if field not in owner["f"]:
+        if field in engine.getters.get(owner.get("type"), ()):
+            raise Unsupported(f"{where}: '{field}' is a property (not supported yet)")
+        raise Unsupported(f"{where}: no such field")
+    if not _stored(engine.stored, owner, field):
+        raise Unsupported(f"{where}: the decoded data doesn't name '{field}' for sure")
+    elem, kind = _elem_type(engine.info.get(owner.get("type"), {}).get(field, (None, None))[1])
+    if elem != "string":
+        raise Unsupported(f"{where}: adds text to '{field}', which isn't a list of strings (not supported yet)")
+    holder = engine.list_value(owner, field, where)
+    if holder is None:
+        # TryOpenEmptyList: Array.CreateInstance(string, 0); the decoded data keeps a string[] as a
+        # plain list behind a reference.
+        if kind != "array":
+            raise Unsupported(f"{where}: adds text to '{field}', a null list (not supported yet)")
+        f = owner["f"]
+        if undo is not None:
+            undo.append((f, field, f[field]))
+        f[field] = {"$ref": engine.model.new_value([], undo)}
+        holder = []
+    engine.write_list(owner, field, holder, list(engine._items(holder)) + [text], undo, where)
 
 
 def _primary_kind(rule):
@@ -2536,6 +2630,17 @@ def retype_rule(engine, pid, rule, op, label, undo):
         replace_node(engine, owner, field, new, undo, label)
 
 
+def set_identity(model, rec, guid, link, undo):
+    """NodeGuids.SetGuid / SetLink of record `rec` (undo-logged): '' clears."""
+    for table, v in ((model.guid_of, guid), (model.link_of, link)):
+        if undo is not None:
+            undo.append((table, rec, table.get(rec, ABSENT)))
+        if v:
+            table[rec] = v
+        else:
+            table.pop(rec, None)
+
+
 def take_identity(model, new, old, undo):
     """Model.CopyIdentityFrom(old): the new node takes the old one's _nodeNumber, and NodeGuids.GuidOf /
     LinkOf read a node's guid and link by that number (a shipped one: the guid table's row), so a
@@ -2569,6 +2674,7 @@ def apply_structural(pkg, engine, undo):
                 if not isinstance(bundle, dict) or bundle.get("enabled", True) is False:
                     continue
                 rules = [(i, r) for i, r in enumerate(bundle.get("rules") or []) if isinstance(r, dict)]
+                filled = False
                 for i in apply_order(engine, rules, f"modifier bundle '{bundle.get('name') or n}'"):
                     rule = rules[i][1]
                     if rule.get("enabled", True) is False:
@@ -2579,6 +2685,12 @@ def apply_structural(pkg, engine, undo):
                         continue
                     if op_name(op.get("op", "Set")) != kind:
                         continue
+                    if not filled:
+                        # PassSteps (Structural phase): InheritedGuidIndex.FillSteps before the first
+                        # rule of the pass; nodes this pass adds join it only at FinishPass.
+                        engine.invalidate_index()
+                        engine.guid_index()
+                        filled = True
                     label = f"modifier bundle '{bundle.get('name') or n}', rule '{rule.get('label') or i}'"
                     if kind == "Retype":
                         retype_rule(engine, package_id(pkg), rule, op, label, undo)
@@ -2586,6 +2698,7 @@ def apply_structural(pkg, engine, undo):
                         add_rule(engine, package_id(pkg), rule, op, label, undo)
                     else:
                         engine.remove_rule(rule, op, label, undo)
+                engine.invalidate_index()  # FinishPass: InheritedGuidIndex.TakeChanges
     except Unsupported as e:
         return [str(e)]
     return []
@@ -2599,6 +2712,7 @@ class RuleEngine:
         self.model, self.chains, self.info, self.setters = model, chains, field_info, setters or {}
         self.getters, self.stored = getters or {}, stored
         self._ents, self._index, self._roots = {}, None, {}
+        self._families = {}  # baseId -> tier tuple -> towers (lineage_parent)
         self.exported = None  # what build_game_data.py reads (exported_types(); None: from its source)
         self.flags = {}  # type full name -> TypeAttributes (abstract / interface types can't be instantiated)
         self.enums = set()  # enum type names (field types that FieldValueClassifier calls Enum)
@@ -2853,6 +2967,7 @@ class RuleEngine:
             if (b["node"]["i"], b["field"]) in protected:  # ProtectedFields.Covers
                 continue
             self.write(b, undo, where)
+        self.invalidate_index()  # FinishPass
 
     def run_logic(self, rule, op, args, undo, label):
         """ModifierApplier.ApplyLogic for a range.fromTower rule: Resolve's targets, in entity
@@ -2897,6 +3012,121 @@ class RuleEngine:
             f[t[2]] = new
             refresh(node, field, self.chains, self.info, undo, self.stored)  # DerivedFields.Assign
 
+    # -- guids a mod made ----------------------------------------------------------------------------
+    def step_guid(self, text, where, anchor=None):
+        """ModGuidScope.NameOn(step text, the walk's anchor guid): a shipped guid's hex, or a recipe
+        a rule's added node answers to ("mod_<op id>-<entity guid>[/<path>]": PlainName ->
+        NameRecipe, compared here as the text), through the recipes held for existing nodes
+        (ThroughHeld). PlainNameOn: when the anchor (TryWalk's start node) has a guid and the text
+        is a cascade recipe (ModRecipe.TryGetCascadeOp: "mod_", an op id before the first '-', a
+        non-empty entity part up to the next '/' or the end), the entity part is replaced by the
+        anchor's guid text (TextOf, else ModelGuid.ToString), so a step authored on one upgrade
+        names that upgrade's own copy on every tower the rule cascades to."""
+        if isinstance(text, str) and text.startswith("mod_"):
+            if anchor is not None:
+                ag = self.model.guid_of.get(anchor["i"], "")
+                dash = text.find("-", 4)
+                if ag and dash > 4:
+                    slash = text.find("/", dash + 1)
+                    end = slash if slash >= 0 else len(text)
+                    if end > dash + 1:
+                        if ag.startswith("mod:"):
+                            raise Unsupported(f"{where}: a recipe step named on a node with an import's own guid")
+                        text = text[:dash + 1] + ag + text[end:]
+            held = self.model.held.get(text)
+            return self.model.guid_of.get(held, "") if held is not None else text
+        return _guid_text(text, where)
+
+    def invalidate_index(self):
+        """FinishPass -> InheritedGuidIndex.TakeChanges (or Invalidate) / ForgetGuidIndexWhere-
+        NodesChanged: the next walk that needs the index sees the model as it is now. Inside a pass
+        the index built first stays as it was (the cache keyed by the root)."""
+        self._index, self._roots = None, {}
+
+    def lineage_parent(self, e, where):
+        """TowerCascadeLineage.GetParent: an exact TowerModel with a baseId; its UpgradeTree family
+        (the towers of that baseId whose name contains it: IsNamedForFamily) by tier tuple
+        (GetTierTuple: the first three tiers, else 0-0-0); the parent tuple by
+        UpgradeTree.GetParentTiers (each non-zero path one lower, the largest PrecedenceOf, the first
+        on a tie). A tuple held by several towers (variants: GroupByTiers / LowestVariant) isn't
+        ported. None: no parent."""
+        if not self._exactly(e, KINDS[0][2]):
+            return None
+        base = e["f"].get("baseId")
+        if not isinstance(base, str) or not base:
+            return None
+        fam = self._families.get(base)
+        if fam is None:
+            fam = {}
+            for t in self.entities(KINDS[0]):
+                name = t["f"].get("_name")
+                if t["f"].get("baseId") == base and isinstance(name, str) and base in name:
+                    fam.setdefault(self._tuple(t), []).append(t)
+            self._families[base] = fam
+        mine = self._tuple(e)
+        if e not in fam.get(mine, []):
+            return None  # not in the family's parent map (TryGetValue fails)
+        best, pick = None, None
+        for i in range(3):
+            if mine[i]:
+                t = list(mine)
+                t[i] -= 1
+                v = sorted((t[k] * 3 - k + 2 for k in range(3)), reverse=True)
+                prec = (v[0] * 300 + v[1]) * 300 + v[2]
+                if best is None or prec > best:
+                    best, pick = prec, tuple(t)
+        if pick is None:
+            return None
+        for key in (mine, pick):
+            if len(fam.get(key, [])) > 1:
+                raise Unsupported(f"{where}: several {base} towers have the tiers {key} (variants: not supported yet)")
+        got = fam.get(pick)
+        return got[0] if got else None
+
+    def _tuple(self, t):
+        tiers = self._array(t, "tiers")
+        return tuple(tiers[:3]) if tiers is not None and len(tiers) >= 3 else (0, 0, 0)
+
+    def child_fields(self, rec):
+        """PackageApplier.ChildNodeFields: the type's fields (GetFields: the type's own first, then
+        each base's, in declaration order) that can hold nodes; here the decoded keys in that
+        order."""
+        info = self.info.get(rec.get("type"), {})
+        depth = {}
+        for name, (decl, _) in info.items():
+            depth[name] = -len(self.chains.get(_alias(self, decl), ()) or ())
+        names = [k for k in rec["f"] if k in info]
+        return sorted(names, key=lambda k: depth[k])  # stable: declaration order within a type
+
+    def name_children(self, top, recipe, link, undo):
+        """PackageApplier.IdentifyChildren(node, recipe, link): EachPart walks the node's child-node
+        fields (a node once; Join(path, field), list elements "{field}.{i}") and gives each node that
+        has no guid ModRecipe.ForCascadeChild(recipe, path) = recipe + "/" + path, its link the same
+        child of the link recipe when there is one."""
+        model = self.model
+        seen = {top}
+
+        def visit(rec, path):
+            for k in self.child_fields(rec):
+                v = self._value(rec["f"][k])
+                if self._is_model(v):
+                    kids = [(v, k)]
+                elif isinstance(v, dict) and isinstance(v.get("items"), list):
+                    kids = [(model.objs.get(x), f"{k}.{n}") for n, x in enumerate(v["items"])
+                            if isinstance(x, int) and not isinstance(x, bool) and self._is_model(model.objs.get(x))]
+                else:
+                    continue
+                for kid, part in kids:
+                    if kid["i"] in seen:
+                        continue
+                    seen.add(kid["i"])
+                    sub = f"{path}.{part}" if path else part
+                    g = model.guid_of.get(kid["i"], "")
+                    if not g or g.startswith("mod:"):
+                        set_identity(model, kid["i"], recipe + "/" + sub, link + "/" + sub if link else "", undo)
+                    visit(kid, sub)
+        visit(model.objs[top], "")
+
     # -- segments ----------------------------------------------------------------------------------
     def _is_model(self, rec):
         return isinstance(rec, dict) and "f" in rec and MODEL in self.chains.get(rec.get("type"), ())
@@ -2936,6 +3166,7 @@ class RuleEngine:
 
     def _root(self, g):
         """InheritedGuidIndex.RootOf: follow the links while the index knows the guid."""
+        self.guid_index()
         if g in self._roots:
             return self._roots[g]
         cur, path = g, []
@@ -2960,6 +3191,7 @@ class RuleEngine:
 
     def _up(self, g):
         """InheritedGuidIndex.Up: the guid, then its parents."""
+        self.guid_index()
         out = []
         while g and len(out) <= len(self._index):
             out.append(g)
@@ -3006,10 +3238,79 @@ class RuleEngine:
                 return None
         wk, we = step.get("whereKey"), step.get("whereEquals")
         if isinstance(wk, str) and wk and we is not None:
-            raise Unsupported(f"{label}: a segment that selects a list element by identity")
+            return self.match_identity(items, step, bool(named) or bool(step.get("guid")), label)
         if step.get("whereIndex") is not None:
             raise Unsupported(f"{label}: a segment that selects a list element by position")
         return None  # "records no guid, identity or position" / "no element matches guid"
+
+    def member_string(self, x, key, label):
+        """PatchResolveUtil.GetMemberString: a key equal (ignoring case) to "type" (the first of
+        the .cctor's three names; the other two aren't read: refused if they could be) gives the
+        element's type name; else GetMemberValue(element, key)?.ToString() (a property first:
+        Model.name is `mov rax, [rcx+0x20]`, _name; else the field)."""
+        rec = self._rec(x)
+        if rec is None:
+            # A list of plain values: "type" gives the CLR type's Name (a string element: "String");
+            # numbers (whose decoded kind doesn't say Int32 / Single...) and members aren't read.
+            if key.lower() == "type" and isinstance(x, str):
+                return "String"
+            if key.lower() == "type" and isinstance(x, bool):
+                return "Boolean"
+            raise Unsupported(f"{label}: an identity step over values that aren't nodes")
+        low = key.lower()
+        if low == "type":
+            t = rec.get("type", "")
+            if t.startswith("Assets_"):
+                raise Unsupported(f"{label}: an identity step on the type of a {t}")
+            return t
+        if "type" in low:
+            raise Unsupported(f"{label}: an identity step on '{key}' (not supported yet)")
+        f = rec["f"]
+        if key == "name":
+            v = f.get("_name")
+        elif key in f and key not in self.getters.get(rec.get("type"), ()):
+            if not _stored(self.stored, rec, key):
+                raise Unsupported(f"{label}: the decoded data doesn't name '{key}' for sure")
+            v = f[key]
+        elif key in self.getters.get(rec.get("type"), ()):
+            raise Unsupported(f"{label}: an identity step reads the property '{key}' (not supported yet)")
+        else:
+            return None  # no such member: null
+        if v is None or isinstance(v, str):
+            return v
+        if isinstance(v, bool):
+            return "True" if v else "False"
+        if isinstance(v, int):
+            return str(v)
+        raise Unsupported(f"{label}: an identity step compares a {type(v).__name__} (not supported yet)")
+
+    def match_identity(self, items, step, has_guid, label):
+        """PatchResolveUtil.TryMatchByIdentity: the elements whose GetMemberString(whereKey) equals
+        whereEquals (Ordinal). None: a miss. A step that names a guid and records dupCount misses
+        when fewer match; one match is taken, several go to PickDuplicate (whereIndex when it is
+        one of them, else the dupIndex-th)."""
+        key, want = step["whereKey"], step["whereEquals"]
+        if not isinstance(want, str):
+            raise Unsupported(f"{label}: an identity step whose value isn't text")
+        hits = [i for i, x in enumerate(items) if self.member_string(x, key, label) == want]
+        if not hits:
+            return None
+        dc = step.get("dupCount")
+        if dc is not None and (not isinstance(dc, int) or isinstance(dc, bool)):
+            raise Unsupported(f"{label}: a segment's dupCount isn't a whole number")
+        if has_guid and dc is not None and len(hits) < dc:
+            return None
+        if len(hits) == 1:
+            return hits[0]
+        wi, di = step.get("whereIndex"), step.get("dupIndex")
+        for v in (wi, di):
+            if v is not None and (not isinstance(v, int) or isinstance(v, bool)):
+                raise Unsupported(f"{label}: a segment's position isn't a whole number")
+        if wi is not None and wi in hits:
+            return wi
+        if di is not None and 0 <= di < len(hits):
+            return hits[di]
+        return None
 
     def pick_duplicate(self, cands, step, label):
         """PatchResolveUtil.PickDuplicate: whereIndex when it is a candidate, else the dupIndex-th
@@ -3041,7 +3342,7 @@ class RuleEngine:
             text = step.get("guid")
             if text is not None and not isinstance(text, str):
                 raise Unsupported(f"{label}: segment '{member}' has a guid that isn't text")
-            named = _guid_text(text, f"{label}: segment '{member}'") if text else ""
+            named = self.step_guid(text, f"{label}: segment '{member}'", e) if text else ""
             if isinstance(cur, list) or (isinstance(cur, dict) and "_container" in cur):
                 # A list: a numeric member is a legacy index; anything else leads nowhere.
                 items = cur if isinstance(cur, list) else cur.get("items") or []
@@ -3200,7 +3501,7 @@ class RuleEngine:
         text = last.get("guid")
         if text is not None and not isinstance(text, str):
             raise Unsupported(f"{where}: segment '{last['member']}' has a guid that isn't text")
-        named = _guid_text(text, f"{where}: segment '{last['member']}'") if text else ""
+        named = self.step_guid(text, f"{where}: segment '{last['member']}'", anchor) if text else ""
         k = self.match_element(self._items(holder), last, named, None, where)
         if k is None:
             return "The trail names no element"
@@ -3233,8 +3534,8 @@ class RuleEngine:
         text = last.get("guid")
         if text is not None and not isinstance(text, str):
             raise Unsupported(f"{label}: segment '{last['member']}' has a guid that isn't text")
-        named = _guid_text(text, f"{label}: segment '{last['member']}'") if text else ""
         for e in self.match(kind, target, label):
+            named = self.step_guid(text, f"{label}: segment '{last['member']}'", e) if text else ""
             owner = self.navigate(e, segs[:-1], index, label)
             if owner is None:
                 continue
@@ -3469,6 +3770,7 @@ def apply_logic(pkg, engine, undo=None, off=frozenset()):
                 if op_name(op.get("op", "Set")) != "Logic" or head is None or head[0] not in LOGIC_IDS:
                     continue  # not a logic rule / no header / a logic this build doesn't have
                 engine.run_logic(rule, op, _logic_args(op.get("value")), undo, f"{name}, rule '{rule.get('label') or k}'")
+            engine.invalidate_index()  # FinishPass
         except Unsupported as e:
             return [str(e)]
     return []
@@ -4047,6 +4349,116 @@ def write_catalog_files(out, index, files, indent=None):
 
 # ---- compile and diff ----------------------------------------------------------------------------
 
+# --- Round sets (RoundSetModel roots) ----------------------------------------------------------------
+# PatchResolveUtil.ResolveRoot -> RoundSetSources.ResolveRoot: a shipped set (ShippedSet: the
+# RoundSet asset, exported to data/round_sets.json by export_rounds.py) cloned once per load
+# (RoundSetSourceCache) from RoundSet.get_Def: RoundSetModel(m_Name, rounds, the linked income set's
+# name); RoundData.GetRoundDef: RoundModel(name, groups); <>c__DisplayClass4_0.<GetRoundDef>b__0:
+# BloonGroupModel(bloon, f32(f32(scale * start) * 60), f32(f32(scale * f32(duration + start)) * 60),
+# count). Guids (Clone -> AttachRoundGuids / AttachDataGuids / StampGuids): a round's and a group's
+# are their asset stamps ("%016x%016x" % (high, low)); the set's ModelGuid.BaseFromSha256(
+# "RoundSetModel/" + name): SHA-256 of the UTF-8 text, its first 16 bytes as a .NET Guid, the top
+# bit cleared. RustTD6 plays DefaultRoundSet (game data "rounds") and AlternateRoundSet
+# ("round_sets"), groups as the asset holds them (bloon, count, start, duration), timed the same way
+# (game.rs: span_of).
+ROUND_TYPES = frozenset({"RoundSetModel", "RoundModel", "BloonGroupModel"})  # read back by round_set_content
+RUSTTD6_ROUND_SETS = {"DefaultRoundSet": ("rounds",), "AlternateRoundSet": ("round_sets", "AlternateRoundSet")}
+
+
+def round_set_guid(name):
+    import uuid
+    b = bytearray(uuid.UUID(bytes_le=hashlib.sha256(("RoundSetModel/" + name).encode("utf-8")).digest()[:16]).bytes)
+    b[0] &= 0x7F
+    return bytes(b).hex()
+
+
+def _stamp_hex(st):
+    return "%016x%016x" % (st["high"] & (2 ** 64 - 1), st["low"] & (2 ** 64 - 1))
+
+
+def _frames(scale, t):
+    return _f32(_f32(scale * t) * 60.0)
+
+
+def _ulps(x, n):
+    """f32 values around x, nearest first."""
+    i = struct.unpack("<i", struct.pack("<f", x))[0]
+    out = [x]
+    for k in range(1, n + 1):
+        for j in ((i + k, i - k) if i >= 0 else (i - k, i + k)):
+            if -2 ** 31 <= j < 2 ** 31:
+                out.append(struct.unpack("<f", struct.pack("<i", j))[0])
+    return [v for v in out if math.isfinite(v)]
+
+
+def _seconds_for(scale, frames, keep=None):
+    """An f32 time t with f32(f32(scale * t) * 60) == frames (`keep` first when it fits), or None."""
+    if keep is not None and _frames(scale, keep) == frames:
+        return keep
+    for t in _ulps(_f32(frames / 60.0 / scale), 8):
+        if _frames(scale, t) == frames:
+            return t
+    return None
+
+
+def round_group(model, gid, scale, where, bloons=None):
+    """A BloonGroupModel record as RustTD6 holds it: the asset's group when nothing changed, else
+    bloon / count / start / duration (and the asset's stamp) whose timing gives the same frames."""
+    f = model.objs[gid]["f"]
+    now = (f.get("bloon"), f.get("start"), f.get("end"), f.get("count"))
+    orig, built = model.round_groups.get(gid, (None, None))
+    if orig is not None and now == built:
+        return orig
+    bloon, start, end, count = now
+    if not isinstance(bloon, str):
+        raise Unsupported(f"{where}: a round group with no bloon (RustTD6 needs one)")
+    if bloons is not None and bloon not in bloons:
+        raise Unsupported(f"{where}: a round group of {bloon!r}, a bloon the game data doesn't have")
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < 2 ** 31:
+        raise Unsupported(f"{where}: a round group count of {count!r} (RustTD6 holds 0 or more)")
+    if not all(isinstance(v, float) and math.isfinite(v) for v in (start, end)):
+        raise Unsupported(f"{where}: a round group timing RustTD6 can't hold")
+    s = _seconds_for(scale, start, orig["start"] if orig else None)
+    e0 = _f32(orig["duration"] + orig["start"]) if orig else None
+    e = _seconds_for(scale, end, e0)
+    d = None
+    if s is not None and e is not None:
+        d0 = orig["duration"] if orig and s == orig["start"] else None
+        for c in ([d0] if d0 is not None else []) + _ulps(_f32(e - s), 8):
+            if _f32(c + s) == e:
+                d = c
+                break
+    if d is None:
+        raise Unsupported(f"{where}: a round group timing ({start} to {end} frames) RustTD6's seconds can't give")
+    out = {"bloon": bloon, "count": count, "start": s, "duration": d}
+    if orig is not None and "stamp" in orig:
+        out["stamp"] = orig["stamp"]
+    return out
+
+
+def round_set_content(model, name, scale, where, bloons=None):
+    """The round set's rounds as RustTD6's game data holds them (lists of groups)."""
+    rec = model.objs[model.round_roots[name]]
+    if rec["f"].get("linkedIncomeSet") != model.round_groups.get(("income", name)):
+        raise Unsupported(f"{where}: changes the round set's income set (RustTD6 doesn't read it)")
+    rounds = _resolve(model, rec["f"].get("rounds")) if rec["f"].get("rounds") is not None else None
+    if rounds is None:
+        raise Unsupported(f"{where}: a round set with no rounds list")
+    out = []
+    for rid in rounds["items"]:
+        r = model.objs.get(rid)
+        if r is None or r["type"] != "RoundModel":
+            raise Unsupported(f"{where}: a round that isn't a RoundModel")
+        groups = _resolve(model, r["f"].get("groups")) if r["f"].get("groups") is not None else None
+        if groups is None:
+            raise Unsupported(f"{where}: a round with no groups list (not supported yet)")
+        items = groups["items"] if isinstance(groups, dict) else groups
+        if any(model.objs.get(g) is None or model.objs[g]["type"] != "BloonGroupModel" for g in items):
+            raise Unsupported(f"{where}: a round group that isn't a BloonGroupModel")
+        out.append([round_group(model, g, scale, where, bloons) for g in items])
+    return out
+
+
 def diff(base, new, path=""):
     """JSON-pointer (path, value) edits turning `base` into `new`, at the deepest level where both
     are objects with the same keys (lists are compared whole unless the same length)."""
@@ -4252,6 +4664,78 @@ class Importer:
             self._model = Model(objs, values, names, guid_strings(table), guid_links(table))
         return self._model
 
+    def round_sets(self):
+        if getattr(self, "_round_sets", None) is None:
+            with open(os.path.join(self.root, "data", "round_sets.json"), encoding="utf-8") as f:
+                self._round_sets = json.load(f)
+        return self._round_sets
+
+    def round_set_records(self, model, name):
+        """The shipped round set `name` as decoded records (once): RoundSetModel, its RoundModels and
+        BloonGroupModels with the game's guids (see ROUND_TYPES)."""
+        if name in model.round_roots:
+            return model.round_roots[name]
+        data = self.round_sets()[name]
+        scale = float(data.get("scale", 1.0))
+        layout = next((r for r in model.objs.values() if r["type"] == "BloonGroupModel"), None)
+        if layout is None:
+            raise Unsupported("no decoded BloonGroupModel to take its layout from")
+        base = {k: layout["f"][k] for k in ("runtimeTypeIndex", "isTower") if k in layout["f"]}
+        if self.stored is not None:
+            self.stored.setdefault("RoundSetModel", set()).update({"rounds", "linkedIncomeSet", "_name"})
+            self.stored.setdefault("RoundModel", set()).update({"groups", "emissions_", "_name"})
+
+        def obj(typ, fields, guid):
+            k = model._id()
+            model.objs[k] = {"i": k, "type": typ, "f": fields}
+            model.round_ids.add(k)
+            if guid:
+                model.guid_of[k], model.by_guid[guid] = guid, k
+            return k
+
+        def arr(ids):
+            k = model._id()
+            model.values[k] = {"_container": "array", "len": len(ids), "items": ids}
+            return {"$ref": k}
+        rounds = []
+        for r in data["rounds"]:
+            groups = []
+            for gp in r["bloonGroups"]:
+                built = (gp["bloon"], _frames(scale, gp["start"]), _frames(scale, _f32(gp["duration"] + gp["start"])),
+                         int(gp["count"]))
+                f = dict(base, childDependants=None, _name="", bloon=built[0], start=built[1], end=built[2], count=built[3])
+                f = {k: f[k] for k in layout["f"] if k in f}
+                gid = obj("BloonGroupModel", f, _stamp_hex(gp["stamp"]) if "stamp" in gp else "")
+                model.round_groups[gid] = (gp, built)
+                groups.append(gid)
+            rounds.append(obj("RoundModel", dict(base, childDependants=None, _name="", groups=arr(groups), emissions_=None),
+                              _stamp_hex(r["stamp"]) if "stamp" in r else ""))
+        income = "income:" + name  # its name isn't exported; only a change to it matters
+        model.round_groups[("income", name)] = income
+        k = obj("RoundSetModel", dict(base, childDependants=None, _name=name, rounds=arr(rounds), linkedIncomeSet=income),
+                round_set_guid(name))
+        model.round_roots[name] = k
+        return k
+
+    def round_roots(self, pkgs):
+        """The RoundSetModel roots the packages name: (shipped set names RustTD6 plays, refusals)."""
+        names, why = [], []
+        for p in pkgs:
+            for key in ("patches", "modifiers"):
+                for b in p.get(key) or []:
+                    if not isinstance(b, dict) or str(b.get("rootType") or "").lower() != "roundsetmodel":
+                        continue
+                    rid, src = b.get("rootId"), b.get("sourceId")
+                    if key == "modifiers":
+                        why.append("modifier rules on a RoundSetModel aren't supported yet")
+                    elif src not in (None, "", rid) or rid not in self.round_sets():
+                        why.append(f"makes the round set {rid!r} (from {src!r}), which RustTD6 can't play")
+                    elif rid not in RUSTTD6_ROUND_SETS:
+                        why.append(f"edits the round set {rid!r}, which RustTD6 doesn't have")
+                    elif rid not in names:
+                        names.append(rid)
+        return names, sorted(set(why))
+
     def compile(self, model):
         """Compiled game data of `model` (its decoded set written to a temporary folder)."""
         tmp = tempfile.mkdtemp(prefix="official_mod_", dir=self.root)
@@ -4259,7 +4743,8 @@ class Importer:
             os.makedirs(os.path.join(tmp, "named"))
             with open(os.path.join(tmp, "named", "objects.jsonl"), "w", encoding="utf-8") as f:
                 for i in sorted(model.objs):
-                    f.write(json.dumps(model.objs[i]) + "\n")
+                    if i not in model.round_ids:
+                        f.write(json.dumps(model.objs[i]) + "\n")
             if model.values_changed:  # a list was rewritten: the values as they are now
                 with open(os.path.join(tmp, "values.json"), "w", encoding="utf-8") as f:
                     json.dump(model.values, f)
@@ -4286,6 +4771,11 @@ class Importer:
         model = self.model()
         if self._base is None:
             self._base = self.compile(model)
+        round_names, why = self.round_roots(pkgs)
+        if why:
+            return None, why
+        for n in round_names:
+            self.round_set_records(model, n)
         # Written in place and put back afterwards (undo log), so one decoded set serves every mod.
         undo = []
         try:
@@ -4294,6 +4784,17 @@ class Importer:
             if failed:
                 return None, failed
             modded = self.compile(model)
+            try:
+                for n in round_names:
+                    at = RUSTTD6_ROUND_SETS[n]
+                    content = round_set_content(model, n, float(self.round_sets()[n].get("scale", 1.0)), f"round set {n}",
+                                                modded.get("bloons"))
+                    if len(at) == 1:
+                        modded[at[0]] = content
+                    else:
+                        modded[at[0]][at[1]] = content
+            except Unsupported as e:
+                return None, [str(e)]
         finally:
             restore(undo)
             model.values_changed = False

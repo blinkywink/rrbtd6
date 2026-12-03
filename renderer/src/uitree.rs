@@ -192,6 +192,16 @@ mod mask_graphic_tests {
         assert_eq!(plain.img.as_ref().unwrap().key(),Some("Loose"));
     }
     #[test]
+    fn aspect_ratio_fitter_fits_in_or_envelopes_its_parent(){
+        let fit=|mode:i64|Node::from_json(&json!({"name":"Fit","active":true,"rect":{"anchor_min":[0,0],"anchor_max":[0,0],"pos":[0,0],"size":[0,0],"pivot":[0.5,0.5]},
+            "comps":[{"type":"AspectRatioFitter","enabled":true,"m_AspectMode":mode,"m_AspectRatio":2.0}]}));
+        let parent=R{min:vec2(10.0,20.0),size:vec2(400.0,100.0)};
+        let r=Ctx::aspect_rect(&fit(3),parent);
+        assert_eq!((r.min,r.size),(vec2(110.0,20.0),vec2(200.0,100.0)));
+        let r=Ctx::aspect_rect(&fit(4),parent);
+        assert_eq!((r.min,r.size),(vec2(10.0,-30.0),vec2(400.0,200.0)));
+    }
+    #[test]
     fn hidden_mask_graphic_keeps_clipping_and_child_graphics(){
         let node=Node::from_json(&json!({"name":"Viewport","active":true,"comps":[
             {"type":"Image","enabled":true,"color":[1,1,1,1]},
@@ -233,6 +243,11 @@ pub struct Node {
     pub clip: bool,
     /// ContentSizeFitter per axis: 0 unconstrained, 1 min size, 2 preferred size.
     pub fit: [i64; 2],
+    /// AspectRatioFitter (aspectMode, aspectRatio): 1 width controls height, 2 height controls
+    /// width, 3 fit in parent, 4 envelope parent.
+    pub aspect: Option<(i64, f32)>,
+    /// NK's GridCellFitter (columns, rows, cellAspect): its grid's cells fill the grid's rect.
+    pub cell_fit: Option<(i64, i64, f32)>,
     pub children: Vec<Node>,
     /// Screen rect from the last layout (y down, pixels), clipped by enclosing masks.
     pub screen: Rect,
@@ -283,6 +298,8 @@ impl Node {
             click: None,
             clip: false,
             fit: [0, 0],
+            aspect: None,
+            cell_fit: None,
             children: Vec::new(),
             screen: Rect::default(),
             unclipped_screen: Rect::default(),
@@ -415,6 +432,13 @@ impl Node {
                 "RectMask2D" | "Mask" if enabled => n.clip = true,
                 "ContentSizeFitter" if enabled => {
                     n.fit = [c["m_HorizontalFit"].as_i64().unwrap_or(0), c["m_VerticalFit"].as_i64().unwrap_or(0)]
+                }
+                "AspectRatioFitter" if enabled => {
+                    let mode = c["m_AspectMode"].as_i64().unwrap_or(0);
+                    if mode != 0 { n.aspect = Some((mode, f(&c["m_AspectRatio"], 1.0))); }
+                }
+                "GridCellFitter" if enabled => {
+                    n.cell_fit = Some((c["columns"].as_i64().unwrap_or(0), c["rows"].as_i64().unwrap_or(0), f(&c["cellAspect"], 1.0)));
                 }
                 _ => {}
             }
@@ -805,9 +829,15 @@ impl Ctx<'_> {
         let kids = self.layout_children(n);
         let mut out: Vec<(usize, R)> = kids.iter().map(|&i| (i, R { min: Vec2::ZERO, size: n.children[i].rt.size })).collect();
         match l {
-            Layout::Grid { pad, cell, spacing, corner, axis, align, constraint, count } => {
+            Layout::Grid { pad, mut cell, spacing, corner, axis, align, constraint, count } => {
                 let w = r.size.x - pad[0] - pad[1];
                 let h = r.size.y - pad[2] - pad[3];
+                // GridCellFitter.Fit: the columns (and rows, else cellAspect) share the rect.
+                if let Some((cols, rows, aspect)) = n.cell_fit.filter(|f| f.0 >= 1) {
+                    let cw = (w - (cols - 1) as f32 * spacing.x) / cols as f32;
+                    let ch = if rows < 1 { cw / aspect } else { (h - (rows - 1) as f32 * spacing.y) / rows as f32 };
+                    if cw > 0.0 && ch > 0.0 { cell = vec2(cw, ch); }
+                }
                 let nk = kids.len().max(1);
                 let (cols, rows) = match constraint {
                     1 => (count.max(1) as usize, nk.div_ceil(count.max(1) as usize)),
@@ -908,6 +938,29 @@ impl Ctx<'_> {
         let size = amax - amin + rt.size;
         let piv = amin + (amax - amin) * rt.pivot + rt.pos;
         R { min: piv - size * rt.pivot, size }
+    }
+
+    /// A child's rect, its AspectRatioFitter applied (Unity's UpdateRect: fit / envelope set the
+    /// anchors to the parent's corners and the position to zero).
+    fn aspect_rect(c: &Node, parent: R) -> R {
+        let Some((mode, ratio)) = c.aspect.filter(|a| a.1 > 0.0) else { return Self::rt_rect(&c.rt, parent) };
+        let mut rt = c.rt;
+        match mode {
+            1 | 2 => {
+                let size = Self::rt_rect(&rt, parent).size;
+                let (axis, want) = if mode == 1 { (1, size.x / ratio) } else { (0, size.y * ratio) };
+                rt.size[axis] = want - parent.size[axis] * (rt.amax[axis] - rt.amin[axis]);
+            }
+            _ => {
+                let p = parent.size;
+                let wide = p.x / p.y.max(1e-6) > ratio;
+                // (Fit: the parent's height when the parent is wider than the ratio; envelope: its width.)
+                let by_height = if mode == 3 { wide } else { !wide };
+                let fit = if by_height { vec2(p.y * ratio, p.y) } else { vec2(p.x, p.x / ratio) };
+                rt.amin = Vec2::ZERO; rt.amax = Vec2::ONE; rt.pos = Vec2::ZERO; rt.size = fit - p;
+            }
+        }
+        Self::rt_rect(&rt, parent)
     }
 }
 
@@ -1025,7 +1078,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     for i in 0..n.children.len() {
         let cr = match driven.iter().find(|(j, _)| *j == i) {
             Some((_, cr)) => *cr,
-            None => Ctx::rt_rect(&n.children[i].rt, r),
+            None => Ctx::aspect_rect(&n.children[i], r),
         };
         draw_node(&mut n.children[i], cr, t, alpha, ctx);
     }

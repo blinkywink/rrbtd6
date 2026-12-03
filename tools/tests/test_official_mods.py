@@ -588,11 +588,12 @@ class SegmentTests(unittest.TestCase):
         # A list step without a guid selects nothing; a legacy numeric step indexes the list.
         m, _, _ = self.run_rule("range", "Set", 7, [{"member": "behaviors"}])
         self.assertEqual(m.objs[21]["f"]["range"], 32.0)
-        # Missing members / fields: skipped. Guids a mod made, properties: refused.
+        # Missing members / fields: skipped. A recipe no added node answers to: a miss. Properties:
+        # refused.
         _, failed, _ = self.run_rule("pierce", "Set", 1, [{"member": "nothing"}])
         self.assertEqual(failed, [])
-        _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "behaviors", "guid": "mod_abc"}])
-        self.assertTrue(failed and "isn't a shipped node guid" in failed[0])
+        m, failed, _ = self.run_rule("range", "Set", 7, [{"member": "behaviors", "guid": "mod_abc-" + g(11)}])
+        self.assertEqual((failed, m.objs[21]["f"]["range"]), ([], 32.0))
         _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "Behaviors"}], getters={"TowerModel": {"Behaviors"}})
         self.assertTrue(failed and "reads a property" in failed[0])
         _, failed, _ = self.run_rule("rate", "Set", 1, [{"member": "behaviors", "whereIndex": 0}])
@@ -805,6 +806,33 @@ class RemoveTests(unittest.TestCase):
         self.assertTrue(m.values_changed)
         om.restore(undo)
         self.assertEqual((m.objs, m.values), (rm_world().objs, rm_world().values))
+
+    def test_text_lists(self):
+        """A patch Add of a JSON string appends it to a string[] (AddToList: no recorded type, the
+        value already a string), a null one opened empty; a step over strings matches by identity
+        "type" = "String" (GetMemberString: GetType().Name), its duplicates by whereIndex."""
+        types = [dict(t, props=t["props"] + [{"name": "names", "type": "string[]"}, {"name": "none", "type": "string[]"}])
+                 if t["name"].endswith("UnreadThingModel") else t for t in RM_TYPES]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "types.jsonl"
+            p.write_text("".join(json.dumps(t) + "\n" for t in types), encoding="utf-8")
+            _, _, chains = om.Model.model_type_names(str(p))
+            info = om.Model.field_info(str(p))
+        m = rm_world()
+        m.objs[51]["f"].update(names={"$ref": 960}, none=None)
+        m.values[960] = ["Pink", "Pink"]
+        step = [{"member": "behaviors", "guid": g(51)}]
+        pick = step + [{"member": "names", "whereKey": "type", "whereEquals": "String", "whereIndex": 1, "dupCount": 2, "dupIndex": 1}]
+        ops = [{"op": "Add", "id": "a", "path": "names", "value": "Yellow", "segments": step},
+               {"op": "Add", "id": "b", "path": "none", "value": "Red", "segments": step},
+               {"op": "Remove", "id": "c", "path": "names", "value": "Pink", "segments": pick}]
+        undo = []
+        failed = om.apply_packages([seg_patch(g(11), ops)], m, undo=undo, chains=chains, info=info)
+        self.assertEqual(failed, [])
+        self.assertEqual((om._resolve(m, m.objs[51]["f"]["names"]), om._resolve(m, m.objs[51]["f"]["none"])),
+                         (["Pink", "Yellow"], ["Red"]))
+        om.restore(undo)
+        self.assertEqual((m.objs[51]["f"]["names"], m.objs[51]["f"]["none"]), ({"$ref": 960}, None))
 
     def test_removes_run_last_in_list_order(self):
         # Both attacks and a repeat of the second: highest index first, the repeat takes nothing.
@@ -1135,6 +1163,44 @@ class AddTests(unittest.TestCase):
         m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("homing")))], add_world(shared=True))
         self.assertEqual((failed, len(self.items(m, 41, "behaviors"))), ([], 1))
 
+    def test_recipe_guids_name_each_copy(self):
+        """AddOn names the node for tower E 'mod_<op id>-<E's guid>' (ModGuidScope.CascadeNode), its
+        children recipe + '/' + path (IdentifyChildren), and links 100's to 000's (its lineage parent,
+        which the rule also reaches). A later rule's step authored on 000's recipe names each
+        tower's own copy (PlainNameOn swaps in the walk's anchor guid)."""
+        def world():
+            w = add_world()  # TowerCascadeLineage: the family is the towers named for the baseId
+            w.objs[11]["f"]["_name"], w.objs[12]["f"]["_name"] = "DartMonkey", "DartMonkey-100"
+            return w
+        m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("freeze"), label="fz"))], world())
+        self.assertEqual(failed, [])
+        a, b = self.items(m, 41, "behaviors")[-1], self.items(m, 42, "behaviors")[-1]
+        self.assertEqual((m.guid_of[a], m.link_of.get(a)), ("mod_fz-" + g(11), None))
+        self.assertEqual((m.guid_of[b], m.link_of[b]), ("mod_fz-" + g(12), "mod_fz-" + g(11)))
+        dmg = m.objs[b]["f"]["damageModel"]["$ref"]
+        self.assertEqual((m.guid_of[dmg], m.link_of[dmg]), ("mod_fz-" + g(12) + "/damageModel", "mod_fz-" + g(11) + "/damageModel"))
+        # Without the parent in the rule's reach there is no link.
+        m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("freeze"), label="fz", tiers=False))], world())
+        self.assertEqual((failed, m.link_of.get(self.items(m, 41, "behaviors")[-1])), ([], None))
+        segs = steps(("behaviors", 21), ("weapons", 31), ("projectile", 41)) + [
+            {"member": "behaviors", "guid": "mod_fz-" + g(11)}, {"member": "damageModel", "guid": "mod_fz-" + g(11) + "/damageModel"}]
+        later = rule("Set", "damage", 4.0, filters={"ids": ["DartMonkey"], "minTiers": [0, 0, 0]})
+        later["patch"]["operations"][0]["segments"] = segs
+        m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("freeze"), label="fz"), later)], world())
+        self.assertEqual(failed, [])
+        for p in (41, 42):
+            fz = m.objs[self.items(m, p, "behaviors")[-1]]
+            self.assertEqual(m.objs[fz["f"]["damageModel"]["$ref"]]["f"]["damage"], 4.0)
+        # A patch walks exactly (no guid index): on 100 the recipe authored on 000 still names
+        # 100's own copy.
+        own = steps(("behaviors", 22), ("weapons", 32), ("projectile", 42)) + segs[3:]
+        patch = package([{"op": "Set", "path": "damage", "value": 7.0, "segments": own}], guid=g(12))
+        patch["modifiers"] = self.rules(add_rule_of(seed("freeze"), label="fz"))["modifiers"]
+        m, failed, _ = self.run_pkgs([patch], world())
+        self.assertEqual(failed, [])
+        dmg = [m.objs[m.objs[self.items(m, p, "behaviors")[-1]]["f"]["damageModel"]["$ref"]]["f"]["damage"] for p in (41, 42)]
+        self.assertEqual(dmg, [1.0, 7.0])
+
     def test_freeze_builds_its_children(self):
         m, failed, _ = self.run_pkgs([self.rules(add_rule_of(seed("freeze"), tiers=False))])
         self.assertEqual(failed, [])
@@ -1419,6 +1485,54 @@ class AddTests(unittest.TestCase):
 
 def slot(pkg, order, field, guids, combine=0):
     return {"pkg": pkg, "order": order, "key": f"p{pkg}:{order}", "field": field, "combine": combine, "guids": guids}
+
+
+class RoundTests(unittest.TestCase):
+    """Round sets: the shipped set's records (guids from the asset stamps and the set's name) and
+    their content read back as RustTD6's rounds (groups inverted from frames to seconds)."""
+
+    def setUp(self):
+        self.model = om.Model({1: {"i": 1, "type": "BloonGroupModel", "f": {"_name": "", "bloon": "Red", "start": 0.0,
+                                                                            "end": 60.0, "count": 1, "childDependants": None}}},
+                              {}, set(), [])
+        stamp = lambda n: {"high": n, "low": -n}
+        self.groups = [{"bloon": "Red", "count": 20, "start": 0.0, "duration": 17.5125, "stamp": stamp(1)},
+                       {"bloon": "Blue", "count": 3, "start": 2.5, "duration": 1.0, "stamp": stamp(2)}]
+        data = {"scale": 1.0, "rounds": [{"bloonGroups": self.groups, "stamp": stamp(3)}]}
+        stub = type("S", (), {"stored": None, "round_sets": lambda self: {"DefaultRoundSet": data}})()
+        self.root = om.Importer.round_set_records(stub, self.model, "DefaultRoundSet")
+        self.bloons = {"Red": {}, "Blue": {}, "Pink": {}}
+
+    def content(self):
+        return om.round_set_content(self.model, "DefaultRoundSet", 1.0, "here", self.bloons)
+
+    def group(self, n):
+        return self.model.by_guid["%016x%016x" % (n, -n & (2 ** 64 - 1))]
+
+    def test_guids_and_frames(self):
+        self.assertEqual(om.round_set_guid("DefaultRoundSet"), "76185327d028b6f33e3acaed0b03f16a")
+        self.assertEqual(self.model.guid_of[self.root], om.round_set_guid("DefaultRoundSet"))
+        f = self.model.objs[self.group(2)]["f"]
+        self.assertEqual((f["bloon"], f["start"], f["end"], f["count"]), ("Blue", 150.0, 210.0, 3))
+        self.assertEqual(self.content(), [self.groups])  # unchanged: the asset's groups as they are
+
+    def test_changed_group(self):
+        f = self.model.objs[self.group(2)]["f"]
+        f.update(bloon="Pink", start=300.0, end=600.0, count=10)
+        got = self.content()[0][1]
+        self.assertEqual((got["bloon"], got["count"], got["start"], got["duration"]), ("Pink", 10, 5.0, 5.0))
+        self.assertEqual(got["stamp"], self.groups[1]["stamp"])
+        f["bloon"] = "Nope"
+        with self.assertRaises(om.Unsupported):
+            self.content()
+        f["bloon"] = None
+        with self.assertRaises(om.Unsupported):
+            self.content()
+
+    def test_income_set_change(self):
+        self.model.objs[self.root]["f"]["linkedIncomeSet"] = "other"
+        with self.assertRaises(om.Unsupported):
+            self.content()
 
 
 class ConflictTests(unittest.TestCase):

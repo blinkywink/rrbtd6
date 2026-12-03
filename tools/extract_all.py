@@ -833,6 +833,8 @@ def menu_additions(c):
          # 58.0's Content Browser (its Mods tab: mod_browser.rs) and its mod card.
          "scenefile:Assets/UI - New/Scenes/ContentBrowserUI.unity=ContentBrowserUI",
          "field:ContentBrowser/ContentBrowser.modPanelTemplate=ContentBrowserModPanel",
+         # 58.0's Creator Hub (the Content Browser's Create on its Mods tab).
+         "scenefile:Assets/UI - New/Scenes/CreatorHubUI.unity=CreatorHubUI",
          # 58.0's Mod Editor (mod_editor.rs): the mod's page, the editor's frame, the entity
          # browser, the tower / entity view, the value editor, the side panel and the pieces
          # its views clone; the Icon Studio's for later (docs/dev/MOD_EDITOR.md).
@@ -1057,8 +1059,8 @@ STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 8)):
-    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 10)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its

@@ -1,0 +1,509 @@
+# Open issues
+
+<!-- Moved verbatim from docs/dev/HANDOFF.md on 2026-12-02 (handoff split). Historical and
+     detailed notes: current status and priorities live in docs/dev/HANDOFF.md. Append new
+     findings for this topic here, newest at the end of the matching section. -->
+
+### STRICT STATE COMPARE (2026-11-30)
+- MATCH now also needs every frame's cash (F field 4), lives (F field 5, recordings from 2026-11-30),
+  bloon health (B field 6), projectile pierce (P field 4; a game projectile with a clone one at the same
+  bits) and no frame-count drift. SimRecorder also writes BM lines (every bloon mutator id:removeAt).
+- Baseline run (1219 recordings): 53 matched only before; now 1206/1219 (2026-11-30). FIXED: pickups /
+  traps spend pierce (CollideBloon); the Full trap's own pierce 500; a PierceSupport % (Shinobi) leaves
+  ActivateAttack attacks; "Ice" state counts Arctic Wind's zone slow (Bloon.ice_zone); Paragon money is
+  worth / the difficulty-scaled Paragon cost, and CreateTowerAt towers start at worth 0; Takedown cash x the
+  round's income multiplier. Open:
+  - ninja_050 / 052 / 250, glue_250, mortar_040: MOAB health (unlooked).
+    (2026-12-01) glue_250 FIXED: Bloon.Damage -> ExecuteDamageTask -> GetModifiedBloonDamage (VERIFIED-DECOMP
+    @0x180fb33b0) adds BloonModel.bonusDamagePerHit (+0xcc; AddBonusDamagePerHitToBloonModel's Mutator.Mutate
+    @0x1811cb8e0 raises it) to every Damage, so DamageOverTime ticks (and the zone-exit ticks) take it too: Glue
+    Storm's 1-damage CorrosiveDot takes 3 off the MOAB under its DamageBoost (+2). RRBTD6_NO_DOTBONUS.
+    (2026-12-01) mortar_040 rt 191: shell 787 expires and its Explosion 995 (radius 20, damage 2, pierce 25) hits MOAB
+    446 (centre 43.7 away) in the game, by the back circle (0, -11, r 13.18): with the MOAB's own heading (rot 90,
+    moving +x) that circle is 31.6 from the blast (< 33.18). The clone's blast hits nothing: its circle_off uses the
+    family rotation `mrot` (kind_rot), which must not be 90 there (another family member's last SetRotation). Same
+    family-rotation theme as the DDT bolt note; check kind_rot's value at 190 and who set it.
+    (later) Not the rotation: kind_rot is 90 there. It's the broad phase: grid_hit's centre test uses blast radius +
+    BloonModel.radius (20 + 21 = 41 < 43.66), while the back circle reaches 24.18 from the centre. TRIED: the
+    MOAB's circle extent as the broad-phase radius: mortar_040 MATCH but 634 others break (2409 -> 1776). So the game's
+    CollisionGrid reaches this MOAB some other way (its bucket span / the blast's instant first pass).
+    TRIED 2: a per-circle grid_hit (each MOAB circle offset tested with its own radius): mortar_040 MATCH again but 636
+    break (2411 -> 1776), e.g. wizard_032 rt 218 MOAB health 112 vs clone 110 (pierce 5 vs 4: an extra hit) and
+    ability_ace_040 "0 vs 36 throws". Extra MOAB hits are wrong in general: the game's broad phase must be the
+    centre test, and this blast reaches 446 through something else (its position, or a second bucket pass).
+  - wizard_040 rt 1075: a bloon at 0 health hit again before it goes (pendingDamageTasks, see Obyn).
+  - ezili_l10_r40 rt 464 / l20_r80 rt 1087: round-end cash (game +521, clone +141; l20 +1400.2 vs
+    +180.2, the difference 1220 = that frame's HX amount at l20).
+  - sky_052 (and likely sky_320 / sky_rod_super): an Explosion hits a bloon already at 0 health (as
+    wizard_040).
+    (2026-12-01) sky_052 rt 436 in detail: Skywarden 0-5-2 shot 896 expires at frame 453 and makes ThunderLightning
+    916 (hits Black 889 to 0 health, "HB 889 Black True") and Explosion 925 (model pierce 10, P shows 10.5) at
+    889's spot. 925 first collides in frame 454 (H lines after F 453: 889 at 0 health, no pierce cost, then Black
+    909 10.5 -> 9.5); 889 stays in the L lists through rt 437. The clone's state at rt 436 has two projectiles
+    there, pierce 1.0 and 6.0: its Explosion collided in its creation frame (4.5 spent) and the game's 739 (pierce
+    1, z 20, at the same spot) is still listed. Next: when an Explosion made by an expiring shot's on-expire
+    projectile first collides, and what removes 739.
+    (later) Not timing: the Explosion's pierce. CreateDistanceProjectileOnExhaustFraction measures the tower to the
+    shot's Target; the clone found no Target when the shot's hit had destroyed it and used n = 0. Fixed by
+    P-PERDISTGONE (RRBTD6_NO_PERDISTGONE): sky_052 and sky_rod_super MATCH, full Mac regression 2347 -> 2349. sky_320 rt 2541 is something else: Windlash arrows 1857 / 1878 (radius 2, 675
+    speed, parallel 2.3 apart, made 2539): in the game 1857 hits only Yellow 1383 and 1878 hits Red 1067 and Blue
+    1273; the clone's 1857 also takes one of them (game 3 / 2 pierce, clone 2 / 3). Next: the arrows' first-frame
+    collision sweep (spawn spot to moved spot) against those bloons.
+    druid_upgrades_r30 rt 2310: tornado 1831's first hit (no damage) a frame apart.
+    (2026-12-01) Detail: 1831 (pierce 60, radius 7, made 2309 at (-121.04, -33.17), PT 1742 valid) hits its Target, Black
+    1742 at (-140.32, -22.9), 22.7 away, in its first pass at 2310 (H 1831 1742 1 59) before shot 1860 pops it. The
+    clone's tornado (uid 115) has no Target and its grid query at its prev spot finds no candidate. Next: how the
+    tornado meets its Target at that distance (a Target-collision behaviour on the Druid's tornado, or its emission).
+    (later, 2026-12-01) Not a Target rule: projectile ORDER. All five weapons threw at 2306 (animationOffset 3) and
+    released at 2309; the game made them as Weapon (1757-1813), Lightning (1821), Tornado (1831, attack 1),
+    BallLightning (1847), SuperstormTornado (1860): W index order (attack 0: Weapon, Lightning, BallLightning,
+    Superstorm; attack 1: Tornado) is NOT the release order. The release follows the process list: Lightning came with
+    the 2xx upgrade, the Tornado Attack with 3xx, BallLightning 4xx and Superstorm 5xx are weapons added to the kept
+    attack 0 later (P-NEWWEAPONS' weapon_born stamps). So the Tornado collides before the Superstorm and gets Black
+    1742 first. The clone emits attack 0's weapons, then attack 1, so its Superstorm (uid 113) pops 1742 before its
+    tornado (uid 115) looks. Fix to do: release delayed throws (and fire weapons) in stamp order across attacks
+    (weapon_born / attack_born), i.e. the towers_phase attack loop iterating (attack, weapon) by process-list stamp.
+    FIXED (2026-12-01, HYPOTHESIS P-RELEASEORDER, RRBTD6_NO_RELEASEORDER): after a tower's attack loop the shots it made
+    that turn are stably reordered by their weapon's stamp (weapon_born, else attack_born) when it has several attacks
+    and a young weapon; uid / cseq handed out again in that order. druid 35/35; full regression nothing lost (the
+    Sanctuary map recordings that differ are the map-features agent's work in progress: they differ with it off too).
+  - combo2_big rt 410: StickyBombExplosion (model pierce 10) has 13 in the game (Stronger Stimulant's +3?);
+    adding pierce_all to effects[].projectile didn't change it (the clone's 10 comes another way) and
+    pushed combo7_lotus to 13 where the game has 10: reverted (RRBTD6_NO_PIERCEEFFECTS draft).
+  - combo_abilities rt 243: Berserker Brew (+1 dmg, 40 shots) still on shot 751 in the clone, off in the
+    game (739 does 3, 751 does 2 to ZOMG 516); one state frame.
+  - map_haunted_beast_402_r60 rt 3135: a Zebra-regrow pop's cash, game +19.000000476837 (f32 just above
+    19, as 95 x 0.2f32 in f32), clone +19.0.
+  - Grand Sabotage FIXED (ActivateDamageModifierSupportZoneModel, kind tag_damage). DanD's level-11+
+    zone of that type has a DamageModifierForBloonStateModel with no states (bloonStates []): no effect
+    in dand_l11-l14, left unported.
+  - map_sanctuary_rosalia (hero_maps_bm) rt 474: Kinetic Charge 212 spends its pierce a frame early in
+    the clone (bloons agree).
+- Lives set pending/lives (2026-11-30, 41 recordings, one late-round scenario per tower set, F lines with
+  lives + BM lines): 41/41 strict after two fixes it found: abilities' livesCost (Sacrificial Totem 10)
+  and Hex pops paying every layer (ezili_l10 rt 464). Add `lives` to the regression run.
+- Lives batch 2 (pending/lives, +34: every hero *_l20_r80 and *_l10_mk): FIXED Benjamin's Skimming
+  (SkimBloons.OnBloonCreate, +1 a spawned bloon) and a Trojan-stripped bloon leaking its own leakDamage
+  only (benjamin_l10_mk). lives 72/75 + those. OPEN dand_l10_mk rt 3062: Green 963 (a Black's copy, last
+  hit at 2422 by LightningProj 1271, no BM statuses at all) leaks for 2 lives in the game, 3 in the clone;
+  later Green leaks cost 3 on both sides. Look at GetModifiedTotalLeakDamage for a copy (its lowestLayer /
+  layer bookkeeping; 2026-11-30 later: likely 1 extra shield point instead, see below). Not ReduceLeakDamage (the Taunt's 0.5 mark isn't on it); a draft for that mark
+  (half, ceil) changed nothing here and was dropped.
+  (2026-11-30, LEAKDBG on a Mac copy) The clone's Green has lowest 3 = its layer (no regrow), so a leak counted to
+  lowest (as cash_in_paid) changes nothing. Likelier the shield: the MOAB at rt 1898 (the round 39 -> 40 frame) costs
+  616 before the shield in the clone, 591 after in both, so a 25 shield empties there. A 2-life Green means the game
+  had 1 shield point again by 3062. ShieldPerRound.OnRoundStart (@0x180f29c40) is the clone's rule (skip when
+  Simulation +0x260 hasTakenLeakDamage). So check which round the 1898 leak counts for in the game (before or after
+  RoundStart in that frame) and the MK shield numbers (mk_shield: starting / max / perRound).
+- (2026-11-30 later) Ruled out for the DanD shield family: ProjectileCreateShieldOnPop is only on DanDMonke
+  19 / 20 (shield_on_pop [1, 100]), and DanDMonke 10's model graph has no behaviour type naming shield /
+  lives / leak / health. dand_quad (map_quad_dand_l10_r40, level 10, no knowledge, CHIMPS) still
+  absorbs 5. Next: GameModel / the CHIMPS mode's shield fields, and DanD's level 1-10 abilities.
+  No shield exists there without knowledge (modes: no shield fields; mk_sim empty), so read the 6 as
+  LEAK DAMAGE instead: 6 = Black 1 + ONE Pink 5 (the clone's 11 = 1 + 5 + 5). Look at
+  Bloon.GetModifiedTotalLeakDamage / leak-damage children walk for a bloon a DanD effect touched
+  (or a child already counted / despawned that frame), not at shields.
+  FOUND (decomp research/dumps/decomp/Bloon/GetModifiedTotalLeakDamage@180fb3710.c): the leak is
+  BloonDegradeStepper.GetStep(bloon).GetEffectiveHealth(), the CURRENT DEGRADE STEP's effective health,
+  not a children sum. A Black's single chain Black>Pink>Yellow>Green>Blue>Red is exactly 6 layers: the
+  game's 6 for Black 411, while 434 cost 11. Next: decompile BloonDegradeStepper.GetStep /
+  BloonDegradeStep.GetEffectiveHealth and see why 411's step (spawned 871, never hit) differs from 434's
+  (a step cache keyed by model, a shared stepper reset by a DanD effect?). The same rule likely gives
+  dand_l10_mk's Green leaking 2 vs 3.
+  Decompiled both (research/dumps/decomp/BloonDegradeStep/GetEffectiveHealth@180faf9f0.c,
+  BloonDegradeStepper/GetStep@180fc7e10.c): GetStep looks the step up by the bloon MODEL NAME
+  (bloonDegradeStepsByName); GetEffectiveHealth = maxHealth + every descendant step's, computed ONCE and
+  cached in the step (effectiveHealth != -1). So a plain Black is 11; 411's 6 means its model name maps to
+  a step whose chain has one Pink (a different Black model, e.g. one made by a mutation / DanD effect), or
+  the cached value was computed while that model's children list was different. Check 411's model name in
+  the recording (M / PO lines around its spawn at 871) against 434's.
+- dand_l10_mk extra shield point (2026-11-30): set_Shield (@0x180b534e0) is called only by
+  MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
+  GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
+  (TakeDamage / ShieldPerRound inline) or the leak value; next: xrefs on Simulation's shield field.
+- FIXED round-end / leak cash family (2026-11-30): Desperado's Vigilante (OnBloonLeaked pays 2x worth,
+  GetModifiedLeakLivesLost caps Rainbow-and-under leaks at 1, lives-lost hooks only on a real loss).
+- Mermonkey damage multiplier (mermonkey_040_mk rt 623, mermonkey_050_mk rt 607): no statuses on the MOAB
+  (BM), base 8 + Moabs 8 (040) / 15 + 15 (050); the clone's hit is 17.6 = 16 x 1.1 / 33.75 = 30 x 1.125, the
+  game's 18 < d <= 19 / 37.5 (= 30 x 1.25). Look at the Mermonkey damage scaling the clone applies (where the
+  1.1 / 1.125 come from) against the game's. Found: ScaleDamageWithTime (scale_damage [1, 0.75, 3]):
+  GetDamageMultiplier (VERIFIED-DISASM @0x180cd98c0) = clamp(base + (Simulation.time - startedAt + 1) x
+  scalePerSecond / 60, low, max); Initialise (@0x180cd9a10) sets startedAt = Simulation.time and base = the
+  model's +0x38. The game's multiplier fits 20 frames (050) / 10-15 (040) where the clone's pr.age gives 10 / 8;
+  adding just the +1 breaks mermonkey_032, so the clone's age start differs (a pooled object's Initialise, a
+  returning trident's restart?).
+- supermonkey_500_mk (mk_t5 / lives, Standard): pop cash +142.5 at rt 290 = three Ceramics x 1.5. BM lines
+  show BonusCash on bloons: the Sun Temple's Support group (TempleTowerMutatorGroupTierOne/Two
+  Support_15001: AddBehaviorToTowerMutator with BonusCashZoneModel x1.5, stackName TempleBonusCash /
+  TrueTempleBonusCash; range = towerModel.range, BonusCashZone.GetRange @0x180c36130). The clone's
+  temple_created presets Support's worth to 0; giving it 40001 (with the zone exported into TempleMut)
+  turned the zone on but also the group's other mutators, which the game doesn't show (weapon 5 throws
+  55 vs 11), so reverted. RESOLVED which group: MonkeyTemple.OnInstaPlacement (@0x180d3fb40) presets the
+  4xx model's sets 1/2/4 at the preset and 8 (Support) at 0 (as the clone), and for a tier 5 the 5xx model's
+  all four: the zone is the True Sun God's tier-two Support group, which the clone already applies; only its
+  BonusCashZone (TempleMut cash_zones) is missing. Semantics from the BM lines (rt 270-290): the zone's
+  mutator stays on a bloon while within towerModel.range (70 with knowledge; the MOAB at 69.8 keeps it); a
+  degrade that keeps the object (MOAB 1088 -> its first Ceramic) removes it BEFORE that layer's cash (the
+  MOAB layer pays 1, not 1.5) and the zone doesn't give it back to that object while it stays in; the new
+  children (1727 / 1737 / 1747) get it at the zone's next tick (same frame as made) and pay 1.5 x their
+  worth when popped. Needs per-object zone membership (enter / exit), not a range test at pop time.
+- Round-end cash family (older notes) (mk_up desperado_022/202_mk +762, supermonkey_500_mk (mk_t5) +190,
+  druid_paragon_mk +100, sniper_paragon_mk +200, bananafarm_022/202_mk +22.1): cash stays flat through the
+  round on both sides and jumps at the round change. desperado_022_mk rt 1837: MOAB (hp 113, dist 1098 =
+  the leak point) leaks; the clone pays nothing (no staged cash), the game 762 = 2 x 381. Lead:
+  AbilityCancelLeakModel / ActivateNearbyOnLeakAbilitiesOnAbilityModel (45 / 22 with all knowledge vs
+  18 / 11 base): a knowledge pre-leak ability cancelling the leak and paying the bloon's worth.
+  supermonkey_500_mk rt 292: the clone stages 380 for the four Ceramics popped that frame, the game 570.
+- Mac-only DIFFs are gone: the PC gives the Mac's results (mk_maptowers, t5_maps, mk_t5); RRBTD6_REC_FD
+  prints a per-frame sim digest for future platform diffs.
+- Game self-nondeterminism: same-seed re-records (pending/hero_maps_bm) of 14 hero_maps DIFFs: the
+  game's own bloon states part between launches in 7 (peninsula_psi 2802, cargo_silas 2030,
+  erosion_corvus 2462, fourcircles_etienne 1000, resort_etienne 763, encrypted_etienne 829,
+  muddypuddles_obyn 1786); past those frames an old recording can't be matched. map_peninsula_psi
+  MATCHES its re-record. Reproducible (clone bugs): dand_quad, sanctuary_rosalia, chutes_corvus,
+  coveredgarden_corvus, erosion_etienne, endoftheroad_etienne, firingrange_etienne.
+- dand_quad (hero_maps_bm, 2026-11-30 later): first difference now rt 1281, lives. Game losses: 616 (MOAB, rt 851),
+  then Black 411 (spawned 871, never hit: no HP / M / S lines) costs 6 at 1281 and Black 434 costs 11 at 1283; another
+  6 at 2123. The clone charges 11 for both. So 5 of 411's 11 are absorbed: a 5-point lives shield present in a
+  no-knowledge CHIMPS game (dand_l10_mk's 25-shield / 1-point puzzle is the same family). TRIED: DanD's Taunt
+  (ReduceLeakDamage mark x0.5, ceil) on the leaking bloon: the clone's Blacks carry no effects and the game's 411 was
+  never hit, so not that. Next: what gives a shield without knowledge (GameModel / CHIMPS startingShield? DanD level
+  1-10 behaviours? set_Shield callers besides ProjectileCreateShieldOnPop) and when it refills (ShieldPerRound).
+- dand_quad rt 2684: DanD's lightning (targetLast off) asks for TargetType.random (static 0xa8);
+  the game's bounce picks [1736, 1503] skipping 1743 (prev_dist 196.0033, 0.0033 into segment 28).
+  (2026-12-01) DONE, HYPOTHESIS P-LTNTPREV: Quad's path 0 is nonTargetable to point 166 (dist 196.14); 1743 is newer
+  than the bolt, so at the bounce it still has the flag its last Bloon.Process set (frame-start 196.0033, in the
+  tunnel); the clone read it at its moved 196.52. The bounce's nonTargetable test now uses prev_dist for bloons
+  newer than the bolt. map_quad_dand (hero_maps, hero_maps_bm) MATCH; full Mac regression 2341 -> 2343.
+  RRBTD6_NO_LTNTPREV.
+
+### REGRESSIONS ON THE MAC (2026-11-29)
+- Builds / regressions run on the owner's Mac (~/rrbtd6-regress, ssh -i ~/.ssh/verity_mac
+  evan@10.1.10.221; sync the repo with `git ls-files -z | tar --null -cf - -T - | ssh ... tar -xf -`, the
+  .rec files the same way; RRBTD6_JOBS=8). After a tools/assets/build_game_data.py change, rebuild the knowledge subsets the harness reads (`python -I tools/rec/mk_subset.py build <masks> --force`, the full set ffffffff,3fffffff,3fffff,1fffff,1fff,7fff included) and game_mk_all.json: `python -I tools/assets/mk_mutate.py local_extracted local_extracted/decoded_mk_engine` then `RRBTD6_DECODED=local_extracted/decoded_mk_engine RRBTD6_GAME_JSON=game_mk_all.json python -I tools/assets/build_game_data.py local_extracted tutorial <root>`, compact it, and copy it (and game.json) to the Mac's local_extracted/game (refreshed 2026-11-29; the Mac's was from 11-28; MK counts unchanged). Mac baseline (0.697, with DetMath: sim trig / powf return Windows' CRT bits) matches the PC's except mk_maptowers 24/26, mk_t5 74/75, t5_maps 24/25 (left Mac-only differences, check on the PC before chasing). The root sets (dart, boomerang) aren't copied.
+
+### OPEN one-frame differences (2026-11-28, small leads)
+- monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
+  (steps 0.93, 1.12, 0.75, 0.94: two steps' worth over 401 + 402, so only the logged spot at 401 is
+  ahead; the non-knowledge ace_040 / 050 match). Look at what knowledge does at Ground Zero / Tsar.
+- monkeysub_050_mk rt 2205: projectile 3328 (no target at 2204) snaps onto White 3358, a child made
+  that frame, in the game; the clone's takes no target that frame.
+- map_quad_dand_l10_r40 rt 2685 (2026-11-29): LightningProj 1757 (made 2683, PT Red 1503, 1 bounce
+  left) hits 1503 at 2684 and sits at its spot at 2685; the clone's bolt (uid 67, DBGE "DBGAIM
+  bounce rt 2684") bounces on to copy 1743 (clone 444) instead, so the Red and the bolt swap spots.
+  The game's LG line has the family's shared list as 1740, 1755 (two layers); the clone's has only
+  [202]: a sibling bolt of the family claimed another layer in the game (1740, likely one of 1503's
+  copies 1736 / 1743 / 1750 made 2681) that the clone's family never claims. Next: list the family's
+  bolts and splits at 2683-2684 in both.
+- helipilot_040_ab_mk rt 3585 (3 bloon frames from 3588, 2026-11-29): Projectile 8624 (PO 3584, speed
+  256.8, D (-0.798, -0.603), PT 7061) and a second one start 0.3 off ((5.30, 12.00) vs the clone's
+  (5.01, 12.09)); no W line threw at 3584 (an ability / sub-tower shot). Heli 420's HM rotation
+  turns -113.87 -> -111.09 over 3580-3584, then jumps to -127.06 at 3585, so the eject offset's
+  rotation is the suspect. Next: which behaviour fires 8624, and its origin.
+  (2026-11-29) It is weapon 0 (W 420 0 last 3585, rate 33; PO 3584): two shots, 8617 from (-7.96, 29.55) and 8624 from
+  (5.30, 12.00), both D (-0.798, -0.603) at 7061, heli at (11.28, 34.28). The clone's 8617 matches; its 8624 is
+  (5.01, 12.09): same 23.07 from the heli, 0.8 deg round (-105.8 vs -105.0). So the second emission's eject offset
+  is turned by another rotation than the first's (the heli snapping toward its target between them? HM -111.09
+  -> -127.06 that frame). Next: print the clone's rotation per emission of that throw.
+- (2026-12-01) etienne_l03_mk MATCH, two causes. (1) Hero XP under knowledge: DistributeXpToHeroes (@0x180b45920)
+  passes the share through Tower.TransformXp (@0x180c17c40) before Hero.AddXp: each TransformTowerXp behaviour
+  (TowerXpModModel; heroes: MonkeyEducation 0.08 then SelfTaughtHeroes 0.1) does xp x m + xp (@0x180dbd130).
+  HX 1248: 420 -> 498.96 (x 1.05 MonkeysTogetherStrong = 523.908), HX 3168 levels him 3 -> 4. Exported as the hero's
+  `xp_transform` (build_game_data.py; mk/*.json and game_mk.json rebuilt). The level-up at 3168 is what strips
+  Range:Etienne from the pet (P-SYNCFROM: sup_sig(3) == sup_sig(4)). (2) The harness re-ran sync_pets on the placed
+  hero after place_at (meant for towers placed at a tier), which counted as a sync at level 3: with EmpoweredHeroes
+  he is made at 3, so from 3 -> 3, the support stripped and darts 29 frames from rt 2 (game 32). Heroes now skip that
+  call, and `# herolevel` at the level he already has does nothing (Hero.UpgradeToLevel @0x180d2eec0 returns
+  before any upgrade when no level is gained).
+- (old) etienne_l03_mk rt 3199 (first bloon diff 3270, 2026-11-29): drone 473's BaseProjectile 1949 (made 3169,
+  speed 250, lifespan 0.48 s) expires after 29 frames in the game; the clone's lives 32 (0.5333 s),
+  because the drone carries Etienne's own RangeSupport "Range:Etienne" (x1.1, range_life; inherited
+  from the parent's supports in buff_for). The game's drone has it too (ATR 473 66 from rt 1) but
+  loses it at the round start of 3168 (ATR 66 -> 60), not at the one of 1249; Etienne doesn't level
+  (DBGXP: level 3 both times) and the drone stays ~22 from him (range 62). Find what removes the
+  BiggerRadiusBuff from a drone at a round start (SyncMutators? the swarm drones of 401 gone by
+  then?) and drop the inherited support then.
+- churchill_l14_r60 / l15 rt 3287 (1 bloon frame each, 2026-11-29): the clone's lingering Explosion
+  (uid 612) sits at (-87.58, 32.56), the game's 9958 at (-87.32, 34.11), 1.6 nearer the track, so it
+  reaches Purple 9878 (at -111.57) a frame early. The spot comes from the shell, whose path already
+  drifts from rt 1118 (projectile 2946 starts 0.2 off: the turret angle). Fix the turret angle first
+  (see the Churchill turret notes); these follow.
+- mk_up/bucc_paragon_mk (first bloon diff 109, 2026-11-29): the clone's Paragon makes a plane at 62 that
+  the game's doesn't (the game's first comes at 183), and that plane pops a MOAB early. Cause: (1) weapons
+  carry through the upgrade by (name, nth among the tower's weapons); the 5-0-0's Plane Spawner "Weapon" is
+  its 2nd "Weapon" but the Paragon's 1st, so the Paragon's spawner starts fresh (NEVER) and fires at 61;
+  the game keeps it with its Attack (W 232 0 last 59, rate 73, paused to 181, plane at 183). (2) The
+  upgraded tower's OLD model still acts in the purchase frame before the switch: in bucc_paragon_r40 (no
+  MK) the 5-0-0's spawner (rate 60, last 1) fires at 61 and that throw makes the Paragon's plane 807 at
+  62, and the Paragon's spawner shows last 61. The clone switches before rt 61's weapons, which matched
+  r40 only because a fresh spawner also fires at 61. TRIED: keying by (attack, name, nth in attack):
+  bucc_paragon_mk 109 -> 186, but r40 breaks (no plane at 62). Fix both together: let the upgraded
+  tower's old model act in the purchase frame, then rebuild its weapons keyed by attack. (Note: the
+  game's W lines list a kept weapon first: slot numbers in the throw report differ from the clone's.)
+  (later 2026-11-29) TRIED P-PARAGONLATE (old model acts in the purchase frame, its subs removed at that
+  frame's start, weapons kept by attack): engineer / tack / wizard / kartsndarts paragons (exact) break
+  and bucc r40 still lacks the plane, so the old model does NOT act. A rule fitting both bucc recordings:
+  the kept Plane Spawner keeps its old READY time (last + the old rate): r40 1 + 60 = 61 = the purchase
+  frame (not paused), so it fires and plane 807 comes at 62; MK 59 + 58 = 117, inside the pause, so it
+  fires at 181 and the plane comes at 183. The W line still shows lastEmission 59 at 61 (MK), so the
+  game's Weapon keeps a separate cooldown / next-fire time through Weapon.UpdatedModel. Next: decompile
+  Weapon.UpdatedModel / Weapon.Process for the field it counts down; then keep weapons by attack and
+  carry that.
+  (2026-11-29) HYPOTHESIS P-PARAGONRATE, in: Weapon.UpdatedModel (@0x180c51b50) leaves rateFrames
+  (+0xa0) alone, so on the Paragon purchase a weapon is kept with its Attack (attack + weapon name, nth
+  within it) and a tower-making one (max_subs) holds its old rateFrames until it next fires (WeaponState
+  ::hold_rate). bucc_paragon_r40 still matches, bucc_paragon_mk 1926 -> 1689 bloon frames (first 109 ->
+  186); boomerang_paragon_mk shows a non-spawner weapon must NOT hold it. RRBTD6_NO_PARAGONRATE.
+  Next (bucc_paragon_mk from rt 181): the Navarch's ten Grapple attacks (AttackModel_Grapple1_.. _10_, range
+  9999999, Moabs only, rate 0.06 s) are exported as plain attacks: build_game_data only exports MOAB Takedown
+  (TargetGrapplableModel + MoabTakedownModel -> `takedown`) inside ActivateAttackModel (the x-4-x / x-5-x
+  ability), so the clone's grapples throw every 4 frames (11 throws of Grapple1 by 3600; the game's one at 181,
+  MOAB 501 tagged GrappleTagMutator 30 frames at 180, destroyed at 185). Port: export the takedown fields on a
+  tier's own attacks too and run Game::takedown for them (hooks, the tag, its hold), then re-check
+  bucc_paragon_r40 / _mk and map_*_bucc_paragon recordings.
+  (Raw model: AttackModel_Grapple1_ (object 210181) has its TargetGrapplableModel as the attack's targetProvider,
+  hooks 1, zomgHooksRequired 2, badHooksRequired 9999999; the export's ability path looks in behaviors.)
+  (2026-11-30, decompiled with Ghidra 12.2) MultiHookManager (the Navarch's tower behaviour; fields hooks +0x70,
+  availableHooks +0x80, model +0x68, hookReelSpeedFrames +0x78, hookDestroyBloonRadius +0x7c):
+  - CanFireAtBloon(bloon, model) @0x180d49b20: n = TargetGrapplable.GetHooksRequired; counts hooks whose
+    availableAt (+200) <= Simulation time (+0x38 -> +0x10); fires only when count >= n.
+  - SetHooksNoLongerAvailable(bloon, model, ..) @0x180d4a020: for the first n available hooks: availableAt = now +
+    model+0x34 + (int)((Distance(from, bloon.Position.xy) - hookDestroyBloonRadius) / hookReelSpeedFrames); every
+    other one (index >= n) gets now + model+0x2c (a shared short reload).
+  - GetTimeUntilBloonDestroy @0x180d49dd0: (int)((Distance - hookDestroyBloonRadius) / hookReelSpeedFrames).
+  - UpdateHooks @0x180d4a610: builds the hook list once from the tower's display (its hook nodes).
+  Port plan: tier.multi_hook {count, reel_frames, destroy_radius, reload (+0x2c), extra (+0x34)} from the
+  MultiHookManagerModel; per-tower Vec<i64> availableAt; a Grapple attack (export `grapple` = the takedown fields
+  from its TargetGrapplableModel + projectile MoabTakedownModel) fires only if CanFireAtBloon, then books the hooks
+  and throws a Hook (Game::takedown's hook) instead of a projectile; its target filter skips grappled bloons
+  (GrappleTagMutator, 30 frames). Check against bucc_paragon_mk (one hook at 181, MOAB 501 gone at 185, cash 381).
+  Model values: MultiHookManagerModel minTimeBetweenHooks 1.0 s, reloadTime 10.0 s (so +0x2c / +0x34 are likely
+  their frame counts, 60 / 600). SetHooksNoLongerAvailable's two branches: n == the number of available hooks ->
+  EVERY hook in `hooks` gets now + 600 + reel; else the available hooks from index n on get now + 60 and the first n
+  aren't touched there, so something else (the hook projectile in flight?) must hold them. Find that before
+  porting (decompile the Grapple weapon's projectile behaviours / GrappleEmission.Emit's hook bookkeeping), or the
+  port won't give the recording's single hook in 3600 frames. ANSWERED: GrappleEmission.Emit @0x180c41090 calls
+  SetHooksNoLongerAvailable(manager, bloon, model, eject) when it fires; with a manager and a live bloon (+0x21 == 0)
+  the hooks needed are 1. So with several free hooks the used one stays free and the rest wait 60 frames; when the
+  last free one goes, every hook waits 600 + reel. TargetGrapplable.FilterBloon @0x180de4010 counts free hooks
+  (availableAt <= now) >= needed, as CanFireAtBloon. In bucc_paragon_mk only MOAB 501 is hookable and the hook
+  destroys it at 185, so the port's essentials are the hook (Game::takedown's Hook from the weapon's eject) and the
+  grappled filter; the booking only matters with several MOAB-class bloons out. Clone anchor: after the weapon's emit chain in
+  towers_phase (before "Once per SpawnDart"), swap the new projectiles for a Hook (Game::takedown's), and a grapple
+  check in visible_spot (it already finds the tower by pos).
+- combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
+- OPEN mk_up/sniper_paragon_mk rt 593 (2026-11-29): the Paragon's weapon 0 fired at 181 (rate 7.275, leakDanger 1)
+  waits 412 frames in the game, 413 in the clone: its danger at 181 is 0.05805 (r 6.8759 s); 412 needs >= 0.05947.
+  That frame the leading MOAB 553 (235.47 at 180) pops into Ceramics (553 at 235.995, 742 at 229.32); even the
+  Ceramic's next-frame 237.3 gives only ~0.0585.
+  SOLVED (HYPOTHESIS P-DANGERLIVE): Tutorial's spawn 183.6 / leak 1077.22; GetRate works PercThroughMap out live, and
+  the Paragon, newer than the bloons in the process list, sees this frame's moves: the Ceramic at 235.995 gives
+  0.05889, 6.8704 s, 412 frames. The clone now calls compute_danger at the rate calc. First bloon diff 593 -> 1473
+  (2988 -> 1981 frames), nothing else changes. RRBTD6_NO_DANGERLIVE. Next there: rt 1471, the shot that makes six
+  Shrapnel leaves Black 1748 (509.2) whole in the game; the clone pops it.
+  Detail: bullet 2201 (not instant, speed 48.27) bounces at 1470 to Black 1578 (rotation -90) and pops it at 1471;
+  its six Shrapnel fan -112.5..-67.5 as the clone's (heading 180, grots the same) and move 6 a frame from 1472->1473
+  (P lines). Black 1748 is 5.86 from the hit (radius 8 + 0.2), yet no hit in the game: the game's Shrapnel are
+  already out when it collides. The clone's have vel 0 at their first collision (rt 1472, their adora step skips
+  born-this-frame projectiles) and hit it at the origin. Tried (reverted): letting collision-pass births (phase 0)
+  step that frame: both sniper_paragon_mk (first 614) and sniper_paragon_r40 (662) much worse. Next: whether
+  the Shrapnel's first collision is skipped (Projectile created during the CollisionChecker not checked until
+  after its first move) rather than moved.
+  SOLVED (HYPOTHESIS P-PASSBORNSKIP): a TrackTargetAfterDelay projectile made in the last frame's collision pass
+  (born == (now - 1) x 4, vel still 0) skips this pass's collisions but ages (frames_left / age). sniper_paragon_mk
+  MATCH (mk_up 94 -> 95), nothing else changes (paragon_probe 8/10 as before: its r40 / _pool 60 position frames
+  are older). RRBTD6_NO_PASSBORNSKIP.
+- paragon_probe/sniper_paragon_r40 and _pool rt 2952 (60 position frames, older): projectile 5517 (pierce 10, z 20, D
+  (-0.888, -0.460), PT -1) sits 60 frames at (-145.79, -75.58), where Shrapnel 5138 was destroyed (X destroy, no
+  hit, not an expire) at 2951; these probes have no PO lines, so its maker is unknown. The clone has nothing there.
+- (2026-11-29) HYPOTHESIS P-CELLCIRCLE: CreateProjectileOnInterval's carried bloons (BloonGrid query) come only from
+  cells whose centre is within range + half a cell diagonal (7.07) of the point: mk_up/druid_400_mk rt 2673, carried
+  Black 2969 in cell (7, 14), centre 51.96 from the Ball Lightning, isn't zapped at range 43 (its cell's nearest
+  corner 44.97); druid_502_strong rt 1903, cell (6, 14) at 49.3 (nearest corner 43.11) is taken. druid_400_mk
+  831 -> 320 bloon frames (first 2674 -> 3040), nothing else changes. RRBTD6_NO_CELLCIRCLE. (A plain cell-square
+  vs circle test breaks druid_502_strong; the real rule may be another, both fit this.)
+  (2026-12-01) druid_400_mk now to rt 3571 (bloon frames 320 -> 27). Fixed:
+  - rt 3040: a lightning split (CreateSplit) was stamped `born` = frame x 4 (phase 0), so Yellows a
+    lightning pop made earlier in the same pass (phase 2, lower cseq) counted as newer and the hit
+    rolled them back to their frame-start spot. Splits now take the current phase, so cseq orders
+    them (game ids: Yellows 4256 / 4264 < split 4272). RRBTD6_NO_SPLITPHASE.
+  - rt 3312 HYPOTHESIS P-LTWINDPREV: a bounce's carried (wind) candidates are tested at their spot at
+    the bolt's turn, the frame-start one when their MoveWithWind is newer than the bolt (as
+    `carried_key` already sorted them): split 5099 leaves Yellows 4643 / 4635 51.18 / 51.19 away
+    (range 43 + radius 8), split 5221 takes them. RRBTD6_NO_LTWINDPREV.
+  - rt 3408 P-CELLCIRCLE's limit is now range + the bloon's radius (8), not + half a cell's diagonal
+    (7.07): Blue 5584's cell centre 50.1 from Ball 4880 is taken in the game (2673's 51.96 is
+    still left, druid_502_strong's 49.3 taken). RRBTD6_CELLHALFDIAG restores the old limit.
+  - OPEN rt 3571: split 6234 (clone uid 371, from -120.63) bounces to carried Blue 1075 (game, at
+    -86.89 after the move), the clone to 1077 (-93.56): both in grid cell (11, 14) with 1080 in
+    (10, 14); same-cell order (slot / P-OFFCELL) or the hit-by list differs. DBGE=1 prints the
+    candidates ("DBGAIM bounce").
+- DONE (2026-12-01, P-DOTSAMEMODEL, RRBTD6_NO_DOTSAMEMODEL) combo4_dartling_sky_mk (ZOMG 5238 vs 5239 at rt 244): a
+  DamageOverTime put on again by the same model (same damage, interval and lifespan) refreshes the mutator it has
+  (M lines "LaserShock1 ... before 48 after 60"), which keeps its own damage and tag modifiers: the Laser Shock from
+  rt 130 carries the acid dip's +1 vs MOABs and ticks 3 after the dip ran out. Another model with the id (Blazing
+  Sun's 363 / 723-frame burns, desperado_502_village_r102) still goes in as its own copy. combo4_dartling_sky_mk and
+  glue_205_village_r102 MATCH; full Mac regression 2345 -> 2347.
+- (was) OPEN mk_combo/combo4_dartling_sky_mk (first bloon diff 942, 2026-11-29): DDTs 4180 / 4830 have 6 more health in the
+  clone at 940 (139 vs 133, 29 vs 23): one Dartling bullet hit (damage 6) missing. First position diff 533: bullet
+  3682 (clone uid 270, made 512 at (-123.87, -24.84), Dartling 2-0-4 Projectile, lifespan 99999, no edge expire)
+  flies on to (-244.6, 129.7) at 534 in the game; the clone's is destroyed at rt 517 by blocker_hit from its frame
+  start (-141.12, -2.76 game). No Tutorial tree circle is within its radius of that point (nearest: Entrance
+  (-155.1, -7.26) r 3.98 at 14.7), so it is the `k == 0` rule (any blocker listed in the projectile's own cell).
+  The game's bullets heading straight left do end at x -150..-160 and the up-left ones at ~(-240, 130) (hits or
+  none). (Wrong guess: it isn't a blocker.)
+  FIXED (0.709) with two: HYPOTHESIS P-BREWLASTSHOT, the shots that spend a brew's last charge are still made from its
+  mutated model (the 0-0-4's pellets released at 512, the brew's 40th shot, keep the runtime TravelStraitSlowdown
+  copy: maxDistance 200 under the village, not 182; the clone dropped the brew before building them). And the 6
+  missing health was HYPOTHESIS P-ACIDDOT: the Acidic Mixture dip's lead-popping reaches the shot's DamageOverTime
+  (LaserShock1, immune 1) too, so its 2 + 1 ticks land on the DDTs (rt 834). mk_combo 14 -> 15, no losses.
+  RRBTD6_NO_BREWLASTSHOT / RRBTD6_NO_ACIDDOT.
+- combo_open/combo4_dartling_sky (no MK; 4 position frames, 2026-11-29): at rt 919 Chilled.EmitIceShrapnel gives two
+  IceShards (5864 / 5873 from (-69.04, -22.9), rotation -90) in the game; the clone makes a third, at (-72.17, -16.09)
+  by 921 (heading ~114 deg): one more bloon within shrapnelRange of the projectile in the clone (or the hit one not
+  left out). Check the range test (<= vs <, centre vs radius) against the shard targets.
+
+### LONG RECORDINGS (2026-11-29, pending/long, tools/mod/scenarios/long_*.json)
+- Full games for late-round drift: Tutorial Hard, seeded, abilities auto, 19 towers (Dart Paragon, Adora l20, Village
+  2-2-0, Alchemist 4-0-1, 15 mixed tier 4/5). long_mixed_r1 rounds 1-80 (127000 frames, 2.84 GB); long_mixed_r1_mk the
+  same with all knowledge; long_freeplay_r75 from 75 through the round-80 victory into freeplay (SimRecorder
+  `freeplay`: StartFreePlay at the blocked victory). The harness streams the file (BufReader): 127000 frames compare
+  in 22.6 s / 752 MB on the Mac. Not in the regular regression yet (size); copy with scp to the Mac's pending/long.
+  Freeplay is NOT recorded yet: SimRecorder's `freeplay` (StartFreePlay at the blocked victory, then StartRound)
+  still leaves the game waiting on its freeplay/rewards screen (the user clicked it once: that run was thrown
+  away). Next: press the VictoryScreen's FreeplayClick (or what it calls) from the mod. Meanwhile late rounds come
+  from long_imp_r81 (Impoppable 81 -> ~99, no end screen).
+- OPEN long_mixed_r1: the synced RNG IS in step (RRBTD6_RNG_LOG: the clone's 201 setup draws at rt 0 are before the
+  recording's first R line; from there all 3799 draws, d and r alike, match through ~rt 1692). The first difference
+  is Engineer 2-0-4's sentry-deploy throw at rt 1: projectile 1118 leaves from offset (-11.04, -1.29) of the Engineer
+  (-62.8, 4.47) in the game, (-11.77, -2.62) in the clone (~6 deg and 0.9 longer), so its random target point (and
+  the sentry it makes) differs. Lead: the point's radius from the Engineer's range, buffed by Village 2-2-0 placed
+  before it: is the buff on at rt 1 in the clone? The first bloon diff (rt 1055, Red 7259 at x -158) follows: the
+  clone's sentry shot (uid 544, at (-168.84, 29.02)) pops it; the game's sentry sits at (-116.37, -49.15) and its
+  8-way shots fly off far away.
+  (2026-11-30) The 201 RES draws (synced, before the .rec opens: 200 `m 102 k` from 0x180f32c85, one `r 5 6`) match
+  the clone's 201 rt-0 draws one for one, so the whole stream is in step. The game's first sentry (tower 1237, W
+  from rt 11) stands at (-82.41, 0.58), 19.99 from the Engineer at -168.8 deg; no pair of synced doubles (setup or
+  rt 0-11) gives it as min + (max - min) x d1, d2 x 360 (8 / 40, either sign, lin or sqrt). So the spawner's point
+  isn't RandomPositionBasic on two fresh draws here: look at the Engineer 2-0-4 spawner model (its
+  RandomPosition / track-point mode) and compare with what the clone throws at rt 1.
+  (2026-11-30) It is RandomPosition (decomp RandomPosition/: CalculatePossibleOffsets, UpdateValidPositions,
+  CheckPositions, GetTargets), not Basic: a precomputed offset grid, filtered by what is placeable, taken from the
+  32-shuffle (`r 0..k 32` at rt 1, random_pos_init / random_pos_target). So on this crowded board the valid set
+  differs (another tower's footprint, the Paragon's, the forced Adora's no-area, the track): print the clone's
+  valid offsets and the pick at rt 1 against the game's (-82.41, 0.58). long_imp_r81 (Impoppable 81-98, 736 MB)
+  starts with the same rt-1 difference (first bloon diff 547).
+  SOLVED (2026-11-30, 0.711 P-CRITATMAKE): the valid set was right (13 unblocked near spots, the same as the game's:
+  its sentries from rt 1 to 3901 visit all 13 once, in order, and the order is the clone's shuffle). The shuffle was
+  one draw off. The game's first setup draw, `RES r 5 6 5`, is CritMultiplier.Initialise (@0x180c71590, a crit
+  weapon on a tower made before the Engineer) and comes BEFORE the 200 `m 102` draws. The clone rolled crits when it
+  first built weapons (rt-1 towers phase), so its shuffle took that draw. Now crit_preroll rolls each tower's crit
+  weapons (then its ability weapons') when the tower is made, before its RandomPosition shuffle. Also
+  P-RANDPOSCANPLACE: CheckPositions' "blocked" uses can_place's tower rule (overlaps_towers: sub-towers,
+  rectangles, doesntBlockTowerPlacement); no change in these recordings. Now: long_mixed_r1 positions first differ at
+  rt 61 (the Paragon purchase at frame 60), long_imp_r81 at rt 158, long_mixed_r1_mk still at rt 1 (Dartling-area
+  projectiles near (-25, 7), an MK path). Full Mac regression unchanged.
+  OPEN long_mixed_r1 rt 61 (2026-11-30): the Paragon purchase (after frame 60) makes projectile 1651 (z 250, at the
+  5-0-0's spot), which pops Red 1513 at once (HP/H lines in the rt-60 block, health 0, pierce 11 -> 10). Yet in frame
+  61 Adora's older bolts (1153, 1161, 1193, all aimed at 1513) still turn and decelerate toward it (P/D: 4.67 ->
+  4.33, then 4.67 at 62 with PT -1); PT says 1513 0 at the end of 61. So a bloon popped between frames still counts
+  as a valid Target in the next frame's Process for shots older than it (destroyed on its own Process?). The clone
+  makes the Paragon's twin (uid 54) in frame 61, pops 1513 in that frame's collide pass, then adora_step sees no
+  target and accelerates. Probe idea: a TV line (Target.get_IsValid per tracking shot) or the bloon's IsDestroyed
+  frame for 1513.
+  OPEN long_imp_r81 rt 158: Adora bolt 2480 (Long Arm, adora_mult 2: accel 0.667/frame) decelerates 6 -> 5.33 ->
+  4.67, then HOLDS 4.67 for the 158 move, then 5.33. The clone goes 4.67 -> 4.0 (angle 10.02, between accel_in 5
+  and decel_gt 30: flag stays false). Process (@0x180c84eb0) always calls UpdateVelocity (+-accel, clamp min 2.33),
+  so the hold is unexplained; frame 157 has a repeat CollideBloon of 2480 on BFB 2577 (H 619 -> 619, pierce stays 21)
+  right after its real hit at 156. Check whether a no-damage repeat collision changes the frame's Process (e.g. the
+  TravelStrait move uses the speed from before UpdateVelocity on a collision frame).
+  FIXED long_mixed_r1_mk rt 1 (0.712 P-RECPOINTER): its first frame has the InputManager cursor active at (58.02,
+  96.65) (IN line; inactive after). The Dartling 2-0-4 (Normal = TargetPointer, BADS guns turning on their own) turns
+  for it at rt 1, then holds: RotateToPointer.Process (@0x180dd6270) returns while the cursor is inactive / ignored
+  (unless positionOverride). The harness now sets `pointer` from an active on-map cursor (None when inactive), and
+  per-gun turners with no pointer / point hold. Now rt 61, as long_mixed_r1.
+- (2026-11-30) hero_maps_bm re-recordings (same seeds), first differences on the reproducible ones (HEAD 522fcb96):
+  chutes_corvus 2502 / coveredgarden_corvus 3472 (the Spirit's 1-decimal spot 0.1 off at the map edge: the known
+  Spirit edge-target lead), erosion_etienne 754, endoftheroad_etienne 688 (drone HM spots), firingrange_etienne 930:
+  drone 7 (HM 668) matches to 929 and its velocity is (23.236, -35.809) vs the game's (23.288, -35.781) at 930. Its
+  pursuit point (DBGHELI HELIF) jumps (-71.98, 34) -> (-80.68, 34) at 929 and moves to (-80.58, 34) at 930 (the target
+  bloon 0.1 a frame along y = 34); the game's point at 930 is a little further on. Try the bloon's frame-end spot vs
+  prev for the drone's pursuit point, or a different target that frame. sanctuary_rosalia re-record: rt 602 (her
+  map-edge destination, above), and a state diff at rt 474 (pierce 9999999 vs the clone's 9999998 at (-11.71, 11.71),
+  from the new pickup-pierce rule).
+- MK near-misses (2026-11-29, position frames only): monkeyace_040 / 050_ab_mk rt 401: plane 420's PM spot steps
+  1.122 then 0.752 (normally 0.94) while its path t advances evenly, so only rt 401's position is off (+0.19 along);
+  the clone steps evenly. combo4_beast_mermonkey_mk rt 1404: TridentAOE 1887 (PO 1403, PT Bfb 1109) sits at 1109's
+  spot after 1109 is moved back 232.8 -> 157.5 at 1403 (-105.35, -22.69); the clone's is at (-63.07, -6.71) (its
+  trident 1879 hits 890 / 1109 / 1738 as the game's). combo3_engineer_sniper_mk rt 1760, combo3_druid_spike_mk rt
+  1590: LightningProj 3494's split onto DdtFortifiedCamo 3105 (at (-49.75, -67.90)) carries the front circle (0, 10.4)
+  turned to (-10.40, 0) in the game, the clone the rear (0, -9.6) at (-9.60, 0): the family's shared rotation `mrot`
+  (kind_rot, the model's last SetRotation) is 180 off at the bolt's turn, i.e. another DDT of the family set it last.
+  combo3_engineer_sniper_mk rt 1760 (1 position frame): sentry 9774 at (-101.21, -7.63) (W rot 21.78, last 1760, rate
+  57) throws two shots at 9702 (D (0.730, 0.683), rot 46.91, z 7.78) from (-96.46, -9.73) / (-98.51, -7.54): offsets
+  (4.75, -2.10) / (2.70, 0.09) in the game, (4.20, -1.23) / (1.76, 0.52) in the clone, so their lengths differ too
+  (5.19 / 2.70 vs 4.38 / 1.84), not only the turn: check the MK sentry's eject points. combo3_mortar_heli_mk: 1e-5
+  float only.
+- churchill_l10_mk rt 1307 (2026-12-01: bloons now exact, 9 position frames left): the shell is 0.5 deg
+  off because the base is one step ahead since rt 797. Game W: the base steps at 797 (-81.67) and is
+  paused from 798; the clone steps once more (-81.17). Both sides have the same bloons: Blue 2367
+  popped at 796, 2395 at 797's collisions. ChurchillBaseRotation.Process (decomp) steps, then pauses
+  when BloonManager.GetGlobalBest(tower position, 99999, ...) is null (current build: range literal
+  99999.0 at 0x1843e910c, capped to 2000.0 (0x1843e8dbc) inside GetGlobalBest @0x181303a70, so
+  distance is no factor). GetGlobalBest (decomp @0x180fca710) only looks at PathManager.targets' ONE
+  bloon of the type and fails if that one is destroyed (+0x21). So at game 797 the filed best was
+  presumably still 2367, destroyed at 796. Tried (reverted): "the First after this frame's moves,
+  still alive" for Churchill's turn: churchill_l10_mk 9 -> 18 position frames and churchill_l03_mk
+  breaks (non-mk sets still match). Next: find when PathManager files `targets` (PathManager.Process
+  / FindGlobalBest) and which type key the base's call passes (static at +0x18..0x28), and whether
+  a popped First's object (the first child keeps it) still counts.
+- map_alpinerun_adora rt 623: shot 1311 (made 622) hits 926 / 991 / 88 / 744 / 983 / 975 and keeps
+  pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
+  shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
+
+### OPEN etienne_l20_r80 (pending/hero_new, 2026-11-29): first diff rt 1308 (planes), bloons 1481
+- (2026-11-30) SOLVED 1308 / 1315 (0.751): the game's 540 heads for Bfb 8687 for exactly rt 1308-1310, the frames
+  8696 (prev_dist 231.04 from 1307) and 8687 (237.85-237.98) are both on segment 33 by the frame-start distance; 8687 is
+  listed first, so Close (no GetGlobalBest leader; BloonManager.GetTargets @0x180fcacc0 brackets sorted by
+  CompareBracketClose @0x180fc9650, PathSegment.point (+0x2c) to compareClosePosition = the parent) takes it until 8687
+  moves to 34. HYPOTHESIS P-CLOSESEGNOW: a drone's Close reads the frame-start segments (prev_dist), not seg_dist
+  (RRBTD6_NO_CLOSESEGNOW; First / Last keep seg_dist, no recording tells them apart since their leader decides).
+  rt 1315: the drone's attack (its supplier is the PursuitSettingCustom) fires at 8696, nearest Etienne, not 599
+  nearest the drone: HYPOTHESIS P-DRONECLOSEPARENT, the attack's Close brackets ranked from the parent at range 99999
+  (RRBTD6_NO_DRONECLOSEPARENT). bloon frames 2118 -> 1618, positions 2293 -> 2000; mk_hero 49 -> 50.
+  NEXT rt 1600: UCAV 2647 is replaced by 15567 in one frame (Deactivate + Activate again, as 573 -> 2647 at rt 400);
+  the game's new weapon (W lastEmission MinValue at 1600) fires at 1601, the clone's at 1600 (10 UCAVMissiles at
+  (-72.41, 127.65) a frame early). Check the clone's order there: UCAV.Deactivate runs in the destroy pass and the
+  re-Activate's `uav` search skips spec.ucav towers.
+  (2026-12-01) SOLVED, etienne_l20_r80 MATCH: no re-Activate at 1600; 15567 is level 20's permanent UCAV made again by
+  UCAV.Deactivate (W lastEmission MinValue, PM = 2647's of 1599, listed after the swarm drones). UCAV.Process
+  (VERIFIED-DECOMP @0x180e7c9a0) deactivates in Etienne's turn, so the tower it makes gets no turn that frame
+  (no move, no fire); the clone's expire_subs made it before the tower pass, so it fired at 1600. HYPOTHESIS
+  P-UCAVBACKTURN (Game::ucav_back, RRBTD6_NO_UCAVBACKTURN): that tower skips its turn in the frame it is made.
+  Etienne's three base recordings (l03 / l10 / l20) all MATCH: moved from pending/hero_new to pending/etienne
+  (`sh tools/rec/compare.sh etienne`; website/count_progress.py counts the folder).
+- Swarm drone 540 (Close, group offset (12.99, -7.5)) reverses at 1308 in the game (HM x velocity
+  -7.05 -> +2.80 -> +12.78), its twin 512 (Last, same offset y +7.5) keeps easing as in the clone.
+  The clone's Close and Last drones both pursue BFB 8696 (clone 18, 230.9 along; DBGHELI p
+  (-42.82, 18.9), dest (-29.83, -26.40)). Only four BFBs are out (599 / 8678 / 8687 / 8696, x -82 to
+  -103) and none is made or popped then; AT 540 is 599 throughout. Measured from Etienne
+  (-112.8, 30.9) 8696 is the nearest (54.7 vs 61.7); from the drone 599 is (53.7 vs 74). So the
+  game's Close pursuit switched at 1308 (to 599?) while the clone's stays. Next: PursuitSetting
+  Custom.GetTarget for Close (from which point, how often it re-picks) and back-solve the 1308
+  destination from the HM velocities.
+- (2026-11-30, HEAD f0db5db3, DBGHELI) The clone's pets at 1308: 1 First / 2 Strong / 6, 7 Strong / 8 First on 599
+  (clone 9), 3 Last / 9 Last / 4 Close on 8696 (clone 18; seg_dist 230.91 -> seg 32, prev_dist 231.04 -> seg 33:
+  1308 is the first frame its two segment lists differ). From Etienne (clone (-112.8, 30.9)) 8696 is 13.1 away, 8687
+  18.8, 599 31.6, so a plain Close from the parent can't leave 8696. The game's 540 jumps +9.84 in x velocity in one
+  frame (others ease by about 1.6), so its destination moved well to the right: 599's (dest x about -9.3) or 8687's
+  (about -22.9); both lie right of the drone at -28.9. Since the switch comes exactly when 8696's lagging segment
+  differs from its current one, test: Close's GetTargets misses a bloon whose seg_dist and prev_dist segments differ
+  that frame (moving between the bracket lists), so 8687 is the nearest; Last keeps it (the 2026-11-25 entry).
+  TRIED (Mac-only, not committed): skipping such a bloon in a drone's Close (full_filter): first diff 1308 -> 130
+  (another pet, plane at -142.2), so not as a blanket rule.
+  Decomp (PursuitSettingCustom.GetTargets @0x180dd0b40): currentTargetType Strong (TargetType +0x78) ->
+  BloonManager.GetTargets then a List.Sort with a comparer; Close (+0x48) with the model's +0x40 (useParentForClose)
+  -> BloonManager.GetTargets from parentTower's position; else from the drone. Targetting.GetTargets puts
+  GetGlobalBest first, but Path.FindBestBloon keeps only bestFirst / bestLast / bestStrong (All / NonMoab), so Close
+  has no leader. Still unexplained; next: BloonManager.GetTargets' Close bracket walk (which segments it lists from
+  the point and in what order) against the clone's typed_target_from_ex.

@@ -4,8 +4,8 @@
 #   sh tools/checkpoint.sh "Wizard 0-0-5: undead spawn on the First segment list"
 #
 # Commits every tracked change plus docs/dev/HANDOFF.md and any new files under renderer/src, launcher/src, coop/src, engine/src, installer_mod, .github, tools/
-# and research/*.md, on the current branch (master). Run it after every verified step, with
-# docs/dev/HANDOFF.md's "Now" and "Log" sections already updated. Then publishes it to the public
+# and research/*.md, on the current branch (master). Run it after a verified step, with
+# a one-line status in docs/dev/HANDOFF.md and the detail in its topic file (docs/dev/research/). Then publishes it to the public
 # repo (tools/publish.sh): every commit goes there, not just this machine.
 set -e
 cd "$(dirname "$0")/.."

@@ -97,9 +97,8 @@ places the clone is meant to differ, by the owner's request.
 - Show Mods Button in Advanced > UI is on by default (2026-11-30; the FPS limit starts at 60). The manager installs/selects/toggles
   file-authored mods and optional settings.
 - Mods can also be made in RustTD6 with 58.0's own Mod Editor screens (docs/dev/MOD_EDITOR.md),
-  opened from the Mods page (**Create Mod** in its header, **Edit Mod** on a mod made there)
-  instead of the Creator Hub (no 2,500 Monkey Money unlock, no Creator Hub list of drafts: the Mods
-  page lists them). It saves BTD6's own package format into `<install>/mods_btd6_created`, which
+  opened from 58.0's Creator Hub (below; no 2,500 Monkey Money unlock) or **Edit Mod** on a mod
+  made there. It saves BTD6's own package format into `<install>/mods_btd6_created`, which
   the BTD6 mod import reads, so a mod lists, switches on and goes to co-op as any other. Phase 1
   differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (no round sets,
   quests or Advanced editor); bloons, Powers and Knowledge use the tower view's layout (portrait
@@ -161,15 +160,35 @@ places the clone is meant to differ, by the owner's request.
   (Library: the mods added here), the "Code / Search..." field (a 7-letter code adds that mod,
   other text searches the list), the sort dropdown (a press steps through Most upvoted / Most
   played / Newest / Recently updated: the published list's orders, not NK's flavors), Refresh,
-  Create (RustTD6's Mod Editor), pages of 8 cards with the Icon Studio icon, name, maker and
-  upvote count and the installed tick, and Page X of Y. Left out (no NK account): the Challenges /
-  Odysseys / Maps tabs, advanced search, the mod type filter, likes, favourites, avatars and
-  banners, accolades, Nexus, curation and Continue. Pressing a card shows the mod's page on
-  RustTD6's screen (description, what it changes, Add) instead of the game's detail page.
-- The Mod Manager's notice pip opens the game's CommonPopup with the mod's name and why it can't
-  apply, with OK (the game's play-blocked popup, ModItemView.ShowPlayBlockReason; its exact text
-  isn't known). There is no Creator Hub yet: Create Mod (RustTD6's screen) and the Content
-  Browser's Create open the Mod Editor.
+  Create (the Creator Hub, below), pages of 8 cards with the Icon Studio icon, name, maker and
+  upvote count and the installed tick, and Page X of Y. The Challenges / Odysseys / Maps filter
+  tabs show dimmed beside Mods and don't switch (this browser lists mods only). Left out (no NK
+  account): advanced search, the mod type filter, likes, favourites, avatars and banners,
+  accolades, Nexus, curation and Continue. Pressing a card opens the game's own mod page over the
+  browser (ModPackageView, as ModPanel.OnOpenClicked shows a published mod): the name, Icon
+  Studio thumbnail, description, Mod Info with the version, upvotes and the share code (Copy puts
+  it on the clipboard), Content and Add (Remove once added; Back closes it). Differences: Content
+  shows one item per kind the package changes with its count (Towers: 16, Bloons: 21, Round sets:
+  1) rather than each changed entity; the maker's name shows only when the published list has it;
+  the avatar, likes, favourite, stats, report,
+  version history, Preview and Play (the game's editor session and NK account) are left out.
+- The Mod Manager's notice pip opens the game's play-blocked popup as the game does
+  (ModItemView.ShowPlayBlockReason: PopupScreen.ShowOkPopup with no title, the reason and OK), with
+  the game's own text: "This mod needs a newer version of the game." when the import says it
+  needs a newer BTD6, else "This mod has errors and cannot play." (RustTD6 blocks a mod it can't
+  reproduce exactly too, where the game would play it; the mod's page says why in plain words).
+- The Content Browser's Create (and Create Mod on RustTD6's screen) opens 58.0's own **Creator
+  Hub** (CreatorHubUI, exported by setup), as ContentBrowser.OnClickCreate does on the Mods tab:
+  the rail of creation kinds with Mods selected ("N drafts", "Last edited ..."), the Continue
+  card for the last saved mod ("CONTINUE - LAST EDITED ...", its name and asset count, Edit Mod)
+  and the draft grid (New, the drafts with when each was saved, More), with CreatorHubText's
+  own wording and age steps. The drafts are the mods made in RustTD6's Mod Editor (their files'
+  save times), an asset is an entity the mod changes; Edit Mod, a draft or New opens RustTD6's
+  Mod Editor and closing it comes back to the hub; Back closes it. Differences: Challenges /
+  Odyssey / Maps show dimmed with no drafts and don't switch; More pages on through the drafts
+  instead of opening the full library list; thumbnails are the game's loading image (no Icon
+  Studio yet); Play Mod, sharing state, deleting a draft, accolades, Nexus and the info popup
+  are left out.
 - The community list (below) is also on RustTD6's screen's Browse Mods section, reached from a
   Content Browser card; it has a code field and Add (a 7-letter code, or a
   join.btd6.com/Mod/<code> link, read as BTD6 reads it). Add downloads that one mod from Ninja
