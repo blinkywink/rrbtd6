@@ -93,16 +93,6 @@
   range + radius) puts cell 5 at 46.9 from the ball (in), cell 6 at 55.9 (out). Tried: the lagged cell_pos for the
   query (fires at 3493 instead, still wrong; reverted). Next: what cell the BloonGrid files a MoveWithWind-carried
   bloon in (its track spot? the cell when the carry began?) - add the bloon's grid cell to the recorder's WC line.
-  OPEN dand_l01_r20 (58.0, hero_levels; bloons and positions exact, 280 state frames): DanD placed at level 1 shoots
-  pierce 4; after the XP level-up to 2 (HX 874: +420, 0 -> 163, levelsGainedThisRound 1, at the round-19 end) every
-  shot is pierce 6 (first 645 at frame 911) to the end. Level 2's data is 5 (only change from level 1: 4 -> 5), and
-  dand_l02_r20 (placed at 2) shoots 5, also after its XP level-up to 3 (HX 2642) - level 3 is 5 too. So an XP 1 -> 2
-  level-up gives one more than the level's model; looks like the level's pierce delta counted twice (2 -> 3: delta 0).
-  No knowledge, no M/mutator line, no other hero's l01 shows it. Next: decompile Hero.UpgradeToLevel / Tower.UpgradeTo
-  in 58 for DanD's path (ApplyModModel "DanDMonkeUpgrades"?) or record dand_l01 to level 3 to see 6 -> 5 or 6.
-  OPEN etienne_l15..l19 (58.0): position-only diff on a zero-lifespan UAVSpawner "Projectile" left at a stale spot
-  (z -3.6, the ability-1 UCAV eject) and tower id 392 vs 393 - probably a pooled-object / recorder artefact; check
-  the XO/PO pool lines for that projectile before changing the sim.
   (old) OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
   differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
   from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.

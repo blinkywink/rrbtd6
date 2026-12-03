@@ -995,3 +995,28 @@ CAUTION: that ~85-launch batch left the real game stuck on its title screen (eac
 small batches with pauses, no retry loops.
 Next: the next hero / tower if the shop gains one; otherwise more crosspath coverage (e.g. Quincy with
 other towers' MOAB-class targets on curves, where this shared offset matters most).
+
+## 58.0 hero_levels open items (2026-12-02)
+
+- OPEN dand_l01_r20 (58.0, hero_levels; bloons and positions exact, 280 state frames): DanD placed at level 1 shoots
+  pierce 4; after the XP level-up to 2 (HX 874: +420, 0 -> 163, levelsGainedThisRound 1, at the round-19 end) every
+  shot is pierce 6 (first 645 at frame 911) to the end. Level 2's data is 5 (only change from level 1: 4 -> 5), and
+  dand_l02_r20 (placed at 2) shoots 5, also after its XP level-up to 3 (HX 2642) - level 3 is 5 too. So an XP 1 -> 2
+  level-up gives one more than the level's model; looks like the level's pierce delta counted twice (2 -> 3: delta 0).
+  No knowledge, no M/mutator line, no other hero's l01 shows it. Next: decompile Hero.UpgradeToLevel / Tower.UpgradeTo
+  in 58 for DanD's path (ApplyModModel "DanDMonkeUpgrades"?) or record dand_l01 to level 3 to see 6 -> 5 or 6.
+- OPEN etienne_l15..l19 (58.0): position-only diff on a zero-lifespan UAVSpawner "Projectile" left at a stale spot
+  (z -3.6, the ability-1 UCAV eject) and tower id 392 vs 393 - probably a pooled-object / recorder artefact; check
+  the XO/PO pool lines for that projectile before changing the sim.
+- OPEN brickell_l11_r60 (58.0; first position diff rt 1951, MOAB health 2772): the SeaMineThrowing at 1950
+  leaves from the turret's eject rotated by the game's -55.69 (clone: still -71.36). The game's base
+  (ChurchillBaseRotation), paused at -71.36 since rt 1664, turns at 1906 (pause 240 over) to the pistol
+  throw's aim -55.69 from rt 1784, though that throw's 2 s ignoreParentRotation window ended at 1904. The
+  clone reads the base's own angle past the window (P-ROT comment, brickell_l03 rt 1107). Mine targets
+  are a fixed 9-spot cycle and the synced draws (RandomRate) match exactly - only the eject rotation
+  differs. Decomp: RotateToTargetAttackOffset.Process @0x180ddb390 only clears ignoreParentRotation past
+  stopIgnoringRotationAt; TransformBehavior.UpdatePositionFromParent @0x181371d20 sets rotation =
+  parent + parentRotationOffset. FAILED P-STALEAIM (keep the aim until the base moves after the window):
+  brickell set 3/3 -> 1/3, 13 Brickell hero_levels recordings newly differ, l11 still differs; reverted.
+  Next: when UpdatePositionFromParent actually runs (who calls it; per frame or on parent change), and
+  where parentRotationOffset is set for the pistol's transform.
