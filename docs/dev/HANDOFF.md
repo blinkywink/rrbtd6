@@ -83,10 +83,17 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
 
 Unattended runs (claude -p, API credits): take the first unchecked chunk of the Unattended queue above instead.
 
+0. (2026-12-02) A ~1,100-recording batch of new scenarios runs unattended: `tools/rec/after_batch.sh` (log
+   `%TEMP%\states58.log`) waits for the 58 re-record, runs `rec_diff --sort`, then records the scenarios from
+   `gen_state_scenarios.py` (states 822, extras 141, paragons 151, big families ~1,130: maps, random teams,
+   long runs, modes, hero extras), 50 at a time, moving each chunk to the Mac (`pending/update58`) and stopping if
+   C: has < 8 GB. Rules: `research/recording-rules.md`. When it ends: check the log for failed scenarios, run a
+   full regression on the Mac with `compare.sh --brief` (+ `RRBTD6_BASELINE`), and list the real failures; park
+   the hard ones. Monkey Knowledge cases (count the sim-changing nodes first) are not generated yet.
 1. Sim: finish the 58.0 re-record (sort with `tools/rec/rec_diff.py --sort`, restore SAME druid/sky
    ones), then match the changed sets. Open: `druid_420_last` on 58.0 (Ball Lightning vs a carried
    Red's grid cell; `research/sim/open-issues.md`).
-2. Sim: 58.0 code re-read list (FlagshipAttackSpeedIncrease.CanBuff and Slow.Collide (58.0 @0x180ffe470, Permafrost immunity unchanged) done 2026-12-02, clone matches; methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
+2. Sim: 58.0 code re-read list (FlagshipAttackSpeedIncrease.CanBuff and Slow.Collide (58.0 @0x180ffe470, Permafrost immunity unchanged) and GalvanizedBehavior.OnBloonDamaged done 2026-12-02, clone matches; FlightBoostAbility read 2026-12-02 (58.0 stops toggling pursuit off in Deactivate; confirm with a 58.0 Rosalia re-record, notes in current-notes); WindlashBehavior.Process and TowerManager costs done 2026-12-02 (clone matches; new additive discount is Rogue-only); ArriveAtTarget.SetTarget done 2026-12-02 (clone matches; only a de-duplicated destroy watch); RotateToTarget.Process / ApplyRotation done 2026-12-02 (clone matches; new ignoreMainAttackIfPaused is off in scrapper data); Pickup.Process done 2026-12-02 (clone matches; cursor part inlined only); FreezeNearbyWater.* done 2026-12-02 (clone matches); BloonWorthMutator.Mutate done 2026-12-02 (matches; Trojan zeroing a tagged bloon's additionalCash is open, see current-notes); ChimpsModModel.Mutate done 2026-12-02 (matches; only a mutator-cache reset added); Bloon.PreCheckDamageOutcome done 2026-12-02 (58.0 @0x180fd4160 identical to 57.4 apart from addresses, clone matches); MutatorTower.Mutate Monkey City done 2026-12-02 (58.0 also scales GiveCashOnPop flat/mult; open, see current-notes); MutatorTower.Mutate RangeSupport done 2026-12-02 (@0x18109c300, matches 57.4); MutatorTower.Mutate @0x181060500/670/730 and @0x18100be90 decompiled 2026-12-02, owners unnamed (57.4 @0x180d27500 is really ColdChainBuff.ApplyBuffToTowers, model has only bloonTypes; owner of @0x181060730 still unknown, see current-notes; twin of 57.4 @0x180d27500, a lifespan additive/mult, see current-notes); next: identify them and the rest (see current-notes); methods whose calls changed in 58.0; FlagshipAttackSpeedIncrease,
    Slow.Collide, Windlash, TowerManager costs, ...): `research/sim/current-notes.md`.
 3. Sim: Bloonscrapper exact.
 4. Sim: knowledge subsets (mk_sub) and the other not-full sets above:
@@ -121,6 +128,7 @@ Every set at its last full count (see `website/regression_last.txt`). The full c
 | Solved sim problems (DONE/FIXED entries, newest first) | `docs/dev/history/sim-fixes-done.md` |
 | Old checkpoint log | `docs/dev/history/handoff-log.md` |
 | Tools, recorder, compare, scenarios | `docs/dev/research/tools.md` |
+| Recording counts per tower/hero, retiring old ones | `docs/dev/research/recording-rules.md` |
 | Asset formats (2026-11-01 change) | `docs/dev/research/extraction/asset-formats.md` |
 | Mods: importer / editor / community | `docs/dev/research/mods-import.md`, `OFFICIAL_MODS.md`, `MOD_EDITOR.md`, `COMMUNITY_MODS.md` |
 | Co-op, UI, visuals, maps, bosses, pets | `COOP.md`, `UI_HANDOFF.md`, `VISUALS.md`, `MAP_FEATURES.md`, `BOSSES.md`, `PETS.md` |
