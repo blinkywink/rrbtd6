@@ -10,7 +10,7 @@
 # never written to disk, a log, the console or the clipboard, and cleared when the run ends.
 # Normal Claude Max use (the desktop app, `claude`) is untouched: nothing global changes.
 # Started from the desktop shortcut "RustTD6 Claude (API credits)" (made by -InstallShortcut).
-param([switch]$InstallShortcut)
+param([switch]$InstallShortcut, [switch]$Auto, [string]$Lane = 'any', [string]$Model = 'sonnet', [double]$Total = 100, [switch]$ForgetKey)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -18,6 +18,8 @@ $stateDir = Join-Path $env:LOCALAPPDATA 'RustTD6Claude'
 New-Item -ItemType Directory -Force $stateDir | Out-Null
 $orgFile = Join-Path $stateDir 'org_id.txt'          # not secret: the org the key belongs to
 $sessionFile = Join-Path $stateDir 'last_session.txt' # not secret: last API run's session id
+$keyFile = Join-Path $stateDir 'key.dat'             # only if 'Remember' was ticked: Windows DPAPI, readable only by this Windows user on this PC
+if ($ForgetKey) { Remove-Item $keyFile -ErrorAction SilentlyContinue; Write-Host 'Saved key removed.'; return }
 
 if ($InstallShortcut) {
     $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'RustTD6 Claude (API credits).lnk'
@@ -45,6 +47,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 function Show-Box($text, $buttons = 'OK', $icon = 'Information') {
+    if ($Auto) { Write-Host "[$icon] $text"; return 'No' }
     [System.Windows.Forms.MessageBox]::Show($text, 'RustTD6 Claude (API credits)', $buttons, $icon)
 }
 
@@ -52,6 +55,20 @@ $claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
 if (-not (Test-Path $claude)) { $c = Get-Command claude -ErrorAction SilentlyContinue; if ($c) { $claude = $c.Source } }
 if (-not (Test-Path $claude)) { Show-Box 'claude.exe not found.' 'OK' 'Error' | Out-Null; return }
 
+$rememberKey = $false
+if ($Auto) {
+    if (-not (Test-Path $keyFile)) { Write-Host 'No saved key: run once with the popup and tick Remember.'; return }
+    $sec = Get-Content $keyFile -Raw | ConvertTo-SecureString
+    $apiKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+    $prompt = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). Reply only NOTHING_LEFT if every unchecked chunk needs the owner."
+    $modelName = $Model; $maxUsd = [string]$Total
+    $laneName = $Lane
+    $resume = [pscustomobject]@{ Checked = $false }
+    if ($laneName -ne 'any') {
+        $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
+        $sessionFile = Join-Path $stateDir "last_session_$laneName.txt"
+    }
+} else {
 # ---- the popup ----
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'RustTD6 Claude (API credits)'; $form.Size = New-Object System.Drawing.Size(560, 430)
@@ -84,6 +101,9 @@ Add-Label "Promotional credits are used first. Keep auto-reload OFF and a spend 
 $ok = New-Object System.Windows.Forms.Button; $ok.Text = 'Confirm'; $ok.Location = '350,340'; $ok.Width = 80; $ok.DialogResult = 'OK'
 $cancel = New-Object System.Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.Location = '446,340'; $cancel.Width = 80; $cancel.DialogResult = 'Cancel'
 $form.Controls.AddRange(@($ok, $cancel)); $form.AcceptButton = $ok; $form.CancelButton = $cancel
+$remember = New-Object System.Windows.Forms.CheckBox; $remember.Text = 'Remember the key on this PC (encrypted for this Windows user only) so Claude can start runs without a paste'
+$remember.Location = '16,306'; $remember.AutoSize = $true; $remember.Checked = (Test-Path $keyFile)
+$form.Controls.Add($remember)
 $form.Add_Shown({ $key.Focus() })
 if ($form.ShowDialog() -ne 'OK' -or -not $key.Text.Trim()) { $key.Text = ''; return }
 
@@ -95,7 +115,9 @@ if ($laneName -ne 'any') {
     $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
     $sessionFile = Join-Path $stateDir "last_session_$laneName.txt"
 }
+$rememberKey = $remember.Checked
 $form.Dispose()
+}
 
 try {
     # A paste often carries quotes, spaces or a line break, or a whole "ANTHROPIC_API_KEY=..." line.
@@ -144,6 +166,11 @@ try {
         $a = Show-Box "This key bills Console organization:`n`n$org`n`nCheck it is the organization linked to your Max plan (platform.claude.com > Settings > Organization).`nRun Claude on it?" 'YesNo' 'Question'
         if ($a -ne 'Yes') { return }
         Set-Content -Path $orgFile -Value $org -Encoding ascii
+    }
+    if (-not $Auto) {
+        # Saved only after the API accepted the key and its organization was confirmed.
+        if ($rememberKey) { (ConvertTo-SecureString $apiKey -AsPlainText -Force | ConvertFrom-SecureString) | Set-Content -Path $keyFile -Encoding ascii }
+        else { Remove-Item $keyFile -ErrorAction SilentlyContinue }
     }
 
     # ---- run claude -p on the API key only ----
@@ -196,4 +223,4 @@ try {
     $apiKey = $null
     [GC]::Collect()
 }
-Write-Host ''; Read-Host 'Press Enter to close'
+if (-not $Auto) { Write-Host ''; Read-Host 'Press Enter to close' }
