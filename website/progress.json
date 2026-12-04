@@ -49,7 +49,7 @@
       [
         [
           "Dart Monkey",
-          67,
+          72,
           80
         ],
         [
@@ -59,17 +59,17 @@
         ],
         [
           "Bomb Shooter",
-          33,
+          35,
           35
         ],
         [
           "Tack Shooter",
-          0,
+          26,
           26
         ],
         [
           "Ice Monkey",
-          23,
+          26,
           26
         ],
         [
@@ -84,17 +84,17 @@
         ],
         [
           "Sniper Monkey",
-          0,
+          35,
           35
         ],
         [
           "Monkey Sub",
-          0,
+          35,
           35
         ],
         [
           "Monkey Buccaneer",
-          35,
+          36,
           36
         ],
         [
@@ -104,32 +104,32 @@
         ],
         [
           "Heli Pilot",
-          22,
+          27,
           27
         ],
         [
           "Mortar Monkey",
-          0,
+          26,
           27
         ],
         [
           "Dartling Gunner",
-          24,
+          27,
           27
         ],
         [
           "Wizard Monkey",
-          0,
+          36,
           36
         ],
         [
           "Super Monkey",
-          0,
+          35,
           35
         ],
         [
           "Ninja Monkey",
-          0,
+          35,
           35
         ],
         [
@@ -139,12 +139,12 @@
         ],
         [
           "Druid",
-          33,
+          23,
           35
         ],
         [
           "Mermonkey",
-          0,
+          35,
           35
         ],
         [
@@ -154,12 +154,12 @@
         ],
         [
           "Spike Factory",
-          0,
+          29,
           29
         ],
         [
           "Monkey Village",
-          0,
+          29,
           29
         ],
         [
@@ -169,12 +169,12 @@
         ],
         [
           "Beast Handler",
-          35,
+          52,
           52
         ],
         [
           "Skywarden",
-          0,
+          25,
           26
         ]
       ]
@@ -184,7 +184,7 @@
       [
         [
           "Quincy",
-          0,
+          14,
           14
         ],
         [
@@ -199,12 +199,12 @@
         ],
         [
           "Obyn Greenfoot",
-          0,
+          3,
           3
         ],
         [
           "Rosalia",
-          1,
+          3,
           3
         ],
         [
@@ -219,7 +219,7 @@
         ],
         [
           "Pat Fusty",
-          0,
+          3,
           3
         ],
         [
@@ -239,7 +239,7 @@
         ],
         [
           "Sauda",
-          0,
+          3,
           3
         ],
         [
@@ -249,7 +249,7 @@
         ],
         [
           "Psi",
-          0,
+          3,
           3
         ],
         [
@@ -264,7 +264,7 @@
         ],
         [
           "Silas",
-          0,
+          3,
           3
         ],
         [
@@ -279,27 +279,27 @@
       [
         [
           "Map spot checks",
-          0,
+          82,
           82
         ],
         [
           "Towers on many maps",
-          0,
+          96,
           96
         ],
         [
           "Heroes on other maps",
-          34,
+          37,
           37
         ],
         [
           "Tier 5 towers on other maps",
-          0,
+          24,
           25
         ],
         [
           "Logs (water map)",
-          0,
+          3,
           3
         ]
       ]
@@ -309,52 +309,52 @@
       [
         [
           "All knowledge on",
-          0,
+          25,
           25
         ],
         [
           "Upgraded towers",
-          0,
+          96,
           98
         ],
         [
           "Tier 4 towers",
-          0,
+          74,
           74
         ],
         [
           "Tier 5 towers",
-          0,
+          74,
           75
         ],
         [
           "Abilities",
-          0,
+          22,
           25
         ],
         [
           "Combos",
-          0,
+          14,
           19
         ],
         [
           "Heroes",
-          0,
+          51,
           52
         ],
         [
           "Every map",
-          0,
+          82,
           82
         ],
         [
           "Towers on maps",
-          0,
+          26,
           26
         ],
         [
           "Some knowledge on",
-          0,
+          83,
           92
         ]
       ]
@@ -364,17 +364,17 @@
       [
         [
           "Paragons",
-          0,
+          12,
           12
         ],
         [
           "Tower combos",
-          13,
+          17,
           20
         ],
         [
           "MOAB-class bloons",
-          0,
+          5,
           5
         ]
       ]
@@ -384,7 +384,7 @@
       [
         [
           "Powers",
-          0,
+          14,
           14
         ]
       ]
