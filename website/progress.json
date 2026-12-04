@@ -49,7 +49,7 @@
       [
         [
           "Dart Monkey",
-          72,
+          44,
           80
         ],
         [
@@ -59,7 +59,7 @@
         ],
         [
           "Bomb Shooter",
-          35,
+          34,
           35
         ],
         [
@@ -69,7 +69,7 @@
         ],
         [
           "Ice Monkey",
-          26,
+          23,
           26
         ],
         [
@@ -89,12 +89,12 @@
         ],
         [
           "Monkey Sub",
-          35,
+          34,
           35
         ],
         [
           "Monkey Buccaneer",
-          36,
+          35,
           36
         ],
         [
@@ -104,7 +104,7 @@
         ],
         [
           "Heli Pilot",
-          27,
+          22,
           27
         ],
         [
@@ -114,7 +114,7 @@
         ],
         [
           "Dartling Gunner",
-          27,
+          24,
           27
         ],
         [
@@ -124,12 +124,12 @@
         ],
         [
           "Super Monkey",
-          35,
+          34,
           35
         ],
         [
           "Ninja Monkey",
-          35,
+          21,
           35
         ],
         [
@@ -139,12 +139,12 @@
         ],
         [
           "Druid",
-          23,
+          33,
           35
         ],
         [
           "Mermonkey",
-          35,
+          29,
           35
         ],
         [
@@ -164,7 +164,7 @@
         ],
         [
           "Engineer Monkey",
-          34,
+          30,
           35
         ],
         [
@@ -204,7 +204,7 @@
         ],
         [
           "Rosalia",
-          3,
+          1,
           3
         ],
         [
@@ -254,7 +254,7 @@
         ],
         [
           "Geraldo",
-          21,
+          18,
           21
         ],
         [
@@ -279,27 +279,27 @@
       [
         [
           "Map spot checks",
-          82,
+          31,
           82
         ],
         [
           "Towers on many maps",
-          96,
+          34,
           96
         ],
         [
           "Heroes on other maps",
-          37,
+          13,
           37
         ],
         [
           "Tier 5 towers on other maps",
-          24,
+          11,
           25
         ],
         [
           "Logs (water map)",
-          3,
+          1,
           3
         ]
       ]
@@ -309,52 +309,52 @@
       [
         [
           "All knowledge on",
-          25,
+          23,
           25
         ],
         [
           "Upgraded towers",
-          96,
+          88,
           98
         ],
         [
           "Tier 4 towers",
-          74,
+          63,
           74
         ],
         [
           "Tier 5 towers",
-          74,
+          62,
           75
         ],
         [
           "Abilities",
-          22,
+          17,
           25
         ],
         [
           "Combos",
-          14,
+          7,
           19
         ],
         [
           "Heroes",
-          51,
+          39,
           52
         ],
         [
           "Every map",
-          82,
+          23,
           82
         ],
         [
           "Towers on maps",
-          26,
+          5,
           26
         ],
         [
           "Some knowledge on",
-          83,
+          74,
           92
         ]
       ]
@@ -364,17 +364,17 @@
       [
         [
           "Paragons",
-          12,
+          11,
           12
         ],
         [
           "Tower combos",
-          17,
+          12,
           20
         ],
         [
           "MOAB-class bloons",
-          5,
+          4,
           5
         ]
       ]

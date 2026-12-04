@@ -341,3 +341,87 @@ Code in tools/assets/official_mods.py (`clone_family`, `enter_scope`, `family_ro
 - Tests: `RoundTests.test_clone_takes_the_ops_and_leaves_the_source` (a segment Set lands on the clone only),
   `test_round_roots_names_the_clones`. NOT run: a real import of HGV (no `game_model/sim_guids.bytes` in this checkout, the
   data is pre-58.0). Step 3 (choosing the set in the challenge editor) is still open.
+
+## 2026-12-03 [mods] run: HGV step 3, choosing a mod-made round set
+
+- `challenge_editor.rs`: `ModEntry.round_sets` = ids of the manifest's `round_set` edits (host: catalog, guest: the room's manifests).
+  A "Rounds: <mod name>" button (clone of the special-condition dropdown, right column of that row, hidden unless a picked mod
+  makes sets) cycles mode rounds -> each set -> mode rounds into `Challenge.round_sets` (one entry; `apply_mode` plays the last).
+  On Done, sets no picked mod offers are dropped; a guest's view shows the host's pick and can't click.
+- Only mod-made sets are offered, not the shipped Alternate/Mastery/... ones: the editor has no GameData (would need a name list
+  handed in like `challenge_towers` in hud.rs).
+- Test `round_set_button_cycles_the_sets_of_the_mods_added`. NOT checked: the button's look (placement guessed from the prefab
+  rects: row y -913, x 960, width 480) and a real HGV import (no 58.0 game_model here). DEVIATIONS.md has the line.
+
+## 2026-12-03 [mods] run: HKF (family of the hero Quincy), hero copies
+
+Decision: a hero copy is feasible on the Rust side (done), the importer side is NOT contained (left refused).
+- Rust (done): `Edit::Tower` no longer refuses a hero base. The base is looked up in `shop`, else in `heroes` (the shop
+  holds only the chosen hero; GameData.heroes lists all 18). A copy whose base entry is a hero goes into `heroes`, not
+  `shop`; the F4 / profile hero choice (`with_hero` in main.rs, co-op `Replica.heroes`) then puts it into the shop's hero
+  slot like any hero. `compile` refreshes cost/icon of `heroes` entries from `towers` too. The hero sim is data-driven
+  (no `"Quincy"` name tests in game.rs; `tower_tiers[id].hero` carries levels/xp), so the cloned tiers work as is.
+  Test `hero_copies_join_the_hero_list_not_the_shop`.
+- Importer (not done): (1) `clone_family` finds the source's towers by `_name == source or startswith(source + "-")`;
+  hero level towers are "<id>", "<id> 2" .. "<id> 20" (build_game_data.py ~3984 `sep`), so it needs the `" "` separator
+  for heroes and `family_rename_map` the level ids; (2) it raises on any `HeroModel` record (official_mods.py ~4086),
+  which every hero tower has; (3) build_game_data exports a copy only via `RRBTD6_EXTRA_TOWERS` as a plain tower
+  (`sep = " " if name in HEROES`, the `hero` block of tower_tiers, and `heroes` = HeroDetailsModel entries only for
+  HEROES): a copy needs the same hero treatment and a `heroes` entry (HeroDetailsModel guid for the copy, unknown);
+  (4) the level UpgradeModels (xpCost) are named per level and would need renaming too. None of this can be verified
+  without a 58.0 game_model + the HKF package, so HKF stays "Skipped". Frontend hero screen (`ui/runtime/hero_shop.json`)
+  doesn't list copies either: they are only choosable with F4 / the profile hero, no portrait.
+
+## 2026-12-03 [mods] run: real import 2026-12-03 (4 skipped of 41), HGV `name`, frame-exact timing plan
+
+Real import against `rrbtd6_58/local_extracted` (`python tools/assets/official_mods.py import C:/Users/Admin/Desktop/rrbtd6_58/local_extracted
+--mods tools/_scratch/mods_real --source research/realmods`, then `import_report.py`; `mod_refusals.py` says 41 importable, the real import
+is stricter): **37 imported, 4 skipped**:
+- HGV: "name on RoundSetModel ...: writes the property 'name'" (fixed below), then "round set mod_rs_...: a round group timing
+  (15078.0 to 15888.0 frames) RustTD6's seconds can't give" (open).
+- TLE: group 144.0 to 714.0000610351562 frames (open, same cause).
+- HKF: family of the hero Quincy (importer steps in "hero copies" above).
+- VXM: ApplyModModel (needs the mod-visible knowledge model).
+
+Fixed: HGV's op 102 is `Set name = "troll rounds"` on the clone's RoundSetModel root. `apply` (official_mods.py, before the Remove branch)
+now skips a `name` Set whose node is a clone root: the label changes nothing the sim reads, and the clone stays selectable under its
+rootId (`mod_rs_<hex>`; the challenge editor's "Rounds:" button lists that id, not "troll rounds"). A plain write of `_name` is not
+possible: `name` / `_name` are in IDENTITY (every identity write is refused). Test `RoundTests.test_clone_name_set`.
+
+Frame-exact timing (open): `_seconds_for(scale, frames)` needs an f32 t with f32(f32(scale*t)*60) == frames. Mods set frames directly,
+and 60*ulp(t) can skip a frame value (15888.0: t=264.79999 gives 15887.999, the next f32 gives 15888.0011; measured ~4% of integer
+frames below 1200 have no t, none found in 9600+ except cases like this one). The sim reads a group as
+`((scale*start)*FPS, (scale*(duration+start))*FPS)` (`span_of`, game.rs ~8988, VERIFIED-DISASM GetEmissions). Plan: add
+`#[serde(default)] start_frames: Option<f32>, end_frames: Option<f32>` to `data::Group` (data.rs ~375; vanilla JSON unchanged), make
+`span_of` take the group and use the override when present (also `latest`, the reverse-mode max), give `freeplay_round`'s Group literal
+(game.rs ~8905) `None`s; the importer's `round_group` falls back to `{bloon, count, start: nearest seconds, duration, start_frames,
+end_frames}` only when `_seconds_for` fails (`diff` then replaces the whole group, since the key sets differ, so the strict-path Set rule
+isn't hit). A later mod `set` on such a group's start/duration would be ignored for the overridden side: note it in mod_content.rs docs.
+Not done because renderer/src/game.rs had another run's uncommitted edits (committing it would take their work); do it when game.rs is clean.
+
+## 2026-12-03 [mods] run: frame-exact round group timing DONE
+
+Implemented the plan above. `data::Group` has `start_frames` / `end_frames` (`Option<f32>`, serde default, vanilla JSON unchanged); the sim's
+`span_of` (game.rs ~9002) takes the group and uses them when present (also for `latest`); `freeplay_round`'s Group literal gives `None`s. Importer:
+`round_group` falls back to `{start/duration nearest seconds, start_frames, end_frames}` when `_seconds_for` fails; `round_set_records` reads the
+frames back so a clone of such a set round-trips. Tests: `RoundTests.test_frames_no_seconds_give`, `round_group_frames_are_optional` (Rust).
+Real import against `rrbtd6_58/local_extracted`: 39 imported, 2 skipped (HKF, VXM); HGV and TLE now carry `start_frames`. `compare.sh modes`
+12/12 (no change). A later mod `set` of start/duration on such a group is ignored for the overridden side.
+
+## 2026-12-03 [mods] run: HKF importer DONE (hero Quincy family imports)
+
+The four steps of "hero copies" are in. (1) `clone_family` takes the level towers with the `" "` separator when `is_hero_source`
+(a HeroDetailsModel names the source), so "Quincy", "Quincy 2" .. "Quincy 20" are copied and renamed `<rootId>_...` (upgrades
+`<rootId>_Quincy Rapid Shot` etc. through the same rename map; "Heroic"-style names sharing the baseId stay out). (2) The
+`HeroModel` refusal is gone: the HeroModel is copied like any behavior (own record, guid masked). (3) build_game_data has
+`RRBTD6_EXTRA_HEROES` (set by `Importer.compile` for the family copies whose source is a hero; a subset of
+`RRBTD6_EXTRA_TOWERS`): `HERO_IDS = HEROES + EXTRA_HEROES` drives the `" "` separator, the `hero` block (levels with the renamed
+UpgradeModel names and xpCost), `hero_unlock`, and a `heroes` entry per copy. The HeroDetailsModel guid isn't needed: the entry is
+made from the TowerModel (`shop_entry`). (4) The per-level UpgradeModel rename is the shared `family_rename_map`.
+`family_edits` drops the copy's `heroes` entry before the diff (Edit::Tower rebuilds it from the source's in the Rust loader).
+Tests: `FamilyGuidTests.test_hero_family_copies_levels_upgrades_and_hero_model`, `test_family_edits_leave_a_hero_copys_entry_to_the_tower_edit`.
+Real import of ZFVDHKF against `rrbtd6_58/local_extracted`: 113 edits (1 `tower` + 112 `set`: names, upgrade names on the level
+tiers, the mod's own display `extras` on levels 10 / 20, 4 `towers/` fields); all 41: 40 imported, 1 skipped (VXM).
+Rust: `imported_official_mods_compile_and_their_towers_play` + `..._fire_at_bloons` (RRBTD6_REAL_MODS=<abs dir>) pass with it:
+the copy is in `heroes`, places and fires. Still open: no portrait / hero-select card for the copy (F4 / profile hero only), the
+mod's art (portrait, displays) isn't shipped, the family displayName isn't used.

@@ -177,3 +177,42 @@ Result: `compare.sh --root dartling bomb`: dartling 6/6, bomb 1/1 (dartling_050_
 dartlinggunner_040_mk, bomb_002_mk, lives/maptowers map_mesa_bomb_052_r40; all dated before 2026-12-01: stale until
 re-recorded). combo4_dartling_sky is family 2. Other sets' counts (lives 379, mk_up 88, mk_sub 80 ...) moved on
 non-dartling/bomb names only (the patch touches only those 25 entries); not investigated here.
+
+## 2026-12-03: sweep A, update58 `map_*` scenarios (56 in 58-mac-diffs.txt), re-run here on the current tree
+
+All 56 are 58.0 recordings (top-level `map_*.rec`, dated 2026-12-02). `python tools/rec/first_diffs.py <names>` on this machine
+(promoted 58.0 data + Family 4 pierce_cost; the tree also held another run's uncommitted game.rs/data.rs edits): **31 of 56 now
+MATCH** (all sub_paragon, Pat, every Mermonkey except peninsula, all Ice, Sky, Desperado, Bucc, Glue, candyfalls/quad/cornfield
+DanD, sunkencolumns dart_paragon, cargo/candyfalls/encrypted/resort Etienne, the `_mk` variants but the Rosalia ones). The Mac
+list predates the data promotion. 25 still differ, in 4 families:
+
+1. **Rosalia on maps (19 names: blons, blons_mk, bloodypuddles, chutes, cargo, cornfield, coveredgarden, ravine, bazaar,
+   bazaar_mk, candyfalls, cracked, sanctuary, scrapyard, underground, carved, bloonariusprime, skates, resort).**
+   First state diff rt 716-1621, cash only (game minus clone: +15, +9, -9, -1, -9, +11, +9, +11, +10, +9, +11, +9, +9, +1, +10,
+   +9, +1, +11: a burst of ~10 layers popped by one side only). The FIRST difference is a projectile position, 2-3 frames
+   before the first bloon/state diff (ravine P730 vs B733, chutes P875 vs B939, skates P913 vs B917, blons P1609 vs B1611): the
+   same projectile (3 coinciding copies + 1) is 1.4-2.8 units off after flying identically before (ravine game (46.29,-51.57)
+   clone (46.61,-49.92); chutes (-109.15,-94.02) vs (-108.64,-96.86); skates (-95.12,-42.67) vs (-94.85,-41.23)); weapon 0 throw
+   counts then drift (ravine 51 vs 50, #18 game 1625 / clone 1683). Tower position is not reported as differing. Suspected rule:
+   the in-flight path of Rosalia's projectile (homing / re-target after its target dies, or the 58.0 flight values 84->80 /
+   375->475 reaching the projectile), NOT the jump state (P-ROSAJUMP58 had no effect) and not data (promoted). Next:
+   `RRBTD6_GREP` at the first position-diff rt on `map_ravine_rosalia_l10_r40` to print that projectile's model and target in the
+   clone, then read the game's mover for it.
+2. **Same symptom without Rosalia: `map_infernal_super_500_r40`** (Super 5-0-0 plus two spawned [0,0,0] Supers): only position
+   frames differ (36), first at rt 970, one projectile (game (-106.81,-93.69) vs clone (-107.04,-94.90)); bloons, state and
+   throws equal. Same 1-3 unit in-flight offset as family 1, so the cause may be a shared projectile-flight rule rather than a
+   hero one: fix family 1 first and re-run this one.
+3. **DanD: the game keeps one life more** (coveredgarden S2724 lives game 999299 / clone 999298; darkpath S2737 999337/999336;
+   downstream S2747 999382/999381; bloons, positions, throws equal until then). These are 58.0 recordings, so the "extra shield
+   point" lead in open-issues.md (dand_l10_mk, Simulation extraShield +0x278) is alive on 58.0: DanD L10 maps lose one life less
+   than the clone at one leak (candyfalls/quad/cornfield DanD match; they may never leak). Belongs to the existing [research]
+   extraShield chunk.
+4. **Two singletons**: `map_bloonariusprime_dand_l10_r40` (B3293: a White at path 174.30 in the game, 126.53 in the clone, 48
+   units apart; position@3294; state@3396 cash +4: a child placed differently, maybe a Bloonarius spawn or a push, unread) and
+   `map_peninsula_mermonkey_204_r40` (the clone's second tower, a Mermonkey 0-0-0 spawned by the 2-0-4, throws at rt 486 from
+   (48,56); the game's first throw of tower 1 is at 1201 and tower 0's #5 at 1194 vs clone 686; Moab path 313.36 vs 312.84 at
+   487; later cash game +140 and a life lost that the clone never loses, S938). The same 204 on bloodypuddles matches, so it is
+   peninsula-specific: placement / target eligibility of the spawned tower, unread.
+
+Nothing here was traced into the decompile (read lane sweep, no code). Order for the research lane: family 1 (19 of 25), then
+the extraShield chunk (family 3), then 4.

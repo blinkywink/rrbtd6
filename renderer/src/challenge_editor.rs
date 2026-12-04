@@ -129,6 +129,38 @@ pub struct ModEntry {
     pub icon: Option<PathBuf>,
     /// Why it can't be added (a BTD6 Mod Editor mod RustTD6 can't import yet).
     pub issue: Option<String>,
+    /// The round sets the mod makes (its `round_set` content edits): the match can play one.
+    pub round_sets: Vec<String>,
+}
+
+/// The round sets the mods added to the match offer: (set id, what the button shows), one per set,
+/// the mod's name (with the id when it makes several). Only ids a challenge accepts
+/// (`Challenge::valid`: alphanumeric and `_`).
+fn round_set_options(mods: &[ModEntry], picked: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for m in mods.iter().filter(|m| picked.contains(&m.id)) {
+        for id in &m.round_sets {
+            if id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || out.iter().any(|(o, _): &(String, String)| o == id) {
+                continue;
+            }
+            out.push((id.clone(), if m.round_sets.len() > 1 { format!("{} / {id}", m.name) } else { m.name.clone() }));
+        }
+    }
+    out
+}
+/// The next choice after `current` (the mode's own rounds, then each set, then back).
+fn next_round_set(current: Option<&String>, options: &[(String, String)]) -> Option<String> {
+    let at = current.and_then(|c| options.iter().position(|o| o.0 == *c));
+    match at {
+        None if current.is_none() => options.first().map(|o| o.0.clone()),
+        // (A set no mod offers any more goes back to the mode's rounds.)
+        None => None,
+        Some(i) => options.get(i + 1).map(|o| o.0.clone()),
+    }
+}
+/// The ids of the round sets a manifest's content makes.
+fn manifest_round_sets(m: &crate::modding::Manifest) -> Vec<String> {
+    m.content.iter().filter_map(|e| if let crate::modding::content::Edit::RoundSet { id, .. } = e { Some(id.clone()) } else { None }).collect()
 }
 
 /// The mods for the Mods section: the room's (`room`, a guest's view), or the host's installed
@@ -141,15 +173,15 @@ pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec
         return packages.iter().map(|p| {
             let m = crate::modding::Manifest::parse(p.manifest.as_bytes()).ok();
             ModEntry { id: p.id.clone(), name: m.as_ref().map_or_else(|| p.id.clone(), |m| m.name.clone()), description: m.as_ref().map(|m| m.description.clone()).unwrap_or_default(),
-                icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None }
+                icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None, round_sets: m.as_ref().map(manifest_round_sets).unwrap_or_default() }
         }).collect();
     }
     let catalog = crate::modding::Catalog::scan(&dir);
     let mut out: Vec<ModEntry> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok().map(|m| ModEntry {
-        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None })).collect();
+        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m) })).collect();
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     for s in crate::official_mods::skipped(&dir) {
-        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None,
+        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(),
             issue: Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.", s.why.join("; "))) });
     }
     out
@@ -274,6 +306,22 @@ impl ChallengeEditor {
             // start 1220 left of the group's centre, the round inputs end 1180 right of it.
             if let Some(rules) = n.find_mut(RULES) {
                 rules.rt.pos.x -= 635.0;
+                // The round set (a mod's): the special condition's dropdown again, in the right
+                // column on that row (its amount input sits left of it); shown only when a mod
+                // added to the match makes round sets. Not in BTD6's editor (DEVIATIONS.md).
+                if let Some(mut d) = rules.children.iter().find(|c| c.name == "SpecialConditionsDropdown").cloned() {
+                    d.name = "RoundSetDropdown".into();
+                    d.children.retain(|c| c.name == "Text");
+                    d.active = false;
+                    d.rt.pos.x = 960.0;
+                    d.rt.size.x = 480.0;
+                    if let Some(t) = d.children.first_mut().and_then(|c| c.txt.as_mut()) {
+                        t.auto = true;
+                        t.min = 30.0;
+                        t.max = t.size.max(60.0);
+                    }
+                    rules.children.push(d);
+                }
             }
             // The modifiers' info panel: what to do (a hovered modifier's name over it).
             n.set_text(&format!("{MODS}/Content/InfoPanel/Title"), "Modifiers");
@@ -454,6 +502,12 @@ impl ChallengeEditor {
         let mod_tiles = if sub == Sub::Mods { Some(self.mod_tiles()) } else { None };
         let mods_title = if self.mod_row == GAME_MOD_ROW { (if self.view.is_some() { "Mods Included" } else { "Add Mods" }).to_owned() } else { mods_title(&self.mods, &self.picked) };
         let view = self.view.is_some();
+        // The round set button: shown while a mod added makes sets (a guest sees the host's pick).
+        let options = round_set_options(&self.mods, &self.picked);
+        let round_label = (!options.is_empty()).then(|| {
+            let shown = rules.round_sets.last().map(|c| options.iter().find(|o| o.0 == *c).map_or(c.clone(), |o| o.1.clone()));
+            format!("Rounds: {}", shown.unwrap_or_else(|| "Mode's".into()))
+        });
         // The game's row: a cell for each mod added.
         let cells: Option<Vec<Node>> = self.mod_cell.as_ref().map(|proto| self.mods.iter().enumerate().filter(|(_, m)| self.picked.contains(&m.id)).map(|(i, m)| {
             let mut c = proto.clone();
@@ -504,6 +558,9 @@ impl ChallengeEditor {
             n.set_text(&format!("{RULES}/{input}/Text Area/Text"), &shown);
         }
         n.set_text(&format!("{RULES}/SpecialConditionsDropdown/Text"), SPECIAL[rules.special as usize]);
+        let round_dropdown = format!("{RULES}/RoundSetDropdown");
+        n.set_active(&round_dropdown, round_label.is_some());
+        n.set_text(&format!("{round_dropdown}/Text"), &round_label.unwrap_or_default());
         n.set_active(SPECIAL_INPUT, rules.special != 0);
         let special = match &focus {
             Some((5, text)) => format!("{text}|"),
@@ -769,6 +826,9 @@ impl ChallengeEditor {
                         if self.rules.special == 0 {
                             self.rules.special_amount = -1;
                         }
+                    } else if !round_set_options(&self.mods, &self.picked).is_empty() && hit(n, &format!("{RULES}/RoundSetDropdown")) {
+                        let options = round_set_options(&self.mods, &self.picked);
+                        self.rules.round_sets = next_round_set(self.rules.round_sets.last(), &options).into_iter().collect();
                     } else if hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
                         self.sub = Sub::Modifiers;
                     } else if hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row)) {
@@ -919,6 +979,9 @@ impl ChallengeEditor {
             self.open = false;
             // (An empty "keep one out" marker is no tower.)
             if let Some(Closed::Done(c, _)) = closed.as_mut() {
+                // (A round set whose mod was taken out of the match isn't kept.)
+                let options = round_set_options(&self.mods, &self.picked);
+                c.round_sets.retain(|s| options.iter().any(|o| o.0 == *s));
                 let single = c.towers.len() == 1;
                 c.towers.retain(|t| !t.tower.is_empty() || single);
             }
@@ -954,11 +1017,30 @@ mod tests {
 
     #[test]
     fn mods_row_names_the_mods_added() {
-        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None };
+        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new() };
         let mods = [entry("a", "Alpha"), entry("b", "Beta")];
         assert_eq!(mods_title(&mods, &[]), "Mods Included: none");
         assert_eq!(mods_title(&mods, &["b".into(), "a".into()]), "Mods Included: Alpha, Beta");
         assert_eq!(mod_sprite(&mods[0]), MOD_ICON);
+    }
+
+    #[test]
+    fn round_set_button_cycles_the_sets_of_the_mods_added() {
+        let mk = |id: &str, name: &str, sets: &[&str]| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: sets.iter().map(|s| s.to_string()).collect() };
+        let mods = [mk("a", "Alpha", &["mod_rs_1"]), mk("b", "Beta", &["x", "bad id", "y"]), mk("c", "Gamma", &["z"])];
+        assert!(round_set_options(&mods, &[]).is_empty());
+        let o = round_set_options(&mods, &["a".into(), "b".into()]);
+        assert_eq!(o, vec![("mod_rs_1".into(), "Alpha".into()), ("x".into(), "Beta / x".into()), ("y".into(), "Beta / y".into())]);
+        let mut cur: Option<String> = None;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            cur = next_round_set(cur.as_ref(), &o);
+            seen.push(cur.clone());
+        }
+        assert_eq!(seen, vec![Some("mod_rs_1".into()), Some("x".into()), Some("y".into()), None]);
+        assert_eq!(next_round_set(Some(&"gone".to_string()), &o), None);
+        let c = Challenge { round_sets: seen[1].iter().cloned().collect(), ..Default::default() };
+        assert!(c.valid());
     }
 
     #[test]

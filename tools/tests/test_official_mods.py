@@ -1535,6 +1535,23 @@ class RoundTests(unittest.TestCase):
         with self.assertRaises(om.Unsupported):
             self.content()
 
+    def test_frames_no_seconds_give(self):
+        """15888 frames at scale 1 has no f32 seconds: the group carries the exact frames (start_frames / end_frames),
+        and re-reading it unchanged (an asset group holding them) gives the same record."""
+        self.assertIsNone(om._seconds_for(1.0, 15888.0))
+        f = self.model.objs[self.group(2)]["f"]
+        f.update(start=15078.0, end=15888.0, count=4)
+        got = self.content()[0][1]
+        self.assertEqual((got["start_frames"], got["end_frames"], got["count"]), (15078.0, 15888.0, 4))
+        self.assertAlmostEqual(got["start"], 251.3, places=3)
+        self.assertAlmostEqual(got["start"] + got["duration"], 264.8, places=3)
+        self.assertEqual(got["stamp"], self.groups[1]["stamp"])
+        # a set built from such a group (a clone of an imported set) reads back unchanged
+        data = {"scale": 1.0, "rounds": [{"bloonGroups": [got], "stamp": {"high": 3, "low": -3}}]}
+        stub = type("S", (), {"stored": None, "round_sets": lambda self: {"X": data}})()
+        om.Importer.round_set_records(stub, self.model, "X")
+        self.assertEqual(om.round_set_content(self.model, "X", 1.0, "here", self.bloons), [[got]])
+
     def test_remove_group_and_round(self):
         """A Remove of a group / round of a round set is allowed (round_set_content reads the shorter
         list back); a group that is still there keeps the asset's seconds."""
@@ -1583,6 +1600,25 @@ class RoundTests(unittest.TestCase):
         self.assertNotIn("mod_rs_1", self.model.round_roots)
         self.assertEqual(self.content(), [self.groups])
         self.assertEqual(self.model.by_guid, by_guid)
+
+    def test_clone_name_set(self):
+        """HGV's `name` Set on the clone's root (the set's label) is accepted and leaves the shipped set alone."""
+        made = om.clone_round_set(self.model, "mod_rs_1", "DefaultRoundSet")
+        bundle = {"rootType": "RoundSetModel", "rootId": "mod_rs_1", "sourceId": "DefaultRoundSet"}
+        text = om.round_set_guid("DefaultRoundSet")
+        pkg = {"manifest": {"id": "c", "name": "C", "version": "1"},
+               "patches": [dict(bundle, targets=[{"type": "RoundSetModel", "selector": {"guid": text, "isSingleton": True},
+                                                  "operations": [{"op": "Set", "id": "o", "path": "name",
+                                                                  "value": "troll rounds"}]}])]}
+        stored = {"RoundSetModel": {"rounds", "_name"}}
+        chains = {"RoundSetModel": (om.MODEL,)}
+        undo = []
+        self.assertEqual(om.apply_packages([pkg], self.model, {}, undo, {}, chains, {}, stored), [])
+        self.assertEqual(self.model.objs[self.model.round_roots["mod_rs_1"]]["f"]["_name"], "mod_rs_1")
+        self.assertEqual(self.model.objs[self.root]["f"]["_name"], "DefaultRoundSet")
+        self.assertEqual(self.content(), [self.groups])
+        om.restore(undo)
+        om.drop_round_clone(self.model, "mod_rs_1", made)
 
     def test_round_roots_names_the_clones(self):
         stub = type("S", (), {"round_sets": lambda self: {"DefaultRoundSet": {}, "AlternateRoundSet": {}}})()
@@ -2210,6 +2246,43 @@ class FamilyGuidTests(unittest.TestCase):
         self.assertEqual(towers, [{"op": "tower", "id": "m_Dart", "base": "Dart"}])
         self.assertEqual(sets, [("/towers/m_Dart/cost", 150), ("/tower_tiers/m_Dart/tiers/000/a", 2)])
         self.assertEqual(list(modded["towers"]), ["Dart"])  # so diff(base, modded) sees no key change
+        self.assertEqual(om.diff(base, modded), [])
+
+    def hero_model(self):
+        def box(*items):
+            return {"_container": "array", "len": len(items), "items": list(items)}
+        tower = lambda name, **f: {"type": "TowerModel", "f": dict({"_name": name, "baseId": "Hero", "isParagon": False}, **f)}
+        objs = {1: {"i": 1, "type": "GameModel", "f": {"towers": {"$ref": 2}, "upgrades": {"$ref": 3}}},
+                10: dict(tower("Hero", behaviors={"$ref": 4}, upgrades={"$ref": 5}), i=10),
+                11: dict(tower("Hero 2"), i=11),
+                14: dict(tower("Heroic"), i=14),  # same baseId, not one of the hero's level towers
+                12: {"i": 12, "type": "HeroModel", "f": {"xpScale": 1.0}},
+                13: {"i": 13, "type": "UpgradePathModel", "f": {"upgrade": "Hero Fast"}},
+                20: {"i": 20, "type": "UpgradeModel", "f": {"_name": "Hero Fast"}},
+                30: {"i": 30, "type": "HeroDetailsModel", "f": {"towerId": "Hero"}}}
+        values = {2: box(10, 11, 14), 3: box(20), 4: box(12), 5: box(13)}
+        return om.Model(objs, values, {"GameModel"}, ["00000000000000000000000000000001"])
+
+    def test_hero_family_copies_levels_upgrades_and_hero_model(self):
+        model = self.hero_model()
+        self.assertTrue(om.is_hero_source(model, "Hero"))
+        self.assertFalse(om.is_hero_source(model, "Dart"))
+        om.clone_family(model, "m", "Hero", [], "family m")
+        self.assertEqual(model.family_bases["m"], ("m_Hero", "Hero"))
+        names = sorted(r["f"]["_name"] for r in model.objs.values() if r["type"] in ("TowerModel", "UpgradeModel"))
+        self.assertEqual(names, ["Hero", "Hero 2", "Hero Fast", "Heroic", "m_Hero", "m_Hero 2", "m_Hero Fast"])
+        copy = next(r for r in model.objs.values() if r["f"].get("_name") == "m_Hero")
+        self.assertEqual(copy["f"]["baseId"], "m_Hero")
+        path = next(r for r in model.objs.values() if r["type"] == "UpgradePathModel" and r["i"] > 30)
+        self.assertEqual(path["f"]["upgrade"], "m_Hero Fast")
+        self.assertEqual(sum(r["type"] == "HeroModel" for r in model.objs.values()), 2)  # the copy has its own
+
+    def test_family_edits_leave_a_hero_copys_entry_to_the_tower_edit(self):
+        base = {"towers": {"Q": {"cost": 5}}, "tower_tiers": {"Q": {"tiers": {}}}, "heroes": [{"id": "Q", "cost": 5}]}
+        modded = {"towers": {"Q": {"cost": 5}, "m_Q": {"cost": 5}}, "tower_tiers": {"Q": {"tiers": {}}, "m_Q": {"tiers": {}}},
+                  "heroes": [{"id": "Q", "cost": 5}, {"id": "m_Q", "cost": 5}]}
+        towers, sets = om.family_edits(base, modded, {"m": ("m_Q", "Q")})
+        self.assertEqual((towers, sets), ([{"op": "tower", "id": "m_Q", "base": "Q"}], []))
         self.assertEqual(om.diff(base, modded), [])
 
 

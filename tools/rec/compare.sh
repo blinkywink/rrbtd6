@@ -22,6 +22,10 @@ run() {
     cargo test -j 2 -p btd6-game --release compare_recording -- --ignored --nocapture 2>&1
 }
 if [ "${1:-}" = "--one" ]; then
+  if [ -n "${RRBTD6_GREP:-}" ]; then   # debug lines instead: RRBTD6_GREP='^DBGRATE rt 4' (flags like DBGRATE=1 from the env)
+    run "$REC_W/$2" | grep -E "$RRBTD6_GREP" | head -n "${RRBTD6_GREP_MAX:-80}"
+    exit 0
+  fi
   run "$REC_W/$2" | grep -E "^(MATCH|DIFF)|^    (first|game  |clone |stats|tower |xp )|^  rt |^  rt [0-9]* clone towerpos|^RNG |^DBGWIND |^DBGAIM |^DBGBT |^  rt [0-9]* clone effects|^error|memory allocation"
   exit 0
 fi

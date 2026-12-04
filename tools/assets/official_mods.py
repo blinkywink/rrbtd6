@@ -817,6 +817,8 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
             # the family model itself (its displayName): kept for the shop entry, not a node of the decoded model
             model.family_ops.setdefault(bundle.get("rootId"), {})[op["path"]] = op.get("value")
             continue
+        if clone is not None and kind == "Set" and op.get("path") == "name":
+            continue  # the clone's label (HGV "troll rounds"): the set stays selectable under its rootId
         if kind == "Remove":
             # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
             # (ApplyDeferredRemoves). An op whose trail doesn't end in a list element fails.
@@ -4056,6 +4058,11 @@ def _hex_guid(g):
     return isinstance(g, str) and len(g) == 32 and all(c in "0123456789abcdef" for c in g)
 
 
+def is_hero_source(model, tower_id):
+    """True when `tower_id` is a hero's base tower (a HeroDetailsModel names it)."""
+    return any(r["type"] == "HeroDetailsModel" and r["f"].get("towerId") == tower_id for r in model.objs.values())
+
+
 def clone_family(model, root_id, source_id, undo, where):
     """TowerFamilySources.Build on the decoded model: deep copies of the TowerModels of base family
     `source_id` (its base tower and the "<source>-xyz" tiers, no paragon) and of the UpgradeModels
@@ -4067,9 +4074,10 @@ def clone_family(model, root_id, source_id, undo, where):
         raise Unsupported(f"{where}: the tower family {root_id} names no source family")
     root = model.objs[model.root]
     order = {i: n for n, i in enumerate(_container_items(model, root["f"].get("towers")))}
+    sep = " " if is_hero_source(model, source_id) else "-"  # a hero's levels are "<id> 2" .. "<id> 20"
     bases = sorted((r for r in model.objs.values() if r["type"] == "TowerModel" and r["f"].get("baseId") == source_id
                     and not r["f"].get("isParagon") and isinstance(r["f"].get("_name"), str)
-                    and (r["f"]["_name"] == source_id or r["f"]["_name"].startswith(source_id + "-"))),
+                    and (r["f"]["_name"] == source_id or r["f"]["_name"].startswith(source_id + sep))),
                    key=lambda r: (order.get(r["i"], 10 ** 9), r["i"]))
     if not bases:
         raise Unsupported(f"{where}: no tower family {source_id} in this game data")
@@ -4083,8 +4091,6 @@ def clone_family(model, root_id, source_id, undo, where):
         seen.add(k)
         rec = model.objs.get(k)
         if rec is not None:
-            if rec["type"] == "HeroModel":
-                raise Unsupported(f"{where}: a family of a hero ({source_id}) isn't supported yet")
             if rec["type"] == "UpgradePathModel" and isinstance(rec["f"].get("upgrade"), str):
                 names.append(rec["f"]["upgrade"])
             stack += _child_ids(model, rec["f"])
@@ -4796,7 +4802,14 @@ def round_group(model, gid, scale, where, bloons=None):
                 d = c
                 break
     if d is None:
-        raise Unsupported(f"{where}: a round group timing ({start} to {end} frames) RustTD6's seconds can't give")
+        # No f32 seconds give these frames (mods set frames directly): carry the exact frames beside the nearest
+        # seconds (data::Group start_frames / end_frames; the sim uses them in place of the seconds).
+        s = _f32(start / 60.0 / scale)
+        out = {"bloon": bloon, "count": count, "start": s, "duration": _f32(_f32(end / 60.0 / scale) - s),
+               "start_frames": start, "end_frames": end}
+        if orig is not None and "stamp" in orig:
+            out["stamp"] = orig["stamp"]
+        return out
     out = {"bloon": bloon, "count": count, "start": s, "duration": d}
     if orig is not None and "stamp" in orig:
         out["stamp"] = orig["stamp"]
@@ -4889,6 +4902,8 @@ def family_edits(base, modded, clones):
     towers, sets = [], []
     for copy, source in clones.values():
         towers.append({"op": "tower", "id": copy, "base": source})
+        if isinstance(modded.get("heroes"), list):  # a hero copy's entry: Edit::Tower makes it from the source's
+            modded["heroes"] = [h for h in modded["heroes"] if h.get("id") != copy]
         for group in ("towers", "tower_tiers"):
             new = modded[group].pop(copy, None)
             if new is not None:
@@ -5082,8 +5097,8 @@ class Importer:
         for r in data["rounds"]:
             groups = []
             for gp in r["bloonGroups"]:
-                built = (gp["bloon"], _frames(scale, gp["start"]), _frames(scale, _f32(gp["duration"] + gp["start"])),
-                         int(gp["count"]))
+                built = (gp["bloon"], gp.get("start_frames", _frames(scale, gp["start"])),
+                         gp.get("end_frames", _frames(scale, _f32(gp["duration"] + gp["start"]))), int(gp["count"]))
                 f = dict(base, childDependants=None, _name="", bloon=built[0], start=built[1], end=built[2], count=built[3])
                 f = {k: f[k] for k in layout["f"] if k in f}
                 gid = obj("BloonGroupModel", f, _stamp_hex(gp["stamp"]) if "stamp" in gp else "")
@@ -5141,13 +5156,16 @@ class Importer:
                 shutil.copyfile(os.path.join(self.root, "decoded", "values.json"), os.path.join(tmp, "values.json"))
             old = os.environ.get("RRBTD6_EXTRA_TOWERS")  # build_game_data exports a family mod's copies too
             os.environ["RRBTD6_EXTRA_TOWERS"] = ",".join(b for b, _ in model.family_bases.values())
+            old_heroes = os.environ.get("RRBTD6_EXTRA_HEROES")  # ...and which of them copy a hero
+            os.environ["RRBTD6_EXTRA_HEROES"] = ",".join(b for b, s in model.family_bases.values() if is_hero_source(model, s))
             try:
                 return self.build(self.root, tmp, os.path.basename(tmp) + ".json")
             finally:
-                if old is None:
-                    os.environ.pop("RRBTD6_EXTRA_TOWERS", None)
-                else:
-                    os.environ["RRBTD6_EXTRA_TOWERS"] = old
+                for key, was in (("RRBTD6_EXTRA_TOWERS", old), ("RRBTD6_EXTRA_HEROES", old_heroes)):
+                    if was is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = was
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

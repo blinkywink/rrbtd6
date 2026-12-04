@@ -35,6 +35,9 @@ PLAYABLE += HEROES
 # Base ids the official-mod importer adds (a TowerFamilyModel mod's copy "<rootId>_<source>": tools/assets/
 # official_mods.py clone_family); exported like the playable towers.
 EXTRA_TOWERS = [t for t in os.environ.get("RRBTD6_EXTRA_TOWERS", "").split(",") if t]
+# The subset of those that copy a hero ("<rootId>_Quincy"): level towers "<id> 2".., a HeroModel, a `heroes` entry.
+EXTRA_HEROES = [t for t in os.environ.get("RRBTD6_EXTRA_HEROES", "").split(",") if t]
+HERO_IDS = HEROES + EXTRA_HEROES
 
 
 # BloonOverlayClass's names in order (Il2Cpp.BloonOverlayClass; Invalid is -1).
@@ -3954,7 +3957,7 @@ def main():
         abilities, then the others (recordings corvus_l03_r20: Haunt (level 1) before Soul Harvest;
         obyn_l20_r80: Brambles and Wall of Trees before the Totem attack, all added by the jump).
         `unlock`: 1 for those in the level-1 model, else 2 (3 with EmpoweredHeroes, below)."""
-        if name not in HEROES:
+        if name not in HERO_IDS:
             return tiers
         # (Monkey Knowledge's EmpoweredHeroes, HeroXpInjection.OnTowerCreated @0x180e71a90: a placed
         # hero is raised by `levels` at once, so the model it starts from is that level's; recording
@@ -3981,13 +3984,13 @@ def main():
 
     def tower_tiers(name):
         # Only "<name>" and "<name>-xyz": other models share the baseId (TransformedMonkey).
-        sep = " " if name in HEROES else "-"
+        sep = " " if name in HERO_IDS else "-"
         models = [r for r in objs.values() if r["type"] == "TowerModel" and r["f"]["baseId"] == name
                   and (r["f"]["_name"] == name or r["f"]["_name"].startswith(name + sep))
                   and "Paragon" not in r["f"]["_name"]]
         names = {u["f"]["upgrade"] for r in models for u in items(r["f"].get("upgrades")) if u}
         hero = None
-        if name in HEROES:
+        if name in HERO_IDS:
             # HeroModel (xpScale) and the level UpgradeModels' xpCost: Hero.CheckForLevelUp levels up
             # while xp >= next.xpCost, subtracting it (research: Hero.AddXp / CheckForLevelUp).
             base = next(r for r in models if r["f"]["_name"] == name)
@@ -4349,7 +4352,8 @@ def main():
         "shop": shop,
         # Every hero's shop entry (HeroDetailsModel order): the player picks which one the
         # shop's hero slot holds.
-        "heroes": [shop_entry(f["towerId"], True) for f in heroes if f["towerId"] in HEROES],
+        "heroes": [shop_entry(f["towerId"], True) for f in heroes if f["towerId"] in HEROES]
+                  + [shop_entry(h, True) for h in EXTRA_HEROES if h in present_towers],  # (a mod's hero copies)
         "round_scale": round_set.get("scale", 1.0),
         "paragon_degree": paragon_degree,
         "buff_order": buff_order,

@@ -179,11 +179,15 @@ impl Edit {
                 merge(&mut tower,patch)?;
                 let model=tower["model"].as_str().unwrap_or(base).to_owned();tower["model"]=json!(model);
                 let tiers=game["tower_tiers"].get(base).ok_or("Base tower has no tiers")?.clone();
-                let mut shop=game["shop"].as_array().and_then(|s|s.iter().find(|s|s["id"]==*base)).ok_or("Base tower is not in the shop")?.clone();
-                if shop["hero"]==true{return Err("Use a non-hero base for custom towers".into());}
+                // The shop holds only the chosen hero; every hero's entry is in `heroes`. A hero copy joins
+                // `heroes` (the F4 / profile hero choice puts it into the shop's hero slot), not the shop.
+                let find=|list:&Value|list.as_array().and_then(|s|s.iter().find(|s|s["id"]==*base)).cloned();
+                let mut shop=find(&game["shop"]).or_else(||find(&game["heroes"])).ok_or("Base tower is not in the shop")?;
                 shop["id"]=json!(id);shop["cost"]=tower["cost"].clone();shop["icon"]=tower["icon"].clone();
+                let list=if shop["hero"]==true{"heroes"}else{"shop"};
+                if !game[list].is_array(){game[list]=json!([]);}
                 game["towers"][id]=tower;game["tower_tiers"][id]=tiers;
-                game["shop"].as_array_mut().unwrap().push(shop);
+                game[list].as_array_mut().unwrap().push(shop);
             },
             Self::Bloon{id,base,patch}|Self::Mode{id,base,patch}=>{
                 let group=if matches!(self,Self::Bloon{..}){"bloons"}else{"modes"};
@@ -213,10 +217,12 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             }
         }
     }
-    if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game["shop"].as_array_mut()){
-        for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
-            item["cost"]=tower["cost"].clone();item["icon"]=tower["icon"].clone();
-        }}
+    for list in ["shop","heroes"]{
+        if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
+            for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
+                item["cost"]=tower["cost"].clone();item["icon"]=tower["icon"].clone();
+            }}
+        }
     }
     // Deserialize before returning so field types and required values cannot poison a game.
     let data:crate::data::GameData=serde_json::from_value(game.clone()).map_err(|e|format!("Invalid game content: {e}"))?;
@@ -319,6 +325,15 @@ mod tests{
         assert_eq!(bare["round_sets"]["a"],json!([[]]));
     }
     #[test]
+    fn round_group_frames_are_optional(){
+        // The importer writes start_frames/end_frames only for frames no f32 seconds give; vanilla groups have none.
+        let g:crate::data::Group=serde_json::from_value(json!({"bloon":"Red","count":3,"start":0.0,"duration":1.0})).unwrap();
+        assert!(g.start_frames.is_none()&&g.end_frames.is_none());
+        let g:crate::data::Group=serde_json::from_value(json!({"bloon":"Red","count":3,"start":251.3,"duration":13.5,
+            "start_frames":15078.0,"end_frames":15888.0})).unwrap();
+        assert_eq!((g.start_frames,g.end_frames),(Some(15078.0),Some(15888.0)));
+    }
+    #[test]
     fn clones_share_models_and_add_shop_entries(){
         let mut game=json!({"towers":{"DartMonkey":{"cost":200,"range":32,"icon":"Dart"}},
             "tower_tiers":{"DartMonkey":{"tiers":{"000":{"range":32}}}},"shop":[{"id":"DartMonkey","cost":200,"hero":false,"icon":"Dart"}]});
@@ -326,6 +341,19 @@ mod tests{
         assert_eq!(game["towers"]["example-dart"]["model"],"DartMonkey");
         assert_eq!(game["shop"][1]["id"],"example-dart");assert_eq!(game["shop"][1]["cost"],100);
         assert!(Edit::Tower{id:"example-dart".into(),base:"DartMonkey".into(),patch:Value::Null}.apply(&mut game).is_err());
+    }
+    #[test]
+    fn hero_copies_join_the_hero_list_not_the_shop(){
+        let mut game=json!({"towers":{"Quincy":{"cost":540,"range":50,"icon":"QuincyIcon"},"Gwendolin":{"cost":900,"range":40,"icon":"GwenIcon"}},
+            "tower_tiers":{"Quincy":{"hero":{"levels":[]},"tiers":{"100":{"range":50}}},"Gwendolin":{"hero":{"levels":[]},"tiers":{"100":{}}}},
+            "shop":[{"id":"Quincy","cost":540,"set":16,"hero":true,"icon":"QuincyIcon"}],
+            "heroes":[{"id":"Quincy","cost":540,"set":16,"hero":true,"icon":"QuincyIcon"},{"id":"Gwendolin","cost":900,"set":16,"hero":true,"icon":"GwenIcon"}]});
+        Edit::Tower{id:"hkf_Quincy".into(),base:"Quincy".into(),patch:json!({"cost":100})}.apply(&mut game).unwrap();
+        Edit::Tower{id:"hkf_Gwen".into(),base:"Gwendolin".into(),patch:Value::Null}.apply(&mut game).unwrap();
+        assert_eq!(game["shop"].as_array().unwrap().len(),1);
+        assert_eq!(game["heroes"][2]["id"],"hkf_Quincy");assert_eq!(game["heroes"][2]["cost"],100);assert_eq!(game["heroes"][2]["hero"],true);
+        assert_eq!(game["heroes"][3]["id"],"hkf_Gwen");assert_eq!(game["towers"]["hkf_Gwen"]["model"],"Gwendolin");
+        assert!(game["tower_tiers"]["hkf_Quincy"]["hero"].is_object());
     }
     #[test]
     #[ignore="requires locally extracted game data"]
@@ -367,7 +395,7 @@ mod tests{
                 let data:crate::data::GameData=serde_json::from_str(&compiled).map_err(|e|e.to_string())?;
                 let added:Vec<String>=manifest.content.iter().filter_map(|e|if let Edit::Tower{id,..}=e{Some(id.clone())}else{None}).collect();
                 let mut game=crate::game::Game::new(data);
-                for id in &added{if !game.shop.iter().any(|s|&s.id==id){return Err(format!("{id} missing from the shop"));}}
+                for id in &added{if !game.shop.iter().chain(&game.heroes).any(|s|&s.id==id){return Err(format!("{id} missing from the shop"));}}
                 for _ in 0..120{game.step();}
                 Ok(())
             };

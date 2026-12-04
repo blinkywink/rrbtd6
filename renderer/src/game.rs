@@ -4064,6 +4064,10 @@ pub struct Buff {
     pub cash_mult: f32,
     /// CashIncreaseModel.increase (Monkey Town's), added to each pop's cash.
     pub cash_add: f32,
+    /// HYPOTHESIS P-TOWN58 (58.0 Monkey Town: one extra AddCash per hit and Village behaviour):
+    /// the sums of the behaviours' multiplier and increase (`hit_cash_for`).
+    pub town_mult: f32,
+    pub town_add: f32,
     /// MonkeyCityIncomeSupportModel: the tower's cash generation x this.
     pub income_mult: f32,
     /// How many MonkeyCityIncomeSupport mutators it has (CHIMPS: each multiplies by 0).
@@ -4140,6 +4144,8 @@ impl Default for Buff {
             income_mult: 1.0,
             income_n: 0,
             cash_add: 0.0,
+            town_mult: 0.0,
+            town_add: 0.0,
             ability_cd_mult: 1.0,
             unfilter: false,
             damage_add: 0.0,
@@ -6369,9 +6375,19 @@ macro_rules! collide_pass {
                 let (kind_e, round_e, lowest_e) = ($s.bloons[i].kind, $s.bloons[i].spawn_round, $s.bloons[i].lowest);
                 let inc_e = $s.income_mult_for(round_e);
                 let hc = $s.hit_cash_for($s.projectiles[$p].owner);
-                let pay = ((($s.cash_in_paid(kind_e, lowest_e) as f32) * inc_e) * hc.0 as f32 + hc.1 as f32) as f64 * $s.sim_cash_modifier();
+                // (HYPOTHESIS P-TOWN58: `hc` is (1 + multiplier sum, increase sum); the pay is the plain cash and the
+                // Village behaviours' extra is an AddCash of the layers eaten, as in `pay_hit`.)
+                let town_e = !env_flag!("RRBTD6_NO_TOWN58");
+                let hcb = if town_e { (1.0, 0.0) } else { hc };
+                let pay = ((($s.cash_in_paid(kind_e, lowest_e) as f32) * inc_e) * hcb.0 as f32 + hcb.1 as f32) as f64 * $s.sim_cash_modifier();
                 $s.pay_pop(Some($s.projectiles[$p].emitted_by), pay);
                 let layers_e = $s.pops_in[kind_e] as f32;
+                if town_e && (pay != 0.0 || hc.1 != 0.0) {
+                    let extra = layers_e * inc_e * (hc.0 as f32 - 1.0) + hc.1 as f32;
+                    if extra > 0.0 {
+                        $s.earn(extra as f64);
+                    }
+                }
                 let len0 = $s.bloons.len();
                 $s.remove_bloon(i);
                 // The old last bloon now sits in slot i.
@@ -8902,7 +8918,7 @@ impl Game {
             if !g.bounds.iter().any(|b| b[0] <= round && round <= b[1]) || g.score > budget {
                 continue;
             }
-            out.push(crate::data::Group { bloon: g.bloon.clone(), count: g.count, start: g.start + offset, duration: g.duration });
+            out.push(crate::data::Group { bloon: g.bloon.clone(), count: g.count, start: g.start + offset, duration: g.duration, start_frames: None, end_frames: None });
             // The next group starts at this one's last emission.
             offset += g.start + if g.count == 1 { g.duration * 0.5 } else { g.duration };
             budget -= g.score;
@@ -8986,12 +9002,18 @@ impl Game {
         // each group's start = M - end and end = M - start (list order kept; recording
         // mode_medium_reverse_dart_204: round 41's Zebras come before its Blacks).
         let scale = self.round_scale;
-        let span_of = move |start: f32, duration: f32| ((scale * start) * FPS, (scale * (duration + start)) * FPS);
-        let latest = groups.iter().map(|g| span_of(g.start, g.duration).1).fold(0.0f32, f32::max);
+        // A mod group whose frames no f32 seconds give carries them exactly (start_frames / end_frames).
+        let span_of = move |g: &crate::data::Group| {
+            (
+                g.start_frames.unwrap_or((scale * g.start) * FPS),
+                g.end_frames.unwrap_or((scale * (g.duration + g.start)) * FPS),
+            )
+        };
+        let latest = groups.iter().map(|g| span_of(g).1).fold(0.0f32, f32::max);
         for g in &groups {
             let Some(&k) = self.by_name.get(&g.bloon) else { continue };
             // VERIFIED-DISASM (RoundData.GetRoundDef + BloonGroupModel.GetEmissions).
-            let (start, end) = span_of(g.start, g.duration);
+            let (start, end) = span_of(g);
             let (start, end) = if self.reverse_rounds && !self.apopalypse { (latest - end, latest - start) } else { (start, end) };
             let span = end - start;
             let (step, offset) = if g.count == 1 { (span, span * 0.5) } else { (span / (g.count.dmax(2) - 1) as f32, 0.0) };
@@ -18347,16 +18369,29 @@ impl Game {
     fn pay_hit(&mut self) {
         let (raw, worth, inc) = std::mem::replace(&mut self.hit_acc, (0.0, 0.0, 1.0));
         let mark = std::mem::replace(&mut self.hit_mark, 1.0);
-        if raw == 0.0 && worth == 0.0 {
+        // HYPOTHESIS P-TOWN58: Monkey Town's CashIncrease is not a multiplier of the hit's cash any more; the
+        // pop pays as normal and each Village behaviour adds Simulation.AddCash(nonRegrowLayers x income
+        // x multiplier + increase) at once (58.0 DistributeCash.PostDegrade @0x181321dd0; the Thrive
+        // modifier doesn't touch the extra). `hit_cash` = (1 + multiplier sum, increase sum).
+        let town = !env_flag!("RRBTD6_NO_TOWN58");
+        let (tm, ta) = if town { (self.hit_cash.0 as f32 - 1.0, self.hit_cash.1 as f32) } else { (0.0, 0.0) };
+        if raw == 0.0 && worth == 0.0 && ta == 0.0 {
             return;
         }
-        let v = ((raw * mark) * inc) * self.hit_cash.0 as f32 + (self.hit_cash.1 as f32 + worth);
+        let (bm, ba) = if town { (1.0f32, 0.0f32) } else { (self.hit_cash.0 as f32, self.hit_cash.1 as f32) };
+        let v = ((raw * mark) * inc) * bm + (ba + worth);
         let v = v * self.sim_cash_modifier() as f32;
         #[cfg(test)]
         if env_flag!("RRBTD6_REC_POPS") {
             eprintln!("DBGAIM HIT rt {} tower {:?} raw {} inc {} v {}", self.round_clock, self.hit_tower, raw, inc, v);
         }
         self.pay_pop(self.hit_tower, v as f64);
+        if town && (v != 0.0 || ta != 0.0) {
+            let extra = self.hit_layers as f32 * inc * tm + ta;
+            if extra > 0.0 {
+                self.earn(extra as f64);
+            }
+        }
     }
 
     /// GetNonRegrowLayersForLayers over a whole bloon of `kind` (every layer counts 1 +
@@ -18424,7 +18459,8 @@ impl Game {
         for t in 0..self.towers.len() {
             let v = std::mem::take(&mut self.towers[t].staged_cash);
             if v > 0.0 {
-                let inc = self.buffs.get(t).map_or(0.0, |b| b.cash_add).dmax(1.0);
+                // (58.0 Tower.GetAppliedCash @0x180d1fa90 is plain appliedCash: no CashIncrease factor, P-TOWN58.)
+                let inc = if env_flag!("RRBTD6_NO_TOWN58") { self.buffs.get(t).map_or(0.0, |b| b.cash_add).dmax(1.0) } else { 1.0 };
                 sum += (v * inc) as f64;
             }
         }
@@ -20391,6 +20427,8 @@ impl Game {
                         "cash" => {
                             b.cash_mult *= sp.mult.dpowi(n as i32);
                             b.cash_add += sp.add * k;
+                            b.town_mult += sp.mult * k;
+                            b.town_add += sp.add * k;
                         }
                         "income" => {
                             b.income_mult *= sp.mult.dpowi(n as i32);
@@ -20750,6 +20788,12 @@ impl Game {
     fn hit_cash_for(&self, owner: u64) -> (f64, f64) {
         if self.chimps() {
             return (1.0, 0.0);
+        }
+        // HYPOTHESIS P-TOWN58 (58-leads.md "Family 7 SOLVED"; 58.0 Monkey Town has no BloonWorthMutator, it
+        // pays an extra AddCash per hit): the pair is (1 + the behaviours' multiplier sum, increase sum),
+        // so (1, 0) stays "no village"; `pay_hit` takes the extra from it. RRBTD6_NO_TOWN58.
+        if !env_flag!("RRBTD6_NO_TOWN58") {
+            return self.towers.iter().position(|t| t.id == owner).and_then(|ti| self.buffs.get(ti)).map_or((1.0, 0.0), |b| (1.0 + b.town_mult as f64, b.town_add as f64));
         }
         self.towers.iter().position(|t| t.id == owner).and_then(|ti| self.buffs.get(ti)).map_or((1.0, 0.0), |b| (b.cash_mult as f64, b.cash_add as f64))
     }
@@ -37707,6 +37751,7 @@ mod tests {
                 if std::env::var("RRBTD6_REC_ALLDIFF").is_ok() {
                     let only = |v: &Vec<(u8, u32, u32)>, o: &Vec<(u8, u32, u32)>| v.iter().filter(|x| !o.contains(x)).map(|&(k, x, y)| (k, f32::from_bits(x), f32::from_bits(y))).collect::<Vec<_>>();
                     eprintln!("  posdiff rt {rt}: game {:?} clone {:?}", only(&pg, &pc), only(&pc, &pg));
+                    if std::env::var("DBGPROJ").is_ok() { for p in &g.projectiles { eprintln!("  PROJ rt {rt} {} pos ({}, {}) vel {:?} born {}", p.spec.pid, p.pos[0], -p.pos[1], p.vel, p.born); } }
                 }
                 if first_place.is_none() {
                     first_place = Some((*rt, pg, pc));
@@ -37756,6 +37801,7 @@ mod tests {
         for k in keys {
             let (a, b) = (throws_game.get(&k).cloned().unwrap_or_default(), throws_clone.get(&k).cloned().unwrap_or_default());
             let first = (0..a.len().dmax(b.len())).find(|&i| a.get(i) != b.get(i));
+            if std::env::var("DBGTHROWS").is_ok() { eprintln!("THROWS {:?} game {:?}\nTHROWS {:?} clone {:?}", k, a, k, b); }
             if let Some(i) = first {
                 throws_ok = false;
                 throw_report.push(format!("tower {} weapon {}: {} vs {} throws, #{i} game {:?} clone {:?}", k.0, k.1, a.len(), b.len(), a.get(i), b.get(i)));

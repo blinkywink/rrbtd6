@@ -377,6 +377,14 @@ pub struct Group {
     pub count: u32,
     pub start: f32,
     pub duration: f32,
+    /// Exact start / end in frames, for a mod's group whose frame values no f32 seconds give (the
+    /// importer writes them only then; vanilla JSON has none). The sim then uses them as the
+    /// `((scale*start)*FPS, (scale*(duration+start))*FPS)` it would compute; a later mod `set` of
+    /// `start` / `duration` on such a group is ignored for the overridden side.
+    #[serde(default)]
+    pub start_frames: Option<f32>,
+    #[serde(default)]
+    pub end_frames: Option<f32>,
 }
 
 /// GrowModel.growToId / rate.

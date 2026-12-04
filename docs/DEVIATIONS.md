@@ -691,7 +691,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   guest sees only the room's. On Done the mods are checked as a room takes them (a mod that can't
   be shared says why and the room keeps its mods) and every player gets them as before. A mod's
   own game mode is Standard's: Custom Rules hide them (setting rules goes back to the plain mode).
-  Room mods apply on top of the Custom rules.
+  Room mods apply on top of the Custom rules. When a mod added to the match makes round sets
+  (a BTD6 Mod Editor import like HGV), a "Rounds: ..." button appears beside the special
+  condition and cycles the mode's own rounds and each such set; the real editor has no round
+  set screen we've read, so this button is ours.
 - A co-op host picks the room's Monkey Knowledge (lobby, under Powers): All Knowledge (every item,
   for every player) or No Knowledge, in any mode; picking CHIMPS sets No Knowledge. (The game
   plays each player's own learned items.)
