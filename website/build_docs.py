@@ -1070,7 +1070,7 @@ def render(i, p):
 </head>
 <body>
 <header class="bar"><div class="bar-inner">
-  <a class="logo" href="/"><img src="/logo.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="26" alt="RustTD6"></a>
+  <a class="logo" href="/"><img src="/logo.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="24" alt="RustTD6"></a>
   <nav class="bar-links" aria-label="Site">
     <a href="/">Home</a>
     <a href="/docs/" aria-current="true">Mod API</a>
@@ -1096,7 +1096,7 @@ def render(i, p):
 <footer class="site-foot">
   <div class="site-foot-inner">
     <div>
-      <a class="logo" href="/"><img src="/logo.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="26" alt="RustTD6"></a>
+      <a class="logo" href="/"><img src="/logo.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="24" alt="RustTD6"></a>
       <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
     </div>
     <nav aria-label="Links"><a href="{GH}">GitHub</a><a href="{DISCORD}">Discord</a><a href="/">Home</a></nav>

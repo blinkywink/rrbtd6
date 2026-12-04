@@ -1020,3 +1020,36 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   brickell set 3/3 -> 1/3, 13 Brickell hero_levels recordings newly differ, l11 still differs; reverted.
   Next: when UpdatePositionFromParent actually runs (who calls it; per frame or on parent change), and
   where parentRotationOffset is set for the pistol's transform.
+- READ 2026-12-04 brickell_l11_r60 rt 1951 (58.0 recordings only; decompile 58.0 @0x1810366f0 / 0x181110d20 /
+  0x181371d20 / 0x18137ef90 / 0x181028fe0): what feeds the base and who turns the pistol transform.
+  1. ChurchillBaseRotation.display (+0x80, set in Attatched @0x1810363c0) is the DisplayBehavior of the LAST attack
+     of the tower whose attackModel name matches the two literals "AttackModel_Attack_" / "Attack_"
+     (tools/il2cpp/literal.py). Brickell's attacks are "AttackModel_Attack_" (pistol) and
+     "AttackModel_AttackSeaMine_" (mines): only the pistol matches, so the base never follows the mine attack
+     (the "mine attack's aim" in the l11 note near line 33 above is wrong; it is the pistol throw's aim, as the clone has it).
+  2. The base reads display.node.rotation (+0x60 -> +0x58 -> float). DisplayBehavior.UpdatedModel (@0x181028fe0
+     lines 54-71) sets node.rotation = transformBehavior.rotation (the SAME Float object, +0x60) and node.position =
+     transform.position, so the base reads the pistol attack's own TransformBehavior.rotation directly; Tower.Rotation is
+     tower.Transform.rotation (FUN_182acde70 / 182ace060: +0xa0 -> +0x60 -> +0x10). DisplayBehavior.Process only copies the position.
+  3. TransformBehavior.UpdatePositionFromParent (@0x181371d20) is a per-frame process (SetParent @0x18137ef90:
+     add_process(updatePositionFromParent, +0x88) when parentTransform != null; it is also called once in SetParent).
+     Each run: if !ignoreParentRotation (+0x90): rotation = parent.rotation + parentRotationOffset (+0x84); the
+     position is parent position + offset rotated by (parent rotation + parentRotationOffset) unless ignoreParentRotationalPosition (+0x91).
+  4. RotateToTargetAttackOffset (58.0 model: ignoreParentRotationFrames int +0x44, startRotation +0x48, alwaysIgnore +0x4c):
+     SetRotation(throw) sets transform.ignoreParentRotation = true, stopIgnoringRotationAt = Simulation.time + frames,
+     and writes transform.rotation = aim + additionalRotation (dontRotateTower only gates Tower.Rotation).
+     Process (@0x181110d20): returns while time <= stopIgnoringRotationAt; past it clears ignoreParentRotation each frame.
+  5. Timeline from the 58.0 recordings (sim time = the F line's 2nd number; the clone's `now` is the 1st, 15 ahead): l11 pistol
+     throw T = 1784, base paused from 1664 (still from 1665), unpaused (that frame returns, no read) at 1905 = pause end 1904 + 1,
+     reads the display at 1906 = T+122 and turns at once to -55.688 (the stale throw aim); the window (120 frames) ended at T+120.
+     Other 58.0 reads of the display after a pause (scratch tools/_scratch/base4.py): l04 T+131, l05/l06 T+165, l12-l15
+     T+139 / T+167 / T+144: all see the base's own angle (no turn; throw aim differs from base, l04 aim 15.28 vs base 27.72).
+     l11 is the only read at T+121..T+130, so the stale boundary is known only as: stale at T+122, fresh by T+131.
+  6. PORT PLAN (HYPOTHESIS P-BASESTALE, flag RRBTD6_NO_BASESTALE), game.rs base_rotation_step ~23662: replace
+     `Some(a) if now <= tw.offset_aim_until` by `now <= tw.offset_aim_until + 2` (read stale through T+frames+2). Reason (order
+     inference, not decompiled): per frame the base Process runs before the attack transform's UpdatePositionFromParent, which
+     runs before the pistol's RotateToTargetAttackOffset.Process; the clear happens in frame T+121, the transform follows the parent in
+     T+122 after the base has already read, so the read at T+122 is stale and T+123 fresh. (If the Simulation process order for
+     tower behaviour vs attack transform vs attack behaviour can be found in the decompile, the +2 is proven.) Must NOT be a
+     P-STALEAIM-style "keep until the base moves" (that dropped 13 recordings). Verify: brickell_l11_r60 MATCH,
+     `sh tools/rec/compare.sh brickell hero_levels` and `--root brickell` (58.0) no drop; churchill and brickell_l10_mk unchanged.

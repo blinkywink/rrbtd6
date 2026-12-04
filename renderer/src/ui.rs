@@ -189,8 +189,8 @@ impl SdfFont {
 /// A title string holding this character shows the RustTD6 wordmark (assets/brand) in its place, as
 /// tall as the font's capitals: "Welcome to <U+E000>!" (write it as a {E000} escape). Text elsewhere never contains it.
 const WORDMARK_CHAR: char = '\u{E000}';
-/// width / height of assets/brand/rusttd6-wordmark-640.png (640 x 131).
-const WORDMARK_ASPECT: f32 = 640.0 / 131.0;
+/// width / height of assets/brand/rusttd6-wordmark-640.png (640 x 122).
+const WORDMARK_ASPECT: f32 = 640.0 / 122.0;
 const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-640.png");
 
 pub struct Fonts {

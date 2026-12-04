@@ -225,10 +225,10 @@ mod win {
     struct Rect { l: i32, t: i32, r: i32, b: i32 }
     #[repr(C)]
     struct TrackMouse { size: u32, flags: u32, hwnd: Hwnd, hover: u32 }
-    /// The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA, TITLE_W x TITLE_H.
+    /// The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA, TITLE_W x TITLE_H (330 x 63).
     const TITLE_RGBA: &[u8] = include_bytes!("../assets/title.rgba");
     const TITLE_W: i32 = 330;
-    const TITLE_H: i32 = 68;
+    const TITLE_H: i32 = 63;
     #[repr(C)]
     struct BmiHeader { size: u32, width: i32, height: i32, planes: u16, bit_count: u16, compression: u32, size_image: u32, xppm: i32, yppm: i32, clr_used: u32, clr_important: u32 }
     /// The wordmark as BGRA for GDI, made once.
@@ -736,8 +736,8 @@ mod mq {
         prevent_quit();
         let font = system_font();
         let f = font.as_ref();
-        // The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA 330 x 68.
-        let title_tex = Texture2D::from_rgba8(330, 68, include_bytes!("../assets/title.rgba"));
+        // The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA 330 x 63.
+        let title_tex = Texture2D::from_rgba8(330, 63, include_bytes!("../assets/title.rgba"));
         title_tex.set_filter(FilterMode::Linear);
         let (lock, cv) = state();
         {
