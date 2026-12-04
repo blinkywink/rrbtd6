@@ -2,7 +2,7 @@
   <img src="website/public/logo.png" alt="RustTD6 logo" width="120">
 </p>
 
-<h1 align="center">RustTD6</h1>
+<h1 align="center"><img src="website/public/wordmark.png" alt="RustTD6" width="360"></h1>
 
 <p align="center">
   <strong>Bloons TD 6 on a new engine, written from scratch in Rust.</strong><br>

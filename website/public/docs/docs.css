@@ -79,6 +79,7 @@ strong { color: var(--ink); }
    self-hosted Comic Neue (a free Comic Sans-style font). */
 .logo { display: inline-flex; align-items: center; gap: 10px; font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", cursive; font-weight: 700; font-size: 24px; letter-spacing: -.01em; color: #fff; text-decoration: none; white-space: nowrap; }
 .logo img { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+.logo img.wordmark { width: auto; height: 26px; border-radius: 0; }
 .bar-links { display: flex; align-items: center; gap: 22px; }
 .bar-links a { padding: 4px 0; color: var(--muted); font-size: 14px; text-decoration: none; }
 .bar-links a:hover, .bar-links a[aria-current] { color: #fff; }

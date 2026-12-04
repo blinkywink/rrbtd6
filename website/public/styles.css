@@ -133,6 +133,7 @@ code { font-size: .86em; padding: 2px 7px; border-radius: 6px; background: var(-
 /* The wordmark matches the app icon's lettering: Comic Sans where installed, else the
    self-hosted Comic Neue (a free Comic Sans-style font). */
 .brand img { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+.brand img.wordmark { width: auto; height: 26px; border-radius: 0; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", cursive; font-size: 24px; font-weight: 700; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
 .nav-desktop { display: flex; align-items: center; gap: 22px; }
 .nav-desktop a { padding: 4px 0; color: var(--muted); font-size: 14px; text-decoration: none; }

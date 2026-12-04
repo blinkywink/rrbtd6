@@ -225,6 +225,26 @@ mod win {
     struct Rect { l: i32, t: i32, r: i32, b: i32 }
     #[repr(C)]
     struct TrackMouse { size: u32, flags: u32, hwnd: Hwnd, hover: u32 }
+    /// The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA, TITLE_W x TITLE_H.
+    const TITLE_RGBA: &[u8] = include_bytes!("../assets/title.rgba");
+    const TITLE_W: i32 = 330;
+    const TITLE_H: i32 = 68;
+    #[repr(C)]
+    struct BmiHeader { size: u32, width: i32, height: i32, planes: u16, bit_count: u16, compression: u32, size_image: u32, xppm: i32, yppm: i32, clr_used: u32, clr_important: u32 }
+    /// The wordmark as BGRA for GDI, made once.
+    fn title_bgra() -> &'static [u8] {
+        static BGRA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        BGRA.get_or_init(|| TITLE_RGBA.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect())
+    }
+    /// Draws the wordmark `h` pixels tall at (x, y).
+    unsafe fn draw_title(dc: isize, x: i32, y: i32, h: i32) {
+        let w = h * TITLE_W / TITLE_H;
+        let info = BmiHeader { size: std::mem::size_of::<BmiHeader>() as u32, width: TITLE_W, height: -TITLE_H, planes: 1, bit_count: 32, compression: 0, size_image: 0, xppm: 0, yppm: 0, clr_used: 0, clr_important: 0 };
+        unsafe {
+            SetStretchBltMode(dc, 4); // HALFTONE: smooth scaling
+            StretchDIBits(dc, x, y, w, h, 0, 0, TITLE_W, TITLE_H, title_bgra().as_ptr() as *const c_void, &info, 0, 0x00CC0020); // SRCCOPY
+        }
+    }
     #[repr(C)]
     struct Paint { dc: isize, erase: i32, rc: Rect, restore: i32, update: i32, reserved: [u8; 32] }
 
@@ -275,6 +295,8 @@ mod win {
         fn DeleteDC(dc: isize) -> i32;
         fn RoundRect(dc: isize, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> i32;
         fn GetStockObject(i: i32) -> isize;
+        fn SetStretchBltMode(dc: isize, mode: i32) -> i32;
+        fn StretchDIBits(dc: isize, xd: i32, yd: i32, wd: i32, hd: i32, xs: i32, ys: i32, ws: i32, hs: i32, bits: *const c_void, info: *const BmiHeader, usage: u32, rop: u32) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -522,8 +544,7 @@ mod win {
             fill(mem, client, WHITE, 0);
             fill(mem, Rect { l: 0, t: 0, r: cw, b: px(64) }, BLUE, 0);
             let pad = px(28);
-            let mut r = Rect { l: pad, t: 0, r: cw - pad, b: px(64) };
-            text(mem, title_f, "RustTD6", &mut r, WHITE, 0x20 | 0x4); // SINGLELINE | VCENTER
+            draw_title(mem, pad, px(15), px(34));
 
             let mut s = state().0.lock().unwrap();
             let mut want_height = 250;
@@ -715,6 +736,9 @@ mod mq {
         prevent_quit();
         let font = system_font();
         let f = font.as_ref();
+        // The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA 330 x 68.
+        let title_tex = Texture2D::from_rgba8(330, 68, include_bytes!("../assets/title.rgba"));
+        title_tex.set_filter(FilterMode::Linear);
         let (lock, cv) = state();
         {
             lock.lock().unwrap().hwnd = 1;
@@ -738,7 +762,7 @@ mod mq {
             }
             clear_background(WHITE);
             draw_rectangle(0.0, 0.0, WIDTH, 64.0, BLUE);
-            text(f, "RustTD6", 28.0, 41.0, 26, WHITE);
+            draw_texture_ex(&title_tex, 28.0, 15.0, WHITE, DrawTextureParams { dest_size: Some(vec2(165.0, 34.0)), ..Default::default() });
             let pad = 28.0;
             let mut want = 250.0;
             // Closing the window: during a message it's the last button; while working, ask first.
