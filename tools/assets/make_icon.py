@@ -1,4 +1,4 @@
-"""RustTD6's icon: two grey gears over a blue bloon on a rounded dark-blue square.
+"""RustTD6's icon: a white gear with a balloon cut out of it, on a rounded blue square.
 
     python -I tools/assets/make_icon.py                 # every icon from the master
     python -I tools/assets/make_icon.py --from <art>    # first remake the master from the artwork
