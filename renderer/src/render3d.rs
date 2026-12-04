@@ -492,7 +492,7 @@ impl Model {
             // (One uploaded at full size, with the game's compressed data, uploads that: the
             // halved ones keep their box-filtered mip.)
             let compressed: Vec<bool> = paths.iter().map(|p| bct_size(p).is_some_and(|(w, h)| !(half && w > 2048 && h > 1024))).collect();
-            let worker_paths: Vec<std::path::PathBuf> = paths.iter().zip(&compressed).filter(|(_, c)| !**c).map(|(p, _)| p.clone()).collect();
+            let worker_paths: Vec<std::path::PathBuf> = paths.iter().zip(&compressed).filter(|(_, c)| !**c).map(|(p, _)| half_variant(p)).collect();
             let mut imgs=crate::load_work::spawn(move||decode_batch(&worker_paths)
                 .into_iter()
                 .map(|i| i.map(|i| if half && i.width > 2048 && i.height > 1024 { half_size(&i) } else { i }))
@@ -1388,6 +1388,15 @@ pub fn draw_scaled(tex: &Texture2D, w: f32, h: f32, sharpen: bool) {
 }
 
 /// The next mip level of an RGBA image: each output texel the mean of a 2x2 block.
+/// A big map texture's PNG may be installed only as `<name>.half.png` (its `half_size`, written by
+/// tools/assets/pack_storage.py): the image a window of up to 2048 px wide draws, since the full one is
+/// then drawn from its `.bct` instead.
+pub fn half_variant(png: &std::path::Path) -> std::path::PathBuf {
+    if png.exists() { return png.to_path_buf(); }
+    let half = png.with_extension("half.png");
+    if half.exists() { half } else { png.to_path_buf() }
+}
+
 pub fn half_size(img: &Image) -> Image {
     let (w, h) = (img.width as usize / 2, img.height as usize / 2);
     let src = &img.bytes;
@@ -1578,7 +1587,11 @@ pub fn tex_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Texture2D>> {
 pub type TexKey = (String, u64, bool);
 
 pub fn tex_key(path: &std::path::Path, mip: bool) -> Option<TexKey> {
-    let len = std::fs::metadata(path).ok()?.len();
+    // (A texture whose PNG was left out of the install, because its `.bct` is the one drawn, is keyed by that.)
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(_) => crate::packed::len(&path.with_extension("bct"))?,
+    };
     Some((path.file_name()?.to_string_lossy().into_owned(), len, mip))
 }
 
@@ -1844,5 +1857,32 @@ mod tween_tests {
         assert_eq!(c.eval(1.0), 3.0);
         assert_eq!(c.eval(2.0), 3.0);
         assert!((c.eval(0.5) - 2.0).abs() < 1e-6, "flat slopes: smoothstep midpoint");
+    }
+}
+
+#[cfg(test)]
+mod half_size_tests {
+    use super::*;
+    /// The `.half.png` files tools/assets/pack_storage.py writes are made with the same box filter:
+    /// the expected bytes come from its numpy version on the same input.
+    #[test]
+    fn half_size_matches_the_packers_box_filter() {
+        let bytes = vec![139u8, 74, 229, 241, 169, 65, 6, 160, 149, 106, 38, 175, 188, 205, 175, 229,
+                         98, 249, 10, 148, 95, 86, 147, 198, 66, 39, 106, 213, 171, 45, 167, 57];
+        let out = half_size(&Image { bytes, width: 4, height: 2 });
+        assert_eq!((out.width, out.height), (2, 1));
+        assert_eq!(out.bytes, vec![125u8, 119, 98, 187, 144, 99, 122, 169]);
+    }
+    #[test]
+    fn half_variant_prefers_the_full_png_and_falls_back_to_half() {
+        let d = std::env::temp_dir().join(format!("rrbtd6_half_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("t.png");
+        assert_eq!(half_variant(&p), p);
+        std::fs::write(d.join("t.half.png"), b"x").unwrap();
+        assert_eq!(half_variant(&p), d.join("t.half.png"));
+        std::fs::write(&p, b"y").unwrap();
+        assert_eq!(half_variant(&p), p);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

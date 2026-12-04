@@ -5,6 +5,8 @@
 
 Each file X becomes X.zst (a plain zstd frame with a content checksum); X is removed only after
 the packed copy decompressed to the same bytes (BLAKE2). A file that doesn't shrink stays as is.
+Model texture PNGs of maps and shared_textures whose .bct is drawn are left out (a big map texture keeps
+<name>.half.png, the image windows up to 2048 px wide draw); they come back only by re-exporting.
 Hard-linked copies (link_duplicates.py) are packed once and the .zst is linked the same way.
 The renderer reads X.zst when X is missing (renderer/src/packed.rs), so nothing else changes:
 paths, bytes after decoding and what is drawn stay identical. The marker file .packed_storage
@@ -101,6 +103,88 @@ def unpack_one(paths):
     return len(data)
 
 
+def bct_dims(png):
+    """(width, height) from the .bct (or its .zst) beside a PNG, else None."""
+    bct = png.with_suffix(".bct")
+    try:
+        if bct.exists():
+            with bct.open("rb") as f:
+                head = f.read(20)
+        else:
+            with Path(str(bct) + ".zst").open("rb") as f:
+                head = zstandard.ZstdDecompressor().stream_reader(f).read(20)
+    except OSError:
+        return None
+    if len(head) < 20 or head[:4] != b"RBCT":
+        return None
+    return int.from_bytes(head[12:16], "little"), int.from_bytes(head[16:20], "little")
+
+
+def half_pixels(im):
+    """The renderer's half_size (render3d.rs): the mean of each 2x2 block of RGBA8, rounded half up."""
+    import numpy as np
+    x = np.asarray(im.convert("RGBA")).astype(np.uint32)
+    return ((x[0::2, 0::2] + x[1::2, 0::2] + x[0::2, 1::2] + x[1::2, 1::2] + 2) // 4).astype(np.uint8)
+
+
+def drop_png(paths):
+    """Remove a model texture PNG whose .bct is what the renderer draws. A big map texture keeps its
+    half-size image (<name>.half.png) for windows up to 2048 px wide, which draw that instead.
+    Returns bytes freed (0: kept)."""
+    import numpy as np
+    from PIL import Image
+    png = paths[0]
+    dims = bct_dims(png)
+    if dims is None or png.name == "shadow.png":
+        return 0
+    with png.open("rb") as f:
+        head = f.read(26)
+    if head[:8] != bytes([137, 80, 78, 71, 13, 10, 26, 10]) or head[24] != 8:      # 8 bits per channel only (the renderer decodes to RGBA8)
+        return 0
+    with Image.open(png) as im:
+        if im.size != dims or im.mode not in ("RGB", "RGBA", "L", "LA", "P"):
+            return 0
+        im.load()
+        big_map = png.parent.name != "shared_textures" and dims[0] > 2048 and dims[1] > 1024
+        half = half_pixels(im) if big_map else None
+    freed = png.stat().st_size * len(paths)
+    if big_map:
+        target = png.with_suffix(".half.png")
+        tmp = target.with_name(target.name + ".tmp")
+        Image.fromarray(half, "RGBA").save(tmp, format="PNG", compress_level=9)
+        with Image.open(tmp) as back:
+            back.load()
+            same = back.mode == "RGBA" and np.array_equal(np.asarray(back), half)
+        if not same:
+            tmp.unlink()
+            return 0
+        os.replace(tmp, target)
+        for p in paths[1:]:
+            link_or_copy(target, p.with_suffix(".half.png"))
+        freed -= target.stat().st_size * len(paths)
+    for p in paths:
+        p.unlink()
+    return freed
+
+
+def drop_pngs(root, threads):
+    base = root / "models"
+    if not base.is_dir():
+        return 0, 0
+    def in_scope(rel):
+        parts = rel.split("/")
+        return (rel.endswith(".png") and not rel.endswith(".half.png") and len(parts) >= 3
+                and parts[0] == "models" and (parts[1].startswith("map_") or parts[1] == "shared_textures"))
+    gs = groups(walk(root, base, in_scope))
+    freed = n = 0
+    with ThreadPoolExecutor(max(1, threads // 2)) as ex:
+        for r in ex.map(drop_png, gs):
+            if r:
+                n += 1
+                freed += r
+    return n, freed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
@@ -139,6 +223,9 @@ def main():
                 packed += p
     if n or not args.sub:
         (root / MARKER).write_text("1")
+    if not args.sub:
+        dropped, freed = drop_pngs(root, args.threads)
+        print(f"left out {dropped} PNGs that their .bct replaces ({freed / 1e6:.0f} MB)", flush=True)
     print(f"packed {n} files: {raw / 1e9:.2f} GB -> {packed / 1e9:.2f} GB", flush=True)
 
 

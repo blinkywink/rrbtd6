@@ -66,5 +66,46 @@ class PackStorage(unittest.TestCase):
             self.assertFalse(list(root.rglob("*.zst")))
 
 
+class DropPngs(unittest.TestCase):
+    def test_png_left_out_where_the_bct_is_drawn(self):
+        try:
+            import numpy as np
+            from PIL import Image
+        except ImportError:
+            self.skipTest("needs numpy and PIL")
+        def bct(path, w, h):
+            path.write_bytes(b"RBCT" + (1).to_bytes(4, "little") + (1).to_bytes(4, "little") + w.to_bytes(4, "little")
+                             + h.to_bytes(4, "little") + bytes(200))
+        rng = np.random.default_rng(3)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "models/map_x/tex").mkdir(parents=True)
+            (root / "models/shared_textures").mkdir(parents=True)
+            (root / "models/Dart").mkdir(parents=True)
+            big = rng.integers(0, 256, (1100, 2100, 4), dtype=np.uint8)
+            Image.fromarray(big, "RGBA").save(root / "models/map_x/tex/big.png")
+            bct(root / "models/map_x/tex/big.bct", 2100, 1100)
+            small = rng.integers(0, 256, (16, 16, 4), dtype=np.uint8)
+            for p in ("models/map_x/tex/small", "models/shared_textures/s", "models/map_x/tex/shadow"):
+                Image.fromarray(small, "RGBA").save(root / (p + ".png"))
+                bct(root / (p + ".bct"), 16, 16)
+            Image.fromarray(small, "RGBA").save(root / "models/Dart/t.png")      # not a map / shared folder
+            bct(root / "models/Dart/t.bct", 16, 16)
+            Image.fromarray(small, "RGBA").save(root / "models/map_x/tex/nobct.png")
+            run(str(root), "--threads", "2")
+            self.assertFalse((root / "models/map_x/tex/big.png").exists())
+            half = np.asarray(Image.open(root / "models/map_x/tex/big.half.png"))
+            self.assertEqual(half.shape, (550, 1050, 4))
+            x = big.astype(np.uint32)
+            exp = ((x[0::2, 0::2] + x[1::2, 0::2] + x[0::2, 1::2] + x[1::2, 1::2] + 2) // 4).astype(np.uint8)
+            self.assertTrue(np.array_equal(half, exp))
+            self.assertFalse((root / "models/map_x/tex/small.png").exists())
+            self.assertFalse((root / "models/map_x/tex/small.half.png").exists())
+            self.assertFalse((root / "models/shared_textures/s.png").exists())
+            self.assertTrue((root / "models/map_x/tex/nobct.png").exists())      # no .bct: kept
+            self.assertTrue((root / "models/Dart/t.png").exists())
+            self.assertTrue((root / "models/map_x/tex/shadow.png").exists())     # read directly by the renderer
+
+
 if __name__ == "__main__":
     unittest.main()

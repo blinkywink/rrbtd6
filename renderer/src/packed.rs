@@ -14,6 +14,11 @@ pub fn exists(p: &Path) -> bool {
     p.exists() || zst(p).exists()
 }
 
+/// The stored size of the file or of its packed copy (an identity for texture caches, not the decoded size).
+pub fn len(p: &Path) -> Option<u64> {
+    std::fs::metadata(p).or_else(|_| std::fs::metadata(zst(p))).ok().map(|m| m.len())
+}
+
 pub fn read(p: &Path) -> io::Result<Vec<u8>> {
     match std::fs::read(p) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

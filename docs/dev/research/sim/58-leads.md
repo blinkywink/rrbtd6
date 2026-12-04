@@ -338,3 +338,59 @@ bucc_020_mk58, monkeybuccaneer_022/040/050/220 _mk, 040_ab_mk, 040_mks6, rosalia
 
 Order for the research lane: 4a (a concrete port plan, 1 recording), then 3 (P-VAGRANTZONE: 3 recordings), then 2a (8
 recordings), then 1 (shared with sweep A).
+
+## 2026-12-03: sweep D, 58.0 sets lives / maptowers / hero_levels / mk_sub / mk_hero / mk_t5 / mk_t4 / hero_maps2 / mk_combo / mk_up (read lane, no code)
+
+Method: every name of those sets in 58-mac-diffs.txt (only files dated 2026-12-01 14:42+, all were), de-duplicated by file
+name (lives, mk_t4, mk_t5, mk_hero, maptowers hold copies of the same recordings), `compare.sh --one` each with the scratch
+script tools/_scratch/swd.py (not committed; tree = promoted 58.0 data + Family 4 + town58 + the other runs' uncommitted
+game.rs edits). **93 distinct names: 57 MATCH now (the Mac list predates the promotion), 36 differ**, in 9 groups; nothing
+new needs the real game:
+
+1. **Rosalia (19 names, = sweep A/C family 1).** hero_levels rosalia_l07-09, l11-l19 (12), hero_maps2 ravine / sanctuary /
+   scrapyard / resort `_rosalia_l10_r40` (4), lives rosalia_l10_mk (P726 S739 cash 532/543), rosalia_l20_r80 (S1680 Bfb 654/714),
+   mk_hero rosalia_l20_mk (S1638 cash game +46). First diff always a projectile position 2-12 frames before the first bloon /
+   cash one; rosalia_l16 = l17 (S1634 Zomg 682/722). rosalia_l03_mk and Pat parkpath MATCH. Nothing new: the research chunk
+   "Rosalia map family" covers all 19.
+2. **Mermonkey 0-0-4 Trance Totem (6 names):** lives mermonkey_004 (P598 B599, game cash +140 and a life lost at S3271 that the
+   clone never gets), mermonkey_004_mk (S3163), mk_sub mermonkey_004_mks7, lives/maptowers map_peninsula_mermonkey_204_r40
+   (P486), mk_combo combo5_water_mk (P740, pierce 19 vs 20 at (-140.999, 53.286), the same spot as mermonkey_004_mk) and
+   combo4_beast_mermonkey_mk (P619, pierce game 14 / clone 13 at (-133.03, -18.73)). = sweep B family 1 (the P-TOTEM chunk); add
+   these names to its verify list. mermonkey_005/040/050/400/500_mk, mermonkey_022/202/220_mk, mks0/mks1 MATCH.
+3. **Desperado 0-0-4 Vagrant (2 names):** lives/mk_t4 desperado_004_mk (S1162 cash 122/100, P2086) and mk_sub desperado_004_mks5
+   (S2109 1334/1323). = sweep C item 3 (P-VAGRANTZONE chunk); verify desperado_004_mk with it.
+4. **DanD lives off by one (2 names):** hero_maps2 map_downstream_dand_l10_r40 (S2747 lives game 999382 / clone 999381) and
+   map_darkpath_dand_l10_r40 (S2737, 999337 / 999336). Bloons, positions, weapons all equal for all 3600 frames; only a leak
+   costs 1 more in the clone: the leak-damage / shield family of open-issues.md (extraShield, GetModifiedTotalLeakDamage), not a
+   new one. map_darkdungeons_dand, dand_l03/l10/l20_mk, lives dand_l10_mk MATCH.
+5. **Brickell level 11 (1 name):** hero_levels brickell_l11_r60 (P1951, S2772 Moab 74/80). Already analysed in heroes.md
+   (~line 27 and ~1012): the mine thrown at 1951 leaves from the throw marker (3.55, 14.97) in the game, the clone's
+   `ChurchillBaseRotation` stays at -71.36 so it picks (-6.2, -4.6): the base turns to the mine attack's aim 0.5 a frame from
+   1906. 58.0 data only changed L9-12 mine damage / cooldown / lifespan, so the diff is the 57.4 one, still open; the open
+   question there is who calls TransformBehavior.UpdatePositionFromParent (@0x181371d20) and when, i.e. a new [read] chunk.
+   brickell_l10_mk and brickell_l20_mk MATCH.
+6. **Ice (3 names), a state-only family:**
+   a. lives/mk_t5 icemonkey_050_mk (S1013, Moab 174 vs 173 and a projectile pierce game [999] vs clone [300, 998] at
+      (-112.8, -34.9), i.e. the clone has an extra 300-pierce projectile there; 708 bloon frames differ from 2892 only).
+   b. mk_sub ice_paragon_pop (S198, pierce game 9999999 / clone 9999998 at (-131.1, -11.0); the clone spends one pierce more
+      of an effectively infinite projectile; bloons differ from 229).
+   c. mk_combo combo5_status_mk (S952 Zomg 3884 game / 3934 clone, 813 state frames differ, bloon and position frames all
+      equal; the old combo5_status S735 DdtCamo 269/319 is the same 50). Ice 2-0-5 + Glue 0-2-5 + Village: a DoT beat as in
+      current-notes.md "alchemist_400_mks2 ... Same family as combo5_status_mk" (P-DOTEXPIRYTICK plan, parked on a 57.4
+      recording: this 58.0 diff is the reason to revive it, test it first on combo5_status_mk).
+   Ice x5x non-MK roots and the map Ice recordings MATCH, so (a) and (b) need the MK variants' extra (pierce / freeze knowledge
+   on the ring projectile) read first.
+7. **sub_paragon_mk (mk_up, S1809 cash game 9569250 / clone 9569227, +23):** same rt and cash as sub_paragon_r40 (item 8 of
+   the first list), so one lead for two recordings. Position first differs at 1764: the game has a `proj` at (-149.69, 73.9)
+   (on the Black / Zebra pair, which sit at (-145, 73.9)) where the clone has one at (-21.03, 3.9) = at the tower (spawned 1780
+   elapsed); the clone pops the pair at 1764 and the game's pair survives to ~1809 (the game pops them 45 frames later and
+   pays 23). The shot is a Sub Paragon projectile spawned at the tower in the clone but at the target in the game: unread.
+   maptowers map_lotusisland_sub_paragon_040 / _quincy / _subs MATCH.
+8. **snipermonkey_040_mk (lives/mk_t4):** only 2 position frames (3255-3256), one `proj` 0.94 off ((-16.60, 119.19) vs
+   (-16.59, 118.25)), no state, bloon or list difference: ignore.
+9. **bucc_paragon_pop (mk_sub):** the test prints nothing (known, weapon-list plane only, sweep C 4c).
+
+MATCH here: all of mk_t4 / mk_t5 / mk_hero (but the Rosalia), mk_up (but sub_paragon_mk), mk_sub (but 4 items above),
+maptowers (but peninsula), and the gluegunner / snipermonkey / dartmonkey / dartlinggunner / bucc / super / etienne / pat
+`_mk` recordings and the Ice / Sky / Desperado / Sub paragon map ones. Order for the research lane: Rosalia (19 + 31 recordings), Trance Totem (5
++ 6), P-DOTEXPIRYTICK on combo5_status_mk (1), the DanD leak family (3 + 2), then 6a/6b and sub paragon.
