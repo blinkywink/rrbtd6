@@ -216,3 +216,125 @@ list predates the data promotion. 25 still differ, in 4 families:
 
 Nothing here was traced into the decompile (read lane sweep, no code). Order for the research lane: family 1 (19 of 25), then
 the extraShield chunk (family 3), then 4.
+
+## 2026-12-03: sweep B, update58 mermonkey / alchemist / druid (83 names in 58-mac-diffs.txt)
+
+Only 29 of the 83 exist in this checkout (dated 2026-12-01 14:42 or later): the 28 mermonkey recordings and `alchemist_001`.
+The 24 alchemist and 24 druid `pending/update58/*.rec` (alchemist_010 ... 420, druid_042/140/240/302/401/402/410,
+druid_paragon_*) and the top-level `druid_*` / `map_*` Mermonkey leftovers are Mac-only here: they cannot be replayed on this
+machine, so they are not analysed (run the sweep on the Mac or after the recordings are copied). Method: a scratch script
+(tools/_scratch/sweepb.py, not committed) ran `compare.sh --one` per file; the local `pending/druid` set (re-recorded on 58.0)
+gives only druid_040 (S1837 lives 999384 vs 999385) and druid_420_last (S3493 cash 1), both already in family 8 above.
+
+Result: 20 of 29 MATCH (mermonkey 000_mk, 022_mk, 200_mk58, 202_mk, 220_mk, 005_mk, 040, 040_mk, 040_mks0, 041, 042, 050, 050_mk,
+051, 052, 140, 150, 240, 250, 400_mk, 400_mks1, 500_mk), 7 differ, in 3 families:
+
+1. **Mermonkey 0-0-4 Trance Totem fires one throw early in the clone (5 names: mermonkey_004, _004_mks7, _014, _104, _004_mk;
+   map_peninsula_mermonkey_204_r40 is the same symptom).** All four plain ones have an identical first diff: position@598 (the
+   clone has a `proj` (-2.8,3.0) the game does not), bloon@599 (a Moab 423.41 in the game vs 422.89 in the clone: the clone's
+   Moab is one frame behind, i.e. tranced / pulled off its track), state@3271 (cash +140, lives 999384 vs 1000000: the game
+   loses a life and the clone never does). The totem (`tower 1`, Mermonkey [0,0,0], spawned by TranceTotemSpawner) throws 5 times
+   in the clone and 2 in the game (#1 at 598 in the clone, 3599 in the game); the main tower's weapon 0 throws 30 vs 20 (#4
+   game 981, clone 886). So the game's totem does NOT reach the Moab at 598 where the clone's does: its range or cooldown is
+   smaller in 58.0. Read so far (58.0 decompile, `research/dumps/decomp`): TranceTotemSpawner Process @0x1810e0c70, CreateSubtower
+   @0x1810dfe60, SyncMutators @0x1810e1090, MermonkeyTrance Process/Initialise, TranceBloon Collide/Process are all the same as the
+   57.4 bodies (only field offsets +8 and an inverted branch in Collide): no rule change there. Data: Mermonkey changed only
+   `water_range` 1.35 -> 1.30 (+ the `UpgradeEffectTier5` fx on 004/040/400, ApplyModModel on all tiers); the clone gives
+   the totem its Mermonkey's `range_m` (compute_buffs, game.rs ~20197, comment "MOAB 66.5 away, 32 x 1.35 x 1.075" is the 57.4
+   number: 58.0 should reach 32 x 1.30 x 1.075 = 44.7 + the targeting extra). SyncMutators copies every parent mutator except
+   those whose model flags (+0x51 / +0x55, and the entry's +0x1e) say not to; which mutators carry those flags (is the
+   PlacementAreaTypeRangeBuff copied to the totem? is the totem itself on water?) is UNREAD. Next ([research] chunk): at rt 598 on
+   mermonkey_004 print the totem's range, its distance to the Moab and its cooldown; try the totem without the water multiplier
+   (HYPOTHESIS, RRBTD6_NO_<NAME> switch); keep it only if mermonkey_004/014/104/004_mk/peninsula all reach MATCH and the
+   mermonkey, mk_t4, mk_up sets do not drop. mermonkey_005_mk and map_bloodypuddles_mermonkey_204 (the totem works there)
+   match, so the cause is something the water maps differ in, not the totem as such.
+2. **mermonkey_320** (Mermonkey 3-2-0, a 58.0 recording, one tower): bloon@2555 (the clone has 7 bloons in a row at 1381-1401
+   where the game has 4 of them about 1 unit behind: a one-frame shift of a bunch, spacing 6.675 in the clone), cash 264 vs 260
+   at 2649, then weapon 0 throw #25 game 3435 / clone 3473. The first throws equal until #24. Probably the same water-range /
+   target-eligibility issue as family 1 (target choice or trance at 2555): re-check after family 1.
+3. **alchemist_001** (Alchemist 0-0-1 with a Dart 2-0-5, 58.0): a single frame, S1620 a projectile at (-145.94,-22.9) has pierce
+   15 in the game and 1.0 in the clone; at P1623 the clone still shows that projectile, the game does not. Alchemist and Druid
+   are unchanged in 58.0 (BTD6_58_IMPACT line 120): suspect the Dart 2-0-5 / the 0-0-1 brew pierce on one projectile. Singleton, no rule
+   known; do not chase before families 1-2.
+`mermonkey_004_mk` also shows pierce 19 vs 20 at S3163 (-141.0,53.3) after the same 598 diff: the 58.0 Coral Sharpening
+(PiercePercentageSupportModel moved to the MK) is the thing to check once the totem is right.
+
+## 2026-12-03: sweep C, update58 dartling / bucc / rosalia / sky / gluegunner / desperado / dart (read lane, no code)
+
+Method: every name of those towers in 58-mac-diffs.txt that is a top-level or `pending/*` file dated 2026-12-01 14:42 or later
+(`stat`), `map_*` left to sweep A, run one by one with `compare.sh --one` (scratch scripts in tools/_scratch, not committed;
+tree = promoted 58.0 data + Family 4 + the other runs' uncommitted game.rs edits). 135 paths = 70 distinct names (each recording
+also sits in its `pending/<set>` copy). Mac-only here, NOT analysed: dartling_031/041/042/130/140/230/240/401/402/410/420/501,
+bucc_101-104/201/203/301/302, desperado_103/302 (not in this checkout). **44 names differ, 26+ MATCH** (all gluegunner incl. _mk /
+_mks, dartling_050/051/052/150/250 + _mk58 + dartlinggunner_050_mk, dartmonkey_040/050_mk, dart_040_mk58, dart_paragon_totem0-2,
+bucc_020_mk58, monkeybuccaneer_022/040/050/220 _mk, 040_ab_mk, 040_mks6, rosalia_l03_mk, combo4_dartling_sky_mk). Family 4
+(Dartling x5x) is therefore SOLVED on 58.0; Glue is clean. The 44, in families:
+
+1. **Rosalia solo (16: hero_levels rosalia_l07-09, l11-l19, rosalia_l10_r40, l20_r80, rosalia_l10_mk, l20_mk).**
+   Same family as sweep A family 1 (maps), now without a map: first diff P 726-1753 then S: l10_mk P726 S730 (cash 532 vs 521),
+   l07 S1256 (553/543), l08 S995 (game 543 < clone 553), l09 S1651, l11 S1634 (55.5 / 37.5), l12 S1635 (543/514), l13 S1632,
+   l14 S977, l15 S1054 Moab 188 vs 192, l16/l17 S1634 Zomg 682 vs 722 (the clone's Zomg is 40 hp HIGHER there), l18, l19, l20_r80
+   S1680 Bfb 654 vs 714, rosalia_l10_r40 P753 S1648 (cash 1). The earliest diff is always a position (P) a few frames before the
+   state one: one projectile-flight rule, as sweep A says; rosalia_l10_mk (P726) is the smallest test.
+2. **Skywarden (17: sky_150, 205_village_r102, 420_last, 420_strong, 500, 501, 502, 502_last/close/strong, 510, 520, chill_pair,
+   200_mk58, galv_dart, ricochet_dart, combo4_dartling_sky).** Not one family:
+   a. **5-0-0 / 5-0-1 / 5-0-2 (sky_500/501/502 S1034; 510 S841; 520 S827; 502_close/_last/_strong S2955-3262):** first BLOON diff
+      15 frames before the cash: sky_500 rt 1019 a Ceramic at path 662.06 in the game, 642.30 in the clone (the game's is 19.8
+      FURTHER along; position -75.71 vs -77.01), cash game 25 / clone 38 at 1034. sky_510 (Ceramic, rt 825) and sky_520 (796:
+      646.15 vs 629.83) have the same sign. So the clone pushes the Ceramic back ~17-20 more than the game (or the game pushes it
+      less): the 58.0 5xx Windlash push, not the shrapnel (that would not move a Ceramic). Weapon 0 throws 146 vs 151 (#35 game
+      1516 / clone 1084). Next: print the push at 1010-1019 with RRBTD6_GREP, then compare 58.0 Windlash (`WindlashBehavior.Process`
+      @0x181372ee0, ported) with the 5xx model (BTD6_58_IMPACT line 103-108: 5-x-x arrow damage 5 -> 3, Windlash duration 2 -> 3).
+   b. **sky_420_last S2463 (cash 323/319), sky_420_strong S2090 (204/202, pierce at (-78.59,-6.61) game 2 / clone 3):** 4-2-0,
+      cash 2-4 off and a pierce 1 off: the 58.0 chill shrapnel pierce 3 -> 2.5 / max_stacks 15 (IMPACT line 103-104).
+   c. **sky_150 S676:** pierce at (-112.82,-30.9) game 48 vs clone 49 and a Pink 174.37 alive only in the clone (cash 730/725):
+      one pierce hit off at a base-pierce change (4 -> 3, 6 -> 5).
+   d. **sky_chill_pair S2999 (cash 209/207); sky_205_village_r102 S799 (Zomg 5929 vs 5930, 1 hp):** 1-2 off, same group as b.
+   e. **sky_galv_dart / sky_ricochet_dart (P137, 12 position frames, nothing else):** the clone has a `proj` at (-121.05,-22.9)
+      (the dart tower's y) that the game does not. 58.0 `GalvanizedBehavior.OnBloonDamaged` (@0x181326900) returns while
+      `emitCooldown > 0` and sets it to (int)(model+0x4c x 60) on an emission; Process (@0x181326d20) counts it down. The clone
+      has this (game.rs ~7043, `galv_ready` keyed by the bloon id). Suspect the key: a popped galvanized bloon's children get new
+      ids in the clone, so their cooldown starts at 0; in the game `Mutable.CopyMutatorsFrom` (@0x180f545d0) re-adds the mutator to
+      the child (is that a fresh behaviour with emitCooldown 0, or a copy?). First print who emits at rt 130-137 in the clone
+      (parent or child id, the hit's projectile) before touching the key. Not decompiled further.
+   f. **sky_200_mk58 (P197, 234 position frames, nothing else):** the GAME has a `proj` (-68.17, 63.73) the clone lacks; Skywarden
+      2-0-0 with a Monkey Knowledge set, no pop or cash differs. Unread.
+   g. **combo4_dartling_sky S1500 (pierce 2 vs 3 at (-69.52,-12.10), bloon P1394):** chill shrapnel, as b.
+3. **Desperado (4: desperado_004_mk S1162 cash 122/100, _004_mks5 S2109 1334/1323, _104 S2095 954/943, _240 S3592 2841/2796).**
+   The game pays MORE in all four (+22, +11, +11, +45); bloons and positions are equal until the cash line. 004_mk / mks5 / 104
+   all have the 0-0-4 Vagrant zone: this is the P-VAGRANTZONE lead (current-notes.md ~line 138, queued [research] chunk), which
+   was solved from the same mks5 diff (rt 2109 = the clone's throw one frame late). Expect 104 and 004_mk to move with it; 240
+   (Desperado 2-4-0, no Vagrant) is a separate cash-only diff, unread.
+4. **Buccaneer (5):**
+   a. **monkeybuccaneer_050_ab_mk (0-5-0 ZOMG Takedown + Monkey Knowledge), S404 cash game +762 / clone +381 (3197 state frames
+      differ afterwards; bloons, positions, throws equal): the 0-5-0 pays TWICE the plain worth for the hooked MOAB, the 0-4-0
+      (monkeybuccaneer_040_ab_mk, MATCH) once.** Decompile: 58.0 `MoabTakedown.Collide` (@0x180ff61e0, dumped with
+      `tools/il2cpp/decompile.py MoabTakedown::Collide`) no longer has 57.4's block (@0x180cccc50 lines 88-103) `if
+      (model+0x38 /*increaseMoabBloonWorth*/) bloon.AddMutator(model.get_bloonWorthMutator())`, and
+      `MoabTakedownModel.get_bloonWorthMutator` is gone (methods_of.py lists .ctor / Clone / IsEqualAfterReferenceCheck only).
+      BTD6_58_IMPACT: takedown `mult` 2 -> 1 on all 11 models, `increase` false -> true on the six 0-4-x / paragon models, and
+      "Cash-on-pop restructured (GiveCashOnPop added on 5 models)" for Buccaneer: the five models that ALREADY had `increase`
+      (050/051/052/150/250) are exactly the ZOMG-Takedown ones. Reading: in 58.0 the extra is a `GiveCashOnPop` behaviour
+      (PreDegrade @0x181327e50: cash = layerCash x GetIncomeMultiplierForRound(spawn round) x cashMultiplier(+0x3c) + flat(+0x38),
+      AddCash to the tower's account, nothing when both are 0) given to the bloon by the x-5-x hook, cashMultiplier 1.0
+      (762 = 381 + 381); the 0-4-x hooks pay the one plain worth. Not proven: where it is attached (the hook projectile's
+      AddBehaviorToBloon is 58.0 model data this checkout lacks: `local_extracted/game_model/sim_model.bytes` is 2026-10-21,
+      `decoded/` is 57.4) and whether CHIMPS strips it (bucc_050_danger_r102, CHIMPS, DDTs 19.05 each, MATCHES with plain pay).
+      PORT PLAN (P-TAKEDOWN58, RRBTD6_NO_TAKEDOWN58): in game.rs `hooks_step` cash (~23326-23335) replace `cash * h.mult + h.add`
+      / `plain` by: always pay `cash`; if the takedown has a GiveCashOnPop (new `give_cash` {mult, flat} on `data::Takedown`,
+      filled in build_game_data.py ~2506 from the hook projectile's AddBehaviorToBloonModel -> GiveCashOnPopModel once a 58.0
+      model dump exists; until then default mult 1.0 for `increase && hooks > 1`, the ZOMG ones, tagged HYPOTHESIS) pay
+      `cash x income_mult x mult + flat` once more. Verify: monkeybuccaneer_050_ab_mk MATCH, then `compare.sh bucc mk_ab mk_up`
+      and `--root bucc` against RRBTD6_BASELINE (bucc_050 / 052 / 250 and the 040s must not move; bucc_050_danger_r102 = CHIMPS guard).
+   b. **bucc_140 S784 (cash 701/687, game +14) and bucc_240 S1074 (812/823, clone +11):** both with a P a few frames earlier
+      (778 / 1068) and different throw times (bucc_140 weapon 0 #6 game 864 / clone 854, weapon 1 #0 793 / 1281): the 58.0
+      projectile lifespan 0.5 -> 0.35 or the Double Shot cost change around the grape-shot / cannon timing; 1xx and 2xx only (040,
+      050, 220 match). Unread.
+   c. **bucc_paragon_mk / bucc_paragon_pop:** no bloon / position / list frame differs, only the weapon list (the known one-frame
+      plane, current-notes.md ~line 136). Nothing to chase.
+5. **Dart (2: dart_041, dart_140, both S1027 Moab 67 vs 66, 40 position frames from P279 where a projectile is 0.07 off,
+   (-107.28,-29.02) vs (-107.21,-29.08)):** Super Monkey Fan Club (x-4-x) subtower shots; dart_040_mk58 MATCHES, so the Fan Club
+   is right and the diff needs the extra (Long Range Darts / Sharp Shots) on its shots. Same as item 12 above: unread.
+
+Order for the research lane: 4a (a concrete port plan, 1 recording), then 3 (P-VAGRANTZONE: 3 recordings), then 2a (8
+recordings), then 1 (shared with sweep A).

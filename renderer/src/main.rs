@@ -13,6 +13,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod packed;
 mod boss_logic;
 mod links;
 mod trophy_cosmetics;
@@ -365,7 +366,7 @@ fn knowledge_json(root: &std::path::Path, owned: &std::collections::BTreeSet<Str
             let _ = k;
             return Some(j);
         }
-        let j = std::sync::Arc::new(std::fs::read_to_string(simulation_path(root, "game/game_mk.json")).ok()?);
+        let j = std::sync::Arc::new(packed::read_to_string(&simulation_path(root, "game/game_mk.json")).ok()?);
         *c = Some((key, j.clone()));
         return Some(j);
     }
@@ -1195,7 +1196,7 @@ async fn game_main() {
     // Pop flipbook (Assets/Bloons/Graphics/Effects/Pop.prefab).
     let pop_dir = root.join("effects").join("pop");
     mark("pops");
-    let pop_meta: Option<serde_json::Value> = std::fs::read_to_string(pop_dir.join("effect.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let pop_meta: Option<serde_json::Value> = crate::packed::read_to_string(&pop_dir.join("effect.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
     let pop_frames = boot!(5, "Collecting Bananas...", async {
     let mut pop_frames: Vec<(Texture2D, f32, f32)> = Vec::new();
     if let Some(pm) = &pop_meta {
@@ -2061,6 +2062,7 @@ const VINE_END_FRAMES: i32 = 23;
                         apply_window_size(&a);
                     }
                     adv = a;
+                    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
                     save_setting(&root, "advanced", serde_json::to_value(&adv).unwrap_or_default());
                 }
                 Some(frontend::FrontAction::Hotkeys(b)) => {
@@ -2073,7 +2075,6 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 None => {}
             }
-                    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
             draw_cursor(&cursor_up, &cursor_down);
             audio.music(get_time());
             if let Some(path) = &autotest {
@@ -2888,7 +2889,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // (A Paragon's at its display level: ParagonAssetSwapModel.)
                     let name = game.paragon_display(t, &ex.name).unwrap_or_else(|| ex.name.clone());
                     let kind = *extra_kind.entry(name.clone()).or_insert_with(|| {
-                        (root.join("models").join("extra").join(&name).join("meta.json").is_file(), root.join("effects").join(&name).join("effect.json").is_file())
+                        (root.join("models").join("extra").join(&name).join("meta.json").is_file(), crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))
                     });
                     if !extra_models.contains_key(&name) && kind.0 {
                         extra_models.insert(name.clone(), prefetch.load(&root.join("models").join("extra").join(&name)));
@@ -3503,7 +3504,7 @@ const VINE_END_FRAMES: i32 = 23;
                             // (export_animated.py attach.bin), as a tower tier's.
                             let fx = pet_fx_names.entry(def.display.clone()).or_insert_with(|| {
                                 let name = format!("pet_{}", def.display);
-                                (m.has_attach() && root.join("effects").join(&name).join("effect.json").is_file()).then_some(name)
+                                (m.has_attach() && crate::packed::exists(&root.join("effects").join(&name).join("effect.json"))).then_some(name)
                             });
                             if let Some(fx) = fx {
                                 if !pet_fx.contains_key(&t.id) {
@@ -4467,13 +4468,13 @@ const VINE_END_FRAMES: i32 = 23;
                         // (The tower that used it: its leader effect, MonkeyFanClubModel.effectLeaderId.)
                         let leader = game.fan_leaders.contains(&tw.id);
                         if let Some(name) = tw.fan.as_ref().and_then(|(fc, _)| if leader { fc.leader_fx.clone().or(fc.fan_fx.clone()) } else { fc.fan_fx.clone() }) {
-                            if *extra_kind.entry(name.clone()).or_insert_with(|| (false, root.join("effects").join(&name).join("effect.json").is_file())) == (false, true) {
+                            if *extra_kind.entry(name.clone()).or_insert_with(|| (false, crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))) == (false, true) {
                                 want.insert(EXTRA_FX_TAG | (tw.id << 4) | 6, (tw.id, name, tw.pos, 1.0));
                             }
                         }
                         // CreateEffectOnAirUnitModel: kept on the air unit (Heli Downdraft's gust).
                         if let (Some(name), Some(a)) = (tr.air_fx.clone(), tw.air.as_ref()) {
-                            if *extra_kind.entry(name.clone()).or_insert_with(|| (false, root.join("effects").join(&name).join("effect.json").is_file())) == (false, true) {
+                            if *extra_kind.entry(name.clone()).or_insert_with(|| (false, crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))) == (false, true) {
                                 want.insert(EXTRA_FX_TAG | (tw.id << 4) | 7, (tw.id, name, a.pos, 1.0));
                             }
                         }
@@ -4483,7 +4484,7 @@ const VINE_END_FRAMES: i32 = 23;
                         for (ai, ab) in tr.abilities.iter().enumerate() {
                             let Some(base) = ab.toggle_fx.as_ref().and_then(|(_, off)| off.clone()) else { continue };
                             let name = game.paragon_display(tw, &base).unwrap_or(base);
-                            if !extra_kind.entry(name.clone()).or_insert_with(|| (false, root.join("effects").join(&name).join("effect.json").is_file())).1 {
+                            if !extra_kind.entry(name.clone()).or_insert_with(|| (false, crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))).1 {
                                 continue;
                             }
                             want.insert(EXTRA_FX_TAG | (tw.id << 4) | (8 + ai as u64).min(15), (tw.id, name, tw.pos, 1.0));

@@ -41,10 +41,10 @@ const ROW_GAP: f32 = 30.0;
 const ROW_W: f32 = 1900.0;
 /// Title, body, confirm label of each page; the first asks the name, the last has the switches.
 const PAGES: [(&str, &str, &str); 4] = [
-    ("Welcome to RUSTTD6!",
+    ("Welcome to \u{E000}!",
      "Let's get started. What's your name?",
      "Next"),
-    ("What is RUSTTD6?",
+    ("What is \u{E000}?",
      "Bloons TD 6, rebuilt from scratch to go further.",
      "Next"),
     ("What's different",

@@ -460,7 +460,7 @@ impl Browser {
         let mut button=node.find(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn"))?.clone();native_button(&mut button);
         let body=template.find("TrackName")?.clone();let title=node.find(&format!("{BASE}/AvailableTracks/Title"))?.clone();
         for path in ["BlockClicks","JewelBar","Playlist/EditTrack","AvailableTracks/FoundNothingTxt","Playlist/FoundNothingTxt"]{node.set_active(&format!("{BASE}/{path}"),false);}
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"\u{E000} Mods");
         node.set_text(&format!("{BASE}/Playlist/Title"),"DETAILS");
         for (path,text) in [("AvailableTracks/AddAllBtn/AddAllBtn","Open Mods Folder"),("Playlist/RemoveAllBtn/RemoveAllBtn","Reload Mods")]{
             if let Some(b)=node.find_mut(&format!("{BASE}/{path}")){text_all(b,text);native_button(b);b.rt.size.x=600.0;
@@ -537,7 +537,7 @@ impl Browser {
         if hub{self.show_hub(node);}
     }
     fn reopen_page(&mut self,node:&mut Node){
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"\u{E000} Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),true);node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),true);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),true);
         self.catalog=Catalog::scan(&modding::directory(&self.root));self.selected=modding::enabled(&self.root);self.overrides=modding::overrides(&self.root);
@@ -566,7 +566,7 @@ impl Browser {
         // (A room's mods: RustTD6's screen, which shows them read-only to a guest.)
         if self.extra.popup{self.set_view(node,false);}
         self.selected=packages.iter().map(|p|p.id.clone()).collect();self.notice=None;self.icons_dirty=true;self.rebuild(node);
-        node.set_text(&format!("{BASE}/TopInfo/Title"),"RustTD6 Mods");
+        node.set_text(&format!("{BASE}/TopInfo/Title"),"\u{E000} Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),host);
         node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),host);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),false);
@@ -1220,8 +1220,8 @@ impl Browser {
         // (Browsing and adding by code are the local player's: not while viewing a room's mods.)
         node.set_active(&format!("{TOOLS}/Browse"),self.room.is_none());
         let title=match (self.filter,&self.room){
-            (ModFilter::Manager,Some((false,_)))=>"HOST'S BTD6 MODS",(ModFilter::RustTD6,Some((false,_)))=>"HOST'S RUSTTD6 MODS",
-            (ModFilter::Manager,_)=>"YOUR BTD6 MODS",(ModFilter::Browse,_)=>"CONTENT BROWSER",(ModFilter::RustTD6,_)=>"RUSTTD6 MODS"};
+            (ModFilter::Manager,Some((false,_)))=>"HOST'S BTD6 MODS",(ModFilter::RustTD6,Some((false,_)))=>"HOST'S \u{E000} MODS",
+            (ModFilter::Manager,_)=>"YOUR BTD6 MODS",(ModFilter::Browse,_)=>"CONTENT BROWSER",(ModFilter::RustTD6,_)=>"\u{E000} MODS"};
         node.set_text(&format!("{BASE}/AvailableTracks/Title"),title);
     }
     fn search_text(&mut self,node:&mut Node,text:&str,erase:bool,select_all:bool){
@@ -1434,7 +1434,7 @@ impl Browser {
                 let state=if crate::official_mods::running(){"Importing it now; it can be switched on when that's done."}
                     else if !self.root.join("game_model/sim_guids.bytes").is_file(){"It can't be imported: this install's game data is older than BTD6 58.0. Run setup again."}
                     else{"Not imported yet. Press Reload Mods to import it."};
-                children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
+                children.push(self.text("ImportTitle","IN \u{E000}",110.0,true));
                 children.push(self.para("ImportState",state,50.0,0.0));
             }
             if card.error.is_some(){children.push(self.text("ImportTitle",if card.btd6{"WHY IT CAN'T BE APPLIED"}else{"NEEDS ATTENTION"},110.0,true));}
@@ -1896,7 +1896,7 @@ impl Browser {
     /// The online catalogue under the installed RustTD6 mods: its title, its state, and a row per
     /// mod (`Cat{i}`).
     fn catalog_rows(&mut self,list:&mut Vec<Node>){
-        let mut title=self.text("CatalogTitle","GET MORE RUSTTD6 MODS",110.0,true);
+        let mut title=self.text("CatalogTitle","GET MORE \u{E000} MODS",110.0,true);
         title.rt.size.x=ROW_W;title.le_pref.x=ROW_W;
         if let Some(t)=&mut title.txt{t.size=60.0;t.max=60.0;t.min=40.0;t.auto=true;}
         list.push(title);
@@ -2150,7 +2150,7 @@ impl Browser {
             if let Some(day)=m.updated.get(..10).filter(|d|Some(*d)!=m.created.get(..10)){stats.push(format!("Updated {day}."));}
             children.push(self.para("ListedStats",&stats.join(" "),46.0,0.0));
             if added{
-                children.push(self.text("ImportTitle","IN RUSTTD6",110.0,true));
+                children.push(self.text("ImportTitle","IN \u{E000}",110.0,true));
                 let (status,bad)=match cm::import_state(&self.root,&m.id){
                     Import::Imported(_)=>("Added and imported: switch it on in Mod Manager.".to_owned(),false),
                     Import::Skipped(why)=>(format!("Added, but RustTD6 can't apply it yet, so Mod Manager shows it greyed out:\n{}",

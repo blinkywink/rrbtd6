@@ -218,7 +218,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn(("tools/assets/share_model_textures.py", str(ctx.out / "models")), ctx.calls)
         self.assertEqual(ctx.calls[-1], ("tools/assets/compact_json.py", str(ctx.out)))
         # dedupe last; the compressed GPU textures are made from the finished models, before it.
-        self.assertEqual(driver.STEPS[-3:], [driver.finish, driver.gpu_assets, driver.dedupe])
+        self.assertEqual(driver.STEPS[-4:], [driver.finish, driver.gpu_assets, driver.dedupe, driver.pack_storage])
         # Models for unbuilt mechanics are exported before finish packs every model's animations.
         self.assertLess(driver.STEPS.index(driver.pending_models), driver.STEPS.index(driver.finish))
         ctx.calls.clear()

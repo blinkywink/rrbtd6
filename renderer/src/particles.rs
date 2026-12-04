@@ -803,14 +803,14 @@ impl EffectDef {
     }
 
     fn load_inner(dir:&Path,share_textures:bool)->Option<EffectDef>{
-        let j: EffectJson = serde_json::from_str(&std::fs::read_to_string(dir.join("effect.json")).ok()?).ok()?;
+        let j: EffectJson = serde_json::from_str(&crate::packed::read_to_string(&dir.join("effect.json")).ok()?).ok()?;
         Self::from_json(dir,j,share_textures,HashMap::new())
     }
 
     pub async fn load_cooperative(dir:PathBuf)->Option<EffectDef>{
         let worker_dir=dir.clone();
         let (j,names,images)=crate::load_work::spawn(move||{
-            let j:EffectJson=serde_json::from_slice(&std::fs::read(worker_dir.join("effect.json")).ok()?).ok()?;
+            let j:EffectJson=serde_json::from_slice(&crate::packed::read(&worker_dir.join("effect.json")).ok()?).ok()?;
             let mut names:Vec<_>=j.nodes.iter().filter_map(|n|n.renderer.as_ref()).filter_map(|r|r.texture.clone()).collect();
             names.sort();names.dedup();
             // (One with the game's compressed data (.bct) uploads that: not decoded here.)

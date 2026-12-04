@@ -42,7 +42,7 @@ fn decode_skin(dir:&Path,expected:u64)->io::Result<Vec<u8>> {
         Ok(out)
     };
     let (lo,hi)=(bound("min")?,bound("max")?);
-    let data=std::fs::read(dir.join("skin.bin"))?;
+    let data=crate::packed::read(&dir.join("skin.bin"))?;
     if data.len()<32 || &data[..8]!=b"RRSKIN01"{return Err(invalid());}
     let u32_at=|o:usize|u32::from_le_bytes(data[o..o+4].try_into().unwrap()) as usize;
     let (nv,slots,frames,k)=(u32_at(8),u32_at(12),u32_at(16),u32_at(20));

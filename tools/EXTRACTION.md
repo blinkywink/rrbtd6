@@ -446,3 +446,13 @@ game. build_local_assets.sh and export_frontend.sh call extract_all.py, so setup
 Bloon sprites (2026-11-01, misc_art and game_data v2): all 180 renderers are DrawMode Simple, which
 draws the sprite's rect and ignores SpriteRenderer.m_Size, so sizes now come from the tight art's
 pixels / pixels per unit, with its offset from the pivot as "trim". Images stay tight for the atlas.
+
+## Packed storage (pack_storage, last step)
+
+`tools/assets/pack_storage.py` stores `*.bct` textures, `effect.json`, `motion.json` and the models' `skin/verts/idx/outline/colors/normals.bin` as zstd
+files (`X.zst`, level 19, content checksum, verified by hash before the original is removed; hard
+links kept). The renderer reads `X.zst` when `X` is missing (`renderer/src/packed.rs`), so paths and
+decoded bytes are unchanged. The marker `.packed_storage` makes `extract_all.py` unpack
+(`--unpack`) before any exporter step runs again. Measured on `effects/`: 1.96 GB -> 0.36 GB.
+Texture PNGs, `attach.bin` (bosses already keep it as `.zst`), game.json (co-op hashes its bytes)
+and the `.bin` animations (their own packers above) are not packed.

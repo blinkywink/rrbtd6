@@ -175,13 +175,28 @@ impl SdfFont {
 
     /// Width of one line in font units (multiply by size / point).
     pub fn line_width(&self, text: &str, spacing: f32) -> f32 {
-        text.chars().filter_map(|c| self.glyphs.get(&c)).map(|g| g.advance + spacing).sum()
+        text.chars().map(|c| if c == WORDMARK_CHAR { self.wordmark_size().x + spacing } else { self.glyphs.get(&c).map_or(0.0, |g| g.advance + spacing) }).sum()
+    }
+
+    /// The inline wordmark's size in font units: as tall as the capital letters (plus the lettering's outline).
+    fn wordmark_size(&self) -> Vec2 {
+        let cap = self.glyphs.get(&'H').map_or(self.point * 0.7, |g| g.bearing.y);
+        let h = cap * 1.18;
+        vec2(h * WORDMARK_ASPECT, h)
     }
 }
+
+/// A title string holding this character shows the RustTD6 wordmark (assets/brand) in its place, as
+/// tall as the font's capitals: "Welcome to <U+E000>!" (write it as a {E000} escape). Text elsewhere never contains it.
+const WORDMARK_CHAR: char = '\u{E000}';
+/// width / height of assets/brand/rusttd6-wordmark-640.png (640 x 131).
+const WORDMARK_ASPECT: f32 = 640.0 / 131.0;
+const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-640.png");
 
 pub struct Fonts {
     pub fonts: HashMap<String, SdfFont>,
     mat: Material,
+    wordmark: Texture2D,
 }
 
 /// Text layout request in screen pixels (y down).
@@ -225,7 +240,9 @@ impl Fonts {
             },
         )
         .expect("tmp sdf shader");
-        Self { fonts, mat }
+        let wordmark = Texture2D::from_image(&Image::from_file_with_format(WORDMARK_PNG, Some(ImageFormat::Png)).expect("wordmark png"));
+        wordmark.set_filter(FilterMode::Linear);
+        Self { fonts, mat, wordmark }
     }
 
     pub fn get(&self, name: &str) -> Option<&SdfFont> {
@@ -330,6 +347,16 @@ impl Fonts {
             };
             let baseline = top + (f.ascent + i as f32 * f.line_height) * k;
             for c in line.chars() {
+                if c == WORDMARK_CHAR {
+                    // The wordmark inline: capital height, centred on the capitals, in its own colours.
+                    let size = f.wordmark_size() * k;
+                    let cap = f.glyphs.get(&'H').map_or(f.point * 0.7, |g| g.bearing.y) * k;
+                    gl_use_default_material();
+                    draw_texture_ex(&self.wordmark, pen, baseline - cap / 2.0 - size.y / 2.0, Color::new(1.0, 1.0, 1.0, b.color.a), DrawTextureParams { dest_size: Some(size), ..Default::default() });
+                    gl_use_material(&self.mat);
+                    pen += size.x + b.spacing * k;
+                    continue;
+                }
                 let Some(g) = f.glyphs.get(&c) else { continue };
                 if g.src.w > 1.0 {
                     let src = Rect::new(g.src.x - p, g.src.y - p, g.src.w + 2.0 * p, g.src.h + 2.0 * p);

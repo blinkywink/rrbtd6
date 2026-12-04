@@ -653,8 +653,8 @@ impl AnimModel {
     pub fn stage(dir: &Path) -> Option<Staged> {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).ok()?).ok()?;
         let anims = meta["anims"].as_array()?;
-        let vb = std::fs::read(dir.join("verts.bin")).ok()?;
-        let ib = std::fs::read(dir.join("idx.bin")).ok()?;
+        let vb = crate::packed::read(&dir.join("verts.bin")).ok()?;
+        let ib = crate::packed::read(&dir.join("idx.bin")).ok()?;
         // anim_q.bin (tools/assets/compact_anims.py): per vertex per frame 3 x u16 position in the
         // meta "quant" box, 3 x i8 normal, 1 pad; else the original f32 anim.bin.
         let quant = meta.get("quant").and_then(|q| {
@@ -670,7 +670,7 @@ impl AnimModel {
         })?;
         let expected = frame_count.checked_mul(meta["vertex_count"].as_u64()?)?.checked_mul(stride)?;
         let ab = crate::animation_storage::read(dir, if quant.is_some() { "anim_q.bin" } else { "anim.bin" }, expected).ok()?;
-        let ob = std::fs::read(dir.join("outline.bin")).unwrap_or_default();
+        let ob = crate::packed::read(&dir.join("outline.bin")).unwrap_or_default();
         let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
         let nverts = meta["vertex_count"].as_u64()? as usize;
         let mut parts = Vec::new();

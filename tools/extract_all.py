@@ -941,6 +941,29 @@ def dedupe(c):
     c.py("tools/assets/link_duplicates.py", c.out)
 
 
+def has_packed(c):
+    """Any file pack_storage left as X.zst (the marker isn't copied into an update's staged tree)."""
+    import importlib.util
+    if not (c.root / "tools/assets/pack_storage.py").is_file():
+        return False
+    spec = importlib.util.spec_from_file_location("pack_storage", c.root / "tools/assets/pack_storage.py")
+    ps = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ps)
+    if (c.out / ps.MARKER).exists():
+        return True
+    for dp, _dn, fn in os.walk(c.out):
+        for f in fn:
+            if f.endswith(".zst") and ps.wanted((Path(dp) / f).relative_to(c.out).as_posix()[:-4]):
+                return True
+    return False
+
+
+def pack_storage(c):
+    """Textures (.bct), effect.json and motion.json as verified zstd files (X.zst; the renderer reads
+    them in place of X). Last: later runs unpack first (main()), since exporters read the originals."""
+    c.py("tools/assets/pack_storage.py", c.out)
+
+
 def prune_achievements(c):
     c.py("tools/assets/prune_achievements.py", c.out)
 
@@ -949,7 +972,7 @@ def prune_achievements(c):
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
 STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, finish, gpu_assets, dedupe]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, finish, gpu_assets, dedupe, pack_storage]
 
 
 def install_hook(root):
@@ -984,7 +1007,7 @@ def load_state(path, fp):
 # Raise a step's number when its output must be regenerated for existing installs (a fixed or
 # extended exporter). Other tools changes do not make players re-extract.
 # Steps over every earlier step's output, run again after any earlier step does (main()).
-POST_STEPS = ("builtin_ui_sprites", "finish", "gpu_assets")
+POST_STEPS = ("builtin_ui_sprites", "finish", "gpu_assets", "pack_storage")
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # Files a step writes that later steps read (checked before a step is skipped).
 STEP_OUTPUTS = {
@@ -1024,7 +1047,7 @@ EXPECTED = {
 def check_outputs(c, name):
     """Warn (the log and the console) about an expected export that came out empty."""
     for pattern, what in EXPECTED.get(name, []):
-        if not any(Path(p).is_file() and Path(p).stat().st_size for p in glob.iglob(str(c.out / pattern))):
+        if not any(Path(p).is_file() and Path(p).stat().st_size for p in [*glob.iglob(str(c.out / pattern)), *glob.iglob(str(c.out / pattern) + ".zst")]):
             print(f"WARNING {name}: no {what} ({pattern}); an exporter may be looking in the wrong bundle", flush=True)
 
 
@@ -1032,7 +1055,8 @@ def output_missing(c, path):
     """A step output later steps need is absent, or (a display plan that must plan something) empty."""
     file = c.out / path
     if not file.is_file():
-        return True
+        # packed by pack_storage (X.zst stands in for X)
+        return not file.with_name(file.name + ".zst").is_file()
     if path in PLANNED_OUTPUTS:
         try:
             return not json.loads(file.read_text(encoding="utf-8")).get("projectiles")
@@ -1088,6 +1112,7 @@ STEP_VERSIONS["game_data"] = 23  # 23: an untagged CollideExtraPierceReduction c
 # audio 4: also the asset library's clips.
 STEP_VERSIONS["audio"] = 7  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/music.json (title theme, bosses' music); 7: all the UI scenes' clips, audio/clip_index.json, ui/runtime/ui_sounds.json (click sounds)
 STEP_VERSIONS["dedupe"] = 1
+STEP_VERSIONS["pack_storage"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
 STEP_VERSIONS["bloon_models"] = 9  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
@@ -1277,6 +1302,13 @@ def main():
                 print(f"== {name}: already prepared", flush=True)
                 c.progress.complete(name, skipped=True)
                 continue
+            if name != "pack_storage" and has_packed(c):
+                # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
+                # last step packs them again). Hard links are made again by dedupe.
+                c.py("tools/assets/pack_storage.py", "--unpack", c.out)
+                state["done"].pop("pack_storage", None)
+                state["done"].pop("dedupe", None)
+                atomic_write(state_file, json.dumps(state))
             if name == "tower_models" and not args.only and state["done"].get(name, 2) < 2:
                 drop_vertex_frame_models(c)
             if name == "tower_models" and not args.only and state["done"].get(name, 3) < 3:
@@ -1287,7 +1319,7 @@ def main():
                 drop_skinned_projectiles(c)
             if name == "particles" and not args.only and state["done"].get(name, 5) < 5:
                 drop_textureless_effects(c)
-            if name not in POST_STEPS and name != "dedupe" and not args.only:
+            if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not args.only:
                 # The steps that process every earlier step's output (builtin_ui_sprites: every
                 # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
                 # gpu_assets: compressed textures; dedupe, below) run again after any earlier

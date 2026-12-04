@@ -11,6 +11,7 @@ local. With --out: that file (relative to <root>) instead, and no key file.
 """
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -24,6 +25,18 @@ def main():
     names = sorted(set(json.load(open(items, encoding="utf-8"))))
     out = os.path.join(root, "decoded_mk_engine")
     py = sys.executable
+    pack = os.path.join(HERE, "pack_storage.py")
+    # decoded/ is stored zstd-packed (pack_storage.py): expand it for the build, pack it again after.
+    subprocess.run([py, "-I", pack, "--unpack", root, "--sub", "decoded"], check=True, stdout=subprocess.DEVNULL)
+    try:
+        build(root, items, dest, names, out, py)
+    finally:
+        # decoded_mk_engine is rebuilt from decoded on every run: nothing reads it afterwards.
+        shutil.rmtree(out, ignore_errors=True)
+        subprocess.run([py, "-I", pack, root, "--sub", "decoded", "--sub", "game"], stdout=subprocess.DEVNULL)
+
+
+def build(root, items, dest, names, out, py):
     subprocess.run([py, "-I", os.path.join(HERE, "mk_mutate.py"), root, out, "--active", items], check=True,
                    stdout=subprocess.DEVNULL)
     tail = open(os.path.join(root, "game_model", "sim_model.bytes"), "rb").read()[-4:]

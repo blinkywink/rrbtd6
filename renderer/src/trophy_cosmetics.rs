@@ -90,7 +90,7 @@ pub fn global_pop_fx(root: &Path) -> Option<String> {
         return fx.clone();
     }
     let (changes, names) = enabled_changes(root);
-    let fx = global_pop(&changes, &names, |n| root.join("effects").join(n).join("effect.json").is_file());
+    let fx = global_pop(&changes, &names, |n| crate::packed::exists(&root.join("effects").join(n).join("effect.json")));
     *cache = Some((enabled, fx.clone()));
     fx
 }
@@ -263,7 +263,7 @@ pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
     let parsed = cached_changes(root);
     let index: HashMap<String, Value> = std::fs::read_to_string(root.join("models/projectiles/index.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let effect = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
     let sprite = |n: &str| root.join("sprites/TrophyPowers").join(format!("{n}.png")).is_file();
     let skins = std::sync::Arc::new(power_skins_of(&parsed.0, &parsed.1, |g| index.contains_key(g), effect, sprite));
     *cache = Some((enabled, skins.clone()));
@@ -386,7 +386,7 @@ fn set_flag(name: &str) -> u32 {
 /// towers show their default skin, whose id is the tower's.
 pub fn tower_effect_swaps(root: &Path, id: &str, set: u32) -> HashMap<String, String> {
     let parsed = cached_changes(root);
-    let exported = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    let exported = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
     effect_swaps(&parsed.0, &parsed.1, id, set, exported)
 }
 
@@ -448,7 +448,7 @@ impl ProjectileSkins {
 /// 70 MB game.json isn't touched then).
 pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
     let parsed = cached_changes(root);
-    let effect = |n: &str| root.join("effects").join(n).join("effect.json").is_file();
+    let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
     let mut per_tower: Vec<(String, HashMap<String, String>)> = Vec::new();
     for c in parsed.0.iter().filter(|c| c["type"] == "TowerAssetChange" && c["change"]["exclusivity"].as_u64() == Some(1)) {
         let Some(id) = c["change"]["towerId"].as_str().filter(|t| !t.is_empty()) else { continue };

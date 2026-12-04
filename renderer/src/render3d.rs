@@ -438,8 +438,8 @@ impl Model {
         let worker_dir=dir.to_owned();
         let (meta,vb,ib,cb,nb)=crate::load_work::spawn(move||{
             let meta:serde_json::Value=serde_json::from_str(&std::fs::read_to_string(worker_dir.join("meta.json")).ok()?).ok()?;
-            Some((meta,std::fs::read(worker_dir.join("verts.bin")).ok()?,std::fs::read(worker_dir.join("idx.bin")).ok()?,std::fs::read(worker_dir.join("colors.bin")).unwrap_or_default(),
-                  std::fs::read(worker_dir.join("normals.bin")).unwrap_or_default()))
+            Some((meta,crate::packed::read(&worker_dir.join("verts.bin")).ok()?,crate::packed::read(&worker_dir.join("idx.bin")).ok()?,crate::packed::read(&worker_dir.join("colors.bin")).unwrap_or_default(),
+                  crate::packed::read(&worker_dir.join("normals.bin")).unwrap_or_default()))
         }).await?;
         let mut budget=crate::load_work::Budget::new();
         let f = |o: usize| f32::from_le_bytes(vb[o..o + 4].try_into().unwrap());
@@ -1418,14 +1418,14 @@ pub fn bct_path(png: &std::path::Path) -> Option<std::path::PathBuf> {
         return None;
     }
     let p = png.with_extension("bct");
-    p.exists().then_some(p)
+    crate::packed::exists(&p).then_some(p)
 }
 
 /// The size a texture's usable `.bct` holds.
 pub fn bct_size(png: &std::path::Path) -> Option<(u32, u32)> {
     use std::io::Read;
-    let mut head = [0u8; 20];
-    std::fs::File::open(bct_path(png)?).ok()?.read_exact(&mut head).ok()?;
+    let head = crate::packed::read_head(&bct_path(png)?, 20).ok()?;
+    if head.len() < 20 { return None; }
     (&head[0..4] == b"RBCT").then(|| (u32::from_le_bytes(head[12..16].try_into().unwrap()), u32::from_le_bytes(head[16..20].try_into().unwrap())))
 }
 
@@ -1434,7 +1434,7 @@ pub fn bct_size(png: &std::path::Path) -> Option<(u32, u32)> {
 /// levels (export_compressed.py --mips: the PNG's 2x2 means DXT encoded, as glGenerateMipmap
 /// makes them for a PNG; level 0 stays the game's blocks), else level 0 alone.
 pub fn upload_bct(png: &std::path::Path, mip: bool) -> Option<Texture2D> {
-    let bytes = std::fs::read(bct_path(png)?).ok()?;
+    let bytes = crate::packed::read(&bct_path(png)?).ok()?;
     let u = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     if bytes.get(0..4)? != b"RBCT" || u(4)? != 1 {
         return None;

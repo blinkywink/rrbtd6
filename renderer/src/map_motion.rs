@@ -24,7 +24,7 @@ pub struct MapMotion { clips: Vec<Clip> }
 
 impl MapMotion {
     pub fn load(dir: &Path, model: &Model) -> Option<Self> {
-        let entries: Vec<SkinData> = serde_json::from_str(&std::fs::read_to_string(dir.join("motion.json")).ok()?).ok()?;
+        let entries: Vec<SkinData> = serde_json::from_str(&crate::packed::read_to_string(&dir.join("motion.json")).ok()?).ok()?;
         let mut skinned = std::collections::HashSet::new();
         let mut clips = Vec::new();
         for data in entries {
