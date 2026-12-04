@@ -6,6 +6,7 @@ use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 pub mod content;
 
 pub const API_VERSION:u32=1;
+const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 
@@ -224,7 +225,8 @@ impl Manifest {
                 }
             }
         }
-        if m.content.len()>256{return Err("A mod may contain at most 256 content edits".into());}
+        // The 4 MiB manifest cap already bounds this; converted BTD6 mods hold thousands of edits (SVM: 11,462).
+        if m.content.len()>MAX_CONTENT_EDITS{return Err(format!("A mod may contain at most {MAX_CONTENT_EDITS} content edits"));}
         if let Some(k)=m.utility.keys().find(|k|!UTILITY_SWITCHES.iter().any(|(s,_,_)|s==k)){
             return Err(format!("Unknown utility switch {k}"));
         }

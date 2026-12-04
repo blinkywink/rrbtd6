@@ -68,6 +68,12 @@ pub(super) fn apply_mode(mode: &mut crate::data::Mode, c: &Challenge) -> Option<
     if c.disable_selling {
         mode.no_sell = true;
     }
+    // roundSets: PreApplyDC (@0x1810a1250, inside the startRules branch) adds one
+    // RoundSetModModel per name to the challenge's mods; each sets the round set, so the last
+    // one stands (HYPOTHESIS: GameModel.SetRoundSet itself isn't decompiled).
+    if let Some(n) = c.round_sets.last() {
+        mode.round_set = Some(n.clone());
+    }
     max
 }
 
@@ -249,6 +255,23 @@ mod tests {
         assert_eq!(g.cash, 1234.0);
         assert!(g.rounds.iter().flatten().all(|grp| !["Red", "Blue", "Green", "Yellow", "Pink", "Black", "White", "Purple", "Zebra", "Lead", "Rainbow", "Ceramic"]
             .iter().any(|k| grp.bloon.contains(k)) || grp.bloon.contains("Camo")), "every coloured bloon camo");
+    }
+
+    #[test]
+    fn challenge_round_sets_pick_the_round_set() {
+        let mut d = data();
+        let alt: Vec<Vec<crate::data::Group>> = d.rounds.iter().take(3).cloned().collect();
+        assert!(!alt.is_empty());
+        d.round_sets.insert("TestSet".into(), alt.clone());
+        d.challenge = Some(Challenge { round_sets: vec!["Missing".into(), "TestSet".into()], ..Default::default() });
+        let g = Game::new(d);
+        assert_eq!(g.rounds.len(), alt.len(), "the challenge's last round set replaces the mode's rounds");
+        let mut d = data();
+        let n = d.rounds.len();
+        d.round_sets.insert("TestSet".into(), alt);
+        d.challenge = Some(Challenge::default());
+        assert_eq!(Game::new(d).rounds.len(), n, "no round sets: the mode's own");
+        assert!(!Challenge { round_sets: vec!["a b".into()], ..Default::default() }.valid());
     }
 
     #[test]

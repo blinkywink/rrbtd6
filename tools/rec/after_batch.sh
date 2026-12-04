@@ -15,9 +15,9 @@ while [ $idle -lt 6 ]; do
 done
 {
   echo "== batches finished $(date +%H:%M): $(grep -c 'done: ok' "$TEMP/rerec58.log") re-records ok, $(grep -c 'done: ok' "$TEMP/new58.log") new ok"
-  "$PY" -I tools/rec/rec_diff.py --sort $R/pending $R | tail -5
-  RRBTD6_GAME_JSON=C:/Users/Admin/Desktop/rrbtd6_58/local_extracted/game/game.json "$PY" -I tools/rec/gen_state_scenarios.py --write | tail -2
-  names=$(cat tools/update/missing_states.txt)
+  [ -n "$RESUME" ] || "$PY" -I tools/rec/rec_diff.py --sort $R/pending $R | tail -5
+  [ -n "$RESUME" ] || RRBTD6_GAME_JSON=C:/Users/Admin/Desktop/rrbtd6_58/local_extracted/game/game.json "$PY" -I tools/rec/gen_state_scenarios.py --write | tail -2
+  names=$(sed "s/[^a-z0-9_]//g" tools/update/missing_states.txt)
   echo "== recording $(echo "$names" | wc -l) state scenarios $(date +%H:%M)"
   # In chunks of 50 (~2300 names overflow the Windows command line, and the disk: C: has ~35 GB
   # free, long recordings run to GBs). After each chunk the new recordings go to the Mac

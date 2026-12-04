@@ -62,7 +62,8 @@ EXACT_OPS = {"Set", "Inc", "Mul"}
 # TryApplyOpWithTracking applies none ("This build applies no transform op").
 NOOP_OPS = {"Transform", "Retype", "Logic", "Unknown"}
 # Roots a RustTD6 content `set` may address (renderer/src/mod_content.rs, Edit::Set validate).
-SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "freeplay"}
+SET_ROOTS = {"towers", "tower_tiers", "bloons", "modes", "start", "rounds", "round_sets", "freeplay",
+             "heroes", "power_towers", "power_projectiles"}
 MAX_MANIFEST = 4 * 1024 * 1024  # renderer/src/modding.rs MAX_MANIFEST
 MARKER = ".btd6_official.json"
 COMBINED_ID = "mod-manager"  # mods/btd6-mod-manager: the Mod Manager's enabled mods together
@@ -142,11 +143,33 @@ def operations(pkg):
 
 
 def check(pkg):
+    """Reasons this package can't be applied exactly (empty: it can). An operation on a bundle's
+    root model itself (a singleton selector, e.g. a TowerFamilyModel; only a RoundSetModel root is
+    resolved, see _apply_ops) is one reason per model type instead of one per operation."""
+    single_ids, types, raw = {}, set(), _check_ops(pkg)
+    for bundle, ps, op in operations(pkg):
+        sel = ps.get("selector") or {}
+        if family_singleton_set(bundle, ps, op):
+            continue
+        if isinstance(op, dict) and sel.get("isSingleton") is True and not sel.get("guid") and ps.get("type") != "RoundSetModel":
+            w = f"operation {op.get('id') or op.get('path')}: its target has no guid"
+            if w in raw:
+                single_ids[w] = True
+                types.add(ps.get("type") or "root")
+    why = [w for w in raw if w not in single_ids]
+    why += [f"operations on the {t} itself (a singleton, not a node with a guid) aren't supported yet" for t in types]
+    return sorted(set(why))
+
+
+def _check_ops(pkg):
     """Reasons this package can't be applied exactly (empty: it can)."""
+    # (a singleton selector names the root model itself: see no_guid_reason)
     why = rule_reasons(pkg)
-    for _, ps, op in operations(pkg):
+    for bundle, ps, op in operations(pkg):
         if not isinstance(op, dict):
             continue  # ApplySetGeneric skips a null operation
+        if family_singleton_set(bundle, ps, op):
+            continue  # the family's own displayName: kept for the shop entry (_apply_ops)
         kind = op_name(op.get("op", "Set"))
         sel = ps.get("selector") or {}
         path = op.get("path")
@@ -270,6 +293,13 @@ class Model:
         # their records (compile leaves them out: build_game_data reads the asset JSON); group id ->
         # (the asset's group, its (bloon, start, end, count) as built).
         self.round_roots, self.round_ids, self.round_groups = {}, set(), {}
+        # A RoundSetModel bundle with a sourceId (PatchResolveUtil.ResolveRoot clones the source set under
+        # rootId): rootId -> source set name; the clone's records are made by clone_round_set.
+        self.round_clones = {}
+        # TowerFamilyModel packages: rootId -> {path: value} of the Set ops on the family model itself
+        # (displayName), recorded by apply (clone_family makes the tower copies).
+        self.family_ops = {}
+        self.family_bases = {}  # rootId -> (the copy's base tower id, the source family id)
 
     def _id(self):
         if self._next is None:
@@ -637,6 +667,45 @@ def root_key(bundle):
     return t
 
 
+def counted(text):
+    """Identity.Counted @0x1805622f0: the UTF-8 byte length, ':', the text."""
+    return f"{len(text.encode('utf-8'))}:{text}"
+
+
+def derive_mask(key):
+    """ModGuidScope.get_DeriveMask for a mod-root scope (a TowerFamilyModel root: IsModRoot) as the
+    guid text of ModelGuid.ModFromDigest(SHA256("derive|" + Counted(RootKey))): lo = digest bytes 0..7
+    as a big-endian uint64 (FUN_181390a70 byte-swaps) | 1<<63, hi = bytes 8..15 big-endian. The mask
+    depends on the root key only ("TowerFamilyModel/<familyId>"), not on the package. Text form as
+    guid_strings: lo then hi as 16 hex digits each."""
+    d = hashlib.sha256(("derive|" + counted(key)).encode("utf-8")).digest()
+    lo = int.from_bytes(d[:8], "big") | (1 << 63)
+    hi = int.from_bytes(d[8:16], "big")
+    return f"{lo:016x}{hi:016x}"
+
+
+def mask_guid(text, mask):
+    """ModelGuid.MaskedWith / the Derive lambda: a shipped (non-zero, mod bit clear) guid XOR the
+    mask; zero and mod guids stay. XOR is its own inverse (patch targets map back the same way)."""
+    lo, hi = int(text[:16], 16), int(text[16:], 16)
+    if (lo == 0 and hi == 0) or lo >> 63:
+        return text
+    return f"{lo ^ int(mask[:16], 16):016x}{hi ^ int(mask[16:], 16):016x}"
+
+
+def scoped_name(a, b):
+    """TowerFamilyModel.ScopedName: a + '_' + b; an empty side gives the other."""
+    return a + "_" + b if a and b else (a or b or "")
+
+
+def family_rename_map(family_id, base_id, tower_ids, upgrade_ids):
+    """TowerFamilyModel.Rescope: old id -> familyId_old for the base id, each tower and each upgrade
+    (empty familyId: no renames). Upgrade LocsKeys keep their original text."""
+    if not family_id:
+        return {}
+    return {i: family_id + "_" + i for i in [base_id, *tower_ids, *upgrade_ids] if i}
+
+
 def scoped_op(pkg, bundle, op):
     """ScopedOpId (PackageId, RootKey, OpId): what a patch conflict skips."""
     return package_id(pkg), root_key(bundle), op.get("id")
@@ -735,11 +804,19 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         node = model.by_guid.get(text)
         if node is None:  # a node an earlier Add of this package recorded with that guid text
             node = model.mod_nodes.get((package_id(pkg), text))
+        clone = clone_root_node(model, bundle, text)
+        if clone is not None:  # a cloned round set's one target: the clone, not the shipped source
+            node = clone
         sel = ps.get("selector") or {}
         if (node is None and not text and sel.get("isSingleton") is True and ps.get("type") == "RoundSetModel"
                 and str(bundle.get("rootType") or "").lower() == "roundsetmodel"):
             node = model.round_roots.get(bundle.get("rootId"))  # the root itself (ResolveRoot)
         where = f"{op.get('path')} on {ps.get('type') or 'node'} {(ps.get('selector') or {}).get('guid')}"
+        if (node is None and not text and sel.get("isSingleton") is True and ps.get("type") == "TowerFamilyModel"
+                and is_family_bundle(bundle) and kind == "Set"):
+            # the family model itself (its displayName): kept for the shop entry, not a node of the decoded model
+            model.family_ops.setdefault(bundle.get("rootId"), {})[op["path"]] = op.get("value")
+            continue
         if kind == "Remove":
             # ApplyInOrder hands its Removes back (RemovesIn); they run after every package
             # (ApplyDeferredRemoves). An op whose trail doesn't end in a list element fails.
@@ -1298,9 +1375,10 @@ NODE_NEEDS = [
 ]
 _EXPORTED = None
 # Types build_game_data.py reads through a field without naming them: every WeaponModel of an
-# attack's `weapons`, the plain SingleEmissionModel (emission_kind's default), and the targeting
-# loop's "Target" + First / Last / Close / Strong prefixes.
-READ_THROUGH_FIELDS = {"WeaponModel", "SingleEmissionModel"}
+# attack's `weapons`, the plain SingleEmissionModel (emission_kind's default), a bloon's
+# `damageDisplayStates` (DamageStateModel -> damage_models), and the targeting loop's
+# "Target" + First / Last / Close / Strong prefixes.
+READ_THROUGH_FIELDS = {"WeaponModel", "SingleEmissionModel", "DamageStateModel"}
 READ_PREFIXES = ("TargetFirst", "TargetLast", "TargetClose", "TargetStrong")
 
 
@@ -1367,7 +1445,10 @@ def apply_removes(deferred, model, engine, undo):
         return ["Remove operations need the model's types"]
 
     def locate(item):
-        _, _, ps, op = item
+        _, bundle, ps, op = item
+        text = str((ps.get("selector") or {}).get("guid") or "").lower()
+        if clone_root_node(model, bundle, text) is not None:
+            return engine.locate_element(model.objs[clone_root_node(model, bundle, text)], op, _where(ps, op))
         node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
         if node is None:
             return "no shipped node has that guid"
@@ -3456,7 +3537,7 @@ class RuleEngine:
             if self._is(r, BUFF_INDICATOR):
                 raise Unsupported(f"{where}: removes a BuffIndicatorModel (the game also re-syncs the owner's "
                                   "childDependants, ModelGraph.SyncChildDependants: not ported)")
-            if not reads_type(r["type"], self.exported):
+            if r["type"] not in ROUND_TYPES and not reads_type(r["type"], self.exported):
                 raise Unsupported(f"{where}: removes a {r['type']}, which RustTD6's game data doesn't read "
                                   "(build_game_data.py doesn't export it yet)")
         why = self.blocker(owner, field, removed, kept)
@@ -3650,7 +3731,7 @@ def rule_reasons(pkg):
         if not live:
             continue
         root = bundle.get("rootType") or "GameModel"
-        if root != "GameModel":
+        if root != "GameModel" and not is_family_bundle(bundle):
             why.append(f"modifier rules on a {root} ({name}) aren't supported yet")
             continue
         for r in live:
@@ -3900,7 +3981,8 @@ def patch_skips(pkgs, model, engine, setters):
             for ps in bundle.get("targets") or []:
                 if not isinstance(ps, dict):
                     continue
-                node = model.by_guid.get(str((ps.get("selector") or {}).get("guid") or "").lower())
+                text = str((ps.get("selector") or {}).get("guid") or "").lower()
+                node = clone_root_node(model, bundle, text) or model.by_guid.get(text)
                 if node is None:
                     continue
                 for op in ps.get("operations") or []:
@@ -3919,6 +4001,203 @@ def patch_skips(pkgs, model, engine, setters):
     return out
 
 
+# ---- TowerFamilyModel packages (new towers) ------------------------------------------------------
+#
+# A bundle rooted on a TowerFamilyModel (research/mods-import.md, "TowerFamily clone rules" and "seventh
+# run"): the game copies the base family `sourceId` under the mod's `rootId` (TowerFamilySources.Build:
+# TowerFamilyModel.Rescope renames the base id, each tower and each upgrade to rootId + "_" + id, and
+# every base model guid / link is XOR-ed with the root's mask). The bundle's patches and rules name the
+# BASE guids and the renamed ids and only touch that copy. Here: the copy is made in the decoded model
+# (clone_family), the rules / patch targets resolve their guids inside it while the package part runs
+# (enter_scope: the base guids point at the copy and the originals answer to none), and it stays in the
+# GameModel's towers / upgrades lists under its masked guids so build_game_data sees a tower
+# "<rootId>_<sourceId>" with its tiers.
+
+def is_family_bundle(b):
+    return isinstance(b, dict) and str(b.get("rootType") or "").lower() == "towerfamilymodel"
+
+
+def family_singleton_set(bundle, ps, op):
+    """A Set on the family model itself (a TowerFamilyModel bundle's singleton target, no guid)."""
+    sel = (ps or {}).get("selector") or {}
+    return (isinstance(op, dict) and is_family_bundle(bundle) and (ps or {}).get("type") == "TowerFamilyModel"
+            and sel.get("isSingleton") is True and not sel.get("guid") and op_name(op.get("op", "Set")) == "Set"
+            and isinstance(op.get("path"), str) and bool(op["path"]))
+
+
+def family_roots(pkg):
+    """rootId -> sourceId ('' when no patch bundle names the source family), in bundle order, for the
+    package's TowerFamilyModel bundles."""
+    out = {}
+    for key in ("patches", "modifiers"):
+        for b in pkg.get(key) or []:
+            if is_family_bundle(b) and isinstance(b.get("rootId"), str) and b["rootId"]:
+                src = b.get("sourceId") if isinstance(b.get("sourceId"), str) else ""
+                if not out.get(b["rootId"]):
+                    out[b["rootId"]] = src
+    return out
+
+
+def family_part(pkg, root_id):
+    """The package with every bundle blanked ({}: indexes, and so rule keys, stay) except the
+    TowerFamilyModel bundles of `root_id` (None: except the ones that aren't family bundles)."""
+    def keep(b):
+        if root_id is None:
+            return not is_family_bundle(b)
+        return is_family_bundle(b) and b.get("rootId") == root_id
+    out = dict(pkg)
+    for key in ("patches", "modifiers"):
+        if key in pkg:
+            out[key] = [b if keep(b) else {} for b in pkg[key] or []]
+    return out
+
+
+def _hex_guid(g):
+    return isinstance(g, str) and len(g) == 32 and all(c in "0123456789abcdef" for c in g)
+
+
+def clone_family(model, root_id, source_id, undo, where):
+    """TowerFamilySources.Build on the decoded model: deep copies of the TowerModels of base family
+    `source_id` (its base tower and the "<source>-xyz" tiers, no paragon) and of the UpgradeModels
+    they name, strings equal to an old id renamed to root_id + "_" + id (Rescope + RewriteStrings:
+    baseId, _name, an upgrade path's upgrade name, applied upgrade names), every guid / link masked,
+    appended to the GameModel's towers / upgrades. Returns [(base record id, copy record id)] for the
+    nodes that have a guid. Undo-logged."""
+    if not source_id:
+        raise Unsupported(f"{where}: the tower family {root_id} names no source family")
+    root = model.objs[model.root]
+    order = {i: n for n, i in enumerate(_container_items(model, root["f"].get("towers")))}
+    bases = sorted((r for r in model.objs.values() if r["type"] == "TowerModel" and r["f"].get("baseId") == source_id
+                    and not r["f"].get("isParagon") and isinstance(r["f"].get("_name"), str)
+                    and (r["f"]["_name"] == source_id or r["f"]["_name"].startswith(source_id + "-"))),
+                   key=lambda r: (order.get(r["i"], 10 ** 9), r["i"]))
+    if not bases:
+        raise Unsupported(f"{where}: no tower family {source_id} in this game data")
+    ids = [r["f"]["_name"] for r in bases]
+    mask = derive_mask(root_key({"rootType": "TowerFamilyModel", "rootId": root_id}))
+    seen, stack, names = set(), [r["i"] for r in bases], []
+    while stack:  # the nodes the towers own (no back links to the GameModel)
+        k = stack.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        rec = model.objs.get(k)
+        if rec is not None:
+            if rec["type"] == "HeroModel":
+                raise Unsupported(f"{where}: a family of a hero ({source_id}) isn't supported yet")
+            if rec["type"] == "UpgradePathModel" and isinstance(rec["f"].get("upgrade"), str):
+                names.append(rec["f"]["upgrade"])
+            stack += _child_ids(model, rec["f"])
+        elif k in model.values:
+            stack += _child_ids(model, model.values[k])
+    names = sorted(set(names))
+    upgrades = [r for r in model.objs.values() if r["type"] == "UpgradeModel" and r["f"].get("_name") in names]
+    ren = family_rename_map(root_id, source_id, ids, names)
+    memo = {}
+
+    def dup(k):
+        if k in memo:
+            return memo[k]
+        new = memo[k] = model._id()
+        if k in model.objs:
+            src = model.objs[k]
+            rec = {"i": new, "type": src["type"], "f": {}}
+            model.objs[new] = rec
+            undo.append((model.objs, new, ABSENT))
+            rec["f"] = {n: cv(v) for n, v in src["f"].items()}
+        else:
+            model.values[new] = cv(model.values[k])
+            model.values_changed = True
+            undo.append((model.values, new, ABSENT))
+        return new
+
+    def cv(v):
+        if isinstance(v, str):
+            return ren.get(v, v)
+        if isinstance(v, dict):
+            if "$ref" in v and len(v) == 1:
+                return {"$ref": dup(v["$ref"])}
+            return {n: (_dup_items(x) if n == "items" and "_container" in v else cv(x)) for n, x in v.items()}
+        if isinstance(v, list):
+            return [cv(x) for x in v]
+        return v
+
+    def _dup_items(items):
+        return [dup(i) if isinstance(i, int) and not isinstance(i, bool) and (i in model.objs or i in model.values) else i
+                for i in items]
+    copies = [dup(r["i"]) for r in bases]
+    model.family_bases[root_id] = (ren[source_id], source_id)
+    ups = [dup(r["i"]) for r in upgrades]
+    pairs = []
+    for old, new in memo.items():
+        g = model.guid_of.get(old) if old in model.objs else None
+        if g and _hex_guid(g):
+            m = mask_guid(g, mask)
+            link = model.link_of.get(old)
+            for table, v in ((model.guid_of, m), (model.link_of, mask_guid(link, mask) if _hex_guid(link) else None)):
+                undo.append((table, new, ABSENT))
+                if v:
+                    table[new] = v
+            undo.append((model.by_guid, m, model.by_guid.get(m, ABSENT)))
+            model.by_guid[m] = new
+            pairs.append((old, new))
+    for field, new_ids in (("towers", copies), ("upgrades", ups)):
+        ref = root["f"].get(field)
+        cur = model.values.get(ref["$ref"]) if isinstance(ref, dict) else None
+        if isinstance(cur, dict) and isinstance(cur.get("items"), list):
+            undo.append((model.values, ref["$ref"], cur))
+            model.values[ref["$ref"]] = dict(cur, items=cur["items"] + new_ids, len=len(cur["items"]) + len(new_ids))
+            model.values_changed = True
+    return pairs
+
+
+def _container_items(model, ref):
+    c = model.values.get(ref["$ref"]) if isinstance(ref, dict) and "$ref" in ref else None
+    return [i for i in (c.get("items") or []) if isinstance(i, int)] if isinstance(c, dict) else []
+
+
+def _child_ids(model, v):
+    """Record ids a field value (or a stored container) refers to."""
+    out = []
+    if isinstance(v, dict):
+        if "$ref" in v and len(v) == 1:
+            out.append(v["$ref"])
+        else:
+            if "_container" in v:
+                out += [i for i in v.get("items") or [] if isinstance(i, int) and not isinstance(i, bool)
+                        and (i in model.objs or i in model.values)]
+            for x in v.values():
+                if isinstance(x, (dict, list)):
+                    out += _child_ids(model, x)
+    elif isinstance(v, list):
+        for x in v:
+            if isinstance(x, (dict, list)):
+                out += _child_ids(model, x)
+    return out
+
+
+def enter_scope(model, pairs):
+    """The per-tower guid scope of a family bundle: each base guid names the copy's node (by_guid, and
+    the copy's own guid), the original answers to none. Returns the undo log to restore()."""
+    local = []
+    for old, new in pairs:
+        g = model.guid_of.get(old)
+        if not g:
+            continue
+        link = model.link_of.get(old)
+        local.append((model.by_guid, g, model.by_guid.get(g, ABSENT)))
+        model.by_guid[g] = new
+        for table, key, v in ((model.guid_of, new, g), (model.link_of, new, link)):
+            local.append((table, key, table.get(key, ABSENT)))
+            if v:
+                table[key] = v
+            else:
+                table.pop(key, None)
+        local.append((model.guid_of, old, g))
+        model.guid_of.pop(old, None)
+    return local
+
+
 def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=None, info=None, stored=None, getters=None,
                    flags=None, enums=None):
     """PackageApply.RunPhase on the GameModel: the conflict resolution (2+ packages), then each
@@ -3935,17 +4214,39 @@ def apply_packages(pkgs, model, fields=None, undo=None, setters=None, chains=Non
             return [str(e)]
         skips = patch_skips(pkgs, model, engine, setters)
     removes = []
-    for pkg in pkgs:
-        protected = set()
-        failed = apply_structural(pkg, engine, undo)
-        if not failed:
-            failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips, removes)
-        if not failed:
-            failed = apply_rules(pkg, engine, protected, undo, off)
-        if not failed:
-            failed = apply_logic(pkg, engine, undo, off)
-        if failed:
-            return failed
+    mine = undo if undo is not None else []
+    for whole in pkgs:
+        roots = family_roots(whole)
+        parts = [(whole, None)] if not roots else (
+            ([(family_part(whole, None), None)] if any(not is_family_bundle(b) for k in ("patches", "modifiers")
+                                                       for b in whole.get(k) or []) else [])
+            + [(family_part(whole, r), r) for r in roots])
+        for pkg, family in parts:
+            protected, local = set(), None
+            if family is not None:
+                try:
+                    pairs = clone_family(model, family, roots[family], mine, f"tower family {family}")
+                except Unsupported as e:
+                    return [str(e)]
+                engine._ents.clear()  # the copies are new entities
+                engine._families.clear()
+                engine.invalidate_index()
+                local = enter_scope(model, pairs)
+            try:
+                failed = apply_structural(pkg, engine, undo)
+                if not failed:  # (a family's Removes run inside its scope)
+                    failed = apply(pkg, model, fields, undo, setters, protected, chains, info, stored, engine, skips,
+                                   removes if family is None else None)
+                if not failed:
+                    failed = apply_rules(pkg, engine, protected, undo, off)
+                if not failed:
+                    failed = apply_logic(pkg, engine, undo, off)
+            finally:
+                if local is not None:
+                    restore(local)
+                    engine.invalidate_index()
+            if failed:
+                return failed
     # ApplyWork: every package's patch Removes after the last package (ApplyDeferredRemoves).
     return apply_removes(removes, model, engine, undo)
 
@@ -4362,7 +4663,9 @@ def write_catalog_files(out, index, files, indent=None):
 # ("round_sets"), groups as the asset holds them (bloon, count, start, duration), timed the same way
 # (game.rs: span_of).
 ROUND_TYPES = frozenset({"RoundSetModel", "RoundModel", "BloonGroupModel"})  # read back by round_set_content
-RUSTTD6_ROUND_SETS = {"DefaultRoundSet": ("rounds",), "AlternateRoundSet": ("round_sets", "AlternateRoundSet")}
+RUSTTD6_ROUND_SETS = {"DefaultRoundSet": ("rounds",), **{n: ("round_sets", n) for n in (
+    "AlternateRoundSet", "MasteryModeRoundSet", "EnduranceRoundSet", "AcceleratedRoundSet",
+    "RogueRoundSet", "RogueBloonierSet", "RogueDenseSet", "RogueImmuneSet", "RogueLeadSet", "RoguePinkSet", "RoguePurpleSet")}}
 
 
 def round_set_guid(name):
@@ -4370,6 +4673,70 @@ def round_set_guid(name):
     b = bytearray(uuid.UUID(bytes_le=hashlib.sha256(("RoundSetModel/" + name).encode("utf-8")).digest()[:16]).bytes)
     b[0] &= 0x7F
     return bytes(b).hex()
+
+
+def clone_round_set(model, rid, src):
+    """The shipped set `src` (its records loaded) copied under the name `rid`: new RoundSetModel /
+    RoundModel / BloonGroupModel records that keep the source's guids in `guid_of` (a patch step's
+    guid finds the clone's own elements, TryMatchElement) but register no `by_guid` entry, so
+    a selector never reaches the clone by a guid. Returns [record ids made]."""
+    made = []
+    seen = {}
+
+    def copy(k):
+        if k in seen:
+            return seen[k]
+        rec = model.objs[k]
+        n = model._id()
+        seen[k] = n
+        made.append(n)
+        f = {}
+        for name, v in rec["f"].items():
+            if isinstance(v, dict) and "$ref" in v and v["$ref"] in model.values:
+                arr = model.values[v["$ref"]]
+                a = model._id()
+                made.append(a)
+                model.values[a] = dict(arr, items=[copy(i) for i in arr["items"]])
+                v = {"$ref": a}
+            f[name] = v
+        model.objs[n] = {"i": n, "type": rec["type"], "f": f}
+        model.round_ids.add(n)
+        for table in (model.guid_of, model.link_of):
+            if k in table:
+                table[n] = table[k]
+        if k in model.round_groups:
+            model.round_groups[n] = model.round_groups[k]
+        return n
+    root = copy(model.round_roots[src])
+    model.objs[root]["f"]["_name"] = rid
+    model.round_roots[rid] = root
+    model.round_clones[rid] = src
+    model.round_groups[("income", rid)] = model.round_groups[("income", src)]
+    return made
+
+
+def drop_round_clone(model, rid, made):
+    """Takes the clone `rid` (clone_round_set's `made` ids) out of the model again."""
+    for k in made:
+        model.objs.pop(k, None)
+        model.values.pop(k, None)
+        model.round_ids.discard(k)
+        model.round_groups.pop(k, None)
+        for table in (model.guid_of, model.link_of):
+            table.pop(k, None)
+    model.round_roots.pop(rid, None)
+    model.round_clones.pop(rid, None)
+    model.round_groups.pop(("income", rid), None)
+
+
+def clone_root_node(model, bundle, text):
+    """The clone's root record when `bundle` is a RoundSetModel bundle that cloned a source set and `text`
+    is the source's own guid (the bundle's one target), else None."""
+    rid = bundle.get("rootId") if isinstance(bundle, dict) else None
+    src = model.round_clones.get(rid)
+    if src is not None and str(bundle.get("rootType") or "").lower() == "roundsetmodel" and text == round_set_guid(src):
+        return model.round_roots.get(rid)
+    return None
 
 
 def _stamp_hex(st):
@@ -4505,14 +4872,28 @@ def manifest_text(value, limit, fallback):
     return text or fallback
 
 
-def manifest_for(pkg, sets):
+def manifest_for(pkg, sets, towers=()):
     m = pkg.get("manifest") or {}
     name = manifest_text(m.get("name"), 60, "BTD6 mod")
     note = "Made with BTD6's Mod Editor; imported by RustTD6."
     desc = manifest_text(m.get("description"), 1024 - len(note) - 1, "")
     return {"api_version": 1, "id": slug(m.get("id") or name), "name": name,
             "version": manifest_text(m.get("version"), 32, "1"), "description": desc + " " + note if desc else note,
-            "author": "BTD6 Mod Editor", "content": content_edits(sets)}
+            "author": "BTD6 Mod Editor", "content": list(towers) + content_edits(sets)}
+
+
+def family_edits(base, modded, clones):
+    """([`tower` edits], [(path, value) Sets]) for the family copies in `modded` (rootId -> (copy id,
+    source id)); the copies are taken out of `modded` so the ordinary diff sees the same keys as
+    `base`. Each Set is the copy's difference from its source tower / tiers."""
+    towers, sets = [], []
+    for copy, source in clones.values():
+        towers.append({"op": "tower", "id": copy, "base": source})
+        for group in ("towers", "tower_tiers"):
+            new = modded[group].pop(copy, None)
+            if new is not None:
+                sets += diff(base[group][source], new, f"/{group}/{copy}")
+    return towers, sets
 
 
 def content_edits(sets):
@@ -4718,8 +5099,9 @@ class Importer:
         return k
 
     def round_roots(self, pkgs):
-        """The RoundSetModel roots the packages name: (shipped set names RustTD6 plays, refusals)."""
-        names, why = [], []
+        """The RoundSetModel roots the packages name: (shipped set names RustTD6 plays, [(new set, shipped
+        source set)] the packages clone, refusals)."""
+        names, why, clones = [], [], []
         for p in pkgs:
             for key in ("patches", "modifiers"):
                 for b in p.get(key) or []:
@@ -4728,13 +5110,20 @@ class Importer:
                     rid, src = b.get("rootId"), b.get("sourceId")
                     if key == "modifiers":
                         why.append("modifier rules on a RoundSetModel aren't supported yet")
+                    elif (src not in (None, "", rid) and src in RUSTTD6_ROUND_SETS and src in self.round_sets()
+                          and rid not in self.round_sets() and rid not in RUSTTD6_ROUND_SETS
+                          and isinstance(rid, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", rid)):
+                        if any(r == rid and s != src for r, s in clones):
+                            why.append(f"makes the round set {rid!r} from two different sets")
+                        elif (rid, src) not in clones:
+                            clones.append((rid, src))  # a new set cloned from a shipped one (clone_round_set)
                     elif src not in (None, "", rid) or rid not in self.round_sets():
                         why.append(f"makes the round set {rid!r} (from {src!r}), which RustTD6 can't play")
                     elif rid not in RUSTTD6_ROUND_SETS:
                         why.append(f"edits the round set {rid!r}, which RustTD6 doesn't have")
                     elif rid not in names:
                         names.append(rid)
-        return names, sorted(set(why))
+        return names, clones, sorted(set(why))
 
     def compile(self, model):
         """Compiled game data of `model` (its decoded set written to a temporary folder)."""
@@ -4750,7 +5139,15 @@ class Importer:
                     json.dump(model.values, f)
             else:
                 shutil.copyfile(os.path.join(self.root, "decoded", "values.json"), os.path.join(tmp, "values.json"))
-            return self.build(self.root, tmp, os.path.basename(tmp) + ".json")
+            old = os.environ.get("RRBTD6_EXTRA_TOWERS")  # build_game_data exports a family mod's copies too
+            os.environ["RRBTD6_EXTRA_TOWERS"] = ",".join(b for b, _ in model.family_bases.values())
+            try:
+                return self.build(self.root, tmp, os.path.basename(tmp) + ".json")
+            finally:
+                if old is None:
+                    os.environ.pop("RRBTD6_EXTRA_TOWERS", None)
+                else:
+                    os.environ["RRBTD6_EXTRA_TOWERS"] = old
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -4771,19 +5168,25 @@ class Importer:
         model = self.model()
         if self._base is None:
             self._base = self.compile(model)
-        round_names, why = self.round_roots(pkgs)
+        round_names, round_clones, why = self.round_roots(pkgs)
         if why:
             return None, why
         for n in round_names:
             self.round_set_records(model, n)
         # Written in place and put back afterwards (undo log), so one decoded set serves every mod.
         undo = []
+        model.family_ops, model.family_bases = {}, {}
+        clones, made, round_edits, round_sets_sets = {}, {}, [], []
+        for rid, src in round_clones:  # a set cloned from a shipped one: its own records to apply the ops to
+            self.round_set_records(model, src)
+            made[rid] = clone_round_set(model, rid, src)
         try:
             failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
                                     self.stored, self.getters, self.flags, self.enums)
             if failed:
                 return None, failed
             modded = self.compile(model)
+            clones = dict(model.family_bases)
             try:
                 for n in round_names:
                     at = RUSTTD6_ROUND_SETS[n]
@@ -4793,18 +5196,31 @@ class Importer:
                         modded[at[0]] = content
                     else:
                         modded[at[0]][at[1]] = content
+                for rid, src in round_clones:
+                    content = round_set_content(model, rid, float(self.round_sets()[src].get("scale", 1.0)),
+                                                f"round set {rid}", modded.get("bloons"))
+                    shipped = self._base["rounds"] if src == "DefaultRoundSet" else self._base["round_sets"][src]
+                    round_edits.append({"op": "round_set", "id": rid, "base": src})
+                    round_sets_sets += diff(shipped, content, f"/round_sets/{rid}")
             except Unsupported as e:
                 return None, [str(e)]
         finally:
             restore(undo)
+            for rid, ids in made.items():
+                drop_round_clone(model, rid, ids)
+            model.family_ops, model.family_bases = {}, {}
             model.values_changed = False
+        # A family mod's copies "<rootId>_<source>": the content `tower` edit clones the source tower with its
+        # tiers and shop entry (mod_content.rs Edit::Tower), the copy's differences are plain Sets on top.
+        family = family_edits(self._base, modded, clones)
         sets = [(p, v) for p, v in diff(self._base, modded) if not shop_synced(modded, p)]
+        sets += family[1] + round_sets_sets  # (the `round_set` edits come first in the manifest)
         bad = sorted({p.split("/")[1] for p, _ in sets if p.split("/")[1] not in SET_ROOTS})
         if bad:
             return None, [f"changes {', '.join(bad)}, which RustTD6 content mods can't set yet"]
-        if not sets:
+        if not sets and not family[0] and not round_edits:
             return None, ["changes nothing RustTD6's game data holds"]
-        m = manifest_for(head, sets)
+        m = manifest_for(head, sets, family[0] + round_edits)
         # mod.json is written compact; 128 bytes spare for the folder id written into it (_emit).
         if len(json.dumps(m, separators=(",", ":")).encode()) + 128 > MAX_MANIFEST:
             return None, ["too many changes for one RustTD6 mod (4 MiB)"]

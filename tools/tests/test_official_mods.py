@@ -151,6 +151,11 @@ class FormatTests(unittest.TestCase):
         # A rule with no operation is skipped by the game too; a value rule imports.
         self.assertEqual(om.check(package([], modifiers=[{"rules": [{"enabled": True}, rule("Mul", "range", 2)]}])), [])
         self.assertTrue(om.check(package([{"op": "Set", "path": "cost", "value": 5}], guid="")))
+        # Operations on a bundle's root model (singleton selector): one reason per model type.
+        fam = package([{"op": "Set", "path": "displayName", "value": "x", "id": "a"},
+                       {"op": "Set", "path": "name", "value": "y", "id": "b"}])
+        fam["patches"][0]["targets"][0].update(type="TowerFamilyModel", selector={"isSingleton": True})
+        self.assertEqual(om.check(fam), ["operations on the TowerFamilyModel itself (a singleton, not a node with a guid) aren't supported yet"])
         # Text / asset-reference values are checked against the field's type when applied; an Inc of
         # one is refused up front.
         self.assertEqual(om.check(package([{"op": "Set", "path": "display", "value": "abc"}])), [])
@@ -444,7 +449,8 @@ class RuleTests(unittest.TestCase):
         seg = rule("Mul", "rate", 2)
         seg["patch"]["operations"][0]["segments"] = [{"member": "behaviors"}]
         self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [seg]}]}), [])  # segments import now
-        self.assertTrue(om.rule_reasons({"modifiers": [{"rootType": "TowerFamilyModel", "rules": [rule("Mul", "cost", 2)]}]}))
+        self.assertTrue(om.rule_reasons({"modifiers": [{"rootType": "BloonModel", "rules": [rule("Mul", "cost", 2)]}]}))
+        self.assertEqual(om.rule_reasons({"modifiers": [{"rootType": "TowerFamilyModel", "rules": [rule("Mul", "cost", 2)]}]}), [])  # run on the clone
         self.assertEqual(om.rule_reasons({"modifiers": [{"rules": [dict(rule("Add", "behaviors", {}), enabled=False)]}]}), [])
 
     def test_patch_protects_entity_fields(self):
@@ -1529,6 +1535,66 @@ class RoundTests(unittest.TestCase):
         with self.assertRaises(om.Unsupported):
             self.content()
 
+    def test_remove_group_and_round(self):
+        """A Remove of a group / round of a round set is allowed (round_set_content reads the shorter
+        list back); a group that is still there keeps the asset's seconds."""
+        eng = om.RuleEngine(self.model, {}, {})
+        eng.exported = (set(), (), (), ())  # build_game_data.py reads no type by name: only ROUND_TYPES pass
+        rnd = om._resolve(self.model, self.model.objs[self.root]["f"]["rounds"])["items"][0]
+        owner = self.model.objs[rnd]
+        holder = om._resolve(self.model, owner["f"]["groups"])
+        self.assertIsNone(eng.remove_where(owner, "groups", holder, lambda i, x: i == 0, [], "x"))
+        self.assertEqual(self.content(), [self.groups[1:]])
+        rounds = om._resolve(self.model, self.model.objs[self.root]["f"]["rounds"])
+        self.assertIsNone(eng.remove_where(self.model.objs[self.root], "rounds", rounds, lambda i, x: True, [], "x"))
+        self.assertEqual(self.content(), [])
+
+    def test_clone_takes_the_ops_and_leaves_the_source(self):
+        """A bundle with a sourceId: the clone is a copy that keeps the source's guids for the walk, no by_guid
+        entry, and its one target (the source's own guid) is the clone, not the shipped set."""
+        by_guid = dict(self.model.by_guid)
+        made = om.clone_round_set(self.model, "mod_rs_1", "DefaultRoundSet")
+        self.assertEqual(self.model.by_guid, by_guid)
+        clone = self.model.round_roots["mod_rs_1"]
+        self.assertNotEqual(clone, self.root)
+        self.assertEqual(self.model.objs[clone]["f"]["_name"], "mod_rs_1")
+        bundle = {"rootType": "RoundSetModel", "rootId": "mod_rs_1", "sourceId": "DefaultRoundSet"}
+        text = om.round_set_guid("DefaultRoundSet")
+        self.assertEqual(om.clone_root_node(self.model, bundle, text), clone)
+        self.assertIsNone(om.clone_root_node(self.model, dict(bundle, rootId="other"), text))
+        self.assertIsNone(om.clone_root_node(self.model, bundle, "00"))
+        hexid = lambda n: "%016x%016x" % (n, -n & (2 ** 64 - 1))
+        segs = [{"member": "rounds", "guid": hexid(3), "whereKey": "type", "whereEquals": "RoundModel", "whereIndex": 0},
+                {"member": "groups", "guid": hexid(2)}]
+        pkg = {"manifest": {"id": "c", "name": "C", "version": "1"},
+               "patches": [dict(bundle, targets=[{"type": "RoundSetModel", "selector": {"guid": text, "isSingleton": True},
+                                                  "operations": [{"op": "Set", "id": "o", "path": "bloon", "value": "Pink",
+                                                                  "segments": segs}]}])]}
+        stored = {"BloonGroupModel": {"bloon", "start", "end", "count", "_name"}, "RoundSetModel": {"rounds", "_name"},
+                  "RoundModel": {"groups", "_name"}}
+        chains = {t: (om.MODEL,) for t in ("RoundSetModel", "RoundModel", "BloonGroupModel")}
+        undo = []
+        info = {"BloonGroupModel": {"bloon": (None, "string")}}
+        self.assertEqual(om.apply_packages([pkg], self.model, {}, undo, {}, chains, info, stored), [])
+        self.assertEqual(om.round_set_content(self.model, "mod_rs_1", 1.0, "here", self.bloons)[0][1]["bloon"], "Pink")
+        self.assertEqual(self.content(), [self.groups])  # the shipped source is untouched
+        om.restore(undo)
+        om.drop_round_clone(self.model, "mod_rs_1", made)
+        self.assertNotIn("mod_rs_1", self.model.round_roots)
+        self.assertEqual(self.content(), [self.groups])
+        self.assertEqual(self.model.by_guid, by_guid)
+
+    def test_round_roots_names_the_clones(self):
+        stub = type("S", (), {"round_sets": lambda self: {"DefaultRoundSet": {}, "AlternateRoundSet": {}}})()
+        pkg = lambda rid, src, key="patches": {key: [{"rootType": "RoundSetModel", "rootId": rid, "sourceId": src}]}
+        roots = lambda *pkgs: om.Importer.round_roots(stub, list(pkgs))
+        self.assertEqual(roots(pkg("mod_rs_1", "DefaultRoundSet"), pkg("mod_rs_1", "DefaultRoundSet")),
+                         ([], [("mod_rs_1", "DefaultRoundSet")], []))
+        self.assertEqual(roots(pkg("AlternateRoundSet", "AlternateRoundSet"))[0], ["AlternateRoundSet"])
+        for rid, src in (("mod_rs_1", "Nope"), ("bad id", "DefaultRoundSet"), ("AlternateRoundSet", "DefaultRoundSet")):
+            self.assertTrue(roots(pkg(rid, src))[2], (rid, src))
+        self.assertTrue(roots(pkg("mod_rs_1", "DefaultRoundSet", "modifiers"))[2])
+
     def test_income_set_change(self):
         self.model.objs[self.root]["f"]["linkedIncomeSet"] = "other"
         with self.assertRaises(om.Unsupported):
@@ -1698,10 +1764,10 @@ class ImportTests(unittest.TestCase):
                 {"rules": [rule("Mul", "range", 2)]}])), encoding="utf-8")
             imp = om.Importer(str(fx.root), str(fx.mods), build=fx.build)
             report = imp.run([str(fx.saves)])
-            self.assertEqual([i["id"] for i in report["imported"]], ["btd6-a1b2"])
+            self.assertEqual([i["id"] for i in report["imported"]], ["btd6-a1b2", "btd6-r"])
             why = {s["name"]: s["why"] for s in report["skipped"]}
             self.assertTrue(any("'weapons', which isn't a list" in w for w in why["Test Mod"]))
-            self.assertEqual(why["Radius"], ["changes heroes, which RustTD6 content mods can't set yet"])
+            self.assertNotIn("Radius", why)
             self.assertEqual(why["Rules"], ["changes nothing RustTD6's game data holds"])
             m = json.loads((fx.mods / "btd6-a1b2/mod.json").read_text(encoding="utf-8"))
             self.assertEqual(m["api_version"], 1)
@@ -1717,6 +1783,7 @@ class ImportTests(unittest.TestCase):
             self.assertTrue(report["imported"][0]["unchanged"])
             # A hand-made mod with the same folder is never overwritten.
             os.remove(src)
+            os.remove(fx.saves / "creation-3")
             (fx.mods / "btd6-a1b2" / om.MARKER).unlink()
             src.write_text(json.dumps(package([{"op": "Inc", "path": "cost", "value": 1}])), encoding="utf-8")
             report = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run([str(fx.saves)])
@@ -2083,6 +2150,67 @@ class RealShapeTests(unittest.TestCase):
         p["modifiers"][0]["rules"][0]["patch"]["operations"][0]["value"] = "Lead"
         p["patches"] = []
         self.assertTrue(self.run_pkg(p, look_world(), self.look)[0])
+
+
+class FamilyGuidTests(unittest.TestCase):
+    """TowerFamily clone rules (research/mods-import.md): decompiled constants, no game data."""
+
+    def test_counted_is_utf8_length_colon_text(self):
+        self.assertEqual(om.counted("abc"), "3:abc")
+        self.assertEqual(om.counted("é"), "2:é")
+        self.assertEqual(om.counted(""), "0:")
+
+    def test_derive_mask_has_mod_bit_and_depends_on_key(self):
+        a = om.derive_mask("TowerFamilyModel/Dart")
+        self.assertEqual(len(a), 32)
+        self.assertTrue(int(a[:16], 16) >> 63)
+        self.assertNotEqual(a, om.derive_mask("TowerFamilyModel/Tack"))
+        import hashlib
+        d = hashlib.sha256(b"derive|21:TowerFamilyModel/Dart").digest()
+        self.assertEqual(a[:16], f"{int.from_bytes(d[:8], 'big') | 1 << 63:016x}")
+        self.assertEqual(a[16:], f"{int.from_bytes(d[8:16], 'big'):016x}")
+
+    def test_mask_guid_xor_round_trip_and_skips(self):
+        mask = om.derive_mask("TowerFamilyModel/X")
+        g = "00000000000000aa0000000000000001"
+        m = om.mask_guid(g, mask)
+        self.assertNotEqual(m, g)
+        self.assertTrue(int(m[:16], 16) >> 63)
+        self.assertEqual(om.mask_guid(m, mask), m)  # a mod guid (bit set) is left alone
+        self.assertEqual(f"{int(m[:16], 16) ^ int(mask[:16], 16):016x}{int(m[16:], 16) ^ int(mask[16:], 16):016x}", g)
+        self.assertEqual(om.mask_guid("0" * 32, mask), "0" * 32)
+
+    def test_rename_map_and_scoped_name(self):
+        self.assertEqual(om.scoped_name("a", "b"), "a_b")
+        self.assertEqual((om.scoped_name("", "b"), om.scoped_name("a", ""), om.scoped_name("", "")), ("b", "a", ""))
+        self.assertEqual(om.family_rename_map("Fam", "Base", ["T1"], ["U1"]),
+                         {"Base": "Fam_Base", "T1": "Fam_T1", "U1": "Fam_U1"})
+        self.assertEqual(om.family_rename_map("", "Base", ["T1"], []), {})
+
+    def test_family_singleton_set_and_check(self):
+        fam = package([{"op": "Set", "path": "displayName", "value": "x"}])
+        fam["patches"][0].update(rootType="TowerFamilyModel", rootId="mod_1", sourceId="DartMonkey")
+        fam["patches"][0]["targets"][0].update(type="TowerFamilyModel", selector={"isSingleton": True})
+        self.assertEqual(om.check(fam), [])  # the family's own displayName is kept for the shop entry
+        # ...but not a Set of another field, an Inc, or the same on a bundle that isn't a family root.
+        fam["patches"][0]["targets"][0]["operations"][0]["path"] = "name"
+        self.assertTrue(om.family_singleton_set(fam["patches"][0], fam["patches"][0]["targets"][0],
+                                                fam["patches"][0]["targets"][0]["operations"][0]))
+        op = {"op": "Inc", "path": "displayName", "value": 1}
+        self.assertFalse(om.family_singleton_set(fam["patches"][0], fam["patches"][0]["targets"][0], op))
+        plain = dict(fam["patches"][0], rootType="TowerModel")
+        self.assertFalse(om.family_singleton_set(plain, plain["targets"][0], plain["targets"][0]["operations"][0]))
+
+    def test_family_edits_take_the_copies_out_and_diff_against_the_source(self):
+        base = {"towers": {"Dart": {"cost": 100, "range": 10}}, "tower_tiers": {"Dart": {"tiers": {"000": {"a": 1, "b": [1, 2]}}}}}
+        modded = {"towers": {"Dart": {"cost": 100, "range": 10}, "m_Dart": {"cost": 150, "range": 10}},
+                  "tower_tiers": {"Dart": {"tiers": {"000": {"a": 1, "b": [1, 2]}}},
+                                  "m_Dart": {"tiers": {"000": {"a": 2, "b": [1, 2]}}}}}
+        towers, sets = om.family_edits(base, modded, {"m": ("m_Dart", "Dart")})
+        self.assertEqual(towers, [{"op": "tower", "id": "m_Dart", "base": "Dart"}])
+        self.assertEqual(sets, [("/towers/m_Dart/cost", 150), ("/tower_tiers/m_Dart/tiers/000/a", 2)])
+        self.assertEqual(list(modded["towers"]), ["Dart"])  # so diff(base, modded) sees no key change
+        self.assertEqual(om.diff(base, modded), [])
 
 
 if __name__ == "__main__":

@@ -34008,7 +34008,10 @@ impl Game {
             let ice = spec.effects.iter().any(|e| e.kind == "freeze");
             self.bursts.push(Burst { pos: from, radius: spec.radius, fire: spec.link_radius && !ice, ice });
         }
-        let n = em.count.dmax(1);
+        // (No `max(1)`: every emission's loop is a signed `i < count`, so a mod's zero / negative
+        // count, clamped to 0 by build_game_data.py, makes no shots; vanilla data has no count 0,
+        // tools/assets/emission_zero_count.py. The RandomArc draws above still happen.)
+        let n = em.count;
         // RandomArcEmission.Emit (VERIFIED-DECOMP @0x180c49d20): two synced NextDoubles (an
         // offset vector the shots' start doesn't use: recording super_000 rt 14, the dart on
         // the eject point).

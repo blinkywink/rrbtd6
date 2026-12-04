@@ -96,6 +96,18 @@
   (old) OPEN 400: first position drift rt 81 (a MOAB's first suction step 0.0008 off: its start z / the centre?), bloons
   differ from rt 1606. OPEN 500: shot positions at rt 82 off by ~0.015 (the tower's aim at a MOAB circle?), bloons
   from 177. OPEN 003-005: the hover air unit (HoverMovement), not started.
+  RULES 2026-12-02 (credit run, decomp read, no code): MOAB leak (000_r40, rt 1834). moabsBlockBloons is NOT
+  unmodelled: it is model +0x80 and is read only in Bloonscrapper.HasRoom @0x181025650 (game.rs scrap_has_room
+  matches it: false when held >= capacity; a held bloon itself -> false; a MOAB candidate needs moabLimit (+0x7c) >
+  held MOABs; any held MOAB blocks the rest when moabsBlockBloons). ApplyWindToMoab @0x181024eb0 is modelled too
+  (WindModel distance = (int)(TotalSpeedFrames x timeShredded x (1 - health factor) x moabDistanceMultiplier) with the
+  sign-flip constant, constantSpeed = suctionSpeed). Process @0x181025e50 per held bloon: only while its shred state
+  is active (+0xa0 == 1) and shredRate frames since the last hit (+0x90): Collide, hits +0x98 += 1, damage dealt +0x94;
+  release when non-MOAB: hits >= shredBloonHits (+0x38) (or zero-hit rule, +0x84 maxShredTimeFrames vs +0x9c); MOAB:
+  damage dealt >= maxMoabDamage (+0x40) or hits >= shredBloonHits / time cap; on release remove the held mutator
+  and give ejectWindModel (non-MOAB) or ApplyWindToMoab (MOAB). So the rt 1834 leak is not a missing rule here: look at
+  the held-MOAB release test (damage dealt vs maxMoabDamage 500) or HasRoom's candidate order, with a scrapper_000_r40
+  compare, in a later chunk.
 - FOUND 2026-12-02 (affects every player): game.json's grid_offsets (CollisionGrid.orderedNeighborOffsets) only ever came
   from a recorder dump, kept from the previous game.json, so fresh setups (the user's included) had none and every hit
   order fell back. Fixed in the sim (ordered_neighbor_offsets, equal to the dump). Same story for track points: the
@@ -111,3 +123,42 @@
   (2-3 f32 steps: world transforms here are double). The other 42 (castlerevenge, darkcastle, enchantedglade,
   springspring) have no dump to compare: their 57.4 points are the old exporter's. Verify those with a 58.0 recorder
   path dump (tools/mod/import_paths.py input) before bumping the maps step.
+
+## HoverMovement (tiers 003-005) rules, read 2026-12-02
+Decompiles: research/dumps/decomp/HoverMovement/Process@181056020.c, ApplyMovement@181054b00.c. Field names/offsets:
+field_offsets.json (HoverMovement, HoverMovementModel). Model values from the Bloonscrapper-003/005 dumps: 003 minSpeed 15,
+maxSpeed 40, decelerateAngle 90, minTurn 10, maxTurn 90, accel 5, decel 10, maxTilt 25, stayInTowerRange true,
+chargeSpeedMult 1.35, chargeSuctionRateMult 3, chargeRadius 25, speedBoost per red .05 / rainbow .01 / bfb .01, boostMax 1,
+terrainSpeedModifier 0.8, chargeCooldown 45 s, chargeRefreshAfterLeak 0, maxChargeDuration 45 s, speedBoostDuration 3 s.
+005 differs: accel 1, stayInTowerRange false, terrainMod 1.0, chargeCooldown -1, chargeRefreshAfterLeak 45, maxCharge -1.
+The air unit also has PatrolPointsSettingModel (pointSwitchDistance 25, lockToInsideTowerRange) and AttackMinimumRange 20.
+
+Process (once per tick, on the tower's HoverMovement):
+1. Lazy-bind `scrapper` from the tower; none -> return.
+2. speedBoostRemaining > 0: decrement; at 0, speedBoost = 0.
+3. pos = hover transform position (xz). area = Map.GetAreaAtPoint(pos). currentTerrainModifier = 1.0 if the area exists and
+   (area type == 0 or the tower model IsPlaceableInAreaType(type)); else (no area, or not placeable) model.terrainSpeedModifier.
+   scrapper+0x98 = speedBoost + 1.0 (_DAT_1843e8c30 is the 1.0 base, by its use in ApplyMovement).
+4. Charge: if model.chargeCooldownFrames > 0: tick currentChargeCooldown down to 0; when not already mutated by ChargeMutator,
+   cooldown == 0 and dist^2(tower, hover) < towerRange^2: BloonManager.GetTarget(chargeRadius around the hover position, no
+   filter); a bloon found -> Charge() and currentChargeCooldown = chargeCooldownFrames.
+5. Destination: patrol mode -> GetPatrolPosition(); else BloonManager.GetTarget (radius = tower range if stayInTowerRange
+   else a large const _UNK_1843e910c, around the tower, BloonFilter on `attack`). Invalid target -> the tower position. If
+   dest == current position, nudge by const _UNK_1843e8c70. If dest != position -> ApplyMovement(dest, dt = _DAT_1843e8ca0).
+
+ApplyMovement(dest, dt):
+- heading = hover rotation Y. mult = (speedBoost + 1) * currentTerrainModifier; ChargeMutator active: *= chargeSpeedMultiplier
+  (model+0x54). dt' = dt * mult.
+- stayInTowerRange (and display name != ""): if dist^2(tower, hover) >= range^2, dest = tower position.
+- target angle = rotation of normalize(dest - pos); delta = DeltaAngle(heading, target).
+- turn speed = clamped lerp(minTurn, maxTurn, currentSpeed / maxSpeed); heading = MoveTowardsAngle(heading, target, turn * dt').
+- if |delta| > decelerateAngle * const _DAT_1843e8c28: currentSpeed -= deceleration * dt', else += acceleration * dt'.
+  Clamp to [minSpeed, maxSpeed].
+- pos += forward(heading) * currentSpeed * dt'. If !canMoveOutsideScreen: Map.GetPointWithinMap. Hover y = const _UNK_1843e9164.
+- tilt (visual): target = (turn / (maxTurn - minTurn)) * maxTiltAngle, negated when delta < 0; currentTilt moves toward it
+  by dt'; display rotation = AngleAxis(heading + const) * AngleAxis(tilt, forward), written to the air unit's display.
+
+OPEN: values of the consts _DAT_1843e8c30 / _DAT_1843e8c28 / _DAT_1843e8ca0 / _UNK_1843e8c70 / _UNK_1843e910c (data section
+@1843e8xxx), Charge / GetPatrolPosition / ChargeMutator.Mutate bodies, speedBoost growth on pops (speedBoostPer*Popped,
+scrapper side), and whether the garbled Vector2.Rotate of the (0,1) base vector in ApplyMovement matches forward(heading).
+Confirm with a recording before porting.

@@ -206,9 +206,22 @@ fn plain_reason(why:&str)->String{
     let lower=w.to_lowercase();
     if lower.contains("crc")||lower.contains("decode")||lower.contains("corrupt"){return "Its package file is damaged. Remove it and add it again.".into();}
     if lower.contains("newer")&&lower.contains("game"){return "It was made for a newer BTD6 than this install's data. Update BTD6, then run setup again.".into();}
-    if lower.contains("doesn't resolve")||lower.contains("no guid"){return format!("It changes something this BTD6 version's data doesn't have ({w}).");}
-    if lower.contains("supported"){return format!("It uses a Mod Editor feature RustTD6 can't reproduce exactly yet ({w}).");}
+    if lower.contains("towerfamily"){return "It adds or changes a whole new tower (a tower family), which RustTD6 can't import yet.".into();}
+    if lower.contains("doesn't resolve")||lower.contains("no guid")||lower.contains("no such field")||lower.contains("isn't a shipped"){return format!("It changes something this BTD6 version's data doesn't have ({w}).");}
+    if lower.contains("supported")||lower.contains("ported"){return format!("It uses a Mod Editor feature RustTD6 can't reproduce exactly yet ({w}).");}
     let mut s=w.to_owned();if let Some(c)=s.get_mut(..1){c.make_ascii_uppercase();}s.push('.');s
+}
+/// How many reasons a greyed-out mod lists before "and N more".
+const MAX_REASONS:usize=8;
+/// The bullet list of an import's reasons: said plainly, each once (the importer words one reason
+/// per operation, so a big mod repeats), the first few only.
+fn plain_reasons(why:&[String])->String{
+    let mut seen:Vec<String>=Vec::new();
+    for w in why{let p=plain_reason(w);if !seen.contains(&p){seen.push(p);}}
+    let more=seen.len().saturating_sub(MAX_REASONS);
+    let mut lines:Vec<String>=seen.iter().take(MAX_REASONS).map(|p|format!("\u{2022} {p}")).collect();
+    if more>0{lines.push(format!("\u{2022} ...and {more} more."));}
+    lines.join("\n")
 }
 fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
     let mut found=HashSet::new();
@@ -239,8 +252,7 @@ fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrid
         let community=community_code(Path::new(&s.source));
         let head=if created.is_some(){"RustTD6 can't apply this mod yet. Edit Mod to change or remove what it can't apply:"}
             else{"RustTD6 can't apply this mod yet; it stays here greyed out until it can:"};
-        let reasons:Vec<String>=s.why.iter().map(|w|format!("\u{2022} {}",plain_reason(w))).collect();
-        rows.push(Card{error:Some(format!("{head}\n{}",reasons.join("\n"))),author:"BTD6 Mod Editor".into(),created,btd6:true,studio:studio(&community),community,
+        rows.push(Card{error:Some(format!("{head}\n{}",plain_reasons(&s.why))),author:"BTD6 Mod Editor".into(),created,btd6:true,studio:studio(&community),community,
             ..Card::blank(format!("btd6:{}",s.source),s.name)});
     }
     // Community downloads the import hasn't reached yet.
@@ -2142,7 +2154,7 @@ impl Browser {
                 let (status,bad)=match cm::import_state(&self.root,&m.id){
                     Import::Imported(_)=>("Added and imported: switch it on in Mod Manager.".to_owned(),false),
                     Import::Skipped(why)=>(format!("Added, but RustTD6 can't apply it yet, so Mod Manager shows it greyed out:\n{}",
-                        why.iter().map(|w|format!("\u{2022} {}",plain_reason(w))).collect::<Vec<_>>().join("\n")),true),
+                        plain_reasons(&why)),true),
                     Import::Pending if crate::official_mods::running()=>("Added; importing it now. It shows in Mod Manager.".to_owned(),false),
                     Import::Pending if !self.root.join("game_model/sim_guids.bytes").is_file()=>("Added, but it can't be imported: this install's game data is older than BTD6 58.0. Run setup again.".to_owned(),true),
                     Import::Pending=>("Added, not imported yet. Press Reload Mods.".to_owned(),false),
@@ -2528,6 +2540,13 @@ mod tests {
         let names:Vec<String>=browser.visible().iter().map(|&i|browser.rows[i].name.clone()).collect();
         assert_eq!(names,vec!["plain"]);
         assert_eq!(plain_reason("bad CRC - expected 0"),"Its package file is damaged. Remove it and add it again.");
+        assert!(plain_reason("modifier rules on a TowerFamilyModel (editor) aren't supported yet").contains("new tower"));
+        assert!(plain_reason("seed 'x' isn't ported yet (its builder)").contains("can't reproduce exactly yet"));
+        let same:Vec<String>=vec!["no such field".into();5];
+        assert_eq!(plain_reasons(&same).lines().count(),1);
+        let many:Vec<String>=(0..12).map(|i|format!("operation {i}: reason {i}")).collect();
+        let list=plain_reasons(&many);
+        assert_eq!(list.lines().count(),MAX_REASONS+1,"{list}");assert!(list.ends_with("...and 4 more."),"{list}");
         let _=std::fs::remove_dir_all(&base);
     }
     #[test]

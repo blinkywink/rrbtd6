@@ -1,8 +1,8 @@
-# Every push to main (tools/publish.sh) tests and builds the Windows game, the launcher and the
-# BTD6 installer mod, and builds the macOS and Linux game and launcher. A release is published only
+# Every push to main (tools/publish.sh) tests and builds the Windows game and the launcher,
+# and builds the macOS and Linux game and launcher. A release is published only
 # when VERSION names a version that has none yet
 # (tag v<VERSION>, title "Version <VERSION>"); then every older release goes, so the releases page
-# holds the current version alone (plus the prepared Python runtime). The launcher and the mod read
+# holds the current version alone (plus the prepared Python runtime). The launcher reads
 # releases/latest to install and update; version.json's "build" (the run number) keeps rising for
 # launchers that compare it. Code only: the game data is extracted on each player's PC from their
 # own BTD6 install.
@@ -162,14 +162,6 @@ jobs:
         shell: bash
         run: python -I tools/tests/test_launcher_bootstrap.py target/release/rrbtd6-launcher.exe
 
-      - name: Build installer mod
-        shell: bash
-        run: |
-          # MelonLoader (Apache-2.0) only for its reference assembly; nothing from BTD6 is needed.
-          curl --fail --location --retry 3 -o ml.zip https://github.com/LavaGang/MelonLoader/releases/download/v0.7.3/MelonLoader.x64.zip
-          python -m zipfile -e ml.zip ml
-          dotnet build installer_mod/RRBTD6Installer.csproj -c Release -p:MelonLoaderDir="$PWD/ml" -o installer_out
-
       - name: Package
         if: needs.version.outputs.publish == 'true'
         shell: bash
@@ -179,7 +171,6 @@ jobs:
           cp target/release/rrbtd6-launcher.exe dist/rrbtd6-launcher.exe
           # The same program under the name players download: run it and it installs itself.
           cp target/release/rrbtd6-launcher.exe dist/RustTD6Setup.exe
-          cp installer_out/RRBTD6Installer.dll dist/RRBTD6Installer.dll
           # The UI reference list setup checks against: rescanned from this commit's renderer.
           python -I tools/ui_refs_check.py --scan
           python -I tools/package_tools.py dist/rrbtd6-tools.zip

@@ -15,6 +15,9 @@ pub enum Edit {
     Map {id:String,definition:crate::mod_maps::Definition},
     Bloon {id:String,base:String,#[serde(default)] patch:Value},
     Mode {id:String,base:String,#[serde(default)] patch:Value},
+    /// Clone a round set under a new name (`DefaultRoundSet` is the plain `rounds` list); later `set` edits
+    /// at `/round_sets/<id>/..` change the copy, and a mode or challenge selects it by name.
+    RoundSet {id:String,base:String},
     /// Strict JSON-pointer replacement. Includes weapon/projectile/upgrade/round data.
     Set {path:String,value:Value},
     Copy {from:String,path:String},
@@ -62,6 +65,9 @@ impl Edit {
                 if !identifier(id)||base.is_empty()||base.len()>96{return Err("Content needs a short unique ID and a base ID".into());}
                 if !patch.is_null()&&!patch.is_object(){return Err("Content patch must be an object".into());}
             },
+            Self::RoundSet{id,base}=>{
+                if !identifier(id)||id=="DefaultRoundSet"||!identifier(base){return Err("A round set needs a new short ID and a base round set".into());}
+            },
             Self::Insert{path,..}|Self::Remove{path,..}=>{Self::Set{path:path.clone(),value:Value::Null}.validate()?;},
             Self::Copy{from,path}=>{
                 Self::Set{path:from.clone(),value:Value::Null}.validate()?;
@@ -69,8 +75,8 @@ impl Edit {
             },
             Self::Set{path,..}=>{
                 let root=path.split('/').nth(1).unwrap_or("");
-                if path.len()>512||!path.starts_with('/')||!matches!(root,"towers"|"tower_tiers"|"bloons"|"modes"|"start"|"rounds"|"round_sets"|"freeplay"){
-                    return Err("Set path must address game content (towers, tower_tiers, bloons, modes, start or rounds)".into());
+                if path.len()>512||!path.starts_with('/')||!matches!(root,"towers"|"tower_tiers"|"bloons"|"modes"|"start"|"rounds"|"round_sets"|"freeplay"|"heroes"|"power_towers"|"power_projectiles"){
+                    return Err("Set path must address game content (towers, tower_tiers, bloons, modes, start, rounds, heroes, power_towers or power_projectiles)".into());
                 }
             },
             Self::Menu{page,path,text,..}=>{if !identifier(page)||path.is_empty()||path.len()>512||text.as_ref().is_some_and(|t|t.len()>1024){return Err("Invalid menu edit".into());}},
@@ -159,6 +165,13 @@ impl Edit {
                 let target=game.pointer_mut(path).ok_or_else(||format!("Content path does not exist: {path}"))?;
                 *target=value.clone();
             },
+            Self::RoundSet{id,base}=>{
+                if game["round_sets"].get(id).is_some(){return Err(format!("Round set {id} already exists"));}
+                let rounds=if base=="DefaultRoundSet"{game.get("rounds")}else{game["round_sets"].get(base)}
+                    .filter(|r|r.is_array()).ok_or_else(||format!("Unknown base round set {base}"))?.clone();
+                if !game["round_sets"].is_object(){game["round_sets"]=json!({});}
+                game["round_sets"][id]=rounds;
+            },
             Self::AllModes{patch}=>{for mode in game["modes"].as_object_mut().ok_or("No modes found")?.values_mut(){merge(mode,patch)?;}},
             Self::Tower{id,base,patch}=>{
                 if !game["towers"][id].is_null(){return Err(format!("Tower {id} already exists"));}
@@ -207,7 +220,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     }
     // Deserialize before returning so field types and required values cannot poison a game.
     let data:crate::data::GameData=serde_json::from_value(game.clone()).map_err(|e|format!("Invalid game content: {e}"))?;
-    if data.bloons.len()>4096||data.towers.len()>512||data.modes.len()>256{return Err("Content exceeds the current definition limits".into());}
+    if data.bloons.len()>4096||data.towers.len()>512||data.modes.len()>256||data.round_sets.len()>256{return Err("Content exceeds the current definition limits".into());}
     for (id,bloon) in &data.bloons {
         if bloon.max_health<1||!bloon.speed.is_finite()||bloon.speed<0.0||!bloon.radius.is_finite()||bloon.radius<0.0
             ||bloon.children.len()>256||bloon.children.iter().any(|c|!data.bloons.contains_key(c)){return Err(format!("Invalid bloon {id}"));}
@@ -291,6 +304,21 @@ mod tests{
         assert!(Edit::Set{path:"/account/password".into(),value:json!(1)}.validate().is_err());
     }
     #[test]
+    fn round_set_clones_are_independent_copies(){
+        let mut game=json!({"rounds":[[{"bloon":"Red","count":3,"start":0.0,"duration":1.0}]],"round_sets":{"Alt":[[]]}});
+        Edit::RoundSet{id:"mine".into(),base:"DefaultRoundSet".into()}.apply(&mut game).unwrap();
+        Edit::Set{path:"/round_sets/mine/0/0/count".into(),value:json!(9)}.apply(&mut game).unwrap();
+        assert_eq!(game["round_sets"]["mine"][0][0]["count"],9);assert_eq!(game["rounds"][0][0]["count"],3);
+        Edit::RoundSet{id:"mine2".into(),base:"Alt".into()}.apply(&mut game).unwrap();
+        assert_eq!(game["round_sets"]["mine2"],json!([[]]));
+        assert!(Edit::RoundSet{id:"mine".into(),base:"Alt".into()}.apply(&mut game).is_err());
+        assert!(Edit::RoundSet{id:"x".into(),base:"Nope".into()}.apply(&mut game).is_err());
+        assert!(Edit::RoundSet{id:"DefaultRoundSet".into(),base:"Alt".into()}.validate().is_err());
+        let mut bare=json!({"rounds":[[]]});
+        Edit::RoundSet{id:"a".into(),base:"DefaultRoundSet".into()}.apply(&mut bare).unwrap();
+        assert_eq!(bare["round_sets"]["a"],json!([[]]));
+    }
+    #[test]
     fn clones_share_models_and_add_shop_entries(){
         let mut game=json!({"towers":{"DartMonkey":{"cost":200,"range":32,"icon":"Dart"}},
             "tower_tiers":{"DartMonkey":{"tiers":{"000":{"range":32}}}},"shop":[{"id":"DartMonkey","cost":200,"hero":false,"icon":"Dart"}]});
@@ -320,6 +348,76 @@ mod tests{
         let mut cycle=manifest.clone();cycle.content=vec![Edit::Set{path:"/bloons/Red/children".into(),value:json!(["Red"])}];
         assert!(compile(&original,&[&cycle]).unwrap_err().contains("cycle"));
         assert_eq!(serde_json::from_str::<Value>(&original).unwrap()["towers"]["example-dart"],Value::Null);
+    }
+    /// Real importer output (`official_mods.py import ... --mods <dir>`): every `mod.json` under RRBTD6_REAL_MODS
+    /// must compile over the local game.json; each added tower is in the shop and its model plays 120 frames.
+    #[test]
+    #[ignore="requires locally extracted game data and RRBTD6_REAL_MODS=<dir of imported mods>"]
+    fn imported_official_mods_compile_and_their_towers_play(){
+        let Ok(dir)=std::env::var("RRBTD6_REAL_MODS") else{return};
+        let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
+        let original=std::fs::read_to_string(path).unwrap();
+        let (mut seen,mut failed)=(0,Vec::new());
+        for entry in std::fs::read_dir(dir).unwrap().flatten(){
+            let file=entry.path().join("mod.json");
+            let Ok(bytes)=std::fs::read(&file) else{continue};
+            let run=||->Result<(),String>{
+                let manifest=super::super::Manifest::parse(&bytes)?;
+                let compiled=compile(&original,&[&manifest]).map_err(|e|format!("{}: {e}",manifest.name))?;
+                let data:crate::data::GameData=serde_json::from_str(&compiled).map_err(|e|e.to_string())?;
+                let added:Vec<String>=manifest.content.iter().filter_map(|e|if let Edit::Tower{id,..}=e{Some(id.clone())}else{None}).collect();
+                let mut game=crate::game::Game::new(data);
+                for id in &added{if !game.shop.iter().any(|s|&s.id==id){return Err(format!("{id} missing from the shop"));}}
+                for _ in 0..120{game.step();}
+                Ok(())
+            };
+            seen+=1;
+            if let Err(e)=run(){failed.push(format!("{}: {e}",entry.file_name().to_string_lossy()));}
+        }
+        assert!(seen>0,"no mod.json found");
+        assert!(failed.is_empty(),"{} of {seen} imported mods fail:\n{}",failed.len(),failed.join("\n"));
+    }
+    /// Family copies and other added towers, placed on the track against a bloon wave: each must place; the report
+    /// lists the ones that never produced a projectile, a pop or a bloon-health change (support towers don't).
+    #[test]
+    #[ignore="requires locally extracted game data and RRBTD6_REAL_MODS=<dir of imported mods>"]
+    fn imported_official_mods_towers_fire_at_bloons(){
+        let Ok(dir)=std::env::var("RRBTD6_REAL_MODS") else{return};
+        let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
+        let original=std::fs::read_to_string(path).unwrap();
+        let (mut towers,mut unplaced,mut silent)=(0,Vec::new(),Vec::new());
+        for entry in std::fs::read_dir(dir).unwrap().flatten(){
+            let Ok(bytes)=std::fs::read(entry.path().join("mod.json")) else{continue};
+            let Ok(manifest)=super::super::Manifest::parse(&bytes) else{continue};
+            let added:Vec<String>=manifest.content.iter().filter_map(|e|if let Edit::Tower{id,..}=e{Some(id.clone())}else{None}).collect();
+            if added.is_empty(){continue}
+            let Ok(compiled)=compile(&original,&[&manifest]) else{continue};
+            for id in &added{
+                towers+=1;
+                if std::env::var("RRBTD6_TRACE").is_ok(){eprintln!("tower {}: {id}",manifest.name);}
+                let mut game=crate::game::Game::new(serde_json::from_str(&compiled).unwrap());game.cash=1e9;
+                let Some(def)=game.tower_defs.iter().position(|(t,_)|t==id) else{unplaced.push(format!("{}: {id} not in tower_defs",manifest.name));continue};
+                let c=game.track.pos(150.0);
+                let mut at=None;
+                'find:for r in [24.0f32,34.0,44.0,60.0]{for k in 0..24{
+                    let a=k as f32/24.0*std::f32::consts::TAU;let p=[c[0]+r*a.cos(),c[1]+r*a.sin()];
+                    if game.place(def,p){at=Some(p);break 'find;}}}
+                // (Water towers have no water on this map: put them down unchecked, as SimRecorder does.)
+                if at.is_none()&&game.place_at(def,c,false){at=Some(c);}
+                if at.is_none(){unplaced.push(format!("{}: {id} no valid spot",manifest.name));continue}
+                game.debug_spawn("Red",30,300.0);game.debug_spawn("Lead",10,300.0);
+                let before:i64=game.bloons.iter().map(|b|b.hp as i64).sum();
+                let mut acted=false;
+                for _ in 0..1200{
+                    game.step();
+                    if !game.projectiles.is_empty()||game.popped>0{acted=true;break;}
+                }
+                let after:i64=game.bloons.iter().map(|b|b.hp as i64).sum();
+                if !acted&&after==before{silent.push(format!("{}: {id}",manifest.name));}
+            }
+        }
+        eprintln!("{towers} added towers; {} silent:\n{}",silent.len(),silent.join("\n"));
+        assert!(unplaced.is_empty(),"{} towers can't be placed:\n{}",unplaced.len(),unplaced.join("\n"));
     }
 
 }

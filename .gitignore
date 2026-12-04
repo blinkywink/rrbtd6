@@ -49,3 +49,4 @@ website/text_edits.json
 # Cloudflare tool state (web/rooms/setup.ps1)
 web/rooms/.wrangler/
 research/realmods/
+tools/_scratch/

@@ -1,0 +1,53 @@
+diff --git a/renderer/src/game.rs b/renderer/src/game.rs
+index 122884bb..f11f85f7 100644
+--- a/renderer/src/game.rs
++++ b/renderer/src/game.rs
+@@ -13324,6 +13324,31 @@ impl Game {
+         if jump != 0 {
+             let a = self.towers[t].air.as_mut().unwrap();
+             let since = (now - a.rm_jump_at) as f32;
++            // HYPOTHESIS P-ROSAJUMP58: 58.0's RosaliaMovement.UpdateJump (VERIFIED-DECOMP @0x1810b06e0)
++            // has ONE state (currentJumpState 1): each frame she steps jumpSpeedScale x maxSpeed / 60
++            // toward currentJumpDestination, and on arriving (step^2 >= distance^2) sets the position
++            // to it and calls EndJump (@0x1810acd80) at once: the jumpUp / jumpDown waits (57.4's
++            // states 1 and 3) are gone. RRBTD6_NO_ROSAJUMP58 restores the 57.4 three-state jump.
++            if jump == 1 && !env_flag!("RRBTD6_NO_ROSAJUMP58") {
++                let d = a.rm_jump_dest.unwrap_or(a.pos);
++                let (dg, pg) = ([d[0], -d[1]], [a.pos[0], -a.pos[1]]);
++                let e = [dg[0] - pg[0], dg[1] - pg[1]];
++                let step = rs.jumpSpeedScale * rs.maxSpeed * (1.0 / 60.0f32);
++                if step * step < e[0] * e[0] + e[1] * e[1] {
++                    let m = (e[0] * e[0] + e[1] * e[1]).sqrt();
++                    let n = if m > 1e-5 { [e[0] / m, e[1] / m] } else { [0.0; 2] };
++                    a.pos = [n[0] * step + pg[0], -(n[1] * step + pg[1])];
++                } else {
++                    a.pos = d;
++                    a.rm_jump = 0;
++                    a.rm_jump_at = -1;
++                    let z = self.rosalia_height(t, d);
++                    let a = self.towers[t].air.as_mut().unwrap();
++                    a.rm_z = z;
++                    a.height = z;
++                }
++                return;
++            }
+             match jump {
+                 1 => {
+                     if since >= rs.jumpUpTimeFrames {
+@@ -21235,7 +21260,15 @@ impl Game {
+         // (Mark / Trojan: the hit bloon's, `damage`.) Strip: no children.
+         // DistributeCashModel: cash + additionalCash for the layer (a Super Ceramic's 86).
+         // (The layer's raw cash, summed into the hit's, `pay_hit`.)
+-        let raw = (1.0f64 + self.extra_cash[kind]) as f32;
++        // (VERIFIED-DECOMP BloonWorthMutator.Mutate @0x1811d1d60: a Trojan-marked bloon with tag
++        // 0x20000 (Super) has its model's additionalCash zeroed; GetCashForLayers @0x180fe5ba0
++        // reads it for the hit bloon's own layer only, children come from the unmutated models.
++        // Tag bit 17 = Super by BloonModel.Tag order. No recording yet: RRBTD6_NO_TROJANSUPER.)
++        let trojan_super = self.pop_depth == 1
++            && !env_flag!("RRBTD6_NO_TROJANSUPER")
++            && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Worth { .. }))
++            && self.defs[kind].tags.iter().any(|t| t == "Super");
++        let raw = (1.0f64 + if trojan_super { 0.0 } else { self.extra_cash[kind] }) as f32;
+         let strip = b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip));
+         // The pop happened before this frame's movement (Simulation.Simulate checks collisions
+         // first): children start from where the parent was then and move at their own speed.

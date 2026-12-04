@@ -23,7 +23,7 @@
     <text x="58" y="126" font-size="13" fill="#46566c">stats. Read only, never</text>
     <text x="58" y="144" font-size="13" fill="#46566c">changed.</text>
     <text x="58" y="216" font-size="16" font-weight="700">Installer and launcher</text>
-    <text x="58" y="240" font-size="13" fill="#46566c">installer_mod/, launcher/</text>
+    <text x="58" y="240" font-size="13" fill="#46566c">launcher/</text>
     <text x="58" y="258" font-size="13" fill="#46566c">Installs, updates and</text>
     <text x="58" y="276" font-size="13" fill="#46566c">starts everything.</text>
     <text x="298" y="84" font-size="16" font-weight="700">Extraction</text>

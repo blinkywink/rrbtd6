@@ -10,7 +10,7 @@
 # never written to disk, a log, the console or the clipboard, and cleared when the run ends.
 # Normal Claude Max use (the desktop app, `claude`) is untouched: nothing global changes.
 # Started from the desktop shortcut "RustTD6 Claude (API credits)" (made by -InstallShortcut).
-param([switch]$InstallShortcut, [switch]$Auto, [Alias('Lane')][string]$AutoLane = 'any', [Alias('Model')][string]$AutoModel = 'sonnet', [Alias('Total')][double]$AutoTotal = 100, [switch]$ForgetKey)
+param([switch]$InstallShortcut, [switch]$Auto, [Alias('Lane')][string]$AutoLane = 'any', [Alias('Model')][string]$AutoModel = 'sonnet', [Alias('Total')][double]$AutoTotal = 100, [switch]$ForgetKey, [switch]$UseClaudeCode)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -18,6 +18,7 @@ $stateDir = Join-Path $env:LOCALAPPDATA 'RustTD6Claude'
 New-Item -ItemType Directory -Force $stateDir | Out-Null
 $orgFile = Join-Path $stateDir 'org_id.txt'          # not secret: the org the key belongs to
 $sessionFile = Join-Path $stateDir 'last_session.txt' # not secret: last API run's session id
+$ledger = Join-Path $stateDir 'ledger.txt'          # shared spend of all lanes, one USD amount per line; delete the file to start a new budget
 $keyFile = Join-Path $stateDir 'key.dat'             # only if 'Remember' was ticked: Windows DPAPI, readable only by this Windows user on this PC
 if ($ForgetKey) { Remove-Item $keyFile -ErrorAction SilentlyContinue; Write-Host 'Saved key removed.'; return }
 
@@ -51,6 +52,16 @@ function Show-Box($text, $buttons = 'OK', $icon = 'Information') {
     [System.Windows.Forms.MessageBox]::Show($text, 'RustTD6 Claude (API credits)', $buttons, $icon)
 }
 
+function Get-Shared {
+    $s = 0.0; if (Test-Path $ledger) { foreach ($l in (Get-Content $ledger)) { $v = 0.0; if ([double]::TryParse($l.Trim(), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $s += $v } } }
+    return $s
+}
+function Get-LaneNote($n) {
+    $base = " You are on the [$n] lane: take only chunks tagged [$n]; other runs work the other lanes at the same time, so touch only your chunk's files and line, never revert or commit another run's changes."
+    if ($n -eq 'read') { return $base + " The [read] lane only reads decompiles and writes notes/docs/tools scenario lists: never edit renderer/src/*.rs; when a finding needs a port, write the exact port plan in the topic file and add a new [research] chunk for it." }
+    if ($n -eq 'research') { return $base + " You are the only lane that edits renderer/src/game.rs (ports of decompile-backed fixes). Recordings dated before 2026-12-01 were made on 57.4: prefer leads that show on a 58.0 recording (find -newermt 2026-12-01) and mark 57.4-only leads stale without porting. When no [research] chunk is left, take the oldest port plan written by the [read] lane (open-issues.md, current-notes.md, research/towers/*.md) and port it: save a baseline first (`sh tools/rec/compare.sh --brief <sets> > baseline.txt`), make the change tagged HYPOTHESIS P-NAME, rerun with RRBTD6_BASELINE=baseline.txt on every set the change can touch plus `cargo test -j 2 -p btd6-game`, and keep it only if nothing newly differs; otherwise revert and write why in the notes. Use only recordings already on disk." }
+    return $base
+}
 $claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
 if (-not (Test-Path $claude)) { $c = Get-Command claude -ErrorAction SilentlyContinue; if ($c) { $claude = $c.Source } }
 if (-not (Test-Path $claude)) { Show-Box 'claude.exe not found.' 'OK' 'Error' | Out-Null; return }
@@ -58,14 +69,14 @@ if (-not (Test-Path $claude)) { Show-Box 'claude.exe not found.' 'OK' 'Error' | 
 $rememberKey = $false
 if ($Auto) {
     if (-not (Test-Path $keyFile)) { Write-Host 'No saved key: run once with the popup and tick Remember.'; return }
-    $sec = Get-Content $keyFile -Raw | ConvertTo-SecureString
+    $sec = (Get-Content $keyFile -Raw).Trim() | ConvertTo-SecureString
     $apiKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-    $prompt = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). Reply only NOTHING_LEFT if every unchecked chunk needs the owner."
+    $prompt = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, put details in the topic file under docs/dev/research (never append to an existing HANDOFF line; at most one new short HANDOFF line), make one commit per finished unit of work rather than per sentence, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). If your lane has no unchecked chunk, write 2-4 new chunks for it from the open items in docs/dev/research/sim/open-issues.md, docs/dev/research/sim/current-notes.md or docs/dev/research/mods-import.md, then take the first; reply only NOTHING_LEFT if those files hold no open item that needs neither the owner, a new recording nor the real game."
     $modelName = $AutoModel; $maxUsd = [string]$AutoTotal
     $laneName = $AutoLane
     $resume = [pscustomobject]@{ Checked = $false }
     if ($laneName -ne 'any') {
-        $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
+        $prompt += (Get-LaneNote $laneName)
         $sessionFile = Join-Path $stateDir "last_session_$laneName.txt"
     }
 } else {
@@ -80,7 +91,7 @@ $form.Controls.Add($key)
 Add-Label 'Task for Claude:' 66
 $task = New-Object System.Windows.Forms.TextBox; $task.Multiline = $true; $task.ScrollBars = 'Vertical'
 $task.Location = '16,86'; $task.Size = '510,110'
-$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, update HANDOFF in one line, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). Reply only NOTHING_LEFT if every unchecked chunk needs the owner."
+$task.Text = "Read CLAUDE.md and docs/dev/HANDOFF.md. Take the first unchecked chunk of HANDOFF's 'Unattended queue', finish it following CLAUDE.md, commit only your own paths with tools/checkpoint.sh, put details in the topic file under docs/dev/research (never append to an existing HANDOFF line; at most one new short HANDOFF line), make one commit per finished unit of work rather than per sentence, then stop and summarise in under 150 words. A chunk marked [x] is done: skip it and take the next unchecked one (any lane). If your lane has no unchecked chunk, write 2-4 new chunks for it from the open items in docs/dev/research/sim/open-issues.md, docs/dev/research/sim/current-notes.md or docs/dev/research/mods-import.md, then take the first; reply only NOTHING_LEFT if those files hold no open item that needs neither the owner, a new recording nor the real game."
 $form.Controls.Add($task)
 Add-Label 'Model:' 210
 $model = New-Object System.Windows.Forms.ComboBox; $model.DropDownStyle = 'DropDownList'; $model.Location = '70,206'; $model.Width = 120
@@ -92,7 +103,7 @@ $budget = New-Object System.Windows.Forms.NumericUpDown; $budget.Location = '370
 $budget.DecimalPlaces = 2; $budget.Minimum = 0.25; $budget.Maximum = 100; $budget.Increment = 5; $budget.Value = 100
 $form.Controls.Add($budget)
 $lane = New-Object System.Windows.Forms.ComboBox; $lane.DropDownStyle = 'DropDownList'; $lane.Location = '450,206'; $lane.Width = 76
-'lane: any', 'lane: mods', 'lane: research' | ForEach-Object { [void]$lane.Items.Add($_) }; $lane.SelectedIndex = 0
+'lane: any', 'lane: mods', 'lane: research', 'lane: read' | ForEach-Object { [void]$lane.Items.Add($_) }; $lane.SelectedIndex = 0
 $form.Controls.Add($lane)
 $resume = New-Object System.Windows.Forms.CheckBox; $resume.Text = 'Continue the last API-credit session (keeps its context)'
 $resume.Location = '16,244'; $resume.AutoSize = $true; $resume.Enabled = (Test-Path $sessionFile)
@@ -112,7 +123,7 @@ $prompt = $task.Text; $modelName = [string]$model.SelectedItem; $maxUsd = [strin
 # Two windows can run at once on different lanes (HANDOFF's Unattended queue tags each chunk).
 $laneName = ([string]$lane.SelectedItem) -replace '^lane: ', ''
 if ($laneName -ne 'any') {
-    $prompt += " You are on the [$laneName] lane: take only chunks tagged [$laneName]; another run may be working the other lane at the same time, so touch only your chunk's files and line."
+    $prompt += (Get-LaneNote $laneName)
     $sessionFile = Join-Path $stateDir "last_session_$laneName.txt"
 }
 $rememberKey = $remember.Checked
@@ -190,32 +201,39 @@ try {
     # or two runs in a row commit nothing (no burning credits without progress).
     $total = [double]$maxUsd; $perRun = 5.0; $spent = 0.0; $idle = 0; $n = 0
     $first = $resume.Checked
-    while ($spent + 0.25 -lt $total) {
+    while ((Get-Shared) + 0.25 -lt $total) {
         $n++
-        $cap = [Math]::Min($perRun, $total - $spent)
+        $cap = [Math]::Min($perRun, $total - (Get-Shared))
         $cargs = $base + @('--max-budget-usd', ('{0:N2}' -f $cap))
         if ($first) { $cargs += @('--resume', (Get-Content $sessionFile -Raw).Trim()); $first = $false }
         $head = (git rev-parse HEAD)
-        Write-Host ("Run {0}: {1}, up to `${2:N2} (spent `${3:N2} of `${4:N2}) on organization {5} ..." -f $n, $modelName, $cap, $spent, $total, $org)
-        $raw = & $claude @cargs 2>&1 | Out-String
+        Write-Host ("Run {0}: {1}, up to `${2:N2} (all lanes spent `${3:N2} of `${4:N2}) on organization {5} ..." -f $n, $modelName, $cap, (Get-Shared), $total, $org)
+        if ($UseClaudeCode) { $raw = & $claude @cargs 2>&1 | Out-String }
+        else {
+            # Claude Code (claude -p, the Agent SDK) is refused by the promo API credit; the plain Messages API
+            # is not, so tools/sdk_runner/agent.mjs runs the job on the API directly (same JSON result shape).
+            $pf = Join-Path $stateDir "prompt_$laneName.txt"; Set-Content -Path $pf -Value $prompt -Encoding utf8
+            $raw = & node (Join-Path $repo 'tools\sdk_runner\agent.mjs') --prompt-file $pf --model $modelName --max-usd ('{0:N2}' -f $cap) 2>&1 | Out-String
+        }
         $exit = $LASTEXITCODE
         $result = $null; try { $result = $raw | ConvertFrom-Json } catch {}
         if ($result) {
             if ($result.session_id) { Set-Content -Path $sessionFile -Value $result.session_id -Encoding ascii }
             $spent += [double]$result.total_cost_usd
+            Add-Content -Path $ledger -Value ([double]$result.total_cost_usd).ToString('F4', [Globalization.CultureInfo]::InvariantCulture)
             Write-Host ''; Write-Host $result.result
             Write-Host ("Cost: `${0:N2}  turns: {1}  total so far: `${2:N2}" -f $result.total_cost_usd, $result.num_turns, $spent); Write-Host ''
         } else {
             Write-Host $raw
         }
-        if ($raw -match 'credit balance|spend limit|enforced_spend_limit|insufficient|billing') {
+        if ((-not $result -and $raw -match 'credit balance|spend limit|enforced_spend_limit|insufficient') -or ($result -and $result.stop -eq 'billing')) {
             Show-Box ("The API refused for billing reasons (credits used up or spend limit reached) after `${0:N2}. Stopped.`nSwitch back to the desktop app when your Max allowance resets." -f $spent) 'OK' 'Warning' | Out-Null
             break
         }
         if ($result -and $result.result -match 'NOTHING_LEFT') { Write-Host 'Claude reports nothing left it can do without you. Stopped.'; break }
         if ($exit -ne 0 -and -not $result) { Write-Host "claude exited with code $exit. Stopped."; break }
         if ((git rev-parse HEAD) -eq $head) { $idle++ } else { $idle = 0 }
-        if ($idle -ge 2) { Write-Host 'Two runs in a row committed nothing. Stopped to save credits.'; break }
+        if ($idle -ge 3) { Write-Host 'Three runs in a row committed nothing. Stopped to save credits.'; break }
     }
     Write-Host ("Done: {0} runs, `${1:N2} spent." -f $n, $spent)
 } finally {

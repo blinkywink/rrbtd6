@@ -66,6 +66,11 @@ def main():
     t = table()
     if cmd == "names":
         print("\n".join(names(args[0], t)))
+    elif cmd == "absent":
+        # items of the owner's full set (1fffff Support) that <masks> lacks
+        full = names("ffffffff,3fffffff,3fffff,1fffff,1fff,7fff", t)
+        have = set(names(args[0], t))
+        print("\n".join(n for n in full if n not in have))
     elif cmd == "masks":
         print(masks_of(args, t))
     elif cmd == "build":

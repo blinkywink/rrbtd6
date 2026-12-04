@@ -111,8 +111,59 @@
   (a re-applied DoT's beat). Next: the clone's DoT list on 1024 at 2436-2440 against the BD lines (lastTick per
   DoT index), and which absent knowledge item changes the acid (AcidStability is present; SpeedyBrewing /
   ExtraBurnyStuff / CheaperSolution / BigBloonBlueprints absent).
+  SOLVED ON PAPER (2026-12-02, read lane; port plan P-DOTEXPIRYTICK, no clone change yet): alchemist_400_mks2
+  rt 2679 is NOT a knowledge item and not the copy/refresh beat. Facts (recording + `RRBTD6_REC_AT=2676..2680` clone
+  effects; clone uid 91 = game 1024): the acid's lastTick is 2319 -> 2439 -> 2559 in both (BD 1024 lines; refresh at 2436
+  keeps lastTick, lifespan 243 -> ends 2679), so the next tick (2559 + 120) falls EXACTLY on the frame the mutator
+  expires (2436 + 243 = 2679; only a refresh makes that coincide, the plain 243 / 120 acid never does, which is why no
+  earlier recording showed it). Game rt 2679: 1024 is Blue at 657.5534 (2678), Red at 658.0742 (2679), 658.595 (2680):
+  steps 0.5208 = the Red's step, so the tick popped it to Red BEFORE this frame's move. Clone: Red at 658.2826 =
+  657.5534 + 0.7292 (the Blue's step): it ticked after the move. Decompile: DamageOverTime.OnDestroy
+  (58.0 @0x181003f90, 57.4 @0x180fe5480): if model +0x60 (damageOnDestroy) set lastTick = INT_MIN, then CheckTick
+  (@0x181003ac0: `now - lastTick >= model +0x44` -> lastTick = now, spawn effect, DealDamage vtable +0x9d8), so a DoT
+  due on its mutator's last frame ticks from the mutator removal (Mutable.RemoveExpiredMutators 57.4 @0x180f36bc0 /
+  58.0 @0x1812700b0: per-mutator frame counter -1, at 0 the +0x398 removal slot runs, then ApplyMutation), i.e. in the
+  mutator timer step, before Bloon.Process's move, not in DamageOverTime.Process after it. (Callers of
+  RemoveExpiredMutators unread: interface call, no direct xref; the recording is the evidence.) The clone already does
+  this for zone exits (`exit_ticks`, game.rs ~22170) and a MOAB pop (`destroy_ticks`, ~21314) but a lifespan expiry in
+  `tick_bloon_effects` (~29716) still queues the due tick in `dots`, which land after the move (~35344).
+  PORT PLAN (P-DOTEXPIRYTICK, RRBTD6_NO_DOTEXPIRYTICK): in `tick_bloon_effects`, for a first-of-its-id Dot with
+  `e.frames_left <= 0.0` after the decrement and `round_clock - tick >= interval`, do NOT push to `dots`: push to the
+  `exit_ticks` queue (bloon id, damage, mods, immune, owner, distribute) like the zone exit (it lands before the move);
+  set lastTick as OnDestroy does (the effect is removed anyway). Verify: alchemist_400_mks2 (expect MATCH, 80 -> 81 in
+  mk_sub) and `sh tools/rec/compare.sh alch glue ice druid boomerang bucc mk_sub` with RRBTD6_BASELINE (an expiry tick
+  frame in a matching set would contradict the rule: then the tick goes via `dots` when the effect was NOT refreshed).
   bucc_paragon_pop: matches bloons / positions / state since 0.742 (P-FPGRAPPLE); its weapon index is the known
   one-frame plane.
+  SOLVED ON PAPER (2026-12-02, read lane; port plan P-VAGRANTZONE, no clone change yet): desperado_004_mks5 "throw
+  #35 game 2068 clone 2069" is NOT a knowledge item. Absent from mks5 and touching a Desperado: only
+  VeteranMonkeyTraining (WeaponReloadPercentageModModel; rate 1.2 vs the full set's 1.164, which the clone's mks5 json
+  already has) and BetterSellDeals (sell); see `tools/rec/mk_tower_items.py Desperado <masks>` and
+  `tools/rec/mk_json_tower.py` (diff of one tower between two mk jsons).
+  Facts (recording `W` / `Q` lines; the W `lastEmission` is NOT the throw frame: the throw is the step the W
+  value 2068 first shows in, rt 2108->2109, and 2068 = that rt - 41): the pistol throws at rt 2060 (Vigilante buff,
+  base rate 0.72, Q `0.72 -> 0.48681542`); at rt 2061 the buff ends (range 76 -> 60, base 1.2) and rateFrames is
+  recomputed (Q `1.2 -> 0.81135905` = 1.2 / 1.45 / 1.02: Vagrant noTowers 0.45, per bloon 0.02, so n = 1 bloon in
+  the zone; the shotgun 1.97 -> 1.3586 = n 0): 49 frames, next throw 2060 + 49 = 2109. The clone has n = 0 there
+  (`RRBTD6_REC_AT=2059..2064 sh tools/rec/compare.sh --one ...`, clone towers: (last 2060, rate_frames 50) =
+  1.2/1.45 -> 49.66 -> 50): next throw 2110, Black 4008 pops a frame late (first diff rt 2109: cash 10001334 vs
+  10001323). The only bloon (Black 3984, 39.6 from the tower) was popped BY that 2060 throw (a line shot hits inside
+  the fire step: PO/HP/X/H/HB lines before F 2076) and no other bloon exists at 2061, so the game's zone list
+  still held the destroyed bloon.
+  Cause in the clone: game.rs ~28688 rebuilds `zone_in` from `self.bloons` AFTER the weapon fired, so a bloon the
+  same step's fire destroyed is already gone (the comment there only covers bloons destroyed AFTER the refresh).
+  The game's Zoned<Bloon>.Process either ran before the fire in that step or reads a list that still has it;
+  either way a bloon killed by this tower's own fire is in the list at the next step's buff-end recalc, and a
+  pop's children are not (matches the INFERRED desperado_003 rt 2634 rule kept by the BehaviorCreated comment
+  ~9395). No decompile of Zoned<Bloon>.Process (generic; VagrantWeaponBehavior.Process @0x180c98570 only removes the
+  updateMutator, GetRateBloons @0x180c97d70 only checks the +0xa8 zone exists).
+  PORT PLAN (P-VAGRANTZONE, RRBTD6_NO_VAGRANTZONE): in the tower turn, just before the weapon loop (where
+  `vagrant_zone` is refreshed, ~24676) snapshot `(id, pos)` of `self.bloons`; at the zone refresh (~28688) build
+  `ids` from that snapshot (same range test `<= r * r`; a fire doesn't move bloons) instead of the live list,
+  still pushing BehaviorCreated spawns; bloons the fire only created (pop children) stay out. Verify:
+  desperado_004_mks5 (expect MATCH, mk_sub +1) and `sh tools/rec/compare.sh desperado mk_sub mk_up mk_rr` plus
+  `--root desperado` against RRBTD6_BASELINE (guards: 002 rt 1570, 003 rt 2634, 032 rt 1001, 052 rt 2598; if one
+  breaks, the game's zone ran before the fire only for line / instant shots).
   PARTIAL 2026-12-02 (read only): the 3 ColdChainBuffModel objects (i 345465-345467, only bloonTypes -> $ref 19275) have no `$ref` parent in decoded/named/objects.jsonl (grep `$ref": 34546x` empty), so they are held by array index or inline; the clone has no 'ColdChain' code. Dead end by grep: next, find the holder via the tower-model dump (research/dumps/towers/, grep ColdChain) or read ColdChainBuffMutator.Mutate @0x181227850 directly.
   CORRECTION 2026-12-02: @0x181227850 is not code (decompile = bad data, wrong address). The real method is
   ColdChainBuffModel.ColdChainBuffMutator.Mutate @0x181554d60 (methods-58.0.jsonl; decomp in
@@ -120,3 +171,43 @@
   and, per element, calls an interface getter and stores the mutator's field at +0x70 (the model's bloonTypes) into
   the result's +0x40. A bloon-type filter write only (no numeric effect); the holder search is no longer needed.
   Exact element/field names are unresolved (Ghidra types missing); the clone needs nothing until a recording shows ColdChain.
+
+### Monkey City GiveCashOnPop scaling: decision (2026-12-02, credit run)
+Clone check: `EffectKind::Gold { flat, mult }` (game.rs ~1230) is copied from the Lead/Rubber to Gold
+model as-is; the Monkey City mutator code (~34196) only touches CashModel bonusMultiplier. The 58.0
+MutatorTower.Mutate (@0x1810727c0) multiplies flatCashAmount and cashMultiplier of a GiveCashOnPopModel by m, but the
+read does not resolve whether the Gold behaviour (added to the bloon by a projectile hit) is reachable
+from the tower-model walk the mutator does. NOT ported: no 58.0 recording of Monkey City + Lead to Gold
+exists, and a wrong scale would change pop cash. Next step needs a recording scenario (Monkey City +
+Alchemist Lead to Gold, compare cash per pop).
+
+- Silas FreezeDurationSupport read (2026-12-02, [read] lane): @0x181060730 takes the target Tower, gets a list of
+  its behaviours of one class (FUN_181b8c360 on class 0x185731d98), and for each element fetches the sub-behaviour
+  of type 0x1857371c8 (the Freeze model, duration float at +0x74) and sets duration = d*mult + d (additive
+  param_1+0x70 only when mult param_1+0x74 == 0), then appends the mutator id to its name (+0x48). Returns 1 if
+  any applied. Which towers qualify is the model's tower filter ($ref 64967..): tower data is not in
+  local_extracted, so it was NOT read; the Freeze-model owners and the filter stay open. Scenarios for the batch:
+  `python -I tools/rec/gen_silas_freeze.py` writes tools/mod/scenarios/silasfreeze_* (Silas L5 + IceMonkey
+  000/200/030/050/205, Glue 203, Village 020 control, and the L4+Ice200 control). Port plan after recording:
+  compare ice freeze durations with/without Silas L5, then add HYPOTHESIS P-SILASFREEZEDUR (x1.5 on the Freeze
+  duration of qualifying towers).
+- Silas FreezeDurationSupport, filter + owners resolved (2026-12-02, [read] lane, local_extracted/decoded):
+  model `FreezeDurationSupportModel` (Silas L5+, 16 copies): isGlobal, appliesToOwningTower false,
+  multiplier 0.5, additive 0, mutatorId "silasFreezeDuration", isUnique true, filters = one
+  FilterTowerBehaviorModel(towerBehaviors ["FreezeModel","ChilledModel"], isInclusive true,
+  requiresAllBehaviors false). FilterTowerBehavior.FilterTower (@0x180e29cc0) = FilterTowerModel(tower.towerModel
+  +0x1a0); FilterTowerModel (@0x180e2bca0) walks `towerModel.GetDescendants<EntityBehaviorModel>()` (TypeInfos
+  via tools/il2cpp/type_usage.py: 0x1857315b8/0x1857350f8/0x1856fa4d8), and the tower passes if ANY descendant's
+  Model.name (+0x20) `String.Contains` any listed string (substring, not equality; inclusive+any = OR; with
+  isInclusive false the result is inverted, requiresAll (+0x39) makes it AND). ProjectileBehaviorModel derives
+  EntityBehaviorModel, so projectile-level FreezeModel/ChilledModel count. The mutator then scales every
+  `GetDescendants<FreezeModel>` of that tower: `lifespan` (+0x74) = lifespan*0.5 + lifespan = x1.5 (ChilledModel
+  untouched). Passing towers by `python -I tools/rec/silas_freeze_towers.py --tiers`: IceMonkey (all 65 tiers
+  with a FreezeModel: lifespans 1.5/1.75/2.2/3+6/0.6+10+3), Druid 400/401/402/410/420/500+ (4.5), Mermonkey
+  02x..05x (0.5/1/3), Corvus L5+ (0.5, hero), Skywarden (004/005/014/015/024/025/104/105/204/205 have FreezeModel
+  1.0; 003/013/023/103/203 are Chilled-only: filter passes, Mutate finds no FreezeModel = no effect). Glue,
+  Village, Silas himself are NOT in the list (Glue has no FreezeModel; the earlier glue/village scenarios are
+  controls). Caveats: the decoded data is the local extract (not re-checked as 58.0), and the mutated names get
+  "silasFreezeDuration" appended (+0x48 of the Freeze model) which matters only for duplicate-mutator checks.
+  Scenarios added to gen_silas_freeze.py: druid400, mermonkey020/040, skywarden004/003 (new files
+  tools/mod/scenarios/silasfreeze_l5_*). Port plan: see HANDOFF [research] P-SILASFREEZEDUR chunk.

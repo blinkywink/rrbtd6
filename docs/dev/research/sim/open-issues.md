@@ -121,6 +121,25 @@
   MapSaveLoader.LoadMapSaveData and ProjectileCreateShieldOnPop.OnBloonDegrade (ported; DanD 19-20 only).
   GainShieldOnAttackModel is SwordOfPower's. So the point comes from a direct write to the shield field
   (TakeDamage / ShieldPerRound inline) or the leak value; next: xrefs on Simulation's shield field.
+- (2026-12-02, [read] run) dand_l10_mk rt 3062 / dand_quad rt 1281 port plan. Read Bloon.Leaked (@0x180fb48b0) and
+  Simulation.TakeDamage (@0x180b50840, re-read in full). Leaked: leak = BloonModel.GetTotalLeakDamage ->
+  CalcDamageFromBloon; Tower.OnPreLivesLost per tower, LeakDamageMultiplier.CheckMutator (if any true the leak is
+  recomputed), then Tower.GetModifiedLeakLivesLost per tower, CalcDamageFromBloon again, then
+  max(x, 0) -> TakeDamage(leak x the product of the bloon's behaviours' multipliers (type at +0x130 check)).
+  NEW: Simulation has TWO shields: shield (+0x270) and extraShield (+0x278). TakeDamage order: shield > 0 or
+  extraShield > 0 enters the shield branch: shield -= dmg; if shield < 0 the overflow goes to extraShield
+  (extraShield -= overflow; a still-negative extraShield zeroes and its overflow hits health); shield is then
+  set to 0. NOTE the branch is entered when only extraShield > 0 (shield 0): shield goes to -dmg, overflow = dmg,
+  so extraShield absorbs it. The clone (game.rs ~29455) models shield only ("extraShield is never set here").
+  No decompiled Simulation method writes +0x278 (set_Shield writes +0x270 only, capped by GetModifiedMaxShield =
+  maxShield + max(maxShieldMods)); RoundStart / RoundEnd / ResetHealth don't touch it either. So who fills
+  extraShield is the open question; the missing 1 point (dand_l10_mk) and 5 points (dand_quad, no knowledge)
+  fit extraShield, not leak math. PORT PLAN: (1) find the writer: grep the decomp for stores at +0x278 on a
+  Simulation (candidates: ProjectileCreateShieldOnPop / Bloon.Degrade / Tower sell or Mana Shield code via a
+  KonFuze set_Value on `extraShield`; also the Simulation constructor and MapSaveLoader); (2) add
+  `extra_shield: f32` to Game, applied in the leak path exactly as TakeDamage above (shield first, then
+  extra, then health; noLivesLost bookkeeping unchanged); (3) set it where the writer does, behind
+  RRBTD6_NO_EXTRASHIELD; check with `sh tools/rec/compare.sh lives` and mk_up (dand_l10_mk, dand_quad).
 - FIXED round-end / leak cash family (2026-11-30): Desperado's Vigilante (OnBloonLeaked pays 2x worth,
   GetModifiedLeakLivesLost caps Rainbow-and-under leaks at 1, lives-lost hooks only on a real loss).
 - Mermonkey damage multiplier (mermonkey_040_mk rt 623, mermonkey_050_mk rt 607): no statuses on the MOAB
@@ -186,6 +205,85 @@
 - monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
   (steps 0.93, 1.12, 0.75, 0.94: two steps' worth over 401 + 402, so only the logged spot at 401 is
   ahead; the non-knowledge ace_040 / 050 match). Look at what knowledge does at Ground Zero / Tsar.
+  (2026-12-02, read lane) What knowledge changes (research/dumps/mk/all.mkdump, MonkeyAce-040/-050 `AbilityModel`):
+  only the ability's attack (`ActivateAttackModel`/`AttackAirUnitModel` weapon): projectile pierce +1 (and the
+  explosion child +1, Tsar's SlowModel lifespan 480 frames), ability cooldown x0.97 (35 -> 33.95), and the weapon
+  rate scaled (99999 -> 87299, rateFrames 5999940 -> 5237947). Nothing touches the plane's PathMovement, speed or
+  the AirUnit; the main attack gets Wingmonkey (+1 targetType, WingmonkeyPatternModel, offsetStart 180, faster
+  dart, rate x0.873) and the bomb attack pierce +1 / rate x0.873. ActivateAttack.Activate (@0x180e01df0) sets each
+  weapon's lastEmission to INT_MIN then Weapon.ApplyStartingCooldown (@0x180c4e660: only if model+0x71, lastEmission
+  = now, + startingCooldownFrames - rateFrames when startingCooldownFrames > 0), so the only timing knowledge feeds
+  into the ability is the weapon's rateFrames (5237947, not 5999940) and cooldown; neither moves a plane. The game's
+  PM at 396-404 is smooth (tpf 0.0019894 constant, steps 0.99-1.00, no kink at 400-402; the recording is the same
+  track as mk_t4/monkeyace_040_mk shifted one frame, so nothing happens in the game at the ability). So the lead is
+  a clone-side extra/irregular step (the clone's steps 0.93 / 1.12 / 0.75 / 0.94 are not the game's constant 1.0).
+  Plan: run the clone on monkeyace_040_ab_mk with the PM dump and print its PathMovement `t` per frame 398-403: if
+  its tpf changes at 400-402 the cause is the ability's Process order (an Attack added at the ability activation
+  moving/priming the plane, "Attacks the tower has when its plane first moves come before its PathMovement"); if t
+  stays linear the difference is the heading/position truncation (TruncateVector2) after the ability's Ground Zero
+  (fires from the tower, not the plane). Not a knowledge-model gap.
+  (2026-12-02, research lane, plan run; NO PORT, cause pinned down but not its trigger.) The game's PM lines
+  of monkeyace_040_ab_mk / _050_ab_mk, frames 399-403: t is linear (tpf 0.0019894368 every frame, so the clone's
+  linear t is right; the earlier "steps 0.93/1.12/0.75/0.94" are the GAME's position steps), but at rt 401 the
+  plane's heading is `110.843` and x/y are 3-decimal values (-140.636, -105.906) while the on-path frames have
+  float-noise values and headings (ace_040 at the same index: `110.84375`, -140.82341, -105.836). That is the
+  OFF-path branch of PathMovement.Process (@0x180d58bd0 line ~187-278: step catchUp x speed x DT = 1.2 along the
+  heading, TruncateVector2(3), heading truncated to 3 places) which then rejoined in the same frame (onPath 1 in
+  the logged line, goal within the step and < 25 deg), so the next frame is on the path again (0.752 step back to
+  the circle). So at the START of Process 401 the game's onPath was false. Only two things clear it in the
+  decompile: (a) FindCurrSupplier (@0x180d583f0, called every Process via SetupPathSuppliers @0x180d599b0) found
+  the current supplier's target id no longer equal to the tower's target id (+0xc8) and re-picked one (onPath = 0,
+  tpf recomputed to the same value, t untouched); (b) Process line 61-71: the current supplier's vcall +0x9e8
+  returned true (onPath = 0, tpf recomputed, t untouched). The clone has neither (a)'s transient mismatch nor (b)
+  (fly_pattern only resets on pm_switch / pattern change). Facts that narrow the trigger: it happens only with
+  Monkey Knowledge (the non-MK ace_040/050 ability at rt 120 has no hiccup; no other MK recording has an Ace
+  ability, so it is MK + ability at rt 400 -> off-path at 401); MK gives the Ace a 4th TargetType "Wingmonkey"
+  (intID -1) plus the Wingmonkey pattern on the attack (mkdump), and Tower.UpdateTargetType (@0x180c19880) is
+  the only code that rewrites the tower's target id (callers: Tower.Initialise / UpdatedModel / SetSaveData /
+  SwitchTargetSupplierOnUpgrade / Submerge / CreateTower...; none is the ability path in the decompile).
+  Open: the vtable slot +0x9e8 of PathSupplier subclasses (CirclePattern has no decompiled override; the slot's
+  name is unknown, needs the il2cpp dump of PathSupplier's vtable) and whether the ability activation calls
+  Tower.UpdatedModel (MK ability cooldown x0.97 mutation). Without that the one-frame off-path would be a
+  recording-fit; not ported. Next step (new read chunk): map vtable +0x9e8 / +0x8f8 of PathSupplier to names.
+  (2026-12-02, read lane, slots NAMED; no port.) Vtable offset = 0x138 + 16 x slot (slot numbers from
+  `python tools/il2cpp/methods_of.py <Type>`, live 58.0 build; NB research/dumps/methods-all.jsonl and
+  addr_map.json VAs are an older build: disassembling or decompiling those VAs gives garbage, use methods_of /
+  `decompile.py Type::Method`). So in PathMovement: +0x8f8 = slot 124 = `GetName` (string, first TargetSupplier
+  virtual; every PathSupplier subclass overrides it, CirclePattern @0x1810e8530 / WingmonkeyPattern @0x181131670
+  just return a cached string literal); FindCurrSupplier compares it (String.Equals) with the target id (the
+  PathMovementModel +0x60 string when non-empty, else the tower's +0xc8). +0x9d8 = slot 138 = `GetPathLength`
+  (float, the tpf divisor). **+0x9e8 = slot 139 = `PathSupplier.RecalculatePathSpeed`** (bool); the next slot
+  140 is `UseTowerPosition` (overridden only by CenterElipsePattern and FigureEightPattern, reads the model
+  +0x4c), 141 `GetPathPosition`. Nothing overrides slot 139 in CirclePattern, CenterElipse, FigureEight,
+  FighterPilot, PathMovementFromScreenCenter, PathSupplierHeli, TakeOffPath or WingmonkeyPattern (checked slot=139
+  in each type's methods_of), and the base `RecalculatePathSpeed` @0x18052be90 is a folded `return 0`. So
+  branch (b) of the rt 401 note (Process line 61-71, vcall +0x9e8) is DEAD in 58.0: it can never set onPath = 0;
+  the only possible trigger for the one-frame off-path is (a), FindCurrSupplier re-picking because
+  GetName(current) != target id, i.e. the tower's +0xc8 target id (rewritten only by Tower.UpdateTargetType,
+  which Tower.UpdatedModel @0x180c1a0d0 line 302 calls) changed at rt 400-401. Ability.Activate @0x180df7e20
+  and ActivateAttack.Activate @0x180e01df0 contain no Tower.UpdatedModel / UpdateTargetType call (their calls are
+  Tower.OnPreLivesLost/OnLivesLost, ApplyStartingCooldown, AddProcess); callers of Tower.UpdatedModel are not in
+  the decompiled set (it is reached through the model-updated callback, e.g. a mutator/knowledge re-apply), so
+  whether the MK ability path ends in UpdatedModel is still unread. NB `+0x8f8` in ActivateAttack / Attack /
+  HeliMovement decompiles is a different class's slot (Attack.SetActiveTargetSupplier etc. call TargetSupplier
+  GetName on a TargetSupplier); only the PathMovement uses name PathSupplier slots. Remaining open (needs a
+  recording or the Wingmonkey/target-type reads, nothing portable now): which call rewrites the Ace tower's
+  target id around rt 400 with MK (Wingmonkey is the 4th target type, mkdump).
+  (2026-12-02, read lane, callers of Tower.UpdatedModel / UpdateTargetType; 58.0 VAs Tower.UpdatedModel 0x180d2bc10,
+  UpdateTargetType 0x180d2b3c0, PathMovement.UpdatedModel 0x18109fb80, decompiled with decompile.py; 57.4 twins
+  @0x180c1a0d0 / 0x180c19880 / 0x180d59ed0 read the same.) NB `xrefs.py` takes the INSTALLED build's VAs: with the
+  57.4 VAs it prints nothing. Direct callers of UpdateTargetType (58.0): Tower.Initialise (0x180d21620),
+  Tower.LateSetSaveData (0x180d22d90, save load) and Tower.UpdatedModel itself; so at run time it only follows
+  UpdatedModel. UpdatedModel has NO direct caller: it is Tower vtable slot 20 (+0x278 = 0x138 + 20*16), called by
+  Mutable.ApplyMutation (57.4 @0x180f353b0 ~line 213, and via Mutable.UpdateModelIfDifferent) whenever the mutated
+  model differs, i.e. after a mutator add / remove / expiry (AddMutator, RemoveMutator, RemoveExpiredMutators,
+  RemoveMutatorsById, CopyMutatorsFrom call ApplyMutation). Ability.Activate / ActivateAttack.Activate add and remove
+  no mutator, so an MK Ace ability only reaches UpdatedModel if some mutator on the Ace changes at rt ~400 (none known).
+  And even then it cannot move the plane: UpdateTargetType keeps the current id (+0xc8, or lostTargetType +0x208) when
+  the model's targetTypes still contain it (`String.op_Inequality(+0xc8, id)` false -> return; Wingmonkey only ADDS a
+  4th type), and PathMovement.UpdatedModel only stores the new model at +0x50 (no re-pick, no t reset). So the UpdatedModel
+  route is ruled out as the off-path trigger; the rt 401 one-frame diff stays open (needs a recording with PathMovement
+  fields logged at 399-402). No port.
 - monkeysub_050_mk rt 2205: projectile 3328 (no target at 2204) snaps onto White 3358, a child made
   that frame, in the game; the clone's takes no target that frame.
 - map_quad_dand_l10_r40 rt 2685 (2026-11-29): LightningProj 1757 (made 2683, PT Red 1503, 1 bounce
@@ -195,16 +293,120 @@
   [202]: a sibling bolt of the family claimed another layer in the game (1740, likely one of 1503's
   copies 1736 / 1743 / 1750 made 2681) that the clone's family never claims. Next: list the family's
   bolts and splits at 2683-2684 in both.
+  (2026-12-02, read lane, Lightning.Process @0x180cc84d0 / CreateSplit @0x180cc7cc0 / Initialise @0x180cc82d0 /
+  HaveAlreadyCollidedWithBloonInLineage @0x180cc80a0 / BloonFilter @0x180cc7c60.) sharedCollidedWith is the
+  behaviour's field +0x90, a list of LAYER IDS (Bloon +0x170 layerId; Bloon +0x180 is its lineage list of layerIds,
+  Bloon.UpdateLayerId @0x180fb72d0). Initialise does NOT set +0x90 (it sets only lightningModel +0x68), so the list
+  comes from somewhere unread (a field initializer / the projectile copy path; no decompile of it in the dump).
+  The only place the list is passed on is CreateSplit: the split's Lightning gets `+0x90 = parent's +0x90` (same
+  reference), after `+0x198` (the projectile's owner / generation int) is copied and before the split's own Process
+  runs. Process (after delayFrames, hitTarget off): GetTargets(BloonFilter, lightningModel +0x30 count, range at
+  lightningModel +0xa8 / +0x30 by targetLast); the FIRST valid target becomes this bolt's own Target (SetTarget) and
+  its layerId is added to +0x90; every further target gets a CreateSplit(...) (called BEFORE that target's layerId is
+  added to +0x90) and then its layerId is added. BloonFilter rejects a bloon when HaveAlready... is true: any id of
+  the bloon's lineage list (+0x180) equals any id in the shared list (so a bloon whose lineage contains a family
+  layer is skipped, children of a hit layer too), then the usual filter list (+0x178 models). So within a family
+  every bolt, split and split-of-split shares ONE list and adds every picked layer to it; a bolt not made by
+  CreateSplit (a fresh LightningProj made by CreateProjectileOn*/Emission) is a different family with its own list.
+  The clone does the same in `lt_shared` keyed by `lt_group` (game.rs ~9929 / ~10053, extend(layers) for all n
+  picked), so the model matches the decompile; the 2685 difference is WHICH bolts belong to one family. Game list
+  [1740, 1755] = two layerIds (1740 is a 1503 copy's layer; the layerId of a copy 1736/1743/1750 made 2681 is
+  the layer it was made as), so in the game 1757 shares a list with a bolt that picked 1740 (a sibling of 1757's
+  family, made from the same contact), while the clone's 1757 (uid 67) has group list [202] alone: its
+  `lt_group` came from a different parent. Port plan: print `lt_group` of uid 67 and the bolts around 2681-2683
+  (DBGAIM line) and compare with the game's LG lines (the family = bolts whose LG shared lists are the same
+  ref); the clone must assign `lt_group` from the parent bolt ONLY in CreateSplit, and must NOT inherit it when a
+  LightningProj is made by CreateProjectileOnContact / OnExhaust (DanD's BasePlusLightning); check where the clone
+  copies `lt_group` into a child (grep lt_group) and whether a bolt made by a copy of the parent projectile (the
+  "projectile copy" path) shares the list in the game (unread: the +0x90 field's initialisation, Lightning
+  ctor / Clone not in research/dumps/decomp/Lightning; decompile `Lightning::.ctor` or `ProjectileBehavior::Clone`
+  first).
+  (2026-12-02, read lane, +0x90 init read on the INSTALLED 58.0 build: the Lightning decomps with `@180cc..`
+  addresses are 57.4 vintage, the 58.0 ones are `@180fe9..`/`@180fea..`; I decompiled the 58.0 Process
+  @0x180fe9e50, CreateSplit @0x180fe9660, Initialise @0x180fe9c50, UpdatedModel @0x180fea910, OnDestroy
+  @0x180fe9e10, .ctor @0x180fea990, BloonFilter @0x180fe9600: same logic as 57.4.) Result, negative:
+  * .ctor sets only `hitTarget (+0x88) = 1` plus the Entity base's event list (+0x30); NO `+0x90` store.
+  * Initialise = ProjectileBehaviorOnEmit.Initialise (@0x180c897d0: EntityBehavior.Initialise, projectile +0x60)
+    + `lightningModel (+0x68)`; UpdatedModel only stores +0x50; OnDestroy only clears effectMaker (+0x80).
+  * Process writes +0x80 (effectMaker, lazily from projectile +0x48 GetBehavior), +0x78 (delay), +0x88; reads
+    +0x90 with a null test whose null branch is the NRE throw (swi(3)), so a Lightning that reaches its first
+    Process always has a non-null list: it is created by the code that builds the projectile / its behaviours
+    (not Lightning's own methods; not in any decomp we have, grepping the decomp dir for sharedCollidedWith
+    hits only Lightning). CreateSplit (58.0 @0x180fe9660) emits the split projectiles through the model's
+    emission (+0x70) using the PARENT projectile's model (+0x158) and, for each emitted projectile i:
+    `child.+0x198 = parent.projectile.+0x198`, then `GetBehavior<Lightning>(child.+0x48).+0x90 = this.+0x90`
+    (same reference). Nothing else assigns the field, so a root LightningProj made by CreateProjectileOnContact /
+    OnExhaust / a weapon has whatever the projectile builder gave it; it cannot share with the parent bolt unless
+    that builder passes the parent's list (no evidence of it in Lightning's code).
+  * Clone check: game.rs 9929 uses `lt_group == 0 ? own uid : lt_group` (lazy per-root list) and 10114 sets
+    `pr.lt_group = group` only on CreateSplit children; 34424 inits 0. That equals the decompile (root = own
+    list, split = parent's). So 1757 sharing [1740, 1755] means 1757 IS a CreateSplit child (or parent) of a
+    bolt that picked 1740 first. The remaining step is runtime, not reading: print `lt_group`/uid of the
+    DBGAIM bolts at 2681-2683 and check which clone bolt CreateSplit-ed 1757 (maybe the clone makes 1757
+    as a root from a contact/emission where the game's Process split it: an emission-vs-split difference).
+    Tool: `python tools/_tmp_fo.py Behaviors.Lightning` prints a type's field offsets.
 - helipilot_040_ab_mk rt 3585 (3 bloon frames from 3588, 2026-11-29): Projectile 8624 (PO 3584, speed
   256.8, D (-0.798, -0.603), PT 7061) and a second one start 0.3 off ((5.30, 12.00) vs the clone's
   (5.01, 12.09)); no W line threw at 3584 (an ability / sub-tower shot). Heli 420's HM rotation
   turns -113.87 -> -111.09 over 3580-3584, then jumps to -127.06 at 3585, so the eject offset's
   rotation is the suspect. Next: which behaviour fires 8624, and its origin.
+  (2026-12-02, read lane, EmissionWithOffsets.Emit @0x180c3d170) The rotation is fixed per Emit call, not per emission:
+  `rot` (uVar15) is set once before the offset loop = FUN_1824b5050(tower, DAT_184f34ce8) (the tower's rotation getter),
+  overridden by param_7's chain +0x60 -> +0x48 -> +0x50 -> +0x60 -> +0x10 (a float, when the chain is non-null), and
+  again by the loop over the tower's components at param_6[9] (type DAT_184f730a0; each item's component DAT_184f85750
+  gives a spot and a rotation, the LAST valid item wins: spot = FUN_181e23380, rot = FUN_181e23490). Every emission i
+  then does offset = model.offsets[projectileCount % n] (+0x28/+0x2c/+0x30), `Vector2.Rotate(offset, rot)`,
+  AddDisplaySpaceHeight, and Emission.BaseEmit at tower pos + offset. So two shots of ONE Emit call share `rot`; direction
+  (+0x3c false) = normalised (target pos - tower pos), same for all. A 0.8 deg difference between the two offsets
+  therefore means either two separate Emit calls (second at a different HM rotation) or the component loop yields a
+  different spot/rot (display-node eject point). Port plan: in the clone's emit for helis, compute `rot` once per call and
+  apply to all offsets of that call; check whether the clone rotates offset i by a rotation re-read per emission (heli
+  rotation moved -111.09 -> -127.06 within 3585). Still to read: FUN_1824b5050, the +0x60 chain owner, the component type.
   (2026-11-29) It is weapon 0 (W 420 0 last 3585, rate 33; PO 3584): two shots, 8617 from (-7.96, 29.55) and 8624 from
   (5.30, 12.00), both D (-0.798, -0.603) at 7061, heli at (11.28, 34.28). The clone's 8617 matches; its 8624 is
   (5.01, 12.09): same 23.07 from the heli, 0.8 deg round (-105.8 vs -105.0). So the second emission's eject offset
   is turned by another rotation than the first's (the heli snapping toward its target between them? HM -111.09
   -> -127.06 that frame). Next: print the clone's rotation per emission of that throw.
+  (2026-12-02, research lane) STALE LEAD, can't be tested on this recording any more. (1) The clone now diverges
+  at rt 2229, 1350 frames before 3585: Yellow 4051 is blown back by Downdraft for 38 WM steps; the game's 38th
+  step moves 0 and it is back on the track at 2230 (dist 427.0092), the clone moves it a 38th time (y -64.12 vs
+  -62.46). That is the 58.0 MoveWithWind landing limit (speed x speedMultiplier x 1.2, VERIFIED-DECOMP
+  @0x1813535c0, game.rs ~29238) against 57.4's 3 x speedFrames that this Nov-28 recording was made under
+  (RRBTD6_WIND57 = the old rule; not run: no env prefix in this runner). helipilot_050_ab_mk differs the same way
+  (mk_ab 21/25). (2) The per-emission question is answered from the code: game.rs sets `emit_rot` once per
+  weapon throw (~27545; a heli's rotation is `fighter_rot` = hm_rot, read once at the throw) and Emission
+  rotates every offset of that throw by it (~34103), the same as the decompile's one `rot` per Emit call. So no
+  port: the 0.8 deg gap between 8617 and 8624 cannot come from a per-emission re-read in the clone. If it
+  survives a 58.0 re-recording of helipilot_040_ab_mk, the cause is the game's two Emit calls (two throws, or the
+  component loop at param_6[9] giving a different rot), which needs the unread FUN_1824b5050 / +0x60 chain.
+  (2026-12-02, read lane, 58.0 reads: EmissionWithOffsets.Emit @0x180f3d350, Weapon.Emit @0x180f50450, Weapon.SpawnDart
+  @0x180f52e40, FireFromAirUnit.EmitPosition @0x180f96160 / EmitRotation @0x180f96270; the 57.4 Emit @0x180c3d170 has the
+  same logic.) Emit is (this, def, eject, target, elapsed, owner, weapon, created, doubleShot). (1) ONE EMIT PER THROW:
+  SpawnDart calls Weapon.Emit once (doubleShot 0), then once more per whole 1.0 left in missedRate (`while (1 < missedRate)
+  { missedRate -= 1; Emit(..., doubleShot 1) }`); a heli weapon at rate 33 frames has no missed frames, so 8617 and 8624
+  are the two offsets of ONE Emit call (the model's loop count at +0x40; the two shots lie exactly perpendicular to the
+  throw direction D, i.e. a left and a right gun), not two throws. (2) The offset index is the emission's projectileCount
+  (+0x84): `if (!doubleShot && (model +0x4c/0x44 || i == 0)) projectileCount++` before the offset is taken, so a
+  doubleShot Emit re-uses the marker the throw just used; game.rs ~27371 does the same for `emission.markers`
+  ((emits-1) % n, no +double; `abs_markers` is the separate throw-marker path, mortar_040). (3) `rot` (one value per call)
+  = the owner Tower's rotation (FUN_182abb470 = tower +0xa0 -> +0x60 -> +0x10, a boxed float), replaced by the weapon's
+  owner-transform rotation chain (param_7 +0x60 -> +0x48 -> +0x50 = TransformBehavior -> +0x60 = `rotation` -> +0x10,
+  only when non-null), then replaced by each IWeaponBehavior found through the owner's behaviours (param_6[9] =
+  Entity.behaviors +0x48 via a LINQ-style filter, FUN_181b8c360) whose EmitPosition (vtable slot 124, +0x8f8) and
+  EmitRotation (slot 123, +0x8e8) are both Some; the LAST such behaviour wins. FUN_1823905d0 / FUN_182389c50 are just
+  Nullable<float>.Value / Nullable<Vector3>.Value. The only overrides in 58.0: FireFromAirUnit (BOTH: position = the
+  AirUnit's transform position via vcall +0x558, rotation = `AirUnit.Rotation` read now, `airUnit` cached at +0x70 on
+  first use), UseAttackRotation (rotation only), FlipFollowPath / SwapProjectile / UseParentEject (position only, so this
+  loop skips them). So a HeliPilot's offsets turn by the AirUnit rotation at Emit time, and `spot` (the air unit
+  position) only gives the direction `Normalize(target - spot)` when the target is valid (else the unit vector turned by
+  `rot`). Per emission: currentEjectOffset (+0x78) = the model offset (x, y, z), Vector2.Rotate(rot),
+  AddDisplaySpaceHeight(.., z at +0x80), BaseEmit at ejectPoint + that; then the projectile's rotation is set, plus
+  `Vector3Boxed.Rotate(random * spread - spread * c)` when model +0x48 != 0. (4) VERDICT: nothing in the decompile can
+  rotate the two offsets of one call differently, so the 0.8 deg gap on 8624 alone is neither a rotation nor a
+  per-emission re-read. Remaining candidates (need a 58.0 re-recording; the stale Downdraft divergence above blocks this
+  one): the second offset's model z (AddDisplaySpaceHeight moves y only, but the gap is mostly x: (5.30,12.00) vs
+  (5.01,12.09)), or the clone using a different offset vector (offsets[projectileCount % n], count start after the
+  weapon was rebuilt by the ability/MK). No port, no new chunk: the lead stays stale until a 58.0 recording.
 - (2026-12-01) etienne_l03_mk MATCH, two causes. (1) Hero XP under knowledge: DistributeXpToHeroes (@0x180b45920)
   passes the share through Tower.TransformXp (@0x180c17c40) before Hero.AddXp: each TransformTowerXp behaviour
   (TowerXpModModel; heroes: MonkeyEducation 0.08 then SelfTaughtHeroes 0.1) does xp x m + xp (@0x180dbd130).
@@ -292,6 +494,22 @@
   towers_phase (before "Once per SpawnDart"), swap the new projectiles for a Hook (Game::takedown's), and a grapple
   check in visible_spot (it already finds the tower by pos).
 - combo3_engineer_sniper_mk rt 1760, combo4_beast_mermonkey_mk rt 1404: one projectile frame each.
+  (2026-12-02, read lane, from the .rec, no decompile needed) combo4_beast_mermonkey_mk's lead is STALE: the
+  recording was re-recorded for 58.0 (Dec 2) and uids 1109 / 1887 / 1403 no longer exist in it; re-check it against
+  the new file before reading anything (Mermonkey is on the 58.0 impact list).
+  combo3_engineer_sniper_mk (recorded Nov 28, tower not 58.0-impacted): the sentry 9774 shots 10903 / 10910
+  (rec lines 240174-240179, D (0.73025, 0.68318) = 43.07 deg, z 7.78) are explained by ONE angle: take each
+  offset (game (4.75, -2.10) / (2.70, 0.09), clone (4.20, -1.23) / (1.76, 0.52)) minus the display-height shift
+  (0, -z/tan60 = -4.49, i.e. add +4.49 to y): lengths are 5.32 / 5.32 on BOTH sides (so the markers and the shift
+  match), the angles are game 26.7 / 59.5 deg (mean 43.1 = the shot direction D), clone 37.8 / 70.6 (mean 54.2).
+  So the clone rotates the two eject markers 11.1 deg further than the game, which rotates them by exactly the aim
+  direction D (the sentry's W rot 21.78 is constant and unrelated). Not an offset-table or height problem.
+  Port plan (for the [research] chunk): run `RRBTD6_DBGR=1 sh tools/rec/compare.sh --one pending/mk_combo/
+  combo3_engineer_sniper_mk.rec` and read the `DBGAIM EM rt 1760` line for the sentry: which of `grot` /
+  `fighter_rot` / `body_rot` / `dir` / `face` gives 54.2 (likely the sentry's stored base rotation from its previous
+  target, i.e. a turn applied after the throw, or `face` used where the game uses D). The game's value is the
+  throw's own aim direction; use that for the sentry's eject rotation only if the same rule already holds for the
+  non-MK combo3_engineer_sniper (check it still matches).
 - OPEN mk_up/sniper_paragon_mk rt 593 (2026-11-29): the Paragon's weapon 0 fired at 181 (rate 7.275, leakDanger 1)
   waits 412 frames in the game, 413 in the clone: its danger at 181 is 0.05805 (r 6.8759 s); 412 needs >= 0.05947.
   That frame the leading MOAB 553 (235.47 at 180) pops into Ceramics (553 at 235.995, 742 at 229.32); even the
@@ -338,6 +556,20 @@
     -86.89 after the move), the clone to 1077 (-93.56): both in grid cell (11, 14) with 1080 in
     (10, 14); same-cell order (slot / P-OFFCELL) or the hit-by list differs. DBGE=1 prints the
     candidates ("DBGAIM bounce").
+    (2026-12-02, read lane) No decompile of the query exists: `CollisionGrid<T>` (the BloonGrid's class, also
+    PropCollidableGrid / MapBlockerGrid; CollisionChecker.Process @0x180f500a0 reads them at +0x60 / +0x70 / +0x68)
+    has 12 methods in methods-58.0.jsonl, all with rva/va null (generic shared code, never dumped; no file under
+    research/dumps/decomp mentions it). So the same-cell order cannot be read; the rules above stay INFERRED
+    (druid.md "Druid 22/34": cell rank, same cell by creation / bucket fill order). Only a recording can settle
+    rt 3571: re-record druid_400_mk with the SimRecorder logging each bounce's candidate list order (needs the
+    real game, not a read-lane job). To get the generic bodies, dump the instantiation CollisionGrid<Bloon>
+    (il2cpp generic instance VA via the Il2CppDumper script's generic-inst table) and decompile it.
+    (2026-12-02, read lane, 2nd pass) No static VA exists: addr_map.json, methods-all.jsonl, update/code-57.4.json and
+    research/dumps hold no CollisionGrid<Bloon> instance address (all 12 methods rva/va null; no Il2CppDumper script.json
+    or il2cpp.h is local). The generic bodies' addresses were only ever found at run time: SimRecorder.cs ~1110-1140 reads
+    il2cpp_class_get_method_from_name(...).methodPointer for CollisionState.MoveNext (GetInLine 0x18281ef30) and the
+    GetInRange state's MoveNext/Initialize/Reset. Same probe on the BloonGrid object's class (Add / Remove / Query /
+    GetInRange, MakeGrid) prints the VAs; then decompile those in the existing Ghidra project (needs the real game once).
 - DONE (2026-12-01, P-DOTSAMEMODEL, RRBTD6_NO_DOTSAMEMODEL) combo4_dartling_sky_mk (ZOMG 5238 vs 5239 at rt 244): a
   DamageOverTime put on again by the same model (same damage, interval and lifespan) refreshes the mutator it has
   (M lines "LaserShock1 ... before 48 after 60"), which keeps its own damage and tag modifiers: the Laser Shock from
@@ -362,6 +594,91 @@
   IceShards (5864 / 5873 from (-69.04, -22.9), rotation -90) in the game; the clone makes a third, at (-72.17, -16.09)
   by 921 (heading ~114 deg): one more bloon within shrapnelRange of the projectile in the clone (or the hit one not
   left out). Check the range test (<= vs <, centre vs radius) against the shard targets.
+  (2026-12-02, read lane: Chilled.EmitIceShrapnel @0x180c9a170, Chilled.BloonFilter @0x180c99ba0, BloonManager.GetTargets
+  @0x180fcacc0, Targetting.GetTargets @0x180fdbe70.) The shard targets are NOT "the N closest bloons by distance":
+  EmitIceShrapnel calls BloonManager.GetTargets(count = chilledModel +0x5c, range = +0x60, position = the projectile's
+  position, filter = Chilled.BloonFilter, three bool flags all 0). Chilled.BloonFilter rejects a Bloon whose model has
+  TypedTags bit 0x1000 or 0x8000 (the same two bits IsBossOrImmune tests) and otherwise accepts it only when
+  model +0x93 == 0 (a per-bloon-model flag, name unread). Targetting.GetTargets then (1) runs GetGlobalBest (the tower's
+  targeting strategy, not the nearest) and adds that bloon first via AddTemporaryTarget(count), (2) walks the path
+  segments in range (PathManager.GetPathSegmentsInRange, brackets, bracket ordering CompareBracketClose) and per bloon
+  skips isDestroyed (+0x21), +0x43 (held-type flag) and vfunc 0x778, skips camo (model +0x8a) unless the camo flag
+  (param_8 = 0 here) is set, then tests the filter; the first `count` accepted fill the list (bracket order, not a
+  sort by distance), (3) only when the segment path lacks enough (+0x69 flag) falls back to a plain bloon list with
+  the isTargetLineClear test. The clone (game.rs ~32140) sorts every non-held bloon by squared distance <= range^2
+  and takes `count`: it does not apply the boss / tag / +0x93 filter, the camo skip, the isDestroyed check, or the
+  bracket order. So the third IceShard at (-72.17, -16.09) can be a camo, a filtered type, or a bracket-order pick.
+  Port plan (new [research] chunk): print the clone's shard candidates at rt 919 with kind + camo + distance; if the
+  extra bloon is camo or a 0x1000 / 0x8000-tagged / +0x93 type, add that filter to the clone's `c` list (small,
+  decompile-backed); the bracket-order claim needs CompareBracketClose @0x180fc9650 read first.
+  (2026-12-02, read lane, second pass: CompareBracketClose @0x180fc9650, BloonManager.GetTargets @0x180fcacc0 lines
+  107-190, Targetting.GetTargets @0x180fdbe70 lines 149-282, PathSegment.IsInRange @0x180f6ced0.) RULES, and two
+  corrections to the paragraph above:
+  1. Bracket order. BloonManager.GetTargets fills `brackets` (one 16-byte struct per segment from
+     PathManager.GetPathSegmentsInRange(range + 40 when param_7 == 0, else range)) and sorts it by the target type, a
+     List.Sort(Comparison) (the static TargetType strings at +0x18 / +0x30 / +0x48; +0x48 is the one Chilled passes, so
+     it is Close; the other two are First / Last by order, unconfirmed): First and Last compare PathSegment.distanceUntilLeak
+     (+0x38) ascending / descending (Attack.CompareBracketFirst / Last @0x180dacb90 / 0x180dacbe0, mirrored); Close first
+     stores the query position in compareClosePosition (+0x80) and compares Vector2.DistanceSquared(segment.point (+0x2c),
+     position) ascending (CompareBracketClose; equal keys return 0, Sort is unstable above 16 entries, insertion below);
+     any other type (Strong) is not sorted. It is the SEGMENT POINT, never the bloon, that is measured.
+  2. Per bloon, no distance test at all. The bracket's byte0 = PathSegment.IsInRange(position, range + 2.0)
+     (DistanceSquared(point, pos) <= (range+2)^2, the clone's `near`). byte1 = !param_8, byte2 = 1. In
+     Targetting.GetTargets a bracket with byte0 set accepts EVERY bloon on the segment that passes isDestroyed (+0x21),
+     held (+0x43), vfunc 0x778, camo (below) and the filter; a bracket with byte0 clear (segment only inside range + 40)
+     accepts only MOAB-class bloons (model +0x88) that pass Targetting.CanHitMoab (circle test), non-MOABs there are
+     skipped. This is what the clone's `typed_target_from_ex` already does (reach = range + 40, near = range + 2).
+  3. CORRECTION: the camo test is `model.+0x8a == 0 || byte1 != 0` and byte1 = !param_8; Chilled passes param_8 = 0,
+     so byte1 = 1 and camo bloons are NOT skipped. The shard list needs no camo filter (the earlier "can be a camo" guess
+     is out). Likewise BM.GetTargets' param_2 is the RANGE and param_5 the COUNT (call: this, chilledModel +0x5c, type,
+     position, +0x60, filter); +0x5c / +0x60 are shrapnelRange / shrapnelCount (field_offsets 100 / 104 minus 8).
+  4. Chilled.BloonFilter (@0x180c99ba0) is static in effect (uses only the bloon: tags 0x1000 / 0x8000 reject, else
+     model +0x93 == 0); EmitIceShrapnel lines 176-237 do not compare against param_2 (the hit bloon, kept in
+     shrapnelEmittingBloon +0xb0), so the hit bloon is NOT excluded by what was read: it sits on the closest segment and
+     would be first in Close order, taking one of the shrapnelCount slots. The clone drops it (`b.id != hid`). Unread:
+     EmitIceShrapnel past line 237 (does the emission skip a target equal to param_2?).
+  Port plan (the [research] chunk "combo4_dartling_sky shard bracket walk"): replace the `c` list at game.rs ~32140 (sort
+  all by bloon distance <= range^2) with the typed_target_from_ex walk for Close that collects `count` accepted bloons
+  instead of one: segments with dd <= (range+40)^2 sorted by dd ascending (stable), per segment bloons in list order,
+  `near` => all, else MOAB circle test, filter = not off-track, not held, tags 0x1000 / 0x8000 absent, +0x93 clear; no
+  camo skip; the hit bloon included unless the unread tail excludes it (print both variants at rt 919, the recording has
+  two shards, the clone three). Behind RRBTD6_NO_SHARDBRACKET, HYPOTHESIS P-SHARDBRACKET; compare sky / combo4_dartling_sky
+  with RRBTD6_BASELINE.
+
+  (2026-12-02, read lane, EmitIceShrapnel @0x180c9a170 read to the end, 477 lines: the "unread tail" is answered.)
+  The hit bloon is NOT excluded from the target list. Flow: shrapnelEmittingBloon (+0xb0) = param_2; a new
+  List<int> holding param_2's +0x170 (the bloon's layerId, as in Lightning) is passed to the emission's virtual
+  (+0x298, the 10th argument); BloonManager.GetTargets(chilledModel +0x5c range, type, position, +0x60 count, a
+  BloonFilter delegate) returns the list; the first loop (no compare with param_2 anywhere) emits one shard per
+  target; the second loop (label a920, over the created projectiles) turns each toward its Target.Position (starting
+  from the hit bloon: SetStartPosition), and finally calls FUN_180006ea0(projectile +0x160, param_2 +0x170) = adds
+  the hit bloon's layerId to the shard's collided list (the clone's `q.hit.push(hlayer)` already does this). So the
+  hit bloon, being on the closest segment, takes a shrapnelCount slot as a target and its shard just cannot hit it
+  (this fits "the game has two shards, the clone three" at rt 919: one slot is spent on the hit bloon). Port plan
+  update for P-SHARDBRACKET: do not filter `b.id != hid` in the walk (game.rs ~32143); the shard for that target is
+  still created, aimed at the hit bloon's own position (d = 0, so no heading is set: the game's `fVar15 < len` test
+  is skipped), with hlayer already in its `hit`. Open detail: with d = 0 the game keeps the emission's rotation and
+  the clone leaves `dir` as emitted; check both before comparing.
+  **CORRECTION (2026-12-02, read lane, 58.0 re-read; the two notes above are void on these points).** (1) The
+  delegate EmitIceShrapnel passes to BloonManager.GetTargets is NOT `Chilled.BloonFilter`: the MethodInfo slot
+  `0x1856c67a8` (live 58.0 EmitIceShrapnel @0x180fb96a0 line 162; `python tools/il2cpp/type_usage.py 0x1856c67a8`)
+  is **`Chilled.ShrapnelFilter` @0x180fbacd0** (method def 9661). ShrapnelFilter = BloonFilter plus a first test
+  `candidate == this.shrapnelEmittingBloon (+0xb0)` -> reject. So the hit bloon IS excluded from the shard targets
+  (the old clone `b.id != hid` was right and the "addendum: keep the hit bloon as a candidate" plan is WRONG; do not
+  port it). The remaining tests are as before, with 58.0 offsets (57.4 is 8 lower): reject TypedTagsBitmask bits
+  0x1000 / 0x8000, then accept iff `BloonModel.isImmuneToSlow` (+0x9b, 57.4 +0x93) is false. (2) The "+0x93 flag,
+  name unread" IS `isImmuneToSlow`: in the 58.0 data (local_extracted/decoded) it is true for the Tombstone family
+  (Tombstone, Tombstone1-5, TombstoneElite1-5; the boss Tombstone is also isBoss) and DiamondBloon and
+  RetributionBloon, false for every other bloon model. So the shard filter only ever drops a shard target that is
+  one of those (and tag 0x1000 / 0x8000 bloons, the same tags IsBossOrImmune tests). (3) 58.0 Targetting.GetTargets
+  is @0x181313c00 (the @0x180fdbe70 read was an older build; same flow): ClearTemporaryTargets, GetGlobalBest
+  (filter delegate = param_6) added first via AddTemporaryTarget, then the bracket walk skips the global best
+  (`plStack_118 != candidate`), isDestroyed (+0x21), +0x43, vfunc +0x778, camo (model +0x92 isCamo) unless the camo
+  flag, then `isMoab` (+0x90) -> CanHitMoab. Offsets: engine/src/data.rs already carries `is_immune_to_slow`
+  (export_bloons.py), the renderer's Bloon def does not read it (the game.rs ~32234 "isn't exported" comment is stale).
+  So the rt 919 third shard (-72.17, -16.09) is not the hit bloon and not an isImmuneToSlow bloon unless the round has a
+  Tombstone/Diamond; the camo skip and the bracket order remain the candidates. Port plan: see the new [research]
+  chunk "Chilled shard filter".
 
 ### LONG RECORDINGS (2026-11-29, pending/long, tools/mod/scenarios/long_*.json)
 - Full games for late-round drift: Tutorial Hard, seeded, abilities auto, 19 towers (Dart Paragon, Adora l20, Village
@@ -411,12 +728,46 @@
   makes the Paragon's twin (uid 54) in frame 61, pops 1513 in that frame's collide pass, then adora_step sees no
   target and accelerates. Probe idea: a TV line (Target.get_IsValid per tracking shot) or the bloon's IsDestroyed
   frame for 1513.
+  READ (2026-12-02, [read] lane, 58.0 decompiles @0xfa4420 Process, @0xfa4ca0 UpdateVelocity, @0xd1aac0 Target.get_IsValid,
+  @0x1812e91a0 Bloon.Degrade, @0x181279ce0 RootObject.Destroy; same logic as the 57.4 ones): STALE for the current
+  recording, and the rule the clone has is already the decompile's. (1) long_mixed_r1.rec was re-recorded on 58.0
+  (2026-12-02 15:25): no PT/bloon 1513 in it, `compare.sh --one long_mixed_r1.rec` now matches through rt 111 (first
+  position diff rt 112, first state diff rt 389), so the rt 61 mismatch no longer exists. (2) AdoraTrackTarget.Process:
+  stage 1 only runs Projectile.FilterBloon (lineage/behaviour filters) + Map.IsTargetLineClear on the Target bloon, NO
+  destroyed test; a failing Target is reset to a zero Target. The every-5-frames branch calls Target.get_IsValid and
+  searches again if false. UpdateVelocity then calls Target.get_IsValid on the (possibly new) Target: false =>
+  `accelerating = true`, true => angle test. Target.get_IsValid: bloon null => (+8 != 0 true, else +0x20 byte or the
+  parent's !isDestroyed); bloon set => false when isDestroyed (+0x21), else false when the id check
+  (func @0x180533a40(bloon.id, Target+0x40)) fails, else !vfunc+0x778 (the bloon's invulnerable/untargetable test).
+  (3) Destruction is synchronous: Bloon.Damage -> ExecuteDamageTask -> RecieveDamage -> Degrade, which for a
+  child-less pop sets health 0 and calls RootObject.Destroy (sets +0x20/+0x21 = 1 at once, unless a bloonBehavior's
+  slot-7 delegate vetoes). So a popped bloon is NOT a valid Target for any bolt whose Process runs after the pop; a
+  bolt can only still turn for it if its Process ran BEFORE the pop in the same frame (older process-list entry,
+  pop done by something processed later): the clone models this (leaked_q, P-LATEKILL destroyed_late for towers
+  newer than the bolt). The old rt 61 symptom was therefore a process-order effect of the purchase (the Paragon's
+  projectile pops 1513 later in the frame than the bolts' Process in the game), not a validity rule. No port.
+  NEW first diff of long_mixed_r1 (58.0): rt 112, 8 far-out projectiles (y 267 ... -92, x -49 ... -437; a ring of 8,
+  probably the Tack Shooter 2-0-5 or a blast ring) about 1 unit different from the clone each (game x -49.24, clone
+  x -48.29 for the first), and rt 389 pierce 25 vs 28 at (-116, -49). See the new [research] chunk in HANDOFF.
   OPEN long_imp_r81 rt 158: Adora bolt 2480 (Long Arm, adora_mult 2: accel 0.667/frame) decelerates 6 -> 5.33 ->
   4.67, then HOLDS 4.67 for the 158 move, then 5.33. The clone goes 4.67 -> 4.0 (angle 10.02, between accel_in 5
   and decel_gt 30: flag stays false). Process (@0x180c84eb0) always calls UpdateVelocity (+-accel, clamp min 2.33),
   so the hold is unexplained; frame 157 has a repeat CollideBloon of 2480 on BFB 2577 (H 619 -> 619, pierce stays 21)
   right after its real hit at 156. Check whether a no-damage repeat collision changes the frame's Process (e.g. the
   TravelStrait move uses the speed from before UpdateVelocity on a collision frame).
+  READ (2026-12-02, [read] lane; decompile AdoraTrackTarget Process/UpdateVelocity/UpdateRotation/Collide, no port): no decompiled
+  path explains a hold. Every Process path (target valid, target invalid + every-5-frames GetNewTarget, a failed search)
+  ends in exactly one UpdateVelocity; it sets `accelerating` only when angle < accelIn (true) or angle >= decelGt and
+  != (false), else keeps the old flag, then vel = clamp(vel +- accel, min, max) and moves pos += dir*vel. Collide
+  (@0x180c84860) only zeroes lastTargetSearchElapsed when the collided bloon is the Target (delays the next search),
+  it never touches currentVelocity or the flag. UpdateRotation never writes velocity. So a net-zero frame (4.67 -> 4.67)
+  needs either (a) a frame where Process did not run / ran in a different order than the clone's (the sequence is off
+  by one frame: game 6, 5.33, 4.67 at 155-157 vs clone shifted), or (b) the measured "velocity" is a position delta
+  that includes a second displacement on the 157 collision frame. Port plan: first read the frame 154-159 positions
+  of bolt 2480 straight from long_imp_r81 (step lengths, not the P/D line) to see which frames really have 6/5.33/4.67
+  and whether the 157 repeat CollideBloon frame moved the bolt twice; if the steps match the clone shifted by one
+  frame, the fix is in the process order (adora_step vs the collide pass at 157, game.rs ~10559 / ~35515), not in
+  UpdateVelocity. No decompile-backed change is possible before that check.
   FIXED long_mixed_r1_mk rt 1 (0.712 P-RECPOINTER): its first frame has the InputManager cursor active at (58.02,
   96.65) (IN line; inactive after). The Dartling 2-0-4 (Normal = TargetPointer, BADS guns turning on their own) turns
   for it at rt 1, then holds: RotateToPointer.Process (@0x180dd6270) returns while the cursor is inactive / ignored
@@ -457,6 +808,89 @@
   breaks (non-mk sets still match). Next: find when PathManager files `targets` (PathManager.Process
   / FindGlobalBest) and which type key the base's call passes (static at +0x18..0x28), and whether
   a popped First's object (the first child keeps it) still counts.
+  (2026-12-02, [read] run) READ: how `targets` is filed and what GetGlobalBest tests (decomp
+  PathManager/Process@180f6c720, FindGlobalBest@180f6a7d0, Path/Process@180f6fe60, AddBloon@180f6d270,
+  FindBestBloon@180f8d160, BloonManager/GetGlobalBest@180fca710, ChurchillBaseRotation/Process@180d07d20):
+  1. PathManager.Process (a RootBehavior of the Map root, so it runs inside the Simulation process-list pass
+     like any root, Simulate@180b4e390 ~l.156-175) clears `targets` (Dictionary<int key, BloonTargetProxy>) and
+     for each Path runs Path.Process, then FindGlobalBest(path). Path.Process clears its segments and 12 bests
+     (bestFirst/Last/Strong x All / NonMoab / NonCamo / NonMoabNonCamo), walks the Path's bloonsList and for
+     every bloon with isDestroyed (+0x21) == 0 and bloon.path (+0x160) == this path: AddBloon (only if
+     offTrackCount +0x224 == 0, else hasOfftrackBloons), FindBestBloon updates the bests; the per-path bests
+     are written to path.targets[key]. FindBestBloon skips a bloon that is destroyed, for which the virtual at
+     vtable +0x778 is true (the same call PreCheckDamageOutcome gates on with ignoreImmune) or whose byte
+     +0x218 is set (the param_9 gate there, probably nonTargetable). First = larger path distance
+     (`distance < new`), so the FIRST bloon is the one furthest along, ties keep the earlier-listed one.
+     FindGlobalBest then merges every path's bests into PathManager.targets with the target comparer
+     (cmp(new, old) == -1 replaces), for the four key variants key / key+NonMoabKey / key+NonCamoKey / both.
+  2. BloonManager.GetGlobalBest(pos, range, TargetType, filter, camoFlag, moabFlag) reads ONLY
+     PathManager.targets[type key + camo/moab offsets]; the answer is that one proxy's bloon, or null when
+     (a) nothing was filed, (b) that bloon is destroyed (+0x21) at CALL time (not when filed), (c) its
+     distance^2 from `pos` is > min(range, 2000)^2, (d) the optional filter delegate rejects it. It never
+     falls back to the next bloon.
+  3. Churchill's call (both the resume test after the 240-frame pause and the per-step test) passes
+     TargetType = the static at +0x18 (key 0x24 = First), range literal 99999 (capped to 2000), no filter,
+     camo/moab flags 0: i.e. targets[First-All]. The per-step order is MoveTowardsAngle first, then
+     `reached target || GetGlobalBest == null` pauses (elapsedPaused = frame): matches base_rotation_step.
+  So the game's "any bloon" test is "the First bloon of the frame-start list (targetable, on-track, not
+  immune) is still not destroyed and within 2000". It differs from the clone's `!bloons.is_empty()` when
+  (i) the frame-start First was popped dead earlier in the frame while other bloons remain (game: paused),
+  (ii) the only bloons are off-track / untargetable / immune at frame start (game: nothing filed),
+  (iii) a spawn this frame (game: not yet filed, which the clone's P-BASESEEN `seen` already models for
+  the Paragon), (iv) the First is > 2000 away (maps are smaller).
+  PORT PLAN (new [research] chunk in HANDOFF): at the top of the frame (before spawns and before any tower
+  or projectile acts) record `first_seen: Option<bloon id>` = the on-track, targetable, non-immune bloon
+  with the greatest path distance (the clone already has a First sort key for towers; reuse it); the base's
+  test becomes `first_seen.is_some_and(|id| that bloon is still alive)` for Churchill, Brickell, the Dart
+  Paragon and the paused resume test, behind HYPOTHESIS P-GLOBALBEST (RRBTD6_NO_GLOBALBEST) replacing
+  P-BASESEEN's `seen`. Verify with compare.sh on churchill, brickell, paragon, mk_up, geraldo (all must
+  stay) and churchill_l10_mk (9 -> fewer position frames). Not yet read: the process-list order
+  (is the Map root registered before towers? it decides whether Churchill's test sees frame-start or
+  frame-end state; the clone's "turn a frame ahead for Churchill" note suggests the order differs from the
+  clone's phase order) and the identity of +0x778 / +0x218: new [read] chunk.
+  (2026-12-02, [read] run, live 58.0 build; decomp RootObject/Create@181279bf0, add_process@18127a790, Destroy@180f414c0,
+  ProcessRootObject@180f415e0, Simulation/Simulate@180c0c130 l.149-175, FlushProcessList@180c04020, Map/InitialiseMap@180c06680,
+  Map/Initialise@181294200 l.94-106, PathManager/.ctor@1812a51b0, Path/FindBestBloon@1812a6ce0, unknown/0x1822feae0 + 0x182606650.)
+  PROCESS LIST (answers the [read] chunk):
+  a. Simulation +0x138 `process` is a `LockList<RootObject>` (+0x10 inner List, +0x18 queue of ILockAction, +0x20 lock count).
+     Simulate runs two passes over it per frame under a lock (the lock is the enumerable's ctor/Dispose): pass 1 calls
+     UnHold (holdUntilNextProcess = 0) on every entry, pass 2 calls RootObject.ProcessRootObject(root, time) in LIST ORDER.
+     ProcessRootObject runs the root's `processInternal` delegates (subscription order) only if !isDestroyed, !hold,
+     !isPaused, pauseCount < 1; it stops early if a delegate destroys the root.
+  b. Appending: RootObject.Create(sim) and `add_process` (a root subscribing a `process` delegate) both do
+     LockList.Add(root) when !processAdded (Create only if the root already has >= 1 subscriber, else it sets
+     hold = 1 and the first add_process adds it). An Add while the pass holds the lock is queued (LockActionAdd) and
+     applied at the lock's Dispose, in order: so every root created during a frame (projectiles, bloons from the
+     Spawner, sub-towers, effects) joins the END of the list after the whole pass and first runs the NEXT frame.
+     add_process on a root already in the list sets hold = 1 (skip until the next pass 1).
+     Order in the list = creation order, NOT type phases: a bloon created before a tower is processed before it.
+  c. Removing: RootObject.Destroy sets isDestroyed and removes the root immediately (ordered Remove, keeps the others'
+     order) ONLY when its byte +0x28 `isProcessOrderImportant` is set (towers, per tower-parity.md l.105); every other
+     destroyed root stays in the list (skipped by isDestroyed) until Simulation.FlushProcessList, every 60th frame
+     (elapsedSinceFlush > 59), which clears processAdded of destroyed entries and RemoveAlls them.
+  d. The Map: Simulation.InitialiseMap makes the Map root at sim start; Map.Initialise adds its behaviours with
+     Entity.AddBehaviorFromModels and reads back `pathManager` (+0x98) then `spawner` (+0xa0). PathManager is itself a
+     RootBehavior (a RootObject): its `.ctor` inlines add_process(Process) and adds itself to Sim.process (the decompile
+     reads Sim +0x18 inside the ctor, which looks null before Create; unresolved, but the order is unaffected). Both exist
+     before any tower, bloon or projectile, so PathManager.Process runs FIRST in every frame, then the Spawner (created
+     right after it, not read further), then everything created later in creation order.
+  e. Consequence for the P-GLOBALBEST plan: `PathManager.targets` is filed at the very start of the frame, before any
+     bloon moves, pops or spawns that frame: it is the frame-start state, so `first_seen` (taken at the top of step) is
+     right. The CALL-time test (destroyed flag +0x21, distance <= 2000) runs inside Churchill's own Process, i.e. after
+     every root created before the tower processed this frame: bloons alive when the tower was placed (they can leak or
+     be destroyed earlier in the frame) but NOT bloons spawned after the placement nor projectiles launched after it
+     (those run after it). So "popped earlier this frame" only counts roots older than the tower. The clone's
+     step_native order is bloons -> towers_phase -> projectiles: equal to the game's only for bloons older than the
+     tower; for a bloon younger than a tower (every round-start spawn) the game processes the tower first. Keep the plan
+     (frame-start First still alive at the base's call; the clone's order approximates the call-time part) and check
+     churchill_l10_mk; a general creation-ordered process list in the clone is a much bigger change, not planned.
+  BLOON VIRTUAL +0x778 / FLAG +0x218 (FindBestBloon skip gates, Path/FindBestBloon@1812a6ce0 l.19-28):
+  +0x778 = slot (0x778-0x138)/16 = 100 = `Bloon.get_IsInvulnerable` (methods_of Bloon): true when Bloon +0x241 `isInvunerable`
+  (set_IsInvulnerable, slot 101; Initialise zeroes it) or the BloonModel's isInvulnerable (+0x97); NOT tower-set immunity.
+  +0x218 = `Bloon.nonTargetable` (get_NonTargetable@1812f02e0), the tunnel flag the Bloon takes from the path's PointInfo
+  bloonsInvulnerable/moabsInvulnerable (the clone has it: `bloon_nontarget`, `track_inv`, MAP_FEATURES.md l.27).
+  So the per-path First/Last/Strong bests skip invulnerable and in-tunnel bloons: the P-GLOBALBEST `first_seen` must skip
+  both (and destroyed ones), with no ignoreNonTargetable exception.
 - map_alpinerun_adora rt 623: shot 1311 (made 622) hits 926 / 991 / 88 / 744 / 983 / 975 and keeps
   pierce; Black 753, 0.9 from Green 926, is never hit in the game (a candidate-list question: the
   shot sweeps from Adora at (-18, 36) to (-34.4, 8.4) by 623).
@@ -506,4 +940,23 @@
   -> BloonManager.GetTargets from parentTower's position; else from the drone. Targetting.GetTargets puts
   GetGlobalBest first, but Path.FindBestBloon keeps only bestFirst / bestLast / bestStrong (All / NonMoab), so Close
   has no leader. Still unexplained; next: BloonManager.GetTargets' Close bracket walk (which segments it lists from
-  the point and in what order) against the clone's typed_target_from_ex.
+  the point and in what order) (answered below, 2026-12-02) against the clone's typed_target_from_ex.
+- (2026-12-02, read lane) PursuitSettingCustom pursuit rules, all VERIFIED-DECOMP, and the clone already has them
+  (rt 1308 is SOLVED above; this answers the "from which point, how often" question for the record):
+  - How often: every frame, no cache. HeliMovement.Process (@0x180d2c950) calls the current path supplier's
+    GetPath (vtable +0x9a8 = PursuitSetting.GetPath @0x180dd15e0) whenever customMovement is off; that calls
+    GetPursuitTarget (vtable +0xa18: PursuitSettingCustom @0x180dd0aa0 = virtual GetTargets (+0x928) then
+    FirstOrDefault; plain PursuitSetting @0x180dd1c40 = PathSupplierHeli.Targets), then GetPursuitDestination
+    (@0x180dd1730), then the virtual FinalTweak (+0xa28). Invalid target (Target.IsValid false, or bloon +0x21
+    set) -> lastDestination (+0xb0) kept and targetBloon (+0xc8) cleared.
+  - GetTargets (@0x180dd0b40) by currentTargetType (+0xd8): Strong -> BloonManager.GetTargets with the static
+    TargetType First (+0x18..+0x28) from the drone's transform (+0x58), then Enumerable.OrderByDescending
+    (OrderByStrong); Close -> same call with Close from the PARENT tower's position when model +0x40
+    (useParentForClose), else from the drone; any other type (First / Last) -> BloonManager.GetTargets from the
+    drone with the type as is. Range is 999999999 in all three, filter = BloonFilter(attack model, +0xa1 / +0xa2
+    of the attack model as the camo / flag bytes). No re-sort for First / Last / Close, so BloonManager's
+    bracket order (CompareBracketClose etc.) decides; nothing else re-picks.
+  - FinalTweak (@0x180dd0700, model +0x41 mustBeInRangeOfParent): destination within parent range^2 (TowerModel
+    range, +0x5c) -> kept and stored in lastPositionInsideParent; else the stored spot, first set to the target
+    bloon if it is inside that range, else the parent's position. game.rs drone_final_tweak matches this.
+  - Port plan: none needed (typed_target_from_ex / pursuit_target / drone_final_tweak cover all three branches).

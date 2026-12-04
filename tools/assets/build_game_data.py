@@ -23,6 +23,8 @@ import sys
 READ_THROUGH_TYPES = ("TargetFirstPrioCamoModel", "TargetLastPrioCamoModel", "TargetClosePrioCamoModel",
                       "TargetStrongPrioCamoModel", "WeaponModel", "SingleEmissionModel")
 
+ROUND_SETS_EXPORTED = ("AlternateRoundSet", "MasteryModeRoundSet", "EnduranceRoundSet", "AcceleratedRoundSet",
+                       "RogueRoundSet", "RogueBloonierSet", "RogueDenseSet", "RogueImmuneSet", "RogueLeadSet", "RoguePinkSet", "RoguePurpleSet")  # data "round_sets"
 PLAYABLE = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "BoomerangMonkey", "IceMonkey", "GlueGunner", "NinjaMonkey",
             "WizardMonkey", "SuperMonkey", "SpikeFactory", "BananaFarm", "MonkeyVillage", "Druid", "Alchemist", "Desperado",
             "MortarMonkey", "DartlingGunner", "EngineerMonkey", "HeliPilot", "MonkeyAce", "BeastHandler", "Skywarden", "MonkeySub", "MonkeyBuccaneer", "Mermonkey", "Bloonscrapper"]
@@ -30,6 +32,9 @@ PLAYABLE = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "Boomera
 HEROES = ["Quincy", "Gwendolin", "StrikerJones", "ObynGreenfoot", "CaptainChurchill", "Benjamin", "Ezili", "PatFusty",
           "Adora", "AdmiralBrickell", "Etienne", "Sauda", "Psi", "Geraldo", "Corvus", "Rosalia", "Silas", "DanDMonke"]
 PLAYABLE += HEROES
+# Base ids the official-mod importer adds (a TowerFamilyModel mod's copy "<rootId>_<source>": tools/assets/
+# official_mods.py clone_family); exported like the playable towers.
+EXTRA_TOWERS = [t for t in os.environ.get("RRBTD6_EXTRA_TOWERS", "").split(",") if t]
 
 
 # BloonOverlayClass's names in order (Il2Cpp.BloonOverlayClass; Invalid is -1).
@@ -1639,7 +1644,12 @@ def main():
             out["add_tags"] = [{"tag": t["f"].get("bloonTag") or "", "id": t["f"].get("mutationId") or "",
                                 "frames": int((t["f"].get("lifespan") or t["f"].get("_mutator") or 0.0) * 60), "layers": t["f"].get("layers", 1)}
                                for t in pb["AddTagToBloonModel"]]
-        out["pierce_cost"] = 1.0 + sum(c["f"].get("extraAmount", 0) for c in pb.get("CollideExtraPierceReductionModel", []) if not c["f"].get("bloonTag"))
+        # 58.0 CollideExtraPierceReduction.Collide (VERIFIED-DECOMP @0x180fbbec0): the model gained
+        # `bloonTags` (+0x48, ctor/Clone @0x18151b050 / 0x18151ae50 = static EMPTY array for an empty
+        # bloonTag); Length != 1 -> reduce only for a bloon with one of the tags, so an UNTAGGED model
+        # (Dartling 0-3-x+ / Bomb 0-0-2+ main projectile) is a no-op: cost 1 (recordings dartling_050/
+        # 052/250, bomb_032; research/sim/58-leads.md "Family 4"). Tagged ones stay in pierce_tags.
+        out["pierce_cost"] = 1.0
         out["pierce_tags"] = [[c["bloonTag"], float(c.get("extraAmount", 0))] for c in tagged]
         # CollideExtraPierceReduction.FilterCollision (@0x180c9ca40): without
         # destroyProjectileIfPierceNotEnough, a bloon with the tag is only met while pierce >=
@@ -1717,11 +1727,12 @@ def main():
         # AdoraEmission.GetDirection (VERIFIED-DISASM @0x180c36770): bolt k at
         # (k x angleBetween + (0 - (count - 1) x (angleBetween x 0.5))) + the rotation (`adora_between`).
         if e["type"] == "AdoraEmissionModel":
-            n = int(f.get("count", 1) or 1)
+            n = max(0, int(f.get("count", 1)))  # AdoraEmission loops the signed count like ArcEmission: <= 0 = no shots
             return {"kind": "Arc", "count": n, "angle": f.get("angleBetween", 0.0) * (n - 1), "offset": 0.0, "air_rot": False,
                     "adora_between": f.get("angleBetween", 0.0)}
         if e["type"] == "ArcEmissionModel":
-            return {"kind": "Arc", "count": f.get("SliceSize", 1), "angle": f.get("angle", 0.0), "offset": f.get("offset", 0.0),
+            # ArcEmission.Emit @0x180c37400 loops `i < SliceSize` (+0x44, int): negative = no shots.
+            return {"kind": "Arc", "count": max(0, f.get("SliceSize", 1)), "angle": f.get("angle", 0.0), "offset": f.get("offset", 0.0),
                     "air_rot": bool(f.get("useAirUnitRotation"))}
         if e["type"] == "LineProjectileEmissionModel":
             # A plain line (LineProjectileEmission.Emit, VERIFIED-DISASM @0x180c42910): 400 long from
@@ -1750,12 +1761,15 @@ def main():
         if e["type"] == "WererabbitEmissionModel":
             return {"kind": "AtTarget", "count": 1}
         if e["type"] == "RandomEmissionModel":
-            return {"kind": "Random", "count": f.get("count", 1), "angle": f.get("angle", 0.0), "main_rot": bool(f.get("useMainAttackRotation")),
+            # RandomEmission.Emit @0x180c4a7a0 loops `i < count` (+0x34, int): a mod's negative count (a Retype/Inc
+            # below zero, swag's fighter plane: -14) emits nothing, so clamp for the u32 field.
+            return {"kind": "Random", "count": max(0, f.get("count", 1)), "angle": f.get("angle", 0.0), "main_rot": bool(f.get("useMainAttackRotation")),
                     "offset_start": f.get("startOffset", 0.0),
                     "eject_random": f.get("ejectPointRandomness", 0.0), "use_speed": bool(f.get("useSpeedMultiplier", False)),
                     "speed_min": f.get("speedMultiplierMin", 1.0), "speed_max": f.get("speedMultiplierMax", 1.0)}
         if e["type"] == "ParallelEmissionModel":
-            return {"kind": "Parallel", "count": f.get("count", 1), "spread": f.get("spreadLength", 0.0),
+            # ParallelEmission.Emit @0x180c67930 returns when `count <= i` (signed int): negative = no shots.
+            return {"kind": "Parallel", "count": max(0, f.get("count", 1)), "spread": f.get("spreadLength", 0.0),
                     "offset_start": f.get("offsetStart", 0.0),
                     # (Emission's per-kind fields: offset = yOffset, random_angle = linear.)
                     "offset": f.get("yOffset", 0.0), "random_angle": 1.0 if f.get("linear") else 0.0}
@@ -1770,13 +1784,15 @@ def main():
             # RandomArcEmission.Emit (VERIFIED-DECOMP @0x180c49d20) draws two synced doubles,
             # then GetDirection (@0x180c4a000) per shot: (rotation - angle / 2) + offset +
             # i x slice + NextDouble x randomAngle - randomAngle / 2.
-            return {"kind": "RandomArc", "count": f.get("SliceSize", 1), "angle": f.get("angle", 0.0),
+            # (The loop `i < SliceSize` is signed, so a negative count only keeps the two draws.)
+            return {"kind": "RandomArc", "count": max(0, f.get("SliceSize", 1)), "angle": f.get("angle", 0.0),
                     "offset": f.get("offset", 0.0), "random_angle": f.get("randomAngle", 0.0)}
         # EmissionWithOffsetsModel (Dartling / Sub / Buccaneer barrels...): projectileCount shots
         # from its ThrowMarkerOffsetModels, each shot from the next one (spreadProjectilesAcrossMarkers).
         if e["type"] == "EmissionWithOffsetsModel":
             ms = [m["f"] for m in items(f.get("throwMarkerOffsetModels")) if m]
-            return {"kind": "Single", "count": f.get("projectileCount", 1), "cone": f.get("randomRotationCone", 0.0),
+            # (Emit @0x180c3d170 returns when `projectileCount <= i`, signed: negative = no shots.)
+            return {"kind": "Single", "count": max(0, f.get("projectileCount", 1)), "cone": f.get("randomRotationCone", 0.0),
                     "markers": [[m.get("ejectX", 0.0), m.get("ejectY", 0.0), m.get("ejectZ", 0.0)] for m in ms],
                     # rotateProjectileWithTower off (Emit @0x180c3d170): each shot goes along the
                     # normalized flat line from the tower to the Target, not the tower's heading.
@@ -4316,12 +4332,12 @@ def main():
                   "lives": medium["StartingHealthModModel"]["addition"], "mods": list(medium.values())},
         "bloons": bloons,
         # (A tower the installed build doesn't have is left out: Bloonscrapper is 58.0's, a 57.4 install lacks it.)
-        "towers": {name: tower(name) for name in PLAYABLE if name in present_towers},
-        "tower_tiers": {name: tower_tiers(name) for name in PLAYABLE if name in present_towers},
+        "towers": {name: tower(name) for name in PLAYABLE + EXTRA_TOWERS if name in present_towers},
+        "tower_tiers": {name: tower_tiers(name) for name in PLAYABLE + EXTRA_TOWERS if name in present_towers},
         "rounds": [r["bloonGroups"] for r in rounds],
-        # RoundSetModModel sets (Alternate Bloons Rounds).
+        # RoundSetModModel sets (Alternate Bloons Rounds; Mastery / Endurance / Accelerated for mods).
         "round_sets": {k: [r["bloonGroups"] for r in v["rounds"]] for k, v in
-                       json.load(open(os.path.join(root, "data", "round_sets.json"))).items() if k == "AlternateRoundSet"},
+                       json.load(open(os.path.join(root, "data", "round_sets.json"))).items() if k in ROUND_SETS_EXPORTED},
         "end_round": medium.get("EndRoundModModel", {}).get("round", len(rounds)),
         "freeplay": freeplay_groups(),
         # GameModel.incomeSet (DefaultIncomeSet; export_rounds.py): GetIncomeMultiplierForRound.

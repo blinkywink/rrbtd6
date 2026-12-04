@@ -62,3 +62,27 @@
   Mutate (decomp) in the extraction pipeline driven by ApplyModModel, until the result equals the
   dump-applied decoded_mk; then the clone loads game_mk.json in Standard modes with knowledge, and
   Standard + mk recordings check the sim.
+
+### PLAN (2026-12-02, credit run, no code): mod-visible Monkey Knowledge (for VXM and similar)
+Facts: the mod importer already builds `ApplyModModel{mod, target:""}` for a `knowledge.link` seed
+(official_mods.py `_knowledge_link`), and mk_mutate.py already runs a knowledge's `mutatorMods` per tower
+from ApplyModModel (`--active` picks the items). Missing: (a) mod towers carrying ApplyModModel links,
+(b) a Set on a KnowledgeModel's mutatorMods fields, (c) the knowledge being active when the player
+doesn't own it. Plan, each step independently testable:
+1. Data: export the KnowledgeModel table (name -> mutatorMods list with type + fields) into game data
+   (`knowledge_models`) from the decoded set; today only the baked result is kept.
+2. Importer: represent `knowledge.link` as `mods: [name]` on the tower (cascade rules as other seeds);
+   add a `knowledge:<name>` Set root so `multiplier` on a mutatorMods entry is overridable (validate in
+   mod_content.rs, SET_ROOTS in official_mods.py).
+3. Build step: only mod towers with `mods` need work. Run mk_mutate's engine at mod-build time on those
+   towers, with the mod's (Set-edited) mutatorMods and the link as the sole active mod; the result is
+   baked into the mod's tower tiers, so the sim needs no knowledge code (same baked approach as
+   game_mk.json; keeps determinism and co-op identical).
+4. Scope: mk_mutate ports 24 mutators; VXM needs only the economy ones (m_cash, m_cash_per_round,
+   MoMonkeyMoney multiplier). Do those first; refuse a link whose knowledge uses an unported mutator type
+   with a clear message instead of ignoring it.
+5. Interplay with the player's own knowledge: game_mk.json applies first (key = owned items); a mod link
+   to an already-owned item must apply once (the game dedupes by mod name). Test: VXM-like fixture with
+   and without MoMonkeyMoney owned.
+Open: read GameModel.CreateModded's TowerModel.mods handling to confirm whether an ApplyModModel for an
+already-active knowledge re-runs Mutate; check m_cash's multiplier field against research/dumps/mk/all.mkdump.

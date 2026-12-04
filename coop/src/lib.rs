@@ -55,6 +55,9 @@ pub struct Challenge{
     pub cash:i64,pub lives:i64,pub max_lives:i64,pub start_round:i32,pub end_round:i32,
     /// Special condition: 0 none, 1 least cash, 2 least tiers, and its amount.
     pub special:u8,pub special_amount:i64,
+    /// roundSets (DailyChallengeModel +0x68, round set names; PreApplyDC turns each into a
+    /// RoundSetModModel). Empty: the mode's own round set.
+    pub round_sets:Vec<String>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct ChallengeTower{
@@ -70,7 +73,7 @@ pub const REMOVABLE_DISABLED:u32=1200;
 impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
     all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,
-    cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1}}}
+    cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new()}}}
 impl Challenge{
     /// The editor's ranges (ChallengeEditor sliders: server editor settings; text fields).
     pub fn valid(&self)->bool{
@@ -80,6 +83,7 @@ impl Challenge{
             &&self.cash>=-1&&self.cash<=9_999_999&&self.lives>=-1&&self.lives<=9_999_999&&self.max_lives>=-1&&self.max_lives<=9_999_999
             &&self.start_round>=-1&&self.start_round<=300&&self.end_round>=-1&&self.end_round<=300
             &&self.max_towers>=-1&&self.max_towers<=99&&self.max_paragons>=-1&&self.special<3
+            &&self.round_sets.len()<=16&&self.round_sets.iter().all(|n|!n.is_empty()&&n.len()<=64&&n.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'))
             &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric())&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
     }
 }

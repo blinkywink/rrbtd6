@@ -2,6 +2,7 @@
 so overloads can be told apart (addr_map.json keeps one name per address).
 
     python -I methods_of.py <TypeName> [<image.dll>]
+    python -I methods_of.py "~Substring"   (substring of the type name, nested types included)
 """
 import os
 import sys
@@ -16,8 +17,12 @@ GAME = game_dir()
 def methods_of(type_name, image=None):
     pe = PE64(os.path.join(GAME, "GameAssembly.dll"))
     md = Metadata(os.path.join(GAME, r"BloonsTD6_Data\il2cpp_data\Metadata\global-metadata.dat"))
-    rows = [r for r in md.iter_methods() if (r[1] == type_name or r[1].endswith("." + type_name))
-            and (image is None or r[0] == image)]
+    if type_name.startswith("~"):  # substring match: also finds nested types like ModelUtils/<>c
+        sub = type_name[1:]
+        rows = [r for r in md.iter_methods() if sub in r[1] and (image is None or r[0] == image)]
+    else:
+        rows = [r for r in md.iter_methods() if (r[1] == type_name or r[1].endswith("." + type_name))
+                and (image is None or r[0] == image)]
     per_image = {}
     out = []
     for iname, tn, mn, tok, flags, slot, npar in rows:

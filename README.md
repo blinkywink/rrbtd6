@@ -71,7 +71,7 @@ The installer and launcher only contact GitHub, python.org and PyPI. They never 
 | [`renderer/`](renderer/README.md) | The playable game: simulation, graphics, menus and audio (macroquad) |
 | [`engine/`](engine/README.md) | An earlier headless simulation core, used by the benchmarks and compatibility tests, not the game |
 | [`coop/`](coop/README.md) | Peer-to-peer co-op |
-| [`launcher/`](launcher/README.md), [`installer_mod/`](installer_mod/README.md) | The setup program and launcher (Windows, macOS, Linux), and the legacy MelonLoader installer mod |
+| [`launcher/`](launcher/README.md) | The setup program and launcher (Windows, macOS, Linux) |
 | [`tools/`](tools/README.md) | Asset extraction from a local BTD6 install, build scripts and research helpers |
 | [`mods/`](mods/README.md) | The mod API reference and an example mod |
 | [`website/`](website/README.md) | The static [rusttd6.com](https://rusttd6.com) site and mod docs |
