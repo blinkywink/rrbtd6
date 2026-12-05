@@ -51,7 +51,7 @@ pub struct Replica{
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
-        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:false,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
+        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:true,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
             heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}

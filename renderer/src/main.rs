@@ -1428,7 +1428,7 @@ const VINE_END_FRAMES: i32 = 23;
     let sync_sim = std::env::var_os("RRBTD6_SYNC_SIM").is_some();
     let mut sim_worker = sim_thread::SimWorker::new();
     let mut acc = 0.0f32;
-    let mut auto_start = read_settings(&root)["auto_start"].as_bool().unwrap_or(false);
+    let mut auto_start = read_settings(&root)["auto_start"].as_bool().unwrap_or(true);
     // The real game back from the sim thread (sim_thread): its steps' accumulator and timings, and
     // expired sentries moving the selection, as after inline steps.
     macro_rules! join_sim {
@@ -1869,7 +1869,9 @@ const VINE_END_FRAMES: i32 = 23;
                 // The match as it begins, for a Restart (coop_game.rs).
                 runtime.replica.start=Some(Box::new(game.clone()));
                 front.coop_send(rrbtd6_coop::Command::Loaded(runtime.replica.digest(&game)));
-                coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=false;acc=0.0;
+                coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=true;acc=0.0;
+                // Auto start is on in a match; a player who has switched it off before (the saved choice) turns it off at the start.
+                if read_settings(&root)["auto_start"].as_bool()==Some(false){front.coop_input(rrbtd6_coop::Action::AutoStart{value:false});}
                 // Each match: the names go again (the HUD, with the others' names, is new).
                 monkey_names_sent=false;
             }}
@@ -2249,7 +2251,7 @@ const VINE_END_FRAMES: i32 = 23;
                             front.open_game_options(screen,backdrop.clone());in_front=true;
                         }
                         menus::MenuAction::ToggleAuto => {
-                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::AutoStart{value:!auto_start});}
+                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::AutoStart{value:!auto_start});save_setting(&root, "auto_start", serde_json::json!(!auto_start));}
                             else{auto_start = !auto_start;save_setting(&root, "auto_start", serde_json::json!(auto_start));}
                         }
                         menus::MenuAction::Track(d) => audio.skip_track(d),
