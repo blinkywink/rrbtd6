@@ -521,7 +521,7 @@ fn conf() -> macroquad::conf::Conf {
     }
     let adv = advanced::Advanced::load(&read_settings(&root()));
     let miniquad_conf=Conf {
-        window_title: WINDOW_TITLE.into(),
+        window_title: window_title().into(),
         // RRBTD6_WINDOW=WxH overrides the start size (any size works; the map always fits).
         window_width: win_size().0,
         window_height: win_size().1,
@@ -538,7 +538,21 @@ fn conf() -> macroquad::conf::Conf {
 }
 
 /// The window title, with the version (VERSION at the repository root, through build.rs).
-const WINDOW_TITLE: &str = concat!("RustTD6 ", env!("RRBTD6_VERSION"));
+/// "58.1.838": the BTD6 version the data came from (major.minor), then our release number (VERSION "0.838").
+pub(crate) fn client_version(root: &std::path::Path) -> String {
+    let btd6 = std::fs::read_to_string(root.join("game_version.json")).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["version"].as_str().map(str::to_owned)).unwrap_or_default();
+    let btd6 = btd6.split('.').take(2).collect::<Vec<_>>().join(".");
+    let release = env!("RRBTD6_VERSION").rsplit('.').next().unwrap_or_default();
+    if btd6.is_empty() { env!("RRBTD6_VERSION").to_owned() } else { format!("{btd6}.{release}") }
+}
+
+/// "RustTD6 58.1.839": the title bar's text (client_version: the BTD6 version of the data, then our release number).
+fn window_title() -> &'static str {
+    static TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TITLE.get_or_init(|| format!("RustTD6 {}", client_version(&root())))
+}
 
 fn apply_display_mode(a: &advanced::Advanced) {
     miniquad::window::set_fullscreen(a.fullscreen);
@@ -565,13 +579,14 @@ const BACKGROUND_FPS: u32 = 30;
 /// presentation interval, including submission and swap after this call.
 fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut frame_pacer::FramePacer, legacy: bool, background: bool) {
     static SHOWN: std::sync::Mutex<(bool, f64)> = std::sync::Mutex::new((false, 0.0));
+    platform::tint_title_bar();
     if let Ok(mut shown) = SHOWN.lock() {
         let now = get_time();
         if adv.show_fps && now - shown.1 >= 0.5 {
-            miniquad::window::set_window_title(&format!("{WINDOW_TITLE} - {} FPS", get_fps()));
+            miniquad::window::set_window_title(&format!("{} - {} FPS", window_title(), get_fps()));
             *shown = (true, now);
         } else if !adv.show_fps && shown.0 {
-            miniquad::window::set_window_title(WINDOW_TITLE);
+            miniquad::window::set_window_title(window_title());
             shown.0 = false;
         }
     }
@@ -783,6 +798,7 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
         let result=future.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
         if began.elapsed().as_millis()>16&&std::env::var_os("RRBTD6_TIMING").is_some(){eprintln!("loading work slice: {:.1} ms {}",began.elapsed().as_secs_f64()*1000.0,std::any::type_name::<F>());}
         if let std::task::Poll::Ready(value)=result{return value;}
+        platform::tint_title_bar();
         if let Some(h)=hud.as_mut(){front.draw_loading(h);}
         audio.music(get_time());
         let remaining=target.saturating_sub(began.elapsed());if !remaining.is_zero(){std::thread::sleep(remaining);}
@@ -813,11 +829,16 @@ fn main() {
         default_hook(info);
         platform::crash_dialog(&platform::panic_reason(info), saved.as_deref());
     }));
+    // Windows: no empty window while the data loads; the startup screens (or the menus, without them) show it.
+    if std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
+        platform::hide_window_until_ready();
+    }
     macroquad::Window::from_config(conf(),presentation_check::wrap(game_main()));
 }
 
 async fn game_main() {
     if std::env::var_os("RRBTD6_MENU_SNAPSHOT_CHECK").is_some(){menus::verify_menu_snapshot();return;}
+    platform::tint_title_bar();      // as early as the window exists, not after the loading
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
@@ -857,7 +878,6 @@ async fn game_main() {
     if menu_background_mode() {
         adv.fullscreen = false;
         adv.show_fps = false;
-        adv.skip_startup = true;
     }
     apply_display_mode(&adv);
     // (Autotests and the menu background keep their own window size.)
@@ -869,12 +889,15 @@ async fn game_main() {
     let mut hud = Hud::load(&root, &game).await;
     if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
     let startup_test = std::env::var_os("RRBTD6_STARTUP").is_some();
-    let mut startup = ((std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !adv.skip_startup) || startup_test).then(|| {
-        let version = std::fs::read_to_string(root.join("game_version.json")).ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v["display"].as_str().map(str::to_owned)).unwrap_or_default();
-        startup::Startup::new(&root, version, None)
+    // The menu background has no startup screens at all. "Skip Startup Screen" only skips the splash: the loading
+    // screen and the title (with Start) still play.
+    let mut startup = ((std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode()) || startup_test).then(|| {
+        let version = crate::client_version(&root);
+        let mut st = startup::Startup::new(&root, version, None);
+        if adv.skip_startup { st.skip_startup(); }
+        st
     });
+    if startup.is_none() { platform::show_window(); }
     macro_rules! boot {
         ($step:expr, $label:expr, $work:expr) => {{
             if let (Some(screen), Some(h)) = (startup.as_mut(), hud.as_mut()) {

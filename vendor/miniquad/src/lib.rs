@@ -459,6 +459,26 @@ pub mod window {
         }
     }
 
+    /// Windows: keep the window hidden when it is created, until `show_window` (call before starting). Ignored elsewhere.
+    pub fn hide_until_shown() {
+        #[cfg(target_os = "windows")]
+        native::windows::HIDE_UNTIL_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Windows: shows a window kept hidden by `hide_until_shown` (no effect once shown). Ignored elsewhere.
+    pub fn show_window() {
+        #[cfg(target_os = "windows")]
+        native::windows::show_main_window();
+    }
+
+    /// Windows: the window handle (0 before the window exists, and elsewhere).
+    pub fn raw_hwnd() -> isize {
+        #[cfg(target_os = "windows")]
+        { native::windows::MAIN_HWND.load(std::sync::atomic::Ordering::SeqCst) }
+        #[cfg(not(target_os = "windows"))]
+        { 0 }
+    }
+
     /// Change the window's title (Windows only; ignored elsewhere).
     pub fn set_window_title(title: &str) {
         #[cfg(not(target_os = "android"))]

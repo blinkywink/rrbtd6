@@ -28,6 +28,62 @@ pub fn lock_math() {
     }
 }
 
+/// Windows 11: the window's title bar in the brand blue (the website's --bg, #2f80f5) with white text, via
+/// DwmSetWindowAttribute. Nothing else about the native window changes. Windows 10 and the other systems
+/// ignore it (the attribute is refused, or there is nothing to call). Cheap to call every frame: it stops
+/// after the first success.
+pub fn show_window() {
+    macroquad::miniquad::window::show_window();
+}
+
+/// Windows: the window is created hidden (no empty window while the data loads); `show_window` brings it up.
+pub fn hide_window_until_ready() {
+    macroquad::miniquad::window::hide_until_shown();
+}
+
+pub fn tint_title_bar() {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        static DONE: AtomicBool = AtomicBool::new(false);
+        static TRIES: AtomicU32 = AtomicU32::new(0);
+        if DONE.load(Ordering::Relaxed) || TRIES.fetch_add(1, Ordering::Relaxed) > 600 {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn CreateIcon(instance: *mut c_void, width: i32, height: i32, planes: u8, bits: u8, and_bits: *const u8, xor_bits: *const u8) -> *mut c_void;
+            fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+        }
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, value: *const c_void, size: u32) -> i32;
+        }
+        let hwnd = macroquad::miniquad::window::raw_hwnd() as *mut c_void;
+        if hwnd.is_null() {
+            return;
+        }
+        // COLORREF is 0x00BBGGRR. DWMWA_CAPTION_COLOR 35, DWMWA_TEXT_COLOR 36, DWMWA_BORDER_COLOR 34.
+        let set = |attribute: u32, color: u32| unsafe { DwmSetWindowAttribute(hwnd, attribute, &color as *const u32 as *const c_void, 4) };
+        let ok = set(35, 0x00F5_802F) == 0;
+        set(36, 0x00FF_FFFF);
+        set(34, 0x00F5_802F);
+        if ok {
+            // The title bar's icon (ICON_SMALL): the white glyph alone, so it blends into the blue bar. The big
+            // one (taskbar, Alt-Tab) stays the blue square. 32 x 32 RGBA, drawn at the bar's size by the system.
+            const GLYPH: &[u8] = include_bytes!("../assets/icon/glyph32.rgba");
+            let bgra: Vec<u8> = GLYPH.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+            let mask = [0u8; 32 * 4];    // AND mask: all zero, the alpha channel carries the shape
+            let icon = unsafe { CreateIcon(std::ptr::null_mut(), 32, 32, 1, 32, mask.as_ptr(), bgra.as_ptr()) };
+            if !icon.is_null() {
+                unsafe { SendMessageW(hwnd, 0x0080, 0, icon as isize) };      // WM_SETICON, ICON_SMALL
+            }
+            DONE.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A message box (blocking). `error`: the error icon, else the warning one.
 pub fn message_box(title: &str, text: &str, error: bool) {
     #[cfg(windows)]

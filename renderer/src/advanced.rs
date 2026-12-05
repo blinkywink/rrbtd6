@@ -144,7 +144,7 @@ impl Advanced {
                 if self.msaa <= 1 { "Off".into() } else { format!("{}x", self.msaa) }, MSAA.len(),
                 "Smooths jagged edges. Higher costs more. Applies after a restart."),
             Row::Toggle("Hide Boss Button", self.hide_boss, "Hides the boss event button on the right of the main menu."),
-            Row::Toggle("Skip Startup Screen", self.skip_startup, "Go straight to the main menu instead of the startup screen."),
+            Row::Toggle("Skip Startup Screen", self.skip_startup, "Skip the splash, loading and opening animation: go straight to the title screen with the Start button."),
             Row::Toggle("Hide Double Cash Button",self.hide_double_cash,"Turns Double Cash off, then hides its control."),
             Row::Toggle("Hide Fast Track Button",self.hide_fast_track,"Turns Fast Track off, then hides its control."),
             Row::Toggle("Fullscreen", self.fullscreen,

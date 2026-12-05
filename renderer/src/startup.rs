@@ -15,6 +15,10 @@ const SPLASH_FADE: f64 = 0.4;
 /// The website's main colour (website/public/styles.css --bg).
 const BRAND_BLUE: Color = Color::new(0x2f as f32 / 255.0, 0x80 as f32 / 255.0, 0xf5 as f32 / 255.0, 1.0);
 const BRAND_TITLE: &str = "RUST TD6";
+const BRAND_TAGLINE: &str = "Built to Go Further.";
+/// Under the logo: the game's own "Welcome Body" text.
+const BRAND_WELCOME: &str = "Welcome To";
+const BRAND_SUBTEXT: &str = "An Epic Adventure of Monkeys vs Bloons";
 const BRAND_SUB: &str = "Unofficial client.";
 const BRAND_NOTICE: [&str; 2] = ["BTD6 and all of its assets are owned by Ninja Kiwi.", "Ninja Kiwi does not endorse this project."];
 
@@ -38,6 +42,23 @@ fn brand_fonts() -> (Option<Font>, Option<Font>) {
     }).clone())
 }
 
+/// assets/brand/rusttd6-wordmark-640.png (640 x 115): the name as the splash and title draw it.
+const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-640.png");
+const WORDMARK_ASPECT: f32 = 640.0 / 115.0;
+thread_local! {
+    static WORDMARK: std::cell::OnceCell<Texture2D> = const { std::cell::OnceCell::new() };
+}
+
+/// The wordmark, white, `w` x `h` at (x, y), faded by `alpha`.
+fn draw_wordmark(x: f32, y: f32, w: f32, h: f32, alpha: f32) {
+    let tex = WORDMARK.with(|t| t.get_or_init(|| {
+        let tex = Texture2D::from_image(&Image::from_file_with_format(WORDMARK_PNG, Some(ImageFormat::Png)).expect("wordmark png"));
+        tex.set_filter(FilterMode::Linear);
+        tex
+    }).clone());
+    draw_texture_ex(&tex, x, y, Color::new(1.0, 1.0, 1.0, alpha), DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
+}
+
 fn fit_text(font: Option<&Font>, text: &str, width: f32, max: f32) -> f32 {
     let w = measure_text(text, font, 100, 1.0).width.max(1.0);
     (100.0 * width / w).min(max).max(1.0)
@@ -47,7 +68,7 @@ fn fit_text(font: Option<&Font>, text: &str, width: f32, max: f32) -> f32 {
 /// fit, white at `alpha`.
 fn draw_brand(r: Rect, alpha: f32) {
     let (bold, regular) = brand_fonts();
-    let title = fit_text(bold.as_ref(), BRAND_TITLE, r.w * 0.9, r.h * 0.5);
+    let title = (r.w * 0.9 / WORDMARK_ASPECT).min(r.h * 0.3);     // the wordmark's height
     let sub = fit_text(regular.as_ref(), BRAND_SUB, r.w * 0.9, title * 0.3);
     let notice = BRAND_NOTICE.iter().map(|t| fit_text(regular.as_ref(), t, r.w * 0.95, title * 0.17)).fold(f32::MAX, f32::min);
     let lines = [(BRAND_TITLE, bold.as_ref(), title), (BRAND_SUB, regular.as_ref(), sub), (BRAND_NOTICE[0], regular.as_ref(), notice), (BRAND_NOTICE[1], regular.as_ref(), notice)];
@@ -55,6 +76,12 @@ fn draw_brand(r: Rect, alpha: f32) {
     let total: f32 = lines.iter().map(|l| gap(l.2)).sum::<f32>() + sub * 0.3;
     let mut y = r.y + (r.h - total) * 0.5;
     for (i, (text, font, size)) in lines.into_iter().enumerate() {
+        if i == 0 {
+            let w = size * WORDMARK_ASPECT;
+            draw_wordmark(r.x + (r.w - w) * 0.5, y + (gap(size) - size) * 0.5, w, size, alpha);
+            y += gap(size);
+            continue;
+        }
         if i == 2 {
             y += sub * 0.3;
         }
@@ -65,17 +92,10 @@ fn draw_brand(r: Rect, alpha: f32) {
     }
 }
 
-/// The title's logo: the name, white on a rounded panel of the brand blue, centred in `r`.
-fn draw_logo(r: Rect, alpha: f32) {
-    let (bold, _) = brand_fonts();
-    let size = fit_text(bold.as_ref(), BRAND_TITLE, r.w * 0.8, r.h * 0.55);
-    let dims = measure_text(BRAND_TITLE, bold.as_ref(), size.round() as u16, 1.0);
-    let (pad_x, pad_y) = (size * 0.35, size * 0.22);
-    let (w, h) = (dims.width + pad_x * 2.0, dims.height + pad_y * 2.0);
-    let (x, y) = (r.x + (r.w - w) * 0.5, r.y + (r.h - h) * 0.5);
+/// A rounded panel of the brand blue (one fan, no overlaps, so it fades evenly).
+fn draw_panel(x: f32, y: f32, w: f32, h: f32, alpha: f32) {
     let color = Color { a: alpha, ..BRAND_BLUE };
     let rad = (h * 0.25).min(w * 0.5);
-    // One fan (no overlaps, so it fades evenly): the centre, then the outline corner by corner.
     let mut vertices = vec![Vertex::new(x + w * 0.5, y + h * 0.5, 0.0, 0.0, 0.0, color)];
     for (k, (cx, cy)) in [(x + w - rad, y + h - rad), (x + rad, y + h - rad), (x + rad, y + rad), (x + w - rad, y + rad)].into_iter().enumerate() {
         for j in 0..=8 {
@@ -86,8 +106,66 @@ fn draw_logo(r: Rect, alpha: f32) {
     let n = vertices.len() as u16 - 1;
     let indices = (0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]).collect();
     draw_mesh(&Mesh { vertices, indices, texture: None });
-    draw_text_ex(BRAND_TITLE, x + pad_x, y + pad_y + dims.offset_y, TextParams { font: bold.as_ref(), font_size: size.round() as u16, color: Color::new(1.0, 1.0, 1.0, alpha), ..Default::default() });
 }
+
+/// The title's logo, centred in `r` (the BTD6 logo's box): one rounded panel of the brand blue holding the
+/// wordmark in white and under it the tagline in the game's own title font (Luckiest Guy).
+fn draw_logo(r: Rect, alpha: f32, fonts: &crate::ui::Fonts) {
+    let th = (r.w / (WORDMARK_ASPECT + 0.9)).min(r.h / 1.7) * 0.85;
+    let tw = th * WORDMARK_ASPECT;
+    let (pad_x, pad_y) = (th * 0.45, th * 0.35);
+    let w = tw + pad_x * 2.0;
+    let font = "Btd6FontTitleSDF";
+    let mut size = th * 0.46;
+    let text_w = fonts.line_size(font, BRAND_TAGLINE, size, 0.0).x;
+    if text_w > w - pad_x * 1.4 {
+        size *= (w - pad_x * 1.4) / text_w;
+    }
+    // One panel holding both: the wordmark, then the tagline right under it.
+    let tag_h = size * 1.25;
+    let lift = size * 0.3;      // air between the wordmark and the tagline, and more under it
+    let h = pad_y + th + lift + tag_h + pad_y * 1.1;
+    let (x, y) = (r.x + (r.w - w) * 0.5, r.y + (r.h - h) * 0.5);
+    draw_panel(x, y, w, h, alpha);
+    draw_wordmark(x + pad_x, y + pad_y, tw, th, alpha);
+    let rect = Rect::new(x, y + pad_y + th + lift, w, tag_h);
+    fonts.draw(font, &crate::ui::TextBox { gradient: None, text: BRAND_TAGLINE, rect, size,
+        color: Color::new(1.0, 1.0, 1.0, alpha), h_align: 2, v_align: 512, style: &crate::ui::TmpStyle::default(), bold: false, spacing: 0.0 });
+}
+
+/// The two texts the title screen's world has around its logo: TitleScreenBg/Monkeys/Text/WelcomeText ("Welcome Title
+/// Partial") and SubText ("Welcome Body", "An Epic Adventure of Monkeys vs Bloons"), world-space TextMeshPro in
+/// Btd6FontTitleSDFOutlineBlack_WorldSpace (face dilate 0.2, outline 0.25, black underlay offset (0, -0.4) dilate 0.4).
+/// Positions and scales are the prefab's (ui/prefabs/TitleScreenUI.json), relative to the BTD6Logo sprite
+/// (centre x -4.1 in Monkeys' space; the texts are at x 0): WelcomeText at (0, 87), scale 0.348, font size 34;
+/// SubText at (0, -52.6), scale 0.3, font size 34 (auto-size 20..34 in a 500 x 64 box; one line of ours fits at 34).
+/// `r`: the logo's box on screen, `unit`: screen pixels per world unit (box width / the sprite's 153.89 units).
+fn draw_title_texts(r: Rect, unit: f32, alpha: f32, fonts: &crate::ui::Fonts) {
+    let font = "Btd6FontTitleSDF";
+    let style = crate::ui::TmpStyle {
+        outline_width: 0.25, face_dilate: 0.2, ratio_a: 0.8333, ratio_c: 0.5104,
+        underlay: Some((Color::new(0.0, 0.0, 0.0, alpha), vec2(0.0, -0.4), 0.4, 0.0)),
+        outline: Color::new(0.0, 0.0, 0.0, alpha), ..Default::default()
+    };
+    let centre = vec2(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    // Auto-sizing as the prefab has it (m_enableAutoSizing, font size 34 down to the minimum): the largest size whose
+    // wrapped text fits the box.
+    for (text, dy, scale, box_size, min_size) in [(BRAND_WELCOME, 87.0, 0.348, vec2(382.59, 77.17), 30.0), (BRAND_SUBTEXT, -52.6, 0.3, vec2(500.0, 64.0), 20.0)] {
+        let mut canvas_size = min_size;
+        let mut s = 34.0_f32;
+        while s >= min_size {
+            let wrapped = fonts.wrap(font, text, s, 0.0, box_size.x);
+            if fonts.line_size(font, &wrapped, s, 0.0).y <= box_size.y { canvas_size = s; break; }
+            s -= 0.5;
+        }
+        let wrapped = fonts.wrap(font, text, canvas_size, 0.0, box_size.x);
+        let c = vec2(centre.x + 4.1 * unit, centre.y - dy * unit);
+        let size = vec2(box_size.x * scale * unit, box_size.y * scale * unit);
+        fonts.draw(font, &crate::ui::TextBox { gradient: None, text: &wrapped, rect: Rect::new(c.x - size.x * 0.5, c.y - size.y * 0.5, size.x, size.y), size: canvas_size * scale * unit,
+            color: Color::new(1.0, 1.0, 1.0, alpha), h_align: 2, v_align: 512, style: &style, bold: false, spacing: 0.0 });
+    }
+}
+
 const TITLE_UI: &str = "Canvas/ScreenBoxer/TitleScreen";
 /// TitleScreen.SkipTitleAnimClicked: Animator.Play(state, 0, normalizedTime).
 const SKIP_UI: f32 = 0.83;
@@ -425,7 +503,9 @@ impl Title {
             // Our name in place of the BTD6 logo (DEVIATIONS.md), where it is and as it fades.
             if s.name == "BTD6Logo" {
                 let (min, max) = (p.iter().fold(Vec2::MAX, |a, b| a.min(*b)), p.iter().fold(Vec2::MIN, |a, b| a.max(*b)));
-                draw_logo(Rect::new(min.x, min.y, max.x - min.x, max.y - min.y), s.color[3]);
+                let r = Rect::new(min.x, min.y, max.x - min.x, max.y - min.y);
+                draw_logo(r, s.color[3], &hud.fonts);
+                draw_title_texts(r, r.w / s.size.x, s.color[3], &hud.fonts);
                 continue;
             }
             if matches!(s.name.as_str(), "TitlePlus" | "TitleKidsPlus") {
@@ -539,6 +619,9 @@ pub(crate) struct Startup {
     player: Option<String>,
     progress: Option<(usize, &'static str)>,
     loaded: bool,
+    /// "Skip Startup Screen": no splash, no loading screen, no opening animation: black while the data loads, then the
+    /// title with Start already there.
+    quick: bool,
     plane: Option<crate::anim::AnimModel>,
 }
 
@@ -547,7 +630,13 @@ impl Startup {
         matches!(&self.stage, Some(Stage::Title(title)) if title.closing.is_some())
     }
     pub(crate) fn new(root: &Path, version: String, player: Option<String>) -> Self {
-        Self { stage: Some(Stage::Splash(get_time())), root: root.to_path_buf(), version, player, progress: None, loaded: false, plane: None }
+        Self { stage: Some(Stage::Splash(get_time())), root: root.to_path_buf(), version, player, progress: None, loaded: false, quick: false, plane: None }
+    }
+
+    /// "Skip Startup Screen": straight to the title's finished state once the loading is done.
+    pub(crate) fn skip_startup(&mut self) {
+        self.quick = true;
+        if matches!(self.stage, Some(Stage::Splash(..))) { self.next_initial(); }
     }
 
     fn next_initial(&mut self) {
@@ -614,6 +703,10 @@ impl Startup {
 
     /// Draws the current screen; true once the player pressed Start and the title closed.
     pub(crate) fn draw(&mut self, hud: &mut Hud) -> bool {
+        crate::platform::tint_title_bar();
+        // The window was created hidden: it comes up with the first screen worth seeing (the splash, or with Skip Startup
+        // Screen the title), and at the latest after 20 s.
+        if !self.quick || matches!(self.stage, Some(Stage::Title(_))) || get_time() > 20.0 { crate::platform::show_window(); }
         let now = get_time();
         set_default_camera();
         match &mut self.stage {
@@ -631,6 +724,14 @@ impl Startup {
                     if t >= SPLASH_TIME * 0.5 && !path.exists() { get_screen_data().export_png(path.to_str().unwrap()); }
                 }
                 if t >= SPLASH_TIME { self.next_initial(); }
+            }
+            Some(Stage::Initial(..)) if self.quick => {
+                clear_background(BLACK);
+                if self.loaded {
+                    self.next_title();
+                    // The opening is over (the plane, the logo, the buttons): Start is there at once.
+                    if let Some(Stage::Title(t)) = &mut self.stage { t.began = get_time() - 1000.0; }
+                }
             }
             Some(Stage::Initial(s, began, closing)) => {
                 clear_background(BLACK);

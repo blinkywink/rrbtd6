@@ -96,6 +96,19 @@ mod wgl;
 
 use libopengl32::LibOpengl32;
 
+/// The game's start-up: the window stays hidden (never shown by miniquad itself) until `show_main_window`, so no
+/// empty window sits on screen while the data loads. The window handle, for the code that styles the title bar.
+pub(crate) static HIDE_UNTIL_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub(crate) fn show_main_window() {
+    HIDE_UNTIL_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
+    let hwnd = MAIN_HWND.load(std::sync::atomic::Ordering::SeqCst);
+    if hwnd != 0 {
+        unsafe { ShowWindow(hwnd as HWND, SW_SHOW); }
+    }
+}
+
 pub(crate) static FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) struct WindowsDisplay {
@@ -289,7 +302,8 @@ impl WindowsDisplay {
             }
             self.fullscreen = fullscreen;
             FULLSCREEN.store(fullscreen, std::sync::atomic::Ordering::Relaxed);
-            let style = get_win_style(fullscreen, self.window_resizable);
+            let mut style = get_win_style(fullscreen, self.window_resizable);
+            if HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { style &= !WS_VISIBLE; }
             // FRAMECHANGED still measures the old style's borders until SetWindowPos returns.
             self.changing_window_mode.store(true, std::sync::atomic::Ordering::SeqCst);
             #[cfg(target_arch = "x86_64")]
@@ -299,7 +313,7 @@ impl WindowsDisplay {
             let rect = if fullscreen { info.rcMonitor } else { self.windowed_rect.unwrap_or(info.rcWork) };
             SetWindowPos(self.wnd, HWND_TOP, rect.left, rect.top,
                 rect.right-rect.left, rect.bottom-rect.top, SWP_FRAMECHANGED);
-            ShowWindow(self.wnd, SW_SHOW);
+            if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(self.wnd, SW_SHOW); }
             self.changing_window_mode.store(false, std::sync::atomic::Ordering::SeqCst);
             // The main loop updates dimensions and emits the resize event together.
             eprintln!("fullscreen: applied {fullscreen}");
@@ -999,7 +1013,7 @@ unsafe fn create_window(
     };
 
     if fullscreen {
-        win_style = WS_POPUP | WS_SYSMENU | WS_VISIBLE;
+        win_style = WS_POPUP | WS_SYSMENU | if HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { WS_VISIBLE };
         rect.right = GetSystemMetrics(SM_CXSCREEN);
         rect.bottom = GetSystemMetrics(SM_CYSCREEN);
     } else {
@@ -1040,6 +1054,7 @@ unsafe fn create_window(
         NULL as _,                   // lparam
     );
     assert!(!hwnd.is_null());
+    MAIN_HWND.store(hwnd as isize, std::sync::atomic::Ordering::SeqCst);
 
     // NOTE: Do not call ShowWindow here!
     // Must show window AFTER SetPixelFormat and wglCreateContext
@@ -1304,7 +1319,7 @@ where
 
         // IMPORTANT: Show window AFTER WGL context is created
         // This ensures IME initializes correctly when window gains focus
-        ShowWindow(wnd, SW_SHOW);
+        if !HIDE_UNTIL_SHOWN.load(std::sync::atomic::Ordering::SeqCst) { ShowWindow(wnd, SW_SHOW); }
 
         // Register for raw mouse input (needed for raw_mouse_motion event)
         let mut rawinputdevice: RAWINPUTDEVICE = std::mem::zeroed();

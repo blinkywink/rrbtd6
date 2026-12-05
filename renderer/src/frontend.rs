@@ -953,10 +953,8 @@ impl FrontEnd {
                     }
                     m.set_text(&format!("{SETTINGS}/Panel/Buttons/BackupButton/Button/Text"),"Profile");
                     // (DEVIATIONS.md) No Ninja Kiwi copyright line: only the installed BTD6's version.
-                    let version = std::fs::read_to_string(self.root.join("game_version.json")).ok()
-                        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                        .and_then(|v| v["version"].as_str().map(str::to_owned)).unwrap_or_default();
-                    m.set_text(&format!("{SETTINGS}/CopyrightText"), &if version.is_empty() { String::new() } else { format!("Version {version}") });
+                    let version = crate::client_version(&self.root);
+                    m.set_text(&format!("{SETTINGS}/CopyrightText"), &format!("Version {version}"));
                     m.hide_named(&["Ribbon"]);
                     // SettingsScreen sizes the panel at runtime (the scene's layout alone gives the
                     // slider column no width): the panel spans the Panel's width, sliders fill it.
