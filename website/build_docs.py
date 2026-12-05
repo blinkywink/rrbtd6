@@ -1076,13 +1076,13 @@ def render(i, p):
   <nav class="bar-links" aria-label="Site">
     <a href="/">Home</a>
     <a href="/docs/" aria-current="true">Mod API</a>
-    <a class="icon-link" href="{YT}" aria-label="YouTube" title="YouTube">{YT_SVG}</a>
-    <a class="icon-link" href="{GH}" aria-label="GitHub" title="GitHub">{GH_SVG}</a>
-    <a class="icon-link" href="{DISCORD}" aria-label="Discord" title="Discord">{DC_SVG}</a>
+    <a class="icon-link" href="{YT}" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube">{YT_SVG}</a>
+    <a class="icon-link" href="{GH}" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">{GH_SVG}</a>
+    <a class="icon-link" href="{DISCORD}" target="_blank" rel="noopener" aria-label="Discord" title="Discord">{DC_SVG}</a>
   </nav>
   <details class="menu">
     <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
-    <nav class="menu-panel" aria-label="Documentation">{nav}<p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="{YT}" aria-label="YouTube" title="YouTube">{YT_SVG}</a><a class="menu-icon" href="{GH}" aria-label="GitHub" title="GitHub">{GH_SVG}</a><a class="menu-icon" href="{DISCORD}" aria-label="Discord" title="Discord">{DC_SVG}</a></div></nav>
+    <nav class="menu-panel" aria-label="Documentation">{nav}<p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="{YT}" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube">{YT_SVG}</a><a class="menu-icon" href="{GH}" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">{GH_SVG}</a><a class="menu-icon" href="{DISCORD}" target="_blank" rel="noopener" aria-label="Discord" title="Discord">{DC_SVG}</a></div></nav>
   </details>
 </div></header>
 <div class="layout">
@@ -1102,7 +1102,7 @@ def render(i, p):
       <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
       <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
     </div>
-    <nav aria-label="Links"><a href="{GH}">GitHub</a><a href="{DISCORD}">Discord</a><a href="/">Home</a></nav>
+    <nav aria-label="Links"><a href="{GH}" target="_blank" rel="noopener">GitHub</a><a href="{DISCORD}" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
   </div>
   <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
 </footer>
