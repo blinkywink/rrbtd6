@@ -207,3 +207,7 @@ tr + tr td { border-top: 1px solid var(--line); }
   :root { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; }
 }
+
+.menu-icons { display: flex; gap: 6px; margin-top: 10px; padding: 10px 0 0 4px; border-top: 1px solid rgba(0,0,0,.08); }
+.menu-panel a.menu-icon { display: grid; place-items: center; padding: 11px; }
+.menu-icon svg { width: 24px; height: 24px; fill: currentColor; }

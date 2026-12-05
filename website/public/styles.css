@@ -179,6 +179,9 @@ code { font-size: .86em; padding: 2px 7px; border-radius: 6px; background: var(-
 .menu[open] nav { animation: menu-in .2s ease-out; }
 @keyframes menu-in { from { opacity: 0; translate: 0 -8px; scale: .98; } }
 .menu nav a { padding: 14px 16px; border-radius: 12px; color: var(--blue-text); font-size: 17px; text-decoration: none; }
+.menu-icons { display: flex; gap: 6px; padding: 4px 8px 6px; }
+.menu nav a.menu-icon { display: grid; place-items: center; padding: 12px; }
+.menu-icon svg { width: 24px; height: 24px; fill: currentColor; }
 .menu nav a:hover, .menu nav a:focus-visible { background: #eaf2ff; outline: none; }
 
 main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
