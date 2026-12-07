@@ -142,6 +142,7 @@ mod powers;
 mod crt_powf;
 use crt_powf::crt_powf;
 mod det_minmax;
+mod mod_api;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -489,6 +490,8 @@ pub struct Bloon {
     pub hex_last: i64,
     /// MoabBarrageBloonBehavior states (see `barrage_tick`).
     pub barrage: Vec<BarrageState>,
+    pub mod_hold: Option<[f32; 2]>,
+    pub mod_tags: Option<Box<Vec<(String, u64, bool)>>>,
 }
 
 /// List<T>.Sort(Comparison<T>) as IL2CPP's mscorlib does it (ArraySortHelper.IntrospectiveSort):
@@ -1346,6 +1349,8 @@ struct PopParent {
     parent_rot: f32,
     parent_regrown: bool,
     parent_ign: (bool, Vec<u64>),
+    parent_mod_hold: Option<[f32; 2]>,
+    parent_mod_tags: Option<Box<Vec<(String, u64, bool)>>>,
     parent_id: u64,
     parent_held: (u64, [f32; 2]),
     parent_squeeze: Option<(u64, u64, [f32; 2])>,
@@ -1469,7 +1474,7 @@ impl Bloon {
     /// offTrackCount > 0: carried by wind, held, or in a Mermonkey trance (MermonkeyTrance
     /// .Initialise adds one, the walk back to its track spot takes it off).
     pub fn off_track(&self) -> bool {
-        self.wind.is_some() || self.held || self.boss_off || self.squeeze.is_some() || self.scrap.is_some() || self.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq))
+        self.wind.is_some() || self.held || self.boss_off || self.squeeze.is_some() || self.scrap.is_some() || self.mod_hold.is_some() || self.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq))
     }
 
     /// Mutable.IsMutatedBy(string) (VERIFIED-DISASM @0xf55180): a mutator's id, or the parts
@@ -3012,6 +3017,8 @@ pub struct AirUnit {
     pub rm_z: f32,
     /// Flight Boost's end: the round clock its lifespan runs out at.
     pub rm_boost: Option<i64>,
+    /// FlightBoostAbilityModel.moveSpeedMultiplier of the boost running (AirUnitMutator, 58.0).
+    pub rm_boost_mult: f32,
     /// SwapProjectile.emitBoth on her weapon (FlightBoostAbility.Activate sets it, Deactivate clears it).
     pub rm_emit_both: bool,
     /// SpiritTowerMovement's state (Corvus's Spirit).
@@ -4736,6 +4743,7 @@ impl<T> std::ops::Deref for CloneMutex<T> {
 #[derive(Clone)]
 pub struct Game {
     pub mod_runtime:crate::mod_runtime::Runtime,
+    pub mod_text: HashMap<String, String>,
     pub defs: Shared<Vec<BloonDef>>,
     /// Each bloon's speed and max health before ProgressiveDifficultyManager's late-round
     /// scaling (bloonModelsOriginal).
@@ -8209,6 +8217,7 @@ impl Game {
         let grid_offs: Vec<i32> = if d.grid_offsets.is_empty() { ordered_neighbor_offsets(40, 33) } else { d.grid_offsets.clone() };
         let mut game=Self {
             mod_runtime:crate::mod_runtime::Runtime::new(std::mem::take(&mut d.mod_scripts)),
+            mod_text: std::mem::take(&mut d.mod_text),
             base_defs: defs.iter().map(|d| (d.speed, d.max_health)).collect(),
             defs: defs.into(),
             names: names.into(),
@@ -9446,7 +9455,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), mod_hold: None, mod_tags: None, hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -11979,11 +11988,15 @@ impl Game {
         }
         self.towers[t].point = Some(p);
         self.towers[t].point_z = 0.0;
+        if self.mod_runtime.listens("on_set_point") {
+            let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1]});
+            self.mod_event_payload("on_set_point", None, payload);
+        }
         true
     }
 
     pub fn uses_point(&self, t: usize) -> bool {
-        matches!(self.towers[t].target, TargetMode::Point | TargetMode::Centered) || self.tier(t).is_some_and(|tr| tr.attacks.iter().any(side_point))
+        matches!(self.towers[t].target, TargetMode::Point | TargetMode::Centered) || self.tier(t).is_some_and(|tr| tr.mod_point || tr.attacks.iter().any(side_point))
     }
 
     /// TargetSelectedPoint.Initialise (VERIFIED-DECOMP @0x180dec5d0): without
@@ -12272,6 +12285,7 @@ impl Game {
                 rm_jump_at: -1,
                 rm_z: 0.0,
                 rm_boost: None,
+                rm_boost_mult: 1.0,
                 rm_emit_both: false,
                 sp: None,
                 drone: DroneIdleState::default(),
@@ -13287,6 +13301,28 @@ impl Game {
             // its exit routers, less the distance), not PercThroughMap: recording map_ravine_rosalia_l10_r40
             // rt 744, she takes Black 1266 on path 5 (299.8 to go, perc 0.167) over 1236 on path 4 (327.8,
             // perc 0.192); one path alone orders them the same. RRBTD6_NO_ROSAUNTIL.
+            // HYPOTHESIS P-ROSASEG: GetBloonTarget (58.0 @0x1810b7db0) is BloonManager.GetTarget of the tower's target
+            // type like SpiritTowerMovement's (P-SPIRITLEAD): so her First is the global leader (the furthest bloon
+            // of each path at the frame's start, the paths compared by their segment's distanceUntilLeak, @0x180f78eb0)
+            // when it passes IsBloonValid, else the brackets (segments by distanceUntilLeak, bloons in list order). The
+            // exact distance until leak (P-ROSAUNTIL) is too fine: recording map_ravine_rosalia_l10_r40 rt 1116, she
+            // keeps Red 32 (127.7 to go, segment 35) until Black 45 (129.2 to go) enters segment 29 (centre 206.5),
+            // then turns to it. RRBTD6_NO_ROSASEG.
+            TargetMode::First if !env_flag!("RRBTD6_NO_ROSASEG") => {
+                let mut lead: Option<(f32, &Bloon)> = None;
+                for p in 0..self.tracks.len() {
+                    let pb = self.bloons.iter().filter(|b| !b.off_track() && b.path as usize == p).max_by(|x, y| x.prev_dist.total_cmp(&y.prev_dist).then_with(|| self.path_rank.get(&y.id).map(|r| r.1).cmp(&self.path_rank.get(&x.id).map(|r| r.1))));
+                    let Some(b) = pb else { continue };
+                    let u = self.seg_until_leak(p as u8, (b.prev_dist / 7.0).dmax(0.0) as usize);
+                    if lead.is_none_or(|(bu, _)| u < bu) {
+                        lead = Some((u, b));
+                    }
+                }
+                if let Some((_, b)) = lead.filter(|(_, b)| ok(self, b)) {
+                    return Some(b.id);
+                }
+                self.typed_target_from_ex(from, 99999.0, TargetMode::First, &ok, true, false)
+            }
             TargetMode::First if !env_flag!("RRBTD6_NO_ROSAUNTIL") => {
                 let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
                 let mut best: Option<(f32, u32, u64)> = None;
@@ -13306,6 +13342,29 @@ impl Game {
     /// RosaliaMovement.Process (VERIFIED-DECOMP @0x180d84b70): UpdateJump, then UpdateMovement
     /// (VERIFIED-DECOMP @0x180d85c60) / ApplyMovement (VERIFIED-DISASM @0x180d81400), in her tower's
     /// processing after its attacks.
+    fn rosalia_spawn_early(&mut self) {
+        // HYPOTHESIS P-ROSASPAWN: the Spawner runs before the towers in the game, and Rosalia's pursuit target is
+        // BloonManager.GetTarget over every bloon (range 99999), so a bloon the round starts sending this frame is
+        // already her target in RosaliaMovement.Process (recording map_ravine_rosalia_l10_r40, round 40's first
+        // Black: her velocity turns toward it in the frame it appears, the clone one frame later). The clone makes
+        // the frame's spawns after the moves, so a pursuing Rosalia gets them made now (as pre_leak_abilities
+        // does; they stay `unplaced` for the other towers). RRBTD6_NO_ROSASPAWN.
+        if self.frame_spawns.is_empty() || env_flag!("RRBTD6_NO_ROSASPAWN") {
+            return;
+        }
+        if !self.towers.iter().any(|t| t.air.as_ref().is_some_and(|a| a.rm_pursuit)) {
+            return;
+        }
+        let from = self.next_id;
+        for (k, path) in std::mem::take(&mut self.frame_spawns) {
+            self.emit_frame_spawn(k, path);
+        }
+        // (Its Bloon.Move this frame is the held one: still `fresh`, as spawn_emitted makes it.)
+        for b in self.bloons.iter_mut().filter(|b| b.id >= from) {
+            b.fresh = true;
+        }
+    }
+
     fn move_rosalia(&mut self, t: usize) {
         if self.tier(t).and_then(|tr| tr.air.as_ref()).and_then(|a| a.rosalia.as_ref()).is_none() || self.towers[t].air.is_none() {
             return;
@@ -13326,7 +13385,21 @@ impl Game {
     }
 
     fn move_rosalia_step(&mut self, t: usize) {
-        let Some(rs) = self.tier(t).and_then(|tr| tr.air.as_ref()).and_then(|a| a.rosalia.clone()) else { return };
+        let Some(mut rs) = self.tier(t).and_then(|tr| tr.air.as_ref()).and_then(|a| a.rosalia.clone()) else { return };
+        // 58.0 FlightBoostAbility.Activate adds an AirUnitMutator (VERIFIED-DECOMP AirUnitMutator.Mutate
+        // @0x1815cb250) that multiplies the RosaliaMovementModel's maxSpeed, rotationSpeed,
+        // movementForceStart / End, brakeForce, minVelocityCapScale and jumpSpeedScale by
+        // moveSpeedMultiplier (recording map_ravine_rosalia_l10_r40: speed 104 = 80 x 1.3, rt 401-450).
+        // It lasts the ability's lifespan (same frames as the pursuit). RRBTD6_NO_BOOSTMULT.
+        if let Some(a) = self.towers[t].air.as_ref().filter(|a| a.rm_boost.is_some() && a.rm_boost_mult != 1.0 && !env_flag!("RRBTD6_NO_BOOSTMULT")) {
+            let m = a.rm_boost_mult;
+            rs.maxSpeed *= m;
+            rs.rotationSpeed *= m;
+            rs.movementForceStart *= m;
+            rs.movementForceEnd *= m;
+            rs.minVelocityCapScale *= m;
+            rs.jumpSpeedScale *= m;
+        }
         let now = self.steps as i64;
         {
             let a = self.towers[t].air.as_mut().unwrap();
@@ -13396,7 +13469,14 @@ impl Game {
             last
         } else {
             target = self.rosalia_target(t);
+            // 58.0 UpdateMovement (VERIFIED-DECOMP @0x1810b09e0): pursuit on and GetBloonTarget null: the
+            // destination is the tower's own Position (vtable +0x828, ToVector2, truncated, stored as
+            // lastDestination); 57.4 kept lastDestination. Recording map_ravine_rosalia_l10_r40 rt 630: the
+            // frame before the round's first Black exists she accelerates toward her placement (-48, 60)
+            // (direction (-0.531, -0.847)), not toward her last destination. RRBTD6_NO_ROSAHOME58.
+            let no_target_home = target.is_none() && !env_flag!("RRBTD6_NO_ROSAHOME58");
             let dest = match target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)) {
+                None if no_target_home => self.towers[t].pos,
                 None => last,
                 Some(j) => {
                     // GetPursuitDestination (VERIFIED-DECOMP @0x180d82ac0): radius x 0.5 +
@@ -13441,9 +13521,20 @@ impl Game {
             dest
         };
         let tgt_pos = target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map(|j| self.bloons[j].pos);
+        if env_flag!("DBGROSA3") && pursuit {
+            let ap = self.towers[t].air.as_ref().unwrap().pos;
+            for b in self.bloons.iter().filter(|b| !b.off_track() && b.hp > 0) {
+                let off = self.defs[b.kind].radius * 0.5 + rs.pursuitDistance;
+                let tr = &self.tracks[b.path as usize];
+                let p = if tr.length() >= b.dist + off { tr.pos(b.dist + off) } else { b.pos };
+                let e = [p[0] - ap[0], -(p[1] - ap[1])];
+                let m = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                eprintln!("ROSAB rt {} bloon {} {} path {} dist {} until {} pos {:?} dest {:?} dir {:?}", self.round_clock, b.id, self.names[b.kind], b.path, b.dist, self.leak_dist(b.path as usize) - b.dist, b.pos, p, [e[0] / m, e[1] / m]);
+            }
+        }
         if env_flag!("DBGROSA") {
             let a = self.towers[t].air.as_ref().unwrap();
-            eprintln!("ROSAD rt {} target {:?} tpos {:?} dest {:?} vel {:?}", self.round_clock, target, tgt_pos, dest, a.vel);
+            eprintln!("ROSAD rt {} target {:?} tpos {:?} dest {:?} vel {:?}", self.round_clock, target, tgt_pos, dest, a.vel); if let Some(j) = target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)) { let b = &self.bloons[j]; let tr = &self.tracks[b.path as usize]; eprintln!("ROSAP rt {} bloon dist {} path {} len {} ahead {:?}", self.round_clock, b.dist, b.path, tr.length(), [0.0f32, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0].iter().map(|x| tr.pos(b.dist + x)).collect::<Vec<_>>()); }
         }
         // ApplyMovement, game frame.
         const DT: f32 = 1.0 / 60.0;
@@ -17767,6 +17858,7 @@ impl Game {
             self.lives -= a.lives_cost;
         }
         self.use_ability_effects(t, a);
+        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag}); self.mod_event_payload("on_ability", None, payload); } }
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {
             self.place_activate(t, a);
@@ -17940,6 +18032,7 @@ impl Game {
                 // rosalia_l10_mk / rosalia_l16_r80, used at 400, the jump home at rt 1600 whether or
                 // not a frame between rounds came in between.)
                 air.rm_boost = Some(self.round_clock + n as i64);
+                air.rm_boost_mult = a.flight_boost_mult;
                 air.rm_emit_both = true;
             }
             // HYPOTHESIS P-BIRABILITY: the activation works the weapons' rates out again, with the bloons in
@@ -19400,6 +19493,7 @@ impl Game {
                 (!matches!(n.as_str(), "UpgradeEffect" | "UpgradeEffectTier5" | "HeroUpgradeEffect" | "HeroUpgradeEffectLv20")).then_some((o.pos, n))
             })
             .collect();
+        if self.mod_runtime.listens("on_tower_upgraded") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost}); self.mod_event_payload("on_tower_upgraded", None, payload); }
         for (p, n) in pets {
             self.place_fx.push((p, n, 1.0));
         }
@@ -21149,6 +21243,8 @@ impl Game {
         let parent_grow = (self.defs[kind].layer_number < ceiling).then_some(b.grow_t);
         let parent_cell = b.cell_pos;
         let parent_ign = (b.ign_added, b.ign_checked.clone());
+        let parent_mod_hold = b.mod_hold;
+        let parent_mod_tags: Option<Box<Vec<(String, u64, bool)>>> = b.mod_tags.as_deref().and_then(|v| { let kept: Vec<_> = v.iter().filter(|(_, _, inh)| *inh).cloned().collect(); (!kept.is_empty()).then(|| Box::new(kept)) });
         let parent_cell_kind = b.cell_kind;
         let parent_cell_dist = b.cell_dist;
         let parent_processed = b.processed;
@@ -21447,7 +21543,7 @@ impl Game {
         // SpawnChildren.CreatedChildren (VERIFIED-DISASM @0x1027440): the first child is the
         // parent itself (it moves on, at its new speed); child k sits k x min(26.7 / count, 8.6)
         // behind (not below 0) and, being new, waits for the next frame to move.
-        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
+        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
         popped += self.spawn_children(pop_parent, out_children);
         self.pop_depth -= 1;
         if top {
@@ -21589,7 +21685,7 @@ impl Game {
     /// the hit has left (`damage`), or popped through without being made (`pop_virtual`).
     #[allow(unused_variables)]
     fn spawn_children(&mut self, p: PopParent, out_children: &mut Vec<u64>) -> u64 {
-        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
+        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
         let mut popped = 0u64;
         let spacing = (26.7f32 / n_kids.dmax(1) as f32).dmin(8.6);
         for n in 0..n_kids {
@@ -21744,6 +21840,8 @@ impl Game {
                     parent_rot,
                     parent_regrown: vlowest < ml,
                     parent_ign: if first { parent_ign.clone() } else { (false, Vec::new()) },
+                    parent_mod_hold: if first { parent_mod_hold } else { None },
+                    parent_mod_tags: parent_mod_tags.clone(),
                     parent_id: vid,
                     parent_held: vheld,
                     parent_squeeze,
@@ -21820,7 +21918,7 @@ impl Game {
                 // (IgnoreDmgImmunity is a behaviour of the bloon object: the first child keeps its
                 // addedMutator and checkedProjectiles; new children start without.)
                 if n == 0 {
-                    (ch.ign_added, ch.ign_checked) = parent_ign.clone();
+                    (ch.ign_added, ch.ign_checked) = parent_ign.clone(); ch.mod_hold = parent_mod_hold; } if parent_mod_tags.is_some() { ch.mod_tags = parent_mod_tags.clone();
                 }
                 // The first child is the parent object: projectiles that hit it already, and
                 // throws locked onto it, still know it.
@@ -25182,6 +25280,7 @@ impl Game {
                     // the same (both are exclude_tags "Moabs" here).
 
                     let mut aim_at = b.pos;
+                    if attack.air_target && env_flag!("DBGROSA2") { eprintln!("ROSAX rt {} bloon {} bpos {:?} pos {:?} range {} plain {} clear {} moabnear {} segidx {} segok {} segq {:?} airz {}", self.round_clock, b.id, b.pos, pos, range, plain, seg_clear, moab_near, seg_idx, seg_ok, seg_q, air_z); let rot = self.path_rot(b.path, 0.0).map(|_| self.mrot_target(b)); if let Some(r) = rot { for c in &d.circles { let a = DEG2RAD * -r; let (sa, ca) = crt_sin_cos(a); let (ox, oy) = (ca * c[0] - sa * c[1], ca * c[1] + sa * c[0]); let cc = [b.pos[0] + ox, b.pos[1] - oy]; let dist = ((cc[0] - pos[0]).powi(2) + (cc[1] - pos[1]).powi(2)).sqrt(); eprintln!("ROSAC rt {} circle {:?} at {:?} dist {} limit {} margin {}", self.round_clock, c, cc, dist, range + c[2], dist - (range + c[2])); } } }
                     let mut aim_off = [0.0f32; 2];
                     let mut aim_circle: Option<u8> = None;
                     // With isSharedRangeEnabled the attack's visible segments are the ones
@@ -25265,6 +25364,7 @@ impl Game {
                         aim_off = [0.0; 2];
                         aim_circle = None;
                     }
+                    if attack.air_target && env_flag!("DBGROSA2") { eprintln!("ROSAI rt {} seg_in {} range {}", self.round_clock, seg_in, range); }
                     if !seg_in && !shared_any && !supplier {
                         continue;
                     }
@@ -29191,6 +29291,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // framesToWait it holds at startLocation (Initialise @0x1810019d0 put it there); then, its
         // track spot (Path.DistanceToPointInfoBloon, z 20 / 120 / 180) within sqrt(110.25), the
         // mutator goes; else 3.5 a frame straight at it in 3D.
+        if let Some(pos) = b.mod_hold { b.fresh = false; b.unplaced = false; b.pos = pos; return false; }
         if b.scrap.is_some() {
             b.fresh = false;
             b.unplaced = false;
@@ -34633,8 +34734,8 @@ impl Game {
         }
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
-        self.mod_entity_commands();
-        self.mod_event("on_tick",None);
+        self.mod_prune_tags(); self.mod_entity_commands();
+        self.mod_event("on_tick",None); self.mod_flush_damage();
         self.step_native();
         if self.towers.len()!=towers {self.mod_runtime.last_towers=self.towers.len();self.mod_event("on_towers_changed",None);}
         if self.popped!=popped {self.mod_event("on_pop",None);}
@@ -35101,6 +35202,7 @@ impl Game {
         self.place_step();
         self.move_helis();
         for t in 0..self.towers.len() {
+            if t == 0 { self.rosalia_spawn_early(); }
             self.move_rosalia(t);
         }
 
@@ -37746,6 +37848,10 @@ mod tests {
                 .collect();
             pg.sort();
             pc.sort();
+            if std::env::var("TMPWIN").ok().and_then(|v| v.parse::<i64>().ok()).is_some_and(|w| (*rt as i64 - w).abs() <= 6) {
+                let k1 = |v: &Vec<(u8, u32, u32)>| v.iter().filter(|x| x.0 == 1).map(|&(_, x, y)| (f32::from_bits(x), f32::from_bits(y))).collect::<Vec<_>>();
+                eprintln!("  WIN rt {rt}: game {:?}\n  WIN rt {rt}: clone {:?}", k1(&pg), k1(&pc));
+            }
             if pg != pc {
                 places_diff += 1;
                 if std::env::var("RRBTD6_REC_ALLDIFF").is_ok() {

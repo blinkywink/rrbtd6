@@ -37,8 +37,9 @@ impl CoopHud{
             shown:Default::default(),emote_nodes:Default::default(),buttons:Default::default(),dir:dir.to_owned(),muted:[false;4],removing:None}
     }
     pub fn blocks(&self,p:Vec2)->bool{
-        self.active&&self.tree.as_ref().is_some_and(|n|n.rect("SliderPanel/CoopButton/Button").is_some_and(|r|r.contains(p))||
-            (self.open&&n.rect(GROUP).is_some_and(|r|r.contains(p))))
+        self.active&&(self.removing.is_some()||(crate::hud::Hud::layout().map.contains(p)&&
+            self.tree.as_ref().is_some_and(|n|n.rect("SliderPanel/CoopButton/Button").is_some_and(|r|r.contains(p))||
+                (self.open&&n.rect(GROUP).is_some_and(|r|r.contains(p))))))
     }
     /// An emote display (ui/prefabs/Emote_<id>.json) and its animations, binding paths made relative
     /// to it (as the CoopManager's), loaded once.
@@ -66,7 +67,7 @@ impl Hud{
         self.coop.shown[slot as usize]=Some((id.to_owned(),get_time()));
         e.effect.clone().map(|fx|(fx,e.duration))
     }
-    pub fn coop_blocks(&self,p:Vec2)->bool{self.coop.blocks(p)}
+    pub fn coop_blocks(&self,p:Vec2)->bool{!self.mode_popup.is_open()&&!self.powers.covers(p)&&self.coop.blocks(p)}
     pub fn draw_coop(&mut self,game:&Game,setup:Option<&rrbtd6_coop::MatchStart>,slot:u8,requests:Option<&[Option<u64>;4]>,frame:u64,away:&[u8],host:u8,out:&mut Vec<Action>){
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
         let Some(n)=&mut self.coop.tree else{return;};
@@ -160,9 +161,9 @@ impl Hud{
             });
             if let Some(pos)=n.find_mut(&format!("{spot}/EmotePosition")){pos.children=node.into_iter().collect();}
         }
-        let s=Self::canvas_scale();let canvas=vec2(screen_width()/s,screen_height()/s);
-        let map=R{min:Vec2::ZERO,size:vec2(canvas.x-SHOP_W,canvas.y)};
-        let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:None};
+        let l=Self::layout();let s=l.scale;let canvas=vec2(screen_width()/s,screen_height()/s);
+        let map=R{min:l.map.point()/s,size:l.map.size()/s};
+        let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:Some(l.map)};
         draw_tree(n,map,&mut ctx);
         // RemoveClicked's popup: Remove sends RunRemovePlayer's action; a player back meanwhile stays.
         if let Some(player)=self.coop.removing{

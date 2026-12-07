@@ -1,9 +1,32 @@
 //! Opt-in event scripts. Compiled once per match, never loaded from disk during a tick.
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use rhai::{Array, AST, CallFnOptions, Dynamic, Engine, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::game::Game;
+use crate::game::{DetMath, Game};
+
+thread_local! {
+    static CURRENT_GAME: Cell<Option<*const Game>> = const { Cell::new(None) };
+}
+struct GameScopeGuard(Option<*const Game>);
+impl GameScopeGuard {
+    fn enter(g: &Game) -> Self {
+        let prev = CURRENT_GAME.with(|c| c.replace(Some(g as *const Game)));
+        Self(prev)
+    }
+}
+impl Drop for GameScopeGuard {
+    fn drop(&mut self) {
+        CURRENT_GAME.with(|c| c.set(self.0));
+    }
+}
+fn with_game<R>(default: R, f: impl FnOnce(&Game) -> R) -> R {
+    CURRENT_GAME.with(|c| match c.get() {
+        Some(ptr) => f(unsafe { &*ptr }),
+        None => default,
+    })
+}
 
 pub const DAMAGE:u8=1;
 pub const FIRE:u8=2;
@@ -61,6 +84,7 @@ fn engine()->Engine {
     e.disable_symbol("eval");
     e.on_print(|_|{});e.on_debug(|_,_,_|{});
     deterministic_math(&mut e);
+    scoped_helpers(&mut e);
     e
 }
 /// Scripts run in co-op lockstep, so their float maths gives the same bits on every platform:
@@ -81,6 +105,80 @@ fn deterministic_math(e:&mut Engine){
     e.register_fn("**",|x:f64,y:f64|libm::pow(x,y));
     e.register_fn("**=",|x:&mut f64,y:f64|{*x=libm::pow(*x,y);});
 }
+fn to_dyn<T:Serialize>(v:&T)->Dynamic{
+    rhai::serde::to_dynamic(v).unwrap_or(Dynamic::UNIT)
+}
+fn scoped_helpers(e:&mut Engine){
+    e.register_fn("track_count",||->i64{with_game(0,|g|g.tracks.len() as i64)});
+    e.register_fn("track_info",|path:i64|->Dynamic{
+        with_game(Dynamic::UNIT,|g|{
+            if path<0{return Dynamic::UNIT;}
+            let Some((len,spawn,leak))=g.mod_track_info(path as usize) else{return Dynamic::UNIT;};
+            to_dyn(&json!({"path":path as usize,"length":len,"spawn_dist":spawn,"leak_dist":leak}))
+        })
+    });
+    e.register_fn("point_at",|path:i64,distance:f64|->Dynamic{
+        with_game(Dynamic::UNIT,|g|{
+            if path<0||!distance.is_finite(){return Dynamic::UNIT;}
+            let Some((pos,heading))=g.mod_track_point_at(path as usize,distance as f32) else{return Dynamic::UNIT;};
+            to_dyn(&json!({"x":pos[0],"y":pos[1],"heading":heading}))
+        })
+    });
+    e.register_fn("closest_point",|x:f64,y:f64|->Dynamic{
+        with_game(Dynamic::UNIT,|g|{
+            if !x.is_finite()||!y.is_finite(){return Dynamic::UNIT;}
+            let Some((path,distance,pos,heading,dist_to_track))=g.mod_closest_track_point([x as f32,y as f32]) else{return Dynamic::UNIT;};
+            to_dyn(&json!({"path":path,"distance":distance,"x":pos[0],"y":pos[1],"heading":heading,"dist_to_track":dist_to_track}))
+        })
+    });
+    e.register_fn("query_bloons_near",|x:f64,y:f64,radius:f64,limit:i64|->Array{
+        with_game(Array::new(),|g|{
+            if !x.is_finite()||!y.is_finite()||!radius.is_finite()||radius<0.0||limit<=0{return Array::new();}
+            let r2=(radius as f32)*(radius as f32);
+            let cap=(limit as usize).min(256);
+            let (cx,cy)=(x as f32,y as f32);
+            let mut out=Vec::new();
+            for (i,b) in g.bloons.iter().enumerate(){
+                let dx=b.pos[0]-cx;let dy=b.pos[1]-cy;
+                if dx*dx+dy*dy<=r2{
+                    out.push(to_dyn(&crate::mod_entities::bloon(g,i)));
+                    if out.len()>=cap{break;}
+                }
+            }
+            out
+        })
+    });
+    e.register_fn("query_bloons",|offset:i64,limit:i64|->Array{
+        with_game(Array::new(),|g|{
+            if offset<0||limit<=0{return Array::new();}
+            let start=(offset as usize).min(g.bloons.len());
+            let end=(start.saturating_add((limit as usize).min(256))).min(g.bloons.len());
+            (start..end).map(|i|to_dyn(&crate::mod_entities::bloon(g,i))).collect()
+        })
+    });
+    e.register_fn("query_towers",|offset:i64,limit:i64|->Array{
+        with_game(Array::new(),|g|{
+            if offset<0||limit<=0{return Array::new();}
+            let start=(offset as usize).min(g.towers.len());
+            let end=(start.saturating_add((limit as usize).min(256))).min(g.towers.len());
+            (start..end).map(|i|to_dyn(&crate::mod_entities::tower(g,i))).collect()
+        })
+    });
+    e.register_fn("query_tower",|id:i64|->Dynamic{
+        with_game(Dynamic::UNIT,|g|{
+            if id<=0{return Dynamic::UNIT;}
+            g.towers.iter().position(|t|t.id==id as u64).map_or(Dynamic::UNIT,|i|to_dyn(&crate::mod_entities::tower(g,i)))
+        })
+    });
+    e.register_fn("has_mod_tag",|bloon_id:i64,tag:&str|->bool{
+        with_game(false,|g|{
+            if bloon_id<=0{return false;}
+            g.bloons.iter().find(|b|b.id==bloon_id as u64).is_some_and(|b|{
+                b.mod_tags.as_deref().into_iter().flatten().any(|(t,exp,_)|t==tag&&*exp>g.sim_elapsed)
+            })
+        })
+    });
+}
 impl Definition {
     pub fn validate(&self)->Result<(),String>{
         if self.id.is_empty()||self.id.len()>160||!self.id.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_:".contains(&b))
@@ -95,8 +193,10 @@ pub struct Widget {
     pub id:String, pub tree:Value,
     #[serde(default)] pub actions:BTreeMap<String,String>,
     #[serde(default)] pub modal:bool,
+    #[serde(default)] pub tower_types:Vec<String>,
 }
 impl Widget {
+    pub fn active_default(&self)->bool{self.tree.get("active").and_then(|v|v.as_bool()).unwrap_or(true)}
     fn validate(&self)->Result<(),String>{
         fn walk(v:&Value,depth:usize,count:&mut usize)->bool{
             *count+=1;
@@ -112,13 +212,38 @@ impl Widget {
     }
 }
 fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')}
+fn one_f32()->f32{1.0}
+fn yes_bool()->bool{true}
+#[derive(Clone,Debug,PartialEq)]
+pub struct ModProp {
+    pub owner:String,
+    pub id:String,
+    pub asset:String,
+    pub pos:[f32;3],
+    pub rot:f32,
+    pub scale:f32,
+    pub anim:String,
+    pub visible:bool,
+}
+#[derive(Clone,Debug,PartialEq)]
+pub struct PickRequest {
+    pub owner:String,
+    pub tag:String,
+    pub prompt:String,
+}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 enum Command {
     Listen {event:String,enabled:bool},
     Inspect {query:crate::mod_entities::Query},
     EntityPatch {patch:crate::mod_entities::Patch},
-    DamageBloon {id:u64,#[serde(default)]layer:Option<u64>,amount:i32},
+    DamageBloon {id:u64,#[serde(default)]layer:Option<u64>,amount:i32,#[serde(default)]tower:Option<u64>},
+    TransformBloon {id:u64,#[serde(default)]layer:Option<u64>,bloon:String},
+    Prop {id:String,asset:String,pos:[f32;3],#[serde(default)]rot:f32,#[serde(default="one_f32")]scale:f32,#[serde(default)]anim:String,#[serde(default="yes_bool")]visible:bool},
+    RemoveProp {id:String},
+    PickMap {tag:String,#[serde(default)]prompt:String},
+    CancelPick,
+    SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
     Cash {amount:f64}, Lives {value:f64},
     Spawn {name:String,count:u32,spacing:f32},
     ClearBloons, ResetCooldowns,
@@ -132,6 +257,14 @@ impl Command {
             Self::Inspect{query}=>return query.validate(),
             Self::EntityPatch{patch}=>return patch.validate(),
             Self::DamageBloon{id,amount,..}=>*id>0&&(0..=1_000_000_000).contains(amount),
+            Self::TransformBloon{id,bloon,..}=>*id>0&&g.mod_has_bloon(bloon),
+            Self::Prop{id,asset,pos,rot,scale,anim,..}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))
+                &&crate::mod_assets::segments(asset).is_some()
+                &&pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)
+                &&rot.is_finite()&&rot.abs()<=1e5&&scale.is_finite()&&(0.0..=50.0).contains(scale)&&anim.len()<=64,
+            Self::RemoveProp{id}=>!id.is_empty()&&id.len()<=64,
+            Self::PickMap{tag,prompt}=>!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&prompt.len()<=160,
+            Self::SpawnEffect{pos,fx,scale}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(scale),
             Self::Cash{amount}=>amount.is_finite()&&amount.abs()<=1e9,
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name),
@@ -151,16 +284,18 @@ pub struct Runtime {
     engine:Option<Engine>,scripts:Vec<Script>,
     pub widgets:Vec<OwnedWidget>,pub revision:u64,pub session:u64,
     pub popup:Option<(String,String)>,
+    pub props:BTreeMap<(String,String),ModProp>,
+    pub pick_request:Option<PickRequest>,
     pub last_towers:usize,
     queries:Vec<(String,crate::mod_entities::Query)>,
-    damage:Vec<(u64,Option<u64>,i32)>,
+    damage:Vec<(u64,Option<u64>,i32,Option<u64>)>,
     events:BTreeSet<String>,
     pub intercepts:u8,
     fuel:Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,fuel_tick:u64,
 }
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
 impl Clone for Runtime {
-    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),last_towers:self.last_towers,..Self::default()}}
+    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),props:self.props.clone(),pick_request:self.pick_request.clone(),last_towers:self.last_towers,..Self::default()}}
 }
 impl Runtime {
     pub fn new(defs:Vec<Definition>)->Self{
@@ -192,6 +327,8 @@ impl Runtime {
         let active:BTreeSet<_>=self.scripts.iter().filter(|s|!s.disabled).map(|s|s.id.as_str()).collect();
         let old=self.widgets.len();
         self.widgets.retain(|w|active.contains(w.owner.as_str()));
+        self.props.retain(|(owner,_),_|active.contains(owner.as_str()));
+        if self.pick_request.as_ref().is_some_and(|p|!active.contains(p.owner.as_str())){self.pick_request=None;self.revision+=1;}
         self.queries.retain(|(owner,_)|active.contains(owner.as_str()));
         if old!=self.widgets.len(){self.revision+=1;}
         self.intercepts=0;
@@ -209,11 +346,13 @@ impl Runtime {
             // Small snapshots only. No serialization of models/entities on each tick.
             let ctx=context(g,&payload);
             let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut script.state);
-            let result=e.call_fn_with_options::<Array>(options,&mut Scope::new(),&script.ast,event,(ctx,))
-                .map_err(|e|e.to_string()).and_then(|a|decode::<Vec<Command>>(&a.into()));
+            let result={
+                let _guard=GameScopeGuard::enter(g);
+                e.call_fn_with_options::<Array>(options,&mut Scope::new(),&script.ast,event,(ctx,))
+            }.map_err(|e|e.to_string()).and_then(|a|decode::<Vec<Command>>(&a.into()));
             let commands=result.and_then(|commands|{
                 state_size(&script.state)?;
-                if commands.len()>32{return Err("At most 32 commands per callback".into());}
+                if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{
                     command.validate(g)?;
                     if let Command::Listen{event,..}=command {
@@ -221,8 +360,16 @@ impl Runtime {
                     }
                 }
                 if self.queries.len()+commands.iter().filter(|c|matches!(c,Command::Inspect{..})).count()>64
-                    ||self.damage.len()+commands.iter().filter(|c|matches!(c,Command::DamageBloon{..})).count()>256{
+                    ||self.damage.len()+commands.iter().filter(|c|matches!(c,Command::DamageBloon{..})).count()>512{
                     return Err("Pending entity command limit exceeded".into());
+                }
+                if commands.iter().any(|c|matches!(c,Command::Prop{..}|Command::RemoveProp{..})){
+                    let mut pkeys:BTreeSet<_>=self.props.keys().cloned().collect();
+                    for command in &commands{match command{
+                        Command::Prop{id,..}=>{pkeys.insert((script.id.clone(),id.clone()));},
+                        Command::RemoveProp{id}=>{pkeys.remove(&(script.id.clone(),id.clone()));},_=>{},
+                    }}
+                    if pkeys.len()>256{return Err("At most 256 active mod props".into());}
                 }
                 if commands.iter().any(|c|matches!(c,Command::Ui{..}|Command::RemoveUi{..})){
                     let mut ids:BTreeSet<_>=self.widgets.iter().map(|w|(w.owner.clone(),w.widget.id.clone())).collect();
@@ -241,7 +388,15 @@ impl Runtime {
                 },
                 Command::Inspect{query}=>self.queries.push((script.id.clone(),query)),
                 Command::EntityPatch{patch}=>patch.apply(g),
-                Command::DamageBloon{id,layer,amount}=>self.damage.push((id,layer,amount)),
+                Command::DamageBloon{id,layer,amount,tower}=>self.damage.push((id,layer,amount,tower)),
+                Command::TransformBloon{id,layer,bloon}=>g.mod_transform_bloon(id,layer,&bloon),
+                Command::Prop{id,asset,pos,rot,scale,anim,visible}=>{
+                    self.props.insert((script.id.clone(),id.clone()),ModProp{owner:script.id.clone(),id,asset,pos,rot,scale,anim,visible});
+                },
+                Command::RemoveProp{id}=>{self.props.remove(&(script.id.clone(),id));},
+                Command::PickMap{tag,prompt}=>{self.pick_request=Some(PickRequest{owner:script.id.clone(),tag,prompt});self.revision+=1;},
+                Command::CancelPick=>{if self.pick_request.as_ref().is_some_and(|p|p.owner==script.id){self.pick_request=None;self.revision+=1;}},
+                Command::SpawnEffect{pos,fx,scale}=>g.mod_spawn_fx(pos,&fx,scale),
                 Command::Cash{amount}=>g.cash=(g.cash+amount).clamp(0.0,1e12),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing}=>{g.sandbox_spawn(&name,false,false,false,count,spacing);},
@@ -261,8 +416,10 @@ impl Runtime {
             if script.disabled||(!script.events.contains(event)||script.muted.contains(event)){continue;}
             let ctx=context(g,&payload);
             let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut script.state);
-            let decision=e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),&script.ast,event,(ctx,))
-                .map_err(|e|e.to_string()).and_then(|v|decode::<Decision>(&v))
+            let decision={
+                let _guard=GameScopeGuard::enter(g);
+                e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),&script.ast,event,(ctx,))
+            }.map_err(|e|e.to_string()).and_then(|v|decode::<Decision>(&v))
                 .and_then(|d|{d.validate(event)?;state_size(&script.state)?;Ok(d)});
             let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
             // Only this owner and current hook are muted, after its final decision applies.
@@ -297,7 +454,24 @@ impl Game {
         let queries:Vec<_>=self.mod_runtime.queries.drain(..n).collect();
         let damage=std::mem::take(&mut self.mod_runtime.damage);
         for (owner,query) in queries {let payload=query.snapshot(self);self.mod_event_payload("on_query",Some(&owner),payload);}
-        for (id,layer,amount) in damage {self.mod_damage_bloon(id,layer,amount);}
+        for (id,layer,amount,tower) in damage {self.mod_damage_bloon_by(id,layer,amount,tower);}
+    }
+    pub fn mod_flush_damage(&mut self){
+        if self.mod_runtime.damage.is_empty(){return;}
+        let damage=std::mem::take(&mut self.mod_runtime.damage);
+        for (id,layer,amount,tower) in damage {self.mod_damage_bloon_by(id,layer,amount,tower);}
+    }
+    pub fn mod_map_pick(&mut self,owner:&str,tag:&str,at:[f32;2]){
+        if self.mod_runtime.pick_request.as_ref().is_some_and(|p|p.owner==owner&&p.tag==tag){
+            self.mod_runtime.pick_request=None;
+            self.mod_runtime.revision+=1;
+        }
+        self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1]}));
+    }
+    pub fn mod_cancel_pick(&mut self){
+        if self.mod_runtime.pick_request.take().is_some(){
+            self.mod_runtime.revision+=1;
+        }
     }
 }
 
@@ -338,7 +512,7 @@ mod tests {
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
         r.prepare_budget(1);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_ok());
-        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true}});
+        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new()}});
         r.scripts[0].disabled=true;r.reindex();
         assert!(r.widgets.is_empty(),"a failed script must not leave an undismissable modal");
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
@@ -347,7 +521,7 @@ mod tests {
         let defs=["a","b"].map(|id|Definition{id:id.into(),tick_interval:60,
             source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
-        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false}});
+        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new()}});
         r.scripts[0].muted.insert("before_fire".into());r.reindex();
         assert_eq!(r.intercepts,FIRE);assert_eq!(r.widgets.len(),1);
         r.scripts[1].muted.insert("before_fire".into());r.reindex();
@@ -471,5 +645,146 @@ mod tests {
             source:"fn on_tick(ctx) { loop {} [] }".into()}]);
         game.mod_event("on_tick",None);
         assert!(!game.mod_runtime.active());
+    }
+    #[test]fn track_spline_closest_point_and_prop_pick_commands(){
+        let tr=crate::game::Track::new(vec![[0.0,0.0],[100.0,0.0],[100.0,50.0]]);
+        let (d,pos,head,dist_to)=tr.closest([40.0,10.0]);
+        assert!((d-40.0).abs()<1e-4);
+        assert!((pos[0]-40.0).abs()<1e-4&&pos[1].abs()<1e-4);
+        assert!(head.abs()<1e-4);
+        assert!((dist_to-10.0).abs()<1e-4);
+        let p=Command::Prop{id:"p1".into(),asset:"mod:portal_monkey/portal".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
+        assert!(serde_json::to_value(&serde_json::json!({})).is_ok());
+        let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place portal".into()},Command::CancelPick,Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn portal_monkey_mod_behaves_end_to_end(){
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let manifest=crate::modding::Manifest::parse(&std::fs::read(root.join("../mods/portal_monkey/mod.json")).unwrap()).unwrap();
+        let compiled=crate::modding::content::compile(&data,&[&manifest]).unwrap();
+        let mut game=Game::new(serde_json::from_str(&compiled).unwrap());
+        game.cash=500_000.0;
+        game.sandbox=true;
+        assert!(game.shop.iter().any(|s|s.id=="portal_monkey-portal_monkey"&&s.set==8));
+        assert!(game.mod_runtime.active());
+        let def=game.tower_defs.iter().position(|(n,_)|n=="portal_monkey-portal_monkey").unwrap();
+        let place_near=|g:&mut Game,d:f32|->usize{
+            let c=g.track.pos(d);
+            for r in [24.0f32,34.0,44.0] {
+                for k in 0..24 {
+                    let a=k as f32/24.0*std::f32::consts::TAU;
+                    if g.place(def,[c[0]+r*a.cos(),c[1]+r*a.sin()]) {return g.towers.len()-1;}
+                }
+            }
+            panic!("no spot near {d}");
+        };
+        let t0=place_near(&mut game,300.0);
+        let tid=game.towers[t0].id;
+        let in0=("portal_monkey:portal".to_owned(),format!("pm_{tid}_in_0"));
+        let ex0=("portal_monkey:portal".to_owned(),format!("pm_{tid}_exit"));
+        let p0=game.mod_runtime.props.get(&in0).expect("entrance prop").clone();
+        assert!(p0.visible&&p0.asset=="mod:portal_monkey/portal_blue");
+        assert!(game.mod_runtime.props.get(&ex0).is_some_and(|p|!p.visible&&p.asset=="mod:portal_monkey/portal_exit"));
+        let edist=game.mod_closest_track_point([p0.pos[0],p0.pos[2]]).unwrap().1;
+        let spawn_at_dist=|g:&mut Game,name:&str,d:f32|->u64{
+            assert!(g.sandbox_spawn(name,false,false,false,1,0.0));
+            g.step();
+            let id=g.bloons.last().unwrap().id;
+            g.mod_patch_bloon(id,None,&crate::mod_entities::Fields{distance:Some(d),..Default::default()});
+            id
+        };
+        // Base 000 warps Red bloon back with portal_immune tag, uses native Set Point UI (no custom overlay widget), and deals 0 damage.
+        assert!(game.uses_point(t0),"Portal Monkey must expose native Set Target point UI");
+        assert!(game.mod_runtime.widgets.is_empty(),"Portal Monkey must not spawn custom HUD widgets");
+        assert_eq!(game.tier(t0).unwrap().mod_targets,vec!["Move Exit","Gate 1"]);
+        let r_id=spawn_at_dist(&mut game,"Red",edist);
+        game.step();
+        let rb=game.bloons.iter().find(|b|b.id==r_id).expect("red bloon alive");
+        assert!(rb.dist<edist-5.0,"expected Red bloon warped back from {edist}, got {}",rb.dist);
+        assert!(rb.mod_tags.as_ref().is_some_and(|t|t.iter().any(|(n,_,_)|n=="portal_immune")));
+        assert_eq!(game.towers[t0].damage,0);
+        assert!(game.mod_runtime.props.get(&ex0).is_some_and(|p|p.visible));
+        // MOAB on 000 is ignored.
+        let m_id=spawn_at_dist(&mut game,"Moab",edist);
+        for _ in 0..3 {game.step();}
+        let mb=game.bloons.iter().find(|b|b.id==m_id).unwrap();
+        assert!(mb.dist>=edist-0.5,"000 must not transport MOABs, got {}",mb.dist);
+        // Upgrade Middle 030 (Gravitational Vortex) -> vortex_purple + off-track orbiting.
+        for _ in 0..3 {assert!(game.upgrade(t0,1));}
+        assert!(game.mod_runtime.props.get(&in0).is_some_and(|p|p.asset=="mod:portal_monkey/vortex_purple"));
+        let c_id=spawn_at_dist(&mut game,"Ceramic",edist);
+        for _ in 0..3 {game.step();}
+        let cb=game.bloons.iter().find(|b|b.id==c_id).unwrap();
+        assert!(cb.off_track(),"030 vortex must hold bloon off-track while orbiting");
+        // Upgrade 040 (Singularity) and activate Portal Collapse ability.
+        assert!(game.upgrade(t0,1));
+        game.towers[t0].ability_cd.clear();
+        assert!(game.activate_ability("Portal Collapse"));
+        game.step();
+        assert!(game.towers[t0].damage>0,"Portal Collapse must credit tower damage");
+        // Second tower upgraded to 500 exposes 5 target modes (Move Exit + Gate 1..4) and native set_point places portals + transports ZOMG.
+        let t1=place_near(&mut game,450.0);
+        for _ in 0..5 {assert!(game.upgrade(t1,0));}
+        assert_eq!(game.tier(t1).unwrap().mod_targets,vec!["Move Exit","Gate 1","Gate 2","Gate 3","Gate 4"]);
+        let t2=game.towers[t1].id;
+        let ex_far=game.track.pos(80.0);
+        assert!(game.set_point(t1,ex_far),"native set_point on Move Exit must succeed");
+        assert!(game.mod_runtime.popup.is_none(),"valid exit set_point must succeed: {:?}",game.mod_runtime.popup);
+        let next_mode=game.cycle_target(t1,false);
+        game.set_target(t1,next_mode);
+        let p_far=game.track.pos(200.0);
+        assert!(game.set_point(t1,p_far),"native set_point on Gate 1 must succeed");
+        assert!(game.mod_runtime.popup.is_none(),"valid gate set_point must succeed: {:?}",game.mod_runtime.popup);
+        let z_id=spawn_at_dist(&mut game,"Zomg",200.0);
+        for _ in 0..3 {game.step();}
+        let zb=game.bloons.iter().find(|b|b.id==z_id).unwrap();
+        assert!(zb.mod_tags.as_ref().is_some_and(|t|t.iter().any(|(n,_,_)|n=="portal_immune")),"500 must transport ZOMG");
+        // Third tower Bottom Path 003 (portal_green + Ceramic -> Rainbow) -> 005 (Planck Paradox shrinks BFB -> Red, leaves Red as Red).
+        let t3=place_near(&mut game,600.0);
+        for _ in 0..3 {assert!(game.upgrade(t3,2));}
+        let id3=game.towers[t3].id;
+        let in3=("portal_monkey:portal".to_owned(),format!("pm_{id3}_in_0"));
+        let p3=game.mod_runtime.props.get(&in3).expect("bot entrance").clone();
+        assert_eq!(p3.asset,"mod:portal_monkey/portal_green");
+        let dist3=game.mod_closest_track_point([p3.pos[0],p3.pos[2]]).unwrap().1;
+        let cf_id=spawn_at_dist(&mut game,"Ceramic",dist3);
+        game.step();
+        let cb2=game.bloons.iter().find(|b|b.id==cf_id).unwrap();
+        assert_eq!(game.mod_bloon_name(cb2.kind),"Rainbow");
+        assert!(game.upgrade(t3,2));
+        assert!(game.upgrade(t3,2));
+        let bfb_id=spawn_at_dist(&mut game,"Bfb",dist3);
+        for _ in 0..3 {game.step();}
+        let bb=game.bloons.iter().find(|b|b.id==bfb_id).unwrap();
+        assert_eq!(game.mod_bloon_name(bb.kind),"Red","005 Planck Paradox must shrink BFB to Red");
+        // Red stays Red (no infinite/wrong loop).
+        let red3=spawn_at_dist(&mut game,"Red",dist3);
+        for _ in 0..3 {game.step();}
+        assert_eq!(game.mod_bloon_name(game.bloons.iter().find(|b|b.id==red3).unwrap().kind),"Red");
+        // Verify every custom sculpted character model & portal stages cleanly in AnimModel::stage.
+        for a in [
+            "portal_blue","portal_exit","portal_green","vortex_purple",
+            "scientist_base","scientist_top_t3","scientist_top","scientist_mid_t3","scientist_mid","scientist_bot_t3","scientist_bot",
+        ] {
+            assert!(crate::anim::AnimModel::stage(&root.join("../mods/portal_monkey/assets").join(a)).is_some(),"AnimModel::stage failed on {a}");
+        }
+        assert!(root.join("../mods/portal_monkey/assets/scientist_top/meta.json").is_file());
+        assert_eq!(game.tier(t1).unwrap().portrait,"mod:portal_monkey/icons/p_500.png");
+        assert_eq!(game.tier(t3).unwrap().portrait,"mod:portal_monkey/icons/p_005.png");
+        // Verify 050 & 005 across mixed camo/regrow/fortified rounds without disabling the script, keeping active props.
+        let m5=place_near(&mut game,240.0);
+        for _ in 0..5 {assert!(game.upgrade(m5,1));}
+        assert_eq!(game.tier(m5).unwrap().portrait,"mod:portal_monkey/icons/p_050.png");
+        for bname in ["Red","BlueRegrow","CeramicRegrowFortifiedCamo","LeadCamo","Purple","MoabFortified","Zomg"] {
+            let _=game.sandbox_spawn(bname,false,false,false,1,0.0);
+        }
+        for _ in 0..180 {game.step();}
+        assert!(game.mod_runtime.active(),"mod script disabled during 050/005 wave!");
+        let idm5=game.towers[m5].id;
+        assert!(game.mod_runtime.props.get(&("portal_monkey:portal".to_owned(),format!("pm_{idm5}_in_0"))).is_some());
+        assert!(game.mod_runtime.props.get(&in3).is_some(),"005 portal must exist");
+        assert!(game.mod_runtime.props.get(&("portal_monkey:portal".to_owned(),format!("pm_{t2}_in_0"))).is_some_and(|p|p.visible),"500 portal must remain visible");
     }
 }

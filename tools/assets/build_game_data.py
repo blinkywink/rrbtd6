@@ -2468,6 +2468,10 @@ def main():
                    # RosaliaMovement.TogglePursuit on, Deactivate (@0x180e32750) off after lifespanFrames.
                    "flight_boost": next((x["f"].get("lifespanFrames", 0) for x in items(bf.get("behaviors"))
                                          if x and x["type"] == "FlightBoostAbilityModel"), None),
+                   # FlightBoostAbilityModel.moveSpeedMultiplier: 58.0 Activate adds an AirUnitMutator that
+                   # multiplies Rosalia's movement floats by it (VERIFIED-DECOMP @0x1815cb250).
+                   "flight_boost_mult": next((x["f"].get("moveSpeedMultiplier", 1.0) for x in items(bf.get("behaviors"))
+                                              if x and x["type"] == "FlightBoostAbilityModel"), 1.0),
                    # activateOnRoundEnd: it goes off by itself as each round ends (Jungle's Bounty).
                    "round_end": bool(bf.get("activateOnRoundEnd")),
                    "sounds": behavior_sounds(items(bf.get("behaviors")), "CreateSoundOnAbilityModel", SOUND_KEYS),

@@ -926,6 +926,7 @@ impl Hud {
         let text = |key: &str| loc.get(key).cloned().unwrap_or_else(|| key.to_string());
         let profile_name = crate::local_profile::get(&self.menus.root).name;
         let callouts = &self.menus.callout_ui;
+        let paragon_portraits = &self.menus.paragon_portraits;
         let player_icon = self.menus.end_pristine[0].as_ref()
             .and_then(|p| p.find(&format!("{VICTORY}/Container/StatsBackground/PlayerStats/Player/TowerIcon")))
             .and_then(|t| t.img.as_ref()).and_then(|i| i.key().map(String::from));
@@ -989,14 +990,10 @@ impl Hud {
                 n.set_active(&format!("{player}/MonkeyStarDetail/PopInfo"), true);
                 n.set_active(&format!("{player}/MonkeyStarDetail/CashInfo"), false);
                 n.set_text(&format!("{player}/MonkeyStarDetail/PopInfo/PopCount"), &count(t.pops));
-                n.set_text(&format!("{player}/MonkeyStarDetail/InstaTower/TowerInfo"), &format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]));
-                // Its portrait: the tiers of its highest path ("200" for a 2-1-0).
-                let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
-                let mut key = [b'0'; 3];
-                key[top] = b'0' + t.tiers[top];
-                let id = &game.tower_defs[t.def].0;
-                let icon = portrait_name(sprites, id, std::str::from_utf8(&key).unwrap_or("000"), None);
+                let (info_text, icon) = monkey_star_info(sprites, game, t, Some(paragon_portraits), &text);
+                n.set_text(&format!("{player}/MonkeyStarDetail/InstaTower/TowerInfo"), &info_text);
                 n.set_sprite(&format!("{player}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
+                n.set_active(&format!("{player}/MonkeyStarDetail/InstaTower/Icon"), icon.is_some());
             }
         }
         let summary = matches!(clip, "VictoryIn" | "DefeatIn");
@@ -1303,7 +1300,7 @@ impl Hud {
                     "UpgradeContainerBlue"
                 };
                 u.set_sprite(&format!("{c}/UpgradeButton"), Some(container));
-                let icon = up.and_then(|x| icon_of(&self.icons, &x.name, path, tier));
+                let icon = up.and_then(|x| x.icon.clone().or_else(|| icon_of(&self.icons, &x.name, path, tier)));
                 u.set_sprite(&format!("{c}/UpgradeButton/UpgradeIcon"), icon.as_deref());
                 u.set_active(&format!("{c}/UpgradeButton/UpgradeIcon"), icon.is_some());
                 if let Some(i) = u.find_mut(&format!("{c}/UpgradeButton/UpgradeIcon")).and_then(|n| n.img.as_mut()) {
@@ -1407,11 +1404,15 @@ impl Hud {
             }
             None => {}
         }
+        let tier_portrait = tt.and_then(|t| t.tiers.get(&portrait_key).or_else(|| t.tiers.get("000")))
+            .map(|tr| tr.portrait.clone())
+            .filter(|p| !p.is_empty() && self.sprites.has(p));
         let portrait = if portrait_key == "Paragon" {
             menus.paragon_portraits.get(&id).filter(|n| self.sprites.has(n)).cloned()
+                .or(tier_portrait)
                 .or_else(|| portrait_name(&mut self.sprites, &id, &portrait_key, paragon.as_deref()))
         } else {
-            portrait_name(&mut self.sprites, &id, &portrait_key, paragon.as_deref())
+            tier_portrait.or_else(|| portrait_name(&mut self.sprites, &id, &portrait_key, paragon.as_deref()))
         };
         u.set_sprite(&format!("{PORTRAIT}/Portrait/PortraitImage"), portrait.as_deref());
         u.set_active(&format!("{PORTRAIT}/Portrait/PortraitImage"), portrait.is_some());
@@ -1527,4 +1528,76 @@ pub(crate) fn portrait_name(sprites: &mut Sprites, id: &str, key: &str, paragon:
         names = vec![format!("Paragon-{}", paragon.unwrap_or("").replace(' ', ""))];
     }
     names.into_iter().find(|n| sprites.get(n).is_some())
+}
+
+/// Label ("3-0-0", "Level 3", "5-5-5") and portrait sprite name for a Monkey Star tower.
+pub(crate) fn monkey_star_info(
+    sprites: &mut Sprites,
+    game: &Game,
+    t: &crate::game::Tower,
+    paragon_portraits: Option<&HashMap<String, String>>,
+    loc_get: &dyn Fn(&str) -> String,
+) -> (String, Option<String>) {
+    let id = &game.tower_defs[t.def].0;
+    let is_hero = game.hero_def(t.def).is_some();
+    let info_text = if is_hero {
+        loc_get("Loot.InstaRank.Description").replace("{0}", &t.tiers[0].to_string())
+    } else if t.paragon.is_some() {
+        "5-5-5".to_string()
+    } else {
+        format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2])
+    };
+    let pdef = game.tower_tiers[t.def].as_ref().and_then(|x| x.paragon.as_ref());
+    let paragon_portrait = t.paragon.as_ref().and_then(|(_, pt)| {
+        Some(pt.portrait.clone()).filter(|s| !s.is_empty() && sprites.get(s).is_some())
+            .or_else(|| pdef.map(|p| p.portrait.clone()).filter(|s| !s.is_empty() && sprites.get(s).is_some()))
+            .or_else(|| paragon_portraits.and_then(|m| m.get(id)).cloned().filter(|s| sprites.get(s).is_some()))
+            .or_else(|| portrait_name(sprites, id, "Paragon", pdef.map(|p| p.name.as_str())))
+    });
+    let hero_portrait = is_hero.then(|| {
+        (1..=t.tiers[0]).rev().map(|l| format!("{id}PortraitLvl{l}"))
+            .chain(std::iter::once(format!("{id}Portrait")))
+            .find(|n| sprites.get(n).is_some())
+    }).flatten();
+    let model_portrait = game.tier_of(t).map(|x| x.portrait.clone()).filter(|p| !p.is_empty() && sprites.get(p).is_some());
+    let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
+    let mut key = [b'0'; 3];
+    key[top] = b'0' + t.tiers[top].min(5);
+    let key_str = std::str::from_utf8(&key).unwrap_or("000");
+    let icon = paragon_portrait
+        .or(hero_portrait)
+        .or(model_portrait)
+        .or_else(|| portrait_name(sprites, id, key_str, None))
+        .or_else(|| portrait_name(sprites, id, "000", None));
+    (info_text, icon)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defeat_in_keeps_panel_and_children_visible() {
+        let root = std::path::Path::new("../local_extracted");
+        if !root.join("ui/prefabs/DefeatUI.json").exists() { return; }
+        let mut n = scene(&root.join("ui/prefabs/DefeatUI.json")).unwrap();
+        let pristine = n.clone();
+        let data: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("ui/runtime/DefeatUI.json")).unwrap()
+        ).unwrap();
+        reset_animated(&mut n, &pristine, &data, "Defeat");
+        crate::frontend::apply_animation(&mut n, &data, "Defeat", "DefeatIn", Some(1.5));
+        for path in [
+            "Canvas",
+            "Canvas/DefeatPanel",
+            "Canvas/DefeatPanel/Lightbox",
+            "Canvas/DefeatPanel/Container",
+            "Canvas/DefeatPanel/Container/Background",
+            "Canvas/DefeatPanel/TitleImage",
+        ] {
+            let node = n.find(path).unwrap_or_else(|| panic!("missing {path}"));
+            assert!(node.active, "{path} inactive");
+            assert!(node.rt.scale.x.abs() > 0.1 && node.rt.scale.y.abs() > 0.1, "{path} collapsed scale");
+        }
+    }
 }

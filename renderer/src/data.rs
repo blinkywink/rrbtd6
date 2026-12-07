@@ -30,6 +30,8 @@ pub struct GameData {
     #[serde(default)]
     pub mod_scripts: Vec<crate::mod_runtime::Definition>,
     #[serde(default)]
+    pub mod_text: HashMap<String, String>,
+    #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
     /// CollisionGrid.orderedNeighborOffsets: (dx, dy) cell offsets in the order a collision
     /// query visits them (from a SimRecorder dump; empty: storage order).
@@ -115,6 +117,9 @@ pub struct ShopItem {
     pub set: u32,
     pub hero: bool,
     pub icon: Option<String>,
+    /// True for custom/modded towers added by mods (excluded from Insta Monkeys by default).
+    #[serde(default)]
+    pub modded: bool,
 }
 
 #[derive(Deserialize)]
@@ -753,6 +758,9 @@ pub struct Upgrade {
     pub cost: f64,
     pub path: usize,
     pub tier: usize,
+    /// Optional custom icon sprite key (`mod:<owner>/<asset>` or sprite name).
+    #[serde(default)]
+    pub icon: Option<String>,
     /// Monkey Knowledge's UpgradeCostModModel steps [percentageReduced, amountReduced]
     /// (game_mk.json only; `upgrade_cost_mk`).
     #[serde(default)]
@@ -1014,6 +1022,12 @@ pub struct Tier {
     /// TowerModel.towerSelectionMenuThemeId: which upgrade panel theme it uses.
     #[serde(default)]
     pub tsm_theme: String,
+    /// Custom target labels mapped 1:1 to `TargetMode` options in `hud.rs`.
+    #[serde(default)]
+    pub mod_targets: Vec<String>,
+    /// Enables the native "Set Target" button & map point picker for scripted towers.
+    #[serde(default)]
+    pub mod_point: bool,
     /// TowerModel.portrait: the upgrade panel's portrait sprite.
     #[serde(default)]
     pub portrait: String,
@@ -3076,6 +3090,10 @@ pub struct Ability {
     /// FlightBoostAbilityModel.lifespanFrames: Rosalia's pursuit on for that long.
     #[serde(default)]
     pub flight_boost: Option<u32>,
+    /// FlightBoostAbilityModel.moveSpeedMultiplier (58.0 AirUnitMutator, 1.3): the Rosalia movement
+    /// model's floats x this while the boost lasts.
+    #[serde(default = "one")]
+    pub flight_boost_mult: f32,
     /// BrickellFreezeMinesAbilityBuffModel (Blast Chain): [multiplier (freeze duration),
     /// projectileSpeedMultiplier (SeaMineSeeking), lifespan].
     #[serde(default)]
@@ -3124,6 +3142,12 @@ pub struct Ability {
     /// MutateRemoveAllAttacksOnAbilityActivateModel.lifespan (seconds).
     #[serde(default)]
     pub mute: f32,
+    /// Mod script hook tag dispatched as `on_ability` when activated.
+    #[serde(default)]
+    pub custom_tag: Option<String>,
+    /// Optional custom ability button icon (`mod:<owner>/<asset>` or sprite name).
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub sounds: Vec<String>,
 }

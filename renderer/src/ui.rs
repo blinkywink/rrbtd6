@@ -482,6 +482,7 @@ impl Sprites {
                 }
             }
         }
+        crate::mod_assets::register_sprites(root, &mut index);
         index
     }
 
@@ -495,7 +496,17 @@ impl Sprites {
     /// Mods changed: forget the sprites loaded from the mods folder so they reload.
     pub fn clear_mod_files(&mut self) {
         let stale: Vec<String> = self.index.iter().filter(|(_, (p, _, _))| p.components().any(|c| c.as_os_str() == "mods")).map(|(n, _)| n.clone()).collect();
-        for n in stale { self.loaded.remove(&n); }
+        for n in &stale {
+            if let Some((path, _, _)) = self.index.get(n) {
+                UI_TEXTURES.with(|cache| { cache.borrow_mut().paths.remove(path); });
+            }
+            self.loaded.remove(n);
+        }
+    }
+
+    pub fn refresh_mod_files(&mut self, root: &Path) {
+        self.clear_mod_files();
+        crate::mod_assets::register_sprites(root, &mut self.index);
     }
 
     /// Index optional artwork without uploading offscreen mod icons.

@@ -268,15 +268,10 @@ pub(crate) fn stats_panel(n: &mut Node, panel: &str, p: &CoopEndPlayer, me: u8, 
     n.set_active(&format!("{panel}/MonkeyStarDetail/CashInfo"), false);
     if let Some(t) = star {
         n.set_text(&format!("{panel}/MonkeyStarDetail/PopInfo/PopCount"), &n0(t.damage as f64));
-        let id = &game.tower_defs[t.def].0;
-        let info_text = if game.hero_def(t.def).is_some() { text("Loot.InstaRank.Description").replace("{0}", &t.tiers[0].to_string()) }
-            else if t.paragon.is_some() { "5-5-5".to_string() } else { format!("{}-{}-{}", t.tiers[0], t.tiers[1], t.tiers[2]) };
+        let (info_text, icon) = crate::menus::monkey_star_info(sprites, game, t, None, text);
         n.set_text(&format!("{panel}/MonkeyStarDetail/InstaTower/TowerInfo"), &info_text);
-        let top = (0..3).max_by_key(|&k| (t.tiers[k], 2 - k)).unwrap_or(0);
-        let mut key = [b'0'; 3];
-        key[top] = b'0' + t.tiers[top].min(5);
-        let icon = crate::menus::portrait_name(sprites, id, std::str::from_utf8(&key).unwrap_or("000"), None);
         n.set_sprite(&format!("{panel}/MonkeyStarDetail/InstaTower/Icon"), icon.as_deref());
+        n.set_active(&format!("{panel}/MonkeyStarDetail/InstaTower/Icon"), icon.is_some());
     }
     n.set_active(&format!("{panel}/PlayerDisconnected"), p.away && !enabled);
 }

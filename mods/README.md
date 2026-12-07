@@ -171,7 +171,10 @@ tower.projectile(display=mod.model("bolt"), damage=3, pierce=4)
 Put the files in `mods/my-mod/assets/robot/` and `assets/bolt/`. The folder must match
 the mod ID. `tower.model` reads the baked `mod_socket`: it applies the primary muzzle
 and release lead to every inherited upgrade tier. Secondary weapons keep their original
-sockets. Projectile stats can be changed per tier using `tower.projectile(tier="100", ...)`.
+sockets. Projectile stats can be changed per tier using - `tower.upgrade(path, tier, name=..., description=..., icon=..., cost=..., ...)` now also
+  supports custom upgrade names, descriptions (`mod.text`), and `mod:<id>/<asset>.png` icons
+  (`mod.asset_png("icons/...")`), alongside `mod.text({...})` and `tower.ability(...)` for
+  scripted abilities (`on_ability` triggered via `custom_tag`).
 
 For a simple mesh, export a triangulated OBJ and a PNG atlas from your modeling tool:
 
@@ -291,8 +294,8 @@ fn on_round_end(ctx) {
 ```
 
 Define only the callbacks you need. Available hooks: `on_new_game`, `on_round_start`,
-`on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_towers_changed`, `on_pop`, and
-`on_tick`. Pop callbacks aggregate all pops in one simulation step. Tick interval uses
+`on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_tower_upgraded`, `on_set_point`, `on_towers_changed`,
+`on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step. Tick interval uses
 simulation steps (60 per simulated second), not render frames. No callbacks run while
 paused, except explicit UI actions. `this` is a per-script, per-match map; it is not a
 save file. Helpers must be functions; top-level script statements are not executed. Call a helper
@@ -307,9 +310,15 @@ array of commands. Supported commands:
 - `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode.
 - `#{op:"clear_bloons"}` / `#{op:"reset_cooldowns"}`.
 - `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup.
-- `#{op:"ui", widget:#{id:"panel", tree:node, actions:#{"Button":"on_click"}, modal:true}}`
-  creates/replaces a custom native UI tree owned by this script.
+- `#{op:"ui", widget:#{id:"panel", tree:node, actions:#{"Button":"on_click"}, modal:true, tower_types:["my-mod-tower"]}}`
+  creates/replaces a custom native UI tree owned by this script. When `tower_types` is non-empty,
+  the widget shows only while a matching tower is selected and button actions deliver `ctx.event.tower`.
 - `#{op:"remove_ui", id:"panel"}` removes one of this script's widgets.
+- `#{op:"prop", id:"gate", asset:"mod:my-mod/portal", pos:[x, y, z], rot:0.0, scale:1.0, anim:"Idle", visible:true}`
+  and `#{op:"remove_prop", id:"gate"}` place, move, scale, animate, and remove custom 3D map props (max 256).
+- `#{op:"pick_map", tag:"place_portal", prompt:"Click on a track"}` and `#{op:"cancel_pick"}` enter/exit
+  interactive map-pick mode, delivering `on_map_pick(ctx)` with `ctx.event = #{tag, x, y}` (co-op synced).
+- `#{op:"spawn_effect", pos:[x, y], fx:"...", scale:1.0}` plays an existing native particle effect on the map.
 
 ### Custom UI, not an in-game editor
 
@@ -380,9 +389,15 @@ not page offsets as persistent references.
 
 Snapshots expose:
 
-- Towers: `id`, `tower` (definition ID), `position`, `tiers`, `pops`, `damage`, `target`, `point`.
-- Bloons: `id`, `layer`, `bloon` (definition ID), `hp`, `position`, `distance`, `path`.
+- Towers: `id`, `tower` (definition ID), `position`, `range`, `tiers`, `pops`, `damage`, `target`, `point`.
+- Bloons: `id`, `layer`, `bloon` (definition ID), `is_moab`, `tags`, `hp`, `position`, `distance`, `path`, `off_track`, `radius`, `speed`, `mod_tags`.
 - Projectiles: `id`, `owner` (tower ID, or 0), `position`, `velocity`, `damage`, `pierce`, `remaining`.
+
+Synchronous read helpers inside callbacks also expose bounded track and entity queries:
+`track_count()`, `track_info(path)`, `point_at(path, distance)` (`#{x, y, heading}`),
+`closest_point(x, y)` (`#{path, distance, x, y, heading, dist_to_track}`),
+`query_bloons_near(x, y, radius, limit)`, `query_bloons(offset, limit)`,
+`query_towers(offset, limit)`, `query_tower(id)`, and `has_mod_tag(bloon_id, tag)`.
 
 Positions use native world coordinates. Projectile velocity is world units per step;
 `remaining` is seconds. Position/remaining snapshots may be null for native infinities.
@@ -392,15 +407,20 @@ includes its pre-removal snapshot.
 ### Edit by ID
 
 ```javascript
-#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, layer:b.layer, fields:#{hp:50}}}
+#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, layer:b.layer, fields:#{hp:50, path:0, distance:120.0}}}
+#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, fields:#{hold:true, position:[x, y], slow:#{id:"vortex", mult:0.5, secs:1.0}, tag_add:#{name:"portal_immune", secs:4.0, children:false}}}}
 #{op:"entity_patch", patch:#{kind:"projectiles", id:p.id, fields:#{damage:10, pierce:20, remaining:2.0, velocity:[1.0,0.0]}}}
 #{op:"entity_patch", patch:#{kind:"towers", id:t.id, fields:#{target:"Strong"}}}
-#{op:"damage_bloon", id:b.id, layer:b.layer, amount:5}
+#{op:"damage_bloon", id:b.id, layer:b.layer, amount:5, tower:t.id}
+#{op:"transform_bloon", id:b.id, layer:b.layer, bloon:"Red"}
 ```
 
-HP edits set positive current HP directly. Use `damage_bloon` for actual damage, native
-child spawning, cash/pops and damage hooks. Damage commands run at the next simulation
-boundary. They do not perform a projectile immunity check or credit a tower. `layer` is optional but recommended: the first
+HP edits set positive current HP directly. `hold: true` pauses track progression (`off_track()`) so scripts
+can drive `position:[x,y]` smoothly while other towers keep targeting and damaging the bloon; `hold: false`
+snaps it back to the track. `tag_add` attaches timed script tags (`children: true` propagates across pops).
+Use `damage_bloon` (with optional `tower` attribution) for actual damage, native child spawning, cash/pops and
+damage hooks. `transform_bloon` changes a bloon's definition ID with proportional HP. Damage commands run at the
+next simulation boundary. They do not perform a projectile immunity check. `layer` is optional but recommended: the first
 child can reuse a bloon's object ID with a new layer ID. Missing entities and mismatched
 layers are ignored. State is per match; do not reuse IDs in a later game.
 

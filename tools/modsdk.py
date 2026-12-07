@@ -55,13 +55,21 @@ class Tower:
             self.weapon(tier=tier, eject=[-muzzle[0], muzzle[2], muzzle[1]], animation_offset=release)
         return self
 
-    def upgrade(self, path, tier, *, cost=None, stats=None, weapon=None, projectile=None, model=None):
+    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, stats=None, weapon=None, projectile=None, model=None):
         """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5.
         Values are absolute replacements; later calls override earlier calls.
         """
         if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 5:
             raise ValueError("The current engine supports paths 0–2, tiers 1–5; extra paths are not implemented yet")
         edit=dict(op="upgrade_patch", tower=self.id, path=path, tier=tier)
+        if name is not None:
+            edit["name"] = name
+        if icon is not None:
+            edit["icon"] = icon
+        if description is not None:
+            if name is None:
+                raise ValueError("Pass name=... when setting upgrade description=...")
+            self.mod.text({f"{name} Description": description})
         if isinstance(projectile, Projectile):
             edit["projectile_from"]=projectile.path
             projectile=projectile.fields
@@ -72,6 +80,19 @@ class Tower:
             socket=json.loads((self.mod.directory/"assets"/model/"meta.json").read_text(encoding="utf-8")).get("mod_socket",{})
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
+        return self
+
+    def ability(self, *, tiers, name, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False):
+        """Add a scripted or native ability entry to one or more upgrade tier keys (e.g. ['040', '050'])."""
+        ab = {"name": name, "cooldown": float(cooldown), "between_rounds": bool(between_rounds), "ready": bool(ready)}
+        if custom_tag is not None:
+            ab["custom_tag"] = custom_tag
+        if icon is not None:
+            ab["icon"] = icon
+        if upgrade is not None:
+            ab["upgrade"] = upgrade
+        for tier in tiers:
+            self.mod.insert(f"/tower_tiers/{self.id}/tiers/{tier}/abilities", 0, dict(ab))
         return self
 
     def projectile(self, template=None, *, tier="000", attack=0, weapon=0, **fields):
@@ -108,6 +129,17 @@ class Mod:
         if not (self.directory / "assets" / asset / "meta.json").is_file():
             raise ValueError(f"Bake assets/{asset} first with tools/mod_model.py")
         return f"mod:{self.id}/{asset}"
+
+    def asset_png(self, rel):
+        """Reference a PNG inside this mod's assets/ folder (e.g. 'icons/portal.png')."""
+        if not (self.directory / "assets" / rel).is_file():
+            raise ValueError(f"Missing assets/{rel}")
+        return f"mod:{self.id}/{rel}"
+
+    def text(self, entries):
+        """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
+        self.manifest["content"].append(dict(op="text", entries=dict(entries)))
+        return self
 
     def set(self, path, value):
         self.manifest["content"].append(dict(op="set", path=path, value=value))

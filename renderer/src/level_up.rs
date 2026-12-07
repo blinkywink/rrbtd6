@@ -205,8 +205,10 @@ impl LevelUp {
                     sc.node.set_text(&format!("{screen}/SubText/Text"), &name);
                     sc.node.set_text(&format!("{screen}/SubText/TierText"), &format!("{}-{}-{}", g.tiers[0], g.tiers[1], g.tiers[2]));
                     let key = format!("{}{}{}", g.tiers[0], g.tiers[1], g.tiers[2]);
-                    let portrait = crate::menus::portrait_name(ctx.sprites, &g.tower, &key, None);
+                    let portrait = crate::menus::portrait_name(ctx.sprites, &g.tower, &key, None)
+                        .or_else(|| crate::menus::portrait_name(ctx.sprites, &g.tower, "000", None));
                     sc.node.set_sprite(&format!("{screen}/Item/Icon"), portrait.as_deref());
+                    sc.node.set_active(&format!("{screen}/Item/Icon"), portrait.is_some());
                     let top = (*g.tiers.iter().max().unwrap_or(&0)).max(1);
                     sc.node.set_sprite(&format!("{screen}/Item/BG"), Some(&format!("InstaTier{top}Container")));
                     sc.pristine.set_active(&format!("{screen}/Item/NewPip"), g.new);

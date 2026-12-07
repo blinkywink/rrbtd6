@@ -11,6 +11,7 @@
 use crate::uitree::{draw_tree, Ctx, Node, R};
 use macroquad::prelude::*;
 use rrbtd6_coop::{Challenge, ChallengeTower, REMOVABLE_DISABLED};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const ROOT: &str = "Canvas/ChallengeEditor";
@@ -118,6 +119,18 @@ pub struct ChallengeEditor {
     mod_row: &'static str,
     mods_scroll: f32,
     mod_icons: bool,
+    tower_sets: HashMap<String, u8>,
+    tower_upgrades: HashMap<String, Vec<RestrictionUpgrade>>,
+    upgrade_icons: HashMap<String, String>,
+    upgrade_abilities: HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RestrictionUpgrade {
+    name: String,
+    path: usize,
+    tier: usize,
+    icon: Option<String>,
 }
 
 /// A mod the Mods section lists.
@@ -295,12 +308,36 @@ impl ChallengeEditor {
             for p in ["DoubleCashToggle", "FastTrackToggle"] {
                 n.set_active(&format!("{MODS}/Content/ScrollRect/Content/ExcludedSlots/{p}"), false);
             }
+            for p in [
+                format!("{SELECT}/IncludedBg/ScrollRect/Viewport/Content/IncludedSlots"),
+                format!("{SELECT}/ExcludedBg/ScrollRect/Viewport/Content/ExcludedSlots"),
+                format!("{RESTRICT}/ScrollRect/Content/ExcludedSlots"),
+            ] {
+                n.set_active(&p, false);
+            }
+            // Inset the main scroll viewport so scrolled rows clip cleanly below TopInfo.
+            if let Some(vp) = n.find_mut(VIEWPORT) {
+                vp.rt.pos.y -= 80.0;
+                vp.rt.size.y -= 160.0;
+            }
             n.set_active(&format!("{ROOT}/Play"), true);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), "Done");
             n.set_text(&format!("{ROOT}/TopInfo/Title"), "Custom Rules");
-            // Done left of Reset, not under it (the prefab's Play sits 87 units into Reset).
+            // Done left of Reset, both sized cleanly so Done clears TopInfo/Banner (-728..+728).
             if let Some(play) = n.find_mut(&format!("{ROOT}/Play")) {
-                play.rt.pos.x = 934.0;
+                play.rt.pos.x = 1015.0;
+                play.rt.size.x = 540.0;
+            }
+            if let Some(btn) = n.find_mut(&format!("{ROOT}/Play/PlayBtn")) {
+                btn.rt.pos.x = -270.0;
+                btn.rt.size.x = 540.0;
+            }
+            if let Some(reset) = n.find_mut(&format!("{ROOT}/Reset")) {
+                reset.rt.pos.x = 1595.0;
+                reset.rt.size.x = 540.0;
+            }
+            if let Some(btn) = n.find_mut(&format!("{ROOT}/Reset/ClearBtn")) {
+                btn.rt.size.x = 540.0;
             }
             // The rules centred where the map select was (the map is the lobby's): their labels
             // start 1220 left of the group's centre, the round inputs end 1180 right of it.
@@ -367,8 +404,43 @@ impl ChallengeEditor {
                 }
             }
         }
+        let mut tower_sets = HashMap::new();
+        let mut tower_upgrades: HashMap<String, Vec<RestrictionUpgrade>> = HashMap::new();
+        if let Some(game_json) = std::fs::read_to_string(root.join("game/game.json")).ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        {
+            for list in ["shop", "heroes"] {
+                for row in game_json[list].as_array().into_iter().flatten() {
+                    if let Some(id) = row["id"].as_str() {
+                        let set = row["set"].as_u64().unwrap_or(if list == "heroes" { 16 } else { 1 }) as u8;
+                        tower_sets.insert(id.to_string(), set);
+                    }
+                }
+            }
+            if let Some(tt) = game_json["tower_tiers"].as_object() {
+                for (id, entry) in tt {
+                    let ups = entry["upgrades"].as_array().into_iter().flatten().map(|u| RestrictionUpgrade {
+                        name: u["name"].as_str().unwrap_or("").to_string(),
+                        path: u["path"].as_u64().unwrap_or(0) as usize,
+                        tier: u["tier"].as_u64().unwrap_or(0) as usize,
+                        icon: u["icon"].as_str().map(str::to_string),
+                    }).collect();
+                    tower_upgrades.insert(id.clone(), ups);
+                }
+            }
+        }
+        let mut upgrade_icons = HashMap::new();
+        for e in std::fs::read_dir(root.join("ui/upgrades")).into_iter().flatten().flatten() {
+            let f = e.file_name().to_string_lossy().to_string();
+            if let Some(stem) = f.strip_suffix(".png") {
+                upgrade_icons.insert(crate::ui::icon_key(stem), stem.to_string());
+            }
+        }
+        let upgrade_abilities: HashSet<String> = std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
+            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile,
-            mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false }
+            mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false,
+            tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities }
     }
 
     pub fn available(&self) -> bool {
@@ -469,16 +541,33 @@ impl ChallengeEditor {
         self.rules.towers.iter_mut().find(|t| t.tower == id).unwrap()
     }
 
+    fn style_tower_card(&self, t: &mut Node, id: &str, icon: Option<&str>, is_hero: bool, blocked: [u8; 3]) {
+        let set = self.tower_sets.get(id).copied().unwrap_or(if is_hero { 16 } else { 1 });
+        let category = match (is_hero, set) {
+            (true, _) | (_, 16) => "Hero",
+            (_, 2) => "Military",
+            (_, 4) => "Magic",
+            (_, 8) => "Support",
+            _ => "Primary",
+        };
+        if let Some(img) = t.img.as_mut() {
+            img.sprite = Some(format!("TowerContainer{category}"));
+        }
+        t.set_sprite("Icon", icon);
+        t.set_active("Icon", icon.is_some());
+        t.set_active("PathNumber", !is_hero);
+        t.set_text("PathNumber", &format!("{}-{}-{}", 5 - blocked[0], 5 - blocked[1], 5 - blocked[2]));
+    }
+
     /// The tiles of the towers in `group` (Included / Excluded grids), from the TowerPrefab.
     fn tiles(&self, n: &Node, include: bool) -> Vec<Node> {
         let Some(proto) = n.find(&format!("{ROOT}/TowerPrefab")).cloned() else { return Vec::new() };
         let inc = self.included();
         (0..self.towers.len()).filter(|i| inc.contains(i) == include).map(|i| {
-            let (id, icon, _) = &self.towers[i];
+            let (id, icon, is_hero) = &self.towers[i];
             let mut t = proto.clone();
             t.name = format!("T{i}");
             t.active = true;
-            t.set_sprite("Icon", icon.as_deref());
             let max = self.rules.towers.iter().find(|x| &x.tower == id).map_or(-1, |x| x.max);
             // (The count badge shows a limit; no badge: any number.)
             t.set_active("TowerCountIcon", include && max >= 0);
@@ -487,7 +576,7 @@ impl ChallengeEditor {
             t.set_active("MinusBtn", include);
             t.set_active("ExcludedIcon", !include);
             let b = self.rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
-            t.set_text("PathNumber", &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
+            self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
             t
         }).collect()
     }
@@ -523,29 +612,44 @@ impl ChallengeEditor {
         let restrict_id = self.towers.get(restricting).map(|t| t.0.clone()).unwrap_or_default();
         // The restrictions screen's towers (no heroes): the one shown is selected.
         let restrict_tiles: Vec<Node> = self.node.as_ref().and_then(|n| n.find(&format!("{RESTRICT}/TowerPrefab")).cloned()).map(|proto| inc.iter().filter(|&&i| !self.towers[i].2).map(|&i| {
-            let (id, icon, _) = &self.towers[i];
+            let (id, icon, is_hero) = &self.towers[i];
             let mut t = proto.clone();
             t.name = format!("R{i}");
             t.active = true;
-            t.set_sprite("Icon", icon.as_deref());
             t.set_active("Selected", i == restricting);
             let b = rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
-            t.set_text("PathNumber", &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
+            self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
             t
         }).collect()).unwrap_or_default();
         // The main screen's strip: each tower available, with its count limit and paths.
         let strip: Vec<Node> = self.strip_tile.as_ref().map(|proto| inc.iter().map(|&i| {
-            let (id, icon, _) = &self.towers[i];
+            let (id, icon, is_hero) = &self.towers[i];
             let mut t = proto.clone();
             t.name = format!("S{i}");
             t.active = true;
-            t.set_sprite("Icon", icon.as_deref());
             t.set_active("ExcludedIcon", false);
-            t.set_active("TowerCountIcon", false);
+            let max = rules.towers.iter().find(|x| &x.tower == id).map_or(-1, |x| x.max);
+            t.set_active("TowerCountIcon", max >= 0);
+            t.set_text("TowerCountIcon/Text", &max.max(0).to_string());
             let b = rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
-            t.set_text("PathNumber", &format!("{}-{}-{}", 5 - b[0], 5 - b[1], 5 - b[2]));
+            self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
             t
         }).collect()).unwrap_or_default();
+        let restrict_ups = self.tower_upgrades.get(&restrict_id).cloned().unwrap_or_default();
+        let restrict_cards: [[(String, Option<String>, bool); 5]; 3] = std::array::from_fn(|k| {
+            std::array::from_fn(|tier| {
+                let up = restrict_ups.iter().find(|u| u.path == k && u.tier == tier);
+                let label = up.map(|u| self.loc.get(&u.name).cloned().unwrap_or_else(|| u.name.clone()))
+                    .unwrap_or_else(|| format!("Tier {}", tier + 1));
+                let icon = up.and_then(|u| {
+                    u.icon.clone().or_else(|| crate::ui::find_icon(&self.upgrade_icons, &u.name, &restrict_id, k, tier))
+                });
+                let mut key = [b'0'; 3];
+                key[k] = b'1' + tier as u8;
+                let badge = up.is_some() && self.upgrade_abilities.contains(&format!("{restrict_id}-{}", String::from_utf8_lossy(&key)));
+                (label, icon, badge)
+            })
+        });
         let Some(n) = self.node.as_mut() else { return };
         if let Some(s) = n.find_mut(STRIP) {
             s.children = strip;
@@ -604,6 +708,9 @@ impl ChallengeEditor {
         }
         // (A sub-screen hides the main rules, not the editor's background.)
         n.set_active(&format!("{ROOT}/Container/ScrollArea"), sub == Sub::Main);
+        n.set_active(&format!("{ROOT}/Play"), sub == Sub::Main);
+        n.set_active(&format!("{ROOT}/Reset"), sub == Sub::Main && !view);
+        n.set_active(&format!("{ROOT}/TopInfo"), !matches!(sub, Sub::Towers | Sub::Restrictions));
         n.set_active(&format!("{ROOT}/ChallengeModifierSettings"), sub == Sub::Modifiers);
         n.set_active(MOD_SCREEN, sub == Sub::Mods);
         if let Some((inc, exc)) = mod_tiles {
@@ -667,14 +774,18 @@ impl ChallengeEditor {
                 if let Some(f) = n.find_mut(&format!("{s}/Fill Area/Fill")) {
                     f.rt.amax.x = t;
                 }
-                // Each tier's circle: named by tier (the upgrades' own icons and names aren't
-                // bound), struck out when blocked.
+                // Each tier's circle shows its real upgrade icon, name and ability badge, struck out when blocked.
                 for u in 1..=5u8 {
                     let c = format!("{s}/Handle Slide Area/Upgrades/Upgrade ({u})/UpgradeButton");
-                    n.set_active(&format!("{c}/UpgradeIcon"), false);
-                    n.set_active(&format!("{c}/AbilityImage"), false);
+                    let (ref label, ref icon, badge) = restrict_cards[k][(u - 1) as usize];
+                    n.set_sprite(&format!("{c}/UpgradeIcon"), icon.as_deref());
+                    n.set_active(&format!("{c}/UpgradeIcon"), icon.is_some());
+                    if let Some(i) = n.find_mut(&format!("{c}/UpgradeIcon")).and_then(|x| x.img.as_mut()) {
+                        i.preserve = true;
+                    }
+                    n.set_active(&format!("{c}/AbilityImage"), badge);
                     n.set_active(&format!("{c}/RestrictedIcon"), u > 5 - b[k]);
-                    n.set_text(&format!("{c}/UpgradeName"), &format!("Tier {u}"));
+                    n.set_text(&format!("{c}/UpgradeName"), label);
                 }
             }
         }
@@ -1053,5 +1164,39 @@ mod tests {
         slider_set(&mut c, 6, 99999);
         assert_eq!(slider_text(6, c.removable_cost), "Disabled");
         assert!(c.valid());
+    }
+
+    #[test]
+    fn tower_cards_use_category_frames_hide_hero_paths_and_bind_restriction_icons() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/ChallengeEditor.json").exists() { return; }
+        let mut ed = ChallengeEditor::load(&root, crate::menus::load_loc(&root.join("text/English.xml")));
+        ed.open(
+            Challenge::default(),
+            false,
+            "Medium",
+            "Standard",
+            vec![
+                ("Geraldo".into(), Some("GeraldoIcon".into()), true),
+                ("DartMonkey".into(), Some("DartMonkeyIcon".into()), false),
+                ("SniperMonkey".into(), Some("SniperMonkeyIcon".into()), false),
+                ("BananaFarm".into(), Some("BananaFarmIcon".into()), false),
+            ],
+            Vec::new(),
+            Vec::new(),
+        );
+        ed.sub = Sub::Restrictions;
+        ed.bind();
+        let n = ed.node.as_ref().unwrap();
+        let strip = n.find(STRIP).unwrap();
+        let s0 = strip.find("S0").unwrap();
+        assert_eq!(s0.img.as_ref().and_then(|i| i.sprite.as_deref()), Some("TowerContainerHero"));
+        assert!(!s0.find("PathNumber").unwrap().active, "hero card must hide 5-5-5 PathNumber");
+        assert_eq!(strip.find("S1").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()), Some("TowerContainerPrimary"));
+        assert_eq!(strip.find("S2").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()), Some("TowerContainerMilitary"));
+        assert_eq!(strip.find("S3").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()), Some("TowerContainerSupport"));
+        let u1 = n.find(&format!("{RESTRICT}/Paths/Path 1/Handle Slide Area/Upgrades/Upgrade (1)/UpgradeButton")).unwrap();
+        assert!(u1.find("UpgradeIcon").unwrap().active, "restriction upgrade icon must be bound");
+        assert!(u1.find("UpgradeIcon").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()).is_some());
     }
 }

@@ -257,6 +257,15 @@ impl Replica{
                 if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.actions.values().any(|e|e==event)){return false;}
                 g.mod_event(event,Some(owner));true
             },
+            Action::ModTowerEvent{owner,event,tower}=>{
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
+                if !self.owns(slot,*tower){return false;}
+                g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower}));true
+            },
+            Action::ModPick{owner,tag,at}=>{
+                if !g.mod_runtime.active(){return false;}
+                g.mod_map_pick(owner,tag,*at);true
+            },
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};
                 // (The room's Powers rule: off, or only the utility ones.)

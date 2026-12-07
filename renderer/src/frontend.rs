@@ -1537,7 +1537,9 @@ impl Hud {
                     if std::mem::take(&mut menu.home_requested){fe.net.leave();next=Some(Screen::Main);}
                     // The Powers page's Insta Monkeys tab (browse only).
                     if page==MenuPage::Powers{
-                        if self.insta_collection.frame(&mut menu.node,&fe.root,&self.challenge_towers,&mut self.sprites,&self.menus.loc,back){back=false;}
+                        let insta_click = (!support && is_mouse_button_released(MouseButton::Left) && !menu.was_dragged()).then(|| mouse_position().into());
+            if self.insta_collection.frame(&mut menu.node,&fe.root,&self.insta_towers,&mut self.sprites,&self.menus.loc,insta_click,back){back=false;}
+            if self.insta_collection.take_scroll_reset() { menu.reset_scroll("Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/"); }
                     }
                     if page==MenuPage::CoopLobby{
                         // A guest is asked about the room's mods first; Leave goes back to Co-op.
@@ -2479,9 +2481,11 @@ impl Hud {
         if let Some(f)=fe.fore.as_mut(){
             let hero=fe.selected_hero.as_deref().or_else(||fe.heroes.first().map(|h|h.id.as_str()));
             let icon=hero.and_then(|id|selected_skin(&fe.hero_data,&fe.hero_skins,id)["icon"].as_str()).map(|s|s.strip_suffix(".png").unwrap_or(s));
-            f.set_sprite(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon"),icon);
-            f.set_active(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/HeroIcon"),icon.is_some());
-            f.set_active(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton/NoHeroIcon"),icon.is_none());
+            for btn in ["ButtonsLayoutGroup/ChangeHeroButton"] {
+                f.set_sprite(&format!("{FORE}/{btn}/HeroIcon"),icon);
+                f.set_active(&format!("{FORE}/{btn}/HeroIcon"),icon.is_some());
+                f.set_active(&format!("{FORE}/{btn}/NoHeroIcon"),icon.is_none());
+            }
         }
         if let Some(f) = fe.fore.as_mut() {
             account_preview::bind(&fe.root,f);

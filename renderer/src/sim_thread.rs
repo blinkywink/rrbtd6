@@ -76,7 +76,7 @@ fn round_completed(root: &Path, game: &mut Game, completed_before: usize) {
     if !game.sandbox && crate::frontend::account_preview::is_local() {
         // InGame.CheckAndGiftInsta: a round-100 (200, ...) Insta Monkey, while not lost.
         if game.lives > 0.0 && !(game.game_over && !game.won) {
-            let towers: Vec<String> = game.shop.iter().filter(|s| !s.hero).map(|s| s.id.clone()).collect();
+            let towers: Vec<String> = game.shop.iter().filter(|s| !s.hero && !s.modded).map(|s| s.id.clone()).collect();
             let (key, rounds, difficulty) = (game.freeplay_seed, completed_before + 1..=game.round, game.map_difficulty);
             let insta_root = root.to_path_buf();
             std::thread::spawn(move || crate::insta::check_and_gift(&insta_root, key, rounds, difficulty, &towers));

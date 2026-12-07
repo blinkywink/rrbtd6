@@ -139,6 +139,19 @@ impl Page {
     pub(super) fn join_text(&self)->Option<&str>{self.join_code.as_ref().map(|c|c.text.as_str())}
     pub(super) fn take_join_submit(&mut self)->bool{self.join_code.as_mut().is_some_and(|c|std::mem::take(&mut c.submit))}
     pub(super) fn coop_modal_open(&self)->bool {self.coop.as_ref().and_then(|c|c.modal_path()).is_some()}
+    pub(super) fn was_dragged(&self) -> bool { self.pointer_dragged }
+    pub(super) fn reset_scroll(&mut self, prefix: &str) {
+        for scroll in &mut self.scrolls {
+            if scroll.view.starts_with(prefix) {
+                scroll.offset = Vec2::ZERO;
+                scroll.velocity = Vec2::ZERO;
+                scroll.drag = None;
+                if let Some(content) = self.node.find_mut(&scroll.content) {
+                    content.rt.pos = scroll.origin;
+                }
+            }
+        }
+    }
     fn reset_mod_scrolls(&mut self){
         let Some(mods)=&mut self.mods else{return;};
         let list=std::mem::take(&mut mods.reset_list);let details=std::mem::take(&mut mods.reset_details);
@@ -675,7 +688,8 @@ impl Page {
                     node.set_active("NotPurchasedGroup/QuestLock",card.quest);
                     node.set_active("NotPurchasedGroup/Container",!card.quest&&!card.nexus);
                     node.set_active("NotPurchasedGroup/LimitedTime",card.limited_end.is_some());
-                    node.set_active("EmoteIconText",false);
+                    let is_emote_text = self.trophy_items.get(i).and_then(|t| t["id"].as_str()).is_some_and(|id| id.starts_with("CoopEmoteText"));
+                    node.set_active("EmoteIconText",is_emote_text);
                 }
                 // SortPanels: owned last, new first; then limited-time (not new), then limited-time new,
                 // each moved to the front in catalogue order.
@@ -1034,6 +1048,14 @@ impl MenuPage {
                 node.set_active("Canvas/KnowledgeSkillTree/JewelBar",false);
             }
             Self::Powers => {
+                // TopTabs was authored against the 2160-tall base canvas (y=140 down from top);
+                // re-anchor it to the top edge so it sits inside Border/Top on 2600-tall PC layouts
+                // instead of dropping onto ScrollGroup/Tabs.
+                if let Some(tabs) = node.find_mut("Canvas/TopTabs") {
+                    tabs.rt.amin.y = 1.0;
+                    tabs.rt.amax.y = 1.0;
+                    tabs.rt.pos.y = -140.0;
+                }
                 node.set_active("Canvas/InstaTowerScreen", false);
                 let base="Canvas/PowersSelectScreen/SafeArea";
                 // An offline catalog has no live IAP launch pack; never draw its unbound white image.
@@ -1078,11 +1100,20 @@ impl MenuPage {
                 node.set_active(&format!("{base}/BottomInfo/QuestButton"),false);
                 node.set_active(&format!("{base}/BottomInfo/AddButton"),true);
                 if let (Some(template),Some(entries))=(Node::load(&dir.join("TrophyStoreCard.json")),read_catalog(root,"trophy_items")) {
+                    let loc = crate::menus::load_loc(&root.join("text/English.xml"));
                     if let Some(content)=node.find_mut(&format!("{base}/Panel/Scroll/LayoutGroup/Viewport/Content")) {
                         content.children=entries.iter().enumerate().map(|(i,item)| {
                             let mut card=template.clone();card.name=format!("Trophy{i}");card.active=true;
                             card.set_sprite("Icon",item["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
                             card.set_sprite("ItemType",item["type_icon"].as_str().and_then(|s|s.strip_suffix(".png")));
+                            let id = item["id"].as_str().unwrap_or("");
+                            let emote_text = id.starts_with("CoopEmoteText").then(|| {
+                                loc.get(&format!("{id}Word")).map(String::as_str)
+                                    .or_else(|| item["short_name"].as_str())
+                                    .unwrap_or("")
+                            });
+                            card.set_active("EmoteIconText", emote_text.is_some());
+                            if let Some(t) = emote_text { card.set_text("EmoteIconText", t); }
                             card.set_text("ItemName",item["short_name"].as_str().unwrap_or(""));
                             card.set_active("StandardFrame",true);card.set_active("Selected",i==0);
                             card

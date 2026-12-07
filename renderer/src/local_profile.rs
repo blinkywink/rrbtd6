@@ -447,7 +447,11 @@ fn named_monkeys(root:&Path,p:&Profile)->Vec<Value>{
     static SHOP:OnceLock<Vec<(String,bool,String)>>=OnceLock::new();
     static LOC:OnceLock<std::collections::HashMap<String,String>>=OnceLock::new();
     let shop=SHOP.get_or_init(||std::fs::read(root.join("game/game.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|g|g["shop"].as_array().map(|a|a.iter().filter_map(|i|Some((i["id"].as_str()?.to_owned(),i["hero"]==true,i["icon"].as_str().unwrap_or("").to_owned()))).collect()))
+        .and_then(|g|g["shop"].as_array().map(|a|a.iter().filter_map(|i|{
+            let id=i["id"].as_str()?.to_owned();
+            let icon=i["icon"].as_str().filter(|s|!s.is_empty()).map(str::to_owned).unwrap_or_else(||format!("000-{id}"));
+            Some((id,i["hero"]==true,icon))
+        }).collect()))
         .unwrap_or_default());
     let loc=LOC.get_or_init(||crate::menus::load_loc(&root.join("text/English.xml")));
     let stats=|key:&str|{

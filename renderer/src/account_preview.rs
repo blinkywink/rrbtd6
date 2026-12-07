@@ -51,13 +51,32 @@ pub fn bind(root: &Path, node: &mut Node) {
         // red when anything learnt in the category is disabled, or all knowledge is off.
         let all_off=data["profile"]["knowledgeDisabled"]==true;
         let disabled:std::collections::HashSet<&str>=data["profile"]["disabledKnowledge"].as_array().into_iter().flatten().filter_map(|v|v.as_str()).collect();
+        let acquired:std::collections::HashSet<&str>=data["profile"]["acquiredKnowledge"].as_array().into_iter().flatten().filter_map(|v|v.as_str()).collect();
         let mut owned=[0;6];let mut totals=[0;6];let mut any_disabled=[false;6];
-        for item in data["knowledge"].as_array().into_iter().flatten() {
-            if let Some(category)=item["category"].as_u64().filter(|&i|i<6) {
-                totals[category as usize]+=1;
-                if item["owned"]==true{owned[category as usize]+=1;}
-                let id=item["path"].as_str().and_then(|p|p.rsplit('/').nth(1)).unwrap_or("");
-                if disabled.contains(id){any_disabled[category as usize]=true;}
+        if let Some(items)=data["knowledge"].as_array().filter(|a|!a.is_empty()){
+            for item in items {
+                if let Some(category)=item["category"].as_u64().filter(|&i|i<6) {
+                    totals[category as usize]+=1;
+                    if item["owned"]==true{owned[category as usize]+=1;}
+                    let id=item["path"].as_str().and_then(|p|p.rsplit('/').nth(1)).unwrap_or("");
+                    if disabled.contains(id){any_disabled[category as usize]=true;}
+                }
+            }
+        } else {
+            if let Some(items)=std::fs::read_to_string(root.join("ui/runtime/knowledge_items.json")).ok().and_then(|s|serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()){
+                for item in items {
+                    if let Some(cat)=item["category"].as_u64().filter(|&i|i<6) {
+                        totals[cat as usize]+=1;
+                        let id=item["id"].as_str().unwrap_or("");
+                        if acquired.contains(id){owned[cat as usize]+=1;}
+                        if disabled.contains(id){any_disabled[cat as usize]=true;}
+                    }
+                }
+            }
+            if totals==[0;6] {
+                if let Some(counts)=std::fs::read_to_string(root.join("ui/runtime/knowledge_counts.json")).ok().and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()){
+                    for i in 0..6 {totals[i]=counts[format!("Page{}",i+1)].as_u64().unwrap_or(0) as usize;}
+                }
             }
         }
         for (i,category) in ["Primary","Military","Magic","Support","Heroes","Powers"].iter().enumerate() {

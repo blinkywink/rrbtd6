@@ -17,15 +17,30 @@ impl Detail {
     pub fn bind(&mut self,node:&mut Node){
         let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         if self.second==now{return;}self.second=now;
-        let Some(data)=super::home_events::detail(&self.root,self.key)else{return};
         let base="Canvas/ChallengeRulesScreen/Content";
+        node.hide_named(&["ClickBlock","RelicPopupInfo","RelicPopupPoint","RelicsScroll"]);
+        let Some(data)=super::home_events::detail(&self.root,self.key)else{
+            if self.revision.is_none() {
+                self.revision=Some(-1.0);
+                node.set_text(&format!("{base}/TopInfo/Title"),"Event details are currently unavailable");
+                node.set_text(&format!("{base}/Time Remaining"),"");
+                for row in ["StartingCashDetail","StartingLivesDetails","StartRoundDetails","EndRoundDetails"] {
+                    node.set_text(&format!("{base}/StartingRules/{row}/Value"),"Default");
+                }
+                node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),"Unlimited");
+                node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),false);
+                if let Some(c)=node.find_mut(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent")){c.children.clear();}
+                node.set_active(&format!("{base}/Towers/TowerPrefab"),false);
+                node.set_active(&format!("{base}/Towers/SelectedHeroPrefab"),false);
+            }
+            return;
+        };
         if let Some(end)=data["event"]["end"].as_u64(){node.set_text(&format!("{base}/Time Remaining"),&super::home_events::remaining(end.saturating_sub(now*1000)/1000));}
         let revision=data["revision"].as_f64();
         if self.revision.is_some()&&self.revision==revision{return;}self.revision=revision;
         let challenge=&data["challenge"];
         let title_path=format!("{base}/TopInfo/Title");
         node.set_text(&title_path,&data["title"].as_str().unwrap_or("Event details").replace('_'," "));
-        node.hide_named(&["ClickBlock","RelicPopupInfo","RelicPopupPoint","RelicsScroll"]);
         if !challenge.is_object(){node.set_text(&title_path,"Event details are currently unavailable");return;}
         let start=&challenge["startRules"];
         for (row,key,native) in [("StartingCashDetail","startingCash","cash"),("StartingLivesDetails","lives","lives"),("StartRoundDetails","startRound","round"),("EndRoundDetails","endRound","endRound")] {

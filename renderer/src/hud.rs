@@ -44,6 +44,7 @@ const ADV_STATS: usize = 7;
 
 pub enum Action {
     ModEvent(String,String),
+    ModTowerEvent(String,String,u64),
     /// A Named Monkey renamed (key, name): already saved; co-op rooms hear of it.
     MonkeyName(String,String),
     ModDismiss,
@@ -187,6 +188,7 @@ pub struct Hud {
     /// RustTD6's Mod Editor (mod_editor.rs), opened from the Mods page.
     pub(crate) mod_editor: crate::mod_editor::ModEditor,
     pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
+    pub(crate) insta_towers: Vec<(String, Option<String>, bool)>,
     pub(crate) challenge_done: Option<(rrbtd6_coop::Challenge, Vec<String>)>,
     /// The Powers page's Insta Monkeys tab (insta_collection.rs).
     pub(crate) insta_collection: crate::insta_collection::Collection,
@@ -447,11 +449,12 @@ impl Hud {
             u.0 = brown_c;
         }
         let worker_root=root.to_owned();let worker_dir=dir.clone();
-        let (menus,coop,sandbox,temple,support,geraldo)=crate::load_work::spawn(move||(
+        let (mut menus,coop,sandbox,temple,support,geraldo)=crate::load_work::spawn(move||(
             crate::menus::Menus::load(&worker_root),coop_hud::CoopHud::load(&worker_dir),
             crate::sandbox::SandboxUi::load(&worker_dir),crate::temple_popup::TemplePopup::load(&worker_dir),
             crate::support_popup::SupportPopup::load(&worker_dir),crate::geraldo_shop::GeraldoShop::load(&worker_dir)
         )).await;
+        menus.loc.extend(game.mod_text.clone());
         Some(Hud {
             named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
@@ -472,6 +475,7 @@ impl Hud {
             challenge_done: None,
             insta_collection: Default::default(),
             challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
+            insta_towers: game.shop.iter().filter(|s| !s.modded).map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             powers: crate::powers_menu::PowersMenu::load(&dir, root),
             helper: crate::helper_message::HelperMessage::load(&dir),
             mod_ui:crate::mod_ui::ModUi::load(root),
@@ -673,9 +677,9 @@ impl Hud {
                 .map(|n| crate::ui::icon_key(n.rsplit('-').next().unwrap_or(&n)))
                 .filter(|k| !k.is_empty())
                 .find_map(|k| self.ability_icons.get(&k).cloned());
-            let icon = own.or_else(|| {
+            let icon = ab.and_then(|a| a.icon.clone()).or(own).or_else(|| {
                 let up = game.tower_tiers[tw.def].as_ref()?.upgrades.iter().find(|x| Some(&x.name) == upgrade.as_ref())?;
-                self.icon(&up.name, tower, up.path, up.tier)
+                up.icon.clone().or_else(|| self.icon(&up.name, tower, up.path, up.tier))
             });
             let isz = 180.0 * s;
             match icon.as_deref().and_then(|n| self.sprites.get(n)) {
@@ -921,7 +925,7 @@ impl Hud {
     }
 
     pub fn draw(&mut self, game: &Game, mut selected: Option<usize>, placing: Option<usize>, speed: u32, auto_start: bool) -> Vec<Action> {
-        self.mod_ui.sync(game);
+        self.mod_ui.sync(game, selected);
         crate::uitree::block_input(self.mod_ui.modal());
         // The sandbox bloon menu and the open Powers menu sit over the shop: what's under them
         // takes no clicks (their own buttons are handled after, unblocked).
@@ -1099,7 +1103,7 @@ impl Hud {
                 }
             }
         }
-        let sel_name = game.shop.get(self.shop_sel).map(|it| crate::spaced(&it.id)).unwrap_or_default();
+        let sel_name = game.shop.get(self.shop_sel).map(|it| self.menus.loc.get(&it.id).cloned().unwrap_or_else(|| crate::spaced(&it.id))).unwrap_or_default();
         self.shop.set_text(&format!("{shop_root}/TowerSelected/Text"), &sel_name);
         if self.shop.clicked(&go) {
             out.push(Action::Go);
@@ -1223,7 +1227,13 @@ impl Hud {
             }
             self.tsm.set_text(&format!("{th}/TargetType/Text"), {
                 let m = fixed.unwrap_or(tw.target);
-                if tw.air.is_some() { m.air_label() } else { m.label() }
+                if let Some(lbl) = modes.iter().position(|&x| x == m).and_then(|i| game.tier(t)?.mod_targets.get(i)) {
+                    lbl.as_str()
+                } else if tw.air.is_some() {
+                    m.air_label()
+                } else {
+                    m.label()
+                }
             });
             if point_theme && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                 out.push(Action::SetPoint);
@@ -1621,9 +1631,10 @@ impl Hud {
                 let cur = tw.tiers[path] as usize;
                 let tt = game.tower_tiers[tw.def].as_ref();
                 let name_at = |tier: usize| tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == tier)).map(|u| u.name.clone());
-                let owned = if cur > 0 { name_at(cur - 1) } else { None };
+                let owned_up = if cur > 0 { tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == cur - 1)) } else { None };
+                let owned = owned_up.map(|u| u.name.clone());
                 let tower = game.tower_defs[tw.def].0.clone();
-                let owned_icon = owned.as_deref().and_then(|n| self.icon(n, &tower, path, cur.saturating_sub(1)));
+                let owned_icon = owned_up.and_then(|u| u.icon.clone()).or_else(|| owned.as_deref().and_then(|n| self.icon(n, &tower, path, cur.saturating_sub(1))));
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/UpgradeImage"), owned.is_some());
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/UpgradeName"), owned.is_some());
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/NotUpgradedText"), owned.is_none());
@@ -1674,7 +1685,8 @@ impl Hud {
                 if let Some((nm, c)) = &next {
                     // Paragon icons are named after the Paragon ("Apex Plasma Master").
                     let paragon_icon = pdef.as_ref().filter(|p| p.name == *nm && !p.icon.is_empty()).map(|p| p.icon.clone());
-                    let icon = paragon_icon.or_else(|| self.icon(nm, &tower, path, cur)).or_else(|| self.menus.loc.get(nm).and_then(|l| self.icon(l, &tower, path, cur)));
+                    let next_up_icon = tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == cur)).and_then(|u| u.icon.clone());
+                    let icon = paragon_icon.or(next_up_icon).or_else(|| self.icon(nm, &tower, path, cur)).or_else(|| self.menus.loc.get(nm).and_then(|l| self.icon(l, &tower, path, cur)));
                     self.tsm.set_sprite(&format!("{n}/UpgradeIcon"), icon.as_deref());
                     if let Some(i) = self.tsm.find_mut(&format!("{n}/UpgradeIcon")).and_then(|n| n.img.as_mut()) {
                         i.preserve = true;
@@ -1851,7 +1863,7 @@ impl Hud {
         }
         let _ = auto_start;
 
-        self.mod_ui.sync(game);
+        self.mod_ui.sync(game, selected);
         crate::uitree::block_input(self.mod_ui.modal());
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
         if self.tsm.active {
@@ -1910,7 +1922,7 @@ impl Hud {
                 });
             }
         }
-        self.draw_mod_ui(game,full,canvas.y,s,&mut out);
+        self.draw_mod_ui(game,selected,full,canvas.y,s,&mut out);
         // The mode's start popup over everything (modal: the game is paused under it).
         if self.mode_popup.is_open() {
             out.clear();

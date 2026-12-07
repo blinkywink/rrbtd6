@@ -31,6 +31,10 @@ pub enum Action{
     Power{id:String,at:[f32;2]},
     /// A room mod's widget button: event `event` of mod `owner`'s script, run for everyone.
     ModEvent{owner:String,event:String},
+    /// A contextual tower-widget button click carrying the selected tower's ID.
+    ModTowerEvent{owner:String,event:String,tower:u64},
+    /// A player's map click fulfilling a mod's interactive `pick_map` request.
+    ModPick{owner:String,tag:String,at:[f32;2]},
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
@@ -80,6 +84,9 @@ impl Action{
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
             Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
+            Self::ModTowerEvent{owner,event,..}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
+            Self::ModPick{owner,tag,at}=>!owner.is_empty()&&owner.len()<=64&&owner.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+                &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)

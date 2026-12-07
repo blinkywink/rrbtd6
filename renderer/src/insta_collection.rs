@@ -16,7 +16,9 @@
 use crate::local_profile::{insta_completion, InstaTower};
 use crate::uitree::Node;
 use macroquad::prelude::*;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 const TABS: &str = "Canvas/TopTabs";
@@ -27,6 +29,8 @@ const ICONS: &str = "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaCo
 /// The borders by completion level (<= 1 blue, 2 bronze, 3 silver, 4 gold, 5 black).
 const BORDERS: [&str; 5] = ["BlueBorder", "BronzeBorder", "SilverBorder", "GoldBorder", "BlackBorder"];
 const GREY: Color = Color::new(0.528, 0.528, 0.528, 1.0);
+/// PowersTitleSubInIdle anchored y for SubTitleBox inside TopInfo.
+const SUBTITLE_Y: f32 = 134.0;
 
 #[derive(Default)]
 pub struct Collection {
@@ -38,6 +42,32 @@ pub struct Collection {
     protos: Option<(Node, Node, Node)>,
     /// CollectionViewToggle is on: every combination (else the inventory).
     full_view: bool,
+    /// Ordered tower IDs matching the tile grid (used for PageLeftBtn / PageRightBtn).
+    order: Vec<String>,
+    /// Cached stamp for InstaTypeContent rebuilds.
+    built_types: Option<u64>,
+    /// Cached `(tower_id, full_view, stamp)` for InstaIconsContent rebuilds.
+    built_icons: Option<(String, bool, u64)>,
+    /// Request to snap InstaMonkeyTypes / InstaCollection scroll back to top.
+    reset_scroll: bool,
+    initialized: bool,
+}
+
+fn insta_stamp(insta: &std::collections::BTreeMap<String, Vec<InstaTower>>, include_flags: bool) -> u64 {
+    let mut h = DefaultHasher::new();
+    for (k, entries) in insta {
+        k.hash(&mut h);
+        for e in entries {
+            e.tiers.hash(&mut h);
+            e.quantity.hash(&mut h);
+            e.has_collection.hash(&mut h);
+            if include_flags {
+                e.is_new.hash(&mut h);
+                e.new_to_collection.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
 }
 
 /// InstaTowerScreen.GetHighestTier (@0x1808c77c0): the highest tier and its path (the first of
@@ -114,11 +144,15 @@ pub fn border(list: &[InstaTower]) -> usize {
 }
 
 impl Collection {
+    pub fn take_scroll_reset(&mut self) -> bool {
+        std::mem::take(&mut self.reset_scroll)
+    }
+
     /// Each frame the Powers page shows: the tabs, and the Insta screen's tiles or a tower's
     /// collection. `towers`: the shop's (id, icon, hero).
     /// `back`: the page's back (button or Escape); true when it was used here (a tower's
     /// collection back to the tiles), so the page stays.
-    pub fn frame(&mut self, n: &mut Node, root: &Path, towers: &[(String, Option<String>, bool)], sprites: &mut crate::ui::Sprites, loc: &HashMap<String, String>, back: bool) -> bool {
+    pub fn frame(&mut self, n: &mut Node, root: &Path, towers: &[(String, Option<String>, bool)], sprites: &mut crate::ui::Sprites, loc: &HashMap<String, String>, pointer: Option<Vec2>, back: bool) -> bool {
         if self.protos.is_none() {
             let t = n.find(&format!("{SCREEN}/Selections/InstaMonkeyTypePrefab")).cloned();
             let c = n.find(&format!("{SCREEN}/Selections/InstaMonkeyCollectionPrefab")).cloned();
@@ -127,27 +161,66 @@ impl Collection {
                 self.protos = Some((t, c, m));
             }
             for p in ["Selections/InstaMonkeyTypePrefab", "Selections/InstaMonkeyCollectionPrefab", "Selections/InstaMonkeyCollectionSiloutte", "BuyInstaObj", "JewelBar",
-                      "TopInfo/SubTitleBox/PageLeftBtn", "TopInfo/SubTitleBox/PageRightBtn"] {
+                      "TopInfo/SubTitleBox/PageLeftBtn/Jewel", "TopInfo/SubTitleBox/PageRightBtn/Jewel"] {
                 n.set_active(&format!("{SCREEN}/{p}"), false);
+            }
+            // Clip both Insta grids to their Viewport rect (PowersSelectUI leaves Viewport without
+            // a RectMask2D component, so scrolled tiles would climb over TopTabs / SubTitleBox).
+            for vp in [format!("{SCENE}/InstaMonkeyTypes/Viewport"), format!("{SCENE}/InstaCollection/Viewport")] {
+                if let Some(v) = n.find_mut(&vp) {
+                    v.clip = true;
+                }
+            }
+        }
+        if !self.initialized {
+            self.initialized = true;
+            if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+                if std::env::var_os("RRBTD6_INSTA_OPEN").is_some() {
+                    self.open = true;
+                }
+                if let Ok(t) = std::env::var("RRBTD6_INSTA_TOWER") {
+                    if !t.is_empty() {
+                        self.open = true;
+                        self.tower = Some(t);
+                    }
+                }
+                if std::env::var_os("RRBTD6_INSTA_FULL").is_some() {
+                    self.full_view = true;
+                }
+                self.reset_scroll = true;
             }
         }
         let profile = crate::local_profile::get(root);
         let insta = &profile.insta_towers;
         let any_new = insta.values().flatten().any(|e| e.is_new);
-        let click = is_mouse_button_pressed(MouseButton::Left);
-        let (mx, my) = mouse_position();
-        let hit = |n: &Node, p: &str| click && n.rect(p).is_some_and(|r| r.contains(vec2(mx, my)));
-        // The tabs (a ToggleGroup): Powers or Insta Monkeys.
-        if hit(n, &format!("{TABS}/InstaTowerMenuBtn")) {
-            self.open = true;
-            self.tower = None;
-        } else if hit(n, &format!("{TABS}/PowersTitle")) {
-            self.open = false;
+        let hit = |n: &Node, p: &str| pointer.is_some_and(|pt| n.rect(p).is_some_and(|r| r.contains(pt)));
+        // The tabs (a ToggleGroup): Powers or Insta Monkeys (only shown on the top level, when
+        // no tower's SubTitleBox has slid into the header).
+        if self.tower.is_none() {
+            if hit(n, &format!("{TABS}/InstaTowerMenuBtn")) {
+                if !self.open {
+                    self.reset_scroll = true;
+                }
+                self.open = true;
+                self.tower = None;
+                self.built_icons = None;
+            } else if hit(n, &format!("{TABS}/PowersTitle")) {
+                if self.open {
+                    self.reset_scroll = true;
+                }
+                self.open = false;
+                self.tower = None;
+                self.built_icons = None;
+            }
         }
+        n.set_active(TABS, !self.open || self.tower.is_none());
         n.set_active(&format!("{TABS}/PowersTitle/BgSelected"), !self.open);
         n.set_active(&format!("{TABS}/InstaTowerMenuBtn/BgSelected"), self.open);
         n.set_active(&format!("{TABS}/InstaTowerMenuBtn/Notify"), any_new);
-        n.set_active("Canvas/PowersSelectScreen", !self.open);
+        // Keep PowersSelectScreen (and its Border/Top chrome) active; hide SafeArea (the powers
+        // grid, side panel and info button) while the Insta tab is open.
+        n.set_active("Canvas/PowersSelectScreen", true);
+        n.set_active("Canvas/PowersSelectScreen/SafeArea", !self.open);
         n.set_active(SCREEN, self.open);
         if !self.open {
             return false;
@@ -158,6 +231,8 @@ impl Collection {
         let used_back = back && self.tower.is_some();
         if used_back {
             self.tower = None;
+            self.built_icons = None;
+            self.reset_scroll = true;
         }
         // The toggle shows with a tower's collection: "View Collection" / "View Inventory", its
         // ToggleImage when on, the description (CollectionSubText) with the full view.
@@ -165,117 +240,156 @@ impl Collection {
         n.set_active(toggle, self.tower.is_some());
         if self.tower.is_some() && hit(n, toggle) {
             self.full_view = !self.full_view;
+            self.reset_scroll = true;
         }
         let key = if self.full_view { "ViewInventoryButton" } else { "ViewCollectionButton" };
         let label = loc.get(key).cloned().unwrap_or_else(|| (if self.full_view { "View Inventory" } else { "View Collection" }).to_string());
         n.set_text(&format!("{toggle}/Text"), &label);
         n.set_active(&format!("{toggle}/ToggleImage"), self.full_view);
-        n.set_active(&format!("{SCREEN}/TopInfo/SubTitleBox/CollectionSubText"), self.tower.is_some() && self.full_view);
-        n.set_text(&format!("{SCREEN}/TopInfo/TitleBox/Title"), "Insta Monkeys");
+        // PowersTitle animator: SubTitleBox slides down from y=600 (PowersTitleDefault, hidden) to
+        // y=134 (PowersTitleSubInIdle) when a tower's collection opens, and TopTabs hides.
+        let subtitle = format!("{SCREEN}/TopInfo/SubTitleBox");
+        n.set_active(&subtitle, self.tower.is_some());
+        if let Some(box_node) = n.find_mut(&subtitle) {
+            box_node.rt.pos.y = SUBTITLE_Y;
+        }
+        n.set_active(&format!("{subtitle}/PageLeftBtn"), self.tower.is_some());
+        n.set_active(&format!("{subtitle}/PageRightBtn"), self.tower.is_some());
+        n.set_active(&format!("{subtitle}/CollectionSubText"), self.tower.is_some() && self.full_view);
         n.set_active(&format!("{SCENE}/InstaMonkeyTypes"), self.tower.is_none());
         n.set_active(&format!("{SCENE}/InstaCollection"), self.tower.is_some());
         let base: Vec<&(String, Option<String>, bool)> = towers.iter().filter(|t| !t.2).collect();
+        // Keep the sorted tile order up to date for both the grid and PageLeftBtn / PageRightBtn.
+        let mut order_indices: Vec<usize> = (0..base.len()).collect();
+        order_indices.sort_by_key(|&i| !insta.get(&base[i].0).is_some_and(|l| l.iter().any(|e| e.has_collection)));
+        self.order = order_indices.iter().map(|&i| base[i].0.clone()).collect();
+        if self.tower.is_some() && !self.order.is_empty() {
+            let step = if hit(n, &format!("{subtitle}/PageLeftBtn/Button")) {
+                Some(self.order.len() - 1)
+            } else if hit(n, &format!("{subtitle}/PageRightBtn/Button")) {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(delta) = step {
+                let cur = self.tower.as_ref().and_then(|id| self.order.iter().position(|x| x == id)).unwrap_or(0);
+                self.tower = Some(self.order[(cur + delta) % self.order.len()].clone());
+                self.built_icons = None;
+                self.reset_scroll = true;
+            }
+        }
         match self.tower.clone() {
             None => {
-                let owned = base.iter().filter(|t| insta.get(&t.0).is_some_and(|l| l.iter().any(|e| e.has_collection))).count();
-                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/TitleTxt"), "Collection");
-                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/Count"), &format!("{owned}/{}", base.len()));
-                // (Collected towers first, the rest after, each in shop order.)
-                let mut order: Vec<usize> = (0..base.len()).collect();
-                order.sort_by_key(|&i| !insta.get(&base[i].0).is_some_and(|l| l.iter().any(|e| e.has_collection)));
-                let mut tiles = Vec::new();
-                for (k, &i) in order.iter().enumerate() {
-                    let id = &base[i].0;
-                    let list: &[InstaTower] = insta.get(id).map(Vec::as_slice).unwrap_or(&[]);
-                    let any = list.iter().any(|e| e.has_collection);
-                    let mut t = tile.clone();
-                    t.name = format!("Tile{k}");
-                    t.active = true;
-                    t.set_text("NameTxt", &name(id));
-                    if !any {
-                        t.set_text_color("NameTxt", GREY);
-                    }
-                    let portrait = crate::menus::portrait_name(sprites, id, "000", None);
-                    t.set_sprite("Icon", portrait.as_deref());
-                    t.set_img_color("Icon", if any { WHITE } else { GREY });
-                    let count: u64 = list.iter().map(|e| e.quantity).sum();
-                    t.set_active("PowerCountIcon", count > 0);
-                    t.set_text("PowerCountIcon/Text", &count.to_string());
-                    let b = border(list);
-                    for (j, name) in BORDERS.iter().enumerate() {
-                        t.set_active(name, j == b);
+                // Tiles: click any tile to inspect that monkey's Instas or 64-collection view.
+                let picked = (0..self.order.len()).find(|k| hit(n, &format!("{TYPES}/Tile{k}"))).map(|k| self.order[k].clone());
+                let stamp = insta_stamp(insta, true) ^ (self.order.len() as u64).rotate_left(17);
+                if self.built_types != Some(stamp) {
+                    self.built_types = Some(stamp);
+                    let mut tiles = Vec::with_capacity(self.order.len());
+                    for (k, id) in self.order.iter().enumerate() {
+                        let list: &[InstaTower] = insta.get(id).map(Vec::as_slice).unwrap_or(&[]);
+                        let any = list.iter().any(|e| e.has_collection);
+                        let mut t = tile.clone();
+                        t.name = format!("Tile{k}");
+                        t.active = true;
+                        t.set_text("NameTxt", &name(id));
                         if !any {
-                            t.set_img_color(name, GREY);
+                            t.set_text_color("NameTxt", GREY);
                         }
+                        let shop_icon = base.iter().find(|entry| &entry.0 == id).and_then(|entry| entry.1.as_deref());
+                        let portrait = crate::menus::portrait_name(sprites, id, "000", None)
+                            .or_else(|| shop_icon.map(|s| s.strip_suffix(".png").unwrap_or(s).to_owned()).filter(|s| sprites.get(s).is_some()));
+                        t.set_active("Icon", portrait.is_some());
+                        t.set_sprite("Icon", portrait.as_deref());
+                        t.set_img_color("Icon", if any { WHITE } else { GREY });
+                        let count: u64 = list.iter().map(|e| e.quantity).sum();
+                        t.set_active("PowerCountIcon", count > 0);
+                        t.set_text("PowerCountIcon/Text", &count.to_string());
+                        let b = border(list);
+                        for (j, name) in BORDERS.iter().enumerate() {
+                            t.set_active(name, j == b);
+                            if !any {
+                                t.set_img_color(name, GREY);
+                            }
+                        }
+                        t.set_active("Highlight", false);
+                        t.set_active("CollectionNotify", any && list.last().is_some_and(|e| e.new_to_collection));
+                        t.set_active("Notify", list.iter().any(|e| e.is_new));
+                        tiles.push(t);
                     }
-                    t.set_active("Highlight", false);
-                    t.set_active("CollectionNotify", any && list.last().is_some_and(|e| e.new_to_collection));
-                    t.set_active("Notify", list.iter().any(|e| e.is_new));
-                    tiles.push((t, any, id.clone()));
-                }
-                // A collected tower's tile opens its collection.
-                let picked = tiles.iter().enumerate().find(|(k, (_, any, _))| *any && hit(n, &format!("{TYPES}/Tile{k}"))).map(|(_, t)| t.2.clone());
-                if let Some(g) = n.find_mut(TYPES) {
-                    g.children = tiles.into_iter().map(|t| t.0).collect();
+                    if let Some(g) = n.find_mut(TYPES) {
+                        g.children = tiles;
+                    }
                 }
                 if picked.is_some() {
                     self.tower = picked;
+                    self.built_icons = None;
+                    self.reset_scroll = true;
                 }
             }
             Some(id) => {
                 let list: Vec<InstaTower> = insta.get(&id).cloned().unwrap_or_default();
-                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/TitleTxt"), &name(&id));
-                // The inventory: those held; the collection: every combination, its entry (any
-                // quantity) or the silhouette.
-                let shown: Vec<Result<&InstaTower, [u8; 3]>> = if self.full_view {
-                    full_tier_list().into_iter().map(|t| list.iter().find(|e| e.tiers == t).ok_or(t)).collect()
-                } else {
-                    let mut held: Vec<&InstaTower> = list.iter().filter(|e| e.quantity > 0).collect();
-                    held.sort_by(|a, b| sort_by_tier(&a.tiers, &b.tiers));
-                    held.into_iter().map(Ok).collect()
-                };
-                let count = if self.full_view { list.len() } else { shown.len() };
-                n.set_text(&format!("{SCREEN}/TopInfo/SubTitleBox/Count"), &format!("{count}/64"));
-                let items: Vec<Node> = shown.iter().enumerate().map(|(k, e)| {
-                    let e = match e {
-                        Ok(e) => *e,
-                        Err(t) => {
-                            let mut it = missing.clone();
-                            it.name = format!("Item{k}");
-                            it.active = true;
-                            it.set_text("Text", &format!("{}-{}-{}", t[0], t[1], t[2]));
-                            return it;
-                        }
+                n.set_text(&format!("{subtitle}/TitleTxt"), &name(&id));
+                // Include quantity/collection state (excluding is_new so clearing new flags for the
+                // next visit does not strip badges mid-frame on frame F+1).
+                let stamp = insta_stamp(insta, false);
+                let cache_key = (id.clone(), self.full_view, stamp);
+                if self.built_icons.as_ref() != Some(&cache_key) {
+                    self.built_icons = Some(cache_key);
+                    let shown: Vec<Result<&InstaTower, [u8; 3]>> = if self.full_view {
+                        full_tier_list().into_iter().map(|t| list.iter().find(|e| e.tiers == t).ok_or(t)).collect()
+                    } else {
+                        let mut held: Vec<&InstaTower> = list.iter().filter(|e| e.quantity > 0).collect();
+                        held.sort_by(|a, b| sort_by_tier(&a.tiers, &b.tiers));
+                        held.into_iter().map(Ok).collect()
                     };
-                    let mut it = item.clone();
-                    it.name = format!("Item{k}");
-                    it.active = true;
-                    let key = format!("{}{}{}", e.tiers[0], e.tiers[1], e.tiers[2]);
-                    // TowerModel.instaIcon: "<abc>-<Tower>Insta", else the tier's portrait.
-                    let icon = [format!("{key}-{id}Insta"), format!("{key}-{}{}Insta", &id[..1], id[1..].to_lowercase())].into_iter()
-                        .find(|s| sprites.get(s).is_some())
-                        .or_else(|| crate::menus::portrait_name(sprites, &id, &key, None));
-                    it.set_sprite("Icon", icon.as_deref());
-                    it.set_img_color("Icon", if e.quantity > 0 { WHITE } else { GREY });
-                    it.set_text("Text", &format!("{}-{}-{}", e.tiers[0], e.tiers[1], e.tiers[2]));
-                    it.set_active("InstaCountIcon", e.quantity > 1);
-                    it.set_text("InstaCountIcon/Text", &e.quantity.to_string());
-                    it.set_active("CollectionNotify", e.new_to_collection);
-                    it.set_active("Notify", e.is_new && !e.new_to_collection);
-                    it
-                }).collect();
-                if let Some(g) = n.find_mut(ICONS) {
-                    g.children = items;
-                }
-                n.set_active(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty"), shown.is_empty());
-                // (Shown: their new flags go, as InstaTowerDisplay.Init clears them.)
-                if list.iter().any(|e| e.is_new || e.new_to_collection) {
-                    let _ = crate::local_profile::update(root, |p| {
-                        for e in p.insta_towers.get_mut(&id).into_iter().flatten() {
-                            e.is_new = false;
-                            e.new_to_collection = false;
-                        }
-                    });
+                    let count = if self.full_view { list.len() } else { shown.len() };
+                    n.set_text(&format!("{subtitle}/Count"), &format!("{count}/64"));
+                    let empty = shown.is_empty();
+                    let items: Vec<Node> = shown.iter().enumerate().map(|(k, e)| {
+                        let e = match e {
+                            Ok(e) => *e,
+                            Err(t) => {
+                                let mut it = missing.clone();
+                                it.name = format!("Item{k}");
+                                it.active = true;
+                                it.set_text("Text", &format!("{}-{}-{}", t[0], t[1], t[2]));
+                                return it;
+                            }
+                        };
+                        let mut it = item.clone();
+                        it.name = format!("Item{k}");
+                        it.active = true;
+                        let key = format!("{}{}{}", e.tiers[0], e.tiers[1], e.tiers[2]);
+                        // TowerModel.instaIcon: "<abc>-<Tower>Insta", else the tier's portrait.
+                        let icon = [format!("{key}-{id}Insta"), format!("{key}-{}{}Insta", &id[..1], id[1..].to_lowercase())].into_iter()
+                            .find(|s| sprites.get(s).is_some())
+                            .or_else(|| crate::menus::portrait_name(sprites, &id, &key, None));
+                        it.set_active("Icon", icon.is_some());
+                        it.set_sprite("Icon", icon.as_deref());
+                        it.set_img_color("Icon", if e.quantity > 0 { WHITE } else { GREY });
+                        it.set_text("Text", &format!("{}-{}-{}", e.tiers[0], e.tiers[1], e.tiers[2]));
+                        it.set_active("InstaCountIcon", e.quantity > 1);
+                        it.set_text("InstaCountIcon/Text", &e.quantity.to_string());
+                        it.set_active("CollectionNotify", e.new_to_collection);
+                        it.set_active("Notify", e.is_new && !e.new_to_collection);
+                        it
+                    }).collect();
+                    if let Some(g) = n.find_mut(ICONS) {
+                        g.children = items;
+                    }
+                    n.set_active(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty"), empty);
+                    // (Shown: their new flags go, as InstaTowerDisplay.Init clears them.)
+                    if list.iter().any(|e| e.is_new || e.new_to_collection) {
+                        let _ = crate::local_profile::update(root, |p| {
+                            for e in p.insta_towers.get_mut(&id).into_iter().flatten() {
+                                e.is_new = false;
+                                e.new_to_collection = false;
+                            }
+                        });
+                        // Force Types grid to reflect cleared NEW flags when returning to it.
+                        self.built_types = None;
+                    }
                 }
             }
         }
@@ -324,5 +438,113 @@ mod tests {
         assert_eq!(highest([0, 3, 2]), (3, 1, 2, 2));
         assert_eq!(highest([2, 2, 0]), (2, 0, 2, 1));
         assert_eq!(highest([1, 0, 1]), (1, 0, 1, 2));
+    }
+
+    #[test]
+    fn insta_screen_keeps_border_positions_subtitle_and_allows_uncollected_towers() {
+        let v: serde_json::Value = serde_json::from_str(r#"{
+            "name": "Scene", "active": true, "children": [{
+                "name": "Canvas", "active": true, "children": [
+                    {"name": "PowersSelectScreen", "active": true, "children": [
+                        {"name": "Border", "active": true},
+                        {"name": "SafeArea", "active": true}
+                    ]},
+                    {"name": "TopTabs", "active": true, "children": [
+                        {"name": "PowersTitle", "active": true, "children": [{"name": "BgSelected", "active": true}]},
+                        {"name": "InstaTowerMenuBtn", "active": true, "children": [{"name": "BgSelected", "active": false}, {"name": "Notify", "active": false}]}
+                    ]},
+                    {"name": "InstaTowerScreen", "active": false, "children": [
+                        {"name": "JewelBar", "active": true},
+                        {"name": "BuyInstaObj", "active": true},
+                        {"name": "CollectionViewToggle", "active": true, "children": [{"name": "ToggleImage"}, {"name": "Text"}]},
+                        {"name": "TopInfo", "active": true, "children": [
+                            {"name": "SubTitleBox", "active": true, "rect": {"pos": [0.0, 600.0]}, "children": [
+                                {"name": "PageLeftBtn", "active": true, "children": [{"name": "Button", "active": true}, {"name": "Jewel", "active": true}]},
+                                {"name": "PageRightBtn", "active": true, "children": [{"name": "Button", "active": true}, {"name": "Jewel", "active": true}]},
+                                {"name": "CollectionSubText"},
+                                {"name": "TitleTxt"},
+                                {"name": "Count"}
+                            ]}
+                        ]},
+                        {"name": "Selections", "active": true, "children": [
+                            {"name": "InstaMonkeyTypePrefab", "children": [
+                                {"name": "Icon"}, {"name": "NameTxt"}, {"name": "Highlight"},
+                                {"name": "PowerCountIcon", "children": [{"name": "Text"}]},
+                                {"name": "BlueBorder"}, {"name": "BronzeBorder"}, {"name": "SilverBorder"}, {"name": "GoldBorder"}, {"name": "BlackBorder"},
+                                {"name": "CollectionNotify"}, {"name": "Notify"}
+                            ]},
+                            {"name": "InstaMonkeyCollectionPrefab", "children": [
+                                {"name": "Icon"}, {"name": "Text"},
+                                {"name": "InstaCountIcon", "children": [{"name": "Text"}]},
+                                {"name": "CollectionNotify"}, {"name": "Notify"}
+                            ]},
+                            {"name": "InstaMonkeyCollectionSiloutte", "children": [{"name": "Text"}]},
+                            {"name": "InstaMonkeyScene", "active": true, "children": [
+                                {"name": "InstaMonkeyTypes", "active": true, "children": [
+                                    {"name": "Viewport", "active": true, "children": [{"name": "InstaTypeContent", "active": true}]}
+                                ]},
+                                {"name": "InstaCollection", "active": false, "children": [
+                                    {"name": "InstaMonkeyEmpty"},
+                                    {"name": "Viewport", "active": true, "children": [{"name": "InstaIconsContent", "active": true}]}
+                                ]}
+                            ]}
+                        ]}
+                    ]}
+                ]
+            }]
+        }"#).unwrap();
+        let mut node = Node::from_json(&v);
+        let tmp = std::env::temp_dir().join(format!("rrbtd6_insta_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let towers = vec![
+            ("DartMonkey".to_string(), None, false),
+            ("BoomerangMonkey".to_string(), None, false),
+        ];
+        let mut sprites = crate::ui::Sprites::new(&tmp, &[]);
+        let loc = HashMap::new();
+        let mut col = Collection { open: true, initialized: true, ..Default::default() };
+
+        // Frame 1: grid view builds both tiles while keeping PowersSelectScreen (Border) active and SafeArea hidden.
+        assert!(!col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, None, false));
+        assert!(!col.take_scroll_reset());
+        assert!(node.find("Canvas/PowersSelectScreen").unwrap().active);
+        assert!(!node.find("Canvas/PowersSelectScreen/SafeArea").unwrap().active);
+        assert!(node.find("Canvas/TopTabs").unwrap().active);
+        assert!(!node.find(&format!("{SCREEN}/TopInfo/SubTitleBox")).unwrap().active);
+        assert_eq!(node.find(TYPES).unwrap().children.len(), 2);
+
+        // Selecting an uncollected tower opens its collection, reveals SubTitleBox at SUBTITLE_Y, hides TopTabs, and requests scroll reset.
+        node.find_mut(&format!("{TYPES}/Tile0")).unwrap().screen = Rect::new(10.0, 10.0, 100.0, 100.0);
+        assert!(!col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, Some(vec2(20.0, 20.0)), false));
+        assert_eq!(col.tower.as_deref(), Some("DartMonkey"));
+        assert!(col.take_scroll_reset());
+        assert!(!col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, None, false));
+        assert!(!node.find("Canvas/TopTabs").unwrap().active);
+        let sub = node.find(&format!("{SCREEN}/TopInfo/SubTitleBox")).unwrap();
+        assert!(sub.active);
+        assert_eq!(sub.rt.pos.y, SUBTITLE_Y);
+        assert!(node.find(&format!("{SCREEN}/TopInfo/SubTitleBox/PageLeftBtn")).unwrap().active);
+        assert!(node.find(&format!("{SCREEN}/TopInfo/SubTitleBox/PageRightBtn")).unwrap().active);
+        assert!(node.find(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty")).unwrap().active);
+
+        // PageRightBtn steps to the next tower (BoomerangMonkey) and triggers scroll reset.
+        node.find_mut(&format!("{SCREEN}/TopInfo/SubTitleBox/PageRightBtn/Button")).unwrap().screen = Rect::new(300.0, 10.0, 40.0, 40.0);
+        assert!(!col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, Some(vec2(310.0, 20.0)), false));
+        assert_eq!(col.tower.as_deref(), Some("BoomerangMonkey"));
+        assert!(col.take_scroll_reset());
+
+        // Toggle full_view -> populates all 64 valid combinations and clears InstaMonkeyEmpty.
+        node.find_mut(&format!("{SCREEN}/CollectionViewToggle")).unwrap().screen = Rect::new(400.0, 100.0, 80.0, 80.0);
+        assert!(!col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, Some(vec2(420.0, 120.0)), false));
+        assert!(col.take_scroll_reset());
+        assert!(!node.find(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty")).unwrap().active);
+        assert_eq!(node.find(ICONS).unwrap().children.len(), 64);
+
+        // Back button returns to tile grid cleanly without leaving the page.
+        assert!(col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, None, true));
+        assert!(col.tower.is_none());
+        assert!(col.take_scroll_reset());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

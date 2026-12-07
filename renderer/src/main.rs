@@ -1127,6 +1127,7 @@ async fn game_main() {
     let mut proj_look: HashMap<u64, Option<String>> = HashMap::new();
     // MOAB Takedown ropes' chain links and hooks (models/extra/<name>), loaded when first drawn.
     let mut rope_models: HashMap<String, Option<render3d::Model>> = HashMap::new();
+    let mut mod_prop_models: HashMap<String, Option<anim::AnimModel>> = HashMap::new();
     async fn load_proj(dir: std::path::PathBuf) -> Option<ProjDisplay> {
         let _trace=load_work::Trace::new("projectile",&dir);
         if let Some(j) = std::fs::read_to_string(dir.join("layers.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
@@ -1367,6 +1368,7 @@ const VINE_END_FRAMES: i32 = 23;
     // message is up.
     let mut pet_pick: Option<(u64, usize)> = None;
     let mut pet_pick_was = false;
+    let mut mod_pick_was: Option<(String, String)> = None;
     // A tower-targeted ability (Overclock) waiting for the player to click a tower.
     let mut ability_pick: Option<String> = None;
     // OverclockInput: the helper message shows InvalidTarget after a click on a banned tower.
@@ -1731,11 +1733,29 @@ const VINE_END_FRAMES: i32 = 23;
         // RRBTD6_SANDBOX_SPACING (0.3) apart.
         if let Ok(b) = std::env::var("RRBTD6_SANDBOX") {
             if let Some(h) = hud.as_mut() {
-                h.sandbox.open = true;
+                if std::env::var_os("RRBTD6_SELECT").is_some() {
+                    h.sandbox.open = true;
+                } else {
+                    h.toggle_sandbox(&mut selected);
+                }
             }
             let count = std::env::var("RRBTD6_SANDBOX_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
             let spacing = std::env::var("RRBTD6_SANDBOX_SPACING").ok().and_then(|v| v.parse().ok()).unwrap_or(0.3);
             game.sandbox_spawn(&b, false, false, false, count, spacing);
+        }
+        if std::env::var_os("RRBTD6_HUD_POWERS").is_some() {
+            if let Some(h) = hud.as_mut() {
+                h.toggle_powers();
+            }
+        }
+        if std::env::var_os("RRBTD6_HUD_GERALDO").is_some() {
+            if let Some(h) = hud.as_mut() {
+                if let Some(idx) = game.towers.iter().position(|tw| tw.sub.is_none() && game.tower_defs[tw.def].0 == "Geraldo") {
+                    selected = Some(idx);
+                    h.geraldo.open_for = Some(game.towers[idx].id);
+                    h.geraldo.set_open(true);
+                }
+            }
         }
         speed = std::env::var("RRBTD6_SPEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     }
@@ -2069,7 +2089,7 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     save_settings(&root, v);
                 }
-                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.clear_mod_files();}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
+                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
                 Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);
                     // (All Monkey Knowledge / infinite money change what the Knowledge screen shows.)
@@ -2376,7 +2396,7 @@ const VINE_END_FRAMES: i32 = 23;
         // Input.
         // Hotkeys (keybinds.rs, rebindable in Settings > Hotkeys); none while a sandbox text
         // field is being typed in.
-        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game);}
+        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
         binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
         if game.sandbox {
@@ -2493,8 +2513,21 @@ const VINE_END_FRAMES: i32 = 23;
                 selected = None;
             }
         }
-        if !mod_modal && !hud.as_ref().is_some_and(|h|h.sandbox.typing()||h.named.editing()) && is_key_pressed(KeyCode::Escape) && placing.is_none() && selected.is_none()&&ability_pick.is_none()&&picking.is_none()&&item_pick.is_none()&&power_pick.is_none() {
-            open_menu = Some(menus::Menu::Pause);
+        let modal_ui = mod_modal || hud.as_ref().is_some_and(|h| h.sandbox.typing() || h.named.editing() || h.temple_blocks() || h.mode_popup.is_open());
+        let active_pick = placing.is_some() || ability_pick.is_some() || picking.is_some()
+            || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some()
+            || power_pick.is_some() || game.mod_runtime.pick_request.is_some();
+        if !modal_ui && is_key_pressed(KeyCode::Escape) && !active_pick {
+            if hud.as_ref().is_some_and(|h| h.geraldo.open) {
+                if let Some(h) = hud.as_mut() { h.geraldo.set_open(false); }
+            } else if selected.is_some() || selected_removeable.is_some() {
+                selected = None;
+                selected_removeable = None;
+            } else if hud.as_ref().is_some_and(|h| h.powers.open) {
+                if let Some(h) = hud.as_mut() { h.toggle_powers(); }
+            } else {
+                open_menu = Some(menus::Menu::Pause);
+            }
         }
         if is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) {
             placing = None;
@@ -2543,7 +2576,17 @@ const VINE_END_FRAMES: i32 = 23;
         if power_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
             power_pick = None;
         }
-        if let Some(id) = power_pick.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
+        if game.mod_runtime.pick_request.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
+            game.mod_cancel_pick();
+        }
+        if let Some(req) = game.mod_runtime.pick_request.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
+            if coop_runtime.is_some() {
+                front.coop_input(rrbtd6_coop::Action::ModPick { owner: req.owner.clone(), tag: req.tag.clone(), at: mouse_world });
+                game.mod_cancel_pick();
+            } else {
+                game.mod_map_pick(&req.owner, &req.tag, mouse_world);
+            }
+        } else if let Some(id) = power_pick.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
             // PowersMenu.PowerUseSuccess (@0x180ae14c0): Btd6Player.ConsumePower(id, 1). HYPOTHESIS
             // P-SANDBOXNOCONSUME: sandbox's menu has dontUsePlayerInventory, so nothing is used up.
             let behaviors = hud.as_ref().and_then(|h| h.powers.behaviors(&id)).cloned();
@@ -2731,8 +2774,19 @@ const VINE_END_FRAMES: i32 = 23;
                 if let Some(h) = hud.as_mut() { h.sandbox.scene_hit(); }
             }
             let was = selected;
-            if !menu_open { selected = game.tower_at(mouse_world); }
-            selected_removeable = if selected.is_none() && !menu_open { game.removeable_at(mouse_world) } else { None };
+            let was_removeable = selected_removeable;
+            if !menu_open {
+                let hit = game.tower_at(mouse_world);
+                selected = if hit.is_some() && hit == was { None } else { hit };
+                selected_removeable = if selected.is_none() && hit.is_none() {
+                    let rhit = game.removeable_at(mouse_world);
+                    if rhit.is_some() && rhit == was_removeable { None } else { rhit }
+                } else {
+                    None
+                };
+            } else {
+                selected_removeable = None;
+            }
             // CreateSoundOnSelected: a hero says something when clicked.
             if let Some(t) = selected.filter(|&t| was != Some(t)) {
                 game.select_voice(t);
@@ -2913,11 +2967,12 @@ const VINE_END_FRAMES: i32 = 23;
                 for ex in game.tier_of(t).map(|tr| tr.extras.as_slice()).unwrap_or(&[]) {
                     // (A Paragon's at its display level: ParagonAssetSwapModel.)
                     let name = game.paragon_display(t, &ex.name).unwrap_or_else(|| ex.name.clone());
+                    let extra_dir = crate::mod_assets::extra(&root, &name);
                     let kind = *extra_kind.entry(name.clone()).or_insert_with(|| {
-                        (root.join("models").join("extra").join(&name).join("meta.json").is_file(), crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))
+                        (extra_dir.join("meta.json").is_file(), !name.starts_with("mod:") && crate::packed::exists(&root.join("effects").join(&name).join("effect.json")))
                     });
                     if !extra_models.contains_key(&name) && kind.0 {
-                        extra_models.insert(name.clone(), prefetch.load(&root.join("models").join("extra").join(&name)));
+                        extra_models.insert(name.clone(), prefetch.load(&extra_dir));
                     }
                 }
                 if let Some(s) = &t.sub {
@@ -3824,6 +3879,27 @@ const VINE_END_FRAMES: i32 = 23;
                 m.tilt = Some(((-90f32).to_radians(), 0.0, 1.0));
                 m.draw(&shaders, clip, t, [gw.pos[0], 0.0, gw.pos[1]], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
                 m.tilt = None;
+            }
+            for prop in game.mod_runtime.props.values() {
+                if !prop.visible || prop.scale <= 0.0 {
+                    continue;
+                }
+                if !mod_prop_models.contains_key(&prop.asset) {
+                    mod_prop_models.insert(prop.asset.clone(), prefetch.load(&mod_assets::model(&root, &prop.asset)));
+                }
+                if let Some(Some(m)) = mod_prop_models.get_mut(&prop.asset) {
+                    let clip = (!prop.anim.is_empty()).then(|| m.clip_named(&prop.anim).or_else(|| m.clip_containing(&prop.anim))).flatten().unwrap_or_else(|| m.idle_clip());
+                    let t = game.sim_elapsed as f32 / FPS;
+                    sprite_batch.flush();
+                    m.tilt = Some((0.0, 0.0, prop.scale));
+                    m.draw(&shaders, clip, t, [prop.pos[0], prop.pos[1], prop.pos[2] - prop.pos[1] * tilt], std::f32::consts::FRAC_PI_2 - prop.rot.to_radians(), outline_scale, false, None);
+                    m.tilt = None;
+                }
+            }
+            if game.mod_runtime.pick_request.is_some() && in_map && mouse_world[0] < 1e8 {
+                let (x, z) = (mouse_world[0], mouse_world[1]);
+                render3d::ground_band(x, z, 8.0, 8.0, Color::new(0.4, 0.85, 1.0, 0.25), Color::new(0.75, 0.45, 1.0, 0.65));
+                render3d::ground_band(x, z, 10.0, 2.0, Color::new(0.75, 0.45, 1.0, 0.75), Color::new(1.0, 1.0, 1.0, 0.0));
             }
             for h in &game.hooks {
                 let Some(t) = game.towers.iter().position(|o| o.id == h.owner) else { continue };
@@ -5205,7 +5281,17 @@ const VINE_END_FRAMES: i32 = 23;
                 let msg = h.menus.loc.get("InvalidTarget").cloned().unwrap_or_else(|| "Invalid Target".into());
                 h.helper.set(&msg, -1.0);
             }
-            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some(), placing.is_some() && !h.menus.drag_and_drop);
+            let mod_pick_cur = game.mod_runtime.pick_request.as_ref().map(|p| (p.tag.clone(), p.prompt.clone()));
+            if mod_pick_cur != mod_pick_was {
+                mod_pick_was = mod_pick_cur.clone();
+                if let Some((_, prompt)) = mod_pick_cur {
+                    let msg = if prompt.is_empty() { "Select Location".to_owned() } else { prompt };
+                    h.helper.set(&msg, -1.0);
+                } else {
+                    h.helper.set("", -1.0);
+                }
+            }
+            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_request.is_some(), placing.is_some() && !h.menus.drag_and_drop);
             if selected.is_some() || placing.is_some() { selected_removeable = None; }
             h.removeable = selected_removeable.and_then(|i| game.removeable(i)).map(|r| (r.cost, game.cash >= r.cost as f64));
             // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
@@ -5242,7 +5328,27 @@ const VINE_END_FRAMES: i32 = 23;
                     | hud::Action::LeftTarget(_) | hud::Action::BankCollect(_) | hud::Action::BankDeposit));
             }
             if coop_blocked{uitree::block_input(false);actions.clear();}
-            h.draw_coop(&game,coop_config.as_ref(),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),front.coop_away(),front.coop_host_slot(),&mut actions);
+            let coop_preview = (autotest.is_some() && coop_config.is_none() && std::env::var_os("RRBTD6_COOP_PANEL").is_some()).then(|| rrbtd6_coop::MatchStart {
+                room: rrbtd6_coop::Room {
+                    revision: 1,
+                    settings: Default::default(),
+                    players: (0..4).map(|slot| rrbtd6_coop::Player {
+                        slot,
+                        name: format!("Player {}", slot + 1),
+                        ready: true,
+                        connected: true,
+                        profile: Default::default(),
+                        endpoint: Default::default(),
+                        key_hash: Default::default(),
+                    }).collect(),
+                    mods: Vec::new(),
+                },
+                steps_per_frame: 3,
+                seed: 0,
+            });
+            if !h.mode_popup.is_open() {
+                h.draw_coop(&game,coop_config.as_ref().or(coop_preview.as_ref()),front.coop_slot(),coop_runtime.as_ref().map(|r|&r.replica.requests),coop_runtime.as_ref().map_or(0,|r|r.replica.frame),front.coop_away(),front.coop_host_slot(),&mut actions);
+            }
             hud_time += get_time() - t0;
             for a in actions {
                 // The handlers' own UI sounds (ui_sound.rs; the Tower Selection Menu's buttons and
@@ -5257,6 +5363,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},
+                    hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_payload(&event,Some(&owner),serde_json::json!({"tower":tower}));}},
                     hud::Action::ModDismiss=>{game.mod_runtime.popup=None;game.mod_runtime.revision+=1;},
                     // A Named Monkey renamed (saved by the HUD): the co-op room hears of it.
                     hud::Action::MonkeyName(key,name)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}},
@@ -5586,6 +5693,10 @@ const VINE_END_FRAMES: i32 = 23;
                             game.leaks.push((id.to_string(), d.parse().unwrap_or(0.0), game.sim_elapsed));
                         }
                     }
+                    if m == menus::Menu::Defeat {
+                        game.game_over = true;
+                        end_shown = true;
+                    }
                     if let Some(h) = hud.as_mut() {
                         h.menus.open_end(m == menus::Menu::Victory, std::env::var_os("RRBTD6_END_REOPEN").is_some(), game.freeplay);
                         h.menus.end_rewind(std::env::var("RRBTD6_END_T").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
@@ -5594,7 +5705,9 @@ const VINE_END_FRAMES: i32 = 23;
                 if m == menus::Menu::Upgrades {
                     if let Some(h) = hud.as_mut() {
                         let id = &game.tower_defs[autotest_towers[0]].0;
-                        h.menus.open_upgrades(game.shop.iter().position(|s| &s.id == id).unwrap_or(1));
+                        let i = game.shop.iter().position(|s| !s.hero && &s.id == id)
+                            .or_else(|| game.shop.iter().position(|s| !s.hero)).unwrap_or(1);
+                        h.menus.open_upgrades(i);
                         if std::env::var("RRBTD6_PICK").is_ok() {
                             h.menus.pick_first();
                         }
