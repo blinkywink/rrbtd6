@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-07",
+  "updated": "2026-12-08",
   "areas": [
     [
       "Bloons & MOABs",
@@ -49,7 +49,7 @@
       [
         [
           "Dart Monkey",
-          42,
+          67,
           80
         ],
         [
@@ -59,7 +59,7 @@
         ],
         [
           "Bomb Shooter",
-          33,
+          35,
           35
         ],
         [
@@ -79,7 +79,7 @@
         ],
         [
           "Desperado",
-          23,
+          35,
           35
         ],
         [
@@ -89,12 +89,12 @@
         ],
         [
           "Monkey Sub",
-          34,
+          35,
           35
         ],
         [
           "Monkey Buccaneer",
-          35,
+          36,
           36
         ],
         [
@@ -104,22 +104,22 @@
         ],
         [
           "Heli Pilot",
-          22,
-          27
-        ],
-        [
-          "Mortar Monkey",
-          26,
-          27
-        ],
-        [
-          "Dartling Gunner",
           24,
           27
         ],
         [
+          "Mortar Monkey",
+          25,
+          27
+        ],
+        [
+          "Dartling Gunner",
+          27,
+          27
+        ],
+        [
           "Wizard Monkey",
-          36,
+          35,
           36
         ],
         [
@@ -129,7 +129,7 @@
         ],
         [
           "Ninja Monkey",
-          21,
+          31,
           35
         ],
         [
@@ -144,12 +144,12 @@
         ],
         [
           "Mermonkey",
-          29,
+          33,
           35
         ],
         [
           "Banana Farm",
-          26,
+          23,
           26
         ],
         [
@@ -159,17 +159,17 @@
         ],
         [
           "Monkey Village",
-          29,
+          28,
           29
         ],
         [
           "Engineer Monkey",
-          30,
+          34,
           35
         ],
         [
           "Beast Handler",
-          52,
+          51,
           52
         ],
         [
@@ -254,7 +254,7 @@
         ],
         [
           "Geraldo",
-          18,
+          21,
           21
         ],
         [
@@ -264,7 +264,7 @@
         ],
         [
           "Silas",
-          3,
+          2,
           3
         ],
         [
@@ -279,27 +279,27 @@
       [
         [
           "Map spot checks",
-          31,
+          70,
           82
         ],
         [
           "Towers on many maps",
-          34,
+          76,
           96
         ],
         [
           "Heroes on other maps",
-          13,
+          27,
           37
         ],
         [
           "Tier 5 towers on other maps",
-          11,
+          23,
           25
         ],
         [
           "Logs (water map)",
-          1,
+          3,
           3
         ]
       ]
@@ -309,22 +309,22 @@
       [
         [
           "All knowledge on",
-          23,
+          25,
           25
         ],
         [
           "Upgraded towers",
-          86,
+          88,
           98
         ],
         [
           "Tier 4 towers",
-          63,
+          67,
           74
         ],
         [
           "Tier 5 towers",
-          62,
+          69,
           75
         ],
         [
@@ -334,27 +334,27 @@
         ],
         [
           "Combos",
-          7,
+          12,
           19
         ],
         [
           "Heroes",
-          39,
+          49,
           52
         ],
         [
           "Every map",
-          23,
+          45,
           82
         ],
         [
           "Towers on maps",
-          5,
+          11,
           26
         ],
         [
           "Some knowledge on",
-          77,
+          80,
           92
         ]
       ]
@@ -364,17 +364,17 @@
       [
         [
           "Paragons",
-          11,
+          10,
           12
         ],
         [
           "Tower combos",
-          12,
+          14,
           20
         ],
         [
           "MOAB-class bloons",
-          4,
+          5,
           5
         ]
       ]

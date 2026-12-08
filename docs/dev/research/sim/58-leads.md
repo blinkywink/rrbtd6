@@ -400,3 +400,134 @@ MATCH here: all of mk_t4 / mk_t5 / mk_hero (but the Rosalia), mk_up (but sub_par
 maptowers (but peninsula), and the gluegunner / snipermonkey / dartmonkey / dartlinggunner / bucc / super / etienne / pat
 `_mk` recordings and the Ice / Sky / Desperado / Sub paragon map ones. Order for the research lane: Rosalia (19 + 31 recordings), Trance Totem (5
 + 6), P-DOTEXPIRYTICK on combo5_status_mk (1), the DanD leak family (3 + 2), then 6a/6b and sub paragon.
+
+## 58.1 code diff (2026-12-07): the sim methods research/dumps/update/code-diff-58.0-58.1.txt flags
+58.1 decompiles (live build) in research/dumps/decomp/<Class>/<Method>@<58.1 va>.c, compared with addresses/labels
+normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CALLS lists are label artifacts
+(identical-code-folded stubs named differently per build, e.g. Corvus's delegate ctor now "OnDiscordAuthException").
+- TowerManager.GetFreeUpgrade @0x180e3d4c0: identical to 58.0 @0x180e34520. No change.
+- Pickup.Process @0x180ff8940: same as 57.4 @0x180ccf400 (UpdateInputCursorLocation not inlined again) = 58.0 flow. No change.
+- GyrfalconPattern.IsBloonValid @0x1810fa9e0: same as 57.4 @0x180dc5620 but model offsets +8. No change.
+- CorvusManager.OnBloonDegrade @0x1812dee20: same as 57.4 @0x180f9a050. No change.
+- ChimpsModModel.Mutate @0x181483230: same stores as 58.0 @0x181475160 (blocks reordered); its +0xa0 -> +0xa8 store is
+  BloonscrapperModel.cashMultiplier := 0 (the model gained 2 fields). No change (clone has no ScrapToCash ability yet).
+- VigilanteMutator.Mutate @0x1815bdd30: same as 57.x, model offsets +8. No change.
+- Bloonscrapper.HasRoom @0x18102f7b0 / ScrapperBloonBehavior.PostDegrade @0x181305da0: same as 58.0, offsets only.
+- REAL CHANGE: BloonscrapperModel gained scrapToCashOnRoundEnd (+0x45) / scrapToCashValue (+0x48) and Bloonscrapper got
+  OnRoundComplete @0x18102feb0 (new in 58.1): scrap x value -> cash (x cashMultiplier) at the round's end, scrap 0.
+  58.1 data: all 64 tiers flagged, value 1 on the scrap-mode tiers. PORTED (game.rs round end,
+  RRBTD6_NO_SCRAPROUNDCASH; data.rs Scrapper.round_cash/_value, build_game_data.py). No recording covers it yet
+  (pending/scrapper are one round): wants a 0-3-0 recording that crosses a round end.
+
+## 58.1 re-records alch_032 / alch_205 / alch_502 (2026-12-07): Acid Pool's always-pool count (P-ACIDINDEX)
+
+- Not a 58.x change. 58.1 AcidPoolEmission.OnEmit @0x180f3f8d0, AcidPool.Process @0x180fa8fa0 / Initialise
+  @0x180fa8e80 decompile the same as 57.x (@0x180c364f0 / @0x180c80c40 / @0x180c80b20), model offsets +8 only;
+  Alchemist tier data identical to research/snapshots/57.4 (only flight_boost_mult added).
+- OnEmit's two GetBehavior slots (tools/il2cpp/type_usage.py): 0x185702740 = GetBehavior<AcidPoolEmission>,
+  0x1857025e8 = GetBehavior<AcidPool>. So the potion copies the weapon emission's currentIndex into its own
+  exhaust emission, and the splash's alwaysMakePool = (potion index + 1) % 5 == 0.
+- The clone counted potions and splashes on one tower counter: the same while every potion splashes (57.x), but in
+  alch_205 the rt 102 potion made no splash, so the rt 207 splash (count 4) pooled; game pools splashes 3, 8, 13, ...
+  (potions 4, 9, 14). Fix in game.rs emit_inner (Projectile.acid_index -> Exhaust.acid_index -> emit_acid),
+  RRBTD6_NO_ACIDINDEX = old count. alch 32/35 -> 35/35; the 96 other recordings with an Alchemist (combo, lives,
+  mk_*, long, maptowers, t5_maps, _complex, _place, root alchemist_/combo*/long*/rt_*) identical before/after.
+
+## 58.1 re-records desperado_032 / bucc_upgrades_r30 (2026-12-07): two old clone rules, not 58.x changes
+
+- desperado_032 rt 924 (list order only): LineProjectileEmission.Emit (58.1 @0x180f4db70, same as 57.4 @0x180c42910)
+  orders GetInLine's bloons by the closure <>c__DisplayClass20_0.<Emit>b__0 (@0x180f58af0) =
+  Vector2.Distance(bloon, closure+0x10), and closure+0x10 is param_3 (the emit point), set before emitFromTarget
+  moves the line start onto the Target. The clone sorted from the line start: the 0-3-x rifle line from Ceramic 2
+  met Ceramic 4 (nearer the tower) second instead of first, so the second children were listed 2's first.
+  P-LINESORTFROM (game.rs line emission, RRBTD6_NO_LINESORTFROM).
+- bucc_upgrades_r30 rt 1924 (third Flagship plane a frame late): SubTowerFilter.FilterEmission (58.1 @0x180fbbdf0,
+  unchanged) counts createdProjectiles whose RootObject.isDestroyed is unset. The spawn object was re-held by carrier
+  dart 1544, destroyed on a Lead (destroyProjectileIfImmune) in that frame's CollisionChecker, which is first in the
+  process list (Simulation.Simulate @0x180c0c130), so before the tower acts. The clone's proj_objs_start (for shots
+  that end in their own Process after an older tower) kept it. P-COLLIDEFREE: a shot the collision pass destroys
+  (pierce <= 0, or a blocker) leaves proj_objs_start (RRBTD6_NO_COLLIDEFREE).
+
+## 58.1 re-records engineer_400 / 420_close / 420_last / 420_strong (2026-12-07): map area points in f32 (P-AREAF32)
+
+- Not a 58.x change. First difference: a Sentry Expert SentryCrushing ball (ProjectileBlockerCollisionRebound,
+  58.1 @0x180ffa650, same as 57.4 @0x180cefc20) bouncing off a Monkey Meadow tree blocker 1-2 ulp off in y
+  (engineer_400 rt 191: game -86.49783, clone -86.49785). The bounce code matched; the edge did not.
+- Area points: PolygonArea.<BuildPolygons>b__0 (@0x18183c9d0) = Vector3.ToSimulationSpace(Transform.TransformPoint(p),
+  tilt) in f32: sim.y = (-z) - y / 1.7320509f. export_map.py summed the transforms and y / tan 60 in double, so a
+  raised point (tree blockers, y 100) was up to 1 ulp off once read as f32. The 58.1 recording header
+  (`# area 0 ... 7 -169.8,89.76498`) has the f32 value (double: 89.76497).
+- Fix: tools/assets/export_map.py area_point_f32 (RRBTD6_NO_AREAF32 = old double path; a rotated transform level
+  still rotates in double, then rounds). Every map's area points moved by <= 3e-5;
+  local_extracted/maps/*/map.json patched (points / holes only, the later steps' keys kept) and the embedded
+  Tutorial map in game/game.json and game/mk/*.json.
+- Regression (side tree with the old data vs after, RRBTD6_BASELINE): all pending sets newly match 24 (engineer 4xx
+  x4, dart / dartling / engineer 4xx-5xx _mk, dart_paragon x6, mermonkey_040/050/052/250, logs_dart_400/502,
+  moab_dart_502_r60, late_dart_500_r98), newly differ none; root recordings newly match 37 (dart 3xx-5xx x16,
+  dart_paragon x8, mermonkey x10, boomerang_paragon_r98, mix_dart_boomerang x2; root dart 43 -> 67/80, boomerang
+  100/100), newly differ only 3 recordings that landed mid-run (map_mesa_jones / midnightmansion_obyn /
+  mushroomgrotto_obyn l10_r40: differ on the old data too).
+- Open: hosted data must be republished (`sh tools/publish_data.sh`) and setup's map export re-run (rounds_maps step
+  bump) for installs; export_coop_areas.py still writes co-op areas in double rounded to 4 places.
+
+## hero_maps* / lives 58.1 sweep (2026-12-08): curved track points 1 ulp off (P-SPLINEEVAL, P-PATHF32)
+
+- Biggest shared cause, not a 58.x change: of 192 differing NEW (58.1) hero_maps*/lives recordings, 107 differed
+  only in positions, a bloon 1 ulp off at its first frame on the map (same value in every recording of a map, old
+  57.x recordings of those maps too). Since export_map.py built paths itself (2026-12-01, no recorder dumps), the
+  CurvedLineNodes points were 1 ulp off on ~40% of points: 35500 of 90105 points vs the 87 recorder dumps
+  (research/dumps/recordings/<Map>.map).
+- CubicSpline.EvalSpline 58.1 @0x1812611f0 machine code (Ghidra's C re-associates it) is
+  (t b + u a) x (u t) + (u y0 + y1 t); export_map.spline_fit_eval used ((t b + u a) u) t + u y0 + y1 t.
+  Fixed (RRBTD6_NO_SPLINEEVAL); path node positions now Transform.position in f32 level by level like the areas
+  (world_f32, RRBTD6_NO_PATHF32; quietstreet 589 -> 418, spillway 1180 -> 998 differing points). Ascent 1179 -> 0.
+  All dumps: 35500 -> 4060 differing points.
+- Left: spillway / quietstreet (rotated transform levels: rotation still double), polyphemus / underground /
+  encrypted (one path of two differs wholesale: path name or mirror mismatch with the dump), rake / haunted /
+  floodedvalley (dump is another path), chutes (count). Not verified against recordings.
+- local_extracted/maps/*/map.json: 52 maps patched (paths points / points_z, path, path_length only; the later
+  steps' keys kept); game.json's Tutorial unchanged. Hosted data must be republished (`sh tools/publish_data.sh`)
+  and the rounds_maps step bumped for installs.
+- Regression (RRBTD6_BASELINE, every pending set + 23 root prefixes): 2497 -> 2801 / 3571, newly differ none.
+  hero_maps 12 -> 27/37, hero_maps2 21 -> 42/65, lives 270 -> 347/400, maps 32 -> 68/82, maptowers 75/96,
+  mk_maps 24 -> 43/82, t5_maps 22/25.
+- Still open in the NEW hero_maps*/lives list (from the pre-fix first diffs; re-group after this fix): MOAB leak
+  timing (game 999384 lives / clone not, or the reverse; Silas, Corvus, Psi on many maps), pierce at the first
+  hit (lives_psi_l20 2000 vs 199/1999, lives_silas_l20 60 vs 30, cargo_silas 44 vs 9999998/45, cargo_gwen 40 vs 39),
+  Moab spawn distances (skulltweak 20.849998 vs 20.86, patspond 145.45 vs 145.46: likely spillway-like point ulps).
+
+## hero_maps* / lives 58.1 sweep, part 2 (2026-12-08): map logic missing on 44 maps (area ids)
+
+- Biggest remaining cause among the NEW (58.1) hero_maps*/lives diffs after P-SPLINEEVAL (52 differ): MOAB at rt 30
+  on the wrong path / distance (Workshop, Cargo: MoabOnlySplitter's moab path MoabRamp / PathSpecial is inactive at
+  load and opened by the map logic's "AfterRound 39 / MOAB spawn" Path event; lives/map_workshop_dart_205_r40 rt 30
+  game MOAB on MoabRamp at 30.25, clone on PathStart at 44.81). Not a 58.x change: since export_map.py built
+  map.json itself (2026-12-01) its areas carried no "id", and export_map_mechanics.write_spawner gives areas their
+  ids only when names line up in scene order (they repeat and Map.areas order differs), else it writes
+  `"logic": null`. 54 local maps had no logic (old 57.x recordings of those maps broke the same way).
+- Fix: export_map.py writes each area's Area component path id ("id", as paths have theirs), so write_spawner's
+  id branch builds the logic. Local data: ids added to 44 maps' map.json (export_map.py re-run to scratch, areas
+  identical but for the id), then export_map_mechanics.py on them: logic now on bazaar cargo cornfield coveredgarden
+  darkpath firingrange haunted highfinance mesa quad rake scrapyardderby spapits sunkencolumns workshop (the rest
+  have no events). Hosted data must be republished; the rounds_maps / map_mechanics steps re-run for installs.
+- Regression (RRBTD6_BASELINE, 24 map sets + root map_*): sets 864 -> 880, root map 39 -> 41 (cargo x10,
+  coveredgarden x4, mk/maps/maptowers ones). Newly differs: root + maptowers_probe map_coveredgarden_quincy_l01_r40_az
+  (57.x probe, 300 frames): its "AC" line records Quincy (hero, placed first) on no area at z 0 and the Dart on
+  WindowLowerLeft at z 200 (newer recordings' "# placedarea" show Ezili the same: area -1, z 0 on the window);
+  the clone now has the windows and gives Quincy z 200, so his arrow flies over HedgeTopBlocking (game: gone at
+  rt 221). It matched only because the clone had no windows at all. OPEN: why CreateTowerAt leaves a hero on no
+  area (InputManager.CreateTowerAt @0x180f81ab0, the IsHero branch before Map.GetAreaAtPoint).
+- Also seen: terrain_z skips areas[0] as "the base land", but logic_create_area inserts height-200 windows before
+  the base area (area_insert_index), so the first window is skipped instead. Not changed (no recording yet).
+- Workshop recordings now go to rt 341-417 (MOAB leak / belt timing); remaining NEW groups unchanged: Silas MOAB
+  speed (spiceislands / spillway / streambed / sulfursprings / frozenover, MOAB 0.4 further in the game from
+  rt ~440-590), first-hit pierce (lives_psi_l20, lives_silas_l20, cargo_silas), Moab spawn ulps (skulltweak,
+  patspond), shipcapture / adorastemple rt 30 MOAB distance (AlternateBloonSplitter / multi-path splitter).
+- FIXED 2026-12-08 (same day): map_coveredgarden_quincy_l01_r40_az. Not a hero rule: InputManager.CreateTowerAt (58.1
+  @0x1812c6880) has no hero branch (Map.GetAreaAtPoint @0x18129cc90, first area holding the point, base area included),
+  so areaPlacedOn -1 at z 0 is the recorder's forced CreateTower; old probes have no "# forced" line, so the harness
+  reads the first AC/AZ probe line's "id:z:area" list (P-PROBEFORCED, RRBTD6_NO_PROBEFORCED). terrain_z skips the base
+  area by id, not index (P-BASESKIPID); with it a tower keeps the z Map.DestroyArea gave it (Tower::z_area; CreateArea
+  moves no towers: lives/map_coveredgarden_dart_205_r40 rt 3245, darts from 0 after round 42 remakes the window).
+  Regression vs pre-56850c01: sets 864 -> 881, root map 39 -> 42, newly differ none. tower_on_area still skips
+  areas[0] by index (same pattern; no recording).

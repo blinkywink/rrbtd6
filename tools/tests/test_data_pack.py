@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -65,7 +66,7 @@ class DataPackTests(unittest.TestCase):
                 (ours / rel).parent.mkdir(parents=True, exist_ok=True)
                 (ours / rel).write_text(text)
             manifest = data_pack.art_manifest(ours)
-            self.assertEqual(set(manifest), set(art))
+            self.assertEqual(set(manifest["files"]), set(art))
             # A newer BTD6: the Dart folder renamed with one texture redrawn, the effect's texture
             # moved (and packed), the pop sound moved, the Gone model removed.
             new = {"models/DartV2/tex.png": "dart-tex-redrawn", "models/DartV2/meta.json": "dart-meta",
@@ -85,6 +86,66 @@ class DataPackTests(unittest.TestCase):
             self.assertEqual(report["still_missing_files"], ["models/Gone/tex.png"])
             # Nothing missing: nothing to do.
             self.assertEqual(data_pack.relink(ours, manifest)["missing"], 0)
+
+    def test_relink_finds_a_renamed_picture_redrawn_a_little_by_its_look(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow")
+        with tempfile.TemporaryDirectory() as t:
+            ours, theirs = Path(t, "ours"), Path(t, "theirs")
+            for d in (ours / "sprites", theirs / "sprites"):
+                d.mkdir(parents=True)
+            import random
+            rng = random.Random(7)
+            grad = Image.new("RGB", (64, 32))
+            grad.putdata([(v, v, v) for v in (rng.randrange(256) for _ in range(64 * 32))])
+            grad = grad.resize((8, 4)).resize((64, 32))  # blocky: a clear picture at dHash's scale
+            grad.save(ours / "sprites/Icon.png")
+            other = Image.new("RGB", (64, 32))
+            other.putdata([(v, v, v) for v in (rng.randrange(256) for _ in range(64 * 32))])
+            other = other.resize((8, 4)).resize((64, 32))
+            other.save(ours / "sprites/Other.png")
+            manifest = data_pack.art_manifest(ours)
+            self.assertEqual(set(manifest["look"]), {"sprites/Icon.png", "sprites/Other.png"})
+            # A newer BTD6: Icon renamed and touched up (a few pixels), Other gone, an unrelated picture added.
+            touched = grad.copy()
+            for x in range(5):
+                touched.putpixel((x, 0), (0, 0, 0))
+            touched.save(theirs / "sprites/IconNew.png")
+            Image.new("RGB", (64, 32), (200, 10, 10)).save(theirs / "sprites/Red.png")
+            report = data_pack.relink(theirs, manifest)
+            self.assertEqual(report["by_look"], 1)
+            self.assertTrue((theirs / "sprites/Icon.png").is_file())
+            self.assertFalse((theirs / "sprites/Other.png").exists())
+            self.assertEqual(report["still_missing_files"], ["sprites/Other.png"])
+
+    def test_hosted_pack_was_built_by_these_export_tools(self):
+        """tools/hosted_data.json's pack takes its art list from an install these tools made: after
+        raising a STEP_VERSIONS entry, update the installed RustTD6, then `sh tools/publish_data.sh`."""
+        cfg = json.loads(data_pack.CONFIG.read_text(encoding="utf-8"))
+        self.assertEqual(cfg.get("tools"), data_pack.tools_fingerprint(),
+                         "export tools changed since the hosted pack was built: run sh tools/publish_data.sh")
+
+    def test_plans_follow_our_prefabs_where_the_install_still_has_them(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
+        import hosted_plans
+        ours = {"towers": {"000": {"prefab": "A/Dart.prefab", "bundle": "old.bundle"},
+                           "100": {"prefab": "A/Sharp.prefab", "bundle": "old.bundle"},
+                           "200": {"prefab": "A/Gone.prefab", "bundle": "old.bundle"}},
+                "projectiles": {"g1": {"name": "Dart", "prefab": "A/DartProj.prefab"}}}
+        hosted_plans._cache.update(plans={"DartMonkey": ours},
+                                   index={"A/Dart.prefab": "new.bundle", "A/Sharp.prefab": "new.bundle",
+                                          "A/DartProj.prefab": "p.bundle"})
+        theirs = {"towers": {"000": {"prefab": "A/DartV2.prefab", "bundle": "new.bundle"},
+                             "200": {"prefab": "A/Their200.prefab", "bundle": "new.bundle"}},
+                  "projectiles": {}}
+        out = hosted_plans.prefer("DartMonkey", theirs)
+        self.assertEqual(out["towers"]["000"], {"prefab": "A/Dart.prefab", "bundle": "new.bundle"})
+        self.assertEqual(out["towers"]["100"]["prefab"], "A/Sharp.prefab")
+        self.assertEqual(out["towers"]["200"]["prefab"], "A/Their200.prefab")  # ours is gone from this install
+        self.assertEqual(out["projectiles"]["g1"]["prefab"], "A/DartProj.prefab")
+        self.assertIs(hosted_plans.prefer("Unknown", theirs), theirs)
 
 
 if __name__ == "__main__":

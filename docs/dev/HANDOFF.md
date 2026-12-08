@@ -48,7 +48,11 @@ Message the other session before editing its files.
   download keeps the install's own data; skipped in a git checkout).
   Newer BTD6 builds: the pack's relink_manifest.json (every art file of a 58.1 install: path + content hash) lets
   setup relink art a newer build renamed or moved (identical content first, then a whole renamed folder whose file
-  lists are >= 80% alike, clearly best, each used once); still missing -> local_extracted/relink_report.json.
+  lists are >= 80% alike, clearly best, each used once; then a single PNG by look: dHash <= 6/64 bits, same
+  proportions, unambiguous); still missing -> local_extracted/relink_report.json. Every display plan writer passes
+  its plan through tools/assets/hosted_plans.prefer(): our 58.1 prefab wins wherever the install still has it, so
+  a newer BTD6 exports the art our data names. publish_data.sh refuses an install older than the tools, and
+  test_data_pack fails when STEP_VERSIONS moved on without republishing (hosted_data.json "tools").
   After a data or exporter change: `sh tools/publish_data.sh`, commit tools/hosted_data.json, release.
 - **58.1 ONLY (owner rule 2026-12-07):** target BTD6 58.1 (58.1.12441) and stop there. 58.0 -> 58.1 game data:
   9 tower models cosmetic, BUT Bloonscrapper changed for real (every weapon eject 0,12.65,0.5 -> 0,0,0; ScrapCash ability
@@ -58,6 +62,12 @@ Message the other session before editing its files.
   `bash tools/rec/rerecord_581.sh tools/rec/rerecord_581_queue.txt` (2,006 names, log %TEMP%
 erec581.log; old ones to
   recordings/pending_574/). New recordings start with the recorder's cash grant (10,000,000): normal, the replay matches.
+  58.1 code diff read 2026-12-07 (58-leads.md "58.1 code diff"): the flagged methods are offsets/labels only; the one real
+  change, Bloonscrapper.OnRoundComplete (scrap -> cash at round end), is ported (RRBTD6_NO_SCRAPROUNDCASH), no recording yet.
+  58.1 re-records desperado_032 / bucc_upgrades_r30 fixed 2026-12-07 (P-LINESORTFROM, P-COLLIDEFREE; 58-leads.md end).
+  58.1 engineer_400 / 420_close / 420_last / 420_strong fixed 2026-12-07: map area points now f32 as the game builds them (P-AREAF32, export_map.py; maps + embedded Tutorial patched; +24 pending, +37 root, none lost); hosted data needs republishing (58-leads.md end).
+  58.1 hero_maps*/lives 2026-12-08: curved track points 1 ulp off (CubicSpline.EvalSpline op order from machine code, P-SPLINEEVAL; path nodes f32, P-PATHF32; 52 local maps patched): 2497 -> 2801/3571, none lost; hosted data needs republishing + rounds_maps bump (58-leads.md end).
+  58.1 hero_maps*/lives 2026-12-08 (2): 54 maps had `"logic": null` since 2026-12-01 (areas without ids): export_map.py writes area ids, 44 local maps patched + mechanics re-run (Workshop/Cargo MOAB paths open again): sets 864 -> 880, root map 39 -> 41; az probe fixed after (P-PROBEFORCED, P-BASESKIPID: sets 881, root map 42, none lost); hosted data needs republishing (58-leads.md end).
 - **58.0 port:** setup clean on 58.0 (Mac 430 s). Re-recording of the 363 recordings that use a
   changed tower/hero plus 147 new scenarios is queued/in progress: plan and steps in
   `research/btd6-58-recordings.md`; impact list `BTD6_58_IMPACT.md`.
@@ -212,6 +222,8 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
 - [x] [research] DONE 2026-12-07 (MATCHES; each attack's Vagrant zones process as the attack ends, Zoned<T> decompiled, see current-notes.md): desperado_004_mks5 P-VAGRANTZONE: port the plan in current-notes.md (Vagrant zone_in from a pre-fire bloon snapshot, game.rs ~24676 / ~28688, RRBTD6_NO_VAGRANTZONE); verify mk_sub + desperado sets with RRBTD6_BASELINE.
 
 ## Now (top = next)
+- [ ] [ui] Community challenges + chunked browser (2026-12-08): the mini PC indexer publishes mods/ and challenges/ per-sort chunks (96 records each: id, name, map, created, plays, upvotes; meta.json) on rusttd6-mods' community branch, 5,000 per sort, refreshed every run (~50 min). Game side to build: a Challenges tab that loads chunks as the player pages, play-by-code (rules live from data.ninjakiwi.com/btd6/challenges/challenge/<code>), and the Mods tab moved to chunks. The old single community.json (2.7 MB, read by the current game, client limit 4 MiB) can pass 4 MiB as mods grow (3 sorts x 5,000): move the game to chunks before then. Branch also carries a stale remote/community.json (2.2 MB) to drop. Trending not built (server day weights).
+- [x] [research] DONE 2026-12-07 (P-ACIDINDEX: a splash pools by its potion's AcidPoolEmission index, not a shared count; no 58.x code change; 58-leads.md): 58.1 re-records: alch_032 / alch_205 / alch_502 newly DIFF (all bottom path 2 = Acid Pool; the clone pops one layer more: alch_205 rt 219 Pink vs Yellow, alch_032 rt 2150 Black vs 2 Pinks; their 57.x recordings matched) -> decompile 58.1 Acid Pool (AcidPool / its projectile + DamageModel) vs ours. beast_032: 3 position frames only (proj at rt 2256 off ~0.8).
 
 Unattended runs (claude -p, API credits): take the first unchecked chunk of the Unattended queue above instead.
 

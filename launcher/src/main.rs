@@ -908,7 +908,7 @@ fn btd6_version_gate(game: &Path) -> Result<()> {
         std::cmp::Ordering::Less => Err(format!("BTD6 is out of date: this PC has version {installed}, RustTD6 needs {supported} or newer. Update BTD6 (in Steam, or the store you got it from), then run RustTD6 setup again.").into()),
         std::cmp::Ordering::Greater if !unattended() => {
             ui::ask("Your BTD6 is newer than RustTD6",
-                &format!("You have BTD6 {installed}; RustTD6 is currently built for BTD6 {supported}. Everything works as it does in BTD6 {supported}: the towers, rounds and rules are RustTD6's own copy of {supported}, with the art from your game.\n\nWhat BTD6 {installed} added or changed (new towers, balance changes) won't be in RustTD6 until a RustTD6 update adds it. RustTD6 updates itself when that's released.\n\nCo-op works with anyone on the same RustTD6 version, whatever BTD6 version they have."),
+                &format!("You have BTD6 {installed}; RustTD6 is currently built for BTD6 {supported}. Everything works as it does in BTD6 {supported}: the towers, rounds and rules are RustTD6's own copy of {supported}, with the art from your game.\n\nWhat BTD6 {installed} added or changed (new towers, balance changes) won't be in RustTD6 until a RustTD6 update adds it. RustTD6 updates itself when that's released."),
                 &["Continue"]);
             Ok(())
         }

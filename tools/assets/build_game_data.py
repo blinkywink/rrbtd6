@@ -3603,6 +3603,9 @@ def main():
                                    "max_shred_time": b["f"].get("maxShredTime", 0.0), "shred_rate": b["f"].get("shredRate", 0.0),
                                    "shred_rate_frames": b["f"].get("shredRateFrames", 0), "overfill_decay": b["f"].get("overfillDecayPerFrame", 0.0),
                                    "cash_mult": b["f"].get("cashMultiplier", 1.0), "mutation_id": b["f"].get("MutationId") or "",
+                                   # 58.1: scrap x scrapToCashValue paid at the round's end (OnRoundComplete @0x18102feb0).
+                                   "round_cash": bool(b["f"].get("scrapToCashOnRoundEnd")),
+                                   "round_cash_value": b["f"].get("scrapToCashValue", 0.0),
                                    "eject_wind": (lambda w: w and {"min": w["f"].get("distanceMin", 0.0), "max": w["f"].get("distanceMax", 0.0),
                                                                    "speed_mult": w["f"].get("speedMultiplier", 1.0), "chance": w["f"].get("chance", 0.0),
                                                                    "moabs": bool(w["f"].get("affectMoab")),

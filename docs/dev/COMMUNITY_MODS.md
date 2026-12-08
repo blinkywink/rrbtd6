@@ -279,9 +279,9 @@ in the game client calls it. Offline tests: `python -I tools/assets/test_index_c
 A lingering systemd user timer on an always-on Linux box (the user's mini PC) runs
 `tools/indexer/run.sh` at 03:00 and 15:00 UTC plus up to 2 h random delay (Persistent): flock
 (never two runs), `--check-install`, `--session-status` (no usable session: the NK listing pass is
-skipped), the listing pass (resume, popular first, 8 s apart, at most 2,000 hits), `--details`
+skipped), the per-sort list pass (5,000 per sort, 100 per search, 8 s apart; mods, then challenges: see "Challenges, per-sort lists and chunked files"), `--details`
 only if `DETAILS=1` in its config.env, `--publish`, and, only when the mods or the status changed (run
-timestamps ignored), one orphan commit of `community.json` + `status.json` force-pushed to
+timestamps ignored), one orphan commit of `community.json`, the chunk files and `status.json` force-pushed to
 `community` with a write deploy key for that repo only, as blinkywink. History never grows there.
 
 - Listing URL: `https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/community.json`
@@ -295,6 +295,33 @@ timestamps ignored), one orphan commit of `community.json` + `status.json` force
   `~/rusttd6-indexer/game` (0600), copied by `tools/indexer/deploy.sh <host> --game-only` when
   their SHA-256 changed (after a BTD6 update). Never in a repository.
 - Sign-in, first time and yearly: `ssh -t <user>@<host> ~/rusttd6-indexer/sign-in.sh`.
+
+## Challenges, per-sort lists and chunked files (indexer, 2026-12-08)
+
+Owner rules: store as little as possible (the client reads the rest live from NK by code), and the
+client never downloads a whole index: it loads chunks as the player pages through the browser.
+
+- **Two indexes** in the same run: `mods` (state `data/state.json`) and `challenges` (`--index
+  challenges`, `data/challenges_state.json`); same pacing (one search >= PAGE_GAP, 8 s on the host,
+  100 results per search, never bursts). Challenges: listing only, no daily challenges / odysseys; a
+  challenge's rules come live from `https://data.ninjakiwi.com/btd6/challenges/challenge/<id>`.
+  Challenge hit keys (probe): challengeName, contentType, createdAt (epoch ms), gameVersion(Number), id,
+  isDeleted, isUnlosable, isUnwinable, latestVersionBeaten, map, owner, pageFile,
+  properties{endRound, isExtreme, startRound}, rawAccolades, stats{...}, availabilityScore, curations.
+- **Per-sort lists, rebuilt every run:** for each of Most upvoted (`stats.upvotes`), Most played
+  (`stats.plays`) and Newest (`createdAt`) the first `SORT_LIMIT` = 5,000 results in order (plain offset
+  paging stays under the 10,000 cap, so no date windows). A sort that stops early (error) resumes from its
+  partial list next run (`state['building']`). Records in no list are dropped, so each index holds at
+  most 3 x 5,000 entries (<= 15,000). Not offered: Trending (`ContentBrowserTrendingQuery` needs the
+  server's day weights) and Oldest (the game's browser has none).
+- **Minimal record** (`listing_items`): `id, name, map (challenges), created, plays, upvotes`. The owner
+  is never read.
+- **Chunks on the `community` branch:** `<index>/<sort>/<n>.json` = `{"index","sort","n","items":[...]}`,
+  96 entries per chunk (12 pages of the browser's 8 cards) with the records inline, and
+  `<index>/meta.json` (`sorts: {sort: {count, chunks}}`, `chunk_size`, `total`, `updated`). Written only
+  when their content changed; deterministic. `community.json` (all kept mods, full listing fields, most
+  upvoted first) is still published unchanged in format for the current game.
+- The branch is pushed only when something other than the run timestamps ("updated") changed.
 
 ## Previews and icons in the Community tab (renderer/src/community_mods.rs, mod_icon.rs)
 

@@ -112,7 +112,8 @@ def export_decals(game, root, items, names):
                     print("decal prefab not found:", names.get(guid, guid), flush=True)
     plans = root / "display_plans"
     plans.mkdir(parents=True, exist_ok=True)
-    (plans / "TrophyDecals.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    (plans / "TrophyDecals.json").write_text(json.dumps(prefer("TrophyDecals", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "decals,", len(todo), "to export", flush=True)
@@ -203,7 +204,8 @@ def export_projectile_skins(game, root, items, names):
         WORK["particles"].update(todo_fx)
     plans = root / "display_plans"
     plans.mkdir(parents=True, exist_ok=True)
-    (plans / "TrophyProjectiles.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    (plans / "TrophyProjectiles.json").write_text(json.dumps(prefer("TrophyProjectiles", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "projectile skin displays,", len(todo), "to export", flush=True)
@@ -291,7 +293,8 @@ def export_power_skins(game, root, items, names):
                     display(ref["guidRef"])
     plans = root / "display_plans"
     plans.mkdir(parents=True, exist_ok=True)
-    (plans / "TrophyPowers.json").write_text(json.dumps({"projectiles": plan}, indent=1, sort_keys=True), encoding="utf-8")
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    (plans / "TrophyPowers.json").write_text(json.dumps(prefer("TrophyPowers", {"projectiles": plan}), indent=1, sort_keys=True), encoding="utf-8")
     wanted = sorted({p["name"] for p in plan.values()})
     todo = [n for n in wanted if not (root / "models/projectiles" / n).is_dir()]
     print(len(wanted), "power skin displays,", len(todo), "to export", flush=True)

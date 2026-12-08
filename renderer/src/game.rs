@@ -2394,6 +2394,9 @@ pub struct Tower {
     /// Position.z set apart from the terrain where it stands (a tower the recorder forced in with
     /// TowerManager.CreateTower at z 0).
     pub z_fixed: Option<f32>,
+    /// Position.z Map.DestroyArea gave it (the area under it then, else 0); Map.CreateArea leaves
+    /// towers alone (P-BASESKIPID).
+    pub z_area: Option<f32>,
     pub id: u64,
     /// RandomPosition per attack (by model name).
     pub randpos: Vec<(String, RandPosState)>,
@@ -3585,6 +3588,9 @@ pub struct Projectile {
     pub brew_to: Option<(u64, Box<crate::data::Brew>)>,
     /// AcidPool.alwaysMakePool.
     pub always_pool: bool,
+    /// Its own AcidPoolEmission's currentIndex (its exhaust emission's), copied from the
+    /// emission that made it (P-ACIDINDEX).
+    pub acid_index: Option<u32>,
     /// Its FollowPath is mirrored (thrown by the other hand: FlipFollowPath).
     pub mirror: bool,
     pub hit: HitSet,
@@ -5075,6 +5081,9 @@ pub struct Game {
     emit_by: Option<(u64, u64)>,
     /// While spawn_exhausted makes a Blast Chain projectile's children (P-BLASTINHERIT).
     emit_blast: bool,
+    /// The exhausted shot's AcidPoolEmission.currentIndex, passed to its exhaust emission
+    /// (P-ACIDINDEX; see `emit_inner`).
+    emit_acid: Option<u32>,
     /// The damage being dealt pays no pop cash (MorphBloon's).
     no_pop_cash: bool,
     /// DistributeToChildrenSet on the bloon this hit is on: its own layer passes overkill on.
@@ -7866,7 +7875,13 @@ macro_rules! collide_pass {
             // CollisionChecker.Process (VERIFIED-DISASM @0xf31590): CollideMap, then
             // RootObject.Destroy: no Expire, so no expire projectiles (recording sub_005: an
             // Airburst dart into a log makes no splits, and no ids go to them).
-            $s.projectiles.remove($p);
+            // (Destroyed by the CollisionChecker, before any tower acts: P-COLLIDEFREE below.)
+            let gone = $s.projectiles.remove($p);
+            if !$s.proj_objs_start.is_empty() && !env_flag!("RRBTD6_NO_COLLIDEFREE") {
+                if let Some(o) = $s.proj_obj.get(&gone.uid).copied() {
+                    $s.proj_objs_start.remove(&o);
+                }
+            }
             continue;
         }
         // HYPOTHESIS P-ACIDPOOL: a splash that expires without hitting anything becomes a pool
@@ -7928,6 +7943,7 @@ macro_rules! collide_pass {
                 let at = if pr.pierce <= 0.0 { pr.prev } else { pr.pos };
                 ex.src = pr.uid;
                 ex.src_born = pr.born;
+                ex.acid_index = pr.acid_index;
                 // (The Target's collision-circle offset: the tower's pick (aim, aim_off) when that
                 // is the Target passed on, else the shot's own (inst_off); recording dand_l20_r80
                 // rt 1479, a bolt on the ZOMG's front circle its parent was thrown at.)
@@ -7953,6 +7969,20 @@ macro_rules! collide_pass {
         // from rt 231 refreshes at 234.)
         if (pr.pierce <= 0.0 && !pr.spec.keep_spent) || (pr.frames_left <= 0.0 && !later) {
             let pr = $s.projectiles.remove($p);
+            // VERIFIED-DECOMP P-COLLIDEFREE: the CollisionChecker is first in the process list
+            // (Simulation.Simulate @0x180c0c130, ProcessRootObject in list order), so a shot it
+            // destroys (out of pierce in Projectile.CollideBloon, destroyProjectileIfImmune on a
+            // Lead, or a blocker above) has RootObject.isDestroyed set before any tower acts, which
+            // SubTowerFilter.FilterEmission (58.1 @0x180fbbdf0) reads for createdProjectiles. Only a
+            // shot whose lifespan ends in its own Process still holds its object at an older
+            // tower's turn (proj_objs_start). Recording bucc_upgrades_r30 (58.1) rt 1924: carrier
+            // darts 11586 / 11595 on a Lead free the second Flagship plane's spawn object, the third
+            // plane comes that frame, not the next. RRBTD6_NO_COLLIDEFREE.
+            if pr.pierce <= 0.0 && !$s.proj_objs_start.is_empty() && !env_flag!("RRBTD6_NO_COLLIDEFREE") {
+                if let Some(o) = $s.proj_obj.get(&pr.uid).copied() {
+                    $s.proj_objs_start.remove(&o);
+                }
+            }
             let (mut ex, sub) = $s.retire_projectile(&pr);
             for _ in 0..ex.len() {
                 $s.retire_born.push(pr.born);
@@ -8514,6 +8544,7 @@ impl Game {
             hit_lowest: 0,
             emit_by: None,
             emit_blast: false,
+            emit_acid: None,
             no_pop_cash: false,
             dist_set: false,
             next_uid: 0,
@@ -11005,6 +11036,9 @@ impl Game {
         if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_fixed) {
             return z;
         }
+        if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_area) {
+            return z;
+        }
         self.terrain_z(p)
     }
 
@@ -11012,8 +11046,18 @@ impl Game {
         // Unplaceable areas count (recording map_coveredgarden_dart_205_r40: the probe's RT line puts
         // a tower inside WindowLowerLeft, type 3, at z 200; skipping them is QueryPlacementPosition's
         // (@0x180f83240) preview, not the tower's). The clone's base land is areas[0]; the game's
-        // BaseArea (height 0) is last.
-        for a in self.areas.iter().skip(1) {
+        // BaseArea (height 0) is last. Map.GetAreaAtPoint (VERIFIED-DECOMP 58.1 @0x18129cc90) takes the
+        // first area of Map.areas holding the point; the clone's base is the id-0 area, which a
+        // created area of any height can come before (logic_create_area inserts by height: Covered
+        // Garden's windows at 200 go in front of it), so skip it by id, not by index (P-BASESKIPID,
+        // RRBTD6_NO_BASESKIPID: the old first-area skip).
+        // (The first id-0 area: maps exported without area ids have id 0 on every area.)
+        let by_index = env_flag!("RRBTD6_NO_BASESKIPID");
+        let base = if by_index { 0 } else { self.areas.iter().position(|a| a.id == 0).unwrap_or(0) };
+        for (i, a) in self.areas.iter().enumerate() {
+            if i == base {
+                continue;
+            }
             if a.kind == 5 {
                 continue;
             }
@@ -11814,6 +11858,7 @@ impl Game {
             aim_rots: Vec::new(),
             ent_rots: Vec::new(),
             z_fixed: None,
+            z_area: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             temp: Vec::new(),
@@ -15779,6 +15824,7 @@ impl Game {
             aim_rots: Vec::new(),
             ent_rots: Vec::new(),
             z_fixed: None,
+            z_area: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             temp: Vec::new(),
@@ -28183,6 +28229,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 let to_target = { let (dx, dy) = (target[0] - from[0], target[1] - from[1]); (dx * dx + dy * dy).sqrt() };
                                 let len = emission.line_from_target.unwrap_or(if emission.line_target_end { to_target } else { 400.0 });
                                 let line_start = if emission.line_from_target.is_some() { target } else { from };
+                                // VERIFIED-DECOMP P-LINESORTFROM (58.1 Emit @0x180f4db70, OrderBy key
+                                // <>c__DisplayClass20_0.<Emit>b__0 @0x180f58af0): GetInLine's bloons are ordered
+                                // by Vector2.Distance to the closure's point, which Emit sets to the emit point
+                                // (param_3) before emitFromTarget moves the line's start onto the Target.
+                                // Recording desperado_032 (58.1) rt 924: the rifle's line from Ceramic 2 meets
+                                // Ceramic 4 (nearer the tower) first; their children are listed 4's first.
+                                // RRBTD6_NO_LINESORTFROM: sort from the line's start.
+                                let sort_from = if env_flag!("RRBTD6_NO_LINESORTFROM") { line_start } else { from };
                                 let mut found: Vec<(f32, u64)> = Vec::new();
                                 if r > 0.0 && r <= len {
                                     // Only bloons near the line can be found: grid_hit needs the bloon within
@@ -28243,7 +28297,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                 || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                 && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                             {
-                                                found.push(((b.pos[0] - line_start[0]).dhypot(b.pos[1] - line_start[1]), b.id));
+                                                found.push(((b.pos[0] - sort_from[0]).dhypot(b.pos[1] - sort_from[1]), b.id));
                                                 taken[k] = true;
                                             }
                                         }
@@ -28266,7 +28320,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                                     || spawn_seen && grid_hit(c, r, b.pos, b.pos, d.radius))
                                                     && circles_hit(c, r, b.pos, self.mrot(b), &d.circles)
                                                 {
-                                                    all.push(((b.pos[0] - line_start[0]).dhypot(b.pos[1] - line_start[1]), b.id));
+                                                    all.push(((b.pos[0] - sort_from[0]).dhypot(b.pos[1] - sort_from[1]), b.id));
                                                 }
                                             }
                                             t = r + r + t;
@@ -33104,6 +33158,7 @@ impl Game {
                 }
                 ex.src = pr.uid;
                 ex.src_born = pr.born;
+                ex.acid_index = pr.acid_index;
                 ex.target_off = pr.inst_off;
                 // (An arrived shot's spot is its ArriveAtTarget Target; see `arrive_target`.)
                 if pr.arrive_at.is_some() {
@@ -33229,7 +33284,9 @@ impl Game {
                     continue;
                 }
             }
+            self.emit_acid = ex.acid_index;
             self.emit(pos, dir, &ex.emission, &ex.projectile, None, tiers, owner); // P-EXHAUST
+            self.emit_acid = None;
             self.emit_by = None;
             self.emit_target = None;
             self.emit_aim = None;
@@ -34128,23 +34185,38 @@ impl Game {
     }
 
     fn emit_inner(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
-        // AcidPoolEmission.OnEmit (VERIFIED-DISASM @0x180c364f0): each emit counts on (its
-        // currentIndex; INFERRED one per tower), the shots get AcidPool.alwaysMakePool when
-        // (index + 1) % alwaysPoolOnCount == 0 (recording alch_502 rt 2317: a splash that hit five
-        // bloons still pools).
+        // AcidPoolEmission.OnEmit (VERIFIED-DECOMP @0x180c364f0; 58.1 @0x180f3f8d0 the same but
+        // for the model offsets): for each shot made, the shot's own AcidPoolEmission (the one its
+        // exhaust emission carries: Entity.GetBehavior<AcidPoolEmission>, slot 0x185702740 per
+        // tools/il2cpp/type_usage.py) gets this one's currentIndex; its AcidPool (GetBehavior
+        // <AcidPool>, slot 0x1857025e8) gets alwaysMakePool = (currentIndex + 1) %
+        // alwaysPoolOnCount == 0; then currentIndex += 1. So a splash pools by its potion's index
+        // (the weapon's count of potions; INFERRED one weapon per tower), not by a count of
+        // splashes. VERIFIED-RECORDING P-ACIDINDEX alch_205 (58.1): splashes 3, 8, 13, ... always
+        // pool (potions 4, 9, 14; the rt 102 potion made no splash), not the rt 207 one. Before,
+        // potions and splashes shared one count, which agrees while every potion splashes (57.x
+        // recordings; alch_502 rt 2317: a splash that hit five bloons still pools).
+        // RRBTD6_NO_ACIDINDEX: that shared count.
         if em.pool_every > 0 {
             let start = self.projectiles.len();
             if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 { self.emit_native(from,dir,em,spec,crit,tiers,owner); } else { self.emit_modded(from,dir,em,spec,crit,tiers,owner); }
-            let always = match self.towers.iter_mut().find(|t| t.id == owner) {
-                Some(tw) => {
+            let old = env_flag!("RRBTD6_NO_ACIDINDEX");
+            let made = (self.projectiles.len() - start) as u32;
+            let index = match (self.emit_acid.filter(|_| !old), self.towers.iter_mut().find(|t| t.id == owner)) {
+                (Some(i), _) => Some(i),
+                (None, Some(tw)) => {
                     let i = tw.acid_splashes;
-                    tw.acid_splashes += 1;
-                    (i + 1) % em.pool_every == 0
+                    tw.acid_splashes += if old { 1 } else { made };
+                    Some(i)
                 }
-                None => false,
+                (None, None) => None,
             };
-            for pr in &mut self.projectiles[start..] {
-                pr.always_pool = always;
+            if let Some(i) = index {
+                for (k, pr) in self.projectiles[start..].iter_mut().enumerate() {
+                    let i = if old { i } else { i + k as u32 };
+                    pr.always_pool = (i + 1) % em.pool_every == 0;
+                    pr.acid_index = Some(i);
+                }
             }
             return;
         }
@@ -34563,6 +34635,7 @@ impl Game {
                 tracer_hits: 0,
                 brew_to: None,
                 always_pool: false,
+                acid_index: None,
                 mirror: self.towers.iter().find(|t| t.id == owner).is_some_and(|t| t.flip),
                 hit: HitSet::default(),
                 clear_hits_next: false,
@@ -36199,6 +36272,29 @@ impl Game {
                     self.cash_pops.push((self.towers[t].pos, v));
                 }
             }
+            // Bloonscrapper.OnRoundComplete (new in 58.1, VERIFIED-DECOMP @0x18102feb0): with
+            // model.scrapToCashOnRoundEnd, cash = scrapToCashValue x scrap (nothing when 0), scrap
+            // := 0, cash x cashMultiplier (ChimpsModModel zeroes it, 58.1 @0x181483230 +0xa8), then
+            // AddSharedCash(cash - depositedScrap) + AddSharedCash(depositedScrap) (deposits are not
+            // modelled: 0), tower.cashEarned += the first, a "$n" text effect. 58.1 data: every
+            // scrapper has the flag, value 1 on the scrap-mode (0-3-x+) tiers, else 0. No recording
+            // ends a round with scrap yet (pending/scrapper are one round). RRBTD6_NO_SCRAPROUNDCASH.
+            if !env_flag!("RRBTD6_NO_SCRAPROUNDCASH") {
+                for t in 0..self.towers.len() {
+                    let Some(m) = self.scrapper_model(t).filter(|m| m.round_cash) else { continue };
+                    let tid = self.towers[t].id;
+                    let Some(st) = self.scrappers.get_mut(&tid) else { continue };
+                    let v = m.round_cash_value * st.scrap;
+                    if v == 0.0 {
+                        continue;
+                    }
+                    st.scrap -= st.scrap;
+                    let v = (v * if self.chimps() { 0.0 } else { m.cash_mult }) as f64;
+                    self.earn(v);
+                    self.towers[t].cash_earned += v;
+                    self.cash_pops.push((self.towers[t].pos, v));
+                }
+            }
             for t in 0..self.towers.len() {
                 if self.tier(t).is_some_and(|tr| tr.round_speed.is_some()) {
                     self.towers[t].rounds_passed += 1;
@@ -37211,6 +37307,14 @@ mod tests {
         // it with TowerManager.CreateTower at (x, y, 0): Position.z 0, no area (probe
         // map_coveredgarden_quincy_l01_r40_az: AC lines, Quincy at z 0, areaPlacedOn -1).
         let mut forced: Vec<usize> = Vec::new();
+        // Older probes (`# forced` not yet written): the first area-probe line with towers, "AC|AZ frame
+        // ... | id:z:areaPlacedOn ..." (SimRecorder AreaProbe.Towers: the tower factory's list, the
+        // start towers in placement order). InputManager.CreateTowerAt (VERIFIED-DECOMP 58.1
+        // @0x1812c6880) always passes Map.GetAreaAtPoint's area (the base area included), so
+        // areaPlacedOn -1 at z 0 is the recorder's forced TowerManager.CreateTower. Recording
+        // map_coveredgarden_quincy_l01_r40_az: "602:0:4294967295 635:200:29", Quincy forced, his
+        // arrow stopped by HedgeTopBlocking at rt 221. P-PROBEFORCED, RRBTD6_NO_PROBEFORCED.
+        let mut probe_forced: Option<Vec<usize>> = None;
         // SimRecorder's `# refused k`: the game refused start tower k (forcePlace off): not made.
         let mut refused: Vec<usize> = Vec::new();
         let mut flips: Vec<usize> = Vec::new();
@@ -37301,6 +37405,20 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"xpscale") => map_difficulty = f.iter().position(|x| *x == "map").and_then(|i| f.get(i + 1)?.parse().ok()),
                 Some("#") if f.get(1) == Some(&"camo") => camos.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"forced") => forced.push(f[2].parse().unwrap()),
+                Some("AC") | Some("AZ") if probe_forced.is_none() && f.iter().position(|x| *x == "|").is_some_and(|i| i + 1 < f.len()) => {
+                    let i = f.iter().position(|x| *x == "|").unwrap();
+                    probe_forced = Some(
+                        f[i + 1..]
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| {
+                                let v: Vec<&str> = e.split(':').collect();
+                                v.len() == 3 && v[1].parse::<f32>().ok() == Some(0.0) && v[2] == "4294967295"
+                            })
+                            .map(|(k, _)| k)
+                            .collect(),
+                    );
+                }
                 Some("#") if f.get(1) == Some(&"refused") => refused.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"flip") => flips.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"upgrade") => upgrades.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap())),
@@ -37441,7 +37559,7 @@ mod tests {
                 g.towers[t].invested = 0.0;
             }
             let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
-            if forced.contains(&ti) {
+            if forced.contains(&ti) || (forced.is_empty() && !env_flag!("RRBTD6_NO_PROBEFORCED") && probe_forced.as_ref().is_some_and(|v| v.contains(&ti))) {
                 g.towers[t].z_fixed = Some(0.0);
                 // (TowerManager.CreateTower with areaPlacedOn invalid: on no area, so no area buffs;
                 // recording map_features_suspect/map_ancientportal_herozones_r40, the forced Quincy in

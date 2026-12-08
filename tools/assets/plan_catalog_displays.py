@@ -62,7 +62,8 @@ def main():
             continue
         prefab = cand[0]
         out[gd] = {"name": os.path.splitext(os.path.basename(prefab))[0], "prefab": prefab, "mapping": "catalog"}
-    json.dump({"towers": {}, "projectiles": out}, open(OUT, "w"), indent=1)
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    json.dump(prefer(os.path.splitext(os.path.basename(OUT))[0], {"towers": {}, "projectiles": out}), open(OUT, "w"), indent=1)
     print(len(out), "displays planned from the catalog;", len(missing), "without a prefab:")
     for m in missing:
         print("  ", *m)

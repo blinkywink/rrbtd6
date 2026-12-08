@@ -117,9 +117,36 @@ def content_hash(path):
     return hashlib.blake2b(data, digest_size=12).hexdigest()
 
 
+def look(path):
+    """A PNG's look (dHash: 64 bits of 9x8 grayscale brightness steps) and size, or None: alike for a
+    redrawn, recoloured-a-little or re-encoded copy, unlike for another picture."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+            g = im.convert("L").resize((9, 8), Image.LANCZOS)
+            px = list(g.tobytes())
+    except Exception:
+        return None
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = bits << 1 | (px[y * 9 + x] > px[y * 9 + x + 1])
+    return [f"{bits:016x}", w, h]
+
+
 def art_manifest(root):
-    """{path (without .zst): content hash} for every art file of a real install."""
-    return {(rel[:-4] if rel.endswith(".zst") else rel): content_hash(root / rel) for rel in art_files(root)}
+    """Every art file of a real install: {"files": {path (without .zst): content hash}, "look": {PNG
+    path: look()}}."""
+    files, looks = {}, {}
+    for rel in art_files(root):
+        base = rel[:-4] if rel.endswith(".zst") else rel
+        files[base] = content_hash(root / rel)
+        if rel.endswith(".png"):
+            lk = look(root / rel)
+            if lk:
+                looks[base] = lk
+    return {"files": files, "look": looks}
 
 
 def link(src, dest):
@@ -140,9 +167,11 @@ def group(rel):
 def relink(root, manifest):
     """Art our data names but this install lacks (a newer BTD6 renamed or moved it): linked from the
     install's art the pack doesn't name, first by identical content (a renamed or moved file), then a
-    whole asset folder by its files (a renamed folder whose art changed a little: at least 80% of the
+    whole asset folder by its files, then a single picture by its look (a renamed folder whose art changed a little: at least 80% of the
     same files over both folders' lists, clearly the best candidate, each used once). What is still missing is listed in RELINK_REPORT."""
     root = Path(root)
+    looks = manifest.get("look", {}) if "files" in manifest else {}
+    manifest = manifest["files"] if "files" in manifest else manifest
     base = lambda rel: rel[:-4] if rel.endswith(".zst") else rel
     missing = [b for b in manifest if not (root / b).exists() and not (root / (b + ".zst")).exists()]
     report = {"expected": len(manifest), "missing": len(missing), "by_content": 0, "by_folder": 0}
@@ -196,12 +225,35 @@ def relink(root, manifest):
                         still.append(f"{g}/{inner}")
             else:
                 still += [f"{g}/{inner}" for inner in inners]
+        # Single pictures renamed and redrawn a little: by look (at most 6 of 64 bits apart, the same
+        # proportions, clearly closer than any other, each picture used once).
+        report["by_look"] = 0
+        wanted = [b for b in still if b in looks]
+        if wanted:
+            pics = {}
+            for rel in orphans:
+                if rel.endswith(".png"):
+                    lk = look(root / rel)
+                    if lk:
+                        pics[rel] = lk
+            used_pics = set()
+            for b in wanted:
+                h0, w0, ht0 = looks[b]
+                h0 = int(h0, 16)
+                scored = sorted((bin(h0 ^ int(lk[0], 16)).count("1"), rel) for rel, lk in pics.items()
+                                if rel not in used_pics and abs(lk[1] / lk[2] - w0 / ht0) <= 0.02 * (w0 / ht0))
+                if scored and scored[0][0] <= 6 and (len(scored) == 1 or scored[1][0] - scored[0][0] >= 4):
+                    used_pics.add(scored[0][1])
+                    link(root / scored[0][1], root / b)
+                    still.remove(b)
+                    report["by_look"] += 1
         report["still_missing"] = len(still)
         report["still_missing_files"] = sorted(still)[:500]
     (root / RELINK_REPORT).write_text(json.dumps(report, indent=1), encoding="utf-8")
     if missing:
         print(f"relink: {report['missing']} art files missing; {report['by_content']} found by content, "
-              f"{report['by_folder']} by folder, {report.get('still_missing', 0)} still missing ({RELINK_REPORT})")
+              f"{report['by_folder']} by folder, {report.get('by_look', 0)} by look, {report.get('still_missing', 0)} "
+              f"still missing ({RELINK_REPORT})")
     return report
 
 
@@ -243,28 +295,74 @@ def apply(pack, root):
     return n
 
 
+def tools_fingerprint():
+    """The export tools' output versions (extract_all.py STEP_VERSIONS, hosted_data aside): a pack's
+    art list is only right for the tools that built the install it was made from. tools/hosted_data.json
+    records it; test_data_pack fails when the tools moved on without `sh tools/publish_data.sh`."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import extract_all
+    steps = {k: v for k, v in sorted(extract_all.STEP_VERSIONS.items()) if k != "hosted_data"}
+    return hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def install_current(like):
+    """The steps an install finished at versions other than these tools' (hosted_data aside): its art
+    list would not be what these tools make. Empty = current."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import extract_all
+    done = json.loads((Path(like) / ".extract_state.json").read_text(encoding="utf-8")).get("done", {})
+    # (dedupe only shares identical files on disk, and pack_storage running after it always clears its
+    # mark: never a sign of other art.)
+    return sorted(k for k, v in extract_all.STEP_VERSIONS.items() if k not in ("hosted_data", "dedupe") and done.get(k) != v)
+
+
+def ensure_pack(root):
+    """The pack named in tools/hosted_data.json, kept as <root>/.hosted_data.tar.zst (downloaded once,
+    verified); None when none is configured, in a dev checkout, or the download fails."""
+    root = Path(root)
+    if not CONFIG.is_file() or ((CONFIG.parent.parent / ".git").exists() and not os.environ.get("RRBTD6_HOSTED_IN_DEV")):
+        return None
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    pack = root / ".hosted_data.tar.zst"
+    if pack.is_file() and hashlib.sha256(pack.read_bytes()).hexdigest() == cfg["sha256"]:
+        return pack
+    url = f"https://github.com/{REPO}/releases/download/{cfg['tag']}/{cfg['name']}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "RustTD6-setup"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            body = r.read()
+    except Exception as e:
+        print(f"hosted data: download failed ({e}); keeping this install's own extracted data"); return None
+    if hashlib.sha256(body).hexdigest() != cfg["sha256"]:
+        print("hosted data: checksum mismatch; keeping this install's own extracted data"); return None
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = pack.with_name(pack.name + ".part")
+    tmp.write_bytes(body)
+    os.replace(tmp, pack)
+    return pack
+
+
+def members(pack, prefix):
+    """{name: bytes} of the pack's files under prefix (e.g. "display_plans/")."""
+    import zstandard
+    out = {}
+    with open(pack, "rb") as raw, zstandard.ZstdDecompressor().stream_reader(raw) as z,             tarfile.open(fileobj=z, mode="r|") as tar:
+        for m in tar:
+            if m.isfile() and m.name.startswith(prefix):
+                out[m.name] = tar.extractfile(m).read()
+    return out
+
+
 def fetch(root):
-    """Setup's last step: the pack named in tools/hosted_data.json (downloaded once, kept as
-    .hosted_data.tar.zst, verified) applied again on every run, since earlier steps that re-ran
+    """Setup's last step: the pack applied again on every run, since earlier steps that re-ran
     rewrote their files. Any failure keeps the player's own extraction (logged, not fatal)."""
     root = Path(root)
     if not CONFIG.is_file():
         print("hosted data: none configured"); return
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-    pack = root / ".hosted_data.tar.zst"
-    if not (pack.is_file() and hashlib.sha256(pack.read_bytes()).hexdigest() == cfg["sha256"]):
-        url = f"https://github.com/{REPO}/releases/download/{cfg['tag']}/{cfg['name']}"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "RustTD6-setup"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                body = r.read()
-        except Exception as e:
-            print(f"hosted data: download failed ({e}); keeping this install's own extracted data"); return
-        if hashlib.sha256(body).hexdigest() != cfg["sha256"]:
-            print("hosted data: checksum mismatch; keeping this install's own extracted data"); return
-        tmp = pack.with_name(pack.name + ".part")
-        tmp.write_bytes(body)
-        os.replace(tmp, pack)
+    pack = ensure_pack(root)
+    if pack is None:
+        return
     n = apply(pack, root)
     (root / STATE).write_text(json.dumps({"sha256": cfg["sha256"], "btd6": cfg.get("btd6"), "files": n}), encoding="utf-8")
     print(f"hosted data: {n} files from {cfg['name']} (BTD6 {cfg.get('btd6')})")
@@ -276,6 +374,13 @@ if __name__ == "__main__":
         build(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     elif cmd == "apply":
         print(apply(sys.argv[2], sys.argv[3]), "files")
+    elif cmd == "check-install":
+        stale = install_current(sys.argv[2])
+        if stale:
+            sys.exit("the installed RustTD6 isn't up to date with these tools (steps " + ", ".join(stale)
+                     + "): update it (open RustTD6 or run its setup), then publish again")
+    elif cmd == "tools":
+        print(tools_fingerprint())
     elif cmd == "fetch":
         fetch(sys.argv[2])
     else:

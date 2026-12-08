@@ -12,7 +12,7 @@ code again until the NK session runs out (a year after sign-in). Design: docs/de
 | `tools/assets/index_community_mods.py`, `tools/il2cpp/{codegen,metadata_v39,literal}.py` | the indexer (stdlib only) |
 | `venv/` | `python3 -m venv --without-pip` (no packages needed) |
 | `game/GameAssembly.dll`, `game/BloonsTD6_Data/il2cpp_data/Metadata/global-metadata.dat` | the user's own BTD6 files (0600), read for the client parameter; never in a repo |
-| `data/` | `state.json`, `details.json`, `packages/` (resume points and CDN copies) |
+| `data/` | `state.json`, `challenges_state.json`, `details.json`, `packages/` (resume points and CDN copies) |
 | `catalogue/` | shallow clone of blinkywink/rusttd6-mods (used only as a git object store for the push) |
 | `deploy_key` | ed25519 deploy key with write access to blinkywink/rusttd6-mods only |
 | `logs/run-*.log` | one log per run, newest 60 kept; also in `journalctl --user -u rusttd6-indexer` |
@@ -34,9 +34,9 @@ code again until the NK session runs out (a year after sign-in). Design: docs/de
 ## A run (`run.sh`)
 
 flock (a second start exits at once) -> `--check-install` -> `--session-status` (no usable session:
-skip NK, notice) -> listing pass (resume, popular first, 8 s between searches, at most 2,000 hits)
--> optional `--details` (DETAILS=1) -> `--publish` -> when the mods or the
-status differ from the branch (run timestamps ignored), one orphan commit with `community.json` and
+skip NK, notice) -> list pass (the first 5,000 of each sort: most upvoted, most played, newest; 100 per search, 8 s between searches; records in no list are dropped)
+-> the same for the challenges index (`--index challenges`, `data/challenges_state.json`) -> optional `--details` (DETAILS=1) -> `--publish` -> when the mods or the
+status differ from the branch (run timestamps ignored), one orphan commit with `community.json`, the chunk files (`mods/<sort>/<n>.json`, `challenges/<sort>/<n>.json`, `<index>/meta.json`: 96 entries per chunk) and
 `status.json`, force-pushed to `community` as blinkywink. History never accumulates on that branch.
 
 Client URL: `https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/community.json`

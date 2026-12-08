@@ -104,8 +104,15 @@ def spline_fit_eval(x, y, times):
         j = last
         t = f(f(tv - x[j]) / f(x[j + 1] - x[j]))
         u = f(f(1) - t)
-        v = f(f(f(f(f(t * b[j]) + f(u * a[j])) * u) * t) + f(u * y[j]))
-        out.append(f(v + f(y[j + 1] * t)))
+        if os.environ.get("RRBTD6_NO_SPLINEEVAL"):
+            v = f(f(f(f(f(t * b[j]) + f(u * a[j])) * u) * t) + f(u * y[j]))
+            out.append(f(v + f(y[j + 1] * t)))
+        else:
+            # VERIFIED-DECOMP P-SPLINEEVAL: CubicSpline.EvalSpline 58.1 @0x1812611f0, from the
+            # machine code (Ghidra's C re-associates it): (t b + u a) x (u t) + (u y0 + y1 t).
+            # Ascent Path1: 327 of 780 points 1 ulp off the recorder dump with the old order, 0 now.
+            # RRBTD6_NO_SPLINEEVAL: the old order.
+            out.append(f(f(f(f(t * b[j]) + f(u * a[j])) * f(u * t)) + f(f(u * y[j]) + f(y[j + 1] * t))))
     return out
 
 
@@ -248,6 +255,42 @@ def main():
             tr_id = tr["m_Father"]["m_PathID"]
         return p
 
+    def world_f32(tr_id, local=(0.0, 0.0, 0.0)):
+        """Transform.TransformPoint(local) (local (0,0,0): Transform.position) in f32, per level
+        from the point up: p x scale, rotated, + localPosition (exact for identity rotations /
+        unit scales; a rotated level keeps the double rotation, rounded to f32). See
+        area_point_f32 (P-AREAF32) and node_world (P-PATHF32)."""
+        import numpy as np
+        f = np.float32
+        p = [f(local[0]), f(local[1]), f(local[2])]
+        while tr_id:
+            tr = tt(tr_id)
+            s, q, lp = tr["m_LocalScale"], tr["m_LocalRotation"], tr["m_LocalPosition"]
+            p = [p[0] * f(s["x"]), p[1] * f(s["y"]), p[2] * f(s["z"])]
+            if not (q["x"] == 0 and q["y"] == 0 and q["z"] == 0 and abs(q["w"]) == 1):
+                p = [f(c) for c in qrot(q, tuple(float(c) for c in p))]
+            p = [p[0] + f(lp["x"]), p[1] + f(lp["y"]), p[2] + f(lp["z"])]
+            tr_id = tr["m_Father"]["m_PathID"]
+        return p
+
+    def area_point_f32(tr_id, local):
+        """VERIFIED-DECOMP PolygonArea.<BuildPolygons>b__0 @0x18183c9d0 (58.1): an area point is
+        Vector3.ToSimulationSpace(Transform.TransformPoint(p), tilt) in f32 (@0x180f670b0:
+        sim.y = (-z) - y / tan, tan = (float)Math.Tan(Deg2Rad x 60) = 1.7320509f), returned
+        here as (x, -sim.y). Transform.TransformPoint, per level from the point up: p x scale,
+        rotated, + localPosition, in f32 (exact for the identity rotations / unit scales of the
+        maps' areas; a rotated level keeps the double rotation, rounded to f32). Recording
+        pending/engineer/engineer_400 (58.1): a Sentry Expert spiky ball off TreeSectionTopLeft
+        at rt 191 bounced 1 ulp off with the old double sums (the header's
+        TreeSectionBottomLeft 89.76498 is the f32 value; double gave 89.76497).
+        RRBTD6_NO_AREAF32 restores the double computation."""
+        import numpy as np
+        f = np.float32
+        p = world_f32(tr_id, local)
+        tan = f(math.tan(float(f(0.017453292519943295) * f(60.0))))
+        sim_y = f(-p[2]) - p[1] / tan
+        return (float(p[0]), float(-sim_y))
+
     # The node-list MonoBehaviours, by their MonoScript's path id (the same in every map bundle).
     BEZIER, POLY, CURVED = 3379854572401624756, -7984048801271634057, 4273315148634419817
 
@@ -299,7 +342,12 @@ def main():
             if node_kind(g)[0] is not None:
                 out.extend(node_world(g))
             else:
-                out.append((np.array(world(k), dtype=f), point_settings(g)))
+                # P-PATHF32: a node's Transform.position in f32, level by level, as for the map
+                # areas (P-AREAF32); the double sum rounded once was 1 ulp off on 327 of Ascent
+                # Path1's 780 points (research/dumps/recordings/Ascent.map recorder dump).
+                # RRBTD6_NO_PATHF32: the old double sum.
+                wp = world(k) if os.environ.get("RRBTD6_NO_PATHF32") else world_f32(k)
+                out.append((np.array(wp, dtype=f), point_settings(g)))
         if kind == BEZIER:
             # (BezierLineNodes.GetPointInfo: its PolyLineNodes points as start, (t1, t2, end)*; a
             # curve's floats lerped from its start's to its end's by k / (n - 1); its flags: the ends'
@@ -404,15 +452,18 @@ def main():
             # none of the others" (holes; Area.ToModel copies polygons[1..] into the holes array).
             rings = []
             for poly in t["polygons"]:
-                pts = [world(go_tr, (q["x"], q["y"], q["z"])) for q in poly["points"]]
-                # Vector3.ToSimulationSpace(tilt 60): sim.y = -z - y/tan(60). In our Unity-ground
-                # (x, z) frame that is z' = z + y/tan(60), so raised areas (tree blockers sit at
-                # y=100) land where the game puts them.
-                tilt = 1.0 / math.tan(math.radians(60.0))
-                # Area.ToModel: height = transform.position.y. Blocker circles are authored in
-                # sim space (x, sim.y) and used untransformed (GatherMapAreasAndBlockers), so
-                # here z' = -sim.y.
-                rings.append([(p[0], p[2] + p[1] * tilt) for p in pts])
+                if os.environ.get("RRBTD6_NO_AREAF32"):
+                    pts = [world(go_tr, (q["x"], q["y"], q["z"])) for q in poly["points"]]
+                    # Vector3.ToSimulationSpace(tilt 60): sim.y = -z - y/tan(60). In our Unity-ground
+                    # (x, z) frame that is z' = z + y/tan(60), so raised areas (tree blockers sit at
+                    # y=100) land where the game puts them.
+                    tilt = 1.0 / math.tan(math.radians(60.0))
+                    # Area.ToModel: height = transform.position.y. Blocker circles are authored in
+                    # sim space (x, sim.y) and used untransformed (GatherMapAreasAndBlockers), so
+                    # here z' = -sim.y.
+                    rings.append([(p[0], p[2] + p[1] * tilt) for p in pts])
+                else:
+                    rings.append([area_point_f32(go_tr, (q["x"], q["y"], q["z"])) for q in poly["points"]])
             if rings:
                 # Map.areas order (the simulation's list, what ProjectileBlockerCollisionRebound walks):
                 # the scene hierarchy's in reverse, depth first by sibling index (recording
@@ -431,7 +482,11 @@ def main():
                             key.append(tr.get("m_RootOrder", 0))
                         tr_id = fa
                     return list(reversed(key))
-                areas.append({"type": t["type"], "isBlocker": bool(t["isBlocker"]), "_order": hier_key(go_tr),
+                # "id": the Area component's path id, as paths carry theirs: export_map_mechanics.py
+                # gives areas their ids from it (names repeat and the scene order differs), and
+                # without ids it writes no "logic" (Workshop's / Cargo's MOAB path never opened:
+                # 58.1 lives/map_workshop_dart_205_r40 rt 30, MOAB on PathStart instead of MoabRamp).
+                areas.append({"type": t["type"], "isBlocker": bool(t["isBlocker"]), "_order": hier_key(go_tr), "id": o.path_id,
                               "name": tt(t["m_GameObject"]["m_PathID"])["m_Name"],
                               "height": world(go_tr)[1],
                               "renderHeightOffset": t.get("renderHeightOffset", 0.0),

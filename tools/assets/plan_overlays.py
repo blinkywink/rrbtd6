@@ -55,7 +55,8 @@ def main():
                          "overlay types in game.json): game.json or the catalogs are incomplete")
     out = L / "display_plans/Overlays.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"towers": {}, "projectiles": plan}, indent=1), encoding="utf-8")
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    out.write_text(json.dumps(prefer("Overlays", {"towers": {}, "projectiles": plan}), indent=1), encoding="utf-8")
     print(len(classes), "overlay classes,", len(overlays), "overlay types,", len(plan), "overlay prefabs planned", flush=True)
 
 

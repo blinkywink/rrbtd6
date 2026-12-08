@@ -110,7 +110,8 @@ def main():
         raise SystemExit(f"none of the Powers' {len(wanted)} projectile displays resolved to a prefab "
                          "(catalog_prefabs.json / all_container_paths.json incomplete?)")
     (ROOT / "display_plans").mkdir(parents=True, exist_ok=True)
-    (ROOT / "display_plans/Powers.json").write_text(json.dumps({"towers": {}, "projectiles": plan}, indent=1), encoding="utf-8")
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    (ROOT / "display_plans/Powers.json").write_text(json.dumps(prefer("Powers", {"towers": {}, "projectiles": plan}), indent=1), encoding="utf-8")
     towers = [p for p in powers.values() if p["tower"]]
     print(len(powers), "powers;", len(towers), "place a tower,", sum(not t["tower"]["exported"] for t in towers),
           "of those without a model;", OUT.stat().st_size >> 10, "KB;", len(plan), "projectile displays planned", flush=True)

@@ -2288,6 +2288,9 @@ pub struct Exhaust {
     /// (Runtime: that projectile's place in the process list, Projectile.born.)
     #[serde(skip)]
     pub src_born: u64,
+    /// (Runtime: that projectile's AcidPoolEmission.currentIndex, for its splash: P-ACIDINDEX.)
+    #[serde(skip)]
+    pub acid_index: Option<u32>,
     /// (Runtime: the bloon its ArriveAtTarget was flying at, when it went at the Target.)
     #[serde(skip)]
     pub arrive_target: Option<u64>,
@@ -4129,6 +4132,12 @@ pub struct Scrapper {
     pub shred_rate_frames: i32,
     pub overfill_decay: f32,
     pub cash_mult: f32,
+    /// 58.1's scrapToCashOnRoundEnd / scrapToCashValue (Bloonscrapper.OnRoundComplete
+    /// @0x18102feb0: the scrap x value is paid out at the round's end).
+    #[serde(default)]
+    pub round_cash: bool,
+    #[serde(default)]
+    pub round_cash_value: f32,
     #[serde(default)]
     pub mutation_id: String,
     pub eject_wind: Option<Wind>,

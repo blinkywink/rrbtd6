@@ -1261,6 +1261,16 @@ impl Game {
                         self.area_of.remove(&tid);
                     }
                 }
+                // Its Position.z is the new area's height (0 on none) from now on: a window made again
+                // under it later doesn't raise it (Map.CreateArea moves no towers; recording
+                // lives/map_coveredgarden_dart_205_r40: z 200 -> 0 at round 41's CycleAreas, its darts
+                // still from 0 after round 42 makes WindowLowerLeft again). P-BASESKIPID.
+                if !env_flag!("RRBTD6_NO_BASESKIPID") {
+                    let z = self.terrain_z(pos);
+                    if let Some(tw) = self.towers.iter_mut().find(|tw| tw.id == tid) {
+                        tw.z_area = Some(z);
+                    }
+                }
             }
             // Map.DestroyArea (VERIFIED-DECOMP @0x180f55750): every tower placed on the area is checked with
             // Map.CanPlace where it stands; one that can't stay is sold (TowerManager.SellTower), the others

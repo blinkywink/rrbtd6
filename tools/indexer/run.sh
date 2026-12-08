@@ -3,10 +3,12 @@
 # Started by rusttd6-indexer.timer (every 12 h); never two at once (flock). Steps:
 #   1. --check-install (no network): the client parameters are still readable from game/.
 #   2. --session-status (no network): a usable session, else skip NK and leave a notice.
-#   3. index (resume, popular first, one search every 8 s, at most 2,000 hits).
+#   3. index mods: rebuild the first 5,000 of each sort (most upvoted, most played, newest), 100 per
+#      search, one search every 8 s; then the same for the challenges index (own state file).
 #   4. optional (DETAILS=1 in config.env): --details for new / changed mods (NK's public CDN).
-#   5. --publish, then force-push community.json + status.json as ONE orphan commit to the
-#      catalogue's `community` branch, only when the mods (not just the timestamps) or the status changed.
+#   5. --publish (community.json, mods/ and challenges/ chunk files, status.json), then force-push them as
+#      ONE orphan commit to the catalogue's `community` branch, only when something but the run
+#      timestamps changed.
 # A problem never stops later steps that don't need it; it is written to NOTICE.txt and status.json.
 set -uo pipefail
 
@@ -30,6 +32,7 @@ ls -1t "$D"/logs/run-*.log 2>/dev/null | tail -n +61 | xargs -r rm -f --
 
 PY="$D/venv/bin/python"
 IX=("$PY" -I "$D/tools/assets/index_community_mods.py" --game "$D/game" --state "$D/data/state.json")
+IXC=("$PY" -I "$D/tools/assets/index_community_mods.py" --game "$D/game" --index challenges --state "$D/data/challenges_state.json")
 BRANCH=community
 CAT="$D/catalogue"
 NOTICES=()
@@ -59,6 +62,8 @@ DAYS=$(printf '%s' "$STATUS_LINE" | grep -o 'about [0-9]* days' | grep -o '[0-9]
 if [ "$INSTALL_OK" = 1 ] && [ "$SESSION" != none ]; then
     say "Indexing (search pages, 8 s apart)."
     "${IX[@]}" --gap 8 </dev/null || notice "The listing pass stopped early (see the run log); the next run resumes."
+    say "Indexing challenges (search pages, 8 s apart)."
+    "${IXC[@]}" --gap 8 </dev/null || notice "The challenges pass stopped early (see the run log); the next run resumes."
 else
     say "Listing pass skipped."
 fi
@@ -68,11 +73,14 @@ if [ "$DETAILS" = 1 ] && [ -s "$D/data/state.json" ]; then
     "${IX[@]}" --details </dev/null || notice "The details pass stopped early (see the run log); the next run resumes."
 fi
 
-rm -f "$D/out/community.json"
+rm -rf "$D/out/community.json" "$D/out/mods" "$D/out/challenges"
 if [ -s "$D/data/state.json" ] && "${IX[@]}" --publish "$D/out"; then
     :
 else
     notice "Nothing to publish (no indexed state yet, or --publish failed)."
+fi
+if [ -s "$D/data/challenges_state.json" ]; then
+    "${IXC[@]}" --publish "$D/out" || notice "The challenges listing could not be written (see the run log)."
 fi
 
 # status.json: what the catalogue's community branch says about the indexer (no account data).
@@ -93,39 +101,43 @@ else
     rm -f "$D/NOTICE.txt"
 fi
 
-# Publish: compare with what the branch has now (ignoring the run timestamps).
+# Publish: everything in out/ (community.json, mods/, challenges/, status.json) as one orphan commit,
+# only when it differs from the branch ignoring the run timestamps ("updated").
 if [ -s "$D/out/community.json" ] && [ -d "$CAT/.git" ]; then
     export GIT_SSH_COMMAND="ssh -i $D/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes"
     export GIT_AUTHOR_NAME=blinkywink GIT_AUTHOR_EMAIL=blinkywink@users.noreply.github.com
     export GIT_COMMITTER_NAME=blinkywink GIT_COMMITTER_EMAIL=blinkywink@users.noreply.github.com
-    rm -rf "$D/out/remote" && mkdir -p "$D/out/remote"
+    rm -rf "$D/remote" && mkdir -p "$D/remote"
     if git -C "$CAT" fetch -q --depth 1 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
-        git -C "$CAT" show "origin/$BRANCH:community.json" > "$D/out/remote/community.json" 2>/dev/null || true
-        git -C "$CAT" show "origin/$BRANCH:status.json" > "$D/out/remote/status.json" 2>/dev/null || true
+        git -C "$CAT" archive "origin/$BRANCH" | tar -x -C "$D/remote" 2>/dev/null || true
     fi
     # FORCE_PUSH=1 pushes even when nothing changed.
-    if [ "${FORCE_PUSH:-0}" != 1 ] && "$PY" -I - "$D/out" <<'EOF'
-import json, sys
+    if [ "${FORCE_PUSH:-0}" != 1 ] && "$PY" -I - "$D/out" "$D/remote" <<'EOF'
+import re, sys
 from pathlib import Path
-out = Path(sys.argv[1])
-def load(p):
-    try:
-        return json.loads(p.read_text('utf8'))
-    except Exception:
-        return None
-def strip(c):
-    return {k: v for k, v in c.items() if k not in ('updated', 'details_updated')} if isinstance(c, dict) else c
-same = strip(load(out / 'community.json')) == strip(load(out / 'remote' / 'community.json')) \
-    and load(out / 'status.json') == load(out / 'remote' / 'status.json')
-sys.exit(0 if same else 1)
+def tree(root):
+    root = Path(root)
+    return {f.relative_to(root).as_posix(): re.sub(r'"(updated|details_updated)": [^,\n]*', '"updated": 0', f.read_text('utf8'))
+            for f in sorted(root.rglob('*')) if f.is_file()}
+a, b = tree(sys.argv[1]), tree(sys.argv[2])
+sys.exit(0 if a == b else 1)
 EOF
     then
-        say "community.json and status.json unchanged; nothing pushed."
+        say "Nothing but run timestamps changed; nothing pushed."
     else
-        BLOB_C=$(git -C "$CAT" hash-object -w "$D/out/community.json")
-        BLOB_S=$(git -C "$CAT" hash-object -w "$D/out/status.json")
-        TREE=$(printf '100644 blob %s\tcommunity.json\n100644 blob %s\tstatus.json\n' "$BLOB_C" "$BLOB_S" | git -C "$CAT" mktree)
-        SUMMARY=$("$PY" -I -c 'import json,sys; c=json.load(open(sys.argv[1],encoding="utf8")); print(c.get("indexed"), "of", c.get("total"), "BTD6 mods")' "$D/out/community.json")
+        export GIT_INDEX_FILE="$D/out.index"; rm -f "$GIT_INDEX_FILE"
+        (cd "$D/out" && find . -type f | sed 's|^\./||' | sort) | while read -r rel; do
+            blob=$(git -C "$CAT" hash-object -w "$D/out/$rel") && git -C "$CAT" update-index --add --cacheinfo "100644,$blob,$rel"
+        done
+        TREE=$(git -C "$CAT" write-tree)
+        rm -f "$GIT_INDEX_FILE"; unset GIT_INDEX_FILE
+        SUMMARY=$("$PY" -I -c 'import json,sys
+def n(p):
+    try:
+        return json.load(open(p,encoding="utf8"))["sorts"]["upvotes"]["count"]
+    except Exception:
+        return None
+print(n(sys.argv[1]), "mods,", n(sys.argv[2]), "challenges (first sort)")' "$D/out/mods/meta.json" "$D/out/challenges/meta.json")
         COMMIT=$(git -C "$CAT" commit-tree "$TREE" -m "Community: $SUMMARY (indexer $(date -u +%FT%TZ))")
         if git -C "$CAT" push -q -f origin "$COMMIT:refs/heads/$BRANCH"; then
             say "Pushed $BRANCH: $SUMMARY."

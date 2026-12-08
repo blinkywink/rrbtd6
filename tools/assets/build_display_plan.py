@@ -406,6 +406,8 @@ for tower in TOWERS:
             if cand:
                 plan["projectiles"][g] = {"name": os.path.splitext(os.path.basename(cand[0][0]))[0],
                                           "prefab": cand[0][0], "mapping": "game-json-nested"}
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__))); from hosted_plans import prefer  # RustTD6's 58.1 references first (hosted data)
+    plan = prefer(tower, plan)
     json.dump(plan, open(f"local_extracted/display_plans/{tower}.json", "w"), indent=1)
     print(tower, len(plan["towers"]), "tower tiers;", len(plan["projectiles"]), "projectile displays;",
           "missing towers", missing, "unknown projectile guids", sorted(unknown))
