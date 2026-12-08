@@ -248,6 +248,10 @@ Result: 20 of 29 MATCH (mermonkey 000_mk, 022_mk, 200_mk58, 202_mk, 220_mk, 005_
    (HYPOTHESIS, RRBTD6_NO_<NAME> switch); keep it only if mermonkey_004/014/104/004_mk/peninsula all reach MATCH and the
    mermonkey, mk_t4, mk_up sets do not drop. mermonkey_005_mk and map_bloodypuddles_mermonkey_204 (the totem works there)
    match, so the cause is something the water maps differ in, not the totem as such.
+   TRIED 2026-12-07 (58.1 data, reverted): the totem without its parent's range_m (PlacementAreaTypeRangeBuff) changes
+   nothing that matters (mermonkey_004 still: totem 2 vs 5 throws, clone #1 at 598, game 3599). Not the range. The game's
+   totem barely throws all game: look at what stops it (targeting filter / camo / 'canTarget' on water, or the spawn
+   placement), not its range.
 2. **mermonkey_320** (Mermonkey 3-2-0, a 58.0 recording, one tower): bloon@2555 (the clone has 7 bloons in a row at 1381-1401
    where the game has 4 of them about 1 unit behind: a one-frame shift of a bunch, spacing 6.675 in the clone), cash 264 vs 260
    at 2649, then weapon 0 throw #25 game 3435 / clone 3473. The first throws equal until #24. Probably the same water-range /
@@ -320,6 +324,8 @@ bucc_020_mk58, monkeybuccaneer_022/040/050/220 _mk, 040_ab_mk, 040_mks6, rosalia
       (762 = 381 + 381); the 0-4-x hooks pay the one plain worth. Not proven: where it is attached (the hook projectile's
       AddBehaviorToBloon is 58.0 model data this checkout lacks: `local_extracted/game_model/sim_model.bytes` is 2026-10-21,
       `decoded/` is 57.4) and whether CHIMPS strips it (bucc_050_danger_r102, CHIMPS, DDTs 19.05 each, MATCHES with plain pay).
+      PORTED 2026-12-07 (game.rs hooks_step, Hook.give_cash = hooks > 1; 58.1 decoded data has exactly 5 GiveCashOnPopModel
+      "MoabTakeDownCash", cashMultiplier 1, flat 0): monkeybuccaneer_050_ab_mk MATCH, nothing newly differs in bucc mk_ab mk_up.
       PORT PLAN (P-TAKEDOWN58, RRBTD6_NO_TAKEDOWN58): in game.rs `hooks_step` cash (~23326-23335) replace `cash * h.mult + h.add`
       / `plain` by: always pay `cash`; if the takedown has a GiveCashOnPop (new `give_cash` {mult, flat} on `data::Takedown`,
       filled in build_game_data.py ~2506 from the hook projectile's AddBehaviorToBloonModel -> GiveCashOnPopModel once a 58.0

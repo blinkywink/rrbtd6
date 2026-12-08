@@ -537,6 +537,11 @@ impl Audio {
         self.music.as_ref().and_then(|m| self.playlist.get(m.0)).map(|(_, k)| k.as_str())
     }
 
+    /// True when the in-game jukebox playlist controls (skip/loop/shuffle) should be shown.
+    pub fn jukebox_controls(&self) -> bool {
+        self.play_through
+    }
+
     pub fn set_music_volume(&mut self, v: f32) {
         self.music_volume = v;
         if let Some((_, c, _)) = &self.music {

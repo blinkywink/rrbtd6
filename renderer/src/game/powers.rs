@@ -78,7 +78,11 @@ impl Game {
         // where a tower of it may go. HYPOTHESIS P-POWERTOWERPLACE: Power.CheckLocation is the tower's
         // own placement rule (Game::place).
         if let Some(&def) = self.power_tower_defs.get(id) {
-            return self.place(def, at);
+            let placed = self.place(def, at);
+            if placed {
+                self.power_fx(behaviors, at);
+            }
+            return placed;
         }
         if !Self::power_supported(behaviors) {
             return false;
@@ -88,6 +92,7 @@ impl Game {
         if track && !self.track_power_spot(at) {
             return false;
         }
+        self.power_fx(behaviors, at);
         for b in behaviors.as_array().into_iter().flatten() {
             match b["type"].as_str() {
                 Some("DamageAllModel") => self.damage_all(b["amount"].as_f64().unwrap_or(0.0) as f32),
@@ -129,6 +134,24 @@ impl Game {
             }
         }
         true
+    }
+
+    /// CreateEffectOnPowerModel (a Power's game/powers.json behaviour): its effectModel's assetId
+    /// (a particle effect under effects/) plays once the Power is used, at the spot the Power
+    /// went, or where `useCenterPosition` says the screen centre (the camera looks at the world
+    /// origin on every map). Display only: it queues in `place_fx`, which the sim never reads.
+    /// Not modelled: the effect's lifespan / fullscreen scaling (the effect plays its own length).
+    fn power_fx(&mut self, behaviors: &serde_json::Value, at: [f32; 2]) {
+        for b in behaviors.as_array().into_iter().flatten() {
+            if b["type"].as_str() != Some("CreateEffectOnPowerModel") {
+                continue;
+            }
+            let em = &b["effectModel"];
+            let Some(name) = em["assetId"].as_str().filter(|n| !n.is_empty()) else { continue };
+            let centre = em["useCenterPosition"].as_bool().unwrap_or(false);
+            let scale = em["scale"].as_f64().unwrap_or(1.0) as f32;
+            self.place_fx.push((if centre { [0.0, 0.0] } else { at }, name.to_string(), scale));
+        }
     }
 
     /// DamageAll.Activate (@0x180f31f00): Bloon.Damage(amount) on every bloon in the factory

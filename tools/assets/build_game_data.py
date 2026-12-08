@@ -4244,6 +4244,11 @@ def main():
                                     "BottleHotSauceBehaviorModel": "sauce", "PetRabbitBehaviorModel": "rabbit",
                                     "GeraldoChangeTowerBehaviorModel": "cape"}[b["type"]]
                     item["params"] = {k: v for k, v in bf.items() if isinstance(v, (int, float, str, bool)) and k not in ("_name", "runtimeTypeIndex", "isTower")}
+                    # The effects the item shows (particle effect names, exported by extract_all.py):
+                    # buffDisplayPath on the buffed tower, effectAtTowerId once where it is used.
+                    for key, out_key in (("buffDisplayPath", "buff_fx"), ("effectAtTowerId", "effect_fx")):
+                        if prefab_name(bf.get(key)):
+                            item["params"][out_key] = prefab_name(bf.get(key))
                     # BottleHotSauceBehavior.Activate: a fire creature orbiting the tower
                     # (HotSauceCreatureTower, its V2 from level v2At).
                     if b["type"] == "BottleHotSauceBehaviorModel":

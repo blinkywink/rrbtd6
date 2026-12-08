@@ -39,6 +39,8 @@ pub(crate) struct Profile {
     /// Knowledge switched off (the panel's tick, ProfileModel.disabledKnowledge): learned (or, with
     /// All Monkey Knowledge, given) but not played with.
     pub knowledge_off:std::collections::BTreeSet<String>,
+    /// ProfileModel.knowledgeDisabled: Disable All Monkey Knowledge toggle (KnowledgeMainUI).
+    pub knowledge_disabled:bool,
     /// Named Monkeys (docs/dev/NAMED_MONKEYS.md, ProfileModel.namedMonkeyNames): the names given,
     /// by key ("DartMonkey1"); a base tower's key without one is its own name.
     pub monkey_names:std::collections::BTreeMap<String,String>,
@@ -56,7 +58,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;
@@ -118,10 +120,15 @@ pub(crate) fn toggle_knowledge(root:&Path,id:&str)->bool{
     if !shown_knowledge(&get(root)).contains(id){return false;}
     update(root,|p|{if !p.knowledge_off.remove(id){p.knowledge_off.insert(id.to_owned());}}).is_ok()
 }
+/// Enable/Disable All Monkey Knowledge toggle (KnowledgeMainUI -> ProfileModel.knowledgeDisabled).
+pub(crate) fn toggle_all_knowledge(root:&Path)->bool{
+    update(root,|p|p.knowledge_disabled=!p.knowledge_disabled).is_ok()
+}
 /// The knowledge a single-player game plays with: the learned items, or every item with RustTD6
 /// Utility's All Monkey Knowledge.
 pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
     let p=get(root);
+    if p.knowledge_disabled{return Default::default();}
     let all=if crate::modding::utility_on("all_knowledge"){all_knowledge(root)}else{p.knowledge.clone()};
     // (Items switched off at the Knowledge panel's tick aren't played with.)
     all.into_iter().filter(|k|!p.knowledge_off.contains(k)).collect()
@@ -493,6 +500,7 @@ fn preview_of(p:Profile)->Value {
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
         "profile":{"rank":if veteran{p.rank}else{level},"veteranRank":if veteran{level}else{0},"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
             "knowledgePoints":if crate::modding::utility_on("unlimited_knowledge"){999}else{knowledge_points(&p)},
+            "knowledgeDisabled":p.knowledge_disabled,
             // (Switched-off items are disabledKnowledge: learned, shown struck through.)
             "acquiredKnowledge":shown_knowledge(&p).into_iter().filter(|k|!p.knowledge_off.contains(k)).collect::<Vec<_>>(),
             "disabledKnowledge":shown_knowledge(&p).into_iter().filter(|k|p.knowledge_off.contains(k)).collect::<Vec<_>>(),
@@ -545,6 +553,9 @@ fn preview_of(p:Profile)->Value {
         assert_eq!(v["profile"]["powersData"]["MoabMine"]["quantity"],2);
         assert_eq!(v["profile"]["acquiredKnowledge"][0],"MoreCash");
         assert_eq!(v["profile"]["monkeyMoney"],9);
+        assert_eq!(v["profile"]["knowledgeDisabled"],false);
+        let v2=preview_of(Profile{knowledge_disabled:true,..Default::default()});
+        assert_eq!(v2["profile"]["knowledgeDisabled"],true);
     }
     #[test] fn invalid_names_do_not_touch_the_profile(){
         for name in ["", "   ", "bad\nname", "1234567890123456789012345"]{assert!(rename(Path::new("unused-profile-path"),name).is_err());}

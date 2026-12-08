@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "areas": [
     [
       "Bloons & MOABs",
@@ -59,7 +59,7 @@
         ],
         [
           "Bomb Shooter",
-          34,
+          33,
           35
         ],
         [
@@ -79,7 +79,7 @@
         ],
         [
           "Desperado",
-          35,
+          23,
           35
         ],
         [
@@ -314,7 +314,7 @@
         ],
         [
           "Upgraded towers",
-          88,
+          86,
           98
         ],
         [
@@ -329,7 +329,7 @@
         ],
         [
           "Abilities",
-          17,
+          20,
           25
         ],
         [
@@ -354,7 +354,7 @@
         ],
         [
           "Some knowledge on",
-          74,
+          77,
           92
         ]
       ]

@@ -887,7 +887,7 @@ async fn game_main() {
     let mut display_pending = true;
     mark("hud");
     let mut hud = Hud::load(&root, &game).await;
-    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
+    if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); h.menus.match_map = map_key.clone(); }
     let startup_test = std::env::var_os("RRBTD6_STARTUP").is_some();
     // The menu background has no startup screens at all. "Skip Startup Screen" only skips the splash: the loading
     // screen and the title (with Start) still play.
@@ -1849,7 +1849,7 @@ const VINE_END_FRAMES: i32 = 23;
             next_frame().await;
             hud = loading_task(Hud::load(&root, &game),&mut front,&mut hud,&mut audio,adv.fps_cap).await;
             // A new Hud's menus start at full volume: the settings' sliders are one set.
-            if let Some(h) = hud.as_mut() { h.menus.volumes = [front.sliders[0], front.sliders[1], front.sliders[2]]; }
+            if let Some(h) = hud.as_mut() { h.menus.volumes = [front.sliders[0], front.sliders[1], front.sliders[2]]; h.menus.match_map = map_key.clone(); }
             if let Some(config)=&coop_config{'coop_start:{
                 game.freeplay_seed=config.seed;
                 if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&autotest.is_some(){
@@ -2238,6 +2238,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // MusicItem.locKey names the track; else a name made from the clip id.
                 h.menus.track_name = audio.track_loc().and_then(|k| h.menus.loc.get(k).cloned())
                     .unwrap_or_else(|| h.menus.track_display(audio.track()));
+                h.menus.jukebox_controls = audio.jukebox_controls();
                 h.menus.loop_on = audio.loop_track;
                 h.menus.shuffle_on = audio.shuffle;
                 h.menus.private_coop(coop_runtime.is_some());
@@ -4741,6 +4742,24 @@ const VINE_END_FRAMES: i32 = 23;
                     for kind in ["berserk", "acid"] {
                         if t.brews.iter().any(|b| b.brew.kind == kind) {
                             want.push(if kind == "berserk" { "BeserkerBrewBuff" } else { "AcidicMixtureBubbleBuff" }.to_string());
+                        }
+                    }
+                    // Geraldo's items on it (Jar of Pickles, See Invisibility Potion, Sharpening Stone,
+                    // Fertilizer, Hot Sauce): the item's buffDisplayPath effect while the buff lasts.
+                    // INFERRED from the Overclock pattern (JarOfPicklesMutator.Mutate builds an
+                    // EffectModel from buffDisplayPath); params.buff_fx is set by build_game_data.py.
+                    if t.sub.is_none() {
+                        let buff = |i: usize| game.geraldo_items().get(i).and_then(|it| it.params.get("buff_fx")).and_then(|v| v.as_str()).filter(|n| !n.is_empty()).map(str::to_owned);
+                        for &(i, _) in &t.items {
+                            want.extend(buff(i).filter(|n| !want.contains(n)));
+                        }
+                        if game.geraldo().is_some() {
+                            for (i, it) in game.geraldo_items().iter().enumerate().filter(|(_, it)| it.kind == "sauce") {
+                                let has = game.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == t.id && it.towers.iter().any(|(_, sp)| sp.name == s.spec.name)));
+                                if has {
+                                    want.extend(buff(i).filter(|n| !want.contains(n)));
+                                }
+                            }
                         }
                     }
                     if tower_fx.get(&t.id) != Some(&want) {

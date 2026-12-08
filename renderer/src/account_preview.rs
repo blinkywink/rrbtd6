@@ -38,6 +38,20 @@ pub(crate) fn public_profile(data:&serde_json::Value)->serde_json::Value{
         "rankProgress":data["rankProgress"],"medals":data["medals"],"top":data["top"],"namedMonkeys":data["namedMonkeys"],"visibleStats":data["visibleStats"]})
 }
 
+static TOGGLE_MK_RUNTIME: OnceLock<serde_json::Value> = OnceLock::new();
+
+fn toggle_mk_runtime(root: &Path) -> &'static serde_json::Value {
+    TOGGLE_MK_RUNTIME.get_or_init(|| {
+        let data = std::fs::read_to_string(root.join("ui/runtime/KnowledgeMainUI.json")).ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .unwrap_or_default();
+        let animators: Vec<_> = data["animators"].as_array().into_iter().flatten()
+            .filter(|a| a["controller"].as_str() == Some("ToggleMK"))
+            .cloned().collect();
+        serde_json::json!({ "animators": animators })
+    })
+}
+
 pub fn bind(root: &Path, node: &mut Node) {
     let Ok(mut state) = preview_state(root).try_lock() else { return };
     if state.data.is_none(){return;}
@@ -117,7 +131,10 @@ pub fn bind(root: &Path, node: &mut Node) {
         node.set_active("Canvas/PlayerStatsScreen/JewelBar/ContextSwitch",false);
         node.set_active("Canvas/PlayerStatsScreen/JewelBar/ContextSwitchButton",false);
 
-        if initializing{node.set_text(&format!("{STATS}/OverallStats/StatCategoryDropdown/Text"),"Overall Stats");}
+        let loc=if initializing{Some(crate::menus::load_loc(&root.join("text/English.xml")))}else{None};
+        if let Some(loc)=&loc{
+            node.set_text(&format!("{STATS}/OverallStats/StatCategoryDropdown/Text"),loc.get("PlayerStatsOverallStats").map_or("Overall Stats",String::as_str));
+        }
         let medals=format!("{STATS}/Medals/MedalScroll/Viewport/MedalContainer");
         node.set_active(&format!("{medals}/MedalPrefab"),false);
         if initializing {
@@ -157,14 +174,13 @@ pub fn bind(root: &Path, node: &mut Node) {
         if initializing {
             let template=Node::load(&root.join("ui/prefabs/ProfileStat.json"))
                 .or_else(||node.find(&format!("{STATS}/OverallStats/PublicStats/PlayerStats/Stats/PublicStat")).cloned());
-            if let (Some(template),Some(list))=(template,node.find_mut(&content)) {
+            if let (Some(template),Some(list),Some(loc))=(template,node.find_mut(&content),loc.as_ref()) {
                 list.children.clear();
                 // PlayerStatsScreen.PopulateStatList: one row per saved stat, labelled by its
                 // key's localization (Btd6PlayerStatPair.GetLocalizedText); GetSpecificPlayerStatIndex
                 // puts these six first. HYPOTHESIS P-STATORDER: the rest in the localization
                 // file's order (Btd6PlayerStats.savedStats' own order isn't reversed). Stats the
                 // local profile doesn't record show 0, as a fresh save has them.
-                let loc=crate::menus::load_loc(&root.join("text/English.xml"));
                 for (key,stat,section,source) in OVERALL_STATS {
                     let value=if source.is_empty(){0.0}else{data[section][source].as_f64().unwrap_or(0.0)};
                     let mut row=template.clone();row.name=format!("AccountStat_{key}");row.active=true;
@@ -207,7 +223,12 @@ pub fn bind(root: &Path, node: &mut Node) {
     // No trophies to show: every item is owned (DEVIATIONS.md).
     node.set_active(&format!("{TROPHY_BASE}/TrophiesEarned"),false);
     node.set_active("MainMenuCanvas/MainMenu/BottomButtonGroup/Knowledge/KnowledgeAnim/Button/MKindicator",data["profile"]["knowledgeDisabled"]==true);
-    node.set_active("Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/BtnOn",data["profile"]["knowledgeDisabled"]!=true);
+    let mk_toggle = "Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle";
+    if node.find(mk_toggle).is_some() {
+        let enabled = data["profile"]["knowledgeDisabled"] != true;
+        node.set_active(&format!("{mk_toggle}/BtnOn"), enabled);
+        crate::frontend::apply_animation(node, toggle_mk_runtime(root), "ToggleMK", if enabled { "ToggleMKOn" } else { "ToggleMKOff" }, None);
+    }
     if let (Some(owned),Some(total))=(data["heroCollection"]["owned"].as_u64(),data["heroCollection"]["total"].as_u64()) {
         if total>0 {node.set_text("Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount",&format!("{owned}/{total}"));}
     }
@@ -448,6 +469,45 @@ pub(crate) fn is_local()->bool{PREVIEW.get().and_then(|s|s.try_lock().ok()).and_
 pub(crate) fn refresh_local(root:&Path){if is_local(){if let Ok(mut state)=preview_state(root).lock(){state.data=Some(crate::local_profile::preview(root));state.bound.clear();}}}
 
 
+/// ModeSelectUI: binds each mode button's earned medal (including Black CHIMPS Ruby vs Hematite)
+/// and Monkey Money payout preview (LargeAmount on first clear, SmallAmount on replay).
+pub(super) fn bind_mode_button(
+    node:&mut Node,
+    btn:&str,
+    map:&str,
+    tier:u32,
+    difficulty:&str,
+    button_name:&str,
+    mode_name:&str,
+    coop:bool,
+    rewards_title:&str,
+){
+    let variant=mode_name.rsplit(' ').next().unwrap_or(mode_name);
+    if variant=="Sandbox"{return;}
+    let mode_key=match variant {"CHIMPS"=>"Clicks",_=>variant};
+    let state=PREVIEW.get().and_then(|s|s.try_lock().ok());
+    let data=state.as_ref().and_then(|s|s.data.as_ref());
+    let packed=data.map(|d|d["profile"]["mapInfo"]["maps"][map]["difficult"][difficulty][if coop{"coopModes"}else{"modes"}][mode_key].as_u64().unwrap_or(0)).unwrap_or(0);
+    let completed=((packed>>20)&65535)+((packed>>36)&65535)>0;
+    let black=button_name=="Clicks" && packed&8!=0;
+    node.set_active(&format!("{btn}/Medal"),completed);
+    if button_name=="Clicks"{
+        node.set_active(&format!("{btn}/Medal/Image"),completed && !black);
+        node.set_active(&format!("{btn}/Medal/Image2"),completed && black);
+    }
+    let first=!completed;
+    // The same rule as local_profile::money_reward (MapInfoManager: 75 / 125 / 200 by difficulty,
+    // 300 for Impoppable and CHIMPS).
+    let base:u32=match (difficulty,mode_key) {("Hard","Impoppable"|"Clicks")=>300,("Hard",_)=>200,("Medium",_)=>125,_=>75};
+    let amount=(f64::from(base*(tier.min(3)+1))/if first{1.0}else{5.0}).round() as u32;
+    let rewards=format!("{btn}/LockedState/Rewards");
+    node.set_text(&format!("{rewards}/RewardsTitle"),rewards_title);
+    for (group,on) in [("LargeAmount",first),("SmallAmount",!first)]{
+        node.set_active(&format!("{rewards}/RewardLoots/MMRewardsModeSelectScreen/{group}"),on);
+        node.set_text(&format!("{rewards}/RewardLoots/MMRewardsModeSelectScreen/{group}/CashReward"),&amount.to_string());
+    }
+}
+
 /// DifficultySelectMmItems previews the largest available mode payout in each category.
 /// These are visual reference amounts; local progression grants no currency.
 pub(super) fn difficulty_reward(map:&str,tier:u32,difficulty:&str,coop:bool)->(u32,bool){
@@ -492,3 +552,23 @@ const OVERALL_STATS:[(&str,&str,&str,&str);34]=[
     ("transformingTonics","TransformingTonics","",""),("bossesPopped","BossesPopped","stats","bossesPopped"),
     ("damageDoneToBosses","DamageDoneToBosses","stats","damageDoneToBosses"),("monkeysUpgraded","MonkeysUpgraded","",""),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_mk_clips_tint_txt_and_btn() {
+        let root = std::path::Path::new("../local_extracted");
+        if !root.join("ui/prefabs/KnowledgeMainUI.json").exists() { return; }
+        let mut node = Node::load(&root.join("ui/prefabs/KnowledgeMainUI.json")).unwrap();
+        let runtime = toggle_mk_runtime(root);
+        let mk = "Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle";
+        assert!(crate::frontend::apply_animation(&mut node, runtime, "ToggleMK", "ToggleMKOff", None));
+        let off_txt = node.find(&format!("{mk}/TxtOn")).unwrap().txt.as_ref().unwrap().color;
+        assert!(off_txt.r < 0.3 && off_txt.g < 0.2, "off txt color={off_txt:?}");
+        assert!(crate::frontend::apply_animation(&mut node, runtime, "ToggleMK", "ToggleMKOn", None));
+        let on_txt = node.find(&format!("{mk}/TxtOn")).unwrap().txt.as_ref().unwrap().color;
+        assert!((on_txt.r - 1.0).abs() < 0.01 && (on_txt.g - 1.0).abs() < 0.01, "on txt color={on_txt:?}");
+    }
+}

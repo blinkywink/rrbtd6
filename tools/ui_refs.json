@@ -340,7 +340,7 @@
  },
  "paths": {
   "AddAllBtn/Text": [
-   "jukebox.rs:167"
+   "jukebox.rs:168"
   ],
   "AddBtn": [
    "challenge_editor.rs:513"
@@ -349,7 +349,7 @@
    "challenge_editor.rs:218"
   ],
   "AddButton": [
-   "jukebox.rs:234"
+   "jukebox.rs:235"
   ],
   "AllAssets": [
    "mod_browser.rs:678"
@@ -358,17 +358,17 @@
    "frontend.rs:317"
   ],
   "Anim/RoundPanel": [
-   "hud.rs:282"
+   "hud.rs:312"
   ],
   "Anim/RoundPanel/LeastCashUsed": [
-   "hud.rs:642"
+   "hud.rs:683"
   ],
   "Anim/RoundPanel/PauseButton": [
-   "hud.rs:608",
-   "hud.rs:1116"
+   "hud.rs:649",
+   "hud.rs:1175"
   ],
   "Anim/RoundPanel/RoundGroup/Round/Value": [
-   "hud.rs:962"
+   "hud.rs:1003"
   ],
   "Anim/TxtOn": [
    "frontend.rs:317"
@@ -414,14 +414,18 @@
    "mod_ui.rs:60",
    "named_monkeys.rs:180",
    "rejoin_popup.rs:83",
-   "sandbox.rs:287",
+   "sandbox.rs:292",
    "save_warning.rs:29",
    "support_popup.rs:89",
    "temple_popup.rs:69",
    "welcome_popup.rs:523"
   ],
+  "AnimatedObject/Banner/BannerIcon/Icon": [
+   "menus.rs:870",
+   "menus.rs:871"
+  ],
   "AnimatedObject/Banner/Title": [
-   "menus.rs:854",
+   "menus.rs:868",
    "named_monkeys.rs:172"
   ],
   "AnimatedObject/Buttons/CancelButton": [
@@ -431,34 +435,39 @@
    "mode_popup.rs:196"
   ],
   "AnimatedObject/Cancel": [
-   "menus.rs:881",
+   "menus.rs:905",
    "named_monkeys.rs:189",
-   "sandbox.rs:295"
+   "sandbox.rs:300"
   ],
   "AnimatedObject/Cancel/Text": [
+   "menus.rs:877",
    "named_monkeys.rs:175",
-   "sandbox.rs:282"
+   "sandbox.rs:287"
   ],
   "AnimatedObject/Confirm": [
-   "menus.rs:878",
+   "menus.rs:902",
    "named_monkeys.rs:186",
-   "sandbox.rs:290"
+   "sandbox.rs:295"
   ],
   "AnimatedObject/Confirm/Text": [
+   "menus.rs:876",
    "named_monkeys.rs:174",
-   "sandbox.rs:281"
+   "sandbox.rs:286"
+  ],
+  "AnimatedObject/DegreePrediction/ValueTotal": [
+   "menus.rs:901"
   ],
   "AnimatedObject/Description": [
-   "menus.rs:855",
+   "menus.rs:875",
    "named_monkeys.rs:173",
-   "sandbox.rs:280"
+   "sandbox.rs:285"
   ],
   "AnimatedObject/Empty": [
    "account_ui.rs:211"
   ],
   "AnimatedObject/InputField/Text Area/Text": [
    "named_monkeys.rs:176",
-   "sandbox.rs:283"
+   "sandbox.rs:288"
   ],
   "AnimatedObject/Layout": [
    "welcome_popup.rs:341",
@@ -667,10 +676,10 @@
    "account_ui.rs:213"
   ],
   "AnimatedObject/Panel/InvestmentSlider/LeftBtn": [
-   "menus.rs:868"
+   "menus.rs:890"
   ],
   "AnimatedObject/Panel/InvestmentSlider/RightBtn": [
-   "menus.rs:871"
+   "menus.rs:893"
   ],
   "AnimatedObject/PlayButton": [
    "mode_popup.rs:196"
@@ -682,10 +691,10 @@
    "account_ui.rs:199"
   ],
   "AnimatedObject/Title": [
-   "sandbox.rs:279"
+   "sandbox.rs:284"
   ],
   "AnimatedObject/Total/ValueTotal": [
-   "menus.rs:877"
+   "menus.rs:900"
   ],
   "BG": [
    "challenge_editor.rs:516"
@@ -739,7 +748,7 @@
    "mod_editor.rs:193"
   ],
   "BackgroundImage": [
-   "hud.rs:412"
+   "hud.rs:440"
   ],
   "Bg": [
    "welcome_popup.rs:231"
@@ -748,72 +757,75 @@
    "challenge_editor.rs:216"
   ],
   "BgImage": [
-   "menu_pages.rs:1083"
+   "menu_pages.rs:1134"
   ],
   "BgImageIAP": [
-   "menu_pages.rs:1084"
+   "menu_pages.rs:1135"
   ],
   "BgImagePro": [
-   "menu_pages.rs:1085"
+   "menu_pages.rs:1136"
   ],
   "BgSelected": [
-   "frontend.rs:1107",
+   "frontend.rs:1119",
    "mod_editor.rs:817"
   ],
+  "BlackBorder": [
+   "insta_collection.rs:373"
+  ],
   "BoughtFrame": [
-   "menu_pages.rs:678"
+   "menu_pages.rs:723"
   ],
   "BrowserBackdrop": [
    "mod_browser.rs:150",
    "mod_editor.rs:189"
   ],
   "Button": [
-   "hud.rs:361",
+   "hud.rs:389",
    "mod_browser.rs:2292",
    "mod_browser.rs:2296",
    "mod_browser.rs:2306"
   ],
   "Button/Icon": [
-   "hud.rs:363",
-   "hud.rs:365",
-   "powers_menu.rs:92"
-  ],
-  "Button/PowerBg": [
-   "powers_menu.rs:98"
-  ],
-  "Button/ProBg": [
+   "hud.rs:391",
+   "hud.rs:393",
    "powers_menu.rs:96"
   ],
+  "Button/PowerBg": [
+   "powers_menu.rs:102"
+  ],
+  "Button/ProBg": [
+   "powers_menu.rs:100"
+  ],
   "Button/Selected": [
-   "powers_menu.rs:99"
+   "powers_menu.rs:103"
   ],
   "Button/StoreBg": [
-   "powers_menu.rs:97"
+   "powers_menu.rs:101"
   ],
   "Button/Text": [
-   "hud.rs:368",
+   "hud.rs:396",
    "mod_editor.rs:504"
   ],
   "Canvas": [
    "profile_browser.rs:183"
   ],
   "Canvas/AccessibilitySettings/Panel/OkBtn": [
-   "frontend.rs:2300"
+   "frontend.rs:2390"
   ],
   "Canvas/AccessibilitySettings/Panel/Scroll/Scrollbar/Sliding Area/Handle": [
-   "frontend.rs:2295"
+   "frontend.rs:2385"
   ],
   "Canvas/AccessibilitySettings/Panel/Scroll/Viewport": [
    "frontend.rs:226",
-   "frontend.rs:987",
-   "frontend.rs:2292"
+   "frontend.rs:999",
+   "frontend.rs:2382"
   ],
   "Canvas/AccessibilitySettings/Panel/Scroll/Viewport/Content": [
    "frontend.rs:207",
    "frontend.rs:224",
    "frontend.rs:225",
-   "frontend.rs:991",
-   "frontend.rs:2289"
+   "frontend.rs:1003",
+   "frontend.rs:2379"
   ],
   "Canvas/AccessibilitySettings/Panel/Scroll/Viewport/Content/DropdownList": [
    "frontend.rs:227"
@@ -1035,125 +1047,133 @@
    "coop_defeat.rs:48"
   ],
   "Canvas/CoopDefeatPanel/Container/Buttons/ContinueButton/ContinueCost/CostValue": [
-   "coop_defeat.rs:126"
-  ],
-  "Canvas/CoopDefeatPanel/Container/Buttons/HomeButton": [
-   "coop_defeat.rs:163"
-  ],
-  "Canvas/CoopDefeatPanel/Container/Buttons/ReviewMapBtn": [
-   "coop_defeat.rs:166"
-  ],
-  "Canvas/CoopDefeatPanel/Container/LivesCount": [
-   "coop_defeat.rs:124"
-  ],
-  "Canvas/CoopDefeatPanel/Container/LivesLostBloons/BloonGroup": [
    "coop_defeat.rs:128"
   ],
+  "Canvas/CoopDefeatPanel/Container/Buttons/HomeButton": [
+   "coop_defeat.rs:165"
+  ],
+  "Canvas/CoopDefeatPanel/Container/Buttons/ReviewMapBtn": [
+   "coop_defeat.rs:168"
+  ],
+  "Canvas/CoopDefeatPanel/Container/LivesCount": [
+   "coop_defeat.rs:126"
+  ],
+  "Canvas/CoopDefeatPanel/Container/LivesLostBloons/BloonGroup": [
+   "coop_defeat.rs:130"
+  ],
   "Canvas/CoopDefeatPanel/StatsContainer/NextButton/NextButton": [
-   "coop_defeat.rs:159"
+   "coop_defeat.rs:161"
   ],
   "Canvas/CoopDefeatPanel/TitleImage/TitleText": [
-   "coop_defeat.rs:123"
+   "coop_defeat.rs:125"
   ],
   "Canvas/CoopLobbyScreen/BgPanel": [
-   "coop_menu.rs:140",
-   "coop_menu.rs:210"
+   "coop_menu.rs:141",
+   "coop_menu.rs:211"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/BossMatchUI": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/Code": [
-   "coop_menu.rs:88",
-   "coop_menu.rs:127",
-   "coop_menu.rs:273"
+   "coop_menu.rs:89",
+   "coop_menu.rs:128",
+   "coop_menu.rs:274"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/Code/HideCodeToggle": [
-   "frontend.rs:1617"
+   "frontend.rs:1629"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/Code/Insert/CodeInfo": [
-   "coop_menu.rs:134"
+   "coop_menu.rs:135"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/Code/SocialShareBtn": [
-   "frontend.rs:1610"
+   "frontend.rs:1622"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown": [
-   "coop_menu.rs:93",
-   "coop_menu.rs:163"
-  ],
-  "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown/Arrow": [
+   "coop_menu.rs:94",
    "coop_menu.rs:164"
   ],
-  "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown/Template": [
+  "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown/Arrow": [
    "coop_menu.rs:165"
   ],
+  "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown/Template": [
+   "coop_menu.rs:166"
+  ],
   "Canvas/CoopLobbyScreen/BgPanel/CoopGameTypeBg/Text": [
-   "coop_menu.rs:92",
-   "coop_menu.rs:162"
+   "coop_menu.rs:93",
+   "coop_menu.rs:163",
+   "coop_menu.rs:319"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/MapGroup/MapInfoPane/BronzeBg": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/MapGroup/MapInfoPane/SilverBg": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI": [
-   "coop_menu.rs:89",
-   "coop_menu.rs:111",
-   "coop_menu.rs:203"
+   "coop_menu.rs:90",
+   "coop_menu.rs:112",
+   "coop_menu.rs:204"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/Banner": [
-   "coop_menu.rs:95"
+   "coop_menu.rs:96"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/DiffDropdown": [
-   "frontend.rs:982"
+   "frontend.rs:994"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/KnowledgeLbl": [
-   "coop_menu.rs:136"
+   "coop_menu.rs:137",
+   "coop_menu.rs:321"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/PowersDropdown": [
-   "coop_menu.rs:175"
+   "coop_menu.rs:176"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/PowersLbl": [
-   "coop_menu.rs:135",
-   "coop_menu.rs:174"
+   "coop_menu.rs:136",
+   "coop_menu.rs:175",
+   "coop_menu.rs:320"
   ],
   "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton": [
-   "coop_menu.rs:168"
-  ],
-  "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton/Image": [
-   "coop_menu.rs:171"
-  ],
-  "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton/Text": [
    "coop_menu.rs:169"
   ],
+  "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton/Image": [
+   "coop_menu.rs:172"
+  ],
+  "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/BossSelectButton/Text": [
+   "coop_menu.rs:170"
+  ],
   "Canvas/CoopLobbyScreen/BgPanel/TopRightButtonGroup/ChallengeRules": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/CoopPlayerInfo": [
-   "coop_menu.rs:130"
+   "coop_menu.rs:131",
+   "coop_menu.rs:335"
   ],
   "Canvas/CoopLobbyScreen/Hotkeys": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/LoadingObject": [
-   "coop_menu.rs:266"
+   "coop_menu.rs:267",
+   "coop_menu.rs:339"
   ],
   "Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Button": [
-   "frontend.rs:1608"
+   "frontend.rs:1620"
+  ],
+  "Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Image/Spinner": [
+   "coop_menu.rs:340"
   ],
   "Canvas/CoopLobbyScreen/LoadingObject/LoadingGame/Text": [
-   "coop_menu.rs:271"
+   "coop_menu.rs:272"
   ],
   "Canvas/CoopLobbyScreen/SelectionButton/PublicButton": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Canvas/CoopLobbyScreen/SelectionButton/ReadyButton": [
-   "coop_menu.rs:298",
-   "frontend.rs:1618"
+   "coop_menu.rs:299",
+   "frontend.rs:1630"
   ],
   "Canvas/CoopLobbyScreen/SelectionButton/ReadyButton/ConfirmText": [
-   "coop_menu.rs:94",
-   "coop_menu.rs:297"
+   "coop_menu.rs:95",
+   "coop_menu.rs:298"
   ],
   "Canvas/CoopVictoryScreen/CalloutData": [
    "coop_end.rs:71"
@@ -1183,280 +1203,288 @@
    "mod_browser.rs:799"
   ],
   "Canvas/DefeatPanel/Container/AccoladeFloats": [
-   "menus.rs:645"
-  ],
-  "Canvas/DefeatPanel/Container/AlternateGameOverMessage": [
-   "menus.rs:645"
-  ],
-  "Canvas/DefeatPanel/Container/Buttons/ContinueButton": [
-   "menus.rs:1061",
-   "menus.rs:1067"
-  ],
-  "Canvas/DefeatPanel/Container/Buttons/ContinueButton/ContinueCost/CostValue": [
-   "menus.rs:1026"
-  ],
-  "Canvas/DefeatPanel/Container/Buttons/HomeButton": [
-   "menus.rs:1052"
-  ],
-  "Canvas/DefeatPanel/Container/Buttons/RetryButton": [
-   "menus.rs:543",
-   "menus.rs:1055"
-  ],
-  "Canvas/DefeatPanel/Container/Buttons/ReviewMapBtn": [
-   "menus.rs:1058"
-  ],
-  "Canvas/DefeatPanel/Container/LivesLostBloons/BloonGroup": [
-   "menus.rs:1036"
-  ],
-  "Canvas/DefeatPanel/Container/RegularObject": [
    "menus.rs:647"
   ],
+  "Canvas/DefeatPanel/Container/AlternateGameOverMessage": [
+   "menus.rs:647"
+  ],
+  "Canvas/DefeatPanel/Container/Buttons/ContinueButton": [
+   "menus.rs:1089",
+   "menus.rs:1095"
+  ],
+  "Canvas/DefeatPanel/Container/Buttons/ContinueButton/ContinueCost/CostValue": [
+   "menus.rs:1054"
+  ],
+  "Canvas/DefeatPanel/Container/Buttons/HomeButton": [
+   "menus.rs:1080"
+  ],
+  "Canvas/DefeatPanel/Container/Buttons/RetryButton": [
+   "menus.rs:545",
+   "menus.rs:1083"
+  ],
+  "Canvas/DefeatPanel/Container/Buttons/ReviewMapBtn": [
+   "menus.rs:1086"
+  ],
+  "Canvas/DefeatPanel/Container/LivesLostBloons/BloonGroup": [
+   "menus.rs:1064"
+  ],
+  "Canvas/DefeatPanel/Container/RegularObject": [
+   "menus.rs:649"
+  ],
   "Canvas/DefeatPanel/Container/RegularObject/DiedRoundTxt": [
-   "menus.rs:1023"
+   "menus.rs:1051"
   ],
   "Canvas/DefeatPanel/Container/UserChalObject": [
-   "menus.rs:645"
+   "menus.rs:647"
   ],
   "Canvas/DefeatPanel/StatsContainer/NextButton/NextButton": [
-   "menus.rs:1030"
+   "menus.rs:1058"
   ],
   "Canvas/DefeatPanel/TitleImage/TitleText": [
-   "menus.rs:1029"
+   "menus.rs:1057"
   ],
   "Canvas/ForegroundScreen": [
-   "frontend.rs:2485",
-   "frontend.rs:2486",
-   "frontend.rs:2487"
+   "frontend.rs:2586",
+   "frontend.rs:2587",
+   "frontend.rs:2588"
   ],
   "Canvas/ForegroundScreen/Back": [
-   "frontend.rs:2428",
-   "menus.rs:1089",
-   "menus.rs:1094"
+   "frontend.rs:2526",
+   "menus.rs:1117",
+   "menus.rs:1122"
   ],
   "Canvas/ForegroundScreen/Back/Back": [
-   "frontend.rs:1444",
-   "menus.rs:1442"
+   "frontend.rs:1456",
+   "menus.rs:1494"
   ],
   "Canvas/ForegroundScreen/ButtonsLayoutGroup/ChangeHeroButton": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "frontend.rs:2548",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "frontend.rs:2649",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/ButtonsLayoutGroup/ModManager": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/ButtonsLayoutGroup/ModManager/ModManagerButton": [
-   "frontend.rs:2553"
+   "frontend.rs:2654"
   ],
   "Canvas/ForegroundScreen/ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip": [
-   "frontend.rs:1120",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/ButtonsLayoutGroup/Perks": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/CashInfo": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652",
-   "menus.rs:1089",
-   "menus.rs:1094"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654",
+   "menus.rs:1117",
+   "menus.rs:1122"
   ],
   "Canvas/ForegroundScreen/CashInfo/DEBUGBtn": [
-   "frontend.rs:2430",
-   "menus.rs:1089"
+   "frontend.rs:2528",
+   "menus.rs:1117"
   ],
   "Canvas/ForegroundScreen/CashInfo/MoreBtn": [
-   "frontend.rs:2428",
-   "menus.rs:1089"
+   "frontend.rs:2526",
+   "menus.rs:1117"
   ],
   "Canvas/ForegroundScreen/ExtraSettings": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/ExtraSettings/Mods": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/ExtraSettings/SocialSeasonPerks": [
-   "frontend.rs:2376"
+   "frontend.rs:2474"
   ],
   "Canvas/ForegroundScreen/Friends": [
-   "frontend.rs:2428"
+   "frontend.rs:2526"
   ],
   "Canvas/ForegroundScreen/Heading": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/Heading/Title": [
-   "frontend.rs:2433"
+   "frontend.rs:2531"
   ],
   "Canvas/ForegroundScreen/Knowledge": [
-   "frontend.rs:1120",
-   "frontend.rs:2428",
-   "menus.rs:652"
+   "frontend.rs:1132",
+   "frontend.rs:2526",
+   "menus.rs:654"
   ],
   "Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt": [
-   "account_preview.rs:221"
+   "account_preview.rs:242"
   ],
   "Canvas/ForegroundScreen/Knowledge/MorePointsBtn": [
-   "frontend.rs:2428"
+   "frontend.rs:2526"
   ],
   "Canvas/GameEventsScreen/Content/FeaturedBanner": [
    "welcome_popup.rs:116"
   ],
   "Canvas/HeroDetailsScreen/DescriptionPopup": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/HeroBgContainer": [
-   "frontend.rs:1844"
+   "frontend.rs:1889"
   ],
   "Canvas/HeroDetailsScreen/HeroDetail/BuyHeroStoreBundleLarge": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/HeroDetail/HeroPortrait": [
-   "frontend.rs:1890",
-   "frontend.rs:1891"
+   "frontend.rs:1935",
+   "frontend.rs:1936"
   ],
   "Canvas/HeroDetailsScreen/HeroDetail/HeroPortraitDouble": [
-   "frontend.rs:892"
+   "frontend.rs:905"
+  ],
+  "Canvas/HeroDetailsScreen/HeroDetail/SelectFx": [
+   "frontend.rs:1812",
+   "frontend.rs:1831",
+   "frontend.rs:1948",
+   "frontend.rs:1955"
   ],
   "Canvas/HeroDetailsScreen/HeroSelectCosts": [
-   "frontend.rs:1897"
+   "frontend.rs:1943"
   ],
   "Canvas/HeroDetailsScreen/HeroSelectCosts/Quest": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/HeroSelectCosts/SelectHero": [
-   "frontend.rs:1894",
-   "frontend.rs:1899"
+   "frontend.rs:1939",
+   "frontend.rs:1945"
   ],
   "Canvas/HeroDetailsScreen/HeroSelectCosts/SelectHero/Text": [
-   "frontend.rs:1895"
+   "frontend.rs:1940"
   ],
   "Canvas/HeroDetailsScreen/HeroSelectCosts/Selected Text": [
-   "frontend.rs:1893"
+   "frontend.rs:1938",
+   "frontend.rs:1941"
   ],
   "Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount": [
-   "account_preview.rs:212",
-   "frontend.rs:1778"
+   "account_preview.rs:233",
+   "frontend.rs:1816"
   ],
   "Canvas/HeroDetailsScreen/LeftSideGroup/VerticalGroup/Fade": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/LeftSideGroup/VerticalGroup/HeroSelectButtons/Scrollbar": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/LeftSideGroup/VerticalGroup/HeroSelectButtons/SelectHero/Heroes": [
-   "frontend.rs:901",
-   "frontend.rs:1786"
+   "frontend.rs:914",
+   "frontend.rs:1824"
   ],
   "Canvas/HeroDetailsScreen/RightSideGroup/BuyHeroStoreBundle": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/RightSideGroup/SkinButtons/Viewport/Content": [
-   "frontend.rs:1800",
-   "frontend.rs:1817"
+   "frontend.rs:1845",
+   "frontend.rs:1862"
   ],
   "Canvas/HeroDetailsScreen/RightSideGroup/SkinButtons/Viewport/Content/SkinBtn": [
-   "frontend.rs:900"
+   "frontend.rs:913"
   ],
   "Canvas/HeroDetailsScreen/RogueLoadout": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/TopDetail/HeroName/HeroType": [
-   "frontend.rs:1831"
+   "frontend.rs:1876"
   ],
   "Canvas/HeroDetailsScreen/TopDetail/HeroName/TextName": [
-   "frontend.rs:1798",
-   "frontend.rs:1837"
+   "frontend.rs:1843",
+   "frontend.rs:1882"
   ],
   "Canvas/HeroDetailsScreen/UpgradeDescriptions/UpgradesScrollExpand/Viewport/Upgrades": [
-   "frontend.rs:1866"
+   "frontend.rs:1911"
   ],
   "Canvas/HeroDetailsScreen/UpgradeDescriptions/UpgradesScrollExpand/Viewport/Upgrades/DescriptionPanel": [
-   "frontend.rs:892"
+   "frontend.rs:905"
   ],
   "Canvas/HeroDetailsScreen/UpgradeDescriptions/UpgradesScrollExpand/Viewport/Upgrades/InfoPanel/Description": [
-   "frontend.rs:1833"
+   "frontend.rs:1878"
   ],
   "Canvas/HotkeysScreen/RestoreBtn": [
-   "frontend.rs:2147"
+   "frontend.rs:2226"
   ],
   "Canvas/HotkeysScreen/RestoreBtn/AnimatedObject": [
-   "frontend.rs:1062"
+   "frontend.rs:1074"
   ],
   "Canvas/HotkeysScreen/Scroll/Viewport": [
-   "frontend.rs:1063"
+   "frontend.rs:1075"
   ],
   "Canvas/HotkeysScreen/Scroll/Viewport/Content": [
-   "frontend.rs:1100",
-   "frontend.rs:2155"
+   "frontend.rs:1112",
+   "frontend.rs:2234"
   ],
   "Canvas/HotkeysScreen/Scroll/Viewport/Content/AdvancedHotkeys": [
-   "frontend.rs:2126"
+   "frontend.rs:2205"
   ],
   "Canvas/HotkeysScreen/Scroll/Viewport/Content/CollapsiblePanel": [
-   "frontend.rs:979"
+   "frontend.rs:991"
   ],
   "Canvas/HotkeysScreen/Scroll/Viewport/Content/TopGroup/SandboxContent/Cursor/Subtext": [
-   "frontend.rs:1070"
+   "frontend.rs:1082"
   ],
   "Canvas/InstaTowerScreen": [
-   "insta_collection.rs:224",
-   "menu_pages.rs:1059"
+   "insta_collection.rs:256",
+   "menu_pages.rs:1110"
   ],
   "Canvas/InstaTowerScreen/BuyInstaObj": [
-   "insta_collection.rs:165"
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/JewelBar": [
-   "insta_collection.rs:165"
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyCollectionPrefab": [
-   "insta_collection.rs:158",
-   "insta_collection.rs:165"
+   "insta_collection.rs:163",
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyCollectionSiloutte": [
-   "insta_collection.rs:159",
-   "insta_collection.rs:165"
+   "insta_collection.rs:164",
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaCollection": [
-   "insta_collection.rs:260"
+   "insta_collection.rs:301"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaCollection/InstaMonkeyEmpty": [
-   "insta_collection.rs:381"
+   "insta_collection.rs:441"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaCollection/Viewport/InstaIconsContent": [
-   "insta_collection.rs:378"
+   "insta_collection.rs:438"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaMonkeyTypes": [
-   "insta_collection.rs:259"
+   "insta_collection.rs:300"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaMonkeyTypes/Viewport/InstaTypeContent": [
-   "insta_collection.rs:320"
+   "insta_collection.rs:361",
+   "insta_collection.rs:367"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyTypePrefab": [
-   "insta_collection.rs:157",
-   "insta_collection.rs:165"
+   "insta_collection.rs:162",
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/TopInfo/SubTitleBox/PageLeftBtn/Jewel": [
-   "insta_collection.rs:165"
+   "insta_collection.rs:170"
   ],
   "Canvas/InstaTowerScreen/TopInfo/SubTitleBox/PageRightBtn/Jewel": [
-   "insta_collection.rs:165"
+   "insta_collection.rs:170"
   ],
   "Canvas/JukeboxScreen": [
-   "jukebox.rs:241",
    "jukebox.rs:242",
-   "jukebox.rs:262",
+   "jukebox.rs:243",
+   "jukebox.rs:263",
    "mod_browser.rs:420",
    "mod_browser.rs:421",
    "mod_browser.rs:424",
@@ -1476,14 +1504,14 @@
    "mod_browser.rs:403"
   ],
   "Canvas/JukeboxScreen/AvailableTracks": [
-   "jukebox.rs:168",
+   "jukebox.rs:169",
    "mod_browser.rs:419",
    "mod_browser.rs:631",
    "mod_browser.rs:960",
    "mod_browser.rs:1207"
   ],
   "Canvas/JukeboxScreen/AvailableTracks/AddAllBtn": [
-   "jukebox.rs:161",
+   "jukebox.rs:162",
    "mod_browser.rs:430",
    "mod_browser.rs:541",
    "mod_browser.rs:570",
@@ -1535,7 +1563,7 @@
    "mod_browser.rs:1225"
   ],
   "Canvas/JukeboxScreen/BlockClicks": [
-   "jukebox.rs:151",
+   "jukebox.rs:152",
    "mod_browser.rs:462"
   ],
   "Canvas/JukeboxScreen/BlockedPopup": [
@@ -1592,7 +1620,7 @@
    "mod_browser.rs:572"
   ],
   "Canvas/JukeboxScreen/Playlist/EditTrack": [
-   "jukebox.rs:246",
+   "jukebox.rs:247",
    "mod_browser.rs:462"
   ],
   "Canvas/JukeboxScreen/Playlist/FoundNothingTxt": [
@@ -1651,131 +1679,132 @@
    "mod_browser.rs:1576"
   ],
   "Canvas/JukeboxScreen/TrackPlayer/InnerPanel/FillBarContainer/FillBar": [
-   "jukebox.rs:197"
+   "jukebox.rs:198"
   ],
   "Canvas/JukeboxScreen/TrackPlayer/InnerPanel/TrackName": [
-   "jukebox.rs:247"
-  ],
-  "Canvas/JukeboxScreen/TrackPlayer/PlayButton/PauseIcon": [
-   "jukebox.rs:249"
-  ],
-  "Canvas/JukeboxScreen/TrackPlayer/PlayButton/PlayIcon": [
    "jukebox.rs:248"
   ],
-  "Canvas/KnowledgeMain/Buttons": [
-   "frontend.rs:1654",
-   "menu_pages.rs:1042"
+  "Canvas/JukeboxScreen/TrackPlayer/PlayButton/PauseIcon": [
+   "jukebox.rs:250"
   ],
-  "Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/BtnOn": [
-   "account_preview.rs:210"
+  "Canvas/JukeboxScreen/TrackPlayer/PlayButton/PlayIcon": [
+   "jukebox.rs:249"
+  ],
+  "Canvas/KnowledgeMain/Buttons": [
+   "frontend.rs:1679",
+   "menu_pages.rs:1093"
+  ],
+  "Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/OnOffHitBox": [
+   "frontend.rs:1674"
   ],
   "Canvas/KnowledgeMain/JewelBar": [
-   "menu_pages.rs:1036"
+   "menu_pages.rs:1087"
   ],
   "Canvas/KnowledgeMain/LevelLockInfo": [
-   "menu_pages.rs:1037"
+   "menu_pages.rs:1088"
   ],
   "Canvas/KnowledgeSkillTree/JewelBar": [
-   "menu_pages.rs:1048"
+   "menu_pages.rs:1099"
   ],
   "Canvas/KnowledgeSkillTree/SelectedPanel": [
-   "menu_pages.rs:203",
-   "menu_pages.rs:320",
-   "menu_pages.rs:445",
-   "menu_pages.rs:449",
-   "menu_pages.rs:1047"
+   "menu_pages.rs:214",
+   "menu_pages.rs:355",
+   "menu_pages.rs:480",
+   "menu_pages.rs:484",
+   "menu_pages.rs:1098"
   ],
   "Canvas/Mailbox/JewelBar": [
-   "menu_pages.rs:1222"
+   "menu_pages.rs:1287"
   ],
   "Canvas/PauseMenuPanel/Bg": [
-   "menus.rs:1167",
-   "menus.rs:1216"
+   "menus.rs:1213",
+   "menus.rs:1268"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/ConsoleControls": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/ContinueBtn": [
-   "menus.rs:1206"
+   "menus.rs:1258"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/Home": [
-   "menus.rs:1209"
+   "menus.rs:1261"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/PurchaseRaceTickets": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/Restart": [
-   "menus.rs:542",
-   "menus.rs:1212"
+   "menus.rs:544",
+   "menus.rs:1264"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/RetryFromCheckpointBtn": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/Buttons/Store": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/CTTileID": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/ChallengeRules": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/DifficultyText": [
-   "menus.rs:580"
+   "menus.rs:582",
+   "menus.rs:1187"
   ],
   "Canvas/PauseMenuPanel/Bg/DragAndDrop/DragAndDropHitBox": [
-   "menus.rs:1196"
+   "menus.rs:1248"
   ],
   "Canvas/PauseMenuPanel/Bg/DragAndDrop/LockAndDrop/TxtOn": [
-   "menus.rs:583"
+   "menus.rs:585"
   ],
   "Canvas/PauseMenuPanel/Bg/GameHints": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/Goals": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/HorzLayout/PetSoundsObject": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/SidePanel": [
-   "menus.rs:576"
+   "menus.rs:578"
   ],
   "Canvas/PauseMenuPanel/Bg/SidePanel/ButtonGroup/Accessibility": [
-   "menus.rs:1205"
+   "menus.rs:1257"
   ],
   "Canvas/PauseMenuPanel/Bg/SidePanel/ButtonGroup/Hotkeys": [
-   "menus.rs:1204"
+   "menus.rs:1256"
   ],
   "Canvas/PauseMenuPanel/Bg/SidePanel/ButtonGroup/TwitchButton": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/Bg/SidePanelR": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/BossRushTickets": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/ClickBG": [
-   "menus.rs:1217"
+   "menus.rs:1269"
   ],
   "Canvas/PauseMenuPanel/NkVerified": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/ReportButton": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/ReportConfirmPopup": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PauseMenuPanel/RogueStagePause": [
-   "menus.rs:571"
+   "menus.rs:573"
   ],
   "Canvas/PlayerStatsScreen/JewelBar/ContextSwitch": [
-   "account_preview.rs:117"
+   "account_preview.rs:131"
   ],
   "Canvas/PlayerStatsScreen/JewelBar/ContextSwitchButton": [
-   "account_preview.rs:118"
+   "account_preview.rs:132"
   ],
   "Canvas/PlayerStatsScreen/SettingsMenu": [
    "profile_browser.rs:35",
@@ -1828,49 +1857,49 @@
    "profile_browser.rs:119"
   ],
   "Canvas/PlayerStatsScreen/Stats": [
-   "account_preview.rs:92"
+   "account_preview.rs:106"
   ],
   "Canvas/PlayerStatsScreen/Stats/FollowerCount": [
-   "account_preview.rs:116"
+   "account_preview.rs:130"
   ],
   "Canvas/PlayerStatsScreen/Stats/Medals/FoundNothingTxt": [
-   "account_preview.rs:143"
+   "account_preview.rs:160"
   ],
   "Canvas/PlayerStatsScreen/Stats/NamedMonkeysMenu": [
-   "account_preview.rs:245"
+   "account_preview.rs:266"
   ],
   "Canvas/PlayerStatsScreen/Stats/NamedMonkeysMenu/Banner/Label": [
-   "account_preview.rs:249"
+   "account_preview.rs:270"
   ],
   "Canvas/PlayerStatsScreen/Stats/NamedMonkeysMenu/OpenPurchaseNamedMonkeysBtn": [
-   "account_preview.rs:247"
+   "account_preview.rs:268"
   ],
   "Canvas/PlayerStatsScreen/Stats/NamedMonkeysMenu/OptionScroll/Content": [
    "profile_browser.rs:159"
   ],
   "Canvas/PlayerStatsScreen/Stats/NamedMonkeysMenu/RenameMonkeyBtn": [
-   "account_preview.rs:248"
+   "account_preview.rs:269"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others": [
-   "account_preview.rs:112"
+   "account_preview.rs:126"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/AddedToTeam": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/FollowBtn": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/FollowingImg": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/FriendAdded": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/InviteFriendBtn": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/Others/InviteToTeamBtn": [
-   "account_preview.rs:113"
+   "account_preview.rs:127"
   ],
   "Canvas/PlayerStatsScreen/Stats/OverallStats": [
    "profile_browser.rs:207"
@@ -1885,14 +1914,14 @@
    "profile_browser.rs:107"
   ],
   "Canvas/PlayerStatsScreen/Stats/OverallStats/PublicStats/PlayerStats/Stats": [
-   "account_preview.rs:184"
+   "account_preview.rs:200"
   ],
   "Canvas/PlayerStatsScreen/Stats/OverallStats/PublicStats/PlayerStats/Stats/PublicStat": [
-   "account_preview.rs:159"
+   "account_preview.rs:176"
   ],
   "Canvas/PlayerStatsScreen/Stats/OverallStats/SharedStats": [
-   "account_preview.rs:182",
-   "account_preview.rs:183",
+   "account_preview.rs:198",
+   "account_preview.rs:199",
    "profile_browser.rs:126",
    "profile_browser.rs:209"
   ],
@@ -1908,78 +1937,84 @@
    "profile_browser.rs:166"
   ],
   "Canvas/PlayerStatsScreen/Stats/OverallStats/StatCategoryDropdown/Text": [
-   "account_preview.rs:120",
+   "account_preview.rs:136",
    "profile_browser.rs:210"
   ],
   "Canvas/PlayerStatsScreen/Stats/Own": [
-   "account_preview.rs:111"
+   "account_preview.rs:125"
   ],
   "Canvas/PlayerStatsScreen/Stats/Own/OnlineStatus": [
-   "account_preview.rs:114"
+   "account_preview.rs:128"
   ],
   "Canvas/PlayerStatsScreen/Stats/Own/PublicSwapButton": [
-   "account_preview.rs:115"
+   "account_preview.rs:129"
   ],
   "Canvas/PlayerStatsScreen/Stats/Own/PublicSwapButton/Text": [
    "profile_browser.rs:109"
   ],
   "Canvas/PlayerStatsScreen/Stats/Own/SettingsBtn": [
-   "frontend.rs:1581"
+   "frontend.rs:1593"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo": [
    "profile_browser.rs:83"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/CustomBanner": [
-   "account_preview.rs:102"
+   "account_preview.rs:116"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/CustomBanner/Image": [
-   "account_preview.rs:96"
+   "account_preview.rs:110"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/EmptyBanner": [
-   "account_preview.rs:101"
+   "account_preview.rs:115"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/PlayerAvatar/Icon": [
-   "account_preview.rs:99"
+   "account_preview.rs:113"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/PlayerName": [
-   "account_preview.rs:145"
+   "account_preview.rs:162"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/PlayerRank": [
-   "account_preview.rs:104",
-   "account_preview.rs:106",
-   "account_preview.rs:151"
+   "account_preview.rs:118",
+   "account_preview.rs:120",
+   "account_preview.rs:168"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopInfo/VeteranPlayerRank": [
-   "account_preview.rs:105",
-   "account_preview.rs:107",
-   "account_preview.rs:151"
+   "account_preview.rs:119",
+   "account_preview.rs:121",
+   "account_preview.rs:168"
   ],
   "Canvas/PlayerStatsScreen/Stats/TopTowers/HeroContainer/FoundNothingTxt": [
-   "account_preview.rs:201"
+   "account_preview.rs:217"
   ],
   "Canvas/PowersSelectScreen": [
-   "insta_collection.rs:222"
+   "insta_collection.rs:254"
+  ],
+  "Canvas/PowersSelectScreen/PowersInfoPopup": [
+   "menu_pages.rs:337"
   ],
   "Canvas/PowersSelectScreen/SafeArea": [
-   "insta_collection.rs:223"
+   "insta_collection.rs:255"
   ],
   "Canvas/PowersSelectScreen/SafeArea/IapPackButton": [
-   "menu_pages.rs:213"
+   "menu_pages.rs:234"
   ],
   "Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Tabs": [
-   "menu_pages.rs:306",
-   "menu_pages.rs:506"
+   "menu_pages.rs:341",
+   "menu_pages.rs:541"
   ],
   "Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport/Powers": [
-   "menu_pages.rs:310",
-   "menu_pages.rs:512",
-   "menu_pages.rs:521",
-   "menu_pages.rs:522",
-   "menu_pages.rs:527"
+   "menu_pages.rs:345",
+   "menu_pages.rs:547",
+   "menu_pages.rs:556",
+   "menu_pages.rs:557",
+   "menu_pages.rs:562"
   ],
   "Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/SideInfo/TopContainer": [
-   "menu_pages.rs:215",
-   "menu_pages.rs:595"
+   "menu_pages.rs:236",
+   "menu_pages.rs:632"
+  ],
+  "Canvas/PowersSelectScreen/SafeArea/TopInfo/InfoBtn": [
+   "menu_pages.rs:335"
   ],
   "Canvas/RewardsScreens/BtnNext": [
    "level_up.rs:82"
@@ -2028,57 +2063,57 @@
    "startup.rs:449"
   ],
   "Canvas/SettingsScreen/ButtonsBottomRight": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/CopyrightText": [
-   "frontend.rs:957"
+   "frontend.rs:969"
   ],
   "Canvas/SettingsScreen/FrontierGroup": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/Panel/Buttons/BackupButton/BackingDataInfo": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
-  "Canvas/SettingsScreen/Panel/Buttons/BackupButton/Button/Text": [
-   "frontend.rs:954"
+  "Canvas/SettingsScreen/Panel/Buttons/ExtraSettingsButton": [
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/Panel/Buttons/LanguageButton": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/Panel/Buttons/LogoutButton": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/Panel/Buttons/Notifications": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel": [
-   "frontend.rs:964"
+   "frontend.rs:976"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel/MainSettings": [
-   "frontend.rs:968"
+   "frontend.rs:980"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel/MainSettings/Jukebox/EnableCheck/Tick": [
-   "frontend.rs:2038"
+   "frontend.rs:2116"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel/MainSettings/SFX": [
-   "frontend.rs:968",
-   "frontend.rs:2058"
+   "frontend.rs:980",
+   "frontend.rs:2136"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel/MainSettings/SFX/CursorScale": [
-   "frontend.rs:646",
-   "frontend.rs:962"
+   "frontend.rs:652",
+   "frontend.rs:974"
   ],
   "Canvas/SettingsScreen/Panel/MainPanel/MainSettings/SFX/CursorSpeed": [
-   "frontend.rs:962"
+   "frontend.rs:974"
   ],
   "Canvas/SettingsScreen/ScreenSizePanel": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SettingsScreen/UpdateButton": [
-   "frontend.rs:952"
+   "frontend.rs:965"
   ],
   "Canvas/SortBy": [
-   "menu_pages.rs:1095"
+   "menu_pages.rs:1146"
   ],
   "Canvas/StatsCategoryOptions": [
    "profile_browser.rs:41",
@@ -2089,133 +2124,133 @@
    "profile_browser.rs:215"
   ],
   "Canvas/StoreScreen/ButtonLayout/NexusButtonContainer/Cross": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/StoreScreen/ButtonLayout/NexusButtonContainer/Tick": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/StoreScreen/FilterTabs": [
-   "menu_pages.rs:1021"
+   "menu_pages.rs:1072"
   ],
   "Canvas/StoreScreen/FilterTabs/TabLegends/NewRibbon": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/StoreScreen/JewelBar": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/StoreScreen/Products/Viewport/Content": [
-   "menu_pages.rs:1013"
+   "menu_pages.rs:1064"
   ],
   "Canvas/StoreScreen/Products/Viewport/Content/ContentLargeTemplate": [
-   "menu_pages.rs:1014"
+   "menu_pages.rs:1065"
   ],
   "Canvas/StoreScreen/Products/Viewport/Content/ContentSmallTemplate": [
-   "menu_pages.rs:1000"
+   "menu_pages.rs:1051"
   ],
   "Canvas/StoreScreen/Products/Viewport/LoadingWheel": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/StoreScreen/TaxMessage": [
-   "menu_pages.rs:1018"
+   "menu_pages.rs:1069"
   ],
   "Canvas/TopTabs": [
-   "insta_collection.rs:216",
-   "menu_pages.rs:1054"
+   "insta_collection.rs:248",
+   "menu_pages.rs:1105"
   ],
   "Canvas/TopTabs/InstaTowerMenuBtn/BgSelected": [
-   "insta_collection.rs:218"
+   "insta_collection.rs:250"
   ],
   "Canvas/TopTabs/InstaTowerMenuBtn/Notify": [
-   "insta_collection.rs:219"
+   "insta_collection.rs:251"
   ],
   "Canvas/TopTabs/PowersTitle/BgSelected": [
-   "insta_collection.rs:217"
+   "insta_collection.rs:249"
   ],
   "Canvas/TrophyStoreScreen/Container/BottomInfo": [
-   "menu_pages.rs:758",
-   "menu_pages.rs:785"
+   "menu_pages.rs:803",
+   "menu_pages.rs:830"
   ],
   "Canvas/TrophyStoreScreen/Container/Panel/Scroll/FoundNothingTxt": [
-   "menu_pages.rs:750"
+   "menu_pages.rs:795"
   ],
   "Canvas/TrophyStoreScreen/Container/Panel/Scroll/LayoutGroup/Viewport/Content": [
-   "menu_pages.rs:605",
-   "menu_pages.rs:608",
-   "menu_pages.rs:673",
-   "menu_pages.rs:711",
+   "menu_pages.rs:642",
+   "menu_pages.rs:645",
    "menu_pages.rs:718",
-   "menu_pages.rs:735",
-   "menu_pages.rs:754",
-   "menu_pages.rs:767",
-   "menu_pages.rs:782",
-   "menu_pages.rs:822",
-   "menu_pages.rs:823",
-   "menu_pages.rs:836"
+   "menu_pages.rs:756",
+   "menu_pages.rs:763",
+   "menu_pages.rs:780",
+   "menu_pages.rs:799",
+   "menu_pages.rs:812",
+   "menu_pages.rs:827",
+   "menu_pages.rs:867",
+   "menu_pages.rs:868",
+   "menu_pages.rs:881"
   ],
   "Canvas/TrophyStoreScreen/Container/Panel/TrophyStoreBg/Tabs": [
-   "menu_pages.rs:774",
-   "menu_pages.rs:777",
-   "menu_pages.rs:831"
+   "menu_pages.rs:819",
+   "menu_pages.rs:822",
+   "menu_pages.rs:876"
   ],
   "Canvas/TrophyStoreScreen/Container/Panel/TrophyStoreBg/Tabs/Favourites": [
-   "menu_pages.rs:827"
+   "menu_pages.rs:872"
   ],
   "Canvas/TrophyStoreScreen/Container/TopInfo/TopTabs/InventoryTab/BgSelected": [
-   "menu_pages.rs:749"
+   "menu_pages.rs:794"
   ],
   "Canvas/TrophyStoreScreen/Container/TopInfo/TopTabs/TrophyStoreTab/BgSelected": [
-   "menu_pages.rs:748"
+   "menu_pages.rs:793"
   ],
   "Canvas/TrophyStoreScreen/Container/TrophiesEarned": [
-   "account_preview.rs:208"
+   "account_preview.rs:224"
   ],
   "Canvas/VictoryPanel/CalloutData": [
-   "menus.rs:636"
+   "menus.rs:638"
   ],
   "Canvas/VictoryPanel/Container/Background/AccoladeFloats": [
-   "menus.rs:636"
+   "menus.rs:638"
   ],
   "Canvas/VictoryPanel/Container/Background/Body": [
-   "menus.rs:1003"
+   "menus.rs:1031"
   ],
   "Canvas/VictoryPanel/Container/Background/Completed": [
-   "menus.rs:636"
+   "menus.rs:638"
   ],
   "Canvas/VictoryPanel/Container/Background/Rewards": [
-   "menus.rs:955"
+   "menus.rs:983"
   ],
   "Canvas/VictoryPanel/Container/Background/Rewards/LootPanel": [
-   "menus.rs:947"
+   "menus.rs:975"
   ],
   "Canvas/VictoryPanel/Container/Background/UserChalObject": [
-   "menus.rs:636"
+   "menus.rs:638"
   ],
   "Canvas/VictoryPanel/Container/Buttons/FreePlayBtn": [
-   "menus.rs:1014"
+   "menus.rs:1042"
   ],
   "Canvas/VictoryPanel/Container/Buttons/HomeBtn": [
-   "menus.rs:1008"
+   "menus.rs:1036"
   ],
   "Canvas/VictoryPanel/Container/Buttons/ReviewMapBtn": [
-   "menus.rs:1011"
+   "menus.rs:1039"
   ],
   "Canvas/VictoryPanel/Container/GoldenBloonContainer": [
-   "menus.rs:636",
-   "menus.rs:943"
+   "menus.rs:638",
+   "menus.rs:971"
   ],
   "Canvas/VictoryPanel/Container/MonkeyTeamsContainer": [
-   "menus.rs:636",
-   "menus.rs:942"
+   "menus.rs:638",
+   "menus.rs:970"
   ],
   "Canvas/VictoryPanel/Container/NextButton/NextButton": [
-   "menus.rs:1004"
+   "menus.rs:1032"
   ],
   "Canvas/VictoryPanel/Container/StatsBackground/PlayerStats/Player/TowerIcon": [
-   "menus.rs:931"
+   "menus.rs:955"
   ],
   "CollectionNotify": [
-   "insta_collection.rs:316",
-   "insta_collection.rs:374"
+   "insta_collection.rs:357",
+   "insta_collection.rs:434"
   ],
   "ComponentGrid": [
    "mod_editor.rs:237",
@@ -2274,26 +2309,26 @@
    "mod_editor.rs:658"
   ],
   "CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/CodeInput": [
-   "menu_pages.rs:233"
+   "menu_pages.rs:254"
   ],
   "CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/CodeInput/Text Area/Text": [
-   "menu_pages.rs:241",
-   "menu_pages.rs:1156"
+   "menu_pages.rs:262",
+   "menu_pages.rs:1221"
   ],
   "CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/GoButton": [
-   "frontend.rs:1625"
+   "frontend.rs:1637"
   ],
   "CoopJoinMatchCanvas/CoopJoinScreen/LoadingObject": [
-   "menu_pages.rs:1031"
+   "menu_pages.rs:1082"
   ],
   "CoopQuickMatchCanvas/CoopQuickMatchScreen/GameType": [
-   "menu_pages.rs:1027"
+   "menu_pages.rs:1078"
   ],
   "CoopQuickMatchCanvas/CoopQuickMatchScreen/LoadingObject": [
-   "menu_pages.rs:1025"
+   "menu_pages.rs:1076"
   ],
   "Count": [
-   "account_preview.rs:195",
+   "account_preview.rs:211",
    "mod_browser.rs:867"
   ],
   "Delete": [
@@ -2301,30 +2336,30 @@
   ],
   "Description": [
    "coop_end.rs:198",
-   "menus.rs:951"
+   "menus.rs:979"
   ],
   "DifficultySelectCanvas/DifficultySelectScreen/ContinueSavedGame": [
-   "frontend.rs:933"
+   "frontend.rs:946"
   ],
   "DifficultySelectCanvas/DifficultySelectScreen/Difficulties": [
-   "frontend.rs:2021"
+   "frontend.rs:2099"
   ],
   "DifficultySelectCanvas/DifficultySelectScreen/FriendsButton": [
-   "frontend.rs:933"
+   "frontend.rs:946"
   ],
   "DifficultySelectCanvas/DifficultySelectScreen/FriendsPanel": [
-   "frontend.rs:933"
+   "frontend.rs:946"
   ],
   "EmoteIconText": [
-   "menu_pages.rs:692",
-   "menu_pages.rs:1115",
-   "menu_pages.rs:1116"
+   "menu_pages.rs:737",
+   "menu_pages.rs:1166",
+   "menu_pages.rs:1167"
   ],
   "EmoteManager": [
-   "coop_hud.rs:144"
+   "coop_hud.rs:151"
   ],
   "EmoteManager/FreeForAllEmotePositions": [
-   "coop_hud.rs:145"
+   "coop_hud.rs:152"
   ],
   "EquippedTick": [
    "profile_browser.rs:100"
@@ -2332,7 +2367,7 @@
   "ExcludedIcon": [
    "challenge_editor.rs:577",
    "challenge_editor.rs:630",
-   "event_details.rs:73"
+   "event_details.rs:97"
   ],
   "FillSelected": [
    "mod_editor.rs:535"
@@ -2494,6 +2529,9 @@
   "GameEditorEntityView/BG/SidePanelRoot/ModEditorSidePanel/ScrollRect/Viewport/ModListContent": [
    "mod_editor.rs:1007"
   ],
+  "GoldBorder": [
+   "insta_collection.rs:369"
+  ],
   "GroupLayout/Ability": [
    "mod_editor.rs:721"
   ],
@@ -2510,8 +2548,8 @@
    "mod_editor.rs:719"
   ],
   "Header": [
-   "frontend.rs:1034",
-   "frontend.rs:1037"
+   "frontend.rs:1046",
+   "frontend.rs:1049"
   ],
   "HeaderRow/Count": [
    "mod_editor.rs:556"
@@ -2523,37 +2561,38 @@
    "helper_message.rs:65"
   ],
   "Hero": [
-   "frontend.rs:906",
-   "frontend.rs:907"
+   "frontend.rs:919",
+   "frontend.rs:920"
   ],
   "HeroIcon": [
-   "frontend.rs:1806"
+   "frontend.rs:1851"
   ],
   "Highlight": [
-   "insta_collection.rs:315"
+   "insta_collection.rs:356"
   ],
   "Icon": [
-   "account_preview.rs:193",
-   "account_preview.rs:194",
+   "account_preview.rs:209",
+   "account_preview.rs:210",
    "challenge_editor.rs:510",
    "challenge_editor.rs:517",
    "challenge_editor.rs:556",
    "challenge_editor.rs:557",
    "challenge_editor.rs:604",
-   "event_details.rs:70",
-   "event_details.rs:120",
+   "event_details.rs:86",
+   "event_details.rs:94",
+   "event_details.rs:142",
    "frontend.rs:288",
-   "frontend.rs:650",
-   "frontend.rs:1082",
-   "insta_collection.rs:302",
-   "insta_collection.rs:303",
-   "insta_collection.rs:304",
-   "insta_collection.rs:368",
-   "insta_collection.rs:369",
-   "insta_collection.rs:370",
-   "menu_pages.rs:1074",
-   "menu_pages.rs:1107",
-   "menus.rs:659",
+   "frontend.rs:656",
+   "frontend.rs:1094",
+   "insta_collection.rs:343",
+   "insta_collection.rs:344",
+   "insta_collection.rs:345",
+   "insta_collection.rs:428",
+   "insta_collection.rs:429",
+   "insta_collection.rs:430",
+   "menu_pages.rs:1125",
+   "menu_pages.rs:1158",
+   "menus.rs:661",
    "mod_browser.rs:920",
    "mod_editor.rs:464"
   ],
@@ -2562,18 +2601,18 @@
    "welcome_popup.rs:148"
   ],
   "InstaCountIcon": [
-   "insta_collection.rs:372"
+   "insta_collection.rs:432"
   ],
   "InstaCountIcon/Text": [
-   "insta_collection.rs:373"
+   "insta_collection.rs:433"
   ],
   "Item Label": [
-   "coop_menu.rs:194",
+   "coop_menu.rs:195",
    "frontend.rs:237",
    "profile_browser.rs:180"
   ],
   "Item Selected": [
-   "coop_menu.rs:195",
+   "coop_menu.rs:196",
    "frontend.rs:238",
    "profile_browser.rs:180"
   ],
@@ -2582,41 +2621,41 @@
    "mod_editor.rs:463"
   ],
   "ItemName": [
-   "menu_pages.rs:1117"
+   "menu_pages.rs:1168"
   ],
   "ItemType": [
-   "menu_pages.rs:1108"
+   "menu_pages.rs:1159"
   ],
   "JewelBar": [
-   "frontend.rs:651",
-   "frontend.rs:1083"
+   "frontend.rs:657",
+   "frontend.rs:1095"
   ],
   "JoinMatchButton/Type": [
-   "menu_pages.rs:986"
+   "menu_pages.rs:1037"
   ],
   "Knob": [
    "welcome_popup.rs:234"
   ],
   "Layout/Lbl": [
-   "event_details.rs:120"
+   "event_details.rs:142"
   ],
   "Layout/Value": [
-   "event_details.rs:120"
+   "event_details.rs:142"
   ],
   "Lbl": [
    "challenge_editor.rs:509"
   ],
   "LeftGroup": [
-   "hud.rs:1138"
+   "hud.rs:1197"
   ],
   "LeftGroup/LayoutGroup": [
-   "hud.rs:611"
+   "hud.rs:652"
   ],
   "LivesCount": [
-   "coop_defeat.rs:134",
    "coop_defeat.rs:136",
-   "menus.rs:1044",
-   "menus.rs:1047"
+   "coop_defeat.rs:138",
+   "menus.rs:1072",
+   "menus.rs:1075"
   ],
   "LockedState": [
    "mod_editor.rs:663"
@@ -2625,46 +2664,46 @@
    "mod_browser.rs:2309"
   ],
   "MainMenuCanvas/MainMenu/Achievements": [
-   "frontend.rs:1469",
-   "frontend.rs:1470"
+   "frontend.rs:1481",
+   "frontend.rs:1482"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup": [
    "mod_browser.rs:2304"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/CoOp/CoopAnim/Button": [
-   "frontend.rs:1505"
+   "frontend.rs:1517"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/CoOp/CoopAnim/Button/SocialBtnPip": [
-   "frontend.rs:854",
-   "frontend.rs:1469"
+   "frontend.rs:867",
+   "frontend.rs:1481"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Heroes/HeroesAnim/Button": [
-   "frontend.rs:1475",
-   "frontend.rs:1486"
+   "frontend.rs:1487",
+   "frontend.rs:1498"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Knowledge/KnowledgeAnim/Button": [
-   "frontend.rs:1505"
+   "frontend.rs:1517"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Knowledge/KnowledgeAnim/Button/MKindicator": [
-   "account_preview.rs:209"
+   "account_preview.rs:225"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Knowledge/KnowledgeAnim/Button/Text": [
    "mod_browser.rs:2298"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Legends": [
-   "frontend.rs:1469"
+   "frontend.rs:1481"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Monkeys/MonkeysAnim/Button": [
-   "frontend.rs:1490"
+   "frontend.rs:1502"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Play/PlayAnim/Button": [
-   "frontend.rs:1483"
+   "frontend.rs:1495"
   ],
   "MainMenuCanvas/MainMenu/BottomButtonGroup/Powers/PowersAnim/Button": [
-   "frontend.rs:1505"
+   "frontend.rs:1517"
   ],
   "MainMenuCanvas/MainMenu/EventButtonGroup": [
-   "frontend.rs:854",
+   "frontend.rs:867",
    "home_events.rs:101"
   ],
   "MainMenuCanvas/MainMenu/EventButtonGroup/Viewport": [
@@ -2677,173 +2716,173 @@
    "home_events.rs:110"
   ],
   "MainMenuCanvas/MainMenu/ExitButton/Button": [
-   "frontend.rs:1507"
+   "frontend.rs:1519"
   ],
   "MainMenuCanvas/MainMenu/LoadGame": [
-   "frontend.rs:854"
+   "frontend.rs:867"
   ],
   "MainMenuCanvas/MainMenu/Mods": [
-   "frontend.rs:851",
-   "frontend.rs:1463",
+   "frontend.rs:864",
+   "frontend.rs:1475",
    "mod_browser.rs:2285"
   ],
   "MainMenuCanvas/MainMenu/Mods/Button": [
-   "frontend.rs:1465"
+   "frontend.rs:1477"
   ],
   "MainMenuCanvas/MainMenu/Mods/Button/Text": [
-   "frontend.rs:1465"
+   "frontend.rs:1477"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/Group/MailboxButton": [
-   "frontend.rs:1464",
-   "frontend.rs:1505"
+   "frontend.rs:1476",
+   "frontend.rs:1517"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/Group/MailboxButton/NewGlow": [
-   "frontend.rs:1469"
+   "frontend.rs:1481"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/Group/MailboxButton/NewPip": [
-   "frontend.rs:1469"
+   "frontend.rs:1481"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/LvlStar": [
-   "account_preview.rs:237"
+   "account_preview.rs:258"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/LvlTxt": [
-   "account_preview.rs:230",
-   "account_preview.rs:231"
+   "account_preview.rs:251",
+   "account_preview.rs:252"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/Name": [
-   "account_preview.rs:225"
+   "account_preview.rs:246"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/PlayerAvatar/Hit": [
-   "frontend.rs:1505"
+   "frontend.rs:1517"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/PlayerAvatar/Image": [
-   "account_preview.rs:223"
+   "account_preview.rs:244"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/XpBar": [
-   "account_preview.rs:237"
+   "account_preview.rs:258"
   ],
   "MainMenuCanvas/MainMenu/PlayerInfo/XpBar/Mask/InnerBar": [
-   "account_preview.rs:237"
+   "account_preview.rs:258"
   ],
   "MainMenuCanvas/MainMenu/Settings": [
    "mod_browser.rs:2286"
   ],
   "MainMenuCanvas/MainMenu/Settings/Button": [
-   "frontend.rs:1493"
-  ],
-  "MainMenuCanvas/MainMenu/Store": [
-   "frontend.rs:1469"
-  ],
-  "MainMenuCanvas/MainMenu/TopGroup/SocialSeasonsGoalPanel": [
-   "frontend.rs:854",
-   "frontend.rs:1469"
-  ],
-  "MainMenuCanvas/MainMenu/TrophyStore": [
-   "frontend.rs:1471"
-  ],
-  "MainMenuCanvas/MainMenu/TrophyStore/Button": [
    "frontend.rs:1505"
   ],
+  "MainMenuCanvas/MainMenu/Store": [
+   "frontend.rs:1481"
+  ],
+  "MainMenuCanvas/MainMenu/TopGroup/SocialSeasonsGoalPanel": [
+   "frontend.rs:867",
+   "frontend.rs:1481"
+  ],
+  "MainMenuCanvas/MainMenu/TrophyStore": [
+   "frontend.rs:1483"
+  ],
+  "MainMenuCanvas/MainMenu/TrophyStore/Button": [
+   "frontend.rs:1517"
+  ],
   "MainMenuCanvas/MonkeySelectScreen/PageLeftBtn/Button": [
-   "frontend.rs:1715"
+   "frontend.rs:1742"
   ],
   "MainMenuCanvas/MonkeySelectScreen/PageRightBtn/Button": [
-   "frontend.rs:1718"
+   "frontend.rs:1745"
   ],
   "MainMenuCanvas/MonkeySelectScreen/TowerSetButtons": [
-   "frontend.rs:1722"
+   "frontend.rs:1749"
   ],
   "MainMenuCanvas/UpgradeScreen/+": [
-   "menus.rs:607"
+   "menus.rs:609"
   ],
   "MainMenuCanvas/UpgradeScreen/GamepadInfoButton": [
-   "menus.rs:607"
+   "menus.rs:609"
   ],
   "MainMenuCanvas/UpgradeScreen/PurchaseButtons": [
-   "menus.rs:607",
-   "menus.rs:1458"
+   "menus.rs:609",
+   "menus.rs:1510"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerGiftUnlock": [
-   "menus.rs:607"
+   "menus.rs:609"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/NextTower/Button": [
-   "menus.rs:1433"
+   "menus.rs:1485"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/ParagonTitlePanel": [
-   "menus.rs:1331"
+   "menus.rs:1383"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/PrevTower/Button": [
-   "menus.rs:1437"
+   "menus.rs:1489"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/PurchaseTowerXPButton/PurchaseTowerXPButton": [
-   "menus.rs:607"
+   "menus.rs:609"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/TowerDescription": [
-   "menus.rs:1282",
-   "menus.rs:1333",
-   "menus.rs:1334"
+   "menus.rs:1334",
+   "menus.rs:1385",
+   "menus.rs:1386"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/TowerDescriptionParagon": [
-   "menus.rs:1337"
+   "menus.rs:1389"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/TowerTitle": [
-   "menus.rs:1280",
-   "menus.rs:1333",
-   "menus.rs:1334"
+   "menus.rs:1332",
+   "menus.rs:1385",
+   "menus.rs:1386"
   ],
   "MainMenuCanvas/UpgradeScreen/TowerInfo/TowerTitleParagon": [
-   "menus.rs:1336"
-  ],
-  "MainMenuCanvas/UpgradeScreen/TowerInfo/XPToSpend": [
-   "menus.rs:1281"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer": [
-   "menus.rs:1326"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel": [
-   "menus.rs:1327"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/SelectedGlowParagon": [
-   "menus.rs:1344"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton": [
-   "menus.rs:1339",
-   "menus.rs:1347"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/AbilityImage": [
-   "menus.rs:1346"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/UpgradeIcon": [
-   "menus.rs:1341",
-   "menus.rs:1342"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/UpgradeName": [
-   "menus.rs:1343"
-  ],
-  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/LayoutGroup/ButtonGroup/UpgradeUnlockButton": [
    "menus.rs:1388"
   ],
+  "MainMenuCanvas/UpgradeScreen/TowerInfo/XPToSpend": [
+   "menus.rs:1333"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer": [
+   "menus.rs:1378"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel": [
+   "menus.rs:1379"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/SelectedGlowParagon": [
+   "menus.rs:1396"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton": [
+   "menus.rs:1391",
+   "menus.rs:1399"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/AbilityImage": [
+   "menus.rs:1398"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/UpgradeIcon": [
+   "menus.rs:1393",
+   "menus.rs:1394"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/ParagonContainer/ParagonPanel/Upgrade/UpgradeButton/UpgradeName": [
+   "menus.rs:1395"
+  ],
+  "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/LayoutGroup/ButtonGroup/UpgradeUnlockButton": [
+   "menus.rs:1440"
+  ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/LayoutGroup/Cost": [
-   "menus.rs:1371"
+   "menus.rs:1423"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/LayoutGroup/Cost/InGameCostValue": [
-   "menus.rs:1377"
+   "menus.rs:1429"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/Portrait/PortraitBackground": [
-   "menus.rs:1428"
+   "menus.rs:1480"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/Portrait/PortraitImage": [
-   "menus.rs:1417",
-   "menus.rs:1418"
+   "menus.rs:1469",
+   "menus.rs:1470"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/Portrait/Tier5PortraitUnlockEffect": [
-   "menus.rs:607"
+   "menus.rs:609"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradeDetails/UpgradePortrait/UpgradeName": [
-   "menus.rs:1370"
+   "menus.rs:1422"
   ],
   "MainMenuCanvas/UpgradeScreen/UpgradeInfo/UpgradePaths": [
-   "menus.rs:611"
+   "menus.rs:613"
   ],
   "MainMenuWorld/Interactive/DigitalContent": [
    "home_world.rs:161"
@@ -2853,31 +2892,31 @@
    "mod_editor.rs:849"
   ],
   "MapSelectCanvas/MapSelectScreen/CommunityBtn": [
-   "frontend.rs:919"
+   "frontend.rs:932"
   ],
   "MapSelectCanvas/MapSelectScreen/DifficultyLockFillbar": [
-   "frontend.rs:919"
+   "frontend.rs:932"
   ],
   "MapSelectCanvas/MapSelectScreen/EditorMaps": [
-   "frontend.rs:919"
+   "frontend.rs:932"
   ],
   "MapSelectCanvas/MapSelectScreen/PageLeftBtn": [
-   "frontend.rs:1984"
+   "frontend.rs:2036"
   ],
   "MapSelectCanvas/MapSelectScreen/PageLeftBtn/Button": [
-   "frontend.rs:1973"
+   "frontend.rs:2025"
   ],
   "MapSelectCanvas/MapSelectScreen/PageRightBtn": [
-   "frontend.rs:1983"
+   "frontend.rs:2035"
   ],
   "MapSelectCanvas/MapSelectScreen/PageRightBtn/Button": [
-   "frontend.rs:1972"
+   "frontend.rs:2024"
   ],
   "MapSelectCanvas/MapSelectScreen/SearchBtnObject": [
-   "frontend.rs:919"
+   "frontend.rs:932"
   ],
   "Mask/ButtonStack/SBPowersBtnContainer/SBPowersBtn": [
-   "sandbox.rs:416"
+   "sandbox.rs:434"
   ],
   "MinusBtn": [
    "challenge_editor.rs:576"
@@ -2925,88 +2964,90 @@
    "mod_editor.rs:563"
   ],
   "ModeSelectCanvas/ModeSelectScreen": [
-   "frontend.rs:2315",
-   "frontend.rs:2329",
+   "frontend.rs:2405",
+   "frontend.rs:2427",
    "modding.rs:320"
   ],
   "ModeSelectCanvas/ModeSelectScreen/CustomNext": [
-   "frontend.rs:2323"
+   "frontend.rs:2421"
   ],
   "ModeSelectCanvas/ModeSelectScreen/CustomPlay": [
-   "frontend.rs:2326"
+   "frontend.rs:2424"
   ],
   "ModeSelectCanvas/ModeSelectScreen/CustomPlay/Text": [
-   "frontend.rs:2325"
+   "frontend.rs:2423"
   ],
   "ModeSelectCanvas/ModeSelectScreen/CustomPrev": [
-   "frontend.rs:2322"
+   "frontend.rs:2420"
   ],
   "ModeSelectCanvas/ModeSelectScreen/DifficultyInfo/DifficultyDescription": [
-   "frontend.rs:2319"
+   "frontend.rs:2410"
   ],
   "ModeSelectCanvas/ModeSelectScreen/HardModes/Clicks/LockedState/Mode": [
-   "frontend.rs:941"
+   "frontend.rs:954",
+   "frontend.rs:2408"
   ],
   "ModeSelectCanvas/ModeSelectScreen/MapInfo/DifficultyImage": [
-   "frontend.rs:2320"
+   "frontend.rs:2411"
   ],
   "ModeSelectCanvas/ModeSelectScreen/MapInfo/DifficultyText": [
-   "frontend.rs:2317"
+   "frontend.rs:2407"
   ],
   "Name": [
-   "account_preview.rs:173",
+   "account_preview.rs:189",
    "challenge_editor.rs:605",
    "profile_browser.rs:147"
   ],
   "NameTxt": [
-   "insta_collection.rs:295",
-   "insta_collection.rs:297"
+   "insta_collection.rs:336",
+   "insta_collection.rs:338"
   ],
   "NamedMonkeyPanel/Container/Icon": [
-   "account_preview.rs:257"
+   "account_preview.rs:278"
   ],
   "NamedMonkeyPanel/Selected": [
-   "account_preview.rs:258",
+   "account_preview.rs:279",
    "profile_browser.rs:160"
   ],
   "NamedMonkeyPanel/Text": [
-   "account_preview.rs:256"
+   "account_preview.rs:277"
   ],
   "NewTowerDot": [
    "mod_browser.rs:2287"
   ],
   "NotPurchasedGroup": [
-   "menu_pages.rs:680"
+   "menu_pages.rs:725"
   ],
   "NotPurchasedGroup/Container": [
-   "menu_pages.rs:689"
+   "menu_pages.rs:734"
   ],
   "NotPurchasedGroup/Cost": [
-   "menu_pages.rs:683"
+   "menu_pages.rs:728"
   ],
   "NotPurchasedGroup/Cost/TextCount": [
-   "menu_pages.rs:684"
+   "menu_pages.rs:729"
   ],
   "NotPurchasedGroup/LimitedTime": [
-   "menu_pages.rs:690"
+   "menu_pages.rs:735"
   ],
   "NotPurchasedGroup/NewRibbon": [
-   "menu_pages.rs:687"
+   "menu_pages.rs:732"
   ],
   "NotPurchasedGroup/QuestLock": [
-   "menu_pages.rs:688"
+   "menu_pages.rs:733"
   ],
   "NotPurchasedGroup/Sale": [
-   "menu_pages.rs:686"
+   "menu_pages.rs:731"
   ],
   "NotPurchasedGroup/Sale/SaleOrigPrice": [
-   "menu_pages.rs:685"
+   "menu_pages.rs:730"
   ],
   "Notify": [
-   "insta_collection.rs:317",
-   "insta_collection.rs:375"
+   "insta_collection.rs:358",
+   "insta_collection.rs:435"
   ],
   "On": [
+   "frontend.rs:2050",
    "welcome_popup.rs:119",
    "welcome_popup.rs:167"
   ],
@@ -3136,8 +3177,8 @@
   "PathNumber": [
    "challenge_editor.rs:558",
    "challenge_editor.rs:559",
-   "event_details.rs:77",
-   "event_details.rs:78"
+   "event_details.rs:101",
+   "event_details.rs:102"
   ],
   "PercentText": [
    "frontend.rs:300"
@@ -3146,170 +3187,170 @@
    "mod_editor.rs:818"
   ],
   "PlaceCrosspthsBtn": [
-   "sandbox.rs:164"
+   "sandbox.rs:167"
   ],
   "PlaySocialCanvas/PlaySocialScreen/AccoladeNotificationsPanel": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content": [
-   "menu_pages.rs:974"
+   "menu_pages.rs:1025"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/ContentBrowserPanel": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup": [
-   "menu_pages.rs:968"
+   "menu_pages.rs:1019"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social": [
-   "menu_pages.rs:968"
+   "menu_pages.rs:1019"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Buttons": [
-   "menu_pages.rs:975",
-   "menu_pages.rs:981"
+   "menu_pages.rs:1026",
+   "menu_pages.rs:1032"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Buttons/QuickMatch": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Events": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/NoCoopEvents": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Header/SocialTitle": [
-   "menu_pages.rs:980"
+   "menu_pages.rs:1031"
   ],
   "PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Teams": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/JewelBar": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/OfflinePanel": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/SocialAmazonKids": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/TopInfo/Inner/AccoladeNexusBtnGroup": [
-   "menu_pages.rs:963"
+   "menu_pages.rs:1014"
   ],
   "PlaySocialCanvas/PlaySocialScreen/TopInfo/Inner/Title": [
-   "menu_pages.rs:979"
+   "menu_pages.rs:1030"
   ],
   "PlusBtn": [
    "challenge_editor.rs:575"
   ],
   "Point": [
-   "menus.rs:1513"
+   "menus.rs:1565"
   ],
   "PopUpDescription": [
-   "menus.rs:1504"
+   "menus.rs:1556"
   ],
   "PopupButton/Anim/ImagePosition/Image": [
-   "menu_pages.rs:1006"
+   "menu_pages.rs:1057"
   ],
   "PopupButton/Anim/Title": [
-   "menu_pages.rs:1005"
+   "menu_pages.rs:1056"
   ],
   "PowerCountIcon": [
-   "insta_collection.rs:306"
+   "insta_collection.rs:347"
   ],
   "PowerCountIcon/Text": [
-   "insta_collection.rs:307"
+   "insta_collection.rs:348"
   ],
   "Purchased": [
-   "menu_pages.rs:679"
+   "menu_pages.rs:724"
   ],
   "Purchased/EnabledTick": [
-   "menu_pages.rs:681"
+   "menu_pages.rs:726"
   ],
   "Purchased/FavouriteToggle/Background/Checkmark": [
-   "menu_pages.rs:682"
+   "menu_pages.rs:727"
   ],
   "Ratio/Scaler/BG1": [
-   "hud.rs:494",
-   "hud.rs:606",
-   "hud.rs:1134"
+   "hud.rs:535",
+   "hud.rs:647",
+   "hud.rs:1193"
   ],
   "Ratio/Scaler/InfoPanel": [
-   "hud.rs:607",
-   "hud.rs:1766",
-   "hud.rs:1769",
-   "hud.rs:1849"
+   "hud.rs:648",
+   "hud.rs:1824",
+   "hud.rs:1827",
+   "hud.rs:1907"
   ],
   "Ratio/Scaler/InfoPanel/AdvancedStats": [
-   "hud.rs:1847",
-   "hud.rs:1860"
+   "hud.rs:1905",
+   "hud.rs:1918"
   ],
   "Ratio/Scaler/InfoPanel/AdvancedStats/Anim/Viewport/Content": [
-   "hud.rs:289"
+   "hud.rs:319"
   ],
   "Ratio/Scaler/TowerElements": [
    "geraldo_shop.rs:114"
   ],
   "Ratio/Scaler/TowerElements/FrontierTraits": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/FrontierTraitsTab": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/GeraldoShopContainer": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/RemoveTower": [
-   "hud.rs:495"
+   "hud.rs:536"
   ],
   "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn": [
-   "hud.rs:601",
-   "hud.rs:1878"
+   "hud.rs:642",
+   "hud.rs:1938"
   ],
   "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn/Text": [
-   "hud.rs:1875",
-   "hud.rs:1876"
+   "hud.rs:1935",
+   "hud.rs:1936"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerInformation": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerInformation/TowerSelectionMenuThemes": [
-   "hud.rs:417",
-   "hud.rs:1156"
+   "hud.rs:445",
+   "hud.rs:1215"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/HeroDetails": [
-   "hud.rs:389",
-   "hud.rs:1564"
+   "hud.rs:417",
+   "hud.rs:1621"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/ParagonDetails": [
-   "hud.rs:389",
-   "hud.rs:1565"
+   "hud.rs:417",
+   "hud.rs:1622"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/PowerProDetails": [
-   "hud.rs:389"
+   "hud.rs:417"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/SheriffDetails": [
-   "hud.rs:389"
+   "hud.rs:417"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/TowerDetails": [
-   "hud.rs:391",
-   "hud.rs:1563"
+   "hud.rs:419",
+   "hud.rs:1620"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerOptions/TowerDetails/UpgradeObject_1/NextUpgrade/Cost": [
-   "hud.rs:441"
+   "hud.rs:469"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerWorth": [
-   "hud.rs:492"
+   "hud.rs:533"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell": [
-   "hud.rs:1738"
+   "hud.rs:1796"
   ],
   "Ratio/Scaler/TowerElements/SelectedTowerWorth/SellTxt": [
-   "hud.rs:1737"
+   "hud.rs:1795"
   ],
   "RawIcon": [
-   "sandbox.rs:174"
+   "sandbox.rs:177"
   ],
   "RemoveAllBtn": [
    "mod_browser.rs:440"
@@ -3320,7 +3361,7 @@
    "challenge_editor.rs:606"
   ],
   "RemoveButton": [
-   "jukebox.rs:235"
+   "jukebox.rs:236"
   ],
   "ResetBtn": [
    "mod_editor.rs:682"
@@ -3332,25 +3373,25 @@
    "mod_browser.rs:860"
   ],
   "SandboxContainer/Layout/BloonsScroll": [
-   "sandbox.rs:429"
+   "sandbox.rs:447"
   ],
   "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList": [
-   "sandbox.rs:166",
-   "sandbox.rs:328",
-   "sandbox.rs:394",
-   "sandbox.rs:437"
+   "sandbox.rs:169",
+   "sandbox.rs:338",
+   "sandbox.rs:413",
+   "sandbox.rs:455"
   ],
   "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/CamoToggle": [
-   "sandbox.rs:407"
+   "sandbox.rs:426"
   ],
   "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/Fortified Toggle": [
-   "sandbox.rs:407"
+   "sandbox.rs:426"
   ],
   "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList/Regen Toggle": [
-   "sandbox.rs:407"
+   "sandbox.rs:426"
   ],
   "SandboxContainer/ShowVariants": [
-   "sandbox.rs:165"
+   "sandbox.rs:168"
   ],
   "SectionHeader": [
    "mod_editor.rs:787",
@@ -3368,22 +3409,22 @@
    "mod_editor.rs:678"
   ],
   "SelectTrackButton/BtnImg": [
-   "jukebox.rs:236"
+   "jukebox.rs:237"
   ],
   "Selected": [
    "challenge_editor.rs:619",
-   "menu_pages.rs:740",
-   "menu_pages.rs:1118",
+   "menu_pages.rs:785",
+   "menu_pages.rs:1169",
    "profile_browser.rs:101"
   ],
   "SelectedImage": [
-   "menu_pages.rs:1076"
+   "menu_pages.rs:1127"
   ],
   "ShopMenu16:9": [
-   "hud.rs:967"
+   "hud.rs:1008"
   ],
   "ShopMenu4:3": [
-   "hud.rs:968"
+   "hud.rs:1009"
   ],
   "Slider": [
    "frontend.rs:284",
@@ -3402,11 +3443,11 @@
   ],
   "SliderPanel/SliderGroup/EmoteSliderPanel": [
    "coop_hud.rs:22",
-   "coop_hud.rs:123"
+   "coop_hud.rs:130"
   ],
   "SliderPanel/SliderGroup/EmoteSliderPanel/Emotics/Mask/EmoticSorter": [
-   "coop_hud.rs:131",
-   "coop_hud.rs:139"
+   "coop_hud.rs:138",
+   "coop_hud.rs:146"
   ],
   "SliderPanel/SliderGroup/PlayerSlider/CashRequestIndicator": [
    "coop_hud.rs:24"
@@ -3415,21 +3456,21 @@
    "coop_hud.rs:23"
   ],
   "StandardFrame": [
-   "menu_pages.rs:677",
-   "menu_pages.rs:1118"
+   "menu_pages.rs:722",
+   "menu_pages.rs:1169"
   ],
   "Tabs": [
    "mod_editor.rs:276",
    "mod_editor.rs:821"
   ],
   "Text": [
-   "account_preview.rs:128",
-   "account_preview.rs:139",
+   "account_preview.rs:145",
+   "account_preview.rs:156",
    "account_ui.rs:47",
    "account_ui.rs:48",
-   "insta_collection.rs:356",
-   "insta_collection.rs:371",
-   "menu_pages.rs:1075",
+   "insta_collection.rs:416",
+   "insta_collection.rs:431",
+   "menu_pages.rs:1126",
    "mod_browser.rs:371",
    "mod_browser.rs:433",
    "mod_browser.rs:467",
@@ -3455,37 +3496,37 @@
    "frontend.rs:290"
   ],
   "Title2": [
-   "frontend.rs:1034"
+   "frontend.rs:1046"
   ],
   "Toggle": [
-   "account_preview.rs:181",
+   "account_preview.rs:197",
    "profile_browser.rs:150",
    "profile_browser.rs:205"
   ],
   "Toggle/Tick": [
-   "account_preview.rs:174",
+   "account_preview.rs:190",
    "profile_browser.rs:149"
   ],
   "ToggleButton/CloseIcon": [
    "frontend.rs:211"
   ],
   "ToggleButton/Hit": [
-   "frontend.rs:1036"
+   "frontend.rs:1048"
   ],
   "ToggleButton/OpenIcon": [
    "frontend.rs:210"
   ],
   "ToggleGroup": [
-   "frontend.rs:1008"
+   "frontend.rs:1020"
   ],
   "ToggleGroup/Anim/Bg": [
-   "frontend.rs:1006"
+   "frontend.rs:1018"
   ],
   "ToggleGroup/Anim/BtnOn": [
-   "frontend.rs:1006"
+   "frontend.rs:1018"
   ],
   "ToggleGroup/Anim/HitBox": [
-   "frontend.rs:1006"
+   "frontend.rs:1018"
   ],
   "ToggleGroup/Dropdown": [
    "frontend.rs:316"
@@ -3493,12 +3534,12 @@
   "TowerCountIcon": [
    "challenge_editor.rs:573",
    "challenge_editor.rs:632",
-   "event_details.rs:74"
+   "event_details.rs:98"
   ],
   "TowerCountIcon/Text": [
    "challenge_editor.rs:574",
    "challenge_editor.rs:633",
-   "event_details.rs:75"
+   "event_details.rs:99"
   ],
   "TrackIcon": [
    "mod_browser.rs:1130",
@@ -3506,13 +3547,13 @@
    "mod_browser.rs:1396"
   ],
   "TrackName": [
-   "jukebox.rs:231",
+   "jukebox.rs:232",
    "mod_browser.rs:461",
    "mod_browser.rs:1134",
    "mod_browser.rs:1135"
   ],
   "TrophyLockBtn": [
-   "jukebox.rs:233"
+   "jukebox.rs:234"
   ],
   "TrophyStoreCost": [
    "profile_browser.rs:98"
@@ -3524,18 +3565,30 @@
    "frontend.rs:321"
   ],
   "UIPowers": [
-   "powers_menu.rs:135"
+   "powers_menu.rs:139"
   ],
   "UIPowers/Mask": [
-   "powers_menu.rs:215"
+   "powers_menu.rs:231"
   ],
   "UIPowers/Mask/Sorter": [
-   "powers_menu.rs:110",
-   "powers_menu.rs:215",
-   "powers_menu.rs:222"
+   "powers_menu.rs:114",
+   "powers_menu.rs:231",
+   "powers_menu.rs:238"
   ],
   "UIPowers/Mask/Sorter/PowerPurchaseButton": [
-   "powers_menu.rs:72"
+   "powers_menu.rs:76"
+  ],
+  "UIPowers/Toggles/PowersOnlyToggle": [
+   "powers_menu.rs:186"
+  ],
+  "UIPowers/Toggles/PowersOnlyToggle/On": [
+   "powers_menu.rs:194"
+  ],
+  "UIPowers/Toggles/ProOnlyToggle": [
+   "powers_menu.rs:189"
+  ],
+  "UIPowers/Toggles/ProOnlyToggle/On": [
+   "powers_menu.rs:195"
   ],
   "UpgradeButton/ActiveUpgrade": [
    "mod_editor.rs:745"
@@ -3557,7 +3610,7 @@
    "mod_editor.rs:743"
   ],
   "Value": [
-   "account_preview.rs:173",
+   "account_preview.rs:189",
    "profile_browser.rs:147",
    "profile_browser.rs:203"
   ],
@@ -3577,17 +3630,17 @@
  },
  "prefabs": {
   "AccessibilitySettingsUI.json": [
-   "frontend.rs:977"
+   "frontend.rs:989"
   ],
   "ApopalypsePanel.json": [
    "mode_popup.rs:98"
   ],
   "BloonCauseDeathDisplay.json": [
-   "menus.rs:680"
+   "menus.rs:682"
   ],
   "CommonForeground.json": [
-   "frontend.rs:1117",
-   "menus.rs:649"
+   "frontend.rs:1129",
+   "menus.rs:651"
   ],
   "CommonPopup.json": [
    "account_ui.rs:112",
@@ -3602,7 +3655,7 @@
    "coop_defeat.rs:45"
   ],
   "CoopLobbyUI.json": [
-   "frontend.rs:981"
+   "frontend.rs:993"
   ],
   "CoopManager.json": [
    "coop_hud.rs:19"
@@ -3611,10 +3664,10 @@
    "coop_end.rs:65"
   ],
   "DefeatUI.json": [
-   "menus.rs:639"
+   "menus.rs:641"
   ],
   "DifficultySelectUI.json": [
-   "frontend.rs:928"
+   "frontend.rs:941"
   ],
   "FirstTimePanel.json": [
    "mode_popup.rs:92"
@@ -3629,96 +3682,96 @@
    "geraldo_shop.rs:54"
   ],
   "HeroDetailsUI.json": [
-   "frontend.rs:873"
+   "frontend.rs:886"
   ],
   "HotkeysUI.json": [
-   "frontend.rs:978",
-   "frontend.rs:1058"
+   "frontend.rs:990",
+   "frontend.rs:1070"
   ],
   "LeastCashUsed.json": [
-   "hud.rs:282"
+   "hud.rs:312"
   ],
   "LinkAccountUI.json": [
    "welcome_popup.rs:322"
   ],
   "MainHudLeftAlign.json": [
-   "hud.rs:276"
+   "hud.rs:306"
   ],
   "MainHudRightAlign.json": [
-   "hud.rs:276"
+   "hud.rs:306"
   ],
   "MainMenuUI.json": [
-   "frontend.rs:846"
+   "frontend.rs:859"
   ],
   "ModeSelectUI.json": [
-   "frontend.rs:938"
+   "frontend.rs:951"
   ],
   "MonkeySelectUI.json": [
-   "frontend.rs:864"
+   "frontend.rs:877"
   ],
   "ParagonConfirmationPopup.json": [
-   "menus.rs:663"
+   "menus.rs:665"
   ],
   "PauseScreen.json": [
-   "menus.rs:548"
+   "menus.rs:550"
   ],
   "PowersMenu.json": [
-   "powers_menu.rs:68"
+   "powers_menu.rs:71"
   ],
   "RightPanel.json": [
-   "hud.rs:277"
+   "hud.rs:307"
   ],
   "SandboxBloonsMenu.json": [
-   "sandbox.rs:154"
+   "sandbox.rs:157"
   ],
   "SetNamePopup.json": [
    "account_ui.rs:75",
    "named_monkeys.rs:79"
   ],
   "SetValuePopup.json": [
-   "sandbox.rs:183"
+   "sandbox.rs:186"
   ],
   "SettingsUI.json": [
-   "frontend.rs:645",
-   "frontend.rs:946"
+   "frontend.rs:651",
+   "frontend.rs:959"
   ],
   "SmallBaseLootItem.json": [
-   "menus.rs:657"
+   "menus.rs:659"
   ],
   "SpawnBloonButton.json": [
-   "sandbox.rs:161"
+   "sandbox.rs:164"
   ],
   "StoreProductSmall.json": [
-   "menu_pages.rs:999"
+   "menu_pages.rs:1050"
   ],
   "TowerPurchaseButton.json": [
-   "hud.rs:278"
+   "hud.rs:308"
   ],
   "TowerSelectionMenu.json": [
-   "hud.rs:277"
+   "hud.rs:307"
   ],
   "TrophyStoreCard.json": [
-   "menu_pages.rs:1102"
+   "menu_pages.rs:1153"
   ],
   "UpgradeDetails.json": [
-   "menus.rs:593"
+   "menus.rs:595"
   ],
   "UpgradePopup.json": [
-   "menus.rs:693"
+   "menus.rs:695"
   ],
   "UpgradePopupLeft.json": [
-   "menus.rs:694"
+   "menus.rs:696"
   ],
   "UpgradeScreen.json": [
-   "menus.rs:592"
+   "menus.rs:594"
   ],
   "VictoryUI.json": [
-   "menus.rs:629",
-   "menus.rs:674"
+   "menus.rs:631",
+   "menus.rs:676"
   ],
   "ui/mapset.json": [
    "jukebox.rs:45",
-   "local_profile.rs:162",
+   "local_profile.rs:169",
    "main.rs:439"
   ],
   "ui/prefabs/ChallengeEditor.json": [
@@ -3740,7 +3793,7 @@
    "mod_browser.rs:798"
   ],
   "ui/prefabs/JukeboxTrack.json": [
-   "jukebox.rs:145",
+   "jukebox.rs:146",
    "mod_browser.rs:459"
   ],
   "ui/prefabs/JukeboxUI.json": [
@@ -3756,14 +3809,14 @@
    "mod_browser.rs:129"
   ],
   "ui/prefabs/ProfileMedal.json": [
-   "account_preview.rs:124"
+   "account_preview.rs:141"
   ],
   "ui/prefabs/ProfileStat.json": [
-   "account_preview.rs:158",
+   "account_preview.rs:175",
    "profile_browser.rs:143"
   ],
   "ui/prefabs/ProfileTopTower.json": [
-   "account_preview.rs:189"
+   "account_preview.rs:205"
   ],
   "ui/prefabs/TitleScreenUI.json": [
    "startup.rs:191",
@@ -3776,48 +3829,60 @@
    "coop_end.rs:77"
   ],
   "ui/runtime/HeroDetailsUI.json": [
-   "frontend.rs:777"
+   "frontend.rs:783"
+  ],
+  "ui/runtime/HotkeysUI.json": [
+   "frontend.rs:843"
   ],
   "ui/runtime/JukeboxUI.json": [
-   "jukebox.rs:146"
+   "jukebox.rs:147"
+  ],
+  "ui/runtime/KnowledgeMainUI.json": [
+   "account_preview.rs:45"
   ],
   "ui/runtime/KnowledgeSkillTreeUI.json": [
-   "menu_pages.rs:1146"
+   "menu_pages.rs:1211"
   ],
   "ui/runtime/LoadingUI.json": [
    "loading.rs:23"
   ],
   "ui/runtime/MainMenuUi.json": [
-   "frontend.rs:754",
-   "frontend.rs:849"
+   "frontend.rs:760",
+   "frontend.rs:862"
   ],
   "ui/runtime/MapSelectUI.json": [
-   "frontend.rs:801"
+   "frontend.rs:811"
   ],
   "ui/runtime/MonkeySelectUI.json": [
-   "frontend.rs:868",
-   "frontend.rs:869"
+   "frontend.rs:881",
+   "frontend.rs:882"
   ],
   "ui/runtime/PauseScreenUI.json": [
-   "menus.rs:681"
+   "menus.rs:683"
   ],
   "ui/runtime/PlayerStatsUI.json": [
    "profile_browser.rs:17"
   ],
+  "ui/runtime/PowersSelectUI.json": [
+   "insta_collection.rs:179"
+  ],
+  "ui/runtime/RightPanel.json": [
+   "hud.rs:480"
+  ],
   "ui/runtime/TowerUpgradesUI.json": [
-   "menus.rs:594"
+   "menus.rs:596"
   ],
   "ui/runtime/hero_data.json": [
-   "frontend.rs:795"
+   "frontend.rs:803"
   ],
   "ui/runtime/hero_levels.json": [
-   "frontend.rs:793"
+   "frontend.rs:801"
   ],
   "ui/runtime/hero_materials.json": [
-   "frontend.rs:791"
+   "frontend.rs:799"
   ],
   "ui/runtime/hero_shop.json": [
-   "frontend.rs:769"
+   "frontend.rs:775"
   ],
   "ui/runtime/jukebox.json": [
    "audio.rs:224",
@@ -3825,73 +3890,75 @@
    "jukebox.rs:70"
   ],
   "ui/runtime/knowledge_counts.json": [
-   "account_preview.rs:77",
-   "menu_pages.rs:1038"
+   "account_preview.rs:91",
+   "menu_pages.rs:1089"
   ],
   "ui/runtime/knowledge_items.json": [
-   "account_preview.rs:66",
-   "local_profile.rs:102"
+   "account_preview.rs:80",
+   "local_profile.rs:104"
   ],
   "ui/runtime/menu_backgrounds.json": [
-   "frontend.rs:788",
-   "menus.rs:696"
+   "frontend.rs:796",
+   "menus.rs:698"
   ],
   "ui/runtime/music.json": [
    "jukebox.rs:31"
   ],
   "ui/runtime/paragon_portraits.json": [
-   "menus.rs:708"
+   "menus.rs:710"
   ],
   "ui/runtime/powers.json": [
-   "menu_pages.rs:1067",
-   "powers_menu.rs:63"
+   "menu_pages.rs:1118",
+   "powers_menu.rs:66"
   ],
   "ui/runtime/profile_cosmetics.json": [
    "profile_browser.rs:16"
   ],
   "ui/runtime/rank_info.json": [
-   "local_profile.rs:308"
+   "local_profile.rs:315"
   ],
   "ui/runtime/store_menu.json": [
-   "menu_pages.rs:993"
+   "menu_pages.rs:1044"
   ],
   "ui/runtime/trophy_items.json": [
-   "local_profile.rs:392",
-   "local_profile.rs:423"
+   "local_profile.rs:399",
+   "local_profile.rs:430"
   ],
   "ui/runtime/ui_sounds.json": [
    "ui_sound.rs:67"
   ],
   "ui/runtime/upgrade_abilities.json": [
    "challenge_editor.rs:439",
-   "menus.rs:710"
+   "menus.rs:712"
   ],
   "ui/runtime/upgrade_icons.json": [
-   "hud.rs:424"
+   "hud.rs:452"
   ],
   "ui/runtime/upgrade_xp.json": [
-   "frontend.rs:767",
-   "menus.rs:702"
+   "frontend.rs:773",
+   "menus.rs:704"
   ]
  },
  "sprites": {
   "AddAllBtn/Text": [
-   "jukebox.rs:167"
+   "jukebox.rs:168"
   ],
   "AdvancedHotkeys/GameplayAdvanced": [
-   "frontend.rs:1096",
-   "frontend.rs:2105"
+   "frontend.rs:1108",
+   "frontend.rs:2184"
   ],
   "AdvancedHotkeys/MonkeysAdvanced": [
-   "frontend.rs:1095"
+   "frontend.rs:1107"
   ],
   "AdvancedHotkeys/SandboxAdvanced": [
-   "frontend.rs:1097",
-   "frontend.rs:2106"
+   "frontend.rs:1109",
+   "frontend.rs:2185"
+  ],
+  "AllHeroesIcon": [
+   "event_details.rs:86"
   ],
   "Anim/RoundPanel": [
-   "hud.rs:282",
-   "hud.rs:308"
+   "hud.rs:312"
   ],
   "Anim/TxtOn": [
    "frontend.rs:317"
@@ -3951,7 +4018,7 @@
    "mod_browser.rs:405"
   ],
   "AvailableTracks/OpenFolderBtn": [
-   "jukebox.rs:114"
+   "jukebox.rs:115"
   ],
   "AvailableTracks/Scroll": [
    "mod_browser.rs:584"
@@ -3972,64 +4039,64 @@
    "account_ui.rs:77"
   ],
   "Bg/CTTileID": [
-   "menus.rs:557"
+   "menus.rs:559"
   ],
   "Bg/ChallengeRules": [
-   "menus.rs:556"
-  ],
-  "Bg/GameHints": [
-   "menus.rs:561"
-  ],
-  "Bg/Goals": [
    "menus.rs:558"
   ],
+  "Bg/GameHints": [
+   "menus.rs:563"
+  ],
+  "Bg/Goals": [
+   "menus.rs:560"
+  ],
   "Bg/SidePanelR": [
-   "menus.rs:567"
+   "menus.rs:569"
   ],
   "BgPanel/BossMatchUI": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "BgPanel/Code": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "BloonjaminsIcon": [
-   "menus.rs:659"
+   "menus.rs:661"
   ],
   "BlueBtnLong": [
    "mod_editor.rs:454"
   ],
   "BottomButtonGroup/Legends": [
-   "frontend.rs:1468"
+   "frontend.rs:1480"
   ],
   "Button/AbleToUpgradeIcon": [
-   "hud.rs:351"
+   "hud.rs:379"
   ],
   "Button/Icon": [
-   "hud.rs:363",
-   "hud.rs:365",
-   "powers_menu.rs:92"
-  ],
-  "Button/ParagonAvailable": [
-   "hud.rs:351"
-  ],
-  "Button/PowerBg": [
-   "powers_menu.rs:98"
-  ],
-  "Button/ProBg": [
+   "hud.rs:391",
+   "hud.rs:393",
    "powers_menu.rs:96"
   ],
+  "Button/ParagonAvailable": [
+   "hud.rs:379"
+  ],
+  "Button/PowerBg": [
+   "powers_menu.rs:102"
+  ],
+  "Button/ProBg": [
+   "powers_menu.rs:100"
+  ],
   "Button/Selected": [
-   "powers_menu.rs:99"
+   "powers_menu.rs:103"
   ],
   "Button/StoreBg": [
-   "powers_menu.rs:97"
+   "powers_menu.rs:101"
   ],
   "Button/Text": [
-   "hud.rs:368",
+   "hud.rs:396",
    "mod_editor.rs:504"
   ],
   "Button/TowerCountIcon": [
-   "hud.rs:351"
+   "hud.rs:379"
   ],
   "Buttons/ArrowNext": [
    "welcome_popup.rs:118"
@@ -4048,16 +4115,16 @@
   ],
   "ButtonsLayoutGroup/ChangeHeroButton": [
    "frontend.rs:57",
-   "frontend.rs:2423",
-   "frontend.rs:2484"
+   "frontend.rs:2521",
+   "frontend.rs:2585"
   ],
   "ButtonsLayoutGroup/ModManager": [
    "frontend.rs:58",
-   "frontend.rs:2426"
+   "frontend.rs:2524"
   ],
   "ButtonsLayoutGroup/Perks": [
    "frontend.rs:58",
-   "frontend.rs:2427"
+   "frontend.rs:2525"
   ],
   "Canvas/AccessibilitySettings": [
    "frontend.rs:61"
@@ -4095,62 +4162,62 @@
   ],
   "Canvas/InstaTowerScreen": [
    "insta_collection.rs:25",
-   "menu_pages.rs:1059"
+   "menu_pages.rs:1110"
   ],
   "Canvas/InstaTowerScreen/Selections/InstaMonkeyScene/InstaCollection/Viewport/InstaIconsContent": [
    "insta_collection.rs:28"
   ],
   "Canvas/JukeboxScreen": [
-   "jukebox.rs:112",
+   "jukebox.rs:113",
    "mod_browser.rs:8"
   ],
   "Canvas/KnowledgeSkillTree": [
-   "frontend.rs:1662"
+   "frontend.rs:1687"
   ],
   "Canvas/PauseMenuPanel": [
    "menus.rs:25"
   ],
   "Canvas/PlayerStatsScreen": [
-   "menu_pages.rs:942",
+   "menu_pages.rs:993",
    "profile_browser.rs:6"
   ],
   "Canvas/PowersSelectScreen": [
-   "insta_collection.rs:222"
+   "insta_collection.rs:254"
   ],
   "Canvas/SettingsScreen": [
    "frontend.rs:60"
   ],
   "Canvas/SortBy": [
-   "menu_pages.rs:1095"
+   "menu_pages.rs:1146"
   ],
   "Canvas/StatsCategoryOptions": [
    "profile_browser.rs:8"
   ],
   "Canvas/TopTabs": [
    "insta_collection.rs:24",
-   "menu_pages.rs:1054"
+   "menu_pages.rs:1105"
   ],
   "Canvas/VictoryPanel": [
    "menus.rs:26"
   ],
   "CashGroup/Cash": [
-   "hud.rs:610"
+   "hud.rs:651"
   ],
   "CashGroup/CashIcon": [
-   "hud.rs:610"
+   "hud.rs:651"
   ],
   "CashInfo/DEBUGBtn": [
    "continue_popup.rs:45",
-   "menus.rs:1088"
+   "menus.rs:1116"
   ],
   "CashInfo/DEBUGInputField": [
    "continue_popup.rs:45"
   ],
   "CashInfo/MoreBtn": [
    "continue_popup.rs:45",
-   "frontend.rs:2351",
-   "frontend.rs:2419",
-   "menus.rs:1088"
+   "frontend.rs:2449",
+   "frontend.rs:2517",
+   "menus.rs:1116"
   ],
   "CenterGroup/AdvancedSearchPanel": [
    "mod_browser.rs:769"
@@ -4159,22 +4226,22 @@
    "mod_browser.rs:146"
   ],
   "Container/AccoladeFloats": [
-   "menus.rs:644"
+   "menus.rs:646"
   ],
   "Container/AlternateGameOverMessage": [
-   "menus.rs:644"
+   "menus.rs:646"
   ],
   "Container/EditParameterBtn": [
    "mod_editor.rs:647"
   ],
   "Container/GoldenBloonContainer": [
-   "menus.rs:635"
+   "menus.rs:637"
   ],
   "Container/HeroUpgradeSelected": [
    "mod_editor.rs:722"
   ],
   "Container/MonkeyTeamsContainer": [
-   "menus.rs:635"
+   "menus.rs:637"
   ],
   "Container/TagIcon": [
    "mod_editor.rs:659"
@@ -4183,7 +4250,7 @@
    "mod_editor.rs:658"
   ],
   "Container/UserChalObject": [
-   "menus.rs:644"
+   "menus.rs:646"
   ],
   "Content/AccoladeDisplayButtons": [
    "mod_browser.rs:130",
@@ -4193,14 +4260,14 @@
    "mod_browser.rs:802"
   ],
   "Content/ContentBrowserPanel": [
-   "menu_pages.rs:960"
+   "menu_pages.rs:1011"
   ],
   "Content/CreateModeStuff": [
    "mod_browser.rs:131",
    "mod_editor.rs:181"
   ],
   "Content/LeftGroup": [
-   "menu_pages.rs:967"
+   "menu_pages.rs:1018"
   ],
   "Content/PlayModeStuff": [
    "mod_editor.rs:181"
@@ -4239,39 +4306,39 @@
    "frontend.rs:50"
   ],
   "DifficultyText/InfoText": [
-   "frontend.rs:1641"
+   "frontend.rs:1662"
   ],
   "DrainingObject/DrainingFill": [
-   "hud.rs:1394"
+   "hud.rs:1451"
   ],
   "EffectsScale/FxSlider": [
-   "frontend.rs:2204"
+   "frontend.rs:2294"
   ],
   "EmoteManager/FreeForAllEmotePositions": [
-   "coop_hud.rs:145"
+   "coop_hud.rs:152"
   ],
   "ExtraSettings/Mods": [
    "frontend.rs:59",
-   "frontend.rs:2427"
+   "frontend.rs:2525"
   ],
   "FeaturedTowerDetail/MainInfoText": [
    "coop_end.rs:243",
-   "menus.rs:978"
+   "menus.rs:1006"
   ],
   "FeaturedTowerDetail/Ribbon": [
    "coop_end.rs:243",
-   "menus.rs:978"
+   "menus.rs:1006"
   ],
   "FeaturedTowerDetail/SubInfoText": [
    "coop_end.rs:243",
-   "menus.rs:978"
+   "menus.rs:1006"
   ],
   "FlavorDropdown/FeaturedImage": [
    "mod_browser.rs:769"
   ],
   "GameObject/TowersPlacedValue": [
    "coop_end.rs:254",
-   "menus.rs:968"
+   "menus.rs:996"
   ],
   "GreenBtnLong": [
    "mod_editor.rs:453"
@@ -4289,19 +4356,19 @@
    "mod_editor.rs:554"
   ],
   "HealthGroup/Health": [
-   "hud.rs:610"
+   "hud.rs:651"
   ],
   "HeroContainer/HeroContent": [
-   "account_preview.rs:186"
+   "account_preview.rs:202"
   ],
   "HeroDetail/BuyHeroStoreBundleLarge": [
-   "frontend.rs:888"
+   "frontend.rs:901"
   ],
   "HeroDetail/HeroPortraitDouble": [
-   "frontend.rs:888"
+   "frontend.rs:901"
   ],
   "HeroSelectCosts/Quest": [
-   "frontend.rs:889"
+   "frontend.rs:902"
   ],
   "IngameUi/ContinueIcon": [
    "welcome_popup.rs:94"
@@ -4310,7 +4377,7 @@
    "welcome_popup.rs:70"
   ],
   "InstaCountIcon/Text": [
-   "insta_collection.rs:373"
+   "insta_collection.rs:433"
   ],
   "InstaMonkeysScreen/BannerXX": [
    "level_up.rs:81"
@@ -4319,24 +4386,24 @@
    "level_up.rs:81"
   ],
   "JoinMatchButton/Type": [
-   "menu_pages.rs:986"
+   "menu_pages.rs:1037"
   ],
   "Knowledge/MorePointsBtn": [
-   "frontend.rs:2351",
-   "frontend.rs:2420"
+   "frontend.rs:2449",
+   "frontend.rs:2518"
   ],
   "Layout/Lbl": [
-   "event_details.rs:120"
+   "event_details.rs:142"
   ],
   "Layout/Value": [
-   "event_details.rs:120"
+   "event_details.rs:142"
   ],
   "LeftGroup/LayoutGroup": [
-   "hud.rs:300",
-   "hud.rs:946"
+   "hud.rs:330",
+   "hud.rs:987"
   ],
   "LeftGroup/TwitchButton": [
-   "hud.rs:301"
+   "hud.rs:331"
   ],
   "LevelUpCanvas/LevelUpScreen": [
    "level_up.rs:76"
@@ -4352,7 +4419,7 @@
   ],
   "LvlHolder": [
    "coop_end.rs:159",
-   "frontend.rs:482"
+   "frontend.rs:488"
   ],
   "MainMenuCanvas/MainMenu": [
    "frontend.rs:48",
@@ -4389,7 +4456,7 @@
    "frontend.rs:49"
   ],
   "MenuChrome/ModsIconSmall": [
-   "coop_menu.rs:171"
+   "coop_menu.rs:172"
   ],
   "ModListBtn/WarningPip": [
    "mod_editor.rs:192"
@@ -4402,59 +4469,59 @@
    "modding.rs:313"
   ],
   "ModeText/InfoText": [
-   "frontend.rs:1641"
+   "frontend.rs:1662"
   ],
   "MonkeyStarDetail/PopInfo": [
    "coop_end.rs:265"
   ],
   "NamedMonkeyPanel/Selected": [
-   "account_preview.rs:258",
+   "account_preview.rs:279",
    "profile_browser.rs:160"
   ],
   "NamedMonkeyPanel/Text": [
-   "account_preview.rs:256"
+   "account_preview.rs:277"
   ],
   "NextUpgrade/BeastPowerAdd": [
-   "hud.rs:396"
+   "hud.rs:424"
   ],
   "NextUpgrade/CostBeastMerge": [
-   "hud.rs:395"
+   "hud.rs:423"
   ],
   "NextUpgrade/LockIcon": [
-   "hud.rs:395"
+   "hud.rs:423"
   ],
   "NextUpgrade/MonkeyVillageRequirement": [
-   "hud.rs:395"
+   "hud.rs:423"
   ],
   "NextUpgrade/NeedsBeasts": [
-   "hud.rs:395"
+   "hud.rs:423"
   ],
   "NextUpgrade/RestrictedIcon": [
-   "hud.rs:396"
+   "hud.rs:424"
   ],
   "NextUpgrade/UnlockIcon": [
-   "hud.rs:394"
+   "hud.rs:422"
   ],
   "NotPurchasedGroup/Container": [
-   "menu_pages.rs:689"
+   "menu_pages.rs:734"
   ],
   "NotPurchasedGroup/Cost": [
-   "menu_pages.rs:683"
+   "menu_pages.rs:728"
   ],
   "NotPurchasedGroup/LimitedTime": [
-   "menu_pages.rs:690"
+   "menu_pages.rs:735"
   ],
   "NotPurchasedGroup/NewRibbon": [
-   "menu_pages.rs:687"
+   "menu_pages.rs:732"
   ],
   "NotPurchasedGroup/QuestLock": [
-   "menu_pages.rs:688"
+   "menu_pages.rs:733"
   ],
   "NotPurchasedGroup/Sale": [
-   "menu_pages.rs:686"
+   "menu_pages.rs:731"
   ],
   "OverallStats/PublicStats": [
-   "menu_pages.rs:947"
+   "menu_pages.rs:998"
   ],
   "Panel/Background": [
    "mod_editor.rs:210"
@@ -4466,7 +4533,7 @@
    "mod_editor.rs:229"
   ],
   "PlaySocialCanvas/PlaySocialScreen": [
-   "menu_pages.rs:958"
+   "menu_pages.rs:1009"
   ],
   "PlayerAvatar/Icon": [
    "profile_browser.rs:82"
@@ -4487,25 +4554,25 @@
    "mod_browser.rs:453"
   ],
   "PortraitContainerPrimary": [
-   "hud.rs:412"
+   "hud.rs:440"
   ],
   "PowerCountIcon/Text": [
-   "insta_collection.rs:307"
+   "insta_collection.rs:348"
   ],
   "PreviousUpgrade/BeastMergedBg": [
-   "hud.rs:394"
+   "hud.rs:422"
   ],
   "PreviousUpgrade/BeastPower": [
-   "hud.rs:394"
+   "hud.rs:422"
   ],
   "PreviousUpgrade/Cost": [
-   "hud.rs:394"
+   "hud.rs:422"
   ],
   "Purchased/EnabledTick": [
-   "menu_pages.rs:681"
+   "menu_pages.rs:726"
   ],
   "RightSideGroup/BuyHeroStoreBundle": [
-   "frontend.rs:886"
+   "frontend.rs:899"
   ],
   "Row/Name": [
    "mod_browser.rs:860"
@@ -4517,7 +4584,7 @@
    "sandbox.rs:12"
   ],
   "SandboxContainer/ShowVariants": [
-   "sandbox.rs:165"
+   "sandbox.rs:168"
   ],
   "ScrollArea/RequiresInternetTxt": [
    "mod_browser.rs:770"
@@ -4550,44 +4617,44 @@
    "mod_editor.rs:838"
   ],
   "SelectTrackButton/BtnImg": [
-   "jukebox.rs:236",
+   "jukebox.rs:237",
    "mod_browser.rs:1129"
   ],
   "SelectionButton/PublicButton": [
-   "coop_menu.rs:88"
+   "coop_menu.rs:89"
   ],
   "Selections/InstaMonkeyCollectionPrefab": [
-   "insta_collection.rs:163"
+   "insta_collection.rs:168"
   ],
   "Selections/InstaMonkeyCollectionSiloutte": [
-   "insta_collection.rs:163"
+   "insta_collection.rs:168"
   ],
   "Selections/InstaMonkeyTypePrefab": [
-   "insta_collection.rs:163"
+   "insta_collection.rs:168"
   ],
   "SliderPanel/SliderGroup": [
    "coop_hud.rs:3"
   ],
   "SocialShareBtn/AndroidShareImg": [
-   "coop_menu.rs:286"
+   "coop_menu.rs:287"
   ],
   "SocialShareBtn/IosShareImg": [
-   "coop_menu.rs:286"
+   "coop_menu.rs:287"
   ],
   "Stats/FollowerCount": [
-   "menu_pages.rs:943"
+   "menu_pages.rs:994"
   ],
   "Stats/Others": [
-   "menu_pages.rs:943"
+   "menu_pages.rs:994"
   ],
   "Stereo/StereoSlider": [
-   "frontend.rs:2205"
+   "frontend.rs:2295"
   ],
   "TargetType/Bar": [
-   "hud.rs:410"
+   "hud.rs:438"
   ],
   "TargetType/Count": [
-   "hud.rs:411"
+   "hud.rs:439"
   ],
   "Textures/Title": [
    "frontend.rs:329"
@@ -4606,14 +4673,14 @@
    "mod_editor.rs:192"
   ],
   "Toggle/Tick": [
-   "account_preview.rs:174",
+   "account_preview.rs:190",
    "profile_browser.rs:149"
   ],
   "ToggleButton/CloseIcon": [
    "frontend.rs:211"
   ],
   "ToggleButton/Hit": [
-   "frontend.rs:1036"
+   "frontend.rs:1048"
   ],
   "ToggleButton/OpenIcon": [
    "frontend.rs:210"
@@ -4634,67 +4701,70 @@
    "challenge_editor.rs:298"
   ],
   "TopGroup/GameplayContent": [
-   "frontend.rs:1093",
-   "frontend.rs:2103"
+   "frontend.rs:1105",
+   "frontend.rs:2182"
   ],
   "TopGroup/MonkeyContent": [
-   "frontend.rs:1092",
-   "frontend.rs:2099",
-   "frontend.rs:2102"
+   "frontend.rs:1104",
+   "frontend.rs:2178",
+   "frontend.rs:2181"
   ],
   "TopGroup/SandboxContent": [
-   "frontend.rs:1094",
-   "frontend.rs:2104"
+   "frontend.rs:1106",
+   "frontend.rs:2183"
   ],
   "TopGroup/SocialSeasonsGoalPanel": [
-   "frontend.rs:852",
-   "frontend.rs:1469"
+   "frontend.rs:865",
+   "frontend.rs:1481"
   ],
   "TopInfo/Panel": [
    "challenge_editor.rs:304",
    "mod_browser.rs:404"
   ],
   "TopInfo/PlayerRank": [
-   "menu_pages.rs:947"
+   "menu_pages.rs:998"
   ],
   "TopInfo/VeteranPlayerRank": [
-   "menu_pages.rs:947"
+   "menu_pages.rs:998"
   ],
   "TowerContainer/TowerContent": [
-   "account_preview.rs:186"
+   "account_preview.rs:202"
   ],
   "TowerCountIcon/Text": [
    "challenge_editor.rs:574",
    "challenge_editor.rs:633",
-   "event_details.rs:75"
+   "event_details.rs:99"
   ],
   "TrackPlayer/NextTrack": [
-   "jukebox.rs:278",
-   "jukebox.rs:281"
+   "jukebox.rs:279",
+   "jukebox.rs:282"
   ],
   "TrackPlayer/PlayButton": [
-   "jukebox.rs:277"
-  ],
-  "TrackPlayer/PreviousTrack": [
    "jukebox.rs:278"
   ],
+  "TrackPlayer/PreviousTrack": [
+   "jukebox.rs:279"
+  ],
   "TrackText/InfoText": [
-   "frontend.rs:1641"
+   "frontend.rs:1662"
   ],
   "TrophyStore/Button": [
-   "frontend.rs:1502"
+   "frontend.rs:1514"
   ],
   "TrophyStoreCost/TextCount": [
    "profile_browser.rs:99"
   ],
+  "UIPowers/GetMoreButton": [
+   "powers_menu.rs:72"
+  ],
   "UIPowers/InstaTowersMenu": [
-   "powers_menu.rs:69"
+   "powers_menu.rs:72"
   ],
   "UIPowers/ShowInstaMonkeysButton": [
-   "powers_menu.rs:69"
+   "powers_menu.rs:72"
   ],
   "UIPowers/UnusedPowers": [
-   "powers_menu.rs:69"
+   "powers_menu.rs:72"
   ],
   "Ui/CoinIcon": [
    "welcome_popup.rs:95"
@@ -4730,10 +4800,10 @@
    "mod_editor.rs:743"
   ],
   "UpgradeContainerParagon": [
-   "menus.rs:1339"
+   "menus.rs:1391"
   ],
   "UsingObject/UsingFill": [
-   "hud.rs:1394"
+   "hud.rs:1451"
   ],
   "Viewport/Content": [
    "frontend.rs:231",

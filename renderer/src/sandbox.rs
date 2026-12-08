@@ -123,6 +123,9 @@ pub struct SandboxUi {
     /// Seconds into SandboxSlideOutOpen: 0 slid out, SLIDE in; it runs back to hide.
     slide: f32,
     scroll: f32,
+    /// Last Powers menu open state and when SBPowersBtn began flipping (`AbilityPanelFlipIcons`).
+    powers_open: bool,
+    powers_flip: Option<f64>,
     /// The variant toggles the button icons were last set for.
     icons_for: Option<(bool, bool, bool)>,
 }
@@ -196,6 +199,8 @@ impl SandboxUi {
             runtime,
             slide: 0.0,
             scroll: 0.0,
+            powers_open: false,
+            powers_flip: None,
             icons_for: None,
         }
     }
@@ -343,7 +348,12 @@ impl Hud {
     /// The sandbox bloon menu over the shop; returns the game actions clicked.
     /// `hide` is temporary placement blocking, preserving the user's open state.
     pub fn draw_sandbox(&mut self, game: &crate::game::Game, full: R, canvas_h: f32, s: f32, hide: bool, out: &mut Vec<Action>) {
+        let powers_open = self.powers.open;
         let ui = &mut self.sandbox;
+        if ui.powers_open != powers_open {
+            ui.powers_open = powers_open;
+            ui.powers_flip = Some(get_time());
+        }
         if ui.open {
             ui.last_open = get_time();
         }
@@ -372,6 +382,15 @@ impl Hud {
 
         if slide_len > 0.0 {
             crate::frontend::apply_animation(m, &ui.runtime, "SandBoxSlideOut", "SandboxSlideOutOpen", Some(ui.slide));
+        }
+        // BloonMenu.TogglePowers (@0x180b5e500): SBPowersBtn flips between PowersIcon and CloseIcon.
+        let flip_clip = if ui.powers_open { "AbilityPanelFlipIcons" } else { "AbilityPanelFlipBackIcons" };
+        if let Some(began) = ui.powers_flip {
+            if crate::frontend::apply_animation(m, &ui.runtime, "AbilityPanelFlipIcons", flip_clip, Some((get_time() - began) as f32)) {
+                ui.powers_flip = None;
+            }
+        } else {
+            crate::frontend::apply_animation(m, &ui.runtime, "AbilityPanelFlipIcons", flip_clip, None);
         }
         // Text fields: click to edit, type digits (and "." for spacing), Enter / click away ends.
         let clicked_field = [Field::Count, Field::Spacing, Field::Round].into_iter().find(|&f| m.clicked(field_path(f)));
@@ -452,7 +471,6 @@ impl Hud {
             acts.push(SandboxAction::SetRound(ui.round.parse().unwrap_or(1)));
         }
         // BloonMenu.TogglePowers (@0x180b5e500): SBPowersBtn opens or closes the Powers menu.
-        // Not done: its powersAnimator icon flip.
         let powers = m.clicked("Mask/ButtonStack/SBPowersBtnContainer/SBPowersBtn");
         for (b, a) in [
             ("Mask/ButtonStack/DestroyBloonsBtn", SandboxAction::ClearBloons),

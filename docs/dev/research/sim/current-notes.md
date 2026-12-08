@@ -135,6 +135,19 @@
   frame in a matching set would contradict the rule: then the tick goes via `dots` when the effect was NOT refreshed).
   bucc_paragon_pop: matches bloons / positions / state since 0.742 (P-FPGRAPPLE); its weapon index is the known
   one-frame plane.
+  DONE 2026-12-07 P-VAGRANTZONE (desperado_004_mks5 MATCHES, game.rs vagrant_zone_process, RRBTD6_NO_VAGRANTZONE):
+  Zoned<__Canon> on 58.1 decompiled (research/dumps/decomp/unknown/0x1829b*.c, 0x1828be8d0): Init @0x1829b6fc0 (fields
+  transform 0x78, getRange 0x80, zoneEnter 0x88, zoneExit 0x90, filter 0x98, coneAngle 0xa0, range 0xa4, inZone 0xa8,
+  outZone 0xb0), Process @0x1829b7710 = base @0x1828be8d0 (queued new bloons, not destroyed, tracked + BehaviorCreated
+  @0x1829b6cd0 -> inZone/outZone by IsInZone; tracked ones destroyed or Id changed -> BehaviorDestroyed @0x1829b6db0
+  removes them) then inZone/outZone re-tested by IsInZone @0x1829b72e0 (isDestroyed -> out; 2D dist^2 <= range^2;
+  filter). GetRateBloons @0x180fc0700 = rate / (min(inZone.Count x perBloon, max) + 1). So a destroyed bloon counts until
+  the zone's next Process. Order (HYPOTHESIS, fits the Q lines): each attack's zones process as that attack ends,
+  before the next attack's instant_pass lands its line/instant hits: rt 2061 pistol n 1 (its own kill still listed),
+  shotgun n 0 (Q 1.97 -> 1.3586206: the pistol's kill landed before the shotgun's zone ran). Tried and wrong: all zones
+  before the weapons (positions a frame late: desperado 002/003/004/005/025/032/052 + 502_village break) and the pre-fire
+  snapshot (shotgun kept the Black: #36 2115/2144). Verified: desperado 35/35, --root desperado 22 -> 23/26, mk_sub
+  76 -> 77/92, mk_rr 0 -> 1/3, no newly differ; cargo tests 414 ok.
   SOLVED ON PAPER (2026-12-02, read lane; port plan P-VAGRANTZONE, no clone change yet): desperado_004_mks5 "throw
   #35 game 2068 clone 2069" is NOT a knowledge item. Absent from mks5 and touching a Desperado: only
   VeteranMonkeyTraining (WeaponReloadPercentageModModel; rate 1.2 vs the full set's 1.164, which the clone's mks5 json
@@ -164,6 +177,14 @@
   desperado_004_mks5 (expect MATCH, mk_sub +1) and `sh tools/rec/compare.sh desperado mk_sub mk_up mk_rr` plus
   `--root desperado` against RRBTD6_BASELINE (guards: 002 rt 1570, 003 rt 2634, 032 rt 1001, 052 rt 2598; if one
   breaks, the game's zone ran before the fire only for line / instant shots).
+  TRIED 2026-12-07 (58.1 data, reverted): the snapshot as written (pre-fire (id, pos) at the vagrant_zone refresh ~24825,
+  zone_in built from it at ~28852) fixes throw #35 (2068) but then throw #36 is game 2115 / clone 2144 (bloon diff from
+  rt 2115, a Black only in the clone); without it the recording is 3 frames off (#35 2068/2069). desperado 35/35, --root
+  desperado 22/26, mk_sub 76/92 unchanged either way. So the destroyed bloon must count at the 2061 recalc only, not
+  stay in later lists: e.g. keep only bloons destroyed THIS step by this tower's fire (snapshot minus live = killed,
+  added to the live list once), not the whole pre-fire list. TRIED too (live in range + this step's killed): identical
+  result (#36 2115 / 2144), so pop children aren't it. Next: print the clone's zone_in / vagrant_n per step 2061..2115 with
+  the snapshot on (RRBTD6_GREP) against the game's Q rate lines, find the step the count first differs.
   PARTIAL 2026-12-02 (read only): the 3 ColdChainBuffModel objects (i 345465-345467, only bloonTypes -> $ref 19275) have no `$ref` parent in decoded/named/objects.jsonl (grep `$ref": 34546x` empty), so they are held by array index or inline; the clone has no 'ColdChain' code. Dead end by grep: next, find the holder via the tower-model dump (research/dumps/towers/, grep ColdChain) or read ColdChainBuffMutator.Mutate @0x181227850 directly.
   CORRECTION 2026-12-02: @0x181227850 is not code (decompile = bad data, wrong address). The real method is
   ColdChainBuffModel.ColdChainBuffMutator.Mutate @0x181554d60 (methods-58.0.jsonl; decomp in

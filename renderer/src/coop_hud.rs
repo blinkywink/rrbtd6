@@ -99,16 +99,23 @@ impl Hud{
             n.set_active(&format!("{path}/CoopActiveDetail"),!gone);
             if gone&&self.coop.open&&self.coop.removing.is_none()&&n.clicked(&format!("{path}/CoopDisconnectedPanel/RemoveButton")){
                 self.coop.removing=Some(player);
-                self.remove.ask("Remove Player",&format!("Are you sure you want to remove {}?",entry.name),"Remove","Cancel");
+                let title = self.menus.loc.get("RemovePlayer").map(String::as_str).unwrap_or("Remove Player");
+                let body = self.menus.loc.get("ConfirmKickPlayer").map(String::as_str).unwrap_or("Are you sure you want to remove {0}?").replace("{0}", &entry.name);
+                let yes = self.menus.loc.get("Remove").map(String::as_str).unwrap_or("Remove");
+                let no = self.menus.loc.get("Cancel").map(String::as_str).unwrap_or("Cancel");
+                self.remove.ask(title, &body, yes, no);
             }
             let detail=format!("{path}/CoopActiveDetail");
             n.set_text(&format!("{detail}/GoldAmountDetail/Amount"),&money(cash[player as usize]));
             let give=format!("{detail}/GoldGiveBtn");
-            n.set_active(&give,player!=slot);n.set_text(&format!("{give}/Txt"),&format!("Give {}",money(amount)));
+            let give_lbl = self.menus.loc.get("CoopGiveCashText").map(String::as_str).unwrap_or("Give");
+            n.set_active(&give,player!=slot);n.set_text(&format!("{give}/Txt"),&format!("{give_lbl} {}",money(amount)));
             n.set_active(&format!("{detail}/Notice"),requests.and_then(|r|r[player as usize]).is_some_and(|at|frame.saturating_sub(at)<50));
             if self.coop.open&&!gone&&self.coop.removing.is_none()&&player!=slot&&amount>0.0&&n.clicked(&give){out.push(Action::Coop(rrbtd6_coop::Action::Donate{to:player,amount}));}
         }
-        let request=format!("{PLAYERS}/RequestActionButton/Button");n.set_text(&format!("{request}/Txt"),"Request Cash");
+        let request=format!("{PLAYERS}/RequestActionButton/Button");
+        let req_lbl = self.menus.loc.get("Request").map(String::as_str).unwrap_or("Request $");
+        n.set_text(&format!("{request}/Txt"),req_lbl);
         if self.coop.open&&n.clicked(&request){out.push(Action::Coop(rrbtd6_coop::Action::RequestCash));}
         // Emotes (EmotesManager): the emote button opens the panel of the player's bought, enabled
         // emotes (GetAllPurchasedEmotes(enabledOnly)); one clicked is sent to everyone.

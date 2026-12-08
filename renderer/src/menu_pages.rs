@@ -46,6 +46,7 @@ const KNOWLEDGE_PANEL:&str="Canvas/KnowledgeSkillTree/SelectedPanel";
 struct PowerPortrait {node:Node,runtime:serde_json::Value}
 struct PowerBrowser {
     root:std::path::PathBuf,
+    loc:HashMap<String,String>,
     items:Vec<serde_json::Value>,selected:usize,began:f64,dir:std::path::PathBuf,runtime_dir:std::path::PathBuf,
     portraits:HashMap<usize,Option<PowerPortrait>>,
     /// Whether the account preview was applied (it loads in the background).
@@ -60,6 +61,9 @@ struct PowerBrowser {
     tint:(Color,Color,f64),
     /// Buttons SetupPowerButtons created (SkuSettings.CanShowPower).
     shown:Vec<bool>,
+    /// PowersInfoPopup (`SafeArea/TopInfo/InfoBtn`): (opening, began), animated with `CTFirstTimeInfoPopup`.
+    info_popup: Option<(bool, f64)>,
+    info_runtime: serde_json::Value,
 }
 const POWER_TABS:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Tabs";
 /// PowersSelectScreen themes (commonBgColour, descriptionTextColour, objects) from the PowersSelectUI scene.
@@ -105,7 +109,7 @@ const TROPHY_GRID:&str="Canvas/TrophyStoreScreen/Container/Panel/Scroll/LayoutGr
 /// TrophyStoreScreen state. tab: TrophyStoreFilter (0-4 categories, 5 Featured, 6 Owned), 7 = Favourites.
 struct TrophyState {
     inventory:bool,tab:i64,live:Option<String>,account:Option<f64>,cards:Vec<TrophyCard>,day:String,days:String,
-    root:std::path::PathBuf,
+    loc:HashMap<String,String>,root:std::path::PathBuf,
 }
 /// TrophyItemBinding / TrophyItemPanel flags for one catalogue entry.
 #[derive(Clone,Default)]
@@ -163,6 +167,12 @@ impl Page {
         }
     }
     pub(super) fn dismiss_search(&mut self)->bool {
+        if let Some(browser) = &mut self.powers {
+            if let Some((true, _)) = browser.info_popup {
+                browser.info_popup = Some((false, get_time()));
+                return true;
+            }
+        }
         if self.mods.as_mut().is_some_and(|m|m.dismiss(&mut self.node)){return true;}
         if self.coop.as_mut().is_some_and(|p|p.dismiss(&mut self.node)){return true;}
         if self.profile.as_mut().is_some_and(|p|p.dismiss(&mut self.node)){return true;}
@@ -187,6 +197,7 @@ impl Page {
         if let Some(event)=&mut self.event{event.bind(&mut self.node);}
         if let Some(jukebox)=&mut self.jukebox{jukebox.refresh(&mut self.node);}
         if let Some(profile)=&mut self.profile{profile.animate(&mut self.node);}
+        if let Some(coop)=&self.coop{coop.animate(&mut self.node);}
 
         if let Some(animation)=&mut self.animation {
             if let Some(began)=animation.began {
@@ -208,6 +219,16 @@ impl Page {
         self.refresh_knowledge();
         self.refresh_trophies();
         if self.powers.as_ref().is_some_and(|b|!b.bound) && super::account_preview::power_account().is_some() {self.bind_powers();}
+        if let Some((open, began)) = self.powers.as_ref().and_then(|b| b.info_popup) {
+            let popup = "Canvas/PowersSelectScreen/PowersInfoPopup";
+            self.node.set_active(popup, true);
+            let clip = if open { "CTFirstTimeInfoPopupOpen" } else { "CTFirstTimeInfoPopupClose" };
+            let done = apply_animation(&mut self.node, &self.powers.as_ref().unwrap().info_runtime, "CTFirstTimeInfoPopup", clip, Some((get_time() - began) as f32));
+            if done && !open {
+                self.node.set_active(popup, false);
+                if let Some(b) = &mut self.powers { b.info_popup = None; }
+            }
+        }
         if let Some(browser)=&self.powers {
             // Live launch packs have no image/product bound in an offline catalog.
             self.node.set_active("Canvas/PowersSelectScreen/SafeArea/IapPackButton",false);
@@ -302,6 +323,20 @@ impl Page {
             if clicked && !self.trophy_items.is_empty() {self.click_trophies(input.pointer);}
             if clicked {if let Some(coop)=&mut self.coop{coop.click(&mut self.node,input.pointer);}}
             if clicked && self.powers.is_some() {
+                if let Some((true, _)) = self.powers.as_ref().and_then(|b| b.info_popup) {
+                    let popup = "Canvas/PowersSelectScreen/PowersInfoPopup";
+                    let ok = self.node.rect(&format!("{popup}/Panel/OKButton")).is_some_and(|r| r.contains(input.pointer));
+                    let on_panel = self.node.rect(&format!("{popup}/Panel")).is_some_and(|r| r.contains(input.pointer));
+                    if ok || !on_panel {
+                        if let Some(b) = &mut self.powers { b.info_popup = Some((false, get_time())); }
+                    }
+                    return;
+                }
+                if self.node.rect("Canvas/PowersSelectScreen/SafeArea/TopInfo/InfoBtn").is_some_and(|r| r.contains(input.pointer)) {
+                    if let Some(b) = &mut self.powers { b.info_popup = Some((true, get_time())); }
+                    self.node.set_active("Canvas/PowersSelectScreen/PowersInfoPopup", true);
+                    return;
+                }
                 if let Some(tab)=[("AllTab",0),("Powers",1),("Pro",2)].iter().find(|(name,_)|
                     self.node.rect(&format!("{POWER_TABS}/{name}")).is_some_and(|r|r.contains(input.pointer))).map(|t|t.1) {
                     self.filter_powers(tab);
@@ -550,13 +585,15 @@ impl Page {
         self.node.set_active(&format!("{info}/Count"),quantity.is_some_and(|q|q!=0));
         self.node.set_text(&format!("{info}/Count/Count"),&quantity.unwrap_or(0).to_string());
         let linked=item["linked"].as_str().unwrap_or("").to_owned();
-        let xp_text=|xp:i64,cost:i64|format!("XP: {}/{}",super::account_preview::number(xp as f64),super::account_preview::number(cost as f64));
+        let xp_label = browser.loc.get("XP").map(String::as_str).unwrap_or("XP");
+        let unlock_pro = browser.loc.get("UnlockPro").map(String::as_str).unwrap_or("Unlock Pro with:");
+        let xp_text=|xp:i64,cost:i64|format!("{xp_label}: {}/{}",super::account_preview::number(xp as f64),super::account_preview::number(cost as f64));
         let base_item=browser.items.iter().find(|i|i["id"].as_str()==Some(&linked)).cloned();
         if pro {
             // UpdateProXpDisplays: a locked Pro power shows how to unlock it from its base power.
             let (xp,cost)=browser.pro_xp(&id);
             let locked=format!("{info}/ProLockedMessage/LockedObject");
-            self.node.set_text(&format!("{locked}/Description"),&format!("Unlock Pro with: {}",
+            self.node.set_text(&format!("{locked}/Description"),&format!("{unlock_pro} {}",
                 base_item.as_ref().and_then(|b|b["title"].as_str()).unwrap_or("")));
             if let Some(bar)=self.node.find_mut(&format!("{locked}/Fillbar/Bar")).and_then(|n|n.img.as_mut()) {bar.fill_amount=xp as f32/cost as f32;}
             self.node.set_active(&format!("{locked}/Fillbar/XpText"),true);
@@ -607,7 +644,15 @@ impl Page {
         self.trophy_selected=Some(index);
         self.node.set_active(&format!("{TROPHY_GRID}/Trophy{index}/Selected"),true);
         let base=format!("{TROPHY_BASE}/BottomInfo");
+        let id=item["id"].as_str().unwrap_or("");
+        let emote_text=id.starts_with("CoopEmoteText").then(||{
+            self.trophy.as_ref().and_then(|t|t.loc.get(&format!("{id}Word")).map(String::as_str))
+                .or_else(||item["short_name"].as_str())
+                .unwrap_or("")
+        }).map(str::to_owned);
         self.node.set_sprite(&format!("{base}/Icon"),item["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
+        self.node.set_active(&format!("{base}/EmoteIconText"),emote_text.is_some());
+        if let Some(t)=emote_text {self.node.set_text(&format!("{base}/EmoteIconText"),&t);}
         self.node.set_text(&format!("{base}/Title"),item["title"].as_str().unwrap_or(""));
         self.node.set_text(&format!("{base}/Description"),&without_limited_time(item["description"].as_str().unwrap_or("")));
         // TrophyStoreScreen.RefreshBottomBar.
@@ -916,12 +961,14 @@ impl MenuPage {
         let mut node = scene_node(Node::from_json(&data));
         crate::modding::menu_edits(root,file,&mut node);
         let mut trophy_items=Vec::new();
+        let mut trophy_loc=HashMap::new();
         let mut power_items=Vec::new();
         let mut knowledge_animation=None;
+        let mut power_info_runtime=serde_json::Value::Null;
         let mut animation=None;
         let mut buttons=super::button_motion::ButtonMotion::default();
         // Retain only this opening clip, not all controllers in a scene.
-        if let Some(mut data) = std::fs::read_to_string(root.join(format!("ui/runtime/{file}.json"))).ok()
+        if let Some(data) = std::fs::read_to_string(root.join(format!("ui/runtime/{file}.json"))).ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
             buttons=super::button_motion::ButtonMotion::from_runtime(&data);
             apply_animation(&mut node, &data, controller, clip, None);
@@ -929,6 +976,10 @@ impl MenuPage {
                 let animators:Vec<_>=data["animators"].as_array().into_iter().flatten().filter(|a|a["controller"]=="SelectedPanel").cloned().collect();
                 if !animators.is_empty(){knowledge_animation=Some(PageAnimation {data:serde_json::json!({"animators":animators}),
                     controller:"SelectedPanel",clip:"SelectedPanelOpen",began:None});}
+            }
+            if self==Self::Powers {
+                let animators:Vec<_>=data["animators"].as_array().into_iter().flatten().filter(|a|a["controller"]=="CTFirstTimeInfoPopup").cloned().collect();
+                power_info_runtime=serde_json::json!({"animators":animators});
             }
             let animators:Vec<_>=data["animators"].as_array().into_iter().flatten()
                 .filter(|a|a["controller"].as_str()==Some(controller)).filter_map(|a| {
@@ -1120,26 +1171,40 @@ impl MenuPage {
                         }).collect();
                     }
                     if let Some(item)=entries.first() {
+                        let id=item["id"].as_str().unwrap_or("");
+                        let emote_text=id.starts_with("CoopEmoteText").then(||{
+                            loc.get(&format!("{id}Word")).map(String::as_str)
+                                .or_else(||item["short_name"].as_str())
+                                .unwrap_or("")
+                        });
                         node.set_sprite(&format!("{base}/BottomInfo/Icon"),item["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
+                        node.set_active(&format!("{base}/BottomInfo/EmoteIconText"),emote_text.is_some());
+                        if let Some(t)=emote_text {node.set_text(&format!("{base}/BottomInfo/EmoteIconText"),t);}
                         node.set_text(&format!("{base}/BottomInfo/Title"),item["title"].as_str().unwrap_or(""));
                         node.set_text(&format!("{base}/BottomInfo/Description"),item["description"].as_str().unwrap_or(""));
                         node.set_text(&format!("{base}/BottomInfo/AddButton/TextCount"),"");
                     }
+                    trophy_loc=loc;
                     trophy_items=entries;
                 }
             }
             _ => {}
         }
-        let coop=if self==Self::CoopLobby{Some(super::coop_menu::Lobby::new(&mut node))}else{None};
+        let coop=if self==Self::CoopLobby{
+            let mut l = super::coop_menu::Lobby::new(&mut node);
+            l.set_loc(&mut node, crate::menus::load_loc(&root.join("text/English.xml")));
+            Some(l)
+        }else{None};
         let profile=if self==Self::Profile{super::profile_browser::Browser::load(root,&mut node)}else{None};
         let jukebox=if self==Self::Jukebox{super::jukebox::Browser::load(root,&mut node,crate::menus::load_loc(&root.join("text/English.xml")))}else{None};
         let mods=if self==Self::Mods{super::mod_browser::Browser::load(root,&mut node)}else{None};
         let scrolls=scroll_regions(&data,&node);
-        let powers=(!power_items.is_empty()).then(||PowerBrowser {root:root.to_owned(),costs:vec![0;power_items.len()],shown:vec![false;power_items.len()],quantities:vec![None;power_items.len()],
+        let powers=(!power_items.is_empty()).then(||PowerBrowser {root:root.to_owned(),loc:crate::menus::load_loc(&root.join("text/English.xml")),
+            costs:vec![0;power_items.len()],shown:vec![false;power_items.len()],quantities:vec![None;power_items.len()],
             items:power_items,selected:0,began:get_time(),dir:dir.to_path_buf(),
             runtime_dir:root.join("ui/runtime"),portraits:HashMap::new(),bound:false,seen:Default::default(),pro:HashMap::new(),
             // CommonBackgroundScreen starts from the MenuBackgrounds colour (white for InstaPowersCollectionUI).
-            tint:(WHITE,WHITE,get_time())});
+            tint:(WHITE,WHITE,get_time()),info_popup:None,info_runtime:power_info_runtime});
         let knowledge=if self==Self::KnowledgeTree {read_catalog(root,"knowledge_items").map(|items|KnowledgeBrowser {
             root:root.to_owned(),states:vec![0;items.len()],arrow_fade:vec![None;items.len()],items,selected:None,panel_animation:knowledge_animation,
             owned:Default::default(),disabled:Default::default(),points:0,account:None,pulse:serde_json::Value::Null,
@@ -1161,7 +1226,7 @@ impl MenuPage {
         let trophy=(self==Self::TrophyStore&&!trophy_items.is_empty()).then(|| {
             let text=std::fs::read_to_string(root.join("text/English.xml")).unwrap_or_default();
             let entry=|id:&str|text.split(&format!("<T id=\"{id}\">")).nth(1).and_then(|s|s.split('<').next()).unwrap_or(id).to_owned();
-            TrophyState {inventory:false,tab:5,live:None,account:None,cards:Vec::new(),day:entry("day"),days:entry("days"),root:root.to_owned()}
+            TrophyState {inventory:false,tab:5,live:None,account:None,cards:Vec::new(),day:entry("day"),days:entry("days"),loc:trophy_loc,root:root.to_owned()}
         });
         let mut page=Page {first_presentation:true,node,buttons,profile,jukebox,mods,event,coop,scrolls,trophy_items,trophy_selected:Some(0),trophy_reselect:None,trophy,pointer_start:None,pointer_dragged:false,animation,powers,knowledge,join_code,home_requested:false};
         if self==Self::KnowledgeTree {

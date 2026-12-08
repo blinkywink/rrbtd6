@@ -3,7 +3,15 @@ use crate::uitree::Node;
 use serde_json::Value;
 use std::{path::{Path,PathBuf},time::{SystemTime,UNIX_EPOCH},sync::OnceLock};
 static CATALOG:OnceLock<Value>=OnceLock::new();
-pub(super) struct Detail {key:&'static str,root:PathBuf,revision:Option<f64>,second:u64}
+pub(super) struct Detail {
+    key:&'static str,
+    root:PathBuf,
+    revision:Option<f64>,
+    second:u64,
+    loc:std::collections::HashMap<String,String>,
+    tower_template:Option<Node>,
+    any_hero_template:Option<Node>,
+}
 impl Detail {
     pub fn new(root:&Path,key:&'static str)->Self{
         CATALOG.get_or_init(||{
@@ -12,26 +20,35 @@ impl Detail {
             for hero in data["heroes"].as_array().into_iter().flatten(){if !shop.iter().any(|r|r["id"]==hero["id"]){shop.push(hero.clone());}}
             serde_json::json!({"shop":shop})
         });
-        Self{key,root:root.to_owned(),revision:None,second:u64::MAX}
+        Self{key,root:root.to_owned(),revision:None,second:u64::MAX,loc:crate::menus::load_loc(&root.join("text/English.xml")),tower_template:None,any_hero_template:None}
+    }
+    fn text<'a>(&'a self,key:&str,fallback:&'a str)->&'a str{
+        self.loc.get(key).map(String::as_str).unwrap_or(fallback)
     }
     pub fn bind(&mut self,node:&mut Node){
         let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         if self.second==now{return;}self.second=now;
         let base="Canvas/ChallengeRulesScreen/Content";
         node.hide_named(&["ClickBlock","RelicPopupInfo","RelicPopupPoint","RelicsScroll"]);
+        if self.tower_template.is_none() {
+            self.tower_template=node.find(&format!("{base}/Towers/TowerPrefab")).or_else(||node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/TowerPrefab"))).cloned();
+        }
+        if self.any_hero_template.is_none() {
+            self.any_hero_template=node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/AnyHeroPrefab")).cloned();
+        }
+        let default_lbl=self.text("EditorDefaultValue","Default").to_owned();
+        let unlimited_lbl=self.text("EditorInfiniteMaxTowers","Unlimited").to_owned();
         let Some(data)=super::home_events::detail(&self.root,self.key)else{
             if self.revision.is_none() {
                 self.revision=Some(-1.0);
                 node.set_text(&format!("{base}/TopInfo/Title"),"Event details are currently unavailable");
                 node.set_text(&format!("{base}/Time Remaining"),"");
                 for row in ["StartingCashDetail","StartingLivesDetails","StartRoundDetails","EndRoundDetails"] {
-                    node.set_text(&format!("{base}/StartingRules/{row}/Value"),"Default");
+                    node.set_text(&format!("{base}/StartingRules/{row}/Value"),&default_lbl);
                 }
-                node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),"Unlimited");
+                node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&unlimited_lbl);
                 node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),false);
                 if let Some(c)=node.find_mut(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent")){c.children.clear();}
-                node.set_active(&format!("{base}/Towers/TowerPrefab"),false);
-                node.set_active(&format!("{base}/Towers/SelectedHeroPrefab"),false);
             }
             return;
         };
@@ -45,26 +62,33 @@ impl Detail {
         let start=&challenge["startRules"];
         for (row,key,native) in [("StartingCashDetail","startingCash","cash"),("StartingLivesDetails","lives","lives"),("StartRoundDetails","startRound","round"),("EndRoundDetails","endRound","endRound")] {
             let v=challenge[key].as_i64().or_else(||start[native].as_i64());
-            node.set_text(&format!("{base}/StartingRules/{row}/Value"),&v.map(|v|v.to_string()).unwrap_or_else(||"Default".into()));
+            node.set_text(&format!("{base}/StartingRules/{row}/Value"),&v.map(|v|v.to_string()).unwrap_or_else(||default_lbl.clone()));
         }
         let limit=challenge["maxTowers"].as_i64().unwrap_or(-1);
-        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if limit<0{"Unlimited".into()}else{limit.to_string()});
+        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if limit<0{unlimited_lbl}else{limit.to_string()});
         let tiers=challenge["leastTiersUsed"].as_i64().filter(|n|*n>=0);
         let cash=challenge["leastCashUsed"].as_i64().filter(|n|*n>=0);
         node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),tiers.or(cash).is_some());
-        node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Lbl"),if tiers.is_some(){"Maximum tiers"}else{"Maximum cash"});
+        node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Lbl"),if tiers.is_some(){self.text("Least Tiers No Colon","Least Tiers")}else{self.text("Least Cash No Colon","Least Cash")});
         node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Value"),&tiers.or(cash).unwrap_or(0).to_string());
         self.rule_rows(node,base,challenge);
         self.towers(node,&format!("{base}/Towers"),challenge);
     }
     fn towers(&self,node:&mut Node,base:&str,challenge:&Value){
-        let template=node.find(&format!("{base}/TowerPrefab")).or_else(||node.find(&format!("{base}/TowerScrollRect/TowerContainer/TowerContent/TowerPrefab"))).cloned();
-        let Some(template)=template else{return};
+        let Some(template)=self.tower_template.as_ref() else{return};
         let list=format!("{base}/TowerScrollRect/TowerContainer/TowerContent");
         if let Some(content)=node.find_mut(&list){
             content.children=challenge["towers"].as_array().or_else(||challenge["_towers"].as_array()).into_iter().flatten().filter(|t|t["max"].as_i64()!=Some(0)).enumerate().map(|(i,t)|{
+                let id=t["tower"].as_str().unwrap_or("");
+                if id=="ChosenPrimaryHero" {
+                    if let Some(mut hero_card)=self.any_hero_template.clone() {
+                        hero_card.name=format!("EventTower{i}");hero_card.active=true;
+                        hero_card.set_sprite("Icon",Some("AllHeroesIcon"));
+                        return hero_card;
+                    }
+                }
                 let mut card=template.clone();card.name=format!("EventTower{i}");card.active=true;
-                let id=t["tower"].as_str().unwrap_or("");let id=if id=="ChosenPrimaryHero"{"Quincy"}else{id};
+                let id=if id=="ChosenPrimaryHero"{"Quincy"}else{id};
                 let shop=CATALOG.get().and_then(|c|c["shop"].as_array()).and_then(|rows|rows.iter().find(|r|r["id"]==id));
                 let icon=shop.and_then(|r|r["icon"].as_str()).unwrap_or(id);
                 card.set_sprite("Icon",Some(icon));
@@ -78,13 +102,11 @@ impl Detail {
                 card.set_text("PathNumber",&format!("{}-{}-{}",5-blocked[0],5-blocked[1],5-blocked[2]));card
             }).collect();
         }
-        node.set_active(&format!("{base}/TowerPrefab"),false);
-        node.set_active(&format!("{base}/SelectedHeroPrefab"),false);
     }
     fn rule_rows(&self,node:&mut Node,base:&str,c:&Value){
         let Some(template)=node.find(&format!("{base}/RulesModDetailsTemplate")).cloned()else{return};
         let mut flags=Vec::new();
-        for (key,label,invert) in [("disableMK","Monkey Knowledge",true),("disablePowers","Powers",true),("disableSelling","Selling",true),("noContinues","Continues",true),("disableDoubleCash","Double Cash",true)]{
+        for (key,label,invert) in [("disableMK","Monkey Knowledge",true),("disablePowers",self.text("Powers","Powers"),true),("disableSelling",self.text("NoSelling","Selling"),true),("noContinues",self.text("No Continues","Continues"),true),("disableDoubleCash",self.text("NoDoubleCash","Double Cash"),true)]{
             if c[key].as_bool()==Some(true){
                 let icon=match key{"disableMK"=>"NoKnowledgeIcon","disablePowers"=>"PowersDisabledIcon","disableSelling"=>"SellingDisabledIcon","noContinues"=>"NoContinuesIcon",_=>"NoDoubleCashIcon"};
                 flags.push((label.to_owned(),if invert{"Disabled"}else{"Enabled"}.into(),icon.to_owned()));
@@ -92,25 +114,25 @@ impl Detail {
         }
         let m=if c["bloonModifiers"].is_object(){&c["bloonModifiers"]}else{&c["_bloonModifiers"]};
         let mut modifiers=Vec::new();
-        for (key,label) in [("speedMultiplier","Bloon speed"),("moabSpeedMultiplier","MOAB speed"),("bossSpeedMultiplier","Boss speed"),("regrowRateMultiplier","Regrow rate")] {
+        for (key,label) in [("speedMultiplier",self.text("EditorBloonSpeed","Bloon speed")),("moabSpeedMultiplier","MOAB speed"),("bossSpeedMultiplier",self.text("BossSpeed","Boss speed")),("regrowRateMultiplier",self.text("EditorRegrowSpeed","Regrow rate"))] {
             if let Some(v)=m[key].as_f64().filter(|v|(*v-1.0).abs()>0.00001){
                 let icon=match key{"speedMultiplier"=>if v>1.0{"FasterBloonsIcon"}else{"SlowerBloonsIcon"},"moabSpeedMultiplier"=>if v>1.0{"FasterMoabIcon"}else{"SlowerMoabIcon"},"bossSpeedMultiplier"=>if v>1.0{"FasterBossIcon"}else{"SlowerBossIcon"},_=>if v>1.0{"RegrowRateIncreaseIcon"}else{"RegrowRateDecreaseIcon"}};
                 modifiers.push((label.to_owned(),format!("{:.0}%",v*100.0),icon.to_owned()));
             }
         }
-        for (key,label) in [("bloons","Bloon health"),("moabs","MOAB health"),("boss","Boss health")] {
+        for (key,label) in [("bloons","Bloon health"),("moabs","MOAB health"),("boss",self.text("BossHealth","Boss health"))] {
             if let Some(v)=m["healthMultipliers"][key].as_f64().filter(|v|(*v-1.0).abs()>0.00001){
                 let icon=match (key,v>1.0){("bloons",true)=>"BloonBoostIcon",("bloons",false)=>"BloonDecreaseHPIcon",("moabs",true)=>"MoabBoostIcon",("moabs",false)=>"MoabDecreaseHPIcon",(_,true)=>"BossBoostIcon",_=>"BossDecreaseHPIcon"};
                 modifiers.push((label.to_owned(),format!("{:.0}%",v*100.0),icon.to_owned()));
             }
         }
-        for (key,label) in [("abilityCooldownReductionMultiplier","Ability cooldown"),("removeableCostMultiplier","Obstacle cost")] {
+        for (key,label) in [("abilityCooldownReductionMultiplier",self.text("EditorAbilityCooldown","Ability cooldown")),("removeableCostMultiplier",self.text("EditorRemovableCost","Obstacle cost"))] {
             if let Some(v)=c[key].as_f64().filter(|v|(*v-1.0).abs()>0.00001){
                 let icon=match (key,v>1.0){("abilityCooldownReductionMultiplier",true)=>"AbilityCooldownReductionIncreaseIcon",("abilityCooldownReductionMultiplier",false)=>"AbilityCooldownReductionDecreaseIcon",(_,true)=>"RemovableCostIncreaseIcon",_=>"RemovableCostDecreaseIcon"};
                 modifiers.push((label.to_owned(),format!("{:.0}%",v*100.0),icon.to_owned()));
             }
         }
-        for (key,label) in [("allCamo","All camo"),("allRegen","All regrow")] {
+        for (key,label) in [("allCamo",self.text("EditorAllCamo","All camo")),("allRegen",self.text("EditorAllRegrow","All regrow"))] {
             if m[key].as_bool()==Some(true){flags.push((label.to_owned(),"On".into(),if key=="allCamo"{"AllCamoIcon"}else{"AllRegenIcon"}.to_owned()));}
         }
         for (path,rows) in [("RightPanel/RulesScroll/Viewport/Rules",flags),("ModifiersScroll/Viewport/Modifiers",modifiers)] {

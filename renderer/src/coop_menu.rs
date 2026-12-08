@@ -63,6 +63,7 @@ pub(super) struct Lobby {custom_modes:Vec<String>,difficulty:usize,mode:usize,po
     /// The room refused this player for a different version: the status panel restarts RustTD6
     /// through its launcher, which installs the update.
     update_offer:bool,
+    loc:std::collections::HashMap<String,String>,
     /// The dropdowns' template heights as the prefab has them (each list shrinks from it).
     template_h:[Option<f32>;4]}
 /// The dropdown's node (DROPS index).
@@ -94,7 +95,7 @@ impl Lobby{
         node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
         Self::layout(node);
-        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,template_h:[None;4]};
+        let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,loc:Default::default(),template_h:[None;4]};
         lobby.open=std::env::var("RRBTD6_COOP_DROPDOWN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<DROPS.len());
         // Autotest: RRBTD6_COOP_CUSTOM=1 starts with Custom rules (100 starting cash);
         // RRBTD6_COOP_MODS=id,id with those mods; RRBTD6_CHALLENGE_EDITOR=1 opens the rules editor
@@ -132,8 +133,8 @@ impl Lobby{
         }
         // The code clears the eye toggle at its left.
         if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=60.0;n.rt.size.x-=120.0;}
-        node.set_text(&format!("{SETTINGS}/PowersLbl"),"Powers:");
-        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"),"Knowledge:");
+        node.set_text(&format!("{SETTINGS}/PowersLbl"), "Powers:");
+        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), "Monkey Knowledge:");
         // The settings panel's background, banner and code insert are drawn first (they were
         // StandardMatchUI's: the same rects, as it stretches over BgPanel), so the rows' lists
         // (StandardMatchUI, drawn after the map, code and buttons) open over everything.
@@ -267,7 +268,7 @@ impl Lobby{
         self.update_offer=failed&&version_mismatch(&session.status);
         // (The host's reason, then the offer.)
         let status=if self.update_offer{format!("{} Click here to update RustTD6 (it restarts).",session.status)}
-            else if starting{"Game starting soon ...".into()}else{session.status.clone()};
+            else if starting{self.text("CoopPublicGameStart","Game starting soon ...").to_owned()}else{session.status.clone()};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),&status);
         let preview=preview();
         node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
@@ -282,7 +283,7 @@ impl Lobby{
         if let Some((preview,_))=shown{
             let code=format!("{BASE}/BgPanel/Code");
             node.set_text(&format!("{code}/Insert/CodeInfo"),&preview);
-            node.set_text(&format!("{code}/Code Text"),"Copy Code");
+            node.set_text(&format!("{code}/Code Text"),self.text("CoopCopyCode","Copy Code"));
             for path in ["SocialShareBtn/IosShareImg","SocialShareBtn/AndroidShareImg"]{node.set_active(&format!("{code}/{path}"),false);}
             node.set_active(&format!("{code}/Insert/CodeInfo"),!session.code_hidden());
             node.set_active(&format!("{code}/LobbyCodeHidden"),session.code_hidden());
@@ -294,7 +295,7 @@ impl Lobby{
         // players), and once only (OnReadyClicked: the button goes inactive).
         let ready=session.slot.and_then(|slot|session.room.as_ref()?.players.iter().find(|p|p.slot==slot)).is_some_and(|p|p.ready);
         let others=session.room.as_ref().is_some_and(|r|r.players.len()>1);
-        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Ready!");
+        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),self.text("Ready","Ready!"));
         node.set_interactable(&format!("{BASE}/SelectionButton/ReadyButton"),others&&!ready);
         if let Some(room)=&self.network_room{
             for i in 0..4{
@@ -313,8 +314,33 @@ impl Lobby{
             }
         }
     }
+    pub(super) fn set_loc(&mut self, node: &mut Node, loc: std::collections::HashMap<String, String>) {
+        self.loc = loc;
+        node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"), self.text("Mode Standard", "Standard"));
+        node.set_text(&format!("{SETTINGS}/PowersLbl"), "Powers:");
+        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), "Monkey Knowledge:");
+    }
+    fn text<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
+        self.loc.get(key).map(String::as_str).unwrap_or(fallback)
+    }
     pub fn dismiss(&mut self,node:&mut Node)->bool{
         if self.open.take().is_none(){return false;}self.refresh(node);true
+    }
+    /// Drives CoopLobbyUI's continuous spinners: PlayerSlot EmptySlot/LoadingIcon
+    /// (CustomRotationAnimator: 0.5 rev/s CCW) and LoadingGame/Image/Spinner (SmallLoadingIdle: 5.317s).
+    pub(super) fn animate(&self, node: &mut Node) {
+        let now = macroquad::time::get_time();
+        let slot_rot = -((now * 180.0) % 360.0) as f32;
+        for i in 1..=4 {
+            if let Some(n) = node.find_mut(&format!("{BASE}/CoopPlayerInfo/PlayerSlot{i}/EmptySlot/LoadingIcon")) {
+                if n.active { n.rt.rot = slot_rot; }
+            }
+        }
+        if node.find(&format!("{BASE}/LoadingObject")).is_some_and(|l| l.active) {
+            if let Some(n) = node.find_mut(&format!("{BASE}/LoadingObject/LoadingGame/Image/Spinner")) {
+                n.rt.rot = -((now * (360.0 / 5.3166666)) % 360.0) as f32;
+            }
+        }
     }
     pub fn modal_path(&self)->Option<String>{self.open.map(|i|format!("{}/Template",drop_path(i)))}
     /// Receives a release after the shared scroll controller ruled out a drag.

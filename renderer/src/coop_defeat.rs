@@ -109,6 +109,8 @@ impl Hud {
         }
         crate::frontend::apply_animation(n, &sc.runtime, CONTROLLER, clip, Some((now - began) as f32));
         crate::frontend::apply_animation(n, &sc.runtime, "CoopPlayerStats", "PlayerStatsIn", Some((now - began) as f32));
+        let spin_len = crate::menus::end_clip_len(&sc.runtime, "DizzySpinAnimation", "spin").max(1e-3) as f64;
+        crate::frontend::apply_animation(n, &sc.runtime, "DizzySpinAnimation", "spin", Some(((now - sc.opened).max(0.0) % spin_len) as f32));
         let callout_of = |slot: u8| sc.picks.iter().find(|p| p.0 == slot + 1).map(|p| (p.1, p.2)).unwrap_or((PARTICIPANT_AWARD, 0.0));
         for i in 0..4u8 {
             let player = view.players.iter().find(|p| p.slot == i);

@@ -276,7 +276,7 @@ impl Problem {
         }
         if has(&["btd6 is out of date"]) {
             return Problem { heading: "Update Bloons TD 6 first", retry: false, pick_folder: false,
-                body: "Your BTD6 is older than the version RustTD6 matches, and RustTD6 reads its stats and art from your copy. Update BTD6, then press Try again. Steam: restart Steam, or right-click Bloons TD 6 > Properties > Updates. Epic: open the Epic Games Launcher; it updates BTD6 from your Library." };
+                body: "Your BTD6 is older than the version RustTD6 is built for, so your copy lacks art RustTD6 uses. Update BTD6, then press Try again. Steam: restart Steam, or right-click Bloons TD 6 > Properties > Updates. Epic: open the Epic Games Launcher; it updates BTD6 from your Library." };
         }
         if has(&["not enough free disk space"]) {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
@@ -892,10 +892,11 @@ fn extract(dir: &Path, python: &Path, game: &Path) -> Result<()> {
         .arg("--game").arg(game).arg("--root").arg(dir).current_dir(dir))
 }
 
-/// Game data is read from the player's own BTD6, so it must be the version RustTD6 was matched
-/// against, or newer: an older one would bring that version's stats and be missing what was added
-/// since (and co-op would disagree with everyone else's). A newer one is let through with a note
-/// (setup reads it, but RustTD6 doesn't have its changes yet). An unreadable version doesn't stop setup.
+/// Setup reads the art from the player's own BTD6 and lays RustTD6's hosted game data over it (the
+/// rules of the version it was matched against: tools/data_pack.py). An older BTD6 lacks art that
+/// version added: update it first. A newer one plays exactly as the supported version (its renamed or
+/// moved art is relinked), only what its update added isn't in RustTD6 yet: a note, then on. An
+/// unreadable version doesn't stop setup.
 fn btd6_version_gate(game: &Path) -> Result<()> {
     let supported = compatibility::SUPPORTED_BTD6.trim();
     let Some(installed) = compatibility::installed_btd6(game) else {
@@ -904,10 +905,10 @@ fn btd6_version_gate(game: &Path) -> Result<()> {
     };
     say!("BTD6 version {installed}; RustTD6 matches {supported}");
     match compatibility::compare_btd6(&installed, supported) {
-        std::cmp::Ordering::Less => Err(format!("BTD6 is out of date: this PC has version {installed}, RustTD6 needs {supported}").into()),
+        std::cmp::Ordering::Less => Err(format!("BTD6 is out of date: this PC has version {installed}, RustTD6 needs {supported} or newer. Update BTD6 (in Steam, or the store you got it from), then run RustTD6 setup again.").into()),
         std::cmp::Ordering::Greater if !unattended() => {
             ui::ask("Your BTD6 is newer than RustTD6",
-                &format!("You have BTD6 {installed}; RustTD6 currently matches {supported}. RustTD6 reads your newer BTD6 files, but it was built for {supported}: what the update added or changed isn't in RustTD6 yet, and some of it may not behave like the real game until then. RustTD6 updates itself when it catches up, usually within a few days.\n\nCo-op works with players on the same RustTD6 version."),
+                &format!("You have BTD6 {installed}; RustTD6 is currently built for BTD6 {supported}. Everything works as it does in BTD6 {supported}: the towers, rounds and rules are RustTD6's own copy of {supported}, with the art from your game.\n\nWhat BTD6 {installed} added or changed (new towers, balance changes) won't be in RustTD6 until a RustTD6 update adds it. RustTD6 updates itself when that's released.\n\nCo-op works with anyone on the same RustTD6 version, whatever BTD6 version they have."),
                 &["Continue"]);
             Ok(())
         }

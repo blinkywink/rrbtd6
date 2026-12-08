@@ -20,6 +20,7 @@ struct Item {
     /// Powers screen; DEVIATIONS.md), for SkuSettings.CanShowPower.
     cost: i64,
     store: bool,
+    pro: bool,
     between_rounds: bool,
     /// Its game/powers.json behaviours (what using it does).
     behaviors: Value,
@@ -35,11 +36,13 @@ pub struct PowersMenu {
     items: Vec<Item>,
     /// BasePowersMenu.open, and when it last opened or closed (the slide clip's start).
     pub open: bool,
-    changed: Option<f64>,
+    pub(crate) changed: Option<f64>,
     /// The bottom-bar (4:3) layout's clips were used for the last change.
     wide: bool,
     /// Sorter scroll (canvas units).
     scroll: f32,
+    /// Filter toggle state: 0 all, 1 standard Powers only, 2 Pro Powers only.
+    filter: u8,
     /// The Power in hand (main.rs), shown selected.
     pub armed: Option<String>,
     /// Whether it can be used under the cursor (main.rs: Game::power_ok).
@@ -66,7 +69,8 @@ impl PowersMenu {
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut items = Vec::new();
         let node = Node::load(&prefabs.join("PowersMenu.json")).map(|mut n| {
-            for p in ["InstaTowerGroupsMenu", "UIPowers/InstaTowersMenu", "UIPowers/ShowInstaMonkeysButton", "UIPowers/Toggles/InstasOnlyToggle", "UIPowers/UnusedPowers"] {
+            for p in ["InstaTowerGroupsMenu", "UIPowers/InstaTowersMenu", "UIPowers/ShowInstaMonkeysButton", "UIPowers/Toggles/InstasOnlyToggle", "UIPowers/UnusedPowers", "UIPowers/GetMoreButton",
+                      "UIPowers/Toggles/PowersOnlyToggle/On", "UIPowers/Toggles/ProOnlyToggle/On"] {
                 n.set_active(p, false);
             }
             let Some(template) = n.find(&format!("{SORTER}/PowerPurchaseButton")).cloned() else { return n };
@@ -105,14 +109,14 @@ impl PowersMenu {
                     crate::trophy_cosmetics::rename(&mut behaviors, &skin.swaps);
                 }
                 let icon = p["icon"].as_str().and_then(|s| s.strip_suffix(".png")).map(str::to_owned);
-                items.push(Item { id, cost, store, between_rounds, behaviors, icon });
+                items.push(Item { id, cost, store, pro, between_rounds, behaviors, icon });
             }
             if let Some(sorter) = n.find_mut(SORTER) {
                 sorter.children = buttons;
             }
             n
         });
-        let mut menu = Self { node, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, armed: None, armed_ok: false };
+        let mut menu = Self { node, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false };
         if let Some(n) = &mut menu.node {
             crate::frontend::apply_animation(n, &menu.runtime, "PowersSlideOut", "PowersSlideOutIdle", None);
         }
@@ -178,6 +182,17 @@ impl Hud {
         if !menu.open && menu.changed.is_none() {
             return;
         }
+        if menu.open {
+            if n.clicked(&format!("{UI}/Toggles/PowersOnlyToggle")) {
+                menu.filter = if menu.filter == 1 { 0 } else { 1 };
+                menu.scroll = 0.0;
+            } else if n.clicked(&format!("{UI}/Toggles/ProOnlyToggle")) {
+                menu.filter = if menu.filter == 2 { 0 } else { 2 };
+                menu.scroll = 0.0;
+            }
+        }
+        n.set_active(&format!("{UI}/Toggles/PowersOnlyToggle/On"), menu.filter == 1);
+        n.set_active(&format!("{UI}/Toggles/ProOnlyToggle/On"), menu.filter == 2);
         let held = crate::local_profile::get(&menu.root).powers;
         // PowerButton.ModeDisabled (@0x180ae0130): ReadonlyInGameData.ArePowersAllowed is false in
         // CHIMPS ("Clicks"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
@@ -190,7 +205,8 @@ impl Hud {
             let b = format!("{SORTER}/Power{i}");
             // SkuSettings.CanShowPower, as the Powers screen (menu_pages.rs bind_powers).
             let count = if infinite && !game.sandbox { u64::MAX } else { held.get(&item.id).copied().unwrap_or(0) };
-            let show = item.cost > 0 || !item.store || count > 0;
+            let matches_filter = match menu.filter { 1 => !item.pro, 2 => item.pro, _ => true };
+            let show = (item.cost > 0 || !item.store || count > 0) && matches_filter;
             n.set_active(&b, show);
             if !show {
                 continue;

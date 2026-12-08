@@ -24,6 +24,33 @@ const SHOP_BOTTOM: &str = "ShopMenu4:3";
 const TSM_OPTS: &str = "Ratio/Scaler/TowerElements/SelectedTowerOptions";
 const THEMES: &str = "Ratio/Scaler/TowerElements/SelectedTowerInformation/TowerSelectionMenuThemes";
 
+/// Localization key (English.xml `TT_*`) for a `TargetMode`.
+fn target_mode_label(loc: &HashMap<String, String>, mode: TargetMode, air: bool) -> String {
+    let key = match mode {
+        TargetMode::First => "TT_First",
+        TargetMode::Last => "TT_Last",
+        TargetMode::Close => "TT_Close",
+        TargetMode::Strong => "TT_Strong",
+        TargetMode::Pointer if air => "TT_FollowTouch",
+        TargetMode::Pointer => "TT_Normal",
+        TargetMode::Point if air => "TT_LockInPlace",
+        TargetMode::Point => "TT_Locked",
+        TargetMode::Pursuit => "TT_Pursuit",
+        TargetMode::Circle => "TT_Circle",
+        TargetMode::FigureEight => "TT_FigureEight",
+        TargetMode::Infinite => "TT_FigureInfinite",
+        TargetMode::Centered => "TT_Centered",
+        TargetMode::Track => "TT_Track",
+        TargetMode::CloseTrack => "TT_CloseTrack",
+        TargetMode::SmartTrack => "TT_SmartTrack",
+        TargetMode::AutoTrack => "TT_AutoTrack",
+        TargetMode::Submerge => "TT_Submerge",
+        TargetMode::Elite => "TT_Elite",
+    };
+    let fallback = if air { mode.air_label() } else { mode.label() };
+    loc.get(key).cloned().unwrap_or_else(|| fallback.to_string())
+}
+
 /// The upgrade panel for TowerModel.towerSelectionMenuThemeId: TowerSelectionMenu loads that theme's
 /// own prefab, with its own layout ("ActionButton" is TSMThemeWithActionButton).
 fn theme_path(id: &str) -> String {
@@ -118,6 +145,9 @@ pub struct Hud {
     pub(crate) left: Node,
     right: Node,
     shop: Node,
+    /// Shop layout animations (`AbilityPanelFlip` / `BloonsPanelFlip`, paths relative to RightPanel).
+    right_runtime: serde_json::Value,
+    sandbox_flip: Option<(bool, f64)>,
     pub(crate) tsm: Node,
     /// TowerSelectionMenu with only its RemoveBtn: a selected removeable's "Remove for $n".
     remove_menu: Node,
@@ -305,7 +335,6 @@ impl Hud {
         for p in ["ThriveGlow", "CashGoal", "Debt", "DoubleCashMode"] {
             left.set_active(&format!("{lg}/CashGroup/{p}"), false);
         }
-        let rp = "Anim/RoundPanel";
         hide(&mut right, &[
             "Anim/RoundPanel/RoundGroup/FastTrack",
             "Anim/RoundPanel/RoundMixUp",
@@ -315,7 +344,6 @@ impl Hud {
             "Anim/RoundPanel/PauseButton/DisabledImg",
             "Anim/RoundPanel/PauseButton/PauseCooldown",
         ]);
-        right.set_text(&format!("{rp}/RoundGroup/Title"), "Round");
 
         hide(&mut shop, &["ShopMenu3D"]);
         for root in [SHOP, SHOP_BOTTOM] {
@@ -449,6 +477,17 @@ impl Hud {
             u.0 = brown_c;
         }
         let worker_root=root.to_owned();let worker_dir=dir.clone();
+        let mut right_runtime: serde_json::Value = std::fs::read_to_string(root.join("ui/runtime/RightPanel.json")).ok()
+            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        for animator in right_runtime["animators"].as_array_mut().into_iter().flatten() {
+            for clip in animator["clips"].as_array_mut().into_iter().flatten() {
+                for binding in clip["bindings"].as_array_mut().into_iter().flatten() {
+                    if let Some(p) = binding["path"].as_str().and_then(|p| p.strip_prefix("RightPanel/")) {
+                        binding["path"] = p.to_owned().into();
+                    }
+                }
+            }
+        }
         let (mut menus,coop,sandbox,temple,support,geraldo)=crate::load_work::spawn(move||(
             crate::menus::Menus::load(&worker_root),coop_hud::CoopHud::load(&worker_dir),
             crate::sandbox::SandboxUi::load(&worker_dir),crate::temple_popup::TemplePopup::load(&worker_dir),
@@ -485,6 +524,8 @@ impl Hud {
             left,
             right,
             shop,
+            right_runtime,
+            sandbox_flip: None,
             remove_menu: {
                 let mut menu = tsm.clone();
                 menu.active = true;
@@ -979,10 +1020,24 @@ impl Hud {
         // HYPOTHESIS P-SANDBOXPOWERSBTN: in sandbox ToggleBloons takes the PowersButton's rect (the
         // prefab's two rects coincide) and the bloon menu's SBPowersBtn opens the Powers instead.
         self.shop.set_active(&format!("{shop_root}/PowersButton"), !game.sandbox);
+        self.shop.set_active(&format!("{shop_root}/PowersButton/Strikethrough"), !game.sandbox && game.mode_name == "Clicks");
         if game.sandbox && self.shop.clicked(&tb) {
             self.toggle_sandbox(&mut selected);
+            self.sandbox_flip = Some((self.sandbox.open, get_time()));
             if self.sandbox.open {
                 out.push(Action::Close);
+            }
+        }
+        if let Some((open, began)) = self.sandbox_flip {
+            let clip = if open { "BloonsPanelFlip" } else { "BloonsPanelFlipBack" };
+            let ctrl = if l.bottom { "BloonsIpadPanelFlip" } else { "BloonsPanelFlip" };
+            let clip_name = if l.bottom {
+                if open { "BloonsIpadPanelFlip" } else { "BloonsIpadPanelFlipBack" }
+            } else {
+                clip
+            };
+            if crate::frontend::apply_animation(&mut self.shop, &self.right_runtime, ctrl, clip_name, Some((get_time() - began) as f32)) {
+                self.sandbox_flip = None;
             }
         }
         let go = format!("{shop_root}/FastFoward-Go");
@@ -1113,6 +1168,10 @@ impl Hud {
             crate::ui_sound::play("RightMenu.clickSound", 1.0, "RightMenu.TogglePowersMenu");
             self.toggle_powers();
         }
+        if let Some(began) = self.powers.changed {
+            let clip = if self.powers.open { "AbilityPanelFlip" } else { "AbilityPanelFlipBack" };
+            crate::frontend::apply_animation(&mut self.shop, &self.right_runtime, "AbilityPanelFlip", clip, Some((get_time() - began) as f32));
+        }
         if self.right.clicked("Anim/RoundPanel/PauseButton") {
             out.push(Action::Pause);
         }
@@ -1225,14 +1284,12 @@ impl Hud {
             for b in ["ForwardsButton", "BackwardsButton"] {
                 self.tsm.set_active(&format!("{th}/TargetType/{b}"), modes.len() > 1);
             }
-            self.tsm.set_text(&format!("{th}/TargetType/Text"), {
+            self.tsm.set_text(&format!("{th}/TargetType/Text"), &{
                 let m = fixed.unwrap_or(tw.target);
                 if let Some(lbl) = modes.iter().position(|&x| x == m).and_then(|i| game.tier(t)?.mod_targets.get(i)) {
-                    lbl.as_str()
-                } else if tw.air.is_some() {
-                    m.air_label()
+                    self.menus.loc.get(lbl).cloned().unwrap_or_else(|| lbl.clone())
                 } else {
-                    m.label()
+                    target_mode_label(&self.menus.loc, m, tw.air.is_some())
                 }
             });
             if point_theme && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
@@ -1292,8 +1349,8 @@ impl Hud {
                 self.tsm.set_active(&format!("{th}/TSMWornHeroCape"), tw.tier_cap < 5);
                 if hands {
                     self.tsm.set_active(&format!("{th}/TargetType"), false);
-                    self.tsm.set_text(&format!("{th}/Text"), tw.target.label());
-                    self.tsm.set_text(&format!("{both}/TSMTargetTypeLeftHand/Text"), tw.left_target.label());
+                    self.tsm.set_text(&format!("{th}/Text"), &target_mode_label(&self.menus.loc, tw.target, false));
+                    self.tsm.set_text(&format!("{both}/TSMTargetTypeLeftHand/Text"), &target_mode_label(&self.menus.loc, tw.left_target, false));
                     let r = format!("{both}/TSMTargetTypeRightHand");
                     let l = format!("{both}/TSMTargetTypeLeftHand");
                     if self.tsm.clicked(&format!("{r}/ForwardsButton")) {
@@ -1676,7 +1733,8 @@ impl Hud {
                 self.tsm.set_active(&format!("{n}/UpgradeName"), next.is_some());
                 self.tsm.set_active(&format!("{n}/Cost"), next.is_some());
                 self.tsm.set_active(&format!("{n}/LockedText"), maxed);
-                self.tsm.set_text(&format!("{n}/LockedText"), "Max Upgrades");
+                let max_upgrades = self.menus.loc.get("Max Upgrades").map(String::as_str).unwrap_or("Max Upgrades");
+                self.tsm.set_text(&format!("{n}/LockedText"), max_upgrades);
                 self.tsm.set_active(&format!("{n}/MonkeyVillageRequirement"), block == Some("MonkeyVillageRequirement"));
                 if block.is_some() {
                     self.tsm.set_active(&n, true);
@@ -1871,8 +1929,10 @@ impl Hud {
         }
         if let Some((cost, afford)) = self.removeable {
             const BTN: &str = "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn";
-            // English.xml "Removable Cost".
-            self.remove_menu.set_text(&format!("{BTN}/Text"), &format!("Remove for ${cost}"));
+            let label = self.menus.loc.get("Removable Cost")
+                .map(|s| s.replace("{0}", &cost.to_string()))
+                .unwrap_or_else(|| format!("Remove for ${cost}"));
+            self.remove_menu.set_text(&format!("{BTN}/Text"), &label);
             self.remove_menu.set_text_color(&format!("{BTN}/Text"), if afford { WHITE } else { Color::new(1.0, 0.4, 0.4, 1.0) });
             draw_tree(&mut self.remove_menu, map, &mut ctx);
             if afford && self.remove_menu.clicked(BTN) {

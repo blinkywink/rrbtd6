@@ -95,6 +95,7 @@ jobs:
           python -I tools/tests/test_package_tools.py
           python -I tools/tests/test_shader_imports.py
           python -I tools/tests/test_extraction_plan.py
+          python -I tools/tests/test_data_pack.py
           python -I tools/tests/test_ui_refs.py
           python -I tools/tests/test_setup_progress.py
           python -I tools/tests/test_animation_precompute.py
@@ -357,6 +358,8 @@ jobs:
           keep_runtime="${{ needs.windows.outputs.runtime }}"
           gh release list -R "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' | while read -r tag; do
             if [ "$tag" = "$keep_version" ] || [ "$tag" = "$keep_runtime" ]; then continue; fi
+            # Hosted game data packs (tools/data_pack.py): installs of older versions still fetch theirs.
+            case "$tag" in data-*) continue;; esac
             echo "deleting $tag"
             gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || echo "could not delete $tag"
           done

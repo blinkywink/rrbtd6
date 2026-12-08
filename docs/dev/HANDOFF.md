@@ -40,6 +40,24 @@ Message the other session before editing its files.
   Not full at the last run: sky 26/39 and druid 23/35 (58.0 wind rule; being re-recorded), mk_sub
   83/92, mk_combo 14/19, mk_ab 22/25, hero_levels 280/285, lives 398/400, map_features_suspect 1/5,
   paragon_probe 8/10, mk_up 96/98, mortar 26/27, t5_maps 24/25, a few *_open sets.
+- **Hosted game data (owner decision 2026-12-07):** every install runs exactly our data (rules, numbers, text, UI layouts,
+  maps, round sets, display plans, mod data: 744 files; not art nor the files describing one art file: models/ effects/
+  sprites/ bloon_displays/ shaders fonts motion binds; not the indexes of the player's own BTD6 files) hosted as a
+  release (`data-<sha12>`, kept by release.yml's cleanup) and laid over each install by setup's last step
+  (`hosted_data`, tools/data_pack.py: other data files removed; co-op reports the pack's BTD6 version; a failed
+  download keeps the install's own data; skipped in a git checkout).
+  Newer BTD6 builds: the pack's relink_manifest.json (every art file of a 58.1 install: path + content hash) lets
+  setup relink art a newer build renamed or moved (identical content first, then a whole renamed folder whose file
+  lists are >= 80% alike, clearly best, each used once); still missing -> local_extracted/relink_report.json.
+  After a data or exporter change: `sh tools/publish_data.sh`, commit tools/hosted_data.json, release.
+- **58.1 ONLY (owner rule 2026-12-07):** target BTD6 58.1 (58.1.12441) and stop there. 58.0 -> 58.1 game data:
+  9 tower models cosmetic, BUT Bloonscrapper changed for real (every weapon eject 0,12.65,0.5 -> 0,0,0; ScrapCash ability
+  moved from tier 3 to tier 4; tier 4/5 abilities no longer usable between rounds): its 17 58.0 recordings fail on 58.1 data (0/17) and are re-recorded first; code: research/dumps/update/code-diff-58.0-58.1.txt (sim ones:
+  TowerManager.GetFreeUpgrade, Pickup.Process, GyrfalconPattern.IsBloonValid, CorvusManager.OnBloonDegrade, ChimpsModModel /
+  VigilanteMutator shapes). 58.0 recordings stay valid; every older (57.x) recording is being re-recorded on 58.1 by
+  `bash tools/rec/rerecord_581.sh tools/rec/rerecord_581_queue.txt` (2,006 names, log %TEMP%
+erec581.log; old ones to
+  recordings/pending_574/). New recordings start with the recorder's cash grant (10,000,000): normal, the replay matches.
 - **58.0 port:** setup clean on 58.0 (Mac 430 s). Re-recording of the 363 recordings that use a
   changed tower/hero plus 147 new scenarios is queued/in progress: plan and steps in
   `research/btd6-58-recordings.md`; impact list `BTD6_58_IMPACT.md`.
@@ -51,6 +69,7 @@ Message the other session before editing its files.
   (`COMMUNITY_MODS.md`).
 - **Release:** 0.835 published 2026-12-02. Later commits (Creator Hub, round-set import) wait for
   the next batch.
+- **Visual gaps (powers / Geraldo, 2026-12-07):** Power FX (CreateEffectOnPower) and Geraldo buff effects (pickles/potion/stone/fertilizer/sauce `buff_fx`; needs setup re-run for game.json) are now drawn; still missing: Pontoon / Portable Lake / Tech Bot / Energising Totem / SMS Beacon etc. (power towers with `unmodelled` behaviours aren't placeable), the Worn Hero's Cape `effect_fx` (WornHerosCapeTransformation, exported after a setup re-run; cape still plays UpgradeEffect), fullscreen FX are placed at the map centre unscaled.
 
 ## Unattended queue (credit runs: take the first unchecked chunk; tick it with a one-line result)
 
@@ -101,7 +120,7 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
 - [x] [read] DONE 2026-12-03 (only the 28 mermonkey + alchemist_001 exist here, alchemist/druid update58 are Mac-only; 7 differ in 3 families, 58-leads.md "sweep B"): 58.0 sweep B: update58 mermonkey (28), alchemist (25), druid (24).
 - [ ] [research] Mermonkey 0-0-4 Trance Totem (58-leads.md "sweep B" family 1, mermonkey_004/014/104/004_mk, peninsula_204): the clone's totem throws at rt 598, the game's does not; print totem range/cooldown/Moab distance, test the totem without the water range multiplier behind a flag, port only if all five match and mermonkey/mk_t4/mk_up don't drop.
 - [x] [read] DONE 2026-12-03 (44 of 70 local names differ: Rosalia, Skywarden x7 groups, Desperado, Bucc, Dart; Dartling x5x and Glue match; 58-leads.md "sweep C", takedown cash plan 4a) 58.0 sweep C: update58 dartling (23), bucc / monkeybuccaneer (30), rosalia (17), sky (16), gluegunner (8), desperado (8), dart (8): same as sweep A.
-- [ ] [research] P-TAKEDOWN58 (58-leads.md "sweep C" 4a): 0-5-0 ZOMG Takedown pays 2x plain (58.0 Collide lost the BloonWorthMutator, GiveCashOnPop instead); port the plan behind RRBTD6_NO_TAKEDOWN58, monkeybuccaneer_050_ab_mk must MATCH, bucc / mk_ab / mk_up must not drop.
+- [x] [research] DONE 2026-12-07 (ported: monkeybuccaneer_050_ab_mk MATCH, bucc 35/36 and mk_ab / mk_up unchanged otherwise; decoded 58.1: 5 GiveCashOnPop "MoabTakeDownCash" mult 1 flat 0) P-TAKEDOWN58 (58-leads.md "sweep C" 4a): 0-5-0 ZOMG Takedown pays 2x plain (58.0 Collide lost the BloonWorthMutator, GiveCashOnPop instead); port the plan behind RRBTD6_NO_TAKEDOWN58, monkeybuccaneer_050_ab_mk must MATCH, bucc / mk_ab / mk_up must not drop.
 - [x] [read] DONE 2026-12-03 (93 names, 57 match, 36 differ in 9 groups: Rosalia 19, Totem 6, DanD leak 2, Ice 3, sub paragon, Brickell l11; 58-leads.md "sweep D"): 58.0 sweep D: lives (36), maptowers (13), hero_levels (13), mk_sub (12), mk_hero (11), mk_t5 (10), mk_t4 (9), hero_maps2 (9), mk_combo (7), mk_up (6): same as sweep A.
 - [x] [read] DONE 2026-12-04 (base follows the pistol's transform only, UpdatePositionFromParent is a per-frame process; stale read at T+122 needs window+2, plan P-BASESTALE at the end of heroes.md): Brickell l11 rt 1951 (hero_levels/brickell_l11_r60, heroes.md ~line 27): read who calls TransformBehavior.UpdatePositionFromParent (@0x181371d20, tools/il2cpp/xrefs.py) and how ChurchillBaseRotation follows the mine attack's aim; write a port plan in heroes.md + a [research] chunk. Notes only.
 - [ ] [research] P-BASESTALE (heroes.md end, "READ 2026-12-04" item 6): game.rs base_rotation_step ~23662 `now <= offset_aim_until + 2` behind RRBTD6_NO_BASESTALE; brickell_l11_r60 must MATCH, compare.sh brickell hero_levels + --root brickell must not drop.
@@ -190,7 +209,7 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
 - [x] [read] DONE 2026-12-02 (stale: re-recorded on 58.0, rt 61 matches now; Target.get_IsValid is false once destroyed and the clone already models the process-order cases; notes after the rt 61 lead in open-issues.md; new first diff rt 112 in the [research] chunk below) long_mixed_r1 rt 61 (open-issues.md ~723): is a bloon popped in an earlier collide pass still a valid Target (Target.get_IsValid / Bloon.IsDestroyed timing) for older tracking shots (Adora) in the next frame's Process? Notes + port plan only.
 - [ ] [research] long_mixed_r1 (58.0 recording) first position diff rt 112: ring of 8 far projectiles ~1 unit off (open-issues.md after the rt 61 note); find which tower makes them (`compare.sh --one long_mixed_r1.rec`, 2.8 GB, slow), then the pierce diff at rt 389.
 - [x] [read] DONE 2026-12-02 (not a knowledge item: the clone's Vagrant zone drops a bloon the same step's fire destroyed, game keeps it, n 0 vs 1 -> 50 vs 49 frames; plan P-VAGRANTZONE in current-notes.md KNOWLEDGE SUBSETS, new [research] chunk below): desperado_004_mks5 rt 2091.
-- [ ] [research] desperado_004_mks5 P-VAGRANTZONE: port the plan in current-notes.md (Vagrant zone_in from a pre-fire bloon snapshot, game.rs ~24676 / ~28688, RRBTD6_NO_VAGRANTZONE); verify mk_sub + desperado sets with RRBTD6_BASELINE.
+- [x] [research] DONE 2026-12-07 (MATCHES; each attack's Vagrant zones process as the attack ends, Zoned<T> decompiled, see current-notes.md): desperado_004_mks5 P-VAGRANTZONE: port the plan in current-notes.md (Vagrant zone_in from a pre-fire bloon snapshot, game.rs ~24676 / ~28688, RRBTD6_NO_VAGRANTZONE); verify mk_sub + desperado sets with RRBTD6_BASELINE.
 
 ## Now (top = next)
 

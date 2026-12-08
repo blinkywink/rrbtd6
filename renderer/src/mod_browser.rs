@@ -2905,6 +2905,8 @@ mod tests {
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         let Some(mut node)=Node::load(&root.join("ui/prefabs/JukeboxUI.json")) else{return};
         let mut browser=Browser::load(&root,&mut node).unwrap();
+        // (58.x opens on the Mod Manager popup; these are RustTD6's full screen's parts.)
+        browser.set_view(&mut node,false);browser.refresh_list(&mut node);
         browser.fit(&mut node,vec2(4622.0,2600.0));
         // Design rects (before `fit` scales them) of the screen's parts, around the centre.
         let base=node.find(BASE).unwrap();

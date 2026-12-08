@@ -50,7 +50,12 @@ impl Session{
         let app=env!("RRBTD6_VERSION").to_owned();
         let release=json(root.parent().unwrap_or(root).join("version.json"));
         let commit=if release["version"].as_str()==Some(app.as_str()){release["commit"].as_str().unwrap_or_default().to_owned()}else{String::new()};
-        let btd6=json(root.join("game_version.json"))["version"].as_str().unwrap_or_default().to_owned();
+        // The hosted data pack's BTD6 version when setup applied one (tools/data_pack.py): its data,
+        // not the player's own BTD6 build, is what the simulation runs, so two players on different
+        // BTD6 builds with the same pack can play together.
+        let hosted=json(root.join("hosted_data_applied.json"));
+        let btd6=hosted["btd6"].as_str().filter(|v|!v.is_empty()).map(str::to_owned)
+            .unwrap_or_else(||json(root.join("game_version.json"))["version"].as_str().unwrap_or_default().to_owned());
         rrbtd6_coop::Build{app,commit,btd6,platform:format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)}
     }
     pub fn active(&self)->bool{self.client.is_some()}

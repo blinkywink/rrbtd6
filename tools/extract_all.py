@@ -973,6 +973,16 @@ def pack_storage(c):
     c.py("tools/assets/pack_storage.py", c.out)
 
 
+def hosted_data(c):
+    """Last: the hosted numbers pack (tools/data_pack.py, BTD6 58.1) over this install's non-art files,
+    so every player runs the rules the sim is verified against whatever BTD6 they extracted; art stays
+    their own. Not in a dev checkout (its local_extracted is the pack's source). A failed download
+    keeps the install's own data."""
+    if (c.root / ".git").exists():
+        return
+    c.py("tools/data_pack.py", "fetch", c.out)
+
+
 def prune_achievements(c):
     c.py("tools/assets/prune_achievements.py", c.out)
 
@@ -981,7 +991,7 @@ def prune_achievements(c):
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
 STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
 
 
 def install_hook(root):
@@ -1016,7 +1026,7 @@ def load_state(path, fp):
 # Raise a step's number when its output must be regenerated for existing installs (a fixed or
 # extended exporter). Other tools changes do not make players re-extract.
 # Steps over every earlier step's output, run again after any earlier step does (main()).
-POST_STEPS = ("builtin_ui_sprites", "projectile_effects", "finish", "gpu_assets", "pack_storage")
+POST_STEPS = ("builtin_ui_sprites", "projectile_effects", "finish", "gpu_assets", "pack_storage", "hosted_data")
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # Files a step writes that later steps read (checked before a step is skipped).
 STEP_OUTPUTS = {
@@ -1122,6 +1132,11 @@ STEP_VERSIONS["game_data"] = 23  # 23: an untagged CollideExtraPierceReduction c
 STEP_VERSIONS["audio"] = 7  # 5: the UI scenes' UIPlayerLevelUp; 6: ui/runtime/music.json (title theme, bosses' music); 7: all the UI scenes' clips, audio/clip_index.json, ui/runtime/ui_sounds.json (click sounds)
 STEP_VERSIONS["dedupe"] = 1
 STEP_VERSIONS["pack_storage"] = 1
+# hosted_data re-runs whenever tools/hosted_data.json names another pack (its version is the pack's sha).
+try:
+    STEP_VERSIONS["hosted_data"] = int(json.loads((Path(__file__).with_name("hosted_data.json")).read_text(encoding="utf-8"))["sha256"][:12], 16)
+except (OSError, ValueError, KeyError):
+    STEP_VERSIONS["hosted_data"] = 1
 STEP_VERSIONS["projectile_effects"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
@@ -1312,7 +1327,7 @@ def main():
                 print(f"== {name}: already prepared", flush=True)
                 c.progress.complete(name, skipped=True)
                 continue
-            if name != "pack_storage" and has_packed(c):
+            if name not in ("pack_storage", "hosted_data") and has_packed(c):
                 # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
                 # last step packs them again). Hard links are made again by dedupe.
                 c.py("tools/assets/pack_storage.py", "--unpack", c.out)
@@ -1339,11 +1354,11 @@ def main():
                 later = names[names.index(name) + 1:]
                 if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
                     atomic_write(state_file, json.dumps(state))
-            if name in POST_STEPS and name != "pack_storage" and not args.only:
+            if name in POST_STEPS and name not in ("pack_storage", "hosted_data") and not args.only:
                 # A final step running (new files) leaves the sharing and packing after it to run again.
                 if any([state["done"].pop(t, None) is not None for t in ("dedupe", "pack_storage")]):
                     atomic_write(state_file, json.dumps(state))
-            if name != "dedupe" and not split:
+            if name not in ("dedupe", "hosted_data") and not split:
                 # Exporters overwrite files in place: if an earlier run linked duplicates, give them
                 # their own copies first (dedupe links them again at the end).
                 if state["done"].pop("dedupe", None) is not None:

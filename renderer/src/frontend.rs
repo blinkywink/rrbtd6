@@ -77,7 +77,7 @@ const MODE_BUTTONS: [&[(&str, &str)]; 3] = [
     &[("Standard", "Easy"), ("PrimaryOnly", "Easy PrimaryOnly"), ("Deflation", "Easy Deflation"), ("Sandbox", "Easy Sandbox")],
     &[("Standard", "Medium"), ("MilitaryOnly", "Medium MilitaryOnly"), ("Apopalypse", "Medium Apopalypse"),
       ("Reverse", "Medium Reverse"), ("Sandbox", "Medium Sandbox")],
-    &[("Standard", "Hard"), ("MagicOnly", "Hard MagicOnly"), ("DoubleMoabHealth", "Hard DoubleMoabHealth"), ("HalfCash", "Hard HalfCash"),
+    &[("Standard", "Hard"), ("MagicOnly", "Hard MagicOnly"), ("DoubleHpMoabs", "Hard DoubleMoabHealth"), ("HalfCash", "Hard HalfCash"),
       ("AlternateBloonsRounds", "Hard AlternateBloonsRounds"), ("Impoppable", "Impoppable"), ("Clicks", "CHIMPS"), ("Sandbox", "Hard Sandbox")],
 ];
 
@@ -369,6 +369,8 @@ pub struct FrontEnd {
     hero_runtime: serde_json::Value,
     hero_panel_animation: Option<(&'static str, f64)>,
     hero_open_animation: Option<f64>,
+    hero_swap_animation: Option<f64>,
+    hero_select_fx: Option<f64>,
     hero_bg: Option<String>,
     hero_data: serde_json::Value,
     hero_level_data: serde_json::Value,
@@ -381,6 +383,8 @@ pub struct FrontEnd {
     menu_patterns: std::collections::HashMap<String, HeroPattern>,
     pub selected_hero: Option<String>,
     maps: Option<Node>,
+    /// Page pip template (`PagePipOff` / `On/PagePipOn`) for `MapSelectUI`'s `MapPips`.
+    map_pip: Node,
     /// MapSelectUI animators by object path (ui/runtime/MapSelectUI.json), each as its own runtime.
     map_animators: std::collections::HashMap<String, serde_json::Value>,
     diff: Option<Node>,
@@ -432,6 +436,8 @@ pub struct FrontEnd {
     /// The dropdown row (of `adv.rows()`) whose list is open.
     adv_dropdown: Option<usize>,
     hotkeys: Option<Node>,
+    hotkeys_runtime: serde_json::Value,
+    hotkey_msg: Option<f64>,
     pub binds: crate::keybinds::Keybinds,
     /// The hotkey row waiting for a key press.
     rebinding: Option<String>,
@@ -778,6 +784,8 @@ impl FrontEnd {
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hero_panel_animation: None,
             hero_open_animation: None,
+            hero_swap_animation: None,
+            hero_select_fx: None,
             hero_bg: None,
             hero_skins: std::fs::read_to_string(root.join("settings.json")).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -798,6 +806,8 @@ impl FrontEnd {
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .and_then(|v| v["hero"].as_str().map(str::to_owned)),
             maps: None,
+            map_pip: crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")).pips.children.into_iter().next()
+                .unwrap_or_else(|| crate::welcome_popup::Carousel::built().pips.children.into_iter().next().unwrap()),
             map_animators: std::fs::read_to_string(root.join("ui/runtime/MapSelectUI.json")).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .map(|d| d["animators"].as_array().into_iter().flatten().filter_map(|a| Some((a["path"].as_str()?.to_owned(),
@@ -830,6 +840,9 @@ impl FrontEnd {
             adv_expanded: [false; 3],
             adv_dropdown: None,
             hotkeys: None,
+            hotkeys_runtime: std::fs::read_to_string(root.join("ui/runtime/HotkeysUI.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            hotkey_msg: None,
             binds: crate::keybinds::Keybinds::defaults(),
             rebinding: None,
             hk_scroll: 0.0,
@@ -937,7 +950,7 @@ impl FrontEnd {
             Screen::Modes if self.modes.is_none() => {
                 self.modes = scene(&d.join("ModeSelectUI.json"));
                 if let Some(m) = self.modes.as_mut() {
-                    m.hide_named(&["Medal", "Lock", "Stars", "Rewards"]);
+                    m.hide_named(&["Lock", "Stars", "MilestoneRewards", "ModsCrossOut"]);
                     m.set_text(&format!("{MODES}/HardModes/Clicks/LockedState/Mode"),"CHIMPS");
                     self.custom_modes=crate::modding::custom_mode_buttons(&self.root,m);self.custom_mode=0;
                 }
@@ -947,11 +960,10 @@ impl FrontEnd {
                 if let Some(m) = self.settings.as_mut() {
                     // Account / platform parts.
                     for n in ["Panel/Buttons/LogoutButton", "Panel/Buttons/BackupButton/BackingDataInfo",
-                        "Panel/Buttons/LanguageButton", "Panel/Buttons/Notifications", "ButtonsBottomRight", "UpdateButton",
-                        "FrontierGroup", "ScreenSizePanel"] {
+                        "Panel/Buttons/LanguageButton", "Panel/Buttons/Notifications", "Panel/Buttons/ExtraSettingsButton",
+                        "ButtonsBottomRight", "UpdateButton", "FrontierGroup", "ScreenSizePanel"] {
                         m.set_active(&format!("{SETTINGS}/{n}"), false);
                     }
-                    m.set_text(&format!("{SETTINGS}/Panel/Buttons/BackupButton/Button/Text"),"Profile");
                     // (DEVIATIONS.md) No Ninja Kiwi copyright line: only the installed BTD6's version.
                     let version = crate::client_version(&self.root);
                     m.set_text(&format!("{SETTINGS}/CopyrightText"), &format!("Version {version}"));
@@ -1624,12 +1636,21 @@ impl Hud {
                         let searching=fe.net.active()&&!fe.net.error&&fe.net.room.is_none();
                         if !searching&&(join_submit||m.clicked("CoopJoinMatchCanvas/CoopJoinScreen/ButtonGroup/BgPanel/Code/GoButton")){
                             let code=join_text.unwrap_or_default();
-                            if code.chars().filter(|c|!c.is_whitespace()).count()<5{self.welcome.show("","Please enter a valid code");}
+                            if code.chars().filter(|c|!c.is_whitespace()).count()<5{
+                                let msg=loc.get("InvalidCode").map(String::as_str).unwrap_or("Please enter a valid code");
+                                self.welcome.show("",msg);
+                            }
                             else if fe.net.join(&fe.root,&code){self.coop_mods.reset();}
                         }
                         if fe.net.active()&&!fe.net.error&&fe.net.room.is_some(){next=Some(Screen::Menu(MenuPage::CoopLobby));}
                         m.set_active(popup,searching);
-                        m.set_text(&format!("{popup}/LoadingGame/Text"),"Looking for Game");
+                        if searching {
+                            if let Some(sp)=m.find_mut(&format!("{popup}/LoadingGame/Image/Spinner")) {
+                                sp.rt.rot = -((get_time() * (360.0 / 5.3166666)) % 360.0) as f32;
+                            }
+                        }
+                        let looking=loc.get("CoopLookingForMatch").map(String::as_str).unwrap_or("Looking For Game...");
+                        m.set_text(&format!("{popup}/LoadingGame/Text"),looking);
                         if searching&&m.clicked(&format!("{popup}/LoadingGame/Button")){fe.net.leave();}
                         // A room that couldn't be joined says why (JoinLobbyAsync's popup).
                         if fe.net.error&&!fe.net.status.is_empty(){
@@ -1650,6 +1671,10 @@ impl Hud {
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
                     } else if page == MenuPage::Knowledge {
+                        if m.clicked("Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/OnOffHitBox")
+                            && crate::local_profile::toggle_all_knowledge(&fe.root) {
+                            account_preview::refresh_local(&fe.root);
+                        }
                         for (i,name) in ["Primary", "Military", "Magic", "Support", "Heroes", "Powers"].iter().enumerate() {
                             if m.clicked(&format!("Canvas/KnowledgeMain/Buttons/{name}Btn")) {
                                 fe.knowledge_category = i;
@@ -1687,7 +1712,9 @@ impl Hud {
                             m.set_active(&path, f.abs() < 1.0);
                             if let Some(page) = m.find_mut(&path) { page.rt.pos.x = -6220.0 * f; }
                         }
-                        m.set_text(&format!("{base}/TitleBox/TitleTxt"), ["PRIMARY KNOWLEDGE","MILITARY KNOWLEDGE","MAGIC KNOWLEDGE","SUPPORT KNOWLEDGE","HEROES KNOWLEDGE","POWERS KNOWLEDGE"][fe.knowledge_category]);
+                        let key = ["Primary Knowledge","Military Knowledge","Magic Knowledge","Support Knowledge","Heroes Knowledge","Powers Knowledge"][fe.knowledge_category];
+                        let title = loc.get(key).map(|s| s.to_uppercase()).unwrap_or_else(|| key.to_uppercase());
+                        m.set_text(&format!("{base}/TitleBox/TitleTxt"), &title);
                         menu.sync_knowledge_category(fe.knowledge_category);
                     }
                 }
@@ -1774,6 +1801,17 @@ impl Hud {
                             fe.hero_open_animation = None;
                         }
                     }
+                    if let Some(began) = fe.hero_swap_animation {
+                        if apply_animation(m, &fe.hero_runtime, "HeroSwapAnimation", "SwapIn", Some((get_time()-began) as f32)) {
+                            fe.hero_swap_animation = None;
+                        }
+                    }
+                    if let Some(began) = fe.hero_select_fx {
+                        if apply_animation(m, &fe.hero_runtime, "SelectedHeroFx", "SelectHeroFx", Some((get_time()-began) as f32)) {
+                            fe.hero_select_fx = None;
+                            m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), false);
+                        }
+                    }
                     let total = hero_collection_total(&fe.hero_data);
                     m.set_text(&format!("{HERO}/LeftSideGroup/HeroCount"), &format!("{total}/{total}"));
                     let input = ScrollInput { pointer: mouse_position().into(), pressed: is_mouse_button_pressed(MouseButton::Left),
@@ -1786,7 +1824,14 @@ impl Hud {
                     if let Some(grid) = m.find_mut(HERO_GRID) { grid.rt.pos.y = fe.hero_scrolls[0].offset; }
                     for (i, h) in fe.heroes.iter().enumerate() {
                         let p = format!("{HERO_GRID}/Hero{i}");
-                        if roster_click && m.rect(&p).is_some_and(|r| r.contains(input.pointer)) { fe.hero_index = i; fe.hero_level = 1; fe.hero_scrolls[1] = ScrollState::default(); }
+                        if roster_click && m.rect(&p).is_some_and(|r| r.contains(input.pointer)) {
+                            if fe.hero_index != i {
+                                fe.hero_swap_animation = Some(get_time());
+                                fe.hero_select_fx = None;
+                                m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), false);
+                            }
+                            fe.hero_index = i; fe.hero_level = 1; fe.hero_scrolls[1] = ScrollState::default();
+                        }
                         let skin = selected_skin(&fe.hero_data, &fe.hero_skins, &h.id);
                         let icon = skin["icon_square"].as_str().and_then(|s| s.strip_suffix(".png"));
                         m.set_sprite(&format!("{p}/Hero"), icon);
@@ -1892,17 +1937,24 @@ impl Hud {
                         let selected = Some(&h.id) == fe.selected_hero.as_ref();
                         m.set_active(&format!("{HERO}/HeroSelectCosts/Selected Text"), selected);
                         m.set_active(&format!("{HERO}/HeroSelectCosts/SelectHero"), !selected);
-                        m.set_text(&format!("{HERO}/HeroSelectCosts/SelectHero/Text"), "SELECT");
+                        m.set_text(&format!("{HERO}/HeroSelectCosts/SelectHero/Text"), loc.get("Select").map(String::as_str).unwrap_or("Select"));
+                        m.set_text(&format!("{HERO}/HeroSelectCosts/Selected Text"), loc.get("Selected").map(String::as_str).unwrap_or("Selected"));
                         for p in ["InGameCost", "Selected Text/InGameCost"] {
                             m.set_text(&format!("{HERO}/HeroSelectCosts/{p}/InGameCostText"), &crate::hud::money(h.cost));
                         }
                         if !selected && m.clicked(&format!("{HERO}/HeroSelectCosts/SelectHero")) {
                             fe.selected_hero = Some(h.id.clone());
+                            fe.hero_select_fx = Some(get_time());
+                            m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), true);
                             out = Some(FrontAction::SelectHero(h.id.clone()));
                         }
                     }
                 }
-                if back { next = Some(fe.hero_from); }
+                if back {
+                    fe.hero_select_fx = None;
+                    if let Some(m) = fe.heroes_ui.as_mut() { m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), false); }
+                    next = Some(fe.hero_from);
+                }
             }
             Screen::Maps => {
                 let maps = fe.tier_maps();
@@ -1982,6 +2034,27 @@ impl Hud {
                     }
                     m.set_active(&format!("{MAPS}/PageRightBtn"),fe.page+1<pages || fe.tier+1<TIERS.len());
                     m.set_active(&format!("{MAPS}/PageLeftBtn"),fe.page>0 || fe.tier>0);
+                    let pips_path = format!("{MAPS}/LayoutGroup/MapsAndPipsGroup/MapPips");
+                    if let Some(pips) = m.find_mut(&pips_path) {
+                        pips.active = pages > 1;
+                        if pips.children.len() != pages {
+                            pips.children = (0..pages).map(|i| {
+                                let mut pip = fe.map_pip.clone();
+                                pip.name = format!("Pip{i}");
+                                pip.active = true;
+                                pip.rt.size = vec2(64.0, 64.0);
+                                pip
+                            }).collect();
+                        }
+                        for (i, pip) in pips.children.iter_mut().enumerate() {
+                            pip.set_active("On", i == fe.page);
+                        }
+                    }
+                    for i in 0..pages {
+                        if m.clicked(&format!("{pips_path}/Pip{i}")) {
+                            fe.page = i;
+                        }
+                    }
                 }
                 if back {
                     // (Picking a co-op room's map: back to the room.)
@@ -1995,8 +2068,13 @@ impl Hud {
                         let base=format!("{DIFF}/ContinueSavedGame");
                         m.set_active(&base,saved.is_some());
                         if let Some(saved)=saved{
-                            m.set_text(&format!("{base}/Body"),&format!("{} - {}\nRound {}",saved["modeName"].as_str().unwrap_or("Standard"),
-                                saved["mapDifficulty"].as_str().unwrap_or(""),saved["round"].as_u64().unwrap_or(0)));
+                            let raw_mode = saved["modeName"].as_str().unwrap_or("Standard");
+                            let raw_diff = saved["mapDifficulty"].as_str().unwrap_or("");
+                            let mode_key = if raw_mode == "Clicks" { "Mode Clicks".to_owned() } else { format!("Mode {raw_mode}") };
+                            let mode_txt = loc.get(&mode_key).or_else(|| loc.get(raw_mode)).map(String::as_str).unwrap_or(raw_mode);
+                            let diff_txt = loc.get(raw_diff).map(String::as_str).unwrap_or(raw_diff);
+                            let round_txt = loc.get("Continue Round").map(String::as_str).unwrap_or("Round {0}").replace("{0}", &saved["round"].as_u64().unwrap_or(0).to_string());
+                            m.set_text(&format!("{base}/Body"),&format!("{mode_txt} - {diff_txt}\n{round_txt}"));
                             if m.clicked(&format!("{base}/Continue"))||m.clicked(&format!("{base}/Replay")){
                                 let map=fe.list[fe.map].1.clone();
                                 let difficulty=DIFFICULTIES.iter().position(|&d|Some(d)==saved["mapDifficulty"].as_str()).unwrap_or(1);
@@ -2010,7 +2088,7 @@ impl Hud {
                         for name in DIFFICULTIES {
                             let (amount,first)=account_preview::difficulty_reward(&entry.id,entry.difficulty as u32,name,fe.coop_setup);
                             let base=format!("{DIFF}/Difficulties/{name}/Button/Rewards");
-                            m.set_text(&format!("{base}/RewardsTitle"),"Rewards:");
+                            m.set_text(&format!("{base}/RewardsTitle"),loc.get("Rewards").map(String::as_str).unwrap_or("REWARDS:"));
                             for (group,on) in [("LargeAmount",first),("SmallAmount",!first)]{
                                 m.set_active(&format!("{base}/MMRewardsDifficultyScreen/{group}"),on);
                                 m.set_text(&format!("{base}/MMRewardsDifficultyScreen/{group}/CashReward"),&amount.to_string());
@@ -2090,6 +2168,7 @@ impl Hud {
                         } else if let Some(k) = crate::keybinds::any_pressed() {
                             fe.binds.set(&a, k);
                             fe.rebinding = None;
+                            fe.hotkey_msg = Some(get_time());
                             out = Some(FrontAction::Hotkeys(fe.binds.clone()));
                         }
                     }
@@ -2155,8 +2234,19 @@ impl Hud {
                     if let Some(c) = m.find_mut(HK_CONTENT) {
                         c.rt.pos.y = fe.hk_scroll;
                     }
+                    let msg_panel = format!("{HOTKEYS}/MessagePanel");
+                    if let Some(began) = fe.hotkey_msg {
+                        m.set_active(&msg_panel, true);
+                        if apply_animation(m, &fe.hotkeys_runtime, "MessageSlideUp", "MessageSlideUp", Some((get_time() - began) as f32)) {
+                            fe.hotkey_msg = None;
+                            m.set_active(&msg_panel, false);
+                        }
+                    } else {
+                        m.set_active(&msg_panel, false);
+                    }
                 }
                 if back {
+                    fe.hotkey_msg = None;
                     next = Some(Screen::Settings);
                 }
             }
@@ -2314,10 +2404,18 @@ impl Hud {
                     for (k, name) in DIFFICULTIES.iter().enumerate() {
                         m.set_active(&format!("{MODES}/{name}Modes"), k == fe.difficulty);
                     }
-                    m.set_text(&format!("{MODES}/MapInfo/DifficultyText"), &d.to_uppercase());
+                    m.set_text(&format!("{MODES}/MapInfo/DifficultyText"), &loc.get(d).map(String::as_str).unwrap_or(d).to_uppercase());
+                    m.set_text(&format!("{MODES}/HardModes/Clicks/LockedState/Mode"), loc.get("Mode Clicks").map(String::as_str).unwrap_or("CHIMPS"));
                     let desc = loc.get(&format!("{d} Description")).cloned().unwrap_or_default();
                     m.set_text(&format!("{MODES}/DifficultyInfo/DifficultyDescription"), &desc);
                     m.set_sprite(&format!("{MODES}/MapInfo/DifficultyImage"), Some(["MedalBronze", "MedalSilver", "MedalGold"][fe.difficulty]));
+                    if let Some((entry,_))=fe.list.get(fe.map){
+                        let rewards_title=loc.get("Rewards").map(String::as_str).unwrap_or("REWARDS:");
+                        for (button,mode) in MODE_BUTTONS[fe.difficulty]{
+                            let btn=format!("{MODES}/{d}Modes/{button}");
+                            account_preview::bind_mode_button(m,&btn,&entry.id,entry.difficulty as u32,d,button,mode,fe.coop_setup,rewards_title);
+                        }
+                    }
                     if !fe.custom_modes.is_empty(){
                         if m.clicked(&format!("{MODES}/CustomPrev")){fe.custom_mode=(fe.custom_mode+fe.custom_modes.len()-1)%fe.custom_modes.len();}
                         if m.clicked(&format!("{MODES}/CustomNext")){fe.custom_mode=(fe.custom_mode+1)%fe.custom_modes.len();}
@@ -2436,7 +2534,10 @@ impl Hud {
                 if fe.motion_pending{button_motion::warm_visible(n,ctx.sprites);}
                 buttons.update(n);
                 if fe.screen==Screen::Maps && fe.map_group_key!=Some((fe.tier,fe.page)){
-                    if fe.map_group_key.is_some(){button_motion::warm_visible(n,ctx.sprites);}
+                    if fe.map_group_key.is_some(){
+                        button_motion::warm_visible(n,ctx.sprites);
+                        fe.map_group_began=Some(get_time());
+                    }
                     fe.map_group_key=Some((fe.tier,fe.page));
                 }
                 if fe.screen==Screen::Maps{if let Some(start)=fe.map_group_began{

@@ -50,6 +50,11 @@ pub struct Collection {
     built_icons: Option<(String, bool, u64)>,
     /// Request to snap InstaMonkeyTypes / InstaCollection scroll back to top.
     reset_scroll: bool,
+    /// PowersSelectUI runtime animators extracted once for PowersTitle & Gold/Black border sparkles.
+    title_runtime: Option<serde_json::Value>,
+    title_anim: Option<(&'static str, f64)>,
+    glint_runtime: Option<(serde_json::Value, f64)>,
+    sparkle_runtime: Option<(serde_json::Value, f64)>,
     initialized: bool,
 }
 
@@ -171,6 +176,33 @@ impl Collection {
                     v.clip = true;
                 }
             }
+            if let Some(rt) = std::fs::read_to_string(root.join("ui/runtime/PowersSelectUI.json")).ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+                let animators = rt["animators"].as_array();
+                if let Some(a) = animators.into_iter().flatten().find(|a| a["controller"].as_str() == Some("PowersTitle")) {
+                    self.title_runtime = Some(serde_json::json!({"animators": [a]}));
+                }
+                let tile_fx = |ctrl: &str, clip_name: &str| -> Option<(serde_json::Value, f64)> {
+                    let mut a = animators.into_iter().flatten().find(|a| a["controller"].as_str() == Some(ctrl))?.clone();
+                    let prefix = format!("{SCREEN}/Selections/InstaMonkeyTypePrefab/");
+                    let mut dur = 1.0f64;
+                    for clip in a["clips"].as_array_mut().into_iter().flatten() {
+                        if clip["name"].as_str() == Some(clip_name) {
+                            dur = (clip["stop"].as_f64().unwrap_or(0.0) - clip["start"].as_f64().unwrap_or(0.0)).max(1e-3);
+                        }
+                        for b in clip["bindings"].as_array_mut().into_iter().flatten() {
+                            if let Some(p) = b["path"].as_str() {
+                                if let Some(rel) = p.strip_prefix(&prefix) {
+                                    b["path"] = serde_json::Value::String(rel.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    Some((serde_json::json!({"animators": [a]}), dur))
+                };
+                self.glint_runtime = tile_fx("InstaGlintVfxAnimation", "Instasparkleglints");
+                self.sparkle_runtime = tile_fx("InstaSparkleVfxAnimation", "Instasparkletrail");
+            }
         }
         if !self.initialized {
             self.initialized = true;
@@ -213,7 +245,7 @@ impl Collection {
                 self.built_icons = None;
             }
         }
-        n.set_active(TABS, !self.open || self.tower.is_none());
+        n.set_active(TABS, !self.open || (self.tower.is_none() && self.title_anim.is_none()));
         n.set_active(&format!("{TABS}/PowersTitle/BgSelected"), !self.open);
         n.set_active(&format!("{TABS}/InstaTowerMenuBtn/BgSelected"), self.open);
         n.set_active(&format!("{TABS}/InstaTowerMenuBtn/Notify"), any_new);
@@ -233,6 +265,9 @@ impl Collection {
             self.tower = None;
             self.built_icons = None;
             self.reset_scroll = true;
+            if self.title_runtime.is_some() {
+                self.title_anim = Some(("PowersTitleSubOut", get_time()));
+            }
         }
         // The toggle shows with a tower's collection: "View Collection" / "View Inventory", its
         // ToggleImage when on, the description (CollectionSubText) with the full view.
@@ -249,12 +284,18 @@ impl Collection {
         // PowersTitle animator: SubTitleBox slides down from y=600 (PowersTitleDefault, hidden) to
         // y=134 (PowersTitleSubInIdle) when a tower's collection opens, and TopTabs hides.
         let subtitle = format!("{SCREEN}/TopInfo/SubTitleBox");
-        n.set_active(&subtitle, self.tower.is_some());
-        if let Some(box_node) = n.find_mut(&subtitle) {
-            box_node.rt.pos.y = SUBTITLE_Y;
+        if let (Some(rt), Some((clip, began))) = (&self.title_runtime, self.title_anim) {
+            if crate::frontend::apply_animation(n, rt, "PowersTitle", clip, Some((get_time() - began) as f32)) {
+                self.title_anim = None;
+            }
+        } else {
+            n.set_active(&subtitle, self.tower.is_some());
+            if let Some(box_node) = n.find_mut(&subtitle) {
+                box_node.rt.pos.y = SUBTITLE_Y;
+            }
         }
-        n.set_active(&format!("{subtitle}/PageLeftBtn"), self.tower.is_some());
-        n.set_active(&format!("{subtitle}/PageRightBtn"), self.tower.is_some());
+        n.set_active(&format!("{subtitle}/PageLeftBtn"), self.tower.is_some() || self.title_anim.is_some());
+        n.set_active(&format!("{subtitle}/PageRightBtn"), self.tower.is_some() || self.title_anim.is_some());
         n.set_active(&format!("{subtitle}/CollectionSubText"), self.tower.is_some() && self.full_view);
         n.set_active(&format!("{SCENE}/InstaMonkeyTypes"), self.tower.is_none());
         n.set_active(&format!("{SCENE}/InstaCollection"), self.tower.is_some());
@@ -321,10 +362,29 @@ impl Collection {
                         g.children = tiles;
                     }
                 }
+                if self.glint_runtime.is_some() || self.sparkle_runtime.is_some() {
+                    let t = get_time();
+                    if let Some(g) = n.find_mut(TYPES) {
+                        for tile_node in &mut g.children {
+                            if tile_node.find("GoldBorder").is_some_and(|b| b.active) {
+                                if let Some((rt, len)) = &self.glint_runtime {
+                                    crate::frontend::apply_animation(tile_node, rt, "InstaGlintVfxAnimation", "Instasparkleglints", Some(t.rem_euclid(*len) as f32));
+                                }
+                            } else if tile_node.find("BlackBorder").is_some_and(|b| b.active) {
+                                if let Some((rt, len)) = &self.sparkle_runtime {
+                                    crate::frontend::apply_animation(tile_node, rt, "InstaSparkleVfxAnimation", "Instasparkletrail", Some(t.rem_euclid(*len) as f32));
+                                }
+                            }
+                        }
+                    }
+                }
                 if picked.is_some() {
                     self.tower = picked;
                     self.built_icons = None;
                     self.reset_scroll = true;
+                    if self.title_runtime.is_some() {
+                        self.title_anim = Some(("PowersTitleSubIn", get_time()));
+                    }
                 }
             }
             Some(id) => {

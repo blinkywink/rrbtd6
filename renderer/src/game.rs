@@ -4650,6 +4650,9 @@ pub struct Hook {
     pub add: f64,
     /// MoabTakedownModel.increaseMoabBloonWorth.
     pub increase: bool,
+    /// The hooked bloon gets the hook's GiveCashOnPopModel "MoabTakeDownCash" (58.x: cashMultiplier 1,
+    /// flat 0, on the five ZOMG Takedown models only, the ones with more than one hook).
+    pub give_cash: bool,
     /// Made in the towers' phase (a grapple's shot): its first Process is next frame.
     pub fresh: bool,
     /// Its CreateEffectOnContactModel effect (prefab, scale; display only: HookHit).
@@ -23040,7 +23043,7 @@ impl Game {
             let (sa, ca) = crt_sin_cos(DEG2RAD * -tr);
             let (ox, oy) = (ca * ex - sa * ey, ca * ey + sa * ex);
             let from = [pos[0] + ox, pos[1] + -(oy - ez / TAN60)];
-            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, increase: td.increase, fresh: false, fx: td.hit_fx.clone() });
+            self.hooks.push(Hook { owner, target: id, pos: from, z: ez, start: from, back: false, mult: td.mult, add: td.add, increase: td.increase, give_cash: td.hooks > 1, fresh: false, fx: td.hit_fx.clone() });
             let (slot, now) = (self.towers[t].weapons.len(), self.round_clock);
             if self.towers[t].takedown_throws.last() != Some(&(slot, now)) {
                 self.towers[t].takedown_throws.push((slot, now));
@@ -23408,7 +23411,19 @@ impl Game {
             // mk_ab/monkeybuccaneer_040_ab_mk rt 404, Standard: the 0-4-0's hooked MOAB pays 381;
             // the 0-5-0's model has it, x2). RRBTD6_NO_TAKEDOWNWORTH.
             let plain = self.chimps() || (!h.increase && !env_flag!("RRBTD6_NO_TAKEDOWNWORTH"));
-            self.earn(if plain { cash } else { cash * h.mult + h.add });
+            // P-TAKEDOWN58: 58.0 MoabTakedown.Collide (@0x180ff61e0) lost 57.4's BloonWorthMutator; the ZOMG
+            // Takedown's extra is a GiveCashOnPop on the bloon (PreDegrade @0x181327e50: layer cash x
+            // GetIncomeMultiplierForRound x cashMultiplier + flat, paid again; decoded 58.1 data: 5
+            // "MoabTakeDownCash", multiplier 1, flat 0). None in CHIMPS (bucc_050_danger_r102 pays the plain
+            // worth). HYPOTHESIS: attached by the x-5-x hooks (hooks > 1: the five models). RRBTD6_NO_TAKEDOWN58.
+            if env_flag!("RRBTD6_NO_TAKEDOWN58") {
+                self.earn(if plain { cash } else { cash * h.mult + h.add });
+            } else {
+                self.earn(cash);
+                if h.give_cash && !self.chimps() {
+                    self.earn(cash);
+                }
+            }
             if let Some(tw) = self.towers.iter_mut().find(|x| x.id == h.owner) {
                 tw.pops += n;
                 tw.sun_destroyed(self.last_destroyed);
@@ -24811,6 +24826,16 @@ impl Game {
                 let p = self.towers[t].pos;
                 self.towers[t].vagrant_zone = Some(self.vagrant_counts(t, p));
             }
+            // VERIFIED-DECOMP P-VAGRANTZONE (58.1 build; Zoned<__Canon>.Process @0x1829b7710, its base
+            // @0x1828be8d0, IsInZone @0x1829b72e0, BehaviorCreated @0x1829b6cd0, BehaviorDestroyed
+            // @0x1829b6db0; GetRateBloons @0x180fc0700 reads inZone.Count): the zone only changes in its
+            // Process (new bloons sorted in or out, destroyed ones dropped, the rest re-tested at 2D
+            // distance^2 <= range^2). HYPOTHESIS (order): each attack's zones process as that attack
+            // ends, before the line / instant hits its shots made land (instant_pass at the next
+            // attack): recording desperado_004_mks5 rt 2061, the pistol (Q 1.2 -> 0.81135905, n 1)
+            // still counts the Black its 2060 throw destroyed, the shotgun (1.97 -> 1.3586206, n 0)
+            // doesn't. RRBTD6_NO_VAGRANTZONE: one refresh after all the tower's attacks.
+            let zone_pre = has_vagrant && !env_flag!("RRBTD6_NO_VAGRANTZONE");
             let mut wi = 0;
             let mut turned = false;
             // (A brew gone with its last shot takes its mutator off at once: the tower's later
@@ -24867,6 +24892,11 @@ impl Game {
                 // (LineProjectileEmission.Emit / InstantDamageEmission.Process act as their weapon
                 // fires, before the next attack looks for a target: recording desperado_050 rt 73, the
                 // pistol's hit marks the MOAB and the rifle's line pops it before the mark attack aims.)
+                // (P-VAGRANTZONE: the previous attack's zone processes as that attack ends, before
+                // the line / instant hits its shots made land here.)
+                if zone_pre && only_temp.is_none() && ai > 0 {
+                    self.vagrant_zone_process(t, &tier.attacks, &extra, &buff, Some(ai - 1));
+                }
                 if self.in_step && !self.instant_hits.is_empty() {
                     self.instant_pass();
                 }
@@ -28124,7 +28154,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 self.projectiles.truncate(start);
                                 if target_id != 0 {
                                     let owner_id = self.towers[t].id;
-                                    self.hooks.push(Hook { owner: owner_id, target: target_id, pos: from, z: ez, start: from, back: false, mult: g.mult, add: g.add, increase: g.increase, fresh: !env_flag!("RRBTD6_NO_GRAPPLEFRESH"), fx: g.hit_fx.clone() });
+                                    self.hooks.push(Hook { owner: owner_id, target: target_id, pos: from, z: ez, start: from, back: false, mult: g.mult, add: g.add, increase: g.increase, give_cash: false, fresh: !env_flag!("RRBTD6_NO_GRAPPLEFRESH"), fx: g.hit_fx.clone() });
                                 }
                             }
                             // (Once per SpawnDart: Weapon.SpawnDart @0x180c51420 runs the behaviours'
@@ -28826,23 +28856,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // its attack range (2D distance^2 <= range^2) as they are now; a shot counts the list as last
             // kept, bloons destroyed since included (recording desperado_002 rt 1570: a Green 61.57 away
             // at the frame's end isn't counted, a Pink 60.72 away is).
-            {
-                let mut wi = 0;
-                for attack in tier.attacks.iter().chain(extra.iter()) {
-                    let r = buff.attack_range(attack);
-                    for w in &attack.weapons {
-                        // (BloonsInRangeAttackSpeed's zone the same, its range + 1: GetRange @0x180c6b490.)
-                        if w.vagrant.is_some() && w.bir_speed.is_none() {
-                            let p = self.attack_pos(t);
-                            let ids: Vec<u64> = self.bloons.iter().filter(|b| { let q = b.pos; (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) <= r * r }).map(|b| b.id).collect();
-                            if let Some(st) = self.towers[t].weapons.get_mut(wi) {
-                                st.zone_in = Some(ids);
-                                st.zone_r = r;
-                            }
-                        }
-                        wi += 1;
-                    }
-                }
+            if !zone_pre || only_temp.is_some() {
+                self.vagrant_zone_process(t, &tier.attacks, &extra, &buff, None);
+            } else if let Some(last) = (tier.attacks.len() + extra.len()).checked_sub(1) {
+                self.vagrant_zone_process(t, &tier.attacks, &extra, &buff, Some(last));
             }
             if only_temp.is_some() {
                 continue;
@@ -29687,6 +29704,30 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             let tw = &mut self.towers[t];
             tw.temp.retain(|o| !(o.attack.model_name.contains("MarkingAttack") || o.attack.model_name.contains("ExecutionAttack")));
             tw.mtp = None;
+        }
+    }
+
+    /// Zoned<Bloon>.Process for each Vagrant weapon of tower `t` (see P-VAGRANTZONE).
+    fn vagrant_zone_process(&mut self, t: usize, attacks: &[crate::data::Attack], extra: &[crate::data::Attack], buff: &Buff, only: Option<usize>) {
+        let mut wi = 0;
+        for (ai, attack) in attacks.iter().chain(extra.iter()).enumerate() {
+            let r = buff.attack_range(attack);
+            for w in &attack.weapons {
+                if only.is_some_and(|o| o != ai) {
+                    wi += 1;
+                    continue;
+                }
+                // (BloonsInRangeAttackSpeed's zone the same, its range + 1: GetRange @0x180c6b490.)
+                if w.vagrant.is_some() && w.bir_speed.is_none() {
+                    let p = self.attack_pos(t);
+                    let ids: Vec<u64> = self.bloons.iter().filter(|b| { let q = b.pos; (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) <= r * r }).map(|b| b.id).collect();
+                    if let Some(st) = self.towers[t].weapons.get_mut(wi) {
+                        st.zone_in = Some(ids);
+                        st.zone_r = r;
+                    }
+                }
+                wi += 1;
+            }
         }
     }
 

@@ -494,9 +494,11 @@ pub struct Menus {
     upgrades_closing: Option<f64>,
     /// Slider values (music, effects, hero voice) and the slider being dragged.
     pub volumes: [f32; 3],
+    pub match_map: String,
     drag: Option<usize>,
     /// Jukebox state shown on the pause screen (set by the caller each frame).
     pub track_name: String,
+    pub jukebox_controls: bool,
     pub loop_on: bool,
     pub shuffle_on: bool,
 }
@@ -577,7 +579,7 @@ impl Menus {
                 n.rt.pos.y += 370.0 * (1.0 - n.rt.pivot.y);
                 n.rt.size.y -= 370.0;
             }
-            p.set_text(&format!("{PAUSE}/Bg/DifficultyText"), "Monkey Meadow - Medium");
+            p.set_text(&format!("{PAUSE}/Bg/DifficultyText"), "");
             // PauseScreen.Awake: lockAndDropText = GetText("Lock & Drop") ("Drop & Lock" in English).
             if let Some(t) = loc.get("Lock & Drop") {
                 p.set_text(&format!("{PAUSE}/Bg/DragAndDrop/LockAndDrop/TxtOn"), t);
@@ -713,8 +715,10 @@ impl Menus {
             upgrades_closing: None,
             paragon_panel_since: None,
             volumes: [1.0; 3],
+            match_map: String::new(),
             drag: None,
             track_name: String::new(),
+            jukebox_controls: false,
             loop_on: false,
             shuffle_on: false,
         }
@@ -818,7 +822,7 @@ impl Hud {
         let canvas = vec2(screen_width() / s, screen_height() / s);
         let full = R { min: Vec2::ZERO, size: canvas };
         match menu {
-            Menu::Pause => self.draw_pause(full, canvas.y, s, auto_start),
+            Menu::Pause => self.draw_pause(game, full, canvas.y, s, auto_start),
             Menu::Upgrades => self.draw_upgrades(game, full, canvas.y, s),
             Menu::Victory | Menu::Defeat => self.draw_end(menu, game, full, canvas.y, s),
             Menu::Paragon => self.draw_paragon(game, full, canvas.y, s),
@@ -847,12 +851,30 @@ impl Hud {
         let name = self.menus.loc.get(&id).cloned().unwrap_or_else(|| crate::spaced(&id));
         let title = self.menus.loc.get("Paragon Title").cloned().unwrap_or_else(|| "Upgrade to Paragon".into());
         let body = self.menus.loc.get("Paragon Body").cloned().unwrap_or_default().replace("{0}", &name).replace("{1}", &format!("{name}s"));
+        let ok = self.menus.text("OK");
+        let cancel = self.menus.text("Cancel");
+        let pdef = game.tower_tiers[game.towers[t].def].as_ref().and_then(|x| x.paragon.as_ref());
+        let icon = pdef.and_then(|p| {
+            let pname = self.menus.loc.get(&p.name).map(String::as_str).unwrap_or(&p.name);
+            Some(p.icon.clone()).filter(|i| !i.is_empty())
+                .or_else(|| find_icon(&self.icons, &p.name, &id, 0, 5))
+                .or_else(|| find_icon(&self.icons, pname, &id, 0, 5))
+                .or_else(|| find_icon(&self.icons, &format!("{id} Paragon"), &id, 3, 0))
+        });
         let mut slide = self.menus.paragon_slide;
         let mut drag = self.menus.drag;
         let Some(p) = self.menus.paragon.as_mut() else { return out };
         const A: &str = "AnimatedObject";
         p.set_text(&format!("{A}/Banner/Title"), &title);
+        if let Some(icon) = icon.as_deref() {
+            p.set_sprite(&format!("{A}/Banner/BannerIcon/Icon"), Some(icon));
+            if let Some(i) = p.find_mut(&format!("{A}/Banner/BannerIcon/Icon")).and_then(|n| n.img.as_mut()) {
+                i.preserve = true;
+            }
+        }
         p.set_text(&format!("{A}/Description"), &body);
+        p.set_text(&format!("{A}/Confirm/Text"), &ok);
+        p.set_text(&format!("{A}/Cancel/Text"), &cancel);
         let sl = format!("{A}/Panel/InvestmentSlider/SliderCurrent");
         if !is_mouse_button_down(MouseButton::Left) {
             drag = None;
@@ -872,13 +894,15 @@ impl Hud {
             slide = (slide + 0.05).min(1.0);
         }
         let extra = (max * slide as f64).round();
+        let degree = game.paragon_degree_with(t, extra);
         set_slider(p, &sl, if max > 0.0 { slide } else { 0.0 });
         p.set_text(&format!("{sl}/Handle Slide Area/Handle/ValueCurrent"), &crate::hud::money(extra));
         p.set_text(&format!("{A}/Total/ValueTotal"), &crate::hud::money(cost + extra));
+        p.set_text(&format!("{A}/DegreePrediction/ValueTotal"), &degree.to_string());
         if p.clicked(&format!("{A}/Confirm")) {
             out.push(MenuAction::BuyParagon(extra));
         }
-        if p.clicked(&format!("{A}/Cancel")) {
+        if p.clicked(&format!("{A}/Cancel")) || is_key_pressed(KeyCode::Escape) {
             out.push(MenuAction::Close);
         }
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
@@ -937,6 +961,10 @@ impl Hud {
             reset_animated(n, pristine, data, controller);
         }
         crate::frontend::apply_animation(n, data, controller, clip, Some((now - began) as f32));
+        if !won {
+            let spin_len = end_clip_len(data, "DizzySpinAnimation", "spin").max(1e-3) as f64;
+            crate::frontend::apply_animation(n, data, "DizzySpinAnimation", "spin", Some(((now - began).max(0.0) % spin_len) as f32));
+        }
         // VictoryStatsIn turns MonkeyTeamsContainer on and the Victory clips GoldenBloonContainer;
         // neither Monkey Teams nor golden bloons are in this game (DEVIATIONS.md).
         n.set_active(&format!("{VICTORY}/Container/MonkeyTeamsContainer"), false);
@@ -1126,10 +1154,25 @@ impl Hud {
         }
     }
 
-    fn draw_pause(&mut self, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {
+    fn draw_pause(&mut self, game: &Game, full: R, canvas_h: f32, s: f32, auto_start: bool) -> Vec<MenuAction> {
         let mut out = Vec::new();
         let (mut vols, mut drag) = (self.menus.volumes, self.menus.drag);
-        let (track_name, loop_on, shuffle_on) = (self.menus.track_name.clone(), self.menus.loop_on, self.menus.shuffle_on);
+        let (track_name, jukebox_controls, loop_on, shuffle_on) = (self.menus.track_name.clone(), self.menus.jukebox_controls, self.menus.loop_on, self.menus.shuffle_on);
+        let match_label = {
+            let map = if self.menus.match_map.is_empty() {
+                String::new()
+            } else {
+                self.menus.loc.get(&self.menus.match_map).cloned().unwrap_or_else(|| crate::spaced(&self.menus.match_map))
+            };
+            let variant = game.mode_name.rsplit(' ').next().unwrap_or(&game.mode_name);
+            let mode = if variant == game.difficulty {
+                self.menus.text(&game.difficulty)
+            } else {
+                let key = if variant == "CHIMPS" { "Mode Clicks".to_owned() } else { format!("Mode {variant}") };
+                self.menus.loc.get(&key).cloned().unwrap_or_else(|| self.menus.text(variant))
+            };
+            if map.is_empty() { mode } else { format!("{map} - {mode}") }
+        };
         let now = get_time();
         if now - self.menus.pause_drawn > 0.25 {
             self.menus.pause_opened = now;
@@ -1139,6 +1182,9 @@ impl Hud {
         let (opened, radio_since, drag_and_drop) = (self.menus.pause_opened, self.menus.radio_since, self.menus.drag_and_drop);
         let runtime = &self.menus.pause_runtime;
         let Some(p) = self.menus.pause.as_mut() else { return out };
+        // PauseScreenUI's opening animation (PauseAnimation.Open).
+        crate::frontend::apply_animation(p, runtime, "PauseAnimation", "Open", Some((now - opened) as f32));
+        p.set_text(&format!("{PAUSE}/Bg/DifficultyText"), &match_label);
         // Volume sliders: press on a slider (or its handle) and drag; value follows the cursor
         // across the handle slide area, like UnityEngine.UI.Slider.
         let (mx, my) = mouse_position();
@@ -1166,24 +1212,30 @@ impl Hud {
         for (k, sname) in SLIDERS.iter().enumerate() {
             p.set_text(&format!("{PAUSE}/Bg/{sname}/PercentText"), &format!("{}%", (vols[k] * 100.0).round()));
         }
-        // Jukebox (MiniJukeBoxPlayer): track name, previous / next, loop and shuffle toggles.
+        // Jukebox (MiniJukeBoxPlayer): track name, progress bar, previous / next, loop and shuffle toggles.
         let jb = format!("{PAUSE}/Bg/Jukebox");
         p.set_text(&format!("{jb}/TrackName"), &track_name);
-        p.set_active(&format!("{jb}/Controls/LoopTrackButton/LoopTrackOn"), loop_on);
-        p.set_active(&format!("{jb}/Controls/LoopTrackButton/LoopTrackOff"), !loop_on);
-        p.set_active(&format!("{jb}/Controls/ShufflePlaylistBtn/ShuffleOn"), shuffle_on);
-        p.set_active(&format!("{jb}/Controls/ShufflePlaylistBtn/ShuffleOff"), !shuffle_on);
-        if p.clicked(&format!("{jb}/Controls/PreviousTrack")) {
-            out.push(MenuAction::Track(-1));
+        if let Some(img) = p.find_mut(&format!("{jb}/FillBarContainer/FillBar")).and_then(|n| n.img.as_mut()) {
+            img.fill_amount = crate::frontend::jukebox::now_playing_progress().unwrap_or(0.0);
         }
-        if p.clicked(&format!("{jb}/Controls/NextTrack")) {
-            out.push(MenuAction::Track(1));
-        }
-        if p.clicked(&format!("{jb}/Controls/LoopTrackButton")) {
-            out.push(MenuAction::ToggleLoop);
-        }
-        if p.clicked(&format!("{jb}/Controls/ShufflePlaylistBtn")) {
-            out.push(MenuAction::ToggleShuffle);
+        p.set_active(&format!("{jb}/Controls"), jukebox_controls);
+        if jukebox_controls {
+            p.set_active(&format!("{jb}/Controls/LoopTrackButton/LoopTrackOn"), loop_on);
+            p.set_active(&format!("{jb}/Controls/LoopTrackButton/LoopTrackOff"), !loop_on);
+            p.set_active(&format!("{jb}/Controls/ShufflePlaylistBtn/ShuffleOn"), shuffle_on);
+            p.set_active(&format!("{jb}/Controls/ShufflePlaylistBtn/ShuffleOff"), !shuffle_on);
+            if p.clicked(&format!("{jb}/Controls/PreviousTrack")) {
+                out.push(MenuAction::Track(-1));
+            }
+            if p.clicked(&format!("{jb}/Controls/NextTrack")) {
+                out.push(MenuAction::Track(1));
+            }
+            if p.clicked(&format!("{jb}/Controls/LoopTrackButton")) {
+                out.push(MenuAction::ToggleLoop);
+            }
+            if p.clicked(&format!("{jb}/Controls/ShufflePlaylistBtn")) {
+                out.push(MenuAction::ToggleShuffle);
+            }
         }
         // TrackEQ: EQAnimation's default state, EQPlaying (looping; MiniJukeBoxPlayer never
         // changes it), on unscaled time from the screen's opening.
@@ -1598,6 +1650,39 @@ mod tests {
             let node = n.find(path).unwrap_or_else(|| panic!("missing {path}"));
             assert!(node.active, "{path} inactive");
             assert!(node.rt.scale.x.abs() > 0.1 && node.rt.scale.y.abs() > 0.1, "{path} collapsed scale");
+        }
+    }
+
+    #[test]
+    fn pause_open_animation_settles_bg_and_info_panel_at_full_scale() {
+        let root = std::path::Path::new("../local_extracted");
+        if !root.join("ui/prefabs/PauseScreen.json").exists() { return; }
+        let mut p = scene(&root.join("ui/prefabs/PauseScreen.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("ui/runtime/PauseScreenUI.json")).unwrap()
+        ).unwrap();
+        assert!(crate::frontend::apply_animation(&mut p, &data, "PauseAnimation", "Open", Some(0.5)));
+        for path in ["Canvas/PauseMenuPanel/Bg", "Canvas/PauseMenuPanel/InfoPanel"] {
+            let node = p.find(path).unwrap_or_else(|| panic!("missing {path}"));
+            assert!(node.active, "{path} inactive");
+            assert!((node.rt.scale.x - 1.0).abs() < 0.01 && (node.rt.scale.y - 1.0).abs() < 0.01, "{path} scale={:?}", node.rt.scale);
+        }
+    }
+
+    #[test]
+    fn defeat_dizzy_spin_rotates_both_spirals() {
+        let root = std::path::Path::new("../local_extracted");
+        if !root.join("ui/prefabs/DefeatUI.json").exists() { return; }
+        let mut n = scene(&root.join("ui/prefabs/DefeatUI.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("ui/runtime/DefeatUI.json")).unwrap()
+        ).unwrap();
+        let spin_len = end_clip_len(&data, "DizzySpinAnimation", "spin");
+        assert!(spin_len > 1.0);
+        crate::frontend::apply_animation(&mut n, &data, "DizzySpinAnimation", "spin", Some(spin_len * 0.5));
+        for path in ["Canvas/DefeatPanel/Container/Monkey/spiral1", "Canvas/DefeatPanel/Container/Monkey/spiral2"] {
+            let rot = n.find(path).unwrap_or_else(|| panic!("missing {path}")).rt.rot;
+            assert!(rot > 90.0 && rot < 270.0, "{path} rot={rot}");
         }
     }
 }

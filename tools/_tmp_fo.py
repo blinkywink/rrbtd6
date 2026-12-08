@@ -1,11 +1,19 @@
-"""Print the field offsets (decimal; hex in brackets) of every type whose name ends with an argument.
-
-    python tools/_tmp_fo.py Behaviors.Lightning ProjectileBehavior
-"""
-import json
-import sys
-
-d = json.load(open('research/dumps/field_offsets.json'))
-for k, v in d.items():
-    if any(k.endswith(a) for a in sys.argv[1:]):
-        print(k, ', '.join(f'{n}={o}[{o:#x}]' for n, o in v))
+import json, re
+res = []
+with open('local_extracted/decoded/named/objects.jsonl', encoding='utf-8') as f:
+    for line in f:
+        if '"isImmuneToSlow": true' not in line:
+            continue
+        o = json.loads(line)
+        # find the object holding it
+        def walk(x, path):
+            if isinstance(x, dict):
+                if x.get('isImmuneToSlow') is True:
+                    res.append((x.get('name') or x.get('_name') or x.get('baseId') or x.get('id'), x.get('isMoab'), x.get('isBoss')))
+                for k, v in x.items():
+                    walk(v, path)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v, path)
+        walk(o, '')
+print(len(res), res[:20])

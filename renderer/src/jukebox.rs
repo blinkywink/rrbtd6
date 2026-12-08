@@ -109,6 +109,7 @@ thread_local! {
     static NOW_PLAYING:RefCell<Option<(String,f32)>>=const{RefCell::new(None)};
 }
 pub(crate) fn publish(track:Option<(&str,f32)>){NOW_PLAYING.with(|n|*n.borrow_mut()=track.map(|(id,t)|(id.to_owned(),t)));}
+pub(crate) fn now_playing_progress()->Option<f32>{NOW_PLAYING.with(|n|n.borrow().as_ref().map(|(_,t)|*t))}
 const BASE:&str="Canvas/JukeboxScreen";
 const EQ:&str="Canvas/JukeboxScreen/TrackPlayer/InnerPanel/Equaliser";
 const FOLDER_BTN:&str="AvailableTracks/OpenFolderBtn";
