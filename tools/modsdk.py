@@ -5,6 +5,7 @@ The author script receives Mod in its globals and must leave an instance named m
 Python author scripts run only on explicit build. Optional embedded Rhai event scripts run in the client.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -113,12 +114,12 @@ class Tower:
 
 class Mod:
     author_directory = Path(".")
-    def __init__(self, identifier, name, version="1.0.0", description=""):
+    def __init__(self, identifier, name, version="1.0.0", description="", api_version=1):
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
             raise ValueError("Use a lowercase mod ID, starting with a letter or digit")
         self.id = identifier
         self.directory = self.author_directory
-        self.manifest = dict(api_version=1, id=identifier, name=name, version=version,
+        self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
                              description=description, content=[])
 
     def model(self, asset):
@@ -175,6 +176,18 @@ class Mod:
         self.manifest["content"].append(dict(op="script",id=name,source=source,tick_interval=tick_interval))
         return self
 
+    def wasm_script(self, name, *, file, tick_interval=60):
+        """Add a module built for wasm32 (tools/modsdk-rs). It is copied into this mod's
+        assets/scripts/, which co-op sends to other players with the rest of assets/."""
+        data=(self.directory/file).read_bytes()
+        if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
+        if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,59}",name):raise ValueError("A script name is letters, digits, - and _")
+        module=f"assets/scripts/{name}.wasm"
+        (self.directory/module).parent.mkdir(parents=True,exist_ok=True);(self.directory/module).write_bytes(data)
+        self.manifest["content"].append(dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval))
+        return self
+
     def tower(self, name, base="DartMonkey", **patch):
         identifier = f"{self.id}-{name}"
         self.manifest["content"].append(dict(op="tower", id=identifier, base=base, patch=patch))
@@ -212,6 +225,12 @@ class Mod:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
+        # Modules travel with the manifest.
+        for edit in self.manifest["content"]:
+            module = edit.get("module")
+            if module and (path.parent / module).resolve() != (self.directory / module).resolve():
+                (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
+                (path.parent / module).write_bytes((self.directory / module).read_bytes())
         return path
 
 

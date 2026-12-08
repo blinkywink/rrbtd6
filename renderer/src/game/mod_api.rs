@@ -75,7 +75,8 @@ impl Game {
             let saved = self.distribute;
             self.distribute = (true, false);
             let dt0 = self.damage_tally;
-            let pops = self.damage(i, amount, &mut Vec::new());
+            let hit = |g: &mut Game| match tower { Some(t) => g.mod_tower_hit(t, t, crate::mod_events::MOD), None => crate::mod_events::Hit::of(0, crate::mod_events::MOD) };
+            let pops = self.damage_from(hit, i, amount, &mut Vec::new());
             let dmg = self.damage_tally.saturating_sub(dt0);
             self.distribute = saved;
             if let Some(tid) = tower {
@@ -166,6 +167,7 @@ impl Game {
                     added: now,
                     layers: u32::MAX,
                     owner: 0,
+                    src: 0,
                     distribute: (true, false),
                     keep: false,
                     overlay: Default::default(),
@@ -214,6 +216,161 @@ impl Game {
 
     pub(crate) fn mod_spawn_fx(&mut self, pos: [f32; 2], fx: &str, scale: f32) {
         self.place_fx.push((pos, fx.to_owned(), scale));
+    }
+
+    /// The bloon with this id (`bloon_idx`), dead or not.
+    pub(crate) fn mod_bloon_index(&self, id: u64) -> Option<usize> {
+        bloon_idx(&self.bloons, &self.bidx, id)
+    }
+
+    /// Stores a mod's slot written during a hook (`mod_refs::Api`), right after it.
+    pub(crate) fn mod_store_slot(&mut self, r: i64, slot: crate::mod_refs::Slot) {
+        use crate::mod_refs as m;
+        let Some((kind, id)) = m::split(r) else { return };
+        let slots = match kind {
+            m::BLOON => self.mod_bloon_index(id).map(|i| &mut self.bloons[i].mod_data),
+            m::TOWER => self.towers.iter_mut().find(|t| t.id == id).map(|t| &mut t.mod_data),
+            _ => self.projectiles.iter_mut().find(|p| p.uid == id).map(|p| &mut p.mod_data),
+        };
+        if let Some(slots) = slots {
+            m::store(slots, slot);
+        }
+    }
+
+    /// api 2's queued `set` and `damage`, in call order: each checks its entity again.
+    pub(crate) fn mod_apply_writes(&mut self) {
+        use crate::mod_entities::{Fields, Kind, Patch};
+        use crate::mod_refs as m;
+        for w in std::mem::take(&mut self.mod_runtime.writes) {
+            match w {
+                m::Write::Damage { id, amount, tag, credit, layer } => {
+                    if self.mod_bloon_index(id).is_none_or(|i| self.bloons[i].hp <= 0) {
+                        continue;
+                    }
+                    self.mod_damage_tag = (!tag.is_empty()).then_some(tag);
+                    self.mod_damage_bloon_by(id, (layer != 0).then_some(layer), amount, (credit != 0).then_some(credit));
+                    self.mod_damage_tag = None;
+                }
+                m::Write::Shield { amount, cap } => self.mod_events.add_shield(amount, cap),
+                m::Write::Set { r, field, value, layer } => {
+                    let Some((kind, id)) = m::split(r) else { continue };
+                    let mut f = Fields::default();
+                    let v = value as f32;
+                    match kind {
+                        m::BLOON => {
+                            let Some(i) = self.mod_bloon_index(id).filter(|&i| self.bloons[i].hp > 0 && (layer == 0 || self.bloons[i].layer == layer)) else { continue };
+                            let pos = self.bloons[i].pos;
+                            match field {
+                                12 => f.hp = Some(value as i32),
+                                13 => f.position = Some([v, pos[1]]),
+                                14 => f.position = Some([pos[0], v]),
+                                15 => f.distance = Some(v),
+                                16 => f.path = Some(value as u8),
+                                101 => f.hold = Some(value != 0.0),
+                                102 => {
+                                    self.mod_remove_camo(i);
+                                    continue;
+                                }
+                                _ => continue,
+                            }
+                            self.mod_patch_bloon(id, Some(self.bloons[i].layer), &f);
+                        }
+                        m::TOWER => {
+                            let Some(t) = self.towers.iter().find(|t| t.id == id) else { continue };
+                            let point = t.point.unwrap_or(t.pos);
+                            match field {
+                                123 => f.target = Some(m::target_label(value).to_owned()),
+                                124 => f.point = Some([v, point[1]]),
+                                125 => f.point = Some([point[0], v]),
+                                _ => continue,
+                            }
+                            Patch { kind: Kind::Towers, id, layer: None, fields: f }.apply(self);
+                        }
+                        _ => {
+                            let Some(p) = self.projectiles.iter().find(|p| p.uid == id) else { continue };
+                            let vel = p.vel;
+                            match field {
+                                144 => f.velocity = Some([v, vel[1]]),
+                                145 => f.velocity = Some([vel[0], v]),
+                                146 => f.damage = Some(v),
+                                147 => f.pierce = Some(v),
+                                148 => f.remaining = Some(v),
+                                _ => continue,
+                            }
+                            Patch { kind: Kind::Projectiles, id, layer: None, fields: f }.apply(self);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Camo removed (`set(bloon, "bloon.camo", 0)`), as RemoveBloonModifiers.Collide strips it:
+    /// `decamo`, which children inherit, and the model without "Camo" (not a Reanimated one's),
+    /// health scaled to the new model's.
+    fn mod_remove_camo(&mut self, i: usize) {
+        self.bloons[i].decamo = true;
+        let old = self.bloons[i].kind;
+        if self.defs[old].tags.iter().any(|t| t == "Reanimated") {
+            return;
+        }
+        let name = self.names[old].replace("Camo", "");
+        if let Some(&k) = self.by_name.get(&name) {
+            let (o, n) = (self.defs[old].max_health, self.defs[k].max_health);
+            if o != n && o != 0 {
+                self.bloons[i].hp = ((self.bloons[i].hp as f32 / o as f32) * n as f32) as i32;
+            }
+            self.bloons[i].kind = k;
+        }
+    }
+
+    /// api 2's timers due by this step, one `on_timer` each to its mod: by due step, then entity
+    /// (bloons, towers, projectiles; by id), then mod, then timer name. A fired timer is gone; one
+    /// set while they fire is due a step later at the soonest.
+    pub(crate) fn mod_fire_timers(&mut self) {
+        use crate::mod_refs as m;
+        let now = self.sim_elapsed;
+        if self.mod_runtime.timer_due > now {
+            return;
+        }
+        let mut due: Vec<(u64, u8, u64, String, String)> = Vec::new();
+        let mut next = u64::MAX;
+        let mut take = |slots: &mut m::ModSlots, kind: u8, id: u64| {
+            let Some(list) = slots.as_deref() else { return };
+            if !list.iter().any(|s| s.timers.iter().any(|t| t.1 <= now)) {
+                next = list.iter().flat_map(|s| s.timers.iter().map(|t| t.1)).fold(next, u64::min);
+                return;
+            }
+            let mut list = list.clone();
+            for s in &mut list {
+                s.timers.retain(|(name, at)| {
+                    if *at <= now {
+                        due.push((*at, kind, id, s.owner.clone(), name.clone()));
+                    } else {
+                        next = next.min(*at);
+                    }
+                    *at > now
+                });
+            }
+            list.retain(|s| !s.data.is_empty() || !s.timers.is_empty());
+            *slots = (!list.is_empty()).then(|| std::sync::Arc::new(list));
+        };
+        for b in self.bloons.iter_mut().filter(|b| b.hp > 0) {
+            take(&mut b.mod_data, m::BLOON, b.id);
+        }
+        for t in &mut self.towers {
+            take(&mut t.mod_data, m::TOWER, t.id);
+        }
+        for p in &mut self.projectiles {
+            take(&mut p.mod_data, m::PROJECTILE, p.uid);
+        }
+        self.mod_runtime.timer_due = next;
+        due.sort();
+        for (_, kind, id, owner, name) in due {
+            let kind_name = match kind { m::BLOON => "bloon", m::TOWER => "tower", _ => "projectile" };
+            let payload = serde_json::json!({"ref": m::make(kind, id), "kind": kind_name, "id": id, "name": name});
+            self.mod_event_payload("on_timer", Some(&owner), payload);
+        }
     }
 
     pub(crate) fn mod_prune_tags(&mut self) {

@@ -1,0 +1,611 @@
+//! WebAssembly mod scripts (`tools/modsdk-rs` is the guest side). Same hooks as the Rhai scripts:
+//! each exported `fn()` is a hook of that name. Nothing is copied in: the guest asks for the numbers
+//! it wants. `wasmi` interprets (no runtime code generation, so it also works on iOS); fuel limits
+//! are counted, not timed, so co-op players stop a script at the same instruction. Floats are
+//! deterministic too: wasmi's `deterministic` feature (the Wasm 3.0 deterministic profile) makes
+//! every NaN an operation produces canonical, and NaNs the host hands in are canonical as well.
+use serde_json::Value;
+use wasmi::{Caller, Config, Engine, ExternType, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
+use crate::mod_runtime::Decision;
+
+pub const MAX_BYTES: usize = 1 << 20;
+const MEMORY_BYTES: usize = 4 << 20;
+const COMMAND_BYTES: usize = 256 << 10;
+pub const CALL_FUEL: u64 = 1_000_000;
+
+/// What a running hook can read. `field` numbers are the ABI: `tools/modsdk-rs/src/lib.rs`.
+pub trait View {
+    fn num(&self, field: u32) -> f64;
+    fn is_name(&self, name: &str) -> bool;
+    fn has_tag(&self, tag: &str) -> bool;
+    /// The value at a dotted path of the Rhai `ctx` ("" is all of it, "event.bloon.hp" one field).
+    fn get(&self, path: &str) -> Value;
+    /// A Rhai script's read helper (`query_bloons_near`, `track_info`...).
+    fn call(&self, name: &str, args: &[Value]) -> Value;
+    /// api_version 2's entity calls, for a script of that version.
+    fn api(&self) -> Option<crate::mod_refs::Api<'_>> { None }
+}
+
+struct Host {
+    view: Option<*const (dyn View + 'static)>,
+    limits: StoreLimits,
+    decision: Decision,
+    commands: Vec<u8>,
+    count: usize,
+    api: u32,
+}
+
+/// The binary form of a script value: a tag byte (0 unit, 1 false, 2 true, 3 i64, 4 f64,
+/// 5 string, 6 array, 7 map), numbers little-endian, u32 lengths / counts, map keys as strings
+/// without a tag, in sorted order.
+pub fn encode(v: &Value, out: &mut Vec<u8>) {
+    let text = |s: &str, out: &mut Vec<u8>| { out.extend((s.len() as u32).to_le_bytes()); out.extend(s.as_bytes()); };
+    match v {
+        Value::Null => out.push(0),
+        Value::Bool(b) => out.push(1 + *b as u8),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => { out.push(3); out.extend(i.to_le_bytes()); }
+            None => { out.push(4); out.extend(n.as_f64().unwrap_or(0.0).to_le_bytes()); }
+        },
+        Value::String(s) => { out.push(5); text(s, out); }
+        Value::Array(a) => { out.push(6); out.extend((a.len() as u32).to_le_bytes()); a.iter().for_each(|v| encode(v, out)); }
+        Value::Object(m) => {
+            out.push(7);
+            out.extend((m.len() as u32).to_le_bytes());
+            let mut keys: Vec<_> = m.keys().collect();
+            keys.sort();
+            for k in keys { text(k, out); encode(&m[k], out); }
+        }
+    }
+}
+pub fn decode(bytes: &mut &[u8], depth: u8) -> Option<Value> {
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> { let (a, rest) = b.split_at_checked(n)?; *b = rest; Some(a) }
+    fn len(b: &mut &[u8]) -> Option<usize> { Some(u32::from_le_bytes(take(b, 4)?.try_into().ok()?) as usize) }
+    fn text(b: &mut &[u8]) -> Option<String> { let n = len(b)?; String::from_utf8(take(b, n)?.to_vec()).ok() }
+    if depth > 32 { return None; }
+    Some(match take(bytes, 1)?[0] {
+        0 => Value::Null,
+        t @ (1 | 2) => Value::Bool(t == 2),
+        3 => i64::from_le_bytes(take(bytes, 8)?.try_into().ok()?).into(),
+        // Rhai's serde turns a non-finite float into null too.
+        4 => serde_json::Number::from_f64(f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?)).map_or(Value::Null, Value::Number),
+        5 => Value::String(text(bytes)?),
+        6 => { let n = len(bytes)?; let mut a = Vec::new(); for _ in 0..n { a.push(decode(bytes, depth + 1)?); } Value::Array(a) }
+        7 => { let n = len(bytes)?; let mut m = serde_json::Map::new(); for _ in 0..n { let k = text(bytes)?; m.insert(k, decode(bytes, depth + 1)?); } Value::Object(m) }
+        _ => return None,
+    })
+}
+/// Writes `v` for the guest if it fits and returns the size needed. Host work costs the guest
+/// fuel by the size of what it asked for, so queries stay inside the budget (and deterministic).
+fn give(c: &mut Caller<'_, Host>, v: &Value, ptr: u32, cap: u32) -> Result<u32, wasmi::Error> {
+    let mut out = Vec::new();
+    encode(v, &mut out);
+    let left = c.get_fuel()?.checked_sub(out.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+    c.set_fuel(left)?;
+    if out.len() <= cap as usize {
+        let m = c.get_export("memory").and_then(|m| m.into_memory()).ok_or_else(|| wasmi::Error::new("no memory"))?;
+        m.write(c, ptr as usize, &out).map_err(|_| wasmi::Error::new("bad pointer"))?;
+    }
+    Ok(out.len() as u32)
+}
+
+pub struct Output {
+    pub decision: Decision,
+    /// `command` calls as a JSON array, empty when there were none.
+    pub commands: Vec<u8>,
+}
+
+pub struct Script {
+    store: Store<Host>, hooks: Vec<(String, TypedFunc<(), ()>)>, instance: wasmi::Instance, state_names: Vec<String>,
+    /// The checksum's view of the memory, kept between checksums (`hash_state`).
+    memory_hash: std::sync::Mutex<MemoryHash>,
+}
+// The only non-Send part is `Host::view`, which is Some only inside `call` (&mut self).
+unsafe impl Send for Script {}
+unsafe impl Sync for Script {}
+
+/// The co-op checksum runs once per co-op frame (6 steps; back to back while a rejoin catches
+/// up), and a Rust guest has about 1 MiB of memory. Hashing all of it each time cost about 0.3 ms
+/// per script. Instead each 4 KiB chunk keeps its own hash and a copy of its bytes: a checksum
+/// compares the memory with the copy (memcmp) and rehashes only the chunks that changed, and
+/// skips even that when no hook has run since the last one. The result is a hash of the chunk
+/// hashes, so it changes whenever any byte does, as a hash of the whole memory would.
+#[derive(Default)]
+struct MemoryHash { dirty: bool, copy: Vec<u8>, chunks: Vec<[u8; 32]>, digest: [u8; 32] }
+const CHUNK: usize = 4096;
+impl MemoryHash {
+    fn update(&mut self, data: &[u8]) -> [u8; 32] {
+        if !self.dirty && self.copy.len() == data.len() { return self.digest; }
+        // (Memory only grows; a fresh copy starts from zeros, which a chunk then differs from.)
+        if self.copy.len() != data.len() {
+            self.copy.resize(data.len(), 0);
+            let n = data.len().div_ceil(CHUNK);
+            let zero = *blake3::hash(&[0; CHUNK]).as_bytes();
+            self.chunks.resize(n, zero);
+        }
+        for (i, (now, was)) in data.chunks(CHUNK).zip(self.copy.chunks_mut(CHUNK)).enumerate() {
+            if now != was {
+                was.copy_from_slice(now);
+                self.chunks[i] = *blake3::hash(now).as_bytes();
+            }
+        }
+        let mut h = blake3::Hasher::new();
+        h.update(&(data.len() as u64).to_le_bytes());
+        for c in &self.chunks { h.update(c); }
+        self.digest = *h.finalize().as_bytes();
+        self.dirty = false;
+        self.digest
+    }
+}
+
+/// What the checksum cannot see is refused at load, so it never holds state: tables (which hold
+/// function references with no bits to hash) can only change through `table.set / grow / fill /
+/// copy / init` and `elem.drop`, so a module using them is refused, and its tables stay as the
+/// module (checked by its SHA-256) made them; likewise a mutable global holding a reference. At
+/// most 4096 globals, all hashed. (Rust guests use none of these.)
+pub fn check(wasm: &[u8]) -> Result<(), String> {
+    use wasmparser::{Operator, Parser, Payload, ValType};
+    let e = |e: wasmparser::BinaryReaderError| e.to_string();
+    for payload in Parser::new(0).parse_all(wasm) {
+        match payload.map_err(e)? {
+            Payload::GlobalSection(globals) => {
+                if globals.count() > 4096 { return Err("More than 4096 globals".into()); }
+                for g in globals {
+                    let ty = g.map_err(e)?.ty;
+                    if ty.mutable && matches!(ty.content_type, ValType::Ref(_)) { return Err("A mutable reference global".into()); }
+                }
+            }
+            Payload::CodeSectionEntry(body) => {
+                let mut ops = body.get_operators_reader().map_err(e)?;
+                while !ops.eof() {
+                    if let Operator::TableSet { .. } | Operator::TableGrow { .. } | Operator::TableFill { .. } | Operator::TableCopy { .. }
+                        | Operator::TableInit { .. } | Operator::ElemDrop { .. } = ops.read().map_err(e)? {
+                        return Err("Wasm scripts cannot change tables".into());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+const STATE: &str = "_rtd6.";
+/// The module with its memory and every global also exported (as `_rtd6.*`), so `hash_state` can
+/// read what the guest keeps. None if there is nothing to add or the bytes don't parse.
+fn expose(wasm: &[u8]) -> Option<Vec<u8>> {
+    fn leb(b: &mut &[u8]) -> Option<u32> {
+        let mut v = 0u64;
+        for shift in (0..35).step_by(7) {
+            let (&x, rest) = b.split_first()?;
+            *b = rest;
+            v |= ((x & 0x7f) as u64) << shift;
+            if x < 0x80 { return u32::try_from(v).ok(); }
+        }
+        None
+    }
+    fn put(mut v: u32, out: &mut Vec<u8>) {
+        while v >= 0x80 { out.push(v as u8 | 0x80); v >>= 7; }
+        out.push(v as u8);
+    }
+    let (mut rest, mut memories, mut globals) = (wasm.get(8..)?, 0, 0);
+    while let Some((&id, mut tail)) = rest.split_first() {
+        let start = wasm.len() - rest.len();
+        let len = leb(&mut tail)? as usize;
+        let (mut body, next) = tail.split_at_checked(len)?;
+        match id {
+            5 => memories = leb(&mut body)?.min(1),
+            // (`check` refuses more than 4096.)
+            6 => globals = leb(&mut body)?.min(4096),
+            7 => {
+                let count = leb(&mut body)?;
+                let mut section = Vec::new();
+                put(count.checked_add(memories + globals)?, &mut section);
+                section.extend(body);
+                // Export kinds: 2 memory, 3 global.
+                for (kind, i) in (0..memories).map(|i| (2u8, i)).chain((0..globals).map(|i| (3, i))) {
+                    let name = format!("{STATE}{kind}.{i}");
+                    put(name.len() as u32, &mut section);
+                    section.extend(name.as_bytes());
+                    section.push(kind);
+                    put(i, &mut section);
+                }
+                let mut out = wasm[..start].to_vec();
+                out.push(7);
+                put(section.len() as u32, &mut out);
+                out.extend(section);
+                out.extend(next);
+                return Some(out);
+            }
+            _ => {}
+        }
+        rest = next;
+    }
+    None
+}
+
+/// A NaN from the host as the canonical one: the platforms' NaNs differ in sign and payload.
+fn canonical(v: f64) -> f64 { if v.is_nan() { f64::NAN } else { v } }
+
+/// Runs an entity call (api 2), then charges the guest for the host work it did.
+fn entity<R>(c: &mut Caller<'_, Host>, gone: R, f: impl FnOnce(&crate::mod_refs::Api) -> R) -> Result<R, wasmi::Error> {
+    let (out, fuel) = match view(c).and_then(|v| v.api()) {
+        Some(api) => { let out = f(&api); (out, api.take_fuel()) }
+        None => (gone, 0),
+    };
+    let left = c.get_fuel()?.checked_sub(fuel).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+    c.set_fuel(left)?;
+    Ok(out)
+}
+fn write_out(c: &mut Caller<'_, Host>, ptr: u32, bytes: &[u8]) -> Result<(), wasmi::Error> {
+    let m = c.get_export("memory").and_then(|m| m.into_memory()).ok_or_else(|| wasmi::Error::new("no memory"))?;
+    m.write(c, ptr as usize, bytes).map_err(|_| wasmi::Error::new("bad pointer"))
+}
+
+fn view<'a>(c: &'a Caller<'_, Host>) -> Option<&'a dyn View> {
+    // Set by `call` from a reference that outlives the guest call.
+    c.data().view.map(|p| unsafe { &*p })
+}
+fn bytes(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<Vec<u8>> {
+    if len as usize > COMMAND_BYTES { return None; }
+    let memory = c.get_export("memory")?.into_memory()?;
+    memory.data(c).get(ptr as usize..(ptr as usize).checked_add(len as usize)?).map(<[u8]>::to_vec)
+}
+fn text(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<String> {
+    String::from_utf8(bytes(c, ptr, len)?).ok()
+}
+
+impl Script {
+    pub fn new(wasm: &[u8], api: u32) -> Result<Self, String> {
+        if wasm.len() > MAX_BYTES { return Err("Wasm script is too large".into()); }
+        check(wasm)?;
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        // All at load: lazy translation would charge its fuel to whichever call came first.
+        config.compilation_mode(wasmi::CompilationMode::Eager);
+        let engine = Engine::new(&config);
+        let exposed = expose(wasm);
+        let module = Module::new(&engine, exposed.as_deref().unwrap_or(wasm)).map_err(|e| e.to_string())?;
+        let limits = StoreLimitsBuilder::new().memory_size(MEMORY_BYTES).table_elements(4096)
+            .instances(1).memories(1).tables(1).build();
+        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default(), commands: Vec::new(), count: 0, api });
+        store.limiter(|h| &mut h.limits);
+        store.set_fuel(CALL_FUEL).map_err(|e| e.to_string())?;
+        let mut linker = <Linker<Host>>::new(&engine);
+        let e = |e: wasmi::errors::LinkerError| e.to_string();
+        linker.func_wrap("rtd6", "num", |c: Caller<'_, Host>, field: u32| canonical(view(&c).map_or(0.0, |v| v.num(field)))).map_err(e)?;
+        if api >= 2 {
+            // The `num` id of a field name; `u32::MAX` (which reads 0) for an unknown one.
+            linker.func_wrap("rtd6", "field", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
+                text(&c, p, n).and_then(|name| crate::mod_runtime::field_id(&name)).unwrap_or(u32::MAX)
+            }).map_err(e)?;
+            // Entities (`mod_refs`): a reference is an i64; statuses 0 ok, 1 gone, 2 invalid.
+            // A field of a gone entity (or another kind's) reads NaN.
+            linker.func_wrap("rtd6", "entity_get", |mut c: Caller<'_, Host>, r: i64, field: u32| -> Result<f64, wasmi::Error> {
+                Ok(canonical(entity(&mut c, None, |a| a.get(r, field))?.unwrap_or(f64::NAN)))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "entity_set", |mut c: Caller<'_, Host>, r: i64, field: u32, value: f64, layer: i64| -> Result<u32, wasmi::Error> {
+                entity(&mut c, crate::mod_refs::GONE, |a| if layer < 0 { crate::mod_refs::INVALID } else { a.set(r, field, value, layer as u64) })
+            }).map_err(e)?;
+            // The size of this mod's data on `r` (written if it fits), or -1 if `r` is gone.
+            linker.func_wrap("rtd6", "data", |mut c: Caller<'_, Host>, r: i64, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let Some(data) = entity(&mut c, None, |a| a.data(r))? else { return Ok(-1) };
+                if data.len() <= cap as usize { write_out(&mut c, out, &data)?; }
+                Ok(data.len() as i32)
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "set_data", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                if n as usize > crate::mod_refs::DATA_BYTES { return Ok(crate::mod_refs::INVALID); }
+                let Some(data) = bytes(&c, p, n) else { return Err(wasmi::Error::new("bad pointer")) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.set_data(r, &data))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "timer", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, ticks: i64| -> Result<u32, wasmi::Error> {
+                let Some(name) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.timer(r, &name, ticks))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "damage", |mut c: Caller<'_, Host>, r: i64, amount: i64, p: u32, n: u32, credit: i64, layer: i64| -> Result<u32, wasmi::Error> {
+                let Some(tag) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| if layer < 0 { crate::mod_refs::INVALID } else { a.damage(r, amount, &tag, credit, layer as u64) })
+            }).map_err(e)?;
+            // Adds to the mod shield up to `cap` (queued); `num(9)` reads it.
+            linker.func_wrap("rtd6", "shield", |mut c: Caller<'_, Host>, amount: f64, cap: f64| -> Result<u32, wasmi::Error> {
+                entity(&mut c, crate::mod_refs::INVALID, |a| a.shield(amount, cap))
+            }).map_err(e)?;
+            // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
+            // returns how many matched, or -1 for a malformed spec.
+            linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let spec = bytes(&c, p, n).and_then(|b| decode(&mut b.as_slice(), 0)).unwrap_or(Value::Null);
+                let Some(refs) = entity(&mut c, None, |a| a.query(&spec))? else { return Ok(-1) };
+                let fit: Vec<u8> = refs.iter().take(cap as usize).flat_map(|r| r.to_le_bytes()).collect();
+                write_out(&mut c, out, &fit)?;
+                Ok(refs.len() as i32)
+            }).map_err(e)?;
+        }
+        linker.func_wrap("rtd6", "is_name", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
+            text(&c, p, n).zip(view(&c)).is_some_and(|(s, v)| v.is_name(&s)) as u32
+        }).map_err(e)?;
+        linker.func_wrap("rtd6", "has_tag", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
+            text(&c, p, n).zip(view(&c)).is_some_and(|(s, v)| v.has_tag(&s)) as u32
+        }).map_err(e)?;
+        // Both return the size needed and write only if it fits.
+        linker.func_wrap("rtd6", "get", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<u32, wasmi::Error> {
+            let v = text(&c, p, n).zip(view(&c)).map_or(Value::Null, |(path, v)| v.get(&path));
+            give(&mut c, &v, out, cap)
+        }).map_err(e)?;
+        linker.func_wrap("rtd6", "call", |mut c: Caller<'_, Host>, p: u32, n: u32, a: u32, an: u32, out: u32, cap: u32| -> Result<u32, wasmi::Error> {
+            let args = bytes(&c, a, an).and_then(|b| decode(&mut b.as_slice(), 0));
+            let v = match (text(&c, p, n), args, view(&c)) {
+                (Some(name), Some(Value::Array(args)), Some(v)) => v.call(&name, &args),
+                _ => Value::Null,
+            };
+            give(&mut c, &v, out, cap)
+        }).map_err(e)?;
+        linker.func_wrap("rtd6", "decide", |mut c: Caller<'_, Host>, field: u32, value: f64| {
+            let api = c.data().api;
+            let d = &mut c.data_mut().decision;
+            match field {
+                0 => d.cancel = value != 0.0,
+                1 => d.unsubscribe = value != 0.0,
+                2 => d.damage = Some(value),
+                // Out-of-range counts become 0, which `Decision::validate` refuses.
+                3 => d.count = Some(if value.fract() == 0.0 && (1.0..=256.0).contains(&value) { value as u32 } else { 0 }),
+                4 => d.speed = Some(value as f32),
+                5 => d.pierce = Some(value as f32),
+                6 => d.direction = Some(value as f32),
+                // api 2: `before_leak`'s lives.
+                7 if api >= 2 => d.lives = Some(value),
+                _ => d.damage = Some(f64::NAN),
+            }
+        }).map_err(e)?;
+        // One command as JSON, the same shape a Rhai callback returns.
+        linker.func_wrap("rtd6", "command", |mut c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
+            let Some(command) = bytes(&c, p, n) else { return 0 };
+            let h = c.data_mut();
+            if h.count >= 512 || h.commands.len() + command.len() > COMMAND_BYTES { h.count = usize::MAX; return 0; }
+            if h.count > 0 { h.commands.push(b','); }
+            h.commands.extend(command);
+            h.count += 1;
+            1
+        }).map_err(e)?;
+        let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
+        let mut hooks = Vec::new();
+        for export in module.exports() {
+            if let ExternType::Func(f) = export.ty() {
+                if f.params().is_empty() && f.results().is_empty() && !export.name().starts_with('_') {
+                    let call = instance.get_typed_func::<(), ()>(&store, export.name()).map_err(|e| e.to_string())?;
+                    hooks.push((export.name().to_owned(), call));
+                }
+            }
+        }
+        let state_names = module.exports().map(|e| e.name().to_owned()).filter(|n| n.starts_with(STATE)).collect();
+        Ok(Self { store, hooks, instance, state_names, memory_hash: Default::default() })
+    }
+    /// The guest's state between calls: its memory and globals (tables: see `check`).
+    pub fn hash_state(&self, h: &mut blake3::Hasher) {
+        for name in &self.state_names {
+            match self.instance.get_export(&self.store, name) {
+                Some(wasmi::Extern::Memory(m)) => {
+                    let mut cache = self.memory_hash.lock().unwrap_or_else(|p| p.into_inner());
+                    h.update(&cache.update(m.data(&self.store)));
+                }
+                Some(wasmi::Extern::Global(g)) => {
+                    let bits = match g.get(&self.store) {
+                        wasmi::Val::I32(v) => v as u32 as u64,
+                        wasmi::Val::I64(v) => v as u64,
+                        wasmi::Val::F32(v) => v.to_bits() as u64,
+                        wasmi::Val::F64(v) => v.to_bits(),
+                        // References have no bits to compare.
+                        _ => 0,
+                    };
+                    h.update(&bits.to_le_bytes());
+                }
+                _ => {}
+            }
+        }
+    }
+    pub fn hooks(&self) -> impl Iterator<Item = &str> { self.hooks.iter().map(|h| h.0.as_str()) }
+    /// Runs one hook with at most `fuel`. Returns what it said and the fuel it used.
+    pub fn call(&mut self, name: &str, view: &dyn View, fuel: u64) -> (Result<Output, String>, u64) {
+        let Some(hook) = self.hooks.iter().find(|h| h.0 == name).map(|h| h.1.clone()) else { return (Err(format!("No hook {name}")), 0) };
+        if let Err(e) = self.store.set_fuel(fuel) { return (Err(e.to_string()), 0); }
+        self.memory_hash.get_mut().unwrap_or_else(|p| p.into_inner()).dirty = true;
+        // Erases the borrow's lifetime; cleared again before returning.
+        let view: *const (dyn View + '_) = view;
+        let view: *const (dyn View + 'static) = unsafe { std::mem::transmute(view) };
+        let h = self.store.data_mut();
+        (h.view, h.decision, h.count) = (Some(view), Decision::default(), 0);
+        h.commands.clear();
+        let run = hook.call(&mut self.store, ());
+        let used = fuel - self.store.get_fuel().unwrap_or(0);
+        let h = self.store.data_mut();
+        h.view = None;
+        let result = run.map_err(|e| e.to_string()).and_then(|()| {
+            if h.count == usize::MAX { return Err("Too many commands".into()); }
+            let mut json = Vec::new();
+            if h.count > 0 { json.push(b'['); json.append(&mut h.commands); json.push(b']'); }
+            Ok(Output { decision: std::mem::take(&mut h.decision), commands: json })
+        });
+        (result, used)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Fake;
+    impl View for Fake {
+        fn num(&self, field: u32) -> f64 { field as f64 * 10.0 }
+        fn is_name(&self, name: &str) -> bool { name == "Red" }
+        fn has_tag(&self, tag: &str) -> bool { tag == "wet" }
+        fn get(&self, path: &str) -> Value { path.into() }
+        fn call(&self, name: &str, _: &[Value]) -> Value { name.into() }
+    }
+    const GUEST: &str = r#"(module
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "has_tag" (func $tag (param i32 i32) (result i32)))
+        (import "rtd6" "decide" (func $decide (param i32 f64)))
+        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "wet{\"op\":\"clear_bloons\"}")
+        (global $n (mut f64) (f64.const 0))
+        (func (export "before_damage")
+            (global.set $n (f64.add (global.get $n) (f64.const 1)))
+            (if (call $tag (i32.const 0) (i32.const 3))
+                (then (call $decide (i32.const 2) (f64.add (call $num (i32.const 3)) (global.get $n))))))
+        (func (export "on_round_end")
+            (drop (call $command (i32.const 3) (i32.const 21)))
+            (drop (call $command (i32.const 3) (i32.const 21))))
+        (func (export "on_tick") (loop $l (br $l)))
+        (func (export "_private")))"#;
+    fn script() -> Script { Script::new(&wat::parse_str(GUEST).unwrap(), 1).unwrap() }
+    #[test] fn hooks_read_on_demand_keep_state_and_return_decisions() {
+        let mut s = script();
+        let mut hooks: Vec<_> = s.hooks().collect();
+        hooks.sort();
+        assert_eq!(hooks, ["before_damage", "on_round_end", "on_tick"]);
+        for n in [1.0, 2.0] {
+            let (r, used) = s.call("before_damage", &Fake, CALL_FUEL);
+            assert_eq!(r.unwrap().decision.damage, Some(30.0 + n));
+            assert!(used > 0 && used < 1000);
+        }
+        let (r, _) = s.call("on_round_end", &Fake, CALL_FUEL);
+        let json: Vec<serde_json::Value> = serde_json::from_slice(&r.unwrap().commands).unwrap();
+        assert_eq!(json.len(), 2);
+    }
+    #[test] fn fuel_stops_loops_at_the_same_point() {
+        let (a, used_a) = script().call("on_tick", &Fake, 5000);
+        let (b, used_b) = script().call("on_tick", &Fake, 5000);
+        assert!(a.is_err() && b.is_err());
+        assert_eq!(used_a, used_b);
+    }
+    #[test] fn unknown_imports_and_oversized_memory_are_refused() {
+        for bad in [r#"(module (import "env" "open" (func)))"#, r#"(module (memory 100))"#] {
+            assert!(Script::new(&wat::parse_str(bad).unwrap(), 1).is_err());
+        }
+    }
+    #[test] fn field_names_resolve_for_api_2_only() {
+        let guest = wat::parse_str(r#"(module
+            (import "rtd6" "field" (func $f (param i32 i32) (result i32)))
+            (import "rtd6" "decide" (func $d (param i32 f64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "bloon.hpnope")
+            (func (export "before_damage") (call $d (i32.const 2) (f64.convert_i32_u (call $f (i32.const 0) (i32.const 8)))))
+            (func (export "before_fire") (call $d (i32.const 2) (f64.convert_i32_u (call $f (i32.const 8) (i32.const 4))))))"#).unwrap();
+        assert!(Script::new(&guest, 1).is_err());
+        let mut s = Script::new(&guest, 2).unwrap();
+        assert_eq!(s.call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision.damage, Some(12.0));
+        assert_eq!(s.call("before_fire", &Fake, CALL_FUEL).0.unwrap().decision.damage, Some(u32::MAX as f64));
+    }
+    #[test] fn wasm_entity_imports_are_api_2_only() {
+        let guest = wat::parse_str(r#"(module
+            (import "rtd6" "entity_get" (func $get (param i64 i32) (result f64)))
+            (import "rtd6" "decide" (func $d (param i32 f64)))
+            (func (export "before_damage") (call $d (i32.const 2) (call $get (i64.const 1) (i32.const 12)))))"#).unwrap();
+        assert!(Script::new(&guest, 1).is_err());
+        // Without a game (this fake view) every entity is gone: NaN, which `decide` refuses.
+        let d = Script::new(&guest, 2).unwrap().call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision;
+        assert!(d.damage.is_some_and(|v| v.to_bits() == f64::NAN.to_bits()));
+    }
+    #[test] fn private_globals_and_memory_are_hashed() {
+        let hash = |s: &Script| { let mut h = blake3::Hasher::new(); s.hash_state(&mut h); h.finalize() };
+        let guest = wat::parse_str(r#"(module (memory 1) (global $n (mut i32) (i32.const 0))
+            (func (export "on_pop") (global.set $n (i32.add (global.get $n) (i32.const 1))))
+            (func (export "on_tick") (i32.store8 (i32.const 9) (i32.const 1))))"#).unwrap();
+        let mut s = Script::new(&guest, 1).unwrap();
+        let mut seen = vec![hash(&s)];
+        for hook in ["on_pop", "on_tick"] {
+            s.call(hook, &Fake, CALL_FUEL).0.unwrap();
+            assert!(!seen.contains(&hash(&s)), "{hook}");
+            seen.push(hash(&s));
+        }
+    }
+    /// The bits a NaN-making operation leaves in global 0 (an i64), for each operation.
+    #[test] fn wasm_nans_are_canonical() {
+        // ARM keeps a NaN operand's sign and payload (only quieting it), x86 too; the deterministic
+        // profile gives the canonical NaN, 0x7FF8... / 0x7FC00000, either way. One of each kind of
+        // operation, with a constant operand (folded at load) and without.
+        let ops = [
+            ("(f64.add (f64.reinterpret_i64 (global.get $in64)) (f64.const 1))", 0x7FF8_0000_0000_0000u64),
+            ("(f64.add (f64.reinterpret_i64 (i64.const 0xFFF4000000000001)) (f64.const 1))", 0x7FF8_0000_0000_0000),
+            ("(f64.promote_f32 (f32.reinterpret_i32 (global.get $in32)))", 0x7FF8_0000_0000_0000),
+            ("(f64.min (f64.reinterpret_i64 (global.get $in64)) (f64.const 0))", 0x7FF8_0000_0000_0000),
+            ("(f64.sqrt (f64.reinterpret_i64 (global.get $in64)))", 0x7FF8_0000_0000_0000),
+            ("(f64.div (f64.const 0) (f64.const 0))", 0x7FF8_0000_0000_0000),
+        ];
+        for (op, want) in ops {
+            let guest = format!(r#"(module (global $in64 (mut i64) (i64.const 0xFFF4000000000001)) (global $in32 (mut i32) (i32.const 0xFFA00001))
+                (global $out (export "out") (mut i64) (i64.const 0))
+                (func (export "on_tick") (global.set $out (i64.reinterpret_f64 {op}))))"#);
+            let mut s = Script::new(&wat::parse_str(&guest).unwrap(), 1).unwrap();
+            s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+            let out = s.instance.get_global(&s.store, "out").unwrap().get(&s.store);
+            assert_eq!(out.i64().unwrap() as u64, want, "{op}");
+        }
+        let guest = r#"(module (global $out (export "out") (mut i32) (i32.const 0))
+            (func (export "on_tick") (global.set $out (i32.reinterpret_f32 (f32.demote_f64 (f64.reinterpret_i64 (i64.const 0xFFF4000000000001)))))))"#;
+        let mut s = Script::new(&wat::parse_str(guest).unwrap(), 1).unwrap();
+        s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        assert_eq!(s.instance.get_global(&s.store, "out").unwrap().get(&s.store).i32().unwrap() as u32, 0x7FC0_0000);
+        assert_eq!(canonical(f64::from_bits(0xFFF8_0000_0000_0001)).to_bits(), 0x7FF8_0000_0000_0000);
+    }
+    #[test] fn wasm_modules_that_change_tables_are_refused() {
+        for bad in [
+            r#"(module (table 1 funcref) (func (export "on_tick") (drop (table.grow 0 (ref.null func) (i32.const 1)))))"#,
+            r#"(module (table 1 funcref) (func $f) (elem declare func $f) (func (export "on_tick") (table.set 0 (i32.const 0) (ref.func $f))))"#,
+            r#"(module (global (mut funcref) (ref.null func)))"#,
+        ] {
+            assert!(Script::new(&wat::parse_str(bad).unwrap(), 1).is_err(), "{bad}");
+        }
+        // A fixed table for call_indirect, as Rust guests have, is fine.
+        let ok = r#"(module (table 1 funcref) (func $f) (elem (i32.const 0) $f) (func (export "on_tick") (call_indirect (i32.const 0))))"#;
+        Script::new(&wat::parse_str(ok).unwrap(), 1).unwrap();
+    }
+    #[test] fn wasm_memory_hash_follows_every_change() {
+        let hash = |s: &Script| { let mut h = blake3::Hasher::new(); s.hash_state(&mut h); h.finalize() };
+        let guest = wat::parse_str(r#"(module (memory 2) (global $v (mut i32) (i32.const 1))
+            (func (export "on_tick") (i32.store8 (i32.const 70000) (global.get $v)) (global.set $v (i32.const 0)))
+            (func (export "on_pop")))"#).unwrap();
+        let mut s = Script::new(&guest, 1).unwrap();
+        let mut fresh = Script::new(&guest, 1).unwrap();
+        let start = hash(&s);
+        s.call("on_pop", &Fake, CALL_FUEL).0.unwrap();
+        assert_eq!(hash(&s), start, "no change");
+        s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        let one = hash(&s);
+        assert_ne!(one, start);
+        assert_eq!(hash(&s), one, "cached");
+        // The global is 0 now: the byte goes back to 0, and so does the memory's part of the hash.
+        s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        fresh.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        fresh.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        assert_eq!(hash(&s), hash(&fresh), "the same state hashes the same, however it was reached");
+    }
+    /// `RTD6_GUEST_WASM=<built wasm-shield> cargo test --profile game ... wasm_checksum_cost -- --ignored --nocapture`
+    #[test] #[ignore = "timing; needs a built guest module"] fn wasm_checksum_cost() {
+        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 1).unwrap();
+        let pages = s.instance.get_memory(&s.store, "memory").map_or(0, |m| m.data(&s.store).len() / 65536);
+        let full = |s: &Script| { let mut h = blake3::Hasher::new(); for n in &s.state_names { if let Some(wasmi::Extern::Memory(m)) = s.instance.get_export(&s.store, n) { h.update(m.data(&s.store)); } } h.finalize() };
+        let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..200 { f(); } t.elapsed().as_nanos() / 200 };
+        let whole = time(&mut || { std::hint::black_box(full(&s)); });
+        let idle = time(&mut || { let mut h = blake3::Hasher::new(); s.hash_state(&mut h); std::hint::black_box(h.finalize()); });
+        let called = time(&mut || { s.call("before_damage", &Fake, CALL_FUEL).0.ok(); let mut h = blake3::Hasher::new(); s.hash_state(&mut h); std::hint::black_box(h.finalize()); });
+        println!("{pages} pages: whole memory {whole} ns, cached {idle} ns, after a call {called} ns");
+    }
+    #[test] fn values_round_trip() {
+        let v = serde_json::json!({"a": [1, -2, 2.5, true, false, null, "x"], "b": {}});
+        let mut b = Vec::new();
+        encode(&v, &mut b);
+        assert_eq!(decode(&mut b.as_slice(), 0), Some(v));
+        assert_eq!(decode(&mut &b[..b.len() - 1], 0), None);
+    }
+    /// `RTD6_GUEST_WASM=<built tools/mod_examples/wasm-shield> cargo test ... -- --ignored`
+    #[test] #[ignore = "needs a built guest module"] fn sdk_example_runs() {
+        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 1).unwrap();
+        for left in (0..5).rev() {
+            let d = s.call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision;
+            assert!(d.cancel);
+            assert_eq!(d.unsubscribe, left == 0);
+        }
+        let json = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
+        assert_eq!(String::from_utf8(json).unwrap(), r#"[{"op":"cash","amount":100}]"#);
+    }
+}

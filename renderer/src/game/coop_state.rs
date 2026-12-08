@@ -88,6 +88,26 @@ impl Game{
                 p.cash_base,p.spec.damage,p.spec.pierce,p.spec.radius,p.spec.immune,p.spec.speed,p.spec.lifespan,p.spec.pierce_cost);
             if p.hit.big.is_empty(){p.hit.small.feed(h);}else{let mut ids:Vec<_>=p.hit.big.iter().copied().collect();ids.sort_unstable();ids.feed(h);}
         }
+        // Appended only with mods, so checksums without them are unchanged.
+        if self.mod_runtime.loaded()||self.bloons.iter().any(|b|b.mod_hold.is_some()||b.mod_tags.is_some()||b.mod_data.is_some())
+            ||self.towers.iter().any(|t|t.mod_data.is_some())||self.projectiles.iter().any(|p|p.mod_data.is_some()){
+            "mods".feed(h);
+            for b in &self.bloons{
+                b.mod_hold.feed(h);
+                let tags=b.mod_tags.as_deref().map_or(&[][..],|v|v);
+                tags.len().feed(h);for (tag,expires,inherit) in tags{feed!(h,tag,expires,inherit);}
+                crate::mod_refs::hash_slots(&b.mod_data,h);
+            }
+            for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,h);}
+            for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,h);}
+            self.mod_runtime.hash_state(h);
+            // (Stage C's events, sources and mod shield: only with an api 2 script.)
+            if self.mod_runtime.has_v2(){
+                self.mod_events.hash(h);
+                for p in &self.projectiles{p.mod_src.feed(h);}
+                for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
+            }
+        }
         *hasher.finalize().as_bytes()
     }
 }

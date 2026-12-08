@@ -5,7 +5,8 @@ use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 #[path="mod_content.rs"]
 pub mod content;
 
-pub const API_VERSION:u32=1;
+/// The newest mod API; every one from 1 loads.
+pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
@@ -187,7 +188,7 @@ impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
-        if m.api_version!=API_VERSION{return Err(format!("Requires mod API {}; this client supports {API_VERSION}",m.api_version));}
+        if !(1..=API_VERSION).contains(&m.api_version){return Err(format!("Requires mod API {}; this client supports 1-{API_VERSION}",m.api_version));}
         if m.id.is_empty()||m.id.len()>64||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
             ||!m.id.as_bytes()[0].is_ascii_alphanumeric(){return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());}
         for (key,value,max) in [("Name",m.name.as_str(),80),("Version",m.version.as_str(),32),("Description",m.description.as_str(),1024)]{
@@ -424,6 +425,11 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
     }}
     let sent=|key:&str|crate::mod_assets::segments(key).is_some_and(|(owner,asset)|packages.iter().any(|p|p.id==owner&&p.assets.iter().any(|f|f.path==format!("assets/{asset}/meta.json"))));
     for manifest in &manifests {for edit in &manifest.content {
+        if let content::Edit::Script{module,..}=edit{
+            if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){
+                return Err(format!("{}: {module} isn't in the room's mod files",manifest.name));
+            }
+        }
         // Event scripts run inside the simulation on every player (no wall clock: rhai no_time;
         // widget buttons go through Action::ModEvent).
         if !matches!(edit,content::Edit::Menu{..}){
@@ -520,9 +526,11 @@ mod tests{
     }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){
+        let mut two=manifest("practice");two["api_version"]=json!(2);
+        assert_eq!(Manifest::parse(&serde_json::to_vec(&two).unwrap()).unwrap().api_version,2);
         for key in ["api","id","negative","fractional","too_large","unknown"]{
             let mut m=manifest("practice");
-            match key{"api"=>m["api_version"]=json!(2),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
+            match key{"api"=>m["api_version"]=json!(3),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
                 "fractional"=>m["on_new_sandbox"]["starting_lives"]=json!(1.5),"too_large"=>m["on_new_sandbox"]["starting_cash"]=json!(1e13),_=>m["on_tick"]=json!({})}
             assert!(Manifest::parse(&serde_json::to_vec(&m).unwrap()).is_err(),"{key}");
         }

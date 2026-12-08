@@ -25,7 +25,7 @@ not individual local enabled lists.
 
 ## Manifest
 
-`mods/<folder>/mod.json` is strict JSON. `api_version: 1`, unique lowercase `id` (1-64 ASCII
+`mods/<folder>/mod.json` is strict JSON. `api_version: 1` or `2` (2 adds field names and the entity calls of "Mod API 2" below), unique lowercase `id` (1-64 ASCII
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
@@ -358,6 +358,125 @@ the existing 64 KiB manifest. There are at most 64 active widgets, 128 nodes per
 No scripts means no engine allocation; native attacks and projectiles stay native.
 UI trees rebuild only when changed. Prefer round/entity hooks over frequent ticks.
 
+
+## WebAssembly scripts (Rust)
+
+A script can be a Wasm module instead of Rhai source. Write it with `tools/modsdk-rs`
+(example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
+
+```text
+cargo build --release --target wasm32-unknown-unknown   # in the example's folder
+python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods/wasm-shield/mod.json
+```
+
+Hooks have the same names as in Rhai, as exported `extern "C" fn()`. State lives in statics.
+Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
+`get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook.
+The module is copied to the mod's `assets/scripts/`; the manifest names it with its SHA-256, and
+co-op sends it like model art. The host runs it with the `wasmi` interpreter: 1,000,000 fuel per call and, for each script, 20,000,000 per simulation step (plus a 2,000,000
+reserve for `on_tick` and `on_timer`, of which about 1,000,000 is dependable). A call that might not get its full
+limit is skipped for that step; passing the per-call limit disables the script, 4 MiB of memory, 1 MiB per module, no imports beyond the
+SDK's. Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
+
+A mod with a Wasm module must live in a folder named after its ID. Floats are deterministic (every
+NaN is the canonical one), so co-op players compute the same bits. Modules that change tables
+(`table.set/grow/fill/copy/init`, `elem.drop`) or have mutable reference globals are refused.
+
+## Mod API 2: entities (`api_version: 2`)
+
+Rhai and Wasm have the same calls with the same timing (Wasm: `rtd6_mod::entity`, example
+`tools/mod_examples/ricochet/`). Design: `docs/dev/research/mod-api-v2.md`.
+
+A **reference** is an integer: kind in bits 48-50 (1 bloon, 2 tower, 3 projectile), the entity's id
+below; 0 is none. Rhai: `bloon_ref(id)`, `tower_ref(id)`, `projectile_ref(id)`, `ref_id(r)`,
+`ref_kind(r)` (`"bloon"`, ...). A bloon is gone once its health is 0 (a pass can leave it listed
+until it ends); calls never see a dead bloon.
+
+| Rhai | Wasm (`entity::`) | Takes effect |
+|---|---|---|
+| `get(r, "bloon.hp")` -> number or `()` | `get(r, field) -> Option<f64>` | read now |
+| `set(r, "bloon.hp", 5)` / `set(r, f, v, layer)` -> status | `set`, `set_on_layer` | queued |
+| `data(r)` -> blob or `()` | `data(r, &mut buf) -> Option<len>` | now |
+| `set_data(r, blob)` -> status | `set_data(r, &bytes)` | now |
+| `timer(r, "name", ticks)` -> status | `timer(r, name, ticks)` | now |
+| `damage(r, amount, "tag", credit)` / `+ layer` -> status | `damage`, `damage_on_layer` | queued |
+| `query(#{...})` -> array of references or `()` | `Query::bloons()...run(&mut out)` | now |
+
+Status: 0 done or queued, 1 gone, 2 refused (unknown field, value out of range, too many timers).
+Queued calls apply in call order (each checks its entity again) at the next simulation boundary:
+right after `on_tick`, or at the start of the next step for calls made during a step. Data and
+timers belong to the calling mod; another mod can't see them.
+
+- **Fields** (Wasm: `field("bloon.hp")` once, at load; `fields!` caches them). Bloon: `bloon.id`,
+  `layer`, `hp`*, `x`*, `y`*, `distance`*, `path`*, `hold`* (0/1), `camo`* (only 0: removes camo,
+  children too), `fortified`, `regrow`, `is_moab`, `ref`. Tower: `tower.id`, `x`, `y`, `target`*
+  (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; -1 another mode), `point.x`*, `point.y`*,
+  `tier.top` / `middle` / `bottom`, `pops`. Projectile: `projectile.id`, `owner`, `x`, `y`,
+  `velocity.x`*, `velocity.y`*, `damage`*, `pierce`*, `remaining`* (seconds). * settable, with
+  the ranges of `entity_patch`. In `before_damage` the hit bloon's fields also read with `num`,
+  and `event.ref` is its reference.
+- **Data**: up to 512 bytes per entity per mod; empty removes it.
+- **Timers**: up to 8 names (32 bytes) per entity per mod; `ticks` 1-10,000,000 simulation steps
+  from now, 0 cancels, setting a name again moves it. When due, the mod's `on_timer(ctx)` runs at
+  the start of a step, before `on_tick`, with `ctx.event = #{ref, kind, id, name}` (Wasm:
+  `entity::event_ref()`, `get_str("event.name", ..)`); a fired timer is gone. Order: due step,
+  then bloons, towers, projectiles by id, then mod id, then name.
+- **Inheritance**: a bloon's children copy its data and timers; a tower keeps them through
+  upgrades; projectiles a projectile makes (on contact, on expiry, exhaust and the like) copy them.
+- **Query** spec: `kind` (`"bloon"`, `"tower"`, `"projectile"`), `limit` (1-256), at most one shape:
+  `circle: [x, y, r]` or (bloons) `path: [path, from, to]` along that path; filters: `has` /
+  `lacks` (bloons; bits 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified,
+  128 regrow, 256 MOAB-class), `name` (bloon or tower definition), `tag` (bloons: native or mod
+  tag), `exclude` (a reference). Order: nearest first for a circle, otherwise bloons furthest along
+  the track first and towers / projectiles by id; ties by id. Statuses come with stage D.
+- **What a hook sees**: hooks read the game as it is. In `before_damage` (mid-pass) a query sees
+  every bloon with health left, the hit one with its health before the hit; bloons popped earlier
+  in the pass are gone.
+- **`damage`**: `amount` 0-1e9, through the normal damage path (children, cash, hooks); `credit`
+  is a tower reference (or 0) that gets the pops. `before_damage` sees the tag as `event.tag`.
+- **Cost**: each entity looked up or query candidate examined costs a Wasm script 10 fuel and a
+  Rhai script one operation per 16. At most 4096 queued calls per step (the rest are dropped,
+  the same on every player).
+- An api 1 script gets errors from these calls (as before they existed) and never `on_timer`.
+
+### Events (`api_version: 2`)
+
+A script gets an event by defining the function (Wasm: exporting it; `rtd6_mod::events` reads the
+numbers). An event nobody listens to costs nothing but a bit test.
+
+| Event | When | `ctx.event` | May return |
+|---|---|---|---|
+| `on_hit` | every landed hit (not immune ones), after `before_damage`, before the damage; once per hit, also when cancelled or 0 | `ref`, `bloon`, `damage` (what it will take, 0 if cancelled), `status_only` (effects only), `tag`, `source` | nothing |
+| `before_leak` | a bloon is about to cost lives | `ref`, `bloon`, `lives` | `#{lives: n}` (0 or more), `#{cancel: true}` (no lives, no leak damage) |
+| `on_bloon_spawn` | a bloon was made this step, children included | `ref`, `id`, `layer`, `bloon`, `x`, `y` | commands |
+| `on_bloon_layer` | the same bloon (id) changed: degraded into its first child, or regrew | `ref`, `id`, `layer`, `from_layer`, `bloon`, `from_bloon` | commands |
+| `on_bloon_gone` | popped, leaked or removed (sandbox clear) | `ref`, `id`, `layer`, `bloon`, `x`, `y`, `reason`, `source` (popped only) | commands |
+| `on_projectile_spawn` | a projectile was made this step | `ref`, `id`, `x`, `y`, `source` (if still there) | commands |
+| `on_projectile_end` | a projectile left the game | `ref`, `id`, `reason` (`pierce`, `expired`, `removed`) | commands |
+
+- `on_hit` and `before_leak` run where they happen (mid-step, like `before_damage`); `set`,
+  `damage` and `shield` calls from them are queued. The lifecycle events are worked out at the end
+  of each step and run then, in order: bloon events as they happened (a spawn before anything else
+  about that bloon), spawns of bloons still listed (by id), projectile spawns (by id), projectile
+  ends. Each bloon gets one spawn and at most one gone; each projectile one spawn and one end,
+  whatever removed it.
+- **Source** (`ctx.event.source`; Wasm `events::cause()`, `attacker()`, `tower()`, `projectile()`,
+  `tiers()`, `paragon()`): `attacker` (the tower that made the attack, a sub-tower itself),
+  `tower` (the tower credited), `definition`, `tiers`, `paragon`, `cause` (`attack`, `ability`,
+  `damage_over_time`, `status`, `mod`), `projectile`. It is taken when the attack or effect is
+  made, so a damage-over-time tick from a sold tower still names it. A mod's `damage` has cause
+  `mod` (`tower` its credit); a power's damage `ability` with no tower. `before_damage` gets it too.
+  Known gap: projectiles made by a projectile outside a hit (on expiry, exhaust, contact children
+  spawned after the pass) take their tower's source with cause `attack`, also for an ability's.
+- **Shield**: a game-wide value mods add to. Leak damage takes the Mana Shield first, then this,
+  then lives. Rhai `shield(amount, cap)` (queued; adds at most up to `cap`, a shield already
+  above it stays; a negative amount takes off, to 0) and `shield()` (now); Wasm
+  `shield::add(amount, cap)`, `shield::now()` (`num(field("game.shield"))`). It is not the native
+  Mana Shield and enables none of its behaviour. Values 0-1e9.
+- Fuel: when a step's budget is nearly spent, these events are skipped for the rest of it (the
+  same on every player), never queued.
+- Example: `tools/mod_examples/leak-insurance/` (pops build the shield, a leak costs at most 10
+  lives and pays $25).
 
 ## Entity queries and interception
 

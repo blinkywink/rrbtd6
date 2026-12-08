@@ -6,7 +6,7 @@ use std::collections::HashSet;
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum Edit {
-    Script {id:String,source:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32},
+    Script {id:String,#[serde(default)] source:String,#[serde(default)] module:String,#[serde(default)] digest:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32},
     Shop {tower:String,#[serde(default)] before:Option<String>,#[serde(default)] after:Option<String>,#[serde(default)] index:Option<usize>,#[serde(default)] visible:Option<bool>,#[serde(default)] category:Option<u32>},
     /// Clone a complete tower including tiers; model/portrait references stay shared.
     Tower {id:String,base:String,#[serde(default)] patch:Value},
@@ -41,7 +41,7 @@ fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
 impl Edit {
     pub fn validate(&self)->Result<(),String>{
         match self {
-            Self::Script{id,source,tick_interval}=>crate::mod_runtime::Definition{id:id.clone(),source:source.clone(),tick_interval:*tick_interval}.validate()?,
+            Self::Script{id,source,module,digest,tick_interval}=>crate::mod_runtime::Definition{id:id.clone(),source:source.clone(),module:module.clone(),digest:digest.clone(),bytes:Default::default(),tick_interval:*tick_interval,api:1}.validate()?,
             Self::Shop{tower,before,after,index,category,..}=>{
                 if !identifier(tower)||before.iter().chain(after).any(|v|!identifier(v))
                     ||usize::from(before.is_some())+usize::from(after.is_some())+usize::from(index.is_some())>1
@@ -98,9 +98,9 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
-            Self::Script{id,source,tick_interval}=>{
+            Self::Script{id,source,module,digest,tick_interval}=>{
                 if game.get("mod_scripts").is_none(){game["mod_scripts"]=json!([]);}
-                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"tick_interval":tick_interval}));
+                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"module":module,"digest":digest,"tick_interval":tick_interval}));
             },
             Self::Shop{tower,before,after,index,visible,category}=>{
                 let list=game["shop"].as_array_mut().ok_or("Missing shop")?;
@@ -241,6 +241,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
                 if !writes.insert(key){return Err("Duplicate script ID".into());}
                 let last=game["mod_scripts"].as_array_mut().unwrap().last_mut().unwrap();
                 last["id"]=json!(format!("{}:{id}",manifest.id));
+                if manifest.api_version>1{last["api"]=json!(manifest.api_version);}
             }
         }
     }
@@ -384,6 +385,18 @@ mod tests{
         assert_eq!(game["heroes"][2]["id"],"hkf_Quincy");assert_eq!(game["heroes"][2]["cost"],100);assert_eq!(game["heroes"][2]["hero"],true);
         assert_eq!(game["heroes"][3]["id"],"hkf_Gwen");assert_eq!(game["towers"]["hkf_Gwen"]["model"],"Gwendolin");
         assert!(game["tower_tiers"]["hkf_Quincy"]["hero"].is_object());
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn scripts_carry_their_mods_api_version(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        for api in [1,2]{
+            let manifest=super::super::Manifest::parse(&serde_json::to_vec(&json!({"api_version":api,"id":"example","name":"Example","version":"1",
+                "content":[{"op":"script","id":"s","source":"fn on_pop(ctx) { [] }"}]})).unwrap()).unwrap();
+            let game:Value=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+            let script:crate::mod_runtime::Definition=serde_json::from_value(game["mod_scripts"][0].clone()).unwrap();
+            assert_eq!(script.api,api);
+        }
     }
     #[test]
     #[ignore="requires locally extracted game data"]

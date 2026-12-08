@@ -87,7 +87,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
         return Err(format!("This client reads catalogue version 1, not {}", index.index_version));
     }
     index.mods.retain(|m| {
-        id_ok(&m.id) && id_ok(&m.folder) && m.api_version == crate::modding::API_VERSION
+        id_ok(&m.id) && id_ok(&m.folder) && (1..=crate::modding::API_VERSION).contains(&m.api_version)
             && !m.name.trim().is_empty() && m.name.len() <= 80 && !m.version.is_empty() && m.version.len() <= 32
             && m.description.len() <= 1024 && m.author.len() <= 64 && m.tags.len() <= 16 && m.tags.iter().all(|t| t.len() <= 32)
             && url_ok(&m.download) && hex64(&m.sha256) && m.size > 0 && m.size <= MAX_ZIP
@@ -331,10 +331,11 @@ mod tests {
     fn index_parses_and_bad_entries_are_left_out() {
         let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;
         let elsewhere = good.replace("\"id\":\"a\"", "\"id\":\"b\"").replace("https://github.com/", "https://evil.example/");
-        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":2");
-        let text = format!(r#"{{"index_version":1,"mods":[{good},{elsewhere},{api2}]}}"#);
+        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":3");
+        let two = good.replace("\"id\":\"a\"", "\"id\":\"d\"").replace("\"api_version\":1", "\"api_version\":2");
+        let text = format!(r#"{{"index_version":1,"mods":[{good},{elsewhere},{api2},{two}]}}"#);
         let index = parse_index(text.as_bytes()).unwrap();
-        assert_eq!(index.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(index.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "d"]);
         assert!(index.mods[0].icon.is_some());
         assert!(parse_index(br#"{"index_version":2,"mods":[]}"#).is_err());
         assert!(parse_index(b"not json").is_err());

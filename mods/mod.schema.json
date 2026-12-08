@@ -11,7 +11,7 @@
   ],
   "properties": {
     "api_version": {
-      "const": 1
+      "enum": [1, 2]
     },
     "id": {
       "type": "string",
@@ -475,9 +475,9 @@
             "additionalProperties": false,
             "required": [
               "op",
-              "id",
-              "source"
+              "id"
             ],
+            "oneOf": [{"required": ["source"]}, {"required": ["module", "digest"]}],
             "properties": {
               "op": {
                 "const": "script"
@@ -490,6 +490,14 @@
               "source": {
                 "type": "string",
                 "maxLength": 32768
+              },
+              "module": {
+                "type": "string",
+                "maxLength": 140
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$"
               },
               "tick_interval": {
                 "type": "integer",

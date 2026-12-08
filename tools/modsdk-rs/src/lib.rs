@@ -1,0 +1,283 @@
+//! Guest side of RustTD6's WebAssembly mods (host: `renderer/src/mod_wasm.rs`). A hook is an
+//! exported `extern "C" fn()` named like the Rhai callback. Keep state in statics.
+#![no_std]
+use core::fmt::Write;
+
+#[link(wasm_import_module = "rtd6")]
+unsafe extern "C" {
+    #[link_name = "num"] fn host_num(field: u32) -> f64;
+    #[link_name = "field"] fn host_field(name: *const u8, len: usize) -> u32;
+    #[link_name = "is_name"] fn host_is_name(ptr: *const u8, len: usize) -> u32;
+    #[link_name = "has_tag"] fn host_has_tag(ptr: *const u8, len: usize) -> u32;
+    #[link_name = "get"] fn host_get(path: *const u8, len: usize, out: *mut u8, cap: usize) -> u32;
+    #[link_name = "call"] fn host_call(name: *const u8, len: usize, args: *const u8, args_len: usize, out: *mut u8, cap: usize) -> u32;
+    #[link_name = "decide"] fn host_decide(field: u32, value: f64);
+    #[link_name = "command"] fn host_command(ptr: *const u8, len: usize) -> u32;
+    // api_version 2 (`entity`).
+    #[link_name = "entity_get"] fn host_entity_get(r: i64, field: u32) -> f64;
+    #[link_name = "entity_set"] fn host_entity_set(r: i64, field: u32, value: f64, layer: i64) -> u32;
+    #[link_name = "data"] fn host_data(r: i64, out: *mut u8, cap: usize) -> i32;
+    #[link_name = "set_data"] fn host_set_data(r: i64, ptr: *const u8, len: usize) -> u32;
+    #[link_name = "timer"] fn host_timer(r: i64, name: *const u8, len: usize, ticks: i64) -> u32;
+    #[link_name = "damage"] fn host_damage(r: i64, amount: i64, tag: *const u8, len: usize, credit: i64, layer: i64) -> u32;
+    #[link_name = "query"] fn host_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
+    #[link_name = "shield"] fn host_shield(amount: f64, cap: f64) -> u32;
+}
+
+#[cfg(target_arch = "wasm32")]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! { core::arch::wasm32::unreachable() }
+
+macro_rules! numbers {
+    ($($name:ident = $field:literal),*) => { $(pub fn $name() -> f64 { unsafe { host_num($field) } })* };
+}
+/// `api_version: 2` only: the id of a field by name ("cash", "bloon.hp", "event.damage"), for
+/// `num` and `entity::get` / `set`. An unknown name gives `u32::MAX`, which reads 0 (NaN in
+/// `get`). Look names up once (`fields!`), not in every call.
+pub fn field(name: &str) -> u32 { unsafe { host_field(name.as_ptr(), name.len()) } }
+/// The square root (no_std has none): Newton's method from the halved exponent. Within 1 ulp of
+/// the exact root (checked over 1e-320..1e308), and the same bits on every player.
+pub fn sqrt(v: f64) -> f64 {
+    if !(v > 0.0) || v == f64::INFINITY { return if v == 0.0 || v == f64::INFINITY { v } else { f64::NAN }; }
+    // Subnormals: scale up first (sqrt(v * 2^108) = sqrt(v) * 2^54).
+    if v < f64::MIN_POSITIVE { return sqrt(v * f64::from_bits((1023 + 108) << 52)) / f64::from_bits((1023 + 54) << 52); }
+    let mut x = f64::from_bits((v.to_bits() >> 1) + (1023u64 << 51));
+    for _ in 0..8 { x = 0.5 * (x + v / x); }
+    // Newton ends a step either side; take the closer.
+    let up = f64::from_bits(x.to_bits() + 1);
+    if (up * up - v).abs() < (x * x - v).abs() { up } else { x }
+}
+/// `fields! { HP = "bloon.hp", ... }`: a function per field that looks its id up on first use.
+#[macro_export]
+macro_rules! fields {
+    ($($name:ident = $text:literal),* $(,)?) => {$(
+        #[allow(non_snake_case)]
+        pub fn $name() -> u32 {
+            static ID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX - 1);
+            let id = ID.load(core::sync::atomic::Ordering::Relaxed);
+            if id != u32::MAX - 1 { return id; }
+            let id = $crate::field($text);
+            ID.store(id, core::sync::atomic::Ordering::Relaxed);
+            id
+        }
+    )*};
+}
+/// The number in a field, in the hooks that have it.
+pub fn num(field: u32) -> f64 { unsafe { host_num(field) } }
+
+/// The match, in any hook.
+pub mod ctx { use super::host_num; numbers!(cash = 0, lives = 1, round = 2, tick = 3, popped = 4, tower_count = 5, bloon_count = 6, sandbox = 7); }
+/// The hit bloon, in `before_damage`.
+pub mod bloon { use super::host_num; numbers!(id = 10, layer = 11, hp = 12, x = 13, y = 14, distance = 15, path = 16, is_moab = 17); }
+/// `before_damage` has `damage`; `before_fire` has all of these.
+pub mod event { use super::host_num; numbers!(damage = 20, owner = 21, x = 22, y = 23, direction = 24, count = 25, speed = 26, pierce = 27); }
+
+/// `before_damage`: is the hit bloon this definition (e.g. "Red")?
+pub fn bloon_is(name: &str) -> bool { unsafe { host_is_name(name.as_ptr(), name.len()) != 0 } }
+/// `before_damage`: does the hit bloon have this tag (native or mod-added)?
+pub fn bloon_has_tag(tag: &str) -> bool { unsafe { host_has_tag(tag.as_ptr(), tag.len()) != 0 } }
+// Values cross as bytes: a tag (0 unit, 1 false, 2 true, 3 i64, 4 f64, 5 string, 6 array,
+// 7 map), little-endian numbers, u32 lengths, map keys as untagged strings in sorted order.
+
+/// Reads the value at a dotted path of the Rhai `ctx`, e.g. "event.tower" or "event.items.0.id".
+/// Returns the size it needs; `out` holds it only if that fits.
+pub fn get_raw(path: &str, out: &mut [u8]) -> usize {
+    unsafe { host_get(path.as_ptr(), path.len(), out.as_mut_ptr(), out.len()) as usize }
+}
+/// A read helper (`query_bloons_near`, `track_info`...); `args` is an encoded array.
+pub fn call_raw(name: &str, args: &[u8], out: &mut [u8]) -> usize {
+    unsafe { host_call(name.as_ptr(), name.len(), args.as_ptr(), args.len(), out.as_mut_ptr(), out.len()) as usize }
+}
+
+fn scalar(path: &str) -> Option<[u8; 9]> {
+    let mut b = [0; 9];
+    (get_raw(path, &mut b) <= b.len()).then_some(b)
+}
+/// A number or boolean at `path`.
+pub fn get_number(path: &str) -> Option<f64> {
+    let b = scalar(path)?;
+    let n = || b[1..].try_into().ok();
+    match b[0] { 1 => Some(0.0), 2 => Some(1.0), 3 => n().map(|n| i64::from_le_bytes(n) as f64), 4 => n().map(f64::from_le_bytes), _ => None }
+}
+/// A string at `path`, read into `buffer`.
+pub fn get_str<'a>(path: &str, buffer: &'a mut [u8]) -> Option<&'a str> {
+    let n = get_raw(path, buffer);
+    if n > buffer.len() || buffer.first() != Some(&5) { return None; }
+    core::str::from_utf8(buffer.get(5..n)?).ok()
+}
+
+pub mod decide {
+    use super::host_decide;
+    fn set(field: u32, value: f64) { unsafe { host_decide(field, value) } }
+    pub fn cancel() { set(0, 1.0) }
+    pub fn unsubscribe() { set(1, 1.0) }
+    pub fn damage(v: f64) { set(2, v) }
+    pub fn count(v: u32) { set(3, v as f64) }
+    pub fn speed(v: f64) { set(4, v) }
+    pub fn pierce(v: f64) { set(5, v) }
+    pub fn direction(v: f64) { set(6, v) }
+    /// `before_leak` (api_version 2): the lives this leak costs (0 or more).
+    pub fn lives(v: f64) { set(7, v) }
+}
+
+/// api_version 2's events (`mods/README.md`, "Mod API 2", "Events"). Export `on_hit`,
+/// `on_bloon_spawn`, `on_bloon_layer`, `before_leak`, `on_bloon_gone`, `on_projectile_spawn` or
+/// `on_projectile_end` to receive one; `entity::event_ref()` is the bloon or projectile.
+pub mod events {
+    use super::host_num;
+    /// `source.cause`.
+    pub const ATTACK: u32 = 0;
+    pub const ABILITY: u32 = 1;
+    pub const DAMAGE_OVER_TIME: u32 = 2;
+    pub const STATUS: u32 = 3;
+    pub const MOD: u32 = 4;
+    /// `reason`: `on_bloon_gone` (popped, leaked, removed) and `on_projectile_end` (pierce,
+    /// expired, removed).
+    pub const POPPED: u32 = 0;
+    pub const LEAKED: u32 = 1;
+    pub const PIERCE: u32 = 0;
+    pub const EXPIRED: u32 = 1;
+    pub const REMOVED: u32 = 2;
+    fn n(field: u32) -> f64 { unsafe { host_num(field) } }
+    /// The hit's or the popped bloon's source (`on_hit`, `before_damage`, `on_bloon_gone`,
+    /// `on_projectile_spawn`): references are 0 when unknown.
+    pub fn cause() -> u32 { n(160) as u32 }
+    pub fn attacker() -> i64 { n(161) as i64 }
+    pub fn tower() -> i64 { n(162) as i64 }
+    pub fn projectile() -> i64 { n(163) as i64 }
+    pub fn tiers() -> [u8; 3] { [n(164) as u8, n(165) as u8, n(166) as u8] }
+    pub fn paragon() -> bool { n(167) != 0.0 }
+    /// `on_hit`: an attack's effects without damage.
+    pub fn status_only() -> bool { n(170) != 0.0 }
+    /// `before_leak`: the lives it costs (after earlier scripts' decisions).
+    pub fn lives() -> f64 { n(171) }
+    /// `on_bloon_gone` / `on_projectile_end`: the reason's number (above).
+    pub fn reason() -> u32 { n(172) as u32 }
+}
+
+/// The game's mod shield (api_version 2): leak damage it takes before lives, after the Mana
+/// Shield. `add` is queued (at most up to `cap`; a negative amount takes off); `now` reads it.
+pub mod shield {
+    pub fn add(amount: f64, cap: f64) -> u32 { unsafe { super::host_shield(amount, cap) } }
+    pub fn now() -> f64 { unsafe { super::host_num(9) } }
+}
+
+/// Any command from `mods/README.md`, as JSON. Not usable from `before_*` hooks.
+pub fn command(json: &str) { unsafe { host_command(json.as_ptr(), json.len()); } }
+
+struct Buffer { bytes: [u8; 256], len: usize }
+impl Write for Buffer {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        self.bytes.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+/// `command` with formatting, for short commands (256 bytes).
+pub fn command_fmt(args: core::fmt::Arguments<'_>) {
+    let mut b = Buffer { bytes: [0; 256], len: 0 };
+    if b.write_fmt(args).is_ok() {
+        if let Ok(s) = core::str::from_utf8(&b.bytes[..b.len]) { command(s); }
+    }
+}
+
+/// `api_version: 2`: bloons, towers and projectiles by reference (`mods/README.md`, "Mod API 2").
+/// Reads are immediate; `set` and `damage` are queued in call order for the next simulation
+/// boundary; `data` and `timer` are immediate. A mod sees only its own data and timers.
+pub mod entity {
+    use super::*;
+    /// Kind in bits 48-50, id below; 0 is none. Exact as an f64 (`num(field("event.ref"))`).
+    pub type Ref = i64;
+    pub const BLOON: u8 = 1;
+    pub const TOWER: u8 = 2;
+    pub const PROJECTILE: u8 = 3;
+    pub fn make(kind: u8, id: u64) -> Ref { if id == 0 || id >= 1 << 48 { 0 } else { ((kind as i64) << 48) | id as i64 } }
+    pub fn bloon(id: u64) -> Ref { make(BLOON, id) }
+    pub fn tower(id: u64) -> Ref { make(TOWER, id) }
+    pub fn projectile(id: u64) -> Ref { make(PROJECTILE, id) }
+    /// The entity an event is about (`on_timer`'s, `before_damage`'s bloon).
+    pub fn event_ref() -> Ref { num(field("event.ref")) as Ref }
+    pub fn kind(r: Ref) -> u8 { (r >> 48) as u8 }
+    pub fn id(r: Ref) -> u64 { r as u64 & ((1 << 48) - 1) }
+    /// Statuses: done (or queued), the entity is gone, the arguments are refused.
+    pub const OK: u32 = 0;
+    pub const GONE: u32 = 1;
+    pub const INVALID: u32 = 2;
+    /// `query` property bits: native BloonProperties, then these.
+    pub const LEAD: u32 = 1;
+    pub const BLACK: u32 = 2;
+    pub const WHITE: u32 = 4;
+    pub const PURPLE: u32 = 8;
+    pub const FROZEN: u32 = 16;
+    pub const CAMO: u32 = 32;
+    pub const FORTIFIED: u32 = 64;
+    pub const REGROW: u32 = 128;
+    pub const MOAB: u32 = 256;
+
+    /// A native field (`field("bloon.hp")`); None if the entity is gone or has no such field.
+    pub fn get(r: Ref, field: u32) -> Option<f64> { let v = unsafe { host_entity_get(r, field) }; (!v.is_nan()).then_some(v) }
+    pub fn set(r: Ref, field: u32, value: f64) -> u32 { unsafe { host_entity_set(r, field, value, 0) } }
+    /// `set` that is refused if the bloon is no longer on this layer.
+    pub fn set_on_layer(r: Ref, field: u32, value: f64, layer: u64) -> u32 { unsafe { host_entity_set(r, field, value, layer as i64) } }
+    /// This mod's bytes on `r` into `out`: their length (all of them are there only if it fits),
+    /// or None if `r` is gone. At most 512.
+    pub fn data(r: Ref, out: &mut [u8]) -> Option<usize> { let n = unsafe { host_data(r, out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+    pub fn set_data(r: Ref, bytes: &[u8]) -> u32 { unsafe { host_set_data(r, bytes.as_ptr(), bytes.len()) } }
+    /// Calls `on_timer` `ticks` simulation steps from now; 0 cancels. Up to 8 names per entity.
+    pub fn timer(r: Ref, name: &str, ticks: u32) -> u32 { unsafe { host_timer(r, name.as_ptr(), name.len(), ticks as i64) } }
+    /// Damages a bloon (queued). `tag` reaches `before_damage` as `event.tag`; `credit` is a tower
+    /// reference (or 0) that gets the pops.
+    pub fn damage(r: Ref, amount: u32, tag: &str, credit: Ref) -> u32 { unsafe { host_damage(r, amount as i64, tag.as_ptr(), tag.len(), credit, 0) } }
+    pub fn damage_on_layer(r: Ref, amount: u32, tag: &str, credit: Ref, layer: u64) -> u32 {
+        unsafe { host_damage(r, amount as i64, tag.as_ptr(), tag.len(), credit, layer as i64) }
+    }
+
+    /// A query: `Query::bloons().circle(x, y, 40.0).lacks(CAMO).run(&mut out)`. Nearest first for
+    /// a circle; otherwise bloons furthest along the track first, towers and projectiles by id.
+    #[derive(Clone)]
+    pub struct Query { buf: [u8; 192], len: usize, keys: u32, limit: bool, bad: bool }
+    impl Query {
+        fn new(kind: &str) -> Self { Query { buf: [0; 192], len: 5, keys: 0, limit: false, bad: false }.text_key("kind", kind) }
+        pub fn bloons() -> Self { Self::new("bloon") }
+        pub fn towers() -> Self { Self::new("tower") }
+        pub fn projectiles() -> Self { Self::new("projectile") }
+        fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
+        fn key(&mut self, k: &str) { self.keys += 1; self.put(&(k.len() as u32).to_le_bytes()); self.put(k.as_bytes()); }
+        fn int_key(mut self, k: &str, v: i64) -> Self { self.key(k); self.put(&[3]); self.put(&v.to_le_bytes()); self }
+        fn text_key(mut self, k: &str, v: &str) -> Self { self.key(k); self.put(&[5]); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
+        fn floats(mut self, k: &str, v: [f64; 3]) -> Self {
+            self.key(k); self.put(&[6]); self.put(&3u32.to_le_bytes());
+            for x in v { self.put(&[4]); self.put(&x.to_le_bytes()); }
+            self
+        }
+        pub fn circle(self, x: f64, y: f64, radius: f64) -> Self { self.floats("circle", [x, y, radius]) }
+        /// Bloons on `path` from `from` to `to` along it.
+        pub fn path(self, path: u32, from: f64, to: f64) -> Self {
+            let mut q = self; q.key("path"); q.put(&[6]); q.put(&3u32.to_le_bytes());
+            q.put(&[3]); q.put(&(path as i64).to_le_bytes());
+            for x in [from, to] { q.put(&[4]); q.put(&x.to_le_bytes()); }
+            q
+        }
+        pub fn has(self, bits: u32) -> Self { self.int_key("has", bits as i64) }
+        pub fn lacks(self, bits: u32) -> Self { self.int_key("lacks", bits as i64) }
+        /// A bloon's (e.g. "Red") or tower's (e.g. "DartMonkey") definition.
+        pub fn name(self, name: &str) -> Self { self.text_key("name", name) }
+        /// A bloon's native or mod tag.
+        pub fn tag(self, tag: &str) -> Self { self.text_key("tag", tag) }
+        pub fn exclude(self, r: Ref) -> Self { self.int_key("exclude", r) }
+        /// At most this many (1-256); `run` uses `out`'s length otherwise.
+        pub fn limit(self, n: u32) -> Self { let mut q = self.int_key("limit", n as i64); q.limit = true; q }
+        /// Fills `out` and returns how many matched (out holds the first `out.len()`), or None if
+        /// the query was refused.
+        pub fn run(&self, out: &mut [Ref]) -> Option<usize> {
+            let mut q = self.clone();
+            if !q.limit { q = q.int_key("limit", out.len().clamp(1, 256) as i64); }
+            if q.bad { return None; }
+            q.buf[0] = 7;
+            q.buf[1..5].copy_from_slice(&q.keys.to_le_bytes());
+            let n = unsafe { host_query(q.buf.as_ptr(), q.len, out.as_mut_ptr(), out.len()) };
+            (n >= 0).then_some(n as usize)
+        }
+    }
+}

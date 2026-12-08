@@ -6,20 +6,35 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use crate::game::{DetMath, Game};
 
+type CallCell=std::cell::RefCell<crate::mod_refs::Call>;
 thread_local! {
     static CURRENT_GAME: Cell<Option<*const Game>> = const { Cell::new(None) };
+    /// The running Rhai hook's entity work (`mod_refs::Call`).
+    static CURRENT_CALL: Cell<Option<*const CallCell>> = const { Cell::new(None) };
 }
-struct GameScopeGuard(Option<*const Game>);
+struct GameScopeGuard(Option<*const Game>,Option<*const CallCell>);
 impl GameScopeGuard {
-    fn enter(g: &Game) -> Self {
+    fn enter(g: &Game, call: &CallCell) -> Self {
         let prev = CURRENT_GAME.with(|c| c.replace(Some(g as *const Game)));
-        Self(prev)
+        let call = CURRENT_CALL.with(|c| c.replace(Some(call as *const CallCell)));
+        Self(prev,call)
     }
 }
 impl Drop for GameScopeGuard {
     fn drop(&mut self) {
         CURRENT_GAME.with(|c| c.set(self.0));
+        CURRENT_CALL.with(|c| c.set(self.1));
     }
+}
+/// A Rhai function of api_version 2, with the running hook's game and entity work.
+fn with_api<R>(f:impl FnOnce(&crate::mod_refs::Api)->R)->Result<R,Box<rhai::EvalAltResult>>{
+    let call=CURRENT_CALL.with(|c|c.get());
+    let found=with_game(None,|g|call.map(|call|{
+        // Both set by `GameScopeGuard` from references that outlive the hook call.
+        let api=crate::mod_refs::Api{g,call:unsafe{&*call}};
+        (api.api()>=2).then(||f(&api))
+    }));
+    found.flatten().ok_or_else(||"This function needs api_version 2".into())
 }
 fn with_game<R>(default: R, f: impl FnOnce(&Game) -> R) -> R {
     CURRENT_GAME.with(|c| match c.get() {
@@ -28,16 +43,21 @@ fn with_game<R>(default: R, f: impl FnOnce(&Game) -> R) -> R {
     })
 }
 
+/// Pending work per step; more is dropped, the same way on every co-op player.
+const MAX_QUERIES:usize=64;
+const MAX_DAMAGE:usize=512;
 pub const DAMAGE:u8=1;
 pub const FIRE:u8=2;
 pub const PLACE:u8=4;
 pub const SELL:u8=8;
 pub const UPGRADE:u8=16;
-#[derive(Clone,Debug,Default,Deserialize)]
+#[derive(Clone,Debug,Default,PartialEq,Deserialize)]
 #[serde(default,deny_unknown_fields)]
 pub struct Decision {
     pub cancel:bool,pub unsubscribe:bool,pub damage:Option<f64>,pub count:Option<u32>,
     pub speed:Option<f32>,pub pierce:Option<f32>,pub direction:Option<f32>,
+    /// `before_leak` (api 2): the lives the leak costs.
+    pub lives:Option<f64>,
 }
 impl Decision {
     fn validate(&self,event:&str)->Result<(),String>{
@@ -47,7 +67,9 @@ impl Decision {
             ||self.pierce.is_some_and(|v|!v.is_finite()||!(0.0..=1e9).contains(&v))
             ||self.direction.is_some_and(|v|!v.is_finite()||v.abs()>1e4)
             ||event!="before_fire"&&(self.count.is_some()||self.speed.is_some()||self.pierce.is_some()||self.direction.is_some())
-            ||!matches!(event,"before_fire"|"before_damage")&&self.damage.is_some(){return Err("Invalid interception decision fields".into());}
+            ||!matches!(event,"before_fire"|"before_damage")&&self.damage.is_some()
+            ||self.lives.is_some_and(|v|!v.is_finite()||!(0.0..=1e9).contains(&v))||event!="before_leak"&&self.lives.is_some()
+            ||event=="on_hit"&&self.cancel{return Err("Invalid interception decision fields".into());}
         Ok(())
     }
 }
@@ -70,10 +92,233 @@ fn context(g:&Game,event:&Value)->Dynamic{
 }
 
 pub fn interval()->u32 {60}
+fn one()->u32{1}
+fn is_one(v:&u32)->bool{*v==1}
+
+/// Each Wasm script's own fuel per simulation step, so one can't starve another, and a reserve
+/// only `on_tick` and timers may draw on once hits have used the rest.
+const WASM_STEP_FUEL:u64=20_000_000;
+const WASM_TICK_RESERVE:u64=2_000_000;
+#[derive(Clone,Copy,Default)]
+struct Fuel{used:u64,reserve_used:u64}
+impl Fuel{
+    /// The pool a call to `event` draws on, if it can still give a call its full limit. A call
+    /// never starts with less: running out halfway would leave the script's state half-updated.
+    fn pool(&mut self,event:&str)->Option<&mut u64>{
+        let call=crate::mod_wasm::CALL_FUEL;
+        if self.used+call<=WASM_STEP_FUEL{return Some(&mut self.used);}
+        (matches!(event,"on_tick"|"on_timer")&&self.reserve_used+call<=WASM_TICK_RESERVE).then_some(&mut self.reserve_used)
+    }
+}
+/// None: this step's fuel is spent, so the call is skipped (the script stays enabled). An error
+/// is the script's own, such as passing the per-call limit.
+fn wasm_call(module:&mut crate::mod_wasm::Script,event:&str,view:&dyn crate::mod_wasm::View,fuel:&mut Fuel)->Option<Result<crate::mod_wasm::Output,String>>{
+    let used=fuel.pool(event)?;
+    let (result,spent)=module.call(event,view,crate::mod_wasm::CALL_FUEL);
+    *used+=spent;
+    Some(result)
+}
+
+/// What a hook is about. The per-hit ones stay unconverted until a script needs them.
+pub enum Payload<'a> {
+    Damage {bloon:usize,damage:i32},
+    /// `on_hit` (api 2): the hit being dealt is `Game::mod_hit`.
+    Hit {bloon:usize,damage:i32,status_only:bool},
+    /// `before_leak` (api 2).
+    Leak {bloon:usize,lives:f64},
+    Fire {owner:u64,position:[f32;2],direction:f32,count:u32,damage:f32,speed:f32,pierce:f32,tiers:[u8;3]},
+    Json(std::borrow::Cow<'a,Value>),
+}
+impl Payload<'_> {
+    pub fn json(v:Value)->Payload<'static>{Payload::Json(std::borrow::Cow::Owned(v))}
+    fn borrow(&self)->Payload<'_>{
+        match *self{
+            Payload::Damage{bloon,damage}=>Payload::Damage{bloon,damage},
+            Payload::Hit{bloon,damage,status_only}=>Payload::Hit{bloon,damage,status_only},
+            Payload::Leak{bloon,lives}=>Payload::Leak{bloon,lives},
+            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers}=>Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers},
+            Payload::Json(ref v)=>Payload::Json(std::borrow::Cow::Borrowed(v)),
+        }
+    }
+    /// The hook's bloon.
+    fn bloon(&self)->Option<usize>{
+        match *self{Payload::Damage{bloon,..}|Payload::Hit{bloon,..}|Payload::Leak{bloon,..}=>Some(bloon),_=>None}
+    }
+    /// `api` 2 also gets the hit's source.
+    fn to_value(&self,g:&Game,api:u32)->Value{
+        match self{
+            Payload::Damage{bloon,damage}=>{
+                let mut v=json!({"bloon":crate::mod_entities::bloon(g,*bloon),"damage":damage});
+                // (Only api 2's `damage` sets a tag.)
+                if let Some(tag)=&g.mod_damage_tag{v["tag"]=json!(tag);}
+                if api>=2{v["source"]=crate::mod_events::source_json(g,&g.mod_hit);}
+                v
+            },
+            Payload::Hit{bloon,damage,status_only}=>{
+                let mut v=json!({"ref":crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[*bloon].id),"bloon":crate::mod_entities::bloon(g,*bloon),
+                    "damage":damage,"status_only":status_only,"source":crate::mod_events::source_json(g,&g.mod_hit)});
+                if let Some(tag)=&g.mod_damage_tag{v["tag"]=json!(tag);}
+                v
+            },
+            Payload::Leak{bloon,lives}=>json!({"ref":crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[*bloon].id),
+                "bloon":crate::mod_entities::bloon(g,*bloon),"lives":lives}),
+            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers}=>json!({"owner":owner,"position":position,
+                "direction":direction,"count":count,"damage":damage,"speed":speed,"pierce":pierce,"tiers":tiers}),
+            Payload::Json(v)=>v.as_ref().clone(),
+        }
+    }
+    /// The JSON form, with what earlier scripts overrode.
+    fn value_with(&self,g:&Game,d:&Decision,api:u32)->Value{
+        let mut v=self.to_value(g,api);
+        if let Some(x)=d.lives{v["lives"]=json!(x);}
+        if let Some(x)=d.damage{v["damage"]=json!(x);}
+        if let Some(x)=d.count{v["count"]=json!(x);}
+        if let Some(x)=d.speed{v["speed"]=json!(x);}
+        if let Some(x)=d.pierce{v["pierce"]=json!(x);}
+        if let Some(x)=d.direction{v["direction"]=json!(x);}
+        v
+    }
+}
+/// api_version 2: the names of `num`'s fields.
+pub fn field_id(name:&str)->Option<u32>{
+    const NAMES:[(u32,[&str;8]);3]=[
+        (0,["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox"]),
+        (10,["bloon.id","bloon.layer","bloon.hp","bloon.x","bloon.y","bloon.distance","bloon.path","bloon.is_moab"]),
+        (20,["event.damage","event.owner","event.x","event.y","event.direction","event.count","event.speed","event.pierce"])];
+    NAMES.iter().find_map(|(base,names)|names.iter().position(|n|*n==name).map(|i|base+i as u32))
+        .or_else(||crate::mod_refs::field_id(name))
+}
+struct GameView<'a>{g:&'a Game,event:Payload<'a>,decision:&'a Decision,call:&'a CallCell}
+impl crate::mod_wasm::View for GameView<'_>{
+    fn api(&self)->Option<crate::mod_refs::Api<'_>>{
+        let api=crate::mod_refs::Api{g:self.g,call:self.call};
+        (api.api()>=2).then_some(api)
+    }
+    fn num(&self,field:u32)->f64{
+        let (g,d)=(self.g,self.decision);
+        // api 2's fields (api 1 reads 0, as before).
+        if field>=crate::mod_refs::EVENT_REF||field==crate::mod_refs::SHIELD{
+            use crate::mod_events as e;
+            if self.call.borrow().api<2{return 0.0;}
+            match (field,&self.event){
+                (crate::mod_refs::SHIELD,_)=>return g.mod_events.shield,
+                (160..=167,Payload::Damage{..}|Payload::Hit{..})=>return e::source_field(g,&g.mod_hit,field),
+                (160..=167,Payload::Json(v))=>return e::source_field_json(v,field),
+                (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
+                (171,&Payload::Leak{lives,..})=>return d.lives.unwrap_or(lives),
+                (172,Payload::Json(v))=>return e::reason_code(v),
+                (160..=172,_)=>return 0.0,
+                _=>{},
+            }
+            return match (self.event.bloon(),&self.event){
+                (Some(bloon),_)=>if field==crate::mod_refs::EVENT_REF{crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[bloon].id) as f64}
+                    else{crate::mod_refs::bloon_field(g,bloon,field).unwrap_or(0.0)},
+                (None,Payload::Json(v)) if field==crate::mod_refs::EVENT_REF=>v["ref"].as_f64().unwrap_or(0.0),
+                _=>0.0,
+            };
+        }
+        match field{
+            0=>g.cash,1=>g.lives,2=>g.round as f64,3=>g.sim_elapsed as f64,4=>g.popped as f64,
+            5=>g.towers.len() as f64,6=>g.bloons.len() as f64,7=>g.sandbox as u8 as f64,
+            10..=17=>{
+                let Some(bloon)=self.event.bloon() else{return 0.0};
+                let b=&g.bloons[bloon];
+                match field{10=>b.id as f64,11=>b.layer as f64,12=>b.hp as f64,13=>b.pos[0] as f64,14=>b.pos[1] as f64,
+                    15=>b.dist as f64,16=>b.path as f64,_=>g.defs[b.kind].is_moab as u8 as f64}
+            },
+            // An earlier script's override wins; a Rhai script before this one has made it JSON.
+            20..=27=>{
+                let (key,over)=match field{20=>("damage",d.damage),21=>("owner",None),22|23=>("position",None),
+                    24=>("direction",d.direction.map(f64::from)),25=>("count",d.count.map(f64::from)),
+                    26=>("speed",d.speed.map(f64::from)),_=>("pierce",d.pierce.map(f64::from))};
+                if let Some(v)=over{return v;}
+                match &self.event{
+                    Payload::Damage{damage,..}|Payload::Hit{damage,..}=>if field==20{*damage as f64}else{0.0},
+                    Payload::Leak{..}=>0.0,
+                    &Payload::Fire{owner,position,direction,count,damage,speed,pierce,..}=>match field{
+                        20=>damage as f64,21=>owner as f64,22=>position[0] as f64,23=>position[1] as f64,
+                        24=>direction as f64,25=>count as f64,26=>speed as f64,_=>pierce as f64},
+                    Payload::Json(v)=>{
+                        let v=&v[key];
+                        if matches!(field,22|23){v[(field-22) as usize].as_f64().unwrap_or(0.0)}else{v.as_f64().unwrap_or(0.0)}
+                    },
+                }
+            },
+            _=>0.0,
+        }
+    }
+    fn is_name(&self,name:&str)->bool{
+        if let Some(bloon)=self.event.bloon(){return self.g.mod_bloon_name(self.g.bloons[bloon].kind)==name;}
+        match &self.event{
+            Payload::Json(v)=>v["bloon"]["bloon"]==name,
+            _=>false,
+        }
+    }
+    fn has_tag(&self,tag:&str)->bool{
+        match (self.event.bloon(),&self.event){
+            (Some(bloon),_)=>{
+                let b=&self.g.bloons[bloon];
+                self.g.defs[b.kind].tags.iter().any(|t|t==tag)
+                    ||b.mod_tags.as_deref().into_iter().flatten().any(|(t,exp,_)|t==tag&&*exp>self.g.sim_elapsed)
+            },
+            (None,Payload::Json(v))=>["tags","mod_tags"].iter().any(|k|v["bloon"][k].as_array().is_some_and(|a|a.iter().any(|t|t==tag))),
+            _=>false,
+        }
+    }
+    fn get(&self,path:&str)->Value{
+        let g=self.g;
+        let api=self.call.borrow().api;
+        let mut parts=path.split('.').filter(|p|!p.is_empty()).peekable();
+        let at=|mut v:Value,parts:&mut dyn Iterator<Item=&str>|{
+            for p in parts{v=match &mut v{Value::Array(a)=>p.parse::<usize>().ok().and_then(|i|a.get_mut(i)).map(Value::take),
+                Value::Object(m)=>m.remove(p),_=>None}.unwrap_or(Value::Null);}
+            v
+        };
+        let scalar=|name:&str|Some(match name{"cash"=>json!(g.cash),"lives"=>json!(g.lives),"round"=>json!(g.round),"tick"=>json!(g.sim_elapsed),
+            "popped"=>json!(g.popped),"tower_count"=>json!(g.towers.len()),"bloon_count"=>json!(g.bloons.len()),"sandbox"=>json!(g.sandbox),_=>return None});
+        match parts.next(){
+            None=>{
+                let mut all=serde_json::Map::new();
+                for k in ["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox"]{all.insert(k.into(),scalar(k).unwrap_or_default());}
+                all.insert("event".into(),self.event.value_with(g,self.decision,api));
+                Value::Object(all)
+            },
+            Some("event")=>{
+                // One field of the hit bloon, without describing the whole bloon.
+                if let Payload::Damage{bloon,damage}=self.event{
+                    match parts.peek(){
+                        Some(&"damage")=>return at(self.decision.damage.map_or(json!(damage),|d|json!(d)),&mut parts.skip(1)),
+                        Some(&"tag")=>return g.mod_damage_tag.as_ref().map_or(Value::Null,|t|json!(t)),
+                        Some(&"bloon")=>{
+                            parts.next();
+                            let b=&g.bloons[bloon];
+                            let field=match parts.peek(){Some(&"id")=>Some(json!(b.id)),Some(&"hp")=>Some(json!(b.hp)),
+                                Some(&"layer")=>Some(json!(b.layer)),Some(&"bloon")=>Some(json!(g.mod_bloon_name(b.kind))),_=>None};
+                            return match field{Some(v)=>at(v,&mut parts.skip(1)),None=>at(crate::mod_entities::bloon(g,bloon),&mut parts)};
+                        },
+                        _=>{},
+                    }
+                }
+                at(self.event.value_with(g,self.decision,api),&mut parts)
+            },
+            Some(name)=>at(scalar(name).unwrap_or_default(),&mut parts),
+        }
+    }
+    fn call(&self,name:&str,args:&[Value])->Value{helper(self.g,name,args)}
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    pub id:String, pub source:String,
+    pub id:String,
+    #[serde(default)] pub source:String,
+    /// A compiled module instead of `source`: its file in the mod's folder
+    /// (assets/<dir>/<name>.wasm, so co-op sends it like art) and that file's SHA-256.
+    #[serde(default,skip_serializing_if="String::is_empty")] pub module:String,
+    #[serde(default,skip_serializing_if="String::is_empty")] pub digest:String,
+    /// The module's bytes, read when the game loads (`load_modules`).
+    #[serde(skip)] pub bytes:std::sync::Arc<Vec<u8>>,
+    /// The mod's `api_version`, left out for 1.
+    #[serde(default="one",skip_serializing_if="is_one")] pub api:u32,
     #[serde(default="interval")] pub tick_interval:u32,
 }
 fn engine()->Engine {
@@ -85,7 +330,40 @@ fn engine()->Engine {
     e.on_print(|_|{});e.on_debug(|_,_,_|{});
     deterministic_math(&mut e);
     scoped_helpers(&mut e);
+    entity_functions(&mut e);
     e
+}
+type RhaiResult<T>=Result<T,Box<rhai::EvalAltResult>>;
+/// api_version 2's entity calls (`mod_refs::Api`); an api 1 script calling one fails, as it did
+/// when they didn't exist.
+fn entity_functions(e:&mut Engine){
+    use crate::mod_refs as r;
+    let field=|name:&str|field_id(name).unwrap_or(u32::MAX);
+    e.register_fn("bloon_ref",|id:i64|r::make(r::BLOON,id as u64));
+    e.register_fn("tower_ref",|id:i64|r::make(r::TOWER,id as u64));
+    e.register_fn("projectile_ref",|id:i64|r::make(r::PROJECTILE,id as u64));
+    e.register_fn("ref_id",|x:i64|r::split(x).map_or(0,|(_,id)|id as i64));
+    e.register_fn("ref_kind",|x:i64|match r::split(x){Some((r::BLOON,_))=>"bloon",Some((r::TOWER,_))=>"tower",Some(_)=>"projectile",None=>""}.to_owned());
+    e.register_fn("get",move|x:i64,name:&str|->RhaiResult<Dynamic>{with_api(|a|a.get(x,field(name)).map_or(Dynamic::UNIT,Dynamic::from_float))});
+    e.register_fn("set",move|x:i64,name:&str,v:f64|->RhaiResult<i64>{with_api(|a|a.set(x,field(name),v,0) as i64)});
+    e.register_fn("set",move|x:i64,name:&str,v:i64|->RhaiResult<i64>{with_api(|a|a.set(x,field(name),v as f64,0) as i64)});
+    e.register_fn("set",move|x:i64,name:&str,v:f64,layer:i64|->RhaiResult<i64>{with_api(|a|if layer<0{r::INVALID as i64}else{a.set(x,field(name),v,layer as u64) as i64})});
+    e.register_fn("set",move|x:i64,name:&str,v:i64,layer:i64|->RhaiResult<i64>{with_api(|a|if layer<0{r::INVALID as i64}else{a.set(x,field(name),v as f64,layer as u64) as i64})});
+    e.register_fn("data",|x:i64|->RhaiResult<Dynamic>{with_api(|a|a.data(x).map_or(Dynamic::UNIT,Dynamic::from_blob))});
+    e.register_fn("set_data",|x:i64,b:rhai::Blob|->RhaiResult<i64>{with_api(|a|a.set_data(x,&b) as i64)});
+    e.register_fn("timer",|x:i64,name:&str,ticks:i64|->RhaiResult<i64>{with_api(|a|a.timer(x,name,ticks) as i64)});
+    e.register_fn("damage",|x:i64,amount:i64,tag:&str,credit:i64|->RhaiResult<i64>{with_api(|a|a.damage(x,amount,tag,credit,0) as i64)});
+    e.register_fn("damage",|x:i64,amount:i64,tag:&str,credit:i64,layer:i64|->RhaiResult<i64>{
+        with_api(|a|if layer<0{r::INVALID as i64}else{a.damage(x,amount,tag,credit,layer as u64) as i64})});
+    e.register_fn("shield",||->RhaiResult<f64>{with_api(|a|a.shield_now())});
+    e.register_fn("shield",|amount:Dynamic,cap:Dynamic|->RhaiResult<i64>{
+        let num=|v:&Dynamic|v.as_float().ok().or_else(||v.as_int().ok().map(|i|i as f64)).unwrap_or(f64::NAN);
+        with_api(|a|a.shield(num(&amount),num(&cap)) as i64)
+    });
+    e.register_fn("query",|spec:rhai::Map|->RhaiResult<Dynamic>{
+        let spec:Value=rhai::serde::from_dynamic(&spec.into()).unwrap_or(Value::Null);
+        with_api(|a|a.query(&spec).map_or(Dynamic::UNIT,|refs|refs.into_iter().map(Dynamic::from_int).collect::<Array>().into()))
+    });
 }
 /// Scripts run in co-op lockstep, so their float maths gives the same bits on every platform:
 /// rhai's own sin, exp, `**`... call the platform's libm (Apple's, glibc's and Windows' differ in
@@ -108,83 +386,93 @@ fn deterministic_math(e:&mut Engine){
 fn to_dyn<T:Serialize>(v:&T)->Dynamic{
     rhai::serde::to_dynamic(v).unwrap_or(Dynamic::UNIT)
 }
-fn scoped_helpers(e:&mut Engine){
-    e.register_fn("track_count",||->i64{with_game(0,|g|g.tracks.len() as i64)});
-    e.register_fn("track_info",|path:i64|->Dynamic{
-        with_game(Dynamic::UNIT,|g|{
-            if path<0{return Dynamic::UNIT;}
-            let Some((len,spawn,leak))=g.mod_track_info(path as usize) else{return Dynamic::UNIT;};
-            to_dyn(&json!({"path":path as usize,"length":len,"spawn_dist":spawn,"leak_dist":leak}))
-        })
-    });
-    e.register_fn("point_at",|path:i64,distance:f64|->Dynamic{
-        with_game(Dynamic::UNIT,|g|{
-            if path<0||!distance.is_finite(){return Dynamic::UNIT;}
-            let Some((pos,heading))=g.mod_track_point_at(path as usize,distance as f32) else{return Dynamic::UNIT;};
-            to_dyn(&json!({"x":pos[0],"y":pos[1],"heading":heading}))
-        })
-    });
-    e.register_fn("closest_point",|x:f64,y:f64|->Dynamic{
-        with_game(Dynamic::UNIT,|g|{
-            if !x.is_finite()||!y.is_finite(){return Dynamic::UNIT;}
-            let Some((path,distance,pos,heading,dist_to_track))=g.mod_closest_track_point([x as f32,y as f32]) else{return Dynamic::UNIT;};
-            to_dyn(&json!({"path":path,"distance":distance,"x":pos[0],"y":pos[1],"heading":heading,"dist_to_track":dist_to_track}))
-        })
-    });
-    e.register_fn("query_bloons_near",|x:f64,y:f64,radius:f64,limit:i64|->Array{
-        with_game(Array::new(),|g|{
-            if !x.is_finite()||!y.is_finite()||!radius.is_finite()||radius<0.0||limit<=0{return Array::new();}
+/// The read helpers scripts call, by name.
+fn helper(g:&Game,name:&str,args:&[Value])->Value{
+    let int=|i:usize|args.get(i).and_then(Value::as_i64);
+    let num=|i:usize|args.get(i).and_then(Value::as_f64).filter(|v|v.is_finite());
+    let page=|len:usize|->Option<std::ops::Range<usize>>{
+        let (offset,limit)=(int(0)?,int(1)?);
+        if offset<0||limit<=0{return None;}
+        let start=(offset as usize).min(len);
+        Some(start..start.saturating_add((limit as usize).min(256)).min(len))
+    };
+    let found=||->Option<Value>{Some(match name{
+        "track_count"=>json!(g.tracks.len()),
+        "track_info"=>{
+            let path=usize::try_from(int(0)?).ok()?;
+            let (len,spawn,leak)=g.mod_track_info(path)?;
+            json!({"path":path,"length":len,"spawn_dist":spawn,"leak_dist":leak})
+        },
+        "point_at"=>{
+            let (pos,heading)=g.mod_track_point_at(usize::try_from(int(0)?).ok()?,num(1)? as f32)?;
+            json!({"x":pos[0],"y":pos[1],"heading":heading})
+        },
+        "closest_point"=>{
+            let (path,distance,pos,heading,dist_to_track)=g.mod_closest_track_point([num(0)? as f32,num(1)? as f32])?;
+            json!({"path":path,"distance":distance,"x":pos[0],"y":pos[1],"heading":heading,"dist_to_track":dist_to_track})
+        },
+        "query_bloons_near"=>{
+            let (x,y,radius,limit)=(num(0),num(1),num(2),int(3));
+            let (Some(x),Some(y),Some(radius),Some(limit))=(x,y,radius,limit) else{return Some(json!([]))};
+            if radius<0.0||limit<=0{return Some(json!([]));}
             let r2=(radius as f32)*(radius as f32);
-            let cap=(limit as usize).min(256);
             let (cx,cy)=(x as f32,y as f32);
-            let mut out=Vec::new();
-            for (i,b) in g.bloons.iter().enumerate(){
-                let dx=b.pos[0]-cx;let dy=b.pos[1]-cy;
-                if dx*dx+dy*dy<=r2{
-                    out.push(to_dyn(&crate::mod_entities::bloon(g,i)));
-                    if out.len()>=cap{break;}
-                }
-            }
-            out
-        })
-    });
-    e.register_fn("query_bloons",|offset:i64,limit:i64|->Array{
-        with_game(Array::new(),|g|{
-            if offset<0||limit<=0{return Array::new();}
-            let start=(offset as usize).min(g.bloons.len());
-            let end=(start.saturating_add((limit as usize).min(256))).min(g.bloons.len());
-            (start..end).map(|i|to_dyn(&crate::mod_entities::bloon(g,i))).collect()
-        })
-    });
-    e.register_fn("query_towers",|offset:i64,limit:i64|->Array{
-        with_game(Array::new(),|g|{
-            if offset<0||limit<=0{return Array::new();}
-            let start=(offset as usize).min(g.towers.len());
-            let end=(start.saturating_add((limit as usize).min(256))).min(g.towers.len());
-            (start..end).map(|i|to_dyn(&crate::mod_entities::tower(g,i))).collect()
-        })
-    });
-    e.register_fn("query_tower",|id:i64|->Dynamic{
-        with_game(Dynamic::UNIT,|g|{
-            if id<=0{return Dynamic::UNIT;}
-            g.towers.iter().position(|t|t.id==id as u64).map_or(Dynamic::UNIT,|i|to_dyn(&crate::mod_entities::tower(g,i)))
-        })
-    });
-    e.register_fn("has_mod_tag",|bloon_id:i64,tag:&str|->bool{
-        with_game(false,|g|{
-            if bloon_id<=0{return false;}
-            g.bloons.iter().find(|b|b.id==bloon_id as u64).is_some_and(|b|{
-                b.mod_tags.as_deref().into_iter().flatten().any(|(t,exp,_)|t==tag&&*exp>g.sim_elapsed)
-            })
-        })
-    });
+            g.bloons.iter().enumerate().filter(|(_,b)|{let dx=b.pos[0]-cx;let dy=b.pos[1]-cy;dx*dx+dy*dy<=r2})
+                .take((limit as usize).min(256)).map(|(i,_)|crate::mod_entities::bloon(g,i)).collect()
+        },
+        "query_bloons"=>page(g.bloons.len()).into_iter().flatten().map(|i|crate::mod_entities::bloon(g,i)).collect(),
+        "query_towers"=>page(g.towers.len()).into_iter().flatten().map(|i|crate::mod_entities::tower(g,i)).collect(),
+        "query_tower"=>{
+            let id=u64::try_from(int(0)?).ok()?;
+            crate::mod_entities::tower(g,g.towers.iter().position(|t|t.id==id)?)
+        },
+        "has_mod_tag"=>{
+            let (id,tag)=(int(0)?,args.get(1)?.as_str()?);
+            json!(id>0&&g.bloons.iter().find(|b|b.id==id as u64).is_some_and(|b|
+                b.mod_tags.as_deref().into_iter().flatten().any(|(t,exp,_)|t==tag&&*exp>g.sim_elapsed)))
+        },
+        _=>return None,
+    })};
+    found().unwrap_or(Value::Null)
+}
+fn scoped_helpers(e:&mut Engine){
+    fn run(name:&str,args:&[Value])->Dynamic{with_game(Dynamic::UNIT,|g|to_dyn(&helper(g,name,args)))}
+    fn list(name:&str,args:&[Value])->Array{run(name,args).try_cast::<Array>().unwrap_or_default()}
+    e.register_fn("track_count",||->i64{with_game(0,|g|g.tracks.len() as i64)});
+    e.register_fn("track_info",|path:i64|run("track_info",&[json!(path)]));
+    e.register_fn("point_at",|path:i64,distance:f64|run("point_at",&[json!(path),json!(distance)]));
+    e.register_fn("closest_point",|x:f64,y:f64|run("closest_point",&[json!(x),json!(y)]));
+    e.register_fn("query_bloons_near",|x:f64,y:f64,radius:f64,limit:i64|list("query_bloons_near",&[json!(x),json!(y),json!(radius),json!(limit)]));
+    e.register_fn("query_bloons",|offset:i64,limit:i64|list("query_bloons",&[json!(offset),json!(limit)]));
+    e.register_fn("query_towers",|offset:i64,limit:i64|list("query_towers",&[json!(offset),json!(limit)]));
+    e.register_fn("query_tower",|id:i64|run("query_tower",&[json!(id)]));
+    e.register_fn("has_mod_tag",|bloon_id:i64,tag:&str|->bool{run("has_mod_tag",&[json!(bloon_id),json!(tag)]).as_bool().unwrap_or(false)});
 }
 impl Definition {
     pub fn validate(&self)->Result<(),String>{
         if self.id.is_empty()||self.id.len()>160||!self.id.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_:".contains(&b))
             ||self.source.len()>32768||!(1..=3600).contains(&self.tick_interval){return Err("Invalid script ID, size or tick interval".into());}
-        engine().compile(&self.source).map_err(|e|format!("Script {}: {e}",self.id))?;
+        if self.module.is_empty(){engine().compile(&self.source).map_err(|e|format!("Script {}: {e}",self.id))?;}
+        else if !self.source.is_empty()||!self.module.ends_with(".wasm")||!rrbtd6_coop::mods::asset_path_ok(&self.module)
+            ||self.digest.len()!=64||!self.digest.bytes().all(|b|b.is_ascii_hexdigit()){
+            return Err(format!("Script {}: a module is assets/<folder>/<name>.wasm with its digest, and no source",self.id));
+        }
         Ok(())
+    }
+}
+fn sha256(b:&[u8])->String{
+    use sha2::Digest as _;
+    sha2::Sha256::digest(b).iter().map(|x|format!("{x:02x}")).collect()
+}
+/// Reads each module from `mods/<mod id>/` (a script's ID is `<mod id>:<name>`), checking its hash.
+/// One that is missing or differs stays empty and its script is disabled.
+pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
+    for d in scripts.iter_mut().filter(|d|!d.module.is_empty()){
+        let owner=d.id.split(':').next().unwrap_or("");
+        let path=mods.join(owner).join(&d.module);
+        let bytes=std::fs::metadata(&path).ok().filter(|m|m.len()<=crate::mod_wasm::MAX_BYTES as u64)
+            .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(&d.digest));
+        match bytes{Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -276,7 +564,8 @@ impl Command {
         if valid {Ok(())}else{Err("Invalid script command".into())}
     }
 }
-struct Script {id:String,ast:AST,state:Dynamic,events:BTreeSet<String>,muted:BTreeSet<String>,interval:u32,disabled:bool}
+enum Body {Rhai {ast:AST,state:Dynamic}, Wasm(Box<crate::mod_wasm::Script>)}
+struct Script {id:String,owner:std::sync::Arc<str>,api:u32,body:Body,fuel:Fuel,events:BTreeSet<String>,muted:BTreeSet<String>,interval:u32,disabled:bool}
 #[derive(Clone)]
 pub struct OwnedWidget {pub owner:String,pub widget:Widget}
 #[derive(Default)]
@@ -289,8 +578,17 @@ pub struct Runtime {
     pub last_towers:usize,
     queries:Vec<(String,crate::mod_entities::Query)>,
     damage:Vec<(u64,Option<u64>,i32,Option<u64>)>,
+    /// api 2's queued `set` and `damage`, in call order.
+    pub writes:Vec<crate::mod_refs::Write>,
+    /// No timer is due before this step (`Game::mod_fire_timers`).
+    pub timer_due:u64,
     events:BTreeSet<String>,
     pub intercepts:u8,
+    /// api 2's events someone listens to (`mod_events` bits), and whether an api 2 script runs.
+    pub notify:u32,
+    pub v2:bool,
+    /// Tests: every api 2 event dispatched, with its payload.
+    #[cfg(test)] pub seen:Vec<(String,Value)>,
     fuel:Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,fuel_tick:u64,
 }
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
@@ -306,9 +604,16 @@ impl Runtime {
             (used.fetch_add(1,std::sync::atomic::Ordering::Relaxed)>100_000).then(||Dynamic::from("Shared mod operation budget exceeded"))
         });
         for d in defs {
-            match e.compile(&d.source){
-                Ok(ast)=>{let events=ast.iter_functions().filter(|f|f.params.len()==1).map(|f|f.name.to_owned()).collect();
-                    scripts.push(Script{id:d.id,ast,state:rhai::Map::new().into(),events,muted:BTreeSet::new(),interval:d.tick_interval,disabled:false});},
+            let body=if d.module.is_empty()&&d.bytes.is_empty(){
+                e.compile(&d.source).map_err(|e|e.to_string()).map(|ast|{
+                    let events:BTreeSet<String>=ast.iter_functions().filter(|f|f.params.len()==1).map(|f|f.name.to_owned()).collect();
+                    (Body::Rhai{ast,state:rhai::Map::new().into()},events)
+                })
+            }else{
+                crate::mod_wasm::Script::new(&d.bytes,d.api).map(|m|{let events=m.hooks().map(str::to_owned).collect();(Body::Wasm(Box::new(m)),events)})
+            };
+            match body{
+                Ok((body,events))=>scripts.push(Script{owner:d.id.as_str().into(),id:d.id,api:d.api,body,fuel:Fuel::default(),events,muted:BTreeSet::new(),interval:d.tick_interval,disabled:false}),
                 Err(err)=>eprintln!("Mod script {} disabled: {err}",d.id),
             }
         }
@@ -316,11 +621,65 @@ impl Runtime {
         let mut runtime=Self{engine:Some(e),scripts,fuel:Some(fuel),session:SESSION.fetch_add(1,std::sync::atomic::Ordering::Relaxed),..Self::default()};
         runtime.reindex();runtime
     }
-    pub fn pending_entities(&self)->bool{!self.queries.is_empty()||!self.damage.is_empty()}
+    pub fn pending_entities(&self)->bool{!self.queries.is_empty()||!self.damage.is_empty()||!self.writes.is_empty()}
     pub fn active(&self)->bool{self.scripts.iter().any(|s|!s.disabled)}
+    pub fn loaded(&self)->bool{!self.scripts.is_empty()}
+    /// An api 2 script is loaded (`Game::mod_events` is part of the co-op checksum).
+    pub fn has_v2(&self)->bool{self.scripts.iter().any(|s|s.api>=2)}
+    /// The shared Rhai budget can't give a high-frequency event's call its full limit, so it is
+    /// skipped (as spent Wasm fuel skips one), not run into the limit (which disables the script).
+    fn rhai_spent(&self,event:&str)->bool{
+        let busy=matches!(event,"on_hit"|"before_leak")||event.starts_with("on_bloon_")||event.starts_with("on_projectile_");
+        busy&&self.fuel.as_ref().is_some_and(|f|f.load(std::sync::atomic::Ordering::Relaxed)+30_000>100_000)
+    }
+    /// What scripts keep between calls, for the co-op checksum.
+    pub fn hash_state(&self,h:&mut blake3::Hasher){
+        fn text(h:&mut blake3::Hasher,b:&[u8]){h.update(&(b.len() as u64).to_le_bytes());h.update(b);}
+        for s in &self.scripts{
+            text(h,s.id.as_bytes());h.update(&[s.disabled as u8]);
+            h.update(&(s.muted.len() as u64).to_le_bytes());
+            for m in &s.muted{text(h,m.as_bytes());}
+            match &s.body{
+                Body::Rhai{state,..}=>{
+                    // `state_size` has checked it converts; map keys come out sorted.
+                    let mut out=Vec::new();
+                    crate::mod_wasm::encode(&rhai::serde::from_dynamic(state).unwrap_or_default(),&mut out);
+                    text(h,&out);
+                },
+                Body::Wasm(module)=>module.hash_state(h),
+            }
+        }
+        // Work queued for a later step: a desync there shows before it lands.
+        h.update(&(self.queries.len() as u64).to_le_bytes());
+        for (owner,q) in &self.queries{
+            text(h,owner.as_bytes());
+            h.update(&[q.kind as u8]);h.update(&(q.offset as u64).to_le_bytes());h.update(&(q.limit as u64).to_le_bytes());text(h,q.tag.as_bytes());
+        }
+        h.update(&(self.damage.len() as u64).to_le_bytes());
+        for &(id,layer,amount,tower) in &self.damage{
+            for v in [id,layer.map_or(u64::MAX,|l|l),amount as u32 as u64,tower.map_or(u64::MAX,|t|t)]{h.update(&v.to_le_bytes());}
+            h.update(&[layer.is_some() as u8,tower.is_some() as u8]);
+        }
+        h.update(&(self.writes.len() as u64).to_le_bytes());
+        for w in &self.writes{w.hash(h);}
+        h.update(&self.timer_due.to_le_bytes());
+    }
+    fn call(&self,script:&Script)->CallCell{
+        let mut call=crate::mod_refs::Call::new(script.owner.clone(),script.api);
+        if let Body::Rhai{..}=script.body{call.ops=self.fuel.clone();}
+        std::cell::RefCell::new(call)
+    }
+    /// After a hook: its data and timers go onto the entities, its writes into the queue.
+    fn finish(writes:&mut Vec<crate::mod_refs::Write>,timer_due:&mut u64,g:&mut Game,call:CallCell){
+        let call=call.into_inner();
+        for (r,slot) in call.pending{g.mod_store_slot(r,slot);}
+        *timer_due=(*timer_due).min(call.due);
+        let room=crate::mod_refs::MAX_WRITES.saturating_sub(writes.len());
+        writes.extend(call.writes.into_iter().take(room));
+    }
     pub fn listens(&self,event:&str)->bool{self.events.contains(event)}
     fn prepare_budget(&mut self,tick:u64){
-        if self.fuel_tick!=tick{self.fuel_tick=tick;if let Some(f)=&self.fuel{f.store(0,std::sync::atomic::Ordering::Relaxed);}}
+        if self.fuel_tick!=tick{self.fuel_tick=tick;for s in &mut self.scripts{s.fuel=Fuel::default();}if let Some(f)=&self.fuel{f.store(0,std::sync::atomic::Ordering::Relaxed);}}
     }
     fn reindex(&mut self){
         self.events=self.scripts.iter().filter(|s|!s.disabled).flat_map(|s|s.events.difference(&s.muted).cloned()).collect();
@@ -335,33 +694,53 @@ impl Runtime {
         for (name,mask) in [("before_damage",DAMAGE),("before_fire",FIRE),("before_place",PLACE),("before_sell",SELL),("before_upgrade",UPGRADE)]{
             if self.events.contains(name){self.intercepts|=mask;}
         }
+        let v2:Vec<&Script>=self.scripts.iter().filter(|s|!s.disabled&&s.api>=2).collect();
+        self.v2=!v2.is_empty();
+        self.notify=crate::mod_events::EVENTS.iter().filter(|(name,_)|v2.iter().any(|s|s.events.contains(*name)&&!s.muted.contains(*name)))
+            .fold(0,|m,(_,bit)|m|bit);
     }
     pub fn dispatch(&mut self,g:&mut Game,event:&str,owner:Option<&str>,payload:Value){
+        #[cfg(test)] if crate::mod_events::v2_only(event)&&event!="on_timer"{self.seen.push((event.into(),payload.clone()));}
         self.prepare_budget(g.sim_elapsed);
         let Some(e)=&self.engine else{return};
         let mut reindex=false;
-        for script in &mut self.scripts {
+        for k in 0..self.scripts.len() {
+            let script=&self.scripts[k];
             if script.disabled||(!script.events.contains(event)||script.muted.contains(event))||owner.is_some_and(|o|o!=script.id)
-                ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0 {continue;}
+                ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0
+                // (api 2's hook: an api 1 script with a function of that name keeps it uncalled.)
+                ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
+            if matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
+            let call=self.call(script);
+            let script=&mut self.scripts[k];
             // Small snapshots only. No serialization of models/entities on each tick.
-            let ctx=context(g,&payload);
-            let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut script.state);
-            let result={
-                let _guard=GameScopeGuard::enter(g);
-                e.call_fn_with_options::<Array>(options,&mut Scope::new(),&script.ast,event,(ctx,))
-            }.map_err(|e|e.to_string()).and_then(|a|decode::<Vec<Command>>(&a.into()));
+            let result=match &mut script.body{
+                Body::Rhai{ast,state}=>{
+                    let ctx=context(g,&payload);
+                    let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(state);
+                    let result={
+                        let _guard=GameScopeGuard::enter(g,&call);
+                        e.call_fn_with_options::<Array>(options,&mut Scope::new(),ast,event,(ctx,))
+                    }.map_err(|e|e.to_string()).and_then(|a|decode::<Vec<Command>>(&a.into()));
+                    result.and_then(|c|{state_size(state)?;Ok(c)})
+                },
+                Body::Wasm(module)=>{
+                    let view=GameView{g,event:Payload::Json(std::borrow::Cow::Borrowed(&payload)),decision:&Decision::default(),call:&call};
+                    let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
+                    out.and_then(|o|{
+                        if o.decision!=Decision::default(){return Err("Only before_ hooks can decide".into());}
+                        if o.commands.is_empty(){return Ok(Vec::new());}
+                        serde_json::from_slice::<Vec<Command>>(&o.commands).map_err(|e|e.to_string())
+                    })
+                },
+            };
             let commands=result.and_then(|commands|{
-                state_size(&script.state)?;
                 if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{
                     command.validate(g)?;
                     if let Command::Listen{event,..}=command {
                         if !script.events.contains(event){return Err(format!("No one-argument callback named {event}"));}
                     }
-                }
-                if self.queries.len()+commands.iter().filter(|c|matches!(c,Command::Inspect{..})).count()>64
-                    ||self.damage.len()+commands.iter().filter(|c|matches!(c,Command::DamageBloon{..})).count()>512{
-                    return Err("Pending entity command limit exceeded".into());
                 }
                 if commands.iter().any(|c|matches!(c,Command::Prop{..}|Command::RemoveProp{..})){
                     let mut pkeys:BTreeSet<_>=self.props.keys().cloned().collect();
@@ -382,13 +761,15 @@ impl Runtime {
                 Ok(commands)
             });
             let commands=match commands {Ok(c)=>c,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
+            Self::finish(&mut self.writes,&mut self.timer_due,g,call);
+            let script=&mut self.scripts[k];
             for command in commands {match command {
                 Command::Listen{event,enabled}=>{
                     reindex|=if enabled{script.muted.remove(&event)}else{script.muted.insert(event)};
                 },
-                Command::Inspect{query}=>self.queries.push((script.id.clone(),query)),
+                Command::Inspect{query}=>if self.queries.len()<MAX_QUERIES{self.queries.push((script.id.clone(),query))},
                 Command::EntityPatch{patch}=>patch.apply(g),
-                Command::DamageBloon{id,layer,amount,tower}=>self.damage.push((id,layer,amount,tower)),
+                Command::DamageBloon{id,layer,amount,tower}=>if self.damage.len()<MAX_DAMAGE{self.damage.push((id,layer,amount,tower))},
                 Command::TransformBloon{id,layer,bloon}=>g.mod_transform_bloon(id,layer,&bloon),
                 Command::Prop{id,asset,pos,rot,scale,anim,visible}=>{
                     self.props.insert((script.id.clone(),id.clone()),ModProp{owner:script.id.clone(),id,asset,pos,rot,scale,anim,visible});
@@ -400,7 +781,12 @@ impl Runtime {
                 Command::Cash{amount}=>g.cash=(g.cash+amount).clamp(0.0,1e12),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing}=>{g.sandbox_spawn(&name,false,false,false,count,spacing);},
-                Command::ClearBloons=>g.clear_bloons(),Command::ResetCooldowns=>g.reset_cooldowns(),
+                Command::ClearBloons=>{
+                    // (`clear_bloons` notes nothing while the runtime is out of the game.)
+                    if self.notify&crate::mod_events::BLOON_EVENTS!=0{for i in 0..g.bloons.len(){g.mod_note_removed(i,crate::mod_events::REMOVED);}}
+                    g.clear_bloons();
+                },
+                Command::ResetCooldowns=>g.reset_cooldowns(),
                 Command::Ui{widget}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=widget.id);self.widgets.push(OwnedWidget{owner:script.id.clone(),widget});self.revision+=1;},
                 Command::RemoveUi{id}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=id);self.revision+=1;},
                 Command::Popup{title,body}=>{self.popup=Some((title,body));self.revision+=1;},
@@ -408,34 +794,63 @@ impl Runtime {
         }
         if reindex{self.reindex();}
     }
-    pub fn intercept(&mut self,g:&Game,event:&str,mut payload:Value)->Decision{
+    pub fn intercept(&mut self,g:&mut Game,event:&str,payload:Payload)->Decision{
+        // The Rhai copy: built once per api version, only if a Rhai script is subscribed.
+        let mut copy:Option<(u32,Value)>=None;
+        #[cfg(test)] if crate::mod_events::v2_only(event){self.seen.push((event.into(),payload.value_with(g,&Decision::default(),2)));}
         self.prepare_budget(g.sim_elapsed);
         let Some(e)=&self.engine else{return Decision::default()};
         let mut result=Decision::default();let mut reindex=false;
-        for script in &mut self.scripts{
-            if script.disabled||(!script.events.contains(event)||script.muted.contains(event)){continue;}
-            let ctx=context(g,&payload);
-            let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut script.state);
-            let decision={
-                let _guard=GameScopeGuard::enter(g);
-                e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),&script.ast,event,(ctx,))
-            }.map_err(|e|e.to_string()).and_then(|v|decode::<Decision>(&v))
-                .and_then(|d|{d.validate(event)?;state_size(&script.state)?;Ok(d)});
+        for k in 0..self.scripts.len(){
+            let script=&self.scripts[k];
+            if script.disabled||(!script.events.contains(event)||script.muted.contains(event))
+                ||crate::mod_events::v2_only(event)&&script.api<2
+                ||matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
+            let call=self.call(script);
+            let script=&mut self.scripts[k];
+            let g_ref:&Game=g;
+            let decision=match &mut script.body{
+                Body::Rhai{ast,state}=>{
+                    let g=g_ref;
+                    let api=script.api.min(2);
+                    if copy.as_ref().is_none_or(|c|c.0!=api){copy=Some((api,payload.value_with(g,&result,api)));}
+                    let ctx=context(g,&copy.as_ref().unwrap().1);
+                    let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(state);
+                    let out={
+                        let _guard=GameScopeGuard::enter(g,&call);
+                        e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),ast,event,(ctx,))
+                    };
+                    // (`on_hit` and `before_leak` may return nothing.)
+                    out.map_err(|e|e.to_string()).and_then(|v|if v.is_unit()&&matches!(event,"on_hit"|"before_leak"){Ok(Decision::default())}else{decode::<Decision>(&v)})
+                        .and_then(|d|{d.validate(event)?;state_size(state)?;Ok(d)})
+                },
+                Body::Wasm(module)=>{
+                    let view=GameView{g:g_ref,event:payload.borrow(),decision:&result,call:&call};
+                    let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
+                    out.and_then(|o|{
+                        if !o.commands.is_empty(){return Err("before_ hooks cannot send commands".into());}
+                        o.decision.validate(event)?;Ok(o.decision)
+                    })
+                },
+            };
             let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
+            Self::finish(&mut self.writes,&mut self.timer_due,g,call);
+            let script=&mut self.scripts[k];
             // Only this owner and current hook are muted, after its final decision applies.
             if d.unsubscribe{reindex|=script.muted.insert(event.to_owned());}
-            if d.damage.is_some(){result.damage=d.damage;payload["damage"]=json!(d.damage);}
-            if d.count.is_some(){result.count=d.count;payload["count"]=json!(d.count);}
-            if d.speed.is_some(){result.speed=d.speed;payload["speed"]=json!(d.speed);}
-            if d.pierce.is_some(){result.pierce=d.pierce;payload["pierce"]=json!(d.pierce);}
-            if d.direction.is_some(){result.direction=d.direction;payload["direction"]=json!(d.direction);}
+            if d.damage.is_some(){result.damage=d.damage;if let Some(c)=&mut copy{c.1["damage"]=json!(d.damage);}}
+            if d.count.is_some(){result.count=d.count;if let Some(c)=&mut copy{c.1["count"]=json!(d.count);}}
+            if d.speed.is_some(){result.speed=d.speed;if let Some(c)=&mut copy{c.1["speed"]=json!(d.speed);}}
+            if d.pierce.is_some(){result.pierce=d.pierce;if let Some(c)=&mut copy{c.1["pierce"]=json!(d.pierce);}}
+            if d.lives.is_some(){result.lives=d.lives;if let Some(c)=&mut copy{c.1["lives"]=json!(d.lives);}}
+            if d.direction.is_some(){result.direction=d.direction;if let Some(c)=&mut copy{c.1["direction"]=json!(d.direction);}}
             if d.cancel{result.cancel=true;break;}
         }
         if reindex{self.reindex();}result
     }
 }
 impl Game {
-    pub fn mod_intercept(&mut self,event:&str,payload:Value)->Decision{
+    pub fn mod_intercept(&mut self,event:&str,payload:Payload)->Decision{
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;result
     }
@@ -455,11 +870,13 @@ impl Game {
         let damage=std::mem::take(&mut self.mod_runtime.damage);
         for (owner,query) in queries {let payload=query.snapshot(self);self.mod_event_payload("on_query",Some(&owner),payload);}
         for (id,layer,amount,tower) in damage {self.mod_damage_bloon_by(id,layer,amount,tower);}
+        self.mod_apply_writes();
     }
     pub fn mod_flush_damage(&mut self){
-        if self.mod_runtime.damage.is_empty(){return;}
+        if self.mod_runtime.damage.is_empty()&&self.mod_runtime.writes.is_empty(){return;}
         let damage=std::mem::take(&mut self.mod_runtime.damage);
         for (id,layer,amount,tower) in damage {self.mod_damage_bloon_by(id,layer,amount,tower);}
+        self.mod_apply_writes();
     }
     pub fn mod_map_pick(&mut self,owner:&str,tag:&str,at:[f32;2]){
         if self.mod_runtime.pick_request.as_ref().is_some_and(|p|p.owner==owner&&p.tag==tag){
@@ -478,6 +895,42 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn spent_wasm_fuel_skips_calls_and_keeps_a_reserve_for_ticks(){
+        let call=crate::mod_wasm::CALL_FUEL;
+        let mut f=Fuel::default();
+        f.used=WASM_STEP_FUEL-call;
+        assert!(f.pool("before_damage").is_some());
+        f.used+=1;
+        assert!(f.pool("before_damage").is_none(),"never started with less than a full call");
+        *f.pool("on_tick").unwrap()+=call;
+        assert!(f.pool("on_tick").is_some());
+        f.reserve_used+=1;
+        assert!(f.pool("on_tick").is_none());
+    }
+    #[test]fn modules_load_from_the_mod_folder_only_with_the_right_hash(){
+        let mods=std::env::temp_dir().join(format!("rtd6-modules-{}",std::process::id()));
+        std::fs::create_dir_all(mods.join("m/assets/scripts")).unwrap();
+        std::fs::write(mods.join("m/assets/scripts/a.wasm"),b"abc").unwrap();
+        let def=|digest:&str|Definition{api:1,id:"m:a".into(),source:String::new(),module:"assets/scripts/a.wasm".into(),
+            digest:digest.into(),bytes:Default::default(),tick_interval:60};
+        let mut defs=[def(&sha256(b"abc")),def(&sha256(b"abd"))];
+        defs[0].validate().unwrap();
+        load_modules(&mods,&mut defs);
+        std::fs::remove_dir_all(&mods).unwrap();
+        assert_eq!(defs[0].bytes.as_slice(),b"abc");
+        assert!(defs[1].bytes.is_empty());
+        let mut escape=def(&sha256(b"abc"));escape.module="assets/../a.wasm".into();
+        assert!(escape.validate().is_err());
+    }
+    #[test] fn api_1_scripts_keep_their_own_functions_named_like_api_2_calls(){
+        // A script's own function wins over the registered one, so an api 1 helper named `get`,
+        // `data` or `query` behaves as before; called from outside a hook, the new calls fail.
+        let e=engine();
+        let n=e.eval::<i64>("fn get(a, b) { a + b } fn data(x) { x * 2 } fn query(m) { 7 } get(1, 2) + data(3) + query(#{})").unwrap();
+        assert_eq!(n,16);
+        assert!(e.eval::<Dynamic>("query(#{kind: \"bloon\", limit: 1})").is_err());
+        assert_eq!(e.eval::<i64>("ref_id(bloon_ref(42))").unwrap(),42);
+    }
     #[test] fn runtime_cannot_import_files_and_limits_infinite_loops(){
         let e=engine();let mut scope=Scope::new();
         assert!(e.eval::<Dynamic>("loop {}").is_err());
@@ -506,7 +959,7 @@ mod tests {
         assert!(Decision{damage:Some(2.0),..Default::default()}.validate("before_place").is_err());
         assert!(Decision{count:Some(0),..Default::default()}.validate("before_fire").is_err());
         assert!(Decision{speed:Some(f32::NAN),..Default::default()}.validate("before_fire").is_err());
-        let mut r=Runtime::new(vec![Definition{id:"fuel".into(),tick_interval:1,source:"fn before_damage(ctx) { #{} }".into()}]);
+        let mut r=Runtime::new(vec![Definition{api:1,id:"fuel".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{} }".into()}]);
         assert_eq!(r.intercepts,DAMAGE);
         r.fuel.as_ref().unwrap().store(100_001,std::sync::atomic::Ordering::Relaxed);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
@@ -518,8 +971,8 @@ mod tests {
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
     }
     #[test]fn muted_hooks_keep_owner_widgets_and_other_subscribers(){
-        let defs=["a","b"].map(|id|Definition{id:id.into(),tick_interval:60,
-            source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
+        let defs=["a","b"].map(|id|Definition{api:1,id:id.into(),tick_interval:60,
+            module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
         r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new()}});
         r.scripts[0].muted.insert("before_fire".into());r.reindex();
@@ -533,7 +986,7 @@ mod tests {
     fn subscriptions_preserve_state_ui_and_other_owners(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{id:"switch".into(),tick_interval:1,source:r#"
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"switch".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
             fn on_new_game(ctx) {
                 this.hits=0;
                 [#{op:"listen",event:"before_damage",enabled:false},
@@ -547,11 +1000,11 @@ mod tests {
         g.mod_event("on_new_game",None);
         assert_eq!(g.mod_runtime.intercepts,0);
         assert!(g.mod_runtime.active());assert_eq!(g.mod_runtime.widgets.len(),1);
-        assert!(!g.mod_intercept("before_damage",json!({"damage":1})).cancel);
+        assert!(!g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).cancel);
         for expected in 1..=2 {
             g.mod_event("on_enable",Some("switch"));
             assert_eq!(g.mod_runtime.intercepts,DAMAGE);
-            assert!(g.mod_intercept("before_damage",json!({"damage":1})).cancel);
+            assert!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).cancel);
             assert_eq!(g.mod_runtime.intercepts,0);
             let before=g.cash;g.mod_event("on_report",None);assert_eq!(g.cash,before+expected as f64);
         }
@@ -560,27 +1013,27 @@ mod tests {
         assert!(g.mod_runtime.widgets.is_empty());assert!(!g.mod_runtime.active());
 
         g.mod_runtime=Runtime::new(vec![
-            Definition{id:"first".into(),tick_interval:1,source:"fn before_damage(ctx) { #{damage:2,unsubscribe:true} }".into()},
-            Definition{id:"second".into(),tick_interval:1,source:"fn before_damage(ctx) { #{damage:ctx.event.damage*3} }".into()},
+            Definition{api:1,id:"first".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:2,unsubscribe:true} }".into()},
+            Definition{api:1,id:"second".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:ctx.event.damage*3} }".into()},
         ]);
-        assert_eq!(g.mod_intercept("before_damage",json!({"damage":1})).damage,Some(6.0));
+        assert_eq!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).damage,Some(6.0));
         assert_eq!(g.mod_runtime.intercepts,DAMAGE,"other owners remain subscribed");
-        assert_eq!(g.mod_intercept("before_damage",json!({"damage":1})).damage,Some(3.0));
+        assert_eq!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).damage,Some(3.0));
     }
     #[test]
     #[ignore="requires locally extracted game data"]
     fn entity_lab_features_unsubscribe_when_idle(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root.join("local_extracted/game/game.json")).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{id:"lab".into(),tick_interval:60,
-            source:std::fs::read_to_string(root.join("tools/mod_examples/entity-lab/entities.rhai")).unwrap()}]);
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"lab".into(),tick_interval:60,
+            module:String::new(),digest:String::new(),bytes:Default::default(),source:std::fs::read_to_string(root.join("tools/mod_examples/entity-lab/entities.rhai")).unwrap()}]);
         g.mod_event("on_new_game",None);
         assert_eq!(g.mod_runtime.intercepts,0);assert!(!g.mod_runtime.listens("on_tick"));
         g.mod_event("on_open",None);assert!(g.mod_runtime.listens("on_tick"));
         g.mod_event("on_boost",None);assert_eq!(g.mod_runtime.intercepts,FIRE);
         g.mod_event("on_boost",None);assert_eq!(g.mod_runtime.intercepts,0);
         g.mod_event("on_shield",None);
-        for _ in 0..5 {assert!(g.mod_intercept("before_damage",json!({"damage":1})).cancel);}
+        for _ in 0..5 {assert!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).cancel);}
         assert_eq!(g.mod_runtime.intercepts,0);
         g.mod_event("on_close",None);assert!(!g.mod_runtime.listens("on_tick"));
         assert_eq!(g.mod_runtime.widgets.len(),1);
@@ -592,7 +1045,7 @@ mod tests {
     fn widget_replacement_at_capacity_and_failure_cleanup(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{id:"limits".into(),tick_interval:60,source:r#"
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"limits".into(),tick_interval:60,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
             fn batch(start) {
                 let out=[];
                 for n in start..(start+32) {out.push(#{op:"ui",widget:#{id:"w"+n,tree:#{name:"Panel",active:true},modal:true}});}
@@ -635,14 +1088,14 @@ mod tests {
         assert_eq!(game.mod_runtime.widgets.len(),1);
         let sn=game.shop.iter().position(|s|s.id=="SniperMonkey").unwrap();
         assert_eq!(game.shop[sn+1].id,"DartMonkey");
-        game.mod_runtime=Runtime::new(vec![Definition{id:"broken".into(),tick_interval:1,
-            source:"fn on_tick(ctx) { [#{op:\"cash\",amount:999}, #{op:\"lives\",value:-1}] }".into()}]);
+        game.mod_runtime=Runtime::new(vec![Definition{api:1,id:"broken".into(),tick_interval:1,
+            module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { [#{op:\"cash\",amount:999}, #{op:\"lives\",value:-1}] }".into()}]);
         let before=game.cash;
         game.mod_event("on_tick",None);
         assert_eq!(game.cash,before,"invalid batches must not apply earlier valid commands");
         assert!(!game.mod_runtime.active());
-        game.mod_runtime=Runtime::new(vec![Definition{id:"loop".into(),tick_interval:1,
-            source:"fn on_tick(ctx) { loop {} [] }".into()}]);
+        game.mod_runtime=Runtime::new(vec![Definition{api:1,id:"loop".into(),tick_interval:1,
+            module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { loop {} [] }".into()}]);
         game.mod_event("on_tick",None);
         assert!(!game.mod_runtime.active());
     }

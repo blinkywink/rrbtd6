@@ -43,6 +43,9 @@ mod nk_maps;
 mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
+mod mod_wasm;
+mod mod_refs;
+mod mod_events;
 mod mod_entities;
 mod mod_ui;
 mod mod_maps;
@@ -451,6 +454,7 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     let mut d = [skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
         .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
         .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
+    mod_runtime::load_modules(&modding::directory(root), &mut d.mod_scripts);
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
