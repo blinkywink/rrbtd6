@@ -5,6 +5,7 @@ The author script receives Mod in its globals and must leave an instance named m
 Python author scripts run only on explicit build. Optional embedded Rhai event scripts run in the client.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -55,13 +56,21 @@ class Tower:
             self.weapon(tier=tier, eject=[-muzzle[0], muzzle[2], muzzle[1]], animation_offset=release)
         return self
 
-    def upgrade(self, path, tier, *, cost=None, stats=None, weapon=None, projectile=None, model=None):
+    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, stats=None, weapon=None, projectile=None, model=None):
         """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5.
         Values are absolute replacements; later calls override earlier calls.
         """
         if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 5:
             raise ValueError("The current engine supports paths 0–2, tiers 1–5; extra paths are not implemented yet")
         edit=dict(op="upgrade_patch", tower=self.id, path=path, tier=tier)
+        if name is not None:
+            edit["name"] = name
+        if icon is not None:
+            edit["icon"] = icon
+        if description is not None:
+            if name is None:
+                raise ValueError("Pass name=... when setting upgrade description=...")
+            self.mod.text({f"{name} Description": description})
         if isinstance(projectile, Projectile):
             edit["projectile_from"]=projectile.path
             projectile=projectile.fields
@@ -72,6 +81,19 @@ class Tower:
             socket=json.loads((self.mod.directory/"assets"/model/"meta.json").read_text(encoding="utf-8")).get("mod_socket",{})
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
+        return self
+
+    def ability(self, *, tiers, name, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False):
+        """Add a scripted or native ability entry to one or more upgrade tier keys (e.g. ['040', '050'])."""
+        ab = {"name": name, "cooldown": float(cooldown), "between_rounds": bool(between_rounds), "ready": bool(ready)}
+        if custom_tag is not None:
+            ab["custom_tag"] = custom_tag
+        if icon is not None:
+            ab["icon"] = icon
+        if upgrade is not None:
+            ab["upgrade"] = upgrade
+        for tier in tiers:
+            self.mod.insert(f"/tower_tiers/{self.id}/tiers/{tier}/abilities", 0, dict(ab))
         return self
 
     def projectile(self, template=None, *, tier="000", attack=0, weapon=0, **fields):
@@ -92,12 +114,12 @@ class Tower:
 
 class Mod:
     author_directory = Path(".")
-    def __init__(self, identifier, name, version="1.0.0", description=""):
+    def __init__(self, identifier, name, version="1.0.0", description="", api_version=1):
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
             raise ValueError("Use a lowercase mod ID, starting with a letter or digit")
         self.id = identifier
         self.directory = self.author_directory
-        self.manifest = dict(api_version=1, id=identifier, name=name, version=version,
+        self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
                              description=description, content=[])
 
     def model(self, asset):
@@ -108,6 +130,37 @@ class Mod:
         if not (self.directory / "assets" / asset / "meta.json").is_file():
             raise ValueError(f"Bake assets/{asset} first with tools/mod_model.py")
         return f"mod:{self.id}/{asset}"
+
+    def asset_png(self, rel):
+        """Reference a PNG inside this mod's assets/ folder (e.g. 'icons/portal.png')."""
+        if not (self.directory / "assets" / rel).is_file():
+            raise ValueError(f"Missing assets/{rel}")
+        return f"mod:{self.id}/{rel}"
+
+    def icon_file(self, rel, source=None):
+        """An icon for statuses' visuals and scripts' show() (api_version 2): a PNG at
+        assets/<folder>/<file>.png, at most 256 x 256 and 256 KiB. `source` copies it there."""
+        if self.manifest["api_version"] < 2: raise ValueError("Icons need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,60}\.png", rel): raise ValueError("An icon is <folder>/<file>.png")
+        if self.directory.name != self.id: raise ValueError("Put mods with icons in a folder matching the mod ID")
+        path = self.directory / "assets" / rel
+        if source is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(Path(source).read_bytes())
+        if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+        data = path.read_bytes()
+        if len(data) > 256 * 1024 or data[:8] != b"\x89PNG\r\n\x1a\n" or max(int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) > 256:
+            raise ValueError(f"assets/{rel} must be a PNG up to 256 x 256 and 256 KiB")
+        icons = self.manifest.setdefault("icons", [])
+        if rel not in icons:
+            if len(icons) >= 32: raise ValueError("A mod lists at most 32 icons")
+            icons.append(rel)
+        return rel
+
+    def text(self, entries):
+        """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
+        self.manifest["content"].append(dict(op="text", entries=dict(entries)))
+        return self
 
     def set(self, path, value):
         self.manifest["content"].append(dict(op="set", path=path, value=value))
@@ -141,6 +194,74 @@ class Mod:
         if not isinstance(source,str) or len(source.encode("utf-8"))>32768:raise ValueError("Script exceeds 32 KiB")
         if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
         self.manifest["content"].append(dict(op="script",id=name,source=source,tick_interval=tick_interval))
+        return self
+
+    def wasm_script(self, name, *, file, tick_interval=60):
+        """Add a module built for wasm32 (tools/modsdk-rs). It is copied into this mod's
+        assets/scripts/, which co-op sends to other players with the rest of assets/."""
+        data=(self.directory/file).read_bytes()
+        if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
+        if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,59}",name):raise ValueError("A script name is letters, digits, - and _")
+        module=f"assets/scripts/{name}.wasm"
+        (self.directory/module).parent.mkdir(parents=True,exist_ok=True);(self.directory/module).write_bytes(data)
+        self.manifest["content"].append(dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval))
+        return self
+
+    STATUS_IMMUNITY = ("lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab")
+
+    def status(self, status_id, *, on, duration, max_stacks=1, reapply="refresh", tick=0, tick_damage_per_stack=0,
+               inherit=False, immune=(), modify=None, per_stack=False, visual=None):
+        """Declare an engine-tracked status (api_version 2; mods/README.md, "Statuses"). Scripts
+        apply it with apply(ref, id, ...); the game counts it down, ticks it and ends it."""
+        if self.manifest["api_version"] < 2: raise ValueError("Statuses need api_version=2")
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", status_id): raise ValueError("A status ID is 1-32 lowercase letters, digits, - and _")
+        if on not in ("bloon", "tower"): raise ValueError("on is 'bloon' or 'tower'")
+        if not 0 < duration <= 3600: raise ValueError("duration is above 0 and at most 3600 seconds")
+        if reapply not in ("refresh", "add_refresh", "longest", "ignore"): raise ValueError("reapply is refresh, add_refresh, longest or ignore")
+        if not 1 <= max_stacks <= 1000: raise ValueError("max_stacks is 1-1000")
+        if tick and not 1 / 60 <= tick <= 3600: raise ValueError("tick is 0 or 1/60 to 3600 seconds")
+        if tick_damage_per_stack and (not tick or on != "bloon"): raise ValueError("tick_damage_per_stack needs a tick, on bloons")
+        if any(i not in self.STATUS_IMMUNITY for i in immune): raise ValueError(f"immune names are {', '.join(self.STATUS_IMMUNITY)}")
+        allowed = ("speed", "damage_taken_add", "damage_taken_mult") if on == "bloon" else ("range", "rate", "damage", "pierce")
+        if any(k not in allowed for k in (modify or {})): raise ValueError(f"{on} statuses modify {', '.join(allowed)}")
+        if on == "tower" and (inherit or immune): raise ValueError("inherit and immune are for bloon statuses")
+        statuses = self.manifest.setdefault("statuses", [])
+        if any(s["id"] == status_id for s in statuses): raise ValueError(f"Status {status_id} is declared twice")
+        if len(statuses) >= 32: raise ValueError("A mod declares at most 32 statuses")
+        entry = dict(id=status_id, on=on, duration=duration, reapply=reapply)
+        if max_stacks != 1: entry["max_stacks"] = max_stacks
+        if tick: entry["tick"] = tick
+        if tick_damage_per_stack: entry["tick_damage_per_stack"] = tick_damage_per_stack
+        if inherit: entry["inherit"] = True
+        if immune: entry["immune"] = list(immune)
+        if modify: entry["modify"] = dict(modify)
+        if per_stack: entry["per_stack"] = True
+        if visual:
+            if any(k not in ("tint", "icon", "bar", "color", "effect") for k in visual): raise ValueError("visual has tint, icon, bar, color, effect")
+            if any(k in visual and not re.fullmatch(r"#[0-9a-fA-F]{6}", visual[k]) for k in ("tint", "color")): raise ValueError("Colours are #rrggbb")
+            if visual.get("bar", "stacks") not in ("stacks", "time"): raise ValueError("bar is 'stacks' or 'time'")
+            if visual.get("effect", "ring") not in ("ring", "sparkle"): raise ValueError("effect is 'ring' or 'sparkle'")
+            if "icon" in visual and visual["icon"] not in self.manifest.get("icons", []): self.icon_file(visual["icon"])
+            entry["visual"] = dict(visual)
+        statuses.append(entry)
+        return self
+
+    def projectile(self, name, from_, **overrides):
+        """Declare a projectile template scripts spawn with spawn_projectile (api_version 2;
+        mods/README.md, "Projectiles"). `from_` is a Power's projectile (RoadSpikes, GlueTrap,
+        MoabMine, CamoTrap, CashDrop) or a JSON pointer to one in the game data; `overrides` are
+        merged into it (each field must exist on it)."""
+        if self.manifest["api_version"] < 2: raise ValueError("Projectile templates need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name): raise ValueError("A template name is 1-64 letters, digits, _ - .")
+        if not (from_.startswith(("/tower_tiers/", "/heroes/", "/power_projectiles/")) or re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", from_)):
+            raise ValueError("from_ is a Power's name (RoadSpikes) or a JSON pointer into tower_tiers, heroes or power_projectiles")
+        templates = self.manifest.setdefault("projectiles", [])
+        if any(t["name"] == name for t in templates): raise ValueError(f"Projectile template {name} is declared twice")
+        if len(templates) >= 64: raise ValueError("A mod declares at most 64 projectile templates")
+        entry = dict(name=name, **{"from": from_})
+        if overrides: entry["projectile"] = dict(overrides)
+        templates.append(entry)
         return self
 
     def tower(self, name, base="DartMonkey", **patch):
@@ -180,6 +301,12 @@ class Mod:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
+        # Modules and icons travel with the manifest.
+        modules = [edit.get("module") for edit in self.manifest["content"]]
+        for module in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])]:
+            if module and (path.parent / module).resolve() != (self.directory / module).resolve():
+                (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
+                (path.parent / module).write_bytes((self.directory / module).read_bytes())
         return path
 
 

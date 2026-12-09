@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>References, data &amp; timers | RustTD6 Mod Docs</title>
+<meta name="description" content="References to bloons, towers and projectiles, your own data and timers on them, and queries.">
+<link rel="canonical" href="https://rusttd6.com/docs/entity-api/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="References, data &amp; timers | RustTD6 Mod Docs">
+<meta property="og:description" content="References to bloons, towers and projectiles, your own data and timers on them, and queries.">
+<meta property="og:url" content="https://rusttd6.com/docs/entity-api/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">Mod API 2</a></li><li><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li><a href="/docs/entity-api/" aria-current="page">References, data & timers</a></li><li><a href="/docs/events/">Events & damage</a></li><li><a href="/docs/statuses/">Statuses</a></li><li><a href="/docs/visuals/">Visuals</a></li><li><a href="/docs/projectiles/">Projectiles</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">Mod API 2</a></li><li><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li><a href="/docs/entity-api/" aria-current="page">References, data & timers</a></li><li><a href="/docs/events/">Events & damage</a></li><li><a href="/docs/statuses/">Statuses</a></li><li><a href="/docs/visuals/">Visuals</a></li><li><a href="/docs/projectiles/">Projectiles</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content">
+    <p class="crumb">Scripting</p>
+    <h1>References, data & timers</h1>
+    <p class="summary">References to bloons, towers and projectiles, your own data and timers on them, and queries.</p>
+    <p><code>API 2</code> Needs <code>api_version</code> 2. <a href="/docs/api2/#versions">About versions</a></p>
+    
+<p>A <strong>reference</strong> is a number naming one bloon, tower or projectile; <code>0</code> means none. Events
+hand you one as <code>ctx.event.ref</code>, queries return them, and <code>bloon_ref(id)</code>,
+<code>tower_ref(id)</code> and <code>projectile_ref(id)</code> make them from IDs (<code>ref_id(r)</code> and
+<code>ref_kind(r)</code> go back). A bloon is gone once its health is 0.</p>
+
+<h2 id="calls">Calls</h2>
+<div class="table"><table><thead><tr><th>Rhai</th><th>Rust (<code>entity::</code>)</th><th>Takes effect</th></tr></thead><tbody><tr><td><code>get(r, "bloon.hp")</code>: a number, or <code>()</code></td><td><code>get(r, field)</code>: <code>Option&lt;f64&gt;</code></td><td>Reads now</td></tr><tr><td><code>set(r, "bloon.hp", 5)</code>, or with a <code>layer</code></td><td><code>set(r, field, v)</code>, <code>set_on_layer</code></td><td>Queued</td></tr><tr><td><code>damage(r, amount, "tag", credit)</code>, or with a <code>layer</code></td><td><code>damage</code>, <code>damage_on_layer</code></td><td>Queued</td></tr><tr><td><code>data(r)</code>: a blob, or <code>()</code></td><td><code>data(r, &amp;mut buf)</code>: <code>Option&lt;usize&gt;</code></td><td>Now</td></tr><tr><td><code>set_data(r, blob)</code></td><td><code>set_data(r, &amp;bytes)</code></td><td>Now</td></tr><tr><td><code>timer(r, "name", ticks)</code></td><td><code>timer(r, name, ticks)</code></td><td>Now</td></tr><tr><td><code>query(#{…})</code>: array of references, or <code>()</code></td><td><code>Query::bloons()….run(&amp;mut out)</code></td><td>Now</td></tr></tbody></table></div>
+<p>The writing calls return <code>0</code> (done or queued), <code>1</code> (the entity is gone) or <code>2</code>
+(refused: unknown field, value out of range, too many timers). Queued calls apply in call order at the next
+simulation boundary: right after <code>on_tick</code>, or at the start of the next step for calls made during a step.
+<code>layer</code> refuses the change if the bloon has since moved to another layer.</p>
+
+<h2 id="fields">Fields</h2>
+<div class="table"><table><thead><tr><th>Kind</th><th>Read only</th><th>Can also be set</th></tr></thead><tbody><tr><td>Bloon (<code>bloon.</code>)</td><td><code>id</code>, <code>layer</code>, <code>fortified</code>, <code>regrow</code>, <code>is_moab</code>, <code>ref</code>, <code>properties</code> (the bits native immunity checks, as a query's <code>has</code>), <code>lead</code>, <code>black</code>, <code>white</code>, <code>zebra</code>, <code>purple</code>, <code>frozen</code> (0 or 1)</td><td><code>hp</code>, <code>x</code>, <code>y</code>, <code>distance</code>, <code>path</code>, <code>hold</code> (0 or 1), <code>camo</code> (only to 0, removing camo from its children too)</td></tr><tr><td>Tower (<code>tower.</code>)</td><td><code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code></td><td><code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code></td></tr><tr><td>Projectile (<code>projectile.</code>)</td><td><code>id</code>, <code>owner</code>, <code>x</code>, <code>y</code></td><td><code>velocity.x</code>, <code>velocity.y</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code> (seconds)</td></tr></tbody></table></div>
+<p>In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
+
+<h2 id="data">Data and timers</h2>
+<ul>
+  <li><strong>Data:</strong> up to 512 bytes per entity per mod. Writing nothing removes it.</li>
+  <li><strong>Timers:</strong> up to 8 names (32 bytes each) per entity per mod, 1–10,000,000 simulation steps ahead (60 per second). <code>0</code> cancels; setting a name again moves it.</li>
+  <li>A due timer runs <code>on_timer(ctx)</code> at the start of a step, with <code>ctx.event</code> holding <code>ref</code>, <code>kind</code>, <code>id</code> and <code>name</code>. It fires once.</li>
+  <li>A bloon's children copy its data and timers. A tower keeps them through upgrades. Projectiles made by a projectile copy them.</li>
+  <li>Your mod only sees its own data and timers.</li>
+</ul>
+<pre class="code" data-lang="rhai"><code>// Damage each new bloon once, two seconds after it appears.
+fn on_bloon_spawn(ctx) {
+    timer(ctx.event.ref, &quot;fuse&quot;, 120);
+    []
+}
+fn on_timer(ctx) {
+    damage(ctx.event.ref, 1, &quot;fuse&quot;, 0);
+    []
+}</code></pre>
+
+<h2 id="queries">Queries</h2>
+<pre class="code" data-lang="rhai"><code>let near = query(#{kind: &quot;bloon&quot;, circle: [x, y, 40.0], limit: 8});</code></pre>
+<div class="table"><table><thead><tr><th>Key</th><th>Meaning</th></tr></thead><tbody><tr><td><code>kind</code></td><td><code>"bloon"</code>, <code>"tower"</code> or <code>"projectile"</code> (required)</td></tr><tr><td><code>limit</code></td><td>1–256 (required in Rhai; Rust defaults to the size of your array)</td></tr><tr><td><code>circle</code></td><td><code>[x, y, radius]</code></td></tr><tr><td><code>path</code></td><td>Bloons only: <code>[path, from, to]</code> along a track. Give at most one of <code>circle</code> and <code>path</code>.</td></tr><tr><td><code>has</code>, <code>lacks</code></td><td>Bloons only, as bits: 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified, 128 regrow, 256 MOAB-class</td></tr><tr><td><code>name</code></td><td>Bloon or tower type, such as <code>"Red"</code> or <code>"MonkeyVillage"</code></td></tr><tr><td><code>tag</code></td><td>Bloons only: a game or mod tag</td></tr><tr><td><code>status</code></td><td>Bloons or towers with a <a href='/docs/statuses/'>status</a></td></tr><tr><td><code>exclude</code></td><td>A reference to leave out</td></tr></tbody></table></div>
+<p>With a circle, results are nearest first. Otherwise bloons furthest along the track come first, and towers and
+projectiles are ordered by ID.</p>
+
+<h2 id="example">A Rust example</h2>
+<p>From <a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/war-drums">War Drums</a>: twice a second, every Monkey Village gives
+the towers around it a status.</p>
+<pre class="code" data-lang="rust"><code>#![no_std]
+use rtd6_mod::entity::{self, Query, Ref};
+use rtd6_mod::{field, status};
+
+const RADIUS: f64 = 60.0;
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_tick() {
+    let (fx, fy) = (field(&quot;tower.x&quot;), field(&quot;tower.y&quot;));
+    let mut villages = [0 as Ref; 16];
+    let Some(n) = Query::towers().name(&quot;MonkeyVillage&quot;)
+        .run(&amp;mut villages) else { return };
+    for &amp;v in &amp;villages[..n.min(villages.len())] {
+        let (Some(x), Some(y)) =
+            (entity::get(v, fx), entity::get(v, fy)) else { continue };
+        let mut near = [0 as Ref; 64];
+        let Some(m) = Query::towers().circle(x, y, RADIUS).exclude(v)
+            .run(&amp;mut near) else { continue };
+        for &amp;t in &amp;near[..m.min(near.len())] {
+            status::apply(t, &quot;drums&quot;, 1, 0.0, v);
+        }
+    }
+}</code></pre>
+
+<h2 id="limits">Limits</h2>
+<ul>
+  <li><code>damage</code> takes 0–1,000,000,000 and goes through the normal damage path (children, cash, hooks). <code>credit</code> is a tower reference (or 0) that gets the pops; <code>before_damage</code> sees the tag as <code>ctx.event.tag</code>.</li>
+  <li>At most 4096 queued calls per step, shared by all mods; the rest are dropped, the same way for every co-op player.</li>
+  <li>Searching costs budget: each lookup or query candidate is 10 fuel in Wasm, and one operation per 16 in Rhai. See <a href="/docs/scripts/#limits">script limits</a>.</li>
+  <li>A Rust <code>Query</code> is built in a 192-byte buffer; if long names overflow it, <code>run</code> returns <code>None</code>.</li>
+</ul>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/entities/"><span>Previous</span>Entities & hooks</a><a class="next" href="/docs/events/"><span>Next</span>Events & damage</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#calls">Calls</a></li><li><a href="#fields">Fields</a></li><li><a href="#data">Data and timers</a></li><li><a href="#queries">Queries</a></li><li><a href="#example">A Rust example</a></li><li><a href="#limits">Limits</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+</body>
+</html>

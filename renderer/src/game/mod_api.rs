@@ -214,6 +214,36 @@ impl Game {
         }
     }
 
+    /// The uid the next projectile made gets, less one (`mod_spawn`).
+    pub(crate) fn mod_next_uid(&self) -> u64 {
+        self.next_uid
+    }
+
+    /// The `spawn_projectile`s of the dispatch that just ran, in call order (`mod_spawn`), then
+    /// the slots (data, timers) their calls wrote. Each must get the uid its call returned: one
+    /// projectile from one emission, right after the dispatch: by construction, as `Origin::Mod`
+    /// skips `before_fire` and `emit_native` makes one per count with no early return (tested for
+    /// every Power template: `mod_spawn_templates_make_one_projectile_each`). The checks below
+    /// (drop the rest of the batch) only guard against a future change there.
+    pub(crate) fn mod_apply_spawns(&mut self, spawns: Vec<crate::mod_spawn::Spawn>) {
+        let single = Self::single_emission();
+        let mut made = 0;
+        for s in &spawns {
+            if self.next_uid + 1 != s.uid { break; }
+            let Some(proj) = self.mod_projectiles.get(&s.key).cloned() else { break };
+            // (A tower credited may have been sold by a command of the same dispatch.)
+            let owner = if s.owner != 0 && self.towers.iter().any(|t| t.id == s.owner) { s.owner } else { 0 };
+            self.emit(&Origin::Mod, s.at, s.dir, &single, &proj, None, [0; 3], owner);
+            if self.next_uid != s.uid { break; }
+            let tick = self.sim_elapsed;
+            self.mod_runtime.count_spawn(tick, s.uid);
+            made = s.uid;
+        }
+        for (r, slot) in std::mem::take(&mut self.mod_runtime.spawn_slots) {
+            if crate::mod_refs::split(r).is_some_and(|(_, uid)| uid <= made) { self.mod_store_slot(r, slot); }
+        }
+    }
+
     pub(crate) fn mod_spawn_fx(&mut self, pos: [f32; 2], fx: &str, scale: f32) {
         self.place_fx.push((pos, fx.to_owned(), scale));
     }
@@ -254,7 +284,6 @@ impl Game {
                     self.mod_damage_bloon_by(id, (layer != 0).then_some(layer), amount, (credit != 0).then_some(credit));
                     self.mod_damage_tag = None;
                 }
-                m::Write::Shield { amount, cap } => self.mod_events.add_shield(amount, cap),
                 m::Write::Set { r, field, value, layer } => {
                     let Some((kind, id)) = m::split(r) else { continue };
                     let mut f = Fields::default();

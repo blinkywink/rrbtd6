@@ -43,7 +43,7 @@ impl Game{
         self.lives=self.start_lives;
         self.shield=self.start_shield;
         self.game_over=false;
-        self.projectiles.clear();
+        self.projectiles.clear(End::Removed);
     }
 }
 

@@ -202,6 +202,8 @@ tr + tr td { border-top: 1px solid var(--line); }
   .cards { grid-template-columns: 1fr; }
   .pager { grid-template-columns: 1fr; }
   .pager .next { text-align: left; }
+  /* Scroll wide tables rather than breaking names mid-word. */
+  .table code { overflow-wrap: normal; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }

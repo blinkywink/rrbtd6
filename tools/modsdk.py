@@ -247,6 +247,23 @@ class Mod:
         statuses.append(entry)
         return self
 
+    def projectile(self, name, from_, **overrides):
+        """Declare a projectile template scripts spawn with spawn_projectile (api_version 2;
+        mods/README.md, "Projectiles"). `from_` is a Power's projectile (RoadSpikes, GlueTrap,
+        MoabMine, CamoTrap, CashDrop) or a JSON pointer to one in the game data; `overrides` are
+        merged into it (each field must exist on it)."""
+        if self.manifest["api_version"] < 2: raise ValueError("Projectile templates need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name): raise ValueError("A template name is 1-64 letters, digits, _ - .")
+        if not (from_.startswith(("/tower_tiers/", "/heroes/", "/power_projectiles/")) or re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", from_)):
+            raise ValueError("from_ is a Power's name (RoadSpikes) or a JSON pointer into tower_tiers, heroes or power_projectiles")
+        templates = self.manifest.setdefault("projectiles", [])
+        if any(t["name"] == name for t in templates): raise ValueError(f"Projectile template {name} is declared twice")
+        if len(templates) >= 64: raise ValueError("A mod declares at most 64 projectile templates")
+        entry = dict(name=name, **{"from": from_})
+        if overrides: entry["projectile"] = dict(overrides)
+        templates.append(entry)
+        return self
+
     def tower(self, name, base="DartMonkey", **patch):
         identifier = f"{self.id}-{name}"
         self.manifest["content"].append(dict(op="tower", id=identifier, base=base, patch=patch))

@@ -1,16 +1,18 @@
 //! Mod API 2 stage C (`docs/dev/research/mod-api-v2.md` section 2): event bits, source snapshots,
-//! the bloon and projectile lifecycle events and the mod shield.
+//! the bloon and projectile lifecycle events.
 //!
 //! - `on_hit` and `before_leak` run where they happen (decision-only, like `before_damage`).
 //! - Bloon and projectile lifecycle events are worked out at the end of the step
 //!   (`Game::mod_drain_events`) and dispatched there, where commands are safe:
-//!   - Bloons: every removal (`remove_bloon`, a leak, `clear_bloons`) leaves a `Note`. A removed id
-//!     that is listed again (a degrade's first child keeps its parent's id) or removed again later
-//!     in the step is a layer change; otherwise the bloon is gone. Ids from `next_id` at the last
-//!     drain on are this step's: each gets one spawn, before anything else about it.
-//!   - Projectiles: the live uids at the last drain and every uid made since (`next_uid` counts
-//!     only projectiles) against the live ones now give each ended projectile exactly once. The
-//!     reason comes from where it was removed (`Game::mod_proj_ended`), else "removed".
+//!   - Bloons: every bloon is made by `Game::spawn_at`, which records a new one's id (`born`; a
+//!     degrade's first child keeps its parent's id and is `Birth::FirstChild`, no spawn); each
+//!     gets one spawn, before anything else about it. Every removal (`remove_bloon`, the leak in
+//!     `Game::bloon_leaks`, `clear_bloons`) leaves a `Note`. A removed id that is listed again or
+//!     removed again later in the step is a layer change; otherwise the bloon is gone.
+//!   - Projectiles: every removal goes through `game::Projectiles` with an `End`, which records
+//!     it once (`Projectiles::ends`). The live uids at the last drain and every uid made since
+//!     (`next_uid` counts only projectiles) against the live ones now check it: a projectile
+//!     gone without a record (none should be) still ends, as "removed".
 use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use crate::game::Game;
@@ -79,26 +81,25 @@ pub struct Note { pub id: u64, pub layer: u64, pub kind: usize, pub pos: [f32; 2
 /// Notes and recorded ends per step; more are dropped, the same way on every player.
 pub const MAX_NOTES: usize = 16384;
 const MAX_SOURCES: usize = 65536;
-pub const MAX_SHIELD: f64 = 1e9;
 
 /// Stage C's state (`Game::mod_events`: hooks see the game while the runtime is taken out of it);
 /// default, and not hashed, without an api 2 script.
 #[derive(Clone, Default)]
 pub struct Events {
     pub notes: Vec<Note>,
-    /// Projectiles removed this step with their reason, in order.
-    pub ends: Vec<(u64, u8)>,
-    /// `next_id` / `next_uid` at the last drain, and the live projectiles then (while
-    /// `on_projectile_end` is listened to).
-    pub bloon_mark: u64,
+    /// Bloons made since the last drain (`Game::spawn_at`, not a first child), in order.
+    pub born: Vec<u64>,
+    /// `next_uid` at the last drain, and the live projectiles then (while `on_projectile_end` is
+    /// listened to).
     pub proj_mark: u64,
     pub proj_live: Vec<u64>,
     /// Interned sources (index 0 unknown), and each tower's newest one.
     pub sources: Vec<Source>,
     pub(crate) index: BTreeMap<Source, u32>,
     pub(crate) last: BTreeMap<u64, u32>,
-    /// The mod shield: leak damage it takes before lives (after the Mana Shield).
-    pub shield: f64,
+    /// (Tests: projectiles that left without a recorded `End`; there should be none.)
+    #[cfg(test)]
+    pub unrecorded: Vec<u64>,
 }
 impl Events {
     pub fn hash(&self, h: &mut blake3::Hasher) {
@@ -108,9 +109,8 @@ impl Events {
             for v in [x.id, x.layer, x.kind as u64, x.pos[0].to_bits() as u64, x.pos[1].to_bits() as u64, x.reason as u64] { n(h, v); }
             hash_hit(&x.hit, h);
         }
-        n(h, self.ends.len() as u64);
-        for &(u, r) in &self.ends { n(h, u); n(h, r as u64); }
-        n(h, self.bloon_mark);
+        n(h, self.born.len() as u64);
+        for &u in &self.born { n(h, u); }
         n(h, self.proj_mark);
         n(h, self.proj_live.len() as u64);
         for &u in &self.proj_live { n(h, u); }
@@ -121,7 +121,6 @@ impl Events {
         }
         n(h, self.last.len() as u64);
         for (&t, &i) in &self.last { n(h, t); n(h, i as u64); }
-        n(h, self.shield.to_bits());
     }
     pub(crate) fn intern(&mut self, s: Source) -> u32 {
         if let Some(&i) = self.index.get(&s) { return i; }
@@ -131,11 +130,6 @@ impl Events {
         self.sources.push(s);
         self.index.insert(s, i);
         i
-    }
-    /// `shield(amount, cap)`: an addition stops at `cap` (a shield already above it stays); a
-    /// negative amount takes off, to 0.
-    pub fn add_shield(&mut self, amount: f64, cap: f64) {
-        self.shield = if amount >= 0.0 { self.shield.max((self.shield + amount).min(cap)) } else { (self.shield + amount).max(0.0) };
     }
 }
 pub fn hash_hit(x: &Hit, h: &mut blake3::Hasher) {
@@ -185,9 +179,4 @@ pub fn reason_code(v: &Value) -> f64 {
 /// A projectile leaving the list: why, from what it has left.
 pub fn end_reason(p: &crate::game::Projectile) -> u8 {
     if p.pierce <= 0.0 { PIERCE } else if p.frames_left <= 0.0 { EXPIRED } else { REMOVED }
-}
-/// Records why `p` leaves the list (`on_projectile_end`), at a removal site.
-#[inline]
-pub fn note_end(notify: u32, ev: &mut Events, p: &crate::game::Projectile) {
-    if notify & PROJ_END != 0 && ev.ends.len() < MAX_NOTES { ev.ends.push((p.uid, end_reason(p))); }
 }

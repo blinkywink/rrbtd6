@@ -146,6 +146,13 @@ use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
 mod mod_event_api;
+mod projectile_list;
+pub(crate) use projectile_list::{End, Projectiles};
+
+/// What `Game::spawn_at` makes: a new bloon (Mod API 2's `on_bloon_spawn`), or a degrade's first
+/// child, which carries on as its parent (its id; `on_bloon_layer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Birth { New, FirstChild }
 mod mod_status_api;
 use crate::mod_status::SpeedMult as _;
 #[cfg(test)]
@@ -154,6 +161,8 @@ mod mod_entity_tests;
 mod mod_event_tests;
 #[cfg(test)]
 mod mod_status_tests;
+#[cfg(test)]
+mod mod_spawn_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -3035,6 +3044,8 @@ pub(crate) enum Origin {
     Ability,
     /// A projectile's child: its mod slots, and its source (`Projectile::mod_src`).
     Child(crate::mod_refs::ModSlots, u32),
+    /// Mod API 2: a script's `spawn_projectile` (`mod_spawn`): cause `mod`, no slots.
+    Mod,
 }
 impl Origin {
     fn of(parent: &Projectile) -> Self { Origin::Child(parent.mod_data.clone(), parent.mod_src) }
@@ -5558,6 +5569,8 @@ pub struct Game {
     power_projectiles: Shared<HashMap<String, Proj>>,
     /// game.json "map_projectiles" (map_logic.rs Action::Emit).
     pub(crate) map_projectiles: Shared<HashMap<String, crate::data::MapProj>>,
+    /// Mod API 2: the mods' projectile templates (`mod_spawn`), by `<mod id>:<name>`.
+    pub(crate) mod_projectiles: Shared<HashMap<String, Proj>>,
     /// Power id -> the tower def it places (powers.rs), for the ones the clone simulates.
     power_tower_defs: Shared<HashMap<String, usize>>,
     /// Defs of Power towers with IgnoreAllMutatorsTowerModel (every mutator filtered out of them).
@@ -5615,7 +5628,7 @@ pub struct Game {
     round_scale: f32,
     pub bloons: Vec<Bloon>,
     pub towers: Vec<Tower>,
-    pub projectiles: Vec<Projectile>,
+    pub projectiles: Projectiles,
     /// Round emissions not yet sent: (due frame, bloon type, emission index in the round).
     pending: Vec<(u32, usize, u32)>,
     pub round: usize,
@@ -6404,7 +6417,7 @@ macro_rules! collide_pass {
         let pickup = $s.projectiles[$p].spec.cash.as_ref().is_some_and(|c| c.pickup.is_some());
         if let Some(c) = &$s.projectiles[$p].spec.cash {
             if c.pickup.is_none() {
-                let pr = $s.projectiles.remove($p);
+                let pr = $s.projectiles.remove($p, End::Removed);
                 $s.collect_projectile_cash(&pr);
                 $s.sound(&pr.spec.pickup_sounds, None);
                 $s.cash_pops.push((pr.pos, pr.value));
@@ -6416,7 +6429,7 @@ macro_rules! collide_pass {
                 // powers/power_cashdrop rt 1020: the Cash Drop crate, salvage 1, +2500 at age 900;
                 // mk_up/bananafarm_022_mk rt 1802: a 26 banana, salvage 0.85, +22.1).
                 // RRBTD6_NO_SALVAGE.
-                let pr = $s.projectiles.remove($p);
+                let pr = $s.projectiles.remove($p, End::Expired);
                 let salvage = pr.spec.cash.as_ref().map_or(0.0, |c| c.salvage);
                 if salvage > 0.0 && !env_flag!("RRBTD6_NO_SALVAGE") {
                     $s.collect_salvage(&pr, salvage);
@@ -8341,7 +8354,7 @@ macro_rules! collide_pass {
             // RootObject.Destroy: no Expire, so no expire projectiles (recording sub_005: an
             // Airburst dart into a log makes no splits, and no ids go to them).
             // (Destroyed by the CollisionChecker, before any tower acts: P-COLLIDEFREE below.)
-            let gone = $s.projectiles.remove($p);
+            let gone = $s.projectiles.remove($p, End::Removed);
             if !$s.proj_objs_start.is_empty() && !env_flag!("RRBTD6_NO_COLLIDEFREE") {
                 if let Some(o) = $s.proj_obj.get(&gone.uid).copied() {
                     $s.proj_objs_start.remove(&o);
@@ -8441,7 +8454,7 @@ macro_rules! collide_pass {
         // (ignorePierceExhaustion: spent, it stays; recording wizard_040, a Wall of Fire at 0
         // from rt 231 refreshes at 234.)
         if (pr.pierce <= 0.0 && !pr.spec.keep_spent) || (pr.frames_left <= 0.0 && !later) {
-            let pr = $s.projectiles.remove($p);
+            let pr = $s.projectiles.remove($p, End::Spent);
             // VERIFIED-DECOMP P-COLLIDEFREE: the CollisionChecker is first in the process list
             // (Simulation.Simulate @0x180c0c130, ProcessRootObject in list order), so a shot it
             // destroys (out of pierce in Projectile.CollideBloon, destroyProjectileIfImmune on a
@@ -9110,6 +9123,7 @@ impl Game {
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
             map_projectiles: (d.map_projectiles).into(),
+            mod_projectiles: (std::mem::take(&mut d.mod_projectiles)).into(),
             power_tower_defs: (HashMap::new()).into(),
             power_ignore_mutators: (Vec::new()).into(),
             ability_expiries: Vec::new(),
@@ -9143,7 +9157,7 @@ impl Game {
             round_scale: d.round_scale,
             bloons: Vec::with_capacity(4096),
             towers: Vec::new(),
-            projectiles: Vec::with_capacity(1024),
+            projectiles: Projectiles::with_capacity(1024),
             pending: Vec::new(),
             round: mode.start_round.saturating_sub(1),
             round_active: false,
@@ -10115,7 +10129,7 @@ impl Game {
 
     fn spawn_on(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
         let dist = self.held_at_spawn(kind, path, dist);
-        let id = self.spawn_at(kind, dist, path);
+        let id = self.spawn_at(kind, dist, path, Birth::New);
         let pos = self.bloons.last().map_or([0.0; 2], |b| b.pos);
         if !self.bloons.is_empty() {
             self.spirit_of_the_forest(Some(self.bloons.len() - 1), None);
@@ -10143,12 +10157,24 @@ impl Game {
         self.track_rot.get(path as usize).filter(|v| !v.is_empty()).map(|v| v[((dist / 0.01).dmax(0.0) as usize).dmin(v.len() - 1)])
     }
 
-    /// A bloon at exactly `dist`. Children made by a pop (SpawnChildren) sit where they're spaced,
-    /// even behind the entrance, until their first Bloon.Move (recording dart_400).
-    fn spawn_at(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
-        #[cfg(test)] let _spawn_timer=sim_profile::Timer::new(4);
+    /// A new bloon's id: the only place one is made (`spawn_at`, and a pop's virtual layer in
+    /// `spawn_children`). A `Birth::New` is recorded for Mod API 2's `on_bloon_spawn` (a first
+    /// child takes its parent's id instead; the one made here goes unused).
+    fn bloon_id(&mut self, birth: Birth) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        if birth == Birth::New && self.mod_events.born.len() < crate::mod_events::MAX_NOTES {
+            self.mod_events.born.push(id);
+        }
+        id
+    }
+
+    /// A bloon at exactly `dist`. Children made by a pop (SpawnChildren) sit where they're spaced,
+    /// even behind the entrance, until their first Bloon.Move (recording dart_400). The only place
+    /// listed bloons are made: `birth` says whether it is a new bloon (`bloon_id`).
+    fn spawn_at(&mut self, kind: usize, dist: f32, path: u8, birth: Birth) -> u64 {
+        #[cfg(test)] let _spawn_timer=sim_profile::Timer::new(4);
+        let id = self.bloon_id(birth);
         let pos = self.tracks[path as usize].bloon_pos(dist);
         let track_mult = self.tracks[path as usize].speed_mult(dist);
         let grow_t = self.grow_kinds[kind].map_or(0, |g| g.1);
@@ -10798,7 +10824,7 @@ impl Game {
                 pr.lt_hit_at = Some(0);
             }
         }
-        self.projectiles.retain(|pr| !(pr.spec.lightning && pr.uid < bound && pr.born < now4 && pr.lt_hit_at.is_none() && pr.lt_ready <= sim_now0 && !pr.target.is_some_and(|id| live.contains(&id))));
+        self.projectiles.retain(End::Removed, |pr| !(pr.spec.lightning && pr.uid < bound && pr.born < now4 && pr.lt_hit_at.is_none() && pr.lt_ready <= sim_now0 && !pr.target.is_some_and(|id| live.contains(&id))));
         // Lightning.Process once delayFrames have passed since its hit: BloonManager.GetTargets
         // from where it is, splitRange, First (or Last with targetLast), what it hasn't hit; the
         // first its new Target, each further one (up to `splits`) a CreateSplit there; none, it
@@ -11045,7 +11071,7 @@ impl Game {
                 splits_made.push(sp);
             }
         }
-        self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+        self.projectiles.retain(End::Spent, |pr| !gone.contains(&pr.uid));
         for mut sp in splits_made {
             self.next_uid += 1;
             sp.uid = self.next_uid;
@@ -18080,7 +18106,7 @@ impl Game {
                             let st = &mut self.towers[pi].weapons[w];
                             let (u, bid) = (st.gw_attached.take(), st.gw_latch_bloon.take());
                             if let Some(u) = u {
-                                self.projectiles.retain(|q| q.uid != u);
+                                self.projectiles.retain(End::Removed, |q| q.uid != u);
                             }
                             // (The slow comes off after this frame's moves: h300_max rt 301.)
                             self.late_unlatch.extend(bid);
@@ -18359,7 +18385,7 @@ impl Game {
                         // 2813; corvus_l01 / l02 then have no bloon differences). RRBTD6_NO_SPIRITBODYLATE.
                         let n: u32 = if env_flag!("RRBTD6_NO_SPIRITBODYLATE") { 0 } else { 2 };
                         if n == 0 {
-                            self.projectiles.retain(|pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
+                            self.projectiles.retain(End::Removed, |pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
                         } else {
                             let ids: Vec<u64> = self.projectiles.iter().filter(|pr| pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0).map(|pr| pr.uid).collect();
                             self.body_late.extend(ids.into_iter().map(|u| (u, n)));
@@ -20451,7 +20477,7 @@ impl Game {
             let reach = pr.spec.cash.as_ref().and_then(|c| c.pickup).map(|r| r * 0.25);
             if let Some(r) = reach.filter(|_| pr.moving <= 0.0) {
                 if (pr.pos[0] - p[0]).powi(2) + (pr.pos[1] - p[1]).powi(2) <= r * r {
-                    let pr = self.projectiles.remove(i);
+                    let pr = self.projectiles.remove(i, End::Removed);
                     self.regrow_skin(&pr, None);
                     self.collect_projectile_cash(&pr);
                     self.sound(&pr.spec.pickup_sounds, None);
@@ -20496,7 +20522,7 @@ impl Game {
             pr.collect_frames += 1;
             let d = (cp[0] - pr.pos[0]).dhypot(cp[1] - pr.pos[1]);
             if d < 10.0 || pr.collect_frames >= 120 {
-                let pr = self.projectiles.remove(i);
+                let pr = self.projectiles.remove(i, End::Removed);
                 self.regrow_skin(&pr, None);
                 self.collect_projectile_cash(&pr);
                 self.sound(&pr.spec.pickup_sounds, None);
@@ -20563,7 +20589,7 @@ impl Game {
             let off = [cp[0] - pr.pos[0], cp[1] - pr.pos[1]];
             let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
             if d < z.collect {
-                let pr = self.projectiles.remove(i);
+                let pr = self.projectiles.remove(i, End::Removed);
                 self.regrow_skin(&pr, Some(t));
                 self.collect_projectile_cash(&pr);
                 self.towers[t].cash_earned += pr.value as f32 as f64;
@@ -23762,8 +23788,7 @@ impl Game {
                 self.ghost_cell = None;
                 // spawn_at: the counters, the factory object, the model's rotation; its index,
                 // path list and grid entries would go again with it.
-                let fresh_id = self.next_id;
-                self.next_id += 1;
+                let fresh_id = self.bloon_id(if first { Birth::FirstChild } else { Birth::New });
                 let tr = &self.tracks[path as usize];
                 let (pos1, prev0) = (tr.bloon_pos(d1), tr.bloon_pos(d0));
                 let tm1 = if first { parent_tm } else { tr.speed_mult(d1) };
@@ -23948,7 +23973,7 @@ impl Game {
                 self.spawn_parent_obj = Some(parent_obj);
             }
             self.ghost_cell = None;
-            let mut id = self.spawn_at(c, d1, path);
+            let mut id = self.spawn_at(c, d1, path, if n == 0 { Birth::FirstChild } else { Birth::New });
             let ch_at = self.bloons.len() as u32 - 1;
             if let Some(ch) = self.bloons.last_mut() {
                 ch.spawn_round = parent_round;
@@ -25378,7 +25403,7 @@ impl Game {
                     k += 1;
                 }
                 None => {
-                    self.projectiles.remove(k);
+                    self.projectiles.remove(k, End::Removed);
                 }
             }
         }
@@ -25913,7 +25938,7 @@ impl Game {
     fn charge_base_projectiles(&mut self, t: usize) {
         let Some(st) = self.towers[t].charge.as_mut() else { return };
         let old = std::mem::take(&mut st.projs);
-        self.projectiles.retain(|p| !old.contains(&p.uid));
+        self.projectiles.retain(End::Removed, |p| !old.contains(&p.uid));
         for k in 0..self.tracks.len() {
             if let Some(leak) = self.track_ends.get(k).and_then(|e| e.1) {
                 self.charge_projectile(t, k, leak);
@@ -30501,7 +30526,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // mk_up/bucc_paragon_mk rt 181: Grapple1 hooks MOAB 501, gone at 185, 381 cash).
                             // RRBTD6_NO_GRAPPLEHOOK.
                             if let Some(g) = attack.grapple.as_ref().filter(|_| !env_flag!("RRBTD6_NO_GRAPPLEHOOK")) {
-                                self.projectiles.truncate(start);
+                                self.projectiles.truncate(start, End::Removed);
                                 if target_id != 0 {
                                     let owner_id = self.towers[t].id;
                                     self.hooks.push(Hook { owner: owner_id, target: target_id, pos: from, z: ez, start: from, back: false, mult: g.mult, add: g.add, increase: g.increase, give_cash: false, fresh: !env_flag!("RRBTD6_NO_GRAPPLEFRESH"), fx: g.hit_fx.clone() });
@@ -31247,13 +31272,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     let sorted = self.projectiles[release_mark..].windows(2).all(|w| key(&w[0]) <= key(&w[1]));
                     if !sorted {
                         let ids: Vec<(u64, u64)> = self.projectiles[release_mark..].iter().map(|pr| (pr.uid, pr.cseq)).collect();
-                        let mut tail: Vec<Projectile> = self.projectiles.drain(release_mark..).collect();
+                        // (In place: a reorder, not a removal. The sort is stable, as Vec's.)
+                        let tail = &mut self.projectiles[release_mark..];
                         tail.sort_by_key(|pr| key(pr));
                         for (pr, (u, c)) in tail.iter_mut().zip(ids) {
                             pr.uid = u;
                             pr.cseq = c;
                         }
-                        self.projectiles.extend(tail);
                     }
                 }
             }
@@ -32015,108 +32040,114 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // Path (1)'s 798.19 leave that frame; others go at 798.19 + their radius).
         let at_leak = self.track_exit.get(b.path as usize).is_none_or(|e| e.0.is_empty()) && leak_at.is_some_and(|l| b.dist == l);
         if leak_at.is_some_and(|l| b.dist - self.defs[b.kind].radius >= l) || b.dist >= tr.length() || at_leak {
-            // Ability.OnPreLivesLost (VERIFIED-DISASM @0x180dfa8e0): an activateOnPreLeak ability goes
-            // off first (Bomb Blitz's Bomb Storm); if that destroys the bloon, it doesn't leak
-            // (recording bomb_005: 52 Blacks popped at 1190, cash + 572). HYPOTHESIS P-PRELEAKLOOP:
-            // the movement loop carries on from this index.
-            let leak_id = self.bloons[i].id;
-            if self.leak_immune <= 0.0 && self.pre_leak_abilities() && !bloon_idx(&self.bloons, &self.bidx, leak_id).is_some() {
-                return true;
-            }
-            let now = self.sim_elapsed;
-            self.leaked_now.retain(|x| x.2 == now);
-            self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
-            self.leaked_snap.retain(|x| x.0 == now);
-            self.leaked_snap.push((now, self.bloons[i].clone()));
-            // VigilanteTowerBehavior.GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while a
-            // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
-            // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
-            let leak_kind = self.bloons[i].kind;
-            // P-VIGIBOSS: GetModifiedLeakLivesLost and OnBloonLeaked (VERIFIED-DECOMP @0x180ddf3c0 /
-            // @0x180ddfa40) also skip TypedTagsBitmask 0x80 Rock and 0x8000 Miniboss (BloonModel.Tag
-            // enum order: the Dreadbloon's rock bloons, the MiniLychs). RRBTD6_NO_VIGIBOSS.
-            let vigi_boss = |d: &crate::data::BloonDef| d.is_boss || (!env_flag!("RRBTD6_NO_VIGIBOSS") && d.tags.iter().any(|t| t == "Rock" || t == "Miniboss"));
-            let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || vigi_boss(&self.defs[leak_kind]) { false } else {
-                (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
-            };
-            let b = &mut self.bloons[i];
-            let tr = &self.tracks[b.path as usize];
-            let _ = tr;
-            if self.leak_immune <= 0.0 {
-                let lost = self.rbe[b.kind] as f64; // P-LEAK
-                // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
-                // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
-                let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
-                let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
-                // (Magic Barrier's leak multiplier, rounded half to even: BloonModel.GetTotalLeakDamage
-                // (VERIFIED-DECOMP @0x181151e20) returns total x leakDamageMultiplier (+0xc4, the
-                // LeakDamageMutator's) through an inlined Math.Round (modf; an exact .5 goes to the even
-                // integer): an 11 Black costs 6, a 3 Green 2, a 5 Pink 2 (map_darkpath / downstream /
-                // coveredgarden_dand_l10_r40 rt ~2730));
-                // RRBTD6_NO_LEAKROUNDEVEN: rounded up.)
-                // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
-                // 616 as Magic Barrier goes off; Blacks and Greens halve).
-                let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => if env_flag!("RRBTD6_NO_LEAKROUNDEVEN") { (lost * m as f64).ceil() } else { (lost * m as f64).round_ties_even() }, _ => lost };
-                // Mod API 2's `before_leak`: the lives it costs, or none (cancel: no leak damage taken).
-                let (lost, mod_cancel) = if self.mod_runtime.notify & crate::mod_events::BEFORE_LEAK != 0 { self.mod_before_leak(i, lost) } else { (lost, false) };
-                // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
-                // first, only what it can't hold reaches health (extraShield is never set here); with a
-                // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
-                let lost = if self.shield > 0.0 {
-                    let left = self.shield - lost as f32;
-                    if left >= 0.0 { self.shield = left; 0.0 } else { self.shield = 0.0; -left as f64 }
-                } else {
-                    lost
-                };
-                // (Then the mod shield, `mod_events`.)
-                let lost = if self.mod_events.shield > 0.0 { self.mod_shield_absorb(lost) } else { lost };
-                self.took_leak_damage |= !mod_cancel;
-                self.lives -= lost;
-                self.logic.lives_lost += lost;
-                self.leaked = true;
-                let kind = leak_kind;
-                self.record_leak(kind);
-                *leak_voice = true;
-                // (Simulation.OnLivesLost only when lives go: a leak the Mana Shield holds whole starts
-                // no Vigilante buff (recording desperado_004_mk rt 1185, a Zebra under the shield).)
-                if lost > 0.0 || env_flag!("RRBTD6_NO_SHIELDLIVES") {
-                    self.vigilante_lives_lost();
-                    self.lives_lost_abilities();
-                }
-            }
-            self.boss_leaked(leak_id);
-            // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
-            // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
-            // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
-            // bloonLeakValueModifier x the sim cash modifier, as shared cash, once (recordings
-            // desperado_004_mk rt 1186 +190, desperado_022_mk rt 1837 +762). Not a boss (INFERRED for
-            // the TypedTagsBitmask 0x80 / 0x8000 tests).
-            if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
-                let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
-                let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
-                if let Some(m) = m.filter(|_| !vigi_boss(&self.defs[k])) {
-                    let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
-                    let v = v * self.sim_cash_modifier() as f32;
-                    if v > 0.0 {
-                        self.earn(v as f64);
-                    }
-                }
-            }
-            let (id, at, z) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].height);
-            if let Some(w) = self.bloons[i].wl.take() {
-                self.wlf_destroy(&w);
-            }
-            self.plist_kill(id);
-            self.fact_kill(i);
-            if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
-                self.mod_note_removed(i, crate::mod_events::LEAKED);
-            }
-            self.bidx_swap_remove(i);
-            self.bloons.swap_remove(i);
-            self.bloon_destroyed(id, at, z);
+            // (HYPOTHESIS P-PRELEAKLOOP: the movement loop carries on from this index.)
+            self.bloon_leaks(i, leak_voice);
             return true;
         }
         false
+    }
+
+    /// Bloon `i` reaches the end of its track (`move_bloon_track`): the only place a bloon leaks
+    /// (Mod API 2's `before_leak`, then the Mana Shield, then lives; `on_bloon_gone` "leaked").
+    fn bloon_leaks(&mut self, i: usize, leak_voice: &mut bool) {
+        // Ability.OnPreLivesLost (VERIFIED-DISASM @0x180dfa8e0): an activateOnPreLeak ability goes
+        // off first (Bomb Blitz's Bomb Storm); if that destroys the bloon, it doesn't leak
+        // (recording bomb_005: 52 Blacks popped at 1190, cash + 572). HYPOTHESIS P-PRELEAKLOOP:
+        // the movement loop carries on from this index.
+        let leak_id = self.bloons[i].id;
+        if self.leak_immune <= 0.0 && self.pre_leak_abilities() && !bloon_idx(&self.bloons, &self.bidx, leak_id).is_some() {
+            return;
+        }
+        let now = self.sim_elapsed;
+        self.leaked_now.retain(|x| x.2 == now);
+        self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
+        self.leaked_snap.retain(|x| x.0 == now);
+        self.leaked_snap.push((now, self.bloons[i].clone()));
+        // VigilanteTowerBehavior.GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while a
+        // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
+        // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
+        let leak_kind = self.bloons[i].kind;
+        // P-VIGIBOSS: GetModifiedLeakLivesLost and OnBloonLeaked (VERIFIED-DECOMP @0x180ddf3c0 /
+        // @0x180ddfa40) also skip TypedTagsBitmask 0x80 Rock and 0x8000 Miniboss (BloonModel.Tag
+        // enum order: the Dreadbloon's rock bloons, the MiniLychs). RRBTD6_NO_VIGIBOSS.
+        let vigi_boss = |d: &crate::data::BloonDef| d.is_boss || (!env_flag!("RRBTD6_NO_VIGIBOSS") && d.tags.iter().any(|t| t == "Rock" || t == "Miniboss"));
+        let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || vigi_boss(&self.defs[leak_kind]) { false } else {
+            (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
+        };
+        let b = &mut self.bloons[i];
+        let tr = &self.tracks[b.path as usize];
+        let _ = tr;
+        if self.leak_immune <= 0.0 {
+            let lost = self.rbe[b.kind] as f64; // P-LEAK
+            // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
+            // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
+            let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
+            let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
+            // (Magic Barrier's leak multiplier, rounded half to even: BloonModel.GetTotalLeakDamage
+            // (VERIFIED-DECOMP @0x181151e20) returns total x leakDamageMultiplier (+0xc4, the
+            // LeakDamageMutator's) through an inlined Math.Round (modf; an exact .5 goes to the even
+            // integer): an 11 Black costs 6, a 3 Green 2, a 5 Pink 2 (map_darkpath / downstream /
+            // coveredgarden_dand_l10_r40 rt ~2730));
+            // RRBTD6_NO_LEAKROUNDEVEN: rounded up.)
+            // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
+            // 616 as Magic Barrier goes off; Blacks and Greens halve).
+            let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => if env_flag!("RRBTD6_NO_LEAKROUNDEVEN") { (lost * m as f64).ceil() } else { (lost * m as f64).round_ties_even() }, _ => lost };
+            // Mod API 2's `before_leak`: the lives it costs, or none (cancel: no leak damage taken);
+            // then the game's own Mana Shield below.
+            let (lost, mod_cancel) = if self.mod_runtime.notify & crate::mod_events::BEFORE_LEAK != 0 { self.mod_before_leak(i, lost) } else { (lost, false) };
+            // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
+            // first, only what it can't hold reaches health (extraShield is never set here); with a
+            // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
+            let lost = if self.shield > 0.0 {
+                let left = self.shield - lost as f32;
+                if left >= 0.0 { self.shield = left; 0.0 } else { self.shield = 0.0; -left as f64 }
+            } else {
+                lost
+            };
+            self.took_leak_damage |= !mod_cancel;
+            self.lives -= lost;
+            self.logic.lives_lost += lost;
+            self.leaked = true;
+            let kind = leak_kind;
+            self.record_leak(kind);
+            *leak_voice = true;
+            // (Simulation.OnLivesLost only when lives go: a leak the Mana Shield holds whole starts
+            // no Vigilante buff (recording desperado_004_mk rt 1185, a Zebra under the shield).)
+            if lost > 0.0 || env_flag!("RRBTD6_NO_SHIELDLIVES") {
+                self.vigilante_lives_lost();
+                self.lives_lost_abilities();
+            }
+        }
+        self.boss_leaked(leak_id);
+        // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
+        // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
+        // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
+        // bloonLeakValueModifier x the sim cash modifier, as shared cash, once (recordings
+        // desperado_004_mk rt 1186 +190, desperado_022_mk rt 1837 +762). Not a boss (INFERRED for
+        // the TypedTagsBitmask 0x80 / 0x8000 tests).
+        if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
+            let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
+            let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
+            if let Some(m) = m.filter(|_| !vigi_boss(&self.defs[k])) {
+                let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
+                let v = v * self.sim_cash_modifier() as f32;
+                if v > 0.0 {
+                    self.earn(v as f64);
+                }
+            }
+        }
+        let (id, at, z) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].height);
+        if let Some(w) = self.bloons[i].wl.take() {
+            self.wlf_destroy(&w);
+        }
+        self.plist_kill(id);
+        self.fact_kill(i);
+        if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
+            self.mod_note_removed(i, crate::mod_events::LEAKED);
+        }
+        self.bidx_swap_remove(i);
+        self.bloons.swap_remove(i);
+        self.bloon_destroyed(id, at, z);
     }
 
     /// VagrantWeaponBehavior's zones (GetTowerRange: the tower's range): other towers (INFERRED:
@@ -35585,7 +35616,7 @@ impl Game {
                 }
             }
         }
-        self.projectiles.retain_mut(|pr| {
+        self.projectiles.retain_mut(End::Removed, |pr| {
             if pr.carrier == 0 {
                 return true;
             }
@@ -35701,8 +35732,6 @@ impl Game {
     }
 
     fn retire_projectile(&mut self, pr: &Projectile) -> (Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32), bool)>, Option<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>) {
-        // (Mod API 2: why it ended, for `on_projectile_end`; other removals report "removed".)
-        crate::mod_events::note_end(self.mod_runtime.notify, &mut self.mod_events, pr);
         let (mut out, mut sub) = (Vec::new(), None);
         // CreateProjectileOnExpire on a RegrowBananaSkin (Expired @0x180fca970).
         if pr.frames_left <= 0.0 {
@@ -36921,7 +36950,9 @@ impl Game {
             }
             return;
         }
-        if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 {
+        // (Mod API 2: a script's spawn skips `before_fire`, so no script can change how many are
+        // made: its reference names the uid it gets, `mod_spawn`.)
+        if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 || matches!(origin, Origin::Mod) {
             self.emit_native(origin,from,dir,em,spec,crit,tiers,owner);return;
         }
         self.emit_modded(origin,from,dir,em,spec,crit,tiers,owner);
@@ -37557,12 +37588,18 @@ impl Game {
             }
             let gone: Vec<u64> = self.body_late.iter().filter(|x| x.1 == 0).map(|x| x.0).collect();
             self.body_late.retain(|x| x.1 > 0);
-            self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+            self.projectiles.retain(End::Removed, |pr| !gone.contains(&pr.uid));
         }
     }
 
     pub fn step(&mut self) {
         self.prespawn_from = u64::MAX;
+        // (Mod API 2's lifecycle records, kept at every birth and projectile removal: only an api 2
+        // script's drain reads them.)
+        if !self.mod_runtime.v2 && !(self.mod_events.born.is_empty() && self.projectiles.ends.is_empty()) {
+            self.mod_events.born.clear();
+            self.projectiles.ends.clear();
+        }
         // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();
@@ -38362,7 +38399,7 @@ impl Game {
         while p < self.projectiles.len() {
             let pr = &self.projectiles[p];
             if (pr.spec.instant && pr.born < now && pr.frames_left <= 0.0 && pr.pierce > 0.0 && pr.spec.on_exhaust.iter().any(|e| e.use_target)) || (pr.follow_expire && pr.frames_left <= 0.0) {
-                let pr = self.projectiles.remove(p);
+                let pr = self.projectiles.remove(p, End::Spent);
                 let (ex, sub) = self.retire_projectile(&pr);
                 exhausted.extend(ex.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)));
                 subs.extend(sub);
@@ -38377,7 +38414,7 @@ impl Game {
             let live: FastSet<u64> = self.bloons.iter().map(|b| b.id).collect();
             // (With dontFollowTarget, once placed it returns before that check: it lives out
             // its age; recording mermonkey_320 rt 2528.)
-            self.projectiles.retain(|pr| !(pr.spec.instant && pr.spec.instant_destroy && pr.born < now && !(pr.spec.instant_once && pr.instant_set) && pr.target.is_some_and(|id| !live.contains(&id))));
+            self.projectiles.retain(End::Removed, |pr| !(pr.spec.instant && pr.spec.instant_destroy && pr.born < now && !(pr.spec.instant_once && pr.instant_set) && pr.target.is_some_and(|id| !live.contains(&id))));
         }
         for pr in self.projectiles.iter_mut().filter(|pr| pr.spec.instant && !pr.spec.lightning && pr.born < now && !(pr.spec.instant_once && pr.instant_set)) {
             // (Target.Position: the bloon's plus the collision circle it was aimed at; recording
@@ -38690,13 +38727,13 @@ impl Game {
                     None => gone.push(self.projectiles[k].uid),
                 }
             }
-            self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+            self.projectiles.retain(End::Removed, |pr| !gone.contains(&pr.uid));
             let kcs: Vec<u64> = self.projectiles.iter().filter(|pr| pr.kc.is_some()).map(|pr| pr.uid).collect();
             for u in kcs {
                 self.kinetic_step(u);
             }
             // (An exploded charge is gone at once: recording rosalia_l10_r40 rt 770.)
-            self.projectiles.retain(|pr| !(pr.spec.kinetic.is_some() && pr.kc.is_none()));
+            self.projectiles.retain(End::Removed, |pr| !(pr.spec.kinetic.is_some() && pr.kc.is_none()));
             let areas: Vec<u64> = self.projectiles.iter().filter(|pr| pr.spec.area_spawn.is_some()).map(|pr| pr.uid).collect();
             for u in areas {
                 self.area_spawn_step(u);
@@ -38725,8 +38762,7 @@ impl Game {
             let pr = &mut self.projectiles[p];
             if pr.frames_left <= 0.0 {
                 // No target: it expires there, before travelling.
-                let pr = self.projectiles.remove(p);
-                crate::mod_events::note_end(self.mod_runtime.notify, &mut self.mod_events, &pr);
+                self.projectiles.remove(p, End::Spent);
                 continue;
             }
             if pr.vel != old && !rt.after_travel {
@@ -38955,7 +38991,7 @@ impl Game {
         // A latched projectile whose Age ends now goes in its own Process this frame (after the
         // bloons' moves and its interval's shot), with OnDestroy: not at the next frame's start.
         if self.projectiles.iter().any(|p| p.latch_on.is_some() && p.frames_left <= 1.0) {
-            self.projectiles.retain(|p| !(p.latch_on.is_some() && p.frames_left <= 1.0));
+            self.projectiles.retain(End::Expired, |p| !(p.latch_on.is_some() && p.frames_left <= 1.0));
             self.latch_release(false);
         }
         self.remove_sacrificed();
@@ -39095,7 +39131,7 @@ impl Game {
             // says they survive more round ends (EndOfRoundClearBypassModel is Apopalypse-only:
             // there nothing is cleared).
             if !self.apopalypse {
-                self.projectiles.retain_mut(|pr| {
+                self.projectiles.retain_mut(End::Expired, |pr| {
                     let keep = pr.rounds_left > 0;
                     pr.rounds_left = pr.rounds_left.saturating_sub(1);
                     keep
@@ -42580,7 +42616,7 @@ mod beast_tests {
                     g.towers.swap_remove(n);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
                 // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
@@ -42636,7 +42672,7 @@ mod beast_tests {
                     g.sell(g.towers.len() - 1);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
                 // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
@@ -43186,7 +43222,7 @@ mod beast_tests {
                     g.sell(g.towers.len() - 1);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
             }

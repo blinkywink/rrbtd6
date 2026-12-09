@@ -134,7 +134,7 @@ Each stage is one or more commits, with Rhai and Wasm tests, a no-mod state-hash
 | Acceptance | Genshin session ports; no host changes should be needed | `genshin-reactions` |
 
 Main engine risks: projectiles are removed at about a dozen sites in `game.rs`, which need one path
-before `on_projectile_end` is reliable; source snapshots add a field to projectiles and effects
+before `on_projectile_end` is reliable (done 2026-12-09: `game::Projectiles` / `End`, below); source snapshots add a field to projectiles and effects
 (measure the cost without mods); tower modifiers touch exact native stat math.
 
 ## Stage B as built (2026-12-08)
@@ -182,21 +182,33 @@ Code: `renderer/src/mod_events.rs` (bits, sources, notes, the shield), `game/mod
   the leak, before the Mana Shield). `on_hit` runs once per hit: further Bloon.Damage calls of the
   same hit (cleanse, morph, splash of a pop, DoT bursts, Galvanized stun) are `quiet`.
   Status-only hits: the 0-damage Bloon.Damage of an attack, and the effect-only blazing hits.
-- Lifecycle events are derived at the end of the step (`mod_drain_events`), so they cannot miss a
-  removal site: every bloon removal (`remove_bloon`, leak, `clear_bloons`) and regrowth leaves a
-  note; an id still listed (or noted again) is a layer change, otherwise gone. New bloons: ids from
-  `next_id` at the last drain. Projectiles: the uids live at the last drain plus those made since,
-  against the live ones now (uids come only from projectiles); `retire_projectile` and the
-  no-target expiry record the reason, anything else is `removed`.
+- Lifecycle events are derived at the end of the step (`mod_drain_events`): every bloon removal
+  (`remove_bloon`, leak, `clear_bloons`) and regrowth leaves a note; an id still listed (or noted
+  again) is a layer change, otherwise gone. New bloons: ids from `next_id` at the last drain.
+  Projectiles: the uids live at the last drain plus those made since, against the live ones now
+  (uids come only from projectiles); `retire_projectile` and the no-target expiry record the
+  reason, anything else is `removed`. (Revised 2026-12-09: recorded at one place each, see
+  "Small changes after stage E".)
 - Sources are interned (`Events::sources`, index on `Projectile.mod_src` / `Effect.src`, 0
   unknown; at most 65,536, then 0). A sold tower's definition comes from its last source. Causes:
   an ability's ActivateAttack weapons (`mod_cause` while emitting), Moab Barrage, powers'
   `damage_all` are `ability`; effect ticks use the effect's source with cause
   `damage_over_time`; `damage` / `damage_bloon` from scripts `mod`.
-- Mod shield: `Events::shield`, `Write::Shield` queued like `set`; leak damage goes Mana Shield,
-  then mod shield, then lives.
-- Checksum: with an api 2 script, `Events` (notes, ends, marks, live uids, sources, last, shield),
-  every projectile's and effect's source index are in `coop_digest`.
+- Shield (revised 2026-12-08, owner; **removed 2026-12-09**, see "Small changes after stage E"): `shield(amount, cap)` writes the native Mana Shield
+  (`Game::shield`, f32; `mod_events::add_shield`), `Write::Shield` queued like `set`; the separate
+  mod shield is gone. Leak order: `before_leak`, Mana Shield, lives. Native behaviour unchanged:
+  a held leak still sets `took_leak_damage` (no ShieldPerRound refill next round, no
+  lives-lost abilities / Vigilante buff), a `cancel` does not; the native refills
+  (`ShieldPerRound`, `ProjectileCreateShieldOnPop`) cap with `dmin`, now at
+  `max(native cap, Game::mod_shield_cap)`: the highest `cap` any mod has passed to a positive
+  `shield(amount, cap)` this match (0 = none, so no mod is bit-identical; never lowered, so mod
+  order does not matter). A mod shield above the native cap survives the refill and grows past it
+  up to the mod cap, and a shield-on-pop hit adds up to it. Continue resets the shield to
+  `start_shield` and the cap to 0; `no_mana_shield` modes accept a mod shield (there the native
+  refills do not run: max_shield is 0) and the HUD shows it.
+- Checksum: with an api 2 script, `Events` (notes, ends, marks, live uids, sources, last), the
+  Mana Shield, `mod_shield_cap` and `took_leak_damage` (not hashed natively), every projectile's and effect's
+  source index are in `coop_digest`.
 - No mods: the scratch run in `mod_free_scratch_game_digest` (six towers with an upgrade and a
   sale, and one tower with leaks; 125 checksums each) gives the same digests as 6a142527. Growth
   (test build): `Projectile` 1272 -> 1280, `Effect` 120 -> 128, `Runtime` 872 -> 896 (24 of it
@@ -206,6 +218,105 @@ Code: `renderer/src/mod_events.rs` (bits, sources, notes, the shield), `game/mod
   children outside a hit take its source's cause (an ability's stay `ability`), as do the later
   volleys of an over-time emission. Emissions of bloon effects are `Tower`, also when a hit of a
   child emission sets them off (no inherited slots).
+
+## Small changes after stage E (2026-12-09)
+
+- `bloon.properties` (field 106) and `bloon.lead` / `black` / `white` / `zebra` / `purple` /
+  `frozen` (107-112), api 2, Rhai `get` and Wasm `entity_get` / `entity::properties`:
+  `mod_refs::bloon_bits_of`, i.e. `Bloon::properties` (model bits, frozen, less Unarmor) plus
+  query's camo / fortified / regrow / MOAB. One name table (`mod_refs::LEAD`.., used by statuses'
+  `immune`). Game data (game.json `bloonProperties`) for the cases a mod can't get from tags:
+  Zebra 6 (tags Zebra, Ice), Ddt 3 (+ camo by variant), Golden by variant (Golden 0, GoldenLead 1,
+  GoldenLeadPurple 9, GoldenLeadPurpleZebra 15; tags only Golden / Camo / Fortified),
+  Dreadbloon1-5 1 (lead) with `badImmunity` (not a property; the engine doesn't simulate the
+  Dreadbloon's armour phases). Test `mod_v2_bloon_properties_are_the_native_bits`.
+- One path per lifecycle event (as `Origin` for emission): `game::Projectiles`
+  (`game/projectile_list.rs`) wraps the projectile list, derefs to a slice, and its only
+  removing methods (`remove`, `swap_remove`, `retain`, `retain_mut`, `truncate`, `clear`) take an
+  `End` (`Pierce`, `Expired`, `Removed`, `Spent` = from its pierce / lifespan), so a new removal
+  site can't compile without one. Every removal is recorded (`Projectiles::ends`, a push; dropped
+  at step start without an api 2 script), so the record doesn't depend on the runtime being in
+  the game (it is taken out during hooks). The release reorder in `towers_phase` sorts the slice
+  in place (stable, as before). Bloons: `Game::bloon_id(Birth)` is the only id maker, used by
+  `spawn_at` and by `spawn_children`'s virtual layers (a layer popped through unlisted: its id
+  lives on in its first child, which the old `next_id` range covered and a `spawn_at`-only
+  record missed); `Birth::FirstChild` records nothing (the id carries on). Leaks:
+  `Game::bloon_leaks` (moved out of `move_bloon_track` unchanged). The drain checks the
+  projectile record against the uid diff (test-only `Events::unrecorded`). Test
+  `mod_v2_every_removal_birth_and_leak_is_one_event` (17 towers incl. Druid lightning, Banana
+  Farm pickups collected and expiring, spikes cleared at round end, Corvus, a sale; 9000 steps):
+  each projectile one spawn and one recorded end (942), each bloon one spawn, at most one gone,
+  one `before_leak` per "leaked" (36); it prints the removal sites reached (7 source lines; the
+  collision pass's pickups / map / retire count as its two invocation lines). No mods: scratch
+  and support digests equal 92102f01's.
+- Query cost, measured (`mod_hook_cost_query`, `--profile game`, 2,500 bloons along the track,
+  circle r 60, limit 16): 25,000 Wasm fuel per query (10 per bloon examined; 1/40 of a call's
+  1,000,000, 1/800 of a step's 20,000,000), 30 us wall per query, 20 us after testing the shape
+  before the filters (same result and fuel; `bloon_bits` only with `has` / `lacks`); an "all"
+  query 37 us; through a Wasm `on_tick` the same per query. No spatial index added: 50 queries a
+  step cost about 1 ms. Recommendation if mods need hundreds per step: a per-step query grid
+  built lazily from `bloons` on the first circle query (not the collision `GameGrid`, which can be
+  out of step mid-pass where `before_damage` / `on_hit` run), keeping fuel per candidate examined.
+  No-mod digest of the 17-tower lifecycle setup (`mod_free_many_towers_digest`) equals 92102f01's
+  (6fbc51c7...).
+- Per-mod visual limits (`mod_visual::Visuals::share`): `MAX_SHOWN` 4096 looks and `MAX_TEXTS`
+  128 texts split equally over the loaded mods (`Runtime::new` counts distinct `mod_of` ids, the
+  same on every player). Past its share a mod's new look is not kept (replacing or hiding its own
+  still works) and its new text drops its own oldest. Presentation only, not hashed. Test
+  `mod_visual_limits_are_shared_per_mod`.
+- Other limits one mod can use up for all (not changed; documented in `mods/README.md`,
+  "Current limits"): the shared Rhai budget (100,000 ops per step, `Runtime::new`'s
+  `on_progress`; the script running when it runs out is disabled), props 256 and widgets 64 in
+  all (the command that passes them disables its script), `mod_refs::MAX_WRITES` 4096 per step,
+  `MAX_DAMAGE` 512, `MAX_QUERIES` 64, `mod_events::MAX_NOTES` 16384 notes / ends per step and
+  `MAX_SOURCES` 65,536 interned sources per game (then source 0). Recommendation: per-mod shares
+  for the write queue and the Rhai budget, and refuse (status / dropped command) rather than
+  disable at the prop / widget limits; the notes and sources limits are engine-side and far
+  above what a game reaches.
+
+- Mod shield removed (owner, 2026-12-09): `shield(amount, cap)` / `shield()` (Rhai), the Wasm
+  `rtd6.shield` import and SDK `shield` module, the `game.shield` field (9), `Write::Shield`,
+  `mod_events::add_shield`, and `Game::mod_shield_cap` with its clamps (36417d61: the round
+  refill and shield-on-pop are back to the native cap only, Continue no longer resets it) and its
+  digest entry. Leaks stay `before_leak`, the native Mana Shield (if the mode has one), lives; the
+  api 2 digest still carries the shield and `took_leak_damage` (`before_leak` changes them).
+  `leak-insurance` now banks points in its own state and spends them in `before_leak`. No mods:
+  scratch / support / many-tower digest tests unchanged.
+
+## Projectiles from scripts, as built (2026-12-09)
+
+Owner request: mods spawn arbitrary projectiles (road spikes, mines, a bolt). Code:
+`renderer/src/mod_spawn.rs` (templates, caps, `Spawn`, `Room`), `mod_refs::Api::spawn_projectile`,
+`Game::mod_apply_spawns` (`game/mod_api.rs`), `Origin::Mod`; tests `game/mod_spawn_tests.rs`;
+user docs `mods/README.md`, "Projectiles"; example `tools/mod_examples/trap-bloons`.
+
+- Templates: manifest `projectiles` (api 2, at most 64): `{name, from, projectile}`; `from` a
+  `power_projectiles` key or a JSON pointer under tower_tiers / heroes / power_projectiles,
+  `projectile` merged with `mod_content::merge` (unknown field = error). Compiled after all
+  content edits into the game JSON's `mod_projectiles["<mod id>:<name>"]`, so the final
+  `GameData` load type-checks them and co-op peers get them. No from-scratch templates:
+  `Proj` has no `deny_unknown_fields` and the exported projectiles come in 91 key sets (111-123
+  keys), so a misspelt key in a full object couldn't be caught.
+- Reference returned: the uid the projectile will get. A dispatched hook's spawns are queued in
+  `Runtime::spawns` and made in `Game::mod_event_payload` right after the dispatch (nothing
+  native in between), so `ref = next_uid at the dispatch + queue index + 1` is exact; each emit
+  is checked to give exactly that uid, else the rest of the batch is dropped. In the same hook
+  the reference is usable: `set` queues (lands at the boundary, after it exists), data / timers
+  are kept (`Runtime::spawn_slots`) and stored after it is made, visuals are kept by reference,
+  `get` answers id / owner / x / y only (velocity, lifespan can draw on synced RNG at emit).
+- Hit hooks refused (0). A held variant (made at the next boundary, returning -1) was built and
+  removed at the owner's request: a reference must name the projectile at once. Creating the
+  projectile inside the hook would need mutable game access during hooks (`Api` and the Wasm
+  `GameView` hold `&Game` for the call) and the runtime is out of the game then (source 0,
+  `before_fire` unseen).
+- `Origin::Mod`: cause `mod` (`mod_proj_source`), no slots; children inherit as usual.
+  Mod spawns skip `before_fire` (`emit_inner`) so no script can cancel one or change its count.
+  The emission is TrackPower's single one (`Game::single_emission`, shared with powers).
+- Caps (all mods): 64 per step, 512 alive (`Runtime::spawn_live`, pruned from
+  `Projectiles::ends` at the drain); hashed with the api 2 state. Owner: a tower reference or
+  0 (no power_owner: its `actor` is a player action's, not deterministic for a script).
+- No mods: the `mod_free_*` digest tests are unchanged (no-mod paths untouched beyond the
+  `matches!(origin, Origin::Mod)` test in `emit_inner`, behind the FIRE intercept bit).
 
 ## Stage D as built (2026-12-08)
 

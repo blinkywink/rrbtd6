@@ -33,8 +33,165 @@ def table(head, rows):
     tr = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
     return f'<div class="table"><table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
+# Sample code, from tools/mod_examples/ (Rust and manifests) or checked in the engine (Rhai).
+WASM_SHIELD = '''
+#![no_std]
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use rtd6_mod::{command_fmt, decide};
+
+static CHARGES: AtomicU32 = AtomicU32::new(5);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_damage() {
+    let left = CHARGES.load(Relaxed);
+    if left == 0 { return; }
+    CHARGES.store(left - 1, Relaxed);
+    decide::cancel();
+    if left == 1 { decide::unsubscribe(); }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    command_fmt(format_args!(r#"{{"op":"cash","amount":{}}}"#, 100));
+}
+'''
+CARGO_TOML = '''
+[package]
+name = "wasm-shield"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rtd6-mod = { path = "../../modsdk-rs" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]
+'''
+SHIELD_PY = '''
+mod = Mod("wasm-shield", "Wasm Shield")
+mod.wasm_script("shield",
+    file="target/wasm32-unknown-unknown/release/wasm_shield.wasm")
+'''
+POISON_PY = '''
+mod = Mod("poison-hits", "Poison Hits", api_version=2)
+mod.status("poison", on="bloon", duration=3.0,
+           max_stacks=5, reapply="add_refresh",
+           tick=0.5, tick_damage_per_stack=1, inherit=True, immune=["lead"],
+           visual={"tint": "#90ff70", "bar": "stacks", "color": "#5ad93a"})
+mod.script("poison", file="poison.rhai")
+'''
+POISON_RHAI = '''
+fn on_hit(ctx) {
+    let cause = ctx.event.source.cause;
+    // Not the poison's own ticks.
+    if cause == "attack" || cause == "ability" {
+        apply(ctx.event.ref, "poison", 1, 0.0, ctx.event.source.tower);
+    }
+    ()  // on_hit returns nothing
+}
+'''
+TIMER_RHAI = '''
+// Damage each new bloon once, two seconds after it appears.
+fn on_bloon_spawn(ctx) {
+    timer(ctx.event.ref, "fuse", 120);
+    []
+}
+fn on_timer(ctx) {
+    damage(ctx.event.ref, 1, "fuse", 0);
+    []
+}
+'''
+LEAK_RHAI = '''
+// A leak never costs more than 10 lives.
+fn before_leak(ctx) {
+    if ctx.event.lives > 10 { return #{lives: 10}; }
+}
+// Each leaked bloon pays $25.
+fn on_bloon_gone(ctx) {
+    if ctx.event.reason == "leaked" { return [#{op: "cash", amount: 25}]; }
+    []
+}
+'''
+DRUMS_RS = '''
+#![no_std]
+use rtd6_mod::entity::{self, Query, Ref};
+use rtd6_mod::{field, status};
+
+const RADIUS: f64 = 60.0;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let (fx, fy) = (field("tower.x"), field("tower.y"));
+    let mut villages = [0 as Ref; 16];
+    let Some(n) = Query::towers().name("MonkeyVillage")
+        .run(&mut villages) else { return };
+    for &v in &villages[..n.min(villages.len())] {
+        let (Some(x), Some(y)) =
+            (entity::get(v, fx), entity::get(v, fy)) else { continue };
+        let mut near = [0 as Ref; 64];
+        let Some(m) = Query::towers().circle(x, y, RADIUS).exclude(v)
+            .run(&mut near) else { continue };
+        for &t in &near[..m.min(near.len())] {
+            status::apply(t, "drums", 1, 0.0, v);
+        }
+    }
+}
+'''
+LEAK_RS = '''
+use rtd6_mod::{decide, events};
+
+const MAX_LIVES: f64 = 10.0;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() {
+    let lives = events::lives();
+    if lives > MAX_LIVES { decide::lives(MAX_LIVES); }
+}
+'''
+PROJ_PY = '''
+mod = Mod("my-mod", "My Mod", api_version=2)
+mod.projectile("spikes", "RoadSpikes", pierce=5)
+mod.projectile("bomb", "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile")
+'''
+TRAP_RS = '''
+use rtd6_mod::{events, get_number, get_str, projectile};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_bloon_gone() {
+    if events::reason() != events::POPPED { return; }
+    let mut buf = [0u8; 48];
+    let template = match get_str("event.bloon", &mut buf) {
+        Some("trap-bloons-SpikeBloon") => "spikes",
+        Some("trap-bloons-BombBloon") => "bomb",
+        _ => return,
+    };
+    let (Some(x), Some(y)) = (get_number("event.x"), get_number("event.y")) else { return };
+    projectile::spawn(template, x, y, 0.0);
+}
+'''
+STATUS_PY = '''
+mod = Mod("my-mod", "My Mod", api_version=2)
+mod.status("poison", on="bloon", duration=5.0,
+           max_stacks=8, reapply="add_refresh",
+           tick=1.0, tick_damage_per_stack=1, inherit=True, immune=["lead"],
+           modify={"speed": 0.9})
+'''
+
 
 PAGES = []
+
+
+def versioned(head, rows, two=()):
+    """A table with an API column: 2 for rows whose first cell names one of `two`, else 1."""
+    return table(head + ["API"], [r + ["2" if any(t in r[0] for t in two) else "1"] for r in rows])
 
 
 def page(slug, group, title, summary, body):
@@ -48,7 +205,7 @@ page("", "Getting started", "Overview",
      f"""
 <p class="lead">Mods are authored in files, not an in-game editor. You describe what you want in a Python
 script (or any language that writes JSON), build it once into a <code>mod.json</code> manifest, and RustTD6
-compiles that into its native simulation. Optional event scripts written in Rhai add real running code and
+compiles that into its native simulation. Optional event scripts, written in Rhai or Rust, add real running code and
 custom in-match UI.</p>
 
 <div class="cards">
@@ -61,6 +218,15 @@ custom in-match UI.</p>
   <a class="card" href="/docs/models/"><strong>Custom models</strong><span>Import OBJ meshes or bake rigged Blender animation.</span></a>
   <a class="card" href="/docs/cheat-sheet/"><strong>Cheat sheet</strong><span>Every call, hook and command on one page.</span></a>
 </div>
+
+<h2 id="steps">Start simple, go further when you need to</h2>
+<ol class="flow">
+  <li><strong>Change the game's data.</strong> New towers, bloons and modes with a few lines of Python: <a href="/docs/quick-start/">Quick start</a>.</li>
+  <li><strong>Add a script.</strong> React to rounds and pops, give cash, build panels: <a href="/docs/first-script/">Your first script</a>.</li>
+  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">Mod API 2</a> adds per-bloon data, timers, queries, hit events and statuses like poison.</li>
+  <li><strong>Write the script in Rust.</strong> <a href="/docs/wasm/">WebAssembly scripts</a> do the same job as Rhai in a compiled language.</li>
+</ol>
+<p>Each step is optional. Most mods never need the last two.</p>
 
 <h2 id="how">How a mod runs</h2>
 <ol class="flow">
@@ -77,6 +243,7 @@ custom in-match UI.</p>
   <li>Any existing native field through JSON Pointer paths (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
   <li>Text and visibility of existing menu nodes</li>
   <li>Event scripts: cash, lives, spawning, popups, custom UI, entity queries and behaviour interceptors</li>
+  <li>With <a href="/docs/api2/">Mod API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
 </ul>
 
 {note("This is not a MelonLoader compatibility layer: BTD6 MelonLoader mods do not run in RustTD6, and no DLLs are injected. Never bundle or redistribute extracted BTD6 content in a mod.")}
@@ -171,9 +338,118 @@ game. The popup appears, and your cash jumps after each round: 50, then 75, then
   <li>Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
   <li>Send extra bloons at the start of each round with <code>on_round_start</code> and a <code>spawn</code> command.</li>
   <li>Add a button and a panel with <a href="/docs/ui/">Custom UI</a>.</li>
+  <li>React to single hits or poison bloons with <a href="/docs/api2/">Mod API 2</a>.</li>
 </ul>
 {note("If a callback errors or returns a bad command, that script is switched off for the rest of the match. See <a href='/docs/troubleshooting/'>Troubleshooting</a>.", "tip")}
 <p>Every hook, field and command is listed in <a href="/docs/scripts/">Event scripts</a>.</p>
+""")
+
+page("api2", "Getting started", "Mod API 2",
+     "The current mod API: scripts can act on single bloons, towers and projectiles.",
+     f"""
+<p class="lead">API 1 scripts mostly react to the match. API 2 lets a script follow individual entities: remember
+something about this bloon, wake up later for that tower, hear about each hit, or put a status on a target and let
+the game run it.</p>
+
+<h2 id="adds">What it adds</h2>
+<ul class="checks">
+  <li><a href="/docs/entity-api/">References, data and timers</a>: read and change one entity, keep your own data on it, wake up for it later, and search for others</li>
+  <li><a href="/docs/events/">Events</a>: hits, leaks, spawns and ends, and who dealt the damage</li>
+  <li><a href="/docs/statuses/">Statuses</a>: poison, slows and auras that the game counts down for you</li>
+  <li><a href="/docs/visuals/">Visuals</a>: tints, icons, bars, effects and floating text</li>
+  <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
+</ul>
+<p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
+
+<h2 id="versions">API 1 and API 2</h2>
+<p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
+there is one reference, and it marks which version each feature needs. Mods that don't use anything new can stay
+on 1.</p>
+
+<h2 id="on">Turn it on</h2>
+{code('mod = Mod("my-mod", "My Mod", api_version=2)', "python")}
+<p>Everything API 1 has keeps working. Without <code>api_version=2</code> the new calls are errors (which switch the
+script off) and the new hooks never run.</p>
+
+<h2 id="example">Example: poison on every hit</h2>
+<p>Declare the status in <code>mods/poison-hits/mod.py</code>:</p>
+{code(POISON_PY, "python")}
+<p>Apply it from <code>mods/poison-hits/poison.rhai</code>:</p>
+{code(POISON_RHAI, "rhai")}
+<p>That is the whole mod. Each hit from a tower adds a stack, up to 5. The game counts the three seconds down, deals
+1 damage per stack every half second, credits the pops to the tower, and tints the bloon and draws a bar. Your
+script only runs when something is hit.</p>
+{code("python tools/modsdk.py build mods/poison-hits/mod.py", "shell")}
+
+<h2 id="next">Next</h2>
+<p>Start with <a href="/docs/entity-api/">References, data &amp; timers</a>, or read a working mod under
+<a href="/docs/examples/#api2">Examples</a>.</p>
+""")
+
+page("wasm", "Getting started", "WebAssembly mods",
+     "Write your mod's scripts in Rust, compiled to sandboxed WebAssembly modules.",
+     f"""
+<p class="lead">A script can be a WebAssembly module instead of Rhai source. Rhai and Wasm scripts have the same hooks
+and can run side by side, even in one mod. Start with <a href="/docs/first-script/">Rhai</a> unless you already know
+Rust or your script does a lot of work every step.</p>
+
+<h2 id="needs">You need</h2>
+<ul>
+  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code></li>
+  <li>Python 3.10 or newer, to build the manifest</li>
+  <li>The <a href="{GH}">RustTD6 repository</a>: the Rust SDK is <a href="{GH}/tree/main/tools/modsdk-rs"><code>tools/modsdk-rs</code></a></li>
+</ul>
+
+<h2 id="first">A first module</h2>
+<p>This is the <a href="{GH}/tree/main/tools/mod_examples/wasm-shield">Wasm Shield</a> example: it absorbs the first
+five hits on any bloon and pays $100 each round.</p>
+{code(WASM_SHIELD, "rust")}
+<p>A hook is an exported <code>extern "C" fn()</code> with the same name as the Rhai callback. There is no
+<code>this</code>: keep state in statics. A script must be <code>#![no_std]</code>.</p>
+<p>Its <code>Cargo.toml</code> (the path assumes your folder sits in <code>tools/mod_examples/</code>):</p>
+{code(CARGO_TOML, "toml")}
+<p>And its <code>mod.py</code>:</p>
+{code(SHIELD_PY, "python")}
+
+<h2 id="build">Build it</h2>
+{code("""cd tools/mod_examples/wasm-shield
+cargo build --release --target wasm32-unknown-unknown
+cd ../../..
+python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods/wasm-shield/mod.json""", "shell")}
+<p>Point <code>--out</code> at your game's <code>mods/</code> folder if the repository is somewhere else. The SDK copies
+the module into the mod's <code>assets/scripts/</code> and records its SHA-256 in the manifest. A mod with a module
+<strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
+
+<h2 id="read">Reading and answering</h2>
+{table(["Rust", "What it does"], [
+    ["<code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code>", "The match, as numbers, in any hook"],
+    ["<code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …", "The hit bloon, in <code>before_damage</code>"],
+    ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
+    ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
+    ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
+    ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
+    ["<code>command(json)</code>, <code>command_fmt(…)</code>", "Any <a href='/docs/scripts/#commands'>command</a>, as JSON (not from <code>before_*</code> hooks)"],
+])}
+<p>The <code>get_str</code> buffer needs 5 bytes more than the text. With <code>api_version=2</code>, the modules
+<code>entity</code>, <code>events</code>, <code>status</code>, <code>visual</code> and <code>projectile</code> cover
+<a href="/docs/api2/">Mod API 2</a>.</p>
+
+<h2 id="limits">Limits</h2>
+<p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
+{table(["Limit", "Value"], [
+    ["Module size", "1 MiB"],
+    ["Memory", "4 MiB"],
+    ["Fuel per call", "1,000,000. Going over disables the script for the match."],
+    ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (about 1,000,000 of it dependable). A call that might not get its full allowance is skipped for that step."],
+    ["Commands per callback", "512, and 256 KiB of JSON"],
+    ["<code>command_fmt</code>", "256 bytes; a longer command is silently dropped"],
+    ["<code>tick_interval</code>", "1–3600 simulation steps"],
+])}
+<ul>
+  <li>Only the SDK's imports are available: no files, network or clock.</li>
+  <li>Modules that change tables at run time (<code>table.set</code>, <code>grow</code>, <code>fill</code>, <code>copy</code>, <code>init</code>, <code>elem.drop</code>) or have mutable reference globals are refused.</li>
+  <li>Floating point is deterministic, so co-op players compute the same results. A room sends the module to every player like model art.</li>
+</ul>
 """)
 
 page("recipes", "Getting started", "Recipes",
@@ -259,7 +535,7 @@ viewing; its switch controls whether it's enabled. Filtering never changes activ
   <li>The list and details view use the same icon and keep its aspect ratio.</li>
   <li>Missing or invalid images fall back to the standard mod icon.</li>
 </ul>
-<p>Press Reload Mods after changing artwork. Icons are local presentation assets and aren't sent to co-op rooms.</p>
+<p>Press Reload Mods after changing artwork. Co-op rooms send the icon and gallery with the mod's <code>assets/</code> files, so players who download the mod see the same page.</p>
 """)
 
 # ---------------------------------------------------------------- Content API
@@ -278,15 +554,18 @@ page("manifest", "Content API", "The manifest",
 }''', "json")}
 
 <h2 id="fields">Fields</h2>
-{table(["Field", "Required", "Rules"], [
-    ["<code>api_version</code>", "yes", "<code>1</code>"],
+{versioned(["Field", "Required", "Rules"], [
+    ["<code>api_version</code>", "yes", "<code>1</code>, or <code>2</code> for <a href='/docs/api2/'>Mod API 2</a>"],
     ["<code>id</code>", "yes", "Unique, lowercase, 1–64 ASCII letters, digits or <code>._-</code>, starting alphanumeric. Keep it stable between releases."],
     ["<code>name</code>", "yes", "Nonempty, at most 80 UTF-8 bytes"],
     ["<code>version</code>", "yes", "At most 32 bytes"],
     ["<code>description</code>", "no", "At most 1024 bytes"],
     ["<code>content</code>", "no", "List of content operations (see <a href='/docs/content/'>Content operations</a>)"],
+    ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
+    ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
+    ["<code>projectiles</code>", "no", "API 2 only: <a href='/docs/projectiles/'>projectile templates</a> scripts spawn, at most 64"],
     ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>)"],
-])}
+], ('statuses', 'icons'))}
 <p>Text metadata can't contain control characters. Duplicate IDs are invalid.</p>
 
 <h2 id="order">Order and conflicts</h2>
@@ -368,8 +647,8 @@ page("python-sdk", "Content API", "Python SDK",
 <p>The SDK runner supplies <code>Mod</code> to your script; keep your instance named <code>mod</code>. Every helper just
 emits content operations, so anything here can also be written as raw JSON.</p>
 
-{table(["Helper", "Does"], [
-    ["<code>Mod(id, name, description=…)</code>", "Starts a mod"],
+{versioned(["Helper", "Does"], [
+    ["<code>Mod(id, name, description=…, api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>Mod API 2</a>"],
     ["<code>mod.tower(name, base, **patch)</code>", "Clones a tower; returns a handle"],
     ["<code>mod.existing_tower(id)</code>", "Handle for a native tower (for <code>.shop</code>, <code>.stats</code>, <code>.upgrade</code>)"],
     ["<code>tower.projectile(**fields)</code>", "Edits a weapon's projectile (or takes a template)"],
@@ -387,7 +666,11 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
-])}
+    ["<code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
+    ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
+    ["<code>mod.projectile(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
+    ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
+], ('mod.status', 'icon_file'))}
 
 <h2 id="defaults">Tiers, attacks and weapons</h2>
 <p>Projectile and weapon helpers default to tier <code>000</code>, attack 0 and weapon 0. Pass <code>tier="100"</code>,
@@ -535,7 +818,7 @@ page("scripts", "Scripting", "Event scripts",
      "Real running code: Rhai callbacks that react to the match and return commands.",
      f"""
 <p>Rhai is a small embedded language with functions, loops, conditions, arrays and maps. Embed a script from your
-build script, and it compiles once when a match loads.</p>
+build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
 
 <h2 id="first">Your first script</h2>
@@ -550,7 +833,7 @@ fn on_round_end(ctx) {
 put helpers in functions, and call ones that use state as <code>this.helper(ctx)</code> so <code>this</code> stays bound.</p>
 
 <h2 id="hooks">Hooks</h2>
-{table(["Callback", "Runs"], [
+{versioned(["Callback", "Runs"], [
     ["<code>on_new_game</code>", "When the match starts"],
     ["<code>on_round_start</code> / <code>on_round_end</code>", "At each round boundary"],
     ["<code>on_tower_placed</code>", "After a placement; <code>ctx.event</code> is the tower snapshot"],
@@ -559,7 +842,13 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
     ["<code>on_pop</code>", "Once per simulation step, aggregating that step's pops"],
     ["<code>on_tick</code>", "Every <code>tick_interval</code> simulation steps (60 per simulated second)"],
     ["<code>on_query</code>", "When an <a href='/docs/entities/'>inspect</a> request is answered"],
-])}
+    ["<code>on_hit</code>, <code>before_leak</code>", "On <a href='/docs/events/'>each hit, and before a leak</a>"],
+    ["<code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>", "<a href='/docs/events/'>Bloon lifecycle</a>"],
+    ["<code>on_projectile_spawn</code>, <code>on_projectile_end</code>", "<a href='/docs/events/'>Projectile lifecycle</a>"],
+    ["<code>on_timer</code>", "When a <a href='/docs/entity-api/#data'>timer</a> is due"],
+    ["<code>on_status_tick</code>, <code>on_status_end</code>", "<a href='/docs/statuses/#events'>Statuses</a>"],
+], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status'))}
+
 <p>No callbacks run while paused, except explicit UI actions.</p>
 
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
@@ -575,6 +864,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 ])}
 
 <h2 id="commands">Commands</h2>
+<p>All of these work from API 1. API 2 also has <a href="/docs/entity-api/">direct calls</a>.</p>
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
 #{op: "lives", value: 200}                       // set; doesn't revive an ended game
 #{op: "spawn", name: "Blue", count: 30, spacing: 0.2}
@@ -595,7 +885,7 @@ that script for the match.</p>
     ["Operations per callback", "30,000"],
     ["Operations per simulation tick (all scripts)", "100,000"],
     ["Call depth", "16"],
-    ["Commands per callback", "32"],
+    ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
     ["Script source", "32 KiB (inside the 64 KiB manifest)"],
     ["Callback output", "256 KiB"],
@@ -645,8 +935,10 @@ UI renderer.</p>
 page("entities", "Scripting", "Entities & hooks",
      "Inspect live towers, bloons and projectiles, edit them by ID, and intercept native behaviour.",
      f"""
-<p>These interfaces are local-only, like the rest of the script runtime. When nothing listens, the native path is
+<p>These work with <code>api_version</code> 1 and 2. When nothing listens, the native path is
 unchanged: no entity snapshots or script calls are made.</p>
+<p><a href="/docs/entity-api/">Mod API 2</a> adds a more direct way: read and change one entity by reference, keep your
+own data on it, and get query results at once.</p>
 
 <h2 id="inspect">Inspect live entities</h2>
 {code('''fn on_new_game(ctx) {
@@ -726,7 +1018,276 @@ after its decision. When nobody listens, the native hook skips script execution 
 <p>See <a href="/docs/examples/#entity-lab">Entity Lab</a> for a complete example.</p>
 """)
 
+page("entity-api", "Scripting", "References, data & timers",
+     "References to bloons, towers and projectiles, your own data and timers on them, and queries.",
+     f"""
+<p>A <strong>reference</strong> is a number naming one bloon, tower or projectile; <code>0</code> means none. Events
+hand you one as <code>ctx.event.ref</code>, queries return them, and <code>bloon_ref(id)</code>,
+<code>tower_ref(id)</code> and <code>projectile_ref(id)</code> make them from IDs (<code>ref_id(r)</code> and
+<code>ref_kind(r)</code> go back). A bloon is gone once its health is 0.</p>
+
+<h2 id="calls">Calls</h2>
+{table(["Rhai", "Rust (<code>entity::</code>)", "Takes effect"], [
+    ["<code>get(r, \"bloon.hp\")</code>: a number, or <code>()</code>", "<code>get(r, field)</code>: <code>Option&lt;f64&gt;</code>", "Reads now"],
+    ["<code>set(r, \"bloon.hp\", 5)</code>, or with a <code>layer</code>", "<code>set(r, field, v)</code>, <code>set_on_layer</code>", "Queued"],
+    ["<code>damage(r, amount, \"tag\", credit)</code>, or with a <code>layer</code>", "<code>damage</code>, <code>damage_on_layer</code>", "Queued"],
+    ["<code>data(r)</code>: a blob, or <code>()</code>", "<code>data(r, &amp;mut buf)</code>: <code>Option&lt;usize&gt;</code>", "Now"],
+    ["<code>set_data(r, blob)</code>", "<code>set_data(r, &amp;bytes)</code>", "Now"],
+    ["<code>timer(r, \"name\", ticks)</code>", "<code>timer(r, name, ticks)</code>", "Now"],
+    ["<code>query(#{…})</code>: array of references, or <code>()</code>", "<code>Query::bloons()….run(&amp;mut out)</code>", "Now"],
+])}
+<p>The writing calls return <code>0</code> (done or queued), <code>1</code> (the entity is gone) or <code>2</code>
+(refused: unknown field, value out of range, too many timers). Queued calls apply in call order at the next
+simulation boundary: right after <code>on_tick</code>, or at the start of the next step for calls made during a step.
+<code>layer</code> refuses the change if the bloon has since moved to another layer.</p>
+
+<h2 id="fields">Fields</h2>
+{table(["Kind", "Read only", "Can also be set"], [
+    ["Bloon (<code>bloon.</code>)", "<code>id</code>, <code>layer</code>, <code>fortified</code>, <code>regrow</code>, <code>is_moab</code>, <code>ref</code>, <code>properties</code> (the bits native immunity checks, as a query's <code>has</code>), <code>lead</code>, <code>black</code>, <code>white</code>, <code>zebra</code>, <code>purple</code>, <code>frozen</code> (0 or 1)", "<code>hp</code>, <code>x</code>, <code>y</code>, <code>distance</code>, <code>path</code>, <code>hold</code> (0 or 1), <code>camo</code> (only to 0, removing camo from its children too)"],
+    ["Tower (<code>tower.</code>)", "<code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code>", "<code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code>"],
+    ["Projectile (<code>projectile.</code>)", "<code>id</code>, <code>owner</code>, <code>x</code>, <code>y</code>", "<code>velocity.x</code>, <code>velocity.y</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code> (seconds)"],
+])}
+<p>In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
+
+<h2 id="data">Data and timers</h2>
+<ul>
+  <li><strong>Data:</strong> up to 512 bytes per entity per mod. Writing nothing removes it.</li>
+  <li><strong>Timers:</strong> up to 8 names (32 bytes each) per entity per mod, 1–10,000,000 simulation steps ahead (60 per second). <code>0</code> cancels; setting a name again moves it.</li>
+  <li>A due timer runs <code>on_timer(ctx)</code> at the start of a step, with <code>ctx.event</code> holding <code>ref</code>, <code>kind</code>, <code>id</code> and <code>name</code>. It fires once.</li>
+  <li>A bloon's children copy its data and timers. A tower keeps them through upgrades. Projectiles made by a projectile copy them.</li>
+  <li>Your mod only sees its own data and timers.</li>
+</ul>
+{code(TIMER_RHAI, "rhai")}
+
+<h2 id="queries">Queries</h2>
+{code('let near = query(#{kind: "bloon", circle: [x, y, 40.0], limit: 8});', "rhai")}
+{table(["Key", "Meaning"], [
+    ["<code>kind</code>", "<code>\"bloon\"</code>, <code>\"tower\"</code> or <code>\"projectile\"</code> (required)"],
+    ["<code>limit</code>", "1–256 (required in Rhai; Rust defaults to the size of your array)"],
+    ["<code>circle</code>", "<code>[x, y, radius]</code>"],
+    ["<code>path</code>", "Bloons only: <code>[path, from, to]</code> along a track. Give at most one of <code>circle</code> and <code>path</code>."],
+    ["<code>has</code>, <code>lacks</code>", "Bloons only, as bits: 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified, 128 regrow, 256 MOAB-class"],
+    ["<code>name</code>", "Bloon or tower type, such as <code>\"Red\"</code> or <code>\"MonkeyVillage\"</code>"],
+    ["<code>tag</code>", "Bloons only: a game or mod tag"],
+    ["<code>status</code>", "Bloons or towers with a <a href='/docs/statuses/'>status</a>"],
+    ["<code>exclude</code>", "A reference to leave out"],
+])}
+<p>With a circle, results are nearest first. Otherwise bloons furthest along the track come first, and towers and
+projectiles are ordered by ID.</p>
+
+<h2 id="example">A Rust example</h2>
+<p>From <a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a>: twice a second, every Monkey Village gives
+the towers around it a status.</p>
+{code(DRUMS_RS, "rust")}
+
+<h2 id="limits">Limits</h2>
+<ul>
+  <li><code>damage</code> takes 0–1,000,000,000 and goes through the normal damage path (children, cash, hooks). <code>credit</code> is a tower reference (or 0) that gets the pops; <code>before_damage</code> sees the tag as <code>ctx.event.tag</code>.</li>
+  <li>At most 4096 queued calls per step, shared by all mods; the rest are dropped, the same way for every co-op player.</li>
+  <li>Searching costs budget: each lookup or query candidate is 10 fuel in Wasm, and one operation per 16 in Rhai. See <a href="/docs/scripts/#limits">script limits</a>.</li>
+  <li>A Rust <code>Query</code> is built in a 192-byte buffer; if long names overflow it, <code>run</code> returns <code>None</code>.</li>
+</ul>
+""")
+
+page("events", "Scripting", "Events & damage",
+     "Hits, leaks, spawns and ends, and the source of damage.",
+     f"""
+<p>To receive an event, define a function with its name (in Rust, export it). Events nobody listens to cost next to
+nothing.</p>
+
+<h2 id="list">Events</h2>
+{table(["Event", "When", "<code>ctx.event</code>"], [
+    ["<code>on_hit</code>", "Every hit that lands (immune bloons excluded), after <code>before_damage</code> and before the damage", "<code>ref</code>, <code>bloon</code>, <code>damage</code>, <code>status_only</code>, <code>tag</code>, <code>source</code>"],
+    ["<code>before_leak</code>", "A bloon is about to cost lives", "<code>ref</code>, <code>bloon</code>, <code>lives</code>"],
+    ["<code>on_bloon_spawn</code>", "A bloon was made, children included", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>"],
+    ["<code>on_bloon_layer</code>", "The same bloon dropped a layer or regrew", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>from_layer</code>, <code>bloon</code>, <code>from_bloon</code>"],
+    ["<code>on_bloon_gone</code>", "Popped, leaked or removed", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>, <code>reason</code>, <code>source</code> (popped only)"],
+    ["<code>on_projectile_spawn</code>", "A projectile was made", "<code>ref</code>, <code>id</code>, <code>x</code>, <code>y</code>, <code>source</code> (if known)"],
+    ["<code>on_projectile_end</code>", "A projectile left the game", "<code>ref</code>, <code>id</code>, <code>reason</code>: <code>pierce</code>, <code>expired</code> or <code>removed</code>"],
+])}
+<p>Also: <code>on_timer</code> (<a href="/docs/entity-api/#data">timers</a>), and <code>on_status_tick</code> and
+<code>on_status_end</code> (<a href="/docs/statuses/#events">statuses</a>).</p>
+
+<h2 id="return">What to return</h2>
+<ul>
+  <li><code>on_hit</code> returns nothing. A Rhai function gives back its last value even after a semicolon, so end it with <code>()</code>; returning a call's result switches the script off. It can't change the damage; use <code>before_damage</code> for that. It runs once per hit, even when the damage is cancelled or 0 (<code>damage</code> is what the bloon will take).</li>
+  <li><code>before_leak</code> may return <code>#{{lives: n}}</code> or <code>#{{cancel: true}}</code> (no lives lost), or nothing.</li>
+  <li>The spawn, layer, gone and end events return a list of <a href="/docs/scripts/#commands">commands</a>, like other event callbacks.</li>
+  <li>Hit hooks return no commands. To spawn bloons or effects (<code>spawn</code>, <code>spawn_effect</code>) or pay cash because of a hit, note it (script state, <code>set_data</code> or a 1-tick <code>timer</code>) and send the commands from <code>on_tick</code>, <code>on_timer</code> or a lifecycle event: they apply at the next tick boundary, never mid-pass. Visual calls (<code>show</code>, <code>float_text</code>) from a hit hook show at once.</li>
+</ul>
+{code(LEAK_RHAI, "rhai")}
+<p><code>on_hit</code> and <code>before_leak</code> run where they happen, in the middle of a step. The spawn, layer,
+gone and end events run together at the end of the step. If a step's script budget is nearly spent, events are
+skipped, not saved for later.</p>
+
+<h2 id="source">Who did it: the source</h2>
+<p><code>ctx.event.source</code> (also in <code>before_damage</code>):</p>
+{table(["Field", "Meaning"], [
+    ["<code>attacker</code>", "The tower that made the attack (a sub-tower is itself)"],
+    ["<code>tower</code>", "The tower that gets the credit"],
+    ["<code>definition</code>, <code>tiers</code>, <code>paragon</code>", "That tower's type and upgrades when the attack was made, so they survive it being sold"],
+    ["<code>cause</code>", "<code>attack</code>, <code>ability</code>, <code>damage_over_time</code>, <code>status</code> or <code>mod</code>"],
+    ["<code>projectile</code>", "The projectile, as a reference"],
+])}
+<p>Rust reads these with <code>events::cause()</code>, <code>attacker()</code>, <code>tower()</code>,
+<code>projectile()</code>, <code>tiers()</code> and <code>paragon()</code>, and the entity with
+<code>entity::event_ref()</code>.</p>
+
+<h2 id="leaks">Leaks</h2>
+<p>A leak goes <code>before_leak</code> (change the lives it costs, or cancel it), then the game's own Mana Shield
+(Monkey Knowledge; scripts can't change it), then lives. A leak the Mana Shield holds costs no lives but is still
+leak damage; one <code>before_leak</code> cancels is not.</p>
+
+<h2 id="example">A Rust example</h2>
+<p>From <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a>: no leak costs more than 10
+lives.</p>
+{code(LEAK_RS, "rust")}
+""")
+
+page("statuses", "Scripting", "Statuses",
+     "Poison, slows and auras you declare once and the game counts down for you.",
+     f"""
+<p>A status goes on bloons or towers. You declare it in your build script; a script only puts it on. The game handles
+duration, stacks, tick damage and stat changes without running your code.</p>
+
+<h2 id="declare">Declare it</h2>
+{code(STATUS_PY, "python")}
+{table(["Setting", "Rules"], [
+    ["id", "1–32 of <code>a-z 0-9 _ -</code>; at most 32 statuses per mod"],
+    ["<code>on</code>", "<code>\"bloon\"</code> or <code>\"tower\"</code>"],
+    ["<code>duration</code>", "Seconds, above 0 and at most 3600"],
+    ["<code>max_stacks</code>", "1–1000 (default 1)"],
+    ["<code>reapply</code>", "What happens if it is already on (<a href='#reapply'>below</a>)"],
+    ["<code>tick</code>", "Seconds between ticks: 0 for none (default), else 1/60–3600"],
+    ["<code>tick_damage_per_stack</code>", "Bloons: 0–1,000,000 damage per tick, times the stacks"],
+    ["<code>inherit</code>", "Bloons: children keep it, with the time left"],
+    ["<code>immune</code>", "Bloons that never take it: <code>lead</code>, <code>black</code>, <code>white</code>, <code>purple</code>, <code>frozen</code>, <code>camo</code>, <code>fortified</code>, <code>regrow</code>, <code>moab</code>"],
+    ["<code>modify</code>, <code>per_stack</code>", "Stat changes (<a href='#modify'>below</a>)"],
+    ["<code>visual</code>", "How it looks (<a href='/docs/visuals/'>Visuals</a>)"],
+])}
+
+<h2 id="reapply">Applying it again</h2>
+{table(["<code>reapply</code>", "Stacks", "Time left"], [
+    ["<code>refresh</code> (default)", "The larger of old and new", "The new duration"],
+    ["<code>add_refresh</code>", "Added, up to <code>max_stacks</code>", "The new duration"],
+    ["<code>longest</code>", "The larger", "The longer"],
+    ["<code>ignore</code>", "Unchanged", "Unchanged"],
+])}
+<p>Applying again never moves the next tick.</p>
+
+<h2 id="modify">Stat changes</h2>
+{table(["On", "Key", "Effect"], [
+    ["Bloon", "<code>speed</code>", "Multiplier, 0–10"],
+    ["Bloon", "<code>damage_taken_add</code>, <code>damage_taken_mult</code>", "A hit that does damage becomes (damage + add) × mult, rounded"],
+    ["Tower", "<code>range</code>", "Multiplier, 0.01–10"],
+    ["Tower", "<code>rate</code>", "Multiplies every weapon's cooldown, 0.01–100: below 1 attacks faster"],
+    ["Tower", "<code>damage</code>, <code>pierce</code>", "Multipliers, 0–100, for the projectiles it fires"],
+])}
+<p>Several statuses multiply together, and tower changes apply after the game's own buffs. Normally
+<code>modify</code> counts once however many stacks there are; with <code>per_stack=True</code> each multiplier
+compounds (0.9 at 3 stacks is 0.729) and <code>damage_taken_add</code> is multiplied by the stacks.</p>
+{note("Tower statuses don't change damage-over-time ticks, powers or cash, and don't pass to sub-towers or pets (give them the status themselves).", "warn")}
+
+<h2 id="use">Use it from a script</h2>
+{table(["Rhai", "Rust (<code>status::</code>)"], [
+    ["<code>apply(r, \"poison\", stacks)</code>", "<code>apply(r, id, stacks, 0.0, 0)</code>"],
+    ["<code>apply(r, \"poison\", stacks, seconds, source)</code>", "<code>apply(r, id, stacks, secs, source)</code>"],
+    ["<code>remove(r, \"poison\")</code>", "<code>remove(r, id)</code>"],
+    ["<code>status(r, \"poison\")</code>: <code>#{stacks, time, source}</code> or <code>()</code>", "<code>stacks</code>, <code>time_left</code>, <code>source</code>"],
+])}
+<p>These take effect at once. <code>seconds</code> 0 means the declared duration (3600 at most), and
+<code>source</code> is the tower credited with its damage, or 0. <code>apply</code> returns <code>0</code> done,
+<code>1</code> gone, <code>2</code> refused, <code>3</code> immune or <code>4</code> full (an entity holds 16 of your
+statuses). You can read another mod's status as <code>"othermod:poison"</code>, but not change it.</p>
+
+<h2 id="events">Ticks and ends</h2>
+<p>Optionally, <code>on_status_tick</code> and <code>on_status_end</code> tell your mod about its own statuses.
+<code>ctx.event</code> has <code>ref</code>, <code>kind</code>, <code>id</code>, <code>status</code>,
+<code>stacks</code> and <code>source</code>, plus <code>damage</code> for ticks and <code>reason</code>
+(<code>expired</code> or <code>removed</code>) for ends. Statuses on a popped bloon or sold tower just disappear,
+with no event. A tower keeps its statuses through upgrades.</p>
+<p>Complete examples: <a href="{GH}/tree/main/tools/mod_examples/stacking-poison">Stacking Poison</a> and
+<a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a>.</p>
+""")
+
+page("visuals", "Scripting", "Visuals",
+     "Tints, icons, bars, effects and floating text. They never change how the game plays.",
+     f"""
+<h2 id="status">On a status</h2>
+<p>Give a status a <code>visual</code> and it is drawn for as long as the status is on:</p>
+{table(["Key", "Value"], [
+    ["<code>tint</code>", "<code>\"#rrggbb\"</code>, multiplied into the bloon's or tower's colours"],
+    ["<code>icon</code>", "One of your <a href='#icons'>icons</a>, shown above it"],
+    ["<code>bar</code>", "<code>\"stacks\"</code> (out of <code>max_stacks</code>) or <code>\"time\"</code> (left of the duration)"],
+    ["<code>color</code>", "Colour of the bar and effect"],
+    ["<code>effect</code>", "<code>\"ring\"</code> (a pulsing circle) or <code>\"sparkle\"</code> (orbiting dots)"],
+])}
+
+<h2 id="script">From a script</h2>
+{table(["Rhai", "Rust (<code>visual::</code>)"], [
+    ["<code>show(r, #{tint, icon, bar, color, effect, seconds})</code>", "<code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code>"],
+    ["<code>hide(r)</code>", "<code>hide(r)</code>"],
+    ["<code>float_text(r, \"text\", \"#ff4040\")</code>", "<code>float_text(r, \"text\", 0xff4040)</code>"],
+])}
+<ul>
+  <li><code>show</code> replaces your mod's previous look on that entity. Here <code>bar</code> is a fill from 0 to 1. With no <code>seconds</code>, or 0, it lasts until <code>hide</code> or the entity is gone.</li>
+  <li><code>float_text</code> (48 characters at most) rises from the entity for a second.</li>
+  <li>With several looks at once, tints are averaged and up to 4 icons and 3 bars are drawn. The 4096 looks and 128 texts at once are shared equally by the loaded mods: past its share, a mod's new looks aren't kept and its new text replaces its oldest, never another mod's.</li>
+</ul>
+
+<h2 id="projectiles">Projectiles</h2>
+<p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
+explosions, isn't tinted; tint those in <code>on_projectile_spawn</code>.</p>
+{note("Particle effects (trails, glows), parts drawn with the game's own effect shaders, model outlines, lightning, beams and orbiting glaives are not tinted.", "warn")}
+
+<h2 id="icons">Icons</h2>
+<p>Icons are your own PNGs, at most 256 × 256 pixels and 256 KiB, 32 per mod. Put them at
+<code>assets/&lt;folder&gt;/&lt;name&gt;.png</code> in a mod folder named after its ID:</p>
+{code('mod.icon_file("icons/poison.png")   # assets/icons/poison.png', "python")}
+<p>A mod with a missing or unreadable icon doesn't load. Co-op rooms send icons with the mod.</p>
+""")
+
 # ---------------------------------------------------------------- Playing
+
+page("projectiles", "Scripting", "Projectiles",
+     "Road spikes, mines, explosions or your own projectile, wherever a script puts them.",
+     f"""
+<p>A script can put a projectile anywhere on the map. Each one comes from a template in your manifest, which starts from
+one of the game's projectiles and may change its fields.</p>
+
+<h2 id="templates">Templates</h2>
+{code(PROJ_PY, "python")}
+{table(["Setting", "Rules"], [
+    ["name", "1–64 of <code>A-Z a-z 0-9 _ - .</code>; at most 64 templates per mod"],
+    ["<code>from_</code>", "A Power's projectile (<code>RoadSpikes</code>, <code>GlueTrap</code>, <code>MoabMine</code>, <code>CamoTrap</code>, <code>CashDrop</code>) or a JSON pointer to a projectile under <code>/tower_tiers/</code>, <code>/heroes/</code> or <code>/power_projectiles/</code>"],
+    ["overrides", "Fields merged into it. Each must already exist on it: a misspelt one stops the mod loading, as does a wrong type"],
+])}
+<p>There are no templates written from scratch: a projectile has over a hundred fields, so you always start from the game's own.</p>
+
+<h2 id="spawn">Spawn one</h2>
+{table(["Rhai", "Rust", "Does"], [
+    ["<code>spawn_projectile(name, x, y, dir)</code>", "<code>projectile::spawn(name, x, y, dir)</code>", "Your template at (x, y), facing <code>dir</code> radians. Pops are credited to no one."],
+    ["<code>spawn_projectile(name, x, y, dir, tower)</code>", "<code>projectile::spawn_for(name, x, y, dir, tower)</code>", "The same, its pops credited to that tower (a reference)."],
+])}
+<p>It returns the projectile's reference, or 0 if refused. It is made as soon as your event has run, before anything else
+happens, so the reference is exact and you can use it straight away: <code>set</code>, <code>set_data</code>, <code>timer</code>,
+<code>show</code> and <code>float_text</code> work in the same hook, and <code>get</code> answers its id, owner and position
+(its other fields from the next hook). The damage it does has cause <code>mod</code>, as does what it makes (an explosion, children).</p>
+<ul>
+  <li><strong>Not from hit hooks</strong> (<code>before_damage</code>, <code>on_hit</code>, <code>before_fire</code>,
+  <code>before_leak</code>): they run in the middle of the game's update, where nothing can be made, so they return 0. Note the
+  hit (script state or a 1-tick <code>timer</code>) and spawn from <code>on_timer</code>, <code>on_tick</code> or a lifecycle event.</li>
+  <li>A mod's projectile doesn't go through <code>before_fire</code>. Afterwards it is a normal projectile:
+  <code>on_projectile_spawn</code>, <code>on_projectile_end</code>, children, timers.</li>
+  <li>Limits, all mods together and the same for every player: 64 spawns per step, 512 mod-made projectiles alive.</li>
+  <li>Positions are map units (|x|, |y| at most 2000; the map is about 300 x 235 around 0, 0). Only your own mod's templates.</li>
+</ul>
+
+<h2 id="example">Example: trap bloons</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/trap-bloons">Trap Bloons</a> adds a Spike Bloon that leaves road spikes where it
+pops and a Bomb Bloon that explodes like a bomb:</p>
+{code(TRAP_RS, "rust")}
+""")
 
 page("coop", "Playing", "Co-op",
      "Sharing a mod set in a private room.",
@@ -734,16 +1295,16 @@ page("coop", "Playing", "Co-op",
 <p>In Co-op, choose <strong>Create Match (Mods)</strong>, tick the mods for the match and press <strong>Continue</strong>, then pick the map. Players who join see the list and choose <strong>Download</strong> to play with them (a copy is kept in their mods folder, disabled) or <strong>Leave</strong>.</p>
 <ul>
   <li>The host sends hash-checked manifests over the encrypted peer-to-peer connection, even to players who don't have those mods installed.</li>
-  <li>Received manifests stay isolated in the room; they don't replace installed mods, and author scripts or native code are never sent or run.</li>
+  <li>Event scripts (Rhai and Wasm), models and icons travel too, and both API versions are accepted. Python build scripts and native code are never sent or run.</li>
+  <li>A downloaded copy goes in the player's mods folder, left disabled.</li>
   <li>The set is fixed when the room opens; there's no mods menu in the lobby.</li>
   <li>The normal load barrier checks the compiled starting state.</li>
   <li>All players need the same client build and base game data.</li>
 </ul>
 {table(["Limit", "Value"], [
-    ["Data mods per room", "16"],
-    ["Manifest text", "24 KiB (40 KiB encoded)"],
-    ["Runtime script mods", "Not yet supported"],
-    ["Custom art", "Not yet supported (rejected with a message)"],
+    ["Mods per room", "16"],
+    ["Manifest text, all mods together (Rhai source included)", "24 KiB (40 KiB encoded)"],
+    ["Files in <code>assets/</code> (art, icons, Wasm modules) and pictures", "128 files, 32 MiB"],
 ])}
 <p>Official-server interoperability isn't implemented. Use a private RustTD6 room.</p>
 """)
@@ -752,12 +1313,12 @@ page("sharing", "Playing", "Sharing a mod",
      "Pack a mod so someone else can install it, and what never to include.",
      f"""
 <h2 id="send">What to send</h2>
-<p>Zip your mod's folder. Only <code>mod.json</code> is needed; everything else is optional.</p>
+<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>.</p>
 {table(["File", "Needed?"], [
-    ["<code>mod.json</code>", "Yes. The built manifest is the mod; scripts are embedded in it."],
+    ["<code>mod.json</code>", "Yes. The built manifest is the mod; Rhai scripts are embedded in it."],
     ["<code>icon.png</code>", "Optional artwork for the Mods menu"],
-    ["<code>assets/</code>", "Only if the mod uses <a href='/docs/models/'>custom models</a>"],
-    ["<code>mod.py</code>, <code>.rhai</code> files", "Optional. Include them if you want others to edit and rebuild it."],
+    ["<code>assets/</code>", "If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/wasm/'>Wasm scripts</a> or <a href='/docs/visuals/#icons'>icons</a>"],
+    ["<code>mod.py</code>, <code>.rhai</code> files, Rust source", "Optional. Include them if you want others to edit and rebuild it."],
 ])}
 
 <h2 id="install">Installing someone else's mod</h2>
@@ -773,8 +1334,8 @@ rebuild, and send the new folder. Players replace the old folder and press Reloa
 installs as a separate mod.</p>
 
 <h2 id="coop">Playing it together</h2>
-<p>To play a data mod with friends, the host doesn't need to send files at all: a private co-op room shares its mods
-with everyone who joins. Scripts and custom art can't be shared that way yet. See <a href="/docs/coop/">Co-op</a>.</p>
+<p>To play a mod with friends, the host doesn't need to send files by hand: a private co-op room shares its mods,
+scripts and art with everyone who joins. See <a href="/docs/coop/">Co-op</a>.</p>
 
 {note("Never include files extracted from BTD6 (textures, models, sounds or data from your install), and never include DLLs. Mods are original work plus edits to the player's own copy of the game.", "warn")}
 """)
@@ -785,8 +1346,8 @@ page("cheat-sheet", "Reference", "Cheat sheet",
      "Every SDK call, script hook and command on one page.",
      f"""
 <h2 id="mod">Mod</h2>
-{table(["Call", "Does"], [
-    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\")</code>", "Starts the mod. IDs are lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>."],
+{versioned(["Call", "Does"], [
+    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\", api_version=1)</code>", "Starts the mod. IDs are lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>."],
     ["<code>mod.tower(name, base=\"DartMonkey\", **stats)</code>", "Clones a tower; returns a tower handle"],
     ["<code>mod.existing_tower(id)</code>", "A handle on a game tower, without cloning it"],
     ["<code>mod.bloon(name, base=\"Red\", **fields)</code>", "Clones a bloon"],
@@ -794,27 +1355,31 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.all_modes(**fields)</code>", "Changes every mode"],
     ["<code>mod.projectile(name, base_tower=, base_tier=, **fields)</code>", "A projectile template to give towers"],
     ["<code>mod.script(name, source | file=, tick_interval=60)</code>", "Embeds an event script"],
+    ["<code>mod.wasm_script(name, file=, tick_interval=60)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>"],
+    ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "API 2: <a href='/docs/statuses/'>statuses</a> and icons"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
     ["<code>mod.set</code> / <code>insert</code> / <code>remove</code> / <code>copy</code>", "Raw edits by JSON Pointer path"],
-])}
+], ('mod.status',))}
 
 <h2 id="tower">Tower handle</h2>
-{table(["Call", "Does"], [
+{versioned(["Call", "Does"], [
     ["<code>.stats(**fields)</code>", "Sets tower fields such as <code>cost</code> or <code>range</code>"],
     ["<code>.weapon(tier=\"000\", attack=0, weapon=0, **fields)</code>", "Sets weapon fields such as <code>rate</code>"],
     ["<code>.projectile(template=None, tier=\"000\", **fields)</code>", "Sets projectile fields such as <code>damage</code>, <code>pierce</code>"],
     ["<code>.upgrade(path, tier, cost=, stats=, weapon=, projectile=, model=)</code>", "Edits an upgrade (paths 0–2, tiers 1–5)"],
     ["<code>.shop(before= | after= | index=, visible=, category=)</code>", "Moves, hides or recategorises it in the shop"],
     ["<code>.model(asset, tiers=None)</code>", "Uses a baked custom model"],
-])}
+], ())}
 
 <h2 id="hooks">Script hooks</h2>
-<p><code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>,
-<code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>,
-<code>on_query</code>. Details in <a href="/docs/scripts/#hooks">Event scripts</a>.</p>
+{table(["Hooks", "API"], [
+    ["<code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>, <code>on_query</code> (<a href='/docs/scripts/#hooks'>details</a>)", "1"],
+    ["<code>before_damage</code>, <code>before_fire</code>, <code>before_place</code>, <code>before_sell</code>, <code>before_upgrade</code> (<a href='/docs/entities/#intercept'>details</a>)", "1"],
+    ["<code>on_hit</code>, <code>before_leak</code>, <code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>, <code>on_projectile_spawn</code>, <code>on_projectile_end</code>, <code>on_timer</code>, <code>on_status_tick</code>, <code>on_status_end</code> (<a href='/docs/events/'>details</a>)", "2"],
+])}
 
 <h2 id="commands">Script commands</h2>
-{table(["Command", "Does"], [
+{versioned(["Command", "Does"], [
     ["<code>cash</code>", "Adds cash (negative subtracts)"],
     ["<code>lives</code>", "Sets lives"],
     ["<code>spawn</code>", "Sends bloons"],
@@ -825,6 +1390,16 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>inspect</code>", "Asks for live <a href='/docs/entities/'>entity</a> data"],
     ["<code>entity_patch</code> / <code>damage_bloon</code>", "Edits a live tower, bloon or projectile"],
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
+], ())}
+
+<h2 id="calls">Script calls</h2>
+{table(["Rhai calls", "For", "API"], [
+    ["<code>get</code>, <code>set</code>, <code>damage</code>, <code>query</code>", "<a href='/docs/entity-api/'>Entities</a>", "2"],
+    ["<code>data</code>, <code>set_data</code>, <code>timer</code>", "<a href='/docs/entity-api/#data'>Data and timers</a>", "2"],
+    ["<code>bloon_ref</code>, <code>tower_ref</code>, <code>projectile_ref</code>, <code>ref_id</code>, <code>ref_kind</code>", "References", "2"],
+    ["<code>apply</code>, <code>remove</code>, <code>status</code>", "<a href='/docs/statuses/'>Statuses</a>", "2"],
+    ["<code>spawn_projectile</code>", "<a href='/docs/projectiles/'>Projectiles</a>", "2"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<a href='/docs/visuals/'>Visuals</a>", "2"],
 ])}
 
 <h2 id="build">Build and reload</h2>
@@ -854,8 +1429,22 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
 <p>An original animated robot tower with a custom projectile.</p>
 {code("python tools/mod_model.py template mods/throwbot", "shell")}
 
+<h2 id="api2">Rust and API 2 examples</h2>
+<p>These are in the repository. They need the <a href="/docs/wasm/#needs">Rust setup</a>.</p>
+{table(["Example", "Shows", "API"], [
+    [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "1"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/ricochet'>ricochet</a>", "Projectiles turn to another bloon after a hit: queries, data, setting velocity", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", "Pops bank points that leaks spend; leaks are capped and pay out", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
+])}
+<p>To build one, from the repository folder (shown for ricochet):</p>
+{code("""cargo build --release --target wasm32-unknown-unknown --manifest-path tools/mod_examples/ricochet/Cargo.toml
+python tools/modsdk.py build tools/mod_examples/ricochet/mod.py --out mods/ricochet/mod.json""", "shell")}
+
 <h2 id="sdk">SDK</h2>
-<p>The SDK ships with the client at <code>tools/modsdk.py</code>. If your copy predates event scripts, use the
+<p>The Python SDK ships with the client at <code>tools/modsdk.py</code>. If your copy lacks a helper described here, use the
 <a href="/mods/modsdk.py" download>updated SDK</a>.</p>
 <p>After building any example: Mods → Reload Mods → enable it → start a new local match.</p>
 """)
@@ -864,21 +1453,27 @@ page("limits", "Reference", "Limits & roadmap",
      "Every limit in one place, and what isn't implemented yet.",
      f"""
 <h2 id="limits">Limits</h2>
-{table(["What", "Limit"], [
+{versioned(["What", "Limit"], [
     ["Manifest size", "64 KiB"],
     ["Operations per mod", "256"],
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
     ["Script source", "32 KiB"],
-    ["Operations per callback / per tick", "30,000 / 100,000"],
-    ["Commands per callback", "32"],
+    ["Rhai operations per callback / per tick", "30,000 / 100,000"],
+    ["Commands per callback", "512"],
+    ["<a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
+    ["Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],
+    ["API 2 data / timers per entity per mod", "512 bytes / 8"],
+    ["API 2 query results / queued changes per step", "256 / 4096"],
+    ["Statuses per mod / per entity per mod", "32 / 16 (up to 1000 stacks)"],
+    ["Status icons", "32 per mod; 256 × 256 px, 256 KiB each"],
     ["Persistent script state", "64 KiB"],
     ["UI widgets / nodes / depth / bindings", "64 / 128 / 12 / 32"],
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
-    ["Co-op room", "16 mods, 24 KiB of manifests; 128 art files, 32 MiB"],
-])}
+    ["Co-op room", "16 mods, 24 KiB of manifests; 128 files, 32 MiB"],
+], ('API 2', 'Statuses per', 'Status icons'))}
 
 <h2 id="not-yet">Not implemented yet</h2>
 <ul>
@@ -902,6 +1497,8 @@ page("units", "Reference", "Units & coordinates",
 {table(["Quantity", "Unit"], [
     ["Simulation time", "60 steps per simulated second; <code>tick_interval</code> and <code>ctx.tick</code> count steps"],
     ["Weapon <code>rate</code>", "Seconds between shots"],
+    ["API 2 <code>timer</code>", "Simulation steps"],
+    ["Status <code>duration</code>, <code>tick</code>; look <code>seconds</code>", "Seconds"],
     ["Projectile <code>velocity</code>", "World units per step"],
     ["Projectile <code>remaining</code>", "Seconds"],
     ["<code>direction</code> (<code>before_fire</code>)", "Radians"],
@@ -962,6 +1559,15 @@ page("troubleshooting", "Reference", "Troubleshooting",
 command batch, returns a bad interceptor decision, or listens for a callback that doesn't exist. Its widgets are removed
 too. Fix it, rebuild, reload and start a new match.</p>
 
+<h2 id="api2">API 2 or Wasm problems</h2>
+<ul>
+  <li><strong>"This function needs api_version 2", or a new hook never runs:</strong> pass <code>api_version=2</code> to <code>Mod</code> and rebuild.</li>
+  <li><strong>A Rhai script stops at the first event:</strong> event callbacks must end with a list such as <code>[]</code>. Only <code>on_hit</code>, <code>before_leak</code> (nothing, or a map) and the <code>before_*</code> interceptors differ.</li>
+  <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
+  <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
+  <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
+</ul>
+
 <h2 id="coop">A co-op room rejects my mod</h2>
 <p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
@@ -978,10 +1584,11 @@ page("faq", "Reference", "Modder FAQ",
 <p>No. RustTD6 is a separate engine with its own mod format; BTD6 MelonLoader mods don't run in it.</p>
 
 <h2 id="python">Does Python run while I play?</h2>
-<p>No. Python only builds your manifest. During play the client runs native data and, optionally, sandboxed Rhai scripts.</p>
+<p>No. Python only builds your manifest. During play the client runs native data and, optionally, sandboxed Rhai or WebAssembly scripts.</p>
 
 <h2 id="language">Do I have to use Python?</h2>
-<p>No. Any tool that writes a valid <code>mod.json</code> works.</p>
+<p>No. Any tool that writes a valid <code>mod.json</code> works. Scripts are written in Rhai, or in
+<a href="/docs/wasm/">Rust compiled to WebAssembly</a>.</p>
 
 <h2 id="restart">Do I need to restart the game after changing a mod?</h2>
 <p>No. Rebuild, press Reload Mods, and start a new match.</p>
@@ -1035,6 +1642,22 @@ def toc(body):
         return ""
     items = "".join(f'<li><a href="#{i}">{re.sub("<[^>]+>", "", t)}</a></li>' for i, t in heads)
     return f'<aside class="toc"><p>On this page</p><ul>{items}</ul></aside>'
+
+
+# The reference pages' API version: "1", "2", or "mixed" (marked inside the page).
+NEEDS = {**dict.fromkeys(("content", "upgrades", "bloons-rounds-modes", "shop", "menus", "models", "recipes",
+                          "first-script", "quick-start", "ui", "entities", "wasm"), "1"),
+         **dict.fromkeys(("entity-api", "events", "statuses", "visuals"), "2"),
+         **dict.fromkeys(("manifest", "python-sdk", "scripts", "cheat-sheet", "limits"), "mixed")}
+
+
+def needs(slug):
+    text = {"1": "<code>API 1</code> Works with <code>api_version</code> 1 and 2.",
+            "2": "<code>API 2</code> Needs <code>api_version</code> 2.",
+            "mixed": "The <strong>API</strong> column shows the <code>api_version</code> each feature needs; 2 includes everything in 1."}
+    if slug not in NEEDS:
+        return ""
+    return f'<p>{text[NEEDS[slug]]} <a href="/docs/api2/#versions">About versions</a></p>'
 
 
 def render(i, p):
@@ -1091,6 +1714,7 @@ def render(i, p):
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
     <p class="summary">{p["summary"]}</p>
+    {needs(p["slug"])}
     {p["body"]}
     {pager}
   </main>

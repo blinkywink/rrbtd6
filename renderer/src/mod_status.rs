@@ -85,7 +85,8 @@ fn is_zero(v: &f64) -> bool { *v == 0.0 }
 fn is_zero_u(v: &u32) -> bool { *v == 0 }
 
 /// `immune`'s names: `query`'s `has` bits (`mod_refs`).
-pub const IMMUNITY: [(&str, u32); 9] = [("lead", 1), ("black", 2), ("white", 4), ("purple", 8), ("frozen", 16),
+pub const IMMUNITY: [(&str, u32); 9] = [("lead", crate::mod_refs::LEAD), ("black", crate::mod_refs::BLACK), ("white", crate::mod_refs::WHITE),
+    ("purple", crate::mod_refs::PURPLE), ("frozen", crate::mod_refs::FROZEN),
     ("camo", crate::mod_refs::CAMO), ("fortified", crate::mod_refs::FORTIFIED), ("regrow", crate::mod_refs::REGROW), ("moab", crate::mod_refs::MOAB)];
 
 /// Seconds as whole steps (at least 1).

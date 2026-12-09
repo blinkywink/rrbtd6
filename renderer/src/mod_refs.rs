@@ -82,8 +82,6 @@ pub fn hash_slots(slots: &ModSlots, h: &mut blake3::Hasher) {
 pub enum Write {
     Set { r: i64, field: u32, value: f64, layer: u64 },
     Damage { id: u64, amount: i32, tag: String, credit: u64, layer: u64 },
-    /// `shield(amount, cap)` (stage C): the game's mod shield (`mod_events::Events::add_shield`).
-    Shield { amount: f64, cap: f64 },
 }
 impl Write {
     pub fn hash(&self, h: &mut blake3::Hasher) {
@@ -94,7 +92,6 @@ impl Write {
                 for v in [*id, *amount as u32 as u64, *credit, *layer] { h.update(&v.to_le_bytes()); }
                 h.update(&(tag.len() as u64).to_le_bytes()); h.update(tag.as_bytes());
             }
-            Write::Shield { amount, cap } => { h.update(&[2]); for v in [amount.to_bits(), cap.to_bits()] { h.update(&v.to_le_bytes()); } }
         }
     }
 }
@@ -118,10 +115,13 @@ pub struct Call {
     pub ended: Vec<crate::mod_status::Ended>,
     /// What it asked to show (presentation only: `mod_visual`).
     pub visuals: Vec<crate::mod_visual::Op>,
+    /// What it may spawn (None in hit hooks) and what it spawned (`mod_spawn`).
+    pub spawn: Option<crate::mod_spawn::Room>,
+    pub spawns: Vec<crate::mod_spawn::Spawn>,
 }
 impl Call {
     pub fn new(owner: Arc<str>, api: u32) -> Self {
-        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new() }
+        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new(), spawn: None, spawns: Vec::new() }
     }
     fn charge(&mut self, units: u64) {
         self.cost += units;
@@ -134,18 +134,18 @@ impl Call {
     }
 }
 
-/// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 9 and 160-172
-/// are read with `num` only (the game, and the event's source and details: `mod_events`).
+/// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 160-172
+/// are read with `num` only (the event's source and details: `mod_events`).
 pub const EVENT_REF: u32 = 100;
-pub const SHIELD: u32 = 9;
 const FIELDS: &[(u32, &str)] = &[
-    (SHIELD, "game.shield"),
     (160, "source.cause"), (161, "source.attacker"), (162, "source.tower"), (163, "source.projectile"),
     (164, "source.tier.top"), (165, "source.tier.middle"), (166, "source.tier.bottom"), (167, "source.paragon"),
     (170, "event.status_only"), (171, "event.lives"), (172, "event.reason"),
     (10, "bloon.id"), (11, "bloon.layer"), (12, "bloon.hp"), (13, "bloon.x"), (14, "bloon.y"), (15, "bloon.distance"),
     (16, "bloon.path"), (17, "bloon.is_moab"), (EVENT_REF, "event.ref"),
     (101, "bloon.hold"), (102, "bloon.camo"), (103, "bloon.fortified"), (104, "bloon.regrow"), (105, "bloon.ref"),
+    (106, "bloon.properties"), (107, "bloon.lead"), (108, "bloon.black"), (109, "bloon.white"), (110, "bloon.zebra"),
+    (111, "bloon.purple"), (112, "bloon.frozen"),
     (120, "tower.id"), (121, "tower.x"), (122, "tower.y"), (123, "tower.target"), (124, "tower.point.x"), (125, "tower.point.y"),
     (126, "tower.tier.top"), (127, "tower.tier.middle"), (128, "tower.tier.bottom"), (129, "tower.pops"),
     (140, "projectile.id"), (141, "projectile.owner"), (142, "projectile.x"), (143, "projectile.y"),
@@ -154,7 +154,7 @@ const FIELDS: &[(u32, &str)] = &[
 ];
 pub fn field_id(name: &str) -> Option<u32> { FIELDS.iter().find(|f| f.1 == name).map(|f| f.0) }
 fn field_kind(field: u32) -> Option<u8> {
-    Some(match field { 10..=17 | 101..=105 => BLOON, 120..=129 => TOWER, 140..=148 => PROJECTILE, _ => return None })
+    Some(match field { 10..=17 | 101..=112 => BLOON, 120..=129 => TOWER, 140..=148 => PROJECTILE, _ => return None })
 }
 /// `tower.target`'s numbers, and their names in api 1's `entity_patch`.
 pub fn target_label(v: f64) -> &'static str { ["First", "Last", "Close", "Strong", "Point"][(v as usize).min(4)] }
@@ -173,6 +173,12 @@ pub fn bloon_field(g: &Game, i: usize, field: u32) -> Option<f64> {
         101 => b.mod_hold.is_some() as u8 as f64, 102 => b.camo(d) as u8 as f64,
         103 => d.tags.iter().any(|t| t == "Fortified") as u8 as f64, 104 => d.grow.is_some() as u8 as f64,
         105 => make(BLOON, b.id) as f64,
+        // The bits native immunity checks (`Bloon::properties`: the model's, plus frozen, less
+        // what RemoveBloonProperty took off), with `query`'s camo / fortified / regrow / MOAB.
+        106..=112 => {
+            let bits = bloon_bits_of(b, d);
+            match field { 106 => bits as f64, 110 => (bits & 6 == 6) as u8 as f64, _ => (bits & [LEAD, BLACK, WHITE, 0, PURPLE, FROZEN][(field - 107) as usize] != 0) as u8 as f64 }
+        }
         _ => return None,
     })
 }
@@ -230,6 +236,18 @@ fn find(g: &Game, kind: u8, id: u64, call: &mut Call) -> Option<usize> {
         }
     }
 }
+/// Whether `r` names a projectile these spawns will make (`mod_spawn`).
+pub fn pending_spawn(spawns: &[crate::mod_spawn::Spawn], r: i64) -> bool {
+    matches!(split(r), Some((PROJECTILE, id)) if spawns.iter().any(|s| s.uid == id))
+}
+/// `find`, or for a projectile this call spawned (made after its dispatch) `Some(None)`.
+fn find_or_spawned(g: &Game, kind: u8, id: u64, call: &mut Call) -> Option<Option<usize>> {
+    match find(g, kind, id, call) {
+        Some(i) => Some(Some(i)),
+        None if kind == PROJECTILE && call.spawns.iter().any(|s| s.uid == id) => Some(None),
+        None => None,
+    }
+}
 fn slots(g: &Game, kind: u8, i: usize) -> &ModSlots {
     match kind { BLOON => &g.bloons[i].mod_data, TOWER => &g.towers[i].mod_data, _ => &g.projectiles[i].mod_data }
 }
@@ -242,15 +260,22 @@ impl Api<'_> {
     pub fn get(&self, r: i64, field: u32) -> Option<f64> {
         let (kind, id) = split(r)?;
         if field_kind(field) != Some(kind) { return None; }
-        let i = find(self.g, kind, id, &mut self.call.borrow_mut())?;
+        let mut call = self.call.borrow_mut();
+        let Some(i) = find_or_spawned(self.g, kind, id, &mut call)? else {
+            // (Spawned by this call, not made yet: what is fixed already.)
+            let s = call.spawns.iter().find(|s| s.uid == id)?;
+            return match field { 140 => Some(s.uid as f64), 141 => Some(s.owner as f64), 142 => Some(s.at[0] as f64), 143 => Some(s.at[1] as f64), _ => None };
+        };
         match kind { BLOON => bloon_field(self.g, i, field), TOWER => tower_field(self.g, i, field), _ => projectile_field(self.g, i, field) }
     }
     pub fn set(&self, r: i64, field: u32, value: f64, layer: u64) -> u32 {
         let Some((kind, id)) = split(r) else { return GONE };
         if field_kind(field) != Some(kind) || !settable(field, value) || layer != 0 && kind != BLOON { return INVALID; }
         let mut call = self.call.borrow_mut();
-        match find(self.g, kind, id, &mut call) {
-            Some(i) if kind != BLOON || layer == 0 || self.g.bloons[i].layer == layer => {}
+        match find_or_spawned(self.g, kind, id, &mut call) {
+            Some(Some(i)) if kind != BLOON || layer == 0 || self.g.bloons[i].layer == layer => {}
+            // (A projectile this call spawned: the write lands after it is made.)
+            Some(None) => {}
             _ => return GONE,
         }
         call.writes.push(Write::Set { r, field, value, layer });
@@ -264,9 +289,9 @@ impl Api<'_> {
     /// `owner`'s slot on `r` as the call sees it (its script's, or its mod's statuses).
     fn slot_of(&self, r: i64, owner: &str, call: &mut Call) -> Option<Slot> {
         let (kind, id) = split(r)?;
-        let i = find(self.g, kind, id, call)?;
+        let i = find_or_spawned(self.g, kind, id, call)?;
         if let Some((_, s)) = call.pending.iter().find(|(p, s)| *p == r && s.owner == owner) { return Some(s.clone()); }
-        Some(slots(self.g, kind, i).as_deref().and_then(|v| v.iter().find(|s| s.owner == owner)).cloned()
+        Some(i.and_then(|i| slots(self.g, kind, i).as_deref().and_then(|v| v.iter().find(|s| s.owner == owner)).cloned())
             .unwrap_or_else(|| Slot { owner: owner.to_string(), ..Default::default() }))
     }
     fn keep(call: &mut Call, r: i64, slot: Slot) {
@@ -310,14 +335,30 @@ impl Api<'_> {
         call.writes.push(Write::Damage { id, amount: amount as i32, tag: tag.to_owned(), credit, layer });
         OK
     }
-    /// Adds `amount` to the mod shield, at most up to `cap` (queued; see `Write::Shield`).
-    pub fn shield(&self, amount: f64, cap: f64) -> u32 {
-        if !amount.is_finite() || !cap.is_finite() || amount.abs() > crate::mod_events::MAX_SHIELD || !(0.0..=crate::mod_events::MAX_SHIELD).contains(&cap) { return INVALID; }
-        self.call.borrow_mut().writes.push(Write::Shield { amount, cap });
-        OK
+    /// Spawns this mod's projectile template `name` at `(x, y)`,
+    /// facing `dir` radians, credited to tower `owner` (a reference) or no one (0). Made right
+    /// after this hook's dispatch with the uid the reference names (see `mod_spawn`). 0 when
+    /// refused: a hit hook, an unknown template, a bad position or owner, or the caps
+    /// (`mod_spawn::MAX_LIVE`, `MAX_PER_STEP`).
+    pub fn spawn_projectile(&self, name: &str, x: f64, y: f64, dir: f64, owner: i64) -> i64 {
+        use crate::mod_spawn as s;
+        let mut call = self.call.borrow_mut();
+        call.charge(1);
+        let Some(room) = call.spawn else { return 0 };
+        if call.spawns.len() >= room.left as usize || ![x, y, dir].iter().all(|v| v.is_finite()) || x.abs() > s::MAX_COORD || y.abs() > s::MAX_COORD || dir.abs() > 1e6 { return 0; }
+        // (Only this mod's own templates: `name` or `<its id>:name`.)
+        let own = crate::mod_status::mod_of(&call.owner);
+        let key = match name.split_once(':') { Some((m, _)) if m != own => return 0, Some(_) => name.to_owned(), None => format!("{own}:{name}") };
+        if key.len() > 160 || !self.g.mod_projectiles.contains_key(&key) { return 0; }
+        let owner = match split(owner) {
+            Some((TOWER, t)) if find(self.g, TOWER, t, &mut call).is_some() => t,
+            _ if owner == 0 => 0,
+            _ => return 0,
+        };
+        let uid = room.base + call.spawns.len() as u64 + 1;
+        call.spawns.push(s::Spawn { key, at: [x as f32, y as f32], dir: dir as f32, owner, uid });
+        make(PROJECTILE, uid)
     }
-    /// The mod shield now (writes queued this step not yet in it).
-    pub fn shield_now(&self) -> f64 { self.g.mod_events.shield }
     /// The references `spec` matches (see `mods/README.md`), or None if it is malformed.
     pub fn query(&self, spec: &Value) -> Option<Vec<i64>> {
         let mut q = Query::parse(spec)?;
@@ -414,32 +455,34 @@ impl Api<'_> {
         let Some((look, secs)) = crate::mod_visual::Look::parse(spec, &owner, &self.g.mod_icons) else { return INVALID };
         if split(r).is_some_and(|(k, _)| k == PROJECTILE) && (look.icon.is_some() || look.bar.is_some() || look.color.is_some() || look.effect.is_some()) { return INVALID; }
         let until = if secs > 0.0 { self.g.sim_elapsed + crate::mod_status::steps(secs) } else { u64::MAX };
-        self.visual(r, |_, _| crate::mod_visual::Op::Show(r, owner, Some((look, until))))
+        self.visual(r, || crate::mod_visual::Op::Show(r, owner, Some((look, until))))
     }
     /// `hide(ref)`: removes this mod's `show` (statuses' visuals stay).
     pub fn hide(&self, r: i64) -> u32 {
         let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
-        self.visual(r, |_, _| crate::mod_visual::Op::Show(r, owner, None))
+        self.visual(r, || crate::mod_visual::Op::Show(r, owner, None))
     }
     /// `float_text(ref, text, colour)`: rises from where the entity (a projectile too) is now.
     pub fn float_text(&self, r: i64, text: &str, color: [u8; 3]) -> u32 {
         let Some(text) = crate::mod_visual::Text::clean(text) else { return INVALID };
         let Some((kind, id)) = split(r) else { return GONE };
         let mut call = self.call.borrow_mut();
-        let Some(i) = find(self.g, kind, id, &mut call) else { return GONE };
-        let (pos, height) = match kind {
-            BLOON => { let b = &self.g.bloons[i]; (b.pos, if self.g.defs[b.kind].model.is_some() { 120.0 } else { 20.0 }) }
-            TOWER => (self.g.towers[i].pos, 12.0),
-            _ => (self.g.projectiles[i].pos, 12.0),
+        let Some(i) = find_or_spawned(self.g, kind, id, &mut call) else { return GONE };
+        let (pos, height) = match (kind, i) {
+            (BLOON, Some(i)) => { let b = &self.g.bloons[i]; (b.pos, if self.g.defs[b.kind].model.is_some() { 120.0 } else { 20.0 }) }
+            (TOWER, Some(i)) => (self.g.towers[i].pos, 12.0),
+            (_, Some(i)) => (self.g.projectiles[i].pos, 12.0),
+            (_, None) => (call.spawns.iter().find(|s| s.uid == id).map_or([0.0; 2], |s| s.at), 12.0),
         };
-        Self::push_visual(&mut call, crate::mod_visual::Op::Text(crate::mod_visual::Text { at: self.g.sim_elapsed, pos, height, text, color }));
+        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
+        Self::push_visual(&mut call, crate::mod_visual::Op::Text(crate::mod_visual::Text { at: self.g.sim_elapsed, pos, height, text, color, owner }));
         OK
     }
-    fn visual(&self, r: i64, op: impl FnOnce(u8, usize) -> crate::mod_visual::Op) -> u32 {
+    fn visual(&self, r: i64, op: impl FnOnce() -> crate::mod_visual::Op) -> u32 {
         let Some((kind, id)) = split(r) else { return GONE };
         let mut call = self.call.borrow_mut();
-        let Some(i) = find(self.g, kind, id, &mut call) else { return GONE };
-        Self::push_visual(&mut call, op(kind, i));
+        if find_or_spawned(self.g, kind, id, &mut call).is_none() { return GONE; }
+        Self::push_visual(&mut call, op());
         OK
     }
     /// (A call keeps at most this many: the rest are not drawn.)
@@ -462,8 +505,13 @@ fn has_status(slots: &ModSlots, owner: &str, key: u16) -> bool {
     slots.as_deref().into_iter().flatten().any(|s| s.owner == owner && s.statuses.iter().any(|x| x.key == key))
 }
 
-/// `query`'s bits for `has` / `lacks`: the native BloonProperties (1 lead, 2 black, 4 white,
-/// 8 purple, 16 frozen), then these.
+/// `query`'s bits for `has` / `lacks` and `bloon.properties`: the native BloonProperties (1 lead,
+/// 2 black, 4 white, 8 purple, 16 frozen; a Zebra is black and white), then these.
+pub const LEAD: u32 = 1;
+pub const BLACK: u32 = 2;
+pub const WHITE: u32 = 4;
+pub const PURPLE: u32 = 8;
+pub const FROZEN: u32 = crate::game::FROZEN;
 pub const CAMO: u32 = 32;
 pub const FORTIFIED: u32 = 64;
 pub const REGROW: u32 = 128;
@@ -517,19 +565,24 @@ impl Query {
             BLOON => {
                 call.charge(g.bloons.len() as u64);
                 for (i, b) in g.bloons.iter().enumerate() {
-                    let d = &g.defs[b.kind];
-                    if b.hp <= 0 || b.id == exclude || lacks_status(&b.mod_data) { continue; }
-                    let bits = bloon_bits(g, i);
-                    if bits & self.has != self.has || bits & self.lacks != 0 { continue; }
-                    if self.name.as_deref().is_some_and(|n| g.mod_bloon_name(b.kind) != n) { continue; }
-                    if let Some(tag) = &self.tag {
-                        if !d.tags.iter().any(|t| t == tag) && !b.mod_tags.as_deref().into_iter().flatten().any(|(t, exp, _)| t == tag && *exp > g.sim_elapsed) { continue; }
-                    }
+                    if b.hp <= 0 || b.id == exclude { continue; }
+                    // (The shape first: the cheapest test, and most bloons fail a circle's. The
+                    // filters only skip, so their order changes neither the result nor the fuel.)
                     let key = match self.shape {
                         Shape::Circle(_) => match near(b.pos) { Some(k) => k, None => continue },
                         Shape::Path(path, from, to) => { if b.path != path || b.dist < from || b.dist > to { continue; } -b.dist }
                         Shape::All => -b.dist,
                     };
+                    let d = &g.defs[b.kind];
+                    if lacks_status(&b.mod_data) { continue; }
+                    if self.has != 0 || self.lacks != 0 {
+                        let bits = bloon_bits(g, i);
+                        if bits & self.has != self.has || bits & self.lacks != 0 { continue; }
+                    }
+                    if self.name.as_deref().is_some_and(|n| g.mod_bloon_name(b.kind) != n) { continue; }
+                    if let Some(tag) = &self.tag {
+                        if !d.tags.iter().any(|t| t == tag) && !b.mod_tags.as_deref().into_iter().flatten().any(|(t, exp, _)| t == tag && *exp > g.sim_elapsed) { continue; }
+                    }
                     found.push((key, b.id, b.layer));
                 }
             }

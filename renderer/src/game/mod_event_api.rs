@@ -1,5 +1,5 @@
-//! Mod API 2 stage C's engine side (`crate::mod_events`): sources, hits, leaks, the mod shield and
-//! the end-of-step lifecycle events.
+//! Mod API 2 stage C's engine side (`crate::mod_events`): sources, hits, leaks and the end-of-step
+//! lifecycle events.
 use super::*;
 use crate::mod_events::*;
 use serde_json::{json, Value};
@@ -36,6 +36,7 @@ impl Game {
         let cause = match origin {
             Origin::Tower => ATTACK,
             Origin::Ability => ABILITY,
+            Origin::Mod => MOD,
             // (Source 0, unknown, is an attack.)
             Origin::Child(_, src) => self.mod_events.sources.get(*src as usize).map_or(ATTACK, |s| s.cause),
         };
@@ -99,13 +100,6 @@ impl Game {
         let d = self.mod_intercept("before_leak", crate::mod_runtime::Payload::Leak { bloon: i, lives });
         if d.cancel { (0.0, true) } else { (d.lives.unwrap_or(lives), false) }
     }
-    /// The mod shield takes what it can of `lost`.
-    pub(crate) fn mod_shield_absorb(&mut self, lost: f64) -> f64 {
-        let s = &mut self.mod_events.shield;
-        let taken = s.min(lost);
-        *s -= taken;
-        lost - taken
-    }
     /// Bloon `i` leaves the list (before it does).
     pub(crate) fn mod_note_removed(&mut self, i: usize, reason: u8) {
         if self.mod_events.notes.len() >= MAX_NOTES { return; }
@@ -120,10 +114,15 @@ impl Game {
         if !self.mod_runtime.visuals.is_empty() { self.mod_visual_prune(); }
         let bits = self.mod_runtime.notify;
         let ev = &mut self.mod_events;
-        let bloon_mark = std::mem::replace(&mut ev.bloon_mark, self.next_id);
         let proj_mark = std::mem::replace(&mut ev.proj_mark, self.next_uid);
         let notes = std::mem::take(&mut ev.notes);
-        let ends = std::mem::take(&mut ev.ends);
+        let born = std::mem::take(&mut ev.born);
+        let ends = std::mem::take(&mut self.projectiles.ends);
+        // (`mod_spawn`'s live cap: the mod-spawned projectiles that ended.)
+        if !self.mod_runtime.spawn_live.is_empty() {
+            let live = &mut self.mod_runtime.spawn_live;
+            for &(uid, _) in &ends { if let Ok(k) = live.binary_search(&uid) { live.remove(k); } }
+        }
         let mut out: Vec<(&'static str, Value)> = Vec::new();
         if bits & BLOON_EVENTS != 0 {
             let bloon_ref = |id: u64| crate::mod_refs::make(crate::mod_refs::BLOON, id);
@@ -133,10 +132,11 @@ impl Game {
             for (k, n) in notes.iter().enumerate().rev() {
                 if let Some(j) = seen.insert(n.id, k) { next[k] = j; }
             }
+            let new: BTreeSet<u64> = born.iter().copied().collect();
             let mut spawned = BTreeSet::new();
             for (k, n) in notes.iter().enumerate() {
                 let name = self.mod_bloon_name(n.kind);
-                if n.id >= bloon_mark && spawned.insert(n.id) && bits & BLOON_SPAWN != 0 {
+                if new.contains(&n.id) && spawned.insert(n.id) && bits & BLOON_SPAWN != 0 {
                     out.push(("on_bloon_spawn", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1]})));
                 }
                 let now = if next[k] != usize::MAX {
@@ -158,7 +158,7 @@ impl Game {
                 }
             }
             if bits & BLOON_SPAWN != 0 {
-                let mut fresh: Vec<usize> = (0..self.bloons.len()).filter(|&j| self.bloons[j].id >= bloon_mark && self.bloons[j].hp > 0 && !spawned.contains(&self.bloons[j].id)).collect();
+                let mut fresh: Vec<usize> = (0..self.bloons.len()).filter(|&j| new.contains(&self.bloons[j].id) && self.bloons[j].hp > 0 && !spawned.contains(&self.bloons[j].id)).collect();
                 fresh.sort_by_key(|&j| self.bloons[j].id);
                 for j in fresh {
                     let b = &self.bloons[j];
@@ -194,7 +194,9 @@ impl Game {
                         out.push(("on_projectile_end", json!({"ref": proj_ref(uid), "id": uid, "reason": END_REASONS[reason as usize]})));
                     }
                 }
+                // (A projectile gone without a recorded `End`: none should be; tests check.)
                 for uid in ended.into_iter().filter(|u| !done.contains(u)) {
+                    #[cfg(test)] ev.unrecorded.push(uid);
                     out.push(("on_projectile_end", json!({"ref": proj_ref(uid), "id": uid, "reason": END_REASONS[REMOVED as usize]})));
                 }
                 ev.proj_live = live.iter().map(|x| x.0).collect();

@@ -19,7 +19,8 @@ use crate::mod_refs as m;
 pub const MAX_ICONS: usize = 32;
 const ICON_BYTES: u64 = 256 * 1024;
 const ICON_SIDE: u32 = 256;
-/// Script looks kept at once, floating texts at once; more are not drawn.
+/// Script looks kept at once, floating texts at once; more are not drawn. Each mod gets an equal
+/// share (`Visuals::share`), so one mod can't use up another's.
 pub const MAX_SHOWN: usize = 4096;
 pub const MAX_TEXTS: usize = 128;
 const TEXT_CHARS: usize = 48;
@@ -133,7 +134,7 @@ impl Look {
 
 /// A floating text: where it was put, and at which step.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Text { pub at: u64, pub pos: [f32; 2], pub height: f32, pub text: String, pub color: [u8; 3] }
+pub struct Text { pub at: u64, pub pos: [f32; 2], pub height: f32, pub text: String, pub color: [u8; 3], pub owner: String }
 impl Text {
     pub fn clean(s: &str) -> Option<String> {
         (!s.is_empty() && s.chars().count() <= TEXT_CHARS && !s.chars().any(char::is_control)).then(|| s.to_owned())
@@ -154,21 +155,45 @@ pub struct Visuals {
     /// By (entity reference, mod): the look and the step it ends.
     pub shown: BTreeMap<(i64, String), (Look, u64)>,
     pub texts: VecDeque<Text>,
+    /// Looks kept per mod, and how many mods share the limits (`Runtime::new`; at least 1).
+    pub shown_by: BTreeMap<String, usize>,
+    pub mods: usize,
 }
 impl Visuals {
     pub fn is_empty(&self) -> bool { self.shown.is_empty() && self.texts.is_empty() }
+    /// One mod's share of a limit.
+    pub fn share(&self, limit: usize) -> usize { (limit / self.mods.max(1)).max(1) }
     pub fn apply(&mut self, ops: Vec<Op>) {
         for op in ops {
             match op {
                 Op::Show(r, owner, Some(look)) => {
-                    if self.shown.len() < MAX_SHOWN || self.shown.contains_key(&(r, owner.clone())) { self.shown.insert((r, owner), look); }
+                    let key = (r, owner);
+                    if let Some(old) = self.shown.get_mut(&key) { *old = look; continue; }
+                    let n = self.shown_by.get(&key.1).copied().unwrap_or(0);
+                    // (Past its share, a mod's new look is not kept; its others stay.)
+                    if n < self.share(MAX_SHOWN) && self.shown.len() < MAX_SHOWN {
+                        *self.shown_by.entry(key.1.clone()).or_default() += 1;
+                        self.shown.insert(key, look);
+                    }
                 }
-                Op::Show(r, owner, None) => { self.shown.remove(&(r, owner)); }
+                Op::Show(r, owner, None) => {
+                    if self.shown.remove(&(r, owner.clone())).is_some() { self.uncount(&owner, 1); }
+                }
                 Op::Text(t) => {
+                    // (Past its share, a mod's oldest text makes room; other mods' stay.)
+                    if self.texts.iter().filter(|x| x.owner == t.owner).count() >= self.share(MAX_TEXTS) {
+                        if let Some(k) = self.texts.iter().position(|x| x.owner == t.owner) { self.texts.remove(k); }
+                    }
                     if self.texts.len() >= MAX_TEXTS { self.texts.pop_front(); }
                     self.texts.push_back(t);
                 }
             }
+        }
+    }
+    fn uncount(&mut self, owner: &str, k: usize) {
+        if let Some(n) = self.shown_by.get_mut(owner) {
+            *n = n.saturating_sub(k);
+            if *n == 0 { self.shown_by.remove(owner); }
         }
     }
 }
@@ -186,12 +211,18 @@ impl Game {
         let projectiles: std::collections::HashSet<u64> = if v.shown.range((m::make(m::PROJECTILE, 1), String::new())..).next().is_some() {
             self.projectiles.iter().map(|p| p.uid).collect()
         } else { Default::default() };
-        v.shown.retain(|(r, _), (_, until)| now < *until && match m::split(*r) {
-            Some((m::BLOON, id)) => bloons.contains(&id),
-            Some((m::TOWER, id)) => towers.contains(&id),
-            Some((m::PROJECTILE, id)) => projectiles.contains(&id),
-            _ => false,
+        let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
+        v.shown.retain(|(r, owner), (_, until)| {
+            let keep = now < *until && match m::split(*r) {
+                Some((m::BLOON, id)) => bloons.contains(&id),
+                Some((m::TOWER, id)) => towers.contains(&id),
+                Some((m::PROJECTILE, id)) => projectiles.contains(&id),
+                _ => false,
+            };
+            if !keep { *dropped.entry(owner.clone()).or_default() += 1; }
+            keep
         });
+        for (owner, k) in dropped { v.uncount(&owner, k); }
     }
 }
 
@@ -387,5 +418,27 @@ mod tests {
         let entry = crate::modding::Catalog::scan(&tmp).entries.remove(0).manifest;
         assert!(entry.is_ok(), "{:?}", entry.err());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+    #[test] fn mod_visual_limits_are_shared_per_mod() {
+        let mut v = Visuals { mods: 2, ..Visuals::default() };
+        let text = |owner: &str, at: u64| Op::Text(Text { at, pos: [0.0; 2], height: 0.0, text: "x".into(), color: [0; 3], owner: owner.into() });
+        // One mod's flood keeps its own newest 64 texts and never pushes out the other's.
+        v.apply(vec![text("b", 0)]);
+        v.apply((1..=500).map(|k| text("a", k)).collect());
+        assert_eq!(v.texts.iter().filter(|t| t.owner == "a").count(), MAX_TEXTS / 2);
+        assert_eq!(v.texts.iter().filter(|t| t.owner == "a").map(|t| t.at).min(), Some(500 - MAX_TEXTS as u64 / 2 + 1));
+        assert!(v.texts.iter().any(|t| t.owner == "b"));
+        // Looks: a mod past its 2048 keeps what it has (and may replace those); the other still gets its own.
+        let show = |owner: &str, r: i64| Op::Show(r, owner.into(), Some((Look::default(), 10)));
+        v.apply((1..=3000).map(|r| show("a", r)).collect());
+        assert_eq!((v.shown.len(), v.shown_by["a"]), (MAX_SHOWN / 2, MAX_SHOWN / 2));
+        v.apply(vec![show("a", 5), show("b", 5), Op::Show(7, "a".into(), None)]);
+        assert_eq!((v.shown_by["a"], v.shown_by["b"]), (MAX_SHOWN / 2 - 1, 1));
+        v.apply(vec![show("a", 4000)]);
+        assert_eq!(v.shown_by["a"], MAX_SHOWN / 2);
+        // A single mod has the whole limit.
+        let mut one = Visuals { mods: 1, ..Visuals::default() };
+        one.apply((1..=200).map(|k| text("a", k)).collect());
+        assert_eq!(one.texts.len(), MAX_TEXTS);
     }
 }

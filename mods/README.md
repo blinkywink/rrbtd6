@@ -132,10 +132,13 @@ start; it can change until the match starts), and the other players are asked to
 (Download / Leave), unless every mod is on the reviewed list (`mods/trusted.json`). The
 host sends hash-checked manifests over the existing encrypted P2P connection, including to
 clients without those mods installed. Room data is held in the room snapshot, isolated from
-local installed mods; author scripts/native code are never sent or executed. Initial compiled
-state is checked by the normal load barrier. Changes clear readiness; match start locks mods.
-Limits: 16 data mods / 24 KiB of source manifest text (40 KiB encoded). Art packs and large
-chunked transfers are not supported yet. Identical base client/build/data are required.
+local installed mods. Event scripts are sent and run on every player: Rhai source inside the
+manifest, a Wasm module as a hash-checked file under the mod's `assets/scripts/`. Art is sent
+too: the mod's `assets/` files (models, status icons) and its icon and gallery pictures are
+listed by hash and fetched from the host in chunks (up to 128 files / 32 MiB per room). Python
+build scripts and native code are never sent or run. Initial compiled state is checked by the
+normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods /
+24 KiB of source manifest text (40 KiB encoded). Identical base client/build/data are required.
 
 ## Updater
 
@@ -352,10 +355,17 @@ on behalf of the player who pressed it.
 
 Each callback has a 30,000-operation limit and 16 call levels; persistent state is limited
 to 64 KiB. A failed/over-budget script disables itself for the match. Commands validate
-as a batch before applying; maximum 32 per callback. Source is limited to 32 KiB within
+as a batch before applying; maximum 512 per callback. Source is limited to 32 KiB within
 the existing 64 KiB manifest. There are at most 64 active widgets, 128 nodes per widget,
 12 tree levels and 32 action bindings. No filesystem/network/process APIs are exposed.
 No scripts means no engine allocation; native attacks and projectiles stay native.
+Some limits are shared by all loaded mods, so one busy mod can use them up for the others: the
+100,000 Rhai operations per step (the script running when they run out is disabled), 256 props
+and 64 widgets in all (the script whose command passes the limit is disabled), 4096 queued
+`set` / `damage` calls and 512 api 1 `damage_bloon` per step (the rest dropped), 64
+waiting `inspect` queries, 64 `spawn_projectile`s per step and 512 mod-spawned projectiles alive
+(the rest refused). Per mod: script looks and floating texts (an equal share each),
+fuel, data, timers and statuses.
 UI trees rebuild only when changed. Prefer round/entity hooks over frequent ticks.
 
 
@@ -409,12 +419,20 @@ timers belong to the calling mod; another mod can't see them.
 
 - **Fields** (Wasm: `field("bloon.hp")` once, at load; `fields!` caches them). Bloon: `bloon.id`,
   `layer`, `hp`*, `x`*, `y`*, `distance`*, `path`*, `hold`* (0/1), `camo`* (only 0: removes camo,
-  children too), `fortified`, `regrow`, `is_moab`, `ref`. Tower: `tower.id`, `x`, `y`, `target`*
+  children too), `fortified`, `regrow`, `is_moab`, `ref`, `properties`, and `lead`, `black`,
+  `white`, `zebra` (black and white), `purple`, `frozen` (0/1). Tower: `tower.id`, `x`, `y`, `target`*
   (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; -1 another mode), `point.x`*, `point.y`*,
   `tier.top` / `middle` / `bottom`, `pops`. Projectile: `projectile.id`, `owner`, `x`, `y`,
   `velocity.x`*, `velocity.y`*, `damage`*, `pierce`*, `remaining`* (seconds). * settable, with
   the ranges of `entity_patch`. In `before_damage` the hit bloon's fields also read with `num`,
   and `event.ref` is its reference.
+- **`bloon.properties`**: the bits native immunity checks, as `query`'s `has` / `lacks` (below):
+  the model's BloonProperties (1 lead, 2 black, 4 white, 8 purple; a Zebra is 6, a DDT 3, a
+  Golden Bloon its round's variant, e.g. GoldenLeadPurpleZebra 15, a Dreadbloon 1), 16 while
+  frozen, less what an attack's RemoveBloonProperty took off; then 32 camo (as it is now), 64
+  fortified, 128 regrow, 256 MOAB-class. Read it instead of rebuilding immunities from tags
+  (tags don't name Zebra's, DDT's or Golden's properties). Boss-only rules (a Dreadbloon's
+  `badImmunity`, phases) are not in it. Wasm: `entity::properties(r)`.
 - **Data**: up to 512 bytes per entity per mod; empty removes it.
 - **Timers**: up to 8 names (32 bytes) per entity per mod; `ticks` 1-10,000,000 simulation steps
   from now, 0 cancels, setting a name again moves it. When due, the mod's `on_timer(ctx)` runs at
@@ -436,8 +454,8 @@ timers belong to the calling mod; another mod can't see them.
 - **`damage`**: `amount` 0-1e9, through the normal damage path (children, cash, hooks); `credit`
   is a tower reference (or 0) that gets the pops. `before_damage` sees the tag as `event.tag`.
 - **Cost**: each entity looked up or query candidate examined costs a Wasm script 10 fuel and a
-  Rhai script one operation per 16. At most 4096 queued calls per step (the rest are dropped,
-  the same on every player).
+  Rhai script one operation per 16. At most 4096 queued calls per step, shared by all mods (the
+  rest are dropped, the same on every player).
 - An api 1 script gets errors from these calls (as before they existed) and never `on_timer`.
 
 ### Events (`api_version: 2`)
@@ -455,12 +473,18 @@ numbers). An event nobody listens to costs nothing but a bit test.
 | `on_projectile_spawn` | a projectile was made this step | `ref`, `id`, `x`, `y`, `source` (if still there) | commands |
 | `on_projectile_end` | a projectile left the game | `ref`, `id`, `reason` (`pierce`, `expired`, `removed`) | commands |
 
-- `on_hit` and `before_leak` run where they happen (mid-step, like `before_damage`); `set`,
-  `damage` and `shield` calls from them are queued. The lifecycle events are worked out at the end
+- `on_hit` and `before_leak` run where they happen (mid-step, like `before_damage`); `set`
+  and `damage` calls from them are queued. The lifecycle events are worked out at the end
   of each step and run then, in order: bloon events as they happened (a spawn before anything else
   about that bloon), spawns of bloons still listed (by id), projectile spawns (by id), projectile
   ends. Each bloon gets one spawn and at most one gone; each projectile one spawn and one end,
   whatever removed it.
+- Hit hooks (`before_damage`, `on_hit`, `before_fire`, `before_leak`) return no commands (a
+  command list from one disables the script). To spawn bloons or effects (`spawn`,
+  `spawn_effect`) or pay cash because of a hit, note it (script state, `set_data` or a 1-tick
+  `timer`) and send the commands from `on_tick`, `on_timer` or a lifecycle event: they apply at
+  the next tick boundary, never mid-pass. Visual calls (`show`, `float_text`) from a hit hook
+  show at once.
 - **Source** (`ctx.event.source`; Wasm `events::cause()`, `attacker()`, `tower()`, `projectile()`,
   `tiers()`, `paragon()`): `attacker` (the tower that made the attack, a sub-tower itself),
   `tower` (the tower credited), `definition`, `tiers`, `paragon`, `cause` (`attack`, `ability`,
@@ -469,15 +493,13 @@ numbers). An event nobody listens to costs nothing but a bit test.
   `mod` (`tower` its credit); a power's damage `ability` with no tower. `before_damage` gets it too.
   Known gap: projectiles made by a projectile outside a hit (on expiry, exhaust, contact children
   spawned after the pass) take their tower's source with cause `attack`, also for an ability's.
-- **Shield**: a game-wide value mods add to. Leak damage takes the Mana Shield first, then this,
-  then lives. Rhai `shield(amount, cap)` (queued; adds at most up to `cap`, a shield already
-  above it stays; a negative amount takes off, to 0) and `shield()` (now); Wasm
-  `shield::add(amount, cap)`, `shield::now()` (`num(field("game.shield"))`). It is not the native
-  Mana Shield and enables none of its behaviour. Values 0-1e9.
+- **Leaks**: a leak goes `before_leak` (change the lives it costs, or cancel it), then the game's
+  own Mana Shield (Monkey Knowledge; scripts can't change it), then lives. A leak the Mana Shield
+  holds costs no lives but is still leak damage; one `before_leak` cancels is not.
 - Fuel: when a step's budget is nearly spent, these events are skipped for the rest of it (the
   same on every player), never queued.
-- Example: `tools/mod_examples/leak-insurance/` (pops build the shield, a leak costs at most 10
-  lives and pays $25).
+- Example: `tools/mod_examples/leak-insurance/` (pops bank points that a leak spends before lives,
+  a leak costs at most 10 lives and pays $25).
 
 ### Statuses (`api_version: 2`)
 
@@ -571,7 +593,10 @@ the co-op checksum and draws no random numbers.
 characters; projectiles too) rises from where the entity is, for a second. Status 0 done, 1 gone,
 2 refused. A bloon's first child keeps its parent's look (as its reference does); statuses'
 visuals follow the statuses. Several at once: tints are averaged, up to 4 icons and 3 bars. There
-is no cap a script can see: past 4096 looks or 128 texts the extra ones are just not drawn.
+is no cap a script can see: 4096 looks and 128 texts at once are shared equally by the loaded
+mods (one mod alone has all of them; two, 2048 and 64 each). Past its share, a mod's new looks
+are not kept (it can still change or hide those it has) and its new text replaces its oldest;
+other mods' are never pushed out.
 
 **Projectiles** take only `tint` (and `seconds`): `icon`, `bar`, `color` or `effect` on one is
 refused (status 2). The tint is for that projectile alone and ends with it. What it makes (splits,
@@ -579,6 +604,49 @@ emissions, explosions) does not inherit it; tint those in `on_projectile_spawn`.
 models are tinted. Not tinted: particle effects (trails, glows, and projectiles drawn only by
 particles), model parts with the game's own effect shaders, model outlines, lightning bolts, beams
 and orbiting glaives (the last two are not projectiles a script can refer to).
+
+### Projectiles (`api_version: 2`)
+
+Scripts can put projectiles on the map: road spikes, glue, mines, an explosion, a custom bolt.
+Each comes from a template in the manifest, which starts from a native projectile and may change
+its fields:
+
+```json
+"projectiles": [
+  {"name": "spikes", "from": "RoadSpikes", "projectile": {"pierce": 5}},
+  {"name": "bomb", "from": "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile"}
+]
+```
+
+- `from`: a Power's projectile (`RoadSpikes`, `GlueTrap`, `MoabMine`, `CamoTrap`, `CashDrop`) or a
+  JSON pointer to any projectile under `/tower_tiers/`, `/heroes/` or `/power_projectiles/` (after
+  your mod's own content edits). `projectile`: fields merged into it; each must already exist on
+  it (a misspelt one is an error), and the result must still be a valid projectile. At most 64
+  templates. Python: `mod.projectile("spikes", "RoadSpikes", pierce=5)`. A template can't be a
+  whole projectile written from scratch: projectiles have over a hundred fields, so one is always
+  derived from the game's own.
+- **Spawn**: Rhai `spawn_projectile(name, x, y, dir)` or `spawn_projectile(name, x, y, dir,
+  tower_ref)`; Wasm `projectile::spawn(name, x, y, dir)` / `spawn_for(.., owner)`. `dir` is in
+  radians (as `before_fire`'s direction); the position is any map point (|x|, |y| <= 2000; the
+  map is about 300 x 235 around 0, 0). Only your own mod's templates (`name` or `<mod id>:name`).
+  Pops are credited to the tower given, or to no one; the source's cause is `mod`, also for what
+  the projectile makes (explosions, children).
+- **Returns** the projectile's reference, or 0 if refused (unknown template, bad position or
+  owner, the caps below, or a hit hook). It is made right after the hook's event has run (before
+  anything else happens in the game), so the reference is exact and usable at once: in the same
+  hook `set`, `set_data`, `timer`, `show` and `float_text` on it work (they apply as it is made),
+  and `get` answers `projectile.id`, `owner`, `x`, `y` (the other fields from the next hook).
+- **Not from hit hooks** (`before_damage`, `on_hit`, `before_fire`, `before_leak`): they run in
+  the middle of the game's pass, where nothing can be made, so they return 0. Note the hit (script
+  state or a 1-tick `timer`) and spawn from `on_timer`, `on_tick` or a lifecycle event.
+- A mod's spawn does not go through `before_fire` (no script can cancel it or change its count).
+  It is a normal projectile afterwards: `on_projectile_spawn` (next end of step), `on_projectile_end`,
+  its children and timers.
+- **Caps**, all mods together, the same on every player: 64 spawns per step and 512 mod-spawned
+  projectiles alive; beyond them the call returns 0. Spawns are part of the game state (co-op
+  checksum) like any projectile.
+- Example: `tools/mod_examples/trap-bloons/` (a Spike Bloon leaves road spikes where it pops, a
+  Bomb Bloon explodes like a bomb; both join rounds 3 to 8).
 
 ## Entity queries and interception
 
@@ -743,8 +811,8 @@ folder, at most 2048 x 2048 pixels and 4 MiB. `"accent"` colours the page's titl
 section headings: one of `blue`, `green`, `red`, `orange`, `yellow`, `purple`, `pink`,
 `teal`. Paths are relative, inside the mod's folder (letters, digits, `.`, `_`, `-` and
 `/`); images outside it, or over the limits, are left out. `author` is shown under the
-name. Press Reload Mods after changing artwork. Artwork is local presentation and isn't
-sent to co-op rooms (only `assets/` model files are).
+name. Press Reload Mods after changing artwork. Co-op rooms send the icon and gallery with the
+mod's `assets/` files, so players who download the mod see the same page.
 
 ### The online catalogue
 

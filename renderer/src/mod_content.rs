@@ -254,6 +254,16 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             list.push(serde_json::to_value(d).map_err(|e|e.to_string())?);
         }
     }
+    // (Mod API 2: each mod's projectile templates, `<mod id>:<name>`, resolved against the game
+    // as the mods' edits left it.)
+    let mut templates=serde_json::Map::new();
+    for manifest in mods.iter().filter(|m|!m.projectiles.is_empty()) {
+        for t in &manifest.projectiles {
+            let proj=crate::mod_spawn::resolve(&game,t,merge).map_err(|e|format!("{}: {e}",manifest.name))?;
+            templates.insert(format!("{}:{}",manifest.id,t.name),proj);
+        }
+    }
+    if !templates.is_empty(){game["mod_projectiles"]=Value::Object(templates);}
     // (Mod API 2: the icons statuses and scripts may draw, by key.)
     for manifest in mods.iter().filter(|m|!m.icons.is_empty()) {
         if game.get("mod_icons").is_none(){game["mod_icons"]=json!([]);}

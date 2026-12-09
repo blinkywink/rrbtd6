@@ -197,11 +197,10 @@ impl crate::mod_wasm::View for GameView<'_>{
     fn num(&self,field:u32)->f64{
         let (g,d)=(self.g,self.decision);
         // api 2's fields (api 1 reads 0, as before).
-        if field>=crate::mod_refs::EVENT_REF||field==crate::mod_refs::SHIELD{
+        if field>=crate::mod_refs::EVENT_REF{
             use crate::mod_events as e;
             if self.call.borrow().api<2{return 0.0;}
             match (field,&self.event){
-                (crate::mod_refs::SHIELD,_)=>return g.mod_events.shield,
                 (160..=167,Payload::Damage{..}|Payload::Hit{..})=>return e::source_field(g,&g.mod_hit,field),
                 (160..=167,Payload::Json(v))=>return e::source_field_json(v,field),
                 (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
@@ -355,13 +354,14 @@ fn entity_functions(e:&mut Engine){
     e.register_fn("damage",|x:i64,amount:i64,tag:&str,credit:i64|->RhaiResult<i64>{with_api(|a|a.damage(x,amount,tag,credit,0) as i64)});
     e.register_fn("damage",|x:i64,amount:i64,tag:&str,credit:i64,layer:i64|->RhaiResult<i64>{
         with_api(|a|if layer<0{r::INVALID as i64}else{a.damage(x,amount,tag,credit,layer as u64) as i64})});
-    e.register_fn("shield",||->RhaiResult<f64>{with_api(|a|a.shield_now())});
-    e.register_fn("shield",|amount:Dynamic,cap:Dynamic|->RhaiResult<i64>{
-        let num=|v:&Dynamic|v.as_float().ok().or_else(||v.as_int().ok().map(|i|i as f64)).unwrap_or(f64::NAN);
-        with_api(|a|a.shield(num(&amount),num(&cap)) as i64)
-    });
     // Statuses (stage D): `apply(ref, id, stacks)` takes the declared duration and no source.
     let num=|v:&Dynamic|v.as_float().ok().or_else(||v.as_int().ok().map(|i|i as f64)).unwrap_or(f64::NAN);
+    // Projectiles (`mod_spawn`): a template at (x, y), facing `dir` radians, credited to a tower
+    // reference or no one (0); the projectile's reference, 0 if refused.
+    e.register_fn("spawn_projectile",move|name:&str,x:Dynamic,y:Dynamic,dir:Dynamic|->RhaiResult<i64>{
+        let (x,y,dir)=(num(&x),num(&y),num(&dir));with_api(|a|a.spawn_projectile(name,x,y,dir,0))});
+    e.register_fn("spawn_projectile",move|name:&str,x:Dynamic,y:Dynamic,dir:Dynamic,owner:i64|->RhaiResult<i64>{
+        let (x,y,dir)=(num(&x),num(&y),num(&dir));with_api(|a|a.spawn_projectile(name,x,y,dir,owner))});
     e.register_fn("apply",|x:i64,id:&str,stacks:i64|->RhaiResult<i64>{with_api(|a|a.apply(x,id,stacks,0.0,0) as i64)});
     e.register_fn("apply",move|x:i64,id:&str,stacks:i64,secs:Dynamic,source:i64|->RhaiResult<i64>{let secs=num(&secs);with_api(|a|a.apply(x,id,stacks,secs,source) as i64)});
     e.register_fn("remove",|x:i64,id:&str|->RhaiResult<i64>{with_api(|a|a.remove(x,id) as i64)});
@@ -585,7 +585,7 @@ impl Command {
 }
 enum Body {Rhai {ast:AST,state:Dynamic}, Wasm(Box<crate::mod_wasm::Script>)}
 /// What a hook's call leaves for later (`Runtime::finish`).
-struct Queued<'a>{writes:&'a mut Vec<crate::mod_refs::Write>,timer_due:&'a mut u64,status_due:&'a mut Option<u64>,status_ended:&'a mut Vec<crate::mod_status::Ended>,visuals:&'a mut crate::mod_visual::Visuals}
+struct Queued<'a>{spawns:&'a mut Vec<crate::mod_spawn::Spawn>,spawn_slots:&'a mut Vec<(i64,crate::mod_refs::Slot)>,writes:&'a mut Vec<crate::mod_refs::Write>,timer_due:&'a mut u64,status_due:&'a mut Option<u64>,status_ended:&'a mut Vec<crate::mod_status::Ended>,visuals:&'a mut crate::mod_visual::Visuals}
 struct Script {id:String,owner:std::sync::Arc<str>,api:u32,body:Body,fuel:Fuel,events:BTreeSet<String>,muted:BTreeSet<String>,interval:u32,disabled:bool}
 #[derive(Clone)]
 pub struct OwnedWidget {pub owner:String,pub widget:Widget}
@@ -614,6 +614,14 @@ pub struct Runtime {
     /// api 2's events someone listens to (`mod_events` bits), and whether an api 2 script runs.
     pub notify:u32,
     pub v2:bool,
+    /// api 2's `spawn_projectile`s queued by the dispatch running (made right after it:
+    /// `Game::mod_apply_spawns`), the uids of mod-spawned projectiles still alive (sorted), and
+    /// the step and number spawned in it (`mod_spawn`'s caps).
+    pub spawns:Vec<crate::mod_spawn::Spawn>,
+    /// Slots (data, timers) the dispatch's hooks wrote on those, stored once they are made.
+    pub spawn_slots:Vec<(i64,crate::mod_refs::Slot)>,
+    pub spawn_live:Vec<u64>,
+    pub spawn_step:(u64,u32),
     /// Tests: every api 2 event dispatched, with its payload.
     #[cfg(test)] pub seen:Vec<(String,Value)>,
     fuel:Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,fuel_tick:u64,
@@ -646,6 +654,8 @@ impl Runtime {
         }
         static SESSION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
         let mut runtime=Self{engine:Some(e),scripts,fuel:Some(fuel),session:SESSION.fetch_add(1,std::sync::atomic::Ordering::Relaxed),..Self::default()};
+        // (Mods share the visual limits equally: every loaded mod, the same on every player.)
+        runtime.visuals.mods=runtime.scripts.iter().map(|s|crate::mod_status::mod_of(&s.id)).collect::<BTreeSet<_>>().len();
         runtime.reindex();runtime
     }
     pub fn pending_entities(&self)->bool{!self.queries.is_empty()||!self.damage.is_empty()||!self.writes.is_empty()||self.status_due.is_some()||!self.status_ended.is_empty()}
@@ -703,9 +713,29 @@ impl Runtime {
         std::cell::RefCell::new(call)
     }
     /// After a hook: its data, timers and statuses go onto the entities, its writes into the queue.
+    /// What a dispatched hook may spawn now (`mod_spawn`): the uid its first spawn gets, less
+    /// one, and how many the caps leave.
+    fn spawn_room(&self,g:&Game)->crate::mod_spawn::Room{
+        use crate::mod_spawn as s;
+        let queued=self.spawns.len();
+        let step=if self.spawn_step.0==g.sim_elapsed{self.spawn_step.1}else{0};
+        let live=s::MAX_LIVE.saturating_sub(self.spawn_live.len()+queued);
+        let now=(s::MAX_PER_STEP.saturating_sub(step) as usize).saturating_sub(queued);
+        s::Room{base:g.mod_next_uid()+queued as u64,left:live.min(now) as u32}
+    }
+    /// The step's spawn count, for the caps.
+    pub fn count_spawn(&mut self,tick:u64,uid:u64){
+        if self.spawn_step.0!=tick{self.spawn_step=(tick,0);}
+        self.spawn_step.1+=1;
+        if let Err(i)=self.spawn_live.binary_search(&uid){self.spawn_live.insert(i,uid);}
+    }
     fn finish(q:Queued,g:&mut Game,call:CallCell){
         let call=call.into_inner();
-        for (r,slot) in call.pending{g.mod_store_slot(r,slot);}
+        // (A slot on a projectile this call spawned waits until it is made: `mod_apply_spawns`.)
+        for (r,slot) in call.pending{
+            if crate::mod_refs::pending_spawn(&call.spawns,r){q.spawn_slots.push((r,slot));}else{g.mod_store_slot(r,slot);}
+        }
+        q.spawns.extend(call.spawns);
         *q.timer_due=(*q.timer_due).min(call.due);
         if call.status_due!=u64::MAX{*q.status_due=Some(q.status_due.map_or(call.status_due,|d|d.min(call.status_due)));}
         let room=crate::mod_status::MAX_ENDED.saturating_sub(q.status_ended.len());
@@ -751,6 +781,7 @@ impl Runtime {
                 ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
             if matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
             let call=self.call(script);
+            if script.api>=2{call.borrow_mut().spawn=Some(self.spawn_room(g));}
             let script=&mut self.scripts[k];
             // Small snapshots only. No serialization of models/entities on each tick.
             let result=match &mut script.body{
@@ -800,7 +831,7 @@ impl Runtime {
                 Ok(commands)
             });
             let commands=match commands {Ok(c)=>c,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
-            Self::finish(Queued{writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
+            Self::finish(Queued{spawns:&mut self.spawns,spawn_slots:&mut self.spawn_slots,writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             for command in commands {match command {
                 Command::Listen{event,enabled}=>{
@@ -873,7 +904,7 @@ impl Runtime {
                 },
             };
             let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
-            Self::finish(Queued{writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
+            Self::finish(Queued{spawns:&mut self.spawns,spawn_slots:&mut self.spawn_slots,writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             // Only this owner and current hook are muted, after its final decision applies.
             if d.unsubscribe{reindex|=script.muted.insert(event.to_owned());}
@@ -901,6 +932,9 @@ impl Game {
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         runtime.dispatch(self,event,owner,payload);
         self.mod_runtime=runtime;
+        // (Its `spawn_projectile`s, now: nothing native has run since, so their uids are the ones
+        // the calls returned.)
+        if !self.mod_runtime.spawns.is_empty(){let s=std::mem::take(&mut self.mod_runtime.spawns);self.mod_apply_spawns(s);}
     }
     pub fn mod_entity_commands(&mut self){
         // Take the current batch. Commands requested by query callbacks wait for the next step.

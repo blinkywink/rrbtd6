@@ -21,13 +21,13 @@ unsafe extern "C" {
     #[link_name = "timer"] fn host_timer(r: i64, name: *const u8, len: usize, ticks: i64) -> u32;
     #[link_name = "damage"] fn host_damage(r: i64, amount: i64, tag: *const u8, len: usize, credit: i64, layer: i64) -> u32;
     #[link_name = "query"] fn host_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
-    #[link_name = "shield"] fn host_shield(amount: f64, cap: f64) -> u32;
     #[link_name = "status_apply"] fn host_status_apply(r: i64, id: *const u8, len: usize, stacks: i64, secs: f64, source: i64) -> u32;
     #[link_name = "status_remove"] fn host_status_remove(r: i64, id: *const u8, len: usize) -> u32;
     #[link_name = "status_get"] fn host_status_get(r: i64, id: *const u8, len: usize, what: u32) -> f64;
     #[link_name = "visual_show"] fn host_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
     #[link_name = "visual_hide"] fn host_visual_hide(r: i64) -> u32;
     #[link_name = "float_text"] fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
+    #[link_name = "spawn_projectile"] fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -162,11 +162,18 @@ pub mod events {
     pub fn reason() -> u32 { n(172) as u32 }
 }
 
-/// The game's mod shield (api_version 2): leak damage it takes before lives, after the Mana
-/// Shield. `add` is queued (at most up to `cap`; a negative amount takes off); `now` reads it.
-pub mod shield {
-    pub fn add(amount: f64, cap: f64) -> u32 { unsafe { super::host_shield(amount, cap) } }
-    pub fn now() -> f64 { unsafe { super::host_num(9) } }
+/// Projectiles from the manifest's `projectiles` templates (api_version 2; `mods/README.md`,
+/// "Projectiles"). Not from hit hooks (`before_damage`, `on_hit`, `before_fire`, `before_leak`).
+pub mod projectile {
+    use super::entity::Ref;
+    /// This mod's template `name` at (x, y), facing `dir` radians, credited to no one. Its
+    /// reference (made right after this hook; `set`, data, timers and visuals on it work at once,
+    /// `get` answers its id, owner and position until then), or 0 if refused.
+    pub fn spawn(name: &str, x: f64, y: f64, dir: f64) -> Ref { spawn_for(name, x, y, dir, 0) }
+    /// The same, its pops credited to tower `owner` (a reference).
+    pub fn spawn_for(name: &str, x: f64, y: f64, dir: f64, owner: Ref) -> Ref {
+        unsafe { super::host_spawn_projectile(name.as_ptr(), name.len(), x, y, dir, owner) }
+    }
 }
 
 /// Any command from `mods/README.md`, as JSON. Not usable from `before_*` hooks.
@@ -211,7 +218,8 @@ pub mod entity {
     pub const OK: u32 = 0;
     pub const GONE: u32 = 1;
     pub const INVALID: u32 = 2;
-    /// `query` property bits: native BloonProperties, then these.
+    /// `query` and `bloon.properties` bits: native BloonProperties (a Zebra is BLACK | WHITE), then
+    /// these.
     pub const LEAD: u32 = 1;
     pub const BLACK: u32 = 2;
     pub const WHITE: u32 = 4;
@@ -225,6 +233,9 @@ pub mod entity {
     /// A native field (`field("bloon.hp")`); None if the entity is gone or has no such field.
     pub fn get(r: Ref, field: u32) -> Option<f64> { let v = unsafe { host_entity_get(r, field) }; (!v.is_nan()).then_some(v) }
     pub fn set(r: Ref, field: u32, value: f64) -> u32 { unsafe { host_entity_set(r, field, value, 0) } }
+    /// A bloon's property bits now (`bloon.properties`: what native immunity checks, plus CAMO,
+    /// FORTIFIED, REGROW, MOAB); None if it is gone. `properties(r)? & LEAD != 0`.
+    pub fn properties(r: Ref) -> Option<u32> { get(r, field("bloon.properties")).map(|v| v as u32) }
     /// `set` that is refused if the bloon is no longer on this layer.
     pub fn set_on_layer(r: Ref, field: u32, value: f64, layer: u64) -> u32 { unsafe { host_entity_set(r, field, value, layer as i64) } }
     /// This mod's bytes on `r` into `out`: their length (all of them are there only if it fits),

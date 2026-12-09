@@ -434,3 +434,51 @@ fn druid_lightning_pops_with_a_stale_collision_grid() {
         }
     }
 }
+
+/// Timing (named for the usual `--skip mod_hook_cost`): a circle `query` among 2,500 bloons, from
+/// Rust and from a Wasm `on_tick` that queries 20 times. Prints the fuel charged and wall time;
+/// run with `--profile game ... mod_hook_cost_query -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing; requires locally extracted game data"]
+fn mod_hook_cost_query() {
+    let mut g = game();
+    let len = g.track.length();
+    let kinds = ["Red", "Zebra", "Ceramic", "LeadCamo", "Rainbow"];
+    for k in 0..2500 { g.spawn(g.by_name[kinds[k % kinds.len()]], len * (0.02 + 0.9 * k as f32 / 2500.0)); }
+    let c = g.track.pos(len * 0.5);
+    let spec = serde_json::json!({"kind": "bloon", "circle": [c[0], c[1], 60.0], "limit": 16});
+    let call = std::cell::RefCell::new(Call::new("x".into(), 2));
+    let api = Api { g: &g, call: &call };
+    let found = api.query(&spec).unwrap().len();
+    let units = call.borrow().cost;
+    let n = 2000;
+    let t = std::time::Instant::now();
+    for _ in 0..n { std::hint::black_box(api.query(&spec)); }
+    let rust_ns = t.elapsed().as_nanos() / n;
+    let all = serde_json::json!({"kind": "bloon", "limit": 256});
+    let t = std::time::Instant::now();
+    for _ in 0..200 { std::hint::black_box(api.query(&all)); }
+    let all_ns = t.elapsed().as_nanos() / 200;
+    // The same from Wasm: 20 queries per on_tick against an empty on_tick.
+    let (bytes, size) = wat_bytes(spec.clone());
+    let module = |k: u32| format!(r#"(module
+        (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "{bytes}")
+        (func (export "on_tick") (local $k i32)
+            (block $done (loop $next
+                (br_if $done (i32.ge_u (local.get $k) (i32.const {k})))
+                (drop (call $query (i32.const 0) (i32.const {size}) (i32.const 1024) (i32.const 16)))
+                (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                (br $next)))))"#);
+    let mut tick = |k: u32| {
+        g.mod_runtime = Runtime::new(vec![wasm2(&module(k))]);
+        let t = std::time::Instant::now();
+        for s in 0..50 { g.sim_elapsed = 1000 + s; g.mod_event("on_tick", None); }
+        assert!(g.mod_runtime.active());
+        t.elapsed().as_nanos() / 50
+    };
+    let (empty, twenty) = (tick(0), tick(20));
+    eprintln!("query among {} bloons: {found} found, {units} units = {} Wasm fuel; Rust {rust_ns} ns per circle query, {all_ns} ns per 'all' query; Wasm on_tick with 20 queries {twenty} ns vs empty {empty} ns ({} ns per query)",
+        g.bloons.len(), units * 10, (twenty.saturating_sub(empty)) / 20);
+}

@@ -306,10 +306,6 @@ impl Script {
                 let Some(tag) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
                 entity(&mut c, crate::mod_refs::GONE, |a| if layer < 0 { crate::mod_refs::INVALID } else { a.damage(r, amount, &tag, credit, layer as u64) })
             }).map_err(e)?;
-            // Adds to the mod shield up to `cap` (queued); `num(9)` reads it.
-            linker.func_wrap("rtd6", "shield", |mut c: Caller<'_, Host>, amount: f64, cap: f64| -> Result<u32, wasmi::Error> {
-                entity(&mut c, crate::mod_refs::INVALID, |a| a.shield(amount, cap))
-            }).map_err(e)?;
             // Statuses (stage D): `id` this mod's (or `mod:id` another's, to read). Apply / remove
             // return a status (3 immune, 4 full); `status_get` reads 0 stacks, 1 seconds left,
             // 2 the source tower, NaN if `r` is gone or hasn't it.
@@ -337,6 +333,12 @@ impl Script {
             linker.func_wrap("rtd6", "float_text", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, rgb: u32| -> Result<u32, wasmi::Error> {
                 let Some(s) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
                 entity(&mut c, crate::mod_refs::GONE, |a| a.float_text(r, &s, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
+            }).map_err(e)?;
+            // Projectiles (`mod_spawn`): template `name` at (x, y), facing `dir` radians, credited
+            // to a tower reference or 0; the projectile's reference, 0 if refused.
+            linker.func_wrap("rtd6", "spawn_projectile", |mut c: Caller<'_, Host>, p: u32, n: u32, x: f64, y: f64, dir: f64, owner: i64| -> Result<i64, wasmi::Error> {
+                let Some(name) = text(&c, p, n) else { return Ok(0) };
+                entity(&mut c, 0, |a| a.spawn_projectile(&name, x, y, dir, owner))
             }).map_err(e)?;
             // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
@@ -532,6 +534,12 @@ mod tests {
         // Without a game (this fake view) every entity is gone: NaN, which `decide` refuses.
         let d = Script::new(&guest, 2).unwrap().call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision;
         assert!(d.damage.is_some_and(|v| v.to_bits() == f64::NAN.to_bits()));
+        // `spawn_projectile` too (the v1 ABI is unchanged).
+        let spawn = wat::parse_str(r#"(module
+            (import "rtd6" "spawn_projectile" (func $s (param i32 i32 f64 f64 f64 i64) (result i64)))
+            (memory (export "memory") 1))"#).unwrap();
+        assert!(Script::new(&spawn, 1).is_err());
+        assert!(Script::new(&spawn, 2).is_ok());
     }
     #[test] fn private_globals_and_memory_are_hashed() {
         let hash = |s: &Script| { let mut h = blake3::Hasher::new(); s.hash_state(&mut h); h.finalize() };

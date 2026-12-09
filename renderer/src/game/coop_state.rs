@@ -101,9 +101,15 @@ impl Game{
             for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,h);}
             for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,h);}
             self.mod_runtime.hash_state(h);
-            // (Stage C's events, sources and mod shield: only with an api 2 script.)
+            // (Stage C's events and sources, and the leak state `before_leak` can change: only
+            // with an api 2 script.)
             if self.mod_runtime.has_v2(){
                 self.mod_events.hash(h);
+                self.projectiles.ends.len().feed(h);for &(u,r) in &self.projectiles.ends{feed!(h,u,r);}
+                feed!(h,self.shield.to_bits(),self.took_leak_damage);
+                // (`mod_spawn`'s caps.)
+                self.mod_runtime.spawn_live.len().feed(h);for &u in &self.mod_runtime.spawn_live{u.feed(h);}
+                feed!(h,self.mod_runtime.spawn_step.0,self.mod_runtime.spawn_step.1);
                 for p in &self.projectiles{p.mod_src.feed(h);}
                 for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
             }

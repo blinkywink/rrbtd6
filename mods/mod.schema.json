@@ -627,6 +627,21 @@
       "maxItems": 32,
       "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,60}\\.png$"}
     },
+    "projectiles": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): projectile templates scripts spawn with spawn_projectile(name, x, y, dir). See mods/README.md, Projectiles.",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "from"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+          "from": {"type": "string", "description": "A Power's projectile (RoadSpikes, GlueTrap, MoabMine, CamoTrap, CashDrop) or a JSON pointer to a projectile under /tower_tiers/, /heroes/ or /power_projectiles/.", "pattern": "^(/(tower_tiers|heroes|power_projectiles)/.{1,500}|[A-Za-z0-9_.-]{1,64})$"},
+          "projectile": {"type": "object", "description": "Fields merged into it (each must already exist on it), e.g. {\"pierce\": 5}."}
+        }
+      }
+    },
     "statuses": {
       "type": "array",
       "description": "Mod API 2 (api_version 2 only): engine-tracked statuses scripts apply with apply(ref, id, ...). See mods/README.md, Statuses.",

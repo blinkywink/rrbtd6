@@ -39,6 +39,8 @@ pub struct Manifest {
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub statuses:Vec<crate::mod_status::Decl>,
     /// Mod API 2: PNGs under assets/ that statuses and scripts may draw (`mod_visual`).
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub icons:Vec<String>,
+    /// Mod API 2: projectile templates scripts may spawn (`mod_spawn`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub projectiles:Vec<crate::mod_spawn::Template>,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -238,6 +240,7 @@ impl Manifest {
         for edit in &m.content{edit.validate()?;}
         crate::mod_status::validate(&m.statuses,m.api_version)?;
         crate::mod_visual::validate(&m.icons,&m.statuses,m.api_version)?;
+        crate::mod_spawn::validate(&m.projectiles,m.api_version)?;
         Ok(m)
     }
 }
