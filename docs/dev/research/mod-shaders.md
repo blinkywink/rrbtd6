@@ -1,225 +1,301 @@
-# Mod shaders: draft spec (2026-12-09, not approved, nothing built)
+# Mod shaders: spec (2026-12-09; owner decisions applied, nothing built)
 
-Owner request: mods can change how the game's own shaders draw, ship GLSL, and pass a small block of
-script data (Wasm, and Rhai if reasonable) to the shader as a 1D / 2D / 3D data texture. This is a
-spec only. File and line references are to branch `wasm-mods` at 3d4e2e79. Model for the style:
-`mod-api-v2.md`. "As built" notes go at the end once stages land.
+Owner request: mods can change how the game's own world shaders draw, ship GLSL, and pass a small
+block of script data (Wasm and Rhai) to the shader as a data texture. This is a spec only. File and
+line references are to branch `wasm-mods` at 3d4e2e79. Style model: `mod-api-v2.md`. "As built"
+notes go at the end once stages land. The owner's answers to the first draft's questions are in
+section 8 and are reflected throughout.
 
 ## 0. Decisions in one table
 
 | Question | Decision | Why (section) |
 |---|---|---|
-| Whole-program swap or hooks? | Hook functions in engine-owned programs: `vec4 rtd6_fragment(vec4 stock)` per target, plus `vec3 rtd6_vertex(vec3 p)` where a target allows it | Programs share code across pipelines and differ per path (instanced, static map); the engine keeps attributes, placement and blending (1.2) |
-| First targets | `sprites`, `particles`, `map`, `post`; `models` (fragment only) in a later stage | 1.1 |
-| Never swappable | All UI (SDF text, GrayscaleUI, menu shaders, macroquad's default), outlines, gradients, translated Unity effect shaders, the sharpen pass | Readability, the escape hatch must stay visible, no stable contract (1.1) |
-| Dialect | GLSL ES 1.00 (`#version 100`) body text, the engine adds `#version`, precision and the prelude | The only dialect every shipped context compiles; all stock shaders use it (2.1) |
-| Validation | A deterministic static check at mod load (the same on every peer), then a local GPU compile; a failure falls back to the stock shader and never stops the mod or the match | 2.3 |
-| Data textures | RGBA8 only, nearest by default, at most 4 per mod, each at most 4096 texels (16 KiB) and 1024 per side; 3D is 2D slices | 3.2 |
-| Byte budget | 16 KiB per mod (not the suggested 1-2 KiB), no shared pool | One texel per bloon for up to 4096 bloons, matching the 4096 look limit (3.2) |
-| Script to texture | Copy at the call: `shader_data(id, offset, ptr, len)`; no live view of guest memory | The same call works in Rhai and Wasm (the API 2 rule), and nothing reads hashed memory outside a hook (3.5) |
-| Update rate | Only from sim hooks (at most once per step, 60 Hz); the shader animates between steps with engine time uniforms | Wasm memory is in the co-op checksum, so a per-frame script hook would desync (4) |
-| Which bloon is which texel | A new presentation-only Look key `slot` (`visual_show`), passed through the sprite vertices' unused `normal` attribute | 3.4 |
-| Rhai | The same calls, taking a `Blob`; one operation per 16 bytes. Practical for a few hundred texels per update | 3.7 |
-| API version | `api_version: 3` = 2 + shaders | 3.6 |
+| Whole-program swap or hooks? | Hook functions spliced into engine-owned programs at **named markers**: `vec4 rtd6_fragment(vec4 stock)` per target, plus `vec3 rtd6_vertex(vec3 p)` where a target allows it | Programs are shared across pipelines and differ per path; the engine keeps attributes, placement and blending; markers survive regenerating shaders (1.2, 1.3) |
+| Targets | `sprites`, `particles`, `map`, `post` (world only, before any UI); `models` (fragment only) later | 1.1 |
+| Never swappable | All UI (text, GrayscaleUI, menu shaders, macroquad's default), outlines, gradients, translated Unity effect shaders, the sharpen pass; and any target outside a match (menu worlds) | Readability; the Mods screen must always work; no stable contract (1.1) |
+| Dialect | GLSL ES 1.00 (`#version 100`) function bodies; the engine adds `#version`, precision and the prelude | The only dialect every shipped context compiles (2.1) |
+| Errors | Validation, compile or link failure: that target draws the stock shader, the message goes to the log, the mod's Mods entry and a toast. Never a crash (miniquad asserts become errors) | 2.3 |
+| Hangs | 15 consecutive slow frames with mod shaders drawing: shaders off at once, a dialog names the mod and offers **Restart in Safe Mode**; a watchdog thread covers a GPU that never returns | 2.4 |
+| Data textures | **2D only**, RGBA8, at most 4 per mod, each side at most 1024, **16 KiB (4096 texels) per mod**; 1D is N x 1 | 3.2 |
+| Script to texture | `shader_write` copies bytes at the call into a staging copy; **`shader_dirty`** marks a texel range for upload; unmarked writes are not uploaded | 3.5 |
+| Update rate | Writes only from sim hooks (60 Hz at most); uploads once per rendered frame of the ranges marked since the last one | Wasm memory is in the co-op checksum, so there is no per-frame script hook (4) |
+| Shader clock | `rtd6_clock`: simulation ticks plus the renderer's sub-tick fraction; one-way, nothing can read it back | 1.4 |
+| Which bloon is which texel | Presentation-only Look key `slot` (`visual_show`), passed through sprite vertices' unused `normal` | 3.4 |
+| Rhai | The same calls with a `Blob`; practical for a few hundred texels per update | 3.7 |
+| API version | **`api_version: 2`**, additive (no api 3); the host accepts 1 and 2 as today | 3.6 |
 | Hashed / saved | Nothing. Shader files travel as art (10 MiB per mod) | 4 |
-| Player control | Off until the player allows a mod's shaders; a global toggle, a hotkey, a pause-menu button and a crash-safe "safe mode" | 5 |
+| Player control | Off until the player allows a mod's shaders (Mods screen); a global switch; Safe Mode. No hotkey, no pause-menu button | 5 |
 
 ## 1. Targets
 
 ### 1.1 Inventory: every shader program in the renderer
 
-"Prog" names the source constants. All are `#version 100` unless noted. Attributes come from
-macroquad's mesh layout (`vendor/macroquad/src/quad_gl.rs:592-595`: `position` vec3, `texcoord`
-vec2, `color0` Byte4, `normal` vec4) unless noted. `Model` / `Projection` (mat4) are on every
-macroquad material (`quad_gl.rs:885-886`).
+All `#version 100` unless noted. Attributes are macroquad's mesh layout
+(`vendor/macroquad/src/quad_gl.rs:592-595`: `position` vec3, `texcoord` vec2, `color0` Byte4,
+`normal` vec4) unless noted; `Model` / `Projection` (mat4) are on every material
+(`quad_gl.rs:885-886`).
 
-| # | Prog (file:line) | Used by | Extra uniforms / samplers | Varyings | Drawn | Swap? |
+| # | Program (file:line) | Used by | Extra uniforms / samplers | Varyings | Drawn | Target |
 |---|---|---|---|---|---|---|
 | 1 | `SPRITE_VS` + `SPRITE_FS` (render3d.rs:49, :63) as `SPRITE_MAT` (:75) | Bloon / projectile billboards (`SpriteBatch`, render3d.rs:1186-1218, up to 800 quads per call :1163), flat sprites (:1231-1244), transparent map parts (`draw_blended`, :710-730) | `Texture` | `lowp vec2 uv`, `lowp vec4 color` | Many per frame; bloons are one atlas batch (main.rs:934) | **`sprites`** |
-| 2 | same program as `ADD_MAT` (render3d.rs:93), additive blend | `flat_sprite_additive` (beams, :110-122), additive map parts (:723) | as 1 | as 1 | A few | **`sprites`** (same hook; `RTD6_ADDITIVE` is 1) |
-| 3 | same program as `OPAQUE_MAT` (render3d.rs:393), depth write | Opaque map / prop parts, streaming path (`draw_inner`, :677-701; `draw_map_inner`'s fallback :666) | as 1 | as 1 | Once per part per frame | **`map`** |
-| 4 | same program, raw pipeline `Programs::plain` (static_map.rs:45) | Cached map geometry (the normal map path, OpenGL only :44) | as 1 | as 1 | One call per cached run | **`map`** |
-| 5 | `GRAD_VS` + `GRAD_FS` (render3d.rs:364, :376) as `GRAD_MAT` and `Programs::gradient` (static_map.rs:46) | Sky / backdrop gradient parts | `Bot`, `Mid`, `Top` vec4, `Middle` float | `highp float v` | Few | No (rare, cosmetic; can join `map` later) |
-| 6 | `SPRITE_VS` + `UP_FS` (render3d.rs:1352) as `UP_MAT` (:1375) | Sharpened blit of the offscreen 3D view (`draw_scaled`, :1384; main.rs:4988) when render scale < 1 | `Texture`, `Texel` vec2 | uv, color | Once per frame, only when scaled | No (replaced by `post` while a post shader is on) |
-| 7 | `TOON_VS` + `TOON_FS` (anim.rs:23, :40) in `Shaders::unlit` and two culled copies (anim.rs:84-121) | Towers, heroes, animated / tinted MOAB-class models (CPU posed, `draw_meshes` anim.rs:1249) | `Texture` | `uv`, `color`, `mediump vec3 n` | Per model part | **`models`** (later stage, fragment only) |
-| 8 | `PLACE` + `BODY_VS` + `TOON_FS` (instanced.rs:19, :29; built :80-104, :173) | Instanced MOAB-class bloons; extra per-instance attribute `inst` vec4 | `Texture` | as 7 | One call per model per run | **`models`** (same fragment hook) |
-| 9 | `OUTLINE_VS` + `OUTLINE_FS` (anim.rs:50, :68) and instanced `OUTLINE_VS` (instanced.rs:46) | Silhouette outlines (normal pushed by `normal.w`) | `Forward` vec3 | `color` | Per model part | No (geometry trick; tint already has a path) |
-| 10 | `PART_VS` + `PART_FS` / `PART_ADD_FS` (particles.rs:1753, :1767, :1777), `material()` :1788, per (blend, add colour) :1840 | Particle systems (alpha, additive, premultiplied) | `Texture`, `Tint` vec4 | `uv`, `color` | Per system per frame | **`particles`** |
-| 11 | `PART_VS` + `PART_FS`, `mesh_mat` (particles.rs:2117) | Mesh parts of particle prefabs, depth written | `Texture`, `Tint` | as 10 | Few | **`particles`** |
-| 12 | `SDF_VS` + `SDF_FS` (ui.rs:10, :27; material :225) | All TextMeshPro text | `P0`, `FaceColor`, `OutlineColor`, `UnderlayColor`, `U` | `color`, `highp vec2 uv` | Per text run | **No** (readability) |
-| 13 | `GRAY_VS` + `GRAY_FS` (uitree.rs:1101, :1116) | GrayscaleUI (locked items, hud.rs:793) | `Texture` | uv, color | Per widget | No (UI) |
-| 14 | Inline vignette pair (frontend.rs:523-545) | Hero / menu backgrounds | `Parameters` vec4 | uv, color | Menus | No (UI) |
-| 15 | Inline downsample pair (menus.rs:246-265) | Blurred menu backdrop | `SourceSize` vec2; `for` loops 4x4 | none | On menu open | No (UI) |
-| 16 | Translated Unity shaders, GLSL **330** (fx.rs:119; tools/assets/dxbc_glsl.py:418, :446) | Water, waterfalls, god rays, effect materials | Per asset: `vs_cbN[]`, `fs_cbN[]` vec4 arrays, samplers `tN` | Per asset | Per material | No (no stable contract; desktop GL only) |
-| 17 | macroquad default `shader::VERTEX/FRAGMENT` (quad_gl.rs:1418, :1436) | Every 2D draw, UI, `draw_texture_ex`, default material | `Texture` | uv, color | Everywhere | No |
-| 18 | macroquad `inst_shader::VERTEX` + default fragment (quad_gl.rs:120; built :878) | Instanced static meshes (`Model::draw_at`, render3d.rs:733-737) | `Texture`; per-instance `inst0`, `inst1` | uv, color | Per model batch | No (first set); could join `models` |
-| 19 | macroquad snapshotter (quad_gl.rs:163, :174), macroquad UI (vendor/macroquad/src/ui.rs:1366, :1384) | `_ScreenTexture` grabs, macroquad's debug UI | `Texture` | uv | Rare | No |
+| 2 | same program as `ADD_MAT` (render3d.rs:93), additive | `flat_sprite_additive` (beams, :110-122), additive map parts (:723) | as 1 | as 1 | A few | **`sprites`** (`RTD6_ADDITIVE` 1) |
+| 3 | same program as `OPAQUE_MAT` (render3d.rs:393), depth write | Opaque map / prop parts, streaming path (`draw_inner` :677-701, fallback :666) | as 1 | as 1 | Per part | **`map`** |
+| 4 | same program, raw pipeline `Programs::plain` (static_map.rs:45) | Cached map geometry (OpenGL only, :44) | as 1 | as 1 | Per cached run | **`map`** |
+| 5 | `GRAD_VS` + `GRAD_FS` (render3d.rs:364, :376), `GRAD_MAT`, `Programs::gradient` (static_map.rs:46) | Backdrop gradient parts | `Bot`, `Mid`, `Top`, `Middle` | `highp float v` | Few | No (can join `map` later) |
+| 6 | `SPRITE_VS` + `UP_FS` (render3d.rs:1352) as `UP_MAT` (:1375) | Sharpened blit of the offscreen 3D view (`draw_scaled` :1384; main.rs:4988) at render scale < 1 | `Texture`, `Texel` | uv, color | Once per frame when scaled | No (`post` replaces the blit while on) |
+| 7 | `TOON_VS` + `TOON_FS` (anim.rs:23, :40), `Shaders` (:84-121) | Towers, heroes, animated / tinted MOAB-class models (`draw_meshes` :1249) | `Texture` | `uv`, `color`, `mediump vec3 n` | Per model part | **`models`** (later, fragment only) |
+| 8 | `PLACE` + `BODY_VS` + `TOON_FS` (instanced.rs:19, :29; built :80-104, :173), per-instance `inst` vec4 | Instanced MOAB-class bloons | `Texture` | as 7 | Per model per run | **`models`** |
+| 9 | `OUTLINE_VS` / `OUTLINE_FS` (anim.rs:50, :68; instanced.rs:46) | Silhouette outlines | `Forward` | `color` | Per model part | No |
+| 10 | `PART_VS` + `PART_FS` / `PART_ADD_FS` (particles.rs:1753, :1767, :1777), `material()` :1788, per (blend, add colour) :1840 | Particle systems | `Texture`, `Tint` | `uv`, `color` | Per system | **`particles`** |
+| 11 | `PART_VS` + `PART_FS` as `mesh_mat` (particles.rs:2117) | Mesh parts of particle prefabs | `Texture`, `Tint` | as 10 | Few | **`particles`** |
+| 12 | `SDF_VS` + `SDF_FS` (ui.rs:10, :27; :225) | All text | `P0`, `FaceColor`, `OutlineColor`, `UnderlayColor`, `U` | `color`, `highp vec2 uv` | Per text run | **Never** (UI) |
+| 13 | `GRAY_VS` + `GRAY_FS` (uitree.rs:1101, :1116) | GrayscaleUI (hud.rs:793) | `Texture` | uv, color | Per widget | **Never** (UI) |
+| 14 | Vignette pair (frontend.rs:523-545) | Menu backgrounds | `Parameters` | uv, color | Menus | **Never** (UI) |
+| 15 | Downsample pair (menus.rs:246-265) | Blurred menu backdrop | `SourceSize` | none | On menu open | **Never** (UI) |
+| 16 | Translated Unity shaders, GLSL **330** (fx.rs:119; generated by tools/assets/dxbc_glsl.py:418, :446) | Water, waterfalls, god rays, effect materials | Per asset `vs_cbN[]`, `fs_cbN[]`, `tN` | Per asset | Per material | No for now (markers make it possible later, 1.3) |
+| 17 | macroquad default (quad_gl.rs:1418, :1436) | Every 2D / UI draw | `Texture` | uv, color | Everywhere | **Never** (UI) |
+| 18 | macroquad `inst_shader` (quad_gl.rs:120; :878) | Instanced static meshes (`Model::draw_at`, render3d.rs:733-737) | `Texture`; `inst0`, `inst1` | uv, color | Per batch | No (could join `models`) |
+| 19 | macroquad snapshotter (quad_gl.rs:163, :174), macroquad UI (vendor/macroquad/src/ui.rs:1366) | Screen grabs, debug UI | `Texture` | uv | Rare | **Never** |
 
 Notes:
-- The constants are shared across very different uses: `SPRITE_VS/FS` feed rows 1-4 and the vertex
-  half of 6; `TOON_FS` is compiled with two vertex shaders (rows 7, 8). A target is therefore a
-  *role*, and an override replaces every pipeline in that role, so one object never looks different
-  depending on the draw path (static map vs streamed, instanced vs CPU posed).
-- No stock fragment reads `normal`; sprite vertices set it to `Vec4::ZERO` (render3d.rs:1201,
-  :1241, :115). It is a free per-vertex channel for entity slots (3.4).
-- Rows 4, 8 and 18 exist only on the OpenGL backend (static_map.rs:44, instanced.rs:168,
-  render3d.rs:735).
+- A target is a *role*: an override replaces every pipeline of that role (`SPRITE_VS/FS` feeds
+  rows 1-4; `TOON_FS` has two vertex shaders, rows 7-8), so one object never looks different by
+  draw path (static map vs streamed, instanced vs CPU posed).
+- **Overrides exist only during a match.** The 3D menu worlds use the same map and sprite programs
+  (render3d.rs:650-653), and they draw stock: the registry is built at match load and dropped when
+  the match is left.
+- **UI is never swappable**, and nothing a mod changes is drawn over or after the UI: rows 12-17
+  and 19 have no target, and `post` covers the 3D world pass only (1.3). The mod overlay pass
+  (icons, bars, floating text, `mod_visual::draw_overlay`, main.rs:5044) and the HUD come after it
+  and are not post-processed.
+- No stock fragment reads `normal`; sprite vertices set it to zero (render3d.rs:115, :1201,
+  :1241): a free per-vertex channel for slots (3.4).
 
-### 1.2 How a target is built
+### 1.2 Who writes the programs, and why markers
 
-The engine owns every program. For a target with an override it builds an extra program at match
-load:
+The swappable programs (rows 1-4, 7-8, 10-11) are hand-written GLSL constants in the renderer that
+reproduce Unity's shaders (comments name them: `TMP_SDF`, URP Particles/Unlit, GrayscaleUI). The
+game's own material shaders (row 16) are *generated*: `tools/assets/dxbc_glsl.py` translates each
+Unity shader's D3D11 bytecode to GLSL 330 at extraction (fx.rs:1-5), and its output changes
+whenever a shader or the translator changes. Hand-written ones change when someone fixes a look.
+Either way the engine must not depend on a program's text (a line number, an offset or a code
+string). It splices only at explicit markers that the program's author or generator places, and a
+test fails the build when a swappable program lacks them.
+
+### 1.3 Hook markers
+
+A marker is a whole line in a program's source:
 
 ```
-#version 100                      <- engine
-#define RTD6_API 1                <- engine: shader contract version (independent of api_version)
-#define RTD6_TARGET_SPRITES 1     <- engine: which target / variant (RTD6_ADDITIVE, RTD6_PARTICLE_ADD...)
-precision mediump float;          <- engine (fragment), highp where GL_FRAGMENT_PRECISION_HIGH
-<prelude: engine uniforms, the mod's data textures and uniforms, helpers>   (3.3)
-#line 1
-<the mod's file>                  <- defines rtd6_fragment (and rtd6_vertex if allowed)
-<engine main(): the stock code computing `stock`, then gl_FragColor = rtd6_fragment(stock)>
+marker  := ws* "//" ws* "@rtd6-hook" ws+ NAME (ws+ VAR)? ws* EOL
+NAME    := "decl" | "vertex_position" | "vertex_out" | "fragment_color"
+VAR     := [A-Za-z_][A-Za-z0-9_]*          (a local of the program's main)
 ```
 
-This mirrors how the instanced program is already assembled (`format!("#version 100\n{PLACE}{body}")`,
-instanced.rs:85). The stock program stays as it is and is what draws when there is no override or
-the override failed; the no-mod path never sees the new code (6.3).
-
-Rejected: mods supplying the full vertex + fragment pair. A pair has to repeat the engine's
-attribute names, the instancing `PLACE` code, the outline trick and the blending assumptions, and
-breaks when any of them change. With hooks the stock result is one argument away, so a mod can
-still ignore it and output anything: in effect a full fragment swap.
-
-### 1.3 Target contracts (`RTD6_API 1`)
-
-Every target's fragment hook is `vec4 rtd6_fragment(vec4 stock)`; the returned colour goes to
-`gl_FragColor` under the target's blend. `discard` is allowed. Names the mod can read:
-
-| Target | Fragment inputs | Vertex hook | Blend / notes |
+| Marker | Stage | Meaning | Engine inserts at that line |
 |---|---|---|---|
-| `sprites` | `rtd6_uv` (vec2), `rtd6_color` (vec4: native tint, fade and the stage E mod tint, already multiplied; a hook that drops it loses them), `Texture`, `rtd6_slot` (float, -1 none), `rtd6_kind` (float: 0 none, 1 bloon, 2 tower, 3 projectile), `rtd6_world` (vec3, Unity x / height / z) | `vec3 rtd6_vertex(vec3 p)`: GL-space position before `Projection * Model` | Alpha blended, or additive with `RTD6_ADDITIVE` 1. Depth tested, not written |
-| `particles` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (vec4, the `Tint` uniform), `rtd6_world` | `rtd6_vertex` as above | Alpha, additive or premultiplied: `RTD6_BLEND` 0 / 1 / 2; `RTD6_PARTICLE_ADD` 1 for the add-colour variant; `RTD6_PARTICLE_MESH` 1 for mesh parts |
-| `map` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | none (the map's depth is what sprites test against) | Opaque, depth written; also transparent map parts are `sprites` |
-| `post` | `rtd6_uv`, `Texture` (the finished 3D view, before the HUD), `rtd6_texel` (vec2, 1 / size) | none | Opaque blit to the screen. Engine renders the 3D view offscreen only while a post hook is on, multisampled and resolved to keep MSAA (6.1) |
-| `models` (later) | `rtd6_uv`, `rtd6_color`, `rtd6_normal` (vec3, model space, the existing `n` varying), `Texture`, `rtd6_slot`, `rtd6_kind` | none (two vertex paths, rows 7 and 8) | Opaque, alpha forced to 1 by the stock code; outlines unchanged |
+| `decl` | both | after the program's own declarations, before its first function | `#line` reset, the prelude (engine uniforms, data samplers and helpers, the mod's uniforms), engine varyings, then the mod's hook file |
+| `vertex_position VAR` | vertex | `VAR` (vec3) holds the position before `Projection * Model` | `VAR = rtd6_vertex(VAR);` (only if the mod has a vertex hook) |
+| `vertex_out` | vertex | end of `main`, after all outputs | the writes of the engine varyings (`rtd6_uv`, `rtd6_slot`, `rtd6_world`, ...) |
+| `fragment_color VAR` | fragment | `VAR` (vec4) holds the final colour; the next statement writes it out | `VAR = rtd6_fragment(VAR);` |
 
-Engine uniforms in every hook (both stages):
+Rules:
+- Each marker a target needs appears exactly once per stage (table in 1.4); markers are comments,
+  so the stock program compiles to the same thing with or without them, and the no-mod path stays
+  bit-identical (6.3).
+- Hand-written programs adopt them in stage A; e.g. `SPRITE_FS` becomes
+  `vec4 c = texture2D(Texture, uv) * color;` / `// @rtd6-hook fragment_color c` /
+  `gl_FragColor = c;` (checked pixel-equal to today's).
+- `dxbc_glsl.py` emits `decl` after its declarations (before `HELPERS`), `vertex_position` /
+  `vertex_out` before its final output writes, and `fragment_color o0` after the `do { } while
+  (false);` body and before `fragColor = o0;` (dxbc_glsl.py:471-472), so row 16 is spliceable
+  once it gets a contract (not in this spec).
+- The splicer reads lines, matches only marker lines, and refuses a program with a missing,
+  duplicated, unknown or misplaced (wrong stage) marker. **A missing marker never produces a
+  guessed splice**: the target becomes non-swappable for this build and every mod overriding it
+  gets "<target> can't be changed by mods in this game version (its shader has no
+  `fragment_color` marker)". That is an engine bug, so:
+- Tests: a Rust unit test parses every program constant a target lists and checks its markers;
+  `tools/tests/` gets a test that `dxbc_glsl.py`'s output has them; when `local_extracted/shaders`
+  is present, a test checks the generated files too.
+
+### 1.4 Target contracts (`RTD6_API 1`)
+
+The fragment hook is `vec4 rtd6_fragment(vec4 stock)`; its result goes out under the target's
+blend. `discard` is allowed. The vertex hook, where allowed, is `vec3 rtd6_vertex(vec3 p)` (GL
+space, before `Projection * Model`).
+
+| Target | Markers needed | Fragment inputs | Vertex hook | Blend / notes |
+|---|---|---|---|---|
+| `sprites` | all four | `rtd6_uv` (vec2), `rtd6_color` (vec4: native tint, fade and the stage E mod tint already multiplied; dropping it loses them), `Texture`, `rtd6_slot` (float, -1 none), `rtd6_kind` (0 none, 1 bloon, 2 tower, 3 projectile), `rtd6_world` (vec3, Unity x / height / z) | yes | Alpha, or additive with `RTD6_ADDITIVE` 1; depth tested, not written |
+| `particles` | all four | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (the `Tint` uniform), `rtd6_world` | yes | `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied; `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` |
+| `map` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | no (sprites depth-test against the map) | Opaque, depth written; transparent map parts belong to `sprites` |
+| `post` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `Texture` (the finished **3D world view only**, before the mod overlay and all UI), `rtd6_texel` (vec2) | no | Opaque blit of the world view to its screen rect. The HUD, menus, text and the mod overlay draw after it, untouched |
+| `models` (later) | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `rtd6_normal`, `Texture`, `rtd6_slot`, `rtd6_kind` | no (two vertex paths) | Opaque, alpha 1; outlines unchanged |
+
+Engine uniforms in every hook:
 
 | Name | Value |
 |---|---|
-| `rtd6_time` vec4 | x: sim seconds (steps / 60, stops while paused), y: seconds since the match was loaded (runs while paused), z: frame seconds, w: game speed (1, 2, 3) |
+| `rtd6_clock` vec4 | x: simulation tick mod 1800, y: tick div 1800, z: sub-tick fraction 0-1, w: game speed (0 paused) |
+| `rtd6_real` float | seconds since the match was loaded, mod 1800 (runs while paused) |
 | `rtd6_screen` vec4 | framebuffer width, height, 1 / width, 1 / height |
-| `rtd6_u[8]` vec4 | the mod's numeric uniforms (3.3), names `#define`d onto it |
+| `rtd6_u[8]` vec4 | the mod's numeric uniforms (3.3) |
 
-Contract versioning: `RTD6_API` rises only when an input is renamed or removed; adding inputs keeps
-it. A mod may write `#if RTD6_API >= 2`. Static validation (2.3) rejects a hook that references an
-`rtd6_` name the target does not define, so a typo fails at load with a message, the same on every
-player, not as a driver error.
+Helpers: `float rtd6_tick()` (= y x 1800 + x, in `highp` where the stage has it) and
+`float rtd6_phase(float period_ticks)` (= fract((tick + z) / period), computed without losing
+precision).
+
+**The clock.** The tick is `Game::sim_elapsed` (game.rs:5232), the step counter the simulation
+already keeps (60 per second). The sub-tick fraction is the frame loop's step accumulator
+(`acc`, main.rs:1440, advanced by `get_frame_time() * speed` at :2855, drained one step at a time in
+sim_thread.rs:44-61) times 60, clamped to 0-1. The renderer draws the latest finished step and
+does not interpolate entity positions, so the fraction is only for smoothing a shader's own
+animation between ticks. It is split into x / y because `mediump` floats (the fragment default
+where `highp` is missing) hold integers exactly only to 2048; 1800 ticks is 30 seconds.
+- Paused (menu open, game paused): the tick stops and the fraction stays where it was; `rtd6_real`
+  keeps running. Fast forward: the tick advances several steps per frame.
+- Continue after a defeat and loading a save: the tick is part of the game state and resumes from
+  its saved value. The engine has no simulation rewind (co-op has no rollback; replays re-run from
+  the start), so within a match the tick never goes backwards.
+- **One-way:** the clock is a uniform sent to the GPU; no call returns it, and nothing reads GPU
+  results back (5). Scripts have their own tick (`ctx.tick`, abi.rs `CTX_TICK`) from the
+  simulation, so determinism is unaffected.
+
+`RTD6_API` rises only when an input is renamed or removed. A mod may write `#if RTD6_API >= 2`.
+The static check (2.2) refuses a hook that uses an `rtd6_` name its target lacks.
 
 ## 2. GLSL dialect, platforms, validation, cost
 
 ### 2.1 What each shipped context compiles
 
-All of it goes through miniquad's GL backend, which passes source to the driver unchanged
-(`vendor/miniquad/src/graphics/gl.rs:582-655`, `new_shader` :890-900).
+miniquad's GL backend passes source to the driver unchanged (`vendor/miniquad/src/graphics/gl.rs:582-655`,
+`new_shader` :890-900).
 
 | Platform | Context (vendored miniquad) | Shipped | Notes |
 |---|---|---|---|
-| macOS | GL 3.2 core profile (native/macos.rs:1016-1017), OpenGL backend (Apple default `AppleGfxApi::GL`, conf.rs:80; main.rs:538 keeps the default) | Yes | Every stock `#version 100` shader compiles there today, and so do the GLSL 330 fx shaders |
-| Windows | WGL 3.1 core, forward compatible (native/windows/wgl.rs:411-420); no 2.1 fallback unless `RRBTD6_ALLOW_GL21` (:428-431) | Yes | Same |
-| Linux | GLX by default (`LinuxBackend::X11Only`, conf.rs:63-66), 2.1 requested (linux_x11/glx.rs:326-333), drivers return a compatibility context | Yes | Wayland / EGL asks for ES 2 (egl.rs:240) but is not the default |
-| iOS | EAGL ES 3, then ES 2 (native/ios.rs:406-410) | Private builds only (HANDOFF: the IPA is never published) | Fragment `highp` exists on every iOS GPU |
-| Android, browser | No build in the repo (only `tools/build_ios.sh`; a "Tap" string in menus.rs:317) | No | miniquad's wasm32 path is WebGL 1 with GLSL 100 only (gl.rs:846). Staying in GLSL ES 1.00 keeps both possible |
-| Metal | Not used: the GL backend is the default, and rows 4 / 8 / 18 already require it | - | No GLSL to MSL translation is planned; under Metal, mod hooks are off and the stock shaders draw |
+| macOS | GL 3.2 core (native/macos.rs:1016-1017), OpenGL backend (Apple default, conf.rs:80; main.rs:538 keeps it) | Yes | Every stock `#version 100` shader compiles there today |
+| Windows | WGL 3.1 core, forward compatible (native/windows/wgl.rs:411-420); 2.1 only with `RRBTD6_ALLOW_GL21` (:428-431) | Yes | Same |
+| Linux | GLX by default (conf.rs:63-66), 2.1 requested (linux_x11/glx.rs:326-333), drivers return a compatibility context | Yes | Wayland / EGL asks for ES 2 (egl.rs:240), not the default |
+| iOS | EAGL ES 3, then ES 2 (native/ios.rs:406-410) | Private builds only | Fragment `highp` on every iOS GPU |
+| Android, browser | No build in the repo (only `tools/build_ios.sh`) | No | miniquad's wasm32 path is WebGL 1, GLSL 100 only (gl.rs:846); ES 1.00 keeps both possible |
+| Metal | Not used; rows 4, 8, 18 already require GL | - | Under Metal, overrides are off and stock draws, with the message of 2.3 |
 
-Decision: mods write **GLSL ES 1.00** (the language of every stock shader except the translated fx
-shaders): `attribute` / `varying` / `texture2D` / `gl_FragColor`, no `texelFetch`, no integer
-textures, no `sampler3D`. Desktop drivers accept more than ES 1.00 allows (while loops, dynamic
-indexing, implicit conversions vary by vendor), so the static check (2.3) enforces the ES 1.00
-rules that matter for portability instead of trusting the local driver.
+Mods write **GLSL ES 1.00** functions: `texture2D`, no `texelFetch`, no integer textures. Desktop
+drivers accept more than ES 1.00 allows, so the static check enforces the portable subset.
+Precision: `precision mediump float;` in the fragment prelude, `highp` under
+`#ifdef GL_FRAGMENT_PRECISION_HIGH` (as SDF_FS already uses, ui.rs:28). The stock `uv` varying is
+`lowp` (render3d.rs:52, a step of about 1/256 on ES hardware, lost at interpolation), so the
+engine's `vertex_out` writes its own `rtd6_uv` (`highp`, else `mediump`) instead of widening it in
+the fragment stage; the stock code keeps reading `uv`, so `stock` is exactly the stock output.
 
-Precision: the prelude declares `precision mediump float;` in the fragment stage and switches to
-`highp` under `#ifdef GL_FRAGMENT_PRECISION_HIGH` (the SDF shader already uses `highp` in a fragment
-shader, ui.rs:28). Index arithmetic in the helpers stays within 0..1024, which `mediump` represents
-exactly, so data lookups are exact even where `highp` is missing. The stock texture coordinate is
-a `lowp vec2 uv` varying (render3d.rs:52); lowp's step is about 1/256 on real ES hardware, and the
-precision is lost at interpolation, so copying it into a wider variable in the fragment stage
-restores nothing. The override's engine-built vertex shader therefore writes its own `rtd6_uv`
-varying (`highp`, or `mediump` where the fragment stage lacks `highp`), and likewise `rtd6_slot`
-and `rtd6_world`; the stock code keeps reading `uv`, so `stock` is bit-identical to the stock
-shader's output.
+### 2.2 Source rules (the static check)
 
-### 2.2 Source rules
+- Files are `assets/<folder>/<file>.glsl` (three path parts, `coop/src/mods.rs:61`), UTF-8 without
+  NUL; at most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB of shader source per mod.
+  Counted in the mod's 10 MiB.
+- Refused (tokens outside comments): `#version`, `#extension`, `#include`, `#pragma`, `#line`;
+  identifiers starting with `gl_` except `gl_FragCoord`, `gl_FrontFacing`, `gl_PointCoord`;
+  identifiers starting with `_` (macroquad grabs the whole screen for every draw whose fragment
+  source contains `_ScreenTexture`, quad_gl.rs:770); `uniform` / `attribute` / `varying`
+  declarations; `while`, `do`; `texture2DLod`, `texture2DProj*`, `dFdx`-family calls; the text
+  `@rtd6-hook` (a mod file can't add markers); identifiers starting with `rtd6_` that the mod
+  declares, or uses but its target lacks.
+- `for` loops follow ES 1.00 Appendix A: `for (int i = A; i <op> B; i += C)` with literals or
+  literal `const int`s, the index not written in the body; at most 64 iterations each, 256 for a
+  nest.
+- At most 32 texture lookups written in a fragment hook (a loop body counts once per iteration).
+- `#define` / `#if` / `#ifdef` / `#else` / `#endif` allowed; macros are expanded before the scan;
+  a macro redefining a keyword is refused.
 
-- A shader file is `assets/<folder>/<file>.glsl` (exactly three path parts, as
-  `coop/src/mods.rs:61` `asset_path_ok` requires), UTF-8 without NUL, at most 16 KiB per fragment
-  hook file and 8 KiB per vertex hook file, 64 KiB of shader source per mod. Counted in the mod's
-  10 MiB.
-- Not allowed (static check, tokens outside comments): `#version`, `#extension`, `#include`,
-  `#pragma`, `#line`; any identifier starting with `gl_` other than `gl_FragCoord`,
-  `gl_FrontFacing`, `gl_PointCoord`; any identifier starting with `_` (macroquad grabs the whole
-  screen for every draw whose fragment source contains `_ScreenTexture`, quad_gl.rs:770); a
-  `uniform`, `attribute` or `varying` declaration (all inputs come from the prelude); `sampler2D`
-  parameters only for the prelude's samplers; `while`, `do`; `texture2DLod`, `texture2DProj*`
-  and any `dFdx`-family call (extension-dependent on ES 2).
-- `for` loops follow GLSL ES 1.00 Appendix A: `for (int i = A; i <op> B; i += C)` with integer
-  literals (or `const int`s defined from literals), the index not written in the body. The checker
-  computes the trip count; each loop is at most 64 iterations and the product of nested loops at
-  most 256.
-- `#define`, `#if`, `#ifdef`, `#else`, `#endif` are allowed (the hook may test `RTD6_*` macros).
-- Identifiers the mod declares must not start with `rtd6_`.
-- Shader texture lookups in a fragment hook: at most 32 calls written in the source (a loop body
-  counts once per iteration). A rough cost cap, not a guarantee (2.4).
+The checker is a small Rust tokenizer plus a loop-header matcher: no GLSL parser, no new
+dependency, deterministic.
 
-The checker is a small Rust tokenizer (comments, preprocessor lines, identifiers, numbers,
-punctuation) plus a loop-header matcher: no GLSL parser and no new dependency. What it can't see
-(macros that expand into forbidden tokens) is caught by tokenizing after the engine's own
-preprocessing of `#define`s: the checker expands object-like and function-like macros the mod
-defines before scanning; a macro that redefines a keyword is refused.
+### 2.3 Errors and fallback
 
-### 2.3 Validation and fallback
+Two kinds of check, one outcome:
 
-Two steps, deliberately separate:
+1. **Manifest (deterministic, refuses the mod):** the `shaders` JSON, file paths, sizes, and the
+   `data` / `uniforms` declarations. These decide what script calls return (3.5), so they must be
+   valid on every peer; a bad one refuses the mod at load like a bad icon (mod_visual.rs:87).
+2. **Per target (falls back):** the source rules of 2.2 (deterministic), the marker splice (1.3),
+   then the local GPU compile and link of each pipeline of the role (the driver, the backend). Any
+   failure: **that target draws the stock shader**; the mod's other targets, its scripts and the
+   match carry on. Never a panic.
 
-1. **Static (deterministic)**, when the mod is loaded or a co-op room's mods are compiled
-   (`Catalog::scan` / `content::compile` time, where icons are checked today, mod_visual.rs:87):
-   manifest syntax, files present and within limits, the rules of 2.2, names in the hook against
-   the target's contract, data texture names / sizes. Failure refuses the **mod** with a message,
-   exactly as a bad icon does, and it is the same on every player, so a co-op room never has one
-   peer with the mod and another without.
-2. **GPU (local)**, when a match starts and the player allows the mod's shaders: compile and link
-   each override program, for each pipeline of its target. A failure (driver message, an empty log,
-   a link error, too many samplers, Metal backend) leaves that target on the stock program, shows
-   "<mod>: sprites shader not used: <first line of the driver log>" in the Mods screen and the
-   in-match toast area, and is logged. The mod and its scripts keep running. Never a panic.
+Where the message appears:
+- **Log** (stderr and the game log): the full text, including the whole driver log.
+- **Mods screen**: on the mod's entry a red line "Shader problem: <target>" and, on its page, each
+  failing target's message. Kept until the next match load.
+- **Toast** at match start, once per mod per match: "<Mod name>: <target> shader not used. See
+  Mods for details."
 
-Crash points to fix first (stage B): `load_shader` asserts the shader id is non-zero and that the
-info log is at least 1 byte (gl.rs:649, :670), and the link path asserts the same (:614). A driver
-that fails with an empty log panics today. They become errors. Stock materials keep their
-`.expect` (render3d.rs:91 and others): those are the game's own and must compile. The override path
-follows fx.rs:133-138 (log, `None`, stock).
+Wording: "<Mod name>: <target> shader not used: <reason>". `<reason>` is one line, at most 200
+characters, control characters removed: for the static check, our own sentence with the file and
+line (`shaders/glow.glsl:12: while loops are not allowed`); for the driver, its first error line
+as given (formats differ by vendor; a `#line 1` before the hook file makes its line numbers refer
+to the mod's file), prefixed "graphics driver:"; for a missing marker, the sentence of 1.3; for an
+empty log, "graphics driver: compile failed without a message".
 
-### 2.4 GPU cost and hangs
+**Crash points fixed first (stage B):** `load_shader` asserts a non-zero shader id and a log of at
+least 1 byte (gl.rs:649, :670), and the link path asserts the same (:614). A driver that fails with
+an empty log panics today. All three become `ShaderError`s. Stock materials keep their `.expect`
+(render3d.rs:91 and others: they are the game's own); the override path follows fx.rs:133-138
+(log, `None`, stock).
 
-A fragment shader can't be stopped once submitted; a long one stalls the frame and, past the OS
-limit (Windows TDR about 2 s), can reset the driver and lose the context, which miniquad does not
-survive. What we can do:
+### 2.4 Hangs and very slow shaders
 
-- **Make it unlikely:** the source rules above (bounded loops, no while, at most 32 written lookups,
-  16 KiB), fragment-only data sampling, small textures.
-- **Notice it:** per frame, the engine times passes that used a mod program. Where
-  `ElapsedQuery::is_supported()` (vendor/miniquad/src/graphics.rs:925-960; `GL_TIME_ELAPSED`,
-  desktop GL) it brackets those passes and reads results two frames later without waiting;
-  elsewhere (iOS) only the whole frame time is available. Rule: a mod's overrides are turned off for the session if
-  their passes take more than 6 ms on average over 120 frames, or any single frame with them takes
-  over 250 ms (three times in a row), with the message "<mod>'s shaders were slowing the game and
-  are off for this session".
-- **Survive a hang or a driver crash:** a sentinel file `mod_shaders_running` in the settings folder
-  is written before the first frame that draws with a newly compiled override and removed after
-  300 good frames (and at a clean exit). If the game starts and finds it, it starts in **shader
-  safe mode** (every mod shader off) and says which mods were active. The player can re-allow them.
-  This also covers compiler crashes inside `glLinkProgram`.
-- **Opt-in:** shaders of a mod are off until the player allows them in the mod's page (5).
+A submitted draw can't be stopped. What the game can observe, and what it does:
+
+- **What is measurable.** The frame loop already times its CPU work (`frame_cpu`, main.rs:5895)
+  and the wait in `next_frame().await` (main.rs:5898-5902), where the swap blocks while the GPU
+  is behind. A **very slow** shader shows as long frames dominated by that wait; frames still
+  complete, so the loop can react. A **truly hung** GPU never completes the swap (or a later
+  driver call): the main thread is stuck inside the driver and the loop observes nothing.
+- **The OS watchdogs.** Windows resets the GPU after about 2 s (TDR) and the process loses its GL
+  context (miniquad can't recover, so the game ends or shows nothing); macOS restarts the GPU and
+  usually terminates the offending app; Linux depends on the driver (amdgpu / i915 reset after
+  seconds, NVIDIA may need the display server restarted); iOS's watchdog kills the app. So a true
+  hang ends the process; only the *next* launch can help.
+
+Rule for slow frames: a frame is **stalled** if it took over 200 ms, its swap wait was more than
+half of that, and at least one mod override drew in it. Frames are not counted during loading,
+in the first 60 frames after a match load (driver compiles), or while the window is in the
+background. **15 consecutive stalled frames** (3 s or more at under 5 fps) trigger the dialog.
+Where `ElapsedQuery` works (graphics.rs:925-960, desktop GL timer queries, read two frames later
+without waiting) the engine also knows which target, and so which mod, took the time; otherwise it
+names every mod whose override drew in those frames.
+
+For a true hang: a **watchdog thread** gets a heartbeat from the frame loop. If no heartbeat
+arrives for 3 s while mod overrides are active, it writes the Safe Mode file (below) with the mods
+whose overrides were drawing, before the OS acts. A heartbeat gap without mod overrides writes
+nothing.
+
+**The dialog** (stock UI, which mods can't change):
+- Opening it turns every mod shader off for the session first, so the dialog itself draws at
+  normal speed.
+- Text: "Drawing stalled for <n> frames (<s> s) while <Mod name>'s <target> shader was in use.
+  Mod shaders are off for now." (or "while shaders from <Mod A>, <Mod B> were in use").
+- Buttons: **Restart in Safe Mode** / **Keep playing without mod shaders** (this session only).
+- After a true hang, the next launch opens the same dialog in the main menu: "The game stopped
+  responding last time while <...> was in use. It started in Safe Mode." with **OK**.
+
+**Safe Mode and the restart:**
+- Persisted setting `mod_shaders_safe_mode: true` in the settings file (`read_settings`), plus the
+  mods named, written before restarting. The watchdog writes it as a small separate file
+  `mod_shaders_safe_mode.json` beside the settings (atomic rename), which the next launch folds into
+  the setting, because the main thread may be stuck holding the settings.
+- Restart: the game leaves the match as Quit does (whatever Quit saves, it saves), spawns its own
+  executable (`std::env::current_exe()`) with `--safe-mode-shaders` and the original arguments,
+  and exits. The flag forces Safe Mode even if the settings could not be written. iOS can't
+  relaunch itself: the setting is written and the dialog says "Close and reopen the game".
+- In Safe Mode no mod shader is compiled or drawn; scripts and gameplay are unchanged (shaders are
+  presentation only). The Mods screen shows a banner "Safe Mode: mod shaders are off" with
+  **Turn mod shaders back on**, which clears the setting. The mods named in the report also have
+  their per-mod permission reset to "not allowed", so turning Safe Mode off doesn't re-run the
+  culprit until the player allows it again.
+
+Prevention stays as before: the source rules, fragment-only data sampling, small textures, opt-in.
 
 ## 3. Manifest, data textures, uniforms, scripts
 
@@ -227,7 +303,7 @@ survive. What we can do:
 
 ```json
 {
-  "api_version": 3,
+  "api_version": 2,
   "id": "status-glow", "name": "Status Glow", "version": "1",
   "shaders": {
     "about": "Poisoned bloons glow green and pulse with their stacks.",
@@ -236,162 +312,158 @@ survive. What we can do:
       "post":    { "fragment": "shaders/haze.glsl" }
     },
     "data": [
-      { "name": "glow", "size": [1024] },
-      { "name": "heat", "size": [32, 32], "filter": "linear" },
-      { "name": "fog",  "size": [16, 16, 8] }
+      { "name": "glow", "size": [1024, 1] },
+      { "name": "heat", "size": [32, 32], "filter": "linear" }
     ],
-    "uniforms": ["Pulse", "Haze"]
+    "uniforms": ["Glow", "Haze"]
   }
 }
 ```
 
-- `targets`: keys from 1.3; values `{ "fragment": path, "vertex": path? }` (`vertex` only where the
-  table allows). Paths are under `assets/` like `icons`.
-- `data`: at most 4. `name` an identifier (1-24 chars, `[a-z][a-z0-9_]*`), `size` 1-3 numbers (the
-  number is the dimension), `filter` `nearest` (default) or `linear`.
-- `uniforms`: at most 8 identifiers (`[A-Za-z][A-Za-z0-9_]{0,23}`), each a vec4, zero at start.
-- `about`: at most 200 characters, shown in the opt-in prompt.
-- One mod per target: if two enabled mods override the same target, the one earlier in load order
-  keeps it and the other's hook for that target is unused, with a message in the Mods screen. This
-  is a local rendering choice; it never changes either mod's scripts or their call results.
-  Chaining hooks (stock -> A -> B) is rejected for now: it would need renaming every identifier of
-  each mod in one compilation unit, i.e. a GLSL parser.
+- `targets`: keys `sprites`, `particles`, `map`, `post` (`models` later); values
+  `{ "fragment": path, "vertex": path? }`, `vertex` only where 1.4 allows. Paths are under
+  `assets/`, like `icons`. No UI or menu target exists.
+- `data`: at most 4 textures; `name` `[a-z][a-z0-9_]{0,23}`; `size` `[width, height]` (a
+  one-number `[n]` means `[n, 1]`); `filter` `nearest` (default) or `linear`.
+- `uniforms`: at most 8 names `[A-Za-z][A-Za-z0-9_]{0,23}`, each a vec4, zero at start.
+- `about`: at most 200 characters, shown when the player is asked to allow the shaders.
+- One mod per target: if two enabled mods override the same target, the earlier in load order
+  keeps it and the other gets a message (local rendering only; scripts and call results are
+  unaffected). No chaining (it would need renaming each mod's identifiers: a GLSL parser).
 - `modsdk.py`: `mod.shader("sprites", fragment="glow.glsl", source=...)`,
-  `mod.shader_data("glow", 1024)`, `mod.shader_uniform("Pulse")`.
+  `mod.shader_data("glow", 1024, 1)`, `mod.shader_uniform("Glow")`.
 
-### 3.2 Data texture format, size and budget
+### 3.2 Data textures: 2D only
 
-- **Format: RGBA8 only.** miniquad's formats are RGB8, RGBA8, RGBA16F, depth and Alpha
-  (graphics.rs:322-329); RGBA16F is uploaded as `GL_FLOAT` (gl.rs:96), which ES 2 doesn't take, and
-  ES 2 / WebGL 1 float textures are an optional extension that is often not filterable. Bytes are
-  also what scripts naturally write. Values reach the shader as 0-1; the prelude has unpacking
-  helpers (3.3).
-- **Dimensions:** 1D is a W x 1 2D texture (ES has no 1D textures). 3D is an atlas of D slices
-  stacked vertically, W x (H x D): ES 2 / WebGL 1 have no 3D textures and miniquad has no 3D kind
-  (`TextureKind` is 2D or cube, graphics.rs:431-434); slices work on every context. Each atlas side
-  is at most 1024 (the GL 3 minimum `MAX_TEXTURE_SIZE`, and exact in `mediump`).
-- **Budget:** at most 4096 texels (16 KiB) per texture and 16 KiB per mod. No pool shared between
-  mods: a shared pool would let enabling one shader mod refuse an unrelated one (scripts included),
-  and the worst case without it is small (a co-op room holds at most 16 data mods: 256 KiB of GPU
-  memory).
-  Why not 1-2 KiB: the main use is per-entity data (status, charge, owner colour), one texel per
-  bloon. Big rounds have thousands of bloons on screen and the look limit is already 4096
-  (mod_visual.rs:24). 16 KiB uploads in well under a millisecond, and RGBA8 at 4096 texels is the
-  same texture cost as one 64 x 64 sprite. 1 KiB (256 texels) would force mods to multiplex slots.
-- **Sampling:** `CLAMP_TO_EDGE`, no mipmaps (also satisfies ES 2's non-power-of-two rules),
-  `nearest` unless `linear` is declared. Fragment stage only: ES 2 may have 0 vertex texture units,
-  and `rtd6_vertex` gets no data samplers. Samplers per program: `Texture` + up to 4 data = 5, under
-  ES 2's minimum of 8.
+- **2D only.** A 1D table is an N x 1 texture. No 3D textures (ES 2 / WebGL 1 lack them and
+  miniquad has no 3D kind: `TextureKind` is 2D or cube, graphics.rs:431-434); a mod that wants a
+  volume lays it out in 2D itself.
+- **Format: RGBA8 only.** miniquad has RGB8, RGBA8, RGBA16F, depth and Alpha (graphics.rs:322-329);
+  RGBA16F uploads as `GL_FLOAT` (gl.rs:96), which ES 2 doesn't take, and float textures on ES 2 /
+  WebGL 1 are an optional, often unfilterable extension. Bytes are what scripts write; the prelude
+  unpacks (3.3).
+- **Dimensions:** width and height each 1-1024 (1024 is the GL 3 minimum `MAX_TEXTURE_SIZE`; every
+  shipped context is GL 3 or iOS, which has more; ES 2's minimum is only 64, so a future ES 2 port
+  would check the limit at load and fall back per 2.3), and width x height at most 4096 texels.
+  So: up to 1024 x 1 as a 1D table, 64 x 64 square, 1024 x 4 wide.
+- **Budget: 16 KiB per mod** (4096 RGBA8 texels over its up to 4 textures). No pool shared between
+  mods (one mod can't make another fail); a room has at most 16 data mods, so 256 KiB at worst.
+  Why not the suggested 1-2 KiB: the main use is one texel per entity, and the look limit is 4096
+  (mod_visual.rs:24); 16 KiB uploads in well under a millisecond and costs the same as one 64 x 64
+  sprite.
+- **Sampling:** clamp to edge, no mipmaps (also ES 2's non-power-of-two rule), the declared
+  filter. Fragment stage only (ES 2 may have no vertex texture units); `Texture` + 4 data = 5
+  samplers, under ES 2's minimum of 8.
 
 ### 3.3 What the prelude declares
 
 For each data texture `name` (index k), fragment stage only:
 
 ```glsl
-uniform sampler2D rtd6_d<k>;           // engine name; the mod uses the generated helpers
-uniform vec4 rtd6_dsize<k>;            // W, H, D, W*H*D
-vec4 name_at(float i);                 // 1D: texel i (0-based; outside -> vec4(0))
-vec4 name_at(vec2 ij);                 // 2D: texel (i, j)
-vec4 name_uv(vec2 uv);                 // 2D: sampled at uv (0-1), with the declared filter
-vec4 name_at(vec3 ijk);                // 3D: texel (i, j, slice k)
-vec4 name_uvw(vec3 uvw);               // 3D: sampled; with `linear`, two slice samples mixed, each
-                                       //     clamped half a texel inside its slice (no bleeding)
+uniform sampler2D rtd6_d<k>;      // engine names; mods use the helpers
+uniform vec4 rtd6_dsize<k>;       // width, height, 1 / width, 1 / height
+vec4 name_at(vec2 ij);            // texel (i, j); outside -> vec4(0)
+vec4 name_slot(float i);          // texel i in row-major order (i % width, i / width)
+vec4 name_uv(vec2 uv);            // sampled at uv (0-1) with the declared filter
 ```
 
-Only the overloads for the declared dimension exist. `name_at` computes
-`texture2D(s, (vec2(i, j) + 0.5) / size)` (texelFetch is not in ES 1.00).
+`name_at` is `texture2D(s, (ij + 0.5) * size.zw)` (no `texelFetch` in ES 1.00); index arithmetic
+stays under 1024 per axis, exact in `mediump`.
+Unpacking helpers: `rtd6_byte(x)` (0-1 -> 0..255), `rtd6_u16(vec2 lohi)`, `rtd6_unorm16(vec2)`,
+`rtd6_s8(x)`, `rtd6_hsv(vec3)`. Uniforms: `uniform vec4 rtd6_u[8];` and `#define Glow rtd6_u[0]`
+per declared name.
 
-Unpacking helpers (all targets):
+### 3.4 Entity slots
 
-```glsl
-float rtd6_byte(float x);              // 0-1 channel -> 0..255 integer value
-float rtd6_u16(vec2 lohi);             // two channels -> 0..65535
-float rtd6_unorm16(vec2 lohi);         // -> 0..1 with 16-bit precision
-float rtd6_s8(float x);                // -> -128..127
-vec3  rtd6_hsv(vec3 hsv);              // colour helper, common in effects
-```
-
-Uniforms: `uniform vec4 rtd6_u[8];` and `#define Pulse rtd6_u[0]` per declared name.
-
-### 3.4 Entity slots: which texel is this bloon?
-
-The shader needs a per-entity index, but sprites are batched (800 quads per call), so a uniform per
-entity would break batches. Instead:
-
-- `visual_show` / `show` takes a new key `slot` (0-4095, api 3): presentation-only, per
-  (entity, mod), stored in the `Look` (mod_visual.rs:101) like `tint`, pruned with it, counted in
-  the same per-mod look share, never hashed. `Look::parse` (:114) learns the key, refused below
-  api 3.
+Sprites are batched (800 quads per call), so a per-entity uniform would break batches. Instead:
+- `visual_show` / `show` takes a new key `slot` (0-4095, api 2): presentation-only, per (entity,
+  mod), stored in the `Look` (mod_visual.rs:101) like `tint`, pruned with it, counted in the same
+  per-mod look share, never hashed. `Look::parse` (:114) learns the key.
 - When the entity is drawn in a target whose override belongs to that mod, the engine writes
-  `normal = vec4(slot + 1, kind, 0, 0)` into its vertices (`SpriteBatch::billboard_uv`, render3d.rs:1192,
-  gains a `slot_next` like `shift_next` :1182; the bloon loop computes it beside `mod_tint`,
-  main.rs:3714). No stock fragment reads `normal` (1.1), and without an override the write is
-  skipped, so stock vertices stay as they are.
-- `models` (later): a per-draw uniform on the CPU-posed path, and a fifth per-instance float on the
+  `normal = vec4(slot + 1, kind, 0, 0)` into its vertices (`SpriteBatch::billboard_uv`,
+  render3d.rs:1192, gets a `slot_next` like `shift_next` :1182; the bloon loop computes it beside
+  `mod_tint`, main.rs:3714). Without an override the write is skipped.
+- `models` (later): a per-draw uniform on the CPU-posed path, a per-instance float on the
   instanced path (instanced.rs:96-101).
-- A mod usually assigns slots in the same hook that writes the texels (example in 7), so both
-  change on the same frame.
+- The shader reads the texel with `name_slot(rtd6_slot)`.
 
-### 3.5 Update semantics
+### 3.5 Writes, dirty marking and uploads
 
-- Writes come from scripts in sim hooks only (any hook). Each call **copies** the bytes into the
-  mod's staging buffer (`Runtime::shaders`, beside `Runtime::visuals`, not hashed, not saved) and
-  marks the range dirty. The renderer uploads dirty ranges (`Texture2D::update_part`,
-  vendor/macroquad/src/texture.rs:790) once per rendered frame, before the world pass, and sets the
-  uniforms on the override materials. Several steps in one frame (fast forward): the last write
-  wins.
-- Every texture starts zeroed at match start, after a Continue and after loading a save: the
-  staging buffer is presentation state and is not saved. Scripts refill on `on_new_game` /
-  `on_round_start` / their next tick.
-- There is **no per-frame script hook** (4). Smoothness between steps comes from `rtd6_time` in the
-  shader (e.g. pulse phase, interpolation between two values the script wrote).
-- Why copy, not share live guest memory: the owner's API 2 rule "Rhai and Wasm expose the same
-  functions with the same timing" (mod-api-v2.md:19) can't hold for a view into Wasm memory; a live
-  view would also have the renderer read hashed memory outside any hook, and a guest that changes
-  its layout would silently draw garbage. The copy of at most 16 KiB costs about a microsecond. The
-  SDK hides the copy (3.6): a static buffer plus `flush()` feels like shared memory.
-- Per mod per step at most 64 KiB written (4 x its maximum); beyond that a call is refused
-  (status 2). The count is per step and the same on every peer.
+- **`shader_write`** (from any sim hook) copies bytes into the mod's staging copy of the texture
+  (`Runtime::shaders`, beside `Runtime::visuals`: not hashed, not saved). It does **not** mark
+  anything for upload.
+- **`shader_dirty(id, first_texel, count)`** marks a range of texels (row-major order; `count` 0
+  means the whole texture) for upload. Marks accumulate per texture as one covering range (the
+  union's first and last texel) until the renderer uploads.
+- **Unmarked writes** stay in the staging copy and reach the GPU only when a later mark covers
+  them. Writing without marking is how a script prepares several updates and publishes them
+  together.
+- **Upload cadence:** once per rendered frame, before the world pass, the renderer uploads each
+  marked range and clears the mark: one `update_part` (vendor/macroquad/src/texture.rs:790) of the
+  rows the range spans, or of the exact span if it is within one row. At most the whole texture
+  per frame (16 KiB per mod). Several sim steps in one frame (fast forward): their marks are
+  merged, the latest bytes win. A paused game uploads nothing new.
+- Uniforms (`shader_uniform`) take effect on the next frame; 8 vec4s are sent every frame, no
+  marking.
+- Every texture starts zeroed at match start, after Continue and after loading a save. Scripts
+  refill and mark in `on_new_game` / their next tick.
+- Copy, not shared live memory: the owner's API 2 rule "Rhai and Wasm expose the same functions
+  with the same timing" (mod-api-v2.md:19) can't hold for a view into Wasm memory, and a live view
+  would read hashed memory outside any hook. The SDK's buffer type makes it feel shared (3.6).
+- Per mod per step at most 64 KiB written; past that a write is refused (status 2). Marks are
+  free of a byte limit (they move no bytes).
+- Overrides off, Safe Mode, headless: calls behave identically (same statuses, same fuel); the
+  staging copy is simply not uploaded.
 
-### 3.6 ABI (api_version 3)
+### 3.6 ABI: additive in api_version 2
 
-Decision: **`api_version: 3`** = api 2 plus shaders, nothing removed.
-- The co-op room check accepts only 1 and 2 (`coop/src/mods.rs:96`) and the manifest has
-  `deny_unknown_fields` (renderer/src/modding.rs:16), so a client without shader support refuses a
-  shader mod with the existing clear message instead of half-loading it.
-- The ABI header already gates imports per version (`/// Needs api_version N`, abi.rs:7-8, :22-23);
-  `API_VERSION_MAX` becomes 3.
-- If api 2 is still unreleased when shaders land, folding them into 2 would also work (Q1).
+Decision (owner): **no api 3.** Shaders are part of `api_version: 2`, added without changing
+anything existing.
+- The host accepts 1 and 2 as today (`coop/src/mods.rs:96` unchanged). `shaders` in a manifest
+  needs `api_version: 2` (an api 1 manifest with it is refused, as `icons` are,
+  mod_visual.rs:74).
+- The new imports carry `/// Needs api_version 2` in `abi.rs` (the host test parses it, abi.rs:22-23);
+  `API_VERSION_MAX` stays 2. An api 2 mod without `shaders` is unaffected: the calls on a mod with
+  no declarations return "refused" (2).
+- Older builds: a manifest with `shaders` fails their `deny_unknown_fields` (modding.rs:16) and a
+  module importing `shader_*` fails their link check, both with the existing load errors. Co-op
+  already requires identical builds (README "Private co-op"), so no room mixes them.
+- Docs site: the API selector stays 1 / 2 (website/build_docs.py `[[api2]]` blocks, `PAGE_API`);
+  the new "Shaders" page is an API 2 page. GLSL blocks show for both languages; the script parts
+  use `[[rhai]]` / `[[wasm]]` blocks under the Language selector, like the other API 2 pages.
 
-New imports, in `abi.rs` style:
+Imports:
 
 ```rust
-/// Needs api_version 3. The id of a manifest `shaders.data` texture or `shaders.uniforms` name
-/// (textures 0-3, uniforms 16-23); u32::MAX if not declared. Look names up once.
+/// Needs api_version 2. The id of a manifest `shaders.data` texture (0-3) or `shaders.uniforms`
+/// name (16-23); u32::MAX if not declared. Look names up once.
 #[link_name = "shader_id"] pub(crate) fn host_shader_id(name: *const u8, len: usize) -> u32;
-/// Needs api_version 3. Copies `len` bytes from guest memory into data texture `id` at byte
-/// `offset` (texel = offset / 4; 3D textures in slice-major, row-major order). Presentation only.
-/// Charges 1 fuel per byte. Returns 0 done, 2 refused (unknown id, out of range, over the
-/// per-step limit). Never depends on whether this player draws the shader.
-#[link_name = "shader_data"] pub(crate) fn host_shader_data(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
-/// Needs api_version 3. Sets uniform `id` to (x, y, z, w). Returns 0 done, 2 refused.
+/// Needs api_version 2. Copies `len` bytes from guest memory into data texture `id`'s staging
+/// copy at byte `offset` (texel = offset / 4, row-major). Not uploaded until marked with
+/// `shader_dirty`. 1 fuel per byte. Returns 0 done, 2 refused (unknown id, out of range, over
+/// the per-step limit). Never depends on whether this player draws the shader.
+#[link_name = "shader_write"] pub(crate) fn host_shader_write(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
+/// Needs api_version 2. Marks `count` texels from `first` (count 0: all) of texture `id` for
+/// upload on the next frame. Returns 0 done, 2 refused.
+#[link_name = "shader_dirty"] pub(crate) fn host_shader_dirty(id: u32, first: u32, count: u32) -> u32;
+/// Needs api_version 2. Sets uniform `id` to (x, y, z, w); NaN or infinity refused. Returns 0 / 2.
 #[link_name = "shader_uniform"] pub(crate) fn host_shader_uniform(id: u32, x: f32, y: f32, z: f32, w: f32) -> u32;
 ```
 
-Plus the Look key `slot` through the existing `visual_show` (abi.rs:143): no new import.
-NaN or infinite uniform components are refused (status 2), so no peer-specific values reach state.
+Plus the Look key `slot` through the existing `visual_show` (abi.rs:143).
 
 SDK (`tools/modsdk-rs`, module `shader`):
 
 ```rust
 pub mod shader {
-    /// A data texture of N bytes mirrored in a static buffer; `flush` sends the dirty range.
+    /// A data texture mirrored in a static buffer of N bytes, with its own dirty range.
     pub struct Data<const N: usize> { id: u32, bytes: [u8; N], lo: usize, hi: usize }
     impl<const N: usize> Data<N> {
         pub const fn new() -> Self;
-        pub fn texel(&mut self, i: usize, rgba: [u8; 4]);   // marks dirty
-        pub fn bytes_mut(&mut self) -> &mut [u8; N];          // marks all dirty
-        pub fn flush(&mut self, name: &str) -> u32;           // looks the id up once
+        pub fn texel(&mut self, i: usize, rgba: [u8; 4]);    // writes the buffer, widens the range
+        pub fn bytes_mut(&mut self) -> &mut [u8; N];           // the whole buffer becomes dirty
+        /// `shader_write` of the dirty bytes, then `shader_dirty` of the same texels; clears the range.
+        pub fn flush(&mut self, name: &str) -> u32;
     }
     pub fn uniform(name: &str, v: [f32; 4]) -> u32;
     pub fn pack_u16(v: u16) -> [u8; 2];
@@ -402,146 +474,137 @@ pub mod shader {
 
 ### 3.7 Rhai
 
-The same three operations, same statuses and timing:
-
 | Rhai | Wasm |
 |---|---|
-| `shader_data("glow", offset, blob)` -> status | `shader_data(id, offset, ptr, len)` |
-| `shader_texel("glow", i, r, g, b, a)` -> status | (SDK `Data::texel`) |
-| `shader_uniform("Pulse", [x, y, z, w])` -> status | `shader_uniform(id, x, y, z, w)` |
+| `shader_write("glow", offset, blob)` -> status | `shader_write(id, offset, ptr, len)` |
+| `shader_texel("glow", i, r, g, b, a)` -> status (a 4-byte write, not marked) | SDK `Data::texel` |
+| `shader_dirty("glow", first, count)`, `shader_dirty("glow")` (all) -> status | `shader_dirty(id, first, count)` |
+| `shader_uniform("Glow", [x, y, z, w])` -> status | `shader_uniform(id, x, y, z, w)` |
 | `show(r, #{slot: 3})` | `Look::new().slot(3).show(r)` |
 
-Cost: one operation per call plus one per 16 bytes copied (as query candidates are charged,
-mod-api-v2.md "Stage B as built"). Rhai already has `Blob` (used by `set_data`,
-mod_runtime.rs:352; max array size 8192, :327), and `blob(n, 0)` is one operation. The real cost is
-filling it: about 3-4 operations per byte set in a loop (estimate), so a full 16 KiB rewrite is
-out of reach of the 30,000 per callback; 256 texels written with `shader_texel` should be on the
-order of 1,500 operations (estimate), which fits. The Rhai story: the same API, practical for a few hundred texels per update (every few
-ticks or per round), uniforms freely; per-tick rewrites of thousands of texels are a Wasm job. To
-be measured in stage C (`mod_hook_cost_*` style), and the doc gives the measured figures.
+Same statuses, timing and marking rules. Cost: one operation per call plus one per 16 bytes copied
+(as query candidates, mod-api-v2.md "Stage B as built"). `Blob` exists (mod_runtime.rs:352; arrays
+up to 8192, :327). Filling a blob in a loop costs about 3-4 operations per byte (estimate), so a
+full 16 KiB rewrite does not fit the 30,000 per callback; a few hundred `shader_texel` calls do
+(estimate: 256 texels on the order of 1,500 operations). Rhai is for a few hundred texels per
+update; per-tick rewrites of thousands are a Wasm job. Measured in stage C; the docs give the
+figures.
 
 ## 4. Determinism and co-op
 
-- Shaders, data textures, uniforms and slots are presentation only. Nothing of them is in
-  `coop_digest`, saves, replays or the simulation. What *is* hashed is unchanged: Wasm memory and
-  globals (mod_wasm.rs:109-134), Rhai state, and mod slots.
-- A script call's result and fuel must not depend on anything local, the rule stage E states
-  (mod_visual.rs:1-4): statuses depend only on the arguments, the compiled manifest and per-step
-  counts. Not on whether this player allowed the shaders, whether they compiled, the GPU, the
-  backend, a headless run or safe mode. Reading guest memory for the copy doesn't change it, so the
-  memory hash is unaffected; the fuel charged (1 per byte) is the same everywhere.
-- Why no per-frame hook: frames differ per peer (frame rate, fast forward, pauses), and any statics
-  a frame hook touched would enter the hashed memory differently on each peer. A presentation-only
-  script would need a second instance with unhashed memory and read-only game access (Q3).
-- Headless runs, `compare.sh` and the replay tests see the imports as working calls with no visible
-  effect; the staging buffer exists without a renderer (it is plain bytes in `Runtime`), so
-  results match a windowed run.
-- Peers render differently when their GPUs or settings differ (one allowed the shaders, one is in
-  safe mode, one driver refused the program). That is fine and stated in the docs.
-- Transport: shader files are `assets/` files, listed by hash and fetched like model art and icons
-  (README "Private co-op": up to 128 files / 32 MiB per room; each mod under 10 MiB in all). Not
-  inline in the manifest, where they would eat the room's 24 KiB of manifest text. The static check
-  runs on the room copy on every peer, so the mod is either in the room for everyone or refused.
-  A peer whose driver can't compile a hook draws stock and gets the local message.
+- Shaders, data textures, marks, uniforms, slots and the clock are presentation only: nothing of
+  them is in `coop_digest`, saves, replays or the simulation. What is hashed is unchanged (Wasm
+  memory and globals, mod_wasm.rs:109-134; Rhai state; mod slots).
+- Call results and fuel depend only on the arguments, the manifest and per-step counts, never on
+  whether this player allowed the shaders, whether they compiled, the GPU, Safe Mode or a headless
+  run: the stage E rule (mod_visual.rs:1-4). Reading guest memory for the copy doesn't change it.
+- No per-frame script hook: frames differ per peer, and statics a frame hook touched would enter
+  the hashed memory differently on each.
+- The clock is one-way (1.4), and no GPU result is read back (5).
+- Peers render differently when their GPUs or choices differ; that is fine and documented.
+- Transport: shader files are `assets/` files, sent like model art and icons (hash-listed, up to
+  128 files / 32 MiB per room, each mod under 10 MiB), not inline in the 24 KiB room manifest text.
+  The manifest checks run on every peer's room copy, so the mod is in the room for everyone or
+  refused. A peer whose driver refuses a hook draws stock and gets the message.
 
 ## 5. Security, abuse, accessibility
 
-- **Reach:** GLSL has no file, network, clock or process access. The engine binds only the draw's
-  own `Texture` and the mod's data textures; `_ScreenTexture` is refused (2.2), so a hook can't
-  read the rest of the screen; `post` sees the 3D view the player is looking at, before the HUD.
-  There is **no path from the GPU back to scripts or the simulation** (no readback, no query of
-  compile results), so a shader can't leak data or change the game.
-- **Driver attack surface:** shader compilers are complex native code; a hostile GLSL file could
-  crash a driver or worse. Browsers put ANGLE's validator in front for this reason; we don't ship
-  ANGLE. Mitigations: the strict static check (only an ES 1.00 subset passes; it is not a full
-  validator), size caps, opt-in per mod, and `mods/trusted.json` (reviewed mods) as the only ones
-  whose shaders may be allowed without the warning wording. Q4 asks whether to go further.
-- **GPU hang / slowdown:** 2.4.
-- **Texture limits:** 3.2; sizes are declared, checked at load, and allocated once.
-- **Precision / driver bugs:** stock code is unchanged; a hook that looks different on one vendor
-  is the mod's problem, and the fallback is the stock shader. `RTD6_API` and the prelude are the
-  only engine surface to keep stable.
-- **Readability and accessibility:** a mod can make the world unreadable or strobe.
-  - UI programs (rows 12-17) are never swappable, so menus, the HUD, text and the escape hatches
-    below always draw normally; `post` runs before the HUD.
-  - Opt-in: a mod's shaders are off until the player allows them on its page ("This mod changes
-    how the game draws. It can make the screen hard to read or flash. Allow?" plus its `about`).
-    The choice is local (settings `mod_shaders`), also in co-op, where it never blocks joining.
-  - Global "Mod shaders" switch in the Mods screen and in Settings.
-  - A fixed hotkey that turns all mod shaders off for the session (proposal **Ctrl+F8**; F1-F6 and
-    F11 are taken, main.rs:1803-2887; check keybinds.rs when building), not rebindable to nothing.
-  - A "Mod shaders: off" button in the pause menu (iOS has no keyboard).
-  - Safe mode after a crash (2.4).
+- **Reach:** GLSL has no file, network, clock or process access. Only the draw's `Texture` and the
+  mod's data textures are bound; `_ScreenTexture` is refused, so a hook can't read the rest of the
+  screen; `post` sees the world view only. No GPU result reaches scripts or the simulation.
+- **Driver attack surface:** a hostile GLSL file could crash a driver. Browsers put ANGLE's
+  validator in front; we don't ship one. Mitigations: the strict subset (not a full validator),
+  size caps, opt-in, Safe Mode.
+- **Hangs and slowness:** 2.4. **Texture limits:** 3.2, declared and allocated once.
+- **Driver bugs / precision:** stock code is unchanged; a broken hook falls back (2.3).
+- **Readability:** a mod can make the world unreadable or strobe, but never the UI: no UI program
+  has a target, `post` covers only the world view, and the overlay, HUD and menus draw after it.
+  So the Mods screen is always usable, and it is the switch:
+  - Each mod's shaders are off until the player allows them on its page ("This mod changes how
+    the game world is drawn. It can make it hard to see or make it flash." plus its `about`).
+    The choice is local (settings `mod_shaders`), also in co-op, and never blocks joining.
+  - A global "Mod shaders" switch in the Mods screen.
+  - Safe Mode (2.4).
+  - The first draft's hotkey and pause-menu button are dropped: with the UI out of reach of mods,
+    the Mods screen is always reachable and readable, and the stall dialog covers the case where
+    the game becomes too slow to navigate.
 
 ## 6. Rendering integration plan
 
 ### 6.1 Engine changes
 
-- `renderer/src/mod_shaders.rs` (new): manifest types (`Shaders`, `Target`, `DataDecl`), the static
-  checker (2.2), prelude and program assembly (1.2), limits, and `Staging` (bytes, dirty ranges,
-  uniforms, per-step counts) kept in `Runtime`.
-- `ShaderRegistry` (renderer side, thread-local, rebuilt at match load from the room's or enabled
-  mods, the player's choices and safe mode): per target `Option<Override>` holding the compiled
-  materials / raw pipelines for each pipeline variant of the role, the data `Texture2D`s, and a
-  `Cell<bool>` "any override" read at the swap points.
-- Swap points (one line each, `registry::with(Target::Sprites, stock, |m| ...)`):
-  render3d.rs `draw_sprite_geometry` (:128), `flat_sprite_additive` (:117), `draw_blended`
-  (:723-725), `OPAQUE_MAT` uses (:666, :680), static_map.rs `Programs::shared` (:42-51, a second
-  `Programs` for the override), particles.rs `material()` (:1788) and `mesh_mat` (:2117);
-  later anim.rs `Shaders` (:84-121) and instanced.rs `Program::new` (:173).
-- `post`: while a post hook is on, the world pass renders into the offscreen target already used
-  for render scale (main.rs:3037-3060, `view_rt`), and the blit uses the override instead of
-  `draw_scaled` (main.rs:4988). Costs a full-screen pass and one render target, only then.
-  MSAA: that target is created with `sample_count: 1` (main.rs:3041) while the window uses
-  `adv.msaa` (default 4: advanced.rs:79, main.rs:536), so a post hook would silently drop world
-  antialiasing. The post path creates a multisampled target and resolves it before the blit where
-  miniquad reports `resolve_attachments` (gl.rs:836, every desktop GL 3 context), else the post
-  hook runs without MSAA and the Mods screen says so.
-- Slots: `SpriteBatch::slot_next`, the bloon / projectile draw loops (main.rs:3714-3750),
-  `mod_visual::Look::slot`.
-- Imports: `mod_wasm.rs` linker (gated by api 3), `mod_runtime.rs` Rhai functions,
-  `mod_refs::Api` for the shared logic, `tools/modsdk-rs/src/abi.rs` + `lib.rs`, `tools/modsdk.py`.
-- `vendor/miniquad/src/graphics/gl.rs:614, :649, :670`: asserts to errors.
-- `coop/src/mods.rs:96`: accept 3. Mods screen: opt-in, messages, toggle; pause menu button; hotkey.
+- `renderer/src/mod_shaders.rs` (new): manifest types, the static checker (2.2), the marker
+  splicer (1.3), prelude generation, limits, and `Staging` (bytes, marks, uniforms, per-step
+  counts) in `Runtime`.
+- Markers in the hand-written programs (render3d.rs, particles.rs, anim.rs, instanced.rs,
+  static_map.rs uses render3d's) and in `tools/assets/dxbc_glsl.py`'s output.
+- `ShaderRegistry` (renderer, thread-local, built at match load, dropped on leaving it): per target
+  the compiled override materials / raw pipelines for each pipeline of the role, the data
+  textures, the error messages, and a `Cell<bool>` read at the swap points.
+- Swap points: render3d.rs `draw_sprite_geometry` (:128), `flat_sprite_additive` (:117),
+  `draw_blended` (:723-725), `OPAQUE_MAT` uses (:666, :680); static_map.rs `Programs::shared`
+  (:42-51); particles.rs `material()` (:1788), `mesh_mat` (:2117); later anim.rs `Shaders`
+  (:84-121) and instanced.rs `Program::new` (:173).
+- `post`: while a post hook is on, the **3D world pass** renders into the offscreen target used for
+  render scale (main.rs:3037-3060), and the blit uses the override instead of `draw_scaled`
+  (main.rs:4988), before the mod overlay (main.rs:5044) and the HUD. MSAA: that target is
+  single-sampled (main.rs:3041) while the window uses `adv.msaa` (default 4: advanced.rs:79,
+  main.rs:536); the post path uses a multisampled target resolved before the blit where miniquad
+  reports `resolve_attachments` (gl.rs:836), else it runs without MSAA and the mod's page says so.
+- Slots: `SpriteBatch::slot_next`, the draw loops (main.rs:3714-3750), `mod_visual::Look::slot`.
+- Clock: the frame loop passes `sim_elapsed`, `acc` and `speed` to the registry each frame.
+- Imports: `mod_wasm.rs` linker, `mod_runtime.rs` Rhai functions, `mod_refs::Api` shared logic,
+  `abi.rs` + `lib.rs`, `modsdk.py`.
+- Guards: frame-loop stall counter (main.rs:5895-5902), watchdog thread, dialog, Safe Mode
+  setting and `--safe-mode-shaders`, Mods-screen permission, messages and banner.
+- `vendor/miniquad/src/graphics/gl.rs:614, :649, :670`: asserts become errors.
 
 ### 6.2 Stages
 
 | Stage | Content | Proof | Estimate |
 |---|---|---|---|
-| A | `mod_shaders.rs`: manifest, static checker, contracts, prelude assembly, limits, api 3 gating, co-op accept 3, asset listing, `modsdk.py` helpers | Unit tests: each rule in 2.2 (accept / refuse with the message), contract names per target, macro expansion, loop trip counts, size and share accounting, a mod refused identically from a room copy | 1.5 days |
-| B | Registry, GPU compile with fallback, swap points for `sprites`, `particles`, `map`; miniquad asserts | Pixel checks under `RRBTD6_RENDER_CHECK` (as `verify_sprite_submission`, render3d.rs:176): an identity hook (`return stock;`) gives the same pixels as stock; a deliberately broken hook falls back without a panic; the empty-log path tested by a forced error | 2 days |
-| C | Data textures, uniforms, `slot`, imports (Wasm + Rhai), SDK | Tests in `game/` style: writes never change `coop_digest` (a run with and without a shader-writing mod's calls), statuses identical with no renderer, fuel 1 per byte, per-step limit, Rhai op cost measured; a pixel check reading a slot's texel | 2 days |
-| D | Guards: opt-in UI, global switch, hotkey, pause button, sentinel safe mode, `ElapsedQuery` watchdog | Simulated slow hook (a 64-iteration loop over 32 lookups at 4K) trips the watchdog; sentinel left behind starts in safe mode | 1.5 days |
-| E | `post` (offscreen + blit) and `models` (anim.rs + instanced.rs, per-instance slot) | Identity hooks pixel-equal to stock on both model paths (`RRBTD6_INSTANCE_CHECK` style) | 2 days |
-| F | User docs (`mods/README.md` "Shaders"), the example mod, `abi.rs` header test | `abi_header_matches_host_imports` passes; the example builds and runs on Mac and Windows | 1 day |
+| A | `mod_shaders.rs` (manifest, static checker, contracts, prelude), markers in the hand-written programs and in `dxbc_glsl.py`, the marker tests, `modsdk.py` helpers | Unit tests: every rule of 2.2, contract names per target, macro expansion, loop counts, size limits; marker tests (missing / duplicate / wrong stage -> non-swappable with the 1.3 message, never a splice); stock programs with markers pixel-equal to before | 2 days |
+| B | Registry, splice, GPU compile with fallback, the three miniquad asserts, error messages (log, Mods screen, toast); `sprites`, `particles`, `map` | `RRBTD6_RENDER_CHECK` pixel checks (as `verify_sprite_submission`, render3d.rs:176): identity hook (`return stock;`) equals stock; a broken hook falls back with the message; a forced empty-log failure doesn't panic; menu worlds draw stock | 2 days |
+| C | Data textures, `shader_write` / `shader_dirty` / `shader_uniform`, `slot`, the clock, Wasm + Rhai, SDK | `game/` tests: writes never change `coop_digest`; same statuses and fuel with no renderer; unmarked writes not uploaded, merged marks upload once; per-step limit; Rhai cost measured; a pixel check reading a slot's texel; clock stops when paused | 2 days |
+| D | Stall detection, watchdog thread, dialog, Safe Mode (setting, file, relaunch flag, banner, permission reset), opt-in UI, global switch | A test hook made slow (64 iterations x 32 lookups at full screen) trips the dialog and names the mod; a simulated missed heartbeat writes the Safe Mode file; `--safe-mode-shaders` starts with no overrides | 2 days |
+| E | `post` (offscreen world pass, MSAA resolve, blit before overlay and HUD) and `models` (anim.rs + instanced.rs, per-instance slot) | Identity hooks pixel-equal to stock on both model paths (`RRBTD6_INSTANCE_CHECK` style); with `post` on, the HUD pixels equal the no-post frame | 2 days |
+| F | User docs (website "Shaders" API 2 page, `mods/README.md`), the example mod, `abi.rs` header test | `abi_header_matches_host_imports` passes; the example builds and runs on Mac and Windows | 1 day |
 
-About 10 days in all. Stages A and C touch only mod code and the runtime; B and E touch render
+About 11 days. A and C touch mod code and the runtime; B, D and E touch render and frame-loop
 paths shared with everything.
 
 ### 6.3 No-mod cost
 
-Zero and bit-identical: without an override the swap points read one `Cell<bool>` and call the
-same stock material in the same order; no extra uniforms, varyings, vertices or passes. Proof per
-stage: `RRBTD6_RENDER_CHECK` pixel checks before / after equal, `frame_bench.rs` within noise, the
-`mod_free_*` digest tests unchanged (the sim is untouched apart from the new `Runtime` field). With
-an identity hook the output must equal stock too, which tests the assembly and the contract.
+Zero and bit-identical: markers are comments; without an override the swap points read one
+`Cell<bool>` and bind the same stock material in the same order; no extra uniforms, varyings,
+vertices, passes or threads (the watchdog thread starts only when an override is active). Proof
+per stage: `RRBTD6_RENDER_CHECK` pixel checks equal before / after, `frame_bench.rs` within noise,
+the `mod_free_*` digest tests unchanged.
+
+### 6.4 Risks
+
+- Drivers accepting what ES 1.00 forbids differently: covered by the static subset; residual
+  vendor differences fall back per target.
+- A true GPU hang still ends the process; Safe Mode only makes the next launch safe.
+- `post` costs an offscreen pass and, with MSAA, a resolve; measured in stage E.
+- Marker drift in regenerated shaders: caught by the tests, not at a player's runtime.
 
 ## 7. Worked example: status glow
 
-A Wasm mod with a `poison` status (stage D style) makes poisoned bloons glow, pulsing faster with
-more stacks. Folder `mods/status-glow/`.
+A Wasm mod with a `poison` status makes poisoned bloons glow, pulsing faster with more stacks.
+Folder `mods/status-glow/`.
 
 `mod.json` (excerpt):
 
 ```json
 {
-  "api_version": 3, "id": "status-glow", "name": "Status Glow", "version": "1",
+  "api_version": 2, "id": "status-glow", "name": "Status Glow", "version": "1",
   "statuses": [{ "id": "poison", "on": "bloon", "duration": 5.0, "max_stacks": 8,
                  "reapply": "add_refresh", "tick": 1.0, "tick_damage_per_stack": 1 }],
   "shaders": {
     "about": "Poisoned bloons glow and pulse with their stacks.",
     "targets": { "sprites": { "fragment": "shaders/glow.glsl" } },
-    "data": [{ "name": "glow", "size": [256] }],
+    "data": [{ "name": "glow", "size": [256, 1] }],
     "uniforms": ["Glow"]
   }
 }
@@ -552,22 +615,22 @@ more stacks. Folder `mods/status-glow/`.
 ```glsl
 // glow texel: r = stacks / 8, g = seconds left / 5, b = pulse phase offset, a = 255 when used.
 vec4 rtd6_fragment(vec4 stock) {
-    if (rtd6_kind != 1.0 || rtd6_slot < 0.0) return stock;
-    vec4 g = glow_at(rtd6_slot);
+    if (rtd6_kind != 1.0 || rtd6_slot < 0.0) return stock;   // bloons with a slot only
+    vec4 g = glow_slot(rtd6_slot);
     if (g.a == 0.0) return stock;
-    float speed = 2.0 + 10.0 * g.r;
-    float pulse = 0.5 + 0.5 * sin(rtd6_time.y * speed + g.b * 6.2832);
-    // A rim from the sprite's own alpha: brighter where neighbours are transparent.
-    float edge = 0.0;
-    for (int k = 0; k < 4; k++) {             // 4 iterations: within the loop rules (2.2)
+    float period = 60.0 - 45.0 * g.r;                         // ticks per pulse: faster with stacks
+    float pulse = 0.5 + 0.5 * sin(6.2832 * (rtd6_phase(period) + g.b));
+    float edge = 0.0;                                         // rim from the sprite's own alpha
+    for (int k = 0; k < 4; k++) {
         float a = float(k) * 1.5708;
         edge += 1.0 - texture2D(Texture, rtd6_uv + vec2(cos(a), sin(a)) * 0.004).a;
     }
     vec3 col = Glow.rgb * (0.4 + 0.6 * pulse) * (0.5 + 0.5 * g.g);
-    vec3 rgb = stock.rgb + col * (0.35 + edge * 0.25) * stock.a;
-    return vec4(rgb, stock.a);
+    return vec4(stock.rgb + col * (0.35 + edge * 0.25) * stock.a, stock.a);
 }
 ```
+
+The pulse runs on the simulation clock, so it stops while paused and speeds up on fast forward.
 
 `src/lib.rs` (excerpt):
 
@@ -584,7 +647,7 @@ pub extern "C" fn on_tick() {             // manifest tick_interval: 6 (10 times
     let mut hits = [0 as Ref; 256];
     let n = Query::bloons().status("poison").run(&mut hits).unwrap_or(0);
     let glow = unsafe { &mut *core::ptr::addr_of_mut!(GLOW) };
-    glow.bytes_mut().fill(0);
+    glow.bytes_mut().fill(0);             // whole buffer dirty: last update's slots are cleared too
     for (i, &r) in hits[..n].iter().enumerate() {
         let stacks = status::stacks(r, "poison").unwrap_or(0);
         let left = status::time_left(r, "poison").unwrap_or(0.0);
@@ -592,55 +655,61 @@ pub extern "C" fn on_tick() {             // manifest tick_interval: 6 (10 times
         glow.texel(i, [(stacks * 32).min(255) as u8, (left / 5.0 * 255.0) as u8, phase, 255]);
         Look::new().slot(i as u16).seconds(0.2).show(r);         // same hook: slot and texel agree
     }
-    glow.flush("glow");
+    glow.flush("glow");                   // shader_write + shader_dirty: uploaded next frame
 }
 ```
 
-Slots are re-dealt each update (the slot is the query index), so there is no free list to keep;
-`seconds(0.2)` lets a bloon that is no longer poisoned drop its slot by itself. Cost per update:
-one query, charged 10 fuel per bloon *examined* (every live bloon, not only the matches: about
-25,000 fuel at 2,500 bloons, mod-api-v2.md "Query cost"), 256 `show` calls, two status reads per
-match, and 1,024 fuel for the copy; far under the 1,000,000 per call. Rhai version: the same loop
-with `shader_texel` and `show(r, #{slot: i, seconds: 0.2})`; an estimate of 3,000-5,000
-operations at 256 matches (to be measured in stage C), under the 30,000 per callback; fine every
-6 ticks.
+Slots are re-dealt each update (the query index), so there is no free list; `seconds(0.2)` lets a
+bloon that is no longer poisoned lose its slot by itself. Cost per update: one query at 10 fuel per
+bloon *examined* (every live bloon: about 25,000 fuel at 2,500 bloons, mod-api-v2.md "Query
+cost"), 256 `show` calls, two status reads per match, 1,024 fuel for the copy; far under the
+1,000,000 per call. Rhai: the same loop with `shader_texel`, `show(r, #{slot: i, seconds: 0.2})`
+and one `shader_dirty("glow")`; an estimated 3,000-5,000 operations at 256 matches (measured in
+stage C), under the 30,000 per callback.
 
-A heat-haze variant uses `post` with a 32 x 32 `heat` texture (`filter: linear`) the script fills
-from fire towers' positions each round, and offsets `rtd6_uv` by
-`heat_uv(rtd6_uv).r * sin(rtd6_time.y * 8.0 + rtd6_uv.y * 60.0) * 0.004`.
+A heat-haze variant uses `post` (world only; the HUD stays sharp) with a 32 x 32 `heat` texture
+(`filter: linear`) the script fills from fire towers' positions each round and marks once:
+`rtd6_uv + heat_uv(rtd6_uv).r * sin(6.2832 * rtd6_phase(40.0) + rtd6_uv.y * 60.0) * 0.004`.
 
-### Docs pages (what `mods/README.md` "Shaders (`api_version: 3`)" says)
+### Docs pages
 
-1. What a shader mod can do, the five targets with one picture each, and that the player must
-   allow it; presentation only, never in the checksum, can look different on other players.
-2. Manifest `shaders` (3.1) and the file rules (2.2), with every refusal message.
-3. The hook and the contract table (1.3), the engine uniforms, `RTD6_API`.
-4. Data textures: sizes, the helpers, slots, update timing (sim hooks only, last write per frame,
-   zeroed on load), the copy cost, the per-step limit; Rust `shader::Data` and Rhai `shader_texel`.
-5. Limits table and what happens when a GPU refuses a hook; the hotkey, the toggle, safe mode.
+Website page "Shaders" (API 2; Rhai / Wasm blocks for script parts) and `mods/README.md`
+"Shaders (`api_version: 2`)":
+1. What a shader mod can do: the targets with one picture each, world only and never the UI, the
+   player must allow it, presentation only, can look different on other players.
+2. Manifest `shaders` and the file rules, with every refusal message.
+3. Hooks, the contract table, the engine uniforms and the tick clock, `RTD6_API`.
+4. Data textures: 2D sizes, the helpers, slots, write / mark / upload timing, zeroed on load, the
+   cost; Rust `shader::Data`, Rhai `shader_texel` / `shader_dirty`.
+5. Errors (where they show, what they say), the stall dialog and Safe Mode, the permission
+   switches.
 6. The worked example in full (`tools/mod_examples/status-glow`).
 
-## 8. Open questions for the owner (defaults apply if unanswered)
+## 8. Decisions (owner, 2026-12-09)
 
-1. **api_version 3, or fold shaders into 2?** Default: 3, so old clients refuse shader mods with
-   the existing message and the shader surface can evolve separately. If api 2 has not been
-   released when this lands, 2 is also acceptable.
-2. **Budget:** 16 KiB per mod (4096 texels), no shared pool, instead of 1-2 KiB? Default: yes,
-   so one texel per bloon covers the 4096 looks a game can show.
-3. **A per-frame presentation script** (a second, unhashed Wasm instance with read-only access,
-   running each rendered frame) for effects that need more than 60 Hz updates? Default: no for
-   now; `rtd6_time` in the shader covers animation, and it doubles the scripting surface.
-4. **Driver safety:** keep the in-house static checker, or add a real ES 1.00 validator (for
-   example vendoring glslang's front end, a large C++ dependency, or writing a parser)? Default:
-   the checker plus opt-in, trusted-list wording and safe mode; revisit if mods with shaders are
-   published in the online catalogue.
-5. **Targets and conflicts:** start with `sprites`, `particles`, `map`, `post`, then `models`;
-   keep all UI, text, outlines and translated effect shaders out; when two mods override one
-   target, load order wins with a message (no chaining)? Default: yes to all.
-6. **Hooks instead of whole programs:** the request was to swap the game's vertex and fragment
-   shaders; the spec gives hook functions inside engine-owned programs (fragment hooks on every
-   target, vertex hooks on `sprites` and `particles` only), not full replacement pairs (1.2).
-   Default: hooks. Full pairs could be added later for `post` alone, where the contract is tiny.
+1. **API version:** fold into `api_version: 2`, no api 3. Additive: api 2 mods may declare
+   `shaders`; the new imports are "Needs api_version 2"; the host accepts 1 and 2 as today; the
+   docs API selector stays 1 / 2 (3.6).
+2. **Textures are 2D only.** No 3D textures or slice atlases; 1D is N x 1. Budget 16 KiB (4096
+   RGBA8 texels) per mod; each side at most 1024 (3.2).
+3. **Errors:** a validation, compile or link failure falls back to the stock shader for that
+   target and shows a message in the log, the mod's Mods entry and a toast; never a crash; the
+   three miniquad asserts become errors (2.3).
+4. **Hangs:** 15 consecutive stalled frames open a dialog naming the mod and offering Restart in
+   Safe Mode (persisted setting, relaunch flag, re-enable from the Mods screen); a watchdog thread
+   covers a true hang. Hotkey and pause-menu button dropped (2.4, 5).
+5. **Shader clock in simulation ticks** with the sub-tick fraction; one-way (1.4).
+6. **Hooks at named markers**, never at fixed lines or code strings; hand-written and generated
+   programs carry the same markers; a missing marker makes the target non-swappable with an
+   error, tested at build time (1.3).
+7. **Dirty marking:** `shader_write` stages, `shader_dirty` marks texel ranges; only marked ranges
+   upload, once per frame (3.5). Same in Rhai.
+8. **UI is never swappable; `post` applies to the 3D world only**, before the overlay and UI (1.1,
+   1.4).
+
+Earlier defaults kept: 16 KiB per mod with no shared pool; no per-frame presentation script; the
+in-house static checker rather than a full validator; the target set; load order on conflicts;
+hooks rather than whole programs.
 
 ## As built
 
