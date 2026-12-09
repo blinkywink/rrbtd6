@@ -393,6 +393,9 @@ pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), Str
     let at = |e: String| format!("{rel}:{e}");
     if src.contains('\0') { return Err(format!("{rel}: contains a NUL byte")); }
     if let Some(n) = src.lines().position(|l| l.contains(MARK)) { return Err(format!("{rel}:{}: `{MARK}` markers can't appear in a mod's file", n + 1)); }
+    // (macroquad grabs the whole screen for every draw whose fragment source contains this text,
+    // comments included: quad_gl.rs make_pipeline.)
+    if let Some(n) = src.lines().position(|l| l.contains("_ScreenTexture")) { return Err(format!("{rel}:{}: `_ScreenTexture` is not allowed, even in a comment", n + 1)); }
     let code = strip_comments(src).map_err(at)?;
     if let Some(n) = code.lines().position(|l| l.contains('\\')) { return Err(format!("{rel}:{}: line continuations (\\) are not allowed", n + 1)); }
     let t = expand(items(&code).map_err(at)?).map_err(at)?;
@@ -752,7 +755,9 @@ mod check_tests {
         refused("#line 4\nreturn stock;", "#line");
         refused("#include \"x\"\nreturn stock;", "#include");
         refused("return vec4(gl_Position.x);", "gl_Position");
-        refused("float _ScreenTexture = 1.0; return stock;", "names starting with _");
+        refused("float _x = 1.0; return stock;", "names starting with _");
+        refused("// reads _ScreenTexture\nreturn stock;", "`_ScreenTexture` is not allowed, even in a comment");
+        refused("float a_ScreenTexture = 1.0; return stock;", "`_ScreenTexture` is not allowed");
         refused("float x = 0.0; while (x < 1.0) { x += 0.5; } return stock;", "while loops");
         refused("float x = 0.0; do { x += 0.5; } while (x < 1.0); return stock;", "do loops");
         refused("return texture2DLod(Texture, rtd6_uv, 0.0);", "texture2DLod");

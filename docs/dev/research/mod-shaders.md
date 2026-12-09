@@ -731,7 +731,8 @@ Built end to end for one target; everything else in A-F is still open.
   wrong-stage, malformed lines), the 2.2 checker (comment stripping, directive allow-list, token
   scan, object- and function-like macro expansion with argument substitution, Appendix A loop
   headers with const ints, nest product, lookups x loop iterations, hook-function presence,
-  `rtd6_` names: declared / not in this build / unknown), manifest types + `validate` +
+  `rtd6_` names: declared / not in this build / unknown; the raw text `_ScreenTexture` anywhere,
+  comments included, since macroquad's screen grab is a substring test), manifest types + `validate` +
   `check_files`, `sprite_program` (prelude, `#line 0` so driver lines are the mod file's: macOS
   confirmed GLSL ES 1.00's "next line is n+1"), the registry (thread-local, keyed by the
   `Arc` in `Game::mod_shaders`, built on the first world pass of a new match), `begin_world` /
@@ -745,8 +746,10 @@ Built end to end for one target; everything else in A-F is still open.
 - **Manifest:** `shaders { about, targets }` (api 2). `data` / `uniforms` are refused ("needs a later
   version"); `models` is an unknown target. `particles` / `map` / `post` load and fall back with
   "... has no `decl` marker". Files: `assets/<folder>/<file>.glsl`, caps 16 / 8 / 64 KiB, UTF-8 no
-  NUL, folder named after the id; counted by `mod_bytes` (test). `game_json` no longer drops a
-  shader-only mod; `room_json` requires the hook files in the room's assets. `GameData` /
+  NUL, folder named after the id; counted by `mod_bytes` (test). A shader-only mod does not go
+  through `game_json` (the game data stays untouched): `modding::shader_decls` fills
+  `GameData::mod_shaders` in `game_data` (main.rs); a content mod's `compile` carries them, and
+  `room_json` (co-op) requires the hook files in the room's assets. `GameData` /
   `Game::mod_shaders` carry `Decl { owner, name, targets }`: not in `coop_digest`.
 - **Errors:** miniquad `gl.rs` asserts (create shader / program, empty log) are `ShaderError`s, and
   failed shaders / programs are deleted. Messages go to stderr and to the mod's Mods-screen page

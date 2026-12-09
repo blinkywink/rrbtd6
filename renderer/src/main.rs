@@ -459,6 +459,9 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
         .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
         .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
     mod_runtime::load_modules(&modding::directory(root), &mut d.mod_scripts);
+    // (Mod shaders, presentation only: a shader-only mod doesn't go through game_json, so the
+    // game data stays exactly as it was. A compiled content mod already carries them.)
+    if local_mods && d.mod_shaders.is_empty() { d.mod_shaders = modding::shader_decls(root); }
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);

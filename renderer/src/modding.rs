@@ -311,13 +311,25 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let ids=enabled(root);if ids.is_empty(){return Ok(None);}
     let catalog=Catalog::scan(&directory(root));
     if ids.iter().any(|id|!catalog.entries.iter().any(|e|e.manifest.as_ref().is_ok_and(|m|m.id==*id))){return Err("An enabled mod is missing or invalid".into());}
+    let mods=load_order(root,&catalog,&ids);
+    if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
+    content::compile(json,&mods).map(Some)
+}
+/// The enabled mods in the order they apply.
+fn load_order<'a>(root:&Path,catalog:&'a Catalog,ids:&HashSet<String>)->Vec<&'a Manifest>{
     let mut mods:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
     // (The Mod Manager's list order: mods at the top are applied first, as 58.0's says; the rest by id.)
     let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
     mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
-    if mods.iter().all(|m|m.content.is_empty()&&m.shaders.is_none()){return Ok(None);}
-    content::compile(json,&mods).map(Some)
+    mods
+}
+/// The enabled local mods' shader hooks, in load order (`mod_shaders`). Read beside the game data,
+/// not through `game_json`, so a shader-only mod leaves the game data exactly as it was.
+pub fn shader_decls(root:&Path)->Vec<crate::mod_shaders::Decl>{
+    let ids=enabled(root);if ids.is_empty(){return Vec::new();}
+    let catalog=Catalog::scan(&directory(root));
+    load_order(root,&catalog,&ids).into_iter().filter_map(|m|m.shaders.as_ref().map(|s|crate::mod_shaders::Decl{owner:m.id.clone(),name:m.name.clone(),targets:s.targets.clone()})).collect()
 }
 
 pub fn custom_mode_buttons(root:&Path,node:&mut crate::uitree::Node)->Vec<String>{
