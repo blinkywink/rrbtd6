@@ -252,6 +252,20 @@ Result: 20 of 29 MATCH (mermonkey 000_mk, 022_mk, 200_mk58, 202_mk, 220_mk, 005_
    nothing that matters (mermonkey_004 still: totem 2 vs 5 throws, clone #1 at 598, game 3599). Not the range. The game's
    totem barely throws all game: look at what stops it (targeting filter / camo / 'canTarget' on water, or the spawn
    placement), not its range.
+   SOLVED 2026-12-09 (P-ATTACKCANTMOAB): not range. The totem's AttackModel_AttackTrance_ has FilterWithTags [Bad, Zomg, Bfb]
+   inclusive. In 58.0 / 58.1 FilterWithTags.CantTargetMoab (@0x180f4bf30) is `inclusive ? any "Moabs"/"Purple"/MOAB-type tag :
+   none`, so Attack.cantTargetMoab is set. Targetting.QuickTargetCheck (58.2 @0x18131b7a0, first in Attack.GetVisibleTargets
+   @0x1810d0ea0) then returns no target while PathManager.onlyHasMoabs (Path.Process @0x1812af4b0: every bloon on the path has
+   BloonModel.isMoab), so the totem never throws at the lone round 40 MOAB. With that rule mermonkey_004, _004_mk, _004_mks7,
+   combo4_beast_mermonkey(_mk) and combo5_water(_mk) all MATCH, nothing newly differs except psi_l20_r80 (57.4: Psi's inclusive
+   [Golden, Bad, Boss, Frontier] fires at a lone Bfb). 58.2 changed FilterWithTags.CantTargetMoab (VERIFIED-DISASM @0x180f326b0)
+   to `inclusive ? named : !named && !typed` (named = "Moabs"/"Purple", typed = BloonType.IsMoab), i.e. back to Psi's 57.4
+   behaviour: in 58.2 the totem targets a lone MOAB again. Ported for 58.2: data `cant_moab` per attack (build_game_data.py,
+   tools/rec/patch_attack_cant_moab.py for built data), `attack_no_moab`, no +40 segment reach with it, and QuickTargetCheck
+   onlyHasMoabs; RRBTD6_NO_ATTACKCANTMOAB. Neutral on 28 sets (mermonkey ice dartling bucc psi hero_levels mk_* lives maptowers
+   combo paragon hero_maps* coop). The 58.0 totem recordings stay DIFF until re-recorded on 58.2. Re-record mermonkey_004 and
+   mermonkey_004_mk with the same seed to confirm the totem throws at the MOAB at rt 598 as the clone does. mermonkey_014/104 and
+   peninsula_204 are not in the pending sets here: re-check them once they are.
 2. **mermonkey_320** (Mermonkey 3-2-0, a 58.0 recording, one tower): bloon@2555 (the clone has 7 bloons in a row at 1381-1401
    where the game has 4 of them about 1 unit behind: a one-frame shift of a bunch, spacing 6.675 in the clone), cash 264 vs 260
    at 2649, then weapon 0 throw #25 game 3435 / clone 3473. The first throws equal until #24. Probably the same water-range /
@@ -386,6 +400,17 @@ new needs the real game:
       recording: this 58.0 diff is the reason to revive it, test it first on combo5_status_mk).
    Ice x5x non-MK roots and the map Ice recordings MATCH, so (a) and (b) need the MK variants' extra (pierce / freeze knowledge
    on the ring projectile) read first.
+   d. 2026-12-09, pending/ice ice_050 (S1517), ice_052 (S879), ice_250 (S944): the same shape as (a). The clone's Absolute Zero
+      pulse (MultiEmission secondary, ProjectileModel_GlobalProjectile: radius 9999999, pierce 999, filters FilterOveridingMutatedTarget /
+      FilterBloonIfDamageType / FilterFrozenBloons; MultiEmission.Emit 58.2 @0x180f378f0 = BaseEmit primary, then BaseEmit secondary
+      with flag 1) hits the MOAB, and the game's does not. ice_250 rt 943: a lone Permafrosted MOAB 66 from the tower, pulse 556 stays
+      999. The game's pulses did hit it 8-40 away (rt 82 / 728 / 836, while it also had Ice:Regular:Arctic). The ice set was 26/26
+      until 12-03 16:20 (57.4 recordings) and 23/26 since the 58.0 re-records (auto-regress f031ce0d), so this is a 58.0 change.
+      RULED OUT (scratch fits over P/B/BM records): a fixed pulse radius (ice_050 / ice_250 bounds contradict), "only Arctic-mutated
+      bloons". Late pulses in ice_050 / ice_250 use 0 pierce with 30-50 bloons present (13-23 of them frozen), so whether a pulse
+      collides at all varies. Read next: the 58.2 projectile collision for a speed-0 / huge-radius projectile (CollisionChecker.Process,
+      the BaseEmit flag-1 path, and FilterFrozenBloons = BloonModel.bloonProperties & 0x10 @0x180f2fa00, which reads the model flag, not
+      the freeze effect the clone's `frozen()` uses).
 7. **sub_paragon_mk (mk_up, S1809 cash game 9569250 / clone 9569227, +23):** same rt and cash as sub_paragon_r40 (item 8 of
    the first list), so one lead for two recordings. Position first differs at 1764: the game has a `proj` at (-149.69, 73.9)
    (on the Black / Zebra pair, which sit at (-145, 73.9)) where the clone has one at (-21.03, 3.9) = at the tower (spawned 1780
@@ -587,3 +612,31 @@ normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CA
   rt 1-7; mermonkey 004 / 320; bucc / ninja / ice paragons; mk_maps workshop / balance / coveredgarden / cargo /
   spillway / darkdungeons / midnightmansion; peninsula mermonkey (48, 56) proj; sanctuary platforms; polyphemus
   eye/water; glacialtrail freeze.
+
+## Rosalia cluster (2026-12-08): four rules (P-UNTILLEAKCALC, P-ROSASPAWN refuted, P-BOOSTENDSTAY, P-ROSARANGE)
+- **untilLeak lost since 2026-12-01.** export_map.py's map.json carries no dumped `until_leak`, so a path with an
+  exit router counted only its own length in leak_dist / seg_until_leak (First across chained paths: Ravine,
+  Sanctuary, Balance, AncientPortal, Workshop, ...). Path.get_MaxDistUntilLeak (@0x180f70b10): totalPathLength +
+  the router's Splitter.get_MaxDistUntilLeak (@0x180f62fe0: max of its paths', recursive), else leakDist. Now
+  computed in Game::path_until_leaks (last pointInfo distance + max of exits); equals every recorder dump that
+  resolves by name (Ravine Path1 317.1406 = 54.52 + 262.62, Sanctuary PathEntranceL 391.48 = 232.39 + 159.09).
+  RRBTD6_NO_UNTILLEAKCALC. map_ravine_rosalia rt 670: First is Black 1225 just routed onto Path2-split2.
+- **P-ROSASPAWN refuted, now off** (RRBTD6_ROSASPAWN turns it on): the "turn toward the new Black the frame it
+  appears" was the 58.0 home destination (no target): ravine rt 630 toward (-48, 60); lives/rosalia_l10_mk rt 682
+  toward (-112.8, -30.9), rotation unchanged both times.
+- **58.x Flight Boost end: no jump home.** FlightBoostAbility.Deactivate (58.0 @0x1811609a0) / Process
+  (@0x181160cb0) no longer TogglePursuit(false); she keeps pursuing unboosted (the mutator goes before her move
+  that frame: rt 1600 speed 42.39 = cap 80 x 0.53). The 58.2 RosaliaMovement.Process (@0x1810b68e0) jumps her
+  home only when AirUnit.IsGrounded (@0x18100d1f0, groundedAreaId != -1) on a blocking area (not modelled; not
+  seen). RRBTD6_NO_BOOSTENDSTAY.
+- **Pursuit range.** GetBloonTarget (58.2 @0x1810b3ff0) uses 99999 only while RosaliaMovementModel.isGlobal
+  (+0xc0), set by the boost's AirUnitMutator.Mutate (@0x1815cb250); the models have it false, so unboosted it is
+  towerModel.range (50) from the tower's Position; the leader counts only with its frame-start segment in range
+  (+2). lives/rosalia_l10_mk rt 1629: she drops Black 3308 (segment 39, 55.7 from her placement) for 3468.
+  RRBTD6_NO_ROSARANGE. (A towerModel.range changed by range buffs is not applied: the clone reads tier.range.)
+- rosalia_l10_mk, hero_levels rosalia_l12_r60 and map_ravine_rosalia_l10_r40 now MATCH.
+- Left (3): rosalia/rosalia_l10_r40 (only 5 position frames: a game projectile at (-50.8, 29.997) at rt 753 the
+  clone lacks; bloons / state equal); hero_levels/rosalia_l18_r80 (projectile 0.003 off at rt 1456, cash 0.6 at
+  1915, MOAB popped one frame apart); hero_maps4/map_bloonariusprime_rosalia_l10_r40 (clone throws at rt 1253,
+  game at 1306: two clone projectiles at (-107.4, -80.8) / (-111.0, -80.4)). Also: 2 map_logic unit tests fail
+  (area_active_and_price_buffs, selling_takes_the_cash...), not touched by this change.

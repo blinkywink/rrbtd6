@@ -18,7 +18,12 @@ PY = sys.executable
 OUT = "local_extracted/ui/upgrades"
 with open("local_extracted/all_container_paths.json", encoding="utf-8") as stream:
     paths = json.load(stream)
+fold = lambda name: unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
 have = set(os.listdir(OUT))
+# (Also its ASCII-folded copy, the name the renderer reads: "PouākaiUpgradeIcon.png" is had when
+# PouakaiUpgradeIcon.png is, and isn't exported again, which failed when the container index named
+# another build's bundle for it: KeyError in export_textures.py.)
+have |= {fold(f) for f in have}
 want = []
 for k in paths:
     if not (k.startswith("Assets/ResizedImages/UI/UpgradeIcons/") and k.lower().endswith(".png")):
@@ -26,7 +31,7 @@ for k in paths:
     if any(s in k for s in ("/Powers/", "/Gadgeteer/", "/Sheriff/")):
         continue
     base = os.path.basename(k)
-    if base[:3].isdigit() or base in have:
+    if base[:3].isdigit() or base in have or fold(base) in have:
         continue
     want.append(k)
 print(len(want), "icons to export", flush=True)
@@ -57,7 +62,7 @@ if jobs:
         if os.path.exists(manifest):
             os.unlink(manifest)
 for f in os.listdir(OUT):
-    folded = unicodedata.normalize("NFKD", f).encode("ascii", "ignore").decode()
+    folded = fold(f)
     if folded != f and not os.path.exists(os.path.join(OUT, folded)):
         with open(os.path.join(OUT, f), "rb") as a, open(os.path.join(OUT, folded), "wb") as b:
             b.write(a.read())

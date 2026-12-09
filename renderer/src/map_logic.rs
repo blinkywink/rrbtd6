@@ -1441,6 +1441,8 @@ mod tests {
             def: logic.into(),
             ..Default::default()
         };
+        // (Only these areas: the test game's game.json embeds its map's own since game_data 16.)
+        g.areas.retain(|a| a.id == 0);
         g.areas.extend(areas);
         g
     }

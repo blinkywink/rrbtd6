@@ -136,10 +136,9 @@ projectile positions differ (from rt 358, see Open). What `Game` does (`BossGame
   (int)(i x spawnOverTime x -60) + 1; at a due time, on the boss's path at a synced NextDouble x (max -
   min) x (MaxDistUntilSpawn + MaxDistUntilLeak) + min x the same (Tutorial: -183.6 + 1077.22),
   redrawn while past MaxDistUntilLeak x max; the spawn copies the boss's spawnRound (-1).
-- A spawn flies from the boss + its curve's offset (BleedRight (-5, -15), BleedLeft (0, 16), BleedRear
-  (24, 0.2) clone frame, boss heading +x: INFERRED P-BOSSCURVE, the AnimationCurves aren't exported) to
-  its track spot, Lerp over animationLength (90 frames), off-track and invulnerable; on the track at
-  frame 90, moving from 91. animIndex cycles the action's animCurveIds.
+- A spawn flies from the boss + its curve's offset at 0 (game/anim_curves.json, below) to its track
+  spot, Lerp over animationLength (90 frames), off-track and invulnerable; on the track at frame 90,
+  moving from 91. animIndex cycles the action's animCurveIds.
 - Rounds: a boss (spawnRound -1) doesn't hold a round open; with a boss out the next round is sent
   once the round's own bloons are gone (AutoStartNextRound -> CanSendNextRound: no round active), but
   without the round-end work (no list flush, XP: the game's current round stays 39 all run).
@@ -172,12 +171,15 @@ Decompiles for every boss behaviour type are in `research/dumps/decomp/<Type>/` 
 | `HealthPercentTrigger.GetModifiedDamage` with preventFallthrough (Vortex, Dreadbloon, Phayze, Blastapopoulos): a hit crossing the next skull is cut to Math.Max(1, health - (int)(max x p)); repeating: k from 1/p - 1 down | VERIFIED-DISASM 58.2 @0x1813522e0 (same code as the 58.1 decompile @0x1813582a0; constants 1.0 / -1.0) | `RRBTD6_NO_BOSSFALLTHROUGH` |
 | MOAB-class spawns take moabAnimCurveIds with their own index | SpawnBloon @0x1813369a0 | `RRBTD6_NO_BOSSMOABCURVE` |
 | Round limit: a round ending with the boss out at or past GetBossMustBeDefeatedByRound (next tier's spawn round - 1; last tier: spawn + 19) loses the game | OnRoundEnd @0x18128f890, @0x18128ef40 | `RRBTD6_NO_BOSSROUNDLIMIT` |
-| Spawn flights without animateToTrackPosition (spawnTrackMax <= 0: Bloonarius's spew): after the curve, travelToPath steps speedFrames toward the track point each frame; within 3 x speedFrames the mutator goes (stays put that frame), on the track from the next. Spew's curve end, measured: 54.80633 ahead along the boss's heading (P-BOSSCURVE) | MoveWithAnimator.Process 58.2 @0x181359cc0; super_300 Ceramic 49367 rt 3277-3291 | `RRBTD6_NO_BOSSWALK` |
+| Spawn curves (`game/anim_curves.json`, `tools/assets/export_anim_curves.py`: the AnimCurves ScriptableObject in game_data_assets_all, AnimCurve.GetAnimCurveData by id). Offset = Vector3(curvePosX, -curvePosZ, curvePosY), x/y Vector2.Rotate-d by the boss's TransformBehavior.rotation + 180 (game frame); curvePosY is the height. With animateToTrackPosition (spawnTrackMax > 0, the bleeds) the offset at 0 is added to startPos once (Initialise), then the Lerp; without (the spew) the position is startPos + the offset at t = animTimer / animLengthFrames each frame | MoveWithAnimator.Initialise / Process 58.2 @0x1813599b0 / @0x181359cc0; SpawnBloon 58.2 @0x181330ad0 (startRotation: bloon +0xa0 -> +0x60 -> +0x10) | `RRBTD6_NO_BOSSCURVES` |
+| AnimationCurve.Evaluate exactly as Unity: clamp outside the keys; per segment the cached cubic, dx = max(0.0001, dt), inv = 1/dx, c0 = (d2 + d1 - dy - dy) x inv² x inv, c1 = (3dy - 2d1 - d2) x inv², Horner from the left key, in f32 in that order (`boss_logic::AnimCurve::evaluate`). Reproduces the spew Ceramic's 90 positions and 48 bleeds' heights (4320 frames) bit for bit; the textbook Hermite and 1/(dx²) forms are an ulp off on some frames | UnityPlayer.dll 58.2: the Evaluate_Injected icall @0x18006d360 -> @0x18057dac0, CalculateCacheData @0x18057e2c0 (VERIFIED-DISASM; found through the icall name table @0x181d2e470 and its parallel function table @0x181d26840) | |
+| Spawn flights without animateToTrackPosition (spawnTrackMax <= 0: Bloonarius's spew): after the curve, travelToPath steps speedFrames toward the track point each frame; within 3 x speedFrames the mutator goes (stays put that frame), on the track from the next | MoveWithAnimator.Process 58.2 @0x181359cc0; super_300 Ceramic 49367 (made rt 3205, curve to 3295) | `RRBTD6_NO_BOSSWALK` |
 | A flight's last frame keeps t x diff + startPos at t = 1 (not the track point) | MoveWithAnimator.Process; super_300 rt 391 (11.900002) | `RRBTD6_NO_BOSSLERPEND` |
 | HUD: BossUI prefab, health bar InnerBar fill, BossHpTxt, tier stars (`renderer/src/boss_hud.rs`) | prefab | |
 
-Recordings: **dart_204 matches completely**. super_300: bloon, list and state frames all match; 123 position
-frames differ, all from rt 3188: the spew Ceramics' in-flight positions (the AnimationCurve shape, item 1).
+Recordings: **both match completely** (boss_bloonarius_dart_204 and boss_bloonarius_super_300, all 3600 frames).
+They need `local_extracted/game/anim_curves.json` (setup step bloon_models 10 exports it); without it the
+spawns fly straight from the boss (super_300 then differs from rt 3188).
 
 Game version: the target moved to **58.2** (Steam buildid 27219645, installed 2026-12-08 17:55; owner's
 decision). Decompile files in `research/dumps/decomp/<Type>/`: the 0x1812.../0x1813... names dated before
@@ -188,17 +190,17 @@ The GetModifiedDamage rule is read from the 58.2 disassembly.
 
 ## What's left (exactly)
 
-1. **Boss animation curves**: MoveWithAnimator evaluates the spawn's AnimationCurves (curveData: x, y, z,
-   rotation) for in-flight positions; the clone lerps (start offsets and Spew's end measured, P-BOSSCURVE). Needs
-   the curve keyframes exported from the boss assets; until then super_300's spew flight positions differ
-   (positions only: flying spawns are invulnerable).
+1. (done: boss animation curves, exported and evaluated as Unity does. Not kept: curvePosY (the height) and
+   curveScale, display only; the renderer draws flying spawns at their bloon height.)
 2. **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
    IsInvulnerable, RemoveAllMutators, the "Die" animation, destroyed at endDeathAnimTime = now + (int)(len x 60) + 1
    (Blastapopoulos 5 s, others 3 s); then `BossBloonManager.BloonDestroyed` (@0x18128e860: currentBoss null,
    UnblockRoundEnding, victory when it was the last tier). Not ported: cash / pop counting at the boss's 0 health
    needs a recording of a boss dying (x_boss_* with the T5 towers should kill tier 1).
-3. (done: leak and the round limit.) Left: OnRoundEnd's other case, a round at Simulation.GetEndRound with the
-   boss out (GetEndRound isn't decompiled).
+3. (done: leak, the round limit, and the end round with the boss out: BossBloonManager.OnRoundEnd 58.2 @0x18128a6b0
+   loses at Simulation.GetEndRound (@0x180bf2490) too; Simulation.RoundEnd (@0x180bf7d60) then skips XP / bonus /
+   income; recording x_boss_bloonarius_tier2 matches. Simulation.Simulate runs on after a loss and Weapon.Process
+   stops at health <= 0 (any mode): replays keep stepping, `simulate_after_loss`.)
 4. (done: TimeTrigger doesn't fire while the boss IsInvulnerable.)
 5. (done: GetModifiedDamage, read from the 58.2 disassembly.)
 6. (done: healthPercentOfSelf / healthOverride are 0 in every 58.1 boss, so a no-op; MOAB-class curves ported.)
@@ -230,6 +232,13 @@ Long-fight scenarios (this branch): `x_boss_<family>_long` for Vortex, Dreadbloo
 Scenarios added for the recording queue: `x_boss_bloonarius_leak` (no towers, 9000 frames: leak = defeat),
 `x_boss_bloonarius_tier2` (round 60, T5 towers: tier 2 and a death). The 12 `x_boss_*` ones (main checkout,
 untracked) cover each family and elite.
+58.2 batch (2026-12-09, pending/boss_582 on the Mac): `x_boss_bloonarius_tier2` and `x_boss_bloonarius_leak` MATCH.
+The 12 family / elite ones start at round 38 and run 3600 frames of round 38 only: no boss ever spawns (the boss
+round is 40, index 39). They need `"round": 40` (as boss_bloonarius_dart_204) and re-recording. They share one
+non-boss difference from rt 295 (blastapopoulos rt 940): the SuperMonkey-500 (True Sun God) 9-shot radius-6 ring
+at (-109.0, -54.6) is 2.40 degrees off (game base -58.125, clone -60.529); synced draws match there. Open.
+The game can give a boss game's first emitted bloon the boss's own Bloon.Id (leak: Bloonarius1 and a MOAB both
+393); the replay's path-list check takes same-id B lines in turn.
 
 ## Recording a boss (2026-11-28, WORKS)
 

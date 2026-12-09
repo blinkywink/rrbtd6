@@ -21,10 +21,10 @@ pub struct BossGame {
     pub spawn_times: Vec<(i64, usize)>,
     /// SpawnBloonsAction.animIndex per action model.
     pub anim_index: HashMap<usize, usize>,
-    /// Spawned bloons flying to their track spot: (id, start, end, round clock made, frames).
-    /// (bloon, start, track point, start frame, animation frames, curve end and speedFrames when it
-    /// walks to the track after the curve).
-    pub flights: Vec<(u64, [f32; 2], [f32; 2], i64, i64, Option<([f32; 2], f32)>)>,
+    /// Spawned bloons flying to their track spot (MoveWithAnimator).
+    pub flights: Vec<Flight>,
+    /// game/anim_curves.json by id (AnimCurve.GetAnimCurveData).
+    pub curves: std::sync::Arc<HashMap<String, std::sync::Arc<crate::boss_logic::AnimCurveData>>>,
     /// TimeTrigger per TimeTriggerModel: (behaviour index, lastActivatedAt, timeTriggerPauseCount,
     /// simElapsedLast).
     pub timers: Vec<(usize, i64, i32, i64)>,
@@ -34,6 +34,27 @@ pub struct BossGame {
     pub invulnerable: bool,
     /// A round's end with the boss out (`boss_round_ending`).
     pub round_ending: bool,
+}
+
+/// A spawn's MoveWithAnimator: the bloon, startPos (clone frame), its track point, the round clock
+/// it was made at, animLengthFrames, and without animateToTrackPosition its curve, startRotation +
+/// 180 and speedFrames (it follows the curve, then walks to the track).
+#[derive(Clone)]
+pub struct Flight {
+    pub id: u64,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub t0: i64,
+    pub frames: i64,
+    pub walk: Option<(std::sync::Arc<crate::boss_logic::AnimCurveData>, f32, f32)>,
+}
+
+/// MoveWithAnimator's curve offset at `t` (Initialise 58.2 @0x1813599b0 / Process @0x181359cc0):
+/// Vector3(curvePosX, -curvePosZ, curvePosY), its x and y Vector2.Rotate-d by startRotation + 180
+/// (game frame), in the clone's frame (y flipped). The height (curvePosY) isn't kept.
+fn curve_offset(c: &crate::boss_logic::AnimCurveData, t: f32, rot: f32) -> [f32; 2] {
+    let (x, y) = offset_turned(c.x.evaluate(t), -c.z.evaluate(t), rot);
+    [x, -y]
 }
 
 impl Game {
@@ -276,7 +297,7 @@ impl Game {
         if bg.current.is_some_and(|(id, at)| id == b.id && (bg.invulnerable || self.round_clock - at <= 181)) {
             return true;
         }
-        bg.flights.iter().any(|f| f.0 == b.id)
+        bg.flights.iter().any(|f| f.id == b.id)
     }
 
     /// A round ends with the boss out (its own bloons gone, AutoStartNextRound): the round's end
@@ -320,7 +341,8 @@ impl Game {
             self.boss_timers(j);
         }
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
-            let (bpos, bdist, bpath) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path);
+            let (bpos, bdist, bpath, brot) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path, self.bloons[j].rot);
+            let bg_curves = bg.curves.clone();
             let tier = bg.tier.clone();
             let mut k = 0;
             loop {
@@ -361,16 +383,22 @@ impl Game {
                 let ix = bg.anim_index.entry(if moab { ai | 1 << 30 } else { ai }).or_insert(0);
                 let curve = *ix % curves;
                 *ix = (*ix + 1) % curves;
-                // (The curves' start offsets from the boss, measured on Tutorial with the boss heading
-                // +x (clone frame): BleedRight (-5, -15), BleedLeft (0, 16), BleedRear (24, 0.2).
-                // INFERRED P-BOSSCURVE: the AnimationCurve assets aren't exported yet.)
-                let off = match (a[list][curve].as_str().unwrap_or("").trim_end_matches("Moab"), curve) {
-                    (c, _) if c.ends_with("Right") => [-5.0, -15.0],
-                    (c, _) if c.ends_with("Left") => [0.0, 16.0],
-                    (c, _) if c.ends_with("Rear") => [24.0, 0.2],
-                    _ => [0.0, 0.0],
+                // MoveWithAnimator.Initialise (58.2 @0x1813599b0): startPos is the boss's position;
+                // with animateToTrackPosition (spawnTrackMax > 0, SpawnBloon) the curve's offset at 0
+                // is added to it, startRotation being the boss's (TransformBehavior.rotation, SpawnBloon
+                // 58.2 @0x181330ad0). (Matches the start offsets measured before the curves were
+                // exported: BleedRight (-5, -15), BleedLeft (0, 16), BleedRear (24, 0.2), boss heading
+                // +x.) RRBTD6_NO_BOSSCURVES: no curve offsets.
+                let to_track = f("spawnTrackMax") > 0.0;
+                let rot = brot + 180.0;
+                let cd = if env_flag!("RRBTD6_NO_BOSSCURVES") { None } else { bg_curves.get(a[list][curve].as_str().unwrap_or("")).cloned() };
+                let start = match (&cd, to_track) {
+                    (Some(c), true) => {
+                        let o = curve_offset(c, 0.0, rot);
+                        [bpos[0] + o[0], bpos[1] + o[1]]
+                    }
+                    _ => bpos,
                 };
-                let start = [bpos[0] + off[0], bpos[1] + off[1]];
                 let frames = (f("animationLength") * 60.0) as i64;
                 if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
                     let end = self.bloons[j].pos;
@@ -385,56 +413,56 @@ impl Game {
                     self.bloons[j].pos = start;
                     self.bloons[j].prev = start;
                     // AddAnimatorMutator's animateToTrackPosition is spawnTrackMax > 0 (SpawnBloon
-                    // @0x1813369a0); without it MoveWithAnimator.Process (58.2 @0x181359cc0) runs the
-                    // curve from the start, then walks to the track point. The curve's end, measured
-                    // (recording boss_bloonarius_super_300 rt 3276-3278, the boss paused facing +x):
-                    // Spew ends 54.80633 ahead of the boss along its heading. INFERRED P-BOSSCURVE
-                    // (other curves unmeasured: they land at the track point as before).
-                    let walk = if f("spawnTrackMax") <= 0.0 && !env_flag!("RRBTD6_NO_BOSSWALK") {
-                        match a[list][curve].as_str().unwrap_or("") {
-                            "BloonariusAttackSpew" => {
-                                let tr = &self.tracks[bpath as usize];
-                                let (p0, p1) = (tr.pos(bdist), tr.pos(bdist + 1.0));
-                                let (hx, hy) = (p1[0] - p0[0], p1[1] - p0[1]);
-                                let m = (hx * hx + hy * hy).sqrt().dmax(1e-6);
-                                let k = 54.80633;
-                                Some(([start[0] + hx / m * k, start[1] + hy / m * k], speed_frames(self.defs[kind].speed)))
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        None
+                    // @0x1813369a0); without it MoveWithAnimator.Process (58.2 @0x181359cc0) puts the
+                    // spawn at startPos + the curve's offset, then walks it to the track point.
+                    // RRBTD6_NO_BOSSWALK: straight to the track like the others.
+                    let walk = match cd {
+                        Some(c) if !to_track && !env_flag!("RRBTD6_NO_BOSSWALK") => Some((c, rot, speed_frames(self.defs[kind].speed))),
+                        _ => None,
                     };
-                    self.boss_game.as_mut().unwrap().flights.push((id, start, end, rc, frames, walk));
+                    self.boss_game.as_mut().unwrap().flights.push(Flight { id, start, end, t0: rc, frames, walk });
                 }
             }
         }
-        // The flights: Vector3.Lerp(start, end, t / frames); at the end on the track, moving from the
-        // frame after. A walking spawn (MoveWithAnimator.Process, 58.2 @0x181359cc0): at the curve's
-        // end travelToPath; each frame, within 3 x speedFrames (literal 3.0 @0x1843efd90) of the track
-        // point the mutator goes (it stays put that frame), else it steps speedFrames toward it
-        // (recording boss_bloonarius_super_300: Ceramic 49367 curve end rt 3277, steps of 1.1458 to
-        // 3289, off at 3290, on the track 3291).
+        // The flights (MoveWithAnimator.Process, 58.2 @0x181359cc0), t = animTimer / animLengthFrames:
+        // with animateToTrackPosition Vector3.Lerp(startPos, track point, t), on the track at the end
+        // and moving from the frame after; without, startPos + the curve's offset at t, then from the
+        // curve's end travelToPath: each frame, within 3 x speedFrames (literal 3.0 @0x1843efd90) of the
+        // track point the mutator goes (it stays put that frame), else it steps speedFrames toward it
+        // (recording boss_bloonarius_super_300: Ceramic 49367 made at rt 3205 on the boss, on the
+        // spew curve to rt 3295, then steps of 1.1458 to its track point).
         let flights = self.boss_game.as_ref().map(|b| b.flights.clone()).unwrap_or_default();
         let mut keep = Vec::new();
-        for (id, start, end, t0, frames, walk) in flights {
-            let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
-            let t = (rc - t0) as f32 / frames.dmax(1) as f32;
-            if rc - t0 >= frames {
-                if let Some((c, sf)) = walk {
-                    let p = if rc - t0 == frames { c } else { self.bloons[j].pos };
-                    let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
-                    let lim = sf * 3.0;
-                    if dx * dx + dy * dy <= lim * lim {
-                        self.bloons[j].pos = p;
-                        self.bloons[j].boss_off = false;
-                        continue;
-                    }
-                    let m = (dx * dx + dy * dy).sqrt();
-                    self.bloons[j].pos = [p[0] + dx / m * sf, p[1] + dy / m * sf];
-                    keep.push((id, start, end, t0, frames, walk));
+        for fl in flights {
+            let Some(j) = bloon_idx(&self.bloons, &self.bidx, fl.id) else { continue };
+            let (start, end) = (fl.start, fl.end);
+            let t = (rc - fl.t0) as f32 / fl.frames.dmax(1) as f32;
+            if let Some((c, rot, sf)) = &fl.walk {
+                if rc - fl.t0 < fl.frames {
+                    let o = curve_offset(c, t, *rot);
+                    self.bloons[j].pos = [start[0] + o[0], start[1] + o[1]];
+                    keep.push(fl);
                     continue;
                 }
+                let p = if rc - fl.t0 == fl.frames {
+                    let o = curve_offset(c, t, *rot);
+                    [start[0] + o[0], start[1] + o[1]]
+                } else {
+                    self.bloons[j].pos
+                };
+                let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
+                let lim = sf * 3.0;
+                if dx * dx + dy * dy <= lim * lim {
+                    self.bloons[j].pos = p;
+                    self.bloons[j].boss_off = false;
+                    continue;
+                }
+                let m = (dx * dx + dy * dy).sqrt();
+                self.bloons[j].pos = [p[0] + dx / m * sf, p[1] + dy / m * sf];
+                keep.push(fl);
+                continue;
+            }
+            if rc - fl.t0 >= fl.frames {
                 // (The last frame keeps t x diff + startPos at t = 1, not the track point itself:
                 // recording boss_bloonarius_super_300 rt 391, Green 4247 at y 11.900002, on the track
                 // (11.9) from 392. RRBTD6_NO_BOSSLERPEND.)
@@ -442,9 +470,8 @@ impl Game {
                 self.bloons[j].boss_off = false;
                 continue;
             }
-            let e = walk.map_or(end, |w| w.0);
-            self.bloons[j].pos = [t * (e[0] - start[0]) + start[0], t * (e[1] - start[1]) + start[1]];
-            keep.push((id, start, end, t0, frames, walk));
+            self.bloons[j].pos = [t * (end[0] - start[0]) + start[0], t * (end[1] - start[1]) + start[1]];
+            keep.push(fl);
         }
         if let Some(bg) = self.boss_game.as_mut() {
             bg.flights = keep;
@@ -452,7 +479,7 @@ impl Game {
     }
 
     pub(super) fn boss_flying(&self, id: u64) -> bool {
-        self.boss_game.as_ref().is_some_and(|b| b.flights.iter().any(|f| f.0 == id))
+        self.boss_game.as_ref().is_some_and(|b| b.flights.iter().any(|f| f.id == id))
     }
 
     pub(super) fn boss_anim(&self, id: u64) -> Option<i64> {
@@ -489,26 +516,31 @@ impl Game {
 }
 
 impl Game {
-    /// BossBloonManager.OnRoundEnd (VERIFIED-DECOMP @0x18128f890, 58.1) with a boss out: past
-    /// GetBossMustBeDefeatedByRound (@0x18128ef40: currentBossTier, from 1, below the tier count:
-    /// spawnRounds[tier] - 1, the round before the next tier; the last tier: its spawn round + 19),
-    /// the game is lost (defeatByRunningOutOfRounds, gameLost, SetHealth(0)); not once won. (Its
-    /// other case, a round at Simulation.GetEndRound, isn't ported: GetEndRound isn't decompiled.)
-    /// Switch RRBTD6_NO_BOSSROUNDLIMIT.
-    pub(super) fn boss_round_end(&mut self, round: i32) {
+    /// BossBloonManager.OnRoundEnd (VERIFIED-DECOMP 58.2 @0x18128a6b0, 58.1 @0x18128f890) with a boss
+    /// out: at or past GetBossMustBeDefeatedByRound (@0x18128ef40: currentBossTier, from 1, below the
+    /// tier count: spawnRounds[tier] - 1, the round before the next tier; the last tier: its spawn
+    /// round + 19), or before it but at or past Simulation.GetEndRound (58.2 @0x180bf2490: the map's
+    /// end round index; the mode's last round) unless GameModel.gameType is 5, the game is lost
+    /// (defeatByRunningOutOfRounds, gameLost, SetHealth(0)); not once won (gameWon). Recording
+    /// x_boss_bloonarius_tier2 (Medium, round 60 = end round 59, tier 2 out): lives 0 at rt 162 as
+    /// round 60's own bloons end. Switch RRBTD6_NO_BOSSROUNDLIMIT; RRBTD6_NO_BOSSENDROUND for the
+    /// end-round case alone.
+    /// Returns whether it lost the game.
+    pub(super) fn boss_round_end(&mut self, round: i32) -> bool {
         if env_flag!("RRBTD6_NO_BOSSROUNDLIMIT") || self.won {
-            return;
+            return false;
         }
-        let Some(bg) = self.boss_game.as_ref() else { return };
+        let Some(bg) = self.boss_game.as_ref() else { return false };
         if bg.current.is_none_or(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id).is_none()) {
-            return;
+            return false;
         }
-        let Some(tier) = bg.tier.as_ref().map(|t| t.tier as usize) else { return };
+        let Some(tier) = bg.tier.as_ref().map(|t| t.tier as usize) else { return false };
         let n = bg.spawn_rounds.len();
-        let deadline = if tier < n { bg.spawn_rounds[tier] - 1 } else if tier >= 1 && tier - 1 < n { bg.spawn_rounds[tier - 1] + 19 } else { return };
-        if round < deadline {
-            return;
+        let deadline = if tier < n { bg.spawn_rounds[tier] - 1 } else if tier >= 1 && tier - 1 < n { bg.spawn_rounds[tier - 1] + 19 } else { return false };
+        if round < deadline && (round < self.end_round as i32 - 1 || env_flag!("RRBTD6_NO_BOSSENDROUND")) {
+            return false;
         }
         self.lives = 0.0;
+        true
     }
 }

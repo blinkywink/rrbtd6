@@ -1767,6 +1767,25 @@ fn no_cantmoab() -> bool {
     env_flag!("RRBTD6_NO_CANTHITMOAB")
 }
 
+/// Attack.cantTargetMoab (Attack.CalcCantTargetMoab, VERIFIED-DECOMP 58.2 @0x1810d5730, set by
+/// Attack.UpdatedModel): not onlyTargetsMoab and any attack behaviour's CantTargetMoab: an
+/// AttackFilter's filters (FilterOutTag "Moabs", FilterWithTag hasMoabTag + inclusive,
+/// FilterWithTags (VERIFIED-DISASM 58.2 @0x180f326b0) inclusive with a "Moabs" / "Purple" tag or
+/// not inclusive without one and without a MOAB type, FilterMoab flip), RandomTarget without
+/// canTargetMoab (data `cant_moab`, tools/assets/build_game_data.py). With it
+/// Attack.GetPathSegmentsInRangeFast (@0x1810d6270) lists only the segments within range, never
+/// the + 40 that lets a MOAB's circles be aimed at, and Targetting.QuickTargetCheck stops the search
+/// while only MOABs are on the track (P-ATTACKCANTMOAB). (58.0 / 58.1's FilterWithTags also counted
+/// an inclusive MOAB type: the Trance Totem's [Bad, Zomg, Bfb] then never threw at a lone MOAB,
+/// recordings mermonkey_004 family; 58.2 reverted that, as 57.4 had it, recording psi_l20_r80.)
+/// RRBTD6_NO_ATTACKCANTMOAB: only an excluded "Moabs" tag, as before.
+fn attack_no_moab(a: &crate::data::Attack) -> bool {
+    match a.cant_moab {
+        Some(v) if !env_flag!("RRBTD6_NO_ATTACKCANTMOAB") => v,
+        _ => a.exclude_tags.iter().any(|t| t == "Moabs"),
+    }
+}
+
 /// After bloon `i` is swap-removed from a list of `len0`, the old last bloon is at `i`: later
 /// candidates (after position `k`) that named it follow it there.
 fn remap_moved(cand: &mut [u32], k: usize, i: usize, len0: usize) {
@@ -5082,6 +5101,9 @@ pub struct Game {
     /// P-EFFECTPOOL: CreateEffectProjectileAfterTime moves whose Target's pooled bloon wasn't there
     /// yet in the clone's pass (made later in it; the game's collisions run before every Process).
     effect_late: Vec<u64>,
+    /// CreateEffectProjectileAfterTime shots due this frame whose target was alive at the time
+    /// (`effect_dying`).
+    effect_dying: Vec<u64>,
     /// The born stamp of each exhaust entry the collision pass's retire_projectile made, in order.
     retire_born: Vec<u64>,
     /// P-EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass, with their projectile's
@@ -5198,6 +5220,14 @@ pub struct Game {
     power_projectiles: Shared<HashMap<String, Proj>>,
     /// Power id -> the tower def it places (powers.rs), for the ones the clone simulates.
     power_tower_defs: Shared<HashMap<String, usize>>,
+    /// Defs of Power towers with IgnoreAllMutatorsTowerModel (every mutator filtered out of them).
+    power_ignore_mutators: Shared<Vec<usize>>,
+    /// ExpireTowerAfterAbility states: (tower id, roundsLeft, framesLeft, useRoundTime, effect).
+    pub(crate) ability_expiries: Vec<(u64, i32, i32, bool, Option<(String, f32)>)>,
+    /// Energising Totem defs and their EnergisingTotemBehaviorModel.
+    totem_defs: Shared<Vec<(usize, crate::data::TotemDef)>>,
+    /// EnergisingTotemBehavior.roundsRemaining by tower id.
+    pub(crate) totem_rounds: Vec<(u64, i32)>,
     /// Geraldo's shop stock per player (Simulation.GetGeraldoShopInventory(inputId)); one in single player.
     geraldo_stock: Vec<Vec<geraldo::ItemStock>>,
     /// GeraldoShopInventory.lvl20GeraldoRestockApplied, by shop.
@@ -5399,6 +5429,11 @@ pub struct Game {
     /// SimNecromancerGraveyardManager's last (bloon Id, layerId) taken (NecromancerZone.OnBloonDegrade).
     grave_last: Option<(u64, u64)>,
     pub game_over: bool,
+    /// Simulation.Simulate runs on after a loss (VERIFIED-DECOMP 58.2 @0x180bf99d0: gameLost only
+    /// stops round starts and auto-play); in play the defeat screen stops calling it, SimRecorder
+    /// doesn't (recording x_boss_bloonarius_tier2: the boss sets off at rt 182, 20 frames after the
+    /// loss). Set for recordings.
+    pub simulate_after_loss: bool,
     /// The mode's last round was beaten (the Victory screen); `freeplay` then continues.
     pub won: bool,
     pub freeplay: bool,
@@ -5937,7 +5972,12 @@ macro_rules! collide_pass {
                 let at = bloon_idx(&$s.bloons, &$s.bidx, id).map(|j| &$s.bloons[j]).map(|b| b.pos);
                 match (at, pr.spec.instant) {
                     // (Instant: its target's position once the bloons have moved, below.)
-                    (Some(_), true) => {}
+                    (Some(_), true) => {
+                        if pr.spec.effect_after_target.is_some_and(|f| pr.born / 4 + f as u64 == $s.sim_elapsed) && $only.is_none() {
+                            let uid = pr.uid;
+                            $s.effect_dying.push(uid);
+                        }
+                    }
                     // Instant.Process (VERIFIED-DISASM @0xce0640): its target invalid, it stays
                     // at the bloon's last position, and expires there only with
                     // destroyIfInvalid (recording sub_050: Pre-emptive Strike's missile on a
@@ -8235,9 +8275,27 @@ impl Game {
         }
         // Power towers the clone simulates (powers.rs): extra defs after the shop's, never in it.
         let mut power_tower_names: HashMap<String, String> = HashMap::new();
+        let mut ignore_mut_names: Vec<String> = Vec::new();
+        let mut totem_names: Vec<(String, crate::data::TotemDef)> = Vec::new();
         for (pid, pt) in std::mem::take(&mut d.power_towers) {
-            if !pt.unmodelled.is_empty() {
+            // Behaviours the clone simulates for a Power tower (see power_ignore_mutators etc.).
+            if pt.unmodelled.iter().any(|b| !Self::power_behavior_ok(b)) {
                 continue;
+            }
+            // AbilityModel only with its behaviours listed ("AbilityModel:<type>", game_data 25+ data).
+            if pt.unmodelled.iter().any(|b| b == "AbilityModel") && !pt.unmodelled.iter().any(|b| b.starts_with("AbilityModel:")) {
+                continue;
+            }
+            // AddMakeshiftAreaModel needs the exported newAreaType (setup's game step, 0.842+ data).
+            if pt.unmodelled.iter().any(|b| b == "AddMakeshiftAreaModel") && !pt.tiers.tiers.values().all(|t| t.decks.iter().all(|d| d.area > 0)) {
+                continue;
+            }
+            if pt.unmodelled.iter().any(|b| b == "IgnoreAllMutatorsTowerModel") {
+                ignore_mut_names.push(pt.name.clone());
+            }
+            if pt.unmodelled.iter().any(|b| b == "EnergisingTotemBehaviorModel") {
+                let Some(td) = pt.totem else { continue };
+                totem_names.push((pt.name.clone(), td));
             }
             let name = pt.name.clone();
             d.tower_tiers.entry(name.clone()).or_insert(pt.tiers);
@@ -8417,6 +8475,7 @@ impl Game {
             in_step: false,
             deferred_attack: None,
             effect_late: Vec::new(),
+            effect_dying: Vec::new(),
             retire_born: Vec::new(),
             expire_queue: Vec::new(),
             instant_out: Default::default(),
@@ -8432,7 +8491,7 @@ impl Game {
             tower_tiers,
             track_ends: tracks.iter().map(Game::path_ends).collect(),
             map_speed: d.map.bloon_speed,
-            track_until: tracks.iter().map(|p| p.until_leak).collect(),
+            track_until: Game::path_until_leaks(&tracks, &track_exit).into(),
             track_inv: tracks.iter().map(Game::path_inv).collect(),
             track_segs: tracks.iter().map(|p| Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick).segments()).collect(),
             track_rot: tracks.iter().map(|p| p.quick_rot.clone()).collect(),
@@ -8505,6 +8564,10 @@ impl Game {
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
             power_tower_defs: (HashMap::new()).into(),
+            power_ignore_mutators: (Vec::new()).into(),
+            ability_expiries: Vec::new(),
+            totem_defs: (Vec::new()).into(),
+            totem_rounds: Vec::new(),
             geraldo_stock: Vec::new(),
             geraldo_restocked: Vec::new(),
             freeplay_groups: (d.freeplay).into(),
@@ -8671,7 +8734,10 @@ impl Game {
             next_layer: 0,
             grave_last: None,
             game_over: false,
+            simulate_after_loss: false,
         };
+        game.totem_defs = totem_names.iter().filter_map(|(n, td)| Some((game.tower_defs.iter().position(|(d, _)| d == n)?, *td))).collect();
+        game.power_ignore_mutators = ignore_mut_names.iter().filter_map(|n| game.tower_defs.iter().position(|(d, _)| d == n)).collect();
         game.power_tower_defs = power_tower_names.into_iter().filter_map(|(pid, name)| Some((pid, game.tower_defs.iter().position(|(n, _)| *n == name)?))).collect();
         game.logic_init_zones();
         game.logic_start();
@@ -9519,6 +9585,47 @@ impl Game {
     /// never behind spawnDist - 1.25 x its radius (it waits just off the map's edge).
     /// A path's (spawnDistance, leakDistance) as `track_ends` holds them: where it enters and
     /// leaves the map, for a path bloons start (no entry) or leak from (no exit).
+    /// Path.maximumDistanceUntilLeak per track. VERIFIED-DECOMP Path.get_MaxDistUntilLeak
+    /// (@0x180f70b10): with an exitRouter, totalPathLength + the router's GetMaxDistUntilLeak
+    /// (Splitter @0x180f62fe0: the largest of its paths', recursively); else leakDist. Since
+    /// export_map.py builds map.json itself (2026-12-01) no path carries the dumped `until_leak`, so
+    /// a routed path counted only its own length: recording map_ravine_rosalia_l10_r40 rt 670,
+    /// Rosalia's First is Black 1225 just routed onto Path2-split2 (0.1 in, untilLeak 333.7), not
+    /// 1244 still on Path2 (53.3 of 71). Checked against the 87 recorder map dumps (Ravine Path1
+    /// 317.1406 = 54.52 + 262.62; Sanctuary PathEntranceL 391.48376 = 232.39 + 159.09): every
+    /// routed path's untilLeak is its last pointInfo distance + its exits' largest.
+    /// RRBTD6_NO_UNTILLEAKCALC: imported values only.
+    fn path_until_leaks(tracks: &[crate::data::MapPath], exits: &[(Vec<usize>, usize)]) -> Vec<Option<f32>> {
+        fn until(i: usize, tracks: &[crate::data::MapPath], exits: &[(Vec<usize>, usize)], memo: &mut Vec<Option<Option<f32>>>, depth: u32) -> Option<f32> {
+            if let Some(v) = memo[i] {
+                return v;
+            }
+            let p = &tracks[i];
+            let v = if p.until_leak.is_some() {
+                p.until_leak
+            } else if depth > 64 || exits.get(i).is_none_or(|e| e.0.is_empty()) {
+                // (No router: leakDist, what leak_dist reads from track_ends.)
+                Game::path_ends(p).1.or_else(|| p.dists.last().copied())
+            } else {
+                let mut best: Option<f32> = None;
+                for &e in &exits[i].0 {
+                    if let Some(u) = until(e, tracks, exits, memo, depth + 1) {
+                        best = Some(best.map_or(u, |b: f32| if b < u { u } else { b }));
+                    }
+                }
+                let total = p.dists.last().copied().unwrap_or(0.0);
+                best.map(|b| b + total)
+            };
+            memo[i] = Some(v);
+            v
+        }
+        if env_flag!("RRBTD6_NO_UNTILLEAKCALC") {
+            return tracks.iter().map(|p| p.until_leak).collect();
+        }
+        let mut memo = vec![None; tracks.len()];
+        (0..tracks.len()).map(|i| until(i, tracks, exits, &mut memo, 0)).collect()
+    }
+
     pub(crate) fn path_ends(p: &crate::data::MapPath) -> (Option<f32>, Option<f32>) {
         // (The game's own, when imported: recording map_workshop_dart_205_r40, a Black held at
         // PathStart's 71.07 - 10, where the crossing gives 71.06.)
@@ -9755,6 +9862,12 @@ impl Game {
                 if d.exclude.iter().any(|x| name == x || name.ends_with(x.as_str())) {
                     continue;
                 }
+                // Map.IsPlaceableInAreaType (VERIFIED-DECOMP @0x18129b900): the area's type in the
+                // tower's areaTypes (none listed: land). Deck type 7 and unexported (0) as before.
+                let own = &self.tower_defs[def].1.areas;
+                if (d.area == 1 && !own.contains(&1)) || (d.area == 2 && !own.is_empty() && !own.contains(&2)) {
+                    continue;
+                }
                 let (sn, cs) = tw.angle.dsin_cos();
                 let poly: Vec<[f32; 2]> = d.points.iter().map(|q| [tw.pos[0] + cs * q[1] + sn * q[0], tw.pos[1] + sn * q[1] - cs * q[0]]).collect();
                 if Self::point_in_poly(p, &poly) {
@@ -9793,7 +9906,8 @@ impl Game {
         // point (above the base land) is water; land-only towers keep Map.CanPlace's land rule.
         let water = areas.contains(&1) && self.water_at(p);
         let land_tower = areas.is_empty() || areas.contains(&AREA_LAND);
-        let land = land_tower && (self.land_clear(p, r) || (self.water_at(p) && self.frozen_water_at(p)));
+        let land_kinds: Vec<i32> = if areas.contains(&3) { vec![AREA_LAND, 3] } else { vec![AREA_LAND] };
+        let land = land_tower && (self.area_clear_kinds(p, r, &land_kinds) || (self.water_at(p) && self.frozen_water_at(p)));
         if !water && !land && deck.is_none() {
             return false;
         }
@@ -11334,7 +11448,7 @@ impl Game {
                 }
                 continue;
             }
-            let no_moab = a.exclude_tags.iter().any(|g| g == "Moabs");
+            let no_moab = attack_no_moab(a);
             self.towers[t].track_sets.push(TrackSet { key: a.model_name.clone(), args: (pos, a.range, no_moab, a.through_walls), ..Default::default() });
             let k = self.towers[t].track_sets.len() - 1;
             self.track_supply_refresh_one(t, k);
@@ -11423,6 +11537,12 @@ impl Game {
     /// land 2, water 1): the same rules for either (recording map_haunted_beast_240_r40: the
     /// Piranha's RandomPosition refuses a water spot the land rules would).
     fn area_clear(&self, p: [f32; 2], r: f32, kind: i32) -> bool {
+        self.area_clear_kinds(p, r, &[kind])
+    }
+
+    /// `area_clear` for a tower whose TowerModel.areaTypes lists several types (Map.IsPlaceableInAreaType:
+    /// List.Contains of the area's type): Spooky Creature goes on land (2) and unplaceable (3) areas.
+    fn area_clear_kinds(&self, p: [f32; 2], r: f32, kinds: &[i32]) -> bool {
         if !on_map(p, -r) {
             return false;
         }
@@ -11432,7 +11552,7 @@ impl Game {
         let Some(area) = self.areas.iter().skip(1).find(|a| a.kind != AREA_SKIPPED && Self::in_area(p, a)).or_else(|| self.areas.first().filter(|a| Self::in_area(p, a))) else {
             return true;
         };
-        if area.kind != kind {
+        if !kinds.contains(&area.kind) {
             return false;
         }
         // Other unplaceable areas within 0..=5 above it must not cross the 0.75 * radius circle
@@ -11440,7 +11560,7 @@ impl Game {
         // area holding the whole circle doesn't count; recording map_geared_engineer_204_r40,
         // Geared's unplaceable BaseArea under every spot).
         for o in &self.areas {
-            if std::ptr::eq(o, area) || o.kind == AREA_SKIPPED || o.kind == kind {
+            if std::ptr::eq(o, area) || o.kind == AREA_SKIPPED || kinds.contains(&o.kind) {
                 continue;
             }
             let dh = o.height - area.height;
@@ -11468,7 +11588,7 @@ impl Game {
                 let ok = if env_flag!("RRBTD6_NO_AREAFIRST") {
                     self.areas.iter().any(|o| {
                         let dh = o.height - own.height;
-                        !std::ptr::eq(o, own) && o.kind == kind && (-5.0..=5.0).contains(&dh) && Self::in_area(p, o) && !Self::circle_crosses_area(p, r75, o)
+                        !std::ptr::eq(o, own) && kinds.contains(&o.kind) && (-5.0..=5.0).contains(&dh) && Self::in_area(p, o) && !Self::circle_crosses_area(p, r75, o)
                     })
                 } else {
                     let mut res = false;
@@ -11477,7 +11597,7 @@ impl Game {
                         if std::ptr::eq(o, own) || o.kind == AREA_SKIPPED || !(-5.0..=5.0).contains(&dh) || !Self::in_area(p, o) {
                             continue;
                         }
-                        if o.kind != kind {
+                        if !kinds.contains(&o.kind) {
                             break;
                         }
                         if Self::circle_crosses_area(p, r75, o) {
@@ -12100,7 +12220,7 @@ impl Game {
     /// Wall of Fire at (-113.1, -18.9)); CanHaveTarget is false until then.
     fn start_track_point(&self, t: usize, a: &crate::data::Attack, range: f32) -> Option<[f32; 2]> {
         let p = self.towers[t].pos;
-        let no_moab = a.exclude_tags.iter().any(|x| x == "Moabs");
+        let no_moab = attack_no_moab(a);
         let d2 = |q: [f32; 2]| (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]);
         let mut best: Option<([f32; 2], f32)> = None;
         for (pi, k) in self.visible_segments(self.attack_pos(t), range, no_moab, Los::of(a)) {
@@ -12993,7 +13113,7 @@ impl Game {
         let Some(attack) = self.tier(pi).and_then(|tr| tr.attacks.first()) else { return false };
         let buff = self.buffs.get(pi).cloned().unwrap_or_default();
         let camo = attack.camo || buff.camo;
-        let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+        let no_moab = attack_no_moab(attack);
         let r = self.visible_spot(b, self.attack_pos(pi), buff.attack_range(attack), camo, no_moab, attack).is_some();
         r
     }
@@ -13365,13 +13485,22 @@ impl Game {
     }
 
     /// RosaliaMovement's target: GetBloonTarget (VERIFIED-DECOMP @0x180d823f0), BloonManager.GetTarget
-    /// of the tower's target type from the tower, range 99999, through IsBloonValid (not destroyed,
+    /// of the tower's target type from the tower (range 99999 while boosted, else the tower's: see
+    /// below), through IsBloonValid (not destroyed,
     /// camo only if the tower sees camo, not untargetable).
     fn rosalia_target(&self, t: usize) -> Option<u64> {
         let tier = self.tier(t)?;
         let camo = tier.attacks.first().is_some_and(|a| a.camo) || self.buffs.get(t).is_some_and(|b| b.camo);
         let ok = |g: &Self, b: &Bloon| b.hp > 0 && (camo || !b.camo(&g.defs[b.kind])) && !g.bloon_nontarget(b);
         let from = self.towers[t].pos;
+        // VERIFIED-DECOMP RosaliaMovement.GetBloonTarget (58.2 @0x1810b3ff0): the range is 99999 only while
+        // RosaliaMovementModel.isGlobal (+0xc0), which Flight Boost's AirUnitMutator.Mutate (@0x1815cb250) sets;
+        // the model's own is false (every Rosalia level), so otherwise it is towerModel.range (+0x64, 50) from
+        // the tower's Position. Recording lives/rosalia_l10_mk rt 1629: after the boost she leaves Black 3308
+        // (frame-start distance 273.91, segment 39, its point 55.7 from her placement (-112.8, -30.9)) for
+        // 3468 (segment 36) while 3308 is still ahead. RRBTD6_NO_ROSARANGE: always 99999.
+        let boosted = self.towers[t].air.as_ref().is_some_and(|a| a.rm_boost.is_some());
+        let range = if boosted || env_flag!("RRBTD6_NO_ROSARANGE") { 99999.0 } else { tier.range };
         match self.towers[t].target {
             // HYPOTHESIS P-ROSAUNTIL: her First goes by the distance until leak (the path's leak, through
             // its exit routers, less the distance), not PercThroughMap: recording map_ravine_rosalia_l10_r40
@@ -13394,10 +13523,19 @@ impl Game {
                         lead = Some((u, b));
                     }
                 }
-                if let Some((_, b)) = lead.filter(|(_, b)| ok(self, b)) {
+                // (The leader counts only when its frame-start segment is in range, as a drone's GetGlobalBest.)
+                let seg_in = |b: &Bloon| {
+                    range >= 99999.0 || {
+                        let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
+                        let pi = b.path as usize;
+                        self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false)
+                            && self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_some_and(|q| (q[0] - from[0]).powi(2) + (q[1] - from[1]).powi(2) <= (range + 2.0) * (range + 2.0))
+                    }
+                };
+                if let Some((_, b)) = lead.filter(|(_, b)| ok(self, b) && seg_in(b)) {
                     return Some(b.id);
                 }
-                self.typed_target_from_ex(from, 99999.0, TargetMode::First, &ok, true, false)
+                self.typed_target_from_ex(from, range, TargetMode::First, &ok, true, false)
             }
             TargetMode::First if !env_flag!("RRBTD6_NO_ROSAUNTIL") => {
                 let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
@@ -13410,8 +13548,8 @@ impl Game {
                 }
                 best.map(|x| x.2)
             }
-            TargetMode::First => self.first_target_from(from, 99999.0, &ok),
-            m => self.typed_target_from_ex(from, 99999.0, m, &ok, false, false),
+            TargetMode::First => self.first_target_from(from, range, &ok),
+            m => self.typed_target_from_ex(from, range, m, &ok, false, false),
         }
     }
 
@@ -13424,8 +13562,13 @@ impl Game {
         // already her target in RosaliaMovement.Process (recording map_ravine_rosalia_l10_r40, round 40's first
         // Black: her velocity turns toward it in the frame it appears, the clone one frame later). The clone makes
         // the frame's spawns after the moves, so a pursuing Rosalia gets them made now (as pre_leak_abilities
-        // does; they stay `unplaced` for the other towers). RRBTD6_NO_ROSASPAWN.
-        if self.frame_spawns.is_empty() || env_flag!("RRBTD6_NO_ROSASPAWN") {
+        // does; they stay `unplaced` for the other towers).
+        // REFUTED (2026-12-08), now off: that turn was toward her placement (no target: the 58.0
+        // home destination, P-ROSAHOME58): map_ravine_rosalia_l10_r40 rt 630 the game's velocity
+        // (-7.06, -8.68) points at (-48, 60), rotation unchanged (no target); lives/rosalia_l10_mk
+        // rt 682 likewise ((-0.650, -0.760) to (-112.8, -30.9)) while the clone, with the spawn early,
+        // pursued the new Black. Without it both match there. RRBTD6_ROSASPAWN turns it back on.
+        if self.frame_spawns.is_empty() || !env_flag!("RRBTD6_ROSASPAWN") {
             return;
         }
         if !self.towers.iter().any(|t| t.air.as_ref().is_some_and(|a| a.rm_pursuit)) {
@@ -13449,10 +13592,25 @@ impl Game {
         // toggles pursuit off, a jump home; after her RosaliaMovement.Process that frame
         // (recording rosalia_l10_mk rt 1600: one more pursuit step, -55.17 -> -56.18, then the
         // jump from there). HYPOTHESIS P-BOOSTENDORDER.)
+        // 58.x: FlightBoostAbility.Deactivate (VERIFIED-DECOMP 58.0 @0x1811609a0, Process @0x181160cb0)
+        // no longer calls TogglePursuit: it removes the effects and the AirUnitMutator only. She keeps
+        // pursuing, unboosted, until RosaliaMovement.Process (58.2 @0x1810b68e0) finds her AirUnit
+        // grounded (IsGrounded @0x18100d1f0: groundedAreaId != -1) on a blocking area, which ends in
+        // TogglePursuit(false) and the jump home (not modelled: never seen). Recording
+        // lives/rosalia_l10_mk rt 1600-3600: after the boost she slows (speed 65.7 -> 42.4, cap 80)
+        // and chases bloons at z 250 to the round's end. RRBTD6_NO_BOOSTENDSTAY: the 57.4 jump home.
         let rc = self.round_clock;
         let ended = self.towers[t].air.as_ref().unwrap().rm_boost.is_some_and(|end| rc >= end);
+        // (The mutator goes before her move that frame: rt 1600 the game's speed is 42.39, the
+        // unboosted cap 80 x (10.5 / 20 x 0.99 + 0.01); boosted it would be 55.26.)
+        let stay = !env_flag!("RRBTD6_NO_BOOSTENDSTAY");
+        if ended && stay {
+            let a = self.towers[t].air.as_mut().unwrap();
+            a.rm_boost = None;
+            a.rm_emit_both = false;
+        }
         self.move_rosalia_step(t);
-        if ended {
+        if ended && !stay {
             let a = self.towers[t].air.as_mut().unwrap();
             a.rm_boost = None;
             a.rm_emit_both = false;
@@ -17162,7 +17320,73 @@ impl Game {
     }
 
     /// Removes expired sub-towers (indices go to `removed`).
+    /// ExpireTowerAfterAbility.Process / OnRoundEnd / CheckExpiry (VERIFIED-DECOMP @0x181164540 /
+    /// @0x181164440 / @0x181163ef0): framesLeft - 1 each Process (only while rounds are active with
+    /// useRoundTime), roundsLeft - 1 each round end; at 0 its effectModel plays and
+    /// TowerManager.DestroyTower takes the tower (no sale).
+    fn expire_after_abilities(&mut self, round_end: bool) {
+        if self.ability_expiries.is_empty() {
+            return;
+        }
+        let rounds_on = self.round_active;
+        let mut done: Vec<(u64, Option<(String, f32)>)> = Vec::new();
+        for e in &mut self.ability_expiries {
+            if round_end {
+                if e.1 < 1 {
+                    continue;
+                }
+                e.1 -= 1;
+            } else {
+                if e.3 && !rounds_on {
+                    continue;
+                }
+                e.2 -= 1;
+            }
+            if e.1 == 0 || e.2 == 0 {
+                done.push((e.0, e.4.clone()));
+            }
+        }
+        self.ability_expiries.retain(|e| !done.iter().any(|d| d.0 == e.0));
+        for (id, fx) in done {
+            let Some(t) = self.towers.iter().position(|o| o.id == id) else { continue };
+            if let Some((fx, k)) = fx {
+                self.place_fx.push((self.towers[t].pos, fx, k));
+            }
+            self.fire_on_destroy(t, false);
+            self.towers.remove(t);
+            self.removed.push((t, usize::MAX));
+        }
+    }
+
+    /// EnergisingTotemBehavior.OnRoundComplete (VERIFIED-DECOMP @0x181050400): roundsRemaining - 1
+    /// (its animation state and rounds-left effect are display only).
+    fn totems_round_end(&mut self) {
+        for x in &mut self.totem_rounds {
+            x.1 -= 1;
+        }
+    }
+
+    /// EnergisingTotemBehavior.PerformCustomUIAction (VERIFIED-DECOMP @0x1810504b0), the TSM recharge:
+    /// roundsRemaining back to the model's rounds; CanRecharge (@0x18104ff50) while it is below
+    /// them. The Monkey Money price (monkeyMoneyCost) is the UI's. False when it can't.
+    pub fn recharge_totem(&mut self, t: usize) -> bool {
+        let Some(tw) = self.towers.get(t) else { return false };
+        let Some(&(_, td)) = self.totem_defs.iter().find(|x| x.0 == tw.def) else { return false };
+        let id = tw.id;
+        match self.totem_rounds.iter_mut().find(|x| x.0 == id) {
+            Some(x) if x.1 < td.rounds => {
+                x.1 = td.rounds;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn expire_subs(&mut self, round_end: bool) {
+        if round_end {
+            self.totems_round_end();
+        }
+        self.expire_after_abilities(round_end);
         let mut gone = Vec::new();
         if !round_end {
             self.heli_ghosts.clear();
@@ -18137,6 +18361,14 @@ impl Game {
             let tw = &mut self.towers[t];
             if let Some(sw) = &a.switch {
                 tw.look = sw.display.clone().map(|d| (d, sw.lifespan * FPS));
+            }
+            // ExpireTowerAfterAbility.Activate (VERIFIED-DECOMP @0x181163ea0): roundsLeft = max(rounds, 1)
+            // and framesLeft = timeFrames, each only while not yet set.
+            if let Some(ea) = &a.expire_after {
+                let id = tw.id;
+                if !self.ability_expiries.iter().any(|e| e.0 == id) {
+                    self.ability_expiries.push((id, ea.rounds.max(1), ea.frames, ea.round_time, ea.fx.clone()));
+                }
             }
             // HYPOTHESIS P-MUTEFRAME: MutateRemoveAllAttacksOnAbilityActivate's timed mutator
             // lets the attacks back a frame after lifespan x 60 (recording wizard_050: Summon
@@ -20103,7 +20335,13 @@ impl Game {
                 if sp.min_tiers != [0; 3] && !skip.is_some_and(|t| (0..3).all(|k| self.towers[t].tiers[k] >= sp.min_tiers[k])) {
                     continue;
                 }
-                let r = sp.radius.unwrap_or(tier.range);
+                // EnergisingTotemBehavior.OnPlace (VERIFIED-DECOMP @0x1810501a0) gives its supports
+                // GetRange (@0x18104ff80): the TowerModel's range while roundsRemaining >= 1, else 0.
+                let r = match self.totem_rounds.iter().find(|x| x.0 == src.id) {
+                    Some(x) if x.1 < 1 => 0.0,
+                    Some(_) => self.tower_defs[src.def].1.range,
+                    None => sp.radius.unwrap_or(tier.range),
+                };
                 if !sp.global && (src.pos[0] - p[0]).powi(2) + (src.pos[1] - p[1]).powi(2) > r * r {
                     continue;
                 }
@@ -20335,6 +20573,30 @@ impl Game {
             .collect();
         slotted.sort_by_key(|g| g.0);
         slotted.into_iter().map(|g| (g.1, g.2, g.3, g.4)).collect()
+    }
+
+    /// A Power tower's behaviours the clone simulates (the rest keeps it out of the game:
+    /// game.json power_towers "unmodelled").
+    const POWER_TOWER_BEHAVIORS: [&'static str; 4] = ["IgnoreAllMutatorsTowerModel", "AddMakeshiftAreaModel", "SellStackedTowersModel", "IgnoreTowersBlockerModel"];
+    /// Ability behaviours a Power tower's AbilityModel may have (Battle Cat's): the clone's ability
+    /// code does them as for shop towers, ExpireTowerAfterAbility in `expire_after_abilities`.
+    /// RRBTD6_NO_POWERABILITY: no Power tower abilities (the towers stay out).
+    const POWER_ABILITY_BEHAVIORS: [&'static str; 5] = ["CreateSoundOnAbilityModel", "CreateEffectOnAbilityModel", "ActivateAttackModel",
+        "SwitchDisplayModel", "ExpireTowerAfterAbilityModel"];
+
+    fn power_behavior_ok(b: &str) -> bool {
+        if let Some(x) = b.strip_prefix("AbilityModel:") {
+            return !env_flag!("RRBTD6_NO_POWERABILITY") && Self::POWER_ABILITY_BEHAVIORS.contains(&x);
+        }
+        // Energising Totem (RRBTD6_NO_POWERTOTEM: it stays out): EnergisingTotemBehavior (totem_rounds),
+        // its RateSupport (exported supports), MutationImunityTower (its own EnergisingTotemRate
+        // kept off it: it has no attacks to slow), and display / sound ones.
+        const TOTEM: [&str; 5] = ["EnergisingTotemBehaviorModel", "EnergisingTotemAnimStateModel", "MutationImunityTowerModel",
+            "RateSupportModel", "CreateSoundOnMonkeyMoneyActivatedModel"];
+        if TOTEM.contains(&b) {
+            return !env_flag!("RRBTD6_NO_POWERTOTEM");
+        }
+        (b == "AbilityModel" && !env_flag!("RRBTD6_NO_POWERABILITY")) || Self::POWER_TOWER_BEHAVIORS.contains(&b)
     }
 
     fn compute_buffs(&self) -> Vec<Buff> {
@@ -20783,6 +21045,13 @@ impl Game {
                     b.pierce_add += fc.pierce;
                     b.damage_add += fc.damage;
                     b.fan = Some(fc.clone());
+                }
+                // IgnoreAllMutatorsTower.FilterMutation (VERIFIED-DECOMP @0x18105db90, Tower.FilterMutation
+                // @0x180d0b150 ANDs every behaviour's answer, true = let in): only DisplayModel_FreezeWater
+                // and BottleHotSauce get in (TowerStun / TowerFreeze / MagmaDebuff only for the Buccaneer
+                // planes, Paragon Sentries and AmbushBot), so no buff reaches a Power tower with it.
+                if self.power_ignore_mutators.contains(&self.towers[t].def) {
+                    return Buff::default();
                 }
                 b
             })
@@ -22704,7 +22973,15 @@ impl Game {
     /// TrackTargetSupplier.GeneratePoints when the tower's model is new (placed, upgraded, or its
     /// support mutators changed): the Close-ordered visible segment points, shuffled.
     fn track_supply_refresh_one(&mut self, t: usize, k: usize) {
-        let (c, base, no_moab, through_walls) = self.towers[t].track_sets[k].args;
+        let (mut c, base, no_moab, through_walls) = self.towers[t].track_sets[k].args;
+        // HYPOTHESIS P-MOVEMODELPOS: a model change's GeneratePoints on the move measures from where
+        // the tower is now, not from its last pick (recording _canary582/map_geared_spike_204_r40 rt
+        // 750: Carpet of Spikes' round-start buff ends as the gear turns, the game's 12-point
+        // reshuffle has the points of the tower's new spot, 13 from the rt-727 one).
+        // RRBTD6_NO_MOVEMODELPOS.
+        if self.towers[t].on_the_move && !env_flag!("RRBTD6_NO_MOVEMODELPOS") {
+            c = self.towers[t].pos;
+        }
         // (Under the model's range now: recording ninja_052, Sabotage's range buff gives 18 points.)
         let range = self.buffs.get(t).map_or(base, |b| b.range(base));
         let tiers = self.towers[t].tiers;
@@ -22821,7 +23098,7 @@ impl Game {
     /// NextDouble x maxOffset - maxOffset x 0.5 on x, then y. INFERRED: GetAllPathsForRound as the
     /// active paths (single-path maps only checked).
     fn smart_track_point(&mut self, t: usize, a: &crate::data::Attack, range: f32, off: f32) -> Option<(f32, [f32; 2], u64)> {
-        let no_moab = a.exclude_tags.iter().any(|x| x == "Moabs");
+        let no_moab = attack_no_moab(a);
         let pos = self.attack_pos(t);
         let mut segs = self.visible_segments(pos, range, no_moab, Los::of(a));
         // The Last order (TargetType static +0x30): distanceUntilLeak descending, stable.
@@ -22877,7 +23154,7 @@ impl Game {
     /// (wrapping) and that key's segment, as also with no bloon at all. The segment goes through
     /// ConvertToTargetWithRandomOffset (two draws). INFERRED: GetAllPathsForRound as the active paths.
     fn auto_track_point(&mut self, t: usize, a: &crate::data::Attack, range: f32, off: f32) -> Option<(f32, [f32; 2], u64)> {
-        let no_moab = a.exclude_tags.iter().any(|x| x == "Moabs");
+        let no_moab = attack_no_moab(a);
         let apos = self.attack_pos(t);
         let mut segs = self.visible_segments(apos, range, no_moab, Los::of(a));
         // The First order (TargetType static +0x18): distanceUntilLeak ascending, stable.
@@ -24756,7 +25033,7 @@ impl Game {
                 let range = buff.attack_range(attack);
                 let key = (self.towers[t].tiers, range.to_bits());
                 if self.towers[t].acid_pts.as_ref().is_none_or(|a| a.2 != key) {
-                    let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+                    let no_moab = attack_no_moab(attack);
                     let tp = self.towers[t].pos;
                     let mut segs: Vec<[f32; 2]> = self.visible_segments(pos, range, no_moab, Los::of(attack)).into_iter().map(|(pi, k)| self.track_segs[pi as usize][k]).collect();
                     let d2 = |q: &[f32; 2]| (q[0] - tp[0]) * (q[0] - tp[0]) + (q[1] - tp[1]) * (q[1] - tp[1]);
@@ -24794,7 +25071,7 @@ impl Game {
                 let mut i = 0;
                 for attack in tier.attacks.iter().chain(extra.iter()) {
                     let (camo, range) = (attack.camo || buff.camo, buff.attack_range(attack));
-                    let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+                    let no_moab = attack_no_moab(attack);
                     let ap = self.attack_pos(t);
                     for w in &attack.weapons {
                         let dk = w.dist_rate.map(|(per, max)| {
@@ -25036,8 +25313,11 @@ impl Game {
                     && !self.towers[t].paragon_kept.contains(&attack.model_name);
                 let paused = paused && (self.towers[t].paragon.is_none() || self.towers[t].paragon_kept.contains(&attack.model_name)
                     || self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused);
-                // At zero Sandbox health, bloons keep moving but neither base nor temporary
-                // ability attacks may start or release shots. Timers above still advance.
+                // At zero health, bloons keep moving but neither base nor temporary ability attacks
+                // may start or release shots; timers above still advance. Weapon.Process (VERIFIED-DECOMP
+                // 58.2 @0x180f41f80: Simulation.get_Health <= 0 returns) in any mode, not only Sandbox
+                // (recording x_boss_bloonarius_tier2: no throws after the boss round limit's loss at rt
+                // 162). RRBTD6_NO_DEADWEAPONS keeps it Sandbox-only.
                 // PauseOtherAttacks.Process, in its own attack's turn: durationFrames + lastFiredAt
                 // < roundTime unpauses the others.
                 if let Some((src, at)) = self.towers[t].pause_others {
@@ -25046,7 +25326,7 @@ impl Game {
                     }
                 }
                 let paused_by = self.towers[t].pause_others.is_some_and(|(src, _)| src != ai);
-                if (self.sandbox && self.lives <= 0.0) || ((paused || paused_by || fresh_attack || sub_paused.get(ai) == Some(&true)) && ai < tier.attacks.len()) || ai.checked_sub(tier.attacks.len()).is_some_and(|k| waiting.get(k) == Some(&true)) {
+                if ((self.sandbox || (self.simulate_after_loss && !env_flag!("RRBTD6_NO_DEADWEAPONS"))) && self.lives <= 0.0) || ((paused || paused_by || fresh_attack || sub_paused.get(ai) == Some(&true)) && ai < tier.attacks.len()) || ai.checked_sub(tier.attacks.len()).is_some_and(|k| waiting.get(k) == Some(&true)) {
                     wi += attack.weapons.len();
                     continue;
                 }
@@ -25160,7 +25440,7 @@ impl Game {
                 // can see) if its segment is in range; else the in-range segments nearest the exit
                 // first (Attack.CompareBracketFirst: distanceUntilLeak), each one's bloons in
                 // Path.bloonsList order (our storage order).
-                let no_moab = attack.exclude_tags.iter().any(|t| t == "Moabs");
+                let no_moab = attack_no_moab(attack);
                 // Close: the in-range segments (range + 40 when MOABs can be targeted; paths in
                 // order, segments ascending: PathManager.GetPathSegmentsInRange) sorted by their
                 // point's squared distance to the tower (Attack.CompareBracketClose,
@@ -25178,6 +25458,16 @@ impl Game {
                 let mode = if hand_split && hand_pass == 0 { left_mode } else { right_mode };
                 if hand_pass == 1 {
                     hand_b = Some((best.take(), std::mem::take(&mut best_off), best_circle.take()));
+                }
+                // Targetting.QuickTargetCheck (VERIFIED-DECOMP 58.2 @0x18131b7a0, first in
+                // Attack.GetVisibleTargets @0x1810d0ea0): an attack with cantTargetMoab sees nothing
+                // while PathManager.onlyHasMoabs (PathManager.Process @0x1812a4dc0 over Path.Process
+                // @0x1812af4b0: every bloon on a path, off-track ones too, has BloonModel.isMoab), even
+                // a MOAB its filter would pass (P-ATTACKCANTMOAB; with 58.0 data, recording mermonkey_004:
+                // the Trance Totem never throws at the round 40 MOAB alone on the track).
+                if hand_pass == 0 && no_moab && !mode.steers() && !env_flag!("RRBTD6_NO_ATTACKCANTMOAB")
+                    && !self.bloons.is_empty() && self.bloons.iter().all(|b| self.defs[b.kind].is_moab) {
+                    break;
                 }
                 let mut close_rank: HashMap<(u8, usize), usize> = HashMap::new();
                 if mode == TargetMode::Close {
@@ -25284,7 +25574,9 @@ impl Game {
                     let near = |q: [f32; 2], reach: f32| seg_ok && (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= reach * reach;
                     let clear = seg_q.is_some_and(|q| self.seg_line_clear_at(attack, pos, q, seg_z));
                     let plain = seg_q.is_some_and(|q| near(q, if no_moab { range } else { range + 2.0 })) && clear;
-                    (plain, clear, seg_q.is_some_and(|q| near(q, range + 40.0)))
+                    // (Attack.GetPathSegmentsInRangeFast, VERIFIED-DECOMP 58.2 @0x1810d6270: range + 40 only
+                    // without cantTargetMoab, P-ATTACKCANTMOAB.)
+                    (plain, clear, seg_q.is_some_and(|q| near(q, if no_moab { range } else { range + 40.0 })))
                 };
                 // Without shared ranges only a bloon on a segment that is plain or near enough can be
                 // a target (`!seg_in && shared.is_empty()` below), so only those are visited, still in
@@ -25371,7 +25663,9 @@ impl Game {
                     let check_segment=||{
                         let clear=seg_q.is_some_and(|q|self.seg_line_clear_at(attack,pos,q,seg_z));
                         let plain=seg_q.is_some_and(|q|seg_near(q,if no_moab{range}else{range+2.0}))&&clear;
-                        let moab_near=seg_q.is_some_and(|q|seg_near(q,range+40.0));
+                        // (Attack.GetPathSegmentsInRangeFast, VERIFIED-DECOMP 58.2 @0x1810d6270: the segments
+                        // within range + 40 only without cantTargetMoab, else within range; P-ATTACKCANTMOAB.)
+                        let moab_near=seg_q.is_some_and(|q|seg_near(q,if no_moab{range}else{range+40.0}));
                         (plain,clear,moab_near)
                     };
                     let (plain,seg_clear,moab_near)=match segment_cache.get_mut(b.path as usize).and_then(|sg|sg.get_mut(seg_idx)){
@@ -26257,7 +26551,7 @@ impl Game {
                                 // doesn't turn, the display's own rotation; recording
                                 // bucc_upgrades_r30 rt 1306, the 4-1-0's secondary darts.)
                                 let facing = if attack.turn_body { self.towers[t].game_rot.unwrap_or(0.0) } else { self.towers[t].disp_rot.or(self.towers[t].game_rot).unwrap_or(0.0) } + base;
-                                let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+                                let no_moab = attack_no_moab(attack);
                                 self.bloons.iter().any(|b| {
                                     let Some((_, bp)) = self.visible_spot(b, pos, range, camo, no_moab, attack) else { return false };
                                     let (ex, ey) = (bp[0] - pos[0], bp[1] - pos[1]);
@@ -26445,7 +26739,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     // Trojan's "R m 1 0" draw before RandomRate's.
                     if attack.random_target && best.is_some() && self.towers[t].weapons[w].ready(clock) {
                         let (camo, range) = (attack.camo || buff.camo, buff.attack_range(attack));
-                        let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+                        let no_moab = attack_no_moab(attack);
                         let mut cands: Vec<(u8, i64, u32, u64, [f32; 2])> = self.bloons.iter()
                             .filter(|b| self.visible_spot(b, pos, range, camo, no_moab, attack).is_some())
                             // (The attack's filter as in the search above: a Trojan-stripped bloon
@@ -31141,7 +31435,9 @@ impl Game {
         if dd <= reach * reach && clear {
             return Some((dd, b.pos));
         }
-        if d.circles.is_empty() || dd > (range + 40.0) * (range + 40.0) {
+        // (range + 40 only without cantTargetMoab: GetPathSegmentsInRangeFast @0x1810d6270, P-ATTACKCANTMOAB.)
+        let far = if no_moab { range } else { range + 40.0 };
+        if d.circles.is_empty() || dd > far * far {
             return None;
         }
         // (Targetting.CanHitMoab: the circles' shared precalculatedOffset, `mrot`; recording
@@ -31509,7 +31805,7 @@ impl Game {
         let Some(attack) = self.tier(t).and_then(|tr| tr.attacks.iter().find(|a| a.necro.is_some())).cloned() else { return };
         let range = self.range(t).dmax(attack.range);
         let pos = self.attack_pos(t);
-        let no_moab = attack.exclude_tags.iter().any(|x| x == "Moabs");
+        let no_moab = attack_no_moab(&attack);
         let mut best: Option<((u8, usize), f32)> = None;
         for (pi, k) in self.visible_segments(pos, range, no_moab, Los::of(&attack)) {
             let q = self.track_segs[pi as usize][k];
@@ -34704,7 +35000,7 @@ impl Game {
         if self.round!=round || (active&&!self.round_active&&!self.game_over){self.mod_event("on_round_end",None);}
     }
     fn step_native(&mut self) {
-        if self.game_over {
+        if self.game_over && !self.simulate_after_loss {
             return;
         }
         self.bir_zones();
@@ -34997,6 +35293,27 @@ impl Game {
         // bloon made in this frame's collisions may already hold again (recording mk_t5/monkeysub_050_mk
         // rt 2205: Pre-emptive Strike missile 3328, its target 3302 long gone, sits on White 3358, made
         // that frame by a dart's pop in the object 3302 had). RRBTD6_NO_EFFECTPOOL.
+        // HYPOTHESIS P-EFFECTDYING: CreateEffectProjectileAfterTime.SpawnEffect's useTargetPosition reads the Target after this
+        // frame's collisions: one they killed is gone, so the shot shows the Target's cached first
+        // spot (or its pooled object's new holder) for that frame, as with a target dead before
+        // (recording sub_052 58.2 rt 3597: Pre-emptive Strike missile 8990, its Red popped at 3596,
+        // at its launch spot for one frame). RRBTD6_NO_EFFECTDYING.
+        for uid in std::mem::take(&mut self.effect_dying) {
+            if env_flag!("RRBTD6_NO_EFFECTDYING") {
+                break;
+            }
+            let Some(k) = self.projectiles.iter().position(|q| q.uid == uid) else { continue };
+            let pr = &self.projectiles[k];
+            if pr.target.is_some_and(|id| bloon_idx(&self.bloons, &self.bidx, id).is_some()) {
+                continue;
+            }
+            let Some(c) = pr.target_cache else { continue };
+            let holder = pr.target_obj.and_then(|o| self.bloons.iter().find(|b| b.obj == o)).map(|b| [b.pos[0] + pr.inst_off[0], b.pos[1] + pr.inst_off[1]]);
+            let back = pr.pos;
+            let pr = &mut self.projectiles[k];
+            pr.effect_back = Some(back);
+            pr.pos = holder.unwrap_or(c);
+        }
         for uid in std::mem::take(&mut self.effect_late) {
             if env_flag!("RRBTD6_NO_EFFECTPOOL") {
                 break;
@@ -35930,7 +36247,16 @@ impl Game {
         self.sandbox || self.round_active || !self.bloons.is_empty()
     }
     fn finish_round(&mut self){
-        self.boss_round_end(self.round as i32);
+        // Simulation.RoundEnd (VERIFIED-DECOMP 58.2 @0x180bf7d60): nothing once the game is lost; in a
+        // boss game (gameType 4) BossBloonManager.OnRoundEnd first, and if that lost the game nothing
+        // more (no XP, round bonus, income: recording x_boss_bloonarius_tier2 rt 162, the game's cash
+        // only gains the frame's pops). RRBTD6_NO_BOSSLOSTEND.
+        if self.game_over {
+            return;
+        }
+        if self.boss_round_end(self.round as i32) && !env_flag!("RRBTD6_NO_BOSSLOSTEND") {
+            return;
+        }
         // GreatWhiteLimitProjectile.OnRoundEnd (@0x180c79630): limitUntil = Simulation.time.
         let now = self.sim_elapsed as i64;
         for tw in &mut self.towers {
@@ -37210,7 +37536,9 @@ mod tests {
         let mut first_w: Vec<(u64, usize, [f32; 2])> = Vec::new();
         // Per frame: Path.bloonsList as (type, distance), when recorded.
         let mut lists: Vec<Option<Vec<(String, u32)>>> = Vec::new();
-        let mut ids: std::collections::HashMap<u64, (String, u32)> = Default::default();
+        // (Per id every B line in turn: a boss game's first emitted bloon can share the boss's
+        // Bloon.Id, recording x_boss_bloonarius_leak rt 30, "L 0 393 393" for Bloonarius1 and a MOAB.)
+        let mut ids: std::collections::HashMap<u64, Vec<(String, u32)>> = Default::default();
         let (mut first_time, mut times): (Option<i64>, Vec<i64>) = (None, Vec::new());
         // The game's cash at the first recorded frame (F lines' 5th field).
         let mut first_cash: Option<f64> = None;
@@ -37259,6 +37587,7 @@ mod tests {
                         spawn_rounds: f.get(4).map(|x| x.split(',').filter_map(|v| v.parse().ok()).collect()).unwrap_or_default(),
                         current: None,
                         tiers: std::sync::Arc::new(crate::boss_logic::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")))),
+                        curves: std::sync::Arc::new(crate::boss_logic::load_curves(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")))),
                         ..Default::default()
                     })
                 }
@@ -37304,14 +37633,15 @@ mod tests {
                 }
                 Some("B") if !frames.is_empty() => {
                     frames.last_mut().unwrap().1.push((f[2].into(), f[3].parse().unwrap()));
-                    ids.insert(f[1].parse().unwrap(), (f[2].to_string(), f[3].parse::<f32>().unwrap().to_bits()));
+                    ids.entry(f[1].parse().unwrap()).or_default().push((f[2].to_string(), f[3].parse::<f32>().unwrap().to_bits()));
                     places.last_mut().unwrap().push((0, bits(f[4].parse().unwrap()), bits(f[5].parse().unwrap())));
                     if let Some(h) = f.get(6).and_then(|h| h.parse::<i64>().ok()) {
                         stats.last_mut().unwrap().2.push((f[2].into(), f[3].parse::<f32>().unwrap().to_bits(), h));
                     }
                 }
                 Some("L") if !frames.is_empty() && f[1] == "0" => {
-                    *lists.last_mut().unwrap() = Some(f[2..].iter().filter_map(|x| ids.get(&x.parse::<u64>().unwrap()).cloned()).collect());
+                    let mut used: std::collections::HashMap<u64, usize> = Default::default();
+                    *lists.last_mut().unwrap() = Some(f[2..].iter().filter_map(|x| { let id = x.parse::<u64>().unwrap(); let k = used.entry(id).or_insert(0); *k += 1; ids.get(&id).and_then(|v| v.get(*k - 1)).cloned() }).collect());
                 }
                 Some("P") if !frames.is_empty() => {
                     places.last_mut().unwrap().push((1, bits(f[2].parse().unwrap()), bits(f[3].parse().unwrap())));
@@ -37388,6 +37718,7 @@ mod tests {
         if !env_flag!("RRBTD6_NO_RECLIVESMAX") {
             g.lives_max = Some(1e6);
         }
+        g.simulate_after_loss = !env_flag!("RRBTD6_NO_SIMAFTERLOSS");
         // "DartMonkey-205": base tower and tiers.
         // Where the game's first W lines have the towers (in placement order), when that isn't the
         // scenario's spot: map logic moved it before the recording opened (recording
@@ -39665,6 +39996,45 @@ mod beast_tests {
         assert_eq!(g.towers[1].deck.map(|x| x.1), Some(d.height));
         g.sell(0);
         assert!(g.towers.is_empty(), "deck towers go with the ship");
+    }
+
+    /// Pontoon (a land area on water) and Portable Lake (a water area on land), the Powers'
+    /// AddMakeshiftAreaModel: a tower goes on the deck when its areaTypes list the area's type
+    /// (Map.IsPlaceableInAreaType), and the Pontoon / Lake don't stack (filterOutSpecificTowers).
+    #[test]
+    fn pontoon_and_lake_decks() {
+        let (mut g, c) = logs_game();
+        if !g.power_tower_defs.contains_key("Pontoon") {
+            eprintln!("game.json without decks' newAreaType (game_data 25): skipped");
+            return;
+        }
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let sub = g.tower_defs.iter().position(|(x, _)| x == "MonkeySub").unwrap();
+        let pontoon = g.power_tower_defs["Pontoon"];
+        let lake = g.power_tower_defs["PortableLake"];
+        let deck_mid = |g: &Game, t: usize| {
+            let tw = &g.towers[t];
+            let d = g.tier_of(tw).unwrap().decks[0].clone();
+            let (sn, cs) = tw.angle.dsin_cos();
+            let m = [d.points.iter().map(|q| q[0]).sum::<f32>() / d.points.len() as f32, d.points.iter().map(|q| q[1]).sum::<f32>() / d.points.len() as f32];
+            [tw.pos[0] + cs * m[1] + sn * m[0], tw.pos[1] + sn * m[1] - cs * m[0]]
+        };
+        // The Pontoon floats on the pond; a land tower stands on it, a water one doesn't.
+        assert!(g.can_place(pontoon, c));
+        assert!(g.use_power("Pontoon", &serde_json::json!([]), c));
+        let p = deck_mid(&g, 0);
+        assert!(g.can_place(dart, p), "a Dart Monkey on the Pontoon");
+        assert!(!g.can_place(lake, p), "no Portable Lake on a Pontoon");
+        assert!(g.place(dart, p));
+        assert!(!g.can_place(sub, p) || g.deck_at(sub, p).is_none(), "no water tower on a land deck");
+        // A Portable Lake on land makes water for water towers only.
+        let land = (0..200).map(|k| { let a = k as f32 * 0.37; [c[0] + 60.0 + 4.0 * k as f32 * a.cos().abs(), c[1] + 4.0 * k as f32 * a.sin()] })
+            .find(|q| g.can_place(lake, *q)).expect("a land spot for the Lake");
+        let n = g.towers.len();
+        assert!(g.use_power("PortableLake", &serde_json::json!([]), land));
+        let l = deck_mid(&g, n);
+        assert!(g.deck_at(sub, l).is_some(), "a water tower on the Lake");
+        assert!(g.deck_at(dart, l).is_none(), "no land tower on the Lake");
     }
 
     /// P-BARRAGE: MOAB Barrage puts its damage-over-time on the strongest MOAB-class bloon; P-BIOHACK:

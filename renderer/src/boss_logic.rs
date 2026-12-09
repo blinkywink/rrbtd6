@@ -49,6 +49,78 @@ pub fn load(root: &Path) -> HashMap<String, BossTier> {
     std::fs::read(root.join("game/bosses.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// A UnityEngine.AnimationCurve as game/anim_curves.json has it (tools/assets/export_anim_curves.py):
+/// keys [time, value, inSlope, outSlope] (none weighted), pre / post wrap modes (2 = clamp).
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct AnimCurve {
+    pub keys: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub pre: i32,
+    #[serde(default)]
+    pub post: i32,
+}
+
+impl AnimCurve {
+    /// AnimationCurve.Evaluate (UnityPlayer 58.2: the Evaluate_Injected icall @0x18006d360 ->
+    /// @0x18057dac0, VERIFIED-DISASM): one key gives its value; before the first / from the last
+    /// key the clamped end value (the curves' wrap modes are all 2); else the segment's cached cubic
+    /// (CalculateCacheData @0x18057e2c0): dx = max(0.0001, rhs.time - lhs.time), inv = 1 / dx,
+    /// d1 = lhs.outSlope x dx, d2 = dx x rhs.inSlope, c0 = (d2 + d1 - dy - dy) x inv^2 x inv,
+    /// c1 = (dy + dy + dy - d1 - d1 - d2) x inv^2, c2 = lhs.outSlope, c3 = lhs.value, evaluated
+    /// ((c0 t + c1) t + c2) t + c3 at t = time - lhs.time; an infinite tangent steps (lhs.value for
+    /// +inf, rhs.value for -inf). In f32 in that order: recording boss_bloonarius_super_300 (the spew
+    /// Ceramic's 90 curve positions) and boss_bloonarius_dart_204 (48 bleeds' heights) exactly.
+    pub fn evaluate(&self, time: f32) -> f32 {
+        let k = &self.keys;
+        match k.len() {
+            0 => return 0.0,
+            1 => return k[0][1],
+            _ => {}
+        }
+        let (first, last) = (k[0], k[k.len() - 1]);
+        if time >= last[0] {
+            return last[1];
+        }
+        if first[0] > time {
+            return first[1];
+        }
+        let i = k.windows(2).position(|w| time < w[1][0]).unwrap_or(k.len() - 2);
+        let (l, r) = (k[i], k[i + 1]);
+        if l[3] == f32::INFINITY || r[2] == f32::INFINITY {
+            return l[1];
+        }
+        if l[3] == f32::NEG_INFINITY || r[2] == f32::NEG_INFINITY {
+            return r[1];
+        }
+        let span = r[0] - l[0];
+        let dx = if 0.0001 > span { 0.0001 } else { span };
+        let dy = r[1] - l[1];
+        let inv = 1.0 / dx;
+        let d1 = l[3] * dx;
+        let d2 = dx * r[2];
+        let inv2 = inv * inv;
+        let c0 = (d2 + d1 - dy - dy) * inv2 * inv;
+        let c1 = (dy + dy + dy - d1 - d1 - d2) * inv2;
+        let t = time - (0.0 + l[0]);
+        ((c0 * t + c1) * t + l[3]) * t + l[1]
+    }
+}
+
+/// AnimCurveData: an id's position curves and scale.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct AnimCurveData {
+    pub x: AnimCurve,
+    pub y: AnimCurve,
+    pub z: AnimCurve,
+    #[serde(default)]
+    pub scale: AnimCurve,
+}
+
+/// game/anim_curves.json by id (AnimCurve.GetAnimCurveData); empty when it isn't there.
+pub fn load_curves(root: &Path) -> HashMap<String, std::sync::Arc<AnimCurveData>> {
+    std::fs::read(root.join("game/anim_curves.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// BossBloonManager.OnRoundStart's GameModel.GetBloon: the name, "Elite" if elite, then the tier from 1.
 pub fn bloon_id(family: &str, elite: bool, tier_index: usize) -> String {
     format!("{family}{}{}", if elite { "Elite" } else { "" }, tier_index + 1)
@@ -390,6 +462,18 @@ mod tests {
     }
 
     #[test]
+    fn anim_curve_matches_unitys_cached_cubic_bit_for_bit() {
+        // (Synthetic keys; the expected bits are Unity's CalculateCacheData order in f32, the
+        // form that reproduces the recorded spew and bleed curves exactly.)
+        let c = AnimCurve { keys: vec![[0.0, 2.0, 0.0, 1.5], [0.3, 40.0, 12.5, 12.5], [1.1, 45.0, 0.0, 0.0]], pre: 2, post: 2 };
+        for (n, bits) in [(1, 0x400a6ee7u32), (7, 0x4103728c), (20, 0x42049a68), (27, 0x42200000), (50, 0x422abca4), (89, 0x42339d3c), (90, 0x4233b000)] {
+            assert_eq!(c.evaluate(n as f32 / 90.0).to_bits(), bits, "frame {n}");
+        }
+        assert_eq!(c.evaluate(-1.0), 2.0);
+        assert_eq!(c.evaluate(1.1), 45.0);
+    }
+
+    #[test]
     fn prevent_fallthrough_stops_a_hit_at_the_skull() {
         let mut t = HealthTrigger::new(&json!({"percentageValues":[0.75,0.5,0.25],"actionIds":["A","B","C"],"preventFallthrough":true}), 1000);
         assert_eq!(t.modified_damage(800, 100.0), 50.0);
@@ -406,6 +490,25 @@ mod tests {
         let mut t = HealthTrigger::new(&json!({"percentageValues":[0.01],"actionIds":["Bleed"],"repeatFirst":true}), 1000);
         assert_eq!(t.damage(1000, 5), 0);
         assert_eq!(t.damage(995, 30), 3);
+    }
+
+    /// The real exports, when they're there: every spawn curve a boss names is in anim_curves.json.
+    #[test]
+    fn exported_boss_curves_exist() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let (bosses, curves) = (load(&root), load_curves(&root));
+        if bosses.is_empty() || curves.is_empty() {
+            return;
+        }
+        for (id, boss) in &bosses {
+            for b in boss.of_type("SpawnBloonsActionModel") {
+                for list in ["animCurveIds", "moabAnimCurveIds"] {
+                    for c in b[list].as_array().into_iter().flatten() {
+                        assert!(curves.contains_key(c.as_str().unwrap_or("")), "{id} {c}");
+                    }
+                }
+            }
+        }
     }
 
     /// The real export, when it's there: every tier parses, every trigger's actions exist.

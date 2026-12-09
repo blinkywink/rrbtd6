@@ -114,6 +114,11 @@ impl Advanced {
             a.fullscreen = matches!(settings["advanced"]["window_mode"].as_u64(), Some(1 | 2));
         }
         a.disable_hidden_features();
+        // `--bench`: no frame cap, no vsync (as the real game's perf mode).
+        if crate::bench::args().is_some() {
+            a.fps_cap = 0;
+            a.vsync = false;
+        }
         a
     }
 

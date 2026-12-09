@@ -473,17 +473,21 @@ def main():
                     # CantTargetMoab sets cantHitMoab, and CollisionChecker.Process (@0x181276b00) then
                     # queries the BloonGrid with pad 0 instead of 40. FilterOutTag @0x180f4a9e0: tag
                     # "Moabs"; FilterWithTag @0x180f4bc20: moabTag ? inclusive : false; FilterWithTags
-                    # @0x180f4bf30: any tag "Moabs" / "Purple" / BloonType.IsMoab (.cctor @0x1814c06e0:
-                    # Moab, Bfb, Zomg, Ddt, Bad), inclusive ? found : !found; FilterMoab @0x180f49880: flip.
+                    # 58.2 @0x180f326b0 (VERIFIED-DECOMP): a tag "Moabs" / "Purple" (named), any tag
+                    # BloonType.IsMoab (.cctor @0x1814c06e0: Moab, Bfb, Zomg, Ddt, Bad) (typed); inclusive
+                    # ? named : !named && !typed (58.1 @0x180f4bf30 had inclusive ? named || typed: the
+                    # Ice Wall's inclusive ["Bad"] now queries with margin 40, recording
+                    # _canary582/silas_l20_r80 rt 617, the ZOMG meets it 35 away); FilterMoab @0x180f49880: flip.
                     t = x["type"]
                     if t == "FilterOutTagModel" and x["f"].get("tag") == "Moabs":
                         cant_moab = True
                     if t == "FilterWithTagModel" and x["f"].get("moabTag") and x["f"].get("inclusive"):
                         cant_moab = True
                     if t == "FilterWithTagsModel":
-                        found = any(g in ("Moabs", "Purple", "Moab", "Bfb", "Zomg", "Ddt", "Bad")
-                                    for g in (deref(x["f"].get("tags")) or []) if isinstance(g, str))
-                        cant_moab |= found if x["f"].get("inclusive") else not found
+                        tg = [g for g in (deref(x["f"].get("tags")) or []) if isinstance(g, str)]
+                        named = any(g in ("Moabs", "Purple") for g in tg)
+                        typed = any(g in ("Moab", "Bfb", "Zomg", "Ddt", "Bad") for g in tg)
+                        cant_moab |= named if x["f"].get("inclusive") else not (named or typed)
                     if t == "FilterMoabModel" and x["f"].get("flip"):
                         cant_moab = True
                     if x["type"] == "FilterGlueLevelModel":
@@ -1918,6 +1922,48 @@ def main():
             need_effects, mtp_filter = [], False
             # TargetMoabModel (Bomb Shooter's "Boom" attack): MOAB-class bloons first.
             prio_moab = any(x and x["type"] == "TargetMoabModel" for x in items(af["behaviors"]))
+            # Attack.CalcCantTargetMoab (VERIFIED-DECOMP 58.2 @0x1810d5730): not onlyTargetsMoab
+            # (CalcOnlyTargetsMoab @0x1810d57f0) and any attack behaviour's CantTargetMoab. AttackFilter
+            # (@0x1810d4ef0 / OnlyTargetsMoab @0x1810d5220): any of its filters'. FilterOutTag
+            # (@0x180f31160): tag "Moabs"; FilterWithTag (@0x180f323a0 / @0x180f32600): hasMoabTag and
+            # inclusive / hasMoabTag and not inclusive; FilterWithTags (@0x180f326b0, VERIFIED-DISASM):
+            # a "Moabs" / "Purple" tag (named), a BloonType.IsMoab tag (typed); inclusive ? named :
+            # !named && !typed (58.0 / 58.1 @0x180f4bf30: inclusive ? named || typed, so the Trance
+            # Totem's inclusive [Bad, Zomg, Bfb] couldn't target a lone MOAB in 58.0, recording
+            # mermonkey_004; 58.2 and 57.4 can, recording psi_l20_r80); FilterMoab: flip / not flip (@0x180f308e0). RandomTarget
+            # (@0x181108f60): !canTargetMoab. TargetMoab.OnlyTargetsMoab: true (@0x180527790). P-ATTACKCANTMOAB.
+            att_cant_moab, att_only_moab = False, False
+            for x in items(af["behaviors"]):
+                if not x:
+                    continue
+                if x["type"] == "AttackFilterModel":
+                    for flt in items(x["f"]["filters"]):
+                        if not flt:
+                            continue
+                        ft, ff = flt["type"], flt["f"]
+                        if ft == "FilterOutTagModel" and ff.get("tag") == "Moabs":
+                            att_cant_moab = True
+                        if ft == "FilterWithTagModel" and ff.get("hasMoabTag"):
+                            if ff.get("inclusive"):
+                                att_cant_moab = True
+                            else:
+                                att_only_moab = True
+                        if ft == "FilterWithTagsModel":
+                            # (As the projectile's cant_moab above: named / typed, 58.2.)
+                            tg = [g for g in (deref(ff.get("tags")) or []) if isinstance(g, str)]
+                            named = any(g in ("Moabs", "Purple") for g in tg)
+                            typed = any(g in ("Moab", "Bfb", "Zomg", "Ddt", "Bad") for g in tg)
+                            att_cant_moab |= named if ff.get("inclusive") else not (named or typed)
+                        if ft == "FilterMoabModel":
+                            if ff.get("flip"):
+                                att_cant_moab = True
+                            else:
+                                att_only_moab = True
+                if x["type"] == "RandomTargetModel" and not x["f"].get("canTargetMoab"):
+                    att_cant_moab = True
+                if x["type"] == "TargetMoabModel":
+                    att_only_moab = True
+            att_cant_moab = att_cant_moab and not att_only_moab
             glue_filter, skip_frozen, cant_hit, only_camo, offscreen = 0, False, 0, False, 0
             intel_camo = False
             offtrack_filter = False
@@ -2408,7 +2454,7 @@ def main():
                                 if any(y and y["type"].startswith("FighterPilotPattern") for y in items(af["behaviors"])) else None),
                     "prio_camo": prio_camo, "desperado_camo": any(d.get("canPrioritiseCamo") for d in desperado),
                     "desperado_marked": any(d.get("canTargetMarked") for d in desperado), "skip_effects": skip_effects, "need_effects": need_effects, "mtp_filter": mtp_filter, "if_target_attack": if_target_attack, "fixed_range": bool(af.get("fixedRange")), "track_target": track_target, "track_only_bloons": track_only_bloons, "track_closest": track_closest, "track_default": track_default, "track_fallback": track_fallback,
-                    "require_tags": require_tags, "exclude_tags": exclude_tags, "only_camo": only_camo,
+                    "require_tags": require_tags, "exclude_tags": exclude_tags, "cant_moab": att_cant_moab, "only_camo": only_camo,
                     # RandomTargetModel targetProvider (Benjamin's Bloon Trojan): RandomTarget.GetTarget.
                     "random_target": bool(deref(af.get("targetProvider")) and deref(af.get("targetProvider"))["type"] == "RandomTargetModel"),
                     # RotateToTargetAttackOffsetModel: the attack turns itself from its offset spot,
@@ -2767,6 +2813,13 @@ def main():
                 # SwitchDisplayModel (Lord Phoenix, Transforming Tonic): another model for `lifespan`.
                 if x["type"] == "SwitchDisplayModel":
                     out["switch"] = {"display": prefab_name(xf.get("display")), "lifespan": xf.get("lifespan", 0.0)}
+                # ExpireTowerAfterAbilityModel (Battle Cat): the tower is destroyed `rounds` round ends
+                # (at least 1) or timeFrames frames after its first use (ExpireTowerAfterAbility.Activate
+                # / Process / OnRoundEnd, VERIFIED-DECOMP @0x181163ea0 / @0x181164540 / @0x181164440);
+                # useRoundTime: frames count only while rounds are active.
+                if x["type"] == "ExpireTowerAfterAbilityModel":
+                    out["expire_after"] = {"rounds": xf.get("rounds", 0), "frames": xf.get("timeFrames", 0),
+                                           "round_time": bool(xf.get("useRoundTime")), "fx": blazing_one(xf.get("effectModel"))}
                 # MutateRemoveAllAttacksOnAbilityActivateModel: the tower's own attacks stop meanwhile.
                 if x["type"] == "MutateRemoveAllAttacksOnAbilityActivateModel":
                     out["mute"] = xf.get("lifespan", 0.0)
@@ -3754,7 +3807,10 @@ def main():
                 # (x right, y forward) units, that become placeable land at height z.
                 "decks": [{"points": [[q[0], q[1]] for q in (deref(b["f"].get("points")) or []) if isinstance(q, list)],
                            "height": next((q[2] for q in (deref(b["f"].get("points")) or []) if isinstance(q, list) and len(q) > 2), 0.0),
-                           "exclude": [x for x in (deref(b["f"].get("filterOutSpecificTowers")) or []) if isinstance(x, str)]}
+                           "exclude": [x for x in (deref(b["f"].get("filterOutSpecificTowers")) or []) if isinstance(x, str)],
+                           # newAreaType: the Area it creates is placeable for towers whose areaTypes
+                           # list it (Map.IsPlaceableInAreaType): Pontoon 2 (land on water), Portable Lake 1.
+                           "area": b["f"].get("newAreaType", 0)}
                           for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "AddMakeshiftAreaModel"],
                 # PreEmptiveStrikeLauncherModel (Sub x-5-x): a strike at each MOAB-class bloon.
                 "preempt": next((projectile(deref(b["f"]["projectileModel"])) for b in items(tobj["f"]["behaviors"])
@@ -4349,9 +4405,18 @@ def main():
             if not (isinstance(t, dict) and "f" in t):
                 continue
             name = t["f"]["_name"]
+            # EnergisingTotemBehaviorModel: rounds (its support's range lasts that many round ends)
+            # and monkeyMoneyCost (the TSM recharge).
+            totem = next(({"rounds": b["f"].get("rounds", 0), "mm_cost": b["f"].get("monkeyMoneyCost", 0)}
+                          for b in items(t["f"]["behaviors"]) if b and b["type"] == "EnergisingTotemBehaviorModel"), None)
             try:
-                res[pid] = {"name": name, "tower": tower(name), "tiers": tower_tiers(t["f"]["baseId"]),
-                            "unmodelled": sorted({b["type"] for b in items(t["f"]["behaviors"]) if b} - modelled)}
+                res[pid] = {"name": name, "tower": tower(name), "tiers": tower_tiers(t["f"]["baseId"]), "totem": totem,
+                            "unmodelled": sorted(({b["type"] for b in items(t["f"]["behaviors"]) if b} - modelled)
+                                                 # An ability's own behaviours, as "AbilityModel:<type>" (the
+                                                 # clone checks them against what its abilities do).
+                                                 | {"AbilityModel:" + x["type"] for b in items(t["f"]["behaviors"])
+                                                    if b and b["type"] == "AbilityModel"
+                                                    for x in items(b["f"].get("behaviors")) if x})}
             except Exception as e:  # a model the converters can't read yet: listed, not exported
                 print("power tower", pid, name, "not exported:", type(e).__name__, e, flush=True)
         return res

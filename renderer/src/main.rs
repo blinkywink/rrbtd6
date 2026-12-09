@@ -14,6 +14,7 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod packed;
+mod review;
 mod boss_logic;
 mod links;
 mod trophy_cosmetics;
@@ -43,6 +44,7 @@ mod mod_entities;
 mod mod_ui;
 mod mod_maps;
 mod load_work;
+mod bench;
 mod frame_bench;
 mod frame_pacer;
 mod platform;
@@ -438,6 +440,7 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
     // The difficulty from settings.json ("mode"), Medium by default.
     d.mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
+    if let Some(a) = bench::args() { d.mode = a.spec.difficulty.clone(); }
     d.map_difficulty = std::fs::read(root.join("ui/mapset.json")).ok()
         .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
         .and_then(|rows| rows.into_iter().find(|r| r["id"].as_str().is_some_and(|id| frontend::map_key(id) == map)))
@@ -809,6 +812,8 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
 }
 
 fn main() {
+    // `--bench <scenario>`: the performance suite's run (bench.rs), through the autotest path.
+    bench::init_env();
     platform::compat_test_env();
     mem_guard::limit_process();
     platform::lock_math();
@@ -1453,7 +1458,7 @@ const VINE_END_FRAMES: i32 = 23;
     let sync_sim = std::env::var_os("RRBTD6_SYNC_SIM").is_some();
     let mut sim_worker = sim_thread::SimWorker::new();
     let mut acc = 0.0f32;
-    let mut auto_start = read_settings(&root)["auto_start"].as_bool().unwrap_or(true);
+    let mut auto_start = bench::args().is_some() || read_settings(&root)["auto_start"].as_bool().unwrap_or(true);
     // The real game back from the sim thread (sim_thread): its steps' accumulator and timings, and
     // expired sentries moving the selection, as after inline steps.
     macro_rules! join_sim {
@@ -1494,7 +1499,8 @@ const VINE_END_FRAMES: i32 = 23;
     // Victory / defeat screens: shown once when the game ends; Review Map hides them until the
     // next click.
     let mut end_shown = false;
-    let mut reviewing = false;
+    let mut review = review::Review::default();
+    let mut force_won = false;
     // The front end (main menu -> map -> difficulty -> mode). Autotests start in the game unless
     // RRBTD6_FRONT=main|maps|difficulty|modes asks for a front-end screenshot.
     let mut pause_options_test=if std::env::var_os("RRBTD6_AUTOTEST").is_some(){std::env::var("RRBTD6_PAUSE_OPTIONS").ok()}else{None};
@@ -1569,6 +1575,7 @@ const VINE_END_FRAMES: i32 = 23;
         let v:Vec<usize>=s.split(':').map(str::parse).collect::<Result<_,_>>().ok()?;
         (v.len()==4&&v[2]<3).then(||(v[0],v[1] as u32,v[2],v[3] as u32))
     })}else{None};
+    let mut bench_run:Option<bench::Run>=None;
     let mut frame_capture=frame_bench::Capture::from_env();
     let bench_steps=if autotest.is_some()&&frame_capture.is_some(){Some(std::env::var("RRBTD6_BENCH_STEPS").ok().and_then(|v|v.parse::<u32>().ok()).unwrap_or(2).clamp(1,60))}else{None};
     if bench_steps.is_some(){game.lives=1.0e12;}
@@ -1634,7 +1641,7 @@ const VINE_END_FRAMES: i32 = 23;
                 placed += 1;
             }
         }
-        'outer: for &d in if at.is_empty() { &spots[..] } else { &[] } {
+        'outer: for &d in if at.is_empty() && bench::args().is_none() { &spots[..] } else { &[] } {
             let c = game.track.pos(d);
             // Further out when the near ring has no room (water towers need the pond).
             'ring: for r in [24.0f32, 40.0, 60.0, 90.0, 130.0] {
@@ -1752,6 +1759,7 @@ const VINE_END_FRAMES: i32 = 23;
                 eprintln!("autotest: gallery {name}: {k} of {}", tiers.len());
             }
         }
+        if let Some(a)=bench::args(){bench::setup(&mut game,&a.spec);bench_run=Some(bench::Run::new(a));}
         // RRBTD6_PARAGON: the three placed towers become 5-0-0, 0-5-0 and 0-0-5, then the
         // first buys its Paragon.
         if std::env::var("RRBTD6_PARAGON").is_ok() && game.towers.len() >= 3 {
@@ -2059,7 +2067,7 @@ const VINE_END_FRAMES: i32 = 23;
             // Restarted: nothing held of the old game stays (selection, end screen, effects).
             if std::mem::take(&mut runtime.replica.restarted){
                 (placing,selected,picking,ability_pick)=(None,None,None,None);
-                pops.clear();(end_shown,reviewing)=(false,false);
+                pops.clear();end_shown=false;review=review::Review::default();
                 refresh_models_after_menu=true;
             }
             game.removed.clear();speed=runtime.replica.speed as u32;auto_start=runtime.replica.auto_start;
@@ -2132,7 +2140,7 @@ const VINE_END_FRAMES: i32 = 23;
                     (placing,selected,picking,ability_pick)=(None,None,None,None);
                     front.begin_loading();pending_map=Some(config.room.settings.map.clone());
                     coop_config=Some(config);coop_runtime=None;coop_error=None;monkey_names_sent=false;
-                    (end_shown,reviewing,menu)=(false,false,None);speed=1;auto_start=false;acc=0.0;in_front=false;
+                    (end_shown,menu)=(false,None);review=review::Review::default();speed=1;auto_start=false;acc=0.0;in_front=false;
                 }
                 Some(frontend::FrontAction::PlayChallenge(planned)) => {
                     // A community challenge: its map, mode and rules for this game only (the
@@ -2143,7 +2151,7 @@ const VINE_END_FRAMES: i32 = 23;
                     solo_challenge=Some((planned.mode,rules));
                     front.begin_loading();
                     pending_map = Some(planned.map);
-                    (end_shown, reviewing, menu) = (false, false, None);
+                    (end_shown, menu) = (false, None); review = review::Review::default();
                     in_front = false;
                 }
                 Some(frontend::FrontAction::Play { map, mode }) => {
@@ -2152,7 +2160,7 @@ const VINE_END_FRAMES: i32 = 23;
                     front.begin_loading();
                     save_setting(&root, "mode", serde_json::json!(mode));
                     pending_map = Some(map);
-                    (end_shown, reviewing, menu) = (false, false, None);
+                    (end_shown, menu) = (false, None); review = review::Review::default();
                     in_front = false;
                 }
                 Some(frontend::FrontAction::Quit) => break,
@@ -2308,13 +2316,13 @@ const VINE_END_FRAMES: i32 = 23;
                 // Freeplay started (everyone pressed it): the screen goes.
                 if game.freeplay && !game.won {
                     close = true;
-                    (end_shown, reviewing) = (false, false);
+                    end_shown = false; review = review::Review::default();
                 }
             }
             // A co-op partner continued (or restarted) the match: the Defeat screen goes for everyone.
             if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over {
                 close = true;
-                (end_shown, reviewing) = (false, false);
+                end_shown = false; review = review::Review::default();
             }
             if matches!(kind, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat) {
                 if let Some(h) = hud.as_mut() {
@@ -2380,7 +2388,7 @@ const VINE_END_FRAMES: i32 = 23;
                             coop_config=None;coop_runtime=None;coop_error=None;
                             (placing, selected, picking, ability_pick) = (None, None, None, None);
                             acc = 0.0;
-                            (end_shown, reviewing) = (false, false);
+                            end_shown = false; review = review::Review::default();
                             close = true;
                         }
                         menus::MenuAction::Restart => {
@@ -2392,7 +2400,7 @@ const VINE_END_FRAMES: i32 = 23;
                             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
                             pops.clear();
                             (placing, selected, speed, acc) = (None, None, 1, 0.0);
-                            (end_shown, reviewing) = (false, false);
+                            end_shown = false; review = review::Review::default();
                             // (A restart starts the match again: InGame.StartMatch -> CheckGameType.)
                             h.mode_popup.start(&game.mode_name, game.sandbox, game.round, game.cash);
                             }
@@ -2408,18 +2416,18 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Freeplay);}else{game.start_freeplay();}
                             // (The co-op screen stays until everyone has pressed it.)
                             if kind != menus::Menu::CoopVictory {
-                                (end_shown, reviewing) = (false, false);
+                                end_shown = false; review = review::Review::default();
                                 close = true;
                             }
                         }
                         menus::MenuAction::ReviewMap => {
-                            reviewing = true;
+                            review.enter();
                             close = true;
                         }
                         menus::MenuAction::Continue => {
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Continue);}
                             else{game.continue_after_defeat();}
-                            (end_shown, reviewing) = (false, false);
+                            end_shown = false; review = review::Review::default();
                             close = true;
                         }
                     }
@@ -2488,7 +2496,7 @@ const VINE_END_FRAMES: i32 = 23;
         // field is being typed in.
         if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
-        binds.muted = mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
+        binds.muted = review.active||mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -5315,7 +5323,7 @@ const VINE_END_FRAMES: i32 = 23;
             // An end screen opening this frame: its background is the map alone, blurred
             // (Backdrop::capture_map_blur), so it's taken before the HUD draws.
             let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat))
-                || ((game.won || game.game_over) && (!end_shown || (reviewing && is_mouse_button_pressed(MouseButton::Left))));
+                || ((game.won || game.game_over) && (!end_shown || review.return_pending));
             let mut end_map = end_opening.then(menus::Backdrop::capture_map_blur);
             // EnterCustomMode (VERIFIED-DECOMP @0x180a60e70): the selected tower is kept and
             // deselected, CancelPurchaseButton.Show, the helper message GetHelperMessage() (no
@@ -5435,7 +5443,11 @@ const VINE_END_FRAMES: i32 = 23;
             macroquad::set_draw_tag("hud");
             h.coop_selected_owner = coop_runtime.as_ref().zip(selected.and_then(|t| game.towers.get(t)))
                 .and_then(|(r, tw)| r.replica.owners.get(&tw.id).copied()).map(|o| (o, o == front.coop_slot()));
+            h.review = review.active;
             let mut actions = h.draw(&game, selected, placing, speed, auto_start);
+            // Review Map (isReviewMapMode): look only. Selecting towers, the info panel, pops and the
+            // pause button work; nothing that changes the game does.
+            review.filter(&mut actions);
             // A teammate's tower: its menu's buttons act only for the owner (TSMButton without
             // ignoreOwnerCheck; the simulation refuses them anyway).
             if h.coop_selected_owner.is_some_and(|(_, mine)| !mine) {
@@ -5508,6 +5520,7 @@ const VINE_END_FRAMES: i32 = 23;
                             game.start_round();
                         }
                     }
+                    hud::Action::ReviewReturn => {},
                     hud::Action::Pause => open_menu = Some(menus::Menu::Pause),
                     hud::Action::Upgrades(i) => {
                         h.menus.open_upgrades(i);
@@ -5655,16 +5668,20 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // The end screens (VictoryScreen / DefeatScreen) open once the game ends; after
             // Review Map a click brings them back.
+            // RRBTD6_FORCE_WIN=<s>: a win that many seconds after launch (to check the end screens by hand).
+            if let Some(t) = std::env::var("RRBTD6_FORCE_WIN").ok().and_then(|v| v.parse::<f64>().ok()) {
+                if get_time() > t && !game.game_over && !force_won { game.won = true; force_won = true; }
+            }
             let ended = game.won || game.game_over;
             // Continued (a co-op partner's Continue too): the next end shows its screen again.
             if !ended && end_shown {
-                (end_shown, reviewing) = (false, false);
+                end_shown = false; review = review::Review::default();
             }
             // A co-op match over: nothing left to rejoin.
             if ended && !end_shown && coop_runtime.is_some() {
                 frontend::FrontEnd::coop_forget_rejoin(&root);
             }
-            if ended && (!end_shown || (reviewing && is_mouse_button_pressed(MouseButton::Left))) {
+            if ended && (!end_shown || review.return_pending) {
                 if !end_shown && !game.sandbox && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
                     let profile_root=root.clone();let won=game.won;let completed_round=game.round;
                     let mode=game.mode_name.clone();let coop=coop_runtime.is_some();
@@ -5698,7 +5715,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let coop_loss = !game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
                 if coop_loss { h.menus.coop_defeat.open(end_shown, game.freeplay); }
                 end_shown = true;
-                reviewing = false;
+                review.opened();
                 open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
             }
             // InGame.DrainXpAndCheckLevelUp: a rank owed after a round's XP opens the Level Up
@@ -5973,6 +5990,7 @@ const VINE_END_FRAMES: i32 = 23;
                 break;
             }
         }
+        if let Some(run)=bench_run.as_mut(){if run.frame(&mut game){break;}}
         if perf_on {
             let target = if adv.fps_cap == 0 { 60.0 } else { adv.fps_cap as f32 };
             perf.frame((get_time() - cpu_t0) * 1000.0, (sim_stats.0 - perf_sim0).max(0.0) * 1000.0,

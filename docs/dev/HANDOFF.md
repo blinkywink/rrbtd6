@@ -54,12 +54,25 @@ Message the other session before editing its files.
   a newer BTD6 exports the art our data names. publish_data.sh refuses an install older than the tools, and
   test_data_pack fails when STEP_VERSIONS moved on without republishing (hosted_data.json "tools").
   After a data or exporter change: `sh tools/publish_data.sh`, commit tools/hosted_data.json, release.
+- **Regressions run on the Mac (owner, 2026-12-08):** `sh tools/rec/mac_regress.sh --brief <sets>` (same args and
+  RRBTD6_BASELINE as compare.sh) syncs the working tree to ~/rrbtd6-regress-tower and changed game data to
+  ~/rrbtd6-regress, runs compare.sh there (8 jobs). Recordings live on the Mac (sync_mac.sh); PC copies go once verified there.
 - **TARGET 58.2 (owner, 2026-12-08):** Steam updated BTD6 to 58.2 (buildid 27219645) at 2026-12-08 17:55, mid-batch;
   the owner chose to move to 58.2. Everything targets 58.2 now. 58.1 recordings (before 17:55) stay valid unless 58.2
   changed what they use. Code diff research/dumps/update/code-diff-58.1-58.2.txt: the sim-cited CALLS (Pickup.Process,
   GyrfalconPattern.IsBloonValid, CorvusManager.OnBloonDegrade) are the same ones that flipped the other way 58.0->58.1:
   method-extent noise; new ones are UI/cosmetic (InstaMonkeyRewardPanel, PowersMenu.PowerUseSuccess IsModdedGame,
   CosmeticHelper) plus Map.* extent noise. heli_110.rec (made after the update) is in recordings/quarantine_582.
+  BUT the diff missed a real sim change: FilterWithTags.CantTargetMoab (58.2 @0x180f326b0) with inclusive now looks only
+  at the "Moabs" / "Purple" tags, not BloonType.IsMoab ones, so Silas's Ice Wall (inclusive ["Bad"]) and ~100 other
+  projectiles (inclusive Zomg/Ddt/Bad/Bfb lists) query the grid with margin 40 (build_game_data.py `cant_moab`; re-extracted
+  2026-12-09 with game_mk.json and mk/*.json; recording _canary582/silas_l20_r80 matches with it, the 58.1 Silas
+  recordings (hero_levels/hero_maps*, silas_l20_mk) no longer: re-record them on 58.2). `--only game_data` used to read the
+  previous build's decoded/ model, container index and research/dumps metadata: extract_all.py now stamps each step's
+  build (.extract_stamps.json, research/dumps/metadata_fingerprint.txt) and re-runs stale inputs first. 58.2 canaries (2026-12-08):
+  sub_052 (P-EFFECTDYING) and map_geared_spike_204_r40 (P-MOVEMODELPOS) were clone gaps the new recorder's start
+  exposed, now match on both versions; super_502 rt 309 is a one-frame open gap (a seeker's look at a wind-carried
+  MOAB: the game turns to the MOAB's frame-start spot + circle offset, the clone drops it, P-SEEKOFFTRACK).
   Older history: target was 58.1 (58.1.12441) from 2026-12-07. 58.0 -> 58.1 game data:
   9 tower models cosmetic, BUT Bloonscrapper changed for real (every weapon eject 0,12.65,0.5 -> 0,0,0; ScrapCash ability
   moved from tier 3 to tier 4; tier 4/5 abilities no longer usable between rounds): its 17 58.0 recordings fail on 58.1 data (0/17) and are re-recorded first; code: research/dumps/update/code-diff-58.0-58.1.txt (sim ones:
@@ -76,12 +89,13 @@ erec581.log; old ones to
   58.1 hero_maps*/lives 2026-12-08 (2): 54 maps had `"logic": null` since 2026-12-01 (areas without ids): export_map.py writes area ids, 44 local maps patched + mechanics re-run (Workshop/Cargo MOAB paths open again): sets 864 -> 880, root map 39 -> 41; az probe fixed after (P-PROBEFORCED, P-BASESKIPID: sets 881, root map 42, none lost); hosted data needs republishing (58-leads.md end).
   58.1 Silas/Psi 2026-12-08 (3): cantHitMoab from every filter's CantTargetMoab (P-CANTHITMOAB, game.json `cant_moab`; local game.json + mk/*.json patched): grid margin 0 + MOAB-class out; touched sets +21 newly match (Silas walls, MOAB-speed maps, lives_silas_l20), 7 newly differ, all 57.4 recordings (re-record); hosted data needs republishing (58-leads.md end).
   58.x sweep 2026-12-08 (4): path spawn/leak from pointInfos (3D lengths), PreGamePrep keeps paths without a dumped leak, LeakPoint `leak_at` (3 maps patched; republish data): 58.x diffs 273 -> 183, none new (58-leads.md).
+  58.x Rosalia 2026-12-08 (5): untilLeak computed again (lost with export_map.py), P-ROSASPAWN refuted/off, 58 boost end keeps pursuit, unboosted pursuit range 50 (isGlobal): 58.x diffs 520 -> 472 over psets, none new; left rosalia_l18_r80, rosalia_l10_r40, bloonariusprime_rosalia (58-leads.md end).
 - **58.0 port:** setup clean on 58.0 (Mac 430 s). Re-recording of the 363 recordings that use a
   changed tower/hero plus 147 new scenarios is queued/in progress: plan and steps in
   `research/btd6-58-recordings.md`; impact list `BTD6_58_IMPACT.md`.
 - **Bosses** (branch claude/bosses-451da6, 2026-12-08): boss logic in renderer/src/game/bosses.rs (skull actions,
-  timers, entrance invulnerability, spawn cash, round end with a boss out, leak = game over, boss aim order, skull damage cap, round limit, spawn walk to track), BossUI health bar; dart_204
-  matches exactly, super_300 state-exact (spew flight positions need the AnimationCurves); what's left, numbered, in BOSSES.md "What's left".
+  timers, entrance invulnerability, spawn cash, round end with a boss out, leak = game over, boss aim order, skull damage cap, round limit, spawn walk to track, spawn curves from game/anim_curves.json with Unity's exact AnimationCurve.Evaluate), BossUI health bar;
+  both boss recordings (dart_204, super_300) match exactly; what's left, numbered, in BOSSES.md "What's left".
 - **Bloonscrapper** (58.0's new tower): port in progress, see `research/towers/bloonscrapper.md`.
 - **Mods:** BTD6 Mod Editor mods import as RustTD6 mods: 22 of 41 popular real mods
   (`research/mods-import.md`, blockers: new tower families 8 mods, round sets we lack 6, heroes /
@@ -90,7 +104,7 @@ erec581.log; old ones to
   (`COMMUNITY_MODS.md`).
 - **Release:** 0.835 published 2026-12-02. Later commits (Creator Hub, round-set import) wait for
   the next batch.
-- **Visual gaps (powers / Geraldo, 2026-12-08):** inventory table in VISUALS.md "Geraldo items, Powers and placeables": every item / placeable Power model draws. Fixed: the cape's WornHerosCapeTransformation, sub-tower placement clips, Rare Quincy turntable spin (needs setup re-run + publish_data, see VISUALS). Power full-screen effects shown (sprite colour tracks, fullscreen displays, lifespan; setup particles 7). Left: 15 power towers not placeable (`unmodelled` behaviours, sim), rabbit merge walk/effect (sim), Rejuv "+lives" text (string literal), Gadgeteer item skins.
+- **Visual gaps (powers / Geraldo, 2026-12-08):** inventory table in VISUALS.md "Geraldo items, Powers and placeables": every item / placeable Power model draws. Fixed: the cape's WornHerosCapeTransformation, sub-tower placement clips, Rare Quincy turntable spin (needs setup re-run + publish_data, see VISUALS). Power full-screen effects shown (sprite colour tracks, fullscreen displays, lifespan; setup particles 7). Power towers (2026-12-09): Spooky Creature, Pontoon, Portable Lake, Battle Cat (ExpireTowerAfterAbility), Energising Totem (roundsRemaining range gate, recharge_totem: no TSM button yet) placeable; game.rs power_behavior_ok lists what a Power tower may have; needs setup game_data 26 + publish_data. Left: Tech Bot (TechBotLink / AmbushTech: link UI, banned list, decompiled in research/dumps/decomp/TechBotLink), Sword of Power / She-Ra / Skeletor (TowerExpire on a Power tower, hero-skin filters, GainShieldOnAttack, Skeletor's interval ability), the 5 Pro Powers (PowerProTowerModel), Dungeon Statue (isHidden: BasePowersMenu never offers it). SellStackedTowers: a marker in the sim (Map.CheckForStackedTowers is the removables' check), its reader is Unity-side, not found, rabbit merge walk/effect (sim), Rejuv "+lives" text (string literal), Gadgeteer item skins.
 
 ## Unattended queue (credit runs: take the first unchecked chunk; tick it with a one-line result)
 
@@ -140,7 +154,7 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
 - [ ] [rec] 2026-12-08: recording now batch + speed 10 (`RECORD_BATCH=1 RECORD_SPEED=10`, record.sh; ~10 s a recording, 4e6197bc; 25/25 batch recordings matched). Queued after the 58.1 re-records: 1437 never-recorded scenarios ($TEMP/q_new_fixed.txt: 690 tower states deduped by tower id, 141 x_, 606 maps/heroes/modes; rt_/lg_/perf/fx left out). They land top-level (NEW _root/<name>); file them into pending/<set>/ and compare per tower.
 - [ ] [research] Rosalia map family (58-leads.md "sweep A" family 1, 19 recordings, map_ravine_rosalia_l10_r40 smallest early diff): at the first position-diff rt print the diverging projectile (model, target) in the clone with RRBTD6_GREP, read the game's mover for it, port only if decompile-backed.
 - [x] [read] DONE 2026-12-03 (only the 28 mermonkey + alchemist_001 exist here, alchemist/druid update58 are Mac-only; 7 differ in 3 families, 58-leads.md "sweep B"): 58.0 sweep B: update58 mermonkey (28), alchemist (25), druid (24).
-- [ ] [research] Mermonkey 0-0-4 Trance Totem (58-leads.md "sweep B" family 1, mermonkey_004/014/104/004_mk, peninsula_204): the clone's totem throws at rt 598, the game's does not; print totem range/cooldown/Moab distance, test the totem without the water range multiplier behind a flag, port only if all five match and mermonkey/mk_t4/mk_up don't drop.
+- [x] [research] Mermonkey 0-0-4 Trance Totem (58-leads.md "sweep B" family 1): SOLVED as a 58.0/58.1-only rule. FilterWithTags.CantTargetMoab then counted an inclusive MOAB type ([Bad, Zomg, Bfb] -> cantTargetMoab), and Targetting.QuickTargetCheck skips such an attack while only MOABs are on the track. 58.2 reverted it (VERIFIED-DISASM @0x180f326b0), so the 58.0 totem recordings (mermonkey_004/_004_mk/_004_mks7, combo4_beast_mermonkey(_mk), combo5_water(_mk); these 7 match with the 58.0 rule) need re-recording on 58.2 to show the totem. P-ATTACKCANTMOAB (attack cant_moab, no +40 segments, QuickTargetCheck) is ported for 58.2 and neutral on 28 sets.
 - [x] [read] DONE 2026-12-03 (44 of 70 local names differ: Rosalia, Skywarden x7 groups, Desperado, Bucc, Dart; Dartling x5x and Glue match; 58-leads.md "sweep C", takedown cash plan 4a) 58.0 sweep C: update58 dartling (23), bucc / monkeybuccaneer (30), rosalia (17), sky (16), gluegunner (8), desperado (8), dart (8): same as sweep A.
 - [x] [research] DONE 2026-12-07 (ported: monkeybuccaneer_050_ab_mk MATCH, bucc 35/36 and mk_ab / mk_up unchanged otherwise; decoded 58.1: 5 GiveCashOnPop "MoabTakeDownCash" mult 1 flat 0) P-TAKEDOWN58 (58-leads.md "sweep C" 4a): 0-5-0 ZOMG Takedown pays 2x plain (58.0 Collide lost the BloonWorthMutator, GiveCashOnPop instead); port the plan behind RRBTD6_NO_TAKEDOWN58, monkeybuccaneer_050_ab_mk must MATCH, bucc / mk_ab / mk_up must not drop.
 - [x] [read] DONE 2026-12-03 (93 names, 57 match, 36 differ in 9 groups: Rosalia 19, Totem 6, DanD leak 2, Ice 3, sub paragon, Brickell l11; 58-leads.md "sweep D"): 58.0 sweep D: lives (36), maptowers (13), hero_levels (13), mk_sub (12), mk_hero (11), mk_t5 (10), mk_t4 (9), hero_maps2 (9), mk_combo (7), mk_up (6): same as sweep A.

@@ -311,7 +311,7 @@ impl CpuClock {
 
 /// The process's user + kernel CPU seconds so far.
 #[cfg(windows)]
-fn process_cpu_seconds() -> Option<f64> {
+pub(crate) fn process_cpu_seconds() -> Option<f64> {
     // (Declared as frame_pacer's benchmark does.)
     #[repr(C)]
     #[derive(Default)]
@@ -361,21 +361,21 @@ fn rusage() -> Option<Rusage> {
 }
 
 #[cfg(unix)]
-fn process_cpu_seconds() -> Option<f64> {
+pub(crate) fn process_cpu_seconds() -> Option<f64> {
     let r = rusage()?;
     let t = |v: &Timeval| v.sec as f64 + v.usec as f64 * 1e-6;
     Some(t(&r.utime) + t(&r.stime))
 }
 
 #[cfg(not(any(windows, unix)))]
-fn process_cpu_seconds() -> Option<f64> {
+pub(crate) fn process_cpu_seconds() -> Option<f64> {
     None
 }
 
 /// The process's resident memory (MB): the working set on Windows, /proc/self/statm on Linux,
 /// the peak resident size elsewhere (getrusage's ru_maxrss: bytes on Apple systems).
 #[cfg(windows)]
-fn rss_mb() -> Option<f64> {
+pub(crate) fn rss_mb() -> Option<f64> {
     #[repr(C)]
     #[derive(Default)]
     struct Counters {
@@ -394,8 +394,57 @@ fn rss_mb() -> Option<f64> {
     (unsafe { GetProcessMemoryInfo(CURRENT_PROCESS, &mut c, c.cb) } != 0).then(|| c.working_set as f64 / 1048576.0)
 }
 
+/// The process's private memory (MB): Windows' PrivateUsage (what SimRecorder's perf mode logs for
+/// the real game); elsewhere the resident size.
+#[cfg(windows)]
+pub(crate) fn private_mb() -> Option<f64> {
+    // PROCESS_MEMORY_COUNTERS_EX.
+    #[repr(C)]
+    #[derive(Default)]
+    struct CountersEx {
+        cb: u32,
+        page_faults: u32,
+        rest: [usize; 8],
+        private_usage: usize,
+    }
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(p: isize, c: *mut CountersEx, size: u32) -> i32;
+    }
+    let mut c = CountersEx { cb: std::mem::size_of::<CountersEx>() as u32, ..Default::default() };
+    (unsafe { GetProcessMemoryInfo(CURRENT_PROCESS, &mut c, c.cb) } != 0).then(|| c.private_usage as f64 / 1048576.0)
+}
+
+/// Installed physical memory (MB), where the OS says.
+#[cfg(windows)]
+pub(crate) fn total_ram_mb() -> Option<u64> {
+    #[repr(C)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total_phys: u64,
+        rest: [u64; 5],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(s: *mut MemoryStatus) -> i32;
+    }
+    let mut m = MemoryStatus { length: std::mem::size_of::<MemoryStatus>() as u32, load: 0, total_phys: 0, rest: [0; 5] };
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| m.total_phys >> 20)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn total_ram_mb() -> Option<u64> {
+    None
+}
+
+#[cfg(not(windows))]
+pub(crate) fn private_mb() -> Option<f64> {
+    rss_mb()
+}
+
 #[cfg(target_os = "linux")]
-fn rss_mb() -> Option<f64> {
+pub(crate) fn rss_mb() -> Option<f64> {
     use std::io::Read;
     // Read into a stack buffer: no allocation.
     let mut buf = [0u8; 128];
@@ -405,12 +454,12 @@ fn rss_mb() -> Option<f64> {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn rss_mb() -> Option<f64> {
+pub(crate) fn rss_mb() -> Option<f64> {
     rusage().map(|r| r.rest[0] as f64 / 1048576.0)
 }
 
 #[cfg(not(any(windows, unix)))]
-fn rss_mb() -> Option<f64> {
+pub(crate) fn rss_mb() -> Option<f64> {
     None
 }
 

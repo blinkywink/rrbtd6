@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "areas": [
     [
       "Bloons & MOABs",
@@ -50,12 +50,12 @@
         [
           "Dart Monkey",
           78,
-          80
+          88
         ],
         [
           "Boomerang Monkey",
           100,
-          100
+          111
         ],
         [
           "Bomb Shooter",
@@ -204,7 +204,7 @@
         ],
         [
           "Rosalia",
-          1,
+          2,
           3
         ],
         [
@@ -249,7 +249,7 @@
         ],
         [
           "Psi",
-          2,
+          3,
           3
         ],
         [
@@ -279,7 +279,7 @@
       [
         [
           "Map spot checks",
-          79,
+          81,
           82
         ],
         [
@@ -289,7 +289,7 @@
         ],
         [
           "Heroes on other maps",
-          32,
+          35,
           37
         ],
         [
@@ -339,17 +339,17 @@
         ],
         [
           "Heroes",
-          46,
+          48,
           52
         ],
         [
           "Every map",
-          77,
+          79,
           82
         ],
         [
           "Towers on maps",
-          25,
+          26,
           26
         ],
         [

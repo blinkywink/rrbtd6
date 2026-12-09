@@ -81,6 +81,13 @@ impl Game {
             let placed = self.place(def, at);
             if placed {
                 self.power_fx(behaviors, at);
+                // EnergisingTotemBehavior.Initialise (VERIFIED-DECOMP @0x1810500e0): roundsRemaining = rounds.
+                if let Some(&(_, td)) = self.totem_defs.iter().find(|x| x.0 == def) {
+                    if let Some(tw) = self.towers.iter().rev().find(|t| t.def == def) {
+                        let id = tw.id;
+                        self.totem_rounds.push((id, td.rounds));
+                    }
+                }
             }
             return placed;
         }
@@ -371,13 +378,13 @@ mod tests {
         assert_eq!(g.dart_time_rate(), 1.0);
     }
 
-    /// Cave Monkey places its tower free; Banana Farmer is usable, Pontoon (makeshift water) isn't yet.
+    /// Cave Monkey places its tower free; Banana Farmer is usable, Skeletor (TowerExpire, abilities) isn't yet.
     #[test]
     fn cave_monkey_tower() {
         let mut g = game();
         assert!(g.power_usable("CaveMonkey", &serde_json::json!([])));
         assert!(g.power_usable("BananaFarmer", &serde_json::json!([])));
-        assert!(!g.power_usable("Pontoon", &serde_json::json!([])));
+        assert!(!g.power_usable("Skeletor", &serde_json::json!([])));
         let def = g.power_tower_defs["CaveMonkey"];
         assert!(g.shop.iter().all(|s| s.id != g.tower_defs[def].0));
         g.cash = 0.0;
@@ -388,6 +395,84 @@ mod tests {
         assert!(g.use_power("CaveMonkey", &serde_json::json!([]), spot));
         assert_eq!(g.towers.len(), n + 1);
         assert_eq!(g.cash, 0.0);
+    }
+
+    /// Spooky Creature (IgnoreAllMutatorsTower, areaTypes land + unplaceable): placed free, and no buff
+    /// (a Monkey Boost, here) reaches it while it reaches a Dart Monkey.
+    #[test]
+    fn spooky_creature_ignores_mutators() {
+        let mut g = game();
+        assert!(g.power_usable("SpookyCreature", &serde_json::json!([])));
+        let def = g.power_tower_defs["SpookyCreature"];
+        assert!(g.power_ignore_mutators.contains(&def));
+        let c = g.track.pos(300.0);
+        let spot = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 40.0 * a.dcos(), c[1] + 40.0 * a.dsin()] })
+            .find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.use_power("SpookyCreature", &serde_json::json!([]), spot));
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let q = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 70.0 * a.dcos(), c[1] + 70.0 * a.dsin()] })
+            .find(|p| g.can_place(dart, *p)).unwrap();
+        assert!(g.place(dart, q));
+        g.monkey_boost(2.0, 600);
+        let b = g.compute_buffs();
+        let s = g.towers.iter().position(|t| t.def == def).unwrap();
+        let d = g.towers.iter().position(|t| t.def == dart).unwrap();
+        assert_eq!(b[s].rate_mult, 1.0);
+        assert_eq!(b[d].rate_mult, 2.0);
+    }
+
+    /// Battle Cat: its Transform ability once a round (startOffCooldown), then
+    /// ExpireTowerAfterAbility takes it 4 round ends later (rounds 4, timeFrames out of reach).
+    #[test]
+    fn battle_cat_expires_after_its_ability() {
+        let mut g = game();
+        let Some(&def) = g.power_tower_defs.get("BattleCat") else {
+            eprintln!("game.json without the ability behaviours (game_data 25): skipped");
+            return;
+        };
+        let c = g.track.pos(300.0);
+        let spot = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + 40.0 * a.dcos(), c[1] + 40.0 * a.dsin()] })
+            .find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.use_power("BattleCat", &serde_json::json!([]), spot));
+        let id = g.towers.iter().find(|t| t.def == def).unwrap().id;
+        g.expire_subs(true);
+        assert!(g.towers.iter().any(|t| t.id == id), "no expiry before the ability");
+        assert!(g.activate_ability("Battle Cat Transform"));
+        for k in 0..4 {
+            assert!(g.towers.iter().any(|t| t.id == id), "still there after {k} round ends");
+            g.expire_subs(true);
+        }
+        assert!(!g.towers.iter().any(|t| t.id == id), "gone after 4 round ends");
+    }
+
+    /// Energising Totem: its x0.75 rate support reaches towers in its range for 5 round ends, then
+    /// none until recharged.
+    #[test]
+    fn energising_totem_rounds() {
+        let mut g = game();
+        let Some(&def) = g.power_tower_defs.get("EnergisingTotem") else {
+            eprintln!("game.json without the totem's rounds (game_data 25): skipped");
+            return;
+        };
+        let c = g.track.pos(300.0);
+        let ring = |r: f32| (0..48).map(move |k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [c[0] + r * a.dcos(), c[1] + r * a.dsin()] });
+        let spot = ring(40.0).find(|p| g.can_place(def, *p)).unwrap();
+        assert!(g.use_power("EnergisingTotem", &serde_json::json!([]), spot));
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let q = (0..48).map(|k| { let a = k as f32 / 48.0 * std::f32::consts::TAU; [spot[0] + 20.0 * a.dcos(), spot[1] + 20.0 * a.dsin()] })
+            .find(|p| g.can_place(dart, *p)).unwrap();
+        assert!(g.place(dart, q));
+        g.steps += 2;
+        let d = g.towers.iter().position(|t| t.def == dart).unwrap();
+        let tt = g.towers.iter().position(|t| t.def == def).unwrap();
+        assert_eq!(g.compute_buffs()[d].rate_mult, 0.75);
+        assert!(!g.recharge_totem(tt), "full: no recharge");
+        for _ in 0..5 {
+            g.expire_subs(true);
+        }
+        assert_eq!(g.compute_buffs()[d].rate_mult, 1.0, "out of rounds");
+        assert!(g.recharge_totem(tt));
+        assert_eq!(g.compute_buffs()[d].rate_mult, 0.75);
     }
 
     /// Thrive: pop cash x 1.25 for the rest of this round and the next; two Thrives don't stack.

@@ -212,7 +212,11 @@ def ensure_metadata(c):
     """The game metadata dumps a later step reads, made again when they're missing: an update re-runs
     a bumped step in a staged tree, and a finished install doesn't keep research/dumps."""
     dumps = c.root / "research/dumps"
-    if not all((dumps / n).is_file() for n in ("methods-all.jsonl", "types.jsonl", "field_offsets.json", "setter_schemas.json")):
+    # (And when they're from another game build: the decoder reads the build's own methods and setter
+    # schemas; 58.2's model with 58.0's dumps stopped in decode.py, no Read_ call found.)
+    stamp = dumps / "metadata_fingerprint.txt"
+    fresh = stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == fingerprint(c)
+    if not fresh or not all((dumps / n).is_file() for n in ("methods-all.jsonl", "types.jsonl", "field_offsets.json", "setter_schemas.json")):
         metadata(c)
 
 
@@ -226,6 +230,7 @@ def metadata(c):
         ["tools/il2cpp/il2cpp_meta.py", c.meta, c.game / "GameAssembly.dll", dumps / "methods-all.jsonl", "*"],
         ["tools/il2cpp/field_offsets.py", c.meta, c.game / "GameAssembly.dll", dumps / "field_offsets.json"]], UI_WORKER)
     c.py("tools/il2cpp/setter_schema.py", c.game / "GameAssembly.dll", dumps / "methods-all.jsonl", dumps / "setter_schemas.json")
+    (dumps / "metadata_fingerprint.txt").write_text(fingerprint(c), encoding="utf-8")
 
 
 def sim_model(c):
@@ -716,6 +721,8 @@ def bloon_models(c):
     # Boss tiers' behaviours and models (game/bosses.json, models/bosses): read by nothing below
     # until compact_anims, so they export beside the rest.
     bosses = c.beside("tools/assets/export_bosses.py", c.game)
+    # The sim's animation curves (game/anim_curves.json): the boss spawns' flights.
+    c.py("tools/assets/export_anim_curves.py", c.game)
     c.py("tools/assets/export_bloon_models.py", c.game)
     c.py("tools/assets/export_powers.py")
     # Bloon overlays (glue, ice, bleed... on each bloon class: WhiteRegrowGlueBasic, MoabIce).
@@ -1062,13 +1069,18 @@ def load_state(path, fp):
 POST_STEPS = ("builtin_ui_sprites", "projectile_effects", "finish", "gpu_assets", "pack_storage", "hosted_data")
 STEP_VERSIONS = {s.__name__: 1 for s in STEPS}
 # Files a step writes that later steps read (checked before a step is skipped).
+# The earlier steps whose files a step reads that change with the game build (see `stamps` in main).
+STEP_INPUTS = {
+    "game_data": ("sim_model", "cab_index", "container_index", "catalogs", "rounds_maps"),
+}
+
 STEP_OUTPUTS = {
     "catalogs": ["catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
                  "catalog_sprite_paths.json"],
     # The Power and bloon overlay display plans: export_projectiles.py (extended_towers' run, an
     # update's re-export) reads every plan, and nothing else plans Cash Drop's crate, the track items
     # or the overlays.
-    "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json"],
+    "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json", "game/anim_curves.json"],
     # The upgrade screen's ability badges (export_upgrade_xp.py; frontend 18).
     "frontend": ["ui/runtime/upgrade_abilities.json"],
 }
@@ -1161,7 +1173,7 @@ STEP_VERSIONS["ingame_ui"] = 8  # 8: LeastCashUsed (Cash Spent Tracker); 3: the 
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
-STEP_VERSIONS["game_data"] = 24  # 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 25  # 25: decks' area (AddMakeshiftAreaModel newAreaType: Pontoon / Portable Lake placeable); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1176,9 +1188,10 @@ except (OSError, ValueError, KeyError):
 STEP_VERSIONS["projectile_effects"] = 1
 STEP_VERSIONS["anim_states"] = 3  # 2: the whole animationStatesByIndex list; 3: the Trophy Store skin effects pass
 # bloon_models 2: boss models and data.
-STEP_VERSIONS["bloon_models"] = 9  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
+STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the Powers' ids; 5-6: Power projectile displays; 7: Power towers' models;
 # 8: bloon overlays (glue, ice...). 9: each model from the bundle the container index names (58.0 moved
 # Moab3D... ZomgFortified3D and many boss tiers to asset_library; they exported as empty folders).
+# 10: game/anim_curves.json (the boss spawns' flight curves).
 # map_mechanics 4: part ids, animators, clips, the spawner and logic in map.json; more triggers.
 # map_mechanics 5: area "buffs" in map.json, SetAreaActiveAction (AreaActive) and ToggleSplitterAction.
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
@@ -1342,7 +1355,23 @@ def main():
     for n in args.only or []:
         if n not in names:
             sys.exit(f"unknown step {n}; steps: {', '.join(names)}")
-    selected = [name for name in names if not args.only or name in args.only]
+    # Which game build each step's files were last made from (kept through --force, which only
+    # forgets the checkpoint). --only runs a selected step's inputs again first when they are from
+    # another build or unknown: `--only game_data` after an update otherwise built game.json from
+    # the previous build's decoded model and container index (58.2: the Bloonscrapper's 58.1
+    # camo, an icon path the old index put in the wrong bundle).
+    stamps_path = c.out / ".extract_stamps.json"
+    try:
+        stamps = json.loads(stamps_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stamps = {}
+    run = set(args.only or [])
+    for n in args.only or []:
+        for need in STEP_INPUTS.get(n, ()):
+            if need not in run and stamps.get(need) != fp:
+                print(f"== {n}: {need} is from another game build (or unknown); preparing it first", flush=True)
+                run.add(need)
+    selected = [name for name in names if not args.only or name in run]
     history_path = c.out / ".extract_timings.json"
     c.progress = Progress(selected, load_history(history_path))
     print("RustTD6 setup", flush=True)
@@ -1357,7 +1386,7 @@ def main():
         split = False
         for step in STEPS:
             name = step.__name__
-            if args.only and name not in args.only:
+            if args.only and name not in run:
                 continue
             if not args.only and state["done"].get(name) == STEP_VERSIONS[name]:
                 print(f"== {name}: already prepared", flush=True)
@@ -1419,6 +1448,8 @@ def main():
             c.progress.complete(name)
             state["done"][name] = STEP_VERSIONS[name]
             atomic_write(state_file, json.dumps(state))
+            stamps[name] = fp
+            atomic_write(stamps_path, json.dumps(stamps))
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:

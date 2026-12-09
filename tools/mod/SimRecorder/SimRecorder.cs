@@ -254,16 +254,20 @@ public class Scenario
     /// Performance run: once `perf_after` frames are recorded (towers placed, upgrades and the
     /// paragon investment done), every patch of this mod comes off (each patched call crosses into
     /// managed code: with thousands of bloons that alone would slow the game), the frame cap and
-    /// vsync go, and each rendered frame writes "<frame> <ms> <bloons> <private MB or -1>" to
-    /// <name>.perf. `perf_spawn` (a BloonModel id) x `perf_spawn_count` is sent at once
+    /// vsync go, and <name>.perf gets a line per rendered frame, CPU / RAM once a second and an FPS
+    /// summary at the end (format: docs/dev/research/recording-rules.md "Perf file format").
+    /// InGame.OnVictory / Lose stay blocked (re-patched alone; `freeplay` still continues).
+    /// `perf_spawn` (a BloonModel id) x `perf_spawn_count` is sent at once
     /// (UnityToSimulation.SpawnBloons, what the sandbox's send does) `perf_spawn_frame` frames in;
-    /// the run ends 60 frames after they are all popped, or after `perf_frames` frames.
+    /// the run ends 60 frames after they are all popped, after `perf_frames` frames, or once the
+    /// round shown reaches `perf_until_round` (> 0).
     public bool perf { get; set; } = false;
     public int perf_after { get; set; } = 150;
     public int perf_frames { get; set; } = 3000;
     public string perf_spawn { get; set; } = "";
     public int perf_spawn_count { get; set; } = 0;
     public int perf_spawn_frame { get; set; } = 60;
+    public int perf_until_round { get; set; } = 0;
     /// Lives kept at this (Simulation.SetHealth, past the soft cap); negative leaves them.
     public double lives { get; set; } = -1;
 }
@@ -583,7 +587,9 @@ public class Recorder : MelonMod
         if (phase == 2 && !ending && Sc != null)
         {
             float now = Time.realtimeSinceStartup;
-            if (Recorded != stuckFrame) { stuckFrame = Recorded; stuckSince = now; }
+            // (A perf run's patches are off: Recorded stops; its rendered frames count instead.)
+            int progress = perfStarted ? perfFrames : Recorded;
+            if (progress != stuckFrame) { stuckFrame = progress; stuckSince = now; }
             else if (now - stuckSince > StuckSeconds)
             {
                 LogStuck();
@@ -986,7 +992,7 @@ public class Recorder : MelonMod
                     EnterFreeplay();
                     FreeplayKick = true;
                     FreeplayWatch = 1200;
-                    break;
+                    if (!Sc.perf) break; // (a perf run still measures this frame)
                 }
                 // After freeplay is entered nothing may hold the game paused (TimeManager.Update
                 // @0x180c09810: gamePaused -> Time.timeScale 0, the simulation stops stepping).
@@ -1636,6 +1642,12 @@ public class Recorder : MelonMod
     bool perfStarted, perfSpawned;
     int perfFrames, perfEmpty;
     StreamWriter PerfOut;
+    readonly List<float> perfMs = new();
+    readonly List<double> perfCpu = new(), perfWs = new(), perfPriv = new();
+    int perfBloonsMax;
+    float perfT0, perfLastSample;
+    TimeSpan perfCpuLast;
+    static string P(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
 
     // One rendered frame of a performance run (Scenario.perf).
     void PerfFrame()
@@ -1647,10 +1659,29 @@ public class Recorder : MelonMod
         {
             perfStarted = true;
             HarmonyInstance.UnpatchSelf();
+            // Never the real end of a game: the victory / defeat blocks go back on (called once a
+            // game, no per-frame cost).
+            try
+            {
+                HarmonyInstance.CreateClassProcessor(typeof(NoVictoryPatch)).Patch();
+                HarmonyInstance.CreateClassProcessor(typeof(NoLosePatch)).Patch();
+            }
+            catch (Exception e) { LoggerInstance.Msg("perf: re-patch victory/lose: " + e.Message); }
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            PerfOut = new StreamWriter(Path.Combine(dir, Sc.name + ".perf"));
-            PerfOut.WriteLine("# frame ms bloons private_mb");
+            perfMs.Clear(); perfCpu.Clear(); perfWs.Clear(); perfPriv.Clear();
+            perfBloonsMax = 0;
+            PerfOut = new StreamWriter(Path.Combine(dir, Sc.name + ".perf"), false, new UTF8Encoding(false));
+            PerfOut.WriteLine($"# SimRecorder perf v2 {Sc.name}");
+            PerfOut.WriteLine($"# meta game=BTD6 version={Application.version} map={Sc.map} difficulty={Sc.difficulty} mode={Sc.mode} round={sim.GetCurrentRound() + 1} " +
+                $"towers={Sc.towers.Count} spawn={(string.IsNullOrEmpty(Sc.perf_spawn) ? "none" : Sc.perf_spawn + "x" + Sc.perf_spawn_count)} " +
+                $"screen={Screen.width}x{Screen.height} cpus={Environment.ProcessorCount} os={SystemInfo.operatingSystem.Replace(' ', '_')} " +
+                $"cpu={SystemInfo.processorType.Trim().Replace(' ', '_')} gpu={SystemInfo.graphicsDeviceName.Trim().Replace(' ', '_')} ram_mb={SystemInfo.systemMemorySize}");
+            PerfOut.WriteLine("# f <frame> <ms> <bloons> <round>");
+            PerfOut.WriteLine("# s <seconds> <frame> <cpu_pct> <working_set_mb> <private_mb> <bloons>");
+            var pr = System.Diagnostics.Process.GetCurrentProcess();
+            perfCpuLast = pr.TotalProcessorTime;
+            perfT0 = perfLastSample = Time.realtimeSinceStartup;
             LoggerInstance.Msg($"perf: patches removed at recorded frame {Recorded}, measuring");
         }
         perfFrames++;
@@ -1665,16 +1696,56 @@ public class Recorder : MelonMod
             LoggerInstance.Msg($"perf: sent {Sc.perf_spawn_count} {Sc.perf_spawn} at frame {perfFrames}");
         }
         int nb = sim.factory.GetFactory<Bloon>().up.list.Count;
-        long mb = perfFrames % 30 == 0 ? System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20 : -1;
-        PerfOut.WriteLine($"{perfFrames} {(Time.unscaledDeltaTime * 1000f).ToString("F3", CultureInfo.InvariantCulture)} {nb} {mb}");
-        perfEmpty = perfSpawned && nb == 0 ? perfEmpty + 1 : 0;
-        if (perfEmpty > 60 || perfFrames >= Sc.perf_frames)
+        if (nb > perfBloonsMax) perfBloonsMax = nb;
+        int round = sim.GetCurrentRound() + 1;
+        float ms = Time.unscaledDeltaTime * 1000f;
+        perfMs.Add(ms);
+        PerfOut.WriteLine($"f {perfFrames} {P(ms)} {nb} {round}");
+        float now = Time.realtimeSinceStartup;
+        if (now - perfLastSample >= 1f)
         {
+            var pr = System.Diagnostics.Process.GetCurrentProcess();
+            var cpu = pr.TotalProcessorTime;
+            double pct = (cpu - perfCpuLast).TotalSeconds / (now - perfLastSample) / Environment.ProcessorCount * 100.0;
+            double ws = pr.WorkingSet64 / 1048576.0, priv = pr.PrivateMemorySize64 / 1048576.0;
+            perfCpu.Add(pct); perfWs.Add(ws); perfPriv.Add(priv);
+            PerfOut.WriteLine($"s {P(now - perfT0)} {perfFrames} {P(pct)} {P(ws)} {P(priv)} {nb}");
+            perfCpuLast = cpu;
+            perfLastSample = now;
+        }
+        perfEmpty = perfSpawned && nb == 0 ? perfEmpty + 1 : 0;
+        if (perfEmpty > 60) Done("ok: all popped");
+        else if (perfFrames >= Sc.perf_frames) Done("ok: frames");
+        else if (Sc.perf_until_round > 0 && round >= Sc.perf_until_round) Done("ok: round " + round);
+    }
+
+    // The perf summary and end line (Done): FPS average and 1% / 0.1% lows, CPU and RAM.
+    void PerfClose(string why)
+    {
+        if (PerfOut == null) return;
+        try
+        {
+            int n = perfMs.Count;
+            double total = 0; foreach (var m in perfMs) total += m;
+            var sorted = new List<float>(perfMs); sorted.Sort(); sorted.Reverse();
+            double Low(double frac)
+            {
+                int k = Math.Max(1, (int)Math.Ceiling(n * frac));
+                double t = 0; for (int i = 0; i < k && i < n; i++) t += sorted[i];
+                return t > 0 ? 1000.0 * k / t : 0;
+            }
+            double Avg(List<double> l) { double t = 0; foreach (var v in l) t += v; return l.Count > 0 ? t / l.Count : 0; }
+            double Max(List<double> l) { double t = 0; foreach (var v in l) t = Math.Max(t, v); return t; }
+            if (n > 0)
+                PerfOut.WriteLine($"# summary frames={n} seconds={P(total / 1000.0)} fps_avg={P(1000.0 * n / total)} fps_low1={P(Low(0.01))} fps_low01={P(Low(0.001))} " +
+                    $"ms_avg={P(total / n)} ms_max={P(sorted[0])} cpu_avg={P(Avg(perfCpu))} cpu_max={P(Max(perfCpu))} ws_avg_mb={P(Avg(perfWs))} ws_max_mb={P(Max(perfWs))} " +
+                    $"private_avg_mb={P(Avg(perfPriv))} private_max_mb={P(Max(perfPriv))} bloons_max={perfBloonsMax}");
+            PerfOut.WriteLine("# end " + why);
             PerfOut.Flush();
             PerfOut.Dispose();
-            PerfOut = null;
-            Done(perfEmpty > 60 ? "ok: all popped" : "ok: frames");
         }
+        catch (Exception e) { LoggerInstance.Msg("perf summary: " + e.Message); }
+        PerfOut = null;
     }
 
     // The Freeplay button (NetworkedUnityToSimulation.EnterFreeplay_Impl @0x18159d240) in its
@@ -1749,6 +1820,7 @@ public class Recorder : MelonMod
 
     internal void Done(string why)
     {
+        PerfClose(why);
         Out?.WriteLine("# end " + why);
         Out?.Flush();
         Out?.Dispose();

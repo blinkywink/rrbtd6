@@ -679,6 +679,16 @@ pub struct PowerTower {
     /// Its TowerModel behaviours the clone doesn't simulate for it yet.
     #[serde(default)]
     pub unmodelled: Vec<String>,
+    /// EnergisingTotemBehaviorModel (rounds, monkeyMoneyCost).
+    #[serde(default)]
+    pub totem: Option<TotemDef>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct TotemDef {
+    pub rounds: i32,
+    #[serde(default)]
+    pub mm_cost: i32,
 }
 
 /// Every Dart Monkey tier combination ("000".."520") from its decoded TowerModel.
@@ -1311,6 +1321,10 @@ pub struct Attack {
     pub offset_ignore: f32,
     #[serde(default)]
     pub exclude_tags: Vec<String>,
+    /// Attack.cantTargetMoab (Attack.CalcCantTargetMoab, P-ATTACKCANTMOAB; tools/assets/build_game_data.py
+    /// `cant_moab`). None in data built before it: an excluded "Moabs" tag (`Game::attack_no_moab`).
+    #[serde(default)]
+    pub cant_moab: Option<bool>,
     /// AttackModel.fireWithoutTarget: fires on its own timer, target or not (Glaive Lord's orbit hits).
     /// CreateEffectWhileAttackingModel: [the loop effect, the effect as it stops].
     #[serde(default)]
@@ -1815,6 +1829,20 @@ pub struct Deck {
     /// filterOutSpecificTowers: tower base ids that can't go on it.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// AddMakeshiftAreaModel.newAreaType (1 water, 2 land, 7 deck; 0: not exported).
+    #[serde(default)]
+    pub area: i32,
+}
+
+/// ExpireTowerAfterAbilityModel: rounds, timeFrames, useRoundTime, effectModel (prefab, scale).
+#[derive(Deserialize, Clone)]
+pub struct ExpireAfter {
+    pub rounds: i32,
+    pub frames: i32,
+    #[serde(default)]
+    pub round_time: bool,
+    #[serde(default, deserialize_with = "named_fx")]
+    pub fx: Option<(String, f32)>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -3153,6 +3181,9 @@ pub struct Ability {
     /// MutateRemoveAllAttacksOnAbilityActivateModel.lifespan (seconds).
     #[serde(default)]
     pub mute: f32,
+    /// ExpireTowerAfterAbilityModel (Battle Cat): the tower goes after this many round ends or frames.
+    #[serde(default)]
+    pub expire_after: Option<ExpireAfter>,
     /// Mod script hook tag dispatched as `on_ability` when activated.
     #[serde(default)]
     pub custom_tag: Option<String>,

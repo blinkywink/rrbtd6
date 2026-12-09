@@ -114,6 +114,42 @@ Still missing, to add:
   <name>.perf: extend with CPU and 1%/0.1% lows; perf_bad40 / perf_bad500 / perf_r200 exist, unrecorded), then the
   same scenarios replayed in RustTD6 with the same metrics (the perf overlay's counters), and a report
   per scenario: "RustTD6 is X% faster / uses Y% less RAM". Run at normal speed, one per launch (not batch/speed).
+  Real-game side done 2026-12-08 (branch claude/recorder-features-592163): perf v2 file below; scenarios from
+  tools/rec/gen_perf_scenarios.py: perf_normal_r1_40, perf_fp_r150, perf_fp_r300, perf_t5_paragons,
+  perf_ceramic3000 (+ the older perf_bad40 / perf_bad500 / perf_r200). Unrecorded.
+
+### Perf file format (<name>.perf, SimRecorder `perf`, v2)
+Text, UTF-8, space-separated, numbers with '.' and 3 decimals. Measuring starts once `perf_after` simulated
+frames are recorded (the recorder's patches then come off, except the OnVictory / Lose blocks; no frame cap, no
+vsync; game speed as the scenario sets it: `fast` = the game's fast forward, never the recorder's speed.txt).
+- `# SimRecorder perf v2 <name>`
+- `# meta game=BTD6 version=<app version> map= difficulty= mode= round=<round shown at start> towers=<n>
+  spawn=<BloonModel>x<count>|none screen=<w>x<h> cpus=<logical cores> os= cpu= gpu= ram_mb=` (spaces in values
+  replaced by '_')
+- `# f ...` / `# s ...`: column legends.
+- `f <frame> <ms> <bloons> <round>` every rendered frame from 1: Time.unscaledDeltaTime in ms, live bloons
+  (the simulation's Bloon factory list), round shown (GetCurrentRound() + 1).
+- `s <seconds> <frame> <cpu_pct> <working_set_mb> <private_mb> <bloons>` about once a real second: seconds since
+  measuring began; cpu_pct = process CPU time over that interval / wall time / logical cores x 100 (percent of
+  the whole machine; x cpus for "percent of one core"); working set and private bytes in MiB (2^20).
+- `# summary frames= seconds= fps_avg= fps_low1= fps_low01= ms_avg= ms_max= cpu_avg= cpu_max= ws_avg_mb=
+  ws_max_mb= private_avg_mb= private_max_mb= bloons_max=` once at the end. fps_avg = frames / sum of ms x 1000.
+  fps_low1 / fps_low01 = 1000 / mean ms of the slowest ceil(1%) / ceil(0.1%) of frames (at least one frame).
+  cpu/ws/private avg and max over the `s` samples.
+- `# end <why>`: "ok: all popped" (60 frames after a perf_spawn is all gone), "ok: frames" (perf_frames),
+  "ok: round N" (perf_until_round), or an error. A file without `# summary` was cut short.
+The old v1 lines ("<frame> <ms> <bloons> <private MB or -1>", no prefix) are no longer written.
+
+RustTD6 side (renderer/src/bench.rs, 2026-12-08): `BTD6.exe --bench perf_bad40 --out perf_bad40.perf` (a scenario
+name from tools/mod/scenarios, or a path) plays the scenario in the real renderer and writes exactly the v2 format
+above (game=RustTD6 in `# meta`; cpu_pct = percent of the whole machine; ws/private from the perf overlay's counters,
+private = Windows PrivateUsage). Like the real perf mode: no frame cap, no vsync, `fast` = speed 3, the scenario's
+difficulty, auto-start on, lives topped up when under half, measuring from perf_after sim frames, perf_spawn at
+perf_spawn_frame, ends "ok: all popped" / "ok: frames" / "ok: round N" (perf_until_round, round shown), `freeplay`
+scenarios (and any start round past the mode's end) in freeplay, `seed` sets the freeplay seed, `ability_auto` uses
+every ready ability each frame. Differences: upgrades and the Paragon (degree from paragon_investment) are bought at
+setup, not at their frames. Compare: `python tools/perf_compare.py <real dir> <our dir>` -> "RustTD6 X% faster / Y% less
+RAM" per scenario (average FPS; average private MB) plus lows, CPU, working set and a note when the runs' setup differs.
 
 ## Recorder fields (SimRecorder, 2026-12-08; doc comments in tools/mod/SimRecorder/SimRecorder.cs)
 All optional; left out, a scenario records as before. Test scenarios: tools/mod/scenarios/test_*.json.

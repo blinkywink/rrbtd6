@@ -129,6 +129,8 @@ pub enum Action {
     BankCollect(bool),
     /// Bank Deposits (Monkey Knowledge): cash into the selected bank.
     BankDeposit,
+    /// Review Map's return button (RightPanel ReviewMapReturn): back to the end screen.
+    ReviewReturn,
 }
 
 /// A press on the shop list: becomes a scroll drag once it moves past the drag threshold,
@@ -198,6 +200,8 @@ pub struct Hud {
     /// (TSMThemeDefault.TowerInfoChanged's coopPlayerIcons; TowerManager.CanUpgradeTower and
     /// SellTower only for the owner).
     pub coop_selected_owner: Option<(u8, bool)>,
+    /// Review Map mode (InGame.isReviewMapMode): the shop shows ReviewMapReturn, nothing can change.
+    pub review: bool,
     /// Ability buttons drawn this frame (screen px).
     ability_rects: Vec<Rect>,
     paragon_portraits: HashMap<String, String>,
@@ -509,6 +513,7 @@ impl Hud {
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_end_view: None,
             coop_selected_owner: None,
+            review: false,
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
             coop_mods_choice: None,
@@ -1062,6 +1067,17 @@ impl Hud {
         self.shop.set_active(&format!("{go}/Go"), !running);
         self.shop.set_active(&format!("{go}/FastForwardOff"), running && speed == 1);
         self.shop.set_active(&format!("{go}/FastForwardOn"), running && speed > 1);
+        // Review Map (isReviewMapMode): the shop's tower list, Go, Powers, Upgrades and bloon toggle
+        // give way to the ReviewMapReturn panel (RightPanel prefab, inactive otherwise).
+        for p in ["UITowers", "TowerSelected", "PowersButton", "ToggleBloons", "UpgradeTreeButton", "FastFoward-Go"] {
+            if self.review {
+                self.shop.set_active(&format!("{shop_root}/{p}"), false);
+            }
+        }
+        self.shop.set_active(&format!("{shop_root}/ReviewMapReturn"), self.review);
+        if self.review && self.shop.clicked(&format!("{shop_root}/ReviewMapReturn/ReviewMapBtn")) {
+            out.push(Action::ReviewReturn);
+        }
         // Shop list: a ScrollRect inside its RectMask2D (wheel, drag with inertia). A press
         // that turns into a drag doesn't click the tower under it.
         let list = format!("{shop_root}/UITowers/Mask");
@@ -1967,7 +1983,7 @@ impl Hud {
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
             self.helper.draw(full, &mut ctx);
         }
-        self.draw_abilities(game, &mut out);
+        if !self.review {self.draw_abilities(game, &mut out);}
         self.draw_temple(full, canvas.y, s, &mut out);
         self.draw_set_value(full, canvas.y, s, &mut out);
         // The Named Monkey's SetNamePopup over everything (modal: other HUD actions this frame are
