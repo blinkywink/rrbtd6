@@ -1,6 +1,7 @@
 """Writes the mod API docs site (public/docs/) from the page list below.
 
-The output is plain static HTML, committed as-is: the site has no build step or JavaScript.
+The output is plain static HTML, committed as-is: the site has no build step. A little JavaScript (docs-opts.js)
+adds the Language and API selectors; without it every page shows everything.
 Edit a page here, then run:
 
     python website/build_docs.py
@@ -18,9 +19,13 @@ GH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5
 DC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg>'
 
 
+DOC_LANG = {"rhai": "rhai", "rust": "wasm", "toml": "wasm"}  # code language -> docs language choice
+
+
 def code(src, lang=""):
-    """A code block (escaped)."""
-    return f'<pre class="code" data-lang="{lang}"><code>{html.escape(src.strip(chr(10)))}</code></pre>'
+    """A code block (escaped). Rhai and Rust blocks belong to one choice of the docs' language selector."""
+    tag = f' data-doc-lang="{DOC_LANG[lang]}"' if lang in DOC_LANG else ""
+    return f'<pre class="code" data-lang="{lang}"{tag}><code>{html.escape(src.strip(chr(10)))}</code></pre>'
 
 
 def note(text, kind="note"):
@@ -28,9 +33,33 @@ def note(text, kind="note"):
     return f'<div class="callout {kind}"><strong>{label}</strong><p>{text}</p></div>'
 
 
-def table(head, rows):
-    th = "".join(f"<th>{h}</th>" for h in head)
-    tr = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+MARK = re.compile(r"^@(rhai|wasm|api2) ")
+ATTR = {"rhai": ' data-doc-lang="rhai"', "wasm": ' data-doc-lang="wasm"', "api2": ' data-doc-api="2"'}
+
+
+def table(head, rows, cols=()):
+    """`cols`: the docs language ("rhai"/"wasm"/None) each column belongs to. A row whose first cell starts with
+    "@rhai ", "@wasm " or "@api2 " is shown only for that choice, and so is a row whose last cell, under an
+    "API" heading, is "2"; that column then goes (the selector says which API)."""
+    api = bool(head) and head[-1] == "API"
+    def cell(tag, i, c, th=False):
+        a = ATTR[cols[i]] if i < len(cols) and cols[i] else ""
+        if api and i == len(head) - 1:
+            a += ' class="api-col"'
+        return f"<{tag}{a}>{c}</{tag}>"
+    th = "".join(cell("th", i, h) for i, h in enumerate(head))
+    out = []
+    for r in rows:
+        r = list(r)
+        m = MARK.match(r[0])
+        attrs = ""
+        if m:
+            attrs = ATTR[m.group(1)]
+            r[0] = r[0][m.end():]
+        if api and r[-1] == "2":
+            attrs += ATTR["api2"]
+        out.append(f"<tr{attrs}>" + "".join(cell("td", i, c) for i, c in enumerate(r)) + "</tr>")
+    tr = "".join(out)
     return f'<div class="table"><table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
 # Sample code, from tools/mod_examples/ (Rust and manifests) or checked in the engine (Rhai).
@@ -194,8 +223,20 @@ def versioned(head, rows, two=()):
     return table(head + ["API"], [r + ["2" if any(t in r[0] for t in two) else "1"] for r in rows])
 
 
+# Markers in a page body open a block shown only for one choice of the docs selectors: [[rhai]], [[wasm]],
+# [[api2]] (needs API 2); [[/]] closes it. A block hidden by the selection leaves no trace in the page.
+BLOCK = re.compile(r"\[\[(rhai|wasm|api2|/)\]\]")
+
+
+def blocks(body):
+    def one(m):
+        k = m.group(1)
+        return "</div>" if k == "/" else f"<div{ATTR[k]}>"
+    return BLOCK.sub(one, body)
+
+
 def page(slug, group, title, summary, body):
-    PAGES.append({"slug": slug, "group": group, "title": title, "summary": summary, "body": body})
+    PAGES.append({"slug": slug, "group": group, "title": title, "summary": summary, "body": blocks(body)})
 
 
 # ---------------------------------------------------------------- Getting started
@@ -223,7 +264,7 @@ custom in-match UI.</p>
 <ol class="flow">
   <li><strong>Change the game's data.</strong> New towers, bloons and modes with a few lines of Python: <a href="/docs/quick-start/">Quick start</a>.</li>
   <li><strong>Add a script.</strong> React to rounds and pops, give cash, build panels: <a href="/docs/first-script/">Your first script</a>.</li>
-  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">Mod API 2</a> adds per-bloon data, timers, queries, hit events and statuses like poison.</li>
+  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">API 2</a> adds per-bloon data, timers, queries, hit events and statuses like poison.</li>
   <li><strong>Write the script in Rust.</strong> <a href="/docs/wasm/">WebAssembly scripts</a> do the same job as Rhai in a compiled language.</li>
 </ol>
 <p>Each step is optional. Most mods never need the last two.</p>
@@ -243,7 +284,7 @@ custom in-match UI.</p>
   <li>Any existing native field through JSON Pointer paths (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
   <li>Text and visibility of existing menu nodes</li>
   <li>Event scripts: cash, lives, spawning, popups, custom UI, entity queries and behaviour interceptors</li>
-  <li>With <a href="/docs/api2/">Mod API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
+  <li>With <a href="/docs/api2/">API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
 </ul>
 
 {note("This is not a MelonLoader compatibility layer: BTD6 MelonLoader mods do not run in RustTD6, and no DLLs are injected. Never bundle or redistribute extracted BTD6 content in a mod.")}
@@ -338,14 +379,14 @@ game. The popup appears, and your cash jumps after each round: 50, then 75, then
   <li>Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
   <li>Send extra bloons at the start of each round with <code>on_round_start</code> and a <code>spawn</code> command.</li>
   <li>Add a button and a panel with <a href="/docs/ui/">Custom UI</a>.</li>
-  <li>React to single hits or poison bloons with <a href="/docs/api2/">Mod API 2</a>.</li>
+  <li>React to single hits or poison bloons with <a href="/docs/api2/">API 2</a>.</li>
 </ul>
 {note("If a callback errors or returns a bad command, that script is switched off for the rest of the match. See <a href='/docs/troubleshooting/'>Troubleshooting</a>.", "tip")}
 <p>Every hook, field and command is listed in <a href="/docs/scripts/">Event scripts</a>.</p>
 """)
 
-page("api2", "Getting started", "Mod API 2",
-     "The current mod API: scripts can act on single bloons, towers and projectiles.",
+page("api2", "Getting started", "About Mod API versions",
+     "What API 1 and API 2 each cover, how to pick one with api_version, and what API 2 adds: scripts that act on single bloons, towers and projectiles.",
      f"""
 <p class="lead">API 1 scripts mostly react to the match. API 2 lets a script follow individual entities: remember
 something about this bloon, wake up later for that tower, hear about each hit, or put a status on a target and let
@@ -426,13 +467,14 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["<code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …", "The hit bloon, in <code>before_damage</code>"],
     ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
-    ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
+    ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
     ["<code>command(json)</code>, <code>command_fmt(…)</code>", "Any <a href='/docs/scripts/#commands'>command</a>, as JSON (not from <code>before_*</code> hooks)"],
 ])}
-<p>The <code>get_str</code> buffer needs 5 bytes more than the text. With <code>api_version=2</code>, the modules
+<p>The <code>get_str</code> buffer needs the text plus 5 bytes; use <code>get_str_buf_len(path)</code> to size it.</p>
+<p data-doc-api="2">With <code>api_version=2</code>, the modules
 <code>entity</code>, <code>events</code>, <code>status</code>, <code>visual</code> and <code>projectile</code> cover
-<a href="/docs/api2/">Mod API 2</a>.</p>
+<a href="/docs/api2/">API 2</a>.</p>
 
 <h2 id="limits">Limits</h2>
 <p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
@@ -456,7 +498,7 @@ page("recipes", "Getting started", "Recipes",
      "Short, complete answers to common modding tasks.",
      f"""
 <p>Each recipe uses only the documented API. Put the Python lines in your <code>mod.py</code> after
-<code>mod = Mod(...)</code>, and the Rhai in a script embedded with <code>mod.script(...)</code>.</p>
+<code>mod = Mod(...)</code><span data-doc-lang="rhai">, and the Rhai in a script embedded with <code>mod.script(...)</code></span>.</p>
 
 <h2 id="price">Change a tower's price</h2>
 {code('mod.set("/towers/DartMonkey/cost", 100)', "python")}
@@ -478,6 +520,7 @@ dart.shop(after="DartMonkey")""", "python")}
 {code("""mod.existing_tower("BananaFarm").shop(visible=False)
 mod.existing_tower("SniperMonkey").shop(index=0, category="primary")""", "python")}
 
+[[rhai]]
 <h2 id="round-bonus">Pay a growing bonus every round</h2>
 {code("""fn on_new_game(ctx) { this.bonus = 50; [] }
 fn on_round_end(ctx) {
@@ -512,6 +555,7 @@ fn before_damage(ctx) {
     if ctx.lives < 20 { return [#{op: "lives", value: 20}]; }
     []
 }""", "rhai")}
+[[/]]
 {note("Commands from one callback are validated together; if any is invalid, none apply and the script stops for that match.", "tip")}
 """)
 
@@ -555,7 +599,7 @@ page("manifest", "Content API", "The manifest",
 
 <h2 id="fields">Fields</h2>
 {versioned(["Field", "Required", "Rules"], [
-    ["<code>api_version</code>", "yes", "<code>1</code>, or <code>2</code> for <a href='/docs/api2/'>Mod API 2</a>"],
+    ["<code>api_version</code>", "yes", "<code>1</code>, or <code>2</code> for <a href='/docs/api2/'>API 2</a>"],
     ["<code>id</code>", "yes", "Unique, lowercase, 1–64 ASCII letters, digits or <code>._-</code>, starting alphanumeric. Keep it stable between releases."],
     ["<code>name</code>", "yes", "Nonempty, at most 80 UTF-8 bytes"],
     ["<code>version</code>", "yes", "At most 32 bytes"],
@@ -648,7 +692,7 @@ page("python-sdk", "Content API", "Python SDK",
 emits content operations, so anything here can also be written as raw JSON.</p>
 
 {versioned(["Helper", "Does"], [
-    ["<code>Mod(id, name, description=…, api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>Mod API 2</a>"],
+    ["<code>Mod(id, name, description=…, api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>API 2</a>"],
     ["<code>mod.tower(name, base, **patch)</code>", "Clones a tower; returns a handle"],
     ["<code>mod.existing_tower(id)</code>", "Handle for a native tower (for <code>.shop</code>, <code>.stats</code>, <code>.upgrade</code>)"],
     ["<code>tower.projectile(**fields)</code>", "Edits a weapon's projectile (or takes a template)"],
@@ -665,8 +709,8 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
-    ["<code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
-    ["<code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
+    ["@rhai <code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
+    ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
     ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
     ["<code>mod.projectile(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
     ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
@@ -817,10 +861,17 @@ share a mod's art, name its folder after its ID.</p>
 page("scripts", "Scripting", "Event scripts",
      "Real running code: Rhai callbacks that react to the match and return commands.",
      f"""
+[[rhai]]
 <p>Rhai is a small embedded language with functions, loops, conditions, arrays and maps. Embed a script from your
 build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
+[[/]]
+[[wasm]]
+<p>A script can be a compiled WebAssembly module, added from your build script with <code>mod.wasm_script</code>.
+It has the same hooks as a Rhai script; see <a href="/docs/wasm/">WebAssembly mods</a>.</p>
+[[/]]
 
+[[rhai]]
 <h2 id="first">Your first script</h2>
 {code('''fn on_new_game(ctx) { this.reward = 100; [] }
 fn on_round_end(ctx) {
@@ -831,6 +882,7 @@ fn on_round_end(ctx) {
 <p>Define only the callbacks you need. Each receives <code>ctx</code> and returns an array of commands.
 <code>this</code> is a per-script, per-match map for your state (not a save file). Top-level statements don't run;
 put helpers in functions, and call ones that use state as <code>this.helper(ctx)</code> so <code>this</code> stays bound.</p>
+[[/]]
 
 <h2 id="hooks">Hooks</h2>
 {versioned(["Callback", "Runs"], [
@@ -864,7 +916,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 ])}
 
 <h2 id="commands">Commands</h2>
-<p>All of these work from API 1. API 2 also has <a href="/docs/entity-api/">direct calls</a>.</p>
+<p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
 #{op: "lives", value: 200}                       // set; doesn't revive an ended game
 #{op: "spawn", name: "Blue", count: 30, spacing: 0.2}
@@ -882,9 +934,9 @@ that script for the match.</p>
 
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
-    ["Operations per callback", "30,000"],
-    ["Operations per simulation tick (all scripts)", "100,000"],
-    ["Call depth", "16"],
+    ["@rhai Operations per callback", "30,000"],
+    ["@rhai Operations per simulation tick (all scripts)", "100,000"],
+    ["@rhai Call depth", "16"],
     ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
     ["Script source", "32 KiB (inside the 64 KiB manifest)"],
@@ -937,7 +989,7 @@ page("entities", "Scripting", "Entities & hooks",
      f"""
 <p>These work with <code>api_version</code> 1 and 2. When nothing listens, the native path is
 unchanged: no entity snapshots or script calls are made.</p>
-<p><a href="/docs/entity-api/">Mod API 2</a> adds a more direct way: read and change one entity by reference, keep your
+<p data-doc-api="2"><a href="/docs/entity-api/">API 2</a> adds a more direct way: read and change one entity by reference, keep your
 own data on it, and get query results at once.</p>
 
 <h2 id="inspect">Inspect live entities</h2>
@@ -1027,7 +1079,7 @@ hand you one as <code>ctx.event.ref</code>, queries return them, and <code>bloon
 <code>ref_kind(r)</code> go back). A bloon is gone once its health is 0.</p>
 
 <h2 id="calls">Calls</h2>
-{table(["Rhai", "Rust (<code>entity::</code>)", "Takes effect"], [
+{table(["Rhai", "Rust (<code>entity::</code>)", "Takes effect"], cols=("rhai", "wasm"), rows=[
     ["<code>get(r, \"bloon.hp\")</code>: a number, or <code>()</code>", "<code>get(r, field)</code>: <code>Option&lt;f64&gt;</code>", "Reads now"],
     ["<code>set(r, \"bloon.hp\", 5)</code>, or with a <code>layer</code>", "<code>set(r, field, v)</code>, <code>set_on_layer</code>", "Queued"],
     ["<code>damage(r, amount, \"tag\", credit)</code>, or with a <code>layer</code>", "<code>damage</code>, <code>damage_on_layer</code>", "Queued"],
@@ -1047,7 +1099,7 @@ simulation boundary: right after <code>on_tick</code>, or at the start of the ne
     ["Tower (<code>tower.</code>)", "<code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code>", "<code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code>"],
     ["Projectile (<code>projectile.</code>)", "<code>id</code>, <code>owner</code>, <code>x</code>, <code>y</code>", "<code>velocity.x</code>, <code>velocity.y</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code> (seconds)"],
 ])}
-<p>In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
+<p data-doc-lang="wasm">In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
 
 <h2 id="data">Data and timers</h2>
 <ul>
@@ -1075,10 +1127,12 @@ simulation boundary: right after <code>on_tick</code>, or at the start of the ne
 <p>With a circle, results are nearest first. Otherwise bloons furthest along the track come first, and towers and
 projectiles are ordered by ID.</p>
 
+[[wasm]]
 <h2 id="example">A Rust example</h2>
 <p>From <a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a>: twice a second, every Monkey Village gives
 the towers around it a status.</p>
 {code(DRUMS_RS, "rust")}
+[[/]]
 
 <h2 id="limits">Limits</h2>
 <ul>
@@ -1129,7 +1183,7 @@ skipped, not saved for later.</p>
     ["<code>cause</code>", "<code>attack</code>, <code>ability</code>, <code>damage_over_time</code>, <code>status</code> or <code>mod</code>"],
     ["<code>projectile</code>", "The projectile, as a reference"],
 ])}
-<p>Rust reads these with <code>events::cause()</code>, <code>attacker()</code>, <code>tower()</code>,
+<p data-doc-lang="wasm">Rust reads these with <code>events::cause()</code>, <code>attacker()</code>, <code>tower()</code>,
 <code>projectile()</code>, <code>tiers()</code> and <code>paragon()</code>, and the entity with
 <code>entity::event_ref()</code>.</p>
 
@@ -1138,10 +1192,12 @@ skipped, not saved for later.</p>
 (Monkey Knowledge; scripts can't change it), then lives. A leak the Mana Shield holds costs no lives but is still
 leak damage; one <code>before_leak</code> cancels is not.</p>
 
+[[wasm]]
 <h2 id="example">A Rust example</h2>
 <p>From <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a>: no leak costs more than 10
 lives.</p>
 {code(LEAK_RS, "rust")}
+[[/]]
 """)
 
 page("statuses", "Scripting", "Statuses",
@@ -1189,7 +1245,7 @@ compounds (0.9 at 3 stacks is 0.729) and <code>damage_taken_add</code> is multip
 {note("Tower statuses don't change damage-over-time ticks, powers or cash, and don't pass to sub-towers or pets (give them the status themselves).", "warn")}
 
 <h2 id="use">Use it from a script</h2>
-{table(["Rhai", "Rust (<code>status::</code>)"], [
+{table(["Rhai", "Rust (<code>status::</code>)"], cols=("rhai", "wasm"), rows=[
     ["<code>apply(r, \"poison\", stacks)</code>", "<code>apply(r, id, stacks, 0.0, 0)</code>"],
     ["<code>apply(r, \"poison\", stacks, seconds, source)</code>", "<code>apply(r, id, stacks, secs, source)</code>"],
     ["<code>remove(r, \"poison\")</code>", "<code>remove(r, id)</code>"],
@@ -1224,7 +1280,7 @@ page("visuals", "Scripting", "Visuals",
 ])}
 
 <h2 id="script">From a script</h2>
-{table(["Rhai", "Rust (<code>visual::</code>)"], [
+{table(["Rhai", "Rust (<code>visual::</code>)"], cols=("rhai", "wasm"), rows=[
     ["<code>show(r, #{tint, icon, bar, color, effect, seconds})</code>", "<code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code>"],
     ["<code>hide(r)</code>", "<code>hide(r)</code>"],
     ["<code>float_text(r, \"text\", \"#ff4040\")</code>", "<code>float_text(r, \"text\", 0xff4040)</code>"],
@@ -1265,7 +1321,7 @@ one of the game's projectiles and may change its fields.</p>
 <p>There are no templates written from scratch: a projectile has over a hundred fields, so you always start from the game's own.</p>
 
 <h2 id="spawn">Spawn one</h2>
-{table(["Rhai", "Rust", "Does"], [
+{table(["Rhai", "Rust", "Does"], cols=("rhai", "wasm"), rows=[
     ["<code>spawn_projectile(name, x, y, dir)</code>", "<code>projectile::spawn(name, x, y, dir)</code>", "Your template at (x, y), facing <code>dir</code> radians. Pops are credited to no one."],
     ["<code>spawn_projectile(name, x, y, dir, tower)</code>", "<code>projectile::spawn_for(name, x, y, dir, tower)</code>", "The same, its pops credited to that tower (a reference)."],
 ])}
@@ -1283,10 +1339,12 @@ happens, so the reference is exact and you can use it straight away: <code>set</
   <li>Positions are map units (|x|, |y| at most 2000; the map is about 300 x 235 around 0, 0). Only your own mod's templates.</li>
 </ul>
 
+[[wasm]]
 <h2 id="example">Example: trap bloons</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/trap-bloons">Trap Bloons</a> adds a Spike Bloon that leaves road spikes where it
 pops and a Bomb Bloon that explodes like a bomb:</p>
 {code(TRAP_RS, "rust")}
+[[/]]
 """)
 
 page("coop", "Playing", "Co-op",
@@ -1355,7 +1413,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.all_modes(**fields)</code>", "Changes every mode"],
     ["<code>mod.projectile(name, base_tower=, base_tier=, **fields)</code>", "A projectile template to give towers"],
     ["<code>mod.script(name, source | file=, tick_interval=60)</code>", "Embeds an event script"],
-    ["<code>mod.wasm_script(name, file=, tick_interval=60)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>"],
+    ["@wasm <code>mod.wasm_script(name, file=, tick_interval=60)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>"],
     ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "API 2: <a href='/docs/statuses/'>statuses</a> and icons"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
     ["<code>mod.set</code> / <code>insert</code> / <code>remove</code> / <code>copy</code>", "Raw edits by JSON Pointer path"],
@@ -1392,6 +1450,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
 ], ())}
 
+[[api2]]
 <h2 id="calls">Script calls</h2>
 {table(["Rhai calls", "For", "API"], [
     ["<code>get</code>, <code>set</code>, <code>damage</code>, <code>query</code>", "<a href='/docs/entity-api/'>Entities</a>", "2"],
@@ -1401,6 +1460,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>spawn_projectile</code>", "<a href='/docs/projectiles/'>Projectiles</a>", "2"],
     ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<a href='/docs/visuals/'>Visuals</a>", "2"],
 ])}
+[[/]]
 
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
@@ -1459,10 +1519,10 @@ page("limits", "Reference", "Limits & roadmap",
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
     ["Script source", "32 KiB"],
-    ["Rhai operations per callback / per tick", "30,000 / 100,000"],
+    ["@rhai Rhai operations per callback / per tick", "30,000 / 100,000"],
     ["Commands per callback", "512"],
-    ["<a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
-    ["Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],
+    ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
+    ["@wasm Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],
     ["API 2 data / timers per entity per mod", "512 bytes / 8"],
     ["API 2 query results / queued changes per step", "256 / 4096"],
     ["Statuses per mod / per entity per mod", "32 / 16 (up to 1000 stacks)"],
@@ -1497,7 +1557,7 @@ page("units", "Reference", "Units & coordinates",
 {table(["Quantity", "Unit"], [
     ["Simulation time", "60 steps per simulated second; <code>tick_interval</code> and <code>ctx.tick</code> count steps"],
     ["Weapon <code>rate</code>", "Seconds between shots"],
-    ["API 2 <code>timer</code>", "Simulation steps"],
+    ["@api2 API 2 <code>timer</code>", "Simulation steps"],
     ["Status <code>duration</code>, <code>tick</code>; look <code>seconds</code>", "Seconds"],
     ["Projectile <code>velocity</code>", "World units per step"],
     ["Projectile <code>remaining</code>", "Seconds"],
@@ -1647,17 +1707,47 @@ def toc(body):
 # The reference pages' API version: "1", "2", or "mixed" (marked inside the page).
 NEEDS = {**dict.fromkeys(("content", "upgrades", "bloons-rounds-modes", "shop", "menus", "models", "recipes",
                           "first-script", "quick-start", "ui", "entities", "wasm"), "1"),
-         **dict.fromkeys(("entity-api", "events", "statuses", "visuals"), "2"),
+         **dict.fromkeys(("entity-api", "events", "statuses", "visuals", "projectiles"), "2"),
          **dict.fromkeys(("manifest", "python-sdk", "scripts", "cheat-sheet", "limits"), "mixed")}
 
 
+# Pages written for one language: with the other selected, a notice offers the switch (the page stays readable).
+PAGE_LANG = {"first-script": "rhai", "entities": "rhai", "wasm": "wasm"}
+LANG_NAME = {"rhai": "Rhai", "wasm": "Rust + Wasm"}
+
+OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>"""
+
+
 def needs(slug):
-    text = {"1": "<code>API 1</code> Works with <code>api_version</code> 1 and 2.",
-            "2": "<code>API 2</code> Needs <code>api_version</code> 2.",
-            "mixed": "The <strong>API</strong> column shows the <code>api_version</code> each feature needs; 2 includes everything in 1."}
+    text = {"1": ("API 1", "Works with <code>api_version</code> 1 and 2."),
+            "2": ("API 2", "Needs <code>api_version</code> 2."),
+            "mixed": ("API 1 + 2", "The <strong>API</strong> column shows the <code>api_version</code> each feature needs; 2 includes everything in 1.")}
     if slug not in NEEDS:
         return ""
-    return f'<p>{text[NEEDS[slug]]} <a href="/docs/api2/#versions">About versions</a></p>'
+    badge, body = text[NEEDS[slug]]
+    warn = ""
+    if NEEDS[slug] == "2":
+        warn = '<p class="version-warn" role="status" hidden><strong>Needs <code>api_version</code> 2.</strong> You chose API 1, which lacks this.</p>'
+    return (f'<aside class="version-card" data-needs="{NEEDS[slug]}" aria-label="API version"><span class="version-badge">{badge}</span>'
+            f'<p class="version-ok">{body}</p>{warn}<a href="/docs/api2/#versions">About Mod API versions</a></aside>')
+
+
+def lang_notice(slug):
+    lang = PAGE_LANG.get(slug)
+    if not lang:
+        return ""
+    return (f'<p class="lang-note" role="status" hidden>This page is written for <strong>{LANG_NAME[lang]}</strong>. '
+            f'<button type="button" data-set-lang="{lang}">Show {LANG_NAME[lang]}</button></p>')
+
+
+INIT_JS = '''<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>'''
 
 
 def render(i, p):
@@ -1692,6 +1782,7 @@ def render(i, p):
 <link rel="apple-touch-icon" href="/logo.png">
 <link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/docs/docs.css">
+{INIT_JS}
 </head>
 <body>
 <header class="bar"><div class="bar-inner">
@@ -1709,12 +1800,14 @@ def render(i, p):
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation">{nav}</nav>
+  <nav class="side" aria-label="Documentation">{OPTS}{nav}</nav>
   <main class="content">
+    {OPTS.replace('class="doc-opts"', 'class="doc-opts doc-opts-top"')}
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
     <p class="summary">{p["summary"]}</p>
     {needs(p["slug"])}
+    {lang_notice(p["slug"])}
     {p["body"]}
     {pager}
   </main>
@@ -1731,6 +1824,7 @@ def render(i, p):
   <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
 </footer>
 <script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
 </body>
 </html>
 """

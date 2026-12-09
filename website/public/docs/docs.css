@@ -213,3 +213,37 @@ tr + tr td { border-top: 1px solid var(--line); }
 .menu-icons { display: flex; gap: 6px; margin-top: 10px; padding: 10px 0 0 4px; border-top: 1px solid rgba(0,0,0,.08); }
 .menu-panel a.menu-icon { display: grid; place-items: center; padding: 11px; }
 .menu-icon svg { width: 24px; height: 24px; fill: currentColor; }
+
+.version-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 26px; padding: 12px 16px; border-radius: 14px; background: var(--card); box-shadow: 0 4px 0 var(--deep); }
+.version-badge { padding: 4px 10px; border-radius: 8px; background: var(--deep); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.version-card p { flex: 1 1 260px; margin: 0; font-size: 14.5px; line-height: 1.55; }
+.version-card a { color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; }
+
+/* Language and API selectors. Blocks tagged data-doc-lang / data-doc-api hide when the choice
+   (set on <html> by the inline script in <head>) doesn't match; with no JavaScript nothing is set. */
+html[data-doc-lang="rhai"] [data-doc-lang="wasm"],
+html[data-doc-lang="wasm"] [data-doc-lang="rhai"],
+html[data-doc-api="1"] [data-doc-api="2"],
+html[data-doc-api] .api-col { display: none; }
+.doc-opts { display: none; }
+.js .doc-opts { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.doc-opts label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
+.doc-opts label:first-child { flex-grow: 1.7; }
+.doc-opts label span { padding-left: 2px; color: var(--faint); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.doc-opts select { width: 100%; padding: 8px 28px 8px 10px; border: 0; border-radius: 10px; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 11px center; box-shadow: 0 3px 0 var(--deep); color: #fff; font: 600 14px Inter, system-ui, sans-serif; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.doc-opts select:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.doc-opts select option { color: #13306b; background: #fff; }
+.side .doc-opts { position: sticky; top: -28px; z-index: 1; flex-wrap: nowrap; margin: 0 0 12px; padding: 28px 0 14px; background: var(--bg); }
+.doc-opts-top { display: none !important; margin: 0 0 22px; }
+.version-card.bad { background: #a8321f; box-shadow: 0 4px 0 #7d2314; }
+.version-card.bad .version-badge { background: #fff; color: #a8321f; }
+.version-warn { font-size: 15px !important; color: #fff !important; }
+.version-warn strong { font-size: 1.05em; }
+.lang-note { margin: 0 0 22px; padding: 10px 14px; border-radius: 12px; background: var(--card); box-shadow: 0 3px 0 var(--deep); font-size: 14.5px !important; }
+.lang-note button { margin-left: 6px; padding: 5px 12px; border: 0; border-radius: 8px; background: #fff; color: var(--blue-text); font: 700 13.5px Inter, system-ui, sans-serif; cursor: pointer; }
+.lang-note button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.doc-toast { position: fixed; left: 50%; bottom: 20px; z-index: 30; max-width: min(92vw, 460px); margin: 0; padding: 10px 16px; border-radius: 12px; background: #fff; color: var(--blue-text); font-size: 14px; font-weight: 600; box-shadow: 0 6px 20px rgba(10, 40, 100, .3); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+.doc-toast.on { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 800px) {
+  .js .doc-opts-top { display: flex !important; }
+}
