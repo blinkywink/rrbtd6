@@ -6220,8 +6220,9 @@ const VINE_END_FRAMES: i32 = 23;
         if mod_shaders::take_loaded() { shader_stalls.match_loaded(); }
         if !shader_drew.is_empty() || shader_stalls_seen {
             shader_stalls_seen = true;
-            let names: Vec<String> = shader_drew.iter().map(|d| d.0.clone()).collect();
-            let ids: Vec<String> = shader_drew.iter().map(|d| d.1.clone()).collect();
+            let (mut names, mut ids): (Vec<String>, Vec<String>) = shader_drew.iter().map(|d| (d.0.clone(), d.1.clone())).unzip();
+            names.dedup();
+            ids.dedup();
             shader_guard::heartbeat(&root, !shader_drew.is_empty(), &names, &ids);
         }
         let nf0 = get_time();

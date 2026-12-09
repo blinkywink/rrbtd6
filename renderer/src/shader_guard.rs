@@ -165,7 +165,7 @@ pub fn heartbeat(root: &Path, active: bool, names: &[String], ids: &[String]) {
                 match watch(gap, b.active.load(Ordering::Relaxed), written) {
                     Watch::Write => {
                         let (n, i) = b.mods.lock().map(|m| m.clone()).unwrap_or_default();
-                        eprintln!("Mod shaders: no frame for {gap:.1} s while {} drew; Safe Mode file written", n.join(", "));
+                        eprintln!("Mod shaders: no frame for {gap:.1} s while {} drew; report written", n.join(", "));
                         written = write_report(&path, &n, &i).is_ok();
                     }
                     Watch::Withdraw => { let _ = std::fs::remove_file(&path); written = false; }
@@ -228,13 +228,15 @@ fn and_list(v: &[String]) -> String {
 pub fn words(d: &Dialog) -> (String, String, String, Option<String>) {
     match d {
         Dialog::Stall { mods, frames, secs, .. } => {
-            let names: Vec<String> = mods.iter().map(|m| m.0.clone()).collect();
-            let who = match mods.as_slice() {
-                [(name, _, target)] => format!("{name}'s {target} shader was"),
+            let mut names: Vec<String> = mods.iter().map(|m| m.0.clone()).collect();
+            names.dedup();
+            let who = match (mods.as_slice(), names.as_slice()) {
+                ([(name, _, target)], _) => format!("{name}'s {target} shader was"),
+                (_, [name]) => format!("{name}'s shaders were"),
                 _ => format!("shaders from {} were", and_list(&names)),
             };
             ("Mod shaders".into(),
-             format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. {}'s shaders are now off; turn them back on on its page in Mods.", and_list(&names)),
+             format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. {}'s shaders are now off; turn them back on on {} in Mods.", and_list(&names), if names.len() > 1 { "their pages" } else { "its page" }),
              "Disable all mod shaders".into(), Some("Keep playing".into()))
         }
         Dialog::AfterHang { mods } => ("Mod shaders".into(),
