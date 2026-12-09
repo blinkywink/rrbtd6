@@ -61,8 +61,8 @@ one of the game's projectiles and may change its fields.</p>
 
 <h2 id="templates">Templates</h2>
 <pre class="code" data-lang="python"><code>mod = Mod(&quot;my-mod&quot;, &quot;My Mod&quot;, api_version=2)
-mod.projectile(&quot;spikes&quot;, &quot;RoadSpikes&quot;, pierce=5)
-mod.projectile(
+mod.spawn_template(&quot;spikes&quot;, &quot;RoadSpikes&quot;, pierce=5)
+mod.spawn_template(
     &quot;bomb&quot;,
     &quot;/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0&quot;
     &quot;/projectile/on_contact/0/projectile&quot;)</code></pre>
