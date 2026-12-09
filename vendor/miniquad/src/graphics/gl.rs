@@ -586,9 +586,22 @@ fn load_shader_internal(
 ) -> Result<ShaderInternal, ShaderError> {
     unsafe {
         let vertex_shader = load_shader(GL_VERTEX_SHADER, vertex_shader)?;
-        let fragment_shader = load_shader(GL_FRAGMENT_SHADER, fragment_shader)?;
+        let fragment_shader = match load_shader(GL_FRAGMENT_SHADER, fragment_shader) {
+            Ok(s) => s,
+            Err(e) => {
+                glDeleteShader(vertex_shader);
+                return Err(e);
+            }
+        };
 
         let program = glCreateProgram();
+        // RustTD6 (mod shaders, docs/dev/research/mod-shaders.md 2.3): failures are errors, not
+        // panics, so a mod's shader falls back to the stock one.
+        if program == 0 {
+            glDeleteShader(vertex_shader);
+            glDeleteShader(fragment_shader);
+            return Err(ShaderError::LinkError("glCreateProgram failed".into()));
+        }
         glAttachShader(program, vertex_shader);
         glAttachShader(program, fragment_shader);
         glLinkProgram(program);
@@ -611,10 +624,13 @@ fn load_shader_internal(
                 &mut max_length as *mut _,
                 error_message.as_mut_ptr() as *mut _,
             );
-            assert!(max_length >= 1);
-            let error_message =
-                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]);
-            return Err(ShaderError::LinkError(error_message.to_string()));
+            glDeleteProgram(program);
+            let error_message = log_text(&error_message, max_length);
+            return Err(ShaderError::LinkError(if error_message.is_empty() {
+                "link failed without a message".into()
+            } else {
+                error_message
+            }));
         }
 
         glUseProgram(program);
@@ -643,12 +659,39 @@ fn load_shader_internal(
     }
 }
 
+/// An info log as text: `written` bytes as the driver reported them (a driver that reports none,
+/// or a negative count, gives ""), without trailing NULs (Wasm + Chrome return one).
+fn log_text(buf: &[u8], written: i32) -> String {
+    let n = (written.max(0) as usize).min(buf.len());
+    let mut s = std::string::String::from_utf8_lossy(&buf[..n]).into_owned();
+    while s.ends_with('\0') {
+        s.pop();
+    }
+    s
+}
+
 pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderError> {
     unsafe {
+        let kind = match shader_type {
+            GL_VERTEX_SHADER => ShaderType::Vertex,
+            _ => ShaderType::Fragment,
+        };
         let shader = glCreateShader(shader_type);
-        assert!(shader != 0);
+        // RustTD6: an error, not a panic (mod-shaders.md 2.3).
+        if shader == 0 {
+            return Err(ShaderError::CompilationError {
+                shader_type: kind,
+                error_message: "glCreateShader failed".into(),
+            });
+        }
 
-        let cstring = CString::new(source)?;
+        let cstring = match CString::new(source) {
+            Ok(c) => c,
+            Err(e) => {
+                glDeleteShader(shader);
+                return Err(e.into());
+            }
+        };
         let csource = [cstring];
         glShaderSource(shader, 1, csource.as_ptr() as *const _, std::ptr::null());
         glCompileShader(shader);
@@ -667,23 +710,15 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
                 error_message.as_mut_ptr() as *mut _,
             );
 
-            assert!(max_length >= 1);
-            let mut error_message =
-                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1])
-                    .into_owned();
-
-            // On Wasm + Chrome, for unknown reason, string with zero-terminator is returned. On Firefox there is no zero-terminators in JavaScript string.
-            if error_message.ends_with('\0') {
-                error_message.pop();
-            }
-
+            glDeleteShader(shader);
+            let error_message = log_text(&error_message, max_length);
             return Err(ShaderError::CompilationError {
-                shader_type: match shader_type {
-                    GL_VERTEX_SHADER => ShaderType::Vertex,
-                    GL_FRAGMENT_SHADER => ShaderType::Fragment,
-                    _ => unreachable!(),
+                shader_type: kind,
+                error_message: if error_message.is_empty() {
+                    "compile failed without a message".into()
+                } else {
+                    error_message
                 },
-                error_message,
             });
         }
 
