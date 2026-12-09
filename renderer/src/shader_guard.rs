@@ -3,14 +3,14 @@
 //! stall dialog. Presentation only: nothing here reaches the simulation or a co-op peer; each
 //! player's own settings decide what they draw.
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Settings keys: `{mod id: files hash}` the player allowed; the global switch (true = all off);
-/// Safe Mode and the mods it was entered for.
-pub const ALLOWED: &str = "mod_shaders_allowed";
+/// Settings keys: `{mod id: true}` for mods whose shaders the player turned off (opt-out: a mod's
+/// shaders draw when the mod is on); the global switch (true = all off); Safe Mode and the mods it
+/// was entered for.
+pub const OFF: &str = "mod_shaders_mod_off";
 pub const ALL_OFF: &str = "mod_shaders_off";
 pub const SAFE: &str = "mod_shaders_safe_mode";
 pub const SAFE_MODS: &str = "mod_shaders_safe_mode_mods";
@@ -26,42 +26,30 @@ static FORCED_SAFE: AtomicBool = AtomicBool::new(false);
 static SESSION_OFF: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------------------------
-// Permission (spec 5)
+// The player's switches (spec 5, opt-out)
 // ---------------------------------------------------------------------------------------------
 
-/// The hash a permission is keyed by: every hook file of the mod (target, stage, path, bytes), so a
-/// changed shader asks again. None if a file can't be read.
-pub fn files_hash(folder: &Path, targets: &BTreeMap<String, crate::mod_shaders::Hooks>) -> Option<String> {
-    let mut h = blake3::Hasher::new();
-    for (t, hooks) in targets {
-        for (stage, rel) in std::iter::once(("fragment", &hooks.fragment)).chain(hooks.vertex.as_ref().map(|v| ("vertex", v))) {
-            let bytes = std::fs::read(folder.join("assets").join(rel)).ok()?;
-            h.update(format!("{t}\0{stage}\0{rel}\0{}\0", bytes.len()).as_bytes());
-            h.update(&bytes);
-        }
-    }
-    Some(h.finalize().to_hex()[..32].to_owned())
-}
-
-pub fn allowed(settings: &Value, id: &str, hash: &str) -> bool { settings[ALLOWED][id].as_str() == Some(hash) }
+/// The mod's shaders draw (the player hasn't turned them off on its page). Keyed by id only: a
+/// new version of a shader keeps the player's choice.
+pub fn mod_on(settings: &Value, id: &str) -> bool { settings[OFF][id].as_bool() != Some(true) }
 pub fn all_off(settings: &Value) -> bool { settings[ALL_OFF].as_bool() == Some(true) }
 pub fn safe_mode(settings: &Value) -> bool { FORCED_SAFE.load(Ordering::Relaxed) || settings[SAFE].as_bool() == Some(true) }
 pub fn session_off() -> bool { SESSION_OFF.load(Ordering::Relaxed) }
 
-/// Allows (Some(hash)) or withdraws (None) a mod's shaders.
-pub fn set_allowed(root: &Path, id: &str, hash: Option<&str>) {
-    let mut map = crate::read_settings(root)[ALLOWED].as_object().cloned().unwrap_or_default();
-    match hash { Some(h) => { map.insert(id.into(), json!(h)); } None => { map.remove(id); } }
-    crate::save_setting(root, ALLOWED, Value::Object(map));
+/// Turns one mod's shaders on or off.
+pub fn set_mod_on(root: &Path, id: &str, on: bool) { set_mods_on(root, &[id.to_owned()], on); }
+fn set_mods_on(root: &Path, ids: &[String], on: bool) {
+    let mut map = crate::read_settings(root)[OFF].as_object().cloned().unwrap_or_default();
+    for id in ids { if on { map.remove(id); } else { map.insert(id.clone(), json!(true)); } }
+    crate::save_setting(root, OFF, Value::Object(map));
 }
 pub fn set_all_off(root: &Path, off: bool) { crate::save_setting(root, ALL_OFF, json!(off)); }
 
-/// Safe Mode on, for `mods` (names), whose permissions are withdrawn (`ids`): turning Safe Mode
-/// off doesn't run them again until the player allows them again.
+/// Safe Mode on, for `mods` (names). The mods that stalled (`ids`) get their own switch turned
+/// off and kept off: when the player turns Safe Mode off, the other mods' shaders draw again and
+/// the culprit stays off until the player turns it back on (so one bad mod doesn't stall again).
 fn enter_safe_mode(root: &Path, names: &[String], ids: &[String]) {
-    let mut map = crate::read_settings(root)[ALLOWED].as_object().cloned().unwrap_or_default();
-    for id in ids { map.remove(id); }
-    crate::save_setting(root, ALLOWED, Value::Object(map));
+    set_mods_on(root, ids, false);
     crate::save_setting(root, SAFE_MODS, json!(names));
     crate::save_setting(root, SAFE, json!(true));
 }
@@ -378,23 +366,10 @@ mod tests {
     }
 
     #[test]
-    fn permission_is_keyed_by_the_files() {
-        let base = std::env::temp_dir().join(format!("rtd6-allow-{}", std::process::id()));
-        std::fs::create_dir_all(base.join("assets/shaders")).unwrap();
-        std::fs::write(base.join("assets/shaders/a.glsl"), "vec4 rtd6_fragment(vec4 stock) { return stock; }").unwrap();
-        let targets: BTreeMap<String, crate::mod_shaders::Hooks> =
-            serde_json::from_value(json!({"sprites": {"fragment": "shaders/a.glsl"}})).unwrap();
-        let h1 = files_hash(&base, &targets).unwrap();
-        let settings = json!({ALLOWED: {"glow": h1.clone()}});
-        assert!(allowed(&settings, "glow", &h1));
-        assert!(!allowed(&settings, "other", &h1));
-        std::fs::write(base.join("assets/shaders/a.glsl"), "vec4 rtd6_fragment(vec4 stock) { return stock * 0.5; }").unwrap();
-        let h2 = files_hash(&base, &targets).unwrap();
-        assert_ne!(h1, h2);
-        assert!(!allowed(&settings, "glow", &h2), "a changed shader asks again");
-        std::fs::remove_file(base.join("assets/shaders/a.glsl")).unwrap();
-        assert_eq!(files_hash(&base, &targets), None);
-        std::fs::remove_dir_all(&base).ok();
+    fn opt_out_by_mod_id() {
+        assert!(mod_on(&json!({}), "glow"), "on by default");
+        let settings = json!({OFF: {"glow": true}});
+        assert!(!mod_on(&settings, "glow") && mod_on(&settings, "other"));
         assert!(!all_off(&json!({})) && all_off(&json!({ALL_OFF: true})));
     }
 }

@@ -1506,11 +1506,11 @@ mod.shader_hook("sprites", "shaders/tint.glsl",
   <li>more than 32 texture lookups (a loop body counts once per iteration)</li>
 </ul>
 
-<h2 id="allow">The player allows them</h2>
-<p>A mod's shaders stay off until the player switches on <strong>Allow its shaders</strong> on the mod's page in the Mods screen.
-Until then its list entry says <em>Changes how the game is drawn</em>, and a match says so once. The choice is the player's own,
-saved with a hash of your shader files: a new version of a shader asks again. A <strong>Mod shaders</strong> switch on the same page
-turns every mod's shaders off. In co-op each player decides for themselves; one who hasn't allowed them sees the game's own shaders.</p>
+<h2 id="switches">On with the mod; the player can turn them off</h2>
+<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
+page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
+A <strong>Mod shaders</strong> switch on the same page turns every mod's shaders off. In co-op each player decides for themselves;
+one who turned them off sees the game's own shaders.</p>
 
 <h2 id="errors">When a shader fails</h2>
 <p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
@@ -1524,7 +1524,8 @@ and the other gets a message. Other co-op players may see something different (t
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, mod shaders turn off at
 once and a dialog names the mod: <strong>Restart in Safe Mode</strong> or <strong>Keep playing without mod shaders</strong>. If the game
 stops responding altogether, the next launch starts in Safe Mode and says which mod was drawing. In Safe Mode no mod shader is drawn;
-the mod's page has a <strong>Safe Mode</strong> switch to turn them back on, and the mod that stalled asks for permission again.</p>
+the mod's page has a <strong>Safe Mode</strong> switch to turn them back on. The mod that stalled has its <strong>Use its shaders</strong>
+switch turned off until the player turns it back on, so the others draw again without it.</p>
 
 <h2 id="example">Example</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects

@@ -24,7 +24,7 @@ section 8 and are reflected throughout.
 | Rhai | The same calls with a `Blob`; practical for a few hundred texels per update | 3.7 |
 | API version | **`api_version: 2`**, additive (no api 3); the host accepts 1 and 2 as today | 3.6 |
 | Hashed / saved | Nothing. Shader files travel as art (10 MiB per mod) | 4 |
-| Player control | Off until the player allows a mod's shaders (Mods screen); a global switch; Safe Mode. No hotkey, no pause-menu button | 5 |
+| Player control | **Opt-out** (owner, 2026-12-09): a mod's shaders draw with the mod; per-mod "Use its shaders" switch (by mod id) and a global switch on the Mods screen; Safe Mode. No hotkey, no pause-menu button | 5 |
 
 ## 1. Targets
 
@@ -292,10 +292,11 @@ nothing.
 - In Safe Mode no mod shader is compiled or drawn; scripts and gameplay are unchanged (shaders are
   presentation only). The Mods screen shows a banner "Safe Mode: mod shaders are off" with
   **Turn mod shaders back on**, which clears the setting. The mods named in the report also have
-  their per-mod permission reset to "not allowed", so turning Safe Mode off doesn't re-run the
+  their per-mod switch turned off (opt-out: "Use its shaders"), so turning Safe Mode off doesn't re-run the
   culprit until the player allows it again.
 
-Prevention stays as before: the source rules, fragment-only data sampling, small textures, opt-in.
+Prevention stays as before: the source rules, fragment-only data sampling, small textures, the
+player's switches.
 
 ## 3. Manifest, data textures, uniforms, scripts
 
@@ -496,7 +497,7 @@ figures.
   them is in `coop_digest`, saves, replays or the simulation. What is hashed is unchanged (Wasm
   memory and globals, mod_wasm.rs:109-134; Rhai state; mod slots).
 - Call results and fuel depend only on the arguments, the manifest and per-step counts, never on
-  whether this player allowed the shaders, whether they compiled, the GPU, Safe Mode or a headless
+  whether this player turned the shaders off, whether they compiled, the GPU, Safe Mode or a headless
   run: the stage E rule (mod_visual.rs:1-4). Reading guest memory for the copy doesn't change it.
 - No per-frame script hook: frames differ per peer, and statics a frame hook touched would enter
   the hashed memory differently on each.
@@ -514,15 +515,21 @@ figures.
   screen; `post` sees the world view only. No GPU result reaches scripts or the simulation.
 - **Driver attack surface:** a hostile GLSL file could crash a driver. Browsers put ANGLE's
   validator in front; we don't ship one. Mitigations: the strict subset (not a full validator),
-  size caps, opt-in, Safe Mode.
+  size caps, the player's switches, Safe Mode.
 - **Hangs and slowness:** 2.4. **Texture limits:** 3.2, declared and allocated once.
 - **Driver bugs / precision:** stock code is unchanged; a broken hook falls back (2.3).
 - **Readability:** a mod can make the world unreadable or strobe, but never the UI: no UI program
   has a target, `post` covers only the world view, and the overlay, HUD and menus draw after it.
   So the Mods screen is always usable, and it is the switch:
-  - Each mod's shaders are off until the player allows them on its page ("This mod changes how
-    the game world is drawn. It can make it hard to see or make it flash." plus its `about`).
-    The choice is local (settings `mod_shaders`), also in co-op, and never blocks joining.
+  - **Opt-out (owner decision, replacing the first draft's opt-in):** a mod's shaders draw while
+    the mod is enabled. Its page has a "Use its shaders" switch (keyed by mod id; a new version of
+    a shader keeps the choice) and its list entry a "Shaders" / "Shaders off" tag. The choice is
+    local (settings `mod_shaders_mod_off`), also in co-op, and never blocks joining. Why opt-out
+    is safe enough: enabling the mod is already a choice; the UI and the Mods screen can never be
+    drawn by a mod, so the switch is always reachable; a broken hook falls back to stock (2.3); a
+    slow one trips the stall dialog, which turns shaders off at once, and a hang ends in Safe Mode
+    at the next launch (2.4); the mod that stalled is switched off for good until the player
+    switches it on again.
   - A global "Mod shaders" switch in the Mods screen.
   - Safe Mode (2.4).
   - The first draft's hotkey and pause-menu button are dropped: with the UI out of reach of mods,
@@ -766,14 +773,15 @@ Built end to end for one target; everything else in A-F is still open.
 
 ### Second pass (2026-12-09): permission, messages, stall detection, watchdog, Safe Mode (stage D)
 
-- **Permission (5):** `renderer/src/shader_guard.rs`. Settings `mod_shaders_allowed` = `{mod id:
-  hash}`, the hash being blake3 over each hook file's (target, stage, path, length, bytes), so a
-  changed file asks again. `mod_shaders_off` is the global switch. The registry (`mod_shaders::sync`)
-  builds nothing in Safe Mode, with the switch off, or for a mod not allowed. Co-op: always the
-  local settings; a peer who hasn't allowed draws stock. Mods screen (`mod_browser.rs`): a SHADERS
-  section on a shader mod's page (the 5 wording, `about`, switches "Allow its shaders", "Mod
-  shaders", and "Safe Mode" while it is on). The list entry says "Changes how the game is drawn ·
-  select it to allow" (enabled, not allowed). A match toasts that once per run. There is no modal.
+- **Player switches (5), opt-out since the third pass:** `renderer/src/shader_guard.rs`. Settings
+  `mod_shaders_mod_off` = `{mod id: true}` for mods the player turned off (by id only: a changed
+  file keeps the choice); `mod_shaders_off` is the global switch. The registry (`mod_shaders::sync`)
+  builds nothing in Safe Mode, with the global switch off, or for a mod switched off. Co-op:
+  always the local settings; a peer who turned them off draws stock. Mods screen
+  (`mod_browser.rs`): a SHADERS section on a shader mod's page (`about`, switches "Use its
+  shaders", "Mod shaders", and "Safe Mode" while it is on); the list entry's summary starts with a
+  "Shaders" tag, "Shaders off" (yellow) when off. (The second pass's opt-in, keyed by a files hash,
+  with an "allow" toast, is gone.)
 - **Messages (2.3):** toast at match load per failing mod ("<Mod>: <target> shader not used. See
   Mods for details."; `Hud::draw_shader_guard`, top centre, 6 s, at most 3). Red list line "Shader
   problem: <target>". Problems = the last match load's, else `mod_shaders::static_problems`
@@ -789,17 +797,17 @@ Built end to end for one target; everything else in A-F is still open.
   loop call `beat_idle`, and a match frame calls `heartbeat(active, mods)`. A gap over 3 s with
   `active` writes `mod_shaders_safe_mode.json` (beside the settings, atomic). A heartbeat after
   that removes it again: a window drag or a long load recovered. `shader_guard::startup` (launch)
-  folds the file into the settings: Safe Mode on, the named mods' permission withdrawn, and the
-  dialog. Test hook `RRBTD6_SHADER_HANG_TEST=<s>`: the main thread stops, then the process exits.
+  folds the file into the settings: Safe Mode on, the named mods' own switch turned off (kept
+  off after Safe Mode ends, so the others draw again without the culprit), and the dialog. Test hook `RRBTD6_SHADER_HANG_TEST=<s>`: the main thread stops, then the process exits.
 - **Dialog:** a CommonPopup (`RejoinPopup` with `ask_ok` for one button). It is drawn last in the
   front end and in matches. Input under it is blocked through `ModUi::modal` and the front end's
   `block_input`. **Restart in Safe Mode** sets `mod_shaders_safe_mode`, records the mods and
-  withdraws their permission, then spawns `current_exe` with the same arguments plus
+  switches them off, then spawns `current_exe` with the same arguments plus
   `--safe-mode-shaders` and exits. It leaves as closing the window does: no extra save. iOS only
   gets a toast. **Keep playing** = off for this run only.
-- **Seen on macOS (autotest screenshots):** a not-allowed mod draws stock and toasts; the stall test
+- **Seen on macOS (autotest screenshots):** (second pass, opt-in) a not-allowed mod drew stock and toasted; the stall test
   opens the dialog after 75 frames; the hang test writes the file after 3 s and the next launch
-  opens "Safe Mode" with the mod named, permission withdrawn, file removed. The Mods page shows the
+  opens "Safe Mode" with the mod named, permission withdrawn (now: switched off), file removed. The Mods page shows the
   switches and the red line. The slowest hook the rules allow (256 iterations of transcendental
   math + 32 lookups) ran at 60 fps on this Mac's bloon sprites, so a real stall wasn't seen.
 - Still open: targets other than `sprites` (particles, map, post, models), vertex hooks, data

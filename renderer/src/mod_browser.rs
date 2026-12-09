@@ -80,9 +80,8 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
     pending:bool,
     /// Its Icon Studio icon (community downloads; mod_icon.rs draws it).
     studio:Option<crate::mod_icon::Icon>,
-    /// Mod shaders: its `about` and the hash of its hook files (None: a file can't be read), which
-    /// the player's permission is keyed by (shader_guard).
-    shaders:Option<(String,Option<String>)>,
+    /// Mod shaders: its `about` (shader_guard: on unless the player turns them off).
+    shaders:Option<String>,
     /// Its shader problems the Mods screen can tell before a match (`mod_shaders::static_problems`).
     shader_problems:Vec<String>}
 impl Card{
@@ -291,7 +290,7 @@ fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrid
             author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
             switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
             created:source.clone().filter(|p|crate::mod_package::is_created_source(p)),btd6:source.is_some(),studio:studio(&community),community,pending:false,
-            shaders:m.shaders.as_ref().map(|s|(s.about.clone(),mod_dir(root,&e.folder).and_then(|d|crate::shader_guard::files_hash(&d,&s.targets)))),
+            shaders:m.shaders.as_ref().map(|s|s.about.clone()),
             shader_problems:m.shaders.as_ref().and_then(|s|Some(crate::mod_shaders::static_problems(&mod_dir(root,&e.folder)?,s))).unwrap_or_default()}},
         Err(error)=>{
             // (An imported mod whose result doesn't load: the import's output, not the player's file.)
@@ -1836,12 +1835,16 @@ impl Browser {
             let summary=if card.pending{Some(("Status",if running{"Importing...".to_owned()}else{"Waiting to be imported \u{2022} press Reload Mods".to_owned()},YELLOW))}
                 else if card.key.starts_with("btd6:"){Some(("Warning","Can't be applied yet \u{2022} select it to see why".to_owned(),BAD))}
                 else if card.error.is_some(){Some(("Warning","Needs attention \u{2022} select it to see why".to_owned(),BAD))}
-                // (Mod shaders: a target that fell back at the last match, or shaders waiting for the player.)
+                // (Mod shaders: a target that fell back at the last match; else a "Shaders" tag, and
+                // whether they're off for this player.)
                 else if let Some(first)=card.shader_problems().first().cloned(){
                     Some(("Warning",format!("Shader problem: {} \u{2022} select it to see why",first.split(' ').next().unwrap_or("")),BAD))
                 }
-                else if on&&card.shaders.as_ref().is_some_and(|(_,h)|!h.as_deref().is_some_and(|h|crate::shader_guard::allowed(&shader_settings,card.id.as_deref().unwrap_or(""),h))){
-                    Some(("Status","Changes how the game is drawn \u{2022} select it to allow".to_owned(),YELLOW))
+                else if card.shaders.is_some(){
+                    let off=!crate::shader_guard::mod_on(&shader_settings,card.id.as_deref().unwrap_or(""))||crate::shader_guard::all_off(&shader_settings)||crate::shader_guard::safe_mode(&shader_settings);
+                    let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
+                    let rest=format!("{by}{}",card.description);let rest=rest.trim_end_matches(" \u{2022} ");
+                    Some(("Summary",if rest.is_empty(){(if off{"Shaders off"}else{"Shaders"}).to_owned()}else{format!("{} \u{2022} {rest}",if off{"Shaders off"}else{"Shaders"})},if off{YELLOW}else{Color::from_rgba(212,230,250,255)}))
                 }
                 else if !card.description.trim().is_empty()||!card.author.is_empty(){
                     let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
@@ -1940,23 +1943,20 @@ impl Browser {
                 let mut p=self.para("ShaderProblems",&shader_problems.join("\n"),48.0,0.0);
                 if let Some(t)=&mut p.txt{t.color=BAD;}children.push(p);
             }
-            // (Mod shaders: off until the player allows them, keyed by the files' hash; the global
-            // switch; Safe Mode. Each player's own choice, in co-op too: shader_guard.)
-            if let (Some((about,hash)),Some(id),None)=(&card.shaders,&card.id,&card.error){
+            // (Mod shaders: on with the mod unless the player turns them off here; the global switch;
+            // Safe Mode. Each player's own choice, in co-op too: shader_guard.)
+            if let (Some(about),Some(id),None)=(&card.shaders,&card.id,&card.error){
                 let settings=crate::read_settings(&self.root);
                 children.push(self.text("ShadersTitle","SHADERS",110.0,true));
-                let mut ask="This mod changes how the game is drawn. It can make the game hard to see or make it flash. Allow it?".to_owned();
-                if !about.is_empty(){ask.push_str(&format!("\n{about}"));}
-                children.push(self.para("ShaderAsk",&ask,48.0,0.0));
-                match hash{
-                    Some(h)=>children.push(self.switch_row("shader_allow","Allow its shaders","Only for you: other players choose for themselves. A changed shader asks again.",crate::shader_guard::allowed(&settings,id,h))),
-                    None=>{let mut p=self.para("ShaderMissing","Its shader files aren't here yet.",44.0,0.0);if let Some(t)=&mut p.txt{t.color=BAD;}children.push(p);}
-                }
+                let mut what="This mod changes how the game world is drawn (never the menus or the HUD).".to_owned();
+                if !about.is_empty(){what.push_str(&format!("\n{about}"));}
+                children.push(self.para("ShaderAbout",&what,48.0,0.0));
+                children.push(self.switch_row("shader_use","Use its shaders","Only for you: other players choose for themselves. Off: the game's own look.",crate::shader_guard::mod_on(&settings,id)));
                 children.push(self.switch_row("shader_all","Mod shaders","For every mod. Off: no mod changes how the game is drawn.",!crate::shader_guard::all_off(&settings)));
                 if crate::shader_guard::safe_mode(&settings){
                     let who=settings[crate::shader_guard::SAFE_MODS].as_array().map(|a|a.iter().filter_map(|v|v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                     let what=if who.is_empty(){"Mod shaders are off. Switch off to turn them back on.".to_owned()}
-                        else{format!("Mod shaders are off: the game stalled while {who} drew. Switch off to turn them back on (that mod asks again).")};
+                        else{format!("Mod shaders are off: the game stalled while {who} drew. Switch off to turn them back on ({who} stays off until you switch it on).")};
                     children.push(self.switch_row("shader_safe","Safe Mode",&what,true));
                 }
             }
@@ -2289,11 +2289,11 @@ impl Browser {
             self.reset_details=true;self.rebuild(node);return true;
         }
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned().filter(|c|c.error.is_none()) {
-            // (Mod shaders: the player's permission, the global switch and Safe Mode.)
-            if let (Some((_,Some(hash))),Some(id))=(&card.shaders,&card.id){
-                if hit(&format!("{DETAILS}/sw_shader_allow/Toggle")){
-                    let on=crate::shader_guard::allowed(&crate::read_settings(&self.root),id,hash);
-                    crate::shader_guard::set_allowed(&self.root,id,(!on).then_some(hash.as_str()));
+            // (Mod shaders: the mod's own switch, the global switch and Safe Mode.)
+            if let (Some(_),Some(id))=(&card.shaders,&card.id){
+                if hit(&format!("{DETAILS}/sw_shader_use/Toggle")){
+                    let on=crate::shader_guard::mod_on(&crate::read_settings(&self.root),id);
+                    crate::shader_guard::set_mod_on(&self.root,id,!on);
                     self.rebuild(node);return true;
                 }
             }

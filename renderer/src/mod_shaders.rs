@@ -639,8 +639,6 @@ thread_local! {
 }
 /// Shader problems by mod id, kept until the next match load (the Mods screen shows them).
 static PROBLEMS: std::sync::Mutex<BTreeMap<String, Vec<String>>> = std::sync::Mutex::new(BTreeMap::new());
-/// Mods already told this run that their shaders wait for the player's permission.
-static ASKED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
 
 /// This mod's shader problems from the last match load ("<target> shader not used: <reason>").
 pub fn problems(id: &str) -> Vec<String> {
@@ -664,8 +662,8 @@ pub fn static_problems(folder: &std::path::Path, s: &Shaders) -> Vec<String> {
 
 /// Builds the overrides when the match changed (spec 6.1: at match load; menu worlds never call
 /// this, and `end_world` turns overrides off after each world pass). Nothing is built in Safe
-/// Mode, with the global switch off, or for a mod the player hasn't allowed (spec 5: keyed by its
-/// files' hash). Failures fall back to the stock shader for that target with a message and a
+/// Mode, with the global switch off, or for a mod whose shaders the player turned off (spec 5,
+/// opt-out). Failures fall back to the stock shader for that target with a message and a
 /// toast (2.3); nothing here can stop the match.
 fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
     use crate::shader_guard as guard;
@@ -686,13 +684,7 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
         let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
         for d in decls.iter() {
             let folder = crate::modding::directory(root).join(&d.owner);
-            let hash = guard::files_hash(&folder, &d.targets);
-            if !hash.as_deref().is_some_and(|h| guard::allowed(&settings, &d.owner, h)) {
-                if ASKED.lock().is_ok_and(|mut a| a.insert(d.owner.clone())) {
-                    guard::toast(format!("{}: its shaders are off until you allow them on its page in Mods.", d.name));
-                }
-                continue;
-            }
+            if !guard::mod_on(&settings, &d.owner) { continue; }
             for (target, hooks) in &d.targets {
                 let result = if let Some(first) = owner.get(target.as_str()) {
                     Err(format!("{first} already changes it (one mod per target, in load order)"))

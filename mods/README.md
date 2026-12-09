@@ -732,12 +732,11 @@ vec4 rtd6_fragment(vec4 stock) {
   8 KiB per vertex hook, 64 KiB for all of a mod's shaders. They count in the mod's 10 MiB and travel
   to co-op players with the rest of `assets/`. The mod's folder is named after its id. A bad manifest
   entry, a missing file or a file over its size stops the mod loading (like a bad icon).
-- **The player allows them:** a mod's shaders stay off until the player switches on "Allow its
-  shaders" on its page in the Mods screen (its list entry says "Changes how the game is drawn"
-  until then, and a match says so once). The permission is the player's own, saved with the hash of
-  the mod's shader files, so a changed shader asks again. A "Mod shaders" switch on the same page
-  turns every mod's shaders off. In co-op each player decides for themselves; a player who hasn't
-  allowed them draws the game's own shaders.
+- **On with the mod; the player can turn them off:** a mod's shaders draw while the mod is on.
+  Its list entry carries a "Shaders" tag ("Shaders off" when they are off), and its page in the
+  Mods screen has a "Use its shaders" switch (the player's own choice, kept by mod id, also across
+  new versions of the mod) and a "Mod shaders" switch for every mod. In co-op each player decides
+  for themselves; a player who turned them off draws the game's own shaders.
 - **When a hook fails** (the check above, or the graphics driver's compiler): that target draws
   the game's own shader and the match carries on. The reason goes to the log, a message at the top
   of the screen when the match starts ("Glow: sprites shader not used. See Mods for details."), a red
@@ -748,8 +747,8 @@ vec4 rtd6_fragment(vec4 stock) {
   shader draws, mod shaders turn off at once and a dialog names the mod, offering **Restart in Safe
   Mode** or **Keep playing without mod shaders**. If the game stops responding altogether, the next
   launch starts in Safe Mode and says why. Safe Mode (also `--safe-mode-shaders`) draws no mod
-  shader; the mod's page has a Safe Mode switch to turn them back on, and the mod that stalled asks
-  for permission again.
+  shader; the mod's page has a Safe Mode switch to turn them back on. The mod that stalled has its
+  "Use its shaders" switch turned off, and it stays off until the player turns it back on.
 - **One mod per target:** if two enabled mods change the same target, the first in load order
   keeps it; the other gets a message.
 - **Presentation only:** shaders never change the game, its checksum, saves or replays. Other
