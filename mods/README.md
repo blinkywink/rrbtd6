@@ -388,6 +388,10 @@ reserve for `on_tick` and `on_timer`, of which about 1,000,000 is dependable). A
 limit is skipped for that step; passing the per-call limit disables the script, 4 MiB of memory, 1 MiB per module, no imports beyond the
 SDK's. Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 
+The raw imports (module `rtd6`: names, signatures, return values, the `api_version` each needs, field ids) are
+listed in `tools/modsdk-rs/src/abi.rs`, a standalone header for writing a guest in another language;
+a host test checks it against the host's linker.
+
 A mod with a Wasm module must live in a folder named after its ID. Floats are deterministic (every
 NaN is the canonical one), so co-op players compute the same bits. Modules that change tables
 (`table.set/grow/fill/copy/init`, `elem.drop`) or have mutable reference globals are refused.

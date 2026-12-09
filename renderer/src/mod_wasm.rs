@@ -512,6 +512,47 @@ mod tests {
             assert!(Script::new(&wat::parse_str(bad).unwrap(), 1).is_err());
         }
     }
+    /// `tools/modsdk-rs/src/abi.rs` (the guest ABI "header") and the host linker must list the same
+    /// imports with the same types, and the api 2 ones must be refused for api 1.
+    #[test] fn abi_header_matches_host_imports() {
+        const ABI: &str = include_str!("../../tools/modsdk-rs/src/abi.rs");
+        const HOST: &str = include_str!("mod_wasm.rs");
+        // (name, wasm params, wasm result, api_version) from abi.rs.
+        let mut abi: Vec<(String, Vec<&str>, Option<&str>, u32)> = Vec::new();
+        let mut needs = 0;
+        for line in ABI.lines().map(str::trim) {
+            if let Some(v) = line.strip_prefix("/// Needs api_version ") { needs = v.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap(); continue; }
+            let Some(rest) = line.strip_prefix("#[link_name = \"") else { continue };
+            let (name, rest) = rest.split_once("\"] ").unwrap_or_else(|| panic!("abi.rs: unparsable import line: {line}"));
+            let (params, ret) = rest.split_once(" fn ").and_then(|(_, r)| r.split_once('(')).and_then(|(_, r)| r.split_once(')')).unwrap_or_else(|| panic!("abi.rs: no signature: {line}"));
+            let wasm = |t: &str| match t.trim() {
+                "u32" | "i32" | "usize" => "i32", "i64" => "i64", "f64" => "f64",
+                t if t.starts_with("*const ") || t.starts_with("*mut ") => "i32",
+                t => panic!("abi.rs: import `{name}` has unsupported type `{t}`"),
+            };
+            let params: Vec<&str> = params.split(',').filter(|p| !p.trim().is_empty())
+                .map(|p| wasm(p.split_once(':').unwrap_or_else(|| panic!("abi.rs: `{name}` parameter without type")).1)).collect();
+            let ret = ret.trim().trim_end_matches(';').trim().strip_prefix("->").map(wasm);
+            assert!(needs >= 1, "abi.rs: import `{name}` has no `/// Needs api_version N` line above it");
+            abi.push((name.to_string(), params, ret, needs));
+            needs = 0;
+        }
+        let host: Vec<&str> = HOST.split("linker.func_wrap(\"rtd6\", \"").skip(1).map(|r| r.split('"').next().unwrap()).collect();
+        for n in &host { assert!(abi.iter().any(|a| a.0 == *n), "host registers rtd6.{n} but abi.rs does not declare it"); }
+        for a in &abi { assert!(host.contains(&a.0.as_str()), "abi.rs declares rtd6.{} but the host does not register it", a.0); }
+        let ty = |t: &str| t.to_string();
+        for (name, params, ret, api) in &abi {
+            let sig = format!("(param {}) {}", params.iter().map(|p| ty(p)).collect::<Vec<_>>().join(" "),
+                ret.map_or(String::new(), |r| format!("(result {r})")));
+            let sig = if params.is_empty() { sig.replace("(param ) ", "") } else { sig };
+            let wat_src = format!("(module (import \"rtd6\" \"{name}\" (func {sig})) (memory (export \"memory\") 1))");
+            let guest = wat::parse_str(&wat_src).unwrap();
+            assert!(Script::new(&guest, 2).is_ok(), "rtd6.{name}: host linker rejects abi.rs signature {sig} at api 2");
+            let at_1 = Script::new(&guest, 1).is_ok();
+            assert_eq!(at_1, *api == 1, "rtd6.{name}: abi.rs says api_version {api} but the host {} it at api 1",
+                if at_1 { "accepts" } else { "refuses" });
+        }
+    }
     #[test] fn field_names_resolve_for_api_2_only() {
         let guest = wat::parse_str(r#"(module
             (import "rtd6" "field" (func $f (param i32 i32) (result i32)))

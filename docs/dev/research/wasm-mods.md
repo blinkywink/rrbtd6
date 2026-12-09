@@ -1,6 +1,7 @@
 # WebAssembly mod scripts (branch `wasm-mods`, 2026-12-08)
 
-Host `renderer/src/mod_wasm.rs`, guest `tools/modsdk-rs/` (its `numbers!` lists are the field ids),
+Host `renderer/src/mod_wasm.rs`, guest `tools/modsdk-rs/` (`src/abi.rs` is the raw ABI header: imports with docs,
+field ids, api versions; test `abi_header_matches_host_imports` compares it with the host linker),
 game glue `Payload` / `GameView` in `mod_runtime.rs`.
 
 - `wasmi`, not wasmtime: iOS builds forbid runtime code generation.

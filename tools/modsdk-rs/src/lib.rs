@@ -3,39 +3,15 @@
 #![no_std]
 use core::fmt::Write;
 
-#[link(wasm_import_module = "rtd6")]
-unsafe extern "C" {
-    #[link_name = "num"] fn host_num(field: u32) -> f64;
-    #[link_name = "field"] fn host_field(name: *const u8, len: usize) -> u32;
-    #[link_name = "is_name"] fn host_is_name(ptr: *const u8, len: usize) -> u32;
-    #[link_name = "has_tag"] fn host_has_tag(ptr: *const u8, len: usize) -> u32;
-    #[link_name = "get"] fn host_get(path: *const u8, len: usize, out: *mut u8, cap: usize) -> u32;
-    #[link_name = "call"] fn host_call(name: *const u8, len: usize, args: *const u8, args_len: usize, out: *mut u8, cap: usize) -> u32;
-    #[link_name = "decide"] fn host_decide(field: u32, value: f64);
-    #[link_name = "command"] fn host_command(ptr: *const u8, len: usize) -> u32;
-    // api_version 2 (`entity`).
-    #[link_name = "entity_get"] fn host_entity_get(r: i64, field: u32) -> f64;
-    #[link_name = "entity_set"] fn host_entity_set(r: i64, field: u32, value: f64, layer: i64) -> u32;
-    #[link_name = "data"] fn host_data(r: i64, out: *mut u8, cap: usize) -> i32;
-    #[link_name = "set_data"] fn host_set_data(r: i64, ptr: *const u8, len: usize) -> u32;
-    #[link_name = "timer"] fn host_timer(r: i64, name: *const u8, len: usize, ticks: i64) -> u32;
-    #[link_name = "damage"] fn host_damage(r: i64, amount: i64, tag: *const u8, len: usize, credit: i64, layer: i64) -> u32;
-    #[link_name = "query"] fn host_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
-    #[link_name = "status_apply"] fn host_status_apply(r: i64, id: *const u8, len: usize, stacks: i64, secs: f64, source: i64) -> u32;
-    #[link_name = "status_remove"] fn host_status_remove(r: i64, id: *const u8, len: usize) -> u32;
-    #[link_name = "status_get"] fn host_status_get(r: i64, id: *const u8, len: usize, what: u32) -> f64;
-    #[link_name = "visual_show"] fn host_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
-    #[link_name = "visual_hide"] fn host_visual_hide(r: i64) -> u32;
-    #[link_name = "float_text"] fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
-    #[link_name = "spawn_projectile"] fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
-}
+mod abi;
+use abi::*;
 
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! { core::arch::wasm32::unreachable() }
 
 macro_rules! numbers {
-    ($($name:ident = $field:literal),*) => { $(pub fn $name() -> f64 { unsafe { host_num($field) } })* };
+    ($($name:ident = $field:expr),*) => { $(pub fn $name() -> f64 { unsafe { host_num($field) } })* };
 }
 /// `api_version: 2` only: the id of a field by name ("cash", "bloon.hp", "event.damage"), for
 /// `num` and `entity::get` / `set`. An unknown name gives `u32::MAX`, which reads 0 (NaN in
@@ -72,11 +48,11 @@ macro_rules! fields {
 pub fn num(field: u32) -> f64 { unsafe { host_num(field) } }
 
 /// The match, in any hook.
-pub mod ctx { use super::host_num; numbers!(cash = 0, lives = 1, round = 2, tick = 3, popped = 4, tower_count = 5, bloon_count = 6, sandbox = 7); }
+pub mod ctx { use super::{host_num, abi::*}; numbers!(cash = CTX_CASH, lives = CTX_LIVES, round = CTX_ROUND, tick = CTX_TICK, popped = CTX_POPPED, tower_count = CTX_TOWER_COUNT, bloon_count = CTX_BLOON_COUNT, sandbox = CTX_SANDBOX); }
 /// The hit bloon, in `before_damage`.
-pub mod bloon { use super::host_num; numbers!(id = 10, layer = 11, hp = 12, x = 13, y = 14, distance = 15, path = 16, is_moab = 17); }
+pub mod bloon { use super::{host_num, abi::*}; numbers!(id = BLOON_ID, layer = BLOON_LAYER, hp = BLOON_HP, x = BLOON_X, y = BLOON_Y, distance = BLOON_DISTANCE, path = BLOON_PATH, is_moab = BLOON_IS_MOAB); }
 /// `before_damage` has `damage`; `before_fire` has all of these.
-pub mod event { use super::host_num; numbers!(damage = 20, owner = 21, x = 22, y = 23, direction = 24, count = 25, speed = 26, pierce = 27); }
+pub mod event { use super::{host_num, abi::*}; numbers!(damage = EVENT_DAMAGE, owner = EVENT_OWNER, x = EVENT_X, y = EVENT_Y, direction = EVENT_DIRECTION, count = EVENT_COUNT, speed = EVENT_SPEED, pierce = EVENT_PIERCE); }
 
 /// `before_damage`: is the hit bloon this definition (e.g. "Red")?
 pub fn bloon_is(name: &str) -> bool { unsafe { host_is_name(name.as_ptr(), name.len()) != 0 } }
@@ -113,17 +89,17 @@ pub fn get_str<'a>(path: &str, buffer: &'a mut [u8]) -> Option<&'a str> {
 }
 
 pub mod decide {
-    use super::host_decide;
+    use super::{host_decide, abi::*};
     fn set(field: u32, value: f64) { unsafe { host_decide(field, value) } }
-    pub fn cancel() { set(0, 1.0) }
-    pub fn unsubscribe() { set(1, 1.0) }
-    pub fn damage(v: f64) { set(2, v) }
-    pub fn count(v: u32) { set(3, v as f64) }
-    pub fn speed(v: f64) { set(4, v) }
-    pub fn pierce(v: f64) { set(5, v) }
-    pub fn direction(v: f64) { set(6, v) }
+    pub fn cancel() { set(DECIDE_CANCEL, 1.0) }
+    pub fn unsubscribe() { set(DECIDE_UNSUBSCRIBE, 1.0) }
+    pub fn damage(v: f64) { set(DECIDE_DAMAGE, v) }
+    pub fn count(v: u32) { set(DECIDE_COUNT, v as f64) }
+    pub fn speed(v: f64) { set(DECIDE_SPEED, v) }
+    pub fn pierce(v: f64) { set(DECIDE_PIERCE, v) }
+    pub fn direction(v: f64) { set(DECIDE_DIRECTION, v) }
     /// `before_leak` (api_version 2): the lives this leak costs (0 or more).
-    pub fn lives(v: f64) { set(7, v) }
+    pub fn lives(v: f64) { set(DECIDE_LIVES, v) }
 }
 
 /// api_version 2's events (`mods/README.md`, "Mod API 2", "Events"). Export `on_hit`,
@@ -131,7 +107,7 @@ pub mod decide {
 /// `on_projectile_end`, `on_status_tick` or `on_status_end` (`status`) to receive one;
 /// `entity::event_ref()` is the bloon, projectile or (statuses) tower.
 pub mod events {
-    use super::host_num;
+    use super::{host_num, abi::*};
     /// `source.cause`.
     pub const ATTACK: u32 = 0;
     pub const ABILITY: u32 = 1;
@@ -148,18 +124,18 @@ pub mod events {
     fn n(field: u32) -> f64 { unsafe { host_num(field) } }
     /// The hit's or the popped bloon's source (`on_hit`, `before_damage`, `on_bloon_gone`,
     /// `on_projectile_spawn`): references are 0 when unknown.
-    pub fn cause() -> u32 { n(160) as u32 }
-    pub fn attacker() -> i64 { n(161) as i64 }
-    pub fn tower() -> i64 { n(162) as i64 }
-    pub fn projectile() -> i64 { n(163) as i64 }
-    pub fn tiers() -> [u8; 3] { [n(164) as u8, n(165) as u8, n(166) as u8] }
-    pub fn paragon() -> bool { n(167) != 0.0 }
+    pub fn cause() -> u32 { n(EVENT_CAUSE) as u32 }
+    pub fn attacker() -> i64 { n(EVENT_ATTACKER) as i64 }
+    pub fn tower() -> i64 { n(EVENT_TOWER) as i64 }
+    pub fn projectile() -> i64 { n(EVENT_PROJECTILE) as i64 }
+    pub fn tiers() -> [u8; 3] { [n(EVENT_TIER_TOP) as u8, n(EVENT_TIER_MIDDLE) as u8, n(EVENT_TIER_BOTTOM) as u8] }
+    pub fn paragon() -> bool { n(EVENT_PARAGON) != 0.0 }
     /// `on_hit`: an attack's effects without damage.
-    pub fn status_only() -> bool { n(170) != 0.0 }
+    pub fn status_only() -> bool { n(EVENT_STATUS_ONLY) != 0.0 }
     /// `before_leak`: the lives it costs (after earlier scripts' decisions).
-    pub fn lives() -> f64 { n(171) }
+    pub fn lives() -> f64 { n(EVENT_LIVES) }
     /// `on_bloon_gone` / `on_projectile_end`: the reason's number (above).
-    pub fn reason() -> u32 { n(172) as u32 }
+    pub fn reason() -> u32 { n(EVENT_REASON) as u32 }
 }
 
 /// Projectiles from the manifest's `projectiles` templates (api_version 2; `mods/README.md`,

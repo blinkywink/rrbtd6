@@ -1,0 +1,145 @@
+//! The RustTD6 mod Wasm ABI: a standalone "header" for any guest language. Host side:
+//! `renderer/src/mod_wasm.rs` (a test there checks this file against the host's imports).
+//!
+//! Every import lives in the module `"rtd6"`. Wasm types: `u32`/`usize`/pointers are `i32`, `i64`
+//! and `f64` as written. Pointers point into the guest's exported `memory`. Strings are UTF-8
+//! (ptr, len). The guest exports hooks as `() -> ()` functions named like the Rhai callbacks
+//! (`before_damage`, `on_pop`, ...). Each import's `Needs api_version N` is the manifest's
+//! `api_version`; a module that imports one the manifest's version lacks is refused at load.
+//!
+//! Encoded values (`get`, `call`, `query`, `visual_show`): a tag byte (0 unit, 1 false, 2 true,
+//! 3 i64, 4 f64, 5 string, 6 array, 7 map), little-endian numbers, u32 lengths, map keys as
+//! untagged strings in sorted order. Output buffers: the call returns the size needed; the buffer
+//! holds the data only if it fits.
+//!
+//! Keep one import per line in the form `#[link_name = "x"] pub(crate) fn host_x(a: T, ...) -> R;`
+//! preceded by a `/// Needs api_version N` line: the host test parses exactly that.
+
+#![allow(dead_code)]
+
+/// The import module name.
+pub(crate) const MODULE: &str = "rtd6";
+/// The lowest and highest manifest `api_version` this ABI describes.
+pub(crate) const API_VERSION_MIN: u32 = 1;
+pub(crate) const API_VERSION_MAX: u32 = 2;
+
+// `num` field ids (what `host_num` takes). Ids not listed read 0 (api 1) or come from `field`.
+/// Any hook: the match.
+pub(crate) const CTX_CASH: u32 = 0;
+pub(crate) const CTX_LIVES: u32 = 1;
+pub(crate) const CTX_ROUND: u32 = 2;
+pub(crate) const CTX_TICK: u32 = 3;
+pub(crate) const CTX_POPPED: u32 = 4;
+pub(crate) const CTX_TOWER_COUNT: u32 = 5;
+pub(crate) const CTX_BLOON_COUNT: u32 = 6;
+pub(crate) const CTX_SANDBOX: u32 = 7;
+/// `before_damage`: the hit bloon.
+pub(crate) const BLOON_ID: u32 = 10;
+pub(crate) const BLOON_LAYER: u32 = 11;
+pub(crate) const BLOON_HP: u32 = 12;
+pub(crate) const BLOON_X: u32 = 13;
+pub(crate) const BLOON_Y: u32 = 14;
+pub(crate) const BLOON_DISTANCE: u32 = 15;
+pub(crate) const BLOON_PATH: u32 = 16;
+pub(crate) const BLOON_IS_MOAB: u32 = 17;
+/// `before_damage` has `damage`; `before_fire` has all of these.
+pub(crate) const EVENT_DAMAGE: u32 = 20;
+pub(crate) const EVENT_OWNER: u32 = 21;
+pub(crate) const EVENT_X: u32 = 22;
+pub(crate) const EVENT_Y: u32 = 23;
+pub(crate) const EVENT_DIRECTION: u32 = 24;
+pub(crate) const EVENT_COUNT: u32 = 25;
+pub(crate) const EVENT_SPEED: u32 = 26;
+pub(crate) const EVENT_PIERCE: u32 = 27;
+// Needs api_version 2 (events with a source, `README.md` "Mod API 2"): `source.cause` is one of
+// 0 attack, 1 ability, 2 damage over time, 3 status, 4 mod. References are 0 when unknown.
+pub(crate) const EVENT_CAUSE: u32 = 160;
+pub(crate) const EVENT_ATTACKER: u32 = 161;
+pub(crate) const EVENT_TOWER: u32 = 162;
+pub(crate) const EVENT_PROJECTILE: u32 = 163;
+pub(crate) const EVENT_TIER_TOP: u32 = 164;
+pub(crate) const EVENT_TIER_MIDDLE: u32 = 165;
+pub(crate) const EVENT_TIER_BOTTOM: u32 = 166;
+pub(crate) const EVENT_PARAGON: u32 = 167;
+/// `on_hit`: an attack's effects without damage.
+pub(crate) const EVENT_STATUS_ONLY: u32 = 170;
+/// `before_leak`: the lives it costs (after earlier scripts' decisions).
+pub(crate) const EVENT_LIVES: u32 = 171;
+/// `on_bloon_gone` / `on_projectile_end`: the reason number.
+pub(crate) const EVENT_REASON: u32 = 172;
+
+// `decide` field ids (what `host_decide` takes): value 1.0 for the two flags.
+pub(crate) const DECIDE_CANCEL: u32 = 0;
+pub(crate) const DECIDE_UNSUBSCRIBE: u32 = 1;
+pub(crate) const DECIDE_DAMAGE: u32 = 2;
+pub(crate) const DECIDE_COUNT: u32 = 3;
+pub(crate) const DECIDE_SPEED: u32 = 4;
+pub(crate) const DECIDE_PIERCE: u32 = 5;
+pub(crate) const DECIDE_DIRECTION: u32 = 6;
+/// Needs api_version 2: `before_leak`'s lives (0 or more).
+pub(crate) const DECIDE_LIVES: u32 = 7;
+
+// Every result below is 0 done / 1 entity gone / 2 refused unless said otherwise.
+#[link(wasm_import_module = "rtd6")]
+unsafe extern "C" {
+    /// Needs api_version 1. The number in field `field` (ids above), in the hooks that have it;
+    /// else 0. Never a non-canonical NaN.
+    #[link_name = "num"] pub(crate) fn host_num(field: u32) -> f64;
+    /// Needs api_version 2. The `num` id of a field name ("cash", "bloon.hp", "event.damage");
+    /// `u32::MAX` if unknown (it reads 0). Look names up once.
+    #[link_name = "field"] pub(crate) fn host_field(name: *const u8, len: usize) -> u32;
+    /// Needs api_version 1. `before_damage`: 1 if the hit bloon is this definition (e.g. "Red").
+    #[link_name = "is_name"] pub(crate) fn host_is_name(ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 1. `before_damage`: 1 if the hit bloon has this tag (native or mod).
+    #[link_name = "has_tag"] pub(crate) fn host_has_tag(ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 1. Reads the value at a dotted path of the Rhai `ctx` ("event.tower",
+    /// "event.items.0.id") encoded into `out`; returns the size it needs.
+    #[link_name = "get"] pub(crate) fn host_get(path: *const u8, len: usize, out: *mut u8, cap: usize) -> u32;
+    /// Needs api_version 1. A read helper (`query_bloons_near`, `track_info`...): `args` is an
+    /// encoded array, the result is encoded into `out`; returns the size it needs.
+    #[link_name = "call"] pub(crate) fn host_call(name: *const u8, len: usize, args: *const u8, args_len: usize, out: *mut u8, cap: usize) -> u32;
+    /// Needs api_version 1. Sets decision `field` (`DECIDE_*`) to `value` for the hook; no result.
+    #[link_name = "decide"] pub(crate) fn host_decide(field: u32, value: f64);
+    /// Needs api_version 1. Queues any command of `mods/README.md` as JSON (not from `before_*`
+    /// hooks); returns 1 if queued, else 0.
+    #[link_name = "command"] pub(crate) fn host_command(ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Native field `field` (a `field` id) of entity reference `r`; NaN if
+    /// the entity is gone or lacks it.
+    #[link_name = "entity_get"] pub(crate) fn host_entity_get(r: i64, field: u32) -> f64;
+    /// Needs api_version 2. Queues setting a field of `r`; `layer` (0: any) refuses it if the
+    /// bloon is no longer on that layer. Returns a status.
+    #[link_name = "entity_set"] pub(crate) fn host_entity_set(r: i64, field: u32, value: f64, layer: i64) -> u32;
+    /// Needs api_version 2. This mod's bytes on `r` (at most 512) into `out`; returns their
+    /// length, or -1 if `r` is gone.
+    #[link_name = "data"] pub(crate) fn host_data(r: i64, out: *mut u8, cap: usize) -> i32;
+    /// Needs api_version 2. Replaces this mod's bytes on `r`. Returns a status.
+    #[link_name = "set_data"] pub(crate) fn host_set_data(r: i64, ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Calls `on_timer` `ticks` steps from now (0 cancels); up to 8 names
+    /// per entity. Returns a status.
+    #[link_name = "timer"] pub(crate) fn host_timer(r: i64, name: *const u8, len: usize, ticks: i64) -> u32;
+    /// Needs api_version 2. Queues `amount` damage to bloon `r` (tag reaches `before_damage` as
+    /// `event.tag`; `credit` is a tower reference or 0; `layer` 0 for any). Returns a status.
+    #[link_name = "damage"] pub(crate) fn host_damage(r: i64, amount: i64, tag: *const u8, len: usize, credit: i64, layer: i64) -> u32;
+    /// Needs api_version 2. Runs an encoded query map (`kind`, `circle`, `has`, `limit`...);
+    /// writes up to `cap` i64 references into `out`; returns how many matched, or -1 if refused.
+    #[link_name = "query"] pub(crate) fn host_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
+    /// Needs api_version 2. Applies status `id` with `stacks` for `secs` (0: declared duration)
+    /// credited to tower `source`. Returns a status; 3 immune, 4 entity full.
+    #[link_name = "status_apply"] pub(crate) fn host_status_apply(r: i64, id: *const u8, len: usize, stacks: i64, secs: f64, source: i64) -> u32;
+    /// Needs api_version 2. Removes status `id` from `r`. Returns a status.
+    #[link_name = "status_remove"] pub(crate) fn host_status_remove(r: i64, id: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Status `id` on `r`: `what` 0 stacks, 1 seconds left, 2 source tower;
+    /// NaN if gone or absent.
+    #[link_name = "status_get"] pub(crate) fn host_status_get(r: i64, id: *const u8, len: usize, what: u32) -> f64;
+    /// Needs api_version 2. Shows an encoded look map (tint, color, icon, bar, effect, seconds)
+    /// on `r`. Presentation only. Returns a status.
+    #[link_name = "visual_show"] pub(crate) fn host_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Removes this mod's look on `r`. Returns a status.
+    #[link_name = "visual_hide"] pub(crate) fn host_visual_hide(r: i64) -> u32;
+    /// Needs api_version 2. Text (at most 48 characters) rising from `r`, colour `0xrrggbb`.
+    /// Returns a status.
+    #[link_name = "float_text"] pub(crate) fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
+    /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
+    /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
+    #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
+}
