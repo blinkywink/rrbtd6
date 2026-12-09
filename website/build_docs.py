@@ -196,7 +196,10 @@ pub extern "C" fn before_leak() {
 PROJ_PY = '''
 mod = Mod("my-mod", "My Mod", api_version=2)
 mod.projectile("spikes", "RoadSpikes", pierce=5)
-mod.projectile("bomb", "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile")
+mod.projectile(
+    "bomb",
+    "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0"
+    "/projectile/on_contact/0/projectile")
 '''
 TRAP_RS = '''
 use rtd6_mod::{events, get_number, get_str, projectile};
@@ -210,7 +213,8 @@ pub extern "C" fn on_bloon_gone() {
         Some("trap-bloons-BombBloon") => "bomb",
         _ => return,
     };
-    let (Some(x), Some(y)) = (get_number("event.x"), get_number("event.y")) else { return };
+    let (Some(x), Some(y)) =
+        (get_number("event.x"), get_number("event.y")) else { return };
     projectile::spawn(template, x, y, 0.0);
 }
 '''
@@ -314,7 +318,8 @@ page("quick-start", "Getting started", "Quick start",
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
 {code('''# The SDK supplies Mod when it builds this script.
-mod = Mod("quickstart", "Quick Start", description="A custom dart, bloon and mode.")
+mod = Mod("quickstart", "Quick Start",
+          description="A custom dart, bloon and mode.")
 
 dart = mod.tower("dart", base="DartMonkey", cost=100)
 dart.projectile(damage=3, pierce=4)
@@ -372,7 +377,8 @@ mod.script("bonus", file="bonus.rhai")''', "python")}
 <h2 id="script-rust" data-doc-lang="wasm">3. Write src/lib.rs</h2>
 {code('''fn on_new_game(ctx) {
     this.bonus = 50;
-    [#{op: "popup", title: "Round Bonus", body: "You get extra cash after every round."}]
+    [#{op: "popup", title: "Round Bonus",
+      body: "You get extra cash after every round."}]
 }
 
 fn on_round_end(ctx) {
@@ -396,7 +402,8 @@ fn on_round_end(ctx) {
 {code("""cd tools/mod_examples/round-bonus
 cargo build --release --target wasm32-unknown-unknown
 cd ../../..
-python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py --out mods/round-bonus/mod.json""", "shell", "wasm")}
+python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py \\
+    --out mods/round-bonus/mod.json""", "shell", "wasm")}
 <p>Open <strong>Mods</strong>, press <strong>Reload Mods</strong>, switch on <em>Round Bonus</em> and start a new
 game. The popup appears, and your cash jumps after each round: 50, then 75, then 100.</p>
 
@@ -487,7 +494,8 @@ five hits on any bloon and pays $100 each round.</p>
 {code("""cd tools/mod_examples/wasm-shield
 cargo build --release --target wasm32-unknown-unknown
 cd ../../..
-python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods/wasm-shield/mod.json""", "shell")}
+python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \\
+    --out mods/wasm-shield/mod.json""", "shell")}
 <p>Point <code>--out</code> at your game's <code>mods/</code> folder if the repository is somewhere else. The SDK copies
 the module into the mod's <code>assets/scripts/</code> and records its SHA-256 in the manifest. A mod with a module
 <strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
@@ -515,7 +523,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["Fuel per call", "1,000,000. Going over disables the script for the match."],
     ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step."],
     ["Commands per callback", "512, and 256 KiB of JSON"],
-    ["<code>command_fmt</code>", "256 bytes; a longer command is silently dropped"],
+    ["<code>command_fmt</code>", "4 KiB; a longer command is dropped. <code>try_command_fmt::&lt;N&gt;</code> picks the size and returns <code>false</code> if it doesn't fit; <code>command</code> takes any length"],
     ["<code>tick_interval</code>", "1–3600 simulation steps"],
 ])}
 <ul>
@@ -676,17 +684,20 @@ page("content", "Content API", "Content operations",
 <p>The <code>content</code> list is the heart of a mod. Each entry is one operation, applied in order.</p>
 
 <h2 id="tower"><code>tower</code></h2>
-{code('{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey", "patch": {"cost": 100}}', "json")}
+{code('''{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey",
+ "patch": {"cost": 100}}''', "json")}
 <p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
 base fields such as cost, range or icon. No game assets are copied or distributed. Heroes can't be clone bases.</p>
 
 <h2 id="bloon"><code>bloon</code></h2>
-{code('{"op": "bloon", "id": "quickstart.durable-red", "base": "Red", "patch": {"maxHealth": 5}}', "json")}
+{code('''{"op": "bloon", "id": "quickstart.durable-red", "base": "Red",
+ "patch": {"maxHealth": 5}}''', "json")}
 <p>Clones a bloon and adds it to the Sandbox list. Native camel-case fields include <code>maxHealth</code>,
 <code>isCamo</code>, <code>speed</code>, <code>radius</code> and <code>children</code>. Children must exist and can't form cycles.</p>
 
 <h2 id="mode"><code>mode</code> and <code>all_modes</code></h2>
-{code('''{"op": "mode", "id": "quickstart.training", "base": "Medium", "patch": {"cash": 2000}}
+{code('''{"op": "mode", "id": "quickstart.training", "base": "Medium",
+ "patch": {"cash": 2000}}
 {"op": "all_modes", "patch": {"lives": 500}}''', "json")}
 <p><code>mode</code> clones a mode; new IDs appear in the mode screen's custom selector (IDs are stable names, not indices).
 <code>all_modes</code> patches every mode present at that point in the list.</p>
@@ -715,7 +726,8 @@ existing path. The SDK's <a href="/docs/python-sdk/#templates">projectile templa
 array entry doesn't create a new native behaviour type.</p>
 
 <h2 id="menu"><code>menu</code></h2>
-{code('{"op": "menu", "page": "MainMenuUI", "path": "<node path from ui/prefabs/MainMenuUI.json>", "text": "Hello"}', "json")}
+{code('''{"op": "menu", "page": "MainMenuUI",
+ "path": "<node path from ui/prefabs/MainMenuUI.json>", "text": "Hello"}''', "json")}
 <p>Changes an existing frontend node's <code>text</code> or <code>visible</code> state when that scene loads. <code>page</code>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
@@ -757,7 +769,8 @@ emits content operations, so anything here can also be written as raw JSON.</p>
 <code>attack=</code> or <code>weapon=</code> to edit others. Upgraded tiers keep their inherited values unless you edit them too.</p>
 {code('''dart = mod.tower("dart", base="DartMonkey", cost=100)
 dart.projectile(damage=3, pierce=4)               # base tier
-dart.projectile(tier="100", damage=4)             # after the first top-path upgrade
+# after the first top-path upgrade
+dart.projectile(tier="100", damage=4)
 dart.weapon(rate=0.5)''', "python")}
 
 <h2 id="templates">Projectile templates</h2>
@@ -836,7 +849,8 @@ mod.existing_tower("BananaFarm").shop(visible=False)''', "python")}
 page("menus", "Content API", "Menus",
      "Changing text and visibility of existing frontend nodes.",
      f"""
-{code('mod.menu("MainMenuUI", "<node path>", visible=False)  # path from your ui/prefabs/MainMenuUI.json', "python")}
+{code('''# the path is from your ui/prefabs/MainMenuUI.json
+mod.menu("MainMenuUI", "<node path>", visible=False)''', "python")}
 <ul>
   <li><code>page</code> matches an exported prefab filename, such as <code>MainMenuUI</code>.</li>
   <li><code>path</code> matches the node hierarchy in your local <code>ui/prefabs</code> export.</li>
@@ -868,7 +882,8 @@ tower.projectile(display=mod.model("bolt"), damage=3, pierce=4)''', "python")}
 Secondary weapons keep their original sockets.</p>
 
 <h2 id="obj">Import an OBJ mesh</h2>
-{code("python tools/mod_model.py import robot.obj --texture atlas.png --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15", "shell")}
+{code("""python tools/mod_model.py import robot.obj --texture atlas.png \\
+    --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15""", "shell")}
 <ul>
   <li>Y up, +Z forward, feet at the origin, in game units (the starter is about 14 units tall).</li>
   <li><code>--muzzle X HEIGHT FORWARD</code> is the hand/barrel release point; <code>--release</code> is seconds into Attack.</li>
@@ -877,7 +892,9 @@ Secondary weapons keep their original sockets.</p>
 </ul>
 
 <h2 id="blender">Bake a rigged Blender animation</h2>
-{code("blender --background robot.blend --python tools/blender_mod_model.py -- --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 --release 70 --texture atlas.png", "shell")}
+{code("""blender --background robot.blend --python tools/blender_mod_model.py -- \\
+    --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 \\
+    --release 70 --texture atlas.png""", "shell")}
 <ul>
   <li>Blender is Z up, −Y forward.</li>
   <li>Add an Empty named <code>Muzzle</code>, parented to the throwing hand or barrel.</li>
@@ -906,7 +923,10 @@ build script, and it compiles once when a match loads. Scripts can also be <a hr
 <p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
 <code>mod.wasm_script</code>. It has the same hooks, commands and limits as a Rhai script; see
 <a href="/docs/wasm/">WebAssembly mods</a> for the tools.</p>
-{code('mod.wasm_script("mechanics", file="target/wasm32-unknown-unknown/release/mechanics.wasm", tick_interval=60)', "python")}
+{code('''mod.wasm_script(
+    "mechanics",
+    file="target/wasm32-unknown-unknown/release/mechanics.wasm",
+    tick_interval=60)''', "python")}
 [[/]]
 
 <h2 id="first">Your first script</h2>
@@ -968,18 +988,21 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
 <p data-doc-lang="wasm">In Rust each command is a JSON object passed to <code>command</code>, or built with
-<code>command_fmt</code> (256 bytes at most). The same commands:</p>
+<code>command_fmt</code> (4 KiB at most; <code>command</code> takes up to 256 KiB). The same commands:</p>
 {code(COMMANDS_RS, "rust")}
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
-#{op: "lives", value: 200}                       // set; doesn't revive an ended game
+// set; doesn't revive an ended game
+#{op: "lives", value: 200}
 #{op: "spawn", name: "Blue", count: 30, spacing: 0.2}
 #{op: "clear_bloons"}
 #{op: "reset_cooldowns"}
 #{op: "popup", title: "Hello", body: "Your message"}
-#{op: "ui", widget: #{id: "panel", tree: node, actions: #{"Button": "on_click"}, modal: true}}
+#{op: "ui", widget: #{id: "panel", tree: node,
+                     actions: #{"Button": "on_click"}, modal: true}}
 #{op: "remove_ui", id: "panel"}
 #{op: "inspect", query: #{kind: "towers", offset: 0, limit: 8, tag: "list"}}
-#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer, fields: #{hp: 50}}}
+#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}
 #{op: "listen", event: "before_fire", enabled: true}''', "rhai")}
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
@@ -1050,7 +1073,8 @@ own data on it, and get query results at once.</p>
 
 <h2 id="inspect">Inspect live entities</h2>
 {code('''fn on_new_game(ctx) {
-    [#{op: "inspect", query: #{kind: "towers", offset: 0, limit: 8, tag: "my-list"}}]
+    [#{op: "inspect",
+       query: #{kind: "towers", offset: 0, limit: 8, tag: "my-list"}}]
 }
 fn on_query(ctx) {
     for tower in ctx.event.items {
@@ -1076,9 +1100,12 @@ fn on_query(ctx) {
 Position and remaining can be null for native infinities.</p>
 
 <h2 id="patch">Edit by ID</h2>
-{code('''#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer, fields: #{hp: 50}}}
-#{op: "entity_patch", patch: #{kind: "projectiles", id: p.id, fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
-#{op: "entity_patch", patch: #{kind: "towers", id: t.id, fields: #{target: "Strong"}}}
+{code('''#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
+#{op: "entity_patch", patch: #{kind: "projectiles", id: p.id,
+    fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
+#{op: "entity_patch", patch: #{kind: "towers", id: t.id,
+                              fields: #{target: "Strong"}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}''', "rhai")}
 {code(PATCH_RS, "rust")}
 <ul>
@@ -1528,7 +1555,8 @@ Read the match with <code>ctx::…</code> and <code>get_number</code>, and decid
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
 # then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
-{code('''cargo build --release --target wasm32-unknown-unknown   # a Rust script first, in its crate''', "shell", "wasm")}
+{code('''# a Rust script first, in its crate
+cargo build --release --target wasm32-unknown-unknown''', "shell", "wasm")}
 """)
 
 page("examples", "Reference", "Examples & downloads",
@@ -1564,8 +1592,10 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
-{code("""cargo build --release --target wasm32-unknown-unknown --manifest-path tools/mod_examples/ricochet/Cargo.toml
-python tools/modsdk.py build tools/mod_examples/ricochet/mod.py --out mods/ricochet/mod.json""", "shell")}
+{code("""cargo build --release --target wasm32-unknown-unknown \\
+    --manifest-path tools/mod_examples/ricochet/Cargo.toml
+python tools/modsdk.py build tools/mod_examples/ricochet/mod.py \\
+    --out mods/ricochet/mod.json""", "shell")}
 
 <h2 id="sdk">SDK</h2>
 <p>The Python SDK ships with the client at <code>tools/modsdk.py</code>. If your copy lacks a helper described here, use the

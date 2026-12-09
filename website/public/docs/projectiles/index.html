@@ -62,7 +62,10 @@ one of the game's projectiles and may change its fields.</p>
 <h2 id="templates">Templates</h2>
 <pre class="code" data-lang="python"><code>mod = Mod(&quot;my-mod&quot;, &quot;My Mod&quot;, api_version=2)
 mod.projectile(&quot;spikes&quot;, &quot;RoadSpikes&quot;, pierce=5)
-mod.projectile(&quot;bomb&quot;, &quot;/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile&quot;)</code></pre>
+mod.projectile(
+    &quot;bomb&quot;,
+    &quot;/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0&quot;
+    &quot;/projectile/on_contact/0/projectile&quot;)</code></pre>
 <div class="table"><table><thead><tr><th>Setting</th><th>Rules</th></tr></thead><tbody><tr><td>name</td><td>1–64 of <code>A-Z a-z 0-9 _ - .</code>; at most 64 templates per mod</td></tr><tr><td><code>from_</code></td><td>A Power's projectile (<code>RoadSpikes</code>, <code>GlueTrap</code>, <code>MoabMine</code>, <code>CamoTrap</code>, <code>CashDrop</code>) or a JSON pointer to a projectile under <code>/tower_tiers/</code>, <code>/heroes/</code> or <code>/power_projectiles/</code></td></tr><tr><td>overrides</td><td>Fields merged into it. Each must already exist on it: a misspelt one stops the mod loading, as does a wrong type</td></tr></tbody></table></div>
 <p>There are no templates written from scratch: a projectile has over a hundred fields, so you always start from the game's own.</p>
 
@@ -106,7 +109,8 @@ pub extern &quot;C&quot; fn on_bloon_gone() {
         Some(&quot;trap-bloons-BombBloon&quot;) =&gt; &quot;bomb&quot;,
         _ =&gt; return,
     };
-    let (Some(x), Some(y)) = (get_number(&quot;event.x&quot;), get_number(&quot;event.y&quot;)) else { return };
+    let (Some(x), Some(y)) =
+        (get_number(&quot;event.x&quot;), get_number(&quot;event.y&quot;)) else { return };
     projectile::spawn(template, x, y, 0.0);
 }</code></pre>
 

@@ -81,7 +81,8 @@ Read the match with <code>ctx::…</code> and <code>get_number</code>, and decid
 <h2 id="build">Build and reload</h2>
 <pre class="code" data-lang="shell"><code>python tools/modsdk.py build mods/&lt;id&gt;/mod.py
 # then in the client: Mods -&gt; Reload Mods -&gt; switch it on -&gt; new game</code></pre>
-<pre class="code" data-lang="shell" data-doc-lang="wasm"><code>cargo build --release --target wasm32-unknown-unknown   # a Rust script first, in its crate</code></pre>
+<pre class="code" data-lang="shell" data-doc-lang="wasm"><code># a Rust script first, in its crate
+cargo build --release --target wasm32-unknown-unknown</code></pre>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/sharing/"><span>Previous</span>Sharing a mod</a><a class="next" href="/docs/examples/"><span>Next</span>Examples & downloads</a></nav>
   </main>

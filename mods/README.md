@@ -116,7 +116,8 @@ control sits under; controls with the same section share one heading):
 
 ```json
 "settings": { "starting_cash": { "min": 0, "max": 1000000, "step": 10000,
-  "label": "Bank", "description": "What you start every Sandbox with.", "section": "Economy" } }
+  "label": "Bank", "section": "Economy",
+  "description": "What you start every Sandbox with." } }
 ```
 
 Bounds, default and step are whole numbers. Step must be positive; both bounds and default
@@ -182,7 +183,8 @@ sockets. Projectile stats can be changed per tier using - `tower.upgrade(path, t
 For a simple mesh, export a triangulated OBJ and a PNG atlas from your modeling tool:
 
 ```
-python tools/mod_model.py import robot.obj --texture atlas.png --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15
+python tools/mod_model.py import robot.obj --texture atlas.png \
+    --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15
 ```
 
 OBJ space: Y up, +Z forward, feet at the origin. Coordinates are game units (the starter
@@ -194,7 +196,9 @@ with identical topology/face order to bake that motion. Use `--fps` for the samp
 For rigged animation, bake the evaluated Blender timeline directly:
 
 ```
-blender --background robot.blend --python tools/blender_mod_model.py -- --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 --release 70 --texture atlas.png
+blender --background robot.blend --python tools/blender_mod_model.py -- \
+    --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 \
+    --release 70 --texture atlas.png
 ```
 
 Blender space: Z up, -Y forward. Add an Empty named `Muzzle`, parent it to the throwing
@@ -355,7 +359,8 @@ A complete working example is `tools/mod_examples/workshop/`. It adds a launcher
 custom panel, wave button, native popup, mutable round bonus, and shop rearrangement:
 
 ```powershell
-python -I tools/modsdk.py build tools/mod_examples/workshop/mod.py --out mods/workshop/mod.json
+python -I tools/modsdk.py build tools/mod_examples/workshop/mod.py `
+    --out mods/workshop/mod.json
 ```
 
 Then Mods > Reload Mods > enable Mechanics Workshop > start a new local match.
@@ -393,11 +398,16 @@ A script can be a Wasm module instead of Rhai source. Write it with `tools/modsd
 (example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
 
 ```text
-cargo build --release --target wasm32-unknown-unknown   # in the example's folder
-python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods/wasm-shield/mod.json
+# in the example's folder
+cargo build --release --target wasm32-unknown-unknown
+python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
+    --out mods/wasm-shield/mod.json
 ```
 
 Hooks have the same names as in Rhai, as exported `extern "C" fn()`. State lives in statics.
+`command(json)` sends a command of any length (a callback's commands share 256 KiB, at most 512);
+`command_fmt` formats into a 4 KiB buffer and drops a longer one, and `try_command_fmt::<N>` picks
+the size and returns `false` if it doesn't fit.
 Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
 `get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook. The `get_str`
 buffer is the text + 5 bytes (a tag byte and a u32 length); `get_str_buf_len(path)` gives the size.
@@ -637,7 +647,8 @@ its fields:
 ```json
 "projectiles": [
   {"name": "spikes", "from": "RoadSpikes", "projectile": {"pierce": 5}},
-  {"name": "bomb", "from": "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile"}
+  {"name": "bomb",
+   "from": "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile"}
 ]
 ```
 
@@ -719,9 +730,13 @@ includes its pre-removal snapshot.
 ### Edit by ID
 
 ```javascript
-#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, layer:b.layer, fields:#{hp:50, path:0, distance:120.0}}}
-#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, fields:#{hold:true, position:[x, y], slow:#{id:"vortex", mult:0.5, secs:1.0}, tag_add:#{name:"portal_immune", secs:4.0, children:false}}}}
-#{op:"entity_patch", patch:#{kind:"projectiles", id:p.id, fields:#{damage:10, pierce:20, remaining:2.0, velocity:[1.0,0.0]}}}
+#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, layer:b.layer,
+    fields:#{hp:50, path:0, distance:120.0}}}
+#{op:"entity_patch", patch:#{kind:"bloons", id:b.id, fields:#{
+    hold:true, position:[x, y], slow:#{id:"vortex", mult:0.5, secs:1.0},
+    tag_add:#{name:"portal_immune", secs:4.0, children:false}}}}
+#{op:"entity_patch", patch:#{kind:"projectiles", id:p.id,
+    fields:#{damage:10, pierce:20, remaining:2.0, velocity:[1.0,0.0]}}}
 #{op:"entity_patch", patch:#{kind:"towers", id:t.id, fields:#{target:"Strong"}}}
 #{op:"damage_bloon", id:b.id, layer:b.layer, amount:5, tower:t.id}
 #{op:"transform_bloon", id:b.id, layer:b.layer, bloon:"Red"}
@@ -800,13 +815,16 @@ fn on_toggle(ctx) {
 In Rust:
 
 ```rust
-// uses core::sync::atomic::{AtomicBool, Ordering::Relaxed} and rtd6_mod::command_fmt
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use rtd6_mod::command_fmt;
+
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    command_fmt(format_args!(r#"{{"op":"listen","event":"before_fire","enabled":{enabled}}}"#));
+    command_fmt(format_args!(
+        r#"{{"op":"listen","event":"before_fire","enabled":{enabled}}}"#));
 }
 ```
 
@@ -826,7 +844,8 @@ and stops its periodic UI refresh when its panel closes.
 ### Working example
 
 ```powershell
-python -I tools/modsdk.py build tools/mod_examples/entity-lab/mod.py --out mods/entity-lab/mod.json
+python -I tools/modsdk.py build tools/mod_examples/entity-lab/mod.py `
+    --out mods/entity-lab/mod.json
 ```
 
 Enable **Entity Lab** and start a new local match. Its panel inspects live towers,

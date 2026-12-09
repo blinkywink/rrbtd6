@@ -65,7 +65,10 @@ build script, and it compiles once when a match loads. Scripts can also be <a hr
 <p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
 <code>mod.wasm_script</code>. It has the same hooks, commands and limits as a Rhai script; see
 <a href="/docs/wasm/">WebAssembly mods</a> for the tools.</p>
-<pre class="code" data-lang="python"><code>mod.wasm_script(&quot;mechanics&quot;, file=&quot;target/wasm32-unknown-unknown/release/mechanics.wasm&quot;, tick_interval=60)</code></pre>
+<pre class="code" data-lang="python"><code>mod.wasm_script(
+    &quot;mechanics&quot;,
+    file=&quot;target/wasm32-unknown-unknown/release/mechanics.wasm&quot;,
+    tick_interval=60)</code></pre>
 </div>
 
 <h2 id="first">Your first script</h2>
@@ -117,33 +120,45 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
 <p data-doc-lang="wasm">In Rust each command is a JSON object passed to <code>command</code>, or built with
-<code>command_fmt</code> (256 bytes at most). The same commands:</p>
+<code>command_fmt</code> (4 KiB at most; <code>command</code> takes up to 256 KiB). The same commands:</p>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{command, command_fmt};
 
 pub fn commands(id: u64, layer: u64) {
-    command(r#&quot;{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:100}&quot;#);                  // add (negative subtracts)
-    command(r#&quot;{&quot;op&quot;:&quot;lives&quot;,&quot;value&quot;:200}&quot;#);                  // set; doesn&#x27;t revive an ended game
+    command(r#&quot;{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:100}&quot;#);  // add (negative subtracts)
+    // set; doesn&#x27;t revive an ended game
+    command(r#&quot;{&quot;op&quot;:&quot;lives&quot;,&quot;value&quot;:200}&quot;#);
     command(r#&quot;{&quot;op&quot;:&quot;spawn&quot;,&quot;name&quot;:&quot;Blue&quot;,&quot;count&quot;:30,&quot;spacing&quot;:0.2}&quot;#);
     command(r#&quot;{&quot;op&quot;:&quot;clear_bloons&quot;}&quot;#);
     command(r#&quot;{&quot;op&quot;:&quot;reset_cooldowns&quot;}&quot;#);
     command(r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Hello&quot;,&quot;body&quot;:&quot;Your message&quot;}&quot;#);
-    command(r#&quot;{&quot;op&quot;:&quot;ui&quot;,&quot;widget&quot;:{&quot;id&quot;:&quot;panel&quot;,&quot;tree&quot;:{&quot;name&quot;:&quot;Panel&quot;},&quot;actions&quot;:{&quot;Button&quot;:&quot;on_click&quot;},&quot;modal&quot;:true}}&quot;#);
+    command(concat!(
+        r#&quot;{&quot;op&quot;:&quot;ui&quot;,&quot;widget&quot;:{&quot;id&quot;:&quot;panel&quot;,&quot;tree&quot;:{&quot;name&quot;:&quot;Panel&quot;},&quot;#,
+        r#&quot;&quot;actions&quot;:{&quot;Button&quot;:&quot;on_click&quot;},&quot;modal&quot;:true}}&quot;#));
     command(r#&quot;{&quot;op&quot;:&quot;remove_ui&quot;,&quot;id&quot;:&quot;panel&quot;}&quot;#);
-    command(r#&quot;{&quot;op&quot;:&quot;inspect&quot;,&quot;query&quot;:{&quot;kind&quot;:&quot;towers&quot;,&quot;offset&quot;:0,&quot;limit&quot;:8,&quot;tag&quot;:&quot;list&quot;}}&quot;#);
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;bloons&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;fields&quot;:{{&quot;hp&quot;:50}}}}}}&quot;#));
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;damage_bloon&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;amount&quot;:5}}&quot;#));
+    command(concat!(
+        r#&quot;{&quot;op&quot;:&quot;inspect&quot;,&quot;query&quot;:&quot;#,
+        r#&quot;{&quot;kind&quot;:&quot;towers&quot;,&quot;offset&quot;:0,&quot;limit&quot;:8,&quot;tag&quot;:&quot;list&quot;}}&quot;#));
+    command_fmt(format_args!(concat!(
+        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:&quot;#,
+        r#&quot;{{&quot;kind&quot;:&quot;bloons&quot;,&quot;id&quot;:{},&quot;layer&quot;:{},&quot;fields&quot;:{{&quot;hp&quot;:50}}}}}}&quot;#),
+        id, layer));
+    command_fmt(format_args!(
+        r#&quot;{{&quot;op&quot;:&quot;damage_bloon&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;amount&quot;:5}}&quot;#));
     command(r#&quot;{&quot;op&quot;:&quot;listen&quot;,&quot;event&quot;:&quot;before_fire&quot;,&quot;enabled&quot;:true}&quot;#);
 }</code></pre>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: &quot;cash&quot;, amount: 100}                       // add (negative subtracts)
-#{op: &quot;lives&quot;, value: 200}                       // set; doesn&#x27;t revive an ended game
+// set; doesn&#x27;t revive an ended game
+#{op: &quot;lives&quot;, value: 200}
 #{op: &quot;spawn&quot;, name: &quot;Blue&quot;, count: 30, spacing: 0.2}
 #{op: &quot;clear_bloons&quot;}
 #{op: &quot;reset_cooldowns&quot;}
 #{op: &quot;popup&quot;, title: &quot;Hello&quot;, body: &quot;Your message&quot;}
-#{op: &quot;ui&quot;, widget: #{id: &quot;panel&quot;, tree: node, actions: #{&quot;Button&quot;: &quot;on_click&quot;}, modal: true}}
+#{op: &quot;ui&quot;, widget: #{id: &quot;panel&quot;, tree: node,
+                     actions: #{&quot;Button&quot;: &quot;on_click&quot;}, modal: true}}
 #{op: &quot;remove_ui&quot;, id: &quot;panel&quot;}
 #{op: &quot;inspect&quot;, query: #{kind: &quot;towers&quot;, offset: 0, limit: 8, tag: &quot;list&quot;}}
-#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;bloons&quot;, id: b.id, layer: b.layer, fields: #{hp: 50}}}
+#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;bloons&quot;, id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
 #{op: &quot;damage_bloon&quot;, id: b.id, layer: b.layer, amount: 5}
 #{op: &quot;listen&quot;, event: &quot;before_fire&quot;, enabled: true}</code></pre>
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables

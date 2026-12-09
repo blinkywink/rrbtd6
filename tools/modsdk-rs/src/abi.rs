@@ -15,6 +15,10 @@
 //! zero-length buffer therefore reads the size; the host charges fuel for the full size on every
 //! call, probes included.
 //!
+//! `command` takes one JSON command of any length: all of a callback's commands together may be 256 KiB,
+//! at most 512 of them. The SDK's `command_fmt` formats into a 4 KiB stack buffer (`try_command_fmt::<N>`
+//! picks the size and reports failure); `command(&str)` has no such limit.
+//!
 //! Keep one import per line in the form `#[link_name = "x"] pub(crate) fn host_x(a: T, ...) -> R;`
 //! preceded by a `/// Needs api_version N` line: the host test parses exactly that.
 

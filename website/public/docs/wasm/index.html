@@ -119,7 +119,8 @@ mod.wasm_script(&quot;shield&quot;,
 <pre class="code" data-lang="shell"><code>cd tools/mod_examples/wasm-shield
 cargo build --release --target wasm32-unknown-unknown
 cd ../../..
-python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods/wasm-shield/mod.json</code></pre>
+python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
+    --out mods/wasm-shield/mod.json</code></pre>
 <p>Point <code>--out</code> at your game's <code>mods/</code> folder if the repository is somewhere else. The SDK copies
 the module into the mod's <code>assets/scripts/</code> and records its SHA-256 in the manifest. A mod with a module
 <strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
@@ -133,7 +134,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
 
 <h2 id="limits">Limits</h2>
 <p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
-<div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Module size</td><td>1 MiB</td></tr><tr><td>Memory</td><td>4 MiB</td></tr><tr><td>Fuel per call</td><td>1,000,000. Going over disables the script for the match.</td></tr><tr><td>Fuel per script per simulation step</td><td>20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step.</td></tr><tr><td>Commands per callback</td><td>512, and 256 KiB of JSON</td></tr><tr><td><code>command_fmt</code></td><td>256 bytes; a longer command is silently dropped</td></tr><tr><td><code>tick_interval</code></td><td>1–3600 simulation steps</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Module size</td><td>1 MiB</td></tr><tr><td>Memory</td><td>4 MiB</td></tr><tr><td>Fuel per call</td><td>1,000,000. Going over disables the script for the match.</td></tr><tr><td>Fuel per script per simulation step</td><td>20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step.</td></tr><tr><td>Commands per callback</td><td>512, and 256 KiB of JSON</td></tr><tr><td><code>command_fmt</code></td><td>4 KiB; a longer command is dropped. <code>try_command_fmt::&lt;N&gt;</code> picks the size and returns <code>false</code> if it doesn't fit; <code>command</code> takes any length</td></tr><tr><td><code>tick_interval</code></td><td>1–3600 simulation steps</td></tr></tbody></table></div>
 <ul>
   <li>Only the SDK's imports are available: no files, network or clock.</li>
   <li>Modules that change tables at run time (<code>table.set</code>, <code>grow</code>, <code>fill</code>, <code>copy</code>, <code>init</code>, <code>elem.drop</code>) or have mutable reference globals are refused.</li>

@@ -667,6 +667,18 @@ mod tests {
         let called = time(&mut || { s.call("before_damage", &Fake, CALL_FUEL).0.ok(); let mut h = blake3::Hasher::new(); s.hash_state(&mut h); std::hint::black_box(h.finalize()); });
         println!("{pages} pages: whole memory {whole} ns, cached {idle} ns, after a call {called} ns");
     }
+    #[test] fn a_command_of_several_kib_goes_through() {
+        // The host takes a command far longer than the SDK's old 256-byte buffer.
+        let json = format!(r#"{{"op":"popup","title":"t","body":"{}"}}"#, "x".repeat(3000));
+        let wat = format!(r#"(module
+            (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{}")
+            (func (export "on_round_end") (drop (call $command (i32.const 0) (i32.const {})))))"#, json.replace('"', "\\\""), json.len());
+        let mut s = Script::new(&wat::parse_str(wat).unwrap(), 1).unwrap();
+        let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
+        assert_eq!(String::from_utf8(out).unwrap(), format!("[{json}]"));
+    }
     #[test] fn values_round_trip() {
         let v = serde_json::json!({"a": [1, -2, 2.5, true, false, null, "x"], "b": {}});
         let mut b = Vec::new();

@@ -66,7 +66,8 @@ emits content operations, so anything here can also be written as raw JSON.</p>
 <code>attack=</code> or <code>weapon=</code> to edit others. Upgraded tiers keep their inherited values unless you edit them too.</p>
 <pre class="code" data-lang="python"><code>dart = mod.tower(&quot;dart&quot;, base=&quot;DartMonkey&quot;, cost=100)
 dart.projectile(damage=3, pierce=4)               # base tier
-dart.projectile(tier=&quot;100&quot;, damage=4)             # after the first top-path upgrade
+# after the first top-path upgrade
+dart.projectile(tier=&quot;100&quot;, damage=4)
 dart.weapon(rate=0.5)</code></pre>
 
 <h2 id="templates">Projectile templates</h2>

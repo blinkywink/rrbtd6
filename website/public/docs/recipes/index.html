@@ -125,7 +125,9 @@ pub extern &quot;C&quot; fn before_damage() {
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn before_sell() {
     let mut buf = [0u8; 64];
-    if get_str(&quot;event.tower&quot;, &amp;mut buf) == Some(&quot;DartMonkey&quot;) { decide::cancel(); }
+    if get_str(&quot;event.tower&quot;, &amp;mut buf) == Some(&quot;DartMonkey&quot;) {
+        decide::cancel();
+    }
 }</code></pre>
 
 <h2 id="double">Double every projectile's damage</h2>
@@ -147,7 +149,9 @@ pub extern &quot;C&quot; fn before_fire() { decide::damage(event::damage() * 2.0
 pub extern &quot;C&quot; fn on_round_start() {
     if ctx::round() as i64 % 5 != 4 { return; }
     command(r#&quot;{&quot;op&quot;:&quot;spawn&quot;,&quot;name&quot;:&quot;Pink&quot;,&quot;count&quot;:20,&quot;spacing&quot;:0.15}&quot;#);
-    command(r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Bonus wave&quot;,&quot;body&quot;:&quot;20 Pinks incoming!&quot;}&quot;#);
+    command(concat!(
+        r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Bonus wave&quot;,&quot;#,
+        r#&quot;&quot;body&quot;:&quot;20 Pinks incoming!&quot;}&quot;#));
 }</code></pre>
 
 <h2 id="heal">Top up lives when they get low</h2>

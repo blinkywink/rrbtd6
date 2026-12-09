@@ -122,7 +122,9 @@ fn on_tick(ctx) {
         let x = get(v, &quot;tower.x&quot;);
         let y = get(v, &quot;tower.y&quot;);
         if x == () || y == () { continue; }
-        for t in query(#{kind: &quot;tower&quot;, circle: [x, y, 60.0], exclude: v, limit: 64}) {
+        let near = query(#{kind: &quot;tower&quot;, circle: [x, y, 60.0],
+                           exclude: v, limit: 64});
+        for t in near {
             apply(t, &quot;drums&quot;, 1, 0.0, v);
         }
     }

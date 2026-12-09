@@ -14,7 +14,9 @@ static BONUS: AtomicI64 = AtomicI64::new(50);
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
     BONUS.store(50, Relaxed);
-    command(r#"{"op":"popup","title":"Round Bonus","body":"You get extra cash after every round."}"#);
+    command(concat!(
+        r#"{"op":"popup","title":"Round Bonus","#,
+        r#""body":"You get extra cash after every round."}"#));
 }
 
 #[unsafe(no_mangle)]
@@ -52,17 +54,26 @@ COMMANDS_RS = '''
 use rtd6_mod::{command, command_fmt};
 
 pub fn commands(id: u64, layer: u64) {
-    command(r#"{"op":"cash","amount":100}"#);                  // add (negative subtracts)
-    command(r#"{"op":"lives","value":200}"#);                  // set; doesn't revive an ended game
+    command(r#"{"op":"cash","amount":100}"#);  // add (negative subtracts)
+    // set; doesn't revive an ended game
+    command(r#"{"op":"lives","value":200}"#);
     command(r#"{"op":"spawn","name":"Blue","count":30,"spacing":0.2}"#);
     command(r#"{"op":"clear_bloons"}"#);
     command(r#"{"op":"reset_cooldowns"}"#);
     command(r#"{"op":"popup","title":"Hello","body":"Your message"}"#);
-    command(r#"{"op":"ui","widget":{"id":"panel","tree":{"name":"Panel"},"actions":{"Button":"on_click"},"modal":true}}"#);
+    command(concat!(
+        r#"{"op":"ui","widget":{"id":"panel","tree":{"name":"Panel"},"#,
+        r#""actions":{"Button":"on_click"},"modal":true}}"#));
     command(r#"{"op":"remove_ui","id":"panel"}"#);
-    command(r#"{"op":"inspect","query":{"kind":"towers","offset":0,"limit":8,"tag":"list"}}"#);
-    command_fmt(format_args!(r#"{{"op":"entity_patch","patch":{{"kind":"bloons","id":{id},"layer":{layer},"fields":{{"hp":50}}}}}}"#));
-    command_fmt(format_args!(r#"{{"op":"damage_bloon","id":{id},"layer":{layer},"amount":5}}"#));
+    command(concat!(
+        r#"{"op":"inspect","query":"#,
+        r#"{"kind":"towers","offset":0,"limit":8,"tag":"list"}}"#));
+    command_fmt(format_args!(concat!(
+        r#"{{"op":"entity_patch","patch":"#,
+        r#"{{"kind":"bloons","id":{},"layer":{},"fields":{{"hp":50}}}}}}"#),
+        id, layer));
+    command_fmt(format_args!(
+        r#"{{"op":"damage_bloon","id":{id},"layer":{layer},"amount":5}}"#));
     command(r#"{"op":"listen","event":"before_fire","enabled":true}"#);
 }
 '''
@@ -76,7 +87,8 @@ struct Path([u8; 40], usize);
 impl Write for Path {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let end = self.1 + s.len();
-        self.0.get_mut(self.1..end).ok_or(fmt::Error)?.copy_from_slice(s.as_bytes());
+        let room = self.0.get_mut(self.1..end).ok_or(fmt::Error)?;
+        room.copy_from_slice(s.as_bytes());
         self.1 = end;
         Ok(())
     }
@@ -89,7 +101,9 @@ fn item(i: u32, key: &str) -> Option<f64> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
-    command(r#"{"op":"inspect","query":{"kind":"towers","offset":0,"limit":8,"tag":"my-list"}}"#);
+    command(concat!(
+        r#"{"op":"inspect","query":"#,
+        r#"{"kind":"towers","offset":0,"limit":8,"tag":"my-list"}}"#));
 }
 
 #[unsafe(no_mangle)]
@@ -107,10 +121,21 @@ PATCH_RS = '''
 use rtd6_mod::command_fmt;
 
 pub fn patch(id: u64, layer: u64) {
-    command_fmt(format_args!(r#"{{"op":"entity_patch","patch":{{"kind":"bloons","id":{id},"layer":{layer},"fields":{{"hp":50}}}}}}"#));
-    command_fmt(format_args!(r#"{{"op":"entity_patch","patch":{{"kind":"projectiles","id":{id},"fields":{{"damage":10,"pierce":20,"remaining":2.0,"velocity":[1.0,0.0]}}}}}}"#));
-    command_fmt(format_args!(r#"{{"op":"entity_patch","patch":{{"kind":"towers","id":{id},"fields":{{"target":"Strong"}}}}}}"#));
-    command_fmt(format_args!(r#"{{"op":"damage_bloon","id":{id},"layer":{layer},"amount":5}}"#));
+    command_fmt(format_args!(concat!(
+        r#"{{"op":"entity_patch","patch":{{"kind":"bloons","#,
+        r#""id":{},"layer":{},"fields":{{"hp":50}}}}}}"#),
+        id, layer));
+    command_fmt(format_args!(concat!(
+        r#"{{"op":"entity_patch","patch":{{"kind":"projectiles","#,
+        r#""id":{},"fields":{{"damage":10,"pierce":20,"#,
+        r#""remaining":2.0,"velocity":[1.0,0.0]}}}}}}"#),
+        id));
+    command_fmt(format_args!(concat!(
+        r#"{{"op":"entity_patch","patch":{{"kind":"towers","#,
+        r#""id":{},"fields":{{"target":"Strong"}}}}}}"#),
+        id));
+    command_fmt(format_args!(
+        r#"{{"op":"damage_bloon","id":{id},"layer":{layer},"amount":5}}"#));
 }
 '''
 
@@ -133,9 +158,13 @@ pub extern "C" fn before_fire() {
     decide::count(3);
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn before_place() { if tower_is("BananaFarm") { decide::cancel(); } }
+pub extern "C" fn before_place() {
+    if tower_is("BananaFarm") { decide::cancel(); }
+}
 #[unsafe(no_mangle)]
-pub extern "C" fn before_sell() { if tower_is("DartMonkey") { decide::cancel(); } }
+pub extern "C" fn before_sell() {
+    if tower_is("DartMonkey") { decide::cancel(); }
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn before_upgrade() {
     if get_number("event.paragon") == Some(1.0) { decide::cancel(); }
@@ -151,7 +180,10 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 #[unsafe(no_mangle)]
 pub extern "C" fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    command_fmt(format_args!(r#"{{"op":"listen","event":"before_fire","enabled":{enabled}}}"#));
+    command_fmt(format_args!(concat!(
+        r#"{{"op":"listen","event":"before_fire","#,
+        r#""enabled":{}}}"#),
+        enabled));
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 #[unsafe(no_mangle)]
@@ -191,7 +223,9 @@ fn on_tick(ctx) {
         let x = get(v, "tower.x");
         let y = get(v, "tower.y");
         if x == () || y == () { continue; }
-        for t in query(#{kind: "tower", circle: [x, y, 60.0], exclude: v, limit: 64}) {
+        let near = query(#{kind: "tower", circle: [x, y, 60.0],
+                           exclude: v, limit: 64});
+        for t in near {
             apply(t, "drums", 1, 0.0, v);
         }
     }
@@ -304,7 +338,9 @@ use rtd6_mod::{decide, get_str};
 #[unsafe(no_mangle)]
 pub extern "C" fn before_sell() {
     let mut buf = [0u8; 64];
-    if get_str("event.tower", &mut buf) == Some("DartMonkey") { decide::cancel(); }
+    if get_str("event.tower", &mut buf) == Some("DartMonkey") {
+        decide::cancel();
+    }
 }
 '''
 
@@ -322,7 +358,9 @@ use rtd6_mod::{command, ctx};
 pub extern "C" fn on_round_start() {
     if ctx::round() as i64 % 5 != 4 { return; }
     command(r#"{"op":"spawn","name":"Pink","count":20,"spacing":0.15}"#);
-    command(r#"{"op":"popup","title":"Bonus wave","body":"20 Pinks incoming!"}"#);
+    command(concat!(
+        r#"{"op":"popup","title":"Bonus wave","#,
+        r#""body":"20 Pinks incoming!"}"#));
 }
 '''
 

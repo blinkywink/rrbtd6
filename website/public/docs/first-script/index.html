@@ -99,7 +99,8 @@ strip = true
 <h2 id="script-rust" data-doc-lang="wasm">3. Write src/lib.rs</h2>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>fn on_new_game(ctx) {
     this.bonus = 50;
-    [#{op: &quot;popup&quot;, title: &quot;Round Bonus&quot;, body: &quot;You get extra cash after every round.&quot;}]
+    [#{op: &quot;popup&quot;, title: &quot;Round Bonus&quot;,
+      body: &quot;You get extra cash after every round.&quot;}]
 }
 
 fn on_round_end(ctx) {
@@ -117,7 +118,9 @@ static BONUS: AtomicI64 = AtomicI64::new(50);
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
     BONUS.store(50, Relaxed);
-    command(r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Round Bonus&quot;,&quot;body&quot;:&quot;You get extra cash after every round.&quot;}&quot;#);
+    command(concat!(
+        r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Round Bonus&quot;,&quot;#,
+        r#&quot;&quot;body&quot;:&quot;You get extra cash after every round.&quot;}&quot;#));
 }
 
 #[unsafe(no_mangle)]
@@ -140,7 +143,8 @@ pub extern &quot;C&quot; fn on_round_end() {
 <pre class="code" data-lang="shell" data-doc-lang="wasm"><code>cd tools/mod_examples/round-bonus
 cargo build --release --target wasm32-unknown-unknown
 cd ../../..
-python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py --out mods/round-bonus/mod.json</code></pre>
+python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py \
+    --out mods/round-bonus/mod.json</code></pre>
 <p>Open <strong>Mods</strong>, press <strong>Reload Mods</strong>, switch on <em>Round Bonus</em> and start a new
 game. The popup appears, and your cash jumps after each round: 50, then 75, then 100.</p>
 

@@ -108,6 +108,12 @@ fn str_buf_len(size: usize, tag: Option<u8>) -> Option<usize> {
 mod tests {
     use super::str_buf_len;
     #[test]
+    fn long_formats() {
+        let long = "x".repeat(1500);
+        assert!(super::format_in::<4096>(format_args!(r#"{{"op":"popup","body":"{long}"}}"#)).is_some());
+        assert!(super::format_in::<256>(format_args!("{long}")).is_none());
+    }
+    #[test]
     fn buf_len() {
         assert_eq!(str_buf_len(5, Some(5)), Some(5)); // ""
         assert_eq!(str_buf_len(9, Some(5)), Some(9)); // "abcd"
@@ -182,11 +188,12 @@ pub mod projectile {
     }
 }
 
-/// Any command from `mods/README.md`, as JSON. Not usable from `before_*` hooks.
+/// Any command from `mods/README.md`, as JSON. Not usable from `before_*` hooks. Up to 256 KiB
+/// (all of a callback's commands share that), 512 commands per callback.
 pub fn command(json: &str) { unsafe { host_command(json.as_ptr(), json.len()); } }
 
-struct Buffer { bytes: [u8; 256], len: usize }
-impl Write for Buffer {
+struct Buffer<const N: usize> { bytes: [u8; N], len: usize }
+impl<const N: usize> Write for Buffer<N> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         let end = self.len + s.len();
         self.bytes.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
@@ -194,12 +201,22 @@ impl Write for Buffer {
         Ok(())
     }
 }
-/// `command` with formatting, for short commands (256 bytes).
-pub fn command_fmt(args: core::fmt::Arguments<'_>) {
-    let mut b = Buffer { bytes: [0; 256], len: 0 };
-    if b.write_fmt(args).is_ok() {
-        if let Ok(s) = core::str::from_utf8(&b.bytes[..b.len]) { command(s); }
-    }
+/// Formats into an `N`-byte stack buffer; `None` if the text doesn't fit.
+fn format_in<const N: usize>(args: core::fmt::Arguments<'_>) -> Option<Buffer<N>> {
+    let mut b = Buffer { bytes: [0; N], len: 0 };
+    b.write_fmt(args).ok()?;
+    Some(b)
+}
+/// `command` with formatting, for commands up to 4 KiB (a UI tree of a few widgets); a longer
+/// one is dropped. Use `try_command_fmt` to know, or `command` with a `&'static str` (the host
+/// takes up to 256 KiB).
+pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(args); }
+/// `command_fmt` with an `N`-byte stack buffer (the stack is 1 MiB; the host's limit is 256 KiB
+/// of commands per callback). Returns `false`, sending nothing, if the text doesn't fit in `N`
+/// bytes or the host refused the command.
+pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
+    let Some(b) = format_in::<N>(args) else { return false };
+    core::str::from_utf8(&b.bytes[..b.len]).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
 }
 
 /// `api_version: 2`: bloons, towers and projectiles by reference (`mods/README.md`, "Mod API 2").

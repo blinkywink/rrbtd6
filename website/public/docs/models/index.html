@@ -72,7 +72,8 @@ tower.projectile(display=mod.model(&quot;bolt&quot;), damage=3, pierce=4)</code>
 Secondary weapons keep their original sockets.</p>
 
 <h2 id="obj">Import an OBJ mesh</h2>
-<pre class="code" data-lang="shell"><code>python tools/mod_model.py import robot.obj --texture atlas.png --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15</code></pre>
+<pre class="code" data-lang="shell"><code>python tools/mod_model.py import robot.obj --texture atlas.png \
+    --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15</code></pre>
 <ul>
   <li>Y up, +Z forward, feet at the origin, in game units (the starter is about 14 units tall).</li>
   <li><code>--muzzle X HEIGHT FORWARD</code> is the hand/barrel release point; <code>--release</code> is seconds into Attack.</li>
@@ -81,7 +82,9 @@ Secondary weapons keep their original sockets.</p>
 </ul>
 
 <h2 id="blender">Bake a rigged Blender animation</h2>
-<pre class="code" data-lang="shell"><code>blender --background robot.blend --python tools/blender_mod_model.py -- --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 --release 70 --texture atlas.png</code></pre>
+<pre class="code" data-lang="shell"><code>blender --background robot.blend --python tools/blender_mod_model.py -- \
+    --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 \
+    --release 70 --texture atlas.png</code></pre>
 <ul>
   <li>Blender is Z up, −Y forward.</li>
   <li>Add an Empty named <code>Muzzle</code>, parented to the throwing hand or barrel.</li>

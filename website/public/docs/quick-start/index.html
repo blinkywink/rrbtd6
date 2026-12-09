@@ -65,7 +65,8 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
 <pre class="code" data-lang="python"><code># The SDK supplies Mod when it builds this script.
-mod = Mod(&quot;quickstart&quot;, &quot;Quick Start&quot;, description=&quot;A custom dart, bloon and mode.&quot;)
+mod = Mod(&quot;quickstart&quot;, &quot;Quick Start&quot;,
+          description=&quot;A custom dart, bloon and mode.&quot;)
 
 dart = mod.tower(&quot;dart&quot;, base=&quot;DartMonkey&quot;, cost=100)
 dart.projectile(damage=3, pierce=4)

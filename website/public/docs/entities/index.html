@@ -63,7 +63,8 @@ own data on it, and get query results at once.</p>
 
 <h2 id="inspect">Inspect live entities</h2>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>fn on_new_game(ctx) {
-    [#{op: &quot;inspect&quot;, query: #{kind: &quot;towers&quot;, offset: 0, limit: 8, tag: &quot;my-list&quot;}}]
+    [#{op: &quot;inspect&quot;,
+       query: #{kind: &quot;towers&quot;, offset: 0, limit: 8, tag: &quot;my-list&quot;}}]
 }
 fn on_query(ctx) {
     for tower in ctx.event.items {
@@ -79,7 +80,8 @@ struct Path([u8; 40], usize);
 impl Write for Path {
     fn write_str(&amp;mut self, s: &amp;str) -&gt; fmt::Result {
         let end = self.1 + s.len();
-        self.0.get_mut(self.1..end).ok_or(fmt::Error)?.copy_from_slice(s.as_bytes());
+        let room = self.0.get_mut(self.1..end).ok_or(fmt::Error)?;
+        room.copy_from_slice(s.as_bytes());
         self.1 = end;
         Ok(())
     }
@@ -92,7 +94,9 @@ fn item(i: u32, key: &amp;str) -&gt; Option&lt;f64&gt; {
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
-    command(r#&quot;{&quot;op&quot;:&quot;inspect&quot;,&quot;query&quot;:{&quot;kind&quot;:&quot;towers&quot;,&quot;offset&quot;:0,&quot;limit&quot;:8,&quot;tag&quot;:&quot;my-list&quot;}}&quot;#);
+    command(concat!(
+        r#&quot;{&quot;op&quot;:&quot;inspect&quot;,&quot;query&quot;:&quot;#,
+        r#&quot;{&quot;kind&quot;:&quot;towers&quot;,&quot;offset&quot;:0,&quot;limit&quot;:8,&quot;tag&quot;:&quot;my-list&quot;}}&quot;#));
 }
 
 #[unsafe(no_mangle)]
@@ -117,17 +121,31 @@ pub extern &quot;C&quot; fn on_query() {
 Position and remaining can be null for native infinities.</p>
 
 <h2 id="patch">Edit by ID</h2>
-<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;bloons&quot;, id: b.id, layer: b.layer, fields: #{hp: 50}}}
-#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;projectiles&quot;, id: p.id, fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
-#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;towers&quot;, id: t.id, fields: #{target: &quot;Strong&quot;}}}
+<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;bloons&quot;, id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
+#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;projectiles&quot;, id: p.id,
+    fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
+#{op: &quot;entity_patch&quot;, patch: #{kind: &quot;towers&quot;, id: t.id,
+                              fields: #{target: &quot;Strong&quot;}}}
 #{op: &quot;damage_bloon&quot;, id: b.id, layer: b.layer, amount: 5}</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::command_fmt;
 
 pub fn patch(id: u64, layer: u64) {
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;bloons&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;fields&quot;:{{&quot;hp&quot;:50}}}}}}&quot;#));
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;projectiles&quot;,&quot;id&quot;:{id},&quot;fields&quot;:{{&quot;damage&quot;:10,&quot;pierce&quot;:20,&quot;remaining&quot;:2.0,&quot;velocity&quot;:[1.0,0.0]}}}}}}&quot;#));
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;towers&quot;,&quot;id&quot;:{id},&quot;fields&quot;:{{&quot;target&quot;:&quot;Strong&quot;}}}}}}&quot;#));
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;damage_bloon&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;amount&quot;:5}}&quot;#));
+    command_fmt(format_args!(concat!(
+        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;bloons&quot;,&quot;#,
+        r#&quot;&quot;id&quot;:{},&quot;layer&quot;:{},&quot;fields&quot;:{{&quot;hp&quot;:50}}}}}}&quot;#),
+        id, layer));
+    command_fmt(format_args!(concat!(
+        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;projectiles&quot;,&quot;#,
+        r#&quot;&quot;id&quot;:{},&quot;fields&quot;:{{&quot;damage&quot;:10,&quot;pierce&quot;:20,&quot;#,
+        r#&quot;&quot;remaining&quot;:2.0,&quot;velocity&quot;:[1.0,0.0]}}}}}}&quot;#),
+        id));
+    command_fmt(format_args!(concat!(
+        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;towers&quot;,&quot;#,
+        r#&quot;&quot;id&quot;:{},&quot;fields&quot;:{{&quot;target&quot;:&quot;Strong&quot;}}}}}}&quot;#),
+        id));
+    command_fmt(format_args!(
+        r#&quot;{{&quot;op&quot;:&quot;damage_bloon&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;amount&quot;:5}}&quot;#));
 }</code></pre>
 <ul>
   <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary and doesn't credit a tower.</li>
@@ -167,9 +185,13 @@ pub extern &quot;C&quot; fn before_fire() {
     decide::count(3);
 }
 #[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn before_place() { if tower_is(&quot;BananaFarm&quot;) { decide::cancel(); } }
+pub extern &quot;C&quot; fn before_place() {
+    if tower_is(&quot;BananaFarm&quot;) { decide::cancel(); }
+}
 #[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn before_sell() { if tower_is(&quot;DartMonkey&quot;) { decide::cancel(); } }
+pub extern &quot;C&quot; fn before_sell() {
+    if tower_is(&quot;DartMonkey&quot;) { decide::cancel(); }
+}
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn before_upgrade() {
     if get_number(&quot;event.paragon&quot;) == Some(1.0) { decide::cancel(); }
@@ -199,7 +221,10 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;listen&quot;,&quot;event&quot;:&quot;before_fire&quot;,&quot;enabled&quot;:{enabled}}}&quot;#));
+    command_fmt(format_args!(concat!(
+        r#&quot;{{&quot;op&quot;:&quot;listen&quot;,&quot;event&quot;:&quot;before_fire&quot;,&quot;#,
+        r#&quot;&quot;enabled&quot;:{}}}&quot;#),
+        enabled));
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 #[unsafe(no_mangle)]

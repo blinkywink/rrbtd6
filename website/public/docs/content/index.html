@@ -59,17 +59,20 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 <p>The <code>content</code> list is the heart of a mod. Each entry is one operation, applied in order.</p>
 
 <h2 id="tower"><code>tower</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;tower&quot;, &quot;id&quot;: &quot;quickstart.dart&quot;, &quot;base&quot;: &quot;DartMonkey&quot;, &quot;patch&quot;: {&quot;cost&quot;: 100}}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;tower&quot;, &quot;id&quot;: &quot;quickstart.dart&quot;, &quot;base&quot;: &quot;DartMonkey&quot;,
+ &quot;patch&quot;: {&quot;cost&quot;: 100}}</code></pre>
 <p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
 base fields such as cost, range or icon. No game assets are copied or distributed. Heroes can't be clone bases.</p>
 
 <h2 id="bloon"><code>bloon</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;bloon&quot;, &quot;id&quot;: &quot;quickstart.durable-red&quot;, &quot;base&quot;: &quot;Red&quot;, &quot;patch&quot;: {&quot;maxHealth&quot;: 5}}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;bloon&quot;, &quot;id&quot;: &quot;quickstart.durable-red&quot;, &quot;base&quot;: &quot;Red&quot;,
+ &quot;patch&quot;: {&quot;maxHealth&quot;: 5}}</code></pre>
 <p>Clones a bloon and adds it to the Sandbox list. Native camel-case fields include <code>maxHealth</code>,
 <code>isCamo</code>, <code>speed</code>, <code>radius</code> and <code>children</code>. Children must exist and can't form cycles.</p>
 
 <h2 id="mode"><code>mode</code> and <code>all_modes</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.training&quot;, &quot;base&quot;: &quot;Medium&quot;, &quot;patch&quot;: {&quot;cash&quot;: 2000}}
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.training&quot;, &quot;base&quot;: &quot;Medium&quot;,
+ &quot;patch&quot;: {&quot;cash&quot;: 2000}}
 {&quot;op&quot;: &quot;all_modes&quot;, &quot;patch&quot;: {&quot;lives&quot;: 500}}</code></pre>
 <p><code>mode</code> clones a mode; new IDs appear in the mode screen's custom selector (IDs are stable names, not indices).
 <code>all_modes</code> patches every mode present at that point in the list.</p>
@@ -90,7 +93,8 @@ existing path. The SDK's <a href="/docs/python-sdk/#templates">projectile templa
 array entry doesn't create a new native behaviour type.</p>
 
 <h2 id="menu"><code>menu</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;menu&quot;, &quot;page&quot;: &quot;MainMenuUI&quot;, &quot;path&quot;: &quot;&lt;node path from ui/prefabs/MainMenuUI.json&gt;&quot;, &quot;text&quot;: &quot;Hello&quot;}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;menu&quot;, &quot;page&quot;: &quot;MainMenuUI&quot;,
+ &quot;path&quot;: &quot;&lt;node path from ui/prefabs/MainMenuUI.json&gt;&quot;, &quot;text&quot;: &quot;Hello&quot;}</code></pre>
 <p>Changes an existing frontend node's <code>text</code> or <code>visible</code> state when that scene loads. <code>page</code>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
