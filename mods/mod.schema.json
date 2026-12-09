@@ -183,7 +183,7 @@
     },
     "content": {
       "type": "array",
-      "maxItems": 256,
+      "maxItems": 100000,
       "items": {
         "oneOf": [
           {

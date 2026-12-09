@@ -293,11 +293,12 @@ class Mod:
         return self
 
     def write(self, path):
-        if len(self.manifest["content"]) > 256:
-            raise ValueError("At most 256 content edits per mod")
+        # The game's limits (renderer/src/modding.rs): MAX_CONTENT_EDITS, MAX_MANIFEST.
+        if len(self.manifest["content"]) > 100_000:
+            raise ValueError("At most 100,000 content edits per mod")
         data = json.dumps(self.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-        if len(data.encode("utf-8")) > 64 * 1024:
-            raise ValueError("Manifest exceeds 64 KiB")
+        if len(data.encode("utf-8")) > 4 * 1024 * 1024:
+            raise ValueError("Manifest exceeds 4 MiB")
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")

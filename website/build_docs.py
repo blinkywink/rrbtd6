@@ -668,7 +668,7 @@ page("manifest", "Content API", "The manifest",
 <p>Unknown operations, duplicate IDs, missing or misspelled fields, bloon child cycles and conflicting writes are
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
 and reports its error in the client log.</p>
-{note("A manifest is limited to 64 KiB and 256 operations.", "warn")}
+{note("A manifest is limited to 4 MiB and 100,000 content edits.", "warn")}
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },
@@ -1015,7 +1015,7 @@ that script for the match.</p>
     ["@rhai Call depth", "16"],
     ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
-    ["Script source", "32 KiB (inside the 64 KiB manifest)"],
+    ["Script source", "32 KiB (inside the manifest)"],
     ["Callback output", "256 KiB"],
     ["@wasm Wasm module, memory, fuel", "See <a href='/docs/wasm/#limits'>WebAssembly mods</a>"],
 ])}
@@ -1608,8 +1608,8 @@ page("limits", "Reference", "Limits & roadmap",
      f"""
 <h2 id="limits">Limits</h2>
 {versioned(["What", "Limit"], [
-    ["Manifest size", "64 KiB"],
-    ["Operations per mod", "256"],
+    ["Manifest size", "4 MiB"],
+    ["Content edits per mod", "100,000"],
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
     ["Script source", "32 KiB"],
@@ -1626,7 +1626,7 @@ page("limits", "Reference", "Limits & roadmap",
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
-    ["Co-op room", "16 mods, 24 KiB of manifests; 128 files, 32 MiB"],
+    ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB"],
 ], ('API 2', 'Statuses per', 'Status icons'))}
 
 <h2 id="not-yet">Not implemented yet</h2>
@@ -1686,7 +1686,7 @@ page("troubleshooting", "Reference", "Troubleshooting",
 <ul>
   <li>Its folder must be inside <code>mods/</code> next to the game, with a <code>mod.json</code> (build it with the SDK first).</li>
   <li>Press <strong>Reload Mods</strong> after adding or rebuilding.</li>
-  <li>Check the manifest rules: lowercase ID, required fields, 64 KiB and 256 operations at most.</li>
+  <li>Check the manifest rules: lowercase ID, required fields, 4 MiB and 100,000 content edits at most.</li>
 </ul>
 
 <h2 id="no-button">There's no Mods button</h2>

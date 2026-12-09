@@ -82,7 +82,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 <p>Unknown operations, duplicate IDs, missing or misspelled fields, bloon child cycles and conflicting writes are
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
 and reports its error in the client log.</p>
-<div class="callout warn"><strong>Limit</strong><p>A manifest is limited to 64 KiB and 256 operations.</p></div>
+<div class="callout warn"><strong>Limit</strong><p>A manifest is limited to 4 MiB and 100,000 content edits.</p></div>
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 <pre class="code" data-lang="json"><code>&quot;on_new_sandbox&quot;: { &quot;starting_cash&quot;: 100000 },

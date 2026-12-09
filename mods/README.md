@@ -29,7 +29,7 @@ not individual local enabled lists.
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
-Text metadata has no control characters. Limit: 64 KiB per file, 256 operations per mod,
+Text metadata has no control characters. Limit: 4 MiB per file, 100,000 content edits per mod,
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
 
@@ -379,7 +379,7 @@ on behalf of the player who pressed it.
 Each callback has a 30,000-operation limit and 16 call levels; persistent state is limited
 to 64 KiB. A failed/over-budget script disables itself for the match. Commands validate
 as a batch before applying; maximum 512 per callback. Source is limited to 32 KiB within
-the existing 64 KiB manifest. There are at most 64 active widgets, 128 nodes per widget,
+the manifest. There are at most 64 active widgets, 128 nodes per widget,
 12 tree levels and 32 action bindings. No filesystem/network/process APIs are exposed.
 No scripts means no engine allocation; native attacks and projectiles stay native.
 Some limits are shared by all loaded mods, so one busy mod can use them up for the others: the
