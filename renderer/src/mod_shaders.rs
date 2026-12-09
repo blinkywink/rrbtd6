@@ -562,8 +562,8 @@ const SPRITE_VS_DECL: &str = "varying vec2 rtd6_uv;\nvarying vec3 rtd6_world;\n"
 const SPRITE_VS_OUT: &str = "    rtd6_uv = texcoord;\n    rtd6_world = (Model * vec4(position, 1.0)).xyz * vec3(1.0, 1.0, -1.0);\n";
 
 /// The `sprites` target's (vertex, fragment) sources with a fragment hook; `additive` sets
-/// `RTD6_ADDITIVE`. The hook's own lines are numbered from 1 (`#line 1`), so a driver's message
-/// points into the mod's file.
+/// `RTD6_ADDITIVE`. The hook's own lines are numbered from 1 (`#line 0`: in GLSL ES 1.00 the line
+/// after `#line n` is n + 1; checked on macOS), so a driver's message points into the mod's file.
 pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
     need("sprites", SPRITE_VS, Stage::Vertex, &["decl", "vertex_out"])?;
@@ -575,7 +575,7 @@ pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), St
     })?;
     let fs = splice(SPRITE_FS, Stage::Fragment, |m| match m {
         Marker::Decl => Some(format!(
-            "#define RTD6_API 1\n#define RTD6_ADDITIVE {}\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nvarying highp vec2 rtd6_uv;\nvarying highp vec3 rtd6_world;\n#else\nvarying mediump vec2 rtd6_uv;\nvarying mediump vec3 rtd6_world;\n#endif\n#define rtd6_color color\n#line 1\n{hook}\n",
+            "#define RTD6_API 1\n#define RTD6_ADDITIVE {}\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nvarying highp vec2 rtd6_uv;\nvarying highp vec3 rtd6_world;\n#else\nvarying mediump vec2 rtd6_uv;\nvarying mediump vec3 rtd6_world;\n#endif\n#define rtd6_color color\n#line 0\n{hook}\n",
             additive as u8
         )),
         Marker::FragmentColor(v) => Some(format!("    {v} = rtd6_fragment({v});")),
@@ -864,7 +864,7 @@ mod manifest_tests {
         check(&src, "shaders/tint.glsl", "sprites", Stage::Fragment).unwrap();
         let (vs, fs) = sprite_program(&src, false).unwrap();
         assert!(fs.contains("    gl_FragColor = rtd6_fragment(gl_FragColor);\n}"));
-        assert!(fs.contains("#line 1\n// Sprite Tint"));
+        assert!(fs.contains("#line 0\n// Sprite Tint"));
         assert!(vs.contains("rtd6_uv = texcoord;"));
         assert!(!vs.contains(MARK) && !fs.contains(MARK));
     }
