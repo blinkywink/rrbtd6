@@ -424,8 +424,12 @@ def build(vs_asm, fs_asm):
         if sem and sem[2] != "POS":
             vary[reg] = _varying(sem)
             out.append(f"out vec4 {vary[reg]};")
+    # Mod-shader hook markers (renderer/src/mod_shaders.rs, docs/dev/research/mod-shaders.md 1.3):
+    # comment lines, so the program compiles the same; tools/tests/test_dxbc_glsl_markers.py.
+    out.append("// @rtd6-hook decl")
     out.append(HELPERS)
     out.append("void main() {")
+    out.append("    // @rtd6-hook vertex_position position")
     for i in range(vs["temps"]):
         out.append(f"    vec4 r{i} = vec4(0.0);")
     for reg in vs["inputs"]:
@@ -440,6 +444,7 @@ def build(vs_asm, fs_asm):
             out.append(f"    gl_Position = o{reg};")
         elif reg in vary:
             out.append(f"    {vary[reg]} = o{reg};")
+    out.append("    // @rtd6-hook vertex_out")
     out.append("}")
     vs_src = "\n".join(l.replace("return;", "break;") for l in out)
     # Fragment shader.
@@ -460,6 +465,7 @@ def build(vs_asm, fs_asm):
                 out.append(f"in vec4 {name};")
             fin[reg] = name or "vec4(0.0)"
     out.append("out vec4 fragColor;")
+    out.append("// @rtd6-hook decl")
     out.append(HELPERS)
     out.append("void main() {")
     for i in range(fs["temps"]):
@@ -469,6 +475,7 @@ def build(vs_asm, fs_asm):
     for reg in fs["outputs"]:
         out.append(f"    vec4 o{reg} = vec4(0.0);")
     out += ["    do {"] + ["    " + l for l in fs["body"]] + ["    } while (false);"]
+    out.append("    // @rtd6-hook fragment_color o0")
     out.append("    fragColor = o0;")
     out.append("}")
     fs_src = "\n".join(l.replace("return;", "break;") for l in out)

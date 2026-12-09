@@ -95,8 +95,8 @@ pub fn stock(src: &str, stage: Stage) -> String {
 // Targets and contracts (spec 1.4)
 // ---------------------------------------------------------------------------------------------
 
-/// The targets a manifest may name (`models` comes later). UI has none, ever.
-pub const TARGETS: &[&str] = &["sprites", "particles", "map", "post"];
+/// The targets a manifest may name. UI has none, ever.
+pub const TARGETS: &[&str] = &["sprites", "particles", "map", "post", "models"];
 /// Targets whose contract has a vertex hook.
 const VERTEX_TARGETS: &[&str] = &["sprites", "particles"];
 /// Every engine name in the spec's contracts, built or not, so a mod using one this build lacks
@@ -110,6 +110,10 @@ const CONTRACT_NAMES: &[&str] = &[
 fn available(target: &str, stage: Stage) -> &'static [&'static str] {
     match (target, stage) {
         ("sprites", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
+        ("particles", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_tint", "rtd6_world"],
+        ("map", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
+        ("post", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_texel"],
+        ("models", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_normal"],
         (_, Stage::Fragment) => &["rtd6_fragment"],
         (_, Stage::Vertex) => &["rtd6_vertex"],
     }
@@ -561,30 +565,127 @@ fn need(target: &str, src: &str, stage: Stage, names: &[&str]) -> Result<(), Str
     }
 }
 
-const SPRITE_VS_DECL: &str = "varying vec2 rtd6_uv;\nvarying vec3 rtd6_world;\n";
-const SPRITE_VS_OUT: &str = "    rtd6_uv = texcoord;\n    rtd6_world = (Model * vec4(position, 1.0)).xyz * vec3(1.0, 1.0, -1.0);\n";
+/// One swappable program of a target: its marked sources and what the engine adds (spec 1.3,
+/// 1.4). `world`: the vertex stage writes `rtd6_world`.
+pub struct Program<'a> {
+    pub target: &'static str,
+    pub vs: &'a str,
+    pub fs: &'a str,
+    /// `#define`s (RTD6_ADDITIVE, RTD6_BLEND, ...).
+    pub defines: Vec<(&'static str, i32)>,
+    pub world: bool,
+}
 
-/// The `sprites` target's (vertex, fragment) sources with a fragment hook; `additive` sets
-/// `RTD6_ADDITIVE`. The hook's own lines are numbered from 1 (`#line 0`: in GLSL ES 1.00 the line
-/// after `#line n` is n + 1; checked on macOS), so a driver's message points into the mod's file.
-pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
-    use crate::render3d::{SPRITE_FS, SPRITE_VS};
-    need("sprites", SPRITE_VS, Stage::Vertex, &["decl", "vertex_out"])?;
-    need("sprites", SPRITE_FS, Stage::Fragment, &["decl", "fragment_color"])?;
-    let vs = splice(SPRITE_VS, Stage::Vertex, |m| match m {
-        Marker::Decl => Some(SPRITE_VS_DECL.into()),
-        Marker::VertexOut => Some(SPRITE_VS_OUT.into()),
+/// The program's (vertex, fragment) sources with a mod's hooks. The hooks' own lines are numbered
+/// from 1 (`#line 0`: in GLSL ES 1.00 the line after `#line n` is n + 1; checked on macOS), so a
+/// driver's message points into the mod's file. A marker a hook needs that the program lacks makes
+/// the target non-swappable (1.3), never a guessed splice.
+pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(String, String), String> {
+    let t = p.target;
+    need(t, p.vs, Stage::Vertex, &["decl", "vertex_out"])?;
+    need(t, p.fs, Stage::Fragment, &["decl", "fragment_color"])?;
+    if vertex.is_some() { need(t, p.vs, Stage::Vertex, &["vertex_position"])?; }
+    let world = p.world;
+    let vs = splice(p.vs, Stage::Vertex, |m| match m {
+        Marker::Decl => {
+            let mut d = String::from("varying vec2 rtd6_uv;\n");
+            if world { d.push_str("varying vec3 rtd6_world;\n"); }
+            if let Some(v) = vertex { d.push_str(&format!("#line 0\n{v}\n")); }
+            Some(d)
+        }
+        // (The attribute can't be assigned: a local takes its place for the rest of main.)
+        Marker::VertexPosition(var) => vertex.map(|_| format!("    vec3 rtd6_p = rtd6_vertex({var});\n#define {var} rtd6_p\n")),
+        Marker::VertexOut => {
+            let mut o = String::from("    rtd6_uv = texcoord;\n");
+            if world { o.push_str("    rtd6_world = (Model * vec4(position, 1.0)).xyz * vec3(1.0, 1.0, -1.0);\n"); }
+            Some(o)
+        }
         _ => None,
     })?;
-    let fs = splice(SPRITE_FS, Stage::Fragment, |m| match m {
-        Marker::Decl => Some(format!(
-            "#define RTD6_API 1\n#define RTD6_ADDITIVE {}\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nvarying highp vec2 rtd6_uv;\nvarying highp vec3 rtd6_world;\n#else\nvarying mediump vec2 rtd6_uv;\nvarying mediump vec3 rtd6_world;\n#endif\n#define rtd6_color color\n#line 0\n{hook}\n",
-            additive as u8
-        )),
+    let fs = splice(p.fs, Stage::Fragment, |m| match m {
+        Marker::Decl => {
+            let mut d = String::from("#define RTD6_API 1\n");
+            for (k, v) in &p.defines { d.push_str(&format!("#define {k} {v}\n")); }
+            d.push_str("#ifdef GL_FRAGMENT_PRECISION_HIGH\nvarying highp vec2 rtd6_uv;\n");
+            if world { d.push_str("varying highp vec3 rtd6_world;\n"); }
+            d.push_str("#else\nvarying mediump vec2 rtd6_uv;\n");
+            if world { d.push_str("varying mediump vec3 rtd6_world;\n"); }
+            d.push_str("#endif\n#define rtd6_color color\n");
+            match t {
+                "particles" => {
+                    if !p.fs.contains("uniform lowp vec4 Tint;") { d.push_str("uniform lowp vec4 Tint;\n"); }
+                    d.push_str("#define rtd6_tint Tint\n");
+                }
+                "post" => d.push_str("uniform vec2 rtd6_texel;\n"),
+                "models" => d.push_str("#define rtd6_normal n\n"),
+                _ => {}
+            }
+            d.push_str(&format!("#line 0\n{fragment}\n"));
+            Some(d)
+        }
         Marker::FragmentColor(v) => Some(format!("    {v} = rtd6_fragment({v});")),
         _ => None,
     })?;
     Ok((vs, fs))
+}
+
+/// The `sprites` program with a fragment hook (tests and the example's check).
+pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
+    use crate::render3d::{SPRITE_FS, SPRITE_VS};
+    hooked(&Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true }, hook, None)
+}
+
+/// A driver error as the one-line reason of 2.3 (the whole log goes to stderr).
+fn driver_reason(rel: &str, e: &macroquad::miniquad::ShaderError) -> String {
+    eprintln!("Mod shader {rel}: graphics driver: {e:?}");
+    let text = match e {
+        macroquad::miniquad::ShaderError::CompilationError { error_message, .. } | macroquad::miniquad::ShaderError::LinkError(error_message) => error_message.clone(),
+        other => format!("{other:?}"),
+    };
+    let line = one_line(&text);
+    format!("graphics driver: {}", if line.is_empty() { "compile failed without a message".into() } else { line })
+}
+
+/// A hook's files read and checked (2.2): (fragment source, vertex source).
+fn sources(folder: &std::path::Path, target: &str, hooks: &Hooks) -> Result<(String, Option<String>), String> {
+    if unsafe { macroquad::prelude::get_internal_gl() }.quad_context.info().backend != macroquad::miniquad::Backend::OpenGl {
+        return Err("mod shaders need the OpenGL backend".into());
+    }
+    let f = read_hook(folder, &hooks.fragment, Stage::Fragment)?;
+    check(&f, &hooks.fragment, target, Stage::Fragment)?;
+    let v = match &hooks.vertex {
+        Some(rel) => { let v = read_hook(folder, rel, Stage::Vertex)?; check(&v, rel, target, Stage::Vertex)?; Some(v) }
+        None => None,
+    };
+    Ok((f, v))
+}
+
+/// A material for program `p` with the mod's hooks.
+fn material(p: &Program, rel: &str, f: &str, v: Option<&str>, params: macroquad::material::MaterialParams) -> Result<macroquad::material::Material, String> {
+    let (vs, fs) = hooked(p, f, v)?;
+    macroquad::material::load_material(macroquad::prelude::ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params).map_err(|e| match e {
+        macroquad::Error::ShaderError(se) => driver_reason(rel, &se),
+        other => format!("graphics driver: {other:?}"),
+    })
+}
+
+/// A raw miniquad shader for program `p` with the mod's hooks (static map, instanced models):
+/// the caller makes its pipelines.
+pub fn raw_shader(p: &Program, rel: &str, f: &str, v: Option<&str>, meta: macroquad::miniquad::ShaderMeta) -> Result<macroquad::miniquad::ShaderId, String> {
+    let (vs, fs) = hooked(p, f, v)?;
+    let ctx = unsafe { macroquad::prelude::get_internal_gl() }.quad_context;
+    ctx.new_shader(macroquad::miniquad::ShaderSource::Glsl { vertex: &vs, fragment: &fs }, meta).map_err(|e| driver_reason(rel, &e))
+}
+
+/// The `sprites` override of one mod: [alpha, additive].
+fn build_sprites(folder: &std::path::Path, hooks: &Hooks) -> Result<[macroquad::material::Material; 2], String> {
+    use crate::render3d::{SPRITE_FS, SPRITE_VS};
+    let (f, v) = sources(folder, "sprites", hooks)?;
+    let mat = |additive: bool| {
+        let p = Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true };
+        material(&p, &hooks.fragment, &f, v.as_deref(), crate::render3d::sprite_params(additive))
+    };
+    Ok([mat(false)?, mat(true)?])
 }
 
 /// A one-line reason: control characters removed, at most 200 characters.
@@ -594,45 +695,30 @@ fn one_line(s: &str) -> String {
     if clean.chars().count() > 200 { clean.chars().take(199).chain(std::iter::once('…')).collect() } else { clean }
 }
 
-/// The `sprites` override of one mod: [alpha, additive].
-fn build_sprites(folder: &std::path::Path, hooks: &Hooks) -> Result<[macroquad::material::Material; 2], String> {
-    use macroquad::prelude::*;
-    if hooks.vertex.is_some() { need("sprites", crate::render3d::SPRITE_VS, Stage::Vertex, &["vertex_position"])?; }
-    if unsafe { get_internal_gl() }.quad_context.info().backend != macroquad::miniquad::Backend::OpenGl {
-        return Err("mod shaders need the OpenGL backend".into());
-    }
-    let src = read_hook(folder, &hooks.fragment, Stage::Fragment)?;
-    check(&src, &hooks.fragment, "sprites", Stage::Fragment)?;
-    let mat = |additive: bool| -> Result<Material, String> {
-        let (vs, fs) = sprite_program(&src, additive)?;
-        load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, crate::render3d::sprite_params(additive)).map_err(|e| {
-            let full = format!("{e:?}");
-            eprintln!("Mod shader {}: graphics driver: {full}", hooks.fragment);
-            let text = match e {
-                macroquad::Error::ShaderError(macroquad::miniquad::ShaderError::CompilationError { error_message, .. })
-                | macroquad::Error::ShaderError(macroquad::miniquad::ShaderError::LinkError(error_message)) => error_message,
-                other => format!("{other:?}"),
-            };
-            let line = one_line(&text);
-            format!("graphics driver: {}", if line.is_empty() { "compile failed without a message".into() } else { line })
-        })
-    };
-    Ok([mat(false)?, mat(true)?])
-}
+/// One mod's checked hook for a target.
+#[derive(Clone)]
+struct Hooked { name: String, id: String, rel: String, f: String, v: Option<String> }
 
 #[derive(Default)]
 struct Registry {
     /// The match's hooks this was built for (`Game::mod_shaders`, compared by pointer).
     key: Option<std::sync::Arc<Vec<Decl>>>,
+    /// Bumped on every rebuild: raw-pipeline users (static map, instanced models) rebuild theirs.
+    generation: u64,
+    hooks: BTreeMap<&'static str, Hooked>,
     sprites: Option<[macroquad::material::Material; 2]>,
-    /// Whose `sprites` override it is: (name, id).
-    sprites_owner: (String, String),
+    /// (RTD6_BLEND, add colour, mesh part).
+    particles: HashMap<(u8, bool, bool), macroquad::material::Material>,
+    map: Option<macroquad::material::Material>,
+    post: Option<macroquad::material::Material>,
+    /// Per cull: Nothing, Front, Back (anim::Shaders' order).
+    models: Option<[macroquad::material::Material; 3]>,
 }
 thread_local! {
     /// On only inside a match's world pass with an override built (`begin_world`).
     static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// An override drew since `take_drew`.
-    static DREW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Targets (TARGETS bits) whose override drew since `take_drew`.
+    static DREW: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     /// A new match's overrides were built since `take_loaded`.
     static LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REG: std::cell::RefCell<Registry> = std::cell::RefCell::new(Registry::default());
@@ -649,15 +735,88 @@ pub fn problems(id: &str) -> Vec<String> {
 /// lacks and the source rules (2.2), in the same wording as a match load.
 pub fn static_problems(folder: &std::path::Path, s: &Shaders) -> Vec<String> {
     s.targets.iter().filter_map(|(target, hooks)| {
-        let r = if target != "sprites" {
-            need(target, "", Stage::Fragment, &["decl"])
-        } else if hooks.vertex.is_some() {
-            need("sprites", crate::render3d::SPRITE_VS, Stage::Vertex, &["vertex_position"])
-        } else {
-            read_hook(folder, &hooks.fragment, Stage::Fragment).and_then(|src| check(&src, &hooks.fragment, target, Stage::Fragment))
-        };
+        let r = programs_of(target).into_iter().try_for_each(|p| {
+            need(target, &p.vs, Stage::Vertex, &["decl", "vertex_out"])?;
+            need(target, &p.fs, Stage::Fragment, &["decl", "fragment_color"])?;
+            if hooks.vertex.is_some() { need(target, &p.vs, Stage::Vertex, &["vertex_position"])?; }
+            Ok::<_, String>(())
+        }).and_then(|_| {
+            let f = read_hook(folder, &hooks.fragment, Stage::Fragment)?;
+            check(&f, &hooks.fragment, target, Stage::Fragment)?;
+            if let Some(rel) = &hooks.vertex { check(&read_hook(folder, rel, Stage::Vertex)?, rel, target, Stage::Vertex)?; }
+            Ok(())
+        });
         r.err().map(|e| format!("{target} shader not used: {}", one_line(&e)))
     }).collect()
+}
+
+/// An owned program description (the marked sources of every program of a target's role).
+pub struct ProgramSrc { pub vs: String, pub fs: String }
+/// Every program a target's role draws with (spec 1.1 "a target is a role").
+pub fn programs_of(target: &str) -> Vec<ProgramSrc> {
+    use crate::render3d::{SPRITE_FS, SPRITE_VS};
+    let p = |vs: &str, fs: &str| ProgramSrc { vs: vs.into(), fs: fs.into() };
+    match target {
+        "sprites" | "map" | "post" => vec![p(SPRITE_VS, SPRITE_FS)],
+        "particles" => vec![p(crate::particles::PART_VS, crate::particles::PART_FS), p(crate::particles::PART_VS, crate::particles::PART_ADD_FS)],
+        "models" => vec![p(crate::anim::TOON_VS, crate::anim::TOON_FS), p(&crate::instanced::body_vs(), crate::anim::TOON_FS)],
+        _ => Vec::new(),
+    }
+}
+
+fn bit(target: &str) -> u8 { 1 << TARGETS.iter().position(|t| *t == target).unwrap_or(7) }
+
+/// Builds one target's overrides for one mod into `r` (all programs of the role, or none).
+fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &Hooks, name: &str, id: &str) -> Result<(), String> {
+    use crate::render3d::{SPRITE_FS, SPRITE_VS};
+    let (f, v) = sources(folder, target, h)?;
+    let (rel, vv) = (h.fragment.as_str(), v.as_deref());
+    match target {
+        "sprites" => r.sprites = Some(build_sprites(folder, h)?),
+        "particles" => {
+            let mut m = HashMap::new();
+            for blend in 0..3u8 {
+                for (add, mesh) in [(false, false), (true, false), (false, true)] {
+                    if mesh && blend != 0 { continue; }
+                    let fs = if add { crate::particles::PART_ADD_FS } else { crate::particles::PART_FS };
+                    let p = Program { target, vs: crate::particles::PART_VS, fs, world: true,
+                        defines: vec![("RTD6_BLEND", blend as i32), ("RTD6_PARTICLE_ADD", add as i32), ("RTD6_PARTICLE_MESH", mesh as i32)] };
+                    m.insert((blend, add, mesh), material(&p, rel, &f, vv, crate::particles::material_params(blend, mesh))?);
+                }
+            }
+            r.particles = m;
+        }
+        "map" => {
+            let p = Program { target, vs: SPRITE_VS, fs: SPRITE_FS, defines: Vec::new(), world: true };
+            let m = material(&p, rel, &f, vv, crate::render3d::opaque_params())?;
+            // (The cached static map draws with a raw pipeline: its shader must compile too.)
+            let s = raw_shader(&p, rel, &f, vv, crate::static_map::meta())?;
+            unsafe { macroquad::prelude::get_internal_gl() }.quad_context.delete_shader(s);
+            r.map = Some(m);
+        }
+        "post" => {
+            let p = Program { target, vs: SPRITE_VS, fs: SPRITE_FS, defines: Vec::new(), world: true };
+            let params = macroquad::material::MaterialParams {
+                uniforms: vec![macroquad::miniquad::UniformDesc::new("rtd6_texel", macroquad::miniquad::UniformType::Float2)],
+                ..Default::default()
+            };
+            r.post = Some(material(&p, rel, &f, vv, params)?);
+        }
+        "models" => {
+            let p = Program { target, vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
+            let mats = [0, 1, 2].map(|c| material(&p, rel, &f, vv, crate::anim::unlit_params(c)));
+            let [a, b, c] = mats;
+            let models = [a?, b?, c?];
+            let body = crate::instanced::body_vs();
+            let p = Program { target, vs: &body, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
+            let s = raw_shader(&p, rel, &f, vv, crate::instanced::meta())?;
+            unsafe { macroquad::prelude::get_internal_gl() }.quad_context.delete_shader(s);
+            r.models = Some(models);
+        }
+        _ => return Err(format!("{target} can't be changed by mods in this game version")),
+    }
+    r.hooks.insert(target, Hooked { name: name.into(), id: id.into(), rel: rel.into(), f, v });
+    Ok(())
 }
 
 /// Builds the overrides when the match changed (spec 6.1: at match load; menu worlds never call
@@ -671,7 +830,8 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
         let mut r = r.borrow_mut();
         if r.key.as_ref().is_some_and(|k| std::sync::Arc::ptr_eq(k, decls)) { return; }
         let was_empty = r.key.as_ref().is_none_or(|k| k.is_empty());
-        *r = Registry { key: Some(decls.clone()), ..Default::default() };
+        let generation = r.generation + 1;
+        *r = Registry { key: Some(decls.clone()), generation, ..Default::default() };
         if decls.is_empty() && was_empty { return; }
         LOADED.set(true);
         let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -683,17 +843,16 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
         }
         let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
         for d in decls.iter() {
-            let folder = crate::modding::directory(root).join(&d.owner);
             if !guard::mod_on(&settings, &d.owner) { continue; }
+            let folder = crate::modding::directory(root).join(&d.owner);
             for (target, hooks) in &d.targets {
-                let result = if let Some(first) = owner.get(target.as_str()) {
+                let Some(&t) = TARGETS.iter().find(|t| **t == target.as_str()) else { continue };
+                let result = if let Some(first) = owner.get(t) {
                     Err(format!("{first} already changes it (one mod per target, in load order)"))
-                } else if target == "sprites" {
-                    build_sprites(&folder, hooks).map(|m| { r.sprites = Some(m); r.sprites_owner = (d.name.clone(), d.owner.clone()); })
                 } else {
-                    need(target, "", Stage::Fragment, &["decl"])
+                    build(&mut r, t, &folder, hooks, &d.name, &d.owner)
                 };
-                owner.entry(target).or_insert(&d.name);
+                owner.entry(t).or_insert(&d.name);
                 if let Err(e) = result {
                     let msg = format!("{target} shader not used: {}", one_line(&e));
                     eprintln!("{}: {msg}", d.name);
@@ -711,27 +870,90 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
 }
 
 /// Start of a match's world pass: builds overrides on a new match, then turns them on (not after
-/// the stall dialog turned them off for this run).
-pub fn begin_world(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
+/// the stall dialog turned them off for this run). Returns whether a `post` override is on (the
+/// world pass then renders offscreen for it).
+pub fn begin_world(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) -> bool {
     sync(decls, root);
-    ON.set(!crate::shader_guard::session_off() && REG.with(|r| r.borrow().sprites.is_some()));
+    let on = !crate::shader_guard::session_off() && REG.with(|r| !r.borrow().hooks.is_empty());
+    ON.set(on);
+    on && REG.with(|r| r.borrow().post.is_some())
 }
 /// End of the world pass: everything after (overlay, HUD, menus) draws stock.
 pub fn end_world() { ON.set(false); }
 /// Once a frame: the overrides that drew since the last call, as (name, id, target).
 pub fn take_drew() -> Vec<(String, String, String)> {
-    if !DREW.replace(false) { return Vec::new(); }
-    REG.with(|r| { let r = r.borrow(); vec![(r.sprites_owner.0.clone(), r.sprites_owner.1.clone(), "sprites".into())] })
+    let bits = DREW.replace(0);
+    if bits == 0 { return Vec::new(); }
+    REG.with(|r| r.borrow().hooks.iter().filter(|(t, _)| bits & bit(t) != 0).map(|(t, h)| (h.name.clone(), h.id.clone(), t.to_string())).collect())
 }
 /// Whether a new match's overrides were built since the last call (the stall detector's warm-up).
 pub fn take_loaded() -> bool { LOADED.replace(false) }
+
+fn drew(target: &str) { DREW.set(DREW.get() | bit(target)); }
 
 /// The `sprites` override to draw with, while one is on.
 #[inline]
 pub fn sprite_override(additive: bool) -> Option<macroquad::material::Material> {
     if !ON.get() { return None; }
-    DREW.set(true);
-    REG.with(|r| r.borrow().sprites.as_ref().map(|m| m[additive as usize].clone()))
+    let m = REG.with(|r| r.borrow().sprites.as_ref().map(|m| m[additive as usize].clone()));
+    if m.is_some() { drew("sprites"); }
+    m
+}
+/// The `particles` override: `blend` 0 alpha / 1 add / 2 premultiplied.
+#[inline]
+pub fn particle_override(blend: u8, add: bool, mesh: bool) -> Option<macroquad::material::Material> {
+    if !ON.get() { return None; }
+    let m = REG.with(|r| r.borrow().particles.get(&(blend, add, mesh)).cloned());
+    if m.is_some() { drew("particles"); }
+    m
+}
+/// The `map` override for opaque map parts (streamed path).
+#[inline]
+pub fn map_override() -> Option<macroquad::material::Material> {
+    if !ON.get() { return None; }
+    let m = REG.with(|r| r.borrow().map.clone());
+    if m.is_some() { drew("map"); }
+    m
+}
+/// The `models` override for a cull (0 none, 1 front, 2 back).
+#[inline]
+pub fn model_override(cull: usize) -> Option<macroquad::material::Material> {
+    if !ON.get() { return None; }
+    let m = REG.with(|r| r.borrow().models.as_ref().map(|m| m[cull].clone()));
+    if m.is_some() { drew("models"); }
+    m
+}
+/// For raw pipelines (static map: "map"; instanced models: "models"): the registry generation and
+/// the hooked sources of `vs` / `fs` while the target's override is on.
+pub fn raw_override(target: &'static str, vs: &str, fs: &str) -> Option<(u64, Result<(String, String), String>)> {
+    if !ON.get() { return None; }
+    REG.with(|r| {
+        let r = r.borrow();
+        let h = r.hooks.get(target)?;
+        let world = target != "models";
+        let p = Program { target, vs, fs, defines: Vec::new(), world };
+        Some((r.generation, hooked(&p, &h.f, h.v.as_deref())))
+    })
+}
+/// The registry generation while `target` is on (raw users rebuild when it changes).
+pub fn raw_generation(target: &'static str) -> Option<u64> {
+    if !ON.get() { return None; }
+    REG.with(|r| { let r = r.borrow(); r.hooks.contains_key(target).then_some(r.generation) })
+}
+pub fn mark_drew(target: &'static str) { drew(target); }
+
+/// `post`: draws the offscreen world view `tex` to the screen through the mod's hook (after the
+/// world pass, before the overlay and the HUD). False if there is none (the caller blits stock).
+pub fn draw_post(tex: &macroquad::texture::Texture2D, w: f32, h: f32) -> bool {
+    use macroquad::prelude::*;
+    if crate::shader_guard::session_off() { return false; }
+    let Some(m) = REG.with(|r| r.borrow().post.clone()) else { return false };
+    m.set_uniform("rtd6_texel", vec2(1.0 / tex.width().max(1.0), 1.0 / tex.height().max(1.0)));
+    gl_use_material(&m);
+    draw_texture_ex(tex, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
+    gl_use_default_material();
+    drew("post");
+    true
 }
 
 #[cfg(test)]
@@ -753,8 +975,80 @@ mod marker_tests {
 
     #[test]
     fn sprite_program_has_its_markers() {
-        assert_eq!(markers(SPRITE_VS, Stage::Vertex).unwrap(), [Marker::Decl, Marker::VertexOut]);
+        assert_eq!(markers(SPRITE_VS, Stage::Vertex).unwrap(), [Marker::Decl, Marker::VertexPosition("position".into()), Marker::VertexOut]);
         assert_eq!(markers(SPRITE_FS, Stage::Fragment).unwrap(), [Marker::Decl, Marker::FragmentColor("gl_FragColor".into())]);
+    }
+
+    /// The other programs exactly as they were before markers (at ad97ff64).
+    const OLD_PART_VS: &str = "#version 100\nattribute vec3 position;\nattribute vec2 texcoord;\nattribute vec4 color0;\nvarying lowp vec2 uv;\nvarying lowp vec4 color;\nuniform mat4 Model;\nuniform mat4 Projection;\nvoid main() {\n    gl_Position = Projection * Model * vec4(position, 1);\n    color = color0 / 255.0;\n    uv = texcoord;\n}";
+    const OLD_PART_FS: &str = "#version 100\nprecision mediump float;\nvarying lowp vec4 color;\nvarying lowp vec2 uv;\nuniform sampler2D Texture;\nvoid main() {\n    gl_FragColor = texture2D(Texture, uv) * color;\n}";
+    const OLD_PART_ADD_FS: &str = "#version 100\nprecision mediump float;\nvarying lowp vec4 color;\nvarying lowp vec2 uv;\nuniform sampler2D Texture;\nuniform lowp vec4 Tint;\nvoid main() {\n    lowp vec4 t = texture2D(Texture, uv) * Tint;\n    gl_FragColor = vec4(min(t.rgb + color.rgb, vec3(1.0)), t.a * color.a);\n}";
+    const OLD_TOON_VS: &str = "#version 100\nattribute vec3 position;\nattribute vec2 texcoord;\nattribute vec4 color0;\nattribute vec4 normal;\nvarying lowp vec2 uv;\nvarying lowp vec4 color;\nvarying mediump vec3 n;\nuniform mat4 Model;\nuniform mat4 Projection;\nvoid main() {\n    gl_Position = Projection * Model * vec4(position, 1);\n    color = color0 / 255.0;\n    uv = texcoord;\n    n = normal.xyz;\n}";
+    const OLD_TOON_FS: &str = "#version 100\nprecision mediump float;\nvarying lowp vec2 uv;\nvarying lowp vec4 color;\nvarying mediump vec3 n;\nuniform sampler2D Texture;\nvoid main() {\n    gl_FragColor = vec4(texture2D(Texture, uv).rgb * color.rgb, 1.0);\n}";
+    const OLD_BODY_VS: &str = "\nattribute vec3 position;\nattribute vec2 texcoord;\nattribute vec4 color0;\nattribute vec4 normal;\nvarying lowp vec2 uv;\nvarying lowp vec4 color;\nvarying mediump vec3 n;\nuniform mat4 Model;\nuniform mat4 Projection;\nvoid main() {\n    gl_Position = Projection * Model * vec4(place(position), 1);\n    color = color0 / 255.0;\n    uv = texcoord;\n    n = normal.xyz;\n}";
+    const OLD_PLACE: &str = "\nattribute vec4 inst;\nvec3 turn(vec3 g) {\n    float s = sin(inst.w);\n    float c = cos(inst.w);\n    return vec3(g.x * c - g.z * s, g.y, g.x * s + g.z * c);\n}\nvec3 place(vec3 g) { return turn(g) + vec3(inst.x, inst.y, -inst.z); }\n";
+
+    #[test]
+    fn every_swappable_program_is_byte_identical_without_hooks() {
+        use crate::particles::{PART_ADD_FS, PART_FS, PART_VS};
+        assert_eq!(stock(PART_VS, Stage::Vertex), OLD_PART_VS);
+        assert_eq!(stock(PART_FS, Stage::Fragment), OLD_PART_FS);
+        assert_eq!(stock(PART_ADD_FS, Stage::Fragment), OLD_PART_ADD_FS);
+        assert_eq!((crate::particles::stock_vs(), crate::particles::stock_fs(), crate::particles::stock_add_fs()), (OLD_PART_VS, OLD_PART_FS, OLD_PART_ADD_FS));
+        assert_eq!(crate::anim::toon_vs(), OLD_TOON_VS);
+        assert_eq!(crate::anim::toon_fs(), OLD_TOON_FS);
+        assert_eq!(stock(&crate::instanced::body_vs(), Stage::Vertex), format!("#version 100\n{OLD_PLACE}{OLD_BODY_VS}"));
+    }
+
+    /// Every program of every target's role has the markers its hooks need (spec 1.3: a build
+    /// without them fails here, not at a player's runtime).
+    #[test]
+    fn every_target_has_its_markers() {
+        for t in TARGETS {
+            let progs = programs_of(t);
+            assert!(!progs.is_empty(), "{t}");
+            for p in progs {
+                need(t, &p.vs, Stage::Vertex, &["decl", "vertex_out"]).unwrap();
+                need(t, &p.fs, Stage::Fragment, &["decl", "fragment_color"]).unwrap();
+                if VERTEX_TARGETS.contains(t) { need(t, &p.vs, Stage::Vertex, &["vertex_position"]).unwrap(); }
+            }
+        }
+    }
+
+    #[test]
+    fn hooks_splice_into_every_target() {
+        let f = "vec4 rtd6_fragment(vec4 stock) { return stock; }";
+        let v = "vec3 rtd6_vertex(vec3 p) { return p + vec3(0.0, 1.0, 0.0); }";
+        for t in TARGETS {
+            for p in programs_of(t) {
+                let world = *t != "models";
+                let prog = Program { target: t, vs: &p.vs, fs: &p.fs, defines: vec![("RTD6_BLEND", 1)], world };
+                let (vs, fs) = hooked(&prog, f, VERTEX_TARGETS.contains(t).then_some(v)).unwrap();
+                assert!(fs.contains("gl_FragColor = rtd6_fragment(gl_FragColor);") && fs.contains("#define RTD6_BLEND 1"), "{t}");
+                assert!(vs.contains("rtd6_uv = texcoord;"), "{t}");
+                assert_eq!(vs.contains("rtd6_world ="), world, "{t}");
+                if VERTEX_TARGETS.contains(t) {
+                    assert!(vs.contains("vec3 rtd6_p = rtd6_vertex(position);\n#define position rtd6_p\n") && vs.contains("vec3 rtd6_vertex(vec3 p)"), "{t}");
+                }
+                // Stock lines stay, in order.
+                let (sv, sf) = (stock(&p.vs, Stage::Vertex), stock(&p.fs, Stage::Fragment));
+                for (stock, spliced) in [(&sv, &vs), (&sf, &fs)] {
+                    let mut rest = spliced.lines();
+                    for line in stock.lines() { assert!(rest.any(|l| l == line), "{t}: {line:?}"); }
+                }
+            }
+        }
+        // A target whose program lacks a marker is refused, never guessed.
+        let bare = Program { target: "map", vs: crate::render3d::sprite_vs(), fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true };
+        assert!(hooked(&bare, f, None).unwrap_err().contains("its shader has no `decl` marker"));
+        let p = Program { target: "models", vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
+        assert!(hooked(&p, f, Some(v)).unwrap_err().contains("no `vertex_position` marker"));
+        // Each target's names.
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "particles", Stage::Fragment).is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "map", Stage::Fragment).unwrap_err().contains("not available to map"));
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return texture2D(Texture, rtd6_uv + rtd6_texel); }", "a.glsl", "post", Stage::Fragment).is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_normal.y; }", "a.glsl", "models", Stage::Fragment).is_ok());
+        assert!(check(v, "v.glsl", "sprites", Stage::Vertex).is_ok());
     }
 
     #[test]
@@ -846,7 +1140,7 @@ mod check_tests {
     fn needs_the_hook_function() {
         let e = check("vec4 f(vec4 s) { return s; }", "shaders/t.glsl", "sprites", Stage::Fragment).unwrap_err();
         assert!(e.contains("no `vec4 rtd6_fragment(vec4 stock)` function"), "{e}");
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_uv.x; }", "s/t.glsl", "map", Stage::Fragment).unwrap_err().contains("not available to map hooks"));
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_uv.x; }", "s/t.glsl", "post", Stage::Fragment).is_ok());
     }
 }
 
@@ -871,7 +1165,6 @@ mod manifest_tests {
         };
         refused(1, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl"}}}"#, "api_version 2");
         refused(2, r#"{"targets":{"hud":{"fragment":"shaders/glow.glsl"}}}"#, "Unknown shader target");
-        refused(2, r#"{"targets":{"models":{"fragment":"shaders/glow.glsl"}}}"#, "Unknown shader target");
         refused(2, r#"{"targets":{"map":{"fragment":"shaders/glow.glsl","vertex":"shaders/v.glsl"}}}"#, "no vertex hook");
         refused(2, r#"{"targets":{"sprites":{"fragment":"glow.glsl"}}}"#, "<folder>/<file>.glsl");
         refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.png"}}}"#, "<folder>/<file>.glsl");
@@ -930,11 +1223,27 @@ mod manifest_tests {
         }
     }
 
+    /// tools/mod_examples/world-look: every world target, a vertex hook; all pass and splice.
+    #[test]
+    fn world_look_example_passes_every_check() {
+        let folder = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/world-look"));
+        let s: Shaders = serde_json::from_str(r#"{"targets":{"map":{"fragment":"shaders/dusk.glsl"},"models":{"fragment":"shaders/dusk.glsl"},
+            "particles":{"fragment":"shaders/embers.glsl","vertex":"shaders/sway.glsl"},"post":{"fragment":"shaders/vignette.glsl"}}}"#).unwrap();
+        validate(Some(&s), 2).unwrap();
+        check_files(folder, "world-look", Some(&s)).unwrap();
+        assert_eq!(static_problems(folder, &s), Vec::<String>::new());
+        let f = read_hook(folder, "shaders/embers.glsl", Stage::Fragment).unwrap();
+        let v = read_hook(folder, "shaders/sway.glsl", Stage::Vertex).unwrap();
+        let p = Program { target: "particles", vs: crate::particles::PART_VS, fs: crate::particles::PART_FS, defines: vec![("RTD6_BLEND", 1)], world: true };
+        let (vs, fs) = hooked(&p, &f, Some(&v)).unwrap();
+        assert!(fs.contains("#define RTD6_BLEND 1") && vs.contains("vec3 rtd6_vertex(vec3 p)"));
+    }
+
     #[test]
     fn the_mods_screen_tells_static_problems_before_a_match() {
         let folder = std::path::Path::new(EXAMPLE);
-        let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/tint.glsl"},"map":{"fragment":"shaders/tint.glsl"}}}"#).unwrap();
-        assert_eq!(static_problems(folder, &s), ["map shader not used: map can't be changed by mods in this game version (its shader has no `decl` marker)"]);
+        let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/tint.glsl"},"map":{"fragment":"shaders/tint.glsl"},"post":{"fragment":"shaders/tint.glsl"}}}"#).unwrap();
+        assert_eq!(static_problems(folder, &s), ["post shader not used: shaders/tint.glsl:6: `rtd6_world` is not available to post hooks in this game version"]);
         let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/none.glsl"}}}"#).unwrap();
         assert_eq!(static_problems(folder, &s), ["sprites shader not used: Shader assets/shaders/none.glsl is missing"]);
     }
@@ -943,7 +1252,7 @@ mod manifest_tests {
     fn other_targets_are_refused_with_the_marker_message() {
         let e = need("particles", "", Stage::Fragment, &["decl"]).unwrap_err();
         assert_eq!(e, "particles can't be changed by mods in this game version (its shader has no `decl` marker)");
-        let e = need("sprites", crate::render3d::SPRITE_VS, Stage::Vertex, &["vertex_position"]).unwrap_err();
+        let e = need("models", crate::anim::TOON_VS, Stage::Vertex, &["vertex_position"]).unwrap_err();
         assert!(e.contains("no `vertex_position` marker"), "{e}");
         assert_eq!(one_line("\n  ERROR: 0:3: 'x' : undeclared\nERROR: 2\n"), "ERROR: 0:3: 'x' : undeclared");
     }

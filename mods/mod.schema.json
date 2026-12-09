@@ -17,7 +17,7 @@
       "required": ["fragment"],
       "properties": {
         "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."},
-        "vertex": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec3 rtd6_vertex(vec3 p); at most 8 KiB. Not drawn in this build."}
+        "vertex": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec3 rtd6_vertex(vec3 p); at most 8 KiB."}
       }
     }
   },
@@ -648,7 +648,7 @@
     },
     "shaders": {
       "type": "object",
-      "description": "Mod API 2 (api_version 2 only): GLSL hook functions for the game world's shaders (presentation only). This build draws sprites fragment hooks; the other targets draw stock with a message. See mods/README.md, Shaders.",
+      "description": "Mod API 2 (api_version 2 only): GLSL hook functions for the game world's shaders (presentation only): sprites, particles, map, models, post. See mods/README.md, Shaders.",
       "additionalProperties": false,
       "required": ["targets"],
       "properties": {
@@ -661,7 +661,8 @@
             "sprites": {"$ref": "#/$defs/shaderHooks"},
             "particles": {"$ref": "#/$defs/shaderHooks"},
             "map": {"$ref": "#/$defs/shaderFragmentHook"},
-            "post": {"$ref": "#/$defs/shaderFragmentHook"}
+            "post": {"$ref": "#/$defs/shaderFragmentHook"},
+            "models": {"$ref": "#/$defs/shaderFragmentHook"}
           }
         }
       }

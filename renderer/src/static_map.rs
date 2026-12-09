@@ -17,6 +17,31 @@ pub fn enabled()->bool{
 pub fn live_buffers()->usize{LIVE_BUFFERS.with(Cell::get)}
 
 struct Program{pipeline:mq::Pipeline,shader:mq::ShaderId}
+/// The plain program's shader layout (also what a `map` mod override is checked against).
+pub(crate) fn meta()->mq::ShaderMeta{
+    mq::ShaderMeta{images:vec!["Texture".into()],uniforms:mq::UniformBlockLayout{uniforms:vec![
+        mq::UniformDesc::new("Model",mq::UniformType::Mat4),mq::UniformDesc::new("Projection",mq::UniformType::Mat4)]}}
+}
+thread_local!{
+    /// A mod's `map` override of the plain program (`mod_shaders`), for the registry generation it
+    /// was built for.
+    static MOD_PLAIN:RefCell<Option<(u64,Option<Rc<Program>>)>>=const{RefCell::new(None)};
+}
+/// The plain program with a mod's `map` hook, while one is on in a match's world pass.
+fn mod_plain()->Option<Rc<Program>>{
+    let generation=crate::mod_shaders::raw_generation("map")?;
+    MOD_PLAIN.with(|c|{
+        let mut c=c.borrow_mut();
+        if c.as_ref().is_none_or(|(g,_)|*g!=generation){
+            let p=crate::mod_shaders::raw_override("map",crate::render3d::SPRITE_VS,crate::render3d::SPRITE_FS)
+                .and_then(|(_,r)|r.ok()).and_then(|(vs,fs)|Program::new(&vs,&fs,vec![]));
+            *c=Some((generation,p.map(Rc::new)));
+        }
+        let p=c.as_ref().and_then(|(_,p)|p.clone());
+        if p.is_some(){crate::mod_shaders::mark_drew("map");}
+        p
+    })
+}
 impl Program{
     fn new(vertex:&str,fragment:&str,extra:Vec<mq::UniformDesc>)->Option<Self>{
         let mut uniforms=vec![mq::UniformDesc::new("Model",mq::UniformType::Mat4),mq::UniformDesc::new("Projection",mq::UniformType::Mat4)];
@@ -128,6 +153,7 @@ impl Geometry{
         let projection=unsafe{get_internal_gl()}.quad_gl.get_projection_matrix();
         let base=||BaseUniforms{model:Mat4::IDENTITY.to_cols_array(),projection:projection.to_cols_array()};
         let mut raw=false;let mut stats=DrawStats::default();
+        let modded=mod_plain();let plain=modded.as_deref().unwrap_or(&self.programs.plain);
         for entry in &self.entries{
             let draw=match entry{Entry::Cached(run) if run.sources.iter().all(|&i|!hidden[i])=>Some(run),_=>None};
             if let Some(run)=draw{
@@ -143,7 +169,7 @@ impl Geometry{
                     ctx.apply_pipeline(&self.programs.gradient.pipeline);ctx.apply_bindings(&run.bindings);
                     ctx.apply_uniforms(mq::UniformsSource::table(&GradientUniforms{base:base(),bot:g.bot.to_array(),mid:g.mid.to_array(),top:g.top.to_array(),middle:g.middle}));
                 }else{
-                    ctx.apply_pipeline(&self.programs.plain.pipeline);ctx.apply_bindings(&run.bindings);ctx.apply_uniforms(mq::UniformsSource::table(&base()));
+                    ctx.apply_pipeline(&plain.pipeline);ctx.apply_bindings(&run.bindings);ctx.apply_uniforms(mq::UniformsSource::table(&base()));
                 }
                 ctx.draw(0,run.indices,1);stats.cached_draws+=1;
             }else{

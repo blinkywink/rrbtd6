@@ -58,6 +58,7 @@ uniform mat4 Model;
 uniform mat4 Projection;
 // @rtd6-hook decl
 void main() {
+    // @rtd6-hook vertex_position position
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;
@@ -408,14 +409,21 @@ thread_local! {
     static GRAD_MAT: std::cell::OnceCell<Option<Material>> = const { std::cell::OnceCell::new() };
     /// Opaque map / prop meshes: depth-tested and depth-written, so the hollow logs, bridges
     /// and tunnels hide the bloon sprites under them (sprites are depth-tested, not written).
-    static OPAQUE_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
-        MaterialParams {
-            pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
-            ..Default::default()
-        },
-    )
+    static OPAQUE_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, opaque_params())
     .expect("opaque shader");
+}
+
+/// The opaque map material's pipeline (shared with the `map` target's overrides, `mod_shaders`).
+pub(crate) fn opaque_params() -> MaterialParams {
+    MaterialParams {
+        pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
+        ..Default::default()
+    }
+}
+/// `f` with the opaque map material: a mod's `map` override in a match's world pass, else stock.
+fn with_opaque_mat<R>(f: impl FnOnce(&Material) -> R) -> R {
+    if let Some(m) = crate::mod_shaders::map_override() { return f(&m); }
+    OPAQUE_MAT.with(f)
 }
 
 fn draw_grad(mesh: &Mesh, g: &Grad) {
@@ -681,7 +689,7 @@ impl Model {
             match (&self.grads[i],&self.fx[i]){
                 (_,Some(fx))=>fx.draw(&self.parts[i],vp,time),
                 (Some(g),None)=>draw_grad(&self.parts[i],g),
-                (None,None)=>OPAQUE_MAT.with(|mat|{gl_use_material(mat);draw_mesh(&self.parts[i]);gl_use_default_material();}),
+                (None,None)=>with_opaque_mat(|mat|{gl_use_material(mat);draw_mesh(&self.parts[i]);gl_use_default_material();}),
             }
         });
         self.draw_blended();
@@ -695,7 +703,7 @@ impl Model {
             let (a, b) = v.split_once("..")?;
             Some((a.parse().ok()?, b.parse().ok()?))
         });
-        OPAQUE_MAT.with(|mat| {
+        with_opaque_mat(|mat| {
             let mut opaque=false;
             for (i, ((m, g), fx)) in self.parts.iter().zip(&self.grads).zip(&self.fx).enumerate() {
                 if self.hidden[i] || self.blend.get(i).is_some_and(|&b| b > 0) { continue; }

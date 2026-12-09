@@ -709,16 +709,21 @@ vec4 rtd6_fragment(vec4 stock) {
 }
 ```
 
-- **What works in this version:** the `sprites` target's fragment hook. That is every bloon,
-  projectile and effect sprite, the beams, and the map's transparent parts. `particles`, `map` and
-  `post` are accepted in the manifest, but they draw the game's own shader and the Mods screen says
-  so. Vertex hooks are the same. Models (towers, heroes, MOAB-class bloons), outlines, text, the
-  HUD and every menu are never changed by a mod.
-- **Inputs (`sprites`):** `stock` (what the game would draw), `rtd6_uv` (the sprite's texture
-  coordinate), `rtd6_color` (its tint and fade, already in `stock`), `Texture` (its texture: for
-  extra `texture2D` lookups), `rtd6_world` (the pixel's map position: x, height, z; the map is
-  about 300 x 235 around 0, 0). `RTD6_ADDITIVE` is 1 for additive sprites (glows), else 0;
-  `RTD6_API` is 1. `discard` is allowed.
+- **Targets** (a target is a role: every draw path of it gets the hook):
+
+  | Target | Draws | Inputs besides `stock`, `Texture` | Vertex hook |
+  |---|---|---|---|
+  | `sprites` | bloons, projectiles, effect sprites, beams, the map's transparent parts | `rtd6_uv`, `rtd6_color`, `rtd6_world`; `RTD6_ADDITIVE` 0/1 | yes |
+  | `particles` | particle effects and their mesh parts | `rtd6_uv`, `rtd6_color`, `rtd6_tint`, `rtd6_world`; `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied, `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` | yes |
+  | `map` | the map's solid parts (streamed and cached) | `rtd6_uv`, `rtd6_color`, `rtd6_world` | no |
+  | `models` | towers, heroes, MOAB-class bloons (both draw paths) | `rtd6_uv`, `rtd6_color`, `rtd6_normal` | no |
+  | `post` | the finished world view, before the HUD (drawn offscreen while on, without MSAA) | `rtd6_uv`, `rtd6_texel` (1 / its size) | no |
+
+  `stock` is what the game would draw; `rtd6_color` is the vertex tint (already in `stock`);
+  `rtd6_world` the pixel's map position (x, height, z; the map is about 300 x 235 around 0, 0).
+  The vertex hook is `vec3 rtd6_vertex(vec3 p)` (GL space, before the camera). `RTD6_API` is 1;
+  `discard` is allowed. Outlines, the game's effect-material shaders, text, the HUD and every menu
+  are never changed by a mod.
 - **GLSL ES 1.00** function bodies (the game adds `#version` and precision). The game checks every
   file when a match loads and refuses: `#version`, `#extension`, `#include`, `#pragma`, `#line`;
   `uniform` / `attribute` / `varying` declarations; `while` and `do` loops; `texture2DLod`,
@@ -754,8 +759,9 @@ vec4 rtd6_fragment(vec4 stock) {
 - **Presentation only:** shaders never change the game, its checksum, saves or replays. Other
   co-op players may see something different (their GPU, or their mods' shaders failing).
 - Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
-  `tools/mod_examples/sprite-tint/`. Not built yet: data textures, uniforms and per-entity slots,
-  the shader clock, the other targets and vertex hooks (`docs/dev/research/mod-shaders.md`).
+  `tools/mod_examples/sprite-tint/` (sprites) and `tools/mod_examples/world-look/` (map, models,
+  particles with a vertex hook, post). Not built yet: data textures, uniforms and per-entity slots,
+  the shader clock (`docs/dev/research/mod-shaders.md`).
 
 ## Entity queries and interception
 

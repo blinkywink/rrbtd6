@@ -20,7 +20,9 @@ use macroquad::prelude::*;
 use macroquad::miniquad::{Comparison, CullFace, PipelineParams};
 use std::path::Path;
 
-const TOON_VS: &str = r#"#version 100
+/// The model programs with their mod-shader markers (`mod_shaders`, the `models` target, fragment
+/// hooks only); drawn stock as `toon_vs()` / `toon_fs()`, the text without the marker lines.
+pub(crate) const TOON_VS: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -30,11 +32,13 @@ varying lowp vec4 color;
 varying mediump vec3 n;
 uniform mat4 Model;
 uniform mat4 Projection;
+// @rtd6-hook decl
 void main() {
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;
     n = normal.xyz;
+    // @rtd6-hook vertex_out
 }"#;
 
 pub(crate) const TOON_FS: &str = r#"#version 100
@@ -43,9 +47,29 @@ varying lowp vec2 uv;
 varying lowp vec4 color;
 varying mediump vec3 n;
 uniform sampler2D Texture;
+// @rtd6-hook decl
 void main() {
     gl_FragColor = vec4(texture2D(Texture, uv).rgb * color.rgb, 1.0);
+    // @rtd6-hook fragment_color gl_FragColor
 }"#;
+pub(crate) fn toon_vs() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| crate::mod_shaders::stock(TOON_VS, crate::mod_shaders::Stage::Vertex))
+}
+pub(crate) fn toon_fs() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| crate::mod_shaders::stock(TOON_FS, crate::mod_shaders::Stage::Fragment))
+}
+
+/// The body material's pipeline for cull `c` (0 none, 1 front, 2 back; `Shaders`' order), shared
+/// with the `models` target's overrides.
+pub(crate) fn unlit_params(c: usize) -> MaterialParams {
+    let cull_face = [CullFace::Nothing, CullFace::Front, CullFace::Back][c.min(2)];
+    MaterialParams {
+        pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, cull_face, ..Default::default() },
+        ..Default::default()
+    }
+}
 
 const OUTLINE_VS: &str = r#"#version 100
 attribute vec3 position;
@@ -82,16 +106,8 @@ pub struct Shaders {
 impl Shaders {
     pub fn new() -> Self {
         let unlit = |cull_face| load_material(
-            ShaderSource::Glsl { vertex: TOON_VS, fragment: TOON_FS },
-            MaterialParams {
-                pipeline_params: PipelineParams {
-                    depth_test: Comparison::LessOrEqual,
-                    depth_write: true,
-                    cull_face,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
+            ShaderSource::Glsl { vertex: toon_vs(), fragment: toon_fs() },
+            unlit_params(match cull_face { CullFace::Front => 1, CullFace::Back => 2, _ => 0 }),
         )
         .expect("unlit shader");
         // Drawn before the model without writing depth: the model then covers it, which leaves
@@ -1261,11 +1277,13 @@ pub fn draw_meshes(sh: &Shaders, outlines: &[&[PosedMesh]], meshes: &[&[PosedMes
             crate::render3d::draw_geometry(&m.vertices,&m.indices,m.texture.as_ref());
         }
     }
-    for cull in CULLS {
+    for (c, cull) in CULLS.into_iter().enumerate() {
         let mut using = false;
         for m in meshes.iter().flat_map(|x| x.iter()).filter(|m| m.cull == cull) {
             if !using {
-                gl_use_material(sh.for_cull(cull).0);
+                // (A mod's `models` override in a match's world pass: mod_shaders.)
+                let ov = crate::mod_shaders::model_override(c);
+                gl_use_material(ov.as_ref().unwrap_or(sh.for_cull(cull).0));
                 using = true;
             }
             crate::render3d::draw_geometry(&m.vertices,&m.indices,m.texture.as_ref());

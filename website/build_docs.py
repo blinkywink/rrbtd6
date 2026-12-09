@@ -1471,15 +1471,18 @@ mod.shader_hook("sprites", "shaders/tint.glsl",
 <p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
 
 <h2 id="targets">Targets</h2>
-{table(["Target", "Draws", "In this version"], [
-    ["<code>sprites</code>", "Bloons, projectiles and effect sprites, beams, the map's transparent parts", "Fragment hook"],
-    ["<code>particles</code>", "Particle effects", "Draws the game's own shader, with a message"],
-    ["<code>map</code>", "The map's solid parts", "Draws the game's own shader, with a message"],
-    ["<code>post</code>", "The finished world view, before the HUD", "Draws the game's own shader, with a message"],
+{table(["Target", "Draws", "Inputs besides <code>stock</code> and <code>Texture</code>", "Vertex hook"], [
+    ["<code>sprites</code>", "Bloons, projectiles and effect sprites, beams, the map's transparent parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code>; <code>RTD6_ADDITIVE</code>", "Yes"],
+    ["<code>particles</code>", "Particle effects and their mesh parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_tint</code>, <code>rtd6_world</code>; <code>RTD6_BLEND</code> (0 alpha, 1 add, 2 premultiplied), <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code>", "Yes"],
+    ["<code>map</code>", "The map's solid parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code>", "No"],
+    ["<code>models</code>", "Towers, heroes and MOAB-class bloons", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_normal</code>", "No"],
+    ["<code>post</code>", "The finished world view, before the HUD (drawn offscreen while on, without MSAA)", "<code>rtd6_uv</code>, <code>rtd6_texel</code> (1 / its size)", "No"],
 ])}
-{note("Towers, heroes and MOAB-class models, outlines, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.", "warn")}
+<p>A target is a role: every draw path of it (streamed and cached map, CPU-posed and instanced models) gets the hook, so one
+object never looks different by path. The vertex hook is <code>vec3 rtd6_vertex(vec3 p)</code>, the position before the camera.</p>
+{note("Outlines, the game's own effect-material shaders, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.", "warn")}
 
-<h2 id="inputs">What a sprites hook can use</h2>
+<h2 id="inputs">What a sprites hook can use (the other targets: the table above)</h2>
 {table(["Name", "What it is"], [
     ["<code>stock</code>", "The colour the game would draw (the parameter of <code>rtd6_fragment</code>)"],
     ["<code>rtd6_uv</code>", "The sprite's texture coordinate (vec2)"],
@@ -1530,7 +1533,9 @@ switch turned off until the player turns it back on, so the others draw again wi
 <h2 id="example">Example</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
 look warmer and darker towards the map's edges.</p>
-{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, and vertex hooks.", "note")}
+<p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
+warmer effects that sway (a particles vertex hook), and a vignette on the world view.</p>
+{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon) and a shader clock.", "note")}
 """)
 
 page("coop", "Playing", "Co-op",

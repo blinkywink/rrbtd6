@@ -79,10 +79,12 @@ vec4 rtd6_fragment(vec4 stock) {
 <p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
 
 <h2 id="targets">Targets</h2>
-<div class="table"><table><thead><tr><th>Target</th><th>Draws</th><th>In this version</th></tr></thead><tbody><tr><td><code>sprites</code></td><td>Bloons, projectiles and effect sprites, beams, the map's transparent parts</td><td>Fragment hook</td></tr><tr><td><code>particles</code></td><td>Particle effects</td><td>Draws the game's own shader, with a message</td></tr><tr><td><code>map</code></td><td>The map's solid parts</td><td>Draws the game's own shader, with a message</td></tr><tr><td><code>post</code></td><td>The finished world view, before the HUD</td><td>Draws the game's own shader, with a message</td></tr></tbody></table></div>
-<div class="callout warn"><strong>Limit</strong><p>Towers, heroes and MOAB-class models, outlines, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.</p></div>
+<div class="table"><table><thead><tr><th>Target</th><th>Draws</th><th>Inputs besides <code>stock</code> and <code>Texture</code></th><th>Vertex hook</th></tr></thead><tbody><tr><td><code>sprites</code></td><td>Bloons, projectiles and effect sprites, beams, the map's transparent parts</td><td><code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code>; <code>RTD6_ADDITIVE</code></td><td>Yes</td></tr><tr><td><code>particles</code></td><td>Particle effects and their mesh parts</td><td><code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_tint</code>, <code>rtd6_world</code>; <code>RTD6_BLEND</code> (0 alpha, 1 add, 2 premultiplied), <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code></td><td>Yes</td></tr><tr><td><code>map</code></td><td>The map's solid parts</td><td><code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code></td><td>No</td></tr><tr><td><code>models</code></td><td>Towers, heroes and MOAB-class bloons</td><td><code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_normal</code></td><td>No</td></tr><tr><td><code>post</code></td><td>The finished world view, before the HUD (drawn offscreen while on, without MSAA)</td><td><code>rtd6_uv</code>, <code>rtd6_texel</code> (1 / its size)</td><td>No</td></tr></tbody></table></div>
+<p>A target is a role: every draw path of it (streamed and cached map, CPU-posed and instanced models) gets the hook, so one
+object never looks different by path. The vertex hook is <code>vec3 rtd6_vertex(vec3 p)</code>, the position before the camera.</p>
+<div class="callout warn"><strong>Limit</strong><p>Outlines, the game's own effect-material shaders, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.</p></div>
 
-<h2 id="inputs">What a sprites hook can use</h2>
+<h2 id="inputs">What a sprites hook can use (the other targets: the table above)</h2>
 <div class="table"><table><thead><tr><th>Name</th><th>What it is</th></tr></thead><tbody><tr><td><code>stock</code></td><td>The colour the game would draw (the parameter of <code>rtd6_fragment</code>)</td></tr><tr><td><code>rtd6_uv</code></td><td>The sprite's texture coordinate (vec2)</td></tr><tr><td><code>rtd6_color</code></td><td>Its tint and fade (vec4), already multiplied into <code>stock</code></td></tr><tr><td><code>Texture</code></td><td>Its texture, for your own <code>texture2D</code> lookups</td></tr><tr><td><code>rtd6_world</code></td><td>The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)</td></tr><tr><td><code>RTD6_ADDITIVE</code></td><td>1 for additive sprites (glows), else 0</td></tr><tr><td><code>RTD6_API</code></td><td>1; test it with <code>#if RTD6_API &gt;= 2</code> when later inputs arrive</td></tr></tbody></table></div>
 <p>The function is <code>vec4 rtd6_fragment(vec4 stock)</code>. <code>discard</code> is allowed.</p>
 
@@ -126,11 +128,13 @@ switch turned off until the player turns it back on, so the others draw again wi
 <h2 id="example">Example</h2>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
 look warmer and darker towards the map's edges.</p>
-<div class="callout note"><strong>Note</strong><p>Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, and vertex hooks.</p></div>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
+warmer effects that sway (a particles vertex hook), and a vignette on the world view.</p>
+<div class="callout note"><strong>Note</strong><p>Coming later: data textures and uniforms that scripts fill (one texel per bloon) and a shader clock.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/projectiles/"><span>Previous</span>Projectiles</a><a class="next" href="/docs/coop/"><span>Next</span>Co-op</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#inputs">What a sprites hook can use</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#slow">Too slow: the stall dialog and Safe Mode</a></li><li><a href="#example">Example</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#inputs">What a sprites hook can use (the other targets: the table above)</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#slow">Too slow: the stall dialog and Safe Mode</a></li><li><a href="#example">Example</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

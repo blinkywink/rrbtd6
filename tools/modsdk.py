@@ -161,7 +161,7 @@ class Mod:
             icons.append(rel)
         return rel
 
-    SHADER_TARGETS = ("sprites", "particles", "map", "post")
+    SHADER_TARGETS = ("sprites", "particles", "map", "post", "models")
 
     def shader_hook(self, target, fragment, *, vertex=None, about=None):
         """A GLSL hook for one of the game world's shader targets (api_version 2; the game's
@@ -169,7 +169,7 @@ class Mod:
         <folder>/<file>.glsl under this mod's assets/, each defining `vec4 rtd6_fragment(vec4 stock)`
         (`vec3 rtd6_vertex(vec3 p)`). At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB
         in all. The game checks the GLSL itself when a match loads; a hook it refuses draws the stock
-        shader and the Mods screen says why. This build draws `sprites` fragment hooks only."""
+        shader and the Mods screen says why. Targets: sprites, particles, map, post, models."""
         if self.manifest["api_version"] < 2: raise ValueError("Shaders need api_version=2")
         if target not in self.SHADER_TARGETS: raise ValueError(f"A shader target is one of {', '.join(self.SHADER_TARGETS)}")
         if vertex is not None and target not in ("sprites", "particles"): raise ValueError(f"{target} has no vertex hook")

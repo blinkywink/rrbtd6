@@ -812,3 +812,37 @@ Built end to end for one target; everything else in A-F is still open.
   math + 32 lookups) ran at 60 fps on this Mac's bloon sprites, so a real stall wasn't seen.
 - Still open: targets other than `sprites` (particles, map, post, models), vertex hooks, data
   textures, uniforms, slots, the clock; Windows / Linux visual checks.
+
+### Third pass, part 2 (2026-12-09): every target of the first set, vertex hooks, generator markers
+
+- **Builder:** `mod_shaders::hooked(Program, fragment, vertex)` for every target; `programs_of`
+  lists each role's programs (sprites / map / post: `SPRITE_VS` + `SPRITE_FS`; particles:
+  `PART_VS` + `PART_FS` / `PART_ADD_FS`; models: `TOON_VS` + `TOON_FS` and the instanced
+  `#version 100` + `PLACE` + `BODY_VS`). Tests: every program's stock text equals the pre-marker
+  literal (ad97ff64), every target has its markers, hooks splice into every program, stock lines
+  stay in order.
+- **`vertex_position` deviation:** the VAR is the attribute `position` (it can't be assigned), and
+  the marker is the first line of `main`. With a vertex hook the engine inserts `vec3 rtd6_p =
+  rtd6_vertex(position);` and `#define position rtd6_p`, so the stock lines stay byte for byte and
+  the rest of `main` (including `rtd6_world`) uses the moved position. Vertex hook functions go at
+  `decl` in the vertex stage.
+- **Swap points:** `particles.rs` (each of the 7 variants (blend x add colour, mesh) built at
+  load; `Tint` is set on overrides for every variant so `rtd6_tint` holds); `render3d`
+  `with_opaque_mat` and `static_map` (the raw pipeline is rebuilt from `raw_override` per registry
+  generation and checked at load by compiling it once); `anim::draw_meshes` per cull and
+  `instanced.rs` body programs (raw, per generation). A role is built for every program or for
+  none (a failure in any of them falls back for the whole target).
+- **`post`:** `begin_world` returns whether it is on; the world pass then goes to the offscreen
+  target (single-sampled: no MSAA while on) and `mod_shaders::draw_post` blits it with the hook
+  (uniform `rtd6_texel`) before the overlay and the HUD. At render scale 1 the offscreen camera
+  keeps the window's map viewport (`world_viewport`), so post frames the world exactly as the direct
+  path. (The render-scale path keeps its old full-target framing, unchanged.)
+- **Generator:** `tools/assets/dxbc_glsl.py` emits `decl` (before `HELPERS`), `vertex_position
+  position` (first in `main`), `vertex_out` (last in `main`) and `fragment_color o0` (before
+  `fragColor = o0;`). `tools/tests/test_dxbc_glsl_markers.py` translates a small program and
+  checks every marker and its place, and checks extracted `local_extracted/shaders/*.json` that
+  carry markers (extractions before this have none and are skipped). Row 16 still has no target.
+- **Seen on macOS:** a test mod with every target colours the bloons (sprites), the path (map),
+  Quincy (models) and the falling leaves (particles); a post hook greys and blurs the world with the
+  HUD untouched; `tools/mod_examples/world-look` draws its grade and vignette.
+- Not done: `models` slots (stage C's per-instance slot), MSAA resolve for `post`.

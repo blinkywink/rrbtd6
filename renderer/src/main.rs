@@ -3227,9 +3227,14 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // Render scale: the 3D view goes to an offscreen target of the scaled size (with
             // depth), drawn to the screen after (sharpened if on).
-            let scaled = adv.render_scale != 1.0;
             // Mods' shader overrides (mod_shaders): built on a new match, on for the world pass only.
-            mod_shaders::begin_world(&game.mod_shaders, &root);
+            // A `post` hook draws the world view from the offscreen target (single-sampled, so
+            // without MSAA while it is on).
+            let post = mod_shaders::begin_world(&game.mod_shaders, &root);
+            let scaled = adv.render_scale != 1.0 || post;
+            // (At full scale the offscreen view for `post` keeps the window's map viewport, so it
+            // frames the world exactly as the direct path does.)
+            let world_viewport = if adv.render_scale != 1.0 { None } else { cam.viewport };
             if scaled {
                 let (w, h) = (((vw * screen_dpi_scale() * adv.render_scale) as u32).max(1), ((vh * screen_dpi_scale() * adv.render_scale) as u32).max(1));
                 if view_rt.as_ref().is_none_or(|r| r.1 != w || r.2 != h) {
@@ -3247,7 +3252,7 @@ const VINE_END_FRAMES: i32 = 23;
                     z_near: cam.z_near,
                     z_far: cam.z_far,
                     render_target: view_rt.as_ref().map(|r| r.0.clone()),
-                    viewport: None,
+                    viewport: world_viewport,
                     ..Default::default()
                 });
                 clear_background(Color::from_rgba(30, 40, 30, 255));
@@ -3267,7 +3272,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             macroquad::set_draw_tag("map");
             if let Some(m) = &map_model {
-                m.draw_map(if scaled{None}else{cam.viewport});
+                m.draw_map(world_viewport);
             }
             if let Some(p) = custom_props.as_mut() {
                 p.draw(&shaders, outline_scale);
@@ -3830,7 +3835,7 @@ const VINE_END_FRAMES: i32 = 23;
                 pet_frame = game.sim_elapsed;
                 game.sfx.extend(pet_sounds.into_iter().map(|name| game::Sfx { name, group: None }));
             }
-            let bloon_viewport = if scaled { None } else { cam.viewport };
+            let bloon_viewport = world_viewport;
             // Overlay prefabs (glue, ice, bleed... and Trophy Store decals) seen for the first time
             // (models/projectiles/<name>).
             let decals = trophy_cosmetics::bloon_decals(&root);
@@ -5211,7 +5216,9 @@ const VINE_END_FRAMES: i32 = 23;
             set_default_camera();
             mod_shaders::end_world();
             if let (true, Some((rt, _, _))) = (scaled, view_rt.as_ref()) {
-                render3d::draw_scaled(&rt.texture, vw, vh, adv.sharpen && adv.render_scale < 1.0);
+                if !(post && mod_shaders::draw_post(&rt.texture, vw, vh)) {
+                    render3d::draw_scaled(&rt.texture, vw, vh, adv.sharpen && adv.render_scale < 1.0);
+                }
             }
             // Window shapes the game doesn't offer (much wider or narrower than 16:9) show past
             // the terrain's edge. Mask that off so only the map is visible, and draw the scene's
