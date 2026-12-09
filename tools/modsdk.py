@@ -161,6 +161,42 @@ class Mod:
             icons.append(rel)
         return rel
 
+    SHADER_TARGETS = ("sprites", "particles", "map", "post")
+
+    def shader_hook(self, target, fragment, *, vertex=None, about=None):
+        """A GLSL hook for one of the game world's shader targets (api_version 2; the game's
+        renderer/src/mod_shaders.rs). `fragment` (and `vertex`, sprites and particles only) are
+        <folder>/<file>.glsl under this mod's assets/, each defining `vec4 rtd6_fragment(vec4 stock)`
+        (`vec3 rtd6_vertex(vec3 p)`). At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB
+        in all. The game checks the GLSL itself when a match loads; a hook it refuses draws the stock
+        shader and the Mods screen says why. This build draws `sprites` fragment hooks only."""
+        if self.manifest["api_version"] < 2: raise ValueError("Shaders need api_version=2")
+        if target not in self.SHADER_TARGETS: raise ValueError(f"A shader target is one of {', '.join(self.SHADER_TARGETS)}")
+        if vertex is not None and target not in ("sprites", "particles"): raise ValueError(f"{target} has no vertex hook")
+        if self.directory.name != self.id: raise ValueError("Put mods with shaders in a folder matching the mod ID")
+        shaders = self.manifest.setdefault("shaders", {"targets": {}})
+        if target in shaders["targets"]: raise ValueError(f"{target} already has a hook")
+        hooks = {}
+        for stage, rel, cap in (("fragment", fragment, 16), ("vertex", vertex, 8)):
+            if rel is None: continue
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\.glsl", rel) or rel.split("/")[1].startswith("."):
+                raise ValueError("A shader file is <folder>/<file>.glsl")
+            path = self.directory / "assets" / rel
+            if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+            data = path.read_bytes()
+            if len(data) > cap * 1024: raise ValueError(f"assets/{rel} is over {cap} KiB")
+            if b"\0" in data: raise ValueError(f"assets/{rel} contains a NUL byte")
+            data.decode("utf-8")
+            hooks[stage] = rel
+        shaders["targets"][target] = hooks
+        files = {r for h in shaders["targets"].values() for r in h.values()}
+        if sum((self.directory / "assets" / r).stat().st_size for r in files) > 64 * 1024:
+            raise ValueError("A mod's shader files are at most 64 KiB in all")
+        if about is not None:
+            if len(about) > 200 or any(ord(c) < 32 for c in about): raise ValueError("about is at most 200 characters, one line")
+            shaders["about"] = about
+        return self
+
     def text(self, entries):
         """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
         self.manifest["content"].append(dict(op="text", entries=dict(entries)))
@@ -323,9 +359,10 @@ class Mod:
         if len(data.encode("utf-8")) > 4 * 1024 * 1024:
             raise ValueError("Manifest exceeds 4 MiB")
         path = Path(path)
-        # Modules and icons travel with the manifest.
+        # Modules, icons and shader files travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]]
-        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] if m]
+        shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
+        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")

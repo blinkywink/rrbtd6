@@ -101,6 +101,44 @@ class ModSdkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sdk.Mod("../escape", "Bad")
 
+    def test_sprite_tint_example_ships_its_shader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "sprite-tint" / "mod.json"
+            subprocess.run([sys.executable, "-X", "utf8", "-I", str(ROOT / "tools/modsdk.py"), "build",
+                            str(ROOT / "tools/mod_examples/sprite-tint/mod.py"), "--out", str(destination)], check=True,
+                           stdout=subprocess.DEVNULL)
+            manifest = json.loads(destination.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["api_version"], 2)
+            self.assertEqual(manifest["shaders"]["targets"], {"sprites": {"fragment": "shaders/tint.glsl"}})
+            self.assertEqual((destination.parent / "assets/shaders/tint.glsl").read_bytes(),
+                             (ROOT / "tools/mod_examples/sprite-tint/assets/shaders/tint.glsl").read_bytes())
+
+    def test_shader_hook_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "glow"
+            (folder / "assets/shaders").mkdir(parents=True)
+            (folder / "assets/shaders/a.glsl").write_text("vec4 rtd6_fragment(vec4 stock) { return stock; }\n")
+            sdk.Mod.author_directory = folder
+            try:
+                with self.assertRaisesRegex(ValueError, "api_version=2"):
+                    sdk.Mod("glow", "Glow").shader_hook("sprites", "shaders/a.glsl")
+                mod = sdk.Mod("glow", "Glow", api_version=2)
+                with self.assertRaisesRegex(ValueError, "target"):
+                    mod.shader_hook("hud", "shaders/a.glsl")
+                with self.assertRaisesRegex(ValueError, "no vertex hook"):
+                    mod.shader_hook("map", "shaders/a.glsl", vertex="shaders/a.glsl")
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    mod.shader_hook("map", "shaders/b.glsl")
+                (folder / "assets/shaders/big.glsl").write_bytes(b"x" * (16 * 1024 + 1))
+                with self.assertRaisesRegex(ValueError, "16 KiB"):
+                    mod.shader_hook("map", "shaders/big.glsl")
+                mod.shader_hook("sprites", "shaders/a.glsl")
+                with self.assertRaisesRegex(ValueError, "already"):
+                    mod.shader_hook("sprites", "shaders/a.glsl")
+                self.assertEqual(mod.manifest["shaders"], {"targets": {"sprites": {"fragment": "shaders/a.glsl"}}})
+            finally:
+                sdk.Mod.author_directory = Path(".")
+
 
 if __name__ == "__main__":
     unittest.main()
