@@ -146,6 +146,8 @@ struct Press {
 }
 
 pub struct Hud {
+    /// Advanced > Show Hotkeys On Shop: the bound keys (action -> key) while it's on, else None.
+    pub(crate) shop_keys: Option<std::collections::HashMap<String, macroquad::prelude::KeyCode>>,
     pub(crate) mod_ui:crate::mod_ui::ModUi,
     pub(crate) account_ui:crate::account_ui::AccountUi,
     coop: coop_hud::CoopHud,
@@ -405,6 +407,16 @@ impl Hud {
                     i.preserve = true;
                 }
                 b.set_text("Button/Text", &money(item.cost));
+                // Advanced > Show Hotkeys On Shop (ours, DEVIATIONS.md): the tower's key in the
+                // top-right corner, styled like the cost; filled in and shown by draw().
+                if let Some(mut k) = b.find("Button/Text").cloned() {
+                    k.name = "Hotkey".into();
+                    k.rt.amin = vec2(1.0, 1.0); k.rt.amax = vec2(1.0, 1.0); k.rt.pivot = vec2(1.0, 1.0);
+                    k.rt.pos = vec2(-20.0, -8.0); k.rt.size = vec2(170.0, 84.0);
+                    if let Some(t) = k.txt.as_mut() { t.text.clear(); t.size = 68.0; t.auto = false; t.h = 4; t.v = 256; t.wrap = false; }
+                    k.active = false;
+                    if let Some(btn) = b.find_mut("Button") { btn.children.push(k); }
+                }
                 buttons.push(b);
                 budget.checkpoint().await;
             }
@@ -506,6 +518,7 @@ impl Hud {
         )).await;
         menus.loc.extend(game.mod_text.clone());
         Some(Hud {
+            shop_keys: None,
             named: crate::named_monkeys::NamedUi::load(root, &dir),
             welcome: crate::welcome_popup::WelcomePopup::load(&dir),
             rejoin: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
@@ -1176,6 +1189,9 @@ impl Hud {
             self.shop.set_img_gray(&format!("{b}/Button/Icon"), !afford || locked || hero_out);
             self.shop.set_text_color(&format!("{b}/Button/Text"), if afford { WHITE } else { Color::new(1.0, 0.0, 0.0, 1.0) });
             self.shop.set_active(&format!("{b}/Button/Selected"), self.shop_sel == i);
+            let key = self.shop_keys.as_ref().and_then(|m| if item.hero { m.get("hero") } else { m.get(&format!("tower:{}", item.id)) }).copied();
+            self.shop.set_active(&format!("{b}/Button/Hotkey"), key.is_some());
+            if let Some(k) = key { self.shop.set_text(&format!("{b}/Button/Hotkey"), crate::keybinds::key_name(k)); }
             let hit = self.shop.rect(&format!("{b}/Button"));
             let tapped = tap.is_some_and(|p| hit.is_some_and(|r| r.contains(p) && r.contains(m))) && !self.powers.covers(m);
             let pulled = pull.is_some_and(|p| hit.is_some_and(|r| r.contains(p))) && !self.powers.covers(m);

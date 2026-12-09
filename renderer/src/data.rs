@@ -4652,6 +4652,9 @@ pub struct EffectSpec {
     /// replacing `lifespan`.
     #[serde(default)]
     pub by_class: HashMap<String, f32>,
+    /// SlowMaimMoabModel.overrideBadSlowImmunity: its mutator slows a Bad / Miniboss too.
+    #[serde(default)]
+    pub override_bad: bool,
     /// A slow's multiplier by MOAB class (SilasApplyRimeModel's moab / ddt / bfb / zomg
     /// SpeedModifier); other bloons take `mult`.
     #[serde(default)]

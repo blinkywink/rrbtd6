@@ -240,6 +240,24 @@ at (-109.0, -54.6) is 2.40 degrees off (game base -58.125, clone -60.529); synce
 The game can give a boss game's first emitted bloon the boss's own Bloon.Id (leak: Bloonarius1 and a MOAB both
 393); the replay's path-list check takes same-id B lines in turn.
 
+## 2026-12-09: the 12 x_boss family / elite recordings (58.2, round 40, T5 towers)
+
+| Rule | Source | Switch |
+|---|---|---|
+| SlowMaimMoab.Collide: class by baseId Contains Moab / Bfb / Zomg / Ddt, else TypedTagsBitmask 0x1000 (Bad) / 0x8000 (Miniboss) -> the BAD mutator ("MaimBad", no BadImmunity tag matches it); a boss (tags Moabs, Boss, Bad) takes it. Its Mutate always adds bloonPerHitDamageAddition (Cripple MOAB +5 a hit); the slow only off Bad / Miniboss, or with overrideBadSlowImmunity on one without 0x4000 (INFERRED: Boss) | VERIFIED-DECOMP 58.2 SlowMaimMoab.Collide @0x181004220, get_badMutator @0x18154b390, Mutator.Mutate @0x181541730; x_boss_* rt 182-183 (every hit +5 after the Sniper's) | `RRBTD6_NO_MAIMBOSS` |
+| Vortex BuffBloonSpeed: OnBloonSpawned gives every non-boss bloon made while it is out "BossBloonBuffSpeed" (x speedBoost 2.5, for good); Process on frames % 15 (or % 5 while the boss's TotalSpeedFrames < 0) takes it off a bloon on the boss's path no more than debuffInRadius (40) behind it, or on another path within 40 of it. Process runs in the boss's own Process, after its move and before the bloons listed after it move | VERIFIED-DECOMP 58.1 @0x1813254d0 / @0x181325630; x_boss_vortex rt 31 (MOAB 1.302 a frame), rt 288 (Black loses it against the knocked-back boss) | `RRBTD6_NO_BOSSBUFFSPEED` |
+| A boss spawn flying (MoveWithAnimator, offTrackCount) or landed this frame isn't on its path segment lists (Path.Process files them before the bloons move), so seekers don't find it there | x_boss_bloonarius rt 274 (Green 5756 lands; an Archmage bolt within 80 doesn't turn) | `RRBTD6_NO_BOSSLANDSEG` |
+
+Where each stands (first differences, --one on the Mac):
+- Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
+  base 37.214 game vs 5.067 clone) and from rt 295 one Green spawn's distance (every synced draw matches in value and
+  frame; the use order differs). Open.
+- Lych (+ elite): rt 260 / 287: the Lych family (MiniLych spawn, the stop and the damage cut at its skull). Not ported.
+- Blastapopoulos (+ elite): rt 411: family (heat / fireballs). Not ported.
+- Vortex (+ elite): rt 287 / 286: its skull's DestroyProjectilesInRadius / Reflect. Not ported.
+- Dreadbloon (+ elite): rt 182: armour (pierce 83 vs 12 on the first hit). Not ported.
+- Phayze (+ elite): rt 182. Not looked at.
+
 ## Recording a boss (2026-11-28, WORKS)
 
 Recorded: pending/boss/boss_bloonarius_dart_204 (Bloonarius tier 1 out for all 3600 frames; header `# boss Bloonarius 0 39,59,79,99,119 gameType BossBloon`). The recorder now calls InGameData.CreateNewInstance, SetupBoss with DailyChallengeModel.CreateDefaultEditorModel (map / difficulty / mode from the scenario) and UI.LoadGame(null, null, null, false, true) by reflection, then sets the round as usual. History of the first try below.

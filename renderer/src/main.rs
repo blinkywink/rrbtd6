@@ -5503,6 +5503,10 @@ const VINE_END_FRAMES: i32 = 23;
             h.coop_selected_owner = coop_runtime.as_ref().zip(selected.and_then(|t| game.towers.get(t)))
                 .and_then(|(r, tw)| r.replica.owners.get(&tw.id).copied()).map(|o| (o, o == front.coop_slot()));
             h.review = review.active;
+            // Advanced > Show Hotkeys On Shop: copy the bindings only when they change.
+            if adv.shop_hotkeys || std::env::var_os("RRBTD6_SHOP_HOTKEYS").is_some() {
+                if h.shop_keys.as_ref() != Some(&binds.keys) { h.shop_keys = Some(binds.keys.clone()); }
+            } else { h.shop_keys = None; }
             let mut actions = h.draw(&game, selected, placing, speed, auto_start);
             // Review Map (isReviewMapMode): look only. Selecting towers, the info panel, pops and the
             // pause button work; nothing that changes the game does.

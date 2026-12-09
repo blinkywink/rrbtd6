@@ -781,7 +781,8 @@ def main():
             sf = s["f"]
             by_class = {k.upper(): sf.get(k + "Duration", 0.0) for k in ("moab", "bfb", "zomg", "ddt", "bad")}
             effects.append({"kind": "slow", "id": "SlowMaimMoab", "mult": sf.get("multiplier", 0.0), "lifespan": 0.0,
-                            "layers": 1, "moabs_only": True, "by_class": by_class})
+                            "layers": 1, "moabs_only": True, "by_class": by_class,
+                            "override_bad": bool(sf.get("overrideBadSlowImmunity"))})
             if sf.get("bloonPerHitDamageAddition"):
                 effects.append({"kind": "brittle", "id": "SlowMaimMoabDamage", "lifespan": 0.0, "layers": 1,
                                 "damage": sf["bloonPerHitDamageAddition"], "moabs_only": True, "by_class": by_class})

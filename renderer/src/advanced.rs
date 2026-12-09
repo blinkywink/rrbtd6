@@ -65,6 +65,8 @@ pub struct Advanced {
     pub background_cap: bool,
     /// In game: the performance stats panel under the lives and cash (perf_overlay.rs).
     pub perf_overlay: bool,
+    /// In game: each shop tower shows its hotkey in the button's top-right corner (ours; DEVIATIONS.md).
+    pub shop_hotkeys: bool,
 }
 
 impl Default for Advanced {
@@ -81,7 +83,7 @@ impl Default for Advanced {
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
-            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false }
+            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false }
     }
 }
 
@@ -170,6 +172,8 @@ impl Advanced {
                 "Draws at most 30 frames a second while another window is in front. Minimized, the game always does."),
             Row::Toggle("Show Performance Stats", self.perf_overlay,
                 "In game, shows frame rate, lows, frame times, CPU and memory use and a frame time graph under your lives and cash."),
+            Row::Toggle("Show Hotkeys On Shop", self.shop_hotkeys,
+                "In game, shows each tower's hotkey on its shop button. Change the keys in Settings > Hotkeys."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -191,6 +195,7 @@ impl Advanced {
             12 => self.hide_mailbox = !self.hide_mailbox,
             14 => self.background_cap = !self.background_cap,
             15 => self.perf_overlay = !self.perf_overlay,
+            16 => self.shop_hotkeys = !self.shop_hotkeys,
             _ => {}
         }
         self.disable_hidden_features();
@@ -333,6 +338,14 @@ mod hidden_features_tests{
         a.toggle(15 - ROW_OFFSET);assert!(a.perf_overlay);
         assert!(Advanced::load(&serde_json::json!({"advanced":a})).perf_overlay);
         assert!(matches!(a.rows()[15 - ROW_OFFSET],Row::Toggle("Show Performance Stats",true,_)));
+    }
+    #[test]
+    fn shop_hotkeys_is_off_by_default_and_roundtrips(){
+        let mut a=Advanced::default();assert!(!a.shop_hotkeys);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":{}})).shop_hotkeys);
+        a.toggle(16 - ROW_OFFSET);assert!(a.shop_hotkeys);
+        assert!(Advanced::load(&serde_json::json!({"advanced":a})).shop_hotkeys);
+        assert!(matches!(a.rows()[16 - ROW_OFFSET],Row::Toggle("Show Hotkeys On Shop",true,_)));
     }
     #[test]
     fn removed_settings_keys_still_load(){

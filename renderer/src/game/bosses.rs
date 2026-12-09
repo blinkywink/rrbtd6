@@ -34,6 +34,9 @@ pub struct BossGame {
     pub invulnerable: bool,
     /// A round's end with the boss out (`boss_round_ending`).
     pub round_ending: bool,
+    /// Flights that ended this frame (sim_elapsed, bloon ids): off track when Path.Process filed
+    /// the segments at the frame's start.
+    pub landed: (u64, Vec<u64>),
 }
 
 /// A spawn's MoveWithAnimator: the bloon, startPos (clone frame), its track point, the round clock
@@ -340,6 +343,7 @@ impl Game {
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
             self.boss_timers(j);
         }
+
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
             let (bpos, bdist, bpath, brot) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path, self.bloons[j].rot);
             let bg_curves = bg.curves.clone();
@@ -433,6 +437,7 @@ impl Game {
         // spew curve to rt 3295, then steps of 1.1458 to its track point).
         let flights = self.boss_game.as_ref().map(|b| b.flights.clone()).unwrap_or_default();
         let mut keep = Vec::new();
+        let mut landed = Vec::new();
         for fl in flights {
             let Some(j) = bloon_idx(&self.bloons, &self.bidx, fl.id) else { continue };
             let (start, end) = (fl.start, fl.end);
@@ -455,6 +460,7 @@ impl Game {
                 if dx * dx + dy * dy <= lim * lim {
                     self.bloons[j].pos = p;
                     self.bloons[j].boss_off = false;
+                    landed.push(fl.id);
                     continue;
                 }
                 let m = (dx * dx + dy * dy).sqrt();
@@ -468,18 +474,108 @@ impl Game {
                 // (11.9) from 392. RRBTD6_NO_BOSSLERPEND.)
                 self.bloons[j].pos = if env_flag!("RRBTD6_NO_BOSSLERPEND") { end } else { [(end[0] - start[0]) * 1.0 + start[0], (end[1] - start[1]) * 1.0 + start[1]] };
                 self.bloons[j].boss_off = false;
+                landed.push(fl.id);
                 continue;
             }
             self.bloons[j].pos = [t * (end[0] - start[0]) + start[0], t * (end[1] - start[1]) + start[1]];
             keep.push(fl);
         }
+        let now = self.sim_elapsed;
         if let Some(bg) = self.boss_game.as_mut() {
             bg.flights = keep;
+            bg.landed = (now, landed);
         }
+    }
+
+    /// Off its path's segment lists this frame: Path.Process files the bloons before they move, so
+    /// a boss spawn still flying then (offTrackCount, MoveWithAnimator) isn't on one until the frame
+    /// after it lands (recording x_boss_bloonarius rt 274: Green 5756 lands and an Archmage bolt
+    /// within reach doesn't turn for it). P-BOSSLANDSEG, RRBTD6_NO_BOSSLANDSEG.
+    pub(super) fn boss_unfiled(&self, b: &Bloon) -> bool {
+        if env_flag!("RRBTD6_NO_BOSSLANDSEG") {
+            return false;
+        }
+        b.boss_off || self.boss_game.as_ref().is_some_and(|g| g.landed.0 == self.sim_elapsed && g.landed.1.contains(&b.id))
     }
 
     pub(super) fn boss_flying(&self, id: u64) -> bool {
         self.boss_game.as_ref().is_some_and(|b| b.flights.iter().any(|f| f.id == id))
+    }
+
+    /// The current boss's BuffBloonSpeedModel: (speedBoost, debuffInRadius).
+    fn boss_speed_buff(&self) -> Option<(f32, f32)> {
+        if env_flag!("RRBTD6_NO_BOSSBUFFSPEED") {
+            return None;
+        }
+        let bg = self.boss_game.as_ref()?;
+        bg.current?;
+        let m = bg.tier.as_ref()?.behaviors.iter().find(|m| m["type"] == "BuffBloonSpeedModel")?;
+        Some((m["speedBoost"].as_f64().unwrap_or(1.0) as f32, m["debuffInRadius"].as_f64().unwrap_or(0.0) as f32))
+    }
+
+    /// BuffBloonSpeed.OnBloonSpawned (VERIFIED-DECOMP 58.1 @0x1813254d0; Attatched subscribes it
+    /// when the boss is made): a bloon that isn't a boss (BloonModel.isBoss +0x91) and hasn't the
+    /// mutator active gets BloonBuffMutator ("BossBloonBuffSpeed", recording x_boss_vortex's BM
+    /// lines) for good (time -1): its speed x speedBoost. P-BOSSBUFFSPEED, RRBTD6_NO_BOSSBUFFSPEED.
+    pub(super) fn boss_buff_spawned(&mut self, j: usize) {
+        let Some((boost, _)) = self.boss_speed_buff() else { return };
+        let b = &self.bloons[j];
+        if self.defs[b.kind].is_boss || b.effects.iter().any(|e| &*e.id == "BossBloonBuffSpeed") {
+            return;
+        }
+        self.effect_seq += 1;
+        let seq = self.effect_seq;
+        let added = self.sim_elapsed;
+        self.bloons[j].effects.push(Effect {
+            kind: EffectKind::Slow { mult: boost, glue: 0, bonus: 0.0 },
+            id: "BossBloonBuffSpeed".into(),
+            frames_left: f32::INFINITY,
+            total: f32::INFINITY,
+            added,
+            layers: u32::MAX,
+            owner: 0,
+            distribute: (false, false),
+            keep: true,
+            overlay: "".into(),
+            seq,
+        });
+    }
+
+    /// BuffBloonSpeed.Process (VERIFIED-DECOMP 58.1 @0x181325630): on frames divisible by 15, or
+    /// by 5 while the boss's TotalSpeedFrames is negative (knocked back), every other bloon with the
+    /// mutator loses it when it is on the boss's path and no more than debuffInRadius behind it
+    /// (distanceTraveled >= the boss's - radius), or on another path within radius of it.
+    /// After bloon `id` moved: the boss's own behaviours that run in its Process after its move.
+    pub(super) fn boss_after_move(&mut self, id: u64) {
+        if self.boss_game.as_ref().and_then(|b| b.current).is_some_and(|(b, _)| b == id) {
+            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                self.boss_buff_process(j);
+            }
+        }
+    }
+
+    fn boss_buff_process(&mut self, j: usize) {
+        let Some((_, r)) = self.boss_speed_buff() else { return };
+        let t = self.sim_elapsed as i64;
+        if t % 15 != 0 {
+            let back = self.bloons[j].speed_mult(&self.defs[self.bloons[j].kind]) < 0.0;
+            if !back || t % 5 != 0 {
+                return;
+            }
+        }
+        let (bid, bpath, bdist, bpos) = (self.bloons[j].id, self.bloons[j].path, self.bloons[j].dist, self.bloons[j].pos);
+        for b in self.bloons.iter_mut().filter(|b| b.id != bid) {
+            let Some(k) = b.effects.iter().position(|e| &*e.id == "BossBloonBuffSpeed") else { continue };
+            let off = if b.path == bpath {
+                !(b.dist < bdist - r)
+            } else {
+                let (dx, dy) = (b.pos[0] - bpos[0], b.pos[1] - bpos[1]);
+                !(r * r < dx * dx + dy * dy)
+            };
+            if off {
+                b.effects.remove(k);
+            }
+        }
     }
 
     pub(super) fn boss_anim(&self, id: u64) -> Option<i64> {

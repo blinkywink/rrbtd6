@@ -35,6 +35,12 @@ places the clone is meant to differ, by the owner's request.
   25 ms, sim share in blue, lines at 60 and 30 FPS). Numbers refresh 4 times a second; hidden
   under full-screen menus.
 
+- **Show Hotkeys On Shop** (Advanced > UI, off by default, 2026-12-09, owner's request): in game, each
+  tower's shop button shows its bound key (Settings > Hotkeys; the hero uses the Heroes key) in its
+  top-right corner, in the cost text's style. BTD6 58.2 has no such setting (SettingsScreen,
+  HotkeysScreen, Extra Settings, AccessibilitySettings and TowerPurchaseButton checked); unbound
+  towers show nothing.
+
 ## 3. Advanced settings
 
 - Advanced settings has three collapsible sections, closed whenever the screen opens:

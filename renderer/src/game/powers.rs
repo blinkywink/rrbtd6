@@ -1701,6 +1701,40 @@ mod tests {
         Some(g.towers.len() - 1)
     }
 
+    /// Recording power_lakepro_areas_tw (58.2): Lake Pros as towers at A..D (game coordinates), B at
+    /// 2-0-0, Darts where the pools overlap and where the High Dive meets B's pool: the area each
+    /// stands on (# placedarea / AC lines: z and areaPlacedOn). The newest area wins (P-AREAORDER:
+    /// Map.CreateArea inserts at index 0; the AA lines shift down one per area made), and the deck
+    /// outlines (AA lines) put a deck point (x, y) at the Lake's position + (x, y) in game coordinates.
+    #[test]
+    fn portable_lake_pro_area_order_recorded() {
+        let mut g = game();
+        let Some(&def) = g.power_tower_defs.get("PortableLakePro") else { return };
+        g.sandbox = true;
+        g.cash = 1e9;
+        for (x, y) in [(115.0, -40.0), (115.0, 10.0), (25.0, -80.0), (75.0, -80.0)] {
+            assert!(g.place_at(def, [x, -y], false));
+            g.power_tower_placed(def);
+        }
+        let l: Vec<usize> = (0..g.towers.len()).filter(|&i| g.towers[i].def == def).collect();
+        assert!(g.upgrade(l[1], 0) && g.upgrade(l[1], 0));
+        let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        let on = |g: &Game, x: f32, y: f32| g.deck_hit(dart, [x, -y]).map(|h| (l.iter().position(|&i| i == h.0).unwrap(), h.2));
+        for (x, y) in [(115.0, -15.0), (110.0, -15.0), (120.0, -15.0)] {
+            assert_eq!(on(&g, x, y), None, "ground at {x},{y}");
+        }
+        for (x, y) in [(50.0, -80.0), (50.0, -75.0), (50.0, -85.0)] {
+            assert_eq!(on(&g, x, y), Some((3, 0)), "the newer Lake's pool at {x},{y}");
+        }
+        let (dx, dy) = (-18.4f32, 20.75f32);
+        let offs = [(dx, dy), (-dy, dx), (-dx, -dy), (dy, -dx), (dx, -dy), (-dx, dy), (dy, dx), (-dy, -dx)];
+        // Recorded: ground, B's pool, High Dive, ground, B's pool, ground, High Dive, ground.
+        let want = [None, Some((1, 0)), Some((1, 1)), None, Some((1, 0)), None, Some((1, 1)), None];
+        for (o, w) in offs.iter().zip(want) {
+            assert_eq!(on(&g, 115.0 + o.0, 10.0 + o.1), w, "offset {o:?}");
+        }
+    }
+
     #[test]
     fn portable_lake_pro_supports() {
         let mut g = game();

@@ -819,3 +819,28 @@ data differs too; Dec 7 code + game_580 data matches both): the hero_new pair ar
   AttackModel.fireWithoutTarget (+0x5d) is false; Monkey Banks (x-3-x+, SendToBank) have it set, so their
   RandomPositionBasic never draws. The clone's 6 draws at rt 2 took the Mortar's spread draws (shell 3.3 off).
   lg_72 first diff rt 5 -> 1503 (bank throw count, #24 game 4683 / clone 4820, not looked at).
+
+## 2026-12-09: rt_* random mixes, frame-1 synced draws (P-HEROLEVELRANDPOS, P-DRONEPROCESS, P-ONESHUFFLE)
+
+rt is 21 -> 23/650. Method: the recordings cut to 3 frames (RRBTD6_RNG_LOG on the clone), with draws
+lined up by value (the RES buffer is capped near 390 lines, so counts can't be compared). The
+frame-1 start now lines up in all 446 runs it can be checked in (402 before). The frame-1 draw count
+now matches in 589/650 (557 before the Gwendolin fix).
+- P-HEROLEVELRANDPOS (VERIFIED-DECOMP): a hero levelled up at setup gets its new model, and
+  RandomPosition.UpdatedModel (@0x180dd3b90) runs CalculatePossibleOffsets again, a second
+  buffer + shuffle. Evidence: brickell_l07_r40 has 230 `RES m 230` setup draws, and the clone was
+  230 behind in every rt Brickell 7+ recording (21 recordings). The harness's hero_levels loop
+  calls random_pos_init.
+- P-DRONEPROCESS (VERIFIED-DECOMP): DroneSupport.Process (@0x180d1f650) spawns the drones, so
+  DroneIdle.Initialise's idle draw comes in the parent's first Process, inside frame 1 in tower
+  order, not at placement (23 Etienne recordings were +1..+4 off). Implementation:
+  DroneIdleState.idle_pending / Game.drone_idle_pending, drawn in towers_phase.
+- P-ONESHUFFLE (HYPOTHESIS): the second start shuffle of a TargetTrackOrDefault list (obyn_l20_r80)
+  happens only when the tower also has an onlyTargetPathsWithBloons track attack (the Totem) and is
+  there before the round is set. Gwendolin's Cocktail of Fire list is shuffled once (gwen_l20_r80:
+  one 11-point shuffle; rt_0142: one 3-point shuffle); 35 of the 36 rt Gwendolin recordings were off.
+- Still off in frame 1 (not looked at): SpikeFactory-042 (4/4: the game draws 204..1528 more,
+  rt_0284 tower 1), SpikeFactory-402, WizardMonkey-200/220, Alchemist-230/201 (the acid pool on
+  KartsNDarts lists 20 points, the game 18: two lanes), Skywarden-100, NinjaMonkey-520,
+  DartlingGunner-032. Later first diffs by class (from the earlier survey): state 96, bloon 62,
+  clone-only projectiles 48. Single-tower sets don't all match either (alch 22/38, scrapper 13/17).
