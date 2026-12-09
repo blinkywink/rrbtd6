@@ -51,6 +51,8 @@ Scenarios marked **NEW** are in `tools/mod/scenarios/` and have not been recorde
 | LeakPoint | leak positions for the life-loss effect | not simulation (display) | - |
 | Fog / night (FogOfWarInfluence, NightModeSettings, Lightbox) | visual only in the sim's sense (the dark track's targeting is EnablePathTargetZone's) | display | - |
 
+- P-AREASELLMAIN (RRBTD6_NO_AREASELLMAIN, 2026-12-09): Map.DestroyArea (58.2 @0x181295230) also sells *main* towers placed on the destroyed area that CanPlace now refuses (TowerManager.SellTower, even under CHIMPS). It needs the BaseArea's type: map.json `base_type` (export_map.py, from the scene's BaseArea MonoBehaviour, MapLoader.GatherMapBaseArea @0x18180ee00; land when absent; RRBTD6_NO_BASETYPE). It was missing from every map since the export rewrite, so Erosion / Cargo / Peninsula... had land bases. Erosion's round-40 erosion sells the Mortar on LandArea-platform-1 (recordings mortar_0xx-5xx, 36 now match); map_geared / map_infernal engineer_204_r40 match too. 455 recordings A/B: none newly differ.
+
 ## Per map
 
 Maps with nothing beyond paths, areas and a plain or ported spawner (AlpineRun, Ascent, Blons, Carved,

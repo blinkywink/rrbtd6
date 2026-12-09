@@ -22,7 +22,7 @@ impl Detail {
         });
         Self{key,root:root.to_owned(),revision:None,second:u64::MAX,loc:crate::menus::load_loc(&root.join("text/English.xml")),tower_template:None,any_hero_template:None}
     }
-    fn text<'a>(&'a self,key:&str,fallback:&'a str)->&'a str{
+    pub(crate) fn text<'a>(&'a self,key:&str,fallback:&'a str)->&'a str{
         self.loc.get(key).map(String::as_str).unwrap_or(fallback)
     }
     pub fn bind(&mut self,node:&mut Node){
@@ -72,17 +72,33 @@ impl Detail {
         let default_lbl=self.text("EditorDefaultValue","Default").to_owned();
         let unlimited_lbl=self.text("EditorInfiniteMaxTowers","Unlimited").to_owned();
         let start=&challenge["startRules"];
+        // (A community challenge is the game's ChallengeRulesScreen.SetupUIs: every number N0
+        // formatted, "Default" below 1, an infinity sign for lives past 999,999,998, and the
+        // least cash / tiers row only when one is above 0, "No Score Set" for 99999999.)
+        let community=self.key=="community";
+        let n0=|v:i64|{let s=v.abs().to_string();let mut o=String::new();for (i,c) in s.chars().enumerate(){if i>0&&(s.len()-i)%3==0{o.push(',');}o.push(c);}if v<0{format!("-{o}")}else{o}};
         for (row,key,native) in [("StartingCashDetail","startingCash","cash"),("StartingLivesDetails","lives","lives"),("StartRoundDetails","startRound","round"),("EndRoundDetails","endRound","endRound")] {
             let v=challenge[key].as_i64().or_else(||start[native].as_i64());
-            node.set_text(&format!("{base}/StartingRules/{row}/Value"),&v.map(|v|v.to_string()).unwrap_or_else(||default_lbl.clone()));
+            let text=if community{match v{Some(v) if v>999_999_998&&key=="lives"=>"\u{221e}".to_owned(),Some(v) if v>0=>n0(v),_=>default_lbl.clone()}}
+                else{v.map(|v|v.to_string()).unwrap_or_else(||default_lbl.clone())};
+            node.set_text(&format!("{base}/StartingRules/{row}/Value"),&text);
         }
         let limit=challenge["maxTowers"].as_i64().unwrap_or(-1);
-        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if limit<0{unlimited_lbl}else{limit.to_string()});
-        let tiers=challenge["leastTiersUsed"].as_i64().filter(|n|*n>=0);
-        let cash=challenge["leastCashUsed"].as_i64().filter(|n|*n>=0);
-        node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),tiers.or(cash).is_some());
-        node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Lbl"),if tiers.is_some(){self.text("Least Tiers No Colon","Least Tiers")}else{self.text("Least Cash No Colon","Least Cash")});
-        node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Value"),&tiers.or(cash).unwrap_or(0).to_string());
+        node.set_text(&format!("{base}/StartingRules/MaxMonkeysDetail/Value"),&if community{if limit>0{n0(limit)}else{default_lbl.clone()}}else if limit<0{unlimited_lbl}else{limit.to_string()});
+        if community{
+            let cash=challenge["leastCashUsed"].as_i64().filter(|n|*n>0);
+            let tiers=challenge["leastTiersUsed"].as_i64().filter(|n|*n>0);
+            node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),cash.or(tiers).is_some());
+            node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Lbl"),if cash.is_some(){self.text("Least Cash No Colon","Least Cash")}else{self.text("Least Tiers No Colon","Least Tiers")});
+            let v=cash.or(tiers).unwrap_or(0);
+            node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Value"),&if v==99_999_999{"No Score Set".to_owned()}else{n0(v)});
+        }else{
+            let tiers=challenge["leastTiersUsed"].as_i64().filter(|n|*n>=0);
+            let cash=challenge["leastCashUsed"].as_i64().filter(|n|*n>=0);
+            node.set_active(&format!("{base}/StartingRules/LeastCashOrTierDetails"),tiers.or(cash).is_some());
+            node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Lbl"),if tiers.is_some(){self.text("Least Tiers No Colon","Least Tiers")}else{self.text("Least Cash No Colon","Least Cash")});
+            node.set_text(&format!("{base}/StartingRules/LeastCashOrTierDetails/Value"),&tiers.or(cash).unwrap_or(0).to_string());
+        }
         self.rule_rows(node,base,challenge);
         self.towers(node,&format!("{base}/Towers"),challenge);
     }

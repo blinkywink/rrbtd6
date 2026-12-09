@@ -176,3 +176,15 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
   "# end error: stuck" (the same state in the log), and a batch goes on to the next scenario. A hung main thread
   can't run it; record.sh's STALL (90 s) still kills the game then.
 - Long runs: test_long_fortified (Hard 44, 9000 frames).
+- `Scenario.custom_map` (2026-12-09): "<CODE>" with "map": "CustomMap" plays a community map as the Content
+  Browser's Play does (MapEditorScreen.StartNewGame @0x180e9c070): the game's own
+  PlayerContentManager.DownloadContentData(code, Map, false) (one CDN request, appdocs/11/es/maps/<code>, its
+  DecompressAndDeserialise + CleanupMapModel), InGameData.CreateNewInstance, SetupMapEditorPlayMode(model, mode,
+  difficulty, challengeType 0, null) (@0x180e00f20), UI.LoadGame(null, null, null, false, false). Header line gets
+  " custom_map=<CODE>"; the map dump is UserData/SimRecorder/CustomMap_<CODE>.map. Scenarios
+  custommap_zmywrov_* (branch claude/custom-maps-09cec7). Unrecorded.
+  Placement on a custom map waits for 3 s of one simulation (real time: at an unlimited frame rate
+  180 frames were 0.4 s and bomb_040's towers went into a simulation that was then replaced) and
+  1 s past PropManager.CreateProps (props' areas sell towers CanPlace refuses: zfuydad_dart_bomb_020,
+  zfgtgvp_sub_dart_020 lost a tower at frame 0). A placed tower missing at the first recorded frame
+  ends the run "# end error: placed towers gone before recording: <k,...>".

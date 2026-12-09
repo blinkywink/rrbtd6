@@ -186,6 +186,11 @@ impl Page {
 
     }
     pub(super) fn presented(&mut self){if let Some(profile)=&mut self.profile{profile.presented();}if self.first_presentation{self.first_presentation=false;if let Some(animation)=&mut self.animation{animation.began=Some(get_time());}}}
+    /// Mods page: how it opens (mod_browser Browser::set_entry); a page just made shows it at once.
+    pub(super) fn set_mods_entry(&mut self,entry:u8){
+        let now=self.first_presentation;
+        if let Some(m)=&mut self.mods{m.set_entry(&mut self.node,entry,now);}
+    }
     pub(super) fn reopen(&mut self) {
         if !self.first_presentation{if let Some(mods)=&mut self.mods{mods.reopen(&mut self.node);}}
         self.first_presentation=true;
@@ -913,7 +918,64 @@ pub enum MenuPage { CoopLobby,BossRules,BossEliteRules,Profile, Knowledge, Knowl
 
 /// PlaySocialScreen's co-op cards (58.0) and the height we give their panel.
 pub(crate) const SOCIAL_BUTTONS:&str="PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Buttons";
-const SOCIAL_PANEL_H:f32=661.6;
+
+/// The Social screen's state here (see the Social arm of `load`).
+fn social_edits(node:&mut Node){
+    const BASE:&str="PlaySocialCanvas/PlaySocialScreen";
+    // (Off in the game's own prefab for this platform: the Amazon Kids and offline panels, the
+    // accolade list and the Nexus button, Couch Co-op.)
+    for path in ["SocialAmazonKids","OfflinePanel","AccoladeNotificationsPanel",
+        // Removed by the owner (DEVIATIONS.md 14): Team Events, the co-op events line, Featured.
+        "Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
+        "Content/ContentBrowserPanel/Content/FeaturedGroup",
+        // No team (My Team) and everything unlocked (no editor lock).
+        "JewelBar/MyTeamBtn","Content/ContentBrowserPanel/Content/TopButtons/Create/LockVisuals"] {
+        node.set_active(&format!("{BASE}/{path}"),false);
+    }
+    // What is left, laid out by us: the game's two panels (Play with friends, Custom Content) at
+    // their own size, side by side and centred, the same height, scaled up together to fill the
+    // screen (uniform, so no artwork is stretched). Their insides keep the game's own placement
+    // of header, panel and cards.
+    const W:f32=1882.3;const H:f32=661.6;const K:f32=1.15;const GAP:f32=20.0;
+    const HEADER:f32=76.888;
+    let place=|n:&mut Node,x:f32,size:Vec2|{
+        n.layout=None;
+        n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);
+        n.rt.pos=vec2(x,0.0);n.rt.size=size;n.rt.scale=Vec2::splat(K);
+    };
+    if let Some(content)=node.find_mut(&format!("{BASE}/Content")){content.layout=None;}
+    let x=(W+GAP)*0.5*K;
+    if let Some(n)=node.find_mut(&format!("{BASE}/Content/LeftGroup")){place(n,-x,vec2(W,H));}
+    if let Some(n)=node.find_mut(&format!("{BASE}/Content/ContentBrowserPanel")){place(n,x,vec2(W,H));}
+    for path in ["Content/LeftGroup/Social","Content/ContentBrowserPanel/Content"] {
+        if let Some(n)=node.find_mut(&format!("{BASE}/{path}")){
+            n.layout=None;
+            if path.ends_with("Social"){
+                n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);n.rt.pos=Vec2::ZERO;n.rt.size=vec2(W,H);
+            }else{
+                // (Under its header like Social's own Content: the panel less the header strip.)
+                n.rt.amin=Vec2::ZERO;n.rt.amax=Vec2::ONE;n.rt.pivot=vec2(0.5,0.5);n.rt.pos=vec2(0.0,-HEADER*0.5);n.rt.size=vec2(0.0,-HEADER);
+            }
+        }
+    }
+    // The rows of cards fill the panel's content strip, 480 tall, as the game's cards are.
+    for (path,card_h) in [(SOCIAL_BUTTONS,480.0f32),("PlaySocialCanvas/PlaySocialScreen/Content/ContentBrowserPanel/Content/TopButtons",470.0)] {
+        if let Some(row)=node.find_mut(path){
+            row.rt.pos=Vec2::ZERO;row.rt.size=vec2(-54.662,-(H-HEADER-card_h));
+            row.rt.amin=Vec2::ZERO;row.rt.amax=Vec2::ONE;
+            if path==SOCIAL_BUTTONS{for card in &mut row.children{card.le_flex.x=0.0;card.le_pref.x=480.0;}}
+        }
+    }
+    if let Some(buttons)=node.find_mut(SOCIAL_BUTTONS) {
+        // Rejoin Co-op: back into the last co-op match after closing the game, shown while
+        // one can be rejoined (the home screen's question can be answered No by mistake).
+        if let Some(i)=buttons.children.iter().position(|n|n.name=="JoinMatch") {
+            let mut rejoin=buttons.children[i].clone();rejoin.name="RejoinMatch".into();
+            rejoin.set_text("JoinMatchButton/Type","REJOIN CO-OP");rejoin.active=false;
+            buttons.children.insert(i+1,rejoin);
+        }
+    }
+}
 
 impl MenuPage {
     /// The boss event whose rules a page shows.
@@ -1001,45 +1063,11 @@ impl MenuPage {
                     node.set_active(&format!("{base}/Stats/{path}"),false);
                 }
             }
-            // Local co-op entry: retain the native cards and opening animation. 58.0's screen
-            // (PlaySocialScreen in Content/LeftGroup, beside Team Events and the Content Browser)
-            // keeps only its co-op panel: Create Match and Join Match (no Quick Match or co-op
-            // events, DEVIATIONS.md 10 and 14), placed by us in the middle of the screen.
-            Self::Social => {
-                const BASE:&str="PlaySocialCanvas/PlaySocialScreen";
-                for path in ["JewelBar","SocialAmazonKids","OfflinePanel","AccoladeNotificationsPanel",
-                    "TopInfo/Inner/AccoladeNexusBtnGroup","Content/LeftGroup/Teams","Content/ContentBrowserPanel",
-                    "Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
-                    "Content/LeftGroup/Social/Content/Buttons/QuickMatch"] {
-                    node.set_active(&format!("{BASE}/{path}"),false);
-                }
-                // Our own placement (not the prefab's layout groups): the panel centred, sized to
-                // one row of 480 cards under its header.
-                for (path,size) in [("Content/LeftGroup",vec2(1882.3,SOCIAL_PANEL_H)),("Content/LeftGroup/Social",vec2(1882.3,SOCIAL_PANEL_H))] {
-                    if let Some(n)=node.find_mut(&format!("{BASE}/{path}")) {
-                        n.layout=None;
-                        n.rt.amin=vec2(0.5,0.5);n.rt.amax=vec2(0.5,0.5);n.rt.pivot=vec2(0.5,0.5);
-                        n.rt.pos=Vec2::ZERO;n.rt.size=size;
-                    }
-                }
-                if let Some(content)=node.find_mut(&format!("{BASE}/Content")) {content.layout=None;}
-                if let Some(buttons)=node.find_mut(SOCIAL_BUTTONS) {
-                    // (Social/Content is the panel less its 76.9 header strip.)
-                    buttons.rt.pos=Vec2::ZERO;buttons.rt.size=vec2(-54.662,-(SOCIAL_PANEL_H-76.888-480.0));
-                }
-                node.set_text(&format!("{BASE}/TopInfo/Inner/Title"),"Co-op");
-                node.set_text(&format!("{BASE}/Content/LeftGroup/Social/Header/SocialTitle"),"Play together");
-                if let Some(buttons)=node.find_mut(SOCIAL_BUTTONS) {
-                    // Rejoin Co-op: back into the last co-op match after closing the game, shown while
-                    // one can be rejoined (the home screen's question can be answered No by mistake).
-                    if let Some(i)=buttons.children.iter().position(|n|n.name=="JoinMatch") {
-                        let mut rejoin=buttons.children[i].clone();rejoin.name="RejoinMatch".into();
-                        rejoin.set_text("JoinMatchButton/Type","REJOIN CO-OP");rejoin.active=false;
-                        buttons.children.insert(i+1,rejoin);
-                    }
-                    for card in &mut buttons.children {card.le_flex.x=0.0;card.le_pref.x=480.0;}
-                }
-            }
+            // 58.2's PlaySocialScreen as the game lays it out (its layout groups, no placement of
+            // ours): the co-op cards, Team Events and Custom Content (the Content Browser's Play /
+            // Create). What this install has no data or service for shows the game's own empty
+            // state, controls present but inert (DEVIATIONS.md 10 and 14).
+            Self::Social => social_edits(&mut node),
             Self::Store => {
                 if let Some(catalog)=std::fs::read_to_string(root.join("ui/runtime/store_menu.json")).ok()
                     .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()) {
@@ -1269,6 +1297,33 @@ mod catalog_tests {
         assert_eq!(regions[0].view,"Canvas/List");
         assert_eq!(regions[0].content,"Canvas/List/Content");
         assert_eq!(regions[0].axes,vec2(0.0,1.0));
+    }
+    #[test]
+    fn social_screen_keeps_the_games_two_panels() {
+        // Needs extracted data; skipped without it.
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/PlaySocialUI.json").exists() {return;}
+        let mut node=scene_node(Node::from_json(&serde_json::from_slice::<serde_json::Value>(&std::fs::read(root.join("ui/prefabs/PlaySocialUI.json")).unwrap()).unwrap()));
+        social_edits(&mut node);
+        let base="PlaySocialCanvas/PlaySocialScreen";
+        let on=|p:&str|node.find(&format!("{base}/{p}")).map(|n|n.active);
+        // The game's three panels and the co-op cards, none of ours placed by hand.
+        for p in ["Content/LeftGroup/Social","Content/ContentBrowserPanel",
+            "Content/ContentBrowserPanel/Content/TopButtons/Play","Content/ContentBrowserPanel/Content/TopButtons/Create",
+            "Content/LeftGroup/Social/Content/Buttons/QuickMatch",
+            "Content/LeftGroup/Social/Content/Buttons/CreateMatch","Content/LeftGroup/Social/Content/Buttons/JoinMatch",
+            "TopInfo/Inner/AccoladeNexusBtnGroup/NotificationsButton"] {
+            assert_eq!(on(p),Some(true),"{p}");
+        }
+        // Team Events, the co-op events line and Featured are gone (the owner, 2026-12-09).
+        for p in ["Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
+            "Content/ContentBrowserPanel/Content/FeaturedGroup"] {assert_eq!(on(p),Some(false),"{p}");}
+        // The two panels side by side, centred, the same size and scale.
+        let (l,r)=(node.find(&format!("{base}/Content/LeftGroup")).unwrap(),node.find(&format!("{base}/Content/ContentBrowserPanel")).unwrap());
+        assert_eq!((l.rt.size,l.rt.scale),(r.rt.size,r.rt.scale));assert_eq!(l.rt.pos.x,-r.rt.pos.x);assert!(l.layout.is_none()&&r.layout.is_none());
+        assert_eq!(on("OfflinePanel"),Some(false));
+        // Rejoin Co-op stays our extra card, hidden until a match can be rejoined.
+        assert_eq!(node.find(SOCIAL_BUTTONS).unwrap().children.iter().find(|n|n.name=="RejoinMatch").map(|n|n.active),Some(false));
     }
     #[test]
     fn mailbox_opens_empty() {

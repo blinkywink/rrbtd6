@@ -642,8 +642,19 @@ def main():
     # "path" stays the first active track (single-track readers); "paths" has them all.
     path_pts = next((q["points"] for q in paths if q["active"]), paths[0]["points"] if paths else [])
     length = sum(math.dist(a, b) for a, b in zip(path_pts, path_pts[1:]))
+    # MapLoader.GatherMapBaseArea (VERIFIED-DECOMP 58.2 @0x18180ee00): the world-sized BaseArea is the
+    # scene's BaseArea component's type, else land (2). Water on Erosion, Cargo, Peninsula...: a tower
+    # left on it when Map.DestroyArea removes its platform is sold (recordings mortar_0xx, 58.2).
+    BASE_AREA = -2594866490774849352  # Assets.Scripts.Unity.Map.BaseArea's MonoScript
+    base_type = 2
+    for o in objs.values():
+        if o.type.name == "MonoBehaviour":
+            mt = tt(o.path_id)
+            if mt["m_Script"]["m_PathID"] == BASE_AREA:
+                base_type = int(mt["type"])
+                break
     json.dump({"key": key, "raw_path": raw_path, "path": path_pts, "paths": paths, "path_length": length, "areas": areas, "terrain": terrain,
-               "terrain_size": [tex.m_Width, tex.m_Height] if tex else [0, 0]}, open(os.path.join(d, "map.json"), "w"), indent=0)
+               "terrain_size": [tex.m_Width, tex.m_Height] if tex else [0, 0], "base_type": base_type}, open(os.path.join(d, "map.json"), "w"), indent=0)
     print(f"{key}: {len(paths)} paths ({sum(q['active'] for q in paths)} active), first {len(path_pts)} pts, length {length:.1f}; {len(areas)} areas; terrain {terrain}")
 
     return env

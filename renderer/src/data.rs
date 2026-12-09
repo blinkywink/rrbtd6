@@ -601,6 +601,10 @@ pub struct MapPath {
     /// Each point's height (Unity y; sim z), from tools/assets/export_map.py (empty: 0).
     #[serde(default)]
     pub points_z: Vec<f32>,
+    /// PathModel.customPathWidth of a community custom map's path (isCustomPath; None: a scene
+    /// path): Map.IsPointOnCustomPath keeps towers that far (plus their radius) off the paths.
+    #[serde(default)]
+    pub custom_width: Option<f32>,
 }
 
 /// ProjectileBlockerCollisionReboundModel.

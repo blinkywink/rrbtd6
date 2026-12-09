@@ -177,13 +177,15 @@ fn rules_page(root:&Path,card:&Node)->Option<Node>{
     let mut info=card.find("Background/ChalNameTxt")?.clone();
     info.name="ChallengeInfo".into();info.active=true;info.children.clear();
     info.rt.amin=vec2(0.0,0.0);info.rt.amax=vec2(1.0,0.0);info.rt.pivot=vec2(0.0,0.0);info.rt.pos=vec2(120.0,70.0);info.rt.size=vec2(-900.0,150.0);info.rt.scale=Vec2::ONE;
-    if let Some(t)=&mut info.txt{t.text=String::new();t.auto=true;t.max=t.size.max(60.0);t.min=30.0;t.wrap=true;}
+    if let Some(t)=&mut info.txt{t.text=String::new();t.auto=true;t.max=48.0;t.min=26.0;t.wrap=true;}
     let content=rules.find_mut("Content")?;
     content.children.push(info);content.children.push(play);
     rules.name=CHAL_RULES.into();rules.active=false;
     Some(rules)
 }
 /// ui/mapset.json: each map's id and its map select sprite (MapDetails).
+/// Whether the card's challenge answer is kept (its win rate is then known).
+fn cached_known(root:&Path,code:&str)->bool{crate::community_index::cached(&crate::community_index::challenge_folder(root),code).is_some()}
 fn map_sprites(root:&Path)->Vec<(String,Option<String>)>{
     std::fs::read(root.join("ui/mapset.json")).ok().and_then(|b|serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok()).unwrap_or_default().into_iter()
         .filter_map(|r|Some((r["id"].as_str()?.to_owned(),r["sprite"].as_str().map(str::to_owned)))).collect()
@@ -373,16 +375,22 @@ struct Extra{
     /// it shows (and the page's parts it hid), the drafts shown (the latest first: the Continue
     /// card, then the cells from `hub_at`), and whether it opened the Mod Editor (closing that
     /// comes back to it).
-    hub_cell:Option<Node>,hub:bool,hub_hid:Vec<String>,hub_drafts:Vec<(PathBuf,String,u32,usize,u64)>,hub_at:usize,hub_editing:bool,
+    hub_cell:Option<Node>,hub:bool,hub_hid:Vec<String>,hub_drafts:Vec<(PathBuf,String,u32,usize,u64)>,hub_at:usize,hub_section:usize,hub_editing:bool,
     /// The Content Browser's Challenges tab (community_index.rs): whether it is the tab shown, its
     /// card (ContentBrowserChallengePanel), the chunked index and its sort (community_index::SORTS),
     /// the challenges fetched by code from NK, the one whose rules show (ChallengeRulesScreen,
     /// grafted as `{BASE}/ContentBrowser/{CHAL_RULES}`) with its answer, Play waiting for that
     /// answer, Play's reason when it can't start, and the game Play asks for (frontend.rs).
-    cb_chal:bool,chal_card:Option<Node>,chal_index:Option<crate::community_index::Loader>,chal_sort:usize,
+    cb_ody:bool,cb_chal:bool,chal_card:Option<Node>,map_card:Option<Node>,chal_index:Option<crate::community_index::Loader>,chal_sort:usize,
     chal_fetch:crate::community_index::ChallengeFetch,chal_open:Option<String>,chal_body:Option<Result<serde_json::Value,String>>,
     chal_play:bool,chal_error:Option<String>,chal_rules:bool,rules_detail:Option<super::event_details::Detail>,
     play:Option<crate::community_index::Planned>,
+    /// The cards' creator names, avatars, banners and win rates (card_info.rs), fetched for the cards shown.
+    card_fetch:crate::card_info::Cards,
+    /// The Maps tab (cb_chal is on with it: the cards and paging are the challenges'): its
+    /// chunked index, the map being downloaded for Play (code and answer) and why one couldn't start.
+    cb_maps:bool,nk_maps:crate::nk_maps::Lists,maps_index:Option<crate::community_index::Loader>,
+    map_choice:Option<String>,map_job:Option<(String,std::sync::mpsc::Receiver<Result<serde_json::Value,String>>)>,map_error:Option<String>,
 }
 /// Listed mods shown at first, and added per Show More.
 const LISTING_PAGE:usize=50;
@@ -391,6 +399,8 @@ pub(super) struct Browser {
     root:PathBuf,catalog:Catalog,selected:HashSet<String>,overrides:Overrides,rows:Vec<Card>,focus:Option<usize>,
     query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,switch_overrides:modding::SwitchOverrides,pub pending_switches:Option<modding::SwitchOverrides>,room:Option<(bool,Vec<String>)>,
     extra:Extra,
+    /// How the page opens (set_entry).
+    entry:u8,
     /// BTD6's carousel arrows and page pips (the gallery's), and each centred part of the
     /// screen's design position (`fit`).
     carousel:crate::welcome_popup::Carousel,design:Vec<(String,Vec2)>,
@@ -522,7 +532,7 @@ impl Browser {
         }
         native_theme(node);
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),entry:0,
             carousel:crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")),design:Vec::new()};
         browser.extra.imports_seen=crate::official_mods::finished();
         browser.extra.order=read_order(root);
@@ -543,7 +553,20 @@ impl Browser {
                     if let Some(f)=std::env::var_os("RRBTD6_COMMUNITY_LISTING"){browser.extra.listing_file=true;browser.extra.listing=Some(std::fs::read(f).map_err(|e|e.to_string()).and_then(|b|crate::community_mods::parse_listing(&b)));}
                     // (RRBTD6_MODS_CHALLENGES: its Challenges tab; RRBTD6_CHALLENGE_PICK=<code>: that challenge's rules.)
                     if std::env::var_os("RRBTD6_MODS_CHALLENGES").is_some(){browser.extra.cb_chal=true;}
+                    // (RRBTD6_MODS_MAPS: its Maps tab.)
+                    if std::env::var_os("RRBTD6_MODS_MAPS").is_some(){browser.extra.cb_chal=true;browser.extra.cb_maps=true;}
+                    // (RRBTD6_MODS_ODYSSEYS: its Odysseys tab; RRBTD6_MODS_LIBRARY: the Library tab.)
+                    if std::env::var_os("RRBTD6_MODS_ODYSSEYS").is_some(){browser.extra.cb_ody=true;}
+                    if std::env::var_os("RRBTD6_MODS_LIBRARY").is_some(){browser.extra.cb_library=true;}
                     if let Ok(code)=std::env::var("RRBTD6_CHALLENGE_PICK"){browser.extra.cb_chal=true;browser.open_challenge(&code,false);}
+                    // (RRBTD6_MODS_QUERY=<text>: typed in the search; RRBTD6_MODS_SORT=<n>: that sort of the tab;
+                    // RRBTD6_MODS_PAGE=<n>: that page, from 1.)
+                    if let Ok(q)=std::env::var("RRBTD6_MODS_QUERY"){browser.extra.cb_query=q;}
+                    if let Some(n)=std::env::var("RRBTD6_MODS_SORT").ok().and_then(|v|v.parse::<usize>().ok()){
+                        browser.extra.chal_sort=n.min(crate::community_index::SORTS.len()-1);
+                        if let Some(&(sort,_,_))=crate::community_mods::Sort::ALL.get(n){browser.extra.listing_sort=sort;}
+                    }
+                    if let Some(n)=std::env::var("RRBTD6_MODS_PAGE").ok().and_then(|v|v.parse::<usize>().ok()){browser.extra.cb_page=n.saturating_sub(1);}
                     // (RRBTD6_MODS_PICK=<code>: that card's mod page.)
                     if let Ok(code)=std::env::var("RRBTD6_MODS_PICK"){browser.extra.cb_page_of=Some(code);}
                     browser.show_browser(node);
@@ -587,6 +610,31 @@ impl Browser {
             c.rt.pos=design*k+vec2(0.0,dy);c.rt.scale=Vec2::splat(k);
         }
     }
+    /// How the page opens next (frontend `mods_entry`): 0 the Mod Manager popup (the map select's
+    /// Mod Manager button), 1 the Content Browser, 2 the Creator Hub (Social's Play / Create).
+    /// `now`: a page just made, which shows it at once.
+    pub fn set_entry(&mut self,node:&mut Node,entry:u8,now:bool){
+        self.entry=entry;
+        if now{self.apply_entry(node);}
+    }
+    fn apply_entry(&mut self,node:&mut Node){
+        // RustTD6's own mods screen (the home screen's Mods button) is for RustTD6 mods only: its
+        // Manager and Browse tabs (BTD6's mods: the Mod Manager popup and the Content Browser) are not shown.
+        for tab in ["Manager","Browse","RustTD6"]{node.set_active(&format!("{TOOLS}/{tab}"),self.entry!=3);}
+        // (No tab row: the list starts right under the search box.)
+        if self.entry==3{
+            let from=TITLE_H+20.0+110.0+20.0;
+            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y=-from;n.rt.size.y=PANE_H-from-25.0;}
+        }
+        if self.entry==3&&self.room.is_none(){
+            self.set_view(node,false);self.filter=ModFilter::RustTD6;self.reset_list=true;
+            if self.extra.index.is_none()&&!self.extra.fetching{self.fetch_index();}
+            self.refresh_list(node);return;
+        }
+        if self.entry==0||self.room.is_some(){return;}
+        self.show_browser(node);
+        if self.entry==2&&self.extra.cb{self.entry=1;self.show_hub(node);}
+    }
     pub fn reopen(&mut self,node:&mut Node){
         // (Back from the Mod Editor the hub opened: the hub again.)
         let hub=std::mem::take(&mut self.extra.hub_editing)&&self.extra.hub;
@@ -602,6 +650,7 @@ impl Browser {
         self.extra.order=read_order(&self.root);
         self.room=None;self.set_view(node,true);
         self.edit=None;self.search_focus=false;self.reset_list=true;self.room=None;self.notice=None;self.icons_dirty=true;self.rebuild(node);
+        self.apply_entry(node);
     }
     pub fn bind_room(&mut self,node:&mut Node,room:Option<(&[rrbtd6_coop::ModPackage],bool)>){
         let Some((packages,host))=room else{
@@ -655,15 +704,6 @@ impl Browser {
         // (Under the scroll view, so the rows draw over the list's blue.)
         let at=base.children.iter().position(|c|c.name=="AvailableTracks").unwrap_or(base.children.len());
         base.children.insert(at,mm);
-        // RustTD6's own mods are a separate screen: a button beside OK opens it.
-        if let Some(buttons)=node.find_mut(&format!("{BASE}/ModManager/Panel/Buttons")){
-            if let Some(mut b)=buttons.children.iter().find(|c|c.name=="OkButton").cloned(){
-                b.name="RustTD6Button".into();
-                if let Some(img)=&mut b.img{img.sprite=Some("BlueBtnLong".into());}
-                if let Some(t)=b.find_mut("ConfirmText").and_then(|n|n.txt.as_mut()){t.text="RustTD6 Mods".into();t.auto=true;t.min=40.0;}
-                buttons.children.insert(0,b);
-            }
-        }
         self.extra.mm_row=Some(row);self.extra.views=views;
         // The play-blocked notice pip's popup (ModItemView.ShowPlayBlockReason): the game's
         // CommonPopup with OK, over the Mod Manager.
@@ -701,6 +741,13 @@ impl Browser {
         if !popup{self.design.retain(|(n,_)|n!="AvailableTracks");}
         self.reset_list=true;
     }
+    /// The Mod Manager's rows, indices into `rows`: BTD6-format mods first, then RustTD6's own
+    /// (each in the list's order). One place to enable both kinds (DEVIATIONS.md 7).
+    fn popup_ids(&self)->Vec<usize>{
+        let mut ids:Vec<usize>=self.rows.iter().enumerate().filter(|(_,c)|c.btd6).map(|(i,_)|i).collect();
+        ids.extend(self.rows.iter().enumerate().filter(|(_,c)|!c.btd6).map(|(i,_)|i));
+        ids
+    }
     /// The Mod Manager's rows (BTD6-format mods, in the list's order): SubscribedModItem clones.
     fn refresh_popup(&mut self,node:&mut Node){
         let Some(template)=self.extra.mm_row.clone() else{return};
@@ -711,8 +758,14 @@ impl Browser {
             if let Some(t)=s.find_mut("Text"){t.rt.size.x=w-200.0;}
             list.push(s);
         }
-        let ids:Vec<usize>=self.rows.iter().enumerate().filter(|(_,c)|c.btd6).map(|(i,_)|i).collect();
+        let ids=self.popup_ids();
         for (k,&i) in ids.iter().enumerate(){
+            // (Both kinds present: a plain line names each group.)
+            if k==0||(self.rows[ids[k-1]].btd6&&!self.rows[i].btd6){
+                let mut h=self.para("Group",if self.rows[i].btd6{"BTD6 mods"}else{"RustTD6 mods"},56.0,template.rt.size.x);
+                if let Some(t)=&mut h.txt{t.color=WHITE;t.h=0;}
+                list.push(h);
+            }
             let card=&self.rows[i];
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
             let mut row=template.clone();row.name=format!("Mod{i}");row.active=true;
@@ -737,19 +790,19 @@ impl Browser {
             let usable=card.id.is_some()&&(card.error.is_none()||on);
             row.set_active(&format!("{b}/ActionButtons/ModEnabledToggle/InsertImage/Tick"),on);
             if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle")){if !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}}
-            for (name,allowed) in [("MoveUpButton",k>0),("MoveDownButton",k+1<ids.len())]{
+            for (name,allowed) in [("MoveUpButton",k>0&&self.rows[ids[k-1]].btd6==card.btd6),("MoveDownButton",k+1<ids.len()&&self.rows[ids[k+1]].btd6==card.btd6)]{
                 if let Some(n)=row.find_mut(&format!("{b}/ListOrderButtons/{name}")){n.button=allowed;if !allowed{n.alpha=0.4;}}
             }
             list.push(row);
         }
         if ids.is_empty(){
-            let mut p=self.para("Empty","No mods yet. Mods you add from BTD6's Content Browser (Browse Mods under RustTD6 Mods), make with Create Mod, or made in BTD6 itself show here.",56.0,template.rt.size.x);
+            let mut p=self.para("Empty","No mods yet. Mods you add from Social's Browse + Play, RustTD6's own mods (the Mods button on the home screen), or made in BTD6 itself show here.",56.0,template.rt.size.x);
             if let Some(t)=&mut p.txt{t.color=WHITE;t.h=2;}
             list.push(p);
         }
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
         // All Mods: on when every mod that can be is on (ExtraSettingsPanel's switch).
-        let all=self.rows.iter().filter(|c|c.btd6&&!c.blocked()).collect::<Vec<_>>();
+        let all=self.rows.iter().filter(|c|!c.blocked()).collect::<Vec<_>>();
         let on=!all.is_empty()&&all.iter().all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
         let toggle=format!("{BASE}/ModManager/Panel/AllModsToggle/Anim");
         if let Some(n)=node.find_mut(&format!("{toggle}/BtnOn")){n.rt.pos.x=if on{90.0}else{-90.0};}
@@ -767,22 +820,21 @@ impl Browser {
             return true;
         }
         if hit(node,&format!("{p}/Panel/Buttons/OkButton")){self.extra.close=true;return true;}
-        if hit(node,&format!("{p}/Panel/Buttons/RustTD6Button")){self.set_view(node,false);self.refresh_list(node);return true;}
         if hit(node,&format!("{p}/Panel/AllModsToggle")){
-            let on=self.rows.iter().filter(|c|c.btd6&&!c.blocked()).all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
-            let ids:Vec<String>=self.rows.iter().filter(|c|c.btd6).filter_map(|c|c.id.clone()).collect();
+            let on=self.rows.iter().filter(|c|!c.blocked()).all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
+            let ids:Vec<String>=self.rows.iter().filter_map(|c|c.id.clone()).collect();
             if on{for id in &ids{self.selected.remove(id);}}
-            else{self.selected.extend(self.rows.iter().filter(|c|c.btd6&&!c.blocked()).filter_map(|c|c.id.clone()));}
+            else{self.selected.extend(self.rows.iter().filter(|c|!c.blocked()).filter_map(|c|c.id.clone()));}
             let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);self.notice=None;self.rebuild(node);return true;
         }
-        let ids:Vec<usize>=self.rows.iter().enumerate().filter(|(_,c)|c.btd6).map(|(i,_)|i).collect();
+        let ids=self.popup_ids();
         for (k,&i) in ids.iter().enumerate(){
             let row=format!("{LIST}/Mod{i}/Button");
             if hit(node,&format!("{row}/ActionButtons/ModEnabledToggle")){self.toggle(node,i);return true;}
             for (name,up) in [("MoveUpButton",true),("MoveDownButton",false)]{
                 if hit(node,&format!("{row}/ListOrderButtons/{name}")){
                     let j=if up{k.checked_sub(1)}else{Some(k+1).filter(|j|*j<ids.len())};
-                    if let Some(j)=j{self.swap_rows(ids[k],ids[j]);self.refresh_popup(node);}
+                    if let Some(j)=j.filter(|j|self.rows[ids[*j]].btd6==self.rows[i].btd6){self.swap_rows(ids[k],ids[j]);self.refresh_popup(node);}
                     return true;
                 }
             }
@@ -795,8 +847,8 @@ impl Browser {
                 return true;
             }
             if hit(node,&row){
-                // (The game opens the mod's page; RustTD6's screen shows it, with why it can't apply.)
-                self.focus=Some(i);self.filter=ModFilter::Manager;self.reset_details=true;self.set_view(node,false);self.refresh_list(node);return true;
+                // (The game's own screen has no page behind a row either: RustTD6's full mods screen is gone, DEVIATIONS.md 7.)
+                return true;
             }
         }
         // (Outside the panel: the dimmed background closes the popup.)
@@ -824,8 +876,8 @@ impl Browser {
         cb.common=None;cb.active=false;
         cb.children.retain(|c|c.name!="AccoladeNotificationsPanel");
         let c="Container";let vl=format!("{c}/CenterGroup/VerticalLayout");
-        for part in ["JewelBar","CenterGroup/AdvancedSearchPanel","AccoladeNexusBtnGroup","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
-        for part in ["SearchBar/AdvancedSearchBtn","SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
+        for part in ["JewelBar","CenterGroup/AdvancedSearchPanel","ButtonsGroup/ContinueBtn","ButtonsGroup/CurationBtn","FlavorDropdown/FeaturedImage"]{cb.set_active(&format!("{c}/{part}"),false);}
+        for part in ["SearchBar/ModType","ScrollArea/RequiresInternetTxt"]{cb.set_active(&format!("{vl}/{part}"),false);}
         // The filter tabs: FiltersLayout's children expand (childForceExpandWidth), so it is
         // flexible in FiltersBar and fills the bar, a quarter for each tab. Mods and Challenges
         // (when setup exported its card) are the ones this browser has: the others show dimmed
@@ -833,8 +885,9 @@ impl Browser {
         if let Some(f)=cb.find_mut(&format!("{vl}/FiltersBar/FiltersLayout")){f.le_flex.x=1.0;}
         // (ContentBrowser.chalPanelTemplate.)
         self.extra.chal_card=Node::load(&self.root.join("ui/prefabs/ContentBrowserChallengePanel.json"));
+        self.extra.map_card=Node::load(&self.root.join("ui/prefabs/ContentBrowserMapPanel.json"));
         for tab in ["ChallengesTog","OdysseysTog","MapsTog"]{
-            if tab=="ChallengesTog"&&self.extra.chal_card.is_some(){continue;}
+            if (tab!="OdysseysTog"&&self.extra.chal_card.is_some())||tab=="OdysseysTog"{continue;}
             if let Some(t)=cb.find_mut(&format!("{vl}/FiltersBar/FiltersLayout/{tab}")){t.alpha=0.5;}
         }
         // Create's icon for the Mods tab (ContentBrowser.ShowCreateIcon: createBtnIconSprites,
@@ -885,8 +938,10 @@ impl Browser {
             let Some(base)=node.find_mut(BASE) else{return};
             self.extra.hub_hid=base.children.iter().filter(|c|c.active&&c.name!=HUB).map(|c|c.name.clone()).collect();
             for c in &mut base.children{c.active=c.name==HUB;}
-            self.extra.hub=true;self.extra.hub_at=0;
+            self.extra.hub=true;self.extra.hub_at=0;self.extra.hub_section=0;
         }
+        // (Autotest: RRBTD6_HUB_SECTION=2 (Odysseys) or 3 (Maps).)
+        if cfg!(not(test))&&std::env::var_os("RRBTD6_AUTOTEST").is_some(){if let Some(n)=std::env::var("RRBTD6_HUB_SECTION").ok().and_then(|v|v.parse::<usize>().ok()){self.extra.hub_section=n.min(3);}}
         self.refresh_hub(node);
     }
     fn close_hub(&mut self,node:&mut Node){
@@ -904,12 +959,22 @@ impl Browser {
         let h=format!("{BASE}/{HUB}/Content/Panel/HubRoot");
         for (i,row) in HUB_ROWS.iter().enumerate(){
             let r=format!("{h}/Rail/{row}");
-            node.set_active(&format!("{r}/BgSelected"),i==0);
+            node.set_active(&format!("{r}/BgSelected"),i==self.extra.hub_section);
             let (count,last)=if i==0{(drafts.len(),drafts.first().map(|d|hub_ago(d.4,1)).unwrap_or_default())}else{(0,String::new())};
             node.set_text(&format!("{r}/Content/TextCol/Row/CountPill/Text"),&hub_drafts_text(count));
             node.set_text(&format!("{r}/Content/TextCol/LastEdited"),&last);
-            if i>0{if let Some(n)=node.find_mut(&r){n.alpha=0.5;}}
+            if i>0&&i!=self.extra.hub_section{if let Some(n)=node.find_mut(&r){n.alpha=0.5;}}else if let Some(n)=node.find_mut(&r){n.alpha=1.0;}
         }
+        let section=self.extra.hub_section;
+        let msg=match section{1=>"RustTD6 does not save challenges yet. A co-op lobby's Custom match rules are edited there.",2=>"RustTD6 does not support Odysseys yet.",3=>"RustTD6 does not support the Map Maker yet.",_=>""};
+        let mut note=self.para("SectionMsg",msg,48.0,1200.0);
+        note.rt.amin=Vec2::new(0.5,0.5);note.rt.amax=Vec2::new(0.5,0.5);note.rt.pos=Vec2::ZERO;note.layout=None;
+        if let Some(t)=&mut note.txt{t.color=WHITE;}
+        if let Some(d)=node.find_mut(&format!("{h}/Detail")){
+            d.children.retain(|c|c.name!="SectionMsg");
+            if section>0{d.children.push(note);}
+        }
+        node.set_active(&format!("{h}/Detail/Content"),section==0);
         let c=format!("{h}/Detail/Content/ContinueCard");
         node.set_active(&c,!drafts.is_empty());
         if let Some(d)=drafts.first(){
@@ -938,6 +1003,11 @@ impl Browser {
     /// the Mod Editor, New a new mod, More the next drafts.
     fn click_hub(&mut self,node:&mut Node,pointer:Vec2)->bool{
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
+        let rail=format!("{BASE}/{HUB}/Content/Panel/HubRoot/Rail");
+        for (i,row) in HUB_ROWS.iter().enumerate(){
+            if hit(node,&format!("{rail}/{row}")){self.extra.hub_section=i;self.refresh_hub(node);return true;}
+        }
+        if self.extra.hub_section>0{return true;}
         let h=format!("{BASE}/{HUB}/Content/Panel/HubRoot/Detail/Content");
         let at=self.extra.hub_at.min(self.extra.hub_drafts.len());
         let mut open=None;
@@ -1022,7 +1092,9 @@ impl Browser {
     /// Shows the Content Browser (its Mods tab), or not.
     fn show_browser(&mut self,node:&mut Node){
         if self.extra.cb_card.is_none()||self.room.is_some(){self.set_view(node,false);self.filter=ModFilter::Browse;self.refresh_list(node);return;}
-        self.set_view(node,false);self.extra.cb=true;
+        // (Already open: keep the page and the challenge that picked it.)
+        if !self.extra.cb{self.set_view(node,false);}
+        self.extra.cb=true;
         for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon","AvailableTracks"]{node.set_active(&format!("{BASE}/{part}"),false);}
         node.set_active(&format!("{BASE}/ContentBrowser"),true);
         // (After a failure, opening it again tries again.)
@@ -1035,13 +1107,34 @@ impl Browser {
         if self.extra.listing_file{return;}
         self.extra.listing=crate::community_mods::listing_from(&self.extra.mods_index.pager,self.extra.listing_sort);
     }
+    /// The index of the tab shown (Challenges or Maps).
     fn chal_index(&mut self)->&mut crate::community_index::Loader{
-        self.extra.chal_index.get_or_insert_with(||crate::community_index::Loader::new(crate::community_index::Kind::Challenges))
+        use crate::community_index::{Kind,Loader};
+        if self.extra.cb_maps{self.extra.maps_index.get_or_insert_with(||Loader::new(Kind::Maps))}
+        else{self.extra.chal_index.get_or_insert_with(||Loader::new(Kind::Challenges))}
     }
+    /// The Maps tab while the community maps index isn't there: NK's public lists (nk_maps.rs).
+    fn maps_fallback(&self)->bool{
+        self.extra.cb_maps&&!self.extra.cb_library&&matches!(self.extra.maps_index.as_ref().map(|i|&i.pager.meta),Some(Some(Err(_))))
+    }
+    fn shown_index(&self)->&Option<crate::community_index::Loader>{if self.extra.cb_maps{&self.extra.maps_index}else{&self.extra.chal_index}}
     /// The challenges the Challenges tab lists: the sort's loaded rows matching every word of the
     /// search (name, map, code), or on Library the ones opened before (kept on this PC).
     fn chal_list(&self)->Vec<crate::community_index::Item>{
         use crate::community_index as ci;
+        if self.extra.cb_library&&self.extra.cb_maps{
+            // (Maps downloaded here to play: custom_maps' folder.)
+            let q=self.extra.cb_query.to_lowercase();
+            let mut out:Vec<ci::Item>=std::fs::read_dir(crate::custom_maps::folder(&self.root)).into_iter().flatten().flatten().filter_map(|e|{
+                let path=e.path();
+                let code=path.file_stem()?.to_string_lossy().into_owned();
+                if path.extension()? != "json"||!ci::Kind::Maps.valid_id(&code){return None;}
+                let doc=crate::custom_maps::parse_document(&std::fs::read(&path).ok()?).ok()?;
+                Some(ci::Item{name:doc["name"].as_str().unwrap_or(&code).chars().take(80).collect(),map:String::new(),created:String::new(),plays:0,upvotes:0,id:code})
+            }).filter(|m|q.split_whitespace().all(|t|format!("{} {}",m.name,m.id).to_lowercase().contains(t))).collect();
+            out.sort_by(|a,b|a.name.cmp(&b.name));
+            return out;
+        }
         if self.extra.cb_library{
             let dir=ci::challenge_folder(&self.root);
             return ci::cached_codes(&dir).into_iter().filter_map(|code|{
@@ -1051,13 +1144,32 @@ impl Browser {
                     created:String::new(),plays:n("plays"),upvotes:n("upvotes"),id:code})
             }).collect();
         }
-        let Some(index)=&self.extra.chal_index else{return Vec::new()};
+        if self.maps_fallback(){
+            let q=self.extra.cb_query.to_lowercase();
+            return self.extra.nk_maps.rows(ci::SORTS[self.extra.chal_sort].0).iter().filter(|m|{
+                let hay=format!("{} {}",m.name,m.id).to_lowercase();q.split_whitespace().all(|t|hay.contains(t))
+            }).cloned().collect();
+        }
+        let Some(index)=self.shown_index() else{return Vec::new()};
         let q=self.extra.cb_query.to_lowercase();
         index.pager.rows(ci::SORTS[self.extra.chal_sort].0).into_iter().filter(|m|{
             let hay=format!("{} {} {}",m.name,m.map,m.id).to_lowercase();
             q.split_whitespace().all(|t|hay.contains(t))
         }).cloned().collect()
     }
+    /// A map's Play: its document (custom_maps::download, one request unless kept) on a worker,
+    /// then the game on the map it names with the difficulty and mode it sets (poll_community).
+    fn play_map(&mut self,code:&str){
+        if self.extra.map_job.is_some(){return;}
+        self.extra.map_error=None;
+        if !crate::community_index::Kind::Maps.valid_id(code){self.extra.map_error=Some("A map code is letters and digits.".into());return;}
+        let (tx,rx)=std::sync::mpsc::channel();
+        let (root,c)=(self.root.clone(),code.to_owned());
+        std::thread::spawn(move||{let _=tx.send(crate::custom_maps::download(&root,&c));});
+        self.extra.map_job=Some((code.to_ascii_uppercase(),rx));
+    }
+    /// A map downloaded for Play: its code, for the frontend to open the difficulty and mode choice on.
+    pub fn take_map_request(&mut self)->Option<String>{self.extra.map_choice.take()}
     /// Opens a challenge's rules (and starts it when `play`): its kept copy, else one request to
     /// NK's Open Data (community_index::ChallengeFetch paces them).
     fn open_challenge(&mut self,code:&str,play:bool){
@@ -1087,16 +1199,24 @@ impl Browser {
     /// upvotes, Play), its pages, and the open challenge's rules.
     fn refresh_challenges(&mut self,node:&mut Node){
         use crate::community_index as ci;
-        let Some(template)=self.extra.chal_card.clone() else{return};
+        // (The Maps tab's own card, ContentBrowser.mapPanelTemplate, when setup extracted it; else the challenge's.)
+        let Some(template)=(if self.extra.cb_maps{self.extra.map_card.clone().or_else(||self.extra.chal_card.clone())}else{self.extra.chal_card.clone()}) else{return};
         let c=format!("{BASE}/ContentBrowser/Container");let vl=format!("{c}/CenterGroup/VerticalLayout");
         let sort=ci::SORTS[self.extra.chal_sort].0;
         let list=self.chal_list();
-        let (count,pending,error)=match &self.extra.chal_index{
-            Some(i)=>(i.pager.count(sort),i.pager.pending(sort,(self.extra.cb_page+1)*Self::CB_PAGE),i.pager.error(sort)),
+        let (count,pending,error)=if self.maps_fallback(){
+            let sort=ci::SORTS[self.extra.chal_sort].0;
+            let have=self.extra.nk_maps.rows(sort).len();
+            (have+if self.extra.nk_maps.more(sort){Self::CB_PAGE}else{0},self.extra.nk_maps.pending()||self.extra.nk_maps.more(sort),self.extra.nk_maps.error(sort).map(str::to_owned))
+        }else{match self.shown_index(){
+            Some(i)=>(i.pager.count(sort),i.pager.pending(sort,(self.extra.cb_page+1)*Self::CB_PAGE),i.pager.error(sort).map(|e|e.to_string())),
             None=>(0,true,None),
-        };
+        }};
         let listed=if self.extra.cb_library||!self.extra.cb_query.trim().is_empty(){0}else{count};
         let pages=list.len().max(listed).div_ceil(Self::CB_PAGE).max(1);
+        // (Until the index has answered the page asked for stays: the autotest switch, or a page
+        // the list is still loading.)
+        let pages=if count==0&&pending{pages.max(self.extra.cb_page+1)}else{pages};
         self.extra.cb_page=self.extra.cb_page.min(pages-1);
         let at=self.extra.cb_page*Self::CB_PAGE;
         let maps=map_sprites(&self.root);
@@ -1107,28 +1227,73 @@ impl Browser {
             let b="Background";
             card.set_text(&format!("{b}/ChalNameTxt"),&m.name);
             // (The map's map select art, as ChallengePanel shows the challenge's map.)
-            let sprite=maps.iter().find(|(id,_)|id.eq_ignore_ascii_case(&m.map)).and_then(|(_,s)|s.clone());
+            // (A map that isn't in the map list, the Challenge Editor's own base map: its map select art by name, as NK's mapURL names it.)
+            let sprite=maps.iter().find(|(id,_)|id.eq_ignore_ascii_case(&m.map)).and_then(|(_,s)|s.clone())
+                .or_else(||(maps.iter().any(|(id,_)|id.eq_ignore_ascii_case(&m.map))||m.map=="BaseEditorMap").then(||format!("MapSelect{}Button",m.map)));
+            // (A map that isn't in the map list is a custom one: the Challenge Editor's base map art.)
+            let sprite=sprite.or_else(||Some("MapSelectBaseEditorMapButton".to_owned()));
             card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),sprite.as_deref());
+            // (The map card's MapImg is tinted dark blue until its thumbnail loads, MapPanel.LoadMapThumbnailAsync:
+            // a Maps card shows that tint and the spinner until its preview is in.)
+            if self.extra.cb_maps&&self.extra.map_card.is_some(){
+                card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),None);
+            }
             for part in ["MapGroup/MapMask/MapLoadingSpinner","MapGroup/CompletedImg","MapGroup/Modded","OldChallengePanel","LeftSideIcons/Featured","LeftSideIcons/DeleteButton","RightSideIcons/AccoladeDisplay",
-                         "CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame","SecondaryActions/FavouriteToggle","SecondaryActions/TrophyImgTgl","SecondaryActions/WinPercTxt"]{
+                         "CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame"]{
                 card.set_active(&format!("{b}/{part}"),false);
             }
-            // (No maker's name in the index: the code, which is what a player shares.)
-            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),&m.id);
-            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);
-            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&crate::community_mods::count(m.upvotes));
-            let loading=busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play;
+            // (The maker, their pictures and the win rate come from Ninja Kiwi per card as it is
+            // shown (card_info.rs); until then the game's empty placeholders: no name, no pictures.)
+            let maps_tab=self.extra.cb_maps;
+            let info=crate::card_info::info(&self.root,&m.id,maps_tab);
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),info.creator.as_deref().unwrap_or(""));
+            for (part,path,fallback) in [("CreatorGroup/AvatarImg",&info.avatar,&info.avatar_sprite),("CreatorGroup/CustomBanner",&info.banner,&info.banner_sprite)]{
+                // (The downloaded picture once it is in; until then, or when NK has none, the game's own sprite.)
+                let down=path.as_ref().map(|p|crate::card_info::sprite_name(p));
+                let name=match &down{Some(n) if self.extra.art_ready.contains(n)=>Some(n.clone()),_=>fallback.clone()};
+                if let (Some(n),Some(p))=(&down,path){if !self.extra.art_ready.contains(n)&&self.extra.art_asked.insert(n.clone()){self.extra.art_new.push((n.clone(),p.clone()));}}
+                let Some(name)=name.filter(|_|info.creator.is_some())else{continue};
+                let target=if part.ends_with("AvatarImg"){part.to_owned()}else{format!("{part}/Image")};
+                card.set_active(&format!("{b}/{part}"),true);
+                if part.ends_with("AvatarImg"){card.set_active(&format!("{b}/CreatorGroup/AvatarFrame"),true);card.set_active(&format!("{b}/CreatorGroup/AvatarImg/Verified"),false);card.set_active(&format!("{b}/CreatorGroup/AvatarImg/FollowingImg"),false);}
+                card.set_sprite(&format!("{b}/{target}"),Some(&name));
+                if let Some(img)=card.find_mut(&format!("{b}/{target}")).and_then(|n|n.img.as_mut()){img.preserve=true;}
+            }
+            if maps_tab&&self.extra.map_card.is_some()&&info.map_image.is_none(){
+                card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),true);
+                if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
+            }
+            // (A map's own preview once fetched; until then the editor's art stands in.)
+            if let Some(path)=&info.map_image{
+                let name=crate::card_info::sprite_name(path);
+                if self.extra.art_ready.contains(&name){
+                    card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),Some(&name));
+                    card.set_img_color(&format!("{b}/MapGroup/MapMask/MapImg"),WHITE);
+                    card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),false);
+                }
+                else if self.extra.art_asked.insert(name.clone()){self.extra.art_new.push((name,path.clone()));}
+            }
+            card.set_text(&format!("{b}/SecondaryActions/WinPercTxt"),&info.win_percent());
+            let known=info.plays>0||(!maps_tab&&cached_known(&self.root,&m.id));
+            card.set_active(&format!("{b}/SecondaryActions/WinPercTxt"),known);
+            card.set_active(&format!("{b}/SecondaryActions/TrophyImgTgl"),known);
+            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),false);
+            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&crate::community_mods::count(if maps_tab{info.upvotes}else{m.upvotes}));
+            let loading=if maps_tab{self.extra.map_job.as_ref().is_some_and(|(c,_)|c==&m.id)}else{busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play};
             for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",!loading),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
             if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate=-270.0;}
             cards.push(card);
         }
         let none=cards.is_empty();
         if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children=cards;g.rt.scale=Vec2::splat(CB_SCALE);}
-        let loading=none&&!self.extra.cb_library&&pending&&(at<listed||self.extra.chal_index.as_ref().is_none_or(|i|i.pager.meta.is_none()));
+        let loading=none&&!self.extra.cb_library&&pending&&(at<listed||self.shown_index().as_ref().is_none_or(|i|i.pager.meta.is_none()));
         node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
-        let nothing=if loading||!none{None}else if let Some(e)=error.filter(|_|!self.extra.cb_library){
-            Some(format!("The community challenges couldn't be loaded ({e}). A challenge's code still opens it."))
-        }else if self.extra.cb_library{Some("No challenges opened yet. Pick one in Content Browser, or type its code.".to_owned())}
+        let maps=self.extra.cb_maps;
+        let nothing=if let Some(e)=self.extra.map_error.clone().filter(|_|maps){Some(e)}
+        else if loading||!none{None}else if let Some(e)=error.filter(|_|!self.extra.cb_library){
+            Some(if maps{format!("The community maps couldn't be loaded ({e}). A map's code still plays it.")}
+                else{format!("The community challenges couldn't be loaded ({e}). A challenge's code still opens it.")})
+        }else if self.extra.cb_library{Some(if maps{"No maps downloaded yet. Pick one in Content Browser, or type its code."}else{"No challenges opened yet. Pick one in Content Browser, or type its code."}.to_owned())}
         else{Some("No data found.".to_owned())};
         node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),nothing.is_some());
         if let Some(t)=&nothing{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),t);}
@@ -1155,7 +1320,12 @@ impl Browser {
                 let view=rules_view(body);
                 let root=self.root.clone();
                 self.extra.rules_detail.get_or_insert_with(||super::event_details::Detail::new(&root,"community")).fill(node,&base,&view);
-                let mut line=format!("{} \u{2022} Code {code}",crate::community_index::details_line(body));
+                let detail=self.extra.rules_detail.as_ref();
+                let names=|key:&str,fallback:&str|detail.map(|d|d.text(key,fallback).to_owned()).unwrap_or_else(||fallback.to_owned());
+                let mut line=format!("{} \u{2022} Code {code}",crate::community_index::details_line_with(body,&names));
+                // (The card's own fields: the maker, plays and win rate.)
+                let info=crate::card_info::info(&root,&code,false);
+                if let Some(c)=&info.creator{line=format!("By {c} \u{2022} {line}");}
                 if let Some(e)=&self.extra.chal_error{line=e.clone();}
                 (body["name"].as_str().map(str::to_owned).or(listed).unwrap_or_else(||code.clone()),line)
             }
@@ -1203,8 +1373,8 @@ impl Browser {
         for (tab,on) in [("ContentBrowserTab",!self.extra.cb_library),("LibraryTab",self.extra.cb_library)]{
             node.set_active(&format!("{c}/TopTabs/{tab}/BgSelected"),on);node.set_active(&format!("{c}/TopTabs/{tab}/Bg"),!on);
         }
-        let chal=self.extra.cb_chal;
-        for (tab,on) in [("ChallengesTog",chal),("OdysseysTog",false),("MapsTog",false),("ModsTog",!chal)]{
+        let ody=self.extra.cb_ody;let chal=self.extra.cb_chal&&!ody;let maps=self.extra.cb_maps&&chal;
+        for (tab,on) in [("ChallengesTog",chal&&!maps),("OdysseysTog",ody),("MapsTog",maps),("ModsTog",!chal&&!ody)]{
             node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/BgSelected"),on);
             node.set_active(&format!("{vl}/FiltersBar/FiltersLayout/{tab}/Bg"),!on);
         }
@@ -1219,13 +1389,25 @@ impl Browser {
         node.set_text(&format!("{c}/FlavorDropdown/Text"),label);
         if let Some(t)=node.find_mut(&format!("{c}/FlavorDropdown/Text")).and_then(|n|n.txt.as_mut()){t.size=72.0;t.max=72.0;t.min=36.0;t.auto=true;}
         // (Create opens the Creator Hub on the Mods tab; challenges aren't made here.)
-        node.set_active(&format!("{c}/ButtonsGroup"),!chal);node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),true);
+        node.set_active(&format!("{c}/ButtonsGroup"),!chal&&!ody);node.set_active(&format!("{c}/ButtonsGroup/CreateBtn"),true);
+        if ody{
+            // (Odysseys: no list; the browser's own empty-state text says so.)
+            if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children.clear();}
+            node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),false);
+            node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),true);
+            node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),"RustTD6 does not support Odysseys yet.");
+            node.set_active(&format!("{BASE}/ContentBrowser/{CHAL_RULES}"),false);
+            node.set_text(&format!("{c}/Pagination/PageTxt"),"Page: 1 of 1");
+            for b in ["PreviousPageBtn","NextPageBtn"]{node.set_active(&format!("{c}/Pagination/{b}"),false);}
+            return;
+        }
         if chal{self.refresh_challenges(node);return;}
         node.set_active(&format!("{BASE}/ContentBrowser/{CHAL_RULES}"),false);
         let list=self.browser_list();
         // (The whole sort pages on while the rest of its chunks are still to load.)
         let listed=match &self.extra.listing{Some(Ok(l)) if !self.extra.cb_library&&self.extra.cb_query.trim().is_empty()=>l.listed.unwrap_or(0) as usize,_=>0};
         let pages=list.len().max(listed).div_ceil(Self::CB_PAGE).max(1);
+        let pages=if self.extra.listing.is_none(){pages.max(self.extra.cb_page+1)}else{pages};
         self.extra.cb_page=self.extra.cb_page.min(pages-1);
         let at=self.extra.cb_page*Self::CB_PAGE;
         let added:HashSet<String>=cm::list(&self.root).into_iter().map(|d|d.code).collect();
@@ -1244,16 +1426,17 @@ impl Browser {
             card.set_active(&format!("{b}/MapGroup/ModInfo/InstalledIcon"),added.contains(&m.id));
             // (The maker's name from the published listing; no avatars, banners or follows offline.)
             card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),&m.author);
-            for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame","SecondaryActions/FavouriteToggle"]{card.set_active(&format!("{b}/{part}"),false);}
-            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);
+            for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame"]{card.set_active(&format!("{b}/{part}"),false);}
+            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),false);
             card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&cm::count(m.upvotes));
             cards.push(card);
         }
         let shown_none=cards.is_empty();
         if let Some(g)=node.find_mut(&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup")){g.children=cards;g.rt.scale=Vec2::splat(CB_SCALE);}
-        let loading=self.extra.listing.is_none()||(shown_none&&at<listed&&self.extra.mods_index.pager.pending(self.extra.listing_sort.key(),at+1));
+        let loading=!self.extra.cb_library&&self.extra.listing.is_none()||(shown_none&&at<listed&&self.extra.mods_index.pager.pending(self.extra.listing_sort.key(),at+1));
         node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
         let nothing=match &self.extra.listing{
+            _ if self.extra.cb_library&&list.is_empty()=>Some("No mods added yet. Pick one in Content Browser, or type its code.".to_owned()),
             Some(Err(e))=>Some(format!("The community list couldn't be loaded ({e}). A mod's code still adds it.")),
             Some(Ok(_)) if list.is_empty()&&!loading=>Some(if self.extra.cb_library{"No mods added yet. Pick one in Content Browser, or type its code.".to_owned()}else{"No data found.".to_owned()}),
             // (A page past what loaded, whose chunk failed.)
@@ -1279,11 +1462,15 @@ impl Browser {
             if hit(node,&format!("{c}/TopTabs/{tab}")){self.extra.cb_library=library;self.extra.cb_page=0;self.refresh_browser(node);return true;}
         }
         // The filter tabs: Challenges (when its card was exported) and Mods.
-        for (tab,chal) in [("ChallengesTog",true),("ModsTog",false)]{
+        for (tab,chal,maps) in [("ChallengesTog",true,false),("MapsTog",true,true),("ModsTog",false,false)]{
             if hit(node,&format!("{vl}/FiltersBar/FiltersLayout/{tab}"))&&(!chal||self.extra.chal_card.is_some()){
-                if self.extra.cb_chal!=chal{self.extra.cb_chal=chal;self.extra.cb_page=0;self.extra.cb_query.clear();}
+                if self.extra.cb_chal!=chal||self.extra.cb_ody||self.extra.cb_maps!=maps{self.extra.cb_chal=chal;self.extra.cb_maps=maps;self.extra.map_error=None;self.extra.cb_ody=false;self.extra.cb_page=0;self.extra.cb_query.clear();}
                 self.refresh_browser(node);return true;
             }
+        }
+        if hit(node,&format!("{vl}/FiltersBar/FiltersLayout/OdysseysTog")){
+            if !self.extra.cb_ody{self.extra.cb_ody=true;self.extra.cb_chal=false;self.extra.cb_maps=false;self.extra.cb_page=0;self.extra.cb_query.clear();}
+            self.refresh_browser(node);return true;
         }
         if hit(node,&format!("{c}/FlavorDropdown")){
             let all=crate::community_mods::Sort::ALL;
@@ -1296,7 +1483,7 @@ impl Browser {
             if hit(node,&format!("{c}/Pagination/{btn}")){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
         }
         if hit(node,&format!("{c}/RefreshBtn")){
-            if self.extra.cb_chal{self.chal_index().refresh();}else{self.extra.mods_index.refresh();self.sync_listing();}
+            if self.extra.cb_chal{self.chal_index().refresh();if self.extra.cb_maps{self.extra.nk_maps.reset();}}else{self.extra.mods_index.refresh();self.sync_listing();}
             self.extra.cb_page=0;self.refresh_browser(node);return true;
         }
         // (Create on the Mods tab opens the Creator Hub: ContentBrowser.OnClickCreate.)
@@ -1305,6 +1492,11 @@ impl Browser {
             // (A card's Play starts it; the rest of the card opens its rules: ChallengePanel.)
             for (k,m) in self.chal_list().iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
                 let card=format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}");
+                // (A map's card, anywhere, plays it: its details are the game's own map select.)
+                if self.extra.cb_maps{
+                    if hit(node,&card){self.play_map(&m.id);self.refresh_browser(node);return true;}
+                    continue;
+                }
                 if hit(node,&format!("{card}/PlayButton")){self.open_challenge(&m.id,true);self.refresh_browser(node);return true;}
                 if hit(node,&card){self.open_challenge(&m.id,false);self.refresh_browser(node);return true;}
             }
@@ -1334,7 +1526,9 @@ impl Browser {
             self.extra.cb_focus=false;
             let q=self.extra.cb_query.trim().to_owned();
             let listed=self.chal_list().iter().any(|m|m.name.eq_ignore_ascii_case(&q));
-            if !listed{if let Ok(code)=crate::community_mods::parse_code_of(&q,"Challenge"){self.extra.cb_query.clear();self.open_challenge(&code,false);}}
+            if self.extra.cb_maps{
+                if !listed{if let Ok(code)=crate::community_mods::parse_code_of(&q,"Map"){self.extra.cb_query.clear();self.play_map(&code);}}
+            }else if !listed{if let Ok(code)=crate::community_mods::parse_code_of(&q,"Challenge"){self.extra.cb_query.clear();self.open_challenge(&code,false);}}
         }else if enter{
             self.extra.cb_focus=false;
             let q=self.extra.cb_query.trim().to_owned();
@@ -1482,7 +1676,13 @@ impl Browser {
             node.set_sprite(&format!("{TOOLS}/{name}"),Some(if self.filter==filter{"GreenBtnLong"}else{"BlueBtnLong"}));
         }
         // (Browsing and adding by code are the local player's: not while viewing a room's mods.)
-        node.set_active(&format!("{TOOLS}/Browse"),self.room.is_none());
+        node.set_active(&format!("{TOOLS}/Browse"),self.room.is_none()&&self.entry!=3);
+        // (RustTD6's own screen holds RustTD6 mods only: no tabs.)
+        for tab in ["Manager","RustTD6"]{node.set_active(&format!("{TOOLS}/{tab}"),self.entry!=3);}
+        if self.entry==3{
+            let from=TITLE_H+20.0+110.0+20.0;
+            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y=-from;n.rt.size.y=PANE_H-from-25.0;}
+        }
         let title=match (self.filter,&self.room){
             (ModFilter::Manager,Some((false,_)))=>"HOST'S BTD6 MODS",(ModFilter::RustTD6,Some((false,_)))=>"HOST'S \u{E000} MODS",
             (ModFilter::Manager,_)=>"YOUR BTD6 MODS",(ModFilter::Browse,_)=>"CONTENT BROWSER",(ModFilter::RustTD6,_)=>"\u{E000} MODS"};
@@ -1841,7 +2041,7 @@ impl Browser {
         if let Some(footer)=node.find_mut(FOOTER){footer.active=issue.is_some()&&!self.extra.popup;footer.children=vec![status,action];}
     }
     pub fn warm_icons(&mut self,sprites:&mut crate::ui::Sprites){
-        for (name,path) in self.extra.art_new.drain(..){sprites.register_file(&name,&path,MODS_BUTTON_SPRITE);self.extra.art_ready.insert(name);}
+        for (name,path) in self.extra.art_new.drain(..){sprites.register_file(&name,&path,MODS_BUTTON_SPRITE);self.extra.art_ready.insert(name);self.extra.icons_repaint=true;}
         for (key,path) in self.extra.icons_new.drain(..){sprites.register_file(&crate::mod_icon::sprite_name(&key),&path,MODS_BUTTON_SPRITE);self.extra.icons_ready.insert(key);self.extra.icons_repaint=true;}
         if !sprites.has(CODE_SPRITE){
             let icon=self.root.join("ui/menu_icons/EnterCodeIcon.png");
@@ -2259,7 +2459,19 @@ impl Browser {
         // The chunked lists: a finished request, then the next chunk the page shown needs
         // (community_index::Loader; one request at a time).
         if self.extra.mods_index.poll(){self.sync_listing();changed=true;}
-        if self.chal_index().poll(){changed=true;}
+        if self.extra.chal_index.as_mut().is_some_and(|i|i.poll()){changed=true;}
+        if self.extra.maps_index.as_mut().is_some_and(|i|i.poll()){changed=true;}
+        if self.extra.nk_maps.poll(){changed=true;}
+        if self.extra.cb&&self.extra.cb_maps&&self.maps_fallback(){
+            let sort=crate::community_index::SORTS[self.extra.chal_sort].0;
+            self.extra.nk_maps.ensure(sort,(self.extra.cb_page+2)*Self::CB_PAGE);
+        }
+        if let Some((code,rx))=&self.extra.map_job{
+            if let Ok(r)=rx.try_recv(){
+                let code=code.clone();self.extra.map_job=None;changed=true;
+                match r{Ok(_)=>self.extra.map_choice=Some(code),Err(e)=>self.extra.map_error=Some(e)}
+            }
+        }
         if self.extra.cb&&self.extra.cb_chal{
             if !self.extra.cb_library{let (sort,want)=(crate::community_index::SORTS[self.extra.chal_sort].0,(self.extra.cb_page+2)*Self::CB_PAGE);self.chal_index().ensure(sort,want);}
         }else if self.extra.cb&&!self.extra.cb_library{
@@ -2269,6 +2481,11 @@ impl Browser {
         }
         let root=self.root.clone();
         if let Some((code,r))=self.extra.chal_fetch.poll(&root){self.got_challenge(&code,r);changed=true;}
+        if self.extra.cb&&self.extra.cb_chal{
+            let codes:Vec<String>=self.chal_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).map(|m|m.id).collect();
+            let blocked=self.extra.chal_fetch.pending().is_some();
+            if self.extra.card_fetch.drive(&root,&codes,blocked,self.extra.cb_maps){changed=true;}
+        }
         // Composed icons arrive next frame as sprites (warm_icons), then the rows repaint.
         let ready=self.extra.painter.take_ready();
         if !ready.is_empty(){self.extra.icons_new.extend(ready);}
@@ -2715,22 +2932,20 @@ mod tests {
         let a=browser.rows.iter().position(|c|c.key=="btd6-a").unwrap();
         let b=browser.rows.iter().position(|c|c.key=="btd6-b").unwrap();
         assert_eq!(node.find(&format!("{LIST}/Mod{a}/Button/Content/ModNameTxt")).unwrap().name,"ModNameTxt");
-        assert!(node.find(&format!("{LIST}/Mod2")).is_none()||browser.rows[2].btd6);
+        // RustTD6's own mods are in the same list, after a group line for each kind.
+        let plain=browser.rows.iter().position(|c|c.key=="plain").unwrap();
+        assert!(node.find(&format!("{LIST}/Mod{plain}")).is_some());assert!(node.find(&format!("{LIST}/Group")).is_some());
         click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle"));
         assert_eq!(browser.pending.take().unwrap(),vec!["btd6-a"]);
         assert!(node.find(&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle/InsertImage/Tick")).unwrap().active);
         click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/AllModsToggle"));
-        assert_eq!(browser.pending.take().unwrap(),vec!["btd6-a","btd6-b"]);
+        let all=browser.pending.take().unwrap();assert!(all.contains(&"btd6-a".to_owned())&&all.contains(&"btd6-b".to_owned()));
         // Move Down on the top row: saved, and the game data applies in that order.
         click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ListOrderButtons/MoveDownButton"));
         assert_eq!(read_order(&root)[..2],["btd6-b".to_owned(),"btd6-a".to_owned()]);
         let _=b;
         click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/Buttons/OkButton"));
         assert!(browser.take_close());
-        // RustTD6 Mods: the full screen, its parts back where they were.
-        click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/Buttons/RustTD6Button"));
-        assert!(!browser.extra.popup);assert!(!node.find(&format!("{BASE}/ModManager")).unwrap().active);
-        assert!(node.find(&format!("{TOOLS}/Manager")).is_some());
         let _=std::fs::remove_dir_all(&base);
     }
     #[test]
@@ -2760,6 +2975,12 @@ mod tests {
         browser.show_browser(&mut node);
         let cb=format!("{BASE}/ContentBrowser/Container");let grid=format!("{cb}/CenterGroup/VerticalLayout/ScrollArea/Viewport/GridLayoutGroup");
         assert!(node.find(&format!("{BASE}/ContentBrowser")).unwrap().active);
+        // Social's Play opens the page on this browser (entry 1), the Mod Manager button on the popup (0).
+        browser.set_view(&mut node,true);assert!(!browser.extra.cb);
+        browser.set_entry(&mut node,1,true);assert!(browser.extra.cb);
+        assert!(node.find(&format!("{BASE}/ContentBrowser")).unwrap().active);
+        browser.set_entry(&mut node,0,false);browser.reopen(&mut node);assert!(!browser.extra.cb);
+        browser.set_entry(&mut node,1,false);browser.reopen(&mut node);assert!(browser.extra.cb);
         let name=|node:&Node,k:usize|node.find(&format!("{grid}/Card{k}/Background/ChalNameTxt")).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(name(&node,0).as_deref(),Some("Mod 0"));assert!(name(&node,8).is_none());
         assert_eq!(node.find(&format!("{cb}/Pagination/PageTxt")).unwrap().txt.as_ref().unwrap().text,"Page: 1 of 3");
@@ -2824,7 +3045,8 @@ mod tests {
         assert!(browser.extra.cb_chal);
         let txt=|node:&Node,path:&str|node.find(path).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/ChalNameTxt")).as_deref(),Some("Challenge 0"));
-        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some("CHALAAB"));
+        // (No creator name until Ninja Kiwi has answered for the card: the empty placeholder.)
+        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some(""));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/SecondaryActions/RatingTxt")).as_deref(),Some("100"));
         assert_eq!(node.find(&format!("{grid}/Card0/Background/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_ref()).and_then(|i|i.sprite.clone()).as_deref(),Some("MapSelectMonkeyMeadowButton"));
         assert!(!node.find(&format!("{cb}/ButtonsGroup")).unwrap().active);
@@ -2981,7 +3203,7 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::RustTD6,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::RustTD6,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),entry:0,
             carousel:crate::welcome_popup::Carousel::built(),design:Vec::new()};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
@@ -3296,4 +3518,10 @@ mod tests {
         assert_eq!(bg.rt.scale,Vec2::splat(k));assert!(bg.rt.pos.y+PANEL.y*k*0.5<=1300.0-TOP_RESERVE+0.5);
     }
 
+
+    /// Map codes the Maps tab plays: letters and digits only.
+    #[test]
+    fn map_codes_are_checked(){
+        assert!(crate::community_index::Kind::Maps.valid_id("ZMYWROV")&&!crate::community_index::Kind::Maps.valid_id("a/b"));
+    }
 }

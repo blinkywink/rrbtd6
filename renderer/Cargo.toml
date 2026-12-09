@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rrbtd6-coop = { path = "../coop" }
 blake3 = "1"
+# A map card's preview (NK serves a JPEG; card_info.rs keeps it as a PNG).
+image = { version = "0.24", default-features = false, features = ["jpeg", "png"] }
 # The online mod catalogue (mod_catalog.rs): its zips and their SHA-256 hashes.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"

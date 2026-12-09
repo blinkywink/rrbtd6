@@ -1252,6 +1252,7 @@ impl Game {
             // (The towers that stay take the area under them now: Tower.set_AreaPlacedOn, which
             // swaps their area buffs' mutators.)
             let moved: Vec<(u64, [f32; 2])> = self.towers.iter().filter(|tw| self.area_of.get(&tw.id) == Some(&id)).map(|tw| (tw.id, tw.pos)).collect();
+            let on_gone: Vec<u64> = moved.iter().map(|m| m.0).collect();
             for (tid, pos) in moved {
                 match self.areas.iter().find(|ar| ar.id != 0 && Self::in_area(pos, ar)).map(|ar| ar.id) {
                     Some(a) => {
@@ -1302,6 +1303,28 @@ impl Game {
                         self.removed.push((k, usize::MAX));
                     } else {
                         k += 1;
+                    }
+                }
+            }
+            // Main towers too (VERIFIED-DECOMP Map.DestroyArea: every tower on the area failing CanPlace is
+            // sold): recordings mortar_0xx..4xx (58.2, Erosion, CHIMPS): the Mortar on LandArea-platform-1
+            // (-112.8, -30.9) is gone at frame 1, when round 40's erosion destroys that platform and leaves
+            // the base water under it; no tower lines, no shells. Only the area half of CanPlace here (a
+            // tower that stood legally doesn't newly overlap). P-AREASELLMAIN, RRBTD6_NO_AREASELLMAIN.
+            if !env_flag!("RRBTD6_NO_AREASELLMAIN") {
+                for tid in on_gone {
+                    let Some(k) = self.towers.iter().position(|tw| tw.id == tid) else { continue };
+                    if self.towers[k].sub.is_some() || self.towers[k].deck.is_some() {
+                        continue;
+                    }
+                    let (def, pos) = (self.towers[k].def, self.towers[k].pos);
+                    // (Tower.AreaPlacedOn is the placeable area it stood on; the clone's area_of is the
+                    // first area holding it, which can be an unplaceable overlay: recording
+                    // mp_coveredgarden_mortar keeps its Mortar when a kind-3 flower bed goes.)
+                    let areas = &self.tower_defs[def].1.areas;
+                    let stood = gone.kind == AREA_LAND && (areas.is_empty() || areas.contains(&AREA_LAND)) || areas.contains(&gone.kind);
+                    if stood && !self.area_allows(def, pos) {
+                        self.sell_forced(k);
                     }
                 }
             }

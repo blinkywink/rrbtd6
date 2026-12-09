@@ -174,6 +174,15 @@ public class Scenario
     /// Blastapopoulos), empty for none. InGameData.gameType = BossBloon with a BossGameData whose
     /// spawnRounds are BossGameData.DefaultSpawnRounds (Spawner.Init makes the BossBloonManager).
     public string boss { get; set; } = "";
+    /// A Ninja Kiwi community map by its code (with "map": "CustomMap"), played as the Content
+    /// Browser's Play does (MapEditorScreen.StartNewGame @0x180e9c070): the game's own download,
+    /// PlayerContentManager.DownloadContentData(code, Map, false) (one CDN request for
+    /// appdocs/11/es/maps/<code>, its DecompressAndDeserialise and CleanupMapModel), then
+    /// InGameData.CreateNewInstance, SetupMapEditorPlayMode(customMapModel, mode, difficulty,
+    /// challengeType, null) (@0x180e00f20: a default editor DailyChallengeModel carrying the map,
+    /// gameType 0, subGameType 7), UI.LoadGame. The header gets " custom_map=<CODE>"; the map dump
+    /// goes to CustomMap_<CODE>.map.
+    public string custom_map { get; set; } = "";
     public bool boss_elite { get; set; } = false;
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
@@ -409,8 +418,21 @@ public class Recorder : MelonMod
     internal static readonly HashSet<string> weaponNamed = new();
     internal static int Recorded;
     static int phase, wait;
+    /// The simulation phase 1 is settling on, and since when (real seconds): a custom map's game
+    /// replaces its first simulation after the scene loads, and with an unlimited frame rate the
+    /// 180-frame settle took 0.4 s (custommap_zmywrov_bomb_040: towers placed into the first one,
+    /// ids 31 / 54, none in the recording).
+    static IntPtr settleSim;
+    static float settleSince;
+    /// Phase 2's first frame checks the placed towers are still in the simulation.
+    static bool checkPlaced;
+    /// PropsCreatedPatch: the map's props are in (custom maps place only after).
+    internal static bool PropsCreated;
+    internal static float PropsCreatedAt;
     static string dir;
     static bool menu, pressed;
+    // Scenario.custom_map: the game's download task while it runs.
+    static Il2CppSystem.Threading.Tasks.Task<Il2CppAssets.Scripts.Models.ContentBrowser.IContentBrowserData> customTask;
     static int shots;
     /// Batch mode (record.sh RECORD_BATCH): no scenario.json, but UserData/SimRecorder/batch/*.json,
     /// played in name order in one launch. Each file is deleted once its recording is done; the next
@@ -485,7 +507,10 @@ public class Recorder : MelonMod
         FreeplayWatch = 0;
         FreeplayPending = false;
         stuckFrame = -1;
+        customTask = null;
         SpecIds.Clear();
+        checkPlaced = false;
+        PropsCreated = false;
         RoundDone.Clear();
         MkArmed = false;
         Recorded = 0;
@@ -649,6 +674,20 @@ public class Recorder : MelonMod
                         if (items[k] != null && string.Equals(items[k].id, Sc.map, StringComparison.OrdinalIgnoreCase)) { Sc.map = items[k].id; break; }
                 }
                 catch (Exception e) { LoggerInstance.Msg("map id lookup: " + e.Message); }
+                if (!string.IsNullOrEmpty(Sc.custom_map))
+                {
+                    try
+                    {
+                        var ctT = typeof(Il2CppNinjaKiwi.GUTS.Models.ContentBrowser.ContentType);
+                        var ct = (Il2CppNinjaKiwi.GUTS.Models.ContentBrowser.ContentType)Enum.Parse(ctT, "Map", true);
+                        LoggerInstance.Msg($"custom map {Sc.custom_map}: downloading (ContentType {ct}; names {string.Join(",", Enum.GetNames(ctT))})");
+                        customTask = Il2CppAssets.Scripts.Unity.UI_New.ChallengeEditor.PlayerContentManager.DownloadContentData(Sc.custom_map, ct, false);
+                    }
+                    catch (Exception e) { Done("error: custom map download: " + e.Message); return; }
+                    phase = 6;
+                    wait = 0;
+                    break;
+                }
                 if (!string.IsNullOrEmpty(Sc.boss))
                 {
                     // A boss event game as BossEventScreenPlayPanel.StartNewSinglePlayerGame (@0x1809be890)
@@ -719,6 +758,57 @@ public class Recorder : MelonMod
                 phase = 5;
                 wait = 0;
                 break;
+            case 6: // a custom map's document: then start it as the Content Browser's Play does
+            {
+                if (customTask == null) { Done("error: custom map: no download"); return; }
+                if (!customTask.IsCompleted)
+                {
+                    if (++wait % 600 == 0) LoggerInstance.Msg($"custom map {Sc.custom_map}: still downloading");
+                    if (wait > 60 * 90) Done("error: custom map download timed out");
+                    return;
+                }
+                var task = customTask;
+                customTask = null;
+                if (task.IsFaulted || task.IsCanceled)
+                {
+                    Done("error: custom map download failed: " + (task.Exception?.ToString() ?? "canceled").Split('\n')[0]);
+                    return;
+                }
+                try
+                {
+                    var data = task.Result;
+                    var me = data?.TryCast<Il2CppAssets.Scripts.Models.ContentBrowser.MapEditorModel>();
+                    var cmm = me?.customMapModel;
+                    if (cmm == null) { Done($"error: custom map {Sc.custom_map}: no map document ({(data == null ? "null" : data.Cast<Il2CppSystem.Object>().GetIl2CppType().Name)})"); return; }
+                    LoggerInstance.Msg($"custom map {Sc.custom_map}: '{me.name}' (document mode {me.mode}, difficulty {me.difficulty}); paths {cmm.PathData?.Count ?? -1}, areas {cmm.AreaData?.Count ?? -1}");
+                    InGameData.CreateNewInstance();
+                    var setup = typeof(InGameData).GetMethod("SetupMapEditorPlayMode");
+                    var ps = setup.GetParameters();
+                    LoggerInstance.Msg("SetupMapEditorPlayMode(" + string.Join(", ", ps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+                    var args = new object[ps.Length];
+                    int strs = 0;
+                    for (int k = 0; k < ps.Length; k++)
+                    {
+                        var t = ps[k].ParameterType;
+                        if (t == cmm.GetType()) args[k] = cmm;
+                        else if (t == typeof(string)) args[k] = strs++ == 0 ? Sc.mode : Sc.difficulty;
+                        else if (t.IsEnum) args[k] = Enum.ToObject(t, 0);
+                        else args[k] = t.IsValueType ? Activator.CreateInstance(t) : null;
+                    }
+                    setup.Invoke(InGameData.Editable, args);
+                    var load = typeof(UI).GetMethod("LoadGame");
+                    var lps = load.GetParameters();
+                    // (StartNewGame: LoadGame(null, null, null, false, false) for someone else's map.)
+                    var largs = lps.Select(x => x.ParameterType == typeof(bool) ? (object)false : (x.ParameterType.IsValueType ? Activator.CreateInstance(x.ParameterType) : null)).ToArray();
+                    LoggerInstance.Msg($"custom map game: {Sc.custom_map} selectedMap {InGameData.Editable.selectedMap} {Sc.difficulty} {Sc.mode}");
+                    MkArmed = Sc.mk;
+                    load.Invoke(UI.instance, largs);
+                }
+                catch (Exception e) { Done("error: custom map setup: " + e); return; }
+                phase = 1;
+                wait = 0;
+                break;
+            }
             case 5: // the mode screen: pick the mode as a click does
                 var ms = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.Main.ModeSelect.ModeScreen>();
                 if (ms == null || Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.IsTransitioning) { if (++wait > 60 * 60) Done("no mode screen"); return; }
@@ -735,7 +825,27 @@ public class Recorder : MelonMod
                 if (wait > 60 * 180) { Done("timeout waiting for the map"); return; }
                 if (InGame.instance == null || InGame.instance.bridge == null || InGame.instance.bridge.simulation == null) return;
                 if (wait < 180) wait = 180;
+                if (InGame.instance.bridge.simulation.Pointer != settleSim)
+                {
+                    settleSim = InGame.instance.bridge.simulation.Pointer;
+                    settleSince = Time.realtimeSinceStartup;
+                    wait = 180;
+                }
                 if (++wait < 360) return;
+                // (Custom maps: 3 s of the same simulation, whatever the frame rate, and 1 s past
+                // PropManager.CreateProps: towers placed before the props went in were sold by their
+                // areas at frame 0, custommap_zfuydad_dart_bomb_020 / custommap_zfgtgvp_sub_dart_020.)
+                if (!string.IsNullOrEmpty(Sc.custom_map))
+                {
+                    if (Time.realtimeSinceStartup - settleSince < 3f) return;
+                    if (!PropsCreated)
+                    {
+                        if (wait % 600 == 0) LoggerInstance.Msg("custom map: waiting for PropManager.CreateProps");
+                        if (Time.realtimeSinceStartup - settleSince > 60f) { Done("error: custom map props never created"); return; }
+                        return;
+                    }
+                    if (Time.realtimeSinceStartup - PropsCreatedAt < 1f) return;
+                }
                 var sim = InGame.instance.bridge.simulation;
                 if (Sc.cash >= 0) sim.SetCash(Sc.cash, -1);
                 // Plenty of lives so a leak doesn't end the recording; fast forward (the
@@ -829,7 +939,14 @@ public class Recorder : MelonMod
                     var tts = specT[k].towerModel.targetTypes;
                     for (int j = 0; j < tts.Length; j++)
                         if (tts[j].id == name) tt = tts[j];
-                    if (tt == null) throw new Exception("tower has no target " + name);
+                    if (tt == null)
+                    {
+                        // A scenario error, not a recorder crash: the tower's own modes listed.
+                        var have = new List<string>();
+                        for (int j = 0; j < tts.Length; j++) have.Add(tts[j].id);
+                        Done($"error: scenario: tower {k} {Sc.towers[k].id} has no target {name} (has {string.Join(",", have)})");
+                        return;
+                    }
                     specT[k].SetTargetType(tt);
                     LoggerInstance.Msg($"tower {k} target {name}");
                 }
@@ -878,7 +995,7 @@ public class Recorder : MelonMod
                     catch (Exception e) { LoggerInstance.Msg("mkplaced failed: " + e); }
                 }
                 Out = new StreamWriter(Path.Combine(dir, Sc.name + ".rec"), false, new UTF8Encoding(false));
-                Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}");
+                Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}" + (string.IsNullOrEmpty(Sc.custom_map) ? "" : $" custom_map={Sc.custom_map}"));
                 // GameModel.randomSeed seeds Simulation.syncedRandom / unsyncedRandom
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
@@ -984,8 +1101,18 @@ public class Recorder : MelonMod
                 InGame.instance.bridge.StartRound();
                 LoggerInstance.Msg($"round set {Sc.round - 1}, start requested; current {sim.GetCurrentRound()}");
                 phase = 2;
+                checkPlaced = true;
                 break;
             case 2:
+                if (checkPlaced && InGame.instance?.bridge?.simulation != null)
+                {
+                    // Towers placed but gone at the first recorded frame (a replaced simulation): an
+                    // error, not a recording without them.
+                    checkPlaced = false;
+                    var now = TowerIds(InGame.instance.bridge.simulation);
+                    var lost = SpecIds.Where(kv => !now.Contains(kv.Value)).Select(kv => kv.Key).ToList();
+                    if (lost.Count > 0) { Done($"error: placed towers gone before recording: {string.Join(",", lost)}"); return; }
+                }
                 if (FreeplayPending && InGame.instance != null)
                 {
                     FreeplayPending = false;
@@ -1366,7 +1493,8 @@ public class Recorder : MelonMod
     // model points (with their per-point modifiers), to UserData/SimRecorder/<map>.map.
     void DumpMap(Simulation sim)
     {
-        using var m = new StreamWriter(Path.Combine(dir, Sc.map + ".map"), false, new UTF8Encoding(false));
+        var mapFile = string.IsNullOrEmpty(Sc.custom_map) ? Sc.map : "CustomMap_" + Sc.custom_map;
+        using var m = new StreamWriter(Path.Combine(dir, mapFile + ".map"), false, new UTF8Encoding(false));
         m.WriteLine($"world {F(Il2CppAssets.Scripts.Constants.worldXMin)} {F(Il2CppAssets.Scripts.Constants.worldXMax)} {F(Il2CppAssets.Scripts.Constants.worldZMin)} {F(Il2CppAssets.Scripts.Constants.worldZMax)}");
         m.WriteLine($"cache {F(Il2CppAssets.Scripts.Simulation.Track.Path.CacheDistance)} {F(Il2CppAssets.Scripts.Simulation.Track.Path.MaxSegmentSize)}");
         var paths = sim.map.pathManager.paths;
@@ -1850,6 +1978,20 @@ public class Recorder : MelonMod
 // A recording never really ends the game: InGame.OnVictory (map completion, Monkey Money, XP,
 // achievements, stats, analytics) and InGame.Lose (stats, analytics) are skipped while a
 // scenario runs; end screens come only from Scenario.end, which opens them without either.
+/// PropManager.CreateProps (VERIFIED-DECOMP 58.2: PropManager.OnInitialised @0x18127ffa0 calls it outside
+/// the editor): a custom map's props go in here, each prop area through Map.CreatePropArea(area, true)
+/// @0x181294c80, which sells towers CanPlace now refuses (FindAndDestroyTowersIfInInvalidLocations
+/// @0x180f56d30). Phase 1 places a custom map's towers only after it ran.
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.MapEditorBehaviors.PropManager), nameof(Il2CppAssets.Scripts.Simulation.MapEditorBehaviors.PropManager.CreateProps))]
+static class PropsCreatedPatch
+{
+    static void Postfix()
+    {
+        Recorder.PropsCreated = true;
+        Recorder.PropsCreatedAt = Time.realtimeSinceStartup;
+    }
+}
+
 [HarmonyPatch(typeof(InGame), nameof(InGame.OnVictory))]
 static class NoVictoryPatch
 {

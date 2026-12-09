@@ -394,6 +394,10 @@ pub struct FrontEnd {
     save_warning:save_warning::Warning,
     modes: Option<Node>,
     mods_room:bool,
+    /// The Content Browser's custom map being chosen for: its entry (last in `list`) while Difficulty / Modes show.
+    custom_map:Option<usize>,
+    /// How the Mods page opens: 0 the Mod Manager, 1 the Content Browser, 2 the Creator Hub.
+    pub(crate) mods_entry:u8,
     /// Where Back from the Mods page returns after the foreground's Mod Manager button opened it
     /// (map / difficulty / mode select); None: the home screen.
     mods_from:Option<Screen>,
@@ -818,7 +822,7 @@ impl FrontEnd {
             diff: None,
             save_warning:Default::default(),
             modes: None,
-            mods_room:false,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
+            mods_room:false,custom_map:None,mods_entry:0,mods_from:None,pending_join:None,link_inbox:None,coop_create:false,lobby_profile:None,from_lobby:false,drop_profile:false,lobby_reward:None,mod_ui_dirty:false,custom_modes:Vec::new(),custom_mode:0,
             settings: None,
             settings_from: Screen::Main,
             game_options_root: None,
@@ -874,7 +878,7 @@ impl FrontEnd {
                 }
             }
             Screen::Menu(page) if !self.pages.contains_key(&page) => {
-                if let Some(node) = page.load(&self.dir, &self.root) { self.pages.insert(page, node); }
+                if let Some(mut node) = page.load(&self.dir, &self.root) { if page==MenuPage::Mods{node.set_mods_entry(self.mods_entry);} self.pages.insert(page, node); }
             }
             Screen::Monkeys if self.monkeys.is_none() => {
                 self.monkeys = scene(&d.join("MonkeySelectUI.json"));
@@ -1477,7 +1481,7 @@ impl Hud {
                     // Our main menu toggles (Advanced settings, see DEVIATIONS.md).
                     m.set_active(&format!("{MAIN}/Mods"),fe.adv.show_mods);
                     m.set_active(&format!("{MAIN}/PlayerInfo/Group/MailboxButton"),!fe.adv.hide_mailbox);
-                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
+                    if m.clicked(&format!("{MAIN}/Mods/Button"))||m.clicked(&format!("{MAIN}/Mods/Button/Text")){fe.mods_room=false;fe.mods_entry=3;fe.mods_from=None;next=Some(Screen::Menu(MenuPage::Mods));}
                     // Removed menu entries leave the Trophy Store in the former Achievements slot.
                     // The Mailbox stays, empty for now: no new-mail glow or pip.
                     for path in ["BottomButtonGroup/Legends","Store","Achievements","PlayerInfo/Group/MailboxButton/NewGlow","PlayerInfo/Group/MailboxButton/NewPip",
@@ -1673,6 +1677,13 @@ impl Hud {
                         if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
+                        // Custom Content: Play opens the Content Browser, Create the Creator Hub
+                        // (PlaySocialScreen.ViewBrowserBtnDown / MapEditorBtnDown). Quick Match,
+                        // Team Events and the accolade / Featured controls have no service here: inert.
+                        let panel="PlaySocialCanvas/PlaySocialScreen/Content/ContentBrowserPanel/Content/TopButtons";
+                        for (name,entry) in [("Play",1u8),("Create",2u8)] {
+                            if m.clicked(&format!("{panel}/{name}")){fe.mods_room=false;fe.mods_entry=entry;fe.mods_from=Some(Screen::Menu(MenuPage::Social));next=Some(Screen::Menu(MenuPage::Mods));}
+                        }
                     } else if page == MenuPage::Knowledge {
                         if m.clicked("Canvas/KnowledgeMain/EnableDisableAllMK/MKOnOffToggle/OnOffHitBox")
                             && crate::local_profile::toggle_all_knowledge(&fe.root) {
@@ -2625,6 +2636,16 @@ impl Hud {
         if let Some(path) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_editor_request()) {
             if self.mod_editor.available() { self.mod_editor.open(path.as_deref()); }
         }
+        // The Content Browser's Maps tab: a map picked and downloaded goes to the difficulty and mode
+        // choice as a built-in map does (MapPanel.OpenPlayScene), on its custommap key.
+        if let Some(code) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_map_request()) {
+            let key = format!("{}{}", crate::custom_maps::KEY_PREFIX, code.to_ascii_lowercase());
+            if let Some(at) = fe.custom_map.take() { if at < fe.list.len() { fe.list.remove(at); } }
+            fe.list.push((MapEntry { id: key.clone(), difficulty: 0, sprite: None }, key));
+            fe.custom_map = Some(fe.list.len() - 1);
+            fe.map = fe.list.len() - 1;
+            next = Some(Screen::Difficulty);
+        }
         // The Content Browser's Challenges tab: Play.
         if let Some(planned) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_play_request()) {
             out = Some(FrontAction::PlayChallenge(planned));
@@ -2659,7 +2680,19 @@ impl Hud {
         // CommonForegroundScreen.ModManagerButtonClicked opens the game's Mod Manager; ours is the
         // Mods page, and Back returns here.
         if !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
-            fe.mods_room=false;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
+            fe.mods_room=false;fe.mods_entry=0;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
+        }
+        // Back from a custom map's difficulty returns to the Content Browser; leaving the choice drops its entry.
+        if fe.custom_map.is_some() && fe.screen == Screen::Difficulty && next == Some(Screen::Maps) {
+            fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = None;
+            next = Some(Screen::Menu(MenuPage::Mods));
+        }
+        if let (Some(at), Some(n)) = (fe.custom_map, next) {
+            if !matches!(n, Screen::Difficulty | Screen::Modes) {
+                if at < fe.list.len() { fe.list.remove(at); }
+                if fe.map >= fe.list.len() || fe.map == at { fe.map = 0; }
+                fe.custom_map = None;
+            }
         }
         if let Some(n) = next {
             // A click opening another screen is MenuManager.OpenMenu: its buttonClick2Sound (not
@@ -2667,7 +2700,7 @@ impl Hud {
             if !back && n != fe.screen && is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
                 crate::ui_sound::play("MenuManager.buttonClick2Sound", 1.0, "MenuManager.OpenMenu");
             }
-            if let Screen::Menu(page)=n {if let Some(page)=fe.pages.get_mut(&page){page.reopen();}}
+            if let Screen::Menu(page)=n {if let Some(p)=fe.pages.get_mut(&page){if page==MenuPage::Mods{p.set_mods_entry(if fe.mods_room{0}else{fe.mods_entry});}p.reopen();}}
             if n == Screen::Main && fe.main.is_some() { fe.main_open_animation = Some(get_time()); }
             if n == Screen::Heroes && fe.heroes_ui.is_some() { fe.hero_open_animation = Some(get_time()); }
             fe.drag = None;

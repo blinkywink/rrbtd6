@@ -53,3 +53,6 @@ tools/_scratch/
 
 # Community challenges opened in the Content Browser (community_index.rs), per install.
 /community_challenges/
+
+# Community custom maps downloaded by code (custom_maps.rs), per install: NK content, never committed.
+/maps_btd6_community/

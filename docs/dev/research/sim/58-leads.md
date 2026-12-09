@@ -640,3 +640,98 @@ normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CA
   1915, MOAB popped one frame apart); hero_maps4/map_bloonariusprime_rosalia_l10_r40 (clone throws at rt 1253,
   game at 1306: two clone projectiles at (-107.4, -80.8) / (-111.0, -80.4)). Also: 2 map_logic unit tests fail
   (area_active_and_price_buffs, selling_takes_the_cash...), not touched by this change.
+
+## 2026-12-09: DarkDungeons / MidnightMansion leaks, CHIMPS farm lives, Grand Sabotage range (P-BONUSLIVESMODE, P-ZONERANGELIFE)
+- **DarkDungeons / MidnightMansion "game leaks a Black at 346.69": already fixed.** All 14 recordings (hero_maps2/6/8,
+  lives, maps, maptowers, mk_maps, mk_maptowers) MATCH on the current tree. With RRBTD6_NO_LEAKAT the old symptom comes
+  back exactly (lives/map_darkdungeons_dart_205_r40 rt 867, Black 346.68936 kept), so it was the LeakPoint `leak_at` rule
+  (the 12-08 note "no recording changed" was a run before the Mac had the patched map.json). Hosted data still needs
+  republishing for it.
+- **farm_005 / 025 / 205 (CHIMPS) rt 1837, clone +15 lives.** The x-x-5 farm's BonusLivesPerRoundModel is the
+  SimulationBehaviors one (livesRestored 15, maxLivesAboveStartingLives 1.25). Its OnRoundEnd (58.2 @0x181245de0)
+  returns when GameModel.gameMode is "Impoppable" or "Clicks" (literals 0x18575e710 / 0x1856fad70), then when
+  Simulation.hasTakenLeakDamage (+0x268, set at the end of TakeDamage @0x180bfbe40); else health = min(health +
+  livesRestored, startingHealth (+0x188) + maxLivesAboveStartingLives) (addss, not x). Clone: no bonus lives in CHIMPS /
+  Impoppable (RRBTD6_NO_BONUSLIVESMODE). OPEN: the hasTakenLeakDamage test breaks lives/bananafarm_005_mk (rt 1837: the
+  game adds 15 the frame a MOAB leaks; the leak's TakeDamage seems to come after OnRoundEnd there), and the cap's
+  additive form is not applied (the recorder's 1e6 lives_max cap stays); not applied until a recording separates them.
+- **ninja_050 / 052 / 250 (Grand Saboteur).** Grand Sabotage's ActivateRangeSupportZone (Initialise 58.2 @0x1811423c0)
+  makes a RangeMutator; 58.x RangeMutator.Mutate (@0x1811533e0; 57.4 @0x180d79db0 had no call) runs
+  ApplyToChildProjectiles (@0x181152e20): each non-fixedRange attack's weapons' TravelStraits (paired by name with the
+  unmutated model) get set_Lifespan(L x mult + L) if mult > 0, then set_Lifespan(additive / speedFrames x 1/60 + L)
+  (constant 0x1843efca0 = 1/60). ninja_050 rt 209: the 0.62 s shuriken under +10 lives 39 frames, not 37. Clone:
+  Buff.zone_life_* on every weapon's own shot of a tower-model attack (RRBTD6_NO_ZONERANGELIFE). Sub-projectile
+  TravelStraits not stretched (none seen). Only users: Grand Sabotage, MonkeyBoostPro's TheWatcher zone.
+- Result over psets (124 sets, Mac): DIFF 492 -> 486, newly match ninja_050 / 052 / 250 and farm_005 / 025 / 205,
+  newly differ none; farm 22 -> 25/25, ninja 31 -> 34/35.
+- Left in this list: ninja_520 (rt 255, the game has ~8 projectiles at (-114.68, -19.75) the clone lacks: Grandmaster
+  Ninja, not looked at); heli 050 / 052 / 250 (rt 199-238, a Special Poperations projectile ~0.1 off, then heli_250
+  pops differ at rt 218; not looked at).
+
+## 2026-12-09: wind-carried targets (P-WINDCELL, P-WINDLATE): ninja_520, heli 050 / 052 / 250
+- **ninja_520 rt 255** (not a Grandmaster rule): the clone threw the 8 shurikens at Blue 25, the game at Yellow 1359
+  (clone 4), both Distraction-carried, off-track, in the Ninja's grid cell. The clone ordered the off-track pick by the
+  frame-before filing (cell_pos -111.05, cell 9 for 1359), the game by where it is now (-112.72, cell 8, first by list
+  order), as P-TRANCECELL already has for tranced bloons. HYPOTHESIS P-WINDCELL: the tower search's off-track order
+  takes a wind-carried bloon in its current cell, ties by Path.bloonsList (RRBTD6_NO_WINDCELL). Same fix for
+  heli_050 rt 238 (the Marine's pick among Downdraft-carried bloons). The collision pass keeps the old filing (the
+  2026-11 helipilot_040_mk try that filed carried bloons by b.pos everywhere lost heli / druid).
+- **heli_052 rt 199 / heli_250 rt 217**: the Marine (made at 120) retargets a Downdraft-carried Ceramic; the game aims
+  -5.05 (its spot as the frame began, -93.97), the clone shot at its moved spot (-95.27, -11.48) since the bloon (older
+  than the Marine) was moved in process_bloons_before. 58.2 Bloon.Process (@0x1812ed2f0) returns before the track move
+  while offTrackCount > 0: the carried move is MoveWithWind.Process, in the behaviour's own place (its attaching).
+  HYPOTHESIS P-WINDLATE: a carried bloon whose wind began at or after an Attack's stamp isn't moved early for it
+  (`wind_since`, RRBTD6_NO_WINDLATE). INFERRED: wind_since (first attach) rather than the newest re-attach.
+- Result over psets (Mac): DIFF 486 -> 459, newly differ none; mine: ninja_520, heli_050 / 052 / 250 (ninja 35/35,
+  heli 27/27). The other 23 (Silas sets, mermonkey_004) match with both flags off too: someone else's data/code since
+  the baseline.
+
+## 2026-12-09: lg_* mixed-tower recordings (P-PTRZERO, P-GYRSTARTMAP, P-SUBABILITYINIT)
+- lg_* = 10 random towers at random spots, ability_auto, no cursor (IN lines all inactive). 8/93 matched.
+- **P-PTRZERO (VERIFIED-DECOMP):** TargetPointer.GetTarget returns RotateToPointer.lastPointerPos; Initialise (58.2
+  @0x18110b0a0) sets it to SMath.Vector2's first static (`zero`), Process (@0x18110b270) updates it only from an
+  active on-map cursor. So with no cursor a Dartling's Target is (0, 0), not the clone's forward point: lg_32's 4-0-2
+  growing line is |(0,0) - start| long (cut by the blocker at 66.82), lg_70's 13.206 = |(12, 5.51)|. Clone: per-tower
+  `last_ptr` ([0,0], set while a pointer is seen) is the Target; the turn still follows the forward point.
+  RRBTD6_NO_PTRZERO. lg_32 matches; lg_01/42/48 move on.
+- **P-GYRSTARTMAP (VERIFIED-DECOMP):** GyrfalconPattern.SetInitialPosition (58.2 @0x1810f8480) puts handler y - 30
+  through Map.GetPointWithinMap(p, 0): lg_78 / lg_14, a handler at y -106 starts its bird at -116. RRBTD6_NO_GYRSTARTMAP.
+- **P-SUBABILITYINIT:** a sub-tower's abilities get Ability.Initialise's cooldownFrames x 0.33 when it is made
+  (sync_abilities in spawn_sub): lg_60's T-Rex (made rt 1) stomps first at 793, not 2 (the harness's ability_auto
+  found no cooldown entry yet). RRBTD6_NO_SUBABILITYINIT. lg_60 matches.
+- Refuted: no turning at all while the cursor is inactive (tower-turning branch): lg_56's 2-4-0 darts do drift
+  (game x 84.14371; no-turn gives 84.0). Its remaining 0.003 diff is the drift's size: open.
+- Left, by first difference (other owners): Bloonscrapper x-x-4/5 rt 1-7 shots missing in the clone (lg_00, 29, 36,
+  39, 50, 68, 80, 88, 91, 92, 93: bosses session); lg_40 rt 16, a Sniper 2-5-0's shrapnel under a Skywarden-110
+  (+3 range_life) lives 16 frames in the clone, 14 in the game (data 0.2 s = 12; sniper is the challenges session's);
+  Druid lg_44 / lg_80 weapon throws (challenges). Mine not yet looked at: Desperado (lg_14 rt 429 weapon 1),
+  rt 1-5 small projectile offsets (lg_17, 18, 22, 24, 35, 72, 84, 26, 65).
+- helipilot_040_mk_bf (coordinator's newly-differ): MATCHES on master d77303b7 in ~/rrbtd6-regress-tower2, with and
+  without NO_WINDCELL / NO_WINDLATE; the mac_regress run there re-sent 90 data files, so likely stale data in the
+  other folder.
+- **P-VISUNPLACED (2026-12-09, VERIFIED-DECOMP):** Attack.GetVisibleTargets / GetVisibleTarget (58.2 @0x1810d0ea0 /
+  @0x1810d0b30) walk the attack's visiblePathSegments, so `unplaced` bloons (an instant shot's pop children) aren't
+  counted by Standoff / BloonDistanceRateBonus. lg_14 rt 384: the Desperado rifle pops a MOAB; the game's Standoff
+  counts 3 (2 Leads + the MOAB's own Ceramic) for a 45-frame cooldown, the clone counted 6 (58). lg_14 first diff
+  429 -> 456 (a projectile 0.16 off near (47, 59), not looked at); psets unchanged (2778), none dropped.
+- rt 1-5 small offsets (lg_10, 17, 22, 24, 65, 72, 84): all next to an Engineer (challenges session's tower).
+  Sentries (Spawner RandomPosition [8, 60] for x-4-x): the game's landing spot isn't any adjacent pair of the
+  clone's synced draws, so the synced stream is out of step before rt 1 (the recordings log RES draws only during
+  setup; can't line it up). lg_72's 0-4-0 Cleansing Foam (TargetType Point, 3.34 long) moves 2.68 in its first frame
+  in the game (samples[16] of 29), 2.02 in the clone: arrive time differs. Both left to the Engineer owner.
+
+## 58.2 big batch: hr_* / md_* (2026-12-09)
+
+- 58.2 game data has none of import_paths.py's dumped path tables (no `dists`/`quick`/`reverse_paths` on any of
+  91 maps): forward paths are built by `complete_map_path` (exact), Reverse now too (ReverseAllPoints @0x181817400
+  + CalcPointInfo). md_reverse_cargo/quad/ravine still differ; md_reverse_tutorial down to projectiles at rt 1117.
+- md_* ask for Hard Reverse / Apopalypse / Deflation: compare_recording composes them (difficulty + pairing delta).
+  md cargo/quad (all modes) differ from rt 2 on projectile positions: not mode-related, open.
+- Supports' FilterTowerByPlaceableAreaModel was dropped by build_game_data (Brickell's +1 pierce is water-only):
+  exporter fixed; local game.json patched; hosted data needs publish_data.sh.
+- hr_*_team remaining diffs differ per hero (Corvus, Psi, Silas, Benjamin, Quincy, Rosalia...): no common cause found.
+Etienne eject (2026-12-09): hero_new/etienne_l10_r40 and etienne_l20_r80 (recorded 2026-11-23) differ from
+rt 1 since the 58.1/58.2 data: Etienne levels 8+ `attacks[1].weapons[0].eject` is (0, 11, -3.6) in the 58.0-era
+game_580/game.json and (0, 0, 0) in today's export; the Nov 23 game ejects at +11 / z -3.6 (P at y -17.82), the
+Dec 2 re-records (etienne/, lives/, _canary582/) at the tower spot and match. No code change (Dec 7 code + 58.x
+data differs too; Dec 7 code + game_580 data matches both): the hero_new pair are stale pre-58 recordings.

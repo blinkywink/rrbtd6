@@ -1,4 +1,4 @@
-# Intentional deviations from the original game
+﻿# Intentional deviations from the original game
 
 Everything not listed here should match the original BTD6 exactly. These are the only
 places the clone is meant to differ, by the owner's request.
@@ -135,8 +135,8 @@ places the clone is meant to differ, by the owner's request.
   initial state. Official-server interoperability remains unimplemented.
 - Local content mods bypass official events; co-op uses room mods rather than individual
   local selections. The original Sandbox cash/lives hook remains Sandbox-only.
-- The Mods page (the home screen's Mods button, and 58.0's Mod Manager button on map, difficulty
-  and mode select, beside Change Hero) opens on **58.0's own Mod Manager popup**, built from its
+- The Mods page (58.0's Mod Manager button on map, difficulty and mode select, beside Change Hero;
+  and the home screen's Mods button opens RustTD6's own screen, below) opens on **58.0's own Mod Manager popup**, built from its
   prefab (ModManagerUI / SubscribedModItem, exported by setup): the title, "Mods at the top of the
   list will be applied first", All Mods, a row per BTD6-format mod (imported from BTD6's saves, a
   community download or RustTD6's Mod Editor) with its icon, name, Enable toggle, move up / down
@@ -147,22 +147,29 @@ places the clone is meant to differ, by the owner's request.
   not in it after, by id), while two mods setting the same value still can't be on together;
   rows have no like heart, update button, cosmetic slot or expandable parts list (no NK account,
   versions or per-part switches); a mod RustTD6 can't apply shows the game's notice pip and a
-  greyed toggle, and pressing a row opens its page on RustTD6's screen (the game opens its
-  Content Browser page) with the reasons in plain words; while the import runs a status strip with
+  greyed toggle (its reasons in plain words come with the pip's popup; pressing a row does nothing: the
+  game's page behind a row is a Content Browser page, and RustTD6's own Mods screen is gone, below); while the import runs a status strip with
   a spinner, the seconds so far, the importer's last progress line and the mods waiting tops the
   list, and if the import failed it says why and to press Reload Mods. Messages show on the
-  sub-header strip. A **RustTD6 Mods** button beside OK opens RustTD6's own Mods screen (below);
-  in a co-op room the room's mods show on that screen. 58.0's update pip on the Mod Manager button
+  sub-header strip. 58.0's update pip on the Mod Manager button
   and its all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden.
   58.0's Perks button there is Social Season Perks, removed with Social Seasons (section 10).
-- RustTD6's own Mods screen (RustTD6 Mods) has three sections: **Mod Manager** (back to the
+- **Owner decision 2026-12-09, three places for mods:** (1) the **Mod Manager** popup (map / difficulty / mode select)
+- **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (one request at a time, cached). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on a plain background until the custom map renderer exists (docs/dev custom maps notes).
+  is the one place to enable mods and lists both kinds in one list, BTD6 mods first, then RustTD6's own, with a plain
+  "BTD6 mods" / "RustTD6 mods" line above each group when both exist (our addition; up / down moves only within a group;
+  All Mods covers both); (2) the **Content Browser** (Social > Browse + Play) is only for Ninja Kiwi's community content,
+  with an Odysseys tab that says "RustTD6 does not support Odysseys yet."; (3) the home screen's **Mods** button opens RustTD6's
+  own Mods screen, only for RustTD6 mods (its Manager and Browse tabs are not shown there; pressing a row in the popup does
+  nothing).
+  RustTD6's own Mods screen (RustTD6 Mods) has three sections: **Mod Manager** (back to the
   popup; a mod's page with its description, settings, why it can't apply, Edit Mod, and Remove for
   a community download), **Browse Mods** (the game's Content Browser, below) and
   **RustTD6 Mods** (mods in RustTD6's own format: content, UI and visual mods and the RustTD6
   Utility with its switches and settings, All Mods, and the online catalogue's mods with Install /
   Update under them), plus Open Mods Folder, Create Mod and Reload Mods. The Enabled / Disabled
   filters of earlier versions are gone (search remains).
-- **Browse Mods** opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
+- **Browse Mods** (now Social's Custom Content > Play, see 14) opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
   ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
   (Library: the mods added here), the "Code / Search..." field (a 7-letter code adds that mod,
   other text searches the rows loaded so far), the sort dropdown (a press steps through Most
@@ -370,6 +377,22 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
   one they don't have in their mods folder (left disabled) and joins; Leave leaves. Mods on
   the reviewed list built into the client (mods/trusted.json: each exact version's manifest
   and art files) download without the question.
+
+### Social screen as the game's (2026-12-09)
+
+The Social screen is 58.2's PlaySocialScreen: title bar, **Play with friends** (Quick Match, Create
+Game, Join Game; plus a Rejoin Co-op card while the last match can be rejoined, ours) and
+**Custom Content** (Browse + Play, Create + Modify), each in the game's own panel, sprites and cards.
+Owner decisions (2026-12-09), intended differences: the **Team Events** section (header, Join a team /
+Find a Team, No Team Events running), the **No Co-op Events running** line and the **Featured**
+slideshow are removed, and the two panels left are placed by us: side by side, centred, the same
+height, scaled up together by 1.15 to fill the screen (uniform, nothing stretched), instead of the
+game's layout groups around the removed sections. Working: Create Game, Join Game, Rejoin, Browse +
+Play (the Content Browser: the game's mod and challenge cards, community entries inside it) and
+Create + Modify (the Creator Hub). **Present but inert** (no matchmaking service here): Quick Match,
+and the accolade notifications button at the top. **Hidden as the game hides them here**: My Team
+jewel button, Nexus button, Couch Co-op, the offline and Amazon Kids panels, the accolade panel,
+the Create lock.
 
 ## 15. Extensible mod runtime (2026-10-29)
 

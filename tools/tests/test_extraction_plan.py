@@ -122,6 +122,7 @@ class PlanTests(unittest.TestCase):
             plans.mkdir()
             (ctx.out / "game").mkdir()
             (ctx.out / "game/powers.json").write_text("{}")
+            (ctx.out / "game/anim_curves.json").write_text("{}")
             full = json.dumps({"towers": {}, "projectiles": {"a" * 32: {"name": "CashDropCollect"}}})
             (plans / "Overlays.json").write_text(full)
             self.assertIn("display_plans/Powers.json", driver.STEP_OUTPUTS["bloon_models"])

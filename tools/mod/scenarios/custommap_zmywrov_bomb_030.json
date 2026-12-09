@@ -1,0 +1,1 @@
+{"name": "custommap_zmywrov_bomb_030", "map": "CustomMap", "custom_map": "ZMYWROV", "difficulty": "Easy", "mode": "Standard", "frames": 5400, "quit": true, "round": 30, "towers": [{"id": "BombShooter-200", "x": -110.0, "y": -20.0}, {"id": "DartMonkey-200", "x": 100.0, "y": -15.0}], "cash": 10000000}

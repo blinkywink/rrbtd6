@@ -156,7 +156,7 @@ impl Advanced {
             Row::Toggle("Hide Fast Track Button",self.hide_fast_track,"Turns Fast Track off, then hides its control."),
             Row::Toggle("Fullscreen", self.fullscreen,
                 "Fill the screen. You can also press F11 to switch fullscreen on or off."),
-            Row::Toggle("Show Mods Button",self.show_mods,"Shows the local mod manager on the main menu. Hiding the button does not disable installed mods."),
+            Row::Toggle("Show Mods Button",self.show_mods,"Shows the Mods button on the main menu and the Mod Manager button on the map select screen. Hiding the button does not disable installed mods."),
             Row::Toggle("Hide Mailbox Button",self.hide_mailbox,"Hides the Mailbox button on the main menu."),
             {
                 // A dropdown, not a slider: a resize mid-drag moved the slider under the cursor.

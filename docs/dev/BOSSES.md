@@ -234,7 +234,7 @@ Scenarios added for the recording queue: `x_boss_bloonarius_leak` (no towers, 90
 untracked) cover each family and elite.
 58.2 batch (2026-12-09, pending/boss_582 on the Mac): `x_boss_bloonarius_tier2` and `x_boss_bloonarius_leak` MATCH.
 The 12 family / elite ones start at round 38 and run 3600 frames of round 38 only: no boss ever spawns (the boss
-round is 40, index 39). They need `"round": 40` (as boss_bloonarius_dart_204) and re-recording. They share one
+round is 40, index 39). Now `"round": 40` (as boss_bloonarius_dart_204; committed 2026-12-09), to re-record. They share one
 non-boss difference from rt 295 (blastapopoulos rt 940): the SuperMonkey-500 (True Sun God) 9-shot radius-6 ring
 at (-109.0, -54.6) is 2.40 degrees off (game base -58.125, clone -60.529); synced draws match there. Open.
 The game can give a boss game's first emitted bloon the boss's own Bloon.Id (leak: Bloonarius1 and a MOAB both

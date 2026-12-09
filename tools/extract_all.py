@@ -296,6 +296,14 @@ def map_props(c):
                              for i in range(0, len(keys), 4)], 2 << 30)
 
 
+def map_editor(c):
+    """The Map Editor's items for community custom maps (docs/dev/research/custom-maps.md):
+    map_editor/map_editor.json (props with their baked areas, stamps, area / terrain / track
+    textures) and their textures, then the props' models (models/map_editor) and ambient effects."""
+    c.py("tools/assets/export_map_editor.py", c.game, c.out / "map_editor")
+    c.py("tools/assets/export_map_editor_models.py", c.game)
+
+
 def catalogs(c):
     cat = c.game / "BloonsTD6_Data/StreamingAssets/aa/catalog.bin"
     c.parallel("Catalogs", [
@@ -874,6 +882,8 @@ def menu_additions(c):
          "field:ContentBrowser/ContentBrowser.modPanelTemplate=ContentBrowserModPanel",
          # Its challenge card (the Challenges tab: community_index.rs).
          "field:ContentBrowser/ContentBrowser.chalPanelTemplate=ContentBrowserChallengePanel",
+         # Its map card (the Maps tab: custom_maps.rs).
+         "field:ContentBrowser/ContentBrowser.mapPanelTemplate=ContentBrowserMapPanel",
          # 58.0's Creator Hub (the Content Browser's Create on its Mods tab).
          "scenefile:Assets/UI - New/Scenes/CreatorHubUI.unity=CreatorHubUI",
          # 58.0's Mod Editor (mod_editor.rs): the mod's page, the editor's frame, the entity
@@ -1031,7 +1041,7 @@ def prune_achievements(c):
 # game_data embeds; after game_data, a fresh install's game.json had the map without them and an
 # update's re-run of game_data the map with them.)
 STEPS = [prune_achievements, metadata, sim_model, cab_index, container_index, catalogs, rounds_maps, map_mechanics, sprites, mapset, tower_models, misc_art, upgrade_art,
-         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
+         ingame_ui, core_menus, game_data, extended_towers, tower_indices, particles, audio, bloon_models, frontend, startup, home, social, menu_additions, profile_menu, builtin_ui_sprites, map_props, map_editor, pending_models, anim_states, projectile_effects, finish, gpu_assets, dedupe, pack_storage, hosted_data]
 
 
 def install_hook(root):
@@ -1083,6 +1093,8 @@ STEP_OUTPUTS = {
     "bloon_models": ["game/powers.json", "display_plans/Powers.json", "display_plans/Overlays.json", "game/anim_curves.json"],
     # The upgrade screen's ability badges (export_upgrade_xp.py; frontend 18).
     "frontend": ["ui/runtime/upgrade_abilities.json"],
+    # Community custom maps' item tables (props' baked areas, textures).
+    "map_editor": ["map_editor/map_editor.json"],
 }
 # Of those, display plans that must plan something: one planned from stale or missing inputs (an
 # older game.json without the overlay classes, an incomplete decoded model) was written empty and
@@ -1138,7 +1150,8 @@ STEP_VERSIONS["startup"] = 5
 # rounds_maps 3: one-bone skinned meshes posed by their bones (Candy Falls' trees, Tinkerton's robots).
 # rounds_maps 4: track points built as the game does (Bezier / PolyLine / CurvedLineNodes), all 269 paths equal to its dumps.
 # rounds_maps 5: point heights, PointSource settings (speed, invulnerable, disablePathTargeting), isHidden.
-STEP_VERSIONS["rounds_maps"] = 5
+# rounds_maps 6: map.json base_type (the BaseArea component's type: water on Erosion).
+STEP_VERSIONS["rounds_maps"] = 6
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
@@ -1147,8 +1160,8 @@ STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 11)):
-    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 12)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card; 12: its map card
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its

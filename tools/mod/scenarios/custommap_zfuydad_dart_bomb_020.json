@@ -1,0 +1,1 @@
+{"name": "custommap_zfuydad_dart_bomb_020", "map": "CustomMap", "custom_map": "ZFUYDAD", "difficulty": "Easy", "mode": "Standard", "frames": 3600, "quit": true, "round": 20, "towers": [{"id": "DartMonkey", "x": 36.0, "y": 55.0}, {"id": "BombShooter-200", "x": 84.0, "y": 39.0}], "cash": 10000000}

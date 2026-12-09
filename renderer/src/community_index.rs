@@ -45,12 +45,14 @@ pub const SORTS: [(&str, &str); 3] = [("newest", "Newest"), ("plays", "Most play
 pub enum Kind {
     Mods,
     Challenges,
+    Maps,
 }
 impl Kind {
     pub fn dir(self) -> &'static str {
         match self {
             Kind::Mods => "mods",
             Kind::Challenges => "challenges",
+            Kind::Maps => "maps",
         }
     }
     /// The indexer's id checks (CODE_RE / CHALLENGE_ID_RE).
@@ -58,6 +60,7 @@ impl Kind {
         match self {
             Kind::Mods => s.len() == 7 && s.bytes().all(|b| b.is_ascii_alphabetic()),
             Kind::Challenges => (4..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            Kind::Maps => (4..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()),
         }
     }
 }
@@ -327,6 +330,7 @@ pub fn indexed_line(p: &Pager, kind: Kind, sort: &str) -> String {
     let what = match kind {
         Kind::Mods => "mods",
         Kind::Challenges => "challenges",
+        Kind::Maps => "maps",
     };
     let Some(Ok(m)) = &p.meta else { return String::new() };
     let n = p.count(sort) as u64;
@@ -479,7 +483,17 @@ impl ChallengeFetch {
         let code_kept = code.clone();
         self.last = Some(Instant::now());
         std::thread::spawn(move || {
-            let r = fetch_challenge_with(&dir, &code_kept, now(), |url| rrbtd6_coop::codes::https_fetch(url, MAX_CHALLENGE, None, TIMEOUT));
+            let mut r = fetch_challenge_with(&dir, &code_kept, now(), |url| rrbtd6_coop::codes::https_fetch(url, MAX_CHALLENGE, None, TIMEOUT));
+            // A challenge on a community custom map: its map by reference (custom_maps.rs).
+            if let Ok(body) = &mut r {
+                if body["map"].as_str() == Some(crate::custom_maps::EDITOR_MAP) && !body["_custom_map"].is_string() {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let maps = dir.parent().unwrap_or(&dir).join(crate::custom_maps::FOLDER);
+                    if let Err(e) = crate::custom_maps::resolve_challenge(body, &maps, &code_kept) {
+                        body["_custom_map_error"] = e.into();
+                    }
+                }
+            }
             let _ = tx.send((code_kept, r));
         });
     }
@@ -540,7 +554,13 @@ fn int(v: &serde_json::Value) -> Option<i64> {
 pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String> {
     use rrbtd6_coop::{Challenge, ChallengeTower, REMOVABLE_DISABLED};
     let map_id = body["map"].as_str().unwrap_or("");
-    let Some(map) = maps.iter().find(|m| m.eq_ignore_ascii_case(map_id)) else {
+    // A community custom map (BaseEditorMap): the map its document references, by code
+    // (custom_maps::resolve_challenge set `_custom_map` when the challenge was fetched).
+    let custom = (map_id == crate::custom_maps::EDITOR_MAP).then(|| match body["_custom_map"].as_str() {
+        Some(code) => Ok(format!("{}{}", crate::custom_maps::KEY_PREFIX, code.to_ascii_lowercase())),
+        None => Err(format!("This challenge's custom map couldn't be loaded ({}).", body["_custom_map_error"].as_str().unwrap_or("not downloaded"))),
+    }).transpose()?;
+    let Some(map) = custom.as_ref().or_else(|| maps.iter().find(|m| m.eq_ignore_ascii_case(map_id))) else {
         return Err(format!("This challenge is on the map \"{map_id}\", which RustTD6 doesn't have."));
     };
     let (difficulty, mode) = (body["difficulty"].as_str().unwrap_or("Medium"), body["mode"].as_str().unwrap_or("Standard"));
@@ -626,8 +646,14 @@ pub fn resolve_hero(c: &mut rrbtd6_coop::Challenge, hero: &str) {
 
 /// The details' header line: "Medium Deflation on Tutorial • 835,019 plays • 147,161 upvotes • 92% wins".
 pub fn details_line(body: &serde_json::Value) -> String {
+    details_line_with(body, &|_, fallback| fallback.to_owned())
+}
+/// The same with the game's own names: `name(key, fallback)` looks a localization key up
+/// ("Mode Clicks" is CHIMPS, "Tutorial" is Monkey Meadow).
+pub fn details_line_with(body: &serde_json::Value, name: &dyn Fn(&str, &str) -> String) -> String {
     use crate::community_mods::count;
-    let mut parts = vec![format!("{} {} \u{2022} {}", body["difficulty"].as_str().unwrap_or(""), body["mode"].as_str().unwrap_or(""), body["map"].as_str().unwrap_or(""))];
+    let (d, m, map) = (body["difficulty"].as_str().unwrap_or(""), body["mode"].as_str().unwrap_or(""), body["map"].as_str().unwrap_or(""));
+    let mut parts = vec![format!("{} {} \u{2022} {}", name(d, d), name(&format!("Mode {m}"), m), name(map, map))];
     let n = |k: &str| int(&body[k]).unwrap_or(0).max(0) as u64;
     parts.push(format!("{} plays", count(n("plays"))));
     parts.push(format!("{} upvotes", count(n("upvotes"))));
@@ -737,6 +763,12 @@ mod tests {
         // A map or mode RustTD6 lacks is refused with the reason.
         b["map"] = "Nowhere".into();
         assert!(plan(&b, &maps).unwrap_err().contains("Nowhere"));
+        // A custom map challenge: the referenced map's key, or why not.
+        let mut b = body();
+        b["map"] = "BaseEditorMap".into();
+        assert!(plan(&b, &maps).unwrap_err().contains("custom map"));
+        b["_custom_map"] = "ZFVOHRM".into();
+        assert_eq!(plan(&b, &maps).unwrap().map, "custommap-zfvohrm");
         let mut b = body();
         b["mode"] = "Sandbox".into();
         assert!(plan(&b, &maps).is_err());

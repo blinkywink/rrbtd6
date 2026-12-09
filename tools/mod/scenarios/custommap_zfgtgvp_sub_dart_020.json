@@ -1,0 +1,1 @@
+{"name": "custommap_zfgtgvp_sub_dart_020", "map": "CustomMap", "custom_map": "ZFGTGVP", "difficulty": "Easy", "mode": "Standard", "frames": 3600, "quit": true, "round": 20, "towers": [{"id": "MonkeySub-200", "x": -84.0, "y": -45.0}, {"id": "DartMonkey", "x": 12.0, "y": 27.0}], "cash": 10000000}

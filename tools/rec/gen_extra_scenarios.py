@@ -68,7 +68,8 @@ def build(towers, heroes):
                              "BombShooter", "MonkeySub", "IceMonkey") if t in tops]
     for b in BOSSES:
         for elite in (False, True):
-            out.append(base(f"x_boss_{b.lower()}{'_elite' if elite else ''}", 38, 3600,
+            # Round 40: BossGameData.DefaultSpawnRounds 39, 59, ... (indices); at 38 no boss came in 3600 frames.
+            out.append(base(f"x_boss_{b.lower()}{'_elite' if elite else ''}", 40, 3600,
                             [tw(i, tid) for i, tid in enumerate(mix)], boss=b, boss_elite=elite))
     top3 = [tops[t] for t in ("DartMonkey", "SuperMonkey", "BombShooter") if t in tops]
     for h in heroes:

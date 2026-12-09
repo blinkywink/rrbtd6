@@ -3156,7 +3156,7 @@ def main():
                   extra = [("damage_mult", sf.get("damageScale", 1.0), sf.get("damageIncrease", 0))]
               if not kind:
                   continue
-              sets, bases, min_tiers = [], [], [0, 0, 0]
+              sets, bases, min_tiers, area_types = [], [], [0, 0, 0], []
               # FilterTowerParentModel (FilterTower @0x180c216a0): not the owner's parent tower.
               not_parent = any(x and x["type"] == "FilterTowerParentModel" for x in items(sf.get("filters")))
               for x in items(sf.get("filters")):
@@ -3166,6 +3166,11 @@ def main():
                       sets.append(x["f"]["towerSet"])
                   if x and x["type"] == "FilterInBaseTowerIdModel":
                       bases += [s for s in (deref(x["f"].get("baseIds")) or []) if isinstance(s, str)]
+                  # FilterTowerByPlaceableAreaModel (non-exclusive): Admiral Brickell's +1 pierce only
+                  # for water towers (recordings hr_admiralbrickell_l10/15/20_team: none on the Super
+                  # Monkey in her range).
+                  if x and x["type"] == "FilterTowerByPlaceableAreaModel" and not x["f"].get("exclusive"):
+                      area_types += [v for v in (deref(x["f"].get("areaTypes")) or []) if isinstance(v, int)]
               bases += [s for s in (deref(sf.get("towerBaseIdList")) or []) if isinstance(s, str)] + base_filter
               supports.append({"kind": kind, "mult": mult, "add": add,
                                "id": sf.get("mutatorId") or sf.get("stackName") or b["type"],
@@ -3180,7 +3185,7 @@ def main():
                                "only_paragon": bool(sf.get("onlyAffectParagon")),
                                "min_tiers": min_tiers,
                                "stacks": max(sf.get("maxStacks") or 0, sf.get("stackLimit") or 0, sf.get("maxStackCount") or 0, 1),
-                               "sets": sets, "not_parent": not_parent, "bases": bases, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
+                               "sets": sets, "not_parent": not_parent, "bases": bases, "area_types": area_types, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
                                # BuffIndicatorUi: the icon shown over towers this buffs.
                                "icon": sf.get("buffIconName") if sf.get("showBuffIcon") else None,
                                # SupportModel's BuffIndicatorModel (.ctor @0x181249bb0): buffName,

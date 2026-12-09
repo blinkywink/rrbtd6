@@ -308,6 +308,11 @@ client never downloads a whole index: it loads chunks as the player pages throug
   Challenge hit keys (probe): challengeName, contentType, createdAt (epoch ms), gameVersion(Number), id,
   isDeleted, isUnlosable, isUnwinable, latestVersionBeaten, map, owner, pageFile,
   properties{endRound, isExtreme, startRound}, rawAccolades, stats{...}, availabilityScore, curations.
+- **Maps** (`--index maps`, ES index 2, 2026-12-09): the same per-sort lists and chunks for community
+  custom maps, minimal record `id, name, created, plays, upvotes` (`map_record`); the map itself comes
+  from the public CDN by code (renderer/src/custom_maps.rs). The name key of a map hit isn't probed
+  yet: run `--index maps --show-fields` once (signed in) and fix `map_record` if none of mapName /
+  contentName / name / challengeName is it. Suggested state file: `--state data/maps_state.json`.
 - **Per-sort lists, rebuilt every run:** for each of Most upvoted (`stats.upvotes`), Most played
   (`stats.plays`) and Newest (`createdAt`) the first `SORT_LIMIT` = 5,000 results in order (plain offset
   paging stays under the 10,000 cap, so no date windows). A sort that stops early (error) resumes from its
@@ -408,3 +413,15 @@ client never downloads a whole index: it loads chunks as the player pages throug
 4. `GET static-api.nkstatic.com/appdocs/11/es/maps/ZFVDWEO` -> 200, base64 zlib JSON (above).
 
 No login, no LiNK API call, no account or session data read.
+
+## Challenge card fields (2026-12-09)
+
+A Challenges card shows what the game's ContentBrowserChallengePanel shows: name, map art, creator name,
+avatar and banner, upvotes and the win rate (wins / plays), from `card_info.rs`, not from the minimal index.
+For the cards on screen only: the challenge answer (`challenges/challenge/<code>`, kept in
+`community_challenges/`), the creator (`btd6/users/<id>`: display name and picture addresses, kept in
+`community_challenges/users/`) and the two pictures (`images/`), one request at a time, a second apart (the shown cards' challenge answers first, then creators, then pictures), none while the opened challenge's own request runs, no retry after a failure until the next run.
+Until answered the card has no name, no pictures and no win rate. The tick (own completion), Modded and
+Featured marks, likes toggle state and favourite heart need the player's NK account or server data and stay
+hidden. Ninja Kiwi has no public mods endpoint (data.ninjakiwi.com/btd6/mods is a 404), so Mods cards keep
+the listing's fields. The opened challenge's rules line adds "By <creator>", plays and win rate.

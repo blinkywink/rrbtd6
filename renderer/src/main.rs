@@ -37,12 +37,15 @@ mod mod_package;
 mod mod_editor;
 mod community_mods;
 mod community_index;
+mod card_info;
+mod nk_maps;
 mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
 mod mod_entities;
 mod mod_ui;
 mod mod_maps;
+mod custom_maps;
 mod load_work;
 mod bench;
 mod frame_bench;
@@ -445,6 +448,14 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
         .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
         .and_then(|rows| rows.into_iter().find(|r| r["id"].as_str().is_some_and(|id| frontend::map_key(id) == map)))
         .and_then(|r| r["difficulty"].as_u64()).map(|x| x as usize);
+    // A Ninja Kiwi community custom map (custommap-<code>): built from its downloaded document.
+    if let Some(code) = custom_maps::code_of(map) {
+        d.map_difficulty = None;
+        match custom_maps::load_map(root, &code) {
+            Ok(m) => { d.map = m; return d; }
+            Err(e) => eprintln!("custom map {code}: {e}; using the normal map data"),
+        }
+    }
     if let Some(custom)=d.mod_maps.get(map){
         d.map_difficulty = None;
         // (Validated when the mod loaded; one that still doesn't load uses the normal map path.)
@@ -1536,6 +1547,11 @@ const VINE_END_FRAMES: i32 = 23;
         Some("settings") => frontend::Screen::Settings,
         Some("advanced") => frontend::Screen::Advanced,
         Some("hotkeys") => frontend::Screen::Hotkeys,
+        // content / creator: the Mods page on the Content Browser / Creator Hub (Social's Play / Create).
+        Some("content") => {front.mods_entry=1;frontend::Screen::Menu(frontend::MenuPage::Mods)}
+        // rusttd6mods: the home Mods button's screen (RustTD6 mods only).
+        Some("rusttd6mods") => {front.mods_entry=3;frontend::Screen::Menu(frontend::MenuPage::Mods)}
+        Some("creator") => {front.mods_entry=2;frontend::Screen::Menu(frontend::MenuPage::Mods)}
         Some(name) => frontend::MenuPage::from_name(name).map(frontend::Screen::Menu).unwrap_or(frontend::Screen::Main),
         _ => frontend::Screen::Main,
     };

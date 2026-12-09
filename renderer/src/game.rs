@@ -2618,6 +2618,9 @@ pub struct Tower {
     pub weapon_born: HashMap<String, u64>,
     /// RotateToPointer.yVelocity (SmoothDampAngle's).
     pub turn_vel: f32,
+    /// RotateToPointer.lastPointerPos: Vector2.zero from Initialise, then the cursor each frame
+    /// Process takes it (P-PTRZERO).
+    pub last_ptr: [f32; 2],
     /// SubTowerFilter.createdProjectiles: the pooled objects of the spawner's projectiles, per
     /// weapon (each weapon's filter keeps its own list: recording super_500, the True Sun God's
     /// second plane spawner isn't held by the first's projectile).
@@ -4053,6 +4056,10 @@ pub struct Buff {
     /// model's lifespan x multiplier, or + additive / speedFrames / 60 when multiplier is 0.
     pub range_life_mult: f32,
     pub range_life_add: f32,
+    /// An ability's ActivateRangeSupportZone RangeMutator (58.x): every TravelStrait of the
+    /// attack's weapons + lifespan x multiplier, then + additive / speedFrames / 60.
+    pub zone_life_mult: f32,
+    pub zone_life_add: f32,
     pub rate_mult: f32,
     /// Alchemist brews' rateUp, each applied to the weapon rate as rate - rate x rateUp
     /// (BeserkerBrewMutator.Mutate @0x1811bf5d0, WeaponModel.set_Rate).
@@ -4122,7 +4129,7 @@ impl Buff {
     fn touched(&self) -> bool {
         let d = Buff::default();
         self.damage_mult != d.damage_mult || self.pierce_all != 0.0 || self.radius_mult != 1.0 || self.adora_mult != 1.0 || self.range_mult != 0.0 || self.range_x != 1.0 || self.range_m != 1.0
-            || self.range_life_mult != 0.0 || self.range_life_add != 0.0 || self.range_add != 0.0 || self.vig_range != 0.0 || self.rate_mult != 1.0 || !self.brew_up.is_empty()
+            || self.range_life_mult != 0.0 || self.range_life_add != 0.0 || self.zone_life_mult != 0.0 || self.zone_life_add != 0.0 || self.range_add != 0.0 || self.vig_range != 0.0 || self.rate_mult != 1.0 || !self.brew_up.is_empty()
             || self.pierce_x != 1.0 || self.sub_paragon.is_some() || self.pierce_add != 0.0 || self.pierce_pct.is_some() || self.speed_mult != 0.0
             || self.speed_add != 0.0 || self.ricochet.is_some() || self.camo || self.immune.is_some() || self.acid || self.cash_mult != 1.0
             || self.income_mult != 1.0 || self.cash_add != 0.0 || self.ability_cd_mult != 1.0 || self.unfilter || self.damage_add != 0.0
@@ -4142,6 +4149,8 @@ impl Default for Buff {
             range_m: 1.0,
             range_life_mult: 0.0,
             range_life_add: 0.0,
+            zone_life_mult: 0.0,
+            zone_life_add: 0.0,
             range_add: 0.0,
             vig_range: 0.0,
             rate_mult: 1.0,
@@ -5164,6 +5173,8 @@ pub struct Game {
     /// Each segment's invulnerable flags (`Game::path_seg_inv`): with cantTargetMoab a bloon-
     /// invulnerable segment isn't listed either (Path.IsSegmentInRange).
     track_seg_inv: Shared<Vec<Vec<u8>>>,
+    /// The widest PathModel.customPathWidth of the map's custom paths (community custom maps).
+    custom_path_width: Option<f32>,
     /// Per track: Path.pointInfos rotations (every CacheDistance), when imported.
     track_rot: Shared<Vec<Vec<f32>>>,
     /// Each track's quick-table point.z (`MapPath.quick_z`).
@@ -8066,7 +8077,7 @@ impl Game {
             .filter(|p| p.points.len() > 1 && !(p.hidden && !p.active) && p.name != "PathBoss" && p.exit.is_empty() && match p.leak { Some(l) => l >= 0.0, None => prep_no_leak })
             .cloned().collect();
         if tracks.is_empty() {
-            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), points_z: Vec::new(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, leak_at: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false });
+            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), points_z: Vec::new(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, leak_at: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false, custom_width: None });
         }
         // Reverse mode (ReverseModel): bloons run every track end to start, so each track is
         // flipped and its splitters swap roles; the old end tracks become the spawn tracks.
@@ -8084,6 +8095,28 @@ impl Game {
                 }
                 // (The imported spawn / leak distances are the forward path's.)
                 (t.spawn, t.leak, t.until_leak) = (None, None, None);
+                // Map.Path.ReverseAllPoints (VERIFIED-DECOMP 58.2 @0x181817400): the path's point
+                // children in reverse order, each with its own settings (speed, height, invulnerable
+                // and untargetable flags); the simulation's Path then builds pointInfos from them as for
+                // any path (Path.CalcPointInfo, complete_map_path). RRBTD6_NO_REVERSECALC: the old
+                // INFERRED P-REVERSECACHE tables (the forward ones turned round, lerped linearly).
+                if !env_flag!("RRBTD6_NO_REVERSECALC") {
+                    let n = t.points.len();
+                    t.points.reverse();
+                    for v in [&mut t.no_target, &mut t.invuln, &mut t.moab_invuln] {
+                        if v.len() == n { v.reverse(); }
+                    }
+                    if t.points_z.len() == n { t.points_z.reverse(); }
+                    if t.speeds.len() == n { t.speeds.reverse(); } else { t.speeds.clear(); }
+                    t.dists.clear();
+                    t.quick.clear();
+                    t.quick_rot.clear();
+                    t.quick_z.clear();
+                    complete_map_path(t);
+                    std::mem::swap(&mut t.entry, &mut t.exit);
+                    std::mem::swap(&mut t.entry_splitter, &mut t.exit_splitter);
+                    continue;
+                }
                 // (STAND-IN: the forward quick table's heights don't fit the reversed path.)
                 t.quick_z.clear();
                 t.points.reverse();
@@ -8499,6 +8532,7 @@ impl Game {
             track_seg_ok: tracks.iter().map(Game::path_seg_ok).collect(),
             all_segs: all_segs.into(),
             track_seg_inv: tracks.iter().map(Game::path_seg_invs).collect(),
+            custom_path_width: tracks.iter().filter_map(|p| p.custom_width).reduce(f32::max),
             tracks: tracks.iter().map(|p| Track::with_info(p.points.clone(), &p.dists, &p.speeds, &p.quick)).collect(),
             track_exit: track_exit.into(),
             track_entry: track_entry.into(),
@@ -8520,7 +8554,7 @@ impl Game {
                 // in no scene area.)
                 let base = Area {
                     id: 0,
-                    kind: d.map.base_type.unwrap_or(AREA_LAND),
+                    kind: if env_flag!("RRBTD6_NO_BASETYPE") { AREA_LAND } else { d.map.base_type.unwrap_or(AREA_LAND) },
                     points: vec![[-WORLD_X, -WORLD_Z], [WORLD_X, -WORLD_Z], [WORLD_X, WORLD_Z], [-WORLD_X, WORLD_Z]],
                     height: 0.0,
                     render_offset: 0.0,
@@ -9898,13 +9932,56 @@ impl Game {
         crosses(&a.points) || a.holes.iter().any(|h| crosses(h))
     }
 
+    /// Map.CanPlace's area half (see `can_place`): water, land (or frozen water) or a deck under `p`.
+    pub fn area_allows(&self, def: usize, p: [f32; 2]) -> bool {
+        let r = self.tower_defs[def].1.radius;
+        let areas = &self.tower_defs[def].1.areas;
+        let water = areas.contains(&1) && self.water_at(p);
+        let land_tower = areas.is_empty() || areas.contains(&AREA_LAND);
+        let land_kinds: Vec<i32> = if areas.contains(&3) { vec![AREA_LAND, 3] } else { vec![AREA_LAND] };
+        let land = land_tower && (self.area_clear_kinds(p, r, &land_kinds) || (self.water_at(p) && self.frozen_water_at(p)));
+        water || land || self.deck_at(def, p).is_some()
+    }
+
+    /// TowerManager.SellTower as Map.DestroyArea calls it: a sale even where the mode has
+    /// DisableSellTower (CHIMPS), which only gates the player's sell.
+    pub(crate) fn sell_forced(&mut self, t: usize) {
+        let keep = self.no_sell;
+        self.no_sell = false;
+        self.sell_native(t);
+        self.no_sell = keep;
+    }
+
     pub fn can_place(&self, def: usize, p: [f32; 2]) -> bool {
         let r = self.tower_defs[def].1.radius;
+        // Map.CanPlace @0x181290f00 -> Map.IsPointOnCustomPath @0x18129ba10 (VERIFIED-DECOMP 58.2): for
+        // each custom path, PathManager.GetPathSegmentsInRange(p, customPathWidth + radius,
+        // cantTargetBloon = true) over every path; Path.IsSegmentInRange @0x1812af0a0 skips
+        // untargetable, doubly invulnerable and bloon-invulnerable segments and takes
+        // DistanceSquared(segment point, p) < range^2 (its worldWidth <= range shortcut needs a
+        // range of 300). Any custom path: the widest one decides.
+        if let Some(w) = self.custom_path_width {
+            let rr = w + r;
+            let on_path = self.track_segs.iter().enumerate().any(|(t, sg)| {
+                sg.iter().enumerate().any(|(k, sp)| {
+                    let ok = self.track_seg_ok.get(t).and_then(|v| v.get(k)).copied().unwrap_or(false);
+                    let inv = self.track_seg_inv.get(t).and_then(|v| v.get(k)).copied().unwrap_or(0);
+                    ok && inv & 1 == 0 && (sp[0] - p[0]) * (sp[0] - p[0]) + (sp[1] - p[1]) * (sp[1] - p[1]) < rr * rr
+                })
+            });
+            if on_path {
+                return false;
+            }
+        }
         let areas = &self.tower_defs[def].1.areas;
         let deck = self.deck_at(def, p).map(|(s, _)| s);
         // HYPOTHESIS P-WATER: a water tower (areaTypes has 1) goes where the first area under the
         // point (above the base land) is water; land-only towers keep Map.CanPlace's land rule.
-        let water = areas.contains(&1) && self.water_at(p);
+        // Map.CanPlace (@0x181290f00) checks the areas within 0..=5 above the water a tower stands
+        // on as it does land's (`area_clear`, kind 1): recording custommap_zfgtgvp_sub_dart_020,
+        // the Sub at (-84, -45) is sold once a 3.87-high land prop area crosses its 5.25 circle
+        // (P-CMPROPSELL). HYPOTHESIS P-WATERCLEAR; RRBTD6_NO_WATERCLEAR: water_at alone.
+        let water = areas.contains(&1) && self.water_at(p) && (env_flag!("RRBTD6_NO_WATERCLEAR") || self.area_clear(p, r, 1));
         let land_tower = areas.is_empty() || areas.contains(&AREA_LAND);
         let land_kinds: Vec<i32> = if areas.contains(&3) { vec![AREA_LAND, 3] } else { vec![AREA_LAND] };
         let land = land_tower && (self.area_clear_kinds(p, r, &land_kinds) || (self.water_at(p) && self.frozen_water_at(p)));
@@ -11992,6 +12069,7 @@ impl Game {
             air: None,
             ability_cd: HashMap::new(),
             turn_vel: 0.0,
+            last_ptr: [0.0, 0.0],
             spawn_objs: Vec::new(),
             upgraded: false,
             spirit_v: None,
@@ -14159,6 +14237,12 @@ impl Game {
                 self.create_seq += 1;
                 self.towers[t].cseq = self.create_seq;
                 pos = [home[0], home[1] + g.y_offset];
+                // VERIFIED-DECOMP P-GYRSTARTMAP: SetInitialPosition (58.2 @0x1810f8480) puts the
+                // start through Map.GetPointWithinMap(p, 0): recording lg_78 rt 2, a handler at y -106
+                // starts its Gyrfalcon at y -116 (the world edge), not -136.
+                if !env_flag!("RRBTD6_NO_GYRSTARTMAP") {
+                    pos = [pos[0].clamp(-WORLD_X, WORLD_X), pos[1].clamp(-WORLD_Z, WORLD_Z)];
+                }
                 st.idle = Some(pos);
                 st.hover = true;
                 st.hov = self.towers[pi].id;
@@ -15996,6 +16080,7 @@ impl Game {
             air: None,
             ability_cd: HashMap::new(),
             turn_vel: 0.0,
+            last_ptr: [0.0, 0.0],
             spawn_objs: Vec::new(),
             upgraded: false,
             spirit_v: None,
@@ -16126,6 +16211,13 @@ impl Game {
         self.init_air(n);
         self.drone_spawn(n);
         self.register_area(n);
+        // VERIFIED-DECOMP P-SUBABILITYINIT: a sub-tower's Ability is initialised when the tower is
+        // made (Ability.Initialise: cooldownFrames x 0.33), so it isn't ready before the harness's
+        // first activation: recording lg_60, a T-Rex made at rt 1 stomps first at 793 (2400 x 0.33
+        // + 1), not at 2.
+        if !env_flag!("RRBTD6_NO_SUBABILITYINIT") {
+            self.sync_abilities(n);
+        }
         self.sound(&place, None);
     }
 
@@ -20823,6 +20915,11 @@ impl Game {
                             b.range_mult += sp.mult * k;
                             b.range_add += sp.add * k;
                             if !sp.range_life {
+                                // (An ability zone's RangeMutator: see `zone_life_add`.)
+                                if !env_flag!("RRBTD6_NO_ZONERANGELIFE") {
+                                    b.zone_life_mult += sp.mult * k;
+                                    b.zone_life_add += sp.add * k;
+                                }
                             } else if sp.mult != 0.0 {
                                 b.range_life_mult += sp.mult * k;
                             } else {
@@ -26007,7 +26104,11 @@ impl Game {
                         // for the CollisionChecker that frame (rt 1548).
                         off.sort_by_cached_key(|&i| {
                             let b = &self.bloons[i];
-                            if b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)) {
+                            // HYPOTHESIS P-WINDCELL: a wind-carried bloon too (recordings ninja_520 rt 255:
+                            // the Grandmaster takes Yellow 1359, which moved into the Ninja's cell last
+                            // frame, before the Blue filed there by the frame-before spot; heli_050 rt 238,
+                            // the Marine's pick among Downdraft-carried bloons). RRBTD6_NO_WINDCELL.
+                            if b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)) || (b.wind.is_some() && !env_flag!("RRBTD6_NO_WINDCELL")) {
                                 let (pc, bc) = (grid_cell(q), grid_cell(b.pos));
                                 let (dx, dy) = (bc.0 - pc.0, bc.1 - pc.1);
                                 let r = if dx.abs() <= 64 && dy.abs() <= 64 { self.grid_rank[((dx + 64) * 129 + (dy + 64)) as usize] } else { u16::MAX };
@@ -26359,7 +26460,22 @@ impl Game {
                     // set. So they fire whenever rounds are active, bloons or not (sandbox: a
                     // Dartling shoots at the cursor as soon as it is placed).
                     let has_point = mode == TargetMode::Pointer || self.towers[t].point.is_some();
-                    best = (has_point || any_target).then_some((0.0, aim, 0));
+                    // VERIFIED-DECOMP P-PTRZERO: TargetPointer.GetTarget is RotateToPointer.lastPointerPos,
+                    // which Initialise (58.2 @0x18110b0a0) sets to Vector2.zero (SMath.Vector2's first
+                    // static) and Process (@0x18110b270) updates only from an active cursor. With none
+                    // the Target is the last cursor, or the map's (0, 0): recording lg_32 rt 16, the
+                    // Dartling 4-0-2's growing line 66.82 long (|(0, 0) - start| = 111, cut by the
+                    // blocker), not 35.11 to the forward point; lg_70's 13.206 = |(12, 5.51)|.
+                    // (The turn still follows the forward point, P-RECPOINTER.)
+                    let mut target_at = aim;
+                    if mode == TargetMode::Pointer && !env_flag!("RRBTD6_NO_PTRZERO") {
+                        if hold {
+                            target_at = self.towers[t].last_ptr;
+                        } else if let Some(p) = self.coop_pointer(self.towers[t].id) {
+                            self.towers[t].last_ptr = p;
+                        }
+                    }
+                    best = (has_point || any_target).then_some((0.0, target_at, 0));
                     // (EmergencyUnlockMutator: RotateToPointerModel rate x swivelSpeedMultiplier.)
                     let swivel: f32 = self.towers[t].timed_muts.iter().filter(|m| m.1 == "swivel").map(|m| m.2).product();
                     if let Some(rate) = attack.turn_rate.filter(|r| *r < 1e5 && !attack.turn_tower).map(|r| r * swivel) {
@@ -27742,6 +27858,26 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // (set_Lifespan @0x181202b90 rounds the frames half up.)
                                 let frames = ((q.lifespan + add) * 60.0 + 0.5) as i32;
                                 q.lifespan = frames as f32 / FPS;
+                                buffed = Some(q);
+                            }
+                            // VERIFIED-DECOMP P-ZONERANGELIFE (58.x): an ability's ActivateRangeSupportZone
+                            // (Initialise 58.2 @0x1811423c0) puts on a RangeMutator whose Mutate (@0x1811533e0;
+                            // 57.4 @0x180d79db0 had no such call) runs ApplyToChildProjectiles (@0x181152e20) on each
+                            // tower-model attack without fixedRange: every weapon's TravelStrait gets
+                            // set_Lifespan(lifespan x multiplier + lifespan) when multiplier > 0, then
+                            // set_Lifespan(additive / speedFrames x 1/60 + lifespan) when additive > 0. Recording
+                            // ninja_050 rt 209: under Grand Sabotage (+10) a 0.62 s shuriken lives 39 frames, not 37.
+                            // (Only the weapons' own shots here; sub-projectiles' TravelStraits are not stretched:
+                            // OPEN, none seen.) RRBTD6_NO_ZONERANGELIFE.
+                            if (buff.zone_life_mult > 0.0 || buff.zone_life_add > 0.0) && ai < tier.attacks.len() && !attack.fixed_range && proj.speed > 0.0 && proj.lifespan > 0.0 {
+                                let mut q = buffed.take().unwrap_or_else(|| proj.clone());
+                                if buff.zone_life_mult > 0.0 {
+                                    q.lifespan = ((q.lifespan * buff.zone_life_mult + q.lifespan) * 60.0 + 0.5) as i32 as f32 / FPS;
+                                }
+                                let add = buff.zone_life_add / (proj.speed * (1.0f32 / 60.0)) * (1.0f32 / 60.0);
+                                if add > 0.0 {
+                                    q.lifespan = ((add + q.lifespan) * 60.0 + 0.5) as i32 as f32 / FPS;
+                                }
                                 buffed = Some(q);
                             }
                             // SupportStackingRange's MutatorTower.Mutate (VERIFIED-DECOMP @0x180d91c50):
@@ -29499,7 +29635,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         let mut j = 0;
         while j < self.bloons.len() {
             let b = &self.bloons[j];
-            if b.born >= stamp || b.fresh || early.contains(&b.id) {
+            // HYPOTHESIS P-WINDLATE: a carried bloon's move is its MoveWithWind's Process (Bloon.Process
+            // returns early while offTrackCount > 0, VERIFIED-DECOMP 58.2 @0x1812ed2f0), in the
+            // behaviour's own place, its attaching: not before an Attack older than that (recording
+            // heli_052 rt 199: the Marine, made at 120, aims (-5.05) at a Downdraft-carried Ceramic
+            // where it was as the frame began). RRBTD6_NO_WINDLATE.
+            if b.born >= stamp || b.fresh || early.contains(&b.id) || (b.wind.is_some() && b.wind_since >= stamp && !env_flag!("RRBTD6_NO_WINDLATE")) {
                 j += 1;
                 continue;
             }
@@ -31453,8 +31594,14 @@ impl Game {
     }
 
     /// How many Attack.GetVisibleTargets has.
+    /// VERIFIED-DECOMP P-VISUNPLACED: GetVisibleTargets (58.2 @0x1810d0ea0) walks the attack's
+    /// visiblePathSegments (GetPathSegmentsInRangeFast), so a bloon not yet filed on a segment (an
+    /// instant shot's pop children, `unplaced`) isn't counted: recording lg_14 rt 384, the Desperado
+    /// rifle pops a MOAB; Standoff counts the 2 Leads and the MOAB's own Ceramic (3, 45 frames),
+    /// not its 3 new siblings (6, 58 frames). RRBTD6_NO_VISUNPLACED.
     fn visible_count(&self, pos: [f32; 2], range: f32, camo: bool, no_moab: bool, attack: &crate::data::Attack) -> usize {
-        self.bloons.iter().filter(|b| self.visible_spot(b, pos, range, camo, no_moab, attack).is_some()).count()
+        let skip = !env_flag!("RRBTD6_NO_VISUNPLACED");
+        self.bloons.iter().filter(|b| !(skip && b.unplaced) && self.visible_spot(b, pos, range, camo, no_moab, attack).is_some()).count()
     }
 
     /// Attack.GetVisibleTarget with Close: of the segments in range the one whose point is nearest
@@ -31462,7 +31609,11 @@ impl Game {
     /// the track after them.
     fn visible_close(&self, pos: [f32; 2], range: f32, camo: bool, no_moab: bool, attack: &crate::data::Attack) -> Option<[f32; 2]> {
         let mut best: Option<((f32, u32), [f32; 2])> = None;
+        let skip = !env_flag!("RRBTD6_NO_VISUNPLACED");
         for b in &self.bloons {
+            if skip && b.unplaced {
+                continue;
+            }
             let Some((dd, p)) = self.visible_spot(b, pos, range, camo, no_moab, attack) else { continue };
             let key = (dd, self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1));
             if best.is_none_or(|(o, _)| key < o) {
@@ -32359,6 +32510,15 @@ impl Game {
             if !gone {
                 let mut c = ps.clone();
                 c.new = false;
+                // (ScrapperBloonBehavior.PostDegrade 58.2 @0x181300260, VERIFIED-DECOMP: the copy gets
+                // targetScrapper, startedAt, hitsDealt, damageDealt and timeShredded, not the state: it
+                // travels again, and its arrival (Process @0x181300660) restarts startedAt; recording
+                // scrapper_011 rt 1924, the Black 441's second Pink 593 shredded on 1985, not 1984.
+                // RRBTD6_NO_SCRAPCOPYSTATE: kept held.)
+                if !env_flag!("RRBTD6_NO_SCRAPCOPYSTATE") {
+                    c.state = 0;
+                    c.new = true;
+                }
                 self.create_seq += 1;
                 c.seq = self.create_seq;
                 self.bloons[j].scrap = Some(c);
@@ -36378,7 +36538,15 @@ impl Game {
                 }
             }
             // BonusLivesPerRoundModel: lives back each round, up to a share above the start.
-            for t in 0..self.towers.len() {
+            // VERIFIED-DECOMP P-BONUSLIVESMODE: SimulationBehaviors.BonusLivesPerRound.OnRoundEnd (58.2
+            // @0x181245de0) returns first when GameModel.gameMode is "Impoppable" or "Clicks" (string
+            // literals 0x18575e710 / 0x1856fad70), then when Simulation.hasTakenLeakDamage (+0x268,
+            // set by TakeDamage @0x180bfbe40). Recordings farm_005 / 025 / 205 (CHIMPS, rt 1837: no +15).
+            // OPEN: the leak test is not applied (bananafarm_005_mk rt 1837 gains 15 the frame a MOAB
+            // leaks: the leak's TakeDamage comes after OnRoundEnd there), nor the cap's form (addss
+            // startingHealth + maxLivesAboveStartingLives). RRBTD6_NO_BONUSLIVESMODE.
+            let no_bonus_mode = !env_flag!("RRBTD6_NO_BONUSLIVESMODE") && (self.chimps() || self.mode_name.ends_with("Impoppable"));
+            for t in (0..self.towers.len()).filter(|_| !no_bonus_mode) {
                 if let Some((n, cap)) = self.tier(t).and_then(|tr| tr.bonus_lives) {
                     // (A set maximum health (the recorder's) is the cap there: set_Health.)
                     let cap = self.lives_max.unwrap_or((self.start_lives * cap).floor());
@@ -37682,13 +37850,41 @@ mod tests {
             None => concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json"),
         };
         let text = std::fs::read_to_string(p).unwrap_or_else(|_| panic!("{p}: python -I tools/rec/mk_subset.py build {knowledge_masks}"));
+        let (diff, mode) = (meta.get("difficulty").cloned().unwrap_or("Medium".into()), meta.get("mode").cloned().unwrap_or("Standard".into()));
+        // A mode on a difficulty the game's menus don't pair it with (SimRecorder's md_* scenarios: Hard
+        // Reverse, Hard Apopalypse, Hard Deflation): the game builds it from the difficulty's model and the
+        // mode's mutators, so the clone's mode is the difficulty's with what the exported pairing
+        // (Medium Reverse, Easy Deflation, ...) changes against its own difficulty.
+        let text = {
+            let key = format!("{diff} {mode}");
+            let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let modes = v["modes"].as_object().cloned().unwrap_or_default();
+            if !modes.contains_key(&key) && !modes.contains_key(&mode) && modes.contains_key(&diff) {
+                if let Some((other, sub)) = modes.iter().find(|(k, _)| k.split_once(' ').is_some_and(|(_, m)| m == mode)) {
+                    let other_diff = other.split_once(' ').map(|(d, _)| d).unwrap_or_default();
+                    if let (Some(base), Some(sub), Some(target)) = (modes.get(other_diff).and_then(|b| b.as_object()), sub.as_object(), modes.get(&diff).and_then(|b| b.as_object())) {
+                        let mut m = target.clone();
+                        for (k, val) in sub {
+                            if base.get(k) != Some(val) {
+                                m.insert(k.clone(), val.clone());
+                            }
+                        }
+                        v["modes"][&key] = serde_json::Value::Object(m);
+                    }
+                }
+            }
+            serde_json::to_string(&v).unwrap()
+        };
         let mut d: crate::data::GameData = serde_json::from_str(&text).unwrap();
-        // Another map than the exported one (water towers on Logs): its own map.json.
-        if let Some(m) = meta.get("map").filter(|m| !m.eq_ignore_ascii_case("Tutorial")) {
+        // A community custom map (SimRecorder scenario "custom_map": header `custom_map=<CODE>`): built
+        // from <repo>/maps_btd6_community/<CODE>.json (custom_maps.rs).
+        if let Some(code) = meta.get("custom_map") {
+            let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+            d.map = crate::custom_maps::load_map(root, &code.to_ascii_uppercase()).unwrap_or_else(|e| panic!("custom map {code}: {e}"));
+        } else if let Some(m) = meta.get("map").filter(|m| !m.eq_ignore_ascii_case("Tutorial")) {
             let mp = format!("{}/../local_extracted/maps/{}/map.json", env!("CARGO_MANIFEST_DIR"), m.to_lowercase());
             d.map = serde_json::from_str(&std::fs::read_to_string(&mp).unwrap_or_else(|_| panic!("map {mp}"))).unwrap();
         }
-        let (diff, mode) = (meta.get("difficulty").cloned().unwrap_or("Medium".into()), meta.get("mode").cloned().unwrap_or("Standard".into()));
         d.mode = match mode.as_str() {
             "Clicks" => "CHIMPS".into(),
             "Standard" => diff.clone(),
@@ -37860,6 +38056,54 @@ mod tests {
         for k in &flips {
             let t = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(*k).map(|(i, _)| i).unwrap();
             g.towers[t].flip = true;
+        }
+        // HYPOTHESIS P-CMPROPSELL (recordings custommap_zfuydad_dart_bomb_020: BombShooter-200 at
+        // (84, 39), custommap_zfgtgvp_sub_dart_020: MonkeySub-200 at (-84, -45); both "placed True",
+        // then never in a frame line): SimRecorder places the start towers before a custom map's
+        // props are in (its dumps of those maps have no prop areas yet). Each prop area goes in
+        // by PropBase.OnAddAreas -> Map.CreatePropArea(area, true) (VERIFIED-DECOMP 58.1
+        // @0x181294c80) -> FindAndDestroyTowersIfInInvalidLocations (@0x180f56d30: every tower
+        // whose Map.CanPlace (@0x181290f00, the tower itself passed) fails is sold), and only then
+        // Area.RotateAroundPivot turns its outline: the Sub's circle crosses prop 30421's land
+        // area (3.87 high) 4.24 from it unrotated, 5.42 once turned (0.75 x 7 = 5.25); the Bomb
+        // fails on the document's Layer-4 at the first prop. RRBTD6_NO_CMPROPSELL: towers kept.
+        if let Some(code) = meta.get("custom_map").filter(|_| !env_flag!("RRBTD6_NO_CMPROPSELL")) {
+            let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted"));
+            let props = crate::custom_maps::prop_areas_unrotated(root, &code.to_ascii_uppercase()).unwrap_or_default();
+            let full = g.areas.clone();
+            for k in 0..props.len() {
+                let (id, pts) = &props[k];
+                g.areas = full
+                    .iter()
+                    .filter(|a| !props.iter().any(|p| p.0 == a.id) || props[..=k].iter().any(|p| p.0 == a.id))
+                    .map(|a| {
+                        let mut a = a.clone();
+                        if a.id == *id {
+                            a.points = pts.clone();
+                        }
+                        a
+                    })
+                    .collect();
+                let mut ti = 0;
+                while ti < g.towers.len() {
+                    if g.towers[ti].sub.is_some() {
+                        ti += 1;
+                        continue;
+                    }
+                    let t = g.towers.remove(ti);
+                    let ok = g.can_place(t.def, t.pos);
+                    g.towers.insert(ti, t);
+                    if ok {
+                        ti += 1;
+                    } else {
+                        // (Sold before the recording's first frame: its cash is in the F lines.)
+                        let cash = g.cash;
+                        g.sell(ti);
+                        g.cash = cash;
+                    }
+                }
+            }
+            g.areas = full;
         }
         g.round = meta.get("round").and_then(|r| r.parse::<usize>().ok()).unwrap_or(1) - 1;
         g.logic_round_set();
