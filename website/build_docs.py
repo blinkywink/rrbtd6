@@ -195,8 +195,8 @@ pub extern "C" fn before_leak() {
 '''
 PROJ_PY = '''
 mod = Mod("my-mod", "My Mod", api_version=2)
-mod.projectile("spikes", "RoadSpikes", pierce=5)
-mod.projectile(
+mod.spawn_template("spikes", "RoadSpikes", pierce=5)
+mod.spawn_template(
     "bomb",
     "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0"
     "/projectile/on_contact/0/projectile")
@@ -760,7 +760,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["@rhai <code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
     ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
-    ["<code>mod.projectile(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
+    ["<code>mod.spawn_template(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
     ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
 ], ('mod.status', 'icon_file'))}
 

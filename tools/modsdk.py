@@ -251,7 +251,7 @@ class Mod:
         statuses.append(entry)
         return self
 
-    def projectile(self, name, from_, **overrides):
+    def spawn_template(self, name, from_, **overrides):
         """Declare a projectile template scripts spawn with spawn_projectile (api_version 2;
         mods/README.md, "Projectiles"). `from_` is a Power's projectile (RoadSpikes, GlueTrap,
         MoabMine, CamoTrap, CashDrop) or a JSON pointer to one in the game data; `overrides` are

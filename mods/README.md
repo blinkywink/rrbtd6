@@ -661,7 +661,7 @@ its fields:
   JSON pointer to any projectile under `/tower_tiers/`, `/heroes/` or `/power_projectiles/` (after
   your mod's own content edits). `projectile`: fields merged into it; each must already exist on
   it (a misspelt one is an error), and the result must still be a valid projectile. At most 64
-  templates. Python: `mod.projectile("spikes", "RoadSpikes", pierce=5)`. A template can't be a
+  templates. Python: `mod.spawn_template("spikes", "RoadSpikes", pierce=5)`. A template can't be a
   whole projectile written from scratch: projectiles have over a hundred fields, so one is always
   derived from the game's own.
 - **Spawn**: Rhai `spawn_projectile(name, x, y, dir)` or `spawn_projectile(name, x, y, dir,

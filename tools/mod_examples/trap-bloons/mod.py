@@ -6,8 +6,8 @@ mod = Mod("trap-bloons", "Trap Bloons", api_version=2,
 spike = mod.bloon("SpikeBloon", base="Pink", children=[], maxHealth=2)
 bomb = mod.bloon("BombBloon", base="Yellow", children=[], maxHealth=3)
 # Templates the script spawns: a five-pierce road spike pile, and the Bomb Shooter's explosion.
-mod.projectile("spikes", "RoadSpikes", pierce=5)
-mod.projectile("bomb", "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile")
+mod.spawn_template("spikes", "RoadSpikes", pierce=5)
+mod.spawn_template("bomb", "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0/projectile/on_contact/0/projectile")
 for r in range(2, 8):
     mod.insert(f"/rounds/{r}", 0, dict(bloon=spike, count=3, start=1.0, duration=3.0))
     mod.insert(f"/rounds/{r}", 0, dict(bloon=bomb, count=2, start=4.0, duration=2.0))
