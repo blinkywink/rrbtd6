@@ -21,6 +21,11 @@
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### DONE Absolute Zero pulse radius (2026-12-09): P-PULSELINK (secondary at the linked primary's radius) fitted the Dec 2
+  ice_050/052/250 and was removed: the 58.2 re-records and _complex/ability_ice_050, late_ice_050_r98 match only with the
+  GlobalProjectile at its own 9999999 radius (MultiEmission.Emit @0x180f378f0 emits the model as is; OnRangeChanged
+  @0x181062fa0 re-radii a secondary only with the linked model's _name). Details: research/sim/58-leads.md 6d.
+
 ### DONE (2026-11-20): MOAB Takedown order (was HYPOTHESIS P-TAKEDOWN), shared collision circles by family, angle filters regathered by supports
 - MOAB Takedown target order:
   - TargetGrapplable.GetTargets (VERIFIED-DECOMP @0x180de4610): BloonManager.GetTargets First

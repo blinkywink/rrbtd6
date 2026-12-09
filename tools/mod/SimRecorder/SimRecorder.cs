@@ -418,6 +418,8 @@ public class Recorder : MelonMod
     internal static readonly HashSet<string> weaponNamed = new();
     internal static int Recorded;
     static int phase, wait;
+    /// Setting up or recording a scenario (phases 1 and 2): no pause menu then (NoPauseMenuPatch).
+    internal static bool Running => Sc != null && (phase == 1 || phase == 2);
     /// The simulation phase 1 is settling on, and since when (real seconds): a custom map's game
     /// replaces its first simulation after the scene loads, and with an unlimited frame rate the
     /// 180-frame settle took 0.4 s (custommap_zmywrov_bomb_040: towers placed into the first one,
@@ -551,7 +553,9 @@ public class Recorder : MelonMod
                 for (int k = 0; k < ps.Length; k++)
                     args[k] = ps[k].HasDefaultValue ? ps[k].DefaultValue : (ps[k].ParameterType.IsValueType ? Activator.CreateInstance(ps[k].ParameterType) : null);
                 LoggerInstance.Msg("batch: QuitToMainMenu(" + string.Join(", ", ps.Select(x => x.ParameterType.Name)) + ")");
-                q.Invoke(ig, args);
+                // A throw here is logged as a batch line, not a second scenario result (Done already ran).
+                try { q.Invoke(ig, args); }
+                catch (Exception e) { LoggerInstance.Msg("batch: QuitToMainMenu threw " + (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message.Split('\n')[0]); }
             }
             phase = 41;
             wait = 0;
@@ -1096,6 +1100,13 @@ public class Recorder : MelonMod
                         for (int i = 0; i < ak.masks.Length; i++) bits.Add(ak.masks[i].ToString("x"));
                     LoggerInstance.Msg("knowledge masks: " + (ak == null ? "none" : string.Join(",", bits)));
                     Out.WriteLine("# knowledge " + (ak == null ? "none" : string.Join(",", bits)));
+                }
+                // (Nothing may hold the game paused at the start: custom maps' pause menu opened by the
+                // bake's frame hitch left it at timeScale 0, "stuck 60s at frame 0".)
+                if (Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused)
+                {
+                    LoggerInstance.Msg("game paused before the round start; unpausing");
+                    Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused = false;
                 }
                 InGame.instance.bridge.SetRound(Sc.round - 1, false);
                 InGame.instance.bridge.StartRound();
@@ -1949,6 +1960,7 @@ public class Recorder : MelonMod
     internal void Done(string why)
     {
         PerfClose(why);
+        BakeSnapshotPatch.Flush();
         Out?.WriteLine("# end " + why);
         Out?.Flush();
         Out?.Dispose();
@@ -1989,6 +2001,132 @@ static class PropsCreatedPatch
     {
         Recorder.PropsCreated = true;
         Recorder.PropsCreatedAt = Time.realtimeSinceStartup;
+    }
+}
+
+/// MapEditorSceneController.Bake (@0x180e8bc70): TakeSnapshot (@0x180e8f830) renders the custom map's
+/// terrain, areas, paths and stamps into one texture (snapShot), shown on a quad under Environment.
+/// Saved read-only as CustomMap_<CODE>_bake.png for the clone's custom-map visuals.
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.UI_New.InGame.EditorMenus.MapEditorSceneController), nameof(Il2CppAssets.Scripts.Unity.UI_New.InGame.EditorMenus.MapEditorSceneController.Bake))]
+static class BakeSnapshotPatch
+{
+    static int bakes;
+    static Texture2D pending;
+    static string pendingPath;
+    /// Writes the last bake's PNG (Recorder.Done).
+    internal static void Flush()
+    {
+        if (pending == null) return;
+        try { File.WriteAllBytes(pendingPath, ImageConversion.EncodeToPNG(pending).ToArray()); MelonLogger.Msg("SimRecorder: bake written " + Path.GetFileName(pendingPath)); }
+        catch (Exception e) { MelonLogger.Msg("SimRecorder: bake write failed: " + e.GetType().Name + " " + e.Message); }
+        UnityEngine.Object.Destroy(pending);
+        pending = null;
+    }
+    static void Postfix(Il2CppAssets.Scripts.Unity.UI_New.InGame.EditorMenus.MapEditorSceneController __instance)
+    {
+        var code = Recorder.Sc?.custom_map;
+        if (string.IsNullOrEmpty(code)) return;
+        RenderTexture prev = RenderTexture.active;
+        try
+        {
+            var tex = __instance.snapShot;
+            if (tex == null) { MelonLogger.Msg("SimRecorder: bake: no snapShot"); return; }
+            int w = tex.width, h = tex.height;
+            var rt = tex.TryCast<RenderTexture>();
+            RenderTexture tmp = null;
+            if (rt == null)
+            {
+                // (A plain texture: blit it to a temporary RenderTexture to read it.)
+                tmp = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+                Graphics.Blit(tex, tmp);
+            }
+            RenderTexture.active = rt ?? tmp;
+            var t2 = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            t2.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            RenderTexture.active = prev;
+            if (tmp != null) RenderTexture.ReleaseTemporary(tmp);
+            var png = Path.Combine(MelonLoader.Utils.MelonEnvironment.UserDataDirectory, "SimRecorder", "CustomMap_" + code + "_bake.png");
+            // (Encoded and written when the scenario ends (Flush): the encode is a long frame, and
+            // the game opened its pause menu after it.)
+            if (pending != null) UnityEngine.Object.Destroy(pending);
+            pending = t2;
+            pendingPath = png;
+            // Row order: ReadPixels and EncodeToPNG keep Unity's orientation (texture row 0 = bottom =
+            // the PNG's last row), so the PNG is the texture upright; uvStartsAtTop is the graphics
+            // API's own storage order, for reference.
+            MelonLogger.Msg($"SimRecorder: bake {++bakes}: {tex.GetIl2CppType().Name} {w}x{h} format {(rt != null ? rt.format.ToString() : "-")} -> {Path.GetFileName(png)} at the end (PNG top row = texture top; uvStartsAtTop {SystemInfo.graphicsUVStartsAtTop})");
+        }
+        catch (Exception e) { MelonLogger.Msg("SimRecorder: bake save failed: " + e.GetType().Name + " " + e.Message); }
+        finally { RenderTexture.active = prev; }
+    }
+}
+
+/// The boss game's profile / UI / leaderboard side, skipped while recording (a scenario's boss game
+/// has no boss event record in the profile; each threw a NullReferenceException out of the bridge,
+/// x_boss_*). VERIFIED-DECOMP 58.2, none calls into the simulation or the bridge:
+/// - Btd6Player.BossEventBestRound @0x18179d870 (from InGame.RoundEnd): the record's best round.
+/// - InGame.BossDefeated @0x180dc4d50 (BridgeMessagingDelegates.OnBossDefeatedEvent): achievements,
+///   HasDefeatedBossTier / DefeatedBossTier, leaderboard score submission (online), analytics, menus.
+/// - InGame.CheckForMissedBossTierRewards @0x180dc93a0: Btd6Player.DefeatedBossTier only.
+/// - InGame.CheckBossScoreEventSubmission / CheckBossTierEventSubmission: social-season stats.
+/// - Btd6Player.HasDefeatedBossTier (false) / DefeatedBossTier / CompleteBossEvent: the record itself.
+[HarmonyPatch]
+static class NoBossProfilePatch
+{
+    static readonly HashSet<string> logged = new();
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        var p = typeof(Il2CppAssets.Scripts.Unity.Player.Btd6Player);
+        foreach (var n in new[] { "BossEventBestRound", "DefeatedBossTier", "CompleteBossEvent" })
+            yield return AccessTools.Method(p, n);
+        foreach (var n in new[] { "BossDefeated", "CheckForMissedBossTierRewards", "CheckBossScoreEventSubmission", "CheckBossTierEventSubmission" })
+            yield return AccessTools.Method(typeof(InGame), n);
+    }
+    static bool Prefix(System.Reflection.MethodBase __originalMethod)
+    {
+        if (Recorder.Sc == null) return true;
+        if (logged.Add(__originalMethod.Name)) MelonLogger.Msg($"SimRecorder: skipped {__originalMethod.DeclaringType.Name}.{__originalMethod.Name} (boss profile/UI only)");
+        return false;
+    }
+}
+
+/// InGame.EndTrackAnalytics (@0x180dcdce0, from InGame.Quit) while a scenario is loaded (incl. the batch's
+/// QuitToMainMenu, phase 40): analytics only (bridge reads, AnalyticsManager posts). Its
+/// RetrieveTopScoreAndPostAnalytics (@0x180ddcdb0) reads the boss event record and threw on x_boss_*.
+[HarmonyPatch(typeof(InGame), "EndTrackAnalytics")]
+static class NoEndAnalyticsPatch
+{
+    static bool logged;
+    static bool Prefix()
+    {
+        if (Recorder.Sc == null) return true;
+        if (!logged) { logged = true; MelonLogger.Msg("SimRecorder: skipped InGame.EndTrackAnalytics (analytics only)"); }
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.Player.Btd6Player), nameof(Il2CppAssets.Scripts.Unity.Player.Btd6Player.HasDefeatedBossTier))]
+static class NoBossTierQueryPatch
+{
+    static bool Prefix(ref bool __result)
+    {
+        if (Recorder.Sc == null) return true;
+        __result = false;
+        return false;
+    }
+}
+
+/// MenuManager.OpenPauseMenu while a scenario sets up or records: skipped (the 6 custom maps stuck at
+/// frame 0 paused, PauseScreenUI loaded ~1 s after the bake PNG's frame hitch). The caller is logged.
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Unity.Menu.MenuManager), nameof(Il2CppAssets.Scripts.Unity.Menu.MenuManager.OpenPauseMenu))]
+static class NoPauseMenuPatch
+{
+    static bool Prefix()
+    {
+        if (!Recorder.Running) return true;
+        var st = Environment.StackTrace.Split('\n').Skip(1).Take(8).Select(x => x.Trim());
+        MelonLogger.Msg("SimRecorder: blocked MenuManager.OpenPauseMenu while recording; from " + string.Join(" | ", st));
+        return false;
     }
 }
 

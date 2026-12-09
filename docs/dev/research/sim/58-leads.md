@@ -270,6 +270,16 @@ Result: 20 of 29 MATCH (mermonkey 000_mk, 022_mk, 200_mk58, 202_mk, 220_mk, 005_
    where the game has 4 of them about 1 unit behind: a one-frame shift of a bunch, spacing 6.675 in the clone), cash 264 vs 260
    at 2649, then weapon 0 throw #25 game 3435 / clone 3473. The first throws equal until #24. Probably the same water-range /
    target-eligibility issue as family 1 (target choice or trance at 2555): re-check after family 1.
+   SOLVED 2026-12-09 (P-FREEZEDUP, VERIFIED-DECOMP): not targeting. At rt 2527 a hit pops Ceramic 981 and freezes
+   what it made; the game's children carry two "Ice: MermonkeyFreeze" mutators (":30" new, ":28" copied) and are held
+   to 2557, the clone dropped the second one (`Some(_) => {}`) and let them go at 2555. Freeze.Collide (58.2
+   @0x180fe4020) calls Bloon.AddMutatorForNumLayers (@0x1812ee900) with FreezeModel.cascadeMutators (+0x62), which
+   Bloon.AddMutator (@0x1812eec30) passes on as Mutable.AddMutator's refresh switch: without it (MermonkeyFreeze,
+   IceShardFreeze, Sheriff, 11 of the Ice:Regular:Freeze and 17 of the Silas freezes) a second TimedMutator.
+   Data field `freeze_cascade` (build_game_data.py; tools/rec/patch_freeze_refresh.py for built data; None = the old
+   rule). RRBTD6_NO_FREEZEDUP. Newly match: mermonkey_320 and 14 Silas hero_levels (silas_l04..l19); 0 newly differ
+   on mermonkey ice icemonkey silas sheriff mk_* lives maptowers paragon combo hero_levels hero_maps coop. The MOAB-only
+   P-MOABFREEZEDUP hypothesis is likely a special case of it (not removed).
 3. **alchemist_001** (Alchemist 0-0-1 with a Dart 2-0-5, 58.0): a single frame, S1620 a projectile at (-145.94,-22.9) has pierce
    15 in the game and 1.0 in the clone; at P1623 the clone still shows that projectile, the game does not. Alchemist and Druid
    are unchanged in 58.0 (BTD6_58_IMPACT line 120): suspect the Dart 2-0-5 / the 0-0-1 brew pierce on one projectile. Singleton, no rule
@@ -411,6 +421,22 @@ new needs the real game:
       collides at all varies. Read next: the 58.2 projectile collision for a speed-0 / huge-radius projectile (CollisionChecker.Process,
       the BaseEmit flag-1 path, and FilterFrozenBloons = BloonModel.bloonProperties & 0x10 @0x180f2fa00, which reads the model flag, not
       the freeze effect the clone's `frozen()` uses).
+      2026-12-09 FIT (P-PULSELINK, HYPOTHESIS, not decomp-backed): pierce use per pulse (999 - pierce over the next 3 frames) shows
+      the game's pulse hits a MOAB exactly when the radius-40 (0-5-2: 47) primary blast reaches it (MOABs 57-61 away hit, 66 / 73
+      missed) and never hits small bloons (the primary freezes them first). game.rs now emits the secondary with the linked
+      primary's radius: ice_050 / ice_052 / ice_250 / icemonkey_050_mk newly match, 0 newly differ on ice icemonkey mk_t4 mk_t5
+      mk_up mk_sub mk_combo mk_maps mk_maptowers lives maptowers paragon combo (RRBTD6_NO_PULSELINK to compare). Decomp read so
+      far does NOT give it: LinkProjectileRadiusToTowerRange.OnRangeChanged (@0x181062fa0) re-radii Weapon / MultiEmission /
+      CreateProjectileOnTowerDestroy projectiles only when the model _name equals the linked one (String.op_Equality
+      @0x182fe9c90; the pulse is ProjectileModel_GlobalProjectile, the link BaseProjectile); Emission.BaseEmit only transforms the
+      model through EmissionBehaviors (none here) and the ArtifactManager; MultiEmission Initialise / UpdatedModel only store the
+      model. RULED OUT: a BloonGrid cell cap (the CollisionGrid ctor @0x182abfcf0 builds the whole (2w+1)(2h+1) offsets table,
+      the query radius clamps at 99999 / world width + 104). Still to read: Projectile.Initialise's radius source for a
+      MultiEmission secondary and CollisionChecker.Process's per-projectile radius (Projectile+0x150) writers.
+      2026-12-09 RESOLVED, P-PULSELINK REMOVED: the 58.2 re-records of ice_050 / ice_052 / ice_250 (pending/ice; the Dec 2
+      ones moved to pending_574/ice) and _complex/ability_ice_050, late_ice_050_r98 all match with the pulse at its own
+      9999999 radius and differ with the link. The Dec 2 recordings were the older build (same state as the 58.2
+      ability_ice_050 at rt 3194, ids included; at 3195 the 58.2 pulse freezes Greens 50-73 away, Dec 2 not).
 7. **sub_paragon_mk (mk_up, S1809 cash game 9569250 / clone 9569227, +23):** same rt and cash as sub_paragon_r40 (item 8 of
    the first list), so one lead for two recordings. Position first differs at 1764: the game has a `proj` at (-149.69, 73.9)
    (on the Black / Zebra pair, which sit at (-145, 73.9)) where the clone has one at (-21.03, 3.9) = at the tower (spawned 1780
@@ -686,6 +712,23 @@ normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CA
   heli 27/27). The other 23 (Silas sets, mermonkey_004) match with both flags off too: someone else's data/code since
   the baseline.
 
+## 2026-12-09: 58.2 root batch (bucc spike sniper druid ice mermonkey sub engineer; not ninja, which is 11-01 data)
+
+Root `--root` counts before this pass: bucc 45/67, spike 32/47, sniper 42/56, druid 33/46, ice 57/63, mermonkey 78/84,
+sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon recordings, 27 are 12-08 tier ones):
+- SOLVED P-ACTIVATEROUNDEND (VERIFIED-DISASM): spike_140 / 150 / 240, Spike Storm one volley too many after the round
+  ends. ActivateAttack.OnRoundEnd (58.2 @0x18112a920) = RemoveProcess (@0x18112ad30); ActivateAttackModel.endOnRoundEnd
+  (+0x3b) is set on Spike Storm (and the one-shot Tsar Bomba). Data field `end_on_round_end`
+  (tools/rec/patch_activate_round_end.py for built data). Also newly match: map_geared/infernal_engineer_204_r40,
+  spike_paragon_r40; 0 newly differ on 21 pending sets.
+- Open, paragon totem0-2 (all towers): the first difference is the same for totem 0, 1, 2 and differs by tower (spike: Geraldo
+  L20 LightningProj's on_contact Explosion at rt 123 missing in the clone, 6 position frames only; bucc: a paragon
+  Projectile at 121 only in the game; sub AirburstSplit 124, druid 82, ice ShardSpawner 268, sniper Shrapnel 716).
+- Open, paragon inv1-6 / auto: bucc rt 96 (a clone-only projectile at (-34.7, 20.6)), sniper rt 238 (bloon positions),
+  spike rt 662 (a projectile 0.04 off).
+- Open, bucc_101-104 / 201 / 203 / 301 / 302 (58.1, 12-08 17:10): the second throw (rt 193-211, after the boat turns
+  79.5 -> 49.2) ejects about 1 unit / 5.7 degrees off; first throw equal.
+- Singles: druid_041/042/140/240/302/401/402/410, ice_051/150, mermonkey_024, sub_031, sniper_015, engineer_302/402.
 ## 2026-12-09: lg_* mixed-tower recordings (P-PTRZERO, P-GYRSTARTMAP, P-SUBABILITYINIT)
 - lg_* = 10 random towers at random spots, ability_auto, no cursor (IN lines all inactive). 8/93 matched.
 - **P-PTRZERO (VERIFIED-DECOMP):** TargetPointer.GetTarget returns RotateToPointer.lastPointerPos; Initialise (58.2
@@ -730,8 +773,49 @@ normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CA
 - Supports' FilterTowerByPlaceableAreaModel was dropped by build_game_data (Brickell's +1 pierce is water-only):
   exporter fixed; local game.json patched; hosted data needs publish_data.sh.
 - hr_*_team remaining diffs differ per hero (Corvus, Psi, Silas, Benjamin, Quincy, Rosalia...): no common cause found.
+- md_*_cargo / P-SPIRITALL (2026-12-09): FIXED. The Wall of Fire's point and offset were right (TargetTrackOrDefault:
+  the segment nearest the tower, + NextDouble x 4 - 2 per axis); the clone drew the wrong values because the
+  Druid 0-5-2's SpiritOfTheForest.GeneratePositions (58.2 @0x1810c5270) walks PathManager.paths (+0x58), every path
+  incl. hidden + inactive: on Cargo 86 draw pairs (PathStandard 43 + PathSpecial 43), the clone 43. Now
+  `spirit_segs` (map path order; in Reverse an inactive path reversed too, P-SPIRITREV, md_reverse_cargo needs it).
+  RRBTD6_NO_SPIRITALL / RRBTD6_NO_SPIRITREV. md 9 -> 11/24 (apopalypse_cargo, reverse_cargo), update58 838 -> 840;
+  druid (root + pending), _canary582, _complex, lives, maptowers, mk_sub/t5/up, paragon unchanged, 0 newly differ.
+  Note: in-frame synced draws are `R d` lines; `RES` lines are pre-frame (map/tower setup) only.
+  The other md_*_cargo/quad still differ later (next cause not traced).
+- hr_*_team lead (2026-12-09, not fixed): the team scenario is hero + SuperMonkey-500 (made at tier: temple_created
+  presets every set at 40001) + Bomb 4-2-0 + Village 3-2-0 on Tutorial. hr_sauda_l5_team first diff rt 624: the
+  True Sun God's Military planes (TruePlaneSpawner sub-towers 1196/1222, at the temple) drop bombs whose contact
+  makes BombExplosion 33 / Impact 33 / DoT 8 in the game; the clone has 30 / 5 there. The planes do take the
+  temple's TrueTemplePierce (+3, PierceSupport) and the bomb's buffed spec has its child at 33 when it lands, so the
+  3 is lost after: either the child spends it in its own frame (the game records 33 at creation) or Impact / DoT
+  are made by a path pierce_all doesn't walk (the DoT isn't in the exported projectile tree). Next: dump the
+  clone's children over rt 624-625 and read the game's bomb child models (the plane's alternate projectile).
+  P-PIERCEALL is now VERIFIED-DECOMP (PierceSupport.MutatorTower.Mutate 58.2 @0x1810a2fc0, GetDescendants).
+
 Etienne eject (2026-12-09): hero_new/etienne_l10_r40 and etienne_l20_r80 (recorded 2026-11-23) differ from
 rt 1 since the 58.1/58.2 data: Etienne levels 8+ `attacks[1].weapons[0].eject` is (0, 11, -3.6) in the 58.0-era
 game_580/game.json and (0, 0, 0) in today's export; the Nov 23 game ejects at +11 / z -3.6 (P at y -17.82), the
 Dec 2 re-records (etienne/, lives/, _canary582/) at the tower spot and match. No code change (Dec 7 code + 58.x
 data differs too; Dec 7 code + game_580 data matches both): the hero_new pair are stale pre-58 recordings.
+
+- P-AREASORT (2026-12-09, Engineer leads): Map.CreateMap (58.2 @0x1812933d0, inlined in Map.Initialise) sorts
+  map.areas by AreaModel.height descending, ties by oo ascending (<CreateMap>b__37_1 @0x1812a2ba0); the recordings'
+  `# area` lines (lg_10, Ravine) list exactly that order, ties included. The clone kept the export order (76/79 maps
+  not height-sorted), so GetAreaAtPoint / GetTerrainHeight took Land 22 before PathEdge 26: lg_72's Cleansing Foam
+  spread target timed to z 22, not 26 (first step 2.02 vs 2.68). Now sorted (base area stays first, searched last).
+  RRBTD6_NO_AREASORT. psets: map_shipcapture/sunkencolumns_engineer_204_r40 newly match, 0 newly differ; root lg/bucc/
+  spike/sniper/druid/ice/mermonkey/sub/engineer unchanged in counts; lg_72 first diff rt 2 -> 5, lg_10 rt 1-5 -> 1390.
+- P-SEGZ (2026-12-09): PathSegment..ctor (@0x180f6d050) pointHeight (+0x34) = DistanceToPointInfo(centre).point.z + 2,
+  what ToVector3 gives a track Target; the clone used 2 everywhere. Now from the track's quick_z (segment nearest the
+  point). lg_84 rt 2: WaterPark's Cleansing Foam timed to z 56.3 (track 54.3) matches exactly; first diff -> rt 5.
+  psets / root unchanged (no newly differ). RRBTD6_NO_SEGZ.
+- lg after P-AREASORT / P-SEGZ: lg_65 rt 5 is a Dartling-100 dart's heading (-4.38 vs +0.46: no-cursor Dartling aim,
+  not Engineer); lg_17 rt 7 an Alchemist-203 potion from z 57 on SunkenColumns (step 7.14 vs 2.76, arrive timing);
+  lg_22 rt 17 a z-252 projectile; lg_24 rt 1125. No Sentry landing difference left in the first frames of these.
+- Ice pulse: P-PULSELINK removed (2026-12-09). All 58.2 ice recordings (ice_050/052/250 re-recorded, ability_ice_050,
+  late_ice_050_r98) have the global pulse: MultiEmission.Emit (@0x180f378f0) emits the secondary model as is and
+  OnRangeChanged (@0x181062fa0) only re-radii a same-_name one. The Dec 2 ice_0x0 were an older build.
+- P-BANKNOFIND (2026-12-09, lg_72 rt 5): Weapon.Process (@0x180f52080) calls Attack.FindTarget only when
+  AttackModel.fireWithoutTarget (+0x5d) is false; Monkey Banks (x-3-x+, SendToBank) have it set, so their
+  RandomPositionBasic never draws. The clone's 6 draws at rt 2 took the Mortar's spread draws (shell 3.3 off).
+  lg_72 first diff rt 5 -> 1503 (bank throw count, #24 game 4683 / clone 4820, not looked at).

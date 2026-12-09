@@ -877,6 +877,84 @@ guids; patch Set cost 300) and mod B (the same rule with Set 7; patch Inc cost 5
 A's rule and A's patch op are skipped (pierce 7 on every Dart Monkey projectile copy the walk
 reaches, cost 250); in order B, A: B's rule and op are skipped (pierce +1, cost 300).
 
+## Mods in a challenge (58.2 decompiles)
+
+Decompiles in `research/dumps/decomp/{RuntimeModService,ChallengePayloads,ModSwitches,PackageApply}`.
+`game` = ReadonlyInGameData (gameType +0x14, dcModel +0x58, playerContentInfo +0x80, modPackage
++0xe8); dcm = DailyChallengeModel (references +0xe0, roundSetModId +0xe8, attachedMods +0xf8
+(dictionary reference id -> package), attachedReferences +0x100, inheritedMods +0x108, chalType
++0x120); ContentReference {type +0x10 (ContentType: Challenge 0, Odyssey 1, Map 2, Mod 3, Game 4),
+id +0x18, groupId +0x20, excludedAssets +0x28}. `ModSwitches` reads the switches object: +0x20 = mods
+on (master), +0x23 = challenge mods, +0x49 = cosmetic mods, +0x22 = browsing; each getter is
+"master && own bit" (`ModSwitches.ChallengeMods @0x18058b9d0`).
+
+**Fetching (before the run).** `<PrepareRun>d__6.MoveNext @0x1806270d0` first awaits
+`ChallengePayloads.ResolveAsync(dcm)` (`<ResolveAsync>d__45 @0x180cad330`):
+`DropDeletedModsAsync` (`d__47 @0x180caab30`: `ContentBrowserQueries.DeletedIdsAsync` over
+`ModsOf`, then `DropMods`: mods deleted from the Content Browser leave the challenge), then
+`ResolveAsync(dcm, which = always true, fetch = ChallengePayloads.Download @0x180c8b8a0)`
+(`d__51 @0x180cad770`): for every reference in `AllReferences` that is not attached, it awaits
+`Download(reference)` (the reference's id and type). If the dcm still `Holds` the reference, the
+type's payload `Attach` runs (`ModPayload.Attach @0x180c90bb0`: attachedMods[reference.id] =
+package) and reference.id is added to attachedReferences. When `AllModsAttached`, it runs
+`KeepRoundSetChoice`. So a missing mod is fetched automatically, with no prompt. Then
+`WaitForInstalledMods @0x18061cbf0`, `FetchPublishedVersionsAsync`, `ShippedGuidsFile.LoadAsync`,
+`FixRun`.
+
+**Resolution.** `FixRun @0x180619970` -> `ResolveRunMods(game, save, registry, shipped, guids,
+versions, ModSwitches.Current, out blocked) @0x18061b6f0`, result stored at InGameData +0xf8:
+- Competitive game types (`RunsNoMods @0x18061bff0` / `IsCompetitive @0x18061a210`: Race 2,
+  BossBloon 4, ContestedTerritory 5, BossRush 10, BossChallenge 11) run no mods.
+- If `ChallengePayloads.HasMods(dcm) @0x180c8c2b0`: the player's enabled mods
+  (`EnabledInLoadOrder`, the game's modPackage, the saved stamps) are NOT consulted. The challenge's
+  list replaces them.
+  - `PlaysChallengeMods(dcm, switches) @0x18061b4a0` (= HasMods && switch +0x20 && +0x23) true ->
+    `ChallengeRun(dcm, save, registry, leftOut, blocked, cosmetic, nodes, vetted) @0x1806182c0`.
+    vetted = dcm present, no playerContentInfo, chalType in {NotSet 0, Regular 1, UserPlay 4, Coop 5}.
+  - false (Mod Manager master or "challenge mods" switch off) -> every `ModsOf` reference goes to
+    `RunBlock.TurnedOff` (+0x38) as `StampOf(...)`; the run is blocked (no vanilla fallback).
+- No challenge mods: the save's stamps (`FromStamps`, save +0x1a8 `mods`), else the player's own
+  mods (switch +0x20, `Btd6Player.CanSeeMods`, `ModsAllowedIn @0x18061afb0`, else
+  `CosmeticRunMods` only). This is the section above.
+
+**ChallengeRun.** It calls `AddNotDownloaded @0x1806135e0` (each dcm reference that is not
+`IsAttached`: type Map -> `RunBlock.MapNotDownloaded` = true; any other type ->
+`RunBlock.NotDownloaded` += `StampOf` (`@0x18061c3b0`: id, name from the save or
+`ModRegistry.FindByContentId(groupId, then id)`, for the message only)). Then, per reference in
+`ModsOf @0x180c8ca80` (= inheritedMods, then `OwnModsOf @0x180c8cf50`: references with type == 3,
+document order): package = `AttachedMod(dcm, reference) @0x180c8b260` (attachedMods[reference.id],
+only if reference.id is in attachedReferences). It builds a `ChosenMod(package, reference.
+excludedAssets, nodes, versionId = reference.id, stampedCosmetic = true)`. Only when a save is being
+resumed, `PackageValidator.IsValidForPlay(Played)` false -> `RunBlock.Unplayable`. If any RunBlock
+list is non-empty or MapNotDownloaded is set, it returns the empty run. Else
+`Build(list, registry, leftOut, cosmetic, vetted) @0x180617c80`: Played = `ModAssets.Without(package,
+excludedAssets, ...)`. Packages are applied in that list order (inherited first, then the
+challenge's own mod references in order), then the usual multi-mod rules of the section above.
+
+**Version used.** It is the package downloaded for the reference's id and attached to the challenge
+(attachedMods), minus the reference's excludedAssets. It is not the player's installed copy and not
+`PublishedVersion` (that one is used only by `FromStamps @0x180619c90` for saved games).
+
+**Blocked.** `FixRun` returns false when `RunBlock.Any`. `ShowBlockedRun @0x18061c2a0` ->
+`BlockedRunMessage @0x1806169a0`, text keys by list: Missing `SaveNeedsMissingModsX`, Unplayable
+`SaveNeedsModsThatCannotPlayX`, NotDownloaded / MapNotDownloaded `ChallengeNeedsContentX` (lines via
+`NotDownloadedLines @0x18061b0f0`, `MissingModListLineX`, "Map"), NotFetched
+`SaveNeedsModsThatDidNotDownloadX`, TurnedOff `GameNeedsModsThatAreOffX`, plus
+`DownloadFailedLikelyReasons` / `DownloadFailedNoInternet` after download failures.
+
+**Towers.** After a non-blocked run with challenge mods, `FixRun` calls
+`ChallengeTowerList.Sync(dcm, ChallengeTowerList.IdsIn(run towers), AllModsAttached, ...)` (same as
+`SyncChallengeTowers @0x18061c510`). `PackageApply.IsChallengeChoice @0x180609650`: the package whose
+id equals dcm.roundSetModId supplies the round set.
+
+**Flags.** Nothing in this path reads the manifest's `usableInChallenges` (that is presumably the
+editor's pick filter; OPEN). Not read either: `MayRun @0x18061aa90` (installed state /
+`ModSwitches.Browsing`) and `LeaveOutUnplayable`. Co-op uses the same `ChallengeRun`; chalType Coop
+only counts as "vetted". Cosmetic: the `CosmeticEdits` gets `shipped` only when
+`ModSwitches.CosmeticMods` is on (`ResolveRunMods`). `Build` asks `CosmeticEdits.IsCosmetic(Played)`
+for stamped mods and records the answer in the stamp (+0x40) and the RunMods flags. A cosmetic-only
+challenge mod still runs; it is not dropped.
+
 ## Logic rules (from the 58.0 decompiles)
 
 `ApplyInOrder` (4) runs the Logic pass when a rule is Logic (`InPhase(3)` = `IsLogic`: the primary

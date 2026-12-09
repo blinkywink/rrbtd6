@@ -158,6 +158,7 @@ copy_out() {
   name=$1
   cp "$UD/$name.rec" "$OUT/" 2>/dev/null || return 1
   cp "$UD"/*.map "$OUT/" 2>/dev/null || true
+  cp "$UD"/CustomMap_*_bake.png "$OUT/" 2>/dev/null || true
   cp "$UD/$name.fx" "$OUT/" 2>/dev/null || true
   cp "$UD/$name.perf" "$OUT/" 2>/dev/null || true
   cp "$UD/${name}_"*.png "$OUT/" 2>/dev/null || true

@@ -66,7 +66,7 @@ fn theme_path(id: &str) -> String {
 
 /// Themes whose TSMActionButton (a TSMWithActionButton) sets a point: shown while the tower has that
 /// input (TSMThemeWithActionButton.UpdateActionButton, InGame.HasCustomInput).
-const POINT_THEMES: [&str; 4] = ["ActionButton", "MortarMonkey", "SelectPointInput", "TechBotAmbushTech"];
+const POINT_THEMES: [&str; 5] = ["ActionButton", "MortarMonkey", "SelectPointInput", "TechBotAmbushTech", "TechBotAmbushNetwork"];
 const INFO: &str = "Ratio/Scaler/InfoPanel";
 /// TowerSelectionMenu.GetAdvancedStat's rows.
 const ADV_STATS: usize = 7;
@@ -129,6 +129,10 @@ pub enum Action {
     BankCollect(bool),
     /// Bank Deposits (Monkey Knowledge): cash into the selected bank.
     BankDeposit,
+    /// Banana Farmer Pro: pick the Banana Farm to link.
+    RegrowPick,
+    /// Tech Bot Prime: manual (true) or automatic activation.
+    TechManual(bool),
     /// Review Map's return button (RightPanel ReviewMapReturn): back to the end screen.
     ReviewReturn,
 }
@@ -1310,7 +1314,9 @@ impl Hud {
             self.tsm.set_active(&format!("{th}/TargetType"), !modes.is_empty() && !only_point);
             let point_theme = POINT_THEMES.contains(&theme_id.as_str());
             if point_theme {
-                self.tsm.set_active(&format!("{th}/TSMActionButton"), only_point || game.uses_point(t));
+                // (Tech Bot Prime 0-0-x: the ambush bot's point, TechAmbushBotSpawner's custom input.)
+                let spawner = game.tier(t).is_some_and(|x| x.ambush_spawner.is_some());
+                self.tsm.set_active(&format!("{th}/TSMActionButton"), only_point || game.uses_point(t) || spawner);
             }
             for b in ["ForwardsButton", "BackwardsButton"] {
                 self.tsm.set_active(&format!("{th}/TargetType/{b}"), modes.len() > 1);
@@ -1329,6 +1335,30 @@ impl Hud {
             // Geraldo: the theme's action button is "ShopButton" (TSMThemeGeraldo.OnButtonPress,
             // VERIFIED-DECOMP @0x180b91720): it shows the shop (TowerSelectionMenu's secondary menu)
             // when hidden, else hides it.
+            // Tech Bot Prime 0-3-0: TechBotTriggerToggle's AutoActivateButton / ManualActivateButton
+            // (OnTsmThemeAction "AutoFire" / "ManualFire"); HYPOTHESIS P-TECHTOGGLEUI: the button for
+            // the other mode shows.
+            if theme_id.starts_with("TechBot") {
+                let toggle = game.tier(t).is_some_and(|x| x.tech_toggle);
+                let manual = tw.tech_manual;
+                self.tsm.set_active(&format!("{th}/AutoActivateButton"), toggle && manual);
+                self.tsm.set_active(&format!("{th}/ManualActivateButton"), toggle && !manual);
+                if toggle && self.tsm.clicked(&format!("{th}/AutoActivateButton")) {
+                    out.push(Action::TechManual(false));
+                }
+                if toggle && self.tsm.clicked(&format!("{th}/ManualActivateButton")) {
+                    out.push(Action::TechManual(true));
+                }
+            }
+            // Banana Farmer Pro 0-2-0+: the theme's action button picks the farm to link
+            // (BananaFarmerRegrowBananas' custom input); hidden without one.
+            if theme_id == "BananaFarmer" {
+                let regrow = game.tier(t).is_some_and(|x| x.regrow.is_some());
+                self.tsm.set_active(&format!("{th}/ButtonLayout/TSMActionButton"), regrow);
+                if regrow && self.tsm.clicked(&format!("{th}/ButtonLayout/TSMActionButton")) {
+                    out.push(Action::RegrowPick);
+                }
+            }
             if theme_id == "Geraldo" && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                 let open = !self.geraldo.open;
                 self.geraldo.set_open(open);

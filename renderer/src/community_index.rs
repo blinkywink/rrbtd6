@@ -482,17 +482,22 @@ impl ChallengeFetch {
         // (The gap counts from each request's start.)
         let code_kept = code.clone();
         self.last = Some(Instant::now());
+        let root = root.to_path_buf();
         std::thread::spawn(move || {
             let mut r = fetch_challenge_with(&dir, &code_kept, now(), |url| rrbtd6_coop::codes::https_fetch(url, MAX_CHALLENGE, None, TIMEOUT));
-            // A challenge on a community custom map: its map by reference (custom_maps.rs).
+            // Its references (custom_maps.rs): a community custom map, mods.
             if let Ok(body) = &mut r {
-                if body["map"].as_str() == Some(crate::custom_maps::EDITOR_MAP) && !body["_custom_map"].is_string() {
+                if body["_refs"].as_bool() != Some(true) {
                     std::thread::sleep(Duration::from_secs(1));
                     let maps = dir.parent().unwrap_or(&dir).join(crate::custom_maps::FOLDER);
                     if let Err(e) = crate::custom_maps::resolve_challenge(body, &maps, &code_kept) {
-                        body["_custom_map_error"] = e.into();
+                        let key = if body["map"].as_str() == Some(crate::custom_maps::EDITOR_MAP) { "_custom_map_error" } else { "_refs_error" };
+                        body[key] = e.into();
                     }
                 }
+                challenge_mods(&root, body);
+                // (Kept with the challenge, so a cached copy plays the same.)
+                let _ = std::fs::write(dir.join(format!("{code_kept}.json")), serde_json::to_vec(&Cached { fetched: now(), body: body.clone() }).unwrap_or_default());
             }
             let _ = tx.send((code_kept, r));
         });
@@ -510,6 +515,54 @@ impl ChallengeFetch {
     }
 }
 
+/// A challenge's mods (`_mods`, its type-3 references): each downloaded if it isn't imported
+/// (community_mods, MIN_GAP_SECS apart), the import run, then `_mod_ids` (imported ids, in
+/// reference order) and `_mods_error` (those that aren't there). The game fetches them before
+/// the run and blocks it with ChallengeNeedsContentX when one didn't download
+/// (RuntimeModService.AddNotDownloaded @0x1806135e0, docs/dev/OFFICIAL_MODS.md).
+fn challenge_mods(root: &Path, body: &mut serde_json::Value) {
+    use crate::community_mods::{import_state, Import};
+    let codes: Vec<String> = body["_mods"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    if codes.is_empty() {
+        return;
+    }
+    let dir = crate::community_mods::folder(root);
+    let mut failed: Vec<String> = Vec::new();
+    let mut fetched = false;
+    for code in &codes {
+        if matches!(import_state(root, code), Import::Imported(_)) {
+            continue;
+        }
+        std::thread::sleep(Duration::from_secs(if fetched { MIN_GAP_SECS } else { 1 }));
+        fetched = true;
+        if let Err(e) = crate::community_mods::add_with(&dir, code, now(), |url, tag| rrbtd6_coop::codes::https_fetch(url, crate::community_mods::MAX_BLOB, tag, TIMEOUT)) {
+            failed.push(format!("{code} ({e})"));
+        }
+    }
+    if codes.iter().any(|c| import_state(root, c) == Import::Pending) {
+        crate::official_mods::refresh_in_background(root);
+        let t = Instant::now();
+        while crate::official_mods::running() && t.elapsed() < Duration::from_secs(600) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    let mut ids = Vec::new();
+    for code in &codes {
+        match import_state(root, code) {
+            Import::Imported(id) => ids.push(id),
+            Import::Skipped(why) if !failed.iter().any(|f| f.starts_with(code.as_str())) => failed.push(format!("{code} ({})", why.join("; "))),
+            _ if !failed.iter().any(|f| f.starts_with(code.as_str())) => failed.push(format!("{code} (not imported)")),
+            _ => {}
+        }
+    }
+    body["_mod_ids"] = serde_json::json!(ids);
+    if failed.is_empty() {
+        body.as_object_mut().map(|o| o.remove("_mods_error"));
+    } else {
+        body["_mods_error"] = failed.join(", ").into();
+    }
+}
+
 // ---- A challenge's rules as RustTD6 plays them ----
 
 /// What Play starts: the map (directory key), game.json's mode name and the rules.
@@ -518,6 +571,8 @@ pub struct Planned {
     pub map: String,
     pub mode: String,
     pub challenge: rrbtd6_coop::Challenge,
+    /// The challenge's mods (imported ids, reference order): played instead of the player's own.
+    pub mods: Vec<String>,
 }
 
 /// The id the challenge's tower list uses for the player's own hero ("any hero": the hero picked).
@@ -630,7 +685,15 @@ pub fn plan(body: &serde_json::Value, maps: &[String]) -> Result<Planned, String
     if !c.valid() {
         return Err("This challenge's rules are outside what the Challenge Editor allows.".into());
     }
-    Ok(Planned { map: crate::frontend::map_key(map), mode: mode_name, challenge: c })
+    // Its mods (challenge_mods): all of them, or it doesn't start (ChallengeNeedsContentX).
+    if let Some(e) = body["_refs_error"].as_str() {
+        return Err(format!("This challenge's mods couldn't be checked ({e})."));
+    }
+    if let Some(e) = body["_mods_error"].as_str() {
+        return Err(format!("This challenge plays with content that did not download: {e}"));
+    }
+    let mods: Vec<String> = body["_mod_ids"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    Ok(Planned { map: crate::frontend::map_key(map), mode: mode_name, challenge: c, mods })
 }
 
 /// "Any hero" in a challenge's list is the player's picked hero: its entry takes that hero's id
@@ -769,6 +832,13 @@ mod tests {
         assert!(plan(&b, &maps).unwrap_err().contains("custom map"));
         b["_custom_map"] = "ZFVOHRM".into();
         assert_eq!(plan(&b, &maps).unwrap().map, "custommap-zfvohrm");
+        // Its mods: the imported ids in reference order, or it doesn't start.
+        let mut b = body();
+        assert!(plan(&b, &maps).unwrap().mods.is_empty());
+        b["_mod_ids"] = serde_json::json!(["btd6-b", "btd6-a"]);
+        assert_eq!(plan(&b, &maps).unwrap().mods, ["btd6-b", "btd6-a"]);
+        b["_mods_error"] = "ZFVOFXK (not imported)".into();
+        assert!(plan(&b, &maps).unwrap_err().contains("did not download: ZFVOFXK"));
         let mut b = body();
         b["mode"] = "Sandbox".into();
         assert!(plan(&b, &maps).is_err());

@@ -68,6 +68,10 @@ pub enum TowerChange{
     MovePet{slot:u8,at:[f32;2]},
     /// Beast Handler: merge slot `slot`'s beast into tower `into` (BeastHandlerMergeInput).
     Merge{slot:u8,into:u64},
+    /// Banana Farmer Pro: link Banana Farm `farm` (BananaFarmerRegrowBananas.ApplyCustomInputData).
+    RegrowLink{farm:u64},
+    /// Tech Bot Prime: TechBotTriggerToggle's ManualFire (true) / AutoFire.
+    TechManual(bool),
 }
 impl Action{
     pub fn valid(&self)->bool{

@@ -411,12 +411,15 @@ Status: **shown** = model + effects as the game; **model** / **FX** / **anim** =
 | Cash Drop | crate CashDropCollect | projectiles/ (animated fall) | CashUp text on pick-up | shown |
 | Monkey Boost / Thrive / Dart Time / Super Monkey Storm | full-screen effect | - | MonkeyBoostFullScreen (lifespan 15 s), ThriveFullscreen 2 s, PowerFullScreenFlash 10 s, SuperMonkeyStorm 5 s | shown after setup particles 7: the flash fades by its clip's SpriteRenderer m_Color track (now exported, attr 7); Fullscreen Scene displays face the camera (set_Rotation's sprite rotation when isFullscreen) and stay for the EffectModel lifespan (main.rs power_fullscreen, Particles::spawn_fullscreen); OffsetTowardsCamera (500 toward the camera) and FullScreenEffectLayout (corners +-yOffsetDist; its X offset / scale branch is off on PC) are applied. Thrive's mirrored coin burst starts at the top-right corner, under the shop panel, as the clip places it |
 | Banana Farmer, Cave Monkey | power towers | models/<name> | PowerPlacement | shown |
-| Spooky Creature, Pontoon, Portable Lake, Battle Cat, Energising Totem | power towers | models/<name> | PowerPlacement / their own | placeable (Spooky now; the others after setup game_data 26: decks' newAreaType, abilities' expire_after, the totem's rounds) |
-| Tech Bot, Dungeon Statue, Sword of Power, She-Ra, Skeletor, the five Pro Powers | power towers | models/<name> exported (Dungeon Statue: no display) | PowerPlacement / their own | **not placeable**: game.rs keeps power towers with `unmodelled` behaviours it doesn't simulate out (sim work, not visuals; see HANDOFF) |
+| Spooky Creature, Pontoon, Portable Lake, Battle Cat, Energising Totem, Tech Bot, Sword of Power, She-Ra, Skeletor, Super Monkey Beacon, Monkey Boost Pro | power towers | models/<name> | PowerPlacement / their own | placeable (Spooky now; the others after setup game_data 26: decks' newAreaType, abilities' expire_after, the totem's rounds) |
+| Tech Bot Prime | power tower | models/<name> exported | TSMThemeTechBotPrime / TechBotAmbushNetwork (Auto / Manual buttons, the ambush bot point) | placeable; AmbushBot sub-towers spawn at the picked point |
+| Portable Lake Pro | power tower | models/<name> exported; Hovercraft air unit (PlaceableItemPortableLakeProHoverboat) | PowerPlacement / their own; DoorGunner / Deploy helper texts (HoverduckySelect / DisembarkHoverducky) | placeable; carried tower drawn at the Hovercraft's xy on the ground (its z not lifted); "+cash" texts at round end; the sinking display (MakeshiftAreaTowerDisplay) not drawn |
+| Banana Farmer Pro | power tower | models/<name> exported | TSMThemeBananaFarmer (its TSMActionButton picks the regrow farm) | placeable; RegrowBananaSkin drawn as a projectile (its own display) |
+| Dungeon Statue | Dark Dungeons map machine | no display | none | not a player Power (map feature, MAP_FEATURES.md) |
 | Health / Stamina Potion | Frontier only | - | Frontier*FullscreenFx | not usable outside Frontier (HealthPotionModel / StaminaPotionModel not built); their effects play as full-screen displays once used |
 
 Left, with reasons: Gentleman Gadgeteer skin variants of the
-shop items (Gadgeteer* prefabs) aren't swapped in; the rabbit merge and Rejuv text above; 10 power
+shop items (Gadgeteer* prefabs) aren't swapped in; the rabbit merge and Rejuv text above; 5 power
 towers wait on the sim. Setup re-run needed for the fixes marked above: game_data 26 (decks' area for Pontoon / Lake; buff_fx /
 effect_fx), particles 7 (the cape's effect; colour tracks, OffsetTowardsCamera and FullScreenEffectLayout for full-screen effects), extended_towers 10 (Geraldo item models re-exported with
 clip roles), gpu_assets 12 (spin.json for sub-towers); then `sh tools/publish_data.sh`

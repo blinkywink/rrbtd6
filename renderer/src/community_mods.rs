@@ -33,7 +33,7 @@ pub const CODE_LEN: usize = 7;
 pub const FOLDER: &str = "mods_btd6_community";
 const STATE: &str = ".state";
 /// Download and unpacked sizes the client accepts.
-const MAX_BLOB: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_BLOB: u64 = 4 * 1024 * 1024;
 const MAX_JSON: u64 = 16 * 1024 * 1024;
 pub const REFETCH_SECS: u64 = 20 * 60;
 pub const MIN_GAP_SECS: u64 = 5;

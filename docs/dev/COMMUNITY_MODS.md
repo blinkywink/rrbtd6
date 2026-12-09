@@ -312,7 +312,8 @@ client never downloads a whole index: it loads chunks as the player pages throug
   custom maps, minimal record `id, name, created, plays, upvotes` (`map_record`); the map itself comes
   from the public CDN by code (renderer/src/custom_maps.rs). The name key of a map hit isn't probed
   yet: run `--index maps --show-fields` once (signed in) and fix `map_record` if none of mapName /
-  contentName / name / challengeName is it. Suggested state file: `--state data/maps_state.json`.
+  contentName / name / challengeName is it (until then a nameless hit lists as `Map <code>`). The
+  host's run.sh runs it after the challenges pass (`data/maps_state.json`, published as `maps/`).
 - **Per-sort lists, rebuilt every run:** for each of Most upvoted (`stats.upvotes`), Most played
   (`stats.plays`) and Newest (`createdAt`) the first `SORT_LIMIT` = 5,000 results in order (plain offset
   paging stays under the 10,000 cap, so no date windows). A sort that stops early (error) resumes from its

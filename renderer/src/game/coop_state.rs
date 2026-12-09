@@ -3,7 +3,7 @@
 use super::*;
 trait Feed{fn feed(&self,h:&mut blake3::Hasher);}
 macro_rules! ints{($($t:ty),*)=>{$(impl Feed for $t{fn feed(&self,h:&mut blake3::Hasher){h.update(&self.to_le_bytes());}})*};}
-ints!(u64,u32,u8,i32);
+ints!(u64,u32,u8,i32,i64);
 impl Feed for usize{fn feed(&self,h:&mut blake3::Hasher){(*self as u64).feed(h);}}
 impl Feed for f32{fn feed(&self,h:&mut blake3::Hasher){self.to_bits().feed(h);}}
 impl Feed for f64{fn feed(&self,h:&mut blake3::Hasher){self.to_bits().feed(h);}}
@@ -27,11 +27,11 @@ impl Game{
     pub(crate) fn coop_ability(&mut self,t:usize,index:usize,point:Option<[f32;2]>,target:Option<usize>)->bool{
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
         let name=ability.name.clone();
-        if ability.overclock.is_some(){
+        if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
             let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
-            if point.is_some()||!self.tap_target_valid(other){return false;}
+            if point.is_some()||!self.ability_target_valid(&name,other){return false;}
             self.ability_tower_on(t,&name,other)
-        }else if ability.place_at.is_some()||ability.darkshift.is_some(){
+        }else if ability.place_at.is_some()||ability.darkshift.is_some()||ability.ambush_radius.is_some(){
             let Some(p)=point else{return false;};if target.is_some(){return false;}
             self.ability_at_tower(t,&name,p)
         }else{
@@ -51,10 +51,12 @@ impl Game{
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
             self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue,self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);
+        feed!(h,self.tech_links,self.totem_rounds,self.power_expiries,self.shield_mods,self.shield_gain,self.interval_last,self.camo_farms,self.banker_loans,self.doomed_towers,self.knock_kills);
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);
         for t in &self.towers{
             feed!(h,t.id,t.def,t.pos,t.tiers,t.invested,t.target.label(),t.point,t.weapons.iter().map(|w|(w.last as u64,w.anim as u64,w.missed,w.round_shots)).collect::<Vec<_>>(),t.shots,t.bank,t.pops,t.xp,t.auto_t,t.focus,t.mute,t.ultra,t.overclock,t.range_up,t.rage,t.angle);
+            feed!(h,t.peel_credit,t.regrow_link,t.regrow_count,t.tech_manual,t.tech_bots,t.tech_spawn,t.tech_select,t.tech_zone,t.tech_go_last,t.tech_x2_last,t.tech_x2_at,t.area_on,t.hover_target,t.hover_carry,t.hover_deploy,t.redeploying);
             let mut abilities:Vec<_>=t.ability_cd.iter().collect();abilities.sort_unstable_by_key(|(key,_)|*key);abilities.feed(h);
             t.air.is_some().feed(h);if let Some(a)=&t.air{feed!(h,a.pos,a.vel,a.angle,a.phase,a.height,a.dive,a.grab,a.wait,a.tick,a.on_path,a.bank,a.pitch,a.scale,a.tt,a.age);}
         }
@@ -74,7 +76,7 @@ impl Game{
                     EffectKind::Unarmor{bits}=>{feed!(h,11u8,bits);},
                     EffectKind::Knock{m}=>{feed!(h,12u8,m[0].to_bits());feed!(h,m[1].to_bits());feed!(h,m[2].to_bits());},
                     EffectKind::Carry{uids,..}=>{feed!(h,14u8,uids);},
-                    EffectKind::PopFx{..}=>15u8.feed(h),
+                    EffectKind::PopFx{..}=>15u8.feed(h),EffectKind::OutOfBounds{dir,speed}=>{feed!(h,17u8,dir[0].to_bits(),dir[1].to_bits(),speed);},
                     EffectKind::Tag{tag}=>{40u8.feed(h);tag.as_ref().feed(h);},
                     EffectKind::Gold{flat,mult,..}=>{feed!(h,16u8,flat,mult);},
                 }

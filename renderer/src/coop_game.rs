@@ -290,6 +290,7 @@ impl Replica{
             Action::Point{tower,at}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 if g.is_necro(t){g.necro_select(t,*at);return true;}
+                if g.tech_spawn_at(t,*at){return true;}
                 if !g.uses_point(t){return false;}
                 g.set_point(t,*at)
             },
@@ -324,6 +325,8 @@ impl Replica{
                     TowerChange::Stance=>g.toggle_stance(t),
                     TowerChange::CollectBank=>{g.collect_bank(t);true},
                     // (BankDeposits.OnTsmThemeAction: from the tower owner's cash, the actor's here.)
+                    TowerChange::RegrowLink{farm}=>{let Some(f)=g.towers.iter().position(|x|x.id==*farm)else{return false;};g.regrow_link(t,f)},
+                    TowerChange::TechManual(on)=>g.tech_set_manual(t,*on),
                     TowerChange::BankDeposit=>{let v=g.bank_deposit_amount(t);if v<=0.0{return false;}g.bank_deposit(t);true},
                     TowerChange::MovePet{slot,at}=>g.move_pet(t,*slot as usize,*at),
                     // (Only a tower BeastHandlerLeash's merge list holds for that slot.)

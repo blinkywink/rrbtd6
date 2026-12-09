@@ -283,16 +283,16 @@ props, ...; empty there). RustTD6: `community_index` fetch -> `custom_maps::reso
   hold the prop areas, hence the size difference); the test compares with the list the dump has.
   Recordings (2026-12-09): custommap_zfmcvxr_dart_015 (pattern spawner) and custommap_zmlhhva_dart_020
   (5 paths) MATCH; the recordings' AA area lists (props included) equal ours for ZFUYDAD (350) and
-  ZFGTGVP (143). custommap_zfuydad_dart_bomb_020 / custommap_zfgtgvp_sub_dart_020 MATCH after
-  HYPOTHESIS P-CMPROPSELL (RRBTD6_NO_CMPROPSELL; harness only): SimRecorder places the start towers
-  before the props are in, and each prop area's Map.CreatePropArea(area, true) @0x181294c80 runs
-  FindAndDestroyTowersIfInInvalidLocations (@0x180f56d30: towers Map.CanPlace now refuses are sold)
-  before Area.RotateAroundPivot turns the outline. The harness adds the props in id order, unrotated,
-  and sells the start towers can_place refuses (ZFGTGVP's Sub: a 3.87-high land prop area 4.24 away
-  unrotated, inside the 0.75 x 7 circle; ZFUYDAD's Bomb: the document's Layer-4 crossing, OPEN why the
-  game's own placement allowed it). With it, HYPOTHESIS P-WATERCLEAR (RRBTD6_NO_WATERCLEAR): water
-  towers get Map.CanPlace's area-crossing test as land does (sub / bucc / mermonkey / mk_sub /
-  maptowers unchanged). Players place towers after the props exist, so the recorder should too
-  (asked; these two recordings keep the sold tower).
+  ZFGTGVP (143). custommap_zfuydad_dart_bomb_020 / custommap_zfgtgvp_sub_dart_020 were first recorded
+  with the start towers placed before the props; each prop area's Map.CreatePropArea(area, true)
+  @0x181294c80 runs FindAndDestroyTowersIfInInvalidLocations (@0x180f56d30: towers Map.CanPlace now
+  refuses are sold) before Area.RotateAroundPivot turns the outline, so the game sold the Bomb and the
+  Sub (a 3.87-high land prop area 4.24 from the Sub unrotated, inside its 0.75 x 7 circle). The harness
+  modelled that (P-CMPROPSELL) until SimRecorder placed towers 1 s after PropManager.CreateProps; the
+  re-recordings (2026-12-09; old ones in recordings/_old_props) keep both towers and MATCH with the
+  rule removed. P-WATERCLEAR (water towers given land's area-crossing test, from the old Sub sale)
+  was removed too: the re-recordings match without it and it refused valid Logs river spots
+  (beast_tests::favored_trades_buff_icon). OPEN: Map.CanPlace's water path (@0x181290f00) for a
+  water tower whose circle crosses a raised area.
 - Exactness needs recordings of the real game on custom maps (scenarios in tools/mod/scenarios,
   see recording-rules.md).

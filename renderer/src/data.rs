@@ -686,6 +686,34 @@ pub struct PowerTower {
     /// EnergisingTotemBehaviorModel (rounds, monkeyMoneyCost).
     #[serde(default)]
     pub totem: Option<TotemDef>,
+    /// Its own TowerExpireModel (and CreateEffectOnExpireModel's effect).
+    #[serde(default)]
+    pub expire: Option<PowerExpire>,
+    /// GainShieldOnAttackModel: shieldAmount, maxShield, bonusInitialShield.
+    #[serde(default)]
+    pub shield_on_attack: Option<[f32; 3]>,
+    /// ActivateAbilityAfterIntervalModel.
+    #[serde(default)]
+    pub interval_ability: Option<IntervalAbility>,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct PowerExpire {
+    pub lifespan: f32,
+    #[serde(default)]
+    pub rounds: i64,
+    #[serde(default)]
+    pub round_end: bool,
+    #[serde(default, deserialize_with = "named_fx")]
+    pub fx: Option<(String, f32)>,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct IntervalAbility {
+    /// The ability's displayName.
+    pub ability: String,
+    /// intervalFrames: (int)(interval x 60) (.ctor VERIFIED-DISASM @0x181539740).
+    pub frames: i64,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -815,6 +843,9 @@ pub struct Tier {
     /// BloonscrapperModel (58.0's Bloonscrapper).
     #[serde(default)]
     pub scrapper: Option<std::sync::Arc<Scrapper>>,
+    /// HoverMovementModel in the tower's AirUnitModel (the Bloonscrapper's x-x-3+ flight).
+    #[serde(default)]
+    pub hover: Option<std::sync::Arc<Hover>>,
     /// TowerCreateParagonTowerModel: the tower a paragon makes once active, by degree / 20.
     #[serde(default)]
     pub paragon_towers: Vec<std::sync::Arc<SubTowerSpec>>,
@@ -887,6 +918,11 @@ pub struct Tier {
     /// AddMakeshiftAreaModel: deck areas towers can stand on.
     #[serde(default)]
     pub decks: Vec<Deck>,
+    /// Portable Lake Pro: MakeshiftArea*Support models and CashPerTowerInMakeshiftAreaModel.cashAmount.
+    #[serde(default)]
+    pub area_supports: Vec<AreaSupport>,
+    #[serde(default)]
+    pub area_cash: Option<f64>,
     /// PreEmptiveStrikeLauncherModel.projectileModel: launched at each MOAB-class bloon.
     #[serde(default)]
     pub preempt: Option<Proj>,
@@ -912,6 +948,9 @@ pub struct Tier {
     pub trade_empire: Option<TradeEmpire>,
     #[serde(default)]
     pub cashback: Option<Cashback>,
+    /// Its further CashbackZones after `cashback` (Banana Farmer Pro's Major and Minor groups).
+    #[serde(default)]
+    pub cashback_more: Vec<Cashback>,
     /// TowerModel.sellbackModifierAdd (Banana Farm x-x-2+: 0.1), added to the sell share.
     #[serde(default)]
     pub sellback: f32,
@@ -1004,6 +1043,24 @@ pub struct Tier {
     /// CollectCashZoneModel (Banana Farm x-x-5, Banana Farmer).
     #[serde(default)]
     pub collect_zone: Option<CollectZone>,
+    /// Its further CollectCashZones, in behaviour order (Banana Farmer Pro's camo zone).
+    #[serde(default)]
+    pub collect_zone_more: Vec<CollectZone>,
+    /// BananaFarmerCamoBananasModel: (camoBananaFarmCount, camoBananaWeaponModel).
+    #[serde(default)]
+    pub camo_bananas: Option<CamoBananas>,
+    /// MonkeyBankerModel (Banana Farmer Pro 0-0-2+).
+    #[serde(default)]
+    pub banker: Option<Banker>,
+    /// BananaFarmerRegrowBananasModel (Banana Farmer Pro 0-2-0+).
+    #[serde(default)]
+    pub regrow: Option<Regrow>,
+    /// TechBotTriggerToggleModel (Tech Bot Prime 0-3-0).
+    #[serde(default)]
+    pub tech_toggle: bool,
+    /// TechAmbushBotSpawnerModel (Tech Bot Prime 0-0-1+).
+    #[serde(default)]
+    pub ambush_spawner: Option<AmbushSpawner>,
     /// ActivateAbilityAfterIntervalModel.interval: seconds between automatic uses.
     #[serde(default)]
     pub auto_ability: Option<f32>,
@@ -1097,6 +1154,9 @@ pub struct Support {
     pub not_parent: bool,
     #[serde(default)]
     pub bases: Vec<String>,
+    /// FilterInHeroSkinIdModel.skinIds: only towers whose TowerModel.skinName is one of these.
+    #[serde(default)]
+    pub skins: Vec<String>,
     /// FilterTowerByPlaceableAreaModel.areaTypes (non-exclusive): the tower must take one of
     /// these and stand on an area of it (water 1 also takes type 7).
     #[serde(default)]
@@ -1181,6 +1241,10 @@ pub struct Orbit {
 #[derive(Deserialize, Clone)]
 pub struct FreeTower {
     pub tower: String,
+    /// AddFreeTowerAfterRoundsModel (Super Monkey Beacon 0-3-0): roundCount less `rounds` after
+    /// each free tower (MonkeyCity keeps counting).
+    #[serde(default)]
+    pub reset: bool,
     /// MonkeyCityModel.multiplier: read by nothing in the game's code.
     pub mult: f64,
     /// MonkeyCityModel.roundsTillMultiplier: round ends before the first free tower.
@@ -1679,6 +1743,10 @@ pub struct Weapon {
     /// PsiLimitProjectileModel: fires only once the tower's Psi canFireAt <= roundTime.
     #[serde(default)]
     pub psi_limit: bool,
+    /// BananaPeelLimitProjectileModel.bananasRequired: fires only once the tower's zones have
+    /// collected that many cash pickups since its last shot (`Tower::peel_credit`).
+    #[serde(default)]
+    pub peel_limit: Option<u32>,
     /// RandomRateModel.offsetRateFrames: lastEmission + (int)(this x syncedRandom.NextDouble())
     /// after each throw.
     #[serde(default)]
@@ -1786,6 +1854,49 @@ pub struct TowerCountIcon {
     pub filter: Vec<String>,
 }
 
+/// MonkeyBankerModel: bankIncomeMultiplierBase, bankIncomeMaxStacks, isBananaFinancier and
+/// bankInstaDepositAmount / StackAmount / MaxStackAmount.
+#[derive(Deserialize, Clone)]
+pub struct Banker {
+    pub mult: f32,
+    #[serde(default)]
+    pub per_stack: f32,
+    pub max_stacks: u32,
+    pub financier: bool,
+    pub deposit: f32,
+    pub deposit_stack: f32,
+    pub deposit_max: f32,
+}
+/// TechLinkActivateRadiusModel: cooldownReductionTimer (s), cooldownReductionChance (%),
+/// cooldownReductionAmount (s), towersSkipCooldownPercent.
+#[derive(Deserialize, Clone, Copy)]
+pub struct GoGo {
+    pub timer: f32,
+    pub chance: f32,
+    pub amount: f32,
+    pub skip: f32,
+}
+/// TechAmbushBotSpawnerModel: towerLimit, the AmbushBot tower, its AmbushTech radius.
+#[derive(Deserialize, Clone)]
+pub struct AmbushSpawner {
+    pub limit: usize,
+    pub bot: std::sync::Arc<SubTowerSpec>,
+    pub radius: f32,
+}
+/// BananaFarmerRegrowBananasModel: regrowPerBanana (the weak mutator's; the strong one's is 1),
+/// isBananaIntelligenceBureau and regrowBananaSkinModel.
+#[derive(Deserialize, Clone)]
+pub struct Regrow {
+    pub per_banana: u32,
+    pub bureau: bool,
+    pub skin: std::sync::Arc<Proj>,
+}
+/// BananaFarmerCamoBananasModel (Banana Farmer Pro 0-1-0+).
+#[derive(Deserialize, Clone)]
+pub struct CamoBananas {
+    pub count: u32,
+    pub weapon: Weapon,
+}
 /// CashbackZoneModel (Favored Trades): towers in range sell for more.
 #[derive(Deserialize, Clone)]
 pub struct Cashback {
@@ -1833,9 +1944,57 @@ pub struct Deck {
     /// filterOutSpecificTowers: tower base ids that can't go on it.
     #[serde(default)]
     pub exclude: Vec<String>,
-    /// AddMakeshiftAreaModel.newAreaType (1 water, 2 land, 7 deck; 0: not exported).
+    /// AddMakeshiftAreaModel.newAreaType (1 water, 2 land, 7 shallowWater; 0: not exported).
     #[serde(default)]
     pub area: i32,
+    /// The area's name (the model's _name), for MakeshiftArea*Support.restrictToAreas.
+    #[serde(default)]
+    pub name: String,
+    /// filterInTowerSizes ("small" / "medium" / "large" / "XL"; empty: any).
+    #[serde(default)]
+    pub sizes: Vec<String>,
+}
+
+/// FilterTowerByPlaceableAreaModel (FilterTower VERIFIED-DECOMP @0x180e19320).
+#[derive(Deserialize, Clone, Debug)]
+pub struct AreaFilter {
+    pub types: Vec<i32>,
+    pub exclusive: bool,
+}
+
+/// A MakeshiftArea*SupportModel (Portable Lake Pro): a mutator on towers placed on the tower's areas.
+#[derive(Deserialize, Clone, Debug)]
+pub struct AreaSupport {
+    /// "range" (rangeMultiplier), "footprint" (sizeMultiplier) or "acid".
+    pub kind: String,
+    /// restrictToAreas (area names ending with it; empty: every area of the tower).
+    pub restrict: String,
+    /// mutatorId.
+    pub id: String,
+    pub filters: Vec<AreaFilter>,
+    pub mult: f32,
+    /// Acid: maxAmmo, the AcidicMixtureCheckModel's maxCount and mutationId.
+    #[serde(default)]
+    pub max_ammo: u32,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub check_id: String,
+}
+
+/// TechBotLinkModel (Tech Bot).
+#[derive(Deserialize, Clone)]
+pub struct TechLink {
+    /// linkedTowerMax.
+    pub max: usize,
+    /// ambushTechActive: the links wait for a bloon inside the Ambush Tech zone.
+    #[serde(default)]
+    pub ambush: bool,
+    /// zoneActive / activateInRadius.
+    #[serde(default)]
+    pub zone: bool,
+    #[serde(default)]
+    pub in_radius: bool,
 }
 
 /// ExpireTowerAfterAbilityModel: rounds, timeFrames, useRoundTime, effectModel (prefab, scale).
@@ -3185,6 +3344,51 @@ pub struct Ability {
     /// MutateRemoveAllAttacksOnAbilityActivateModel.lifespan (seconds).
     #[serde(default)]
     pub mute: f32,
+    /// TechBotLinkModel (Tech Bot's Link).
+    #[serde(default)]
+    pub tech_link: Option<TechLink>,
+    /// TechBotUnlinkModel (Tech Bot's Unlink).
+    #[serde(default)]
+    pub tech_unlink: bool,
+    /// HideAbilityModel.hideAbility: no ability button.
+    #[serde(default)]
+    pub hidden: bool,
+    /// AbilityModel's model name (Model._name): Entity.UpdatedModel keeps the Ability of a tier
+    /// whose ability model has the same name (its cooldown carries through the upgrade).
+    #[serde(default)]
+    pub model: String,
+    /// AmbushTechModel.radius (Tech Bot's Ambush Tech zone).
+    #[serde(default)]
+    pub ambush_radius: Option<f32>,
+    /// Tech Bot Prime's Link: TechLinkCooldownScaleModel.abilityCooldownSpeedScale,
+    /// TechLinkAbilityProjectileDamageModel / TechLinkActivateTowerDamageModel.abilityDamageModifier,
+    /// TechLinkTriggerUnlinkedAbilityModel.
+    #[serde(default)]
+    pub tech_cd_scale: Option<f32>,
+    #[serde(default)]
+    pub tech_ability_damage: Option<f32>,
+    #[serde(default)]
+    pub tech_tower_damage: Option<f32>,
+    #[serde(default)]
+    pub tech_trigger_unlinked: bool,
+    /// TechLinkActivateRadiusModel ("Go Go Go Send It").
+    #[serde(default)]
+    pub go_go: Option<GoGo>,
+    /// ActivateTechBotModel (Tech Bot Prime 0-3-0's manual activation).
+    #[serde(default)]
+    pub activate_tech: bool,
+    /// Portable Lake Pro's Hovercraft: DoorGunnerModel (a tower to pick up), DeployModel (a point
+    /// to put it down).
+    #[serde(default)]
+    pub door_gunner: bool,
+    #[serde(default)]
+    pub deploy: bool,
+    /// Their input's helper message key (DoorGunnerModel.messageLocKey / DeployModel.helperMessage).
+    #[serde(default)]
+    pub pick_helper: String,
+    /// AbilityModel.activateOnLeak.
+    #[serde(default)]
+    pub on_leak: bool,
     /// ExpireTowerAfterAbilityModel (Battle Cat): the tower goes after this many round ends or frames.
     #[serde(default)]
     pub expire_after: Option<ExpireAfter>,
@@ -3398,6 +3602,9 @@ pub struct ActivateAttack {
     pub process_on_activate: bool,
     /// turnOffExisting: the tower's own attacks pause meanwhile.
     pub turn_off_existing: bool,
+    /// endOnRoundEnd: the round's end takes the attacks off (P-ACTIVATEROUNDEND).
+    #[serde(default)]
+    pub end_on_round_end: bool,
     pub attacks: Vec<Attack>,
     /// Seconds before the attacks start.
     #[serde(default)]
@@ -3694,6 +3901,9 @@ pub struct SubTowerSpec {
     /// The sub-tower's TowerModel.areaTypes (pets: Piranha = water [1], others land [2]).
     #[serde(default)]
     pub areas: Vec<i32>,
+    /// It has a TowerExpireModel.
+    #[serde(default)]
+    pub expires: bool,
     pub lifespan: f32,
     /// TowerExpireModel.rounds: expires after this many round ends (0: no limit).
     #[serde(default)]
@@ -4153,6 +4363,51 @@ pub struct ScrapperAdd {
     pub pass: i32,
 }
 
+/// HoverMovementModel (build_game_data.py's tier key `hover`; HoverMovement 58.2, P-HOVER).
+#[derive(Deserialize, Clone)]
+pub struct Hover {
+    #[serde(rename = "minSpeed")]
+    pub min_speed: f32,
+    #[serde(rename = "maxSpeed")]
+    pub max_speed: f32,
+    #[serde(rename = "decelerateAngle")]
+    pub decelerate_angle: f32,
+    #[serde(rename = "minTurnSpeed")]
+    pub min_turn: f32,
+    #[serde(rename = "maxTurnSpeed")]
+    pub max_turn: f32,
+    pub acceleration: f32,
+    pub deceleration: f32,
+    #[serde(rename = "stayInTowerRange")]
+    pub stay_in_range: bool,
+    #[serde(rename = "chargeSpeedMultiplier")]
+    pub charge_speed_mult: f32,
+    #[serde(rename = "chargeSuctionRateMultiplier")]
+    pub charge_suction_mult: f32,
+    #[serde(rename = "chargeRadius")]
+    pub charge_radius: f32,
+    #[serde(rename = "speedBoostPerRedPopped")]
+    pub boost_red: f32,
+    #[serde(rename = "speedBoostPerRainbowPopped")]
+    pub boost_rainbow: f32,
+    #[serde(rename = "speedBoostPerBfbPopped")]
+    pub boost_bfb: f32,
+    #[serde(rename = "speedBoostMax")]
+    pub boost_max: f32,
+    #[serde(rename = "terrainSpeedModifier")]
+    pub terrain_mult: f32,
+    /// Seconds; the model's *Frames are (int)(seconds x 60).
+    #[serde(rename = "chargeCooldown")]
+    pub charge_cooldown: f32,
+    #[serde(rename = "chargeRefreshAfterLeak")]
+    pub charge_refresh_after_leak: f32,
+    #[serde(rename = "speedBoostDuration")]
+    pub boost_duration: f32,
+    /// The tower's attacks listed before its AirUnitModel: they act before the hover moves.
+    #[serde(default)]
+    pub before: usize,
+}
+
 /// BloonscrapperModel (58.0's Bloonscrapper; build_game_data.py's tier key `scrapper`).
 #[derive(Deserialize, Clone)]
 pub struct Scrapper {
@@ -4340,6 +4595,9 @@ pub struct EffectSpec {
     /// SlowModel.cascadeMutators.
     #[serde(default)]
     pub cascade: bool,
+    /// FreezeModel.cascadeMutators (P-FREEZEDUP; None on data built before it).
+    #[serde(default)]
+    pub freeze_cascade: Option<bool>,
     /// SlowMinusAbilityDurationModel: the lifespan less the time since the ability went off.
     #[serde(default)]
     pub minus_age: bool,

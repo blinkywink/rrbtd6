@@ -124,41 +124,112 @@
   springspring) have no dump to compare: their 57.4 points are the old exporter's. Verify those with a 58.0 recorder
   path dump (tools/mod/import_paths.py input) before bumping the maps step.
 
-## HoverMovement (tiers 003-005) rules, read 2026-12-02
-Decompiles: research/dumps/decomp/HoverMovement/Process@181056020.c, ApplyMovement@181054b00.c. Field names/offsets:
-field_offsets.json (HoverMovement, HoverMovementModel). Model values from the Bloonscrapper-003/005 dumps: 003 minSpeed 15,
-maxSpeed 40, decelerateAngle 90, minTurn 10, maxTurn 90, accel 5, decel 10, maxTilt 25, stayInTowerRange true,
+## HoverMovement (tiers 003-005) rules, 58.2 read 2026-12-09 (VERIFIED-DECOMP)
+58.2 decompiles (research/dumps/decomp/): HoverMovement/Process@18105ced0, ApplyMovement@18105b9b0, Initialise@18105c770
+(Ghidra dropped its body: read with `disasm.py 18105c770 x --va --clean`), Charge@18105c1e0, GetPatrolPosition@18105c3f0,
+OnBloonDegrade@18105ca00, OnBloonDestroy@18105cbe0, OnBloonLeaked@18105cd10; ChargeMutator/Mutate@18104ec90;
+AirUnit/Initialise@18100cf40, Attatched@18100c7d0; FireFromAirUnit/EmitPosition@180f9c9e0, EmitRotation@180f9caf0;
+SMath: Vector2/.cctor@181285a00, Rotate@181285890, get_Rotation@181285b20; Math/DeltaAngle@1806b64e0,
+MoveTowardsAngle@18125f4d0, Lerp@18125eb70. (The 58.0 files @181054b00/@181056020 are the old build.)
+Field offsets: field_offsets.json (HoverMovement, HoverMovementModel). Model values (003 / 005): minSpeed 15, maxSpeed 40,
+decelerateAngle 90, minTurn 10, maxTurn 90, accel 5 / 1, decel 10, maxTilt 25, stayInTowerRange true / false,
 chargeSpeedMult 1.35, chargeSuctionRateMult 3, chargeRadius 25, speedBoost per red .05 / rainbow .01 / bfb .01, boostMax 1,
-terrainSpeedModifier 0.8, chargeCooldown 45 s, chargeRefreshAfterLeak 0, maxChargeDuration 45 s, speedBoostDuration 3 s.
-005 differs: accel 1, stayInTowerRange false, terrainMod 1.0, chargeCooldown -1, chargeRefreshAfterLeak 45, maxCharge -1.
-The air unit also has PatrolPointsSettingModel (pointSwitchDistance 25, lockToInsideTowerRange) and AttackMinimumRange 20.
+terrainSpeedModifier 0.8 / 1.0, chargeCooldown 45 s / -1, chargeRefreshAfterLeak 0 / 45 s, maxChargeDuration 45 s / -1,
+speedBoostDuration 3 s. Air unit: PatrolPointsSettingModel (pointSwitchDistance 25, lockToInsideTowerRange),
+AttackMinimumRange 20.
 
-Process (once per tick, on the tower's HoverMovement):
-1. Lazy-bind `scrapper` from the tower; none -> return.
-2. speedBoostRemaining > 0: decrement; at 0, speedBoost = 0.
-3. pos = hover transform position (xz). area = Map.GetAreaAtPoint(pos). currentTerrainModifier = 1.0 if the area exists and
-   (area type == 0 or the tower model IsPlaceableInAreaType(type)); else (no area, or not placeable) model.terrainSpeedModifier.
-   scrapper+0x98 = speedBoost + 1.0 (_DAT_1843e8c30 is the 1.0 base, by its use in ApplyMovement).
-4. Charge: if model.chargeCooldownFrames > 0: tick currentChargeCooldown down to 0; when not already mutated by ChargeMutator,
-   cooldown == 0 and dist^2(tower, hover) < towerRange^2: BloonManager.GetTarget(chargeRadius around the hover position, no
-   filter); a bloon found -> Charge() and currentChargeCooldown = chargeCooldownFrames.
-5. Destination: patrol mode -> GetPatrolPosition(); else BloonManager.GetTarget (radius = tower range if stayInTowerRange
-   else a large const _UNK_1843e910c, around the tower, BloonFilter on `attack`). Invalid target -> the tower position. If
-   dest == current position, nudge by const _UNK_1843e8c70. If dest != position -> ApplyMovement(dest, dt = _DAT_1843e8ca0).
+Constants (GameAssembly.dll 58.2, read from the file via the PE section table): _DAT_1843efc30 = 1.0 (boost base, Lerp clamp),
+_UNK_1843efc28 = 0.5 (decelerate half-angle factor), _UNK_1843efca0 = 1/60 f32 (0x3c888889, the per-tick dt),
+_DAT_1843efc70 = -1.0, _UNK_1843f00fc = 99999.0 (search radius without stayInTowerRange), _UNK_1843f0154 = 250.0 (hover
+height z), _UNK_1843efc68 = 360.0, _UNK_1843efee4 = 180.0, _DAT_1843efc90 = sign mask, _UNK_1843efd70 = abs mask.
 
-ApplyMovement(dest, dt):
-- heading = hover rotation Y. mult = (speedBoost + 1) * currentTerrainModifier; ChargeMutator active: *= chargeSpeedMultiplier
-  (model+0x54). dt' = dt * mult.
-- stayInTowerRange (and display name != ""): if dist^2(tower, hover) >= range^2, dest = tower position.
-- target angle = rotation of normalize(dest - pos); delta = DeltaAngle(heading, target).
-- turn speed = clamped lerp(minTurn, maxTurn, currentSpeed / maxSpeed); heading = MoveTowardsAngle(heading, target, turn * dt').
-- if |delta| > decelerateAngle * const _DAT_1843e8c28: currentSpeed -= deceleration * dt', else += acceleration * dt'.
-  Clamp to [minSpeed, maxSpeed].
-- pos += forward(heading) * currentSpeed * dt'. If !canMoveOutsideScreen: Map.GetPointWithinMap. Hover y = const _UNK_1843e9164.
-- tilt (visual): target = (turn / (maxTurn - minTurn)) * maxTiltAngle, negated when delta < 0; currentTilt moves toward it
-  by dt'; display rotation = AngleAxis(heading + const) * AngleAxis(tilt, forward), written to the air unit's display.
+The hover is the air unit's own entity: AirUnit.Initialise adds the AirUnitModel's behaviours (HoverMovement among them)
+to the air unit entity; hoverTransformBehavior = that entity's TransformBehavior (position Vector3Boxed +0x58, rotation
+Vector3Boxed +0x60, heading = rotation +0x10).
+Initialise: hoverTransformBehavior bound; position z = 250; heading = 180.0; currentSpeed 0, speedBoost 0, terrainMod 1.0,
+patrolPointsSetting null, canMoveOutsideScreen false, currentChargeCooldown = model.chargeCooldownFrames; subscribes the
+three bloon events; attack (+0xb8) = a behaviour looked up on the tower entity. AirUnit.Attatched (runs later) does
+TransformBehavior.Set(airUnit transform, the tower's transform), i.e. copies the tower's position AND rotation (a fresh
+tower: rotation 0), then z = tower z + a height. So the hover starts at the tower position with heading = tower rotation (0),
+not 180 (scrapper_005 below confirms heading 0 at rt 1). HoverMovement.Attatched (@180515a20) only rebinds the model and sets
+currentChargeCooldown = -1 when chargeCooldownFrames < 0.
 
-OPEN: values of the consts _DAT_1843e8c30 / _DAT_1843e8c28 / _DAT_1843e8ca0 / _UNK_1843e8c70 / _UNK_1843e910c (data section
-@1843e8xxx), Charge / GetPatrolPosition / ChargeMutator.Mutate bodies, speedBoost growth on pops (speedBoostPer*Popped,
-scrapper side), and whether the garbled Vector2.Rotate of the (0,1) base vector in ApplyMovement matches forward(heading).
-Confirm with a recording before porting.
+Process (once per tick):
+1. Lazy-bind scrapper (Bloonscrapper behaviour of the tower); none -> return.
+2. speedBoostRemaining > 0: -= 1; reaching 0 -> speedBoost = 0.
+3. hover z = 250. pos = hover xy. area = Map.GetAreaAtPoint(pos). currentTerrainModifier = 1.0 if an area exists and (its type
+   == 0 or TowerModel.IsPlaceableInAreaType(type)); else model.terrainSpeedModifier. scrapper.shredSpeedMult (+0x98) =
+   speedBoost + 1.0.
+4. A check on this+0x58 (FUN_180003dd0 slot 8; likely the tower's paused/stunned state) true -> return (no charge, no move).
+5. Charge (only chargeCooldownFrames > 0, i.e. 003/004): currentChargeCooldown > 0 -> -= 1. If the tower is not mutated by
+   ChargeMutator, cooldown == 0, dist^2(tower pos, hover pos) < range^2: BloonManager.GetTarget(radius chargeRadius,
+   TargetType Close (static +0x48), centre = the hover position, no filter); found -> Charge(); cooldown = chargeCooldownFrames.
+   Charge(): lazily new ChargeMutator (id ChargeMutatorId, +0x70 = chargeSpeedMultiplier, +0x74 = chargeSuctionRateMultiplier);
+   tower.AddMutator(mutator, duration = chargeCooldownFrames ticks (model +0x78; not maxChargeDuration), ...).
+   ChargeMutator.Mutate(TowerModel): finds two behaviour models by type, multiplies the second's +0x34 by the suction mult
+   and sets its +0x80 = true (types unresolved; likely the scrapper's suction model). Speed side: ApplyMovement below.
+   OnBloonLeaked: currentChargeCooldown = max(0, currentChargeCooldown - chargeRefreshAfterLeakFrames).
+6. Destination: if the tower's TargetType id equals the patrol string (uRam1856cdf20) -> GetPatrolPosition(); else
+   BloonManager.GetTarget(radius = tower range if stayInTowerRange else 99999, centre = the tower position, the tower's
+   TargetType, BloonFilter(attack)). Target invalid -> dest = tower position. dest == hover xy -> dest += (0, -1).
+   dest != hover xy -> ApplyMovement(dest, 1/60).
+   GetPatrolPosition: patrolPointsSetting (lazy GetBehavior on the tower), points = its path (vtable +0x9a8);
+   p = points[pathIndex]; if dist^2(hover, p) < pointSwitchDistanceSquared: pathIndex += 1 (wrap to 0), p = points[pathIndex].
+   Returns (p, 250).
+
+ApplyMovement(dest, dt = 1/60):
+- pos = hover xy; heading h = fmod(rotation.y, 360) (C fmod via double: sign kept, no wrap to [0,360)).
+- mult = (speedBoost + 1) * currentTerrainModifier, * chargeSpeedMultiplier while ChargeMutator is on the tower; dt' = dt*mult.
+- If the tower's TargetType id != the patrol string and stayInTowerRange and dist^2(tower, hover) >= range^2: dest = tower pos.
+- fwd = Vector2.forward (0, 1) rotated by the OLD heading h: Rotate(v, deg) uses a = -deg*Deg2Rad,
+  x' = cos a*x - sin a*y, y' = cos a*y + sin a*x, so fwd = (sin h, cos h) (f32 sinf/cosf).
+- target = Vector2.get_Rotation(dest - pos) = atan2 * Rad2Deg (SMath convention, rotation 0 = +y);
+  delta = |DeltaAngle(h, target)| (Unity DeltaAngle: Repeat(t-h, 360), > 180 -> -360).
+- turn = Lerp(maxTurn, minTurn, currentSpeed / maxSpeed) (clamped t; fast = slow turning; uses the speed BEFORE this tick's
+  change). newHeading = MoveTowardsAngle(h, target, turn * dt') (Unity semantics).
+- delta > decelerateAngle * 0.5 -> currentSpeed -= deceleration * dt', else += acceleration * dt'; clamp [minSpeed, maxSpeed].
+- newPos = pos + fwd * (currentSpeed * dt'); !canMoveOutsideScreen -> Map.GetPointWithinMap. Position = (newPos, 250);
+  rotation.y = newHeading.
+- Visual only: targetTilt = (turn / (maxTurn - minTurn)) * maxTilt, negated when the signed DeltaAngle < 0;
+  currentTilt = Lerp(currentTilt, targetTilt, dt'); display rotation = AngleAxis(newHeading + 180, up) *
+  AngleAxis(currentTilt, forward), written to every display node of the air unit (+0x60/+0x68).
+Speed boost (any bloon event, the hover's subscriptions; only if speedBoostDurationFrames != 0 and, with
+stayInTowerRange, the bloon within tower range of the tower): OnBloonDestroy: speedBoost += perRedPopped; OnBloonDegrade:
+only bloons whose base id is one of two strings (by field use: Rainbow -> perRainbowPopped (+0x64), the other -> perBfbPopped
+(+0x68)); then speedBoost = min(speedBoost, speedBoostMax), speedBoostRemaining = speedBoostDurationFrames.
+No check on which tower popped the bloon was seen.
+
+Emission: FireFromAirUnit.EmitPosition = the air unit's position (x, y, z=250); EmitRotation = its rotation.y.
+
+Recording check (pending/_canary582/scrapper_005.rec, 58.2, tower at (-112.815414, -30.9), rotation 0):
+rt 1: P 456 (Projectile, attack 0 AttackAirUnit) at the tower position, rotation 0, z 0 -> emitted BEFORE the hover moved;
+P 466 (MoabDamageProjectile, attack 1 MoabCloseAttackAirUnit) at (-112.815414, -30.65), z 250, rotation 1.5, D = (sin 1.5,
+cos 1.5) -> emitted after the hover's first Process: heading 0 (copied from the tower), currentSpeed 0 -> turn rate
+Lerp(90,10,0) = 90 deg/s -> heading 0 + 1.5; speed 0 + accel*dt' clamped to minSpeed 15; move fwd(0) * 15/60 = (0, +0.25).
+Later pairs (every 15 ticks, e.g. rt 16: 478 at rot 15.5, 488 at rot 16.5, 488 - 478 = 0.25 along 15.5 deg) repeat this:
+attack 0 sees the pre-move hover, attack 1 the post-move hover; at speed 15 the turn is Lerp(90,10,15/40) = 60 deg/s = 1/tick.
+So on 005's tower the update order per tick is attack 0 -> HoverMovement.Process -> attack 1 (port the behaviour order).
+Recorded rotations past 180 read -171.1 etc. (the projectile side normalises; the hover's own heading is the unwrapped
+MoveTowardsAngle value, fmod-ed on the next tick).
+
+OPEN: the two degrade strings (uRam18570e100 / 18568ad38) and the patrol TargetType string (uRam1856cdf20) by value; the
+this+0x58 early-return check in Process (slot 8); ChargeMutator.Mutate's two behaviour types; why the tower's two attacks
+straddle the hover's Process (entity/behaviour order, confirm on 003/004 recordings).
+
+### Clone port (P-HOVER, 2026-12-09)
+`hover_process` / `hover_apply` / `hover_bloon_event` in renderer/src/game.rs, data `tier.hover` (build_game_data.py;
+existing game.json: `tools/rec/patch_hover.py <local_extracted> <game.json>`). RRBTD6_NO_HOVER turns it all off.
+- The hover runs in the tower's attack loop before the first attack at index >= `hover.before` (the attacks listed ahead
+  of the AirUnitModel), else after towers_phase. attack_pos, from_air emission rotation (EmitRotation) and z, the
+  suction centre (get_SuctionCentre @0x18102b210 uses the AirUnit's position and rotation) and Bloonscrapper's
+  shredSpeedMult (speedBoost + 1) follow it.
+- The hover's GetTarget filter is the tower's first attack (AttackAirUnit) filter: FilterOutOffscreen matters
+  (scrapper_005 rt 31: a bloon at x -176 is not chased).
+- HYPOTHESIS P-HOVERZONE (RRBTD6_NO_HOVERZONE): the SlowBloonsZone is centred on the hover (scrapper_005 rt 85: a Ceramic
+  37.7 from the tower, ~50 from the hover, unslowed by the radius-40 zone).
+- Boost events: one OnBloonDestroy per Bloon object destroyed, the layers a hit pops through raise none (scrapper_005
+  rt 91-107: four Ceramics shredded whole, boost 4 x 0.05; the shot pairs' spacing gives speed x mult every 15 ticks).
+  HYPOTHESIS P-HOVERDEGRADE: Rainbow / Bfb degrade boost keyed on the model before the pop. Leaks raise no destroy.
+- Not modelled: the Process early return (this+0x58 slot 8), ChargeMutator's suction-rate side (two unresolved
+  behaviour types), OnBloonLeaked's charge refresh (0 on 003/004 anyway), the patrol TargetType, tilt (display).
+- Result: _canary582/scrapper_005 matches (first difference was rt 1).

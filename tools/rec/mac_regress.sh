@@ -13,9 +13,9 @@ M="ssh -o BatchMode=yes -i $HOME/.ssh/verity_mac evan@10.1.10.221"
 D=${MAC_DIR:-rrbtd6-regress-tower}   # code folder; local_extracted + research are symlinks to ~/rrbtd6-regress
 git ls-files -z | grep -zv '^research/' | tar --null -cf - -T - | $M "cd ~/$D && tar -xf - --exclude=research --exclude=local_extracted"
 # Game data: send files whose size differs.
-(find local_extracted/game -maxdepth 1 -name '*.json'; find local_extracted/game/mk local_extracted/maps -name '*.json') \
+(find local_extracted/game -maxdepth 1 -name '*.json'; find local_extracted/game/mk local_extracted/maps local_extracted/map_editor -name '*.json') \
   | while read -r f; do printf '%s %s\n' "$f" "$(wc -c < "$f" | tr -d ' ')"; done | sort > /tmp/mac_data_pc.txt
-$M 'cd ~/rrbtd6-regress && (find local_extracted/game -maxdepth 1 -name "*.json"; find local_extracted/game/mk local_extracted/maps -name "*.json") | while read -r f; do printf "%s %s\n" "$f" "$(wc -c < "$f" | tr -d " ")"; done | sort' > /tmp/mac_data_mac.txt
+$M 'cd ~/rrbtd6-regress && (find local_extracted/game -maxdepth 1 -name "*.json"; find local_extracted/game/mk local_extracted/maps local_extracted/map_editor -name "*.json") | while read -r f; do printf "%s %s\n" "$f" "$(wc -c < "$f" | tr -d " ")"; done | sort' > /tmp/mac_data_mac.txt
 comm -23 /tmp/mac_data_pc.txt /tmp/mac_data_mac.txt | sed 's/ [0-9]*$//' > /tmp/mac_data_send.txt
 [ -s /tmp/mac_data_send.txt ] && { echo "sending $(wc -l < /tmp/mac_data_send.txt) data files"; tar -cf - -T /tmp/mac_data_send.txt | $M 'cd ~/rrbtd6-regress && tar -xf -'; }
 BASE=""

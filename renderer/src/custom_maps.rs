@@ -101,6 +101,9 @@ pub struct AreaData {
     pub layer: i32,
     #[serde(default)]
     pub order_in_layer: i32,
+    /// MapEditorSplineData.sharpCorners (+0x24): Linear tangents, Stretched corners (drawing only).
+    #[serde(default)]
+    pub sharp_corners: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -595,8 +598,6 @@ struct SimArea {
     circles: Vec<[f32; 3]>,
     /// Area.oo, the CreateMap sort's tie-break (prop areas keep 0).
     oo: i32,
-    /// A prop area's outline before Area.RotateAroundPivot (None: a document area).
-    unrotated: Option<Vec<V2>>,
 }
 
 /// MapLoader.GatherMapBaseArea @0x18180ee00: the base map texture's baseAreaType (None: land).
@@ -642,7 +643,6 @@ pub fn areas_json(map: &CustomMap, editor: &MapEditorData) -> Vec<Value> {
             circles,
             // Model list [base, area 1 .. area n]: area k (list index k) gets Count - k.
             oo: (n + 1) - list_index,
-            unrotated: None,
         });
         next_id += 1;
     }
@@ -691,11 +691,8 @@ pub fn areas_json(map: &CustomMap, editor: &MapEditorData) -> Vec<Value> {
                 c[0] = r[0];
                 c[1] = r[1];
             }
-            // The outline as Map.CreatePropArea inserts it, before Area.RotateAroundPivot.
-            let unrotated = Some(poly.pts.clone());
             let area = SimArea {
                 id: next_id,
-                unrotated,
                 kind: ea.kind,
                 poly: {
                     // Area.RotateAroundPivot @0x181289350 rotates the polygon only (not the holes).
@@ -727,8 +724,6 @@ pub fn areas_json(map: &CustomMap, editor: &MapEditorData) -> Vec<Value> {
         "blockers": if a.is_blocker { a.circles.iter().map(|c| [c[0], -c[1], c[2]]).collect::<Vec<_>>() } else { Vec::new() },
         "isDisabled": a.is_disabled,
         "isBlocker": a.is_blocker,
-        // (Not a data::Area field: `prop_areas_unrotated` reads it for the recording harness.)
-        "unrotated": a.unrotated.as_ref().map(|u| u.iter().map(ours).collect::<Vec<_>>()),
     })).collect()
 }
 
@@ -862,13 +857,14 @@ pub fn challenge_references(doc: &Value) -> (Vec<String>, Vec<String>) {
     (maps, mods)
 }
 
-/// For a challenge on BaseEditorMap (Open Data `body`): its CDN document's references, and its
-/// custom map downloaded into `maps_folder`. Sets `body["_custom_map"]` (the map code) and
-/// `body["_mods"]` (referenced mod codes). Two requests at most, one after the other, a second
-/// apart. Challenge -> map link: the challenge document names its map only by reference
-/// (checked on ZFVOHRP: map "BaseEditorMap", references [{type 2, ZFVOHRM}, {type 3, ...}]).
+/// A challenge's (Open Data `body`) CDN document's references (Open Data has no mods field):
+/// sets `body["_mods"]` (referenced mod codes, document order) and `body["_refs"]`; on
+/// BaseEditorMap also its custom map, downloaded into `maps_folder`, as `body["_custom_map"]`.
+/// Two requests at most, one after the other, a second apart. Challenge -> map link: the
+/// challenge document names its map only by reference (checked on ZFVOHRP: map
+/// "BaseEditorMap", references [{type 2, ZFVOHRM}, {type 3, ...}]).
 pub fn resolve_challenge(body: &mut Value, maps_folder: &std::path::Path, code: &str) -> Result<(), String> {
-    if body["map"].as_str() != Some(EDITOR_MAP) || body["_custom_map"].is_string() {
+    if body["_refs"].as_bool() == Some(true) {
         return Ok(());
     }
     let fetch = |url: &str| rrbtd6_coop::codes::https_fetch(url, 16 << 20, None, std::time::Duration::from_secs(20));
@@ -878,6 +874,11 @@ pub fn resolve_challenge(body: &mut Value, maps_folder: &std::path::Path, code: 
     }
     let doc = decode_any(&f.body)?;
     let (maps, mods) = challenge_references(&doc);
+    body["_mods"] = json!(mods);
+    body["_refs"] = json!(true);
+    if body["map"].as_str() != Some(EDITOR_MAP) {
+        return Ok(());
+    }
     let Some(map) = maps.first() else { return Err("the challenge names no custom map".into()) };
     let p = maps_folder.join(format!("{}.json", map.to_ascii_uppercase()));
     if std::fs::read(&p).ok().and_then(|b| parse_document(&b).ok()).is_none() {
@@ -891,7 +892,6 @@ pub fn resolve_challenge(body: &mut Value, maps_folder: &std::path::Path, code: 
         std::fs::write(&p, &f.body).map_err(|e| e.to_string())?;
     }
     body["_custom_map"] = json!(map.to_ascii_uppercase());
-    body["_mods"] = json!(mods);
     Ok(())
 }
 
@@ -924,22 +924,6 @@ pub fn load_map(root: &std::path::Path, code: &str) -> Result<crate::data::MapDa
     let map: CustomMap = serde_json::from_value(doc["customMapModel"].clone()).map_err(|e| format!("map {code}: {e}"))?;
     let editor = editor_data(root)?;
     serde_json::from_value(map_json(&map, &editor)).map_err(|e| format!("map {code}: {e}"))
-}
-
-/// The prop areas of map `code` in creation order (area id ascending): id and outline in our
-/// frame before Area.RotateAroundPivot, as Map.CreatePropArea inserts it.
-pub fn prop_areas_unrotated(root: &std::path::Path, code: &str) -> Result<Vec<(i64, Vec<[f32; 2]>)>, String> {
-    let p = folder(root).join(format!("{code}.json"));
-    let body = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let doc = parse_document(&body)?;
-    let map: CustomMap = serde_json::from_value(doc["customMapModel"].clone()).map_err(|e| format!("map {code}: {e}"))?;
-    let editor = editor_data(root)?;
-    let mut out: Vec<(i64, Vec<[f32; 2]>)> = areas_json(&map, &editor)
-        .iter()
-        .filter_map(|a| Some((a["id"].as_i64()?, serde_json::from_value(a["unrotated"].clone()).ok()?)))
-        .collect();
-    out.sort_by_key(|a| a.0);
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -1009,7 +993,7 @@ mod tests {
     #[test]
     fn area_order() {
         let ring = |x: f32| vec![node(x, 0., [0., 1.], [0., -1.]), node(x + 10., 0., [0., -1.], [0., 1.]), node(x + 10., -10., [0., 1.], [0., -1.])];
-        let area = |t: i32, only: bool, x: f32, layer: i32| AreaData { area: AreaKind { area_type: t, is_tower_placement_blocking_only: only }, nodes: ring(x), texture_id: 0, layer, order_in_layer: 0 };
+        let area = |t: i32, only: bool, x: f32, layer: i32| AreaData { area: AreaKind { area_type: t, is_tower_placement_blocking_only: only }, nodes: ring(x), texture_id: 0, layer, order_in_layer: 0, sharp_corners: false };
         let map = CustomMap { base_texture: 50000, paths: vec![], areas: vec![area(1, false, 0., 1), area(3, false, 20., 2), area(2, false, 40., 3)],
             props: vec![PropData { id: 7, positional_data: Positional { position: [100., 0., 0.], rotation: [0.; 3], scale: 1.0, height_offset: 0.5 },
                 disable_placement_on_load: false, is_animator_enabled: false, is_sight_and_placement_blocking_disabled: false }],

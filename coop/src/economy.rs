@@ -28,6 +28,10 @@ impl Wallets{
         let share=amount/self.players.len() as f64;
         for i in 0..self.players.len(){self.credit(self.players[i],share);}
     }
+    /// A loan that pays nothing out (Simulation.AddLoan from MonkeyBanker.Process: the cash went into a bank).
+    pub fn add_debt(&mut self,slot:u8,amount:f64,repayment:f64){
+        let i=slot as usize;self.debts[i]+=amount;self.repayment[i]=repayment;
+    }
     pub fn borrow(&mut self,slot:u8,amount:f64,repayment:f64){
         let i=slot as usize;self.balances[i]+=amount;self.debts[i]+=amount;self.repayment[i]=repayment;
     }

@@ -4,9 +4,10 @@
 #   1. --check-install (no network): the client parameters are still readable from game/.
 #   2. --session-status (no network): a usable session, else skip NK and leave a notice.
 #   3. index mods: rebuild the first 5,000 of each sort (most upvoted, most played, newest), 100 per
-#      search, one search every 8 s; then the same for the challenges index (own state file).
+#      search, one search every 8 s; then the same for the challenges and maps indexes (own state
+#      files).
 #   4. optional (DETAILS=1 in config.env): --details for new / changed mods (NK's public CDN).
-#   5. --publish (community.json, mods/ and challenges/ chunk files, status.json), then force-push them as
+#   5. --publish (community.json, mods/, challenges/ and maps/ chunk files, status.json), then force-push them as
 #      ONE orphan commit to the catalogue's `community` branch, only when something but the run
 #      timestamps changed.
 # A problem never stops later steps that don't need it; it is written to NOTICE.txt and status.json.
@@ -33,6 +34,7 @@ ls -1t "$D"/logs/run-*.log 2>/dev/null | tail -n +61 | xargs -r rm -f --
 PY="$D/venv/bin/python"
 IX=("$PY" -I "$D/tools/assets/index_community_mods.py" --game "$D/game" --state "$D/data/state.json")
 IXC=("$PY" -I "$D/tools/assets/index_community_mods.py" --game "$D/game" --index challenges --state "$D/data/challenges_state.json")
+IXM=("$PY" -I "$D/tools/assets/index_community_mods.py" --game "$D/game" --index maps --state "$D/data/maps_state.json")
 BRANCH=community
 CAT="$D/catalogue"
 NOTICES=()
@@ -64,6 +66,8 @@ if [ "$INSTALL_OK" = 1 ] && [ "$SESSION" != none ]; then
     "${IX[@]}" --gap 8 </dev/null || notice "The listing pass stopped early (see the run log); the next run resumes."
     say "Indexing challenges (search pages, 8 s apart)."
     "${IXC[@]}" --gap 8 </dev/null || notice "The challenges pass stopped early (see the run log); the next run resumes."
+    say "Indexing maps (search pages, 8 s apart)."
+    "${IXM[@]}" --gap 8 </dev/null || notice "The maps pass stopped early (see the run log); the next run resumes."
 else
     say "Listing pass skipped."
 fi
@@ -73,7 +77,7 @@ if [ "$DETAILS" = 1 ] && [ -s "$D/data/state.json" ]; then
     "${IX[@]}" --details </dev/null || notice "The details pass stopped early (see the run log); the next run resumes."
 fi
 
-rm -rf "$D/out/community.json" "$D/out/mods" "$D/out/challenges"
+rm -rf "$D/out/community.json" "$D/out/mods" "$D/out/challenges" "$D/out/maps"
 if [ -s "$D/data/state.json" ] && "${IX[@]}" --publish "$D/out"; then
     :
 else
@@ -81,6 +85,9 @@ else
 fi
 if [ -s "$D/data/challenges_state.json" ]; then
     "${IXC[@]}" --publish "$D/out" || notice "The challenges listing could not be written (see the run log)."
+fi
+if [ -s "$D/data/maps_state.json" ]; then
+    "${IXM[@]}" --publish "$D/out" || notice "The maps listing could not be written (see the run log)."
 fi
 
 # status.json: what the catalogue's community branch says about the indexer (no account data).
@@ -101,7 +108,7 @@ else
     rm -f "$D/NOTICE.txt"
 fi
 
-# Publish: everything in out/ (community.json, mods/, challenges/, status.json) as one orphan commit,
+# Publish: everything in out/ (community.json, mods/, challenges/, maps/, status.json) as one orphan commit,
 # only when it differs from the branch ignoring the run timestamps ("updated").
 if [ -s "$D/out/community.json" ] && [ -d "$CAT/.git" ]; then
     export GIT_SSH_COMMAND="ssh -i $D/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes"
@@ -137,7 +144,7 @@ def n(p):
         return json.load(open(p,encoding="utf8"))["sorts"]["upvotes"]["count"]
     except Exception:
         return None
-print(n(sys.argv[1]), "mods,", n(sys.argv[2]), "challenges (first sort)")' "$D/out/mods/meta.json" "$D/out/challenges/meta.json")
+print(n(sys.argv[1]), "mods,", n(sys.argv[2]), "challenges,", n(sys.argv[3]), "maps (first sort)")' "$D/out/mods/meta.json" "$D/out/challenges/meta.json" "$D/out/maps/meta.json")
         COMMIT=$(git -C "$CAT" commit-tree "$TREE" -m "Community: $SUMMARY (indexer $(date -u +%FT%TZ))")
         if git -C "$CAT" push -q -f origin "$COMMIT:refs/heads/$BRANCH"; then
             say "Pushed $BRANCH: $SUMMARY."

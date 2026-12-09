@@ -126,5 +126,40 @@ class Challenges(unittest.TestCase):
             self.assertNotIn('seen', text)
 
 
+
+class Maps(unittest.TestCase):
+    """--index maps: the same search, records of id / name / created / plays / upvotes."""
+    def setUp(self):
+        self.old = ix.INDEX
+        ix.INDEX = 'maps'
+
+    def tearDown(self):
+        ix.INDEX = self.old
+
+    def test_map_record_and_chunks(self):
+        m = challenge('ZMYWROV', plays=40, upvotes=12, contentType='map')
+        del m['challengeName']
+        m['mapName'] = 'Pond \x00Park'
+        r = ix.record_of({'ID': 'ZMYWROV', 'Document': m})
+        self.assertEqual(r, {'id': 'ZMYWROV', 'name': 'Pond Park', 'created': '2026-12-01T10:00:00Z', 'plays': 40, 'upvotes': 12})
+        self.assertNotIn('secret', json.dumps(r))
+        # The name key isn't probed yet: contentName / name are tried too, else "Map <code>".
+        m2 = challenge('ZFUYDAD'); del m2['challengeName']
+        self.assertEqual(ix.record_of(m2)['name'], 'Map ZFUYDAD')
+        m2['contentName'] = 'Forest'
+        self.assertEqual(ix.record_of(m2)['name'], 'Forest')
+        self.assertIsNone(ix.record_of(challenge('ZGONEXX', isDeleted=True)))
+        state = ix.load_state('/nonexistent')
+        ix.merge_records(state, [r], 't')
+        state['lists'] = {'plays': ['ZMYWROV']}
+        with tempfile.TemporaryDirectory() as d:
+            ix.chunk_files(state, d)
+            text = (Path(d) / 'maps' / 'plays' / '0.json').read_text('utf8')
+            self.assertEqual(json.loads(text)['index'], 'maps')
+            self.assertEqual(set(json.loads(text)['items'][0]), {'id', 'name', 'created', 'plays', 'upvotes'})
+            self.assertNotIn('secret', text)
+        self.assertIn('"index": "maps"', ix.search_data(ix.SORTS[0][2], 1, 0, 0).replace('":"', '": "'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -59,6 +59,8 @@ earn its place: it tests something no existing recording tests.
 ## Every recording
 - Seed pinned (copy from the old recording), shortest `frames` that still exercises the behaviour,
   fixed placement. A recording with no distinct purpose is not recorded.
+- Scenario towers go in through InputManager.CreateTowerAt with the placement check off: no hero
+  limit (151 rt_* place two heroes and the game keeps both; the clone follows, P-HERO2UNCHK).
 - Names follow the set: `<tower>_<tier>` / `<hero>_l<level>_r<round>` / `_mk` / `_sr` as now.
 
 ## Retiring old recordings
@@ -188,3 +190,16 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
   1 s past PropManager.CreateProps (props' areas sell towers CanPlace refuses: zfuydad_dart_bomb_020,
   zfgtgvp_sub_dart_020 lost a tower at frame 0). A placed tower missing at the first recorded frame
   ends the run "# end error: placed towers gone before recording: <k,...>".
+  After MapEditorSceneController.Bake (@0x180e8bc70; TakeSnapshot @0x180e8f830) the baked
+  terrain/areas/paths/stamps texture (snapShot) is saved as UserData/SimRecorder/CustomMap_<CODE>_bake.png
+  (ReadPixels at the bake, EncodeToPNG when the scenario ends; upright: PNG top row = texture top;
+  2048x1267 ARGB32 in 58.2); while a scenario sets up or records, MenuManager.OpenPauseMenu is
+  blocked (logged with its caller) and a paused game is unpaused before the round start (the bake
+  frame once left all 6 custom maps paused at frame 0). The log line "bake N: <type> WxH
+  format F ... uvStartsAtTop B" gives its size. record.sh's copy_out copies it.
+- Bosses (x_boss_*): while a scenario is loaded SimRecorder skips the boss profile/UI side
+  (InGame.BossDefeated and the boss tier/score checks, Btd6Player boss record methods;
+  HasDefeatedBossTier returns false) and InGame.EndTrackAnalytics, run by the batch's QuitToMainMenu
+  (its RetrieveTopScoreAndPostAnalytics reads the missing boss event record). None of it reaches the
+  sim. A throw from the batch's QuitToMainMenu is logged as "batch: QuitToMainMenu threw ...", never
+  as a second scenario result.

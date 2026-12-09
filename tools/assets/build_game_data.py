@@ -555,6 +555,10 @@ def main():
                             "lifespan": sf.get("lifespan", 0.0), "layers": sf.get("layers", 1), "overlay": sf.get("overlayType") or "",
                             "moabs": sf.get("canFreezeMoabs", False), "boss_immunity": bool(sf.get("bossImmunity", False)),
                             "after_damage": bool(sf.get("applyAfterDamage", False)),
+                            # Freeze.Collide (VERIFIED-DECOMP 58.2 @0x180fe4020) passes cascadeMutators
+                            # to Bloon.AddMutatorForNumLayers -> Mutable.AddMutator as its refresh
+                            # switch (P-FREEZEDUP; tools/rec/patch_freeze_refresh.py for built data).
+                            "freeze_cascade": bool(sf.get("cascadeMutators", False)),
                             # Its damageModel's immuneBloonProperties: bloons it can't hold.
                             "immune": ((deref(sf.get("damageModel")) or {}).get("f") or {}).get("immuneBloonProperties", 0)})
         # PsiEffectModel (Psi): no effects here. PsiEffect.Collide (@0x180cd3850) removes every
@@ -1186,6 +1190,13 @@ def main():
                 effects.append({"kind": "slow", "id": "Skywarden:Chilled", "mult": cf.get("moabStageOneSlowMod", 1.0),
                                 "lifespan": cf.get("slowDuration", 0.0), "layers": 2, "glue": 0, "refresh": False,
                                 "unique": True, "only_if_damaged": True, "first_hit_only": True, "tags": ["Moabs"]})
+        # KnockBloonOutOfBoundsModel (Portable Lake Pro 0-3-0): KnockOutOfBoundsMutator for 999
+        # layers (mult: bloonTravelSpeed per frame, damage: bloonSpinSpeed, visual).
+        if pb.get("KnockBloonOutOfBoundsModel"):
+            kf = pb["KnockBloonOutOfBoundsModel"][0]["f"]
+            effects.append({"kind": "out_of_bounds", "id": "KnockOutOfBounds", "mult": kf.get("bloonTravelSpeed", 0.0),
+                            "damage": kf.get("bloonSpinSpeed", 0.0), "lifespan": 0.0, "layers": 999, "glue": 0,
+                            "refresh": False, "unique": True, "only_if_damaged": False, "tags": []})
         if pb.get("RemoveBloonModifiersModel"):
             rf = pb["RemoveBloonModifiersModel"][0]["f"]
             out["decamo"] = bool(rf.get("cleanseCamo"))
@@ -2267,6 +2278,9 @@ def main():
                                 "alternate": alternate, "alternates": alternates if len(alternates) > 1 else [], "spread": spread, "per_round": per_round, "mana": next((int(x["f"].get("graveyardManaChange", 0)) for x in items(w["f"].get("behaviors")) if x and x["type"] == "MagusPerfectusGraveyardModel"), 0), "burst": burst,
                                 # PsiLimitProjectileModel: FilterEmission only once canFireAt <= roundTime.
                                 "psi_limit": any(x and x["type"] == "PsiLimitProjectileModel" for x in items(w["f"].get("behaviors"))),
+                                # BananaPeelLimitProjectileModel.bananasRequired (FilterEmission @0x180f8fca0: the
+                                # tower's collected-banana count >= it; ProjectilesCreated @0x180f8fe50 takes it off).
+                                "peel_limit": next((int(x["f"].get("bananasRequired", 0)) for x in items(w["f"].get("behaviors")) if x and x["type"] == "BananaPeelLimitProjectileModel"), None),
                                 # RandomRateModel: after each throw lastEmission += (int)(offsetRateFrames x
                                 # syncedRandom.NextDouble()) (RandomRate.ProjectilesCreated, VERIFIED-DECOMP
                                 # @0x180c901a0; Benjamin's Bloon Trojan).
@@ -2498,11 +2512,11 @@ def main():
             """AbilityModel: ActivateAttackModel attacks (on for `lifespan` seconds, or one volley
             when isOneShot) and TurboModel (attack rate x multiplier for `lifespan`)."""
             bf = b["f"]
-            out = {"name": bf["displayName"], "cooldown": bf.get("cooldown") or 0.0,
+            out = {"name": bf["displayName"], "cooldown": bf.get("cooldown") or 0.0, "model": bf.get("_name", ""),
                    "description": bf.get("description"), "upgrade": bf.get("addedViaUpgrade"),
                    "ready": bool(bf.get("startOffCooldown")), "activate": [], "turbo": None,
                    # activateOnPreLeak (Bomb Blitz), maxActivationsPerRound, resetCooldownOnTierUpgrade.
-                   "pre_leak": bool(bf.get("activateOnPreLeak")), "on_lives_lost": bool(bf.get("activateOnLivesLost")), "per_round": bf.get("maxActivationsPerRound", 0),
+                   "pre_leak": bool(bf.get("activateOnPreLeak")), "on_leak": bool(bf.get("activateOnLeak")), "on_lives_lost": bool(bf.get("activateOnLivesLost")), "per_round": bf.get("maxActivationsPerRound", 0),
                    "full_start": bool(bf.get("resetCooldownOnTierUpgrade")),
                    # AbilityModel.livesCost (Sacrificial Totem: 10; recording ezili_l10_r40 rt 400).
                    "lives_cost": bf.get("livesCost", 0) or 0,
@@ -2603,6 +2617,8 @@ def main():
                     out["activate"].append({"lifespan": xf.get("lifespan", 0.0), "one_shot": bool(xf.get("isOneShot")),
                                             "process_on_activate": bool(xf.get("processOnActivate")),
                                             "turn_off_existing": bool(xf.get("turnOffExisting")),
+                                            # endOnRoundEnd: ActivateAttack.OnRoundEnd (P-ACTIVATEROUNDEND).
+                                            "end_on_round_end": bool(xf.get("endOnRoundEnd")),
                                             "attacks": [parse_attack(a) for a in items(xf.get("attacks")) if a]})
                 # MarkedToPopModel (Desperado; MarkedToPop.Activate @0x180e3b6d0 / Process @0x180e3c0b0):
                 # the marking attack, then the execution attack, the tower's others paused; see
@@ -2820,6 +2836,44 @@ def main():
                 if x["type"] == "ExpireTowerAfterAbilityModel":
                     out["expire_after"] = {"rounds": xf.get("rounds", 0), "frames": xf.get("timeFrames", 0),
                                            "round_time": bool(xf.get("useRoundTime")), "fx": blazing_one(xf.get("effectModel"))}
+                # TechBotLinkModel (Tech Bot's Link): linkedTowerMax, ambushTechActive (+0x84),
+                # zoneActive / activateInRadius (TechBotLink.Process @0x181198f50); TechBotUnlinkModel
+                # (Unlink); AmbushTechModel.radius (Ambush Tech's zone).
+                if x["type"] == "TechBotLinkModel":
+                    out["tech_link"] = {"max": xf.get("linkedTowerMax", 1), "ambush": bool(xf.get("ambushTechActive")),
+                                        "zone": bool(xf.get("zoneActive")), "in_radius": bool(xf.get("activateInRadius"))}
+                # HideAbilityModel.hideAbility: HideAbility.ShowInAbilityMenu (@0x181169ae0) false.
+                if x["type"] == "HideAbilityModel":
+                    out["hidden"] = bool(xf.get("hideAbility"))
+                if x["type"] == "TechBotUnlinkModel":
+                    out["tech_unlink"] = True
+                # Tech Bot Prime's Link mutators (TechLinkCooldownScale / AbilityProjectileDamage /
+                # ActivateTowerDamage), TechLinkTriggerUnlinkedAbility, "Go Go Go Send It"
+                # (TechLinkActivateRadius) and ActivateTechBot (tech_bot_prime_re.md).
+                if x["type"] == "TechLinkCooldownScaleModel":
+                    out["tech_cd_scale"] = xf.get("abilityCooldownSpeedScale", 1.0)
+                if x["type"] == "TechLinkAbilityProjectileDamageModel":
+                    out["tech_ability_damage"] = xf.get("abilityDamageModifier", 1.0)
+                if x["type"] == "TechLinkActivateTowerDamageModel":
+                    out["tech_tower_damage"] = xf.get("abilityDamageModifier", 1.0)
+                if x["type"] == "TechLinkTriggerUnlinkedAbilityModel":
+                    out["tech_trigger_unlinked"] = True
+                if x["type"] == "TechLinkActivateRadiusModel":
+                    out["go_go"] = {"timer": xf.get("cooldownReductionTimer", 0.0), "chance": xf.get("cooldownReductionChance", 0.0),
+                                    "amount": xf.get("cooldownReductionAmount", 0.0), "skip": xf.get("towersSkipCooldownPercent", 0.0)}
+                if x["type"] == "ActivateTechBotModel":
+                    out["activate_tech"] = True
+                # Portable Lake Pro 3-0-0's Hovercraft: DoorGunnerModel (pick a tower up) and
+                # DeployModel (put it down at a point).
+                # (Helper texts: messageLocKey / helperMessage, visual.)
+                if x["type"] == "DoorGunnerModel":
+                    out["door_gunner"] = True
+                    out["pick_helper"] = xf.get("messageLocKey") or ""
+                if x["type"] == "DeployModel":
+                    out["deploy"] = True
+                    out["pick_helper"] = xf.get("helperMessage") or ""
+                if x["type"] == "AmbushTechModel":
+                    out["ambush_radius"] = xf.get("radius", 0.0)
                 # MutateRemoveAllAttacksOnAbilityActivateModel: the tower's own attacks stop meanwhile.
                 if x["type"] == "MutateRemoveAllAttacksOnAbilityActivateModel":
                     out["mute"] = xf.get("lifespan", 0.0)
@@ -2909,7 +2963,13 @@ def main():
                         "ActivateDamageBypassSupportZoneModel": "immune",
                         "ActivateRicochetSupportZoneModel": "ricochet",
                         "ActivateTowerDamageSupportZoneModel": "damage",
-                        "ActivateDamageModifierSupportZoneModel": "tag_damage"}.get(x["type"])
+                        "ActivateDamageModifierSupportZoneModel": "tag_damage",
+                        # SpreadMutator.Mutate (VERIFIED-DECOMP @0x1811540d0): emission spreads x
+                        # spreadModifier (`Buff::spread`).
+                        "ActivateSpreadSupportZoneModel": "spread",
+                        # AttackCollisionMutator.Mutate (VERIFIED-DECOMP @0x181149b10): attacks through
+                        # walls, projectiles past blockers and map line of sight (`Buff::walls`).
+                        "ActivateAttackCollisionSupportZoneModel": "walls"}.get(x["type"])
                 if kind:
                     mult, add = 0.0, 0.0
                     if x["type"] == "ActivateRateSupportZoneModel":
@@ -2935,6 +2995,8 @@ def main():
                         add = float(0xFFFF & ~bypass)
                     if kind == "damage":
                         add = xf.get("damageIncrease", 0.0)
+                    if kind == "spread":
+                        mult = xf.get("spreadModifier", 1.0)
                     # ActivateDamageModifierSupportZoneModel: its DamageModifierForTagModel on every
                     # tower it buffs (Grand Sabotage: +2 vs Moabs; recording ninja_050 rt 142, a
                     # shuriken takes 3 off a MOAB).
@@ -2952,7 +3014,10 @@ def main():
                         if flt and flt["type"] == "FilterTowerByPlaceableAreaModel" and not flt["f"].get("exclusive"):
                             area_types += [v for v in (deref(flt["f"].get("areaTypes")) or []) if isinstance(v, int)]
                     rng = xf.get("range") or 0.0
-                    glob = bool(xf.get("isGlobal")) or rng >= 999999
+                    # (ActivateTowerDamage / AttackCollision / Spread SupportZone.GetRange, VERIFIED-DECOMP
+                    # @0x181144fd0 / @0x181139b00 / @0x181141ac0: useTowerRange gives the tower's range
+                    # and the model's range is unused: Mizaru's 9999999 zones reach only the 45 round it.)
+                    glob = bool(xf.get("isGlobal")) or (rng >= 999999 and not xf.get("useTowerRange"))
                     use_tower = xf.get("useTowerRange") or rng <= 0
                     # CallToArms.Activate (VERIFIED-DISASM @0x180e19737): towers within the
                     # village's range when useRadius, else within float.MaxValue (all of them);
@@ -2980,6 +3045,13 @@ def main():
                                             "lifespan": xf.get("lifespan", 0.0),
                                             "icon": xf.get("buffIconName") if xf.get("showBuffIcon") else None,
                                             "buff_name": xf.get("buffLocsName") or "", "buff_max": xf.get("maxStackSize") or 0})
+                    # DamageMutator.Mutate (VERIFIED-DECOMP @0x181150f30): with replaceImmuneBloonProperties
+                    # every DamageModel's immuneBloonProperties becomes the zone's (Mizaru: 0, so the
+                    # clone's immune mask AND 0, which equals the replacement only for 0).
+                    if kind == "damage" and xf.get("replaceImmuneBloonProperties"):
+                        if xf.get("immuneBloonProperties", 0):
+                            raise SystemExit("replaceImmuneBloonProperties with a non-zero mask: not modelled")
+                        out["supports"].append(dict(out["supports"][-1], kind="immune", mult=0.0, add=0.0, id=(xf.get("mutatorId") or x["type"]) + ":immune"))
             return out
 
         for b in items(f["behaviors"]):
@@ -3156,7 +3228,7 @@ def main():
                   extra = [("damage_mult", sf.get("damageScale", 1.0), sf.get("damageIncrease", 0))]
               if not kind:
                   continue
-              sets, bases, min_tiers, area_types = [], [], [0, 0, 0], []
+              sets, bases, min_tiers, skins, area_types = [], [], [0, 0, 0], [], []
               # FilterTowerParentModel (FilterTower @0x180c216a0): not the owner's parent tower.
               not_parent = any(x and x["type"] == "FilterTowerParentModel" for x in items(sf.get("filters")))
               for x in items(sf.get("filters")):
@@ -3166,6 +3238,10 @@ def main():
                       sets.append(x["f"]["towerSet"])
                   if x and x["type"] == "FilterInBaseTowerIdModel":
                       bases += [s for s in (deref(x["f"].get("baseIds")) or []) if isinstance(s, str)]
+                  # FilterInHeroSkinIdModel (FilterTowerModel @0x180e16f40): TowerModel.skinName in skinIds
+                  # (Sword of Power / She-Ra: the She-Ra and He-Man hero skins).
+                  if x and x["type"] == "FilterInHeroSkinIdModel":
+                      skins += [s for s in (deref(x["f"].get("skinIds")) or []) if isinstance(s, str)]
                   # FilterTowerByPlaceableAreaModel (non-exclusive): Admiral Brickell's +1 pierce only
                   # for water towers (recordings hr_admiralbrickell_l10/15/20_team: none on the Super
                   # Monkey in her range).
@@ -3185,7 +3261,7 @@ def main():
                                "only_paragon": bool(sf.get("onlyAffectParagon")),
                                "min_tiers": min_tiers,
                                "stacks": max(sf.get("maxStacks") or 0, sf.get("stackLimit") or 0, sf.get("maxStackCount") or 0, 1),
-                               "sets": sets, "not_parent": not_parent, "bases": bases, "area_types": area_types, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
+                               "sets": sets, "not_parent": not_parent, "bases": bases, "skins": skins, "area_types": area_types, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
                                # BuffIndicatorUi: the icon shown over towers this buffs.
                                "icon": sf.get("buffIconName") if sf.get("showBuffIcon") else None,
                                # SupportModel's BuffIndicatorModel (.ctor @0x181249bb0): buffName,
@@ -3666,6 +3742,12 @@ def main():
                                        "camo": bool(b["f"].get("onlyAttractsCamo")), "wait": int(b["f"].get("minEmitWaitTimeFrames", 0)),
                                        "filter": b["f"].get("towerFilter") or ""}
                                       for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CollectCashZoneModel"), None),
+                # Its further CollectCashZones, in behaviour order (Banana Farmer Pro 0-1-0+: the camo one).
+                "collect_zone_more": [{"attract": b["f"].get("attractRange", 0.0), "collect": b["f"].get("collectRange", 0.0),
+                                       "lerp": b["f"].get("lerpMultiplier", 0.0), "use_range": bool(b["f"].get("useTowerRange")),
+                                       "camo": bool(b["f"].get("onlyAttractsCamo")), "wait": int(b["f"].get("minEmitWaitTimeFrames", 0)),
+                                       "filter": b["f"].get("towerFilter") or ""}
+                                      for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CollectCashZoneModel"][1:],
                 # BloonscrapperModel (58.0's Bloonscrapper): capacity, suction, shredding, scrap and its
                 # deposit, the eject WindModel and the shred hit projectile (Bloonscrapper.Process
                 # @0x181025e50, AddToScrapper @0x181024cc0, HasRoom @0x181025650, AddScrap @0x181024b60).
@@ -3699,9 +3781,13 @@ def main():
                                                          "acceleration", "deceleration", "maxTiltAngle", "stayInTowerRange",
                                                          "chargeSpeedMultiplier", "chargeSuctionRateMultiplier", "chargeRadius",
                                                          "speedBoostPerRedPopped", "speedBoostPerRainbowPopped", "speedBoostPerBfbPopped",
-                                                         "speedBoostMax", "terrainSpeedModifier", "chargeCooldownFrames",
-                                                         "chargeRefreshAfterLeakFrames", "maxChargeDurationFrames", "speedBoostDurationFrames")}
-                               for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "HoverMovementModel"), None),
+                                                         "speedBoostMax", "terrainSpeedModifier", "chargeCooldown",
+                                                         "chargeRefreshAfterLeak", "maxChargeDuration", "speedBoostDuration")}
+                               | {"before": sum(1 for x in items(tobj["f"]["behaviors"])[:k] if x and x["type"] in ("AttackModel", "AttackAirUnitModel"))}
+                               # (It sits in the tower's AirUnitModel; `before`: the tower's attacks
+                               # listed ahead of that AirUnit, which act before it moves each tick.)
+                               for k, a in enumerate(items(tobj["f"]["behaviors"])) if a and a["type"] == "AirUnitModel"
+                               for b in items(a["f"].get("behaviors")) if b and b["type"] == "HoverMovementModel"), None),
                 # ActivateAbilityAfterIntervalModel (Carpet of Spikes): the tower's ability goes
                 # off by itself every `interval` seconds.
                 "auto_ability": next((b["f"].get("interval", 0.0) for b in items(tobj["f"]["behaviors"])
@@ -3763,6 +3849,34 @@ def main():
                                       for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "TradeEmpireBuffModel"), None),
                 # BuffIconPerTowerInRangeModel (Druid Jungle's Bounty): one icon counting the towers
                 # (baseId in towerIdFilter) in its Zoned<Tower>, range rangeOverride if > 0.
+                # BananaFarmerCamoBananasModel (Banana Farmer Pro 0-1-0+): the first camoBananaFarmCount
+                # Banana Farms in its range get camoBananaWeaponModel on their first AttackModel
+                # (CamoBananaMutator.Mutate @0x18155acf0; TowerFilter @0x18100fe00).
+                # MonkeyBankerModel (Banana Farmer Pro 0-0-2+; MonkeyBanker @0x18106c900..): banks in range
+                # earn more (BankIncomeMutator, base + stacking, both bankIncomeMultiplierBase), full
+                # ones are collected; isBananaFinancier deposits bankInstaDeposit* on a loan.
+                "banker": next(({"mult": b["f"].get("bankIncomeMultiplierBase", 0.0), "per_stack": b["f"].get("bankIncomeMultiplierPerStack", 0.0), "max_stacks": int(b["f"].get("bankIncomeMaxStacks", 0)),
+                                 "financier": bool(b["f"].get("isBananaFinancier")), "deposit": b["f"].get("bankInstaDepositAmount", 0.0),
+                                 "deposit_stack": b["f"].get("bankInstaDepositStackAmount", 0.0), "deposit_max": b["f"].get("bankInstaDepositMaxStackAmount", 0.0)}
+                                for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "MonkeyBankerModel"), None),
+                # BananaFarmerRegrowBananasModel (Banana Farmer Pro 0-2-0+): a linked Banana Farm (player
+                # input) regrows every regrowPerBanana-th banana (every one when isBananaIntelligenceBureau,
+                # whose range also gives every Banana Farm the weak one); the skin's model.
+                "regrow": next(({"per_banana": int(b["f"].get("regrowPerBanana", 0)), "bureau": bool(b["f"].get("isBananaIntelligenceBureau")),
+                                 "skin": projectile(deref(b["f"]["regrowBananaSkinModel"]))}
+                                for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "BananaFarmerRegrowBananasModel"), None),
+                # TechBotTriggerToggleModel (Tech Bot Prime 0-3-0): the TSM's Auto / Manual buttons.
+                "tech_toggle": any(b and b["type"] == "TechBotTriggerToggleModel" for b in items(tobj["f"]["behaviors"])),
+                # TechAmbushBotSpawnerModel (0-0-1+): towerLimit AmbushBots, each with an Ambush Tech zone.
+                "ambush_spawner": next(({"limit": int(b["f"].get("towerLimit", 0)), "bot": sub_tower(deref(b["f"]["tower"]), None),
+                                         "radius": next((ab_b["f"].get("radius", 0.0) for ab in items(deref(b["f"]["tower"])["f"]["behaviors"]) if ab and ab["type"] == "AbilityModel"
+                                                         for ab_b in items(ab["f"]["behaviors"]) if ab_b and ab_b["type"] == "AmbushTechModel"), 0.0)}
+                                        for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "TechAmbushBotSpawnerModel" and deref(b["f"].get("tower"))), None),
+                "camo_bananas": next(({"count": int(b["f"].get("camoBananaFarmCount", 0)),
+                                       "weapon": parse_attack({"i": -1, "type": "AttackModel", "f": {"weapons": [deref(b["f"]["camoBananaWeaponModel"])],
+                                                                                                    "behaviors": [], "range": 0.0}})["weapons"][0]}
+                                      for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "BananaFarmerCamoBananasModel"
+                                      and deref(b["f"].get("camoBananaWeaponModel")) and b["f"].get("camoBananaFarmCount", 0) >= 1), None),
                 "tower_count_icon": next(({"icon": b["f"].get("buffLocsName") or "", "buff_name": b["f"].get("buffLocsFullName") or "",
                                            "range": b["f"].get("rangeOverride", 0.0),
                                            "filter": [x for x in (deref(b["f"].get("towerIdFilter")) or []) if isinstance(x, str)]}
@@ -3806,6 +3920,21 @@ def main():
                                    "buff_name": b["f"].get("buffLocsName") or "",
                                    "buff_max": b["f"].get("maxStackSize") or 0}
                                   for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CashbackZoneModel"), None),
+                # Its further CashbackZones (Banana Farmer Pro: AdaptiveWorkersMajor and Minor), each
+                # its own entry in the Simulation's CashbackZone list.
+                "cashback_more": [x for x in ({"mult": b["f"].get("cashbackZoneMultiplier", 0.0), "max": b["f"].get("cashbackMaxPercent", 0.95),
+                                   "stacks": b["f"].get("maxStacks", 1),
+                                   # groupName (TransformSellAmount sums per group) and baseIdsArray
+                                   # (empty: every tower).
+                                   "group": b["f"].get("groupName") or "",
+                                   "bases": [x for x in (deref(b["f"].get("baseIdsArray")) or []) if isinstance(x, str) and x],
+                                   # its BuffIndicatorModel (TowerBehaviorBuffModel.GetBuffIndicatorModel:
+                                   # none when both names are empty)
+                                   "icon": (b["f"].get("buffIconName") or None)
+                                           if (b["f"].get("buffIconName") or b["f"].get("buffLocsName")) else None,
+                                   "buff_name": b["f"].get("buffLocsName") or "",
+                                   "buff_max": b["f"].get("maxStackSize") or 0}
+                                  for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CashbackZoneModel")][1:],
                 "flagship": next((b["f"].get("attackSpeedIncrease", 1.0) for b in items(tobj["f"]["behaviors"])
                                   if b and b["type"] == "FlagshipAttackSpeedIncreaseModel"), None),
                 # AddMakeshiftAreaModel (Carrier Flagship): deck areas, in the tower's local
@@ -3815,8 +3944,31 @@ def main():
                            "exclude": [x for x in (deref(b["f"].get("filterOutSpecificTowers")) or []) if isinstance(x, str)],
                            # newAreaType: the Area it creates is placeable for towers whose areaTypes
                            # list it (Map.IsPlaceableInAreaType): Pontoon 2 (land on water), Portable Lake 1.
-                           "area": b["f"].get("newAreaType", 0)}
+                           "area": b["f"].get("newAreaType", 0),
+                           # The AreaModel's name (CreatePlaceableAreaModel: the model's _name), matched by
+                           # MakeshiftArea*Support.restrictToAreas (EndsWith); filterInTowerSizes
+                           # (Map.CanHaveTowerSize: TowerModel.GetTowerSize by radius).
+                           "name": b["f"].get("_name") or "",
+                           "sizes": [x for x in items(b["f"].get("filterInTowerSizes")) if isinstance(x, str)]}
                           for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "AddMakeshiftAreaModel"],
+                # Portable Lake Pro's MakeshiftArea*Support (towers placed on an area the tower made,
+                # MakeshiftAreaSupport.IsTowerInArea): restrictToAreas, mutatorId, the
+                # FilterTowerByPlaceableAreaModel filters (areaTypes, exclusive); range (rangeMultiplier),
+                # footprint (sizeMultiplier), acid (maxAmmo, the check's maxCount / mutationId).
+                "area_supports": [dict({"kind": {"MakeshiftAreaRangeSupportModel": "range", "MakeshiftAreaFootprintSupportModel": "footprint",
+                                                  "MakeshiftAreaAcidicMixtureSupportModel": "acid"}[b["type"]],
+                                         "restrict": b["f"].get("restrictToAreas") or "", "id": b["f"].get("mutatorId") or "",
+                                         "filters": [{"types": [x for x in items(fl["f"].get("areaTypes")) if isinstance(x, int)], "exclusive": bool(fl["f"].get("exclusive"))}
+                                                     for fl in items(b["f"].get("filters")) if fl and fl["type"] == "FilterTowerByPlaceableAreaModel"],
+                                         "mult": b["f"].get("rangeMultiplier", b["f"].get("sizeMultiplier", 0.0)),
+                                         "max_ammo": int(b["f"].get("maxAmmo", 0))},
+                                        **({"count": int(deref(b["f"]["acidicMixtureCheckModel"])["f"].get("maxCount", 0)),
+                                            "check_id": deref(b["f"]["acidicMixtureCheckModel"])["f"].get("mutationId") or ""}
+                                           if deref(b["f"].get("acidicMixtureCheckModel")) else {}))
+                                   for b in items(tobj["f"]["behaviors"]) if b and b["type"] in ("MakeshiftAreaRangeSupportModel", "MakeshiftAreaFootprintSupportModel", "MakeshiftAreaAcidicMixtureSupportModel")],
+                # CashPerTowerInMakeshiftAreaModel.cashAmount: per tower placed on its areas at round end.
+                "area_cash": next((float(b["f"].get("cashAmount", 0)) for b in items(tobj["f"]["behaviors"])
+                                   if b and b["type"] == "CashPerTowerInMakeshiftAreaModel"), None),
                 # PreEmptiveStrikeLauncherModel (Sub x-5-x): a strike at each MOAB-class bloon.
                 "preempt": next((projectile(deref(b["f"]["projectileModel"])) for b in items(tobj["f"]["behaviors"])
                                  if b and b["type"] == "PreEmptiveStrikeLauncherModel" and deref(b["f"].get("projectileModel"))), None),
@@ -3849,9 +4001,13 @@ def main():
                                      for b in items(f["behaviors"]) if b and b["type"] == "PrinceOfDarknessZombieBuffModel"), None),
                 # MonkeyCityModel (Village x-x-4+): MonkeyCity.OnRoundPassed adds one free towerId
                 # to the TowerInventory each round end from roundsTillMultiplier round ends on.
+                # AddFreeTowerAfterRoundsModel (Super Monkey Beacon 0-3-0): OnRoundPassed (VERIFIED-DECOMP
+                # @0x181009170, BridgeMessaging OnRoundEnd) adds one towerId each `rounds` round ends.
                 "free_tower": next(({"tower": b["f"].get("towerId"), "mult": b["f"].get("multiplier", 1.0),
                                      "rounds": b["f"].get("roundsTillMultiplier", 0)}
-                                    for b in items(f["behaviors"]) if b and b["type"] == "MonkeyCityModel"), None),
+                                    for b in items(f["behaviors"]) if b and b["type"] == "MonkeyCityModel"),
+                                   next(({"tower": b["f"].get("towerId"), "mult": 1.0, "rounds": b["f"].get("rounds", 0), "reset": True}
+                                         for b in items(f["behaviors"]) if b and b["type"] == "AddFreeTowerAfterRoundsModel"), None)),
                 # ComancheDefenceModel (Heli x-x-4 / x-x-5): mini Comanches (towerModel) called in.
                 "comanche": next(({"cooldown": b["f"].get("cooldownFrames", 0), "duration": b["f"].get("durationFrames", 0),
                                    "per_round": b["f"].get("maxActivationsPerRound", 0), "count": b["f"].get("reinforcementCount", 0),
@@ -3967,6 +4123,8 @@ def main():
                 "paragon_bonus": next((b["f"].get("bonus", 0.0) for b in bs if b["type"] == "ParagonSacrificeBonusModel"), 0.0),
                 "id": f.get("baseId") or f["_name"],
                 "with_parent": any(b["type"] == "TowerExpireOnParentDestroyedModel" for b in bs),
+                # A TowerExpire behaviour at all (TechBotLink.IsBanned @0x181196440 skips such towers).
+                "expires": any(b["type"] == "TowerExpireModel" for b in bs),
                 # BeastHandlerPetModel.canMove (+0x34: its TSM move button) and rotateWhenMoved (+0x35:
                 # BeastHandlerLeash.ApplyCustomInputData @0x180cfa7d0 turns it to the new point).
                 "can_move": any(b["type"] == "BeastHandlerPetModel" and b["f"].get("canMove") for b in bs),
@@ -4156,7 +4314,7 @@ def main():
             # Flying Fortress 90000 -> 97200 - 9000).
             "upgrades": sorted([{"name": r["f"]["_name"], "cost": r["f"]["cost"], "path": r["f"]["path"], "tier": r["f"]["tier"],
                                  **({"mk_cost": r["f"]["mkCost"]} if r["f"].get("mkCost") else {})}
-                                for r in objs.values() if r["type"] == "UpgradeModel" and r["f"]["_name"] in names],
+                                for r in objs.values() if r["type"] in ("UpgradeModel", "PowerProUpgradeModel") and r["f"]["_name"] in names],
                                key=lambda u: (u["path"], u["tier"])),
         }
 
@@ -4414,13 +4572,31 @@ def main():
             # and monkeyMoneyCost (the TSM recharge).
             totem = next(({"rounds": b["f"].get("rounds", 0), "mm_cost": b["f"].get("monkeyMoneyCost", 0)}
                           for b in items(t["f"]["behaviors"]) if b and b["type"] == "EnergisingTotemBehaviorModel"), None)
+            bs = [b for b in items(t["f"]["behaviors"]) if b]
+            # A Pro Power's upgraded models ("<name>-xyz"): their behaviours count too.
+            tier_models = [r for r in objs.values() if r["type"] == "TowerModel" and r["f"].get("baseId") == t["f"].get("baseId")
+                           and r["f"]["_name"].startswith(name + "-")]
+            all_bs = [b for m in [t] + tier_models for b in items(m["f"]["behaviors"]) if b]
+            # A Power tower's own TowerExpireModel (lifespan, rounds, expireOnRoundComplete) and its
+            # CreateEffectOnExpireModel; GainShieldOnAttackModel (shieldAmount, maxShield,
+            # bonusInitialShield); ActivateAbilityAfterIntervalModel (its ability's displayName,
+            # intervalFrames).
+            expire = next(({"lifespan": b["f"].get("lifespan", 0.0), "rounds": b["f"].get("rounds", 0),
+                            "round_end": bool(b["f"].get("expireOnRoundComplete")),
+                            "fx": next((blazing_one(x["f"].get("effectModel")) for x in bs if x["type"].endswith("CreateEffectOnExpireModel")), None)}
+                           for b in bs if b["type"] == "TowerExpireModel"), None)
+            shield = next(([b["f"].get("shieldAmount", 0.0), b["f"].get("maxShield", 0.0), b["f"].get("bonusInitialShield", 0.0)]
+                           for b in bs if b["type"] == "GainShieldOnAttackModel"), None)
+            interval = next(({"ability": (deref(b["f"].get("abilityModel")) or {"f": {}})["f"].get("displayName", ""),
+                              "frames": int(b["f"].get("interval", 0.0) * 60)} for b in bs if b["type"] == "ActivateAbilityAfterIntervalModel"), None)
             try:
                 res[pid] = {"name": name, "tower": tower(name), "tiers": tower_tiers(t["f"]["baseId"]), "totem": totem,
-                            "unmodelled": sorted(({b["type"] for b in items(t["f"]["behaviors"]) if b} - modelled)
+                            "expire": expire, "shield_on_attack": shield, "interval_ability": interval,
+                            "unmodelled": sorted(({b["type"] for b in all_bs} - modelled)
                                                  # An ability's own behaviours, as "AbilityModel:<type>" (the
                                                  # clone checks them against what its abilities do).
-                                                 | {"AbilityModel:" + x["type"] for b in items(t["f"]["behaviors"])
-                                                    if b and b["type"] == "AbilityModel"
+                                                 | {"AbilityModel:" + x["type"] for b in all_bs
+                                                    if b["type"] == "AbilityModel"
                                                     for x in items(b["f"].get("behaviors")) if x})}
             except Exception as e:  # a model the converters can't read yet: listed, not exported
                 print("power tower", pid, name, "not exported:", type(e).__name__, e, flush=True)

@@ -46,6 +46,7 @@ mod mod_entities;
 mod mod_ui;
 mod mod_maps;
 mod custom_maps;
+mod custom_map_render;
 mod load_work;
 mod bench;
 mod frame_bench;
@@ -421,7 +422,18 @@ fn knowledge_json_wait(root: &std::path::Path, owned: &std::collections::BTreeSe
     }
 }
 
+/// The skin picked for `hero` in the heroes menu (settings.json hero_skins): its placed TowerModel's
+/// skinName, which FilterInHeroSkinId supports read (Sword of Power, She-Ra). Single player only.
+fn hero_skin_of(root: &std::path::Path, hero: Option<&str>) -> Option<String> {
+    read_settings(root)["hero_skins"][hero?].as_str().map(str::to_owned)
+}
+
 fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool) -> data::GameData {
+    game_data_with(root,json,hero,map,local_mods,local_mods)
+}
+/// `own_mods`: the player's enabled mods apply (off for a challenge that brings its own:
+/// RuntimeModService.ResolveRunMods @0x18061b6f0 plays only the challenge's, OFFICIAL_MODS.md).
+fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool,own_mods:bool) -> data::GameData {
     // Monkey Knowledge: the profile's owned items, in every mode but CHIMPS (as the game's knowledge
     // works); co-op's models come in `json` already (every player's knowledge, the loader above).
     let mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
@@ -430,7 +442,7 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let base = json;
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
-    let compiled=match modding::game_json(root,json,local_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
+    let compiled=match modding::game_json(root,json,own_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
     // Enabled Trophy Store projectile skins' explosions (the skinned towers' effect names).
     let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
     // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
@@ -452,7 +464,8 @@ fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,l
     if let Some(code) = custom_maps::code_of(map) {
         d.map_difficulty = None;
         match custom_maps::load_map(root, &code) {
-            Ok(m) => { d.map = m; return d; }
+            // Its picture (custom_map_render.rs) as models/map_<key>, made once, before the map model loads.
+            Ok(m) => { custom_map_render::ensure_model(root, map, &code); d.map = m; return d; }
             Err(e) => eprintln!("custom map {code}: {e}; using the normal map data"),
         }
     }
@@ -877,6 +890,7 @@ async fn game_main() {
     let env_map = std::env::var("RRBTD6_MAP").ok().filter(|m| maps.iter().any(|k| k == m));
     let mut map_key: String = env_map.or_else(|| read_settings(&root)["map"].as_str().filter(|m| maps.iter().any(|k| k == m)).map(String::from)).unwrap_or_else(|| "tutorial".to_string());
     let mut game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,true));
+    game.hero_skin = hero_skin_of(&root, hero.as_deref());
     modding::apply_new_sandbox(&root,&mut game,true);
     if benchmark_input("RRBTD6_BENCH_SIM_DIR").is_some()&&benchmark_input("RRBTD6_BENCH_SETTINGS").is_some(){
         eprintln!("frame-bench-inputs: isolated mode={}",game.mode_name);
@@ -981,6 +995,8 @@ async fn game_main() {
     if map_model.is_none() {
         eprintln!("map model for {map_key} failed to load");
     }
+    // A community custom map's props (custom_map_render.rs), drawn over its baked picture.
+    let mut custom_props = match custom_maps::code_of(&map_key) { Some(c) => custom_map_render::Props::load(&root, &c).await, None => None };
     // Map props' idle animation (map_motion.rs). Its clock is game time since the map loaded, as
     // the effects': Unity's Animators run on scaled time (fast forward; paused behind a menu).
     let mut map_motion = map_model.as_ref().and_then(|m| map_motion::MapMotion::load(&mod_maps::model_dir(&root,&map_key), m));
@@ -1577,7 +1593,8 @@ const VINE_END_FRAMES: i32 = 23;
     // A map to load at the top of the next frame (front end Play, N key).
     let mut pending_map: Option<String> = None;
     // A community challenge being played solo: game.json's mode name and its rules.
-    let mut solo_challenge: Option<(String, rrbtd6_coop::Challenge)> = None;
+    // (mode, rules, mod ids of a challenge that brings mods)
+    let mut solo_challenge: Option<(String, rrbtd6_coop::Challenge, Vec<String>)> = None;
 
     // Self-test: place towers at the first valid spots near the track, play, screenshot, exit.
     let autotest = std::env::var("RRBTD6_AUTOTEST").ok();
@@ -1912,7 +1929,13 @@ const VINE_END_FRAMES: i32 = 23;
                 None=>hero.clone(),
             };
             let worker_local=coop_config.is_none();
-            let worker_mods=coop_config.as_ref().map(|c|c.room.mods.clone()).unwrap_or_default();
+            // (A solo community challenge with mods: those, in its reference order, instead of the player's.)
+            let challenge_mods=match solo_challenge.as_ref().filter(|s|coop_config.is_none()&&!s.2.is_empty()){
+                Some(s)=>match modding::room_packages(&root,&s.2){Ok(p)=>p,Err(e)=>{eprintln!("Challenge mods not applied: {e}");Vec::new()}},
+                None=>Vec::new(),
+            };
+            let worker_own_mods=challenge_mods.is_empty();
+            let worker_mods=coop_config.as_ref().map(|c|c.room.mods.clone()).unwrap_or(challenge_mods);
             let worker_mode=coop_config.as_ref().map(|c|c.room.settings.custom_mode.clone().or_else(||frontend::coop_menu::mode_name(c.room.settings.difficulty,c.room.settings.mode)).unwrap_or_else(||["Easy","Medium","Hard"][c.room.settings.difficulty.min(2) as usize].to_owned()));
             // Co-op: the host's Monkey Knowledge rule (DEVIATIONS.md; a match is apart from the
             // profiles): every item for everyone, or none.
@@ -1927,7 +1950,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let mk=(!worker_knowledge.is_empty()).then(||knowledge_json_wait(&worker_root,&worker_knowledge)).flatten();
                 let base=mk.as_deref().map(|s|s.as_str()).unwrap_or(&worker_json);
                 let shared=match modding::room_json(base,&worker_mods){Ok(v)=>v,Err(error)=>{eprintln!("Room mods invalid: {error}");None}};
-                let mut loaded=game_data(&worker_root,shared.as_deref().unwrap_or(base),worker_hero.as_deref(),&worker_map,worker_local);
+                let mut loaded=game_data_with(&worker_root,shared.as_deref().unwrap_or(base),worker_hero.as_deref(),&worker_map,worker_local,worker_local&&worker_own_mods);
                 if let Some(mode)=worker_mode{loaded.mode=mode;}
                 loaded.challenge=worker_challenge;
                 let mut game=Game::new(loaded);
@@ -1940,6 +1963,7 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(h) = hud.as_mut() { front.draw_loading(h); }
             next_frame().await;
             map_model = loading_task(render3d::Model::load(&mod_maps::model_dir(&root,&map_key)),&mut front,&mut hud,&mut audio,adv.fps_cap).await;
+            custom_props = match custom_maps::code_of(&map_key) { Some(c) => custom_map_render::Props::load(&root, &c).await, None => None };
             map_motion = map_model.as_ref().and_then(|m| map_motion::MapMotion::load(&mod_maps::model_dir(&root,&map_key), m));
             map_motion_clock = 0.0;
             particles.spawn_ambient(&map_key);
@@ -2164,7 +2188,7 @@ const VINE_END_FRAMES: i32 = 23;
                     front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     let mut rules=planned.challenge;
                     community_index::resolve_hero(&mut rules,hero.as_deref().unwrap_or(""));
-                    solo_challenge=Some((planned.mode,rules));
+                    solo_challenge=Some((planned.mode,rules,planned.mods));
                     front.begin_loading();
                     pending_map = Some(planned.map);
                     (end_shown, menu) = (false, None); review = review::Review::default();
@@ -2412,6 +2436,7 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Restart);}
                             if coop_runtime.is_none(){
                             game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,coop_config.is_none()));
+                            if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_models_after_menu=true;
                             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
                             pops.clear();
@@ -2598,6 +2623,7 @@ const VINE_END_FRAMES: i32 = 23;
             let next = order[(cur + if back { order.len() - 1 } else { 1 }) % order.len()];
             save_setting(&root, "mode", serde_json::json!(next));
             game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,coop_config.is_none()));
+            if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_mod_models!(front);
             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
             eprintln!("difficulty: {next}");
@@ -2619,6 +2645,7 @@ const VINE_END_FRAMES: i32 = 23;
                 hero = Some(ids[next].clone());
                 save_setting(&root, "hero", serde_json::json!(ids[next]));
                 game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,coop_config.is_none()));
+                if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_mod_models!(front);
                 modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
                 hud = load_work::complete_asset(Hud::load(&root, &game));
@@ -2735,7 +2762,7 @@ const VINE_END_FRAMES: i32 = 23;
                 if let Some(mut action)=runtime.replica.ability(&game,front.coop_slot(),&name){
                     if let rrbtd6_coop::Action::Ability{at,target,..}=&mut action{
                         if game.ability_targets_point(&name){*at=Some(mouse_world);}
-                        else{*target=game.tower_at(mouse_world).filter(|&t|game.tap_target_valid(t)).map(|t|game.towers[t].id);keep=target.is_none();ability_invalid=keep&&game.tower_at(mouse_world).is_some();}
+                        else{*target=game.tower_at(mouse_world).filter(|&t|game.ability_target_valid(&name,t)).map(|t|game.towers[t].id);keep=target.is_none();ability_invalid=keep&&game.tower_at(mouse_world).is_some();}
                         if at.is_some()||target.is_some(){front.coop_input(action);}
                     }
                 }
@@ -2745,7 +2772,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             } else {
                 match game.tower_at(mouse_world) {
-                    Some(t) if game.tap_target_valid(t) => {
+                    Some(t) if game.ability_target_valid(&name, t) => {
                         if game.activate_ability_on(&name, t) {
                             game.stats.abilities += 1;
                         }
@@ -2777,6 +2804,14 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             match (best, game.towers.iter().position(|t| t.id == id)) {
+                (Some((dst, _)), Some(src)) if slot == usize::MAX => {
+                    if coop_runtime.is_some() {
+                        front.coop_input(rrbtd6_coop::Action::Tower{tower: id, change: rrbtd6_coop::TowerChange::RegrowLink{farm: game.towers[dst].id}});
+                    } else {
+                        game.regrow_link(src, dst);
+                    }
+                    merge_pick = None;
+                }
                 (Some((dst, _)), Some(src)) => {
                     if coop_runtime.is_some() {
                         front.coop_input(rrbtd6_coop::Action::Tower{tower: id, change: rrbtd6_coop::TowerChange::Merge{slot: slot as u8, into: game.towers[dst].id}});
@@ -3179,6 +3214,9 @@ const VINE_END_FRAMES: i32 = 23;
             macroquad::set_draw_tag("map");
             if let Some(m) = &map_model {
                 m.draw_map(if scaled{None}else{cam.viewport});
+            }
+            if let Some(p) = custom_props.as_mut() {
+                p.draw(&shaders, outline_scale);
             }
             macroquad::set_draw_tag("towers");
             // ParagonTower.SetTowerActive (Steam build @0xd53930): a Paragon not yet active (its
@@ -5355,7 +5393,7 @@ const VINE_END_FRAMES: i32 = 23;
                         // DeployInput.GetHelperMessage (@0x180a3ee30 / @0x180a59b20) return their
                         // CIData's helperMsg (Game::ability_point_helper), localized.
                         let tap = game.ability_targets_tower(name) && !game.ability_targets_point(name);
-                        let key = if tap { Some("Select a Monkey".to_string()) } else { game.ability_point_helper(name).filter(|k| !k.is_empty()) };
+                        let key = if tap { Some(game.ability_tower_helper(name).unwrap_or_else(|| "Select a Monkey".to_string())) } else { game.ability_point_helper(name).filter(|k| !k.is_empty()) };
                         let msg = key.map(|k| h.menus.loc.get(&k).cloned().unwrap_or(k)).unwrap_or_default();
                         h.helper.set(&msg, -1.0);
                     }
@@ -5374,7 +5412,12 @@ const VINE_END_FRAMES: i32 = 23;
                 if merge_was {
                     merge_saved = selected.and_then(|t| game.towers.get(t)).map(|t| t.id);
                     selected = None;
-                    let msg = h.menus.loc.get("SelectBeastHandlerToMergeInto").cloned().unwrap_or_else(|| "Select a Beast Handler to merge into".into());
+                    // (Banana Farmer Pro's link: HYPOTHESIS P-REGROWMSG, the "Select a tower to link" text.)
+                    let msg = if merge_pick.as_ref().is_some_and(|m| m.1 == usize::MAX) {
+                        h.menus.loc.get("Select a tower to link").cloned().unwrap_or_else(|| "Select a tower to link".into())
+                    } else {
+                        h.menus.loc.get("SelectBeastHandlerToMergeInto").cloned().unwrap_or_else(|| "Select a Beast Handler to merge into".into())
+                    };
                     h.helper.set(&msg, -1.0);
                 } else {
                     h.helper.set("", -1.0);
@@ -5580,6 +5623,23 @@ const VINE_END_FRAMES: i32 = 23;
                     hud::Action::SetPoint => picking = selected,
                     hud::Action::MovePet(slot) => {
                         pet_pick = selected.and_then(|t| game.towers.get(t)).map(|t| (t.id, slot));
+                    }
+                    hud::Action::TechManual(on) => {
+                        if let Some(t) = selected {
+                            if coop_runtime.is_some() {
+                                front.coop_input(rrbtd6_coop::Action::Tower{tower: game.towers[t].id, change: rrbtd6_coop::TowerChange::TechManual(on)});
+                            } else {
+                                game.tech_set_manual(t, on);
+                            }
+                        }
+                    }
+                    hud::Action::RegrowPick => {
+                        // (The pick as the Beast Handler's merge, slot usize::MAX: the Banana Farms
+                        // GetTowerBehaviorCustomInputData offers, in tower order. STAND-IN: its cursor test.)
+                        if let Some(t) = selected {
+                            let list = (0..game.towers.len()).filter(|&f| game.tower_defs[game.towers[f].def].0 == "BananaFarm").map(|f| game.towers[f].id).collect();
+                            merge_pick = Some((game.towers[t].id, usize::MAX, list));
+                        }
                     }
                     hud::Action::MergeBeast(path) => {
                         if let Some(t) = selected {
