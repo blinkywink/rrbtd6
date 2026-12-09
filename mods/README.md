@@ -296,6 +296,24 @@ fn on_round_end(ctx) {
 }
 ```
 
+The same script in Rust (a Wasm module; see "WebAssembly scripts (Rust)" below). State lives in statics:
+
+```rust
+use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use rtd6_mod::{command_fmt, ctx};
+
+static REWARD: AtomicI64 = AtomicI64::new(100);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_new_game() { REWARD.store(100, Relaxed); }
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    if ctx::sandbox() != 0.0 { return; }
+    let reward = REWARD.fetch_add(10, Relaxed) + 10;
+    command_fmt(format_args!(r#"{{"op":"cash","amount":{reward}}}"#));
+}
+```
+
 Define only the callbacks you need. Available hooks: `on_new_game`, `on_round_start`,
 `on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_tower_upgraded`, `on_set_point`, `on_towers_changed`,
 `on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step. Tick interval uses
@@ -776,6 +794,19 @@ All declared one-argument callbacks start subscribed for compatibility. Return a
 fn on_toggle(ctx) {
     this.enabled = !this.enabled;
     [#{op:"listen", event:"before_fire", enabled:this.enabled}]
+}
+```
+
+In Rust:
+
+```rust
+// uses core::sync::atomic::{AtomicBool, Ordering::Relaxed} and rtd6_mod::command_fmt
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_toggle() {
+    let enabled = !ENABLED.fetch_xor(true, Relaxed);
+    command_fmt(format_args!(r#"{{"op":"listen","event":"before_fire","enabled":{enabled}}}"#));
 }
 ```
 

@@ -7,6 +7,7 @@ Edit a page here, then run:
     python website/build_docs.py
 """
 import html
+from doc_snippets import *
 import os
 import re
 
@@ -22,9 +23,16 @@ DC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19
 DOC_LANG = {"rhai": "rhai", "rust": "wasm", "toml": "wasm"}  # code language -> docs language choice
 
 
-def code(src, lang=""):
-    """A code block (escaped). Rhai and Rust blocks belong to one choice of the docs' language selector."""
-    tag = f' data-doc-lang="{DOC_LANG[lang]}"' if lang in DOC_LANG else ""
+RUST_BLOCKS = []  # every Rust sample on the docs pages, compiled by tools/check_doc_snippets.sh
+
+
+def code(src, lang="", doc=None):
+    """A code block (escaped). Rhai and Rust blocks belong to one choice of the docs' language selector
+    (`doc` sets it for others, such as the Python build file of a Wasm script)."""
+    doc = doc or DOC_LANG.get(lang)
+    tag = f' data-doc-lang="{doc}"' if doc else ""
+    if lang == "rust":
+        RUST_BLOCKS.append(src.strip(chr(10)))
     return f'<pre class="code" data-lang="{lang}"{tag}><code>{html.escape(src.strip(chr(10)))}</code></pre>'
 
 
@@ -344,14 +352,24 @@ page("first-script", "Getting started", "Your first script",
 tutorial builds a small script mod from an empty folder.</p>
 
 <h2 id="folder">1. Make the folder</h2>
-<p>Create <code>mods/round-bonus/</code> next to your game, with two files in it.</p>
+<p data-doc-lang="rhai">Create <code>mods/round-bonus/</code> next to your game, with two files in it.</p>
+<p data-doc-lang="wasm">Create a Rust crate <code>tools/mod_examples/round-bonus/</code> in the
+<a href="{GH}">RustTD6 repository</a> (see <a href="/docs/wasm/#needs">what you need</a>), with a
+<code>Cargo.toml</code>, a <code>src/lib.rs</code> and a <code>mod.py</code>.</p>
 
 <h2 id="mod">2. Write mod.py</h2>
 {code('''mod = Mod("round-bonus", "Round Bonus", description="Extra cash every round.")
 mod.script("bonus", file="bonus.rhai")''', "python")}
+{code(BONUS_PY_RS, "python", "wasm")}
 <p>The mod has no content edits, just one script. <code>file</code> is read from the same folder when you build.</p>
 
-<h2 id="script">3. Write bonus.rhai</h2>
+[[wasm]]
+<h2 id="cargo">Write Cargo.toml</h2>
+{code(cargo_toml("round-bonus"), "toml")}
+[[/]]
+
+<h2 id="script" data-doc-lang="rhai">3. Write bonus.rhai</h2>
+<h2 id="script-rust" data-doc-lang="wasm">3. Write src/lib.rs</h2>
 {code('''fn on_new_game(ctx) {
     this.bonus = 50;
     [#{op: "popup", title: "Round Bonus", body: "You get extra cash after every round."}]
@@ -363,20 +381,29 @@ fn on_round_end(ctx) {
     this.bonus += 25;
     [#{op: "cash", amount: paid}]
 }''', "rhai")}
+{code(BONUS_RS, "rust")}
 <ul>
-  <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code>this</code> and shows a popup.</li>
+  <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code data-doc-lang="rhai">this</code><span data-doc-lang="wasm">a static</span> and shows a popup.</li>
   <li><code>on_round_end</code> runs after every round. It skips Sandbox, pays the bonus, and raises it by 25 for next time.</li>
-  <li>Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
+  <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
+  <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
+  return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
+  <code>command</code> or <code>command_fmt</code>, as JSON.</li>
 </ul>
 
 <h2 id="build">4. Build and play</h2>
-{code("python tools/modsdk.py build mods/round-bonus/mod.py", "shell")}
+{code("python tools/modsdk.py build mods/round-bonus/mod.py", "shell", "rhai")}
+{code("""cd tools/mod_examples/round-bonus
+cargo build --release --target wasm32-unknown-unknown
+cd ../../..
+python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py --out mods/round-bonus/mod.json""", "shell", "wasm")}
 <p>Open <strong>Mods</strong>, press <strong>Reload Mods</strong>, switch on <em>Round Bonus</em> and start a new
 game. The popup appears, and your cash jumps after each round: 50, then 75, then 100.</p>
 
 <h2 id="next">Take it further</h2>
 <ul>
-  <li>Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
+  <li data-doc-lang="rhai">Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
+  <li data-doc-lang="wasm">Scale with progress instead: pay <code>50 + ctx::round() as i64 * 10</code>.</li>
   <li>Send extra bloons at the start of each round with <code>on_round_start</code> and a <code>spawn</code> command.</li>
   <li>Add a button and a panel with <a href="/docs/ui/">Custom UI</a>.</li>
   <li>React to single hits or poison bloons with <a href="/docs/api2/">API 2</a>.</li>
@@ -414,13 +441,17 @@ script off) and the new hooks never run.</p>
 
 <h2 id="example">Example: poison on every hit</h2>
 <p>Declare the status in <code>mods/poison-hits/mod.py</code>:</p>
-{code(POISON_PY, "python")}
-<p>Apply it from <code>mods/poison-hits/poison.rhai</code>:</p>
+{code(POISON_PY, "python", "rhai")}
+{code(POISON_PY_RS, "python", "wasm")}
+<p data-doc-lang="rhai">Apply it from <code>mods/poison-hits/poison.rhai</code>:</p>
+<p data-doc-lang="wasm">Apply it from the Rust module <code>src/lib.rs</code>:</p>
 {code(POISON_RHAI, "rhai")}
+{code(POISON_RS, "rust")}
 <p>That is the whole mod. Each hit from a tower adds a stack, up to 5. The game counts the three seconds down, deals
 1 damage per stack every half second, credits the pops to the tower, and tints the bloon and draws a bar. Your
 script only runs when something is hit.</p>
-{code("python tools/modsdk.py build mods/poison-hits/mod.py", "shell")}
+{code("python tools/modsdk.py build mods/poison-hits/mod.py", "shell", "rhai")}
+<p data-doc-lang="wasm">Build the module and the manifest as in <a href="/docs/wasm/#build">WebAssembly mods</a>, with the crate named <code>poison-hits</code>.</p>
 
 <h2 id="next">Next</h2>
 <p>Start with <a href="/docs/entity-api/">References, data &amp; timers</a>, or read a working mod under
@@ -498,7 +529,8 @@ page("recipes", "Getting started", "Recipes",
      "Short, complete answers to common modding tasks.",
      f"""
 <p>Each recipe uses only the documented API. Put the Python lines in your <code>mod.py</code> after
-<code>mod = Mod(...)</code><span data-doc-lang="rhai">, and the Rhai in a script embedded with <code>mod.script(...)</code></span>.</p>
+<code>mod = Mod(...)</code><span data-doc-lang="rhai">, and the Rhai in a script embedded with <code>mod.script(...)</code></span><span data-doc-lang="wasm">, and the Rust in the <code>src/lib.rs</code> of a
+<a href="/docs/wasm/">Wasm script</a> crate (add <code>#![no_std]</code> at the top, and <code>mod.wasm_script(...)</code> to <code>mod.py</code>)</span>.</p>
 
 <h2 id="price">Change a tower's price</h2>
 {code('mod.set("/towers/DartMonkey/cost", 100)', "python")}
@@ -520,7 +552,6 @@ dart.shop(after="DartMonkey")""", "python")}
 {code("""mod.existing_tower("BananaFarm").shop(visible=False)
 mod.existing_tower("SniperMonkey").shop(index=0, category="primary")""", "python")}
 
-[[rhai]]
 <h2 id="round-bonus">Pay a growing bonus every round</h2>
 {code("""fn on_new_game(ctx) { this.bonus = 50; [] }
 fn on_round_end(ctx) {
@@ -528,6 +559,7 @@ fn on_round_end(ctx) {
     this.bonus += 25;
     [#{op: "cash", amount: this.bonus}]
 }""", "rhai")}
+{code(R_BONUS_RS, "rust")}
 
 <h2 id="shield">A shield that absorbs the first 10 health hits</h2>
 {code("""fn on_new_game(ctx) { this.charges = 10; [] }
@@ -535,13 +567,16 @@ fn before_damage(ctx) {
     this.charges -= 1;
     #{cancel: true, unsubscribe: this.charges <= 0}
 }""", "rhai")}
+{code(R_SHIELD_RS, "rust")}
 <p>The last charge applies its decision and then mutes the hook, so later hits cost nothing.</p>
 
 <h2 id="no-sell">Stop a tower type being sold</h2>
 {code('fn before_sell(ctx) { #{cancel: ctx.event.tower == "DartMonkey"} }', "rhai")}
+{code(R_NOSELL_RS, "rust")}
 
 <h2 id="double">Double every projectile's damage</h2>
 {code("fn before_fire(ctx) { #{damage: ctx.event.damage * 2} }", "rhai")}
+{code(R_DOUBLE_RS, "rust")}
 
 <h2 id="wave">Send an extra wave every fifth round</h2>
 {code("""fn on_round_start(ctx) {
@@ -549,13 +584,14 @@ fn before_damage(ctx) {
     [#{op: "spawn", name: "Pink", count: 20, spacing: 0.15},
      #{op: "popup", title: "Bonus wave", body: "20 Pinks incoming!"}]
 }""", "rhai")}
+{code(R_WAVE_RS, "rust")}
 
 <h2 id="heal">Top up lives when they get low</h2>
 {code("""fn on_round_end(ctx) {
     if ctx.lives < 20 { return [#{op: "lives", value: 20}]; }
     []
 }""", "rhai")}
-[[/]]
+{code(R_HEAL_RS, "rust")}
 {note("Commands from one callback are validated together; if any is invalid, none apply and the script stops for that match.", "tip")}
 """)
 
@@ -867,11 +903,12 @@ build script, and it compiles once when a match loads. Scripts can also be <a hr
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
 [[/]]
 [[wasm]]
-<p>A script can be a compiled WebAssembly module, added from your build script with <code>mod.wasm_script</code>.
-It has the same hooks as a Rhai script; see <a href="/docs/wasm/">WebAssembly mods</a>.</p>
+<p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
+<code>mod.wasm_script</code>. It has the same hooks, commands and limits as a Rhai script; see
+<a href="/docs/wasm/">WebAssembly mods</a> for the tools.</p>
+{code('mod.wasm_script("mechanics", file="target/wasm32-unknown-unknown/release/mechanics.wasm", tick_interval=60)', "python")}
 [[/]]
 
-[[rhai]]
 <h2 id="first">Your first script</h2>
 {code('''fn on_new_game(ctx) { this.reward = 100; [] }
 fn on_round_end(ctx) {
@@ -879,9 +916,18 @@ fn on_round_end(ctx) {
     this.reward += 10;
     [#{op: "cash", amount: this.reward}]
 }''', "rhai")}
+{code(SCRIPT_FIRST_RS, "rust")}
+[[rhai]]
 <p>Define only the callbacks you need. Each receives <code>ctx</code> and returns an array of commands.
 <code>this</code> is a per-script, per-match map for your state (not a save file). Top-level statements don't run;
 put helpers in functions, and call ones that use state as <code>this.helper(ctx)</code> so <code>this</code> stays bound.</p>
+[[/]]
+[[wasm]]
+<p>Define only the hooks you need, each an exported <code>extern "C" fn()</code> with the same name as the Rhai callback and
+no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
+Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
+<code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
+<code>command(json)</code> or <code>command_fmt</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 [[/]]
 
 <h2 id="hooks">Hooks</h2>
@@ -904,6 +950,10 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 <p>No callbacks run while paused, except explicit UI actions.</p>
 
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
+<p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
+<code>ctx::tick()</code>, <code>ctx::popped()</code>, <code>ctx::tower_count()</code>, <code>ctx::bloon_count()</code> and
+<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1), or <code>get_number("cash")</code> by path.
+<code>event</code> fields are read by path too, such as <code>get_number("event.x")</code>.</p>
 {table(["Field", "Meaning"], [
     ["<code>cash</code>", "Current cash"],
     ["<code>lives</code>", "Current lives"],
@@ -917,6 +967,9 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
+<p data-doc-lang="wasm">In Rust each command is a JSON object passed to <code>command</code>, or built with
+<code>command_fmt</code> (256 bytes at most). The same commands:</p>
+{code(COMMANDS_RS, "rust")}
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
 #{op: "lives", value: 200}                       // set; doesn't revive an ended game
 #{op: "spawn", name: "Blue", count: 30, spacing: 0.2}
@@ -941,6 +994,7 @@ that script for the match.</p>
     ["Persistent <code>this</code> state", "64 KiB"],
     ["Script source", "32 KiB (inside the 64 KiB manifest)"],
     ["Callback output", "256 KiB"],
+    ["@wasm Wasm module, memory, fuel", "See <a href='/docs/wasm/#limits'>WebAssembly mods</a>"],
 ])}
 {note("Scripts have no filesystem, network, process or clock APIs. In co-op they run inside the shared simulation on every player, and a widget button runs its event for everyone on behalf of the player who pressed it.", "warn")}
 <p>A complete example is <a href="/docs/examples/#workshop">Mechanics Workshop</a>.</p>
@@ -961,6 +1015,7 @@ page("ui", "Scripting", "Custom UI",
 fn on_click(ctx) {
     [#{op: "cash", amount: 500}, #{op: "remove_ui", id: "panel"}]
 }''', "rhai")}
+{code(UI_RS, "rust")}
 
 <h2 id="tree">The tree format</h2>
 <p>Widgets use the same <code>name</code> / <code>active</code> / <code>rect</code> / <code>comps</code> / <code>children</code>
@@ -968,8 +1023,9 @@ shape as the game's exported UI. Text, images, buttons, masks, anchoring and lay
 UI renderer.</p>
 <ul>
   <li>Rect coordinates are in a 3840 × 2160 reference canvas with Y up; anchors adapt to the viewport.</li>
-  <li>Bind paths <strong>relative to the widget root</strong> to your own one-argument functions. An empty path binds the root itself.</li>
-  <li>Your action callback receives <code>ctx</code>, can change <code>this</code>, update its UI and return game commands.</li>
+  <li>Bind paths <strong>relative to the widget root</strong> to your own <span data-doc-lang="rhai">one-argument functions</span><span data-doc-lang="wasm">exported <code>extern "C" fn()</code> hooks</span>. An empty path binds the root itself.</li>
+  <li data-doc-lang="rhai">Your action callback receives <code>ctx</code>, can change <code>this</code>, update its UI and return game commands.</li>
+  <li data-doc-lang="wasm">Your action hook can change its statics, update its UI and send game commands with <code>command</code>.</li>
   <li>Send the same widget <code>id</code> again to replace it; <code>remove_ui</code> removes it.</li>
   <li>The topmost modal widget owns input. Native OK popups block the UI and map underneath.</li>
   <li>Trees rebuild only when they change.</li>
@@ -1002,6 +1058,7 @@ fn on_query(ctx) {
     }
     []
 }''', "rhai")}
+{code(INSPECT_RS, "rust")}
 <ul>
   <li>Kinds: <code>towers</code>, <code>bloons</code>, <code>projectiles</code>.</li>
   <li>Responses arrive through the requesting script's <code>on_query</code> at a simulation boundary, with <code>kind</code>, <code>tag</code>, <code>offset</code>, <code>total</code> and <code>items</code>.</li>
@@ -1023,6 +1080,7 @@ Position and remaining can be null for native infinities.</p>
 #{op: "entity_patch", patch: #{kind: "projectiles", id: p.id, fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
 #{op: "entity_patch", patch: #{kind: "towers", id: t.id, fields: #{target: "Strong"}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}''', "rhai")}
+{code(PATCH_RS, "rust")}
 <ul>
   <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary and doesn't credit a tower.</li>
   <li><code>layer</code> is optional but recommended: a first child can reuse its parent's object ID with a new layer ID.</li>
@@ -1032,7 +1090,9 @@ Position and remaining can be null for native infinities.</p>
 </ul>
 
 <h2 id="intercept">Change or cancel native behaviour</h2>
-<p>Interceptors return a <strong>map</strong> (event callbacks return arrays):</p>
+<p data-doc-lang="rhai">Interceptors return a <strong>map</strong> (event callbacks return arrays):</p>
+<p data-doc-lang="wasm">An interceptor sets its decision with <code>decide::cancel()</code>, <code>decide::damage(v)</code>,
+<code>decide::count(n)</code> and the like (event hooks send commands instead):</p>
 {code('''fn before_damage(ctx) {
     if ctx.event.bloon.bloon == "Red" { return #{cancel: true}; }
     #{damage: ctx.event.damage * 2}
@@ -1041,6 +1101,7 @@ fn before_fire(ctx) { #{damage: ctx.event.damage * 2, count: 3} }
 fn before_place(ctx) { #{cancel: ctx.event.tower == "BananaFarm"} }
 fn before_sell(ctx) { #{cancel: ctx.event.tower == "DartMonkey"} }
 fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
+{code(INTERCEPT_RS, "rust")}
 {table(["Interceptor", "Event", "Can return"], [
     ["<code>before_damage</code>", "<code>bloon</code> snapshot, <code>damage</code>", "<code>damage</code> (rounded to native integer), <code>cancel</code>"],
     ["<code>before_fire</code>", "<code>owner</code>, <code>position</code>, <code>direction</code> (radians), <code>count</code>, <code>damage</code>, <code>speed</code>, <code>pierce</code>, <code>tiers</code>", "any of those, or <code>cancel</code>"],
@@ -1049,7 +1110,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
     ["<code>before_upgrade</code>", "<code>tower</code>, <code>paragon</code>, <code>path</code>/<code>cost</code> or <code>extra</code>", "<code>cancel</code>"],
 ])}
 <ul>
-  <li>An empty map <code>#{{}}</code> keeps native behaviour. <code>cancel: true</code> stops later scripts for that action.</li>
+  <li><span data-doc-lang="rhai">An empty map <code>#{{}}</code> keeps native behaviour. <code>cancel: true</code></span><span data-doc-lang="wasm">Making no decision keeps native behaviour. <code>decide::cancel()</code></span> stops later scripts for that action.</li>
   <li>Scripts compose in stable order; later scripts see earlier overrides.</li>
   <li>Interceptors can read <code>ctx</code> and update <code>this</code>, but can't return game commands.</li>
   <li><code>before_damage</code> runs once per top-level health hit, not for child overflow. Cancelling prevents health loss only, not other hit effects or pierce use. Whole-bloon destruction that bypasses health damage doesn't enter it.</li>
@@ -1064,6 +1125,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 fn before_damage(ctx) { #{cancel: true, unsubscribe: true} }''', "rhai")}
+{code(LISTEN_RS, "rust")}
 <p>All declared callbacks start subscribed. <code>listen</code> pauses or resumes one of your own callbacks after the
 current one, keeping state and widgets. An interceptor can return <code>unsubscribe: true</code> to mute only itself
 after its decision. When nobody listens, the native hook skips script execution and snapshots entirely.</p>
@@ -1110,9 +1172,11 @@ simulation boundary: right after <code>on_tick</code>, or at the start of the ne
   <li>Your mod only sees its own data and timers.</li>
 </ul>
 {code(TIMER_RHAI, "rhai")}
+{code(TIMER_RS, "rust")}
 
 <h2 id="queries">Queries</h2>
 {code('let near = query(#{kind: "bloon", circle: [x, y, 40.0], limit: 8});', "rhai")}
+{code(QUERY_RS, "rust")}
 {table(["Key", "Meaning"], [
     ["<code>kind</code>", "<code>\"bloon\"</code>, <code>\"tower\"</code> or <code>\"projectile\"</code> (required)"],
     ["<code>limit</code>", "1–256 (required in Rhai; Rust defaults to the size of your array)"],
@@ -1127,12 +1191,11 @@ simulation boundary: right after <code>on_tick</code>, or at the start of the ne
 <p>With a circle, results are nearest first. Otherwise bloons furthest along the track come first, and towers and
 projectiles are ordered by ID.</p>
 
-[[wasm]]
-<h2 id="example">A Rust example</h2>
-<p>From <a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a>: twice a second, every Monkey Village gives
-the towers around it a status.</p>
+<h2 id="example">Example: war drums</h2>
+<p>Twice a second, every Monkey Village gives the towers around it a status (the Rust version is the
+<a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a> example mod).</p>
+{code(DRUMS_RHAI, "rhai")}
 {code(DRUMS_RS, "rust")}
-[[/]]
 
 <h2 id="limits">Limits</h2>
 <ul>
@@ -1170,6 +1233,8 @@ nothing.</p>
   <li>Hit hooks return no commands. To spawn bloons or effects (<code>spawn</code>, <code>spawn_effect</code>) or pay cash because of a hit, note it (script state, <code>set_data</code> or a 1-tick <code>timer</code>) and send the commands from <code>on_tick</code>, <code>on_timer</code> or a lifecycle event: they apply at the next tick boundary, never mid-pass. Visual calls (<code>show</code>, <code>float_text</code>) from a hit hook show at once.</li>
 </ul>
 {code(LEAK_RHAI, "rhai")}
+{code(LEAK_RS, "rust")}
+<p data-doc-lang="wasm">This is the <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a> example.</p>
 <p><code>on_hit</code> and <code>before_leak</code> run where they happen, in the middle of a step. The spawn, layer,
 gone and end events run together at the end of the step. If a step's script budget is nearly spent, events are
 skipped, not saved for later.</p>
@@ -1192,12 +1257,6 @@ skipped, not saved for later.</p>
 (Monkey Knowledge; scripts can't change it), then lives. A leak the Mana Shield holds costs no lives but is still
 leak damage; one <code>before_leak</code> cancels is not.</p>
 
-[[wasm]]
-<h2 id="example">A Rust example</h2>
-<p>From <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a>: no leak costs more than 10
-lives.</p>
-{code(LEAK_RS, "rust")}
-[[/]]
 """)
 
 page("statuses", "Scripting", "Statuses",
@@ -1339,12 +1398,11 @@ happens, so the reference is exact and you can use it straight away: <code>set</
   <li>Positions are map units (|x|, |y| at most 2000; the map is about 300 x 235 around 0, 0). Only your own mod's templates.</li>
 </ul>
 
-[[wasm]]
 <h2 id="example">Example: trap bloons</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/trap-bloons">Trap Bloons</a> adds a Spike Bloon that leaves road spikes where it
-pops and a Bomb Bloon that explodes like a bomb:</p>
+pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example mod; the Rhai one does the same):</p>
+{code(TRAP_RHAI, "rhai")}
 {code(TRAP_RS, "rust")}
-[[/]]
 """)
 
 page("coop", "Playing", "Co-op",
@@ -1430,6 +1488,10 @@ page("cheat-sheet", "Reference", "Cheat sheet",
 ], ())}
 
 <h2 id="hooks">Script hooks</h2>
+<p data-doc-lang="rhai">In Rhai a hook is a function that takes <code>ctx</code>: <code>fn on_hit(ctx) {{ … }}</code>.</p>
+<p data-doc-lang="wasm">In Rust a hook is an exported function with no arguments: <code>#[unsafe(no_mangle)] pub extern "C" fn on_hit() {{ … }}</code>.
+Read the match with <code>ctx::…</code> and <code>get_number</code>, and decide with <code>decide::…</code>
+(<a href="/docs/wasm/#read">the full list</a>).</p>
 {table(["Hooks", "API"], [
     ["<code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>, <code>on_query</code> (<a href='/docs/scripts/#hooks'>details</a>)", "1"],
     ["<code>before_damage</code>, <code>before_fire</code>, <code>before_place</code>, <code>before_sell</code>, <code>before_upgrade</code> (<a href='/docs/entities/#intercept'>details</a>)", "1"],
@@ -1437,6 +1499,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
 ])}
 
 <h2 id="commands">Script commands</h2>
+<p data-doc-lang="wasm">Send each as JSON with <code>command(json)</code> or <code>command_fmt(format_args!(…))</code>.</p>
 {versioned(["Command", "Does"], [
     ["<code>cash</code>", "Adds cash (negative subtracts)"],
     ["<code>lives</code>", "Sets lives"],
@@ -1452,19 +1515,20 @@ page("cheat-sheet", "Reference", "Cheat sheet",
 
 [[api2]]
 <h2 id="calls">Script calls</h2>
-{table(["Rhai calls", "For", "API"], [
-    ["<code>get</code>, <code>set</code>, <code>damage</code>, <code>query</code>", "<a href='/docs/entity-api/'>Entities</a>", "2"],
-    ["<code>data</code>, <code>set_data</code>, <code>timer</code>", "<a href='/docs/entity-api/#data'>Data and timers</a>", "2"],
-    ["<code>bloon_ref</code>, <code>tower_ref</code>, <code>projectile_ref</code>, <code>ref_id</code>, <code>ref_kind</code>", "References", "2"],
-    ["<code>apply</code>, <code>remove</code>, <code>status</code>", "<a href='/docs/statuses/'>Statuses</a>", "2"],
-    ["<code>spawn_projectile</code>", "<a href='/docs/projectiles/'>Projectiles</a>", "2"],
-    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<a href='/docs/visuals/'>Visuals</a>", "2"],
-])}
+{table(["Rhai calls", "Rust calls", "For", "API"], [
+    ["<code>get</code>, <code>set</code>, <code>damage</code>, <code>query</code>", "<code>entity::get</code>, <code>set</code>, <code>damage</code>, <code>Query</code>", "<a href='/docs/entity-api/'>Entities</a>", "2"],
+    ["<code>data</code>, <code>set_data</code>, <code>timer</code>", "<code>entity::data</code>, <code>set_data</code>, <code>timer</code>", "<a href='/docs/entity-api/#data'>Data and timers</a>", "2"],
+    ["<code>bloon_ref</code>, <code>tower_ref</code>, <code>projectile_ref</code>, <code>ref_id</code>, <code>ref_kind</code>", "<code>entity::bloon</code>, <code>tower</code>, <code>projectile</code>, <code>id</code>, <code>kind</code>, <code>event_ref</code>", "References", "2"],
+    ["<code>apply</code>, <code>remove</code>, <code>status</code>", "<code>status::apply</code>, <code>remove</code>, <code>stacks</code>, <code>time_left</code>, <code>source</code>", "<a href='/docs/statuses/'>Statuses</a>", "2"],
+    ["<code>spawn_projectile</code>", "<code>projectile::spawn</code>, <code>spawn_for</code>", "<a href='/docs/projectiles/'>Projectiles</a>", "2"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<code>visual::Look::new()…show</code>, <code>hide</code>, <code>float_text</code>", "<a href='/docs/visuals/'>Visuals</a>", "2"],
+], cols=("rhai", "wasm"))}
 [[/]]
 
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
 # then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
+{code('''cargo build --release --target wasm32-unknown-unknown   # a Rust script first, in its crate''', "shell", "wasm")}
 """)
 
 page("examples", "Reference", "Examples & downloads",
@@ -1697,7 +1761,7 @@ def sidebar(cur):
 
 
 def toc(body):
-    heads = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body)
+    heads = re.findall(r'<h2 id="([^"]+)"[^>]*>(.*?)</h2>', body)
     if len(heads) < 2:
         return ""
     items = "".join(f'<li><a href="#{i}">{re.sub("<[^>]+>", "", t)}</a></li>' for i, t in heads)
@@ -1706,10 +1770,10 @@ def toc(body):
 
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
-PAGE_LANG = {"first-script": "rhai", "entities": "rhai", "wasm": "wasm"}
+PAGE_LANG = {"wasm": "wasm"}
 PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
-ALT_LANG = {"wasm": "/docs/scripts/", "first-script": "/docs/wasm/", "entities": "/docs/scripts/"}
+ALT_LANG = {"wasm": "/docs/scripts/"}
 
 OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
