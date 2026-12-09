@@ -380,6 +380,47 @@ effect names, model behaviours the data builder never reads).
   reports a failed decompression as a parse error and loads nothing, so the MemoryError fallback never ran);
   file keys there can be ints (`str(k).lower()`: particle meshes and nine effects failed on it).
 
+## Geraldo items, Powers and placeables (2026-12-08)
+
+Every Geraldo shop item (16), Power (28) and what they put on the map, against the game's data
+(game.json `geraldo` / `power_projectiles` / `power_towers`, powers.json, the prefabs) and what the
+clone draws. Check with the autotest hook: `RRBTD6_AUTOTEST=<png> RRBTD6_TOWERS=Geraldo
+RRBTD6_PLACE=300 RRBTD6_GERALDO_LEVEL=20 RRBTD6_CASH=1e7 RRBTD6_USE="ShootyTurret@n200;power:MoabMine@t550;..."`
+(`@x,y`, `@t<track distance>` or `@n<distance>`: the first spot near it that takes it).
+Status: **shown** = model + effects as the game; **model** / **FX** / **anim** = that part missing.
+
+| Item / Power | What it places | Model | Effects | Status |
+|---|---|---|---|---|
+| Shooty Turret (L0 / L13) | sub-tower ShootyTurretLegs + Top / V2Top | subtowers/ | PlacementEffect | shown; placement clip once the model is re-exported (setup extended_towers 10) |
+| Stack of Old Nails (L0/13/16) | track pile, pierce sprites OldNailStack / Plus / NailMine | projectiles/ | NailMineExplosion (L16 expire) | shown |
+| Creepy Idol (L0/12/18) | sub-tower CreepyIdol | subtowers/ | ExplosionSmall on expire (L0/12) | shown (IdolEnter plays as its first clip) |
+| Jar of Pickles | buff on a tower | - | PicklesBuffFX on the tower | shown (43cb9202) |
+| Rare Quincy Action Figure | sub-tower | subtowers/ | PlacementEffect, round-end RareQuincyFigureIncreaseFx | shown; turntable + figure spin (CustomRotationSimple, spin.json) after setup gpu_assets 12 |
+| See Invisibility Potion | buff | - | SeeInvisibleFX | shown (43cb9202) |
+| Tube of Amazo Glue (L0/17) | track projectile TubeOfAmazoGlue | projectiles/ (animated) | - | shown |
+| Sharpening Stone | buff | - | SharpeningStoneBuffFx | shown (43cb9202) |
+| Worn Hero's Cape | tower becomes a Super Monkey | (the tower's) | WornHerosCapeTransformation (effectAtTowerId, SpawnEffect @0x180fa23b0) | shown after setup particles 6 (was UpgradeEffect) |
+| Blade Trap (L0/15) | track projectile BladeTrapV1 / V2 | projectiles/ (animated) | - | shown |
+| Bottle of Hot Sauce (L0/16) | GerrysFireSprite orbiting the tower | subtowers/ | MolotovExplosion place / expire, HeatItUpMonkeyBuff | shown |
+| Fertilizer | buff | - | FertilizerStinkLines | shown (43cb9202) |
+| Pet Rabbit -> Wererabbit | sub-tower GeraldoRabbitPetDisplay; 4 merge into Wererabbit | subtowers/ | effectDuringMergeId while they walk together | **FX + anim**: the clone merges at once (sim: P-RABBITMERGE), no walk, no merge effect |
+| Rejuv Potion | lives | - | CreateTextEffect "+<lives>" (RejuvPotionTextUp) at the origin | **FX**: text prefix is a string literal not resolved for this build (tools/il2cpp/literal.py slots are older) |
+| Genie Bottle (L0/18) | sub-tower GenieBottle + air unit GenieMonkey | subtowers/, air/ | PlacementEffect | shown (the Placement state plays the idle clip) |
+| Paragon Power Totem | sub-tower | subtowers/ | PowerPlacement, SellEffect on expire | shown; its entry clip (default state IdolEnter = ParagonTotemPlacement, then Idle on exit time) plays once re-exported (export_animated.py: a plain Animator's entry clip is the place role) |
+| Road Spikes / Glue Trap / MOAB Mine / Camo Trap | track projectiles (HotSpikePile_n, PlaceableItem*) | projectiles/ | PowerPlacement; MOAB Mine ExplosionLarge | shown |
+| Cash Drop | crate CashDropCollect | projectiles/ (animated fall) | CashUp text on pick-up | shown |
+| Monkey Boost / Thrive / Dart Time / Super Monkey Storm | full-screen effect | - | MonkeyBoostFullScreen (lifespan 15 s), ThriveFullscreen 2 s, PowerFullScreenFlash 10 s, SuperMonkeyStorm 5 s | shown after setup particles 7: the flash fades by its clip's SpriteRenderer m_Color track (now exported, attr 7); Fullscreen Scene displays face the camera (set_Rotation's sprite rotation when isFullscreen) and stay for the EffectModel lifespan (main.rs power_fullscreen, Particles::spawn_fullscreen); OffsetTowardsCamera (500 toward the camera) and FullScreenEffectLayout (corners +-yOffsetDist; its X offset / scale branch is off on PC) are applied. Thrive's mirrored coin burst starts at the top-right corner, under the shop panel, as the clip places it |
+| Banana Farmer, Cave Monkey | power towers | models/<name> | PowerPlacement | shown |
+| Pontoon, Portable Lake, Tech Bot, Energising Totem, Spooky Creature, Dungeon Statue, Sword of Power, She-Ra, Battle Cat, Skeletor, the five Pro Powers | power towers | models/<name> exported (Dungeon Statue: no display) | PowerPlacement / their own | **not placeable**: game.rs keeps power towers with `unmodelled` behaviours out (sim work, not visuals) |
+| Health / Stamina Potion | Frontier only | - | Frontier*FullscreenFx | not usable outside Frontier (HealthPotionModel / StaminaPotionModel not built); their effects play as full-screen displays once used |
+
+Left, with reasons: Gentleman Gadgeteer skin variants of the
+shop items (Gadgeteer* prefabs) aren't swapped in; the rabbit merge and Rejuv text above; 15 power
+towers wait on the sim. Setup re-run needed for the fixes marked above: game_data 25 (buff_fx /
+effect_fx), particles 7 (the cape's effect; colour tracks, OffsetTowardsCamera and FullScreenEffectLayout for full-screen effects), extended_towers 10 (Geraldo item models re-exported with
+clip roles), gpu_assets 12 (spin.json for sub-towers); then `sh tools/publish_data.sh`
+(test_data_pack checks the tools' versions).
+
 ## Audit entries that aren't gaps
 
 - `CreateEffectOnExpireModel`: read for projectiles (`expire_fx`) and sub-towers (`expire_fx`); the

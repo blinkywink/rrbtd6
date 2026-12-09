@@ -35,6 +35,7 @@ mod official_mods;
 mod mod_package;
 mod mod_editor;
 mod community_mods;
+mod community_index;
 mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
@@ -87,6 +88,7 @@ mod coop_end;
 mod continue_popup;
 mod coop_defeat;
 mod tower_xp;
+mod perf_overlay;
 
 use game::{FPS, Game};
 use hud::Hud;
@@ -1252,6 +1254,23 @@ async fn game_main() {
     let mut crit_texts: Vec<([f32; 2], f32)> = Vec::new();
     // Effect prefabs (Unity particle systems): upgrade effects so far.
     let mut particles = particles::Particles::new(&root);
+    // Powers' Fullscreen.Scene effects (CreateEffectOnPowerModel's EffectModel, fullscreen 1):
+    // assetId -> lifespan. game.place_fx carries the asset and scale; these play as fullscreen
+    // displays for their lifespan (Particles::spawn_fullscreen).
+    let power_fullscreen: HashMap<String, f32> = {
+        let powers: serde_json::Value = std::fs::read_to_string(root.join("game").join("powers.json")).ok()
+            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut m = HashMap::new();
+        for p in powers.as_object().into_iter().flat_map(|o| o.values()) {
+            for b in p["behaviors"].as_array().into_iter().flatten().filter(|b| b["type"] == "CreateEffectOnPowerModel") {
+                let em = &b["effectModel"];
+                if let (Some(id), Some(1), Some(l)) = (em["assetId"].as_str(), em["fullscreen"].as_i64(), em["lifespan"].as_f64()) {
+                    m.insert(id.to_string(), l as f32);
+                }
+            }
+        }
+        m
+    };
     // Full-screen emotes showing: (effect tag, when they end).
     let mut emote_fx_until: Vec<(u64, f64)> = Vec::new();
     // Paragon purchases in progress (game.sacrifices): the effect data, the Paragon's "during"
@@ -1427,6 +1446,10 @@ const VINE_END_FRAMES: i32 = 23;
     let mut moab_rank:HashMap<usize,f32>=HashMap::new();
     let mut moab_order:Vec<usize>=Vec::new();
     let mut sim_stats: (f64, u64, f64) = (0.0, 0, 0.0);
+    // Advanced > Show Performance Stats (perf_overlay.rs).
+    let mut perf = perf_overlay::PerfOverlay::default();
+    // (Autotest screenshots leave it out; RRBTD6_PERF_OVERLAY=1 puts it in one.)
+    let perf_env = std::env::var("RRBTD6_PERF_OVERLAY").is_ok_and(|v| v == "1");
     let sync_sim = std::env::var_os("RRBTD6_SYNC_SIM").is_some();
     let mut sim_worker = sim_thread::SimWorker::new();
     let mut acc = 0.0f32;
@@ -1531,6 +1554,8 @@ const VINE_END_FRAMES: i32 = 23;
     }
     // A map to load at the top of the next frame (front end Play, N key).
     let mut pending_map: Option<String> = None;
+    // A community challenge being played solo: game.json's mode name and its rules.
+    let mut solo_challenge: Option<(String, rrbtd6_coop::Challenge)> = None;
 
     // Self-test: place towers at the first valid spots near the track, play, screenshot, exit.
     let autotest = std::env::var("RRBTD6_AUTOTEST").ok();
@@ -1630,6 +1655,53 @@ const VINE_END_FRAMES: i32 = 23;
                 for path in s.bytes().filter_map(|b| b.checked_sub(b'0').map(usize::from)).filter(|&p| p < 3) {
                     while game.upgrade(t, path) {}
                 }
+            }
+        }
+        // RRBTD6_GERALDO_LEVEL=<n>: each placed Geraldo at that level (his shop's items unlocked).
+        if let Some(lv) = std::env::var("RRBTD6_GERALDO_LEVEL").ok().and_then(|v| v.parse::<u8>().ok()) {
+            for t in 0..game.towers.len() {
+                if game.towers[t].sub.is_none() && game.tower_defs[game.towers[t].def].0 == "Geraldo" {
+                    game.towers[t].tiers[0] = lv;
+                    let r = game.round as i32;
+                    game.geraldo_unlock_items(t, r, false);
+                }
+            }
+        }
+        // RRBTD6_USE: "<what>@<where>;..." Geraldo items (by name) or Powers ("power:<id>"),
+        // used at once, for checking their visuals. <where> is "x,y", "t<d>" (on the track at
+        // distance d) or "n<d>" (the first spot near track distance d that takes it; for an item
+        // used on a tower, the tower nearest that distance).
+        if let Ok(s) = std::env::var("RRBTD6_USE") {
+            let powers: serde_json::Value = std::fs::read_to_string(root.join("game").join("powers.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            for entry in s.split(';').filter(|e| !e.trim().is_empty()) {
+                let (what, wh) = entry.split_once('@').unwrap_or((entry, "n300"));
+                let (what, wh) = (what.trim(), wh.trim());
+                let ok_at = |game: &Game, p: [f32; 2]| -> bool {
+                    if let Some(id) = what.strip_prefix("power:") {
+                        game.power_ok(id, &powers[id]["behaviors"], p)
+                    } else {
+                        game.geraldo_items().iter().position(|it| it.name == what).is_some_and(|i| game.item_spot_ok(i, p))
+                    }
+                };
+                let spot = if let Some(d) = wh.strip_prefix('t').and_then(|d| d.parse::<f32>().ok()) {
+                    Some(game.track.pos(d))
+                } else if let Some(d) = wh.strip_prefix('n').and_then(|d| d.parse::<f32>().ok()) {
+                    let c = game.track.pos(d);
+                    (0..240).map(|i| {
+                        let (r, a) = (i as f32 * 0.6, i as f32 * 2.4);
+                        [c[0] + r * a.cos(), c[1] + r * a.sin()]
+                    }).find(|&p| ok_at(&game, p))
+                } else {
+                    let v: Vec<f32> = wh.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    (v.len() == 2).then(|| [v[0], v[1]])
+                };
+                let used = spot.is_some_and(|p| if let Some(id) = what.strip_prefix("power:") {
+                    game.use_power(id, &powers[id]["behaviors"], p)
+                } else {
+                    game.geraldo_items().iter().position(|it| it.name == what).is_some_and(|i| game.use_item(i, p))
+                });
+                eprintln!("autotest: use {what} at {spot:?}: {used}");
             }
         }
         // RRBTD6_NECRO_PICK: each Necromancer's spawn segment set at the track nearest it.
@@ -1821,7 +1893,9 @@ const VINE_END_FRAMES: i32 = 23;
             // Co-op: the host's Monkey Knowledge rule (DEVIATIONS.md; a match is apart from the
             // profiles): every item for everyone, or none.
             // (A Custom match's disableMK: none either.)
-            let worker_challenge=coop_config.as_ref().and_then(|c|c.room.settings.challenge.clone());
+            // (Solo: a community challenge's rules, community_index.rs.)
+            let worker_challenge=coop_config.as_ref().and_then(|c|c.room.settings.challenge.clone()).or_else(||solo_challenge.as_ref().map(|s|s.1.clone()));
+            let worker_mode=worker_mode.or_else(||solo_challenge.as_ref().map(|s|s.0.clone()));
             let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL&&!c.room.settings.challenge.as_ref().is_some_and(|x|x.disable_mk))
                 .map(|_|local_profile::all_knowledge(&root)).unwrap_or_default();
             game=loading_task(load_work::spawn(move||{
@@ -2054,12 +2128,26 @@ const VINE_END_FRAMES: i32 = 23;
             }
             match act {
                 Some(frontend::FrontAction::Coop(config))=>{
+                    solo_challenge=None;
                     (placing,selected,picking,ability_pick)=(None,None,None,None);
                     front.begin_loading();pending_map=Some(config.room.settings.map.clone());
                     coop_config=Some(config);coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     (end_shown,reviewing,menu)=(false,false,None);speed=1;auto_start=false;acc=0.0;in_front=false;
                 }
+                Some(frontend::FrontAction::PlayChallenge(planned)) => {
+                    // A community challenge: its map, mode and rules for this game only (the
+                    // saved mode stays the player's); "any hero" is the hero picked.
+                    front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
+                    let mut rules=planned.challenge;
+                    community_index::resolve_hero(&mut rules,hero.as_deref().unwrap_or(""));
+                    solo_challenge=Some((planned.mode,rules));
+                    front.begin_loading();
+                    pending_map = Some(planned.map);
+                    (end_shown, reviewing, menu) = (false, false, None);
+                    in_front = false;
+                }
                 Some(frontend::FrontAction::Play { map, mode }) => {
+                    solo_challenge=None;
                     front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     front.begin_loading();
                     save_setting(&root, "mode", serde_json::json!(mode));
@@ -2136,6 +2224,7 @@ const VINE_END_FRAMES: i32 = 23;
             continue;
         }
         let cpu_t0 = get_time();
+        let perf_sim0 = sim_stats.0;
         macroquad::set_draw_tag("other");
         if background_assets&&view3d {
             let round_key=(game.round,game.round_active);
@@ -3254,8 +3343,14 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     for (m, yaw) in [(&s.spec.base, std::f32::consts::PI), (&s.spec.model, aim_yaw)] {
                         if let Some(m) = m.as_ref().and_then(|m| sub_models.get_mut(m)).and_then(|m| m.as_mut()) {
-                            let clip = match m.attack_clip().or_else(|| m.pet_attack_clip()) {
-                                Some(a) if t.attack_t < m.clip_duration(a) => (a, t.attack_t),
+                            // A sub-tower is a tower: its MonkeyAnimationController's placement clip
+                            // (placementConfigs, priority 5, over the attack's 1) plays as it is
+                            // made (the ShootyTurret unfolding), as a placed tower's does (`show`).
+                            let born = s.age / FPS;
+                            let place = m.clip_named(anim::PLACE_CLIP).filter(|&c| born < m.clip_duration(c));
+                            let clip = match (place, m.attack_clip().or_else(|| m.pet_attack_clip())) {
+                                (Some(p), _) => (p, born),
+                                (None, Some(a)) if t.attack_t < m.clip_duration(a) => (a, t.attack_t),
                                 _ => (m.idle_clip(), t.idle_t),
                             };
                             m.draw(&shaders, clip.0, clip.1, pos, yaw, outline_scale, false, None);
@@ -4269,7 +4364,10 @@ const VINE_END_FRAMES: i32 = 23;
                 particles.spawn(&swapped(&game, p, fx), [p[0], 0.0, p[1]], 1.0);
             }
             for (p, fx, k) in std::mem::take(&mut game.place_fx) {
-                particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k);
+                match power_fullscreen.get(&fx) {
+                    Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
+                    None => particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k),
+                };
             }
             // FreezeNearbyWater (ZoneEnter / ZoneExit): a land tower on water in an Ice Monkey's
             // zone shows its freezeAsset (FrozenPlatform) under it, kept while it stays in the zone.
@@ -5571,7 +5669,9 @@ const VINE_END_FRAMES: i32 = 23;
                     let profile_root=root.clone();let won=game.won;let completed_round=game.round;
                     let mode=game.mode_name.clone();let coop=coop_runtime.is_some();
                     let canonical_map=local_profile::map_id(&root,&map_key);
-                    let eligible=true; // Daily challenges are removed (DEVIATIONS.md 10).
+                    // Daily challenges are removed (DEVIATIONS.md 10); a community challenge
+                    // played solo earns no map medal or Monkey Money for the map.
+                    let eligible=solo_challenge.is_none();
                     // Monkey Money for the win (the game's amount), shown on the victory screen.
                     let tier=game.map_difficulty.unwrap_or(0);
                     let reward=if won{local_profile::money_reward(&local_profile::get(&root),&canonical_map,&mode,coop,tier)}else{0};
@@ -5643,6 +5743,12 @@ const VINE_END_FRAMES: i32 = 23;
         if autotest.is_some()&&std::env::var_os("RRBTD6_RESIZE_CHECK").is_some(){
             match frames{30=>request_new_screen_size(800.0,900.0),60=>request_new_screen_size(1920.0,720.0),90=>request_new_screen_size(1600.0,900.0),_=>{}}
             if matches!(frames,25|55|85|115){if let Some(path)=&autotest{get_screen_data().export_png(&format!("{path}.resize-{frames}.png"));}}
+        }
+        // Advanced > Show Performance Stats: under the cursor and the autotest screenshot; its own
+        // draw counts in the main thread's time; hidden under a full-screen menu.
+        let perf_on = (adv.perf_overlay && autotest.is_none()) || perf_env;
+        if let Some(h) = hud.as_ref().filter(|_| perf_on && menu.is_none()) {
+            perf.draw(h.perf_anchor(), Hud::canvas_scale());
         }
         draw_cursor(&cursor_up, &cursor_down);
 
@@ -5866,6 +5972,13 @@ const VINE_END_FRAMES: i32 = 23;
                 eprintln!("autotest: bloon models {:?}", bloon_models.iter().map(|(k, v)| (k, v.is_some())).collect::<Vec<_>>());
                 break;
             }
+        }
+        if perf_on {
+            let target = if adv.fps_cap == 0 { 60.0 } else { adv.fps_cap as f32 };
+            perf.frame((get_time() - cpu_t0) * 1000.0, (sim_stats.0 - perf_sim0).max(0.0) * 1000.0,
+                (game.bloons.len(), game.projectiles.len(), game.towers.len()), target);
+        } else {
+            perf.reset();
         }
         let frame_cpu=get_time()-cpu_t0;
         cpu_time += frame_cpu;

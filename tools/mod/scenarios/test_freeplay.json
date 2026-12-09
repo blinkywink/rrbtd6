@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Easy", "mode": "Standard", "quit": true, "cash": 10000000, "round": 40, "frames": 6000, "seed": 711005, "freeplay": true, "towers": [{"id": "DartMonkey-205", "x": -2.0, "y": 0.2}, {"id": "BombShooter-420", "x": 18.0, "y": 12.2}, {"id": "SuperMonkey-200", "x": -26.0, "y": 0.2}], "name": "test_freeplay"}

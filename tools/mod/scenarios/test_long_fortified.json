@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "quit": true, "cash": 10000000, "round": 44, "frames": 9000, "seed": 711007, "towers": [{"id": "DartMonkey-025", "x": -2.0, "y": 0.2}, {"id": "BombShooter-402", "x": 18.0, "y": 12.2}, {"id": "SuperMonkey-302", "x": -26.0, "y": 0.2}, {"id": "MonkeyVillage-220", "x": 18.0, "y": 28.2}], "name": "test_long_fortified"}

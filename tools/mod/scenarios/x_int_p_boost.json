@@ -1,0 +1,1 @@
+{"name": "x_int_p_boost", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 20, "frames": 3000, "quit": true, "cash": 10000000, "seed": 180962429, "towers": [{"id": "DartMonkey-000", "x": -34.0, "y": 4.2}, {"id": "DartMonkey-000", "x": -62.0, "y": 76.2}], "powers": [{"id": "MonkeyBoost", "frame": 600, "x": -34.0, "y": 4.2}]}

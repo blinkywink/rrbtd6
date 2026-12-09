@@ -1155,6 +1155,8 @@ def anim_node(t):
 
 
 M_ISACTIVE = 2086281974  # crc32("m_IsActive"): a GameObject binding's attribute
+# crc32("m_Color.r" / ".g" / ".b" / ".a"): a SpriteRenderer colour channel's attribute.
+M_COLOR = {2526845255: 0, 4215373228: 1, 2334886179: 2, 304273561: 3}
 
 
 def _sprite_frame(sp_obj, out_tex):
@@ -1177,13 +1179,19 @@ def _sprite_frame(sp_obj, out_tex):
 def _sample_clip(clip, clip_obj, out_tex):
     """`clip` (mecanim_clip.Clip) sampled every 1/60 s: {len, loop, tracks [{path hash, attr, samples}]}.
     attr 1 position, 2 rotation, 3 scale, 4 euler (transforms), 5 GameObject m_IsActive ([0 / 1]),
-    6 SpriteRenderer m_Sprite ([frame index], `frames` the track's sprites, null for none)."""
+    6 SpriteRenderer m_Sprite ([frame index], `frames` the track's sprites, null for none),
+    7 SpriteRenderer m_Color (the channels `ch` (0 r, 1 g, 2 b, 3 a) the clip animates, in order;
+    the others keep the renderer's colour)."""
     n = max(1, int(round((clip.stop - clip.start) * 60)))
     tracks = {}
     frames = {}
+    color = {}
     for path, attr, tid, pptr, ci, w in clip.generic_layout:
         if tid == 1 and attr == M_ISACTIVE:
             tracks[(path, 5)] = []
+        elif tid == 212 and not pptr and attr in M_COLOR:
+            tracks.setdefault((path, 7), [])
+            color.setdefault(path, []).append((M_COLOR[attr], ci))
         elif tid == 212 and pptr and attr == 0:
             tracks[(path, 6)] = []
             if path not in frames:
@@ -1196,7 +1204,7 @@ def _sample_clip(clip, clip_obj, out_tex):
                     except Exception:
                         fl.append(None)
                 frames[path] = fl
-    generic = any(k[1] in (5, 6) for k in tracks)
+    generic = any(k[1] in (5, 6, 7) for k in tracks)
     # Clip.pose's {path: {attr: values}} layout once (a path's attrs in first-seen order, the last
     # entry's channels winning), its track lists made in that order; then each frame's values are
     # computed once and copied straight in (as pose() + values() did, without the dicts).
@@ -1218,11 +1226,15 @@ def _sample_clip(clip, clip_obj, out_tex):
                     tracks[(path, 5)].append([1.0 if vals[ci] > 0.5 else 0.0])
                 elif tid == 212 and pptr and attr == 0:
                     tracks[(path, 6)].append([float(int(round(vals[ci])))])
+            for path, chans in color.items():
+                tracks[(path, 7)].append([float(vals[ci]) for _, ci in chans])
     out = []
     for (ph, a), smp in tracks.items():
         tr = {"path": ph, "attr": a, "samples": smp}
         if a == 6:
             tr["frames"] = frames.get(ph, [])
+        if a == 7:
+            tr["ch"] = [c for c, _ in color[ph]]
         out.append(tr)
     return {"len": clip.stop - clip.start, "loop": clip.loop, "tracks": out}
 
@@ -1353,6 +1365,7 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
         idx = len(systems)
         systems.append(node)
         by_go[go.object_reader.path_id] = idx
+        by_tr[tr.object_reader.path_id] = idx
         if ps is not None:
             by_ps[ps.object_reader.path_id] = idx
             node["system"] = system(ps.object_reader, os.path.join(out_dir, "tex"), env)
@@ -1378,6 +1391,16 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
                     sc = c.m_Script.read().m_ClassName if c.m_Script and c.m_Script.path_id else ""
                     if parts and sc in ("TextMeshPro", "NK_TextMeshPro"):
                         node["text"] = text_node(c.object_reader.read_typetree(), tr)
+                    if sc == "OffsetTowardsCamera":
+                        node["toward_camera"] = c.object_reader.read_typetree().get("offset", 0.0)
+                    if sc == "FullScreenEffectLayout":
+                        t = c.object_reader.read_typetree()
+                        cfg = t.get("config") or {}
+                        y = 0.0
+                        if cfg.get("m_PathID"):
+                            y = c.config.read().object_reader.read_typetree().get("yOffsetDist", 0.0)
+                        # Transform path ids (resolved to node indices below).
+                        node["fs_layout"] = {"y": y, "targets": [x.get("m_PathID", 0) for k in ("leftAlignTargets", "rightAlignTargets") for x in t.get(k) or []]}
                     if sc in CUSTOM_ANIMS:
                         a = anim_node(c.object_reader.read_typetree())
                         a["kind"] = CUSTOM_ANIMS[sc]
@@ -1401,7 +1424,12 @@ def export_root(env, root, name, root_tr=None, prefab=None, parts=True):
 
     by_go = {}
     by_ps = {}
+    by_tr = {}
     walk(root, None)
+    # FullScreenEffectLayout targets: Transform path ids -> node indices (outside: dropped).
+    for n in systems:
+        if "fs_layout" in n:
+            n["fs_layout"]["targets"] = [by_tr[x] for x in n["fs_layout"]["targets"] if x in by_tr]
     # Sub-emitters: ParticleSystem path ids -> node indices (outside this prefab: dropped).
     for n in systems:
         sy = n.get("system")

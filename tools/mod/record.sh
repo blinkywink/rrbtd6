@@ -148,10 +148,82 @@ restore_monitor() {
   MON_OLD=""
 }
 trap 'kill_game; restore_monitor' INT TERM
+# RECORD_SPEED=N: the recorder runs the game N times faster while recording (speed.txt; the
+# simulation's steps are the same, more of them per second).
+rm -f "$UD/speed.txt"
+[ -n "${RECORD_SPEED:-}" ] && echo "$RECORD_SPEED" > "$UD/speed.txt"
+trap 'rm -f "$UD/scenario.json" "$UD/speed.txt"; rm -rf "$LOCK" "$UD/batch"' EXIT
+# Copy one finished recording's files out (a batch run's "SimRecorder finished <name>: ..." line).
+copy_out() {
+  name=$1
+  cp "$UD/$name.rec" "$OUT/" 2>/dev/null || return 1
+  cp "$UD"/*.map "$OUT/" 2>/dev/null || true
+  cp "$UD/$name.fx" "$OUT/" 2>/dev/null || true
+  cp "$UD/$name.perf" "$OUT/" 2>/dev/null || true
+  cp "$UD/${name}_"*.png "$OUT/" 2>/dev/null || true
+}
+# RECORD_BATCH=1: every scenario in one launch (UserData/SimRecorder/batch/; the recorder goes back
+# to the main menu between them). A launch that crashes or stalls is started again with what's
+# left; a scenario that fails twice is dropped.
+record_batch() {
+  BD="$UD/batch"
+  rm -rf "$BD"; mkdir -p "$BD"
+  i=0
+  for sc in "$@"; do i=$((i+1)); cp "$sc" "$BD/$(printf %05d $i)_$(basename "$sc")"; done
+  failed_once=" "
+  while ls "$BD"/*.json >/dev/null 2>&1; do
+    kill_game
+    for i in $(seq 1 20); do running || break; sleep 1; done
+    for i in $(seq 1 20); do rm -f "$GAME/MelonLoader/Latest.log" 2>/dev/null && break; sleep 1; done
+    # (Each remaining scenario's old outputs go, so nothing stale is copied.)
+    for f in "$BD"/*.json; do
+      n=$(basename "$f" .json); n=${n#*_}
+      rm -f "$UD/$n.rec" "$UD/$n.fx" "$UD/$n.perf" "$UD/${n}_"*.png 2>/dev/null || true
+    done
+    sleep 2
+    powershell -NoProfile -Command "Start-Process '$URI'"
+    started=""
+    for i in $(seq 1 60); do
+      if grep -q "SimRecorder\] scenario " "$GAME/MelonLoader/Latest.log" 2>/dev/null; then started=1; break; fi
+      sleep 3
+    done
+    seen=0; last=-1; still=0
+    while :; do
+      [ -n "$started" ] || break
+      lines=$(grep "SimRecorder finished " "$GAME/MelonLoader/Latest.log" 2>/dev/null || true)
+      n=$(printf '%s' "$lines" | grep -c . || true)
+      while [ "$seen" -lt "$n" ]; do
+        seen=$((seen+1))
+        l=$(printf '%s\n' "$lines" | sed -n "${seen}p")
+        name=$(echo "$l" | sed 's/.*SimRecorder finished \([^:]*\):.*/\1/')
+        res=$(echo "$l" | sed 's/.*SimRecorder finished [^:]*: //' | tr -d '\r')
+        for w in 1 2 3 4 5; do [ -f "$UD/$name.rec" ] && break; sleep 1; done
+        if copy_out "$name"; then echo "$name: SimRecorder done: $res"; else echo "$name: FAILED (no recording; $res)"; fi
+      done
+      running || break
+      cur=$(ls "$BD"/*.json 2>/dev/null | head -1); cur=$(basename "${cur:-x}" .json); cur=${cur#*_}
+      size=$(( $(stat -c %s "$UD/$cur.rec" 2>/dev/null || echo 0) + $(stat -c %s "$GAME/MelonLoader/Latest.log" 2>/dev/null || echo 0) + $(stat -c %s "$UD/$cur.perf" 2>/dev/null || echo 0) ))
+      if [ "$size" = "$last" ]; then still=$((still + 3)); else still=0; last=$size; fi
+      if [ "$still" -ge "$STALL" ]; then echo "$cur: stalled ${STALL}s, killing the game"; kill_game; break; fi
+      sleep 3
+    done
+    first=$(ls "$BD"/*.json 2>/dev/null | head -1)
+    [ -n "$first" ] || break
+    fn=$(basename "$first" .json); fn=${fn#*_}
+    case "$failed_once" in
+      *" $fn "*) echo "$fn: FAILED (twice)"; grep "SimRecorder" "$GAME/MelonLoader/Latest.log" 2>/dev/null | tail -5; rm -f "$first" ;;
+      *) echo "$fn: retrying"; failed_once="$failed_once$fn " ;;
+    esac
+  done
+}
+if [ -n "${RECORD_BATCH:-}" ]; then
+  record_batch "$@"
+else
 for sc in "$@"; do
   # A failed or frozen launch gets one more try.
   record_one "$sc" || { echo "$(basename "$sc" .json): retrying"; record_one "$sc" || true; }
 done
+fi
 kill_game
 # (After the game has gone: it saves its monitor as it quits.)
 for i in $(seq 1 20); do running || break; sleep 1; done

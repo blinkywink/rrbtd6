@@ -49,7 +49,7 @@
       [
         [
           "Dart Monkey",
-          67,
+          78,
           80
         ],
         [
@@ -139,7 +139,7 @@
         ],
         [
           "Druid",
-          33,
+          32,
           35
         ],
         [
@@ -249,7 +249,7 @@
         ],
         [
           "Psi",
-          3,
+          2,
           3
         ],
         [
@@ -279,22 +279,22 @@
       [
         [
           "Map spot checks",
-          70,
+          79,
           82
         ],
         [
           "Towers on many maps",
-          76,
+          88,
           96
         ],
         [
           "Heroes on other maps",
-          27,
+          32,
           37
         ],
         [
           "Tier 5 towers on other maps",
-          23,
+          24,
           25
         ],
         [
@@ -314,7 +314,7 @@
         ],
         [
           "Upgraded towers",
-          88,
+          93,
           98
         ],
         [
@@ -329,32 +329,32 @@
         ],
         [
           "Abilities",
-          20,
+          22,
           25
         ],
         [
           "Combos",
-          12,
+          13,
           19
         ],
         [
           "Heroes",
-          49,
+          46,
           52
         ],
         [
           "Every map",
-          45,
+          77,
           82
         ],
         [
           "Towers on maps",
-          11,
+          25,
           26
         ],
         [
           "Some knowledge on",
-          80,
+          84,
           92
         ]
       ]

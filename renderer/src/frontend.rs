@@ -73,7 +73,7 @@ const ACC_TOGGLES: [(&str, &str); 4] = [("AmbientMapFx", "Ambient"), ("TowerSnap
 const TIERS: [&str; 4] = ["BeginnerBtn", "IntermediateBtn", "AdvancedBtn", "ExpertBtn"];
 const DIFFICULTIES: [&str; 3] = ["Easy", "Medium", "Hard"];
 /// Each difficulty's mode buttons (ModeSelectScreen) -> game.json mode name.
-const MODE_BUTTONS: [&[(&str, &str)]; 3] = [
+pub(crate) const MODE_BUTTONS: [&[(&str, &str)]; 3] = [
     &[("Standard", "Easy"), ("PrimaryOnly", "Easy PrimaryOnly"), ("Deflation", "Easy Deflation"), ("Sandbox", "Easy Sandbox")],
     &[("Standard", "Medium"), ("MilitaryOnly", "Medium MilitaryOnly"), ("Apopalypse", "Medium Apopalypse"),
       ("Reverse", "Medium Reverse"), ("Sandbox", "Medium Sandbox")],
@@ -102,6 +102,9 @@ pub enum Screen {
 pub enum FrontAction {
     /// Start a game: map directory key and game.json mode name.
     Play { map: String, mode: String },
+    /// Start a community challenge (the Content Browser's Challenges tab): map directory key,
+    /// game.json mode name and its rules (community_index.rs).
+    PlayChallenge(crate::community_index::Planned),
     Coop(rrbtd6_coop::MatchStart),
     Quit,
     Jukebox(jukebox::Change),
@@ -2621,6 +2624,10 @@ impl Hud {
         // the page again with what the import made of the mod.
         if let Some(path) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_editor_request()) {
             if self.mod_editor.available() { self.mod_editor.open(path.as_deref()); }
+        }
+        // The Content Browser's Challenges tab: Play.
+        if let Some(planned) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_play_request()) {
+            out = Some(FrontAction::PlayChallenge(planned));
         }
         if let Some(crate::mod_editor::Closed::Done) = self.mod_editor.draw(full, &mut ctx) {
             if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); } }

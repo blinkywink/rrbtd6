@@ -501,7 +501,11 @@ impl Game {
         if (1..=3).any(|k| self.param(i, &format!("path{k}TierMax")) >= 0.0) {
             self.towers[nt].tier_cap = self.param(i, "resultingPath1TierMax").dmax(0.0) as u8;
         }
-        self.place_fx.push((pos, "UpgradeEffect".into(), 1.0));
+        // Then Simulation.SpawnEffect (VERIFIED-DECOMP Activate @0x180fa23b0) of the model's
+        // effectAtTowerId (WornHerosCapeTransformation, game.json params.effect_fx) at the new
+        // tower. Display only (place_fx); UpgradeEffect on data from before effect_fx.
+        let fx = pstr("effect_fx");
+        self.place_fx.push((pos, if fx.is_empty() { "UpgradeEffect".into() } else { fx }, 1.0));
         // TowerManager.DestroyTower: gone, with what goes with it.
         if let Some(t) = self.towers.iter().position(|x| x.id == old_id) {
             let tw = self.towers.remove(t);

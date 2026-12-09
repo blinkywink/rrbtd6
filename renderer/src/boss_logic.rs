@@ -78,6 +78,7 @@ pub struct HealthTrigger {
     percentages: Vec<f32>,
     pub action_ids: Vec<String>,
     repeat_first: bool,
+    prevent_fallthrough: bool,
     lowest: i32,
     max: i32,
     /// currentSkull: how many of `percentages` have been passed.
@@ -91,10 +92,44 @@ impl HealthTrigger {
             percentages: list("percentageValues").iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect(),
             action_ids: list("actionIds").iter().filter_map(|v| v.as_str().map(String::from)).collect(),
             repeat_first: model["repeatFirst"] == true,
+            prevent_fallthrough: model["preventFallthrough"] == true,
             lowest: max_health,
             max: max_health,
             skull: 0,
         }
+    }
+
+    /// HealthPercentTrigger.GetModifiedDamage (VERIFIED-DISASM, 58.2 @0x1813522e0, same code as the 58.1
+    /// decompile @0x1813582a0): with preventFallthrough a hit that would take health past the next
+    /// skull is cut to Math.Max(1, health - (int)(maxHealth x p)), so it stops at the skull. Not
+    /// repeating: the first p with lowestHealth / max > p >= (health - (int)damage) / max. Repeating:
+    /// k from 1 / p - 1 down to 0, the first (int)(k x p x max) above health - (int)damage.
+    pub fn modified_damage(&self, health: i32, damage: f32) -> f32 {
+        if !self.prevent_fallthrough || (health as f32 - damage) >= self.lowest as f32 {
+            return damage;
+        }
+        let max = self.max as f32;
+        let after = health - damage as i32;
+        let cut = |threshold: i32| 1.0f32.max((health - threshold) as f32);
+        if !self.repeat_first {
+            let (low, new) = (self.lowest as f32 / max, after as f32 / max);
+            for &p in &self.percentages {
+                if low > p && p >= new {
+                    return cut((max * p) as i32);
+                }
+            }
+            return damage;
+        }
+        let Some(&step) = self.percentages.first() else { return damage };
+        let mut k = 1.0 / step - 1.0;
+        while k >= 0.0 {
+            let threshold = (k * step * max) as i32;
+            if after < threshold {
+                return cut(threshold);
+            }
+            k += -1.0;
+        }
+        damage
     }
 
     /// HealthPercentTrigger.Damage: how many times to run every action, given the health before a
@@ -174,6 +209,11 @@ pub struct BossScript {
     timers: Vec<TimeTrigger>,
     /// WaitForSecondsAction: (frame it's due, the action ids it then runs).
     waiting: Vec<(u32, Vec<String>)>,
+}
+
+/// A trigger or wait model's actionIds.
+pub fn action_ids(model: &Value) -> Vec<String> {
+    ids(model)
 }
 
 fn ids(model: &Value) -> Vec<String> {
@@ -347,6 +387,18 @@ mod tests {
         let mut t = skulls();
         assert_eq!(t.damage(1000, 5000), 3);
         assert_eq!(t.damage(0, 5), 0);
+    }
+
+    #[test]
+    fn prevent_fallthrough_stops_a_hit_at_the_skull() {
+        let mut t = HealthTrigger::new(&json!({"percentageValues":[0.75,0.5,0.25],"actionIds":["A","B","C"],"preventFallthrough":true}), 1000);
+        assert_eq!(t.modified_damage(800, 100.0), 50.0);
+        assert_eq!(t.modified_damage(800, 40.0), 40.0);
+        assert_eq!(t.damage(800, 50), 1);
+        // At the skull, the next hit is cut at 50%.
+        assert_eq!(t.modified_damage(750, 400.0), 250.0);
+        let free = HealthTrigger::new(&json!({"percentageValues":[0.75],"actionIds":["A"]}), 1000);
+        assert_eq!(free.modified_damage(800, 100.0), 100.0);
     }
 
     #[test]

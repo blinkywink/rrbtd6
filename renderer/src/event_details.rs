@@ -30,12 +30,7 @@ impl Detail {
         if self.second==now{return;}self.second=now;
         let base="Canvas/ChallengeRulesScreen/Content";
         node.hide_named(&["ClickBlock","RelicPopupInfo","RelicPopupPoint","RelicsScroll"]);
-        if self.tower_template.is_none() {
-            self.tower_template=node.find(&format!("{base}/Towers/TowerPrefab")).or_else(||node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/TowerPrefab"))).cloned();
-        }
-        if self.any_hero_template.is_none() {
-            self.any_hero_template=node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/AnyHeroPrefab")).cloned();
-        }
+        self.templates(node,base);
         let default_lbl=self.text("EditorDefaultValue","Default").to_owned();
         let unlimited_lbl=self.text("EditorInfiniteMaxTowers","Unlimited").to_owned();
         let Some(data)=super::home_events::detail(&self.root,self.key)else{
@@ -59,6 +54,23 @@ impl Detail {
         let title_path=format!("{base}/TopInfo/Title");
         node.set_text(&title_path,&data["title"].as_str().unwrap_or("Event details").replace('_'," "));
         if !challenge.is_object(){node.set_text(&title_path,"Event details are currently unavailable");return;}
+        self.fill(node,base,challenge);
+    }
+    /// The rows' templates (kept: filling replaces the lists' children).
+    fn templates(&mut self,node:&Node,base:&str){
+        if self.tower_template.is_none() {
+            self.tower_template=node.find(&format!("{base}/Towers/TowerPrefab")).or_else(||node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/TowerPrefab"))).cloned();
+        }
+        if self.any_hero_template.is_none() {
+            self.any_hero_template=node.find(&format!("{base}/Towers/TowerScrollRect/TowerContainer/TowerContent/AnyHeroPrefab")).cloned();
+        }
+    }
+    /// A challenge's rules (DailyChallengeModel's public fields, as NK's Open Data serves them) on
+    /// a ChallengeRulesScreen whose Content is at `base`: starting rules, rules, modifiers, towers.
+    pub fn fill(&mut self,node:&mut Node,base:&str,challenge:&serde_json::Value){
+        self.templates(node,base);
+        let default_lbl=self.text("EditorDefaultValue","Default").to_owned();
+        let unlimited_lbl=self.text("EditorInfiniteMaxTowers","Unlimited").to_owned();
         let start=&challenge["startRules"];
         for (row,key,native) in [("StartingCashDetail","startingCash","cash"),("StartingLivesDetails","lives","lives"),("StartRoundDetails","startRound","round"),("EndRoundDetails","endRound","endRound")] {
             let v=challenge[key].as_i64().or_else(||start[native].as_i64());
@@ -90,8 +102,9 @@ impl Detail {
                 let mut card=template.clone();card.name=format!("EventTower{i}");card.active=true;
                 let id=if id=="ChosenPrimaryHero"{"Quincy"}else{id};
                 let shop=CATALOG.get().and_then(|c|c["shop"].as_array()).and_then(|rows|rows.iter().find(|r|r["id"]==id));
-                let icon=shop.and_then(|r|r["icon"].as_str()).unwrap_or(id);
-                card.set_sprite("Icon",Some(icon));
+                // (A shop row without an icon, TackShooter's: its portrait, 000-<id>.)
+                let icon=shop.and_then(|r|r["icon"].as_str()).map(str::to_owned).unwrap_or_else(||if shop.is_some(){format!("000-{id}")}else{id.to_owned()});
+                card.set_sprite("Icon",Some(&icon));
                 let category=match shop.and_then(|r|r["set"].as_i64()){Some(1)=>"Primary",Some(2)=>"Military",Some(4)=>"Magic",Some(8)=>"Support",_=>"Hero"};
                 if let Some(img)=card.img.as_mut(){img.sprite=Some(format!("TowerContainer{category}"));}
                 card.set_active("ExcludedIcon",false);

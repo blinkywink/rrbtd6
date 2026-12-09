@@ -83,3 +83,60 @@ as a one-session "parked" entry. Don't add recordings to a parked set.
 - The degree each `_inv` run reaches is in the recording's log ("paragon investment X degree D"):
   note it per tower in `research/towers/<tower>.md` and add a recording for any degree range
   (damage / pierce / rate step in `paragon_degree`) that no run covers.
+
+## Coverage gaps (2026-12-08; update as they close)
+Recorded or queued tonight: 58.1 re-records of every 57.x recording, 690 missing tower states, 141 x_ extras,
+606 map/hero/mode scenarios, 79 x_int_* interaction scenarios (catalogue: research/interactions.md).
+Still missing, to add:
+- Paragon states (the 65th per paragon tower) are hand-made: check each of the 14 has a 58.1 recording.
+- FIXED on branch claude/recorder-features-592163 (2026-12-08): the rt_* / lg_* / x_int_* "error:
+  System.NullReferenceException" was a 0-0-0 tower id ("DartMonkey-000"): GetTowerFromId wants the base name
+  ("DartMonkey") and returned null, so CreateTowerAt(null) threw. 196 scenarios place one at the start (none ever
+  recorded); 12 recorded ones place one late and the game silently skipped it, so they lack towers and must be
+  re-recorded: x_int_h_rosalia5/6, x_int_h_silas12/13, x_int_k_village, x_int_v_disc001-004, x_int_v_expert,
+  x_int_v_mentor, x_int_v_stack_disc. The recorder now maps "X-000" to "X" (Recorder.ModelFor), keeps going when
+  one tower fails to place ("# placeerr k type", "# refused k"), and writes an error's stack to <name>.err. The
+  harness skips a "# upgrade" whose tower is missing instead of panicking. rt_* (~600) record fine; rt_0064 "no result" is clone-side.
+- Recorder features added on branch claude/recorder-features-592163 (not installed until the main session does;
+  see "Recorder fields" below): per-tower abilities, round-timed place / upgrade / sell, spec-index sells, mk_nodes,
+  freeplay through the victory. Still missing: a water map with room for 3+ water receivers (Logs pond too small).
+  Fortified rounds (> 3600 frames): no cap in the recorder or record.sh; gen_interaction_scenarios.py allows > 3600
+  on an entry marked "long": True.
+- Effects not in game.json yet, so no deliberate recording: Energizer, Gwendolin Heat It Up, Ezili Sacrificial
+  Totem, Corvus spells (catalogued by buff icon only).
+- Every ability tier must fire its ability twice in its state recording: audit the new state recordings.
+- Heroes by complexity (above): Geraldo/Corvus ~60 each, check counts after this batch.
+- Co-op / two-player inputs, Monkey Knowledge per tree, more maps per tower, bosses (normal+elite) per tower family:
+  not yet planned as scenario families.
+- Performance comparison suite (owner, 2026-12-08, later): real-BTD6 stress recordings (late freeplay, many
+  tier 5s/paragons, big bloon counts) plus a few normal games, each logging frame time / FPS / 1% lows, CPU
+  and RAM in the real game (SimRecorder `perf` mode already writes per-frame ms, bloons, private MB to
+  <name>.perf: extend with CPU and 1%/0.1% lows; perf_bad40 / perf_bad500 / perf_r200 exist, unrecorded), then the
+  same scenarios replayed in RustTD6 with the same metrics (the perf overlay's counters), and a report
+  per scenario: "RustTD6 is X% faster / uses Y% less RAM". Run at normal speed, one per launch (not batch/speed).
+
+## Recorder fields (SimRecorder, 2026-12-08; doc comments in tools/mod/SimRecorder/SimRecorder.cs)
+All optional; left out, a scenario records as before. Test scenarios: tools/mod/scenarios/test_*.json.
+- `TowerSpec.abilities`: [{frame | round, index | name, force}] this tower's own ability after a frame or at a
+  round's start (round = the number the game shows, F-line round + 1). force (default) = Activate(true), else only
+  when ready. Writes "AB id model" and "# tability <non-sub index> <model> <frame> <force> <ok>"; the harness
+  (game.rs) activates the clone ability whose name (spaces removed) is in that model name. test_tower_ability.
+- `UpgradeSpec.round`, `TowerSpec.place_round`, `TowerSpec.sell_round`: at a round's start instead of a frame, on
+  the spec's own tower; the body gets "# upgrade / # place / # sell" with the frame it happened after (the harness
+  reads those lines anywhere, no change). test_round_actions.
+- `Scenario.spec_index`: frame-timed upgrades and sell_frame act on the spec's own tower; written to the body as
+  "# upgrade / # sell <non-sub index at that time> ..." (no header lines). Several sells per scenario. test_multi_sell.
+- `Scenario.mk_nodes`: KnowledgeModel names; masks built from GameModel.allKnowledge (category, idx), used as
+  mk_masks (implies mk); unknown name ends the run. Names: local_extracted/game/mk_items.json. test_mk_nodes.
+- `Scenario.freeplay` now does what the Freeplay button does (EnterFreeplay_Impl: StartFreePlay, blockAutoPlay on,
+  matchJustWon off) and presses a VictoryScreen's FreeplayClick if one opens; "# freeplay frame" in the body.
+  test_freeplay (Easy 40 -> 41+). 58.2 batch (speed 10): the first version, StartFreePlay called inside the
+  blocked OnVictory (i.e. inside Simulation.Simulate), stopped the simulation stepping right after StartRound (log
+  silent, window responsive). Now the sequence runs on the next OnUpdate and TimeManager.gamePaused is cleared
+  if set. Owner: the real game waits on a "continue to freeplay" click; for 20 s after entering freeplay the
+  recorder presses any visible button labelled OK / Continue / *freeplay* (log line + "# pressed label frame").
+  Unverified in the game until test_freeplay is re-recorded; a "# stuck" line lists the visible buttons.
+- Watchdog: in a recording, no new simulated frame for 60 real seconds -> "# stuck <time/sim/screen state>" and
+  "# end error: stuck" (the same state in the log), and a batch goes on to the next scenario. A hung main thread
+  can't run it; record.sh's STALL (90 s) still kills the game then.
+- Long runs: test_long_fortified (Hard 44, 9000 frames).

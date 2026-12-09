@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.." || exit 1
 R=research/dumps/recordings
 LOG="$TEMP/rerec581.log"
 PARK="$TEMP/rerec581_park"; mkdir -p "$PARK"
-grep -v '^\s*$' "$1" | xargs -n 25 | while read -r chunk; do
+grep -v '^\s*$' "$1" | xargs -n "${CHUNK:-25}" | while read -r chunk; do
   free=$(df -m /c | awk 'NR==2{print $4}')
   if [ "$free" -lt 8000 ]; then echo "!! stopping: only $free MB free on C:" >> "$LOG"; break; fi
   for n in $chunk; do [ -f "$R/$n.rec" ] && mv "$R/$n.rec" "$PARK/$n.rec"; done

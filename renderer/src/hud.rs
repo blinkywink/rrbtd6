@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::path::Path;
 #[path = "coop_hud.rs"]
 mod coop_hud;
+#[path = "boss_hud.rs"]
+mod boss_hud;
 #[path = "placement_buttons.rs"]
 mod placement_buttons;
 pub use placement_buttons::PlaceClick;
@@ -141,6 +143,7 @@ pub struct Hud {
     pub(crate) mod_ui:crate::mod_ui::ModUi,
     pub(crate) account_ui:crate::account_ui::AccountUi,
     coop: coop_hud::CoopHud,
+    boss: boss_hud::BossHud,
     place_btns: placement_buttons::PlaceButtons,
     pub(crate) left: Node,
     right: Node,
@@ -520,6 +523,7 @@ impl Hud {
             mod_ui:crate::mod_ui::ModUi::load(root),
             account_ui:Default::default(),
             coop,
+            boss: boss_hud::BossHud::load(&dir),
             place_btns: placement_buttons::PlaceButtons::load(&dir),
             left,
             right,
@@ -849,6 +853,17 @@ impl Hud {
                     spacing: 0.0,
                 });
             }
+        }
+    }
+
+    /// Advanced > Show Performance Stats: where its panel goes, under the lives and cash (their
+    /// left edge, below the lower of the two), or the top-left corner when they aren't shown.
+    pub fn perf_anchor(&self) -> Vec2 {
+        let s = Self::canvas_scale();
+        let groups = ["HealthGroup", "CashGroup"].map(|g| self.left.rect(&format!("LeftGroup/LayoutGroup/{g}")));
+        match groups.iter().flatten().copied().reduce(|a, b| a.combine_with(b)) {
+            Some(r) => vec2(r.x.max(20.0 * s), r.bottom() + 80.0 * s),
+            None => vec2(40.0 * s, 300.0 * s),
         }
     }
 
@@ -1941,6 +1956,7 @@ impl Hud {
         }
         draw_tree(&mut self.left, map, &mut ctx);
         draw_tree(&mut self.right, map, &mut ctx);
+        self.boss.draw(game, map, &mut ctx);
         draw_tree(&mut self.shop, full, &mut ctx);
         self.draw_geraldo(game, selected, canvas.y, s, &mut out);
         // BloonMenu.ShowHideExternal listens to placement-blocking UI, not TSM side.

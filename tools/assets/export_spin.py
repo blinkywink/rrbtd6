@@ -23,8 +23,9 @@ OUT = ROOT / "local_extracted"
 AA = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam/steamapps/common/BloonsTD6/BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
 
 
-def walk(go, spin, out):
-    """Renderers in hierarchy order with the spin (rps, start) they're under, if any."""
+def walk(go, spin, out, simple=False):
+    """Renderers in hierarchy order with the spin (rps, start) they're under, if any. `simple`:
+    CustomRotationSimple counts too."""
     comps = [c.component if hasattr(c, "component") else c for c in go.m_Component]
     renderer = False
     for ptr in comps:
@@ -34,15 +35,31 @@ def walk(go, spin, out):
         elif t == "MonoBehaviour":
             try:
                 mb = ptr.read()
-                if mb.m_Script.read().m_ClassName == "RotateDisplayModel":
+                cls = mb.m_Script.read().m_ClassName
+                if cls == "RotateDisplayModel":
                     tt = ptr.read_typetree()
                     spin = (float(tt["rotationsPerSecond"]), float(tt["startingRotation"]))
+                # CustomRotationSimple (the Rare Quincy Action Figure's turntable and figure): its own
+                # transform turned by AngleAxis(angle + speed x deltaTime x 360, rotationAxis)
+                # (export_home_animations.py: speed is in turns a second). Only a vertical axis with a
+                # fixed start (minStartingOffset == maxStartingOffset) is taken; one under another
+                # adds to it (a child turns with its parent). Geraldo's shop items only (`simple`): the
+                # renderer turns a part about its own centre, and elsewhere (the Beast Handler fish)
+                # the rotated object holds the mesh off its pivot, an orbit this can't draw.
+                elif cls == "CustomRotationSimple" and simple:
+                    tt = ptr.read_typetree()
+                    ax = tt.get("rotationAxis") or {}
+                    if tt.get("isEnabled", 1) and abs(ax.get("x", 0.0)) < 1e-6 and abs(ax.get("z", 0.0)) < 1e-6 and ax.get("y", 0.0) \
+                            and tt.get("minStartingOffset", 0.0) == tt.get("maxStartingOffset", 0.0):
+                        rps = float(tt["speed"]) * (1.0 if ax["y"] > 0 else -1.0)
+                        start = float(tt.get("minStartingOffset", 0.0))
+                        spin = (spin[0] + rps, spin[1] + start) if spin else (rps, start)
             except Exception:
                 pass
     if renderer:
         out.append((go.m_Name, spin))
     for ch in go.m_Transform.read().m_Children:
-        walk(ch.read().m_GameObject.read(), spin, out)
+        walk(ch.read().m_GameObject.read(), spin, out, simple)
 
 
 def main():
@@ -69,7 +86,7 @@ def main():
             if obj is None:
                 continue
             found = []
-            walk(obj.read(), None, found)
+            walk(obj.read(), None, found, "/Monkeys/Geraldo/Graphics/ShopItems/" in path)
             if not any(s for _, s in found):
                 continue
             parts = [p["name"] for p in json.loads((f / "meta.json").read_text(encoding="utf-8"))["parts"]]

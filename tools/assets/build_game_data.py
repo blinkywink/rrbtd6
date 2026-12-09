@@ -427,6 +427,7 @@ def main():
         filters, exclude_bloons, exclude_tags, require_tags = [], [], [], []
         skip_mutated, need_mutated = [], []
         glue_filter, skip_frozen, cant_hit = 0, False, 0
+        cant_moab = False
         filter_chance = None
         cone_angle = None
         out_require_effects = None
@@ -468,6 +469,23 @@ def main():
                     # its lifespan (recording combo7_ninja_paragon_mk rt 847-875).
                     if x["type"] == "FilterMoabModel":
                         (exclude_tags if x["f"].get("flip") else require_tags).append("Moabs")
+                    # Projectile.CalcCantTargetMoab (VERIFIED-DECOMP 58.1 @0x180fb3de0): any filter's
+                    # CantTargetMoab sets cantHitMoab, and CollisionChecker.Process (@0x181276b00) then
+                    # queries the BloonGrid with pad 0 instead of 40. FilterOutTag @0x180f4a9e0: tag
+                    # "Moabs"; FilterWithTag @0x180f4bc20: moabTag ? inclusive : false; FilterWithTags
+                    # @0x180f4bf30: any tag "Moabs" / "Purple" / BloonType.IsMoab (.cctor @0x1814c06e0:
+                    # Moab, Bfb, Zomg, Ddt, Bad), inclusive ? found : !found; FilterMoab @0x180f49880: flip.
+                    t = x["type"]
+                    if t == "FilterOutTagModel" and x["f"].get("tag") == "Moabs":
+                        cant_moab = True
+                    if t == "FilterWithTagModel" and x["f"].get("moabTag") and x["f"].get("inclusive"):
+                        cant_moab = True
+                    if t == "FilterWithTagsModel":
+                        found = any(g in ("Moabs", "Purple", "Moab", "Bfb", "Zomg", "Ddt", "Bad")
+                                    for g in (deref(x["f"].get("tags")) or []) if isinstance(g, str))
+                        cant_moab |= found if x["f"].get("inclusive") else not found
+                    if t == "FilterMoabModel" and x["f"].get("flip"):
+                        cant_moab = True
                     if x["type"] == "FilterGlueLevelModel":
                         glue_filter = x["f"]["glueLevel"]
                     if x["type"] == "FilterFrozenBloonsModel":
@@ -935,7 +953,7 @@ def main():
             "exclude_bloons": exclude_bloons,
             "skip_mutated": skip_mutated,
             "need_mutated": need_mutated,
-            "exclude_tags": exclude_tags, "require_tags": require_tags,
+            "exclude_tags": exclude_tags, "require_tags": require_tags, "cant_moab": cant_moab,
             "glue_filter": glue_filter,
             "skip_frozen": skip_frozen,
             "cant_hit": cant_hit,

@@ -1,0 +1,1 @@
+{"name": "x_int_s_central", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 5, "frames": 3600, "quit": true, "cash": 10000000, "seed": 267966962, "towers": [{"id": "BananaFarm-500", "x": -2.0, "y": 0.2}, {"id": "BananaFarm-000", "x": -30.0, "y": -3.8}, {"id": "BananaFarm-000", "x": -22.0, "y": -19.8}, {"id": "BananaFarm-000", "x": -90.0, "y": 24.2}]}

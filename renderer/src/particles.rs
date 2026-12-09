@@ -595,7 +595,8 @@ struct StateJson {
 }
 
 /// attr 1 localPosition, 2 localRotation (x y z w), 3 localScale, 4 localEulerAngles,
-/// 5 GameObject active ([0 / 1]), 6 SpriteRenderer sprite ([index into `frames`]).
+/// 5 GameObject active ([0 / 1]), 6 SpriteRenderer sprite ([index into `frames`]),
+/// 7 SpriteRenderer colour (the channels `ch`, 0 r 1 g 2 b 3 a, in that order).
 #[derive(Deserialize, Clone)]
 struct TrackJson {
     node: usize,
@@ -603,6 +604,16 @@ struct TrackJson {
     samples: Vec<Vec<f32>>,
     #[serde(default)]
     frames: Vec<Option<FrameJson>>,
+    #[serde(default)]
+    ch: Vec<u8>,
+}
+
+/// A FullScreenEffectLayout (export_particles.py): its config's yOffsetDist and the nodes of
+/// its leftAlignTargets and rightAlignTargets.
+#[derive(Deserialize, Clone)]
+struct FsLayoutJson {
+    y: f32,
+    targets: Vec<usize>,
 }
 
 /// One sprite a sprite track swaps in.
@@ -645,6 +656,11 @@ struct NodeJson {
     clip: Option<ClipJson>,
     #[serde(default)]
     text: Option<TextJson>,
+    /// OffsetTowardsCamera.offset.
+    #[serde(default)]
+    toward_camera: Option<f32>,
+    #[serde(default)]
+    fs_layout: Option<FsLayoutJson>,
 }
 
 /// A world-space TextMeshPro node (export_particles.py text_node): its placeholder text, font
@@ -742,6 +758,8 @@ pub struct EffectDef {
     texts: Vec<(usize, TextJson)>,
     /// UnityDisplayNode.isSprite for this prefab as a display (its root's SpriteRenderer).
     sprite_display: bool,
+    /// FullScreenEffectLayout align targets: (node, yOffsetDist).
+    fs_layout: Vec<(usize, f32)>,
 }
 
 struct NodeDef {
@@ -752,6 +770,8 @@ struct NodeDef {
     rot: Quat,
     scale: Vec3,
     active: bool,
+    /// OffsetTowardsCamera.offset.
+    toward: Option<f32>,
 }
 
 struct SpriteDef {
@@ -864,6 +884,7 @@ impl EffectDef {
                 rot: Quat::from_array(n.rot).normalize(),
                 scale: Vec3::from_array(n.scale),
                 active: n.active,
+                toward: n.toward_camera,
             });
             if let Some(sp) = n.sprite.as_ref().filter(|s| s.enabled) {
                 if let Some(tex) = load_tex(&sp.texture, &mut textures) {
@@ -988,6 +1009,11 @@ impl EffectDef {
         for a in &anims {
             moved[a.target] = true;
         }
+        for (i, n) in nodes.iter().enumerate() {
+            if n.toward.is_some() && n.parent.is_some() {
+                moved[i] = true;
+            }
+        }
         for (_, c) in &clips {
             for t in &c.tracks {
                 if t.node < moved.len() {
@@ -1014,6 +1040,7 @@ impl EffectDef {
                 is_sub[k] = true;
             }
         }
+        let fs_layout: Vec<(usize, f32)> = j.nodes.iter().filter_map(|n| n.fs_layout.as_ref()).flat_map(|l| l.targets.iter().map(move |&t| (t, l.y))).filter(|&(t, _)| t < nodes.len()).collect();
         let clip_frames = clips
             .iter()
             .map(|(_, c)| {
@@ -1030,7 +1057,7 @@ impl EffectDef {
                 }
             })
             .collect();
-        Some(EffectDef { systems, nodes, sprites, meshes, anims, anim_owner, clips, clip_frames, baked, sys_animated, subs, is_sub, texts, sprite_display: j.sprite_display })
+        Some(EffectDef { systems, nodes, sprites, meshes, anims, anim_owner, clips, clip_frames, baked, sys_animated, subs, is_sub, texts, sprite_display: j.sprite_display, fs_layout })
     }
 }
 
@@ -1155,6 +1182,11 @@ struct Instance {
     /// Per node: its world matrix (prefab-root space) where a model's animation puts it (the
     /// joint a tower's particle system hangs from), else none.
     overrides: Vec<Option<Mat4>>,
+    /// The effect's lifespan (EffectModel.lifespan, seconds): it is removed then, whatever
+    /// still plays (none: when its particles are done).
+    life: Option<f32>,
+    /// FullScreenEffectLayout.Start's moves: (node, local y added).
+    nudge: Vec<(usize, f32)>,
 }
 
 struct Rng(u32);
@@ -1265,7 +1297,7 @@ impl Instance {
             .collect();
         let clip_t = vec![0.0; def.clips.len()];
         let clip_state = def.clips.iter().map(|(_, c)| if c.states.is_empty() { 0 } else { c.entry }).collect();
-        Self { def, at, scale, states, age: 0.0, ambient: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new() }
+        Self { def, at, scale, states, age: 0.0, ambient: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), life: None, nudge: Vec::new() }
     }
 
     /// The nodes' local transforms and sprite colours now (prefab space): the export's, with the
@@ -1275,6 +1307,9 @@ impl Instance {
     fn pose(&self) -> (Vec<(Vec3, Quat, Vec3, bool)>, HashMap<usize, [f32; 4]>) {
         let def = &self.def;
         let mut local: Vec<(Vec3, Quat, Vec3, bool)> = def.nodes.iter().enumerate().map(|(i, n)| (n.pos, n.rot, n.scale, n.active && !self.disabled.contains(&i))).collect();
+        for &(n, dy) in &self.nudge {
+            local[n].0.y += dy;
+        }
         let mut colors: HashMap<usize, [f32; 4]> = HashMap::new();
         for (a, &(elapsed, _, _, off)) in def.anims.iter().zip(&self.anim_state) {
             if elapsed <= 0.0 {
@@ -1339,9 +1374,30 @@ impl Instance {
                     }
                     // GameObject.SetActive (stepped).
                     5 => local[tr.node].3 = a.first().copied().unwrap_or(1.0) > 0.5 && !self.disabled.contains(&tr.node),
+                    // SpriteRenderer.color: the animated channels over the renderer's own.
+                    7 => {
+                        let base = colors.get(&tr.node).copied().or_else(|| def.sprites.iter().find(|s| s.node == tr.node).map(|s| s.color)).unwrap_or([1.0; 4]);
+                        let mut c = base;
+                        for (k, &ch) in tr.ch.iter().enumerate() {
+                            if let Some(v) = c.get_mut(ch as usize) {
+                                *v = lerp(k);
+                            }
+                        }
+                        colors.insert(tr.node, c);
+                    }
                     _ => {}
                 }
             }
+        }
+        // OffsetTowardsCamera.LateUpdate (@0x181529450; Start @0x1818736f0, .cctor @0x181873710):
+        // localPosition = Inverse(parent.rotation) x cameraFace (Euler(-30, 0, 0)) x (0, offset,
+        // 0): `offset` units straight toward the camera (pitched 60 degrees), whatever the parent's
+        // rotation. Without a parent it does nothing.
+        for (i, n) in def.nodes.iter().enumerate() {
+            let (Some(off), Some(p)) = (n.toward, n.parent) else { continue };
+            let face = Quat::from_rotation_x(-30f32.to_radians());
+            let pr = self.rot * self.world_rot(&local, p);
+            local[i].0 = pr.inverse() * (face * vec3(0.0, off, 0.0));
         }
         (local, colors)
     }
@@ -1402,6 +1458,29 @@ impl Instance {
             }
         }
         None
+    }
+
+    /// FullScreenEffectLayout.Start (@0x18183bd80): each align target's TryYOffset (@0x18183c160)
+    /// adds yOffsetDist to its local y, negated when its world y is above 0; the X offsets and
+    /// scales only run when a platform check (@0x18052be90) passes, which returns false here.
+    fn layout(&mut self) {
+        self.nudge.clear();
+        if self.def.fs_layout.is_empty() {
+            return;
+        }
+        let def = self.def.clone();
+        let mut world: Vec<(Vec3, Quat, Vec3)> = Vec::with_capacity(def.nodes.len());
+        for n in &def.nodes {
+            let w = match n.parent.and_then(|p| world.get(p)) {
+                Some(&(pp, pr, ps)) => (pp + pr * (n.pos * ps), pr * n.rot, ps * n.scale),
+                None => (self.rot * n.pos, self.rot * n.rot, n.scale),
+            };
+            world.push(w);
+        }
+        for &(t, dy) in &def.fs_layout {
+            let y = self.at.y + world[t].0.y * self.scale;
+            self.nudge.push((t, if y > 0.0 { -dy } else { dy }));
+        }
     }
 
     fn world_rot(&self, local: &[(Vec3, Quat, Vec3, bool)], i: usize) -> Quat {
@@ -1740,6 +1819,9 @@ impl Instance {
                 alive = true;
             }
         }
+        if let Some(l) = self.life {
+            return self.age < l;
+        }
         // Looping systems on one-shot effects stop after a while.
         if self.stopped {
             return self.states.iter().any(|s| !s.parts.is_empty());
@@ -1847,7 +1929,8 @@ impl Particles {
         let root = &self.root;
         let def = self.defs.entry(name.to_string()).or_insert_with(|| EffectDef::load(&root.join(name)).map(Rc::new)).clone();
         let Some(def) = def else { return false };
-        let inst = Instance::new(def, Vec3::from_array(at), scale, &mut self.rng);
+        let mut inst = Instance::new(def, Vec3::from_array(at), scale, &mut self.rng);
+        inst.layout();
         self.live.push(inst);
         true
     }
@@ -1941,6 +2024,22 @@ impl Particles {
             let root = i.def.nodes.iter().position(|n| n.parent.is_none()).map_or(Quat::IDENTITY, |k| i.def.nodes[k].rot);
             i.rot = r * root.inverse();
             i.tag = tag;
+            i.layout();
+        }
+        true
+    }
+
+    /// Plays `name` as a Fullscreen.Scene effect (Simulation.SpawnEffect; Scene.PresentModels
+    /// calls UnityDisplayNode.set_Fullscreen for fullscreen 1): the display goes under the scene
+    /// camera and takes the sprite rotation (set_Rotation: RotationCache Euler(60, 0, -angle)
+    /// when isFullscreen, @0x1815170b0), so it faces the camera; removed after `lifespan` seconds
+    /// (the effect's age, which useRoundTime runs on game time).
+    pub fn spawn_fullscreen(&mut self, name: &str, at: [f32; 3], scale: f32, lifespan: f32) -> bool {
+        if !self.spawn_display(name, at, scale, 0.0, true, None) {
+            return false;
+        }
+        if let Some(i) = self.live.last_mut() {
+            i.life = Some(lifespan);
         }
         true
     }

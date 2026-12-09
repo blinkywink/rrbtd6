@@ -350,6 +350,37 @@ def drop_skinned_projectiles(c):
     print(f"{dropped} projectile meshes will be exported again", flush=True)
 
 
+def drop_geraldo_item_models(c):
+    """Once, on installs from before extended_towers 10: remove Geraldo's shop-item models
+    (models/subtowers/<the base / model of every game.json geraldo item tower>) so
+    export_tower_assets.py exports them again. They were made before exports read the animation
+    controller's placementConfigs, so their clips carry no roles and the ShootyTurret didn't
+    unfold as it is made (meta.json "role": "place")."""
+    try:
+        game = json.loads((c.out / "game/game.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    names = set()
+
+    def visit(v):
+        if isinstance(v, dict):
+            names.update(v[k] for k in ("base", "model") if isinstance(v.get(k), str) and v[k])
+            for x in v.values():
+                visit(x)
+        elif isinstance(v, list):
+            for x in v:
+                visit(x)
+
+    visit(game.get("geraldo") or [])
+    dropped = 0
+    for n in sorted(names):
+        folder = c.out / "models/subtowers" / n
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)
+            dropped += 1
+    print(f"{dropped} Geraldo shop item models will be exported again", flush=True)
+
+
 def drop_textureless_effects(c):
     """Once, on installs from before particles 5: remove the effects with a drawn particle
     material but no texture, so every step that exports effects makes them again. On 58.0 a
@@ -834,6 +865,8 @@ def menu_additions(c):
          # 58.0's Content Browser (its Mods tab: mod_browser.rs) and its mod card.
          "scenefile:Assets/UI - New/Scenes/ContentBrowserUI.unity=ContentBrowserUI",
          "field:ContentBrowser/ContentBrowser.modPanelTemplate=ContentBrowserModPanel",
+         # Its challenge card (the Challenges tab: community_index.rs).
+         "field:ContentBrowser/ContentBrowser.chalPanelTemplate=ContentBrowserChallengePanel",
          # 58.0's Creator Hub (the Content Browser's Create on its Mods tab).
          "scenefile:Assets/UI - New/Scenes/CreatorHubUI.unity=CreatorHubUI",
          # 58.0's Mod Editor (mod_editor.rs): the mod's page, the editor's frame, the entity
@@ -924,7 +957,7 @@ def gpu_assets(c):
 
     def spins_and_tweens():
         try:
-            c.py("tools/assets/export_spin.py", "--game", c.game, "air", progress=(0., 0.))
+            c.py("tools/assets/export_spin.py", "--game", c.game, "air", "subtowers", progress=(0., 0.))
             c.py("tools/assets/export_tweens.py", "--game", c.game, progress=(0., 0.))
         except BaseException as e:
             error.append(e)
@@ -1096,14 +1129,14 @@ STEP_VERSIONS["startup"] = 5
 STEP_VERSIONS["rounds_maps"] = 5
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
-STEP_VERSIONS["particles"] = 4  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers.
+STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
 # mapset 2: also at ui/mapset.json, where the menus read it.
 STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 10)):
-    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 11)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its
@@ -1117,6 +1150,9 @@ STEP_VERSIONS["extended_towers"] = 6
 STEP_VERSIONS["extended_towers"] = 7
 # extended_towers 8: the Sun Temple grafts again where 0.799 skipped them (a fresh 0.799 install has the bakes).
 STEP_VERSIONS["extended_towers"] = 8
+# extended_towers 9 (10 with the bump below): Geraldo's shop-item models again, with their clips'
+# roles (drop_geraldo_item_models: the ShootyTurret's placement clip).
+STEP_VERSIONS["extended_towers"] = 9
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
@@ -1125,7 +1161,7 @@ STEP_VERSIONS["ingame_ui"] = 8  # 8: LeastCashUsed (Cash Spent Tracker); 3: the 
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
-STEP_VERSIONS["game_data"] = 23  # 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 24  # 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1176,7 +1212,7 @@ for _step in ("catalogs", "tower_models", "misc_art", "ingame_ui", "core_menus",
               "bloon_models", "frontend", "startup", "home", "social", "menu_additions", "profile_menu",
               "builtin_ui_sprites", "pending_models", "anim_states"):
     STEP_VERSIONS[_step] += 1
-STEP_VERSIONS["gpu_assets"] = 11  # 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
+STEP_VERSIONS["gpu_assets"] = 12  # 12: spin.json for sub-towers too (the Rare Quincy Action Figure's turntable); 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
 
 def drop_old_game_exports(c):
@@ -1342,6 +1378,8 @@ def main():
                 drop_map_models(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
+            if name == "extended_towers" and not args.only and state["done"].get(name, 10) < 10:
+                drop_geraldo_item_models(c)
             if name == "particles" and not args.only and state["done"].get(name, 5) < 5:
                 drop_textureless_effects(c)
             if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not args.only:

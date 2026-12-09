@@ -1,0 +1,1 @@
+{"name": "x_int_s_sabotage", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 40, "frames": 3000, "quit": true, "cash": 10000000, "seed": 5632999, "towers": [{"id": "NinjaMonkey-050", "x": -2.0, "y": 0.2}, {"id": "NinjaMonkey-000", "x": -30.0, "y": -3.8}, {"id": "NinjaMonkey-000", "x": -74.0, "y": 56.2}], "ability_auto": true}

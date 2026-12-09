@@ -27,12 +27,19 @@ places the clone is meant to differ, by the owner's request.
 
 - The "show FPS" setting shows the frame rate in the window's title bar (e.g.
   `RustTD6 - 144 FPS`), not drawn inside the game.
+- **Show Performance Stats** (Advanced > UI, off by default, 2026-12-08): in game, a translucent
+  panel under the lives and cash (BTD6 has no such overlay) with the frame rate now / 5 s average /
+  high, the 1% and 0.1% lows, frame time min / avg / max, the main thread's and the simulation's
+  ms per frame, the process's CPU use (share of all cores) and memory (working set; peak resident
+  size on macOS), bloon / projectile / tower counts, and a 3 s frame-time graph (slowest frame per
+  25 ms, sim share in blue, lines at 60 and 30 FPS). Numbers refresh 4 times a second; hidden
+  under full-screen menus.
 
 ## 3. Advanced settings
 
 - Advanced settings has three collapsible sections, closed whenever the screen opens:
   **Default** (original settings), **Graphics** (client rendering options), and **UI**
-  (FPS display, menu visibility and startup options).
+  (FPS display, performance stats, menu visibility and startup options).
 - The menu UI should be a bit nicer than a plain list (section headers, consistent spacing).
 - The screen's title reads **Advanced Options** (the original says "Accessibility and Advanced Options").
 - Every row, the original's included, is laid out alike (2026-12-01): the title left-aligned at
@@ -158,11 +165,12 @@ places the clone is meant to differ, by the owner's request.
 - **Browse Mods** opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
   ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
   (Library: the mods added here), the "Code / Search..." field (a 7-letter code adds that mod,
-  other text searches the list), the sort dropdown (a press steps through Most upvoted / Most
-  played / Newest / Recently updated: the published list's orders, not NK's flavors), Refresh,
+  other text searches the rows loaded so far), the sort dropdown (a press steps through Most
+  upvoted / Most played / Newest: the published lists' orders, not NK's flavors), Refresh,
   Create (the Creator Hub, below), pages of 8 cards with the Icon Studio icon, name, maker and
-  upvote count and the installed tick, and Page X of Y. The Challenges / Odysseys / Maps filter
-  tabs show dimmed beside Mods and don't switch (this browser lists mods only). Left out (no NK
+  upvote count and the installed tick, and Page X of Y. The list loads in chunks of 96 as the
+  player pages (the searching spinner while a page's chunk comes). The Odysseys / Maps filter
+  tabs show dimmed and don't switch; **Challenges** is the Challenges tab below. Left out (no NK
   account): advanced search, the mod type filter, likes, favourites, avatars and banners,
   accolades, Nexus, curation and Continue. Pressing a card opens the game's own mod page over the
   browser (ModPackageView, as ModPanel.OnOpenClicked shows a published mod): the name, Icon
@@ -172,6 +180,26 @@ places the clone is meant to differ, by the owner's request.
   1) rather than each changed entity; the maker's name shows only when the published list has it;
   the avatar, likes, favourite, stats, report,
   version history, Preview and Play (the game's editor session and NK account) are left out.
+- The Content Browser's **Challenges** tab (2026-12-08; renderer/src/community_index.rs) lists
+  BTD6's community challenges with the game's own challenge card (ContentBrowserChallengePanel:
+  the map's art, name, upvotes, Play) from the maintainer-published per-sort lists (Newest / Most
+  played / Most upvoted, 5,000 each), loaded 96 at a time as the player pages. The card's maker
+  line shows the challenge's code (the published list has no maker); its win rate, likes,
+  favourites, accolades, completed tick and avatars are left out. "Code / Search..." takes a
+  challenge's code or join.btd6.com/Challenge link (opens it) or searches the rows loaded.
+  Pressing a card shows the game's ChallengeRulesScreen over the browser (towers with counts and
+  paths, starting rules, rules, modifiers) filled from Ninja Kiwi's public Open Data
+  (data.ninjakiwi.com/btd6/challenges/challenge/<code>: no account), with a line for its mode,
+  map, plays, upvotes, win rate and code, and Play; Back closes it. Play (on the card or the
+  rules) starts the challenge solo with its rules applied as the co-op Custom match applies the
+  Challenge Editor's (game/challenge.rs); "any hero" is the hero picked. Library lists the
+  challenges opened before. A challenge is fetched only when opened or played, one request at a
+  time, never two within 5 s, and kept in `<install>/community_challenges/<code>.json` (not
+  fetched again within 20 minutes; used offline). Differences: a difficulty and mode game.json
+  has no model for (e.g. Medium Deflation) and a map RustTD6 lacks are refused with the reason;
+  the powers' own counts, Instas, double cash and the seed have no rule here (disablePowers
+  does); a challenge earns no map medal or Monkey Money; no daily challenges, no creating or
+  uploading challenges.
 - The Mod Manager's notice pip opens the game's play-blocked popup as the game does
   (ModItemView.ShowPlayBlockReason: PopupScreen.ShowOkPopup with no title, the reason and OK), with
   the game's own text: "This mod needs a newer version of the game." when the import says it
@@ -200,8 +228,8 @@ places the clone is meant to differ, by the owner's request.
   doesn't use (the list's search and sorts work on the published copy below). A code is fetched at most once per 20 minutes (cached with its ETag), one request at
   a time, only on Add. The card shows the package's name, version, game version and description;
   the maker's name (BTD6 looks it up through the NK account service) isn't shown. The browsable
-  list is a maintainer-published copy of the search listing (community.json: names, counts, dates),
-  not NK's live search; each visible row's package (description, version, what it changes, the Icon
+  list is a maintainer-published copy of the search listing (per-sort chunks: names, counts,
+  dates; loaded as the player pages), not NK's live search; each visible row's package (description, version, what it changes, the Icon
   Studio icon) is fetched from the same CDN as rows scroll into view (at most 2 at a time, not again
   within 20 minutes). Icons are composed on the CPU from the player's own extracted art
   (renderer/src/mod_icon.rs, a port of ModIconRenderer); text styles use the dumped TMP materials,

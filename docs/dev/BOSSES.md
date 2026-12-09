@@ -1,7 +1,9 @@
 # Bosses
 
-What the game does, what's exported, and what the runtime needs. Nothing here runs yet: the runtime has
-the rules screens and boss tags, but no boss fight.
+What the game does, what's exported, and what the runtime needs. Status (2026-12-08, branch
+claude/bosses-451da6): boss games simulate in `renderer/src/game/bosses.rs` (Bloonarius fully, the shared
+framework for every family); `boss_bloonarius_dart_204` matches except the boss-aim projectile offset;
+"## 2026-12-08" below has what runs and the list of what's left.
 
 ## What's exported
 
@@ -149,6 +151,85 @@ clone (Target at the boss's centre, z 180, ATP (-105.95, -22.9)); the 75 / 50 / 
 animation 2.5 s pause, Ceramic StrongSpawn with spawnDistAhead 45), the damage cap, other families,
 elite, the boss HUD, the player game's boss events (rules screen, BossGameData), defeat / leak.
 Next recordings: a stronger tower set so Bloonarius reaches 75 % in 3600 frames; each family.
+
+## 2026-12-08: what runs (58.1, `renderer/src/game/bosses.rs`)
+
+Decompiles for every boss behaviour type are in `research/dumps/decomp/<Type>/` (58.1 addresses are the
+0x1812.../0x1813... ones; the 0x180f... files are 58.0). Clocks: `Simulation.time` (+0x30) and
+`roundTime` (+0x38) both run every frame while a boss is out; the clone uses `round_clock` for both.
+
+| Rule | Source | Switch |
+|---|---|---|
+| Entrance: `SpawnDeathAnim.OnSpawn` sets `Bloon.set_IsInvulnerable` (vtable slot 101) and offTrackCount for (int)(3 x 60) + 1 frames; an invulnerable bloon is no valid collision (no pierce spent), so hits only count from rt 181 | @0x181369050, `get_IsInvulnerable` @0x1812fcd90; super_300 rt 78-181 | `RRBTD6_NO_BOSSINVCOLL` |
+| Skull `PlayAnimTriggerAction`: a `PauseMovementMutator` ("PauseMovement", model speed 0) for (int)(pause x 60) frames | @0x1813198c0, Mutate @0x181318c60; super_300 rt 3186 (PauseMovement:149, still 150 frames) | `RRBTD6_NO_BOSSPAUSE` |
+| `TimeTrigger` (fires when lastActivatedAt - (int)(interval x -60) <= roundTime; triggerImmediately starts lastActivatedAt at (int)(interval x -60); paused: shifts; not while the boss IsInvulnerable), `WaitForSecondsAction` | @0x18137e660 / @0x18137e560, @0x1813396a0 / @0x1813396e0 | `RRBTD6_NO_BOSSTIMERS` |
+| `SetInvulnerableAction`: InvulnerableMutator -> model isInvulnerable (no damage, no valid collision) | @0x18131f3b0, @0x18135a370 | `RRBTD6_NO_BOSSINVULN` |
+| `SetSpeedPercentAction`: revert removes "SetSpeedPercent"; time or distance 0: percent for ever; else (distance / time) / speed for (int)(time x 60) frames (Vortex's knockback) | @0x1813364e0, SpeedPercentMutator.Mutate @0x1814d3950 | `RRBTD6_NO_BOSSSPEED` |
+| A spawn's lowestLayerNumber = 0: `DistributeCash.PostDegrade` pays nothing for it | SpawnBloon @0x1813369a0, @0x18132eca0; dart_204 rt 722 | `RRBTD6_NO_BOSSSPAWNCASH` |
+| A round's own bloons gone with the boss out: the round's end work runs (bonus 100 + round), without the path-list flush. STAND-IN P-BOSSROUNDEND (from recordings; the call path isn't decompiled) | dart_204 rt 898 (+140), super_300 rt 272 / 3148 (+141 / +142) | `RRBTD6_NO_BOSSROUNDEND` |
+| Leak: the current boss leaking sets gameLost and `SetHealth(0)` (game over) | BloonLeaked @0x18128ebf0 | `RRBTD6_NO_BOSSLEAK` |
+| Aim order (harness): towers aim at the boss where it is when their Attack runs (`Target.GetPosition`, live Position); the boss is made after the towers, so it moves after they aim. The harness made the boss before setting the clock, so it read as older; it now gets the first step's stamp | RotateToTarget.ApplyRotation @0x181111150; super_300 rt 266 / dart_204 rt 358 | `RRBTD6_NO_BOSSBORN` |
+| `HealthPercentTrigger.GetModifiedDamage` with preventFallthrough (Vortex, Dreadbloon, Phayze, Blastapopoulos): a hit crossing the next skull is cut to Math.Max(1, health - (int)(max x p)); repeating: k from 1/p - 1 down | VERIFIED-DISASM 58.2 @0x1813522e0 (same code as the 58.1 decompile @0x1813582a0; constants 1.0 / -1.0) | `RRBTD6_NO_BOSSFALLTHROUGH` |
+| MOAB-class spawns take moabAnimCurveIds with their own index | SpawnBloon @0x1813369a0 | `RRBTD6_NO_BOSSMOABCURVE` |
+| Round limit: a round ending with the boss out at or past GetBossMustBeDefeatedByRound (next tier's spawn round - 1; last tier: spawn + 19) loses the game | OnRoundEnd @0x18128f890, @0x18128ef40 | `RRBTD6_NO_BOSSROUNDLIMIT` |
+| Spawn flights without animateToTrackPosition (spawnTrackMax <= 0: Bloonarius's spew): after the curve, travelToPath steps speedFrames toward the track point each frame; within 3 x speedFrames the mutator goes (stays put that frame), on the track from the next. Spew's curve end, measured: 54.80633 ahead along the boss's heading (P-BOSSCURVE) | MoveWithAnimator.Process 58.2 @0x181359cc0; super_300 Ceramic 49367 rt 3277-3291 | `RRBTD6_NO_BOSSWALK` |
+| A flight's last frame keeps t x diff + startPos at t = 1 (not the track point) | MoveWithAnimator.Process; super_300 rt 391 (11.900002) | `RRBTD6_NO_BOSSLERPEND` |
+| HUD: BossUI prefab, health bar InnerBar fill, BossHpTxt, tier stars (`renderer/src/boss_hud.rs`) | prefab | |
+
+Recordings: **dart_204 matches completely**. super_300: bloon, list and state frames all match; 123 position
+frames differ, all from rt 3188: the spew Ceramics' in-flight positions (the AnimationCurve shape, item 1).
+
+Game version: the target moved to **58.2** (Steam buildid 27219645, installed 2026-12-08 17:55; owner's
+decision). Decompile files in `research/dumps/decomp/<Type>/`: the 0x1812.../0x1813... names dated before
+2026-12-08 17:55 are **58.1**; anything decompiled after that is 58.2 (e.g. BloonLeaked is @0x181289a20 in
+58.2); 0x180f... are 58.0. 58.1 citations stay valid: `research/dumps/update/code-diff-58.1-58.2.txt` lists no
+boss method under CALLS / GONE / SHAPE (the boss methods show as NEW there: no 58.1 baseline, not compared).
+The GetModifiedDamage rule is read from the 58.2 disassembly.
+
+## What's left (exactly)
+
+1. **Boss animation curves**: MoveWithAnimator evaluates the spawn's AnimationCurves (curveData: x, y, z,
+   rotation) for in-flight positions; the clone lerps (start offsets and Spew's end measured, P-BOSSCURVE). Needs
+   the curve keyframes exported from the boss assets; until then super_300's spew flight positions differ
+   (positions only: flying spawns are invulnerable).
+2. **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
+   IsInvulnerable, RemoveAllMutators, the "Die" animation, destroyed at endDeathAnimTime = now + (int)(len x 60) + 1
+   (Blastapopoulos 5 s, others 3 s); then `BossBloonManager.BloonDestroyed` (@0x18128e860: currentBoss null,
+   UnblockRoundEnding, victory when it was the last tier). Not ported: cash / pop counting at the boss's 0 health
+   needs a recording of a boss dying (x_boss_* with the T5 towers should kill tier 1).
+3. (done: leak and the round limit.) Left: OnRoundEnd's other case, a round at Simulation.GetEndRound with the
+   boss out (GetEndRound isn't decompiled).
+4. (done: TimeTrigger doesn't fire while the boss IsInvulnerable.)
+5. (done: GetModifiedDamage, read from the 58.2 disassembly.)
+6. (done: healthPercentOfSelf / healthOverride are 0 in every 58.1 boss, so a no-op; MOAB-class curves ported.)
+   Elite tiers run the same code from their own bosses.json entries; unchecked until an elite recording.
+7. **Family specials**, not ported yet. (a) Dreadbloon's armour needs the Bloon armour layer (AddArmourLayer,
+   armour damage in Bloon.Damage), which the clone lacks; decompile it from 58.2. (b) Vortex's
+   DestroyProjectilesInRadius decompile drops its radius test (needs the disassembly). No family recording yet.
+   Details:
+   Vortex `StunTowersInRadiusAction` (@0x1813388f0: towers within radius, not paragon-immune / beast pets, get a
+   stun mutator for stunDuration x 60, sub-towers too; needs a tower stun in the clone), `DestroyProjectilesInRadius`,
+   `ReflectProjectilesInRadius`, `BuffBloonSpeed`; Dreadbloon `GenerateArmourAction.AddArmour` (@0x18136edc0:
+   Bloon.AddArmourLayer with tags, amount, speedMultiplier mutator), `ApplyTowerSetImmunity` (@0x18136a820: Bloon
+   +0x190 = the phase's tower-set bits 1/2/4/8, index + 1 per skull), `SpawnBloonsUntilArmourBreaks`,
+   `DamageReduction`; Phayze, Blastapopoulos (`OverheatTrigger`, `FireballAction`...), Lych (`LychBossSuperScript`,
+   42 methods). Each needs its own recording first (x_boss_<family>).
+8. **BossBloonManager.Process**: the penalty timer and `PauseCashAbilities` (cash abilities stop after a round's
+   emission ends with the boss out), and the boss time scoring.
+9. **Menus**: start a boss game as BTD6 does: BossEventScreen (ui/prefabs/BossEventUI.json) -> play panel
+   (BossEventPlayUI.json, Normal / Elite) -> `BossEventScreenPlayPanel.StartNewSinglePlayerGame` ->
+   InGameData.SetupBoss(eventId, bossType, ranked, elite, spawnRounds, the event's DailyChallengeModel) -> load.
+   The rules screen exists (event_details.rs, home_events::detail gives normalDcm / eliteDcm). Needed: DCM JSON ->
+   rrbtd6_coop::Challenge (map, difficulty, mode, towers, start rules) and `game.boss_game` set at load (main.rs
+   ~1839, next to `loaded.challenge`).
+10. **HUD**: skull markers (AbilityMarkersGroup, ShowSkulls), armour / heat / tail / regrow bars, immunity icons,
+    timers and the panel animations.
+
+Long-fight scenarios (this branch): `x_boss_<family>_long` for Vortex, Dreadbloon, Phayze, Blastapopoulos, Lych
+(round 40, Dart 2-0-4 + Super 3-0-0, 9000 frames: skulls and timers over a long fight, like the Bloonarius ones).
+Scenarios added for the recording queue: `x_boss_bloonarius_leak` (no towers, 9000 frames: leak = defeat),
+`x_boss_bloonarius_tier2` (round 60, T5 towers: tier 2 and a death). The 12 `x_boss_*` ones (main checkout,
+untracked) cover each family and elite.
 
 ## Recording a boss (2026-11-28, WORKS)
 

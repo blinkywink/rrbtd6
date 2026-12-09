@@ -688,7 +688,9 @@
   in 22.6 s / 752 MB on the Mac. Not in the regular regression yet (size); copy with scp to the Mac's pending/long.
   Freeplay is NOT recorded yet: SimRecorder's `freeplay` (StartFreePlay at the blocked victory, then StartRound)
   still leaves the game waiting on its freeplay/rewards screen (the user clicked it once: that run was thrown
-  away). Next: press the VictoryScreen's FreeplayClick (or what it calls) from the mod. Meanwhile late rounds come
+  away). Next: press the VictoryScreen's FreeplayClick (or what it calls) from the mod. 2026-12-08 (branch
+  claude/recorder-features-592163): `freeplay` now mirrors EnterFreeplay_Impl (also blockAutoPlay on, matchJustWon
+  off, which StartFreePlay alone left set) and presses a VictoryScreen if one opens; test with test_freeplay. Meanwhile late rounds come
   from long_imp_r81 (Impoppable 81 -> ~99, no end screen).
 - OPEN long_mixed_r1: the synced RNG IS in step (RRBTD6_RNG_LOG: the clone's 201 setup draws at rt 0 are before the
   recording's first R line; from there all 3799 draws, d and r alike, match through ~rt 1692). The first difference

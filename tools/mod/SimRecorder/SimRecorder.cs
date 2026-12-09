@@ -61,12 +61,40 @@ public class TowerSpec
     /// sell button's call), counted among the placed non-sub towers in creation order at that
     /// time; -1 never.
     public int sell_frame { get; set; } = -1;
+    /// Placed at a round's start instead of a frame: after the first recorded frame whose round
+    /// (the F line's, GetCurrentRound + 1 = the round number the game shows) is >= `place_round`;
+    /// 0 never. Written to the body as "# place k frame" when done (the harness reads it anywhere).
+    public int place_round { get; set; } = 0;
+    /// Sold at a round's start (as place_round); 0 never. Always this spec's own tower; written as
+    /// "# sell <its index among the non-sub towers then> frame" when done.
+    public int sell_round { get; set; } = 0;
+    /// This tower's own abilities, each after its frame or at its round's start (AbilitySpec);
+    /// always this spec's tower. Each use writes "# tability <non-sub index> <ability model name>
+    /// <frame> <force 0/1> <ok>" (the harness activates that tower's ability after the frame).
+    public List<AbilitySpec> abilities { get; set; } = new();
 }
 
 public class UpgradeSpec
 {
     public int frame { get; set; }
     public int path { get; set; }
+    /// > 0: bought at that round's start instead of at `frame` (see TowerSpec.place_round), on this
+    /// spec's own tower; written as "# upgrade <non-sub index then> path frame" when done.
+    public int round { get; set; } = 0;
+}
+
+/// One tower's ability (TowerSpec.abilities): after recorded frame `frame` (-1: not by frame) or
+/// at round `round`'s start (> 0), the `index`-th of this tower's abilities (UnityToSimulation
+/// .GetAllAbilities' order, this tower's only), or the first whose model name contains `name`
+/// when given. `force`: Ability.Activate(true), cooldown ignored (as Scenario.ability); false:
+/// only when IsReady and CanUseAbility, then Activate(false) (as ability_auto).
+public class AbilitySpec
+{
+    public int frame { get; set; } = -1;
+    public int round { get; set; } = 0;
+    public int index { get; set; } = 0;
+    public string name { get; set; } = "";
+    public bool force { get; set; } = true;
 }
 
 public class MergeSpec
@@ -111,8 +139,13 @@ public class Scenario
     public List<GeraldoSpec> geraldo { get; set; } = new();
     public bool quit { get; set; } = true;
     public bool fast { get; set; } = true;
-    /// A long recording past the last round: at the blocked victory, InGame.StartFreePlay (as the
-    /// victory screen's Freeplay button, NetworkedUnityToSimulation.EnterFreeplay_Impl) so rounds go on.
+    /// A long recording past the last round: at the blocked victory, what the victory screen's
+    /// Freeplay button does (VictoryScreen.FreeplayClick -> NetworkedUnityToSimulation
+    /// .EnterFreeplay_Impl @0x18159d240: InGame.StartFreePlay, then Simulation.blockAutoPlay = true
+    /// and matchJustWon = false, the bridge's allowFreeplay / allowContinueOrRestart cleared), then
+    /// pressed on the next OnUpdate (outside Simulation.Simulate, as a click is), StartRound the update
+    /// after; game time is unpaused if anything pauses it; a VictoryScreen that opens anyway is
+    /// pressed (FreeplayClick) for 20 s. Writes "# freeplay frame" (the victory's frame) to the body.
     public bool freeplay { get; set; } = false;
     /// Monkey Knowledge: write every field where the game's modded tower models (Simulation.model,
     /// GameModel.CreateModded with this game's knowledge) differ from Game.instance.model's, to
@@ -124,6 +157,17 @@ public class Scenario
     /// With `mk`: the knowledge masks to play with (six hex masks, comma-separated, one per
     /// category; KnowledgeModel idx is the bit; tools/rec/mk_subset.py), instead of the owner's set.
     public string mk_masks { get; set; } = null;
+    /// Monkey Knowledge by node: these KnowledgeModel names (GameModel.allKnowledge, case ignored)
+    /// and no others; the masks are built from each model's category (the mask) and idx (the bit)
+    /// and used as `mk_masks` (implies `mk`). An unknown name ends the run ("error: unknown
+    /// knowledge"). The masks are in the "# knowledge" header as always.
+    public List<string> mk_nodes { get; set; } = new();
+    /// Towers by spec index: the frame-timed `upgrades` and `sell_frame` act on the tower that
+    /// spec made (not the n-th tower in creation order), so several sells / upgrades after sells
+    /// work. Each is then written to the body when done, as "# upgrade <non-sub index then> path
+    /// frame" / "# sell <non-sub index then> frame" (no header lines for them). Round-timed
+    /// actions and TowerSpec.abilities always work this way.
+    public bool spec_index { get; set; } = false;
     /// A tower the placement UI refuses (CHIMPS: Banana Farm) is made by TowerManager.CreateTower.
     public bool forcePlace { get; set; } = true;
     /// A boss event game: BossType name (Bloonarius, Lych, Vortex, Dreadbloon, Phayze,
@@ -246,6 +290,109 @@ public class Recorder : MelonMod
     internal static Scenario Sc;
     /// Set at the blocked victory of a `freeplay` scenario: the next frame starts the next round.
     internal static bool FreeplayKick;
+    /// Freeplay entered (once per game); frames left to press a VictoryScreen's Freeplay button.
+    internal static bool FreeplayEntered;
+    internal static int FreeplayWatch;
+    /// Set at the blocked victory: the Freeplay button's sequence runs on the next OnUpdate, outside
+    /// Simulation.Simulate (the button is pressed between frames, never inside RoundEnd's OnVictory).
+    internal static bool FreeplayPending;
+    /// No-progress watchdog: a recording whose frame count stays put this many real seconds ends
+    /// with "# end error: stuck" (diagnostics in the log) so one hang can't stall a batch.
+    const float StuckSeconds = 60f;
+    static int stuckFrame = -1;
+    static float stuckSince;
+    /// Spec index -> Tower.Id.Id of the tower that spec placed (start or late placement).
+    internal static readonly Dictionary<int, int> SpecIds = new();
+    /// Round-timed actions already done ("p k", "s k", "u k j", "a k j").
+    internal static readonly HashSet<string> RoundDone = new();
+
+    /// A spec id's TowerModel in this match's model. "X-000" is the base tower, whose model is
+    /// named "X" (GetTowerFromId("DartMonkey-000") is null: CreateTowerAt(null) threw the
+    /// NullReferenceException that ended every x_int_* / lg_* / rt_* scenario with a 0-0-0 tower
+    /// at the start, and a late 0-0-0 placement was silently skipped).
+    internal static Il2CppAssets.Scripts.Models.Towers.TowerModel ModelFor(Simulation sim, string id)
+    {
+        var m = sim.model.GetTowerFromId(id);
+        if (m == null && id.EndsWith("-000")) m = sim.model.GetTowerFromId(id.Substring(0, id.Length - 4));
+        if (m == null) MelonLogger.Error($"SimRecorder: no tower model {id}");
+        return m;
+    }
+
+    internal static List<Tower> AllTowers(Simulation sim)
+    {
+        var l = sim.factory.GetFactory<Tower>().up.list;
+        var r = new List<Tower>();
+        for (int j = 0; j < l.Count; j++)
+        {
+            var tw = l[j];
+            if (tw != null && !tw.IsDestroyed) r.Add(tw);
+        }
+        return r;
+    }
+
+    /// The placed towers that aren't sub-towers, in creation order (what "# sell" / "# upgrade" /
+    /// "# merge" indices count, in the harness too).
+    internal static List<Tower> Mains(Simulation sim)
+    {
+        var r = new List<Tower>();
+        foreach (var tw in AllTowers(sim))
+            if (tw.towerModel != null && !tw.towerModel.isSubTower) r.Add(tw);
+        return r;
+    }
+
+    internal static int MainIndex(Simulation sim, Tower tw)
+    {
+        var m = Mains(sim);
+        for (int i = 0; i < m.Count; i++)
+            if (m[i].Id.Id == tw.Id.Id) return i;
+        return -1;
+    }
+
+    internal static HashSet<int> TowerIds(Simulation sim)
+    {
+        var s = new HashSet<int>();
+        foreach (var tw in AllTowers(sim)) s.Add(tw.Id.Id);
+        return s;
+    }
+
+    /// Spec k's tower: the first new non-sub tower since `before`.
+    internal static bool Remember(Simulation sim, int k, HashSet<int> before)
+    {
+        foreach (var tw in AllTowers(sim))
+            if (!before.Contains(tw.Id.Id) && tw.towerModel != null && !tw.towerModel.isSubTower)
+            {
+                SpecIds[k] = tw.Id.Id;
+                return true;
+            }
+        return false;
+    }
+
+    internal static Tower SpecTower(Simulation sim, int k)
+    {
+        if (!SpecIds.TryGetValue(k, out var id)) return null;
+        foreach (var tw in AllTowers(sim))
+            if (tw.Id.Id == id) return tw;
+        return null;
+    }
+
+    /// The `knowledge` masks for Scenario.mk_nodes, from GameModel.allKnowledge.
+    internal static string MasksOf(List<string> nodes)
+    {
+        var all = Game.instance.model.allKnowledge;
+        var m = new ulong[6];
+        foreach (var n in nodes)
+        {
+            Il2CppAssets.Scripts.Models.Knowledge.KnowledgeModel km = null;
+            for (int i = 0; all != null && i < all.Length && km == null; i++)
+                if (all[i] != null && string.Equals(all[i].name, n.Trim(), StringComparison.OrdinalIgnoreCase)) km = all[i];
+            if (km == null) throw new Exception("unknown knowledge " + n);
+            int c = (int)km.category;
+            if (c < 0 || c >= m.Length || km.idx < 0 || km.idx > 63) throw new Exception($"knowledge {n}: category {c} idx {km.idx}");
+            m[c] |= 1UL << km.idx;
+            MelonLogger.Msg($"knowledge {km.name}: category {c} idx {km.idx}");
+        }
+        return string.Join(",", m.Select(x => x.ToString("x")));
+    }
     /// Set once the mode is picked: ActiveKnowledgePatch replaces only the in-game knowledge.
     internal static bool MkArmed;
     internal static StreamWriter Out;
@@ -261,6 +408,16 @@ public class Recorder : MelonMod
     static string dir;
     static bool menu, pressed;
     static int shots;
+    /// Batch mode (record.sh RECORD_BATCH): no scenario.json, but UserData/SimRecorder/batch/*.json,
+    /// played in name order in one launch. Each file is deleted once its recording is done; the next
+    /// starts from the main menu (InGame.QuitToMainMenu) with the per-scenario state reset.
+    static bool batch;
+    static string batchFile;
+    /// UserData/SimRecorder/speed.txt (record.sh RECORD_SPEED): TimeManager.replayTimeScaleMultiplier
+    /// while recording (TimeManager.Update @0x180c09810: Time.timeScale = replayTimeScaleMultiplier x
+    /// fast forward scale, clamped) and no frame cap. The simulation's own steps are unchanged; the
+    /// recorder's timed actions run inside Simulation.Simulate by recorded frame.
+    static double Speed = 1;
 
     public override void OnSceneWasInitialized(int buildIndex, string sceneName)
     {
@@ -277,17 +434,110 @@ public class Recorder : MelonMod
         var path = Path.Combine(dir, "scenario.json");
         if (!File.Exists(path))
         {
-            LoggerInstance.Msg("no scenario.json; idle");
-            phase = -1;
-            return;
+            batch = NextBatchFile() != null;
+            if (!batch)
+            {
+                LoggerInstance.Msg("no scenario.json; idle");
+                phase = -1;
+                return;
+            }
         }
-        Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path));
+        try
+        {
+            var sp = Path.Combine(dir, "speed.txt");
+            if (File.Exists(sp)) Speed = Math.Max(1, double.Parse(File.ReadAllText(sp).Trim(), CultureInfo.InvariantCulture));
+        }
+        catch (Exception e) { LoggerInstance.Msg("speed.txt: " + e.Message); }
+        if (batch)
+        {
+            batchFile = NextBatchFile();
+            Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(batchFile));
+        }
+        else
+            Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(path));
         // Keep simulating while the window is in the background.
         Application.runInBackground = true;
         // Recording runs are silent (user's rule): AudioListener.volume is runtime only, the player's
         // saved BTD6 audio settings stay as they are. Not when idle (no scenario.json): normal play.
         AudioListener.volume = 0f;
-        LoggerInstance.Msg($"scenario {Sc.name}: {Sc.map} {Sc.difficulty} round {Sc.round}, {Sc.towers.Count} towers, {Sc.frames} frames");
+        LoggerInstance.Msg($"scenario {Sc.name}: {Sc.map} {Sc.difficulty} round {Sc.round}, {Sc.towers.Count} towers, {Sc.frames} frames" + (batch ? " (batch)" : "") + (Speed > 1 ? $" speed {Speed}" : ""));
+    }
+
+    static string NextBatchFile()
+    {
+        var bd = Path.Combine(dir, "batch");
+        if (!Directory.Exists(bd)) return null;
+        var files = Directory.GetFiles(bd, "*.json");
+        if (files.Length == 0) return null;
+        Array.Sort(files, StringComparer.Ordinal);
+        return files[0];
+    }
+
+    // The next batch scenario: everything one recording leaves behind goes, as a fresh launch has it.
+    void ResetForNext()
+    {
+        FreeplayKick = false;
+        FreeplayEntered = false;
+        FreeplayWatch = 0;
+        FreeplayPending = false;
+        stuckFrame = -1;
+        SpecIds.Clear();
+        RoundDone.Clear();
+        MkArmed = false;
+        Recorded = 0;
+        PreLines.Clear();
+        LastAreas.Clear();
+        HeroLevelLines.Clear();
+        shotTaken.Clear();
+        weaponNamed.Clear();
+        stageFailed.Clear();
+        stageStarted.Clear();
+        probe = true;
+        baked = null;
+        ending = false;
+        shots = 0;
+        perfStarted = perfSpawned = false;
+        perfFrames = perfEmpty = 0;
+        ZoneProbe.Done = false;
+        HitStack.Count = 0;
+        SimulatePatch.Reset();
+        SyncedRandomLog.Reset();
+        Il2CppAssets.Scripts.Simulation.TimeManager.FastForwardActive = false;
+    }
+
+    // Phase 40: out of the finished game to the main menu; phase 41: once there, the next scenario.
+    void BatchStep()
+    {
+        if (phase == 40)
+        {
+            if (++wait < 30) return;
+            menu = false;
+            pressed = true;
+            var ig = InGame.instance;
+            if (ig != null)
+            {
+                var q = typeof(InGame).GetMethod("QuitToMainMenu");
+                var ps = q.GetParameters();
+                var args = new object[ps.Length];
+                for (int k = 0; k < ps.Length; k++)
+                    args[k] = ps[k].HasDefaultValue ? ps[k].DefaultValue : (ps[k].ParameterType.IsValueType ? Activator.CreateInstance(ps[k].ParameterType) : null);
+                LoggerInstance.Msg("batch: QuitToMainMenu(" + string.Join(", ", ps.Select(x => x.ParameterType.Name)) + ")");
+                q.Invoke(ig, args);
+            }
+            phase = 41;
+            wait = 0;
+            return;
+        }
+        if (++wait > 60 * 120) { LoggerInstance.Msg("batch: no main menu; quitting"); Application.Quit(); phase = -1; return; }
+        if (!menu || InGame.instance != null) return;
+        ResetForNext();
+        batchFile = NextBatchFile();
+        if (batchFile == null) { Application.Quit(); phase = -1; return; }
+        Sc = JsonSerializer.Deserialize<Scenario>(File.ReadAllText(batchFile));
+        LoggerInstance.Msg($"scenario {Sc.name}: {Sc.map} {Sc.difficulty} round {Sc.round}, {Sc.towers.Count} towers, {Sc.frames} frames (batch)" + (Speed > 1 ? $" speed {Speed}" : ""));
+        phase = 0;
+        // (phase 0 waits 900 frames on the menu after a launch; the menu has settled by now.)
+        wait = 600;
     }
 
     public override void OnUpdate()
@@ -302,12 +552,21 @@ public class Recorder : MelonMod
         catch (Exception e)
         {
             LoggerInstance.Error("SimRecorder: " + e);
-            Done("error: " + e.Message);
+            // (The stack also to <name>.err: Latest.log is overwritten by the next launch.)
+            try { File.WriteAllText(Path.Combine(dir, (Sc?.name ?? "scenario") + ".err"), e.ToString()); } catch (Exception) { }
+            Done("error: " + e.GetType().Name + ": " + e.Message + " @ " + (e.StackTrace ?? "").Split('\n').FirstOrDefault()?.Trim());
         }
     }
 
     void Step()
     {
+        if (phase >= 40) { BatchStep(); return; }
+        if (phase == 2 && Speed > 1 && !Sc.fx && !Sc.perf)
+        {
+            Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier = Speed;
+            if (QualitySettings.vSyncCount != 0) QualitySettings.vSyncCount = 0;
+            if (Application.targetFrameRate != -1) Application.targetFrameRate = -1;
+        }
         // While waiting, a picture of the game's frame every 20 s (UserData/SimRecorder/wait_N.png).
         if (phase < 2 && Time.frameCount % 1200 == 0 && shots++ < 30)
         {
@@ -320,6 +579,17 @@ public class Recorder : MelonMod
                     names.Add(n);
             }
             LoggerInstance.Msg("on screen: " + string.Join(", ", names));
+        }
+        if (phase == 2 && !ending && Sc != null)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (Recorded != stuckFrame) { stuckFrame = Recorded; stuckSince = now; }
+            else if (now - stuckSince > StuckSeconds)
+            {
+                LogStuck();
+                Done("error: stuck");
+                return;
+            }
         }
         switch (phase)
         {
@@ -425,6 +695,16 @@ public class Recorder : MelonMod
                     }
                     catch (Exception e) { Done("boss setup: " + e); return; }
                 }
+                if (Sc.mk_nodes != null && Sc.mk_nodes.Count > 0)
+                {
+                    try
+                    {
+                        Sc.mk_masks = MasksOf(Sc.mk_nodes);
+                        Sc.mk = true;
+                        LoggerInstance.Msg("mk_nodes masks " + Sc.mk_masks);
+                    }
+                    catch (Exception e) { Done("error: " + e.Message); return; }
+                }
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
@@ -458,25 +738,44 @@ public class Recorder : MelonMod
                 sim.MaxSoftcapHealth = 1000000f;
                 sim.SetHealth(1000000f, true);
                 if (Sc.fast) Il2CppAssets.Scripts.Simulation.TimeManager.FastForwardActive = true;
-                foreach (var t in Sc.towers)
+                for (int ti = 0; ti < Sc.towers.Count; ti++)
                 {
-                    if (t.place_frame >= 0) continue;
+                    var t = Sc.towers[ti];
+                    if (t.place_frame >= 0 || t.place_round > 0) continue;
                     // This match's own (mutated) model, as the placement UI uses.
-                    var model = sim.model.GetTowerFromId(t.id);
-                    var ok = sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1);
+                    var model = ModelFor(sim, t.id);
+                    if (model == null) { Done($"error: no tower model {t.id}"); return; }
+                    var before = TowerIds(sim);
+                    // (A throw in either placement call used to end the whole run as "error: ..."
+                    // (a null model did: "X-000" ids, see ModelFor); now that tower alone is logged,
+                    // "# placeerr k type", and left out ("# refused k") when no tower was made.)
+                    string err = null;
+                    bool ok = false;
+                    try { ok = sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1); }
+                    catch (Exception e) { err = e.GetType().Name; LoggerInstance.Error($"place {ti} {t.id}: {e}"); }
                     LoggerInstance.Msg($"placed {t.id} at {t.x},{t.y}: {ok}");
                     // CHIMPS refuses some towers in the UI's placement (Banana Farm: no income);
                     // the simulation's own TowerManager.CreateTower makes it anyway, as the clone's
                     // harness does.
                     // (Refused and not forced: the game has no such tower; "# refused k" so the harness
                     // leaves it out too.)
-                    if (!ok && !Sc.forcePlace) HeroLevelLines.Add($"# refused {Sc.towers.IndexOf(t)}");
+                    if (!ok && !Sc.forcePlace) HeroLevelLines.Add($"# refused {ti}");
                     if (!ok && Sc.forcePlace)
                     {
                         // (The harness gives a forced tower Position.z 0 and no area: "# forced k".)
-                        HeroLevelLines.Add($"# forced {Sc.towers.IndexOf(t)}");
-                        var made = sim.towerManager.CreateTower(model, new Il2CppAssets.Scripts.Simulation.SMath.Vector3(t.x, t.y, 0f), InGame.instance.bridge.GetInputId(), ObjectId.Invalid, ObjectId.Invalid, null, false, false, 0f, false, -1, -1);
-                        LoggerInstance.Msg($"forced {t.id} at {t.x},{t.y}: {made != null}");
+                        HeroLevelLines.Add($"# forced {ti}");
+                        try
+                        {
+                            var made = sim.towerManager.CreateTower(model, new Il2CppAssets.Scripts.Simulation.SMath.Vector3(t.x, t.y, 0f), InGame.instance.bridge.GetInputId(), ObjectId.Invalid, ObjectId.Invalid, null, false, false, 0f, false, -1, -1);
+                            LoggerInstance.Msg($"forced {t.id} at {t.x},{t.y}: {made != null}");
+                        }
+                        catch (Exception e) { err = e.GetType().Name; LoggerInstance.Error($"force {ti} {t.id}: {e}"); }
+                    }
+                    bool have = Remember(sim, ti, before);
+                    if (err != null)
+                    {
+                        HeroLevelLines.Add($"# placeerr {ti} {err} {(have ? "made" : "none")}");
+                        if (!have && Sc.forcePlace) HeroLevelLines.Add($"# refused {ti}");
                     }
                 }
                 // Targeting modes, in placement order (the factory's list keeps creation order).
@@ -496,37 +795,43 @@ public class Recorder : MelonMod
                     }
                 }
                 catch (System.Exception e) { HeroLevelLines.Add("# placedarea err " + e.GetType().Name); }
+                // Each spec's own tower (placed[k] counted sub-towers too: a Beast Handler's beast
+                // put every later spec one off, "tower k is not a hero"); null if it has none (yet).
+                var specT = new Tower[Sc.towers.Count];
+                for (int k = 0; k < Sc.towers.Count; k++) specT[k] = SpecTower(sim, k);
                 // Hero levels: Hero.UpgradeToLevel(level, input, no effect, tiers counted).
-                for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
+                for (int k = 0; k < Sc.towers.Count; k++)
                 {
-                    if (Sc.towers[k].level <= 1) continue;
+                    if (Sc.towers[k].level <= 1 || specT[k] == null) continue;
                     Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Hero hero = null;
-                    var tbs = placed[k].Behaviors.list;
+                    var tbs = specT[k].Behaviors.list;
                     for (int j = 0; j < tbs.Count && hero == null; j++)
                         hero = tbs[j]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Hero>();
                     if (hero == null) throw new Exception("tower " + k + " is not a hero");
-                    var up = hero.UpgradeToLevel(Sc.towers[k].level, InGame.instance.bridge.GetInputId(), false, false);
-                    LoggerInstance.Msg($"tower {k} hero level {Sc.towers[k].level}: {up} -> {placed[k].towerModel.name}");
-                    HeroLevelLines.Add($"# herolevel {k} {Sc.towers[k].level} {placed[k].towerModel.name} xp {Recorder.F(hero.xp)}");
+                    bool up;
+                    try { up = hero.UpgradeToLevel(Sc.towers[k].level, InGame.instance.bridge.GetInputId(), false, false); }
+                    catch (Exception e) { LoggerInstance.Error($"hero level {k}: {e}"); HeroLevelLines.Add($"# herolevelerr {k} {e.GetType().Name}"); continue; }
+                    LoggerInstance.Msg($"tower {k} hero level {Sc.towers[k].level}: {up} -> {specT[k].towerModel.name}");
+                    HeroLevelLines.Add($"# herolevel {k} {Sc.towers[k].level} {specT[k].towerModel.name} xp {Recorder.F(hero.xp)}");
                 }
-                for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
+                for (int k = 0; k < Sc.towers.Count; k++)
                 {
                     var name = Sc.towers[k].target;
-                    if (string.IsNullOrEmpty(name)) continue;
+                    if (string.IsNullOrEmpty(name) || specT[k] == null) continue;
                     // The tower model's own TargetType whose id is the mode's name.
                     Il2CppAssets.Scripts.Models.Towers.TargetType tt = null;
-                    var tts = placed[k].towerModel.targetTypes;
+                    var tts = specT[k].towerModel.targetTypes;
                     for (int j = 0; j < tts.Length; j++)
                         if (tts[j].id == name) tt = tts[j];
                     if (tt == null) throw new Exception("tower has no target " + name);
-                    placed[k].SetTargetType(tt);
+                    specT[k].SetTargetType(tt);
                     LoggerInstance.Msg($"tower {k} target {name}");
                 }
                 // Camo priority: every TargetCamo supplier on the tower's attacks.
-                for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
+                for (int k = 0; k < Sc.towers.Count; k++)
                 {
-                    if (!Sc.towers[k].camo) continue;
-                    var abs = placed[k].attackBehaviorsInDependants.list;
+                    if (!Sc.towers[k].camo || specT[k] == null) continue;
+                    var abs = specT[k].attackBehaviorsInDependants.list;
                     int n = 0;
                     for (int j = 0; j < abs.Count; j++)
                     {
@@ -538,14 +843,14 @@ public class Recorder : MelonMod
                     LoggerInstance.Msg($"tower {k} camo priority on {n} suppliers");
                 }
                 // Left hand: the tower menu's theme action, as the hand button sends it.
-                for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
+                for (int k = 0; k < Sc.towers.Count; k++)
                 {
-                    if (!Sc.towers[k].flip) continue;
-                    placed[k].OnTsmThemeAction("UseLeftHand", null);
+                    if (!Sc.towers[k].flip || specT[k] == null) continue;
+                    specT[k].OnTsmThemeAction("UseLeftHand", null);
                     LoggerInstance.Msg($"tower {k} left hand");
                 }
-                for (int k = 0; k < Sc.towers.Count && k < placed.Count; k++)
-                    Recorder.SetPoint(placed[k], Sc.towers[k], k);
+                for (int k = 0; k < Sc.towers.Count; k++)
+                    if (specT[k] != null) Recorder.SetPoint(specT[k], Sc.towers[k], k);
                 DumpMap(sim);
                 if (Sc.mkdump)
                 {
@@ -648,10 +953,11 @@ public class Recorder : MelonMod
                     if (Sc.towers[k].camo) Out.WriteLine($"# camo {k}");
                     if (Sc.towers[k].flip) Out.WriteLine($"# flip {k}");
                     if (Sc.towers[k].point.Count == 2) Out.WriteLine($"# point {k} {F(Sc.towers[k].point[0])} {F(Sc.towers[k].point[1])}");
-                    foreach (var u in Sc.towers[k].upgrades) Out.WriteLine($"# upgrade {k} {u.path} {u.frame}");
+                    // (Round-timed ones, and all with spec_index, go in the body when done.)
+                    foreach (var u in Sc.towers[k].upgrades) if (u.round <= 0 && !Sc.spec_index) Out.WriteLine($"# upgrade {k} {u.path} {u.frame}");
                     foreach (var m in Sc.towers[k].merges) Out.WriteLine($"# merge {k} {m.into} {m.slot} {m.frame}");
                     if (Sc.towers[k].place_frame >= 0) Out.WriteLine($"# place {k} {Sc.towers[k].place_frame}");
-                    if (Sc.towers[k].sell_frame >= 0) Out.WriteLine($"# sell {k} {Sc.towers[k].sell_frame}");
+                    if (Sc.towers[k].sell_frame >= 0 && !Sc.spec_index) Out.WriteLine($"# sell {k} {Sc.towers[k].sell_frame}");
                 }
                 if (Sc.fx || Sc.shots.Count > 0)
                 {
@@ -674,11 +980,43 @@ public class Recorder : MelonMod
                 phase = 2;
                 break;
             case 2:
+                if (FreeplayPending && InGame.instance != null)
+                {
+                    FreeplayPending = false;
+                    EnterFreeplay();
+                    FreeplayKick = true;
+                    FreeplayWatch = 1200;
+                    break;
+                }
+                // After freeplay is entered nothing may hold the game paused (TimeManager.Update
+                // @0x180c09810: gamePaused -> Time.timeScale 0, the simulation stops stepping).
+                if (FreeplayEntered && Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused)
+                {
+                    LoggerInstance.Msg("SimRecorder: freeplay: TimeManager.gamePaused set; unpausing");
+                    Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused = false;
+                }
                 if (FreeplayKick && InGame.instance != null)
                 {
                     FreeplayKick = false;
                     InGame.instance.bridge.StartRound();
                     LoggerInstance.Msg("SimRecorder: freeplay StartRound");
+                }
+                // A victory screen up after entering freeplay: its own Freeplay button.
+                if (FreeplayWatch > 0)
+                {
+                    FreeplayWatch--;
+                    if (FreeplayWatch % 30 == 0)
+                    {
+                        var vs = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.GameOver.VictoryScreen>();
+                        if (vs != null && vs.gameObject.activeInHierarchy)
+                        {
+                            LoggerInstance.Msg("SimRecorder: VictoryScreen up; FreeplayClick");
+                            try { vs.FreeplayClick(); } catch (Exception e) { LoggerInstance.Msg("FreeplayClick: " + e.Message); }
+                        }
+                        // The "continue to freeplay" confirmation (or any notice) that holds the game:
+                        // its own button, as a click.
+                        PressButtons(t => t == "ok" || t == "continue" || t.Contains("freeplay") || t.Contains("free play"));
+                    }
                 }
                 if (Sc.perf && Recorded >= Sc.perf_after)
                 {
@@ -1339,6 +1677,76 @@ public class Recorder : MelonMod
         }
     }
 
+    // The Freeplay button (NetworkedUnityToSimulation.EnterFreeplay_Impl @0x18159d240) in its
+    // order: InGame.StartFreePlay, the simulation's blockAutoPlay (+0x1de) = 1 and matchJustWon
+    // (+0x1da) = 0, the bridge's allowFreeplay / allowContinueOrRestart off.
+    void EnterFreeplay()
+    {
+        InGame.instance.StartFreePlay();
+        var bridge = InGame.instance.bridge;
+        var sim = bridge?.simulation;
+        if (sim != null)
+        {
+            try { sim.blockAutoPlay = true; sim.matchJustWon = false; }
+            catch (Exception e) { LoggerInstance.Msg("freeplay flags: " + e.Message); }
+        }
+        try
+        {
+            var nb = bridge?.TryCast<Il2CppAssets.Scripts.Unity.Bridge.NetworkedUnityToSimulation>();
+            if (nb != null) { nb.allowFreeplay = false; nb.allowContinueOrRestart = false; }
+        }
+        catch (Exception e) { LoggerInstance.Msg("freeplay bridge flags: " + e.Message); }
+        LoggerInstance.Msg($"SimRecorder: StartFreePlay (scenario freeplay) at frame {Recorded}, matchJustWon off; paused {Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused} timeScale {Time.timeScale}");
+    }
+
+    // Visible, interactable buttons whose label (lowercase) passes `want`: onClick, as a click.
+    void PressButtons(Func<string, bool> want)
+    {
+        foreach (var btn in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>())
+        {
+            if (!btn.gameObject.activeInHierarchy || !btn.interactable) continue;
+            var label = btn.GetComponentInChildren<Il2CppTMPro.TMP_Text>();
+            var text = label == null ? "" : label.text.Trim().ToLowerInvariant();
+            if (text.Length == 0 || !want(text)) continue;
+            LoggerInstance.Msg($"SimRecorder: pressing '{label.text}' ({PathOf(btn.transform)}) at frame {Recorded}");
+            Out?.WriteLine($"# pressed {text.Replace(' ', '_')} {Recorded}");
+            try { btn.onClick.Invoke(); } catch (Exception e) { LoggerInstance.Msg("press: " + e.Message); }
+        }
+    }
+
+    // Why a recording made no progress: time, simulation and on-screen state, to the log.
+    void LogStuck()
+    {
+        try
+        {
+            var sim = InGame.instance?.bridge?.simulation;
+            string s = $"SimRecorder: stuck {StuckSeconds}s at frame {Recorded}/{Sc.frames}: timeScale {Time.timeScale} " +
+                $"gamePaused {Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused} coopPaused {Il2CppAssets.Scripts.Simulation.TimeManager.coopPaused} " +
+                $"inBetweenRounds {Il2CppAssets.Scripts.Simulation.TimeManager.inBetweenRounds} replayMult {Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier}";
+            if (sim != null)
+                s += $" round {sim.GetCurrentRound()} matchJustWon {sim.matchJustWon} blockAutoPlay {sim.blockAutoPlay} freeplay {FreeplayEntered}";
+            LoggerInstance.Msg(s);
+            var names = new List<string>();
+            foreach (var t in UnityEngine.Object.FindObjectsOfType<RectTransform>())
+            {
+                var n = t.gameObject.name;
+                if (t.gameObject.activeInHierarchy && (n.Contains("Popup") || n.Contains("Panel") || n.Contains("Screen")) && names.Count < 40)
+                    names.Add(n);
+            }
+            LoggerInstance.Msg("on screen: " + string.Join(", ", names));
+            var buttons = new List<string>();
+            foreach (var btn in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>())
+            {
+                if (!btn.gameObject.activeInHierarchy || buttons.Count >= 40) continue;
+                var label = btn.GetComponentInChildren<Il2CppTMPro.TMP_Text>();
+                buttons.Add($"{btn.gameObject.name}='{(label == null ? "" : label.text.Trim())}'{(btn.interactable ? "" : "(off)")}");
+            }
+            LoggerInstance.Msg("buttons: " + string.Join(", ", buttons));
+            Out?.WriteLine("# stuck " + s.Substring("SimRecorder: stuck ".Length));
+        }
+        catch (Exception e) { LoggerInstance.Msg("stuck diagnostics: " + e.Message); }
+    }
+
     internal void Done(string why)
     {
         Out?.WriteLine("# end " + why);
@@ -1351,6 +1759,18 @@ public class Recorder : MelonMod
         FxOut = null;
         LoggerInstance.Msg("SimRecorder done: " + why);
         phase = -1;
+        if (Speed > 1) Il2CppAssets.Scripts.Simulation.TimeManager.replayTimeScaleMultiplier = 1;
+        if (batch && Sc != null)
+        {
+            LoggerInstance.Msg($"SimRecorder finished {Sc.name}: {why}");
+            try { if (batchFile != null) File.Delete(batchFile); } catch (Exception e) { LoggerInstance.Msg("batch delete: " + e.Message); }
+            batchFile = null;
+            // A performance run removed the recorder's patches: the rest need a fresh launch.
+            if (Sc.perf || NextBatchFile() == null) { Application.Quit(); return; }
+            phase = 40;
+            wait = 0;
+            return;
+        }
         if (Sc != null && Sc.quit) Application.Quit();
     }
 }
@@ -1365,11 +1785,13 @@ static class NoVictoryPatch
     {
         if (Recorder.Sc == null) return true;
         MelonLogger.Msg("SimRecorder: blocked InGame.OnVictory (no rewards or profile changes)");
-        if (Recorder.Sc.freeplay && InGame.instance != null)
+        if (Recorder.Sc.freeplay && InGame.instance != null && !Recorder.FreeplayEntered)
         {
-            InGame.instance.StartFreePlay();
-            MelonLogger.Msg("SimRecorder: StartFreePlay (scenario freeplay)");
-            Recorder.FreeplayKick = true;
+            // Pressed as the Freeplay button would be: on the next OnUpdate (Recorder.EnterFreeplay),
+            // not here inside Simulation.Simulate's RoundEnd.
+            Recorder.FreeplayEntered = true;
+            Recorder.FreeplayPending = true;
+            Recorder.Out?.WriteLine($"# freeplay {Recorder.Recorded}");
         }
         return false;
     }
@@ -1646,6 +2068,7 @@ static class HeroAddXpPatch
 static class SimulatePatch
 {
     static readonly HashSet<string> reported = new();
+    internal static void Reset() => reported.Clear();
 
     // One section of the frame; its first failure is logged with the cause, the rest skipped.
     static void Part(string name, Action a)
@@ -1654,6 +2077,109 @@ static class SimulatePatch
         catch (Exception e)
         {
             if (reported.Add(name)) MelonLogger.Error($"SimRecorder {name}: {e}");
+        }
+    }
+
+    // Round-timed and spec-index actions (TowerSpec place_round / sell_round / upgrades[].round /
+    // abilities, Scenario.spec_index), after the frame-timed ones: each on its spec's own tower,
+    // each written to the body as the harness's "# place / # upgrade / # sell / # tability" line.
+    static void SpecActions(Simulation sim)
+    {
+        var sc = Recorder.Sc;
+        int f = Recorder.Recorded;
+        int shown = -1;
+        Part("spec_round", () => shown = sim.GetCurrentRound() + 1);
+        bool RoundHit(int r, string key) => r > 0 && shown >= r && Recorder.RoundDone.Add(key);
+        for (int k = 0; k < sc.towers.Count; k++)
+        {
+            var ts = sc.towers[k];
+            int kk = k;
+            if (ts.place_frame < 0 && RoundHit(ts.place_round, "p " + k))
+                Part("place_round", () =>
+                {
+                    var model = Recorder.ModelFor(sim, ts.id);
+                    var before = Recorder.TowerIds(sim);
+                    var ok = sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(ts.x, ts.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1);
+                    Recorder.Remember(sim, kk, before);
+                    MelonLogger.Msg($"SimRecorder placed {ts.id} at {ts.x},{ts.y} round {ts.place_round} frame {f}: {ok}");
+                    Recorder.Out?.WriteLine($"# place {kk} {f}");
+                    Recorder.Out?.WriteLine($"# placed {ts.id} {f} {ok}");
+                });
+            for (int j = 0; j < ts.upgrades.Count; j++)
+            {
+                var u = ts.upgrades[j];
+                bool now = u.round > 0 ? RoundHit(u.round, $"u {k} {j}") : (sc.spec_index && u.frame == f);
+                if (!now) continue;
+                Part("upgrade_spec", () =>
+                {
+                    var tw = Recorder.SpecTower(sim, kk);
+                    if (tw == null) { MelonLogger.Msg($"SimRecorder upgrade spec {kk}: no tower"); return; }
+                    int mi = Recorder.MainIndex(sim, tw);
+                    var bridge = InGame.instance.bridge;
+                    var before = tw.towerModel.name;
+                    Il2CppSystem.Action<bool> cb = (Il2CppSystem.Action<bool>)(ok => MelonLogger.Msg($"SimRecorder upgrade callback {ok}"));
+                    if (u.path == 3)
+                    {
+                        float cost = 0;
+                        bool can = sim.towerManager.CanUpgradeTowerParagon(tw, bridge.GetInputId(), ref cost, 0);
+                        MelonLogger.Msg($"SimRecorder paragon can {can} cost {cost}");
+                        bridge.UpgradeTowerParagon(bridge.GetInputId(), tw.Id, 0, cb);
+                    }
+                    else bridge.UpgradeTower(bridge.GetInputId(), tw.Id, u.path, 0, cb);
+                    if (!tw.IsDestroyed) Recorder.SetPoint(tw, ts, kk);
+                    Recorder.Out?.WriteLine($"# upgrade {mi} {u.path} {f}");
+                    MelonLogger.Msg($"SimRecorder upgrade spec {kk} (tower {mi}) path {u.path} at frame {f}: {before} -> {(tw.IsDestroyed ? "(gone)" : tw.towerModel.name)}");
+                });
+            }
+            bool sellNow = ts.sell_round > 0 ? RoundHit(ts.sell_round, "s " + k) : (sc.spec_index && ts.sell_frame == f);
+            if (sellNow)
+                Part("sell_spec", () =>
+                {
+                    var tw = Recorder.SpecTower(sim, kk);
+                    if (tw == null) { MelonLogger.Msg($"SimRecorder sell spec {kk}: no tower"); return; }
+                    int mi = Recorder.MainIndex(sim, tw);
+                    var bridge = InGame.instance.bridge;
+                    var name = tw.towerModel.name;
+                    double before = sim.GetCash(-1);
+                    bridge.SellTower(bridge.GetInputId(), tw.Id);
+                    MelonLogger.Msg($"SimRecorder sold spec {kk} (tower {mi}) {name} at frame {f}: cash {before} -> {sim.GetCash(-1)}");
+                    Recorder.Out?.WriteLine($"# sell {mi} {f}");
+                    Recorder.Out?.WriteLine($"# sold {mi} {name} {f} {tw.IsDestroyed}");
+                });
+            for (int j = 0; j < ts.abilities.Count; j++)
+            {
+                var a = ts.abilities[j];
+                bool now = a.round > 0 ? RoundHit(a.round, $"a {k} {j}") : a.frame == f;
+                if (!now) continue;
+                Part("tower_ability", () =>
+                {
+                    var tw = Recorder.SpecTower(sim, kk);
+                    if (tw == null) { MelonLogger.Msg($"SimRecorder ability spec {kk}: no tower"); return; }
+                    int mi = Recorder.MainIndex(sim, tw);
+                    var bridge = InGame.instance.bridge;
+                    var alts = bridge.GetAllAbilities(bridge.GetInputId(), true);
+                    int seen = 0;
+                    for (int q = 0; q < alts.Count; q++)
+                    {
+                        var at = alts[q];
+                        var ab = at?.ability;
+                        if (ab == null || ab.tower == null || ab.tower.Id.Id != tw.Id.Id) continue;
+                        var mname = at.model?.name ?? "?";
+                        bool match = string.IsNullOrEmpty(a.name) ? seen++ == a.index : mname.Contains(a.name);
+                        if (!match) continue;
+                        bool ok = true;
+                        if (a.force) ab.Activate(true);
+                        else if (ab.IsReady(false) && ab.CanUseAbility()) ab.Activate(false);
+                        else ok = false;
+                        if (ok) Recorder.Out?.WriteLine($"AB {tw.Id.Id} {mname}");
+                        Recorder.Out?.WriteLine($"# tability {mi} {mname.Replace(' ', '_')} {f} {(a.force ? 1 : 0)} {(ok ? 1 : 0)}");
+                        MelonLogger.Msg($"SimRecorder ability {mname} of spec {kk} (tower {mi}) at frame {f} force {a.force}: {ok}");
+                        return;
+                    }
+                    MelonLogger.Msg($"SimRecorder ability spec {kk}: no ability {(string.IsNullOrEmpty(a.name) ? "#" + a.index : a.name)}");
+                    Recorder.Out?.WriteLine($"# tability_missing {kk} {f}");
+                });
+            }
         }
     }
 
@@ -1751,10 +2277,20 @@ static class SimulatePatch
                 var alts = bridge.GetAllAbilities(bridge.GetInputId(), true);
                 for (int k = 0; k < alts.Count; k++)
                 {
-                    var ab = alts[k].ability;
-                    if (!ab.IsReady(false) || !ab.CanUseAbility()) continue;
-                    ab.Activate(false);
-                    Recorder.Out.WriteLine($"AB {ab.tower.Id.Id} {alts[k].model.name}");
+                    // (Each on its own: one ability that throws used to skip every one after it,
+                    // every frame; logged once per ability model.)
+                    var ab = alts[k]?.ability;
+                    if (ab == null) continue;
+                    try
+                    {
+                        if (!ab.IsReady(false) || !ab.CanUseAbility()) continue;
+                        ab.Activate(false);
+                        Recorder.Out.WriteLine($"AB {ab.tower?.Id.Id ?? -1} {alts[k].model?.name}");
+                    }
+                    catch (Exception e)
+                    {
+                        if (reported.Add("ability_auto " + alts[k].model?.name)) MelonLogger.Error($"SimRecorder ability_auto {alts[k].model?.name}: {e}");
+                    }
                 }
             });
         if (Recorder.Recorded == Recorder.Sc.paragon_investment_frame && Recorder.Sc.paragon_investment >= 0)
@@ -1784,8 +2320,10 @@ static class SimulatePatch
                 var ps = Recorder.Sc.towers[k];
                 Part("place", () =>
                 {
-                    var model = __instance.model.GetTowerFromId(ps.id);
+                    var model = Recorder.ModelFor(__instance, ps.id);
+                    var before = Recorder.TowerIds(__instance);
                     var ok = __instance.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(ps.x, ps.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1);
+                    Recorder.Remember(__instance, Recorder.Sc.towers.IndexOf(ps), before);
                     MelonLogger.Msg($"SimRecorder placed {ps.id} at {ps.x},{ps.y} frame {Recorder.Recorded}: {ok}");
                     Recorder.Out?.WriteLine($"# placed {ps.id} {Recorder.Recorded} {ok}");
                 });
@@ -1793,7 +2331,7 @@ static class SimulatePatch
         // Upgrades go in between frames too, through the same call the upgrade buttons make.
         for (int k = 0; k < Recorder.Sc.towers.Count; k++)
             foreach (var u in Recorder.Sc.towers[k].upgrades)
-                if (u.frame == Recorder.Recorded)
+                if (u.frame == Recorder.Recorded && u.round <= 0 && !Recorder.Sc.spec_index)
                 {
                     int kk = k, path = u.path;
                     Part("upgrade", () =>
@@ -1863,7 +2401,7 @@ static class SimulatePatch
                 }
         // Sells: the sell button's UnityToSimulation.SellTower (@0x181591b80 -> SellTower_Impl).
         for (int k = 0; k < Recorder.Sc.towers.Count; k++)
-            if (Recorder.Sc.towers[k].sell_frame == Recorder.Recorded)
+            if (Recorder.Sc.towers[k].sell_frame == Recorder.Recorded && !Recorder.Sc.spec_index)
             {
                 int kk = k;
                 Part("sell", () =>
@@ -1885,6 +2423,7 @@ static class SimulatePatch
                     Recorder.Out?.WriteLine($"# sold {kk} {name} {Recorder.Recorded} {mains[kk].IsDestroyed}");
                 });
             }
+        SpecActions(__instance);
         var sim = __instance;
         long t = -1, rt = -1; int round = -1; double cash = -1, lives = -1;
         Part("time", () => t = sim.time.elapsed);
@@ -2392,6 +2931,7 @@ static class SyncedRandomLog
     }
 
     static readonly List<(IntPtr, string)> Buffer = new List<(IntPtr, string)>();
+    internal static void Reset() => Buffer.Clear();
 
     // "RES" for a buffered draw from the generator that is now Simulation.syncedRandom, "REU"
     // for unsyncedRandom, "RE" for any other.

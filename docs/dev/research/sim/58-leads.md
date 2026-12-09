@@ -531,3 +531,59 @@ normalised against the 58.0 (or, where only that exists, 57.4) decompile. The CA
   moves no towers: lives/map_coveredgarden_dart_205_r40 rt 3245, darts from 0 after round 42 remakes the window).
   Regression vs pre-56850c01: sets 864 -> 881, root map 39 -> 42, newly differ none. tower_on_area still skips
   areas[0] by index (same pattern; no recording).
+
+## 58.1 Silas / Psi sweep (2026-12-08): cantHitMoab from every filter (P-CANTHITMOAB)
+- Cause of "Silas MOAB speed" (spiceislands / spillway / streambed / sulfursprings / frozenover) and "first-hit
+  pierce" (lives_silas_l20, lives_psi_l20, cargo_silas): Ice Walls (radius 3, FilterWithTags ["Bad"] inclusive) hit
+  MOAB-class bloons and bloons in neighbouring cells in the clone. 58.1 decompiles: CollisionChecker.Process
+  @0x181276b00 queries the BloonGrid with pad 0 when Projectile.cantHitMoab (+0x1a2), else 40 (DAT_1844051a4);
+  CollisionState init @0x182acccf0 takes ((int)((pad + 5 + radius) / 10) * 2 + 1)^2 entries of
+  orderedNeighborOffsets (MoveNext @0x182accf30 walks them; bloon radius / MOAB circles as before), so a radius-3 wall
+  sees only its own cell. cantHitMoab = Projectile.CalcCantTargetMoab @0x180fb3de0 (unless onlyHitMoab): any
+  behaviour's CantTargetMoab; FilterOutTag @0x180f4a9e0 tag "Moabs"; FilterWithTag @0x180f4bc20 moabTag ? inclusive :
+  false; FilterWithTags @0x180f4bf30 any tag "Moabs" / "Purple" / BloonType.IsMoab (.cctor @0x1814c06e0: Moab, Bfb,
+  Zomg, Ddt, Bad) -> inclusive ? found : !found; FilterMoab (ICF @0x180f49880) flip. The clone used margin 0 only for
+  an excluded "Moabs" tag. Now build_game_data.py exports `cant_moab` and the margin follows it.
+- HYPOTHESIS (recording-only): such a shot never hits MOAB-class (silas_l20_r80 rt 618 ZOMG in a wall's cell, cargo
+  rt 449); the reader isn't found (MoveNext's circle test alone doesn't explain it: without the filter those regress).
+  57.4 recordings (silas_l19, hero_maps_bm cargo) show walls hitting MOABs: a 58.x change, not found in the 58.0 diff.
+- Switch RRBTD6_NO_CANTHITMOAB. Data: local game.json + mk/*.json patched with `cant_moab` (keyed by filters /
+  exclude / require tags); hosted data needs republishing.
+- Sets silas psi gwen dand geraldo druid engineer glue* heli ice* mortar mermonkey sky scrapper hero_levels hero_maps*
+  lives mk* combo* paragon t5_maps map maps maptowers vs RRBTD6_NO_CANTHITMOAB: newly match 21 (Silas hero_levels
+  l04-l19, 6 hero_maps Silas maps); newly differ 7, all 57.4 (dated <= 2026-11-30): silas/silas_l20_r80,
+  psi/psi_l20_r80, hero_maps_bm/map_cargo_silas_l10_r40, lives + mk_hero silas_l10_mk, mk_hero psi_l20_mk /
+  silas_l20_mk (re-record them).
+- Left: lives/psi_l20_r80 now has every bloon frame right; only Psi projectile records differ from rt 862 (clone 3
+  shots at (-149.94, -22.9) / 54 throws, game none). hero_maps cargo_silas: 1 position frame. spillway_silas rt 1918
+  cash 1 off. Item 3 (shipcapture / adorastemple rt 30 MOAB distance, skulltweak / patspond spawn ulps) not looked at.
+
+## 58.x diff sweep (2026-12-08): path ends from the game's tables, not the flat outline (P-PATHENDSQUICK, P-PREPNOLEAK, LeakPoint)
+- Grouped the 273 differing 58.x recordings (first differences). Biggest shared cause: since export_map.py builds
+  map.json itself (2026-12-01) paths carry no dumped spawn / leak, and `Game::path_ends` fell back to crossing the
+  FLAT points every 0.01. The game (Path.InitEntryExits 58.1 @0x1812b3af0, IsPointOnMap @0x1812b45c0) scans
+  pointInfos (CalcPointInfo: 3D point distances, already built by complete_map_path) and uses (float)i x 0.01.
+  On raised tracks the 3D path is longer: KartsNDarts leak 1136.82 vs flat 1103.48 (dump), Quarry 1281 vs 1272.94,
+  WaterPark 896.71 vs 864.61, LuminousCove, AdorasTemple, ShipCapture spawn 46.99 vs 46.54, Workshop 71.07 vs
+  71.06: MOABs leaked early (game cash 10000000 / lives 1000000 vs clone +140 / -616), rt 30 MOAB distances.
+  Fix in path_ends (RRBTD6_NO_PATHENDSQUICK).
+- PreGamePrep's paths required a dumped leakDist (P-PREPEND filter), so every MK recording's rt-1 spike piles
+  fell back to the flat track ends (mk_maps 39, mk_maptowers 16 at rt 1). GetTrackEndPoints @0x181293b00 has no
+  such test: a path without one is kept (RRBTD6_NO_PREPNOLEAK).
+- LeakPoint: Path.get_Def (58.1 @0x18181fd50) sets PathModel.leakPoint from the first LeakPoint component in the
+  path's children; CalcPointInfo (@0x1812b2060) gives leakDist the running length at the point equal to it
+  (DarkDungeons x5, MidnightMansion x3, DarkCastle PathMerge2). export_map.py writes `leak_at` (point index;
+  RRBTD6_NO_LEAKPOINT), the clone uses dists[leak_at] (RRBTD6_NO_LEAKAT). Values equal the dumps (374.61084,
+  323.0065, ...). local_extracted maps darkcastle / darkdungeons / midnightmansion patched (leak_at only);
+  hosted data needs republishing. No recording changed with it (darkdungeons ones differ for another reason).
+  SpawnPoint (same pattern, spawnPoint) not seen in the paths checked; not exported.
+- Result over the 2363 58.x pending recordings: 273 -> 183 differing, newly differ none (newly match 90: mk_maps 31,
+  mk_maptowers 14, lives 17, hero_maps* 23, ...).
+- Left (183), grouped: Rosalia projectiles (~30, known family); darkdungeons / midnightmansion lives (game leaks a
+  Black at 346.69 that the clone keeps, rt 867: not the leak distance); balance / bloonariusprime hero_maps
+  (projectile / bloon positions, Psi / Corvus / Benjamin); spillway 1-ulp bloon y (rotated transform levels,
+  998/1959 dump points still off); coveredgarden / cargo_silas 1-ulp projectile; Ice 050/052/250 pierce
+  999 vs 300/998; farm 005/025/205 lives at rt 1837; heli 050/052/250; ninja 050/052/250/520; scrapper 003-005
+  rt 1-7; mermonkey 004 / 320; bucc / ninja / ice paragons; mk_maps workshop / balance / coveredgarden / cargo /
+  spillway / darkdungeons / midnightmansion; peninsula mermonkey (48, 56) proj; sanctuary platforms; polyphemus
+  eye/water; glacialtrail freeze.

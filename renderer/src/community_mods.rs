@@ -57,9 +57,14 @@ fn is_package_name(name: &str) -> bool {
 
 /// The content id a typed code or share link stands for, as BTD6 reads it (see the module notes).
 pub fn parse_code(text: &str) -> Result<String, String> {
+    parse_code_of(text, "Mod")
+}
+/// The same for another content type's share link ("Challenge": join.btd6.com/Challenge/<code>).
+pub fn parse_code_of(text: &str, kind: &str) -> Result<String, String> {
+    let noun = kind.to_lowercase();
     let text = text.trim();
     if text.is_empty() {
-        return Err("Type or paste a BTD6 mod code first.".into());
+        return Err(format!("Type or paste a BTD6 {noun} code first."));
     }
     // A share link: the last "https://join.btd6.com/<Type>/" wins (ShareLinkAt keeps the
     // rightmost match across types), then 7 characters that must pass IsValidContentId.
@@ -75,12 +80,12 @@ pub fn parse_code(text: &str) -> Result<String, String> {
         }
     }
     if let Some((_, t, Some(id))) = best {
-        return if t == "Mod" { Ok(id) } else { Err(format!("That's a link to a BTD6 {}, not a mod.", t.to_lowercase())) };
+        return if t == kind { Ok(id) } else { Err(format!("That's a link to a BTD6 {}, not a {noun}.", t.to_lowercase())) };
     }
     if valid_id(text) {
         return Ok(text.to_owned());
     }
-    Err("A BTD6 mod code is 7 letters, like ABCDEFG (or paste its join.btd6.com/Mod link).".into())
+    Err(format!("A BTD6 {noun} code is 7 letters, like ABCDEFG (or paste its join.btd6.com/{kind} link)."))
 }
 /// ContentBrowserLoader.IsValidContentId: 7 characters, `^[a-zA-Z]+$`.
 fn valid_id(s: &str) -> bool {
@@ -353,19 +358,16 @@ impl Worker {
     }
 }
 
-// ---- The browsable list: community.json in the mods catalogue repo ----
+// ---- The browsable list: the indexer's chunked mods lists (community_index.rs) ----
 //
 // tools/assets/index_community_mods.py (run by the maintainer, signed in with their own BTD6
-// linking code) pages through BTD6's Mods search and --publish writes community.json into the
-// rusttd6-mods catalogue: public listing fields only (code, name, author name if the listing had
-// one, created, BTD6 version, mod type, plays, upvotes) plus how many of the search's total were
-// indexed. Players only download that file (one GET when the tab first opens); Add then fetches
-// the mod from NK's CDN as above.
+// linking code) pages through BTD6's Mods search and publishes, per sort, chunks of minimal
+// records (code, name, created, plays, upvotes) on the catalogue's `community` branch. The tab
+// loads only the chunks the player pages to (community_index::Loader); `Listing` is what is loaded
+// of the sort shown. A mod's description, version and icon come from its package on NK's CDN
+// (Previews below); Add downloads it as above. (community.json, the old single file, is still
+// read by RRBTD6_COMMUNITY_LISTING autotests.)
 
-/// The indexer publishes to the catalogue's `community` branch (one orphan commit, every 12 h);
-/// main's copy is the fallback.
-pub const LISTING_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/community.json";
-pub const LISTING_FALLBACK_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/community.json";
 const MAX_LISTING: u64 = 4 * 1024 * 1024;
 const MAX_LISTED: usize = 20_000;
 
@@ -411,6 +413,12 @@ pub struct Listed {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Listing {
     pub community_version: u32,
+    /// How many the sort lists in all (the chunks not loaded yet included); None: `mods`.
+    #[serde(skip)]
+    pub listed: Option<u64>,
+    /// Entries loaded with the other sorts (found by code, not listed).
+    #[serde(skip)]
+    pub known: Vec<Listed>,
     #[serde(default)]
     pub updated: Option<String>,
     /// The search's total hit count when it was indexed.
@@ -440,18 +448,62 @@ pub fn parse_listing(bytes: &[u8]) -> Result<Listing, String> {
     Ok(l)
 }
 
-/// The list's orders (the tab's sort buttons): most upvoted first by default.
+/// The list's orders (the tab's sort buttons, the indexer's sorts): most upvoted first by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
     #[default]
     Popular,
     Played,
     Newest,
-    Updated,
 }
 impl Sort {
-    pub const ALL: [(Sort, &'static str, &'static str); 4] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Played, "SortPlayed", "Most played"),
-        (Sort::Newest, "SortNewest", "Newest"), (Sort::Updated, "SortUpdated", "Recently updated")];
+    pub const ALL: [(Sort, &'static str, &'static str); 3] = [(Sort::Popular, "SortPopular", "Most upvoted"), (Sort::Played, "SortPlayed", "Most played"),
+        (Sort::Newest, "SortNewest", "Newest")];
+    /// The indexer's chunk folder for this order.
+    pub fn key(self) -> &'static str {
+        match self {
+            Sort::Popular => "upvotes",
+            Sort::Played => "plays",
+            Sort::Newest => "newest",
+        }
+    }
+}
+impl Listing {
+    /// A listed or otherwise loaded mod by code.
+    pub fn find(&self, id: &str) -> Option<&Listed> {
+        self.mods.iter().chain(self.known.iter()).find(|m| m.id == id)
+    }
+}
+impl From<&crate::community_index::Item> for Listed {
+    fn from(i: &crate::community_index::Item) -> Self {
+        Listed { id: i.id.clone(), name: i.name.clone(), author: String::new(), created: i.created.clone(), game_version: String::new(), mod_type: String::new(),
+            plays: i.plays, upvotes: i.upvotes, players: 0, wins: 0, winners: 0, losses: 0, restarts: 0, awesome: 0, fun: 0, updated: String::new(), version_index: None }
+    }
+}
+/// What is loaded of the mods index in `sort`'s order: None while its first rows are on their way,
+/// the reason when they can't come.
+pub fn listing_from(p: &crate::community_index::Pager, sort: Sort) -> Option<Result<Listing, String>> {
+    let meta = match p.meta.as_ref()? {
+        Ok(m) => m,
+        Err(e) => return Some(Err(e.clone())),
+    };
+    let rows = p.rows(sort.key());
+    if rows.is_empty() && p.count(sort.key()) > 0 {
+        return p.error(sort.key()).map(Err);
+    }
+    let ids: std::collections::HashSet<&str> = rows.iter().map(|m| m.id.as_str()).collect();
+    let mut known: Vec<Listed> = Vec::new();
+    for s in Sort::ALL {
+        if s.0 != sort {
+            for m in p.rows(s.0.key()) {
+                if !ids.contains(m.id.as_str()) && !known.iter().any(|k| k.id == m.id) {
+                    known.push(m.into());
+                }
+            }
+        }
+    }
+    Some(Ok(Listing { community_version: 1, updated: meta.updated.clone(), total: meta.total, listed: Some(p.count(sort.key()) as u64),
+        known, mods: rows.into_iter().map(Listed::from).collect() }))
 }
 impl Listed {
     /// The last publish: the current version's date, else the first.
@@ -471,7 +523,6 @@ pub fn view<'a>(l: &'a Listing, query: &str, sort: Sort) -> Vec<&'a Listed> {
         Sort::Popular => out.sort_by(|a, b| b.upvotes.cmp(&a.upvotes).then(b.plays.cmp(&a.plays)).then(a.id.cmp(&b.id))),
         Sort::Played => out.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.upvotes.cmp(&a.upvotes)).then(a.id.cmp(&b.id))),
         Sort::Newest => out.sort_by(|a, b| b.created.cmp(&a.created).then(a.id.cmp(&b.id))),
-        Sort::Updated => out.sort_by(|a, b| b.last_update().cmp(a.last_update()).then(a.id.cmp(&b.id))),
     }
     out
 }
@@ -753,42 +804,13 @@ impl Previews {
 
 /// The list's header: "Indexed 1,234 of 5,678 BTD6 mods (updated 2026-12-02)".
 pub fn indexed_line(l: &Listing) -> String {
+    let n = l.listed.unwrap_or(l.mods.len() as u64);
     let mut s = match l.total {
-        Some(t) => format!("Indexed {} of {} BTD6 community mods", count(l.mods.len() as u64), count(t.max(l.mods.len() as u64))),
-        None => format!("{} BTD6 community mods", count(l.mods.len() as u64)),
+        Some(t) => format!("Indexed {} of {} BTD6 community mods", count(n), count(t.max(n))),
+        None => format!("{} BTD6 community mods", count(n)),
     };
     if let Some(day) = l.updated.as_deref().and_then(|u| u.get(..10)) { s.push_str(&format!(" (updated {day})")); }
     s
-}
-
-/// Downloads community.json in the background (one GET; only when the Community tab opens).
-pub struct ListingFetch {
-    tx: mpsc::Sender<Result<Listing, String>>,
-    rx: mpsc::Receiver<Result<Listing, String>>,
-    pub busy: bool,
-}
-impl Default for ListingFetch {
-    fn default() -> Self {
-        let (tx, rx) = mpsc::channel();
-        Self { tx, rx, busy: false }
-    }
-}
-impl ListingFetch {
-    pub fn fetch(&mut self) {
-        // (Unit tests never go online.)
-        if self.busy || cfg!(test) { return; }
-        self.busy = true;
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let get = |url| rrbtd6_coop::codes::https_get(url, MAX_LISTING).and_then(|b| parse_listing(&b));
-            let _ = tx.send(get(LISTING_URL).or_else(|_| get(LISTING_FALLBACK_URL)));
-        });
-    }
-    pub fn poll(&mut self) -> Option<Result<Listing, String>> {
-        let r = self.rx.try_recv().ok()?;
-        self.busy = false;
-        Some(r)
-    }
 }
 
 #[cfg(test)]
@@ -814,7 +836,6 @@ mod tests {
         assert_eq!(ids(view(&l, "", Sort::Popular)), ["POPULAR", "PLAYEDA", "NEWESTM"]);
         assert_eq!(ids(view(&l, "", Sort::Played)), ["PLAYEDA", "POPULAR", "NEWESTM"]);
         assert_eq!(ids(view(&l, "", Sort::Newest)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
-        assert_eq!(ids(view(&l, "", Sort::Updated)), ["NEWESTM", "PLAYEDA", "POPULAR"]);
         assert_eq!(ids(view(&l, "maker gameplay", Sort::Popular)), ["POPULAR"]);
         assert_eq!(ids(view(&l, "newestm", Sort::Popular)), ["NEWESTM"]);
         assert_eq!(summary(&l.mods[0]), "by Maker \u{2022} 5,000 plays \u{2022} 900 upvotes \u{2022} 2026-11-01");
@@ -823,6 +844,37 @@ mod tests {
         assert_eq!(count(1_234_567), "1,234,567");
         assert!(parse_listing(br#"{"community_version":2,"mods":[]}"#).is_err());
         assert!(parse_listing(b"<html>").is_err());
+    }
+    #[test]
+    fn the_mods_list_comes_from_the_loaded_chunks() {
+        use crate::community_index::{parse_chunk, parse_meta, Kind, Pager};
+        let mut p = Pager::default();
+        assert!(listing_from(&p, Sort::Popular).is_none(), "loading");
+        p.meta = Some(parse_meta(Kind::Mods, br#"{"index":"mods","chunk_size":2,"total":50,"updated":"2026-12-08T00:00:00Z","sorts":{"upvotes":{"count":3,"chunks":2},"newest":{"count":1,"chunks":1}}}"#));
+        assert!(listing_from(&p, Sort::Popular).is_none(), "its first chunk is on the way");
+        let chunk = |sort: &str, n: usize, ids: &[&str]| {
+            let items: Vec<String> = ids.iter().map(|id| format!(r#"{{"id":"{id}","name":"Mod {id}","created":"2026-12-01T00:00:00Z","plays":3,"upvotes":9}}"#)).collect();
+            format!(r#"{{"index":"mods","sort":"{sort}","n":{n},"items":[{}]}}"#, items.join(","))
+        };
+        p.insert("upvotes", 0, parse_chunk(Kind::Mods, "upvotes", 0, 2, chunk("upvotes", 0, &["AAAAAAA", "BBBBBBB"]).as_bytes()));
+        p.insert("newest", 0, parse_chunk(Kind::Mods, "newest", 0, 2, chunk("newest", 0, &["NEWNEWN"]).as_bytes()));
+        let l = listing_from(&p, Sort::Popular).unwrap().unwrap();
+        assert_eq!(l.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["AAAAAAA", "BBBBBBB"]);
+        assert_eq!((l.listed, l.mods[0].upvotes, l.mods[0].plays), (Some(3), 9, 3));
+        // Found by code though another sort loaded it; the header counts the whole sort.
+        assert_eq!(l.find("NEWNEWN").map(|m| m.name.as_str()), Some("Mod NEWNEWN"));
+        assert!(view(&l, "", Sort::Popular).iter().all(|m| m.id != "NEWNEWN"));
+        assert_eq!(indexed_line(&l), "Indexed 3 of 50 BTD6 community mods (updated 2026-12-08)");
+        // A sort whose first chunk failed says why.
+        p.insert("plays", 0, Err("offline".into()));
+        let mut q = Pager::default();
+        q.meta = Some(parse_meta(Kind::Mods, br#"{"index":"mods","chunk_size":2,"sorts":{"plays":{"count":1,"chunks":1}}}"#));
+        q.insert("plays", 0, Err("offline".into()));
+        assert_eq!(listing_from(&q, Sort::Played), Some(Err("offline".into())));
+        let mut r = Pager::default();
+        r.meta = Some(Err("no network".into()));
+        assert_eq!(listing_from(&r, Sort::Newest), Some(Err("no network".into())));
+        assert_eq!(Sort::ALL.map(|s| s.0.key()), ["upvotes", "plays", "newest"]);
     }
     use std::cell::Cell;
     use std::io::Write;

@@ -50,3 +50,6 @@ website/text_edits.json
 web/rooms/.wrangler/
 research/realmods/
 tools/_scratch/
+
+# Community challenges opened in the Content Browser (community_index.rs), per install.
+/community_challenges/

@@ -1,0 +1,1 @@
+{"name": "x_int_v_homeland", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 6, "frames": 3000, "quit": true, "cash": 10000000, "seed": 210884942, "towers": [{"id": "MonkeyVillage-050", "x": -2.0, "y": 0.2}, {"id": "DartMonkey-000", "x": 18.0, "y": 12.2}, {"id": "DartMonkey-000", "x": -70.0, "y": -47.8}], "ability_auto": true}

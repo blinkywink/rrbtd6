@@ -1,0 +1,1 @@
+{"name": "x_int_v_mentor_cd", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 6, "frames": 3600, "quit": true, "cash": 10000000, "seed": 53203230, "towers": [{"id": "MonkeyVillage-400", "x": -2.0, "y": 0.2}, {"id": "DartMonkey-040", "x": -34.0, "y": 8.2}, {"id": "DartMonkey-040", "x": 94.0, "y": -19.8}], "ability_auto": true}

@@ -305,6 +305,7 @@ def main():
         return None, None
 
     POINT_SOURCE = -716718477306726954
+    LEAK_POINT = 8289038685839505319  # Assets.Scripts.Unity.Map.LeakPoint's MonoScript
 
     def point_settings(go):
         """PointSource.CreatePointInfo (VERIFIED-DECOMP 58.0 @0x181811170): the GameObject's
@@ -437,7 +438,38 @@ def main():
                 path_pts = [(q[0], q[1]) for q in exact]
                 heights = [q[2] for q in exact]
                 psets = [q[3] for q in exact]
-            paths.append({"name": go["m_Name"], "active": bool(go.get("m_IsActive", 1)) and bool(t.get("isActive", 1)),
+            # VERIFIED-DECOMP Path.get_Def (58.1 @0x18181fd50): PathModel.leakPoint is the first
+            # LeakPoint component in the path's children (GetComponentInChildren, depth first) at
+            # Vector3.ToSimulationSpace(its position); Path.CalcPointInfo (@0x1812b2060) sets
+            # leakDist to the running path length at the (last) point equal to it, so
+            # InitEntryExits' on-map scan is skipped (Dark Dungeons' doors: recorder dump leak
+            # 374.61084, not a multiple of 0.01). Written as the point's index ("leak_at");
+            # RRBTD6_NO_LEAKPOINT leaves it out.
+            leak_at = None
+            if exact is not None and not os.environ.get("RRBTD6_NO_LEAKPOINT"):
+                def find_leak(tr_id):
+                    trd = tt(tr_id)
+                    g = tt(trd["m_GameObject"]["m_PathID"])
+                    for c in g["m_Component"]:
+                        co = objs.get(c["component"]["m_PathID"])
+                        if co is not None and co.type.name == "MonoBehaviour" and tt(co.path_id)["m_Script"]["m_PathID"] == LEAK_POINT:
+                            return tr_id
+                    for k in trd["m_Children"]:
+                        r = find_leak(k["m_PathID"])
+                        if r is not None:
+                            return r
+                    return None
+                lt = find_leak(comp(go, "Transform"))
+                if lt is not None:
+                    import numpy as np
+                    f = np.float32
+                    tan60 = f(np.tan(f(f(0.017453292) * f(60.0))))
+                    w = world_f32(lt)
+                    lp = (float(f(w[0])), float(f(f(w[2]) + f(f(w[1]) / tan60))), float(f(w[1])))
+                    for i, q in enumerate(exact):
+                        if (q[0] - lp[0]) ** 2 + (q[1] - lp[1]) ** 2 + (q[2] - lp[2]) ** 2 < 1e-6:
+                            leak_at = i
+            paths.append({**({"leak_at": leak_at} if leak_at is not None else {}),"name": go["m_Name"], "active": bool(go.get("m_IsActive", 1)) and bool(t.get("isActive", 1)),
                           "points": path_pts, "points_z": heights if any(h != 0.0 for h in heights) else [],
                           "hidden": bool(t.get("isHidden", 0)),
                           # Per point (PointInfo): bloonSpeedMultiplier, bloons- / moabsInvulnerable, disablePathTargeting,

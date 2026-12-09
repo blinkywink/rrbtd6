@@ -137,6 +137,8 @@ macro_rules! env_flag {
 use std::collections::HashMap;
 
 mod geraldo;
+mod bosses;
+pub use bosses::BossGame;
 pub(crate) mod challenge;
 mod powers;
 mod crt_powf;
@@ -1761,6 +1763,10 @@ fn grid_hit(q: [f32; 2], qr: f32, b: [f32; 2], b_cell: [f32; 2], br: f32) -> boo
     false
 }
 
+fn no_cantmoab() -> bool {
+    env_flag!("RRBTD6_NO_CANTHITMOAB")
+}
+
 /// After bloon `i` is swap-removed from a list of `len0`, the old last bloon is at `i`: later
 /// candidates (after position `k`) that named it follow it there.
 fn remap_moved(cand: &mut [u32], k: usize, i: usize, len0: usize) {
@@ -3036,28 +3042,6 @@ pub struct AirUnit {
     /// PathMovement.Copy took another plane's currentPathSupplier: its own is found from its next
     /// Process (FindCurrSupplier: a different supplier, off its path).
     pub pm_switch: bool,
-}
-
-/// A boss event game (InGameData.SetupBoss -> GameModel; Spawner.Init makes a BossBloonManager for
-/// gameType BossBloon): the family, elite, BossGameData.spawnRounds, and the boss now out.
-#[derive(Clone, Default)]
-pub struct BossGame {
-    pub family: String,
-    pub elite: bool,
-    pub spawn_rounds: Vec<i32>,
-    /// BossBloonManager.currentBoss: its bloon id and the round clock it was made at.
-    pub current: Option<(u64, i64)>,
-    /// game/bosses.json by bloon id.
-    pub tiers: std::sync::Arc<HashMap<String, crate::boss_logic::BossTier>>,
-    /// The current boss's tier and its HealthPercentTriggers.
-    pub tier: Option<crate::boss_logic::BossTier>,
-    pub triggers: Vec<crate::boss_logic::HealthTrigger>,
-    /// SpawnBloonsAction.spawnTimes: (round clock due, the action model's index in `tier.behaviors`).
-    pub spawn_times: Vec<(i64, usize)>,
-    /// SpawnBloonsAction.animIndex per action model.
-    pub anim_index: HashMap<usize, usize>,
-    /// Spawned bloons flying to their track spot: (id, start, end, round clock made, frames).
-    pub flights: Vec<(u64, [f32; 2], [f32; 2], i64, i64)>,
 }
 
 /// HeliMovement.CustomMovement (VERIFIED-DECOMP SetCustomMovement @0x180d2cfd0): its position
@@ -6099,8 +6083,16 @@ macro_rules! collide_pass {
             // Positions from the frame's start: allow for this frame's movement.
             let at = if pr.spec.instant || (pr.target.is_some() && !pr.spec.only_target) { pr.pos } else { pr.prev };
             if $s.has_grid_rank && !(pr.spec.instant || (pr.target.is_some() && !pr.spec.only_target)) {
-                // CollisionChecker.Process: gridMargin 40 (0 for shots that can't hit MOABs).
-                let margin = if pr.spec.exclude_tags.iter().any(|t| t == "Moabs") { 0.0 } else { 40.0 };
+                // CollisionChecker.Process (VERIFIED-DECOMP 58.1 @0x181276b00): gridMargin 40, 0 for a
+                // cantHitMoab shot. P-CANTHITMOAB: cantHitMoab is Projectile.CalcCantTargetMoab (@0x180fb3de0),
+                // any filter's CantTargetMoab (FilterOutTag "Moabs", FilterWithTag moabTag+inclusive,
+                // FilterWithTags with a MOAB tag ("Moabs", "Purple", BloonType.IsMoab: Moab / Bfb / Zomg /
+                // Ddt / Bad) inclusive or without one not, FilterMoab flip; tools/assets/build_game_data.py
+                // `cant_moab`), not only an excluded "Moabs" tag: Silas's Ice Wall (FilterWithTags ["Bad"],
+                // inclusive) meets only bloons in its own cell (radius 3: (int)((0 + 5 + 3) / 10) = 0;
+                // recording lives/silas_l20_r80 rt 618, hits 5.3 / 8.7 apart in the cell, a miss 5.9 across).
+                let cm = if no_cantmoab() { pr.spec.exclude_tags.iter().any(|t| t == "Moabs") } else { pr.spec.cant_moab };
+                let margin = if cm { 0.0 } else { 40.0 };
                 $s.ggrid.query(at, pr.spec.radius, margin, &$s.grid_offsets, &mut $cand);
             } else {
                 // A bloon in the projectile's own 10-unit cell can be up to ~14 away.
@@ -6324,6 +6316,10 @@ macro_rules! collide_pass {
                 // tags, VERIFIED-DECOMP 58.0 @0x180fbbec0; the Bloonscrapper's "Black,White,Zebra,Lead".)
                 || pr.spec.pierce_tags_need.iter().any(|(t, x)| t.split(',').any(|t| d.tags.iter().any(|g| g == t)) && pr.pierce < *x + 1.0)
                 || !pr.spec.require_tags.iter().all(|t| d.tags.contains(t))
+                // HYPOTHESIS P-CANTHITMOAB: the pad-0 query meets no MOAB-class bloon (58.1 recordings:
+                // lives/silas_l20_r80 rt 618, hero_maps cargo_silas rt 449, a ZOMG inside a wall's cell is
+                // never hit, where 57.4's were); the reader in CollisionState.MoveNext isn't found.
+                || (pr.spec.cant_moab && !no_cantmoab() && d.tags.iter().any(|g| g == "Moabs"))
                 || (pr.spec.glue_filter > 0 && b.glue() >= pr.spec.glue_filter)
                 || (pr.spec.skip_frozen && b.frozen())
                 // FilterInvisible: a shot from a tower without camo detection passes
@@ -8020,11 +8016,17 @@ impl Game {
         // map_bloodypuddles_dart_205_mk: six piles, not seven). HYPOTHESIS P-PREPEND: the end is the
         // dumped leakDist (Path.GetEndDistanceExcludeInvulnerable: the last on-map cache step not
         // bloon-invulnerable; no exported path with an exit has invulnerable points).
+        // P-PREPNOLEAK: map.json from export_map.py (since 2026-12-01) carries no dumped leakDist,
+        // and GetTrackEndPoints (58.1 @0x181293b00) has no leakDist test: a path without one is
+        // kept (it was dropped, so the piles fell back to the clone's own track ends: recording
+        // mk_maps/map_kartsndarts_dart_205_mk rt 1, game 140.99661 clone 107.65702).
+        // RRBTD6_NO_PREPNOLEAK: the old filter.
+        let prep_no_leak = !env_flag!("RRBTD6_NO_PREPNOLEAK");
         let prep_paths: Vec<crate::data::MapPath> = d.map.paths.iter()
-            .filter(|p| p.points.len() > 1 && !(p.hidden && !p.active) && p.name != "PathBoss" && p.exit.is_empty() && p.leak.is_some_and(|l| l >= 0.0))
+            .filter(|p| p.points.len() > 1 && !(p.hidden && !p.active) && p.name != "PathBoss" && p.exit.is_empty() && match p.leak { Some(l) => l >= 0.0, None => prep_no_leak })
             .cloned().collect();
         if tracks.is_empty() {
-            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), points_z: Vec::new(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false });
+            tracks.push(crate::data::MapPath { name: String::new(), active: true, id: 0, entry: Vec::new(), exit: Vec::new(), exit_splitter: 0, entry_splitter: 0, points: d.map.path.clone(), points_z: Vec::new(), dists: Vec::new(), speeds: Vec::new(), quick: Vec::new(), quick_rot: Vec::new(), quick_z: Vec::new(), no_target: Vec::new(), spawn: None, leak: None, until_leak: None, leak_at: None, invuln: Vec::new(), moab_invuln: Vec::new(), hidden: false });
         }
         // Reverse mode (ReverseModel): bloons run every track end to start, so each track is
         // flipped and its splitters swap roles; the old end tracks become the spawn tracks.
@@ -9523,6 +9525,32 @@ impl Game {
         if let (Some(s), Some(l)) = (p.spawn, p.leak) {
             return ((s >= 0.0).then_some(s), (l >= 0.0).then_some(l));
         }
+        // VERIFIED-DECOMP Path.InitEntryExits (58.1 @0x1812b3af0): spawnDist is the first
+        // pointInfos entry Path.IsPointOnMap (@0x1812b45c0: worldXMin <= x <= worldXMax,
+        // worldZMin <= y <= worldZMax) holds, as (float)index x CacheDistance; leakDist the last.
+        // pointInfos is CalcPointInfo's table (complete_map_path: 3D point distances), so a raised
+        // track is longer than its flat outline (recording lives/map_kartsndarts_engineer_204_r40:
+        // the game's leakDist 1136.82 where the flat crossing gives 1103.48, a MOAB leaked early;
+        // pending/mk_maps/map_workshop_dart_205_mk: spawn 71.07, the crossing 71.06).
+        // RRBTD6_NO_PATHENDSQUICK: the old crossing of the flat points every 0.01.
+        if p.quick.len() >= 4 && !env_flag!("RRBTD6_NO_PATHENDSQUICK") {
+            let n = p.quick.len() / 2;
+            let on_map = |i: usize| {
+                let (x, y) = (p.quick[2 * i], -p.quick[2 * i + 1]);
+                -150.0 <= x && x <= 150.0 && -116.0 <= y && y <= 116.0
+            };
+            let at = |i: usize| i as i32 as f32 * CACHE_DISTANCE;
+            let spawn = (0..n).find(|&i| on_map(i)).map(at);
+            // VERIFIED-DECOMP Path.CalcPointInfo (58.1 @0x1812b2060): a path with a LeakPoint
+            // (export_map.py "leak_at") has leakDist = the running length at that point, and
+            // InitEntryExits leaves it (recording lives/map_darkdungeons_dart_205_r40; dump
+            // DarkDungeons PathLeft 374.61084). RRBTD6_NO_LEAKAT: the on-map scan.
+            let leak = match p.leak_at.and_then(|i| p.dists.get(i)) {
+                Some(&d) if !env_flag!("RRBTD6_NO_LEAKAT") => Some(d),
+                _ => (0..n).rev().find(|&i| on_map(i)).map(at),
+            };
+            return (spawn.filter(|_| p.entry.is_empty()), leak.filter(|_| p.exit.is_empty()));
+        }
         let t = Track::new(p.points.clone());
         let (spawn, leak) = t.entry_exit();
         (spawn.filter(|_| p.entry.is_empty()), leak.filter(|_| p.exit.is_empty()))
@@ -9583,7 +9611,7 @@ impl Game {
         // (Bloon.get_IsInvulnerable (@0x180fb8bc0, vtable slot 100): a Psi-held bloon's model
         // isInvulnerable; Targetting.GetTargets, Target.IsValid and Projectile.IsCollisionValid skip it:
         // recording psi_l10_r40 rt 1869, the second attack waits for another bloon.)
-        if b.psi.is_some() {
+        if b.psi.is_some() || self.boss_is_invulnerable(b) {
             return true;
         }
         if dist.is_nan() {
@@ -9604,7 +9632,7 @@ impl Game {
         // (Bloon.get_IsInvulnerable (@0x180fb8bc0, vtable slot 100): a Psi-held bloon's model
         // isInvulnerable; Targetting.GetTargets, Target.IsValid and Projectile.IsCollisionValid skip it:
         // recording psi_l10_r40 rt 1869, the second attack waits for another bloon.)
-        if b.psi.is_some() {
+        if b.psi.is_some() || self.boss_is_invulnerable(b) {
             return true;
         }
         let Some((ds, inv, minv)) = self.track_inv.get(b.path as usize) else { return false };
@@ -20968,12 +20996,13 @@ impl Game {
     /// Bloon.Damage. (A bloon in a Gyrfalcon's claws has blockSpawnChildrenCount: of what it pops
     /// into only the one carrying on is made, whatever hit it; recordings beast_001, beast_032.)
     fn damage(&mut self, i: usize, dmg: i32, out_children: &mut Vec<u64>) -> u64 {
-        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 180) || self.boss_flying(self.bloons[i].id) {
+        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 180) || self.boss_flying(self.bloons[i].id) || self.boss_invulnerable(self.bloons[i].id) {
             return 0;
         }
+        let dmg = if self.boss_anim(self.bloons[i].id).is_some() { self.boss_modified_damage(i, dmg) } else { dmg };
         if self.boss_anim(self.bloons[i].id).is_some() {
             let hp0 = self.bloons[i].hp as i32;
-            self.boss_hit(hp0, dmg);
+            self.boss_hit(i, hp0, dmg);
         }
         // Hex.ModifyDamageResult (VERIFIED-DECOMP @0x180ff7980): a hit that pops a hexed bloon
         // goes through every layer (UpdateDamageResult 999999999): nothing comes out (recording
@@ -29682,6 +29711,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     self.lives_lost_abilities();
                 }
             }
+            self.boss_leaked(leak_id);
             // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
             // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
             // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
@@ -30362,188 +30392,6 @@ impl Game {
         }
         self.bidx_swap_remove(i);
         self.bloons.swap_remove(i);
-    }
-
-    /// BossBloonManager.OnRoundStart (VERIFIED-DECOMP @0x180f4ac50): with no boss out, the tier
-    /// whose spawn round this is spawns (SpawnBoss @0x180f4b920: GameModel.GetBloon(name + "Elite"? +
-    /// tier), Spawner.Emit at the path's spawn distance + SpawnDistance). Before the round's own
-    /// emissions (recording boss_bloonarius_dart_204: Bloonarius1 is the first bloon of round 40).
-    fn boss_round_start(&mut self, round: i32) {
-        let Some(bg) = self.boss_game.clone() else { return };
-        if bg.current.is_some_and(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id).is_some()) {
-            return;
-        }
-        let Some(tier) = crate::boss_logic::tier_spawning(&bg.spawn_rounds, round) else { return };
-        let name = crate::boss_logic::bloon_id(&bg.family, bg.elite, tier);
-        let Some(&k) = self.by_name.get(&name) else { return };
-        // SpawnDistance: GameModel.bossSpawnDistanceOverride unless unset (40, the literal at
-        // 0x183e4ff98; BossGameData's ctor default 40 too), past the path's spawnDist
-        // (Spawner.Emit: spawnDist + distance; recording boss_bloonarius_dart_204: 223.6 =
-        // Tutorial's 183.6 + 40).
-        let path = self.spawn_tracks.first().copied().unwrap_or(0) as u8;
-        let start = self.track_ends.get(path as usize).and_then(|e| e.0).unwrap_or(0.0);
-        let id = self.spawn_on(k, start + 40.0, path);
-        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
-            let h = self.track_height(path, start + 40.0, self.base_z(k));
-            self.bloons[j].height = h;
-            self.bloons[j].boss_off = true;
-            self.bloons[j].spawn_round = u32::MAX;
-        }
-        let rc = self.round_clock;
-        if let Some(b) = self.boss_game.as_mut() {
-            b.current = Some((id, rc));
-            b.tier = b.tiers.get(&name).cloned();
-            b.triggers = b.tier.as_ref().map(|t| t.health_triggers()).unwrap_or_default();
-            b.spawn_times.clear();
-            b.anim_index.clear();
-        }
-    }
-
-    /// SpawnDeathAnim (the boss's spawnAnimLength, 3 s): the boss is off its track (offTrackCount)
-    /// and takes no damage for the animation, and moves from the frame after (recording
-    /// boss_bloonarius_dart_204: hit from rt 78 at 20000, offTrackCount 1 to rt 180, first move at
-    /// 182, first damage 191).
-    /// The boss's own Process each frame: the entrance's offTrackCount goes after the animation
-    /// (recording boss_bloonarius_dart_204: OT lines to rt 180).
-    fn boss_step(&mut self) {
-        let Some((id, _)) = self.boss_game.as_ref().and_then(|b| b.current) else { return };
-        if env_flag!("DBGBOSS") {
-            let b = bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.bloons[j].boss_off, self.bloons[j].hp, self.bloons[j].dist));
-            let bg = self.boss_game.as_ref().unwrap();
-            eprintln!("BOSS rt {} t {:?} {:?} tier {} triggers {} queued {} flights {}", self.round_clock, self.boss_anim(id), b, bg.tier.is_some(), bg.triggers.len(), bg.spawn_times.len(), bg.flights.len());
-        }
-        if self.boss_anim(id).is_some_and(|t| t > 180) {
-            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
-                self.bloons[j].boss_off = false;
-            }
-        }
-    }
-
-    /// A hit on the boss: each HealthPercentTrigger (VERIFIED-DISASM HealthPercentTrigger.Damage)
-    /// runs its actions once per threshold passed; SpawnBloonsAction.PerformAction (VERIFIED-DECOMP
-    /// @0x180fda490) queues spawnCount spawns at now - (int)(i x spawnOverTime x -60) + 1.
-    fn boss_hit(&mut self, health: i32, dmg: i32) {
-        let rc = self.round_clock;
-        let Some(bg) = self.boss_game.as_mut() else { return };
-        let Some(tier) = bg.tier.clone() else { return };
-        for t in 0..bg.triggers.len() {
-            let n = bg.triggers[t].damage(health, dmg);
-            let ids = bg.triggers[t].action_ids.clone();
-            for _ in 0..n {
-                for id in &ids {
-                    for (ai, a) in tier.behaviors.iter().enumerate() {
-                        if a["actionId"] != id.as_str() || a["type"] != "SpawnBloonsActionModel" {
-                            continue;
-                        }
-                        let count = a["spawnCount"].as_i64().unwrap_or(0) as i32;
-                        let over = a["spawnOverTime"].as_f64().unwrap_or(0.0) as f32;
-                        for i in 0..count {
-                            let due = rc - ((i as f32 * over * -60.0) as i32) as i64 + 1;
-                            bg.spawn_times.push((due, ai));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// The boss's behaviours in its Process, after its move: SpawnBloonsAction.Process (VERIFIED-DECOMP
-    /// @0x180fda5f0) spawns every queued time <= now (SpawnBloon @0x180fda6e0: on the boss's path at
-    /// its distance + spawnDistAhead, or with spawnTrackMax > 0 at a synced NextDouble x (max - min)
-    /// x (MaxDistUntilSpawn + MaxDistUntilLeak) + min x the same, drawn again while past
-    /// MaxDistUntilLeak x max), then each flight's spot. A spawn flies from the boss to its spot for
-    /// animationLength along its animation curve (the action's animCurveIds in turn), off its track
-    /// and (invulnerableWhileAnimating) taking no damage (recording boss_bloonarius_dart_204: Green 615
-    /// made at rt 612 from (-105.13, -7.9), on its track at 702, moving from 703).
-    fn boss_process(&mut self) {
-        let Some(bg) = self.boss_game.clone() else { return };
-        let Some((boss_id, _)) = bg.current else { return };
-        let rc = self.round_clock;
-        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
-            let (bpos, bdist, bpath) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path);
-            let tier = bg.tier.clone();
-            let mut k = 0;
-            loop {
-                let Some(bg) = self.boss_game.as_mut() else { break };
-                if k >= bg.spawn_times.len() {
-                    break;
-                }
-                if bg.spawn_times[k].0 > rc {
-                    k += 1;
-                    continue;
-                }
-                let (_, ai) = bg.spawn_times.remove(k);
-                let Some(a) = tier.as_ref().and_then(|t| t.behaviors.get(ai)).cloned() else { continue };
-                let Some(&kind) = a["bloonType"].as_str().and_then(|n| self.by_name.get(n)) else { continue };
-                let f = |key: &str| a[key].as_f64().unwrap_or(0.0) as f32;
-                let mut dist = bdist + f("spawnDistAhead");
-                if f("spawnTrackMax") > 0.0 {
-                    let (spawn, leak) = self.track_ends.get(bpath as usize).map_or((None, None), |e| (e.0, e.1));
-                    let (s_until, l_until) = (-spawn.unwrap_or(0.0), leak.unwrap_or(0.0));
-                    let (mn, mx) = (f("spawnTrackMin"), f("spawnTrackMax"));
-                    loop {
-                        let d = self.synced_double();
-                        dist = (d * ((mx - mn) * (s_until + l_until)) as f64 + (mn * (s_until + l_until)) as f64) as f32;
-                        if !(l_until * mx < mn + dist) {
-                            break;
-                        }
-                    }
-                    dist = dist.dmin(l_until * mx);
-                }
-                let id = self.spawn_on(kind, dist, bpath);
-                let curves = a["animCurveIds"].as_array().map_or(0, |c| c.len()).dmax(1);
-                let bg = self.boss_game.as_mut().unwrap();
-                let ix = bg.anim_index.entry(ai).or_insert(0);
-                let curve = *ix % curves;
-                *ix = (*ix + 1) % curves;
-                // (The curves' start offsets from the boss, measured on Tutorial with the boss heading
-                // +x (clone frame): BleedRight (-5, -15), BleedLeft (0, 16), BleedRear (24, 0.2).
-                // INFERRED P-BOSSCURVE: the AnimationCurve assets aren't exported yet.)
-                let off = match (a["animCurveIds"][curve].as_str().unwrap_or(""), curve) {
-                    (c, _) if c.ends_with("Right") => [-5.0, -15.0],
-                    (c, _) if c.ends_with("Left") => [0.0, 16.0],
-                    (c, _) if c.ends_with("Rear") => [24.0, 0.2],
-                    _ => [0.0, 0.0],
-                };
-                let start = [bpos[0] + off[0], bpos[1] + off[1]];
-                let frames = (f("animationLength") * 60.0) as i64;
-                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
-                    let end = self.bloons[j].pos;
-                    self.bloons[j].boss_off = true;
-                    self.bloons[j].spawn_round = u32::MAX;
-                    self.bloons[j].pos = start;
-                    self.bloons[j].prev = start;
-                    self.boss_game.as_mut().unwrap().flights.push((id, start, end, rc, frames));
-                }
-            }
-        }
-        // The flights: Vector3.Lerp(start, end, t / frames); at the end on the track, moving from the
-        // frame after.
-        let flights = self.boss_game.as_ref().map(|b| b.flights.clone()).unwrap_or_default();
-        let mut keep = Vec::new();
-        for (id, start, end, t0, frames) in flights {
-            let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
-            let t = (rc - t0) as f32 / frames.dmax(1) as f32;
-            if rc - t0 >= frames {
-                self.bloons[j].pos = end;
-                self.bloons[j].boss_off = false;
-                continue;
-            }
-            self.bloons[j].pos = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
-            keep.push((id, start, end, t0, frames));
-        }
-        if let Some(bg) = self.boss_game.as_mut() {
-            bg.flights = keep;
-        }
-    }
-
-    fn boss_flying(&self, id: u64) -> bool {
-        self.boss_game.as_ref().is_some_and(|b| b.flights.iter().any(|f| f.0 == id))
-    }
-
-    fn boss_anim(&self, id: u64) -> Option<i64> {
-        let (bid, at) = self.boss_game.as_ref()?.current?;
-        (bid == id).then(|| self.round_clock - at)
     }
 
     /// GoldenBloonManager.Init (VERIFIED-DECOMP @0x180f4f410, from Spawner.Init when
@@ -35983,7 +35831,15 @@ impl Game {
         let boss_out = self.boss_game.as_ref().and_then(|b| b.current).is_some_and(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id).is_some());
         if boss_out && self.round_active && !emitting && !mine_out && !self.apopalypse && self.hooks.iter().all(|h| !h.back) && self.gw_effects.iter().all(|e| !e.blocking) {
             self.round_active = false;
-            self.round += 1;
+            // (The round's end work still comes, the round bonus with it: recording
+            // boss_bloonarius_dart_204 rt 898, +100 + 40 as round 40's own bloons are gone.)
+            if !env_flag!("RRBTD6_NO_BOSSROUNDEND") {
+                self.boss_round_ending(true);
+                self.finish_round();
+                self.boss_round_ending(false);
+            } else {
+                self.round += 1;
+            }
         } else if self.round_active && !emitting && !mine_out && self.hooks.iter().all(|h| !h.back) && self.gw_effects.iter().all(|e| !e.blocking) {
             // (Apopalypse: rounds stay active while a later round is out.)
             self.round_active = self.apopalypse && self.emit_round > self.round;
@@ -36074,6 +35930,7 @@ impl Game {
         self.sandbox || self.round_active || !self.bloons.is_empty()
     }
     fn finish_round(&mut self){
+        self.boss_round_end(self.round as i32);
         // GreatWhiteLimitProjectile.OnRoundEnd (@0x180c79630): limitUntil = Simulation.time.
         let now = self.sim_elapsed as i64;
         for tw in &mut self.towers {
@@ -36119,7 +35976,9 @@ impl Game {
             // drops its dead entries that frame), not the bloon factory: recording
             // sub_paragon_r40, a Zebra popped as round 41 ends keeps its object out of the pool
             // (a strike's Target on it stays empty), and round 42's first Rainbow takes another.
-            self.plist_flush();
+            if !self.boss_game.as_ref().is_some_and(|b| b.round_ending) {
+                self.plist_flush();
+            }
             // Simulation.RoundEnd -> DistributeXp(completed round index): heroes get the round's
             // XP (DistributeXpToHeroes), the towers' share it (InputManager.DistributeXp).
             let xp = Self::xp_for_round(self.round as i32) * self.map_difficulty.map_or(1.0, |m| TRACK_DIFFICULTY_XP_SCALE[m.dmin(3)]);
@@ -37323,6 +37182,9 @@ mod tests {
         let mut merges_in: Vec<(usize, usize, usize, usize)> = Vec::new();
         // SimRecorder's `# sell k frame`: the k-th placed non-sub tower sold after that frame.
         let mut sells_in: Vec<(usize, usize)> = Vec::new();
+        // SimRecorder's `# tability k model frame force ok` (TowerSpec.abilities): the k-th placed
+        // non-sub tower's ability whose name is in that model name, after that frame.
+        let mut tabilities: Vec<(usize, String, usize, bool)> = Vec::new();
         // SimRecorder's `# place k frame`: tower k placed between recorded frames frame and
         // frame + 1 (InputManager.CreateTowerAt, as at the start) instead of before the first.
         let mut late: Vec<(usize, usize)> = Vec::new();
@@ -37424,6 +37286,7 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"upgrade") => upgrades.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"merge") => merges_in.push((f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap(), f[5].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"sell") => sells_in.push((f[2].parse().unwrap(), f[3].parse().unwrap())),
+                Some("#") if f.get(1) == Some(&"tability") => tabilities.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f.get(5) == Some(&"1"))),
                 Some("#") if f.get(1) == Some(&"place") => late.push((f[2].parse().unwrap(), f[3].parse().unwrap())),
                 Some("F") => {
                     if first_time.is_none() {
@@ -37683,6 +37546,24 @@ mod tests {
         if let (Some(t0), Some((rt0, _, _))) = (first_time, frames.first()) {
             g.sim_elapsed = (t0 - rt0).dmax(0) as u64;
         }
+        // VERIFIED-DECOMP P-BOSSBORN: RotateToTarget.ApplyRotation (58.1 @0x181111150; @0x18110ce60 in
+        // the build installed 2026-12-08) aims at Target.get_Position (2026-12-08 build @0x180d06c40 ->
+        // Target.GetPosition @0x180d063e0: the bloon's live Position + bloonTargetOffset), so a tower aims at the boss
+        // where it is when its Attack processes; the process list runs in creation order and the
+        // towers (with their Attacks) are made before the round starts and BossBloonManager makes
+        // the boss (recordings boss_bloonarius_super_300 / dart_204: tower 393, boss 418/416; the
+        // first throws at the boss, rt 266 / 358, turn to 18.973278 / 26.427296, the boss's spot
+        // before that frame's move, -108.08 / -105.97). The harness starts the round (and makes the
+        // boss) before it sets the clock, so the boss's stamp (0) read as older than the towers'
+        // Attacks (stamped at their first run, the first step's (clock + 1) x 4) and it moved ahead
+        // of them (process_bloons_before). Give it that first step's stamp: a tie isn't older.
+        // RRBTD6_NO_BOSSBORN.
+        if !env_flag!("RRBTD6_NO_BOSSBORN") {
+            let s = (g.sim_elapsed + 1) * 4;
+            for b in g.bloons.iter_mut().filter(|b| b.spawn_round == u32::MAX) {
+                b.born = b.born.max(s);
+            }
+        }
         if verbose {
             eprintln!("    clone track ends (spawnDist, leakDist): {:?}, lengths {:?}", g.track_ends, g.tracks.iter().map(|t| t.length()).collect::<Vec<_>>());
         }
@@ -37708,7 +37589,14 @@ mod tests {
             // N and N + 1 (Ability.Activate(true) on each).
             for &(k, path, at) in &upgrades {
                 if at == fi {
-                    let t = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i).unwrap();
+                    // (No such tower: a recording made when the game never placed it, e.g. the
+                    // recorder's "X-000" ids before 2026-12-08 (GetTowerFromId null); skip, not panic.)
+                    let Some(t) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(k).map(|(i, _)| i) else {
+                        if verbose {
+                            eprintln!("    upgrade tower {k} path {path} at frame {fi}: no tower {k}");
+                        }
+                        continue;
+                    };
                     let cash = g.cash;
                     g.cash = 1e12;
                     // Path 3 is the paragon's upgrade (its UpgradeModel.path; Tower.GetUpgrade).
@@ -37829,6 +37717,33 @@ mod tests {
                     if let Some(i) = g.geraldo_items().iter().position(|it| &it.name == item) {
                         g.queued_items.push((i, [*x, -*y]));
                     }
+                }
+            }
+            // One tower's ability (`# tability`), after its frame as `ability`'s: force is
+            // Activate(true), which neither needs nor starts the cooldown (its cooldown kept).
+            for (k, model, at, force) in &tabilities {
+                if *at != fi + 1 {
+                    continue;
+                }
+                let Some(t) = g.towers.iter().enumerate().filter(|(_, t)| t.sub.is_none()).nth(*k).map(|(i, _)| i) else { continue };
+                let m = model.to_lowercase();
+                let names: Vec<String> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+                let Some(name) = names.iter().find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned() else {
+                    if verbose {
+                        eprintln!("    tower ability {model} of tower {k}: no clone ability in {names:?}");
+                    }
+                    continue;
+                };
+                let saved = g.towers[t].ability_cd.clone();
+                if *force {
+                    g.towers[t].ability_cd.remove(&name);
+                }
+                let ok = g.ability_on_tower_plain(t, &name);
+                if *force {
+                    g.towers[t].ability_cd = saved;
+                }
+                if verbose {
+                    eprintln!("    tower ability {name} of tower {k} at frame {fi}: {ok}");
                 }
             }
             // SimRecorder activates after its `ability`-th frame and before writing that frame's

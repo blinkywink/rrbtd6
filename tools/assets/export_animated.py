@@ -211,6 +211,11 @@ def main():
     # IdleVariants (Look, Scratch... played now and then, by variantWeight) and the
     # animationStates flagged isUpgradeAnimation. [(clip object, role, weight)]
     role_clips = []
+    # A plain Animator's entry: the clip of its controller's default state when that state leaves on
+    # exit time, unconditionally, for another (the Paragon Power Totem's IdolEnter ->
+    # ParagonTotemPlacement, then Idle). Unity plays it as the display is made: the placement
+    # role, where no MonkeyAnimationController gives one.
+    entry_clip = None
     stack = [(comp(root.read_typetree(), "Transform").path_id, None)]
     while stack:
         tid, parent = stack.pop()
@@ -232,6 +237,19 @@ def main():
                 ctrl = ctrl_obj.read_typetree()
                 if "m_AnimationClips" in ctrl:
                     clips_of = [em.resolve(ctrl_obj.assets_file, c) for c in ctrl["m_AnimationClips"]]
+                    try:
+                        sm = ctrl["m_Controller"]["m_StateMachineArray"][0]["data"]
+                        st = sm["m_StateConstantArray"][sm["m_DefaultState"]]["data"]
+                        if any(tr["data"].get("m_HasExitTime") and not tr["data"].get("m_ConditionConstantArray")
+                               and tr["data"]["m_DestinationState"] != sm["m_DefaultState"]
+                               and tr["data"]["m_DestinationState"] < len(sm["m_StateConstantArray"])
+                               for tr in st["m_TransitionConstantArray"]):
+                            ids = [n["data"].get("m_ClipID") for b in st.get("m_BlendTreeConstantArray", [])
+                                   for n in b["data"].get("m_NodeArray", [])]
+                            if len(ids) == 1 and isinstance(ids[0], int) and 0 <= ids[0] < len(clips_of):
+                                entry_clip = clips_of[ids[0]]
+                    except (KeyError, IndexError, TypeError):
+                        entry_clip = None
                 else:
                     # AnimatorOverrideController (Mermonkey tentacles): the base controller's
                     # clips, each replaced by its override where one is set.
@@ -315,6 +333,8 @@ def main():
 
     by_hash = hashes_from(a_tid)
 
+    if not role_clips and entry_clip is not None:
+        role_clips.append((entry_clip, "place", None))
     if animator:
         clips = [_clips.get(o, Clip) for o in animator[1]]
         by_id = {a.path_id: c for c, a in zip(clips, animator[1])}

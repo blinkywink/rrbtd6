@@ -1,0 +1,1 @@
+{"name": "x_boss_blastapopoulos_long", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 9000, "seed": 881203, "towers": [{"id": "DartMonkey-204", "x": -112.815414, "y": -30.9}, {"id": "SuperMonkey-300", "x": -96.815414, "y": -30.9}], "quit": true, "cash": 10000000, "boss": "Blastapopoulos"}

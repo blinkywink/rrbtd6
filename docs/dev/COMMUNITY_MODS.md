@@ -323,6 +323,43 @@ client never downloads a whole index: it loads chunks as the player pages throug
   upvoted first) is still published unchanged in format for the current game.
 - The branch is pushed only when something other than the run timestamps ("updated") changed.
 
+## Game side: chunked lists and the Challenges tab (renderer/src/community_index.rs, 2026-12-08)
+
+- `community_index::Loader` (one per index) asks for `<index>/meta.json`, then only the chunk the
+  page shown needs (`Pager::next_chunk(sort, rows wanted)`): the Content Browser wants the page
+  shown plus one page ahead, the list view its rows plus one Show More. One request at a time,
+  >= 0.4 s apart (GitHub raw, not NK). A failed chunk isn't asked again until Refresh / reopening
+  the tab; Refresh forgets everything (the indexer rewrites the lists each run). Chunks are
+  checked (`parse_chunk`: right index / sort / n, ids by the indexer's regexes, plain names,
+  <= chunk_size), meta too (`parse_meta`).
+- Mods: `community_mods::listing_from` turns what is loaded of the sort into the old `Listing`
+  (`listed` = the sort's full count for paging; other sorts' rows in `known` for lookups by code).
+  The sorts are the indexer's three (Most upvoted, Most played, Newest; "Recently updated" is gone:
+  the chunks have no update date, author, type or counts beyond plays / upvotes). Search filters
+  the rows loaded; a 7-letter code still adds any mod. The client no longer reads community.json
+  (RRBTD6_COMMUNITY_LISTING autotests still can).
+- Challenges: the Content Browser's Challenges filter tab (needs setup's
+  `ContentBrowserChallengePanel.json`, extract_all menu_additions 11). Cards: map art from
+  ui/mapset.json's sprite, name, code (as the maker line), upvotes, Play. Opening a card fetches
+  `data.ninjakiwi.com/btd6/challenges/challenge/<code>` (`ChallengeFetch`: one at a time, >= 5 s
+  apart, a newer click replaces a waiting one; `fetch_challenge_with`: kept in
+  `<install>/community_challenges/<code>.json`, reused for 20 min and offline) and shows the game's
+  ChallengeRulesScreen (`event_details::Detail::fill`, the boss rules page's filler) with Play.
+  Open Data body keys used: map, mode, difficulty, startingCash, lives, maxLives, startRound,
+  endRound, maxTowers, maxParagons, abilityCooldownReductionMultiplier, removeableCostMultiplier,
+  leastCashUsed, leastTiersUsed, disableMK / Selling / Powers, noContinues, roundSets,
+  _bloonModifiers {speed, moabSpeed, regrowRate, healthMultipliers {bloons, moabs}, allCamo,
+  allRegen}, _towers [{tower, max, pathNNumBlockedTiers, isHero}] (ChosenPrimaryHero = the hero
+  picked). Not used: _powers (counts), disableInstas, disableDoubleCash, seed.
+- Play: `community_index::plan` -> map key, game.json mode (only the difficulty's own modes:
+  game.json has no "Medium Deflation"; such mixes are refused, not approximated) and an
+  `rrbtd6_coop::Challenge` (the Challenge Editor's fields: game/challenge.rs applies it as for a
+  co-op Custom match); frontend `FrontAction::PlayChallenge` -> main.rs `solo_challenge` (mode and
+  rules for that game only; no map medal or Monkey Money).
+- Seen 2026-12-08: the published `mods/plays/0.json` starts with 0-play mods in id order (mods'
+  `stats.plays` may simply all be 0 so far; challenges/plays is sorted). Worth a look on the
+  indexer side if mods do have plays.
+
 ## Previews and icons in the Community tab (renderer/src/community_mods.rs, mod_icon.rs)
 
 - Like BTD6's browser, a row's description, version, what it changes and its icon come from the

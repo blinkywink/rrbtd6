@@ -1,0 +1,514 @@
+//! Boss events (gameType BossBloon): BossBloonManager and the boss bloons' behaviours
+//! (game/bosses.json, crate::boss_logic). docs/dev/BOSSES.md has what is known and what's left.
+
+use super::*;
+
+/// A boss event game (InGameData.SetupBoss -> GameModel; Spawner.Init makes a BossBloonManager for
+/// gameType BossBloon): the family, elite, BossGameData.spawnRounds, and the boss now out.
+#[derive(Clone, Default)]
+pub struct BossGame {
+    pub family: String,
+    pub elite: bool,
+    pub spawn_rounds: Vec<i32>,
+    /// BossBloonManager.currentBoss: its bloon id and the round clock it was made at.
+    pub current: Option<(u64, i64)>,
+    /// game/bosses.json by bloon id.
+    pub tiers: std::sync::Arc<HashMap<String, crate::boss_logic::BossTier>>,
+    /// The current boss's tier and its HealthPercentTriggers.
+    pub tier: Option<crate::boss_logic::BossTier>,
+    pub triggers: Vec<crate::boss_logic::HealthTrigger>,
+    /// SpawnBloonsAction.spawnTimes: (round clock due, the action model's index in `tier.behaviors`).
+    pub spawn_times: Vec<(i64, usize)>,
+    /// SpawnBloonsAction.animIndex per action model.
+    pub anim_index: HashMap<usize, usize>,
+    /// Spawned bloons flying to their track spot: (id, start, end, round clock made, frames).
+    /// (bloon, start, track point, start frame, animation frames, curve end and speedFrames when it
+    /// walks to the track after the curve).
+    pub flights: Vec<(u64, [f32; 2], [f32; 2], i64, i64, Option<([f32; 2], f32)>)>,
+    /// TimeTrigger per TimeTriggerModel: (behaviour index, lastActivatedAt, timeTriggerPauseCount,
+    /// simElapsedLast).
+    pub timers: Vec<(usize, i64, i32, i64)>,
+    /// WaitForSecondsAction per model: (behaviour index, startingTime) while isTimerOn.
+    pub waits: Vec<(usize, i64)>,
+    /// The InvulnerableMutator ("Invulnerable") is on the boss: BloonModel.isInvulnerable.
+    pub invulnerable: bool,
+    /// A round's end with the boss out (`boss_round_ending`).
+    pub round_ending: bool,
+}
+
+impl Game {
+    /// BossBloonManager.OnRoundStart (VERIFIED-DECOMP @0x180f4ac50): with no boss out, the tier
+    /// whose spawn round this is spawns (SpawnBoss @0x180f4b920: GameModel.GetBloon(name + "Elite"? +
+    /// tier), Spawner.Emit at the path's spawn distance + SpawnDistance). Before the round's own
+    /// emissions (recording boss_bloonarius_dart_204: Bloonarius1 is the first bloon of round 40).
+    pub(super) fn boss_round_start(&mut self, round: i32) {
+        let Some(bg) = self.boss_game.clone() else { return };
+        if bg.current.is_some_and(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id).is_some()) {
+            return;
+        }
+        let Some(tier) = crate::boss_logic::tier_spawning(&bg.spawn_rounds, round) else { return };
+        let name = crate::boss_logic::bloon_id(&bg.family, bg.elite, tier);
+        let Some(&k) = self.by_name.get(&name) else { return };
+        // SpawnDistance: GameModel.bossSpawnDistanceOverride unless unset (40, the literal at
+        // 0x183e4ff98; BossGameData's ctor default 40 too), past the path's spawnDist
+        // (Spawner.Emit: spawnDist + distance; recording boss_bloonarius_dart_204: 223.6 =
+        // Tutorial's 183.6 + 40).
+        let path = self.spawn_tracks.first().copied().unwrap_or(0) as u8;
+        let start = self.track_ends.get(path as usize).and_then(|e| e.0).unwrap_or(0.0);
+        let id = self.spawn_on(k, start + 40.0, path);
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+            let h = self.track_height(path, start + 40.0, self.base_z(k));
+            self.bloons[j].height = h;
+            self.bloons[j].boss_off = true;
+            self.bloons[j].spawn_round = u32::MAX;
+        }
+        let rc = self.round_clock;
+        if let Some(b) = self.boss_game.as_mut() {
+            b.current = Some((id, rc));
+            b.tier = b.tiers.get(&name).cloned();
+            b.triggers = b.tier.as_ref().map(|t| t.health_triggers()).unwrap_or_default();
+            b.spawn_times.clear();
+            b.anim_index.clear();
+            b.waits.clear();
+            b.invulnerable = false;
+            // TimeTrigger.Initialise (VERIFIED-DECOMP @0x18137e560, 58.1): lastActivatedAt = roundTime,
+            // or with triggerImmediately (int)(interval x -60) (so it fires at its first Process).
+            b.timers = b.tier.as_ref().map(|t| t.behaviors.iter().enumerate().filter(|(_, m)| m["type"] == "TimeTriggerModel").map(|(k, m)| {
+                let last = if m["triggerImmediately"] == true { (m["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 } else { rc };
+                (k, last, 0, rc)
+            }).collect()).unwrap_or_default();
+        }
+    }
+
+    /// SpawnDeathAnim (the boss's spawnAnimLength, 3 s): the boss is off its track (offTrackCount)
+    /// and takes no damage for the animation, and moves from the frame after (recording
+    /// boss_bloonarius_dart_204: hit from rt 78 at 20000, offTrackCount 1 to rt 180, first move at
+    /// 182, first damage 191).
+    /// The boss's own Process each frame: the entrance's offTrackCount goes after the animation
+    /// (recording boss_bloonarius_dart_204: OT lines to rt 180).
+    pub(super) fn boss_step(&mut self) {
+        let Some((id, _)) = self.boss_game.as_ref().and_then(|b| b.current) else { return };
+        if env_flag!("DBGBOSS") {
+            let b = bloon_idx(&self.bloons, &self.bidx, id).map(|j| (self.bloons[j].boss_off, self.bloons[j].hp, self.bloons[j].dist));
+            let bg = self.boss_game.as_ref().unwrap();
+            eprintln!("BOSS rt {} t {:?} {:?} tier {} triggers {} queued {} flights {}", self.round_clock, self.boss_anim(id), b, bg.tier.is_some(), bg.triggers.len(), bg.spawn_times.len(), bg.flights.len());
+        }
+        if self.boss_anim(id).is_some_and(|t| t > 180) {
+            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                self.bloons[j].boss_off = false;
+            }
+        }
+    }
+
+    /// A hit on the boss (bloon `i`, its health before the hit): each HealthPercentTrigger
+    /// (VERIFIED-DISASM HealthPercentTrigger.Damage) runs all its actions once per threshold passed.
+    pub(super) fn boss_hit(&mut self, i: usize, health: i32, dmg: i32) {
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        let mut runs: Vec<Vec<String>> = Vec::new();
+        for t in 0..bg.triggers.len() {
+            let n = bg.triggers[t].damage(health, dmg);
+            for _ in 0..n {
+                runs.push(bg.triggers[t].action_ids.clone());
+            }
+        }
+        for ids in runs {
+            self.boss_run_actions(i, &ids);
+        }
+    }
+
+    /// BloonBehaviors' PerformAction for every action model with one of these actionIds, in the
+    /// boss's behaviour order (Trigger gathers them by id in Initialise).
+    fn boss_run_actions(&mut self, i: usize, ids: &[String]) {
+        let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
+        for id in ids {
+            for (ai, a) in tier.behaviors.iter().enumerate() {
+                if a["actionId"] != id.as_str() {
+                    continue;
+                }
+                self.boss_action(i, ai, a);
+            }
+        }
+    }
+
+    /// One action model's PerformAction on the boss (bloon `i`).
+    fn boss_action(&mut self, i: usize, ai: usize, a: &serde_json::Value) {
+        let rc = self.round_clock;
+        let f = |key: &str| a[key].as_f64().unwrap_or(0.0) as f32;
+        match a["type"].as_str().unwrap_or("") {
+            // SpawnBloonsAction.PerformAction (VERIFIED-DECOMP @0x181336750, 58.1): spawnCount
+            // spawn times at now - (int)(i x spawnOverTime x -60) + 1.
+            "SpawnBloonsActionModel" => {
+                let count = a["spawnCount"].as_i64().unwrap_or(0) as i32;
+                let over = f("spawnOverTime");
+                let bg = self.boss_game.as_mut().unwrap();
+                for k in 0..count {
+                    let due = rc - ((k as f32 * over * -60.0) as i32) as i64 + 1;
+                    bg.spawn_times.push((due, ai));
+                }
+            }
+            // PlayAnimTriggerAction.PerformAction (VERIFIED-DECOMP @0x1813198c0, 58.1): the animation
+            // trigger, and with pauseMovementDuration > 0 a PauseMovementMutator ("PauseMovement",
+            // Mutate @0x181318c60: BloonModel.set_Speed(0)) for (int)(duration x 60) frames
+            // (recording boss_bloonarius_super_300: PauseMovement:149 the frame after the 75% hit,
+            // the boss still for 150 frames).
+            "PlayAnimTriggerActionModel" if !env_flag!("RRBTD6_NO_BOSSPAUSE") => {
+                let d = f("pauseMovementDuration");
+                if d > 0.0 {
+                    let frames = (d * 60.0) as i32 as f32;
+                    let now = self.sim_elapsed;
+                    self.effect_seq += 1;
+                    let seq = self.effect_seq;
+                    let b = &mut self.bloons[i];
+                    b.effects.retain(|e| &*e.id != "PauseMovement");
+                    b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                }
+            }
+            // WaitForSecondsAction.PerformAction (VERIFIED-DECOMP @0x1813396a0, 58.1): startingTime =
+            // roundTime, isTimerOn (a second PerformAction restarts it).
+            "WaitForSecondsActionModel" => {
+                let bg = self.boss_game.as_mut().unwrap();
+                bg.waits.retain(|w| w.0 != ai);
+                bg.waits.push((ai, rc));
+            }
+            // SetInvulnerableAction.SetInvulnerable (VERIFIED-DECOMP @0x18131f3b0, 58.1; not Diamondback
+            // or Lych, whose own behaviours take it): set adds the InvulnerableMutator unless the boss
+            // has one (Mutate @0x18135a370: BloonModel.isInvulnerable), unset removes it.
+            "SetInvulnerableActionModel" if !env_flag!("RRBTD6_NO_BOSSINVULN") => {
+                self.boss_game.as_mut().unwrap().invulnerable = a["set"] == true;
+            }
+            // SetSpeedPercentAction.PerformAction (VERIFIED-DECOMP @0x1813364e0, 58.1): revert removes
+            // the "SetSpeedPercent" mutators; else with time or distance 0 the SpeedPercentMutator
+            // (Mutate @0x1814d3950: speed x percent) stays on; else its percent becomes
+            // (distance / time) / BloonModel.speed for (int)(time x 60) frames (a negative distance
+            // moves the boss back). STAND-IN: isImmuneToSlow (Mutate keeps only speed-ups) isn't
+            // exported for bosses; taken as false.
+            "SetSpeedPercentActionModel" if !env_flag!("RRBTD6_NO_BOSSSPEED") => {
+                if a["revert"] == true {
+                    self.bloons[i].effects.retain(|e| &*e.id != "SetSpeedPercent");
+                } else {
+                    let (time, dist) = (f("time"), f("distance"));
+                    let (mult, frames) = if time == 0.0 || dist == 0.0 {
+                        (f("percent"), 999_999_999.0)
+                    } else {
+                        let speed = self.defs[self.bloons[i].kind].speed;
+                        if speed == 0.0 {
+                            return;
+                        }
+                        ((dist / time) / speed, (time * 60.0) as i32 as f32)
+                    };
+                    let now = self.sim_elapsed;
+                    self.effect_seq += 1;
+                    let seq = self.effect_seq;
+                    let b = &mut self.bloons[i];
+                    b.effects.retain(|e| &*e.id != "SetSpeedPercent");
+                    b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                }
+            }
+            t => {
+                if env_flag!("DBGBOSS") {
+                    eprintln!("BOSS rt {rc} action {t} {} not run", a["actionId"]);
+                }
+            }
+        }
+    }
+
+    /// The boss's TimeTriggers and WaitForSecondsActions, in its Process.
+    /// TimeTrigger.Process (VERIFIED-DECOMP @0x18137e660, 58.1): paused, lastActivatedAt moves on
+    /// with roundTime; else when lastActivatedAt - (int)(interval x -60) <= roundTime it runs its
+    /// actions and lastActivatedAt = roundTime. WaitForSecondsAction.Process (@0x1813396e0): when
+    /// startingTime - (int)(delayTime x -60) <= roundTime, isTimerOn off and its actionIds run.
+    fn boss_timers(&mut self, i: usize) {
+        if env_flag!("RRBTD6_NO_BOSSTIMERS") {
+            return;
+        }
+        let rc = self.round_clock;
+        let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
+        // (Process asks Bloon.get_IsInvulnerable (vtable 0x778) and fires only when it's false.)
+        let inv = self.boss_is_invulnerable(&self.bloons[i]);
+        let mut runs: Vec<Vec<String>> = Vec::new();
+        {
+            let bg = self.boss_game.as_mut().unwrap();
+            for t in bg.timers.iter_mut() {
+                let m = &tier.behaviors[t.0];
+                if t.2 > 0 {
+                    t.1 += rc - t.3;
+                    t.3 = rc;
+                    continue;
+                }
+                t.3 = rc;
+                if inv {
+                    continue;
+                }
+                if t.1 - (m["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 <= rc {
+                    t.1 = rc;
+                    runs.push(crate::boss_logic::action_ids(m));
+                }
+            }
+            let mut k = 0;
+            while k < bg.waits.len() {
+                let (ai, start) = bg.waits[k];
+                let m = &tier.behaviors[ai];
+                if start - (m["delayTime"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 <= rc {
+                    bg.waits.remove(k);
+                    runs.push(crate::boss_logic::action_ids(m));
+                } else {
+                    k += 1;
+                }
+            }
+        }
+        for ids in runs {
+            self.boss_run_actions(i, &ids);
+        }
+    }
+
+    /// Bloon.get_IsInvulnerable (VERIFIED-DECOMP @0x1812fcd90, 58.1: isInvunerable, else
+    /// BloonModel.isInvulnerable) for the boss and its spawns: SpawnDeathAnim.OnSpawn
+    /// (@0x181369050) sets it for the entrance (vtable slot 101, set_IsInvulnerable @0x1812fd4e0) and
+    /// Process clears it at endSpawnAnimTime; SetInvulnerableAction's InvulnerableMutator sets the
+    /// model's. An invulnerable bloon isn't a valid collision (Projectile.IsCollisionValid): the hit
+    /// costs no pierce (recording boss_bloonarius_super_300 rt 78 / 79: the Sun Avatar's three
+    /// projectiles touch the entering Bloonarius at pierce 6 and keep it).
+    pub(super) fn boss_is_invulnerable(&self, b: &Bloon) -> bool {
+        if env_flag!("RRBTD6_NO_BOSSINVCOLL") {
+            return false;
+        }
+        let Some(bg) = self.boss_game.as_ref() else { return false };
+        if bg.current.is_some_and(|(id, at)| id == b.id && (bg.invulnerable || self.round_clock - at <= 181)) {
+            return true;
+        }
+        bg.flights.iter().any(|f| f.0 == b.id)
+    }
+
+    /// A round ends with the boss out (its own bloons gone, AutoStartNextRound): the round's end
+    /// work runs (its bonus: recording boss_bloonarius_dart_204 rt 898, +100 + 40; super_300 rt
+    /// 272 +141, rt 3148 +142) but the path lists aren't flushed (dart_204 rt 898: the dead
+    /// entries stay to the 60-frame flush). STAND-IN P-BOSSROUNDEND: read from the recordings, the
+    /// call path (Spawner / Simulation.RoundEnd with a boss out) isn't decompiled yet.
+    pub(super) fn boss_round_ending(&mut self, on: bool) {
+        if let Some(b) = self.boss_game.as_mut() {
+            b.round_ending = on;
+        }
+    }
+
+    /// The HUD's view of the boss out: (health, maxHealth, tier from 1).
+    pub fn boss_status(&self) -> Option<(i32, i32, usize)> {
+        let bg = self.boss_game.as_ref()?;
+        let (id, _) = bg.current?;
+        let j = bloon_idx(&self.bloons, &self.bidx, id)?;
+        let t = bg.tier.as_ref()?;
+        Some((self.bloons[j].hp as i32, t.health, t.tier as usize))
+    }
+
+    /// BloonModel.isInvulnerable on the current boss (SetInvulnerableAction).
+    pub(super) fn boss_invulnerable(&self, id: u64) -> bool {
+        self.boss_game.as_ref().is_some_and(|b| b.invulnerable && b.current.is_some_and(|c| c.0 == id))
+    }
+
+    /// The boss's behaviours in its Process, after its move: SpawnBloonsAction.Process (VERIFIED-DECOMP
+    /// @0x180fda5f0) spawns every queued time <= now (SpawnBloon @0x180fda6e0: on the boss's path at
+    /// its distance + spawnDistAhead, or with spawnTrackMax > 0 at a synced NextDouble x (max - min)
+    /// x (MaxDistUntilSpawn + MaxDistUntilLeak) + min x the same, drawn again while past
+    /// MaxDistUntilLeak x max), then each flight's spot. A spawn flies from the boss to its spot for
+    /// animationLength along its animation curve (the action's animCurveIds in turn), off its track
+    /// and (invulnerableWhileAnimating) taking no damage (recording boss_bloonarius_dart_204: Green 615
+    /// made at rt 612 from (-105.13, -7.9), on its track at 702, moving from 703).
+    pub(super) fn boss_process(&mut self) {
+        let Some(bg) = self.boss_game.clone() else { return };
+        let Some((boss_id, _)) = bg.current else { return };
+        let rc = self.round_clock;
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            self.boss_timers(j);
+        }
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            let (bpos, bdist, bpath) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path);
+            let tier = bg.tier.clone();
+            let mut k = 0;
+            loop {
+                let Some(bg) = self.boss_game.as_mut() else { break };
+                if k >= bg.spawn_times.len() {
+                    break;
+                }
+                if bg.spawn_times[k].0 > rc {
+                    k += 1;
+                    continue;
+                }
+                let (_, ai) = bg.spawn_times.remove(k);
+                let Some(a) = tier.as_ref().and_then(|t| t.behaviors.get(ai)).cloned() else { continue };
+                let Some(&kind) = a["bloonType"].as_str().and_then(|n| self.by_name.get(n)) else { continue };
+                let f = |key: &str| a[key].as_f64().unwrap_or(0.0) as f32;
+                let mut dist = bdist + f("spawnDistAhead");
+                if f("spawnTrackMax") > 0.0 {
+                    let (spawn, leak) = self.track_ends.get(bpath as usize).map_or((None, None), |e| (e.0, e.1));
+                    let (s_until, l_until) = (-spawn.unwrap_or(0.0), leak.unwrap_or(0.0));
+                    let (mn, mx) = (f("spawnTrackMin"), f("spawnTrackMax"));
+                    loop {
+                        let d = self.synced_double();
+                        dist = (d * ((mx - mn) * (s_until + l_until)) as f64 + (mn * (s_until + l_until)) as f64) as f32;
+                        if !(l_until * mx < mn + dist) {
+                            break;
+                        }
+                    }
+                    dist = dist.dmin(l_until * mx);
+                }
+                let id = self.spawn_on(kind, dist, bpath);
+                // (SpawnBloon @0x1813369a0, 58.1: a MOAB-class child (BloonModel +0x90) takes its curve
+                // from moabAnimCurveIds with its own moabAnimIndex; when that list is empty the curve
+                // stays the last one used. RRBTD6_NO_BOSSMOABCURVE.)
+                let moab = self.defs[kind].is_moab && !env_flag!("RRBTD6_NO_BOSSMOABCURVE") && a["moabAnimCurveIds"].as_array().is_some_and(|c| !c.is_empty());
+                let list = if moab { "moabAnimCurveIds" } else { "animCurveIds" };
+                let curves = a[list].as_array().map_or(0, |c| c.len()).dmax(1);
+                let bg = self.boss_game.as_mut().unwrap();
+                let ix = bg.anim_index.entry(if moab { ai | 1 << 30 } else { ai }).or_insert(0);
+                let curve = *ix % curves;
+                *ix = (*ix + 1) % curves;
+                // (The curves' start offsets from the boss, measured on Tutorial with the boss heading
+                // +x (clone frame): BleedRight (-5, -15), BleedLeft (0, 16), BleedRear (24, 0.2).
+                // INFERRED P-BOSSCURVE: the AnimationCurve assets aren't exported yet.)
+                let off = match (a[list][curve].as_str().unwrap_or("").trim_end_matches("Moab"), curve) {
+                    (c, _) if c.ends_with("Right") => [-5.0, -15.0],
+                    (c, _) if c.ends_with("Left") => [0.0, 16.0],
+                    (c, _) if c.ends_with("Rear") => [24.0, 0.2],
+                    _ => [0.0, 0.0],
+                };
+                let start = [bpos[0] + off[0], bpos[1] + off[1]];
+                let frames = (f("animationLength") * 60.0) as i64;
+                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                    let end = self.bloons[j].pos;
+                    self.bloons[j].boss_off = true;
+                    self.bloons[j].spawn_round = u32::MAX;
+                    // (SpawnBloon @0x1813369a0, 58.1: the spawn's lowestLayerNumber (+0x174) = 0, so
+                    // DistributeCash.PostDegrade (@0x18132eca0) pays nothing for it: recording
+                    // boss_bloonarius_dart_204 rt 722, bleed Green 656 popped, cash unchanged.)
+                    if !env_flag!("RRBTD6_NO_BOSSSPAWNCASH") {
+                        self.bloons[j].lowest = 0;
+                    }
+                    self.bloons[j].pos = start;
+                    self.bloons[j].prev = start;
+                    // AddAnimatorMutator's animateToTrackPosition is spawnTrackMax > 0 (SpawnBloon
+                    // @0x1813369a0); without it MoveWithAnimator.Process (58.2 @0x181359cc0) runs the
+                    // curve from the start, then walks to the track point. The curve's end, measured
+                    // (recording boss_bloonarius_super_300 rt 3276-3278, the boss paused facing +x):
+                    // Spew ends 54.80633 ahead of the boss along its heading. INFERRED P-BOSSCURVE
+                    // (other curves unmeasured: they land at the track point as before).
+                    let walk = if f("spawnTrackMax") <= 0.0 && !env_flag!("RRBTD6_NO_BOSSWALK") {
+                        match a[list][curve].as_str().unwrap_or("") {
+                            "BloonariusAttackSpew" => {
+                                let tr = &self.tracks[bpath as usize];
+                                let (p0, p1) = (tr.pos(bdist), tr.pos(bdist + 1.0));
+                                let (hx, hy) = (p1[0] - p0[0], p1[1] - p0[1]);
+                                let m = (hx * hx + hy * hy).sqrt().dmax(1e-6);
+                                let k = 54.80633;
+                                Some(([start[0] + hx / m * k, start[1] + hy / m * k], speed_frames(self.defs[kind].speed)))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    self.boss_game.as_mut().unwrap().flights.push((id, start, end, rc, frames, walk));
+                }
+            }
+        }
+        // The flights: Vector3.Lerp(start, end, t / frames); at the end on the track, moving from the
+        // frame after. A walking spawn (MoveWithAnimator.Process, 58.2 @0x181359cc0): at the curve's
+        // end travelToPath; each frame, within 3 x speedFrames (literal 3.0 @0x1843efd90) of the track
+        // point the mutator goes (it stays put that frame), else it steps speedFrames toward it
+        // (recording boss_bloonarius_super_300: Ceramic 49367 curve end rt 3277, steps of 1.1458 to
+        // 3289, off at 3290, on the track 3291).
+        let flights = self.boss_game.as_ref().map(|b| b.flights.clone()).unwrap_or_default();
+        let mut keep = Vec::new();
+        for (id, start, end, t0, frames, walk) in flights {
+            let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
+            let t = (rc - t0) as f32 / frames.dmax(1) as f32;
+            if rc - t0 >= frames {
+                if let Some((c, sf)) = walk {
+                    let p = if rc - t0 == frames { c } else { self.bloons[j].pos };
+                    let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
+                    let lim = sf * 3.0;
+                    if dx * dx + dy * dy <= lim * lim {
+                        self.bloons[j].pos = p;
+                        self.bloons[j].boss_off = false;
+                        continue;
+                    }
+                    let m = (dx * dx + dy * dy).sqrt();
+                    self.bloons[j].pos = [p[0] + dx / m * sf, p[1] + dy / m * sf];
+                    keep.push((id, start, end, t0, frames, walk));
+                    continue;
+                }
+                // (The last frame keeps t x diff + startPos at t = 1, not the track point itself:
+                // recording boss_bloonarius_super_300 rt 391, Green 4247 at y 11.900002, on the track
+                // (11.9) from 392. RRBTD6_NO_BOSSLERPEND.)
+                self.bloons[j].pos = if env_flag!("RRBTD6_NO_BOSSLERPEND") { end } else { [(end[0] - start[0]) * 1.0 + start[0], (end[1] - start[1]) * 1.0 + start[1]] };
+                self.bloons[j].boss_off = false;
+                continue;
+            }
+            let e = walk.map_or(end, |w| w.0);
+            self.bloons[j].pos = [t * (e[0] - start[0]) + start[0], t * (e[1] - start[1]) + start[1]];
+            keep.push((id, start, end, t0, frames, walk));
+        }
+        if let Some(bg) = self.boss_game.as_mut() {
+            bg.flights = keep;
+        }
+    }
+
+    pub(super) fn boss_flying(&self, id: u64) -> bool {
+        self.boss_game.as_ref().is_some_and(|b| b.flights.iter().any(|f| f.0 == id))
+    }
+
+    pub(super) fn boss_anim(&self, id: u64) -> Option<i64> {
+        let (bid, at) = self.boss_game.as_ref()?.current?;
+        (bid == id).then(|| self.round_clock - at)
+    }
+
+}
+
+impl Game {
+    /// BossBloonManager.BloonLeaked (VERIFIED-DECOMP @0x18128ebf0): when the current boss leaks, the
+    /// game is lost (sim +0x1e3 set) and Simulation.SetHealth(0). Switch RRBTD6_NO_BOSSLEAK.
+    pub(super) fn boss_leaked(&mut self, id: u64) {
+        if env_flag!("RRBTD6_NO_BOSSLEAK") {
+            return;
+        }
+        if self.boss_game.as_ref().and_then(|b| b.current).is_some_and(|c| c.0 == id) {
+            self.lives = 0.0;
+        }
+    }
+}
+
+impl Game {
+    /// Bloon.Damage's BloonBehavior.GetModifiedDamage pass on the boss: each HealthPercentTrigger in
+    /// turn (see boss_logic::HealthTrigger::modified_damage). Switch RRBTD6_NO_BOSSFALLTHROUGH.
+    pub(super) fn boss_modified_damage(&self, i: usize, dmg: i32) -> i32 {
+        if env_flag!("RRBTD6_NO_BOSSFALLTHROUGH") {
+            return dmg;
+        }
+        let Some(bg) = self.boss_game.as_ref() else { return dmg };
+        let health = self.bloons[i].hp as i32;
+        bg.triggers.iter().fold(dmg as f32, |d, t| t.modified_damage(health, d)) as i32
+    }
+}
+
+impl Game {
+    /// BossBloonManager.OnRoundEnd (VERIFIED-DECOMP @0x18128f890, 58.1) with a boss out: past
+    /// GetBossMustBeDefeatedByRound (@0x18128ef40: currentBossTier, from 1, below the tier count:
+    /// spawnRounds[tier] - 1, the round before the next tier; the last tier: its spawn round + 19),
+    /// the game is lost (defeatByRunningOutOfRounds, gameLost, SetHealth(0)); not once won. (Its
+    /// other case, a round at Simulation.GetEndRound, isn't ported: GetEndRound isn't decompiled.)
+    /// Switch RRBTD6_NO_BOSSROUNDLIMIT.
+    pub(super) fn boss_round_end(&mut self, round: i32) {
+        if env_flag!("RRBTD6_NO_BOSSROUNDLIMIT") || self.won {
+            return;
+        }
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if bg.current.is_none_or(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id).is_none()) {
+            return;
+        }
+        let Some(tier) = bg.tier.as_ref().map(|t| t.tier as usize) else { return };
+        let n = bg.spawn_rounds.len();
+        let deadline = if tier < n { bg.spawn_rounds[tier] - 1 } else if tier >= 1 && tier - 1 < n { bg.spawn_rounds[tier - 1] + 19 } else { return };
+        if round < deadline {
+            return;
+        }
+        self.lives = 0.0;
+    }
+}

@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "quit": true, "cash": 10000000, "round": 20, "frames": 1800, "seed": 711004, "mk_nodes": ["ExtraDartPops", "BetterSellDeals"], "towers": [{"id": "DartMonkey-000", "x": 18.0, "y": 12.2}, {"id": "DartMonkey-000", "x": -26.0, "y": 0.2, "sell_frame": 900}], "name": "test_mk_nodes"}

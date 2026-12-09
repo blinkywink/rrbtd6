@@ -1,0 +1,1 @@
+{"name": "x_int_p_energise", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 20, "frames": 3000, "quit": true, "cash": 10000000, "seed": 108770630, "towers": [{"id": "IceMonkey-050", "x": -34.0, "y": 4.2}, {"id": "IceMonkey-050", "x": -62.0, "y": 76.2}], "powers": [{"id": "EnergisingTotem", "frame": 700, "x": -34.0, "y": 4.2}], "ability_auto": true}

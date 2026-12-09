@@ -1,0 +1,1 @@
+{"name": "x_int_a_tonic", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 6, "frames": 3000, "quit": true, "cash": 10000000, "seed": 122960806, "towers": [{"id": "Alchemist-040", "x": -2.0, "y": 0.2}, {"id": "DartMonkey-000", "x": 22.0, "y": 12.2}, {"id": "DartMonkey-000", "x": -90.0, "y": 0.2}], "ability_auto": true}

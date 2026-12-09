@@ -63,6 +63,8 @@ pub struct Advanced {
     pub window_size: Option<[u32; 2]>,
     /// 30 FPS at most while the window is behind another one (always while minimized).
     pub background_cap: bool,
+    /// In game: the performance stats panel under the lives and cash (perf_overlay.rs).
+    pub perf_overlay: bool,
 }
 
 impl Default for Advanced {
@@ -79,7 +81,7 @@ impl Default for Advanced {
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
-            fullscreen:false, window_size: None, background_cap: true }
+            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false }
     }
 }
 
@@ -161,6 +163,8 @@ impl Advanced {
             },
             Row::Toggle("Limit FPS In Background", self.background_cap,
                 "Draws at most 30 frames a second while another window is in front. Minimized, the game always does."),
+            Row::Toggle("Show Performance Stats", self.perf_overlay,
+                "In game, shows frame rate, lows, frame times, CPU and memory use and a frame time graph under your lives and cash."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -181,6 +185,7 @@ impl Advanced {
             11 => self.show_mods = !self.show_mods,
             12 => self.hide_mailbox = !self.hide_mailbox,
             14 => self.background_cap = !self.background_cap,
+            15 => self.perf_overlay = !self.perf_overlay,
             _ => {}
         }
         self.disable_hidden_features();
@@ -315,6 +320,14 @@ mod hidden_features_tests{
         a.toggle(14 - ROW_OFFSET);assert!(!a.background_cap);
         assert!(!Advanced::load(&serde_json::json!({"advanced":a})).background_cap);
         assert!(matches!(a.rows()[14 - ROW_OFFSET],Row::Toggle("Limit FPS In Background",false,_)));
+    }
+    #[test]
+    fn perf_overlay_is_off_by_default_and_roundtrips(){
+        let mut a=Advanced::default();assert!(!a.perf_overlay);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":{}})).perf_overlay);
+        a.toggle(15 - ROW_OFFSET);assert!(a.perf_overlay);
+        assert!(Advanced::load(&serde_json::json!({"advanced":a})).perf_overlay);
+        assert!(matches!(a.rows()[15 - ROW_OFFSET],Row::Toggle("Show Performance Stats",true,_)));
     }
     #[test]
     fn removed_settings_keys_still_load(){

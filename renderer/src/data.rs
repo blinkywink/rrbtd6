@@ -579,6 +579,10 @@ pub struct MapPath {
     /// the exit router's paths' (what PathSegment.distanceUntilLeak and First count from).
     #[serde(default)]
     pub until_leak: Option<f32>,
+    /// The index of the point at the path's LeakPoint (tools/assets/export_map.py; Path.get_Def's
+    /// PathModel.leakPoint): leakDist is that point's distance (Path.CalcPointInfo).
+    #[serde(default)]
+    pub leak_at: Option<usize>,
     #[serde(default = "yes")]
     pub active: bool,
     /// The Path component's id; `entry` / `exit` list path ids from its splitters, and
@@ -2946,6 +2950,10 @@ pub struct Proj {
     /// FilterAllExceptTargetModel: hits only its target bloon.
     #[serde(default)]
     pub only_target: bool,
+    /// Projectile.cantHitMoab (CalcCantTargetMoab, VERIFIED-DECOMP 58.1 @0x180fb3de0): a filter
+    /// keeps MOAB-class out, so the CollisionChecker queries the BloonGrid with pad 0.
+    #[serde(default)]
+    pub cant_moab: bool,
     /// CollideOnlyWithTargetModel.collideWithFirstIfInvalidTarget.
     #[serde(default)]
     pub first_if_invalid: bool,
