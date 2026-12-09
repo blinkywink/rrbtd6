@@ -625,14 +625,22 @@ struct Registry {
     /// The match's hooks this was built for (`Game::mod_shaders`, compared by pointer).
     key: Option<std::sync::Arc<Vec<Decl>>>,
     sprites: Option<[macroquad::material::Material; 2]>,
+    /// Whose `sprites` override it is: (name, id).
+    sprites_owner: (String, String),
 }
 thread_local! {
     /// On only inside a match's world pass with an override built (`begin_world`).
     static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// An override drew since `take_drew`.
+    static DREW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A new match's overrides were built since `take_loaded`.
+    static LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REG: std::cell::RefCell<Registry> = std::cell::RefCell::new(Registry::default());
 }
 /// Shader problems by mod id, kept until the next match load (the Mods screen shows them).
 static PROBLEMS: std::sync::Mutex<BTreeMap<String, Vec<String>>> = std::sync::Mutex::new(BTreeMap::new());
+/// Mods already told this run that their shaders wait for the player's permission.
+static ASKED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
 
 /// This mod's shader problems from the last match load ("<target> shader not used: <reason>").
 pub fn problems(id: &str) -> Vec<String> {
@@ -640,24 +648,41 @@ pub fn problems(id: &str) -> Vec<String> {
 }
 
 /// Builds the overrides when the match changed (spec 6.1: at match load; menu worlds never call
-/// this, and `end_world` turns overrides off after each world pass). Failures fall back to the
-/// stock shader for that target with a message (2.3); nothing here can stop the match.
+/// this, and `end_world` turns overrides off after each world pass). Nothing is built in Safe
+/// Mode, with the global switch off, or for a mod the player hasn't allowed (spec 5: keyed by its
+/// files' hash). Failures fall back to the stock shader for that target with a message and a
+/// toast (2.3); nothing here can stop the match.
 fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
+    use crate::shader_guard as guard;
     REG.with(|r| {
         let mut r = r.borrow_mut();
         if r.key.as_ref().is_some_and(|k| std::sync::Arc::ptr_eq(k, decls)) { return; }
         let was_empty = r.key.as_ref().is_none_or(|k| k.is_empty());
         *r = Registry { key: Some(decls.clone()), ..Default::default() };
         if decls.is_empty() && was_empty { return; }
+        LOADED.set(true);
         let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let settings = crate::read_settings(root);
+        if guard::safe_mode(&settings) || guard::all_off(&settings) || decls.is_empty() {
+            if guard::safe_mode(&settings) && !decls.is_empty() { guard::toast("Safe Mode: mod shaders are off. Turn them back on in Mods.".into()); }
+            if let Ok(mut p) = PROBLEMS.lock() { *p = problems; }
+            return;
+        }
         let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
         for d in decls.iter() {
             let folder = crate::modding::directory(root).join(&d.owner);
+            let hash = guard::files_hash(&folder, &d.targets);
+            if !hash.as_deref().is_some_and(|h| guard::allowed(&settings, &d.owner, h)) {
+                if ASKED.lock().is_ok_and(|mut a| a.insert(d.owner.clone())) {
+                    guard::toast(format!("{}: its shaders are off until you allow them on its page in Mods.", d.name));
+                }
+                continue;
+            }
             for (target, hooks) in &d.targets {
                 let result = if let Some(first) = owner.get(target.as_str()) {
                     Err(format!("{first} already changes it (one mod per target, in load order)"))
                 } else if target == "sprites" {
-                    build_sprites(&folder, hooks).map(|m| r.sprites = Some(m))
+                    build_sprites(&folder, hooks).map(|m| { r.sprites = Some(m); r.sprites_owner = (d.name.clone(), d.owner.clone()); })
                 } else {
                     need(target, "", Stage::Fragment, &["decl"])
                 };
@@ -668,23 +693,37 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
                     problems.entry(d.owner.clone()).or_default().push(msg);
                 }
             }
+            // (The toast: once per mod per match, naming its first failing target.)
+            if let Some(first) = problems.get(&d.owner).and_then(|p| p.first()) {
+                let target = first.split(' ').next().unwrap_or("");
+                guard::toast(format!("{}: {target} shader not used. See Mods for details.", d.name));
+            }
         }
         if let Ok(mut p) = PROBLEMS.lock() { *p = problems; }
     });
 }
 
-/// Start of a match's world pass: builds overrides on a new match, then turns them on.
+/// Start of a match's world pass: builds overrides on a new match, then turns them on (not after
+/// the stall dialog turned them off for this run).
 pub fn begin_world(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
     sync(decls, root);
-    ON.set(REG.with(|r| r.borrow().sprites.is_some()));
+    ON.set(!crate::shader_guard::session_off() && REG.with(|r| r.borrow().sprites.is_some()));
 }
 /// End of the world pass: everything after (overlay, HUD, menus) draws stock.
 pub fn end_world() { ON.set(false); }
+/// Once a frame: the overrides that drew since the last call, as (name, id, target).
+pub fn take_drew() -> Vec<(String, String, String)> {
+    if !DREW.replace(false) { return Vec::new(); }
+    REG.with(|r| { let r = r.borrow(); vec![(r.sprites_owner.0.clone(), r.sprites_owner.1.clone(), "sprites".into())] })
+}
+/// Whether a new match's overrides were built since the last call (the stall detector's warm-up).
+pub fn take_loaded() -> bool { LOADED.replace(false) }
 
 /// The `sprites` override to draw with, while one is on.
 #[inline]
 pub fn sprite_override(additive: bool) -> Option<macroquad::material::Material> {
     if !ON.get() { return None; }
+    DREW.set(true);
     REG.with(|r| r.borrow().sprites.as_ref().map(|m| m[additive as usize].clone()))
 }
 

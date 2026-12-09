@@ -228,6 +228,8 @@ pub struct Hud {
     pub(crate) rejoin: crate::rejoin_popup::RejoinPopup,
     /// A room link opened while playing (links.rs): join it?
     link: crate::rejoin_popup::RejoinPopup,
+    /// Mod shaders' stall / Safe Mode dialog (`shader_guard`).
+    shader_dialog: crate::rejoin_popup::RejoinPopup,
     /// Removing a disconnected co-op player: sure? (CoopInGamePlayerPanel.RemoveClicked)
     pub(crate) remove: crate::rejoin_popup::RejoinPopup,
     /// Joining a room with mods: "download them to play?" and the answer, read in the lobby.
@@ -535,6 +537,7 @@ impl Hud {
                 p
             },
             link: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
+            shader_dialog: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_end_view: None,
             coop_selected_owner: None,
             review: false,
@@ -1000,6 +1003,40 @@ impl Hud {
         self.link.ask("Join Co-op", &body, "Join", "Not Now");
     }
     /// The room link offer over the paused game: the answer on the frame it closes.
+    /// Mod shaders (`shader_guard`): the stall / Safe Mode dialog over everything, and the
+    /// toasts at the top of the screen. Menus and matches both call it, last in the frame.
+    pub fn draw_shader_guard(&mut self, root: &std::path::Path) {
+        if let Some((title, body, ok, cancel)) = crate::shader_guard::take_new() {
+            match cancel {
+                Some(c) => self.shader_dialog.ask(&title, &body, &ok, &c),
+                None => self.shader_dialog.ask_ok(&title, &body, &ok),
+            }
+        }
+        let toasts = crate::shader_guard::toasts();
+        if !toasts.is_empty() {
+            let s = Self::canvas_scale();
+            let (w, h) = ((screen_width() * 0.7).min(1500.0 * s), 70.0 * s);
+            for (i, (text, a)) in toasts.iter().enumerate() {
+                let y = 150.0 * s + i as f32 * (h + 12.0 * s);
+                let x = (screen_width() - w) / 2.0;
+                draw_rectangle(x, y, w, h, Color::new(0.08, 0.06, 0.04, 0.82 * a));
+                draw_rectangle_lines(x, y, w, h, 3.0 * s, Color::new(1.0, 0.78, 0.25, 0.9 * a));
+                let style = TmpStyle { outline: Color::new(0.0, 0.0, 0.0, *a), outline_width: 0.2, face_dilate: 0.1, ..Default::default() };
+                self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None, text, rect: Rect::new(x + 20.0 * s, y, w - 40.0 * s, h),
+                    size: 34.0 * s, color: Color::new(1.0, 1.0, 1.0, *a), h_align: 2, v_align: 512, style: &style, bold: false, spacing: 0.0 });
+            }
+        }
+        if !self.shader_dialog.is_open() { return; }
+        let l = Self::layout();
+        let s = l.scale;
+        let canvas = vec2(screen_width() / s, screen_height() / s);
+        let full = R { min: vec2(l.ui.x / s, canvas.y - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
+        let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+        if let Some(choice) = self.shader_dialog.draw(full, &mut ctx) {
+            crate::shader_guard::answer(root, choice == crate::rejoin_popup::RejoinChoice::Rejoin);
+        }
+    }
+
     pub fn draw_link_offer(&mut self) -> Option<crate::rejoin_popup::RejoinChoice> {
         if !self.link.is_open() { return None; }
         let l = Self::layout();

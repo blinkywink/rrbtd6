@@ -52,6 +52,7 @@ mod mod_entities;
 mod mod_ui;
 mod mod_visual;
 mod mod_shaders;
+mod shader_guard;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
@@ -621,6 +622,8 @@ const BACKGROUND_FPS: u32 = 30;
 fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut frame_pacer::FramePacer, legacy: bool, background: bool) {
     static SHOWN: std::sync::Mutex<(bool, f64)> = std::sync::Mutex::new((false, 0.0));
     platform::tint_title_bar();
+    // (The mod shader watchdog's heartbeat; a match's frame then says whether an override drew.)
+    shader_guard::beat_idle();
     if let Ok(mut shown) = SHOWN.lock() {
         let now = get_time();
         if adv.show_fps && now - shown.1 >= 0.5 {
@@ -840,6 +843,7 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
         if began.elapsed().as_millis()>16&&std::env::var_os("RRBTD6_TIMING").is_some(){eprintln!("loading work slice: {:.1} ms {}",began.elapsed().as_secs_f64()*1000.0,std::any::type_name::<F>());}
         if let std::task::Poll::Ready(value)=result{return value;}
         platform::tint_title_bar();
+        shader_guard::beat_idle();
         if let Some(h)=hud.as_mut(){front.draw_loading(h);}
         audio.music(get_time());
         let remaining=target.saturating_sub(began.elapsed());if !remaining.is_zero(){std::thread::sleep(remaining);}
@@ -885,6 +889,8 @@ async fn game_main() {
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
+    // (Mod shaders: --safe-mode-shaders, and Safe Mode after a run that stopped responding.)
+    shader_guard::startup(&root);
     // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and
     // again whenever the Mods screen changes them.
     modding::install_bundled(&root);
@@ -1602,6 +1608,9 @@ const VINE_END_FRAMES: i32 = 23;
     front.binds = binds.clone();
     let mut view_rt: Option<(RenderTarget, u32, u32)> = None;
     let mut frame_t0 = std::time::Instant::now();
+    // Mod shaders' stall detector (shader_guard); runs once a mod override has drawn.
+    let mut shader_stalls = shader_guard::Detector::default();
+    let mut shader_stalls_seen = false;
     let mut frame_pacer = frame_pacer::FramePacer::default();
     let legacy_pacing = std::env::var_os("RRBTD6_LEGACY_FRAME_PACING").is_some();
     {
@@ -2276,6 +2285,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 None => {}
             }
+            if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }
             draw_cursor(&cursor_up, &cursor_down);
             audio.music(get_time());
             if let Some(path) = &autotest {
@@ -5962,6 +5972,7 @@ const VINE_END_FRAMES: i32 = 23;
         if let Some(h) = hud.as_ref().filter(|_| perf_on && menu.is_none()) {
             perf.draw(h.perf_anchor(), Hud::canvas_scale());
         }
+        if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }
         draw_cursor(&cursor_up, &cursor_down);
 
         if let Some(path) = &autotest {
@@ -6196,8 +6207,30 @@ const VINE_END_FRAMES: i32 = 23;
         let frame_cpu=get_time()-cpu_t0;
         cpu_time += frame_cpu;
         pace(frame_t0, &adv, &mut frame_pacer, legacy_pacing, in_background(autotest.is_some(), coop_runtime.is_some()));
+        // Mod shaders (shader_guard, spec 2.4): who drew this frame, for the watchdog and the
+        // stall detector (measured once the swap returns).
+        let shader_drew = mod_shaders::take_drew();
+        if mod_shaders::take_loaded() { shader_stalls.match_loaded(); }
+        if !shader_drew.is_empty() || shader_stalls_seen {
+            shader_stalls_seen = true;
+            let names: Vec<String> = shader_drew.iter().map(|d| d.0.clone()).collect();
+            let ids: Vec<String> = shader_drew.iter().map(|d| d.1.clone()).collect();
+            shader_guard::heartbeat(&root, !shader_drew.is_empty(), &names, &ids);
+        }
         let nf0 = get_time();
         next_frame().await;
+        if shader_stalls_seen {
+            let (mut total, mut wait) = (frame_t0.elapsed().as_secs_f64(), get_time() - nf0);
+            // RRBTD6_SHADER_STALL_TEST=<ms>: frames where a mod shader drew report that long a
+            // GPU wait (the dialog without a real stall).
+            if let Some(ms) = std::env::var("RRBTD6_SHADER_STALL_TEST").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| !shader_drew.is_empty()) {
+                (total, wait) = (ms / 1000.0, ms / 1000.0);
+            }
+            let background = autotest.is_none() && (miniquad::window::is_minimized() || miniquad::window::is_unfocused());
+            if let Some((n, secs)) = shader_stalls.frame(shader_guard::Frame { total, wait, drew: !shader_drew.is_empty(), background }) {
+                shader_guard::stalled(shader_drew.clone(), n, secs);
+            }
+        }
         if let Some(c)=frame_capture.as_mut(){c.record(frames,frame_t0.elapsed().as_secs_f64(),frame_cpu,game.bloons.len(),game.projectiles.len(),game.towers.len(),game.round+1,game.round_active,game.towers.iter().filter(|t|t.paragon.is_some()).count());}
         frame_t0 = std::time::Instant::now();
         flip_time += get_time() - nf0;

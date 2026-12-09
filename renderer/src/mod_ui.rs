@@ -34,7 +34,7 @@ impl ModUi {
             }
         }
     }
-    pub fn modal(&self)->bool{self.open||self.widgets.iter().any(|(_,n,_,m,_)|*m&&n.active)}
+    pub fn modal(&self)->bool{self.open||crate::shader_guard::dialog_open()||self.widgets.iter().any(|(_,n,_,m,_)|*m&&n.active)}
     pub fn blocks(&self,p:Vec2)->bool{self.modal()||self.widgets.iter().any(|(_,n,_,_,_)|n.active&&n.screen.contains(p))}
 }
 impl Hud {
