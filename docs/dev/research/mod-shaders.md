@@ -15,7 +15,7 @@ spec only. File and line references are to branch `wasm-mods` at 3d4e2e79. Model
 | Dialect | GLSL ES 1.00 (`#version 100`) body text, the engine adds `#version`, precision and the prelude | The only dialect every shipped context compiles; all stock shaders use it (2.1) |
 | Validation | A deterministic static check at mod load (the same on every peer), then a local GPU compile; a failure falls back to the stock shader and never stops the mod or the match | 2.3 |
 | Data textures | RGBA8 only, nearest by default, at most 4 per mod, each at most 4096 texels (16 KiB) and 1024 per side; 3D is 2D slices | 3.2 |
-| Byte budget | 16 KiB per mod, 64 KiB for all mods together (not the suggested 1-2 KiB) | One texel per bloon for up to 4096 bloons, matching the 4096 look limit (3.2) |
+| Byte budget | 16 KiB per mod (not the suggested 1-2 KiB), no shared pool | One texel per bloon for up to 4096 bloons, matching the 4096 look limit (3.2) |
 | Script to texture | Copy at the call: `shader_data(id, offset, ptr, len)`; no live view of guest memory | The same call works in Rhai and Wasm (the API 2 rule), and nothing reads hashed memory outside a hook (3.5) |
 | Update rate | Only from sim hooks (at most once per step, 60 Hz); the shader animates between steps with engine time uniforms | Wasm memory is in the co-op checksum, so a per-frame script hook would desync (4) |
 | Which bloon is which texel | A new presentation-only Look key `slot` (`visual_show`), passed through the sprite vertices' unused `normal` attribute | 3.4 |
@@ -100,7 +100,7 @@ Every target's fragment hook is `vec4 rtd6_fragment(vec4 stock)`; the returned c
 | `sprites` | `rtd6_uv` (vec2), `rtd6_color` (vec4: native tint, fade and the stage E mod tint, already multiplied; a hook that drops it loses them), `Texture`, `rtd6_slot` (float, -1 none), `rtd6_kind` (float: 0 none, 1 bloon, 2 tower, 3 projectile), `rtd6_world` (vec3, Unity x / height / z) | `vec3 rtd6_vertex(vec3 p)`: GL-space position before `Projection * Model` | Alpha blended, or additive with `RTD6_ADDITIVE` 1. Depth tested, not written |
 | `particles` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (vec4, the `Tint` uniform), `rtd6_world` | `rtd6_vertex` as above | Alpha, additive or premultiplied: `RTD6_BLEND` 0 / 1 / 2; `RTD6_PARTICLE_ADD` 1 for the add-colour variant; `RTD6_PARTICLE_MESH` 1 for mesh parts |
 | `map` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | none (the map's depth is what sprites test against) | Opaque, depth written; also transparent map parts are `sprites` |
-| `post` | `rtd6_uv`, `Texture` (the finished 3D view, before the HUD), `rtd6_texel` (vec2, 1 / size) | none | Opaque blit to the screen. Engine renders the 3D view offscreen only while a post hook is on (6.1) |
+| `post` | `rtd6_uv`, `Texture` (the finished 3D view, before the HUD), `rtd6_texel` (vec2, 1 / size) | none | Opaque blit to the screen. Engine renders the 3D view offscreen only while a post hook is on, multisampled and resolved to keep MSAA (6.1) |
 | `models` (later) | `rtd6_uv`, `rtd6_color`, `rtd6_normal` (vec3, model space, the existing `n` varying), `Texture`, `rtd6_slot`, `rtd6_kind` | none (two vertex paths, rows 7 and 8) | Opaque, alpha forced to 1 by the stock code; outlines unchanged |
 
 Engine uniforms in every hook (both stages):
@@ -141,9 +141,13 @@ rules that matter for portability instead of trusting the local driver.
 Precision: the prelude declares `precision mediump float;` in the fragment stage and switches to
 `highp` under `#ifdef GL_FRAGMENT_PRECISION_HIGH` (the SDF shader already uses `highp` in a fragment
 shader, ui.rs:28). Index arithmetic in the helpers stays within 0..1024, which `mediump` represents
-exactly, so data lookups are exact even where `highp` is missing. Varyings the engine adds
-(`rtd6_slot`, `rtd6_world`) are declared `highp` / `mediump` explicitly; the stock `lowp vec2 uv`
-(render3d.rs:52) is kept for the stock code and copied to a `mediump` `rtd6_uv`.
+exactly, so data lookups are exact even where `highp` is missing. The stock texture coordinate is
+a `lowp vec2 uv` varying (render3d.rs:52); lowp's step is about 1/256 on real ES hardware, and the
+precision is lost at interpolation, so copying it into a wider variable in the fragment stage
+restores nothing. The override's engine-built vertex shader therefore writes its own `rtd6_uv`
+varying (`highp`, or `mediump` where the fragment stage lacks `highp`), and likewise `rtd6_slot`
+and `rtd6_world`; the stock code keeps reading `uv`, so `stock` is bit-identical to the stock
+shader's output.
 
 ### 2.2 Source rules
 
@@ -266,10 +270,10 @@ survive. What we can do:
   stacked vertically, W x (H x D): ES 2 / WebGL 1 have no 3D textures and miniquad has no 3D kind
   (`TextureKind` is 2D or cube, graphics.rs:431-434); slices work on every context. Each atlas side
   is at most 1024 (the GL 3 minimum `MAX_TEXTURE_SIZE`, and exact in `mediump`).
-- **Budget:** at most 4096 texels (16 KiB) per texture, 16 KiB per mod, 64 KiB for all loaded mods
-  (each mod's share is `64 KiB / mods`, at least 16 KiB while 4 or fewer mods have shaders; past
-  that, a mod whose declared sizes exceed its share is refused at load: deterministic, the same on
-  every peer since the room's mod list is).
+- **Budget:** at most 4096 texels (16 KiB) per texture and 16 KiB per mod. No pool shared between
+  mods: a shared pool would let enabling one shader mod refuse an unrelated one (scripts included),
+  and the worst case without it is small (a co-op room holds at most 16 data mods: 256 KiB of GPU
+  memory).
   Why not 1-2 KiB: the main use is per-entity data (status, charge, owner colour), one texel per
   bloon. Big rounds have thousands of bloons on screen and the look limit is already 4096
   (mod_visual.rs:24). 16 KiB uploads in well under a millisecond, and RGBA8 at 4096 texels is the
@@ -410,9 +414,9 @@ The same three operations, same statuses and timing:
 Cost: one operation per call plus one per 16 bytes copied (as query candidates are charged,
 mod-api-v2.md "Stage B as built"). Rhai already has `Blob` (used by `set_data`,
 mod_runtime.rs:352; max array size 8192, :327), and `blob(n, 0)` is one operation. The real cost is
-filling it: about 3-4 operations per byte set in a loop, so a full 16 KiB rewrite is out of reach
-of the 30,000 per callback; 256 texels written with `shader_texel` is about 1,500 operations,
-which fits. The Rhai story: the same API, practical for a few hundred texels per update (every few
+filling it: about 3-4 operations per byte set in a loop (estimate), so a full 16 KiB rewrite is
+out of reach of the 30,000 per callback; 256 texels written with `shader_texel` should be on the
+order of 1,500 operations (estimate), which fits. The Rhai story: the same API, practical for a few hundred texels per update (every few
 ticks or per round), uniforms freely; per-tick rewrites of thousands of texels are a Wasm job. To
 be measured in stage C (`mod_hook_cost_*` style), and the doc gives the measured figures.
 
@@ -488,6 +492,11 @@ be measured in stage C (`mod_hook_cost_*` style), and the doc gives the measured
 - `post`: while a post hook is on, the world pass renders into the offscreen target already used
   for render scale (main.rs:3037-3060, `view_rt`), and the blit uses the override instead of
   `draw_scaled` (main.rs:4988). Costs a full-screen pass and one render target, only then.
+  MSAA: that target is created with `sample_count: 1` (main.rs:3041) while the window uses
+  `adv.msaa` (default 4: advanced.rs:79, main.rs:536), so a post hook would silently drop world
+  antialiasing. The post path creates a multisampled target and resolves it before the blit where
+  miniquad reports `resolve_attachments` (gl.rs:836, every desktop GL 3 context), else the post
+  hook runs without MSAA and the Mods screen says so.
 - Slots: `SpriteBatch::slot_next`, the bloon / projectile draw loops (main.rs:3714-3750),
   `mod_visual::Look::slot`.
 - Imports: `mod_wasm.rs` linker (gated by api 3), `mod_runtime.rs` Rhai functions,
@@ -589,9 +598,12 @@ pub extern "C" fn on_tick() {             // manifest tick_interval: 6 (10 times
 
 Slots are re-dealt each update (the slot is the query index), so there is no free list to keep;
 `seconds(0.2)` lets a bloon that is no longer poisoned drop its slot by itself. Cost per update:
-one query (about 2,560 fuel for 256 bloons, mod-api-v2.md "Query cost"), 256 `show` calls, and
-1,024 fuel for the copy. Rhai version: the same loop with `shader_texel` and `show(r, #{slot: i,
-seconds: 0.2})`, about 1,500 operations at 256 bloons; fine every 6 ticks.
+one query, charged 10 fuel per bloon *examined* (every live bloon, not only the matches: about
+25,000 fuel at 2,500 bloons, mod-api-v2.md "Query cost"), 256 `show` calls, two status reads per
+match, and 1,024 fuel for the copy; far under the 1,000,000 per call. Rhai version: the same loop
+with `shader_texel` and `show(r, #{slot: i, seconds: 0.2})`; an estimate of 3,000-5,000
+operations at 256 matches (to be measured in stage C), under the 30,000 per callback; fine every
+6 ticks.
 
 A heat-haze variant uses `post` with a 32 x 32 `heat` texture (`filter: linear`) the script fills
 from fire towers' positions each round, and offsets `rtd6_uv` by
@@ -613,7 +625,7 @@ from fire towers' positions each round, and offsets `rtd6_uv` by
 1. **api_version 3, or fold shaders into 2?** Default: 3, so old clients refuse shader mods with
    the existing message and the shader surface can evolve separately. If api 2 has not been
    released when this lands, 2 is also acceptable.
-2. **Budget:** 16 KiB per mod (4096 texels) and 64 KiB in all, instead of 1-2 KiB? Default: yes,
+2. **Budget:** 16 KiB per mod (4096 texels), no shared pool, instead of 1-2 KiB? Default: yes,
    so one texel per bloon covers the 4096 looks a game can show.
 3. **A per-frame presentation script** (a second, unhashed Wasm instance with read-only access,
    running each rendered frame) for effects that need more than 60 Hz updates? Default: no for
@@ -622,9 +634,13 @@ from fire towers' positions each round, and offsets `rtd6_uv` by
    example vendoring glslang's front end, a large C++ dependency, or writing a parser)? Default:
    the checker plus opt-in, trusted-list wording and safe mode; revisit if mods with shaders are
    published in the online catalogue.
-5. **Targets:** start with `sprites`, `particles`, `map`, `post`, then `models`; keep all UI, text,
-   outlines and translated effect shaders out? Default: yes.
-6. **Two mods on one target:** load order wins with a message (no chaining)? Default: yes.
+5. **Targets and conflicts:** start with `sprites`, `particles`, `map`, `post`, then `models`;
+   keep all UI, text, outlines and translated effect shaders out; when two mods override one
+   target, load order wins with a message (no chaining)? Default: yes to all.
+6. **Hooks instead of whole programs:** the request was to swap the game's vertex and fragment
+   shaders; the spec gives hook functions inside engine-owned programs (fragment hooks on every
+   target, vertex hooks on `sprites` and `particles` only), not full replacement pairs (1.2).
+   Default: hooks. Full pairs could be added later for `post` alone, where the contract is tiny.
 
 ## As built
 
