@@ -118,6 +118,12 @@ fn available(target: &str, stage: Stage) -> &'static [&'static str] {
         (_, Stage::Vertex) => &["rtd6_vertex"],
     }
 }
+/// Engine names every fragment hook has (spec 1.4, 3.3).
+const COMMON: &[&str] = &["rtd6_clock", "rtd6_real", "rtd6_screen", "rtd6_tick", "rtd6_phase", "rtd6_byte", "rtd6_u16", "rtd6_unorm16", "rtd6_s8", "rtd6_hsv"];
+fn name_ok(target: &str, stage: Stage, s: &str) -> bool {
+    available(target, stage).contains(&s)
+        || (stage == Stage::Fragment && (COMMON.contains(&s) || (target == "sprites" && (s == "rtd6_slot" || s == "rtd6_kind"))))
+}
 fn contract_name(n: &str) -> bool {
     CONTRACT_NAMES.contains(&n)
         || ["rtd6_dsize", "rtd6_d"].iter().any(|p| n.strip_prefix(p).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())))
@@ -433,7 +439,7 @@ pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), Str
             let declares = k > 0 && TYPES.contains(&t[k - 1].s.as_str());
             if declares && s != hook { return err(k, format!("`{s}` is an engine name; a mod can't declare it")); }
             if declares { defined = true; }
-            if !allowed.contains(&s) {
+            if !name_ok(target, stage, s) {
                 return err(k, if contract_name(s) { format!("`{s}` is not available to {target} hooks in this game version") } else { format!("`{s}` is not an engine name") });
             }
         }
@@ -473,12 +479,33 @@ pub struct Shaders {
     pub about: String,
     /// Target -> hook files.
     pub targets: BTreeMap<String, Hooks>,
-    /// Data textures and uniforms (spec 3.2, 3.3) come in a later build; refused until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uniforms: Option<serde_json::Value>,
+    /// Data textures scripts fill (spec 3.2): at most 4, RGBA8, 4096 texels in all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data: Vec<DataDecl>,
+    /// Named vec4 uniforms scripts set (spec 3.3): at most 8.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uniforms: Vec<String>,
 }
+/// A data texture: `name`, `size` `[width, height]` (`[n]` = `[n, 1]`), `filter` nearest / linear.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DataDecl {
+    pub name: String,
+    pub size: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+}
+impl DataDecl {
+    pub fn dims(&self) -> (u32, u32) { (self.size.first().copied().unwrap_or(0), self.size.get(1).copied().unwrap_or(1)) }
+    pub fn linear(&self) -> bool { self.filter.as_deref() == Some("linear") }
+}
+pub const MAX_DATA: usize = 4;
+pub const MAX_SIDE: u32 = 1024;
+pub const MAX_TEXELS: u32 = 4096;
+pub const MAX_UNIFORMS: usize = 8;
+/// Bytes one hook callback may write with `shader_write` (the spec's per-step 64 KiB, kept per
+/// callback so no state outside the call decides a status).
+pub const CALL_BYTES: usize = 64 * 1024;
 /// A target's hook files, under the mod's `assets/` (`<folder>/<file>.glsl`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -493,6 +520,15 @@ pub struct Decl {
     pub owner: String,
     pub name: String,
     pub targets: BTreeMap<String, Hooks>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data: Vec<DataDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uniforms: Vec<String>,
+}
+impl Decl {
+    pub fn of(id: &str, name: &str, s: &Shaders) -> Self {
+        Decl { owner: id.into(), name: name.into(), targets: s.targets.clone(), data: s.data.clone(), uniforms: s.uniforms.clone() }
+    }
 }
 
 fn glsl_path_ok(rel: &str) -> bool {
@@ -511,8 +547,27 @@ impl Shaders {
 pub fn validate(s: Option<&Shaders>, api: u32) -> Result<(), String> {
     let Some(s) = s else { return Ok(()) };
     if api < 2 { return Err("shaders need api_version 2".into()); }
-    if s.data.is_some() { return Err("shaders.data (data textures) needs a later version of the game".into()); }
-    if s.uniforms.is_some() { return Err("shaders.uniforms needs a later version of the game".into()); }
+    if s.data.len() > MAX_DATA { return Err(format!("shaders.data: at most {MAX_DATA} textures")); }
+    let mut texels = 0;
+    for (k, d) in s.data.iter().enumerate() {
+        let ok_name = d.name.len() <= 24 && d.name.bytes().next().is_some_and(|b| b.is_ascii_lowercase()) && d.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !ok_name { return Err(format!("shaders.data name {:?}: a-z first, then a-z 0-9 _, at most 24", d.name)); }
+        if s.data[..k].iter().any(|o| o.name == d.name) { return Err(format!("shaders.data: {} twice", d.name)); }
+        let (w, h) = d.dims();
+        if !(1..=2).contains(&d.size.len()) || !(1..=MAX_SIDE).contains(&w) || !(1..=MAX_SIDE).contains(&h) {
+            return Err(format!("shaders.data {}: size is [width, height], each 1 to {MAX_SIDE}", d.name));
+        }
+        if d.filter.as_deref().is_some_and(|f| f != "nearest" && f != "linear") { return Err(format!("shaders.data {}: filter is \"nearest\" or \"linear\"", d.name)); }
+        texels += w * h;
+    }
+    if texels > MAX_TEXELS { return Err(format!("shaders.data: at most {MAX_TEXELS} texels (16 KiB) in all")); }
+    if s.uniforms.len() > MAX_UNIFORMS { return Err(format!("shaders.uniforms: at most {MAX_UNIFORMS}")); }
+    for (k, u) in s.uniforms.iter().enumerate() {
+        let ok = u.len() <= 24 && u.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && !u.starts_with("rtd6") && !u.starts_with("RTD6") && !u.starts_with("gl_") && !KEYWORDS.contains(&u.as_str());
+        if !ok { return Err(format!("shaders.uniforms {u:?}: a letter first, then letters, digits and _, at most 24")); }
+        if s.uniforms[..k].contains(u) || s.data.iter().any(|d| d.name == *u) { return Err(format!("shaders.uniforms: {u} twice")); }
+    }
     if s.about.chars().count() > 200 || s.about.chars().any(char::is_control) { return Err("shaders.about is over 200 characters or contains control characters".into()); }
     if s.targets.is_empty() { return Err("shaders.targets names no target".into()); }
     for (t, h) in &s.targets {
@@ -574,6 +629,8 @@ pub struct Program<'a> {
     /// `#define`s (RTD6_ADDITIVE, RTD6_BLEND, ...).
     pub defines: Vec<(&'static str, i32)>,
     pub world: bool,
+    /// The owning mod's data textures and uniforms (`data_prelude`).
+    pub extra: String,
 }
 
 /// The program's (vertex, fragment) sources with a mod's hooks. The hooks' own lines are numbered
@@ -590,6 +647,7 @@ pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(Stri
         Marker::Decl => {
             let mut d = String::from("varying vec2 rtd6_uv;\n");
             if world { d.push_str("varying vec3 rtd6_world;\n"); }
+            if t == "sprites" { d.push_str("attribute vec4 normal;\nvarying float rtd6_slot;\nvarying float rtd6_kind;\n"); }
             if let Some(v) = vertex { d.push_str(&format!("#line 0\n{v}\n")); }
             Some(d)
         }
@@ -598,6 +656,8 @@ pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(Stri
         Marker::VertexOut => {
             let mut o = String::from("    rtd6_uv = texcoord;\n");
             if world { o.push_str("    rtd6_world = (Model * vec4(position, 1.0)).xyz * vec3(1.0, 1.0, -1.0);\n"); }
+            // (Sprite vertices carry (slot + 1, kind) in `normal`, zero unless a look set a slot.)
+            if t == "sprites" { o.push_str("    rtd6_slot = normal.x - 1.0;\n    rtd6_kind = normal.y;\n"); }
             Some(o)
         }
         _ => None,
@@ -611,6 +671,9 @@ pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(Stri
             d.push_str("#else\nvarying mediump vec2 rtd6_uv;\n");
             if world { d.push_str("varying mediump vec3 rtd6_world;\n"); }
             d.push_str("#endif\n#define rtd6_color color\n");
+            if t == "sprites" { d.push_str("varying mediump float rtd6_slot;\nvarying mediump float rtd6_kind;\n"); }
+            d.push_str(ENGINE_PRELUDE);
+            d.push_str(&p.extra);
             match t {
                 "particles" => {
                     if !p.fs.contains("uniform lowp vec4 Tint;") { d.push_str("uniform lowp vec4 Tint;\n"); }
@@ -632,7 +695,7 @@ pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(Stri
 /// The `sprites` program with a fragment hook (tests and the example's check).
 pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
-    hooked(&Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true }, hook, None)
+    hooked(&Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true, extra: String::new() }, hook, None)
 }
 
 /// A driver error as the one-line reason of 2.3 (the whole log goes to stderr).
@@ -669,24 +732,7 @@ fn material(p: &Program, rel: &str, f: &str, v: Option<&str>, params: macroquad:
     })
 }
 
-/// A raw miniquad shader for program `p` with the mod's hooks (static map, instanced models):
-/// the caller makes its pipelines.
-pub fn raw_shader(p: &Program, rel: &str, f: &str, v: Option<&str>, meta: macroquad::miniquad::ShaderMeta) -> Result<macroquad::miniquad::ShaderId, String> {
-    let (vs, fs) = hooked(p, f, v)?;
-    let ctx = unsafe { macroquad::prelude::get_internal_gl() }.quad_context;
-    ctx.new_shader(macroquad::miniquad::ShaderSource::Glsl { vertex: &vs, fragment: &fs }, meta).map_err(|e| driver_reason(rel, &e))
-}
 
-/// The `sprites` override of one mod: [alpha, additive].
-fn build_sprites(folder: &std::path::Path, hooks: &Hooks) -> Result<[macroquad::material::Material; 2], String> {
-    use crate::render3d::{SPRITE_FS, SPRITE_VS};
-    let (f, v) = sources(folder, "sprites", hooks)?;
-    let mat = |additive: bool| {
-        let p = Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true };
-        material(&p, &hooks.fragment, &f, v.as_deref(), crate::render3d::sprite_params(additive))
-    };
-    Ok([mat(false)?, mat(true)?])
-}
 
 /// A one-line reason: control characters removed, at most 200 characters.
 fn one_line(s: &str) -> String {
@@ -767,55 +813,49 @@ pub fn programs_of(target: &str) -> Vec<ProgramSrc> {
 fn bit(target: &str) -> u8 { 1 << TARGETS.iter().position(|t| *t == target).unwrap_or(7) }
 
 /// Builds one target's overrides for one mod into `r` (all programs of the role, or none).
-fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &Hooks, name: &str, id: &str) -> Result<(), String> {
+fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &Hooks, d: &Decl) -> Result<(), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
     let (f, v) = sources(folder, target, h)?;
     let (rel, vv) = (h.fragment.as_str(), v.as_deref());
+    let extra = data_prelude(&d.data, &d.uniforms);
+    let n = d.data.len();
+    let prog = |vs, fs, defines, world| Program { target, vs, fs, defines, world, extra: extra.clone() };
     match target {
-        "sprites" => r.sprites = Some(build_sprites(folder, h)?),
+        "sprites" => {
+            let mat = |additive: bool| material(&prog(SPRITE_VS, SPRITE_FS, vec![("RTD6_ADDITIVE", additive as i32)], true), rel, &f, vv, engine_params(crate::render3d::sprite_params(additive), n));
+            r.sprites = Some([mat(false)?, mat(true)?]);
+        }
         "particles" => {
             let mut m = HashMap::new();
             for blend in 0..3u8 {
                 for (add, mesh) in [(false, false), (true, false), (false, true)] {
                     if mesh && blend != 0 { continue; }
                     let fs = if add { crate::particles::PART_ADD_FS } else { crate::particles::PART_FS };
-                    let p = Program { target, vs: crate::particles::PART_VS, fs, world: true,
-                        defines: vec![("RTD6_BLEND", blend as i32), ("RTD6_PARTICLE_ADD", add as i32), ("RTD6_PARTICLE_MESH", mesh as i32)] };
-                    m.insert((blend, add, mesh), material(&p, rel, &f, vv, crate::particles::material_params(blend, mesh))?);
+                    let p = prog(crate::particles::PART_VS, fs, vec![("RTD6_BLEND", blend as i32), ("RTD6_PARTICLE_ADD", add as i32), ("RTD6_PARTICLE_MESH", mesh as i32)], true);
+                    m.insert((blend, add, mesh), material(&p, rel, &f, vv, engine_params(crate::particles::material_params(blend, mesh), n))?);
                 }
             }
             r.particles = m;
         }
-        "map" => {
-            let p = Program { target, vs: SPRITE_VS, fs: SPRITE_FS, defines: Vec::new(), world: true };
-            let m = material(&p, rel, &f, vv, crate::render3d::opaque_params())?;
-            // (The cached static map draws with a raw pipeline: its shader must compile too.)
-            let s = raw_shader(&p, rel, &f, vv, crate::static_map::meta())?;
-            unsafe { macroquad::prelude::get_internal_gl() }.quad_context.delete_shader(s);
-            r.map = Some(m);
-        }
+        // (While a map or models override is on, those draw through these materials: the cached
+        // static map streams, and instanced models are posed on the CPU. Their raw pipelines
+        // can't bind the hook's uniforms and data textures.)
+        "map" => r.map = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, vv, engine_params(crate::render3d::opaque_params(), n))?),
         "post" => {
-            let p = Program { target, vs: SPRITE_VS, fs: SPRITE_FS, defines: Vec::new(), world: true };
             let params = macroquad::material::MaterialParams {
                 uniforms: vec![macroquad::miniquad::UniformDesc::new("rtd6_texel", macroquad::miniquad::UniformType::Float2)],
                 ..Default::default()
             };
-            r.post = Some(material(&p, rel, &f, vv, params)?);
+            r.post = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, vv, engine_params(params, n))?);
         }
         "models" => {
-            let p = Program { target, vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
-            let mats = [0, 1, 2].map(|c| material(&p, rel, &f, vv, crate::anim::unlit_params(c)));
-            let [a, b, c] = mats;
-            let models = [a?, b?, c?];
-            let body = crate::instanced::body_vs();
-            let p = Program { target, vs: &body, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
-            let s = raw_shader(&p, rel, &f, vv, crate::instanced::meta())?;
-            unsafe { macroquad::prelude::get_internal_gl() }.quad_context.delete_shader(s);
-            r.models = Some(models);
+            let p = prog(crate::anim::TOON_VS, crate::anim::TOON_FS, Vec::new(), false);
+            let [a, b, c] = [0, 1, 2].map(|c| material(&p, rel, &f, vv, engine_params(crate::anim::unlit_params(c), n)));
+            r.models = Some([a?, b?, c?]);
         }
         _ => return Err(format!("{target} can't be changed by mods in this game version")),
     }
-    r.hooks.insert(target, Hooked { name: name.into(), id: id.into(), rel: rel.into(), f, v });
+    r.hooks.insert(target, Hooked { name: d.name.clone(), id: d.owner.clone(), rel: rel.into(), f, v });
     Ok(())
 }
 
@@ -848,7 +888,7 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
                 let result = if let Some(first) = owner.get(t) {
                     Err(format!("{first} already changes it (one mod per target, in load order)"))
                 } else {
-                    build(&mut r, t, &folder, hooks, &d.name, &d.owner)
+                    build(&mut r, t, &folder, hooks, d)
                 };
                 owner.entry(t).or_insert(&d.name);
                 if let Err(e) = result {
@@ -923,19 +963,9 @@ pub fn model_override(cull: usize) -> Option<macroquad::material::Material> {
     if m.is_some() { drew("models"); }
     m
 }
-/// For raw pipelines (static map: "map"; instanced models: "models"): the registry generation and
-/// the hooked sources of `vs` / `fs` while the target's override is on.
-pub fn raw_override(target: &'static str, vs: &str, fs: &str) -> Option<(u64, Result<(String, String), String>)> {
-    if !ON.get() { return None; }
-    REG.with(|r| {
-        let r = r.borrow();
-        let h = r.hooks.get(target)?;
-        let world = target != "models";
-        let p = Program { target, vs, fs, defines: Vec::new(), world };
-        Some((r.generation, hooked(&p, &h.f, h.v.as_deref())))
-    })
-}
-/// The registry generation while `target` is on (raw users rebuild when it changes).
+/// The registry generation while `target`'s override is on in this world pass: the static map
+/// (map) and instanced models (models) then draw through the override materials instead of
+/// their raw pipelines.
 pub fn raw_generation(target: &'static str) -> Option<u64> {
     if !ON.get() { return None; }
     REG.with(|r| { let r = r.borrow(); r.hooks.contains_key(target).then_some(r.generation) })
@@ -953,6 +983,135 @@ pub fn draw_post(tex: &macroquad::texture::Texture2D, w: f32, h: f32) -> bool {
     gl_use_default_material();
     drew("post");
     true
+}
+
+// ---------------------------------------------------------------------------------------------
+// Data textures and uniforms: what scripts write (spec 3.2-3.5). Presentation only: never hashed
+// or saved; a status depends only on the manifest, the arguments and the call's own byte count.
+// ---------------------------------------------------------------------------------------------
+
+/// One data texture's staging copy and the texel range marked for upload (first, last).
+#[derive(Clone, Debug)]
+pub struct Tex { pub w: u32, pub h: u32, pub bytes: Vec<u8>, pub dirty: Option<(u32, u32)>, pub linear: bool }
+#[derive(Clone, Debug, Default)]
+pub struct ModData { pub tex: Vec<Tex>, pub uniforms: [[f32; 4]; MAX_UNIFORMS] }
+/// Every mod's staging copies, by mod id. Shared by the game and its display copies.
+#[derive(Debug, Default)]
+pub struct Staging { pub mods: BTreeMap<String, ModData> }
+pub type Shared = std::sync::Arc<std::sync::Mutex<Staging>>;
+
+/// Zeroed staging copies for the match's declarations (match start, Continue, a loaded save).
+pub fn staging(decls: &[Decl]) -> Shared {
+    let mods = decls.iter().filter(|d| !d.data.is_empty() || !d.uniforms.is_empty()).map(|d| {
+        let tex = d.data.iter().map(|t| { let (w, h) = t.dims(); Tex { w, h, bytes: vec![0; (w * h * 4) as usize], dirty: None, linear: t.linear() } }).collect();
+        (d.owner.clone(), ModData { tex, ..Default::default() })
+    }).collect();
+    std::sync::Arc::new(std::sync::Mutex::new(Staging { mods }))
+}
+
+pub const REFUSED: u32 = 2;
+/// Uniform ids start here (data textures are 0-3).
+pub const UNIFORM_ID: u32 = 16;
+
+fn decl_of<'a>(decls: &'a [Decl], owner: &str) -> Option<&'a Decl> { decls.iter().find(|d| d.owner == owner) }
+
+/// `shader_id(name)`: a data texture's index or `UNIFORM_ID` + a uniform's; u32::MAX if not declared.
+pub fn id_of(decls: &[Decl], owner: &str, name: &str) -> u32 {
+    let Some(d) = decl_of(decls, owner) else { return u32::MAX };
+    if let Some(k) = d.data.iter().position(|t| t.name == name) { return k as u32; }
+    d.uniforms.iter().position(|u| u == name).map_or(u32::MAX, |k| UNIFORM_ID + k as u32)
+}
+
+/// `shader_write(id, offset, bytes)`: copies into the staging copy (not marked). `used`: the
+/// call's bytes so far. 0 done, 2 refused (unknown id, out of range, over CALL_BYTES).
+pub fn write(decls: &[Decl], shared: &Shared, owner: &str, id: u32, offset: u32, bytes: &[u8], used: &mut usize) -> u32 {
+    let Some(t) = decl_of(decls, owner).and_then(|d| d.data.get(id as usize)) else { return REFUSED };
+    let (w, h) = t.dims();
+    let end = offset as u64 + bytes.len() as u64;
+    if end > (w * h * 4) as u64 || *used + bytes.len() > CALL_BYTES { return REFUSED; }
+    *used += bytes.len();
+    if let Ok(mut s) = shared.lock() {
+        if let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
+            tex.bytes[offset as usize..end as usize].copy_from_slice(bytes);
+        }
+    }
+    0
+}
+
+/// `shader_dirty(id, first, count)`: marks texels for upload (count 0: all); marks merge into one
+/// covering range until the renderer uploads.
+pub fn dirty(decls: &[Decl], shared: &Shared, owner: &str, id: u32, first: u32, count: u32) -> u32 {
+    let Some(t) = decl_of(decls, owner).and_then(|d| d.data.get(id as usize)) else { return REFUSED };
+    let (w, h) = t.dims();
+    let n = w * h;
+    let (a, b) = if count == 0 { (0, n - 1) } else { (first, first.saturating_add(count) - 1) };
+    if a >= n || b >= n { return REFUSED; }
+    if let Ok(mut s) = shared.lock() {
+        if let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
+            tex.dirty = Some(tex.dirty.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+        }
+    }
+    0
+}
+
+/// `shader_uniform(id, v)`: NaN or infinity refused.
+pub fn uniform(decls: &[Decl], shared: &Shared, owner: &str, id: u32, v: [f32; 4]) -> u32 {
+    let Some(k) = id.checked_sub(UNIFORM_ID).filter(|k| decl_of(decls, owner).is_some_and(|d| (*k as usize) < d.uniforms.len())) else { return REFUSED };
+    if v.iter().any(|x| !x.is_finite()) { return REFUSED; }
+    if let Ok(mut s) = shared.lock() {
+        if let Some(m) = s.mods.get_mut(owner) { m.uniforms[k as usize] = v; }
+    }
+    0
+}
+
+/// The fragment prelude for a mod's data textures and uniforms (spec 3.3), declared only for
+/// the mod's own names.
+fn data_prelude(data: &[DataDecl], uniforms: &[String]) -> String {
+    let mut d = String::new();
+    for (k, t) in data.iter().enumerate() {
+        let n = &t.name;
+        d.push_str(&format!("uniform sampler2D rtd6_d{k};\nuniform vec4 rtd6_dsize{k};\n"));
+        d.push_str(&format!("vec4 {n}_at(vec2 ij) {{ if (ij.x < 0.0 || ij.y < 0.0 || ij.x >= rtd6_dsize{k}.x || ij.y >= rtd6_dsize{k}.y) return vec4(0.0); return texture2D(rtd6_d{k}, (floor(ij) + 0.5) * rtd6_dsize{k}.zw); }}\n"));
+        d.push_str(&format!("vec4 {n}_slot(float i) {{ float j = floor(i / rtd6_dsize{k}.x); return {n}_at(vec2(i - j * rtd6_dsize{k}.x, j)); }}\n"));
+        d.push_str(&format!("vec4 {n}_uv(vec2 uv) {{ return texture2D(rtd6_d{k}, uv); }}\n"));
+    }
+    if !uniforms.is_empty() {
+        d.push_str(&format!("uniform vec4 rtd6_u[{MAX_UNIFORMS}];\n"));
+        for (k, u) in uniforms.iter().enumerate() { d.push_str(&format!("#define {u} rtd6_u[{k}]\n")); }
+    }
+    d
+}
+
+/// Engine uniforms and helpers in every fragment hook (spec 1.4, 3.3).
+const ENGINE_PRELUDE: &str = "uniform vec4 rtd6_clock;
+uniform float rtd6_real;
+uniform vec4 rtd6_screen;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+highp float rtd6_tick() { return rtd6_clock.y * 1800.0 + rtd6_clock.x; }
+float rtd6_phase(float period) { highp float t = mod(rtd6_clock.x, period) + mod(rtd6_clock.y * mod(1800.0, period), period); return fract((t + rtd6_clock.z) / period); }
+#else
+float rtd6_tick() { return rtd6_clock.y * 1800.0 + rtd6_clock.x; }
+float rtd6_phase(float period) { float t = mod(rtd6_clock.x, period) + mod(rtd6_clock.y * mod(1800.0, period), period); return fract((t + rtd6_clock.z) / period); }
+#endif
+float rtd6_byte(float x) { return floor(x * 255.0 + 0.5); }
+float rtd6_u16(vec2 lohi) { return rtd6_byte(lohi.x) + rtd6_byte(lohi.y) * 256.0; }
+float rtd6_unorm16(vec2 lohi) { return rtd6_u16(lohi) / 65535.0; }
+float rtd6_s8(float x) { float b = rtd6_byte(x); return b < 128.0 ? b : b - 256.0; }
+vec3 rtd6_hsv(vec3 c) { vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0); return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y); }
+";
+
+/// The material uniforms and textures every override declares (set each frame).
+fn engine_params(mut params: macroquad::material::MaterialParams, data: usize) -> macroquad::material::MaterialParams {
+    use macroquad::miniquad::{UniformDesc, UniformType};
+    params.uniforms.extend([
+        UniformDesc::new("rtd6_clock", UniformType::Float4), UniformDesc::new("rtd6_real", UniformType::Float1),
+        UniformDesc::new("rtd6_screen", UniformType::Float4), UniformDesc::new("rtd6_u", UniformType::Float4).array(MAX_UNIFORMS),
+    ]);
+    for k in 0..data {
+        params.uniforms.push(UniformDesc::new(&format!("rtd6_dsize{k}"), UniformType::Float4));
+        params.textures.push(format!("rtd6_d{k}"));
+    }
+    params
 }
 
 #[cfg(test)]
@@ -1021,7 +1180,7 @@ mod marker_tests {
         for t in TARGETS {
             for p in programs_of(t) {
                 let world = *t != "models";
-                let prog = Program { target: t, vs: &p.vs, fs: &p.fs, defines: vec![("RTD6_BLEND", 1)], world };
+                let prog = Program { target: t, vs: &p.vs, fs: &p.fs, defines: vec![("RTD6_BLEND", 1)], world, extra: String::new() };
                 let (vs, fs) = hooked(&prog, f, VERTEX_TARGETS.contains(t).then_some(v)).unwrap();
                 assert!(fs.contains("gl_FragColor = rtd6_fragment(gl_FragColor);") && fs.contains("#define RTD6_BLEND 1"), "{t}");
                 assert!(vs.contains("rtd6_uv = texcoord;"), "{t}");
@@ -1038,9 +1197,9 @@ mod marker_tests {
             }
         }
         // A target whose program lacks a marker is refused, never guessed.
-        let bare = Program { target: "map", vs: crate::render3d::sprite_vs(), fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true };
+        let bare = Program { target: "map", vs: crate::render3d::sprite_vs(), fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true, extra: String::new() };
         assert!(hooked(&bare, f, None).unwrap_err().contains("its shader has no `decl` marker"));
-        let p = Program { target: "models", vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false };
+        let p = Program { target: "models", vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false, extra: String::new() };
         assert!(hooked(&p, f, Some(v)).unwrap_err().contains("no `vertex_position` marker"));
         // Each target's names.
         assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "particles", Stage::Fragment).is_ok());
@@ -1104,8 +1263,9 @@ mod check_tests {
         refused("return stock; } uniform float k; vec4 f() { return vec4(k);", "uniform");
         refused("// @rtd6-hook decl\nreturn stock;", "markers can't appear");
         refused("vec2 rtd6_uv = vec2(0.0); return stock;", "can't declare");
-        refused("return stock * rtd6_clock.x;", "not available to sprites hooks");
-        refused("return stock * rtd6_slot;", "not available");
+        refused("return stock * rtd6_texel.x;", "not available to sprites hooks");
+        frag("return stock * rtd6_clock.x * rtd6_phase(60.0) * rtd6_slot * rtd6_kind * rtd6_byte(0.5);").unwrap();
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_slot; }", "t.glsl", "map", Stage::Fragment).unwrap_err().contains("not available to map"));
         refused("return stock * rtd6_frobnicate;", "not an engine name");
         refused("#define W while\nfloat x = 0.0; W (x < 1.0) { x += 1.0; } return stock;", "while loops are not allowed");
         refused("#define while for\nreturn stock;", "a macro can't redefine `while`");
@@ -1169,8 +1329,16 @@ mod manifest_tests {
         refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.png"}}}"#, "<folder>/<file>.glsl");
         refused(2, r#"{"targets":{"sprites":{"fragment":"../x/glow.glsl"}}}"#, "<folder>/<file>.glsl");
         refused(2, r#"{"targets":{}}"#, "no target");
-        refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl"}},"data":[{"name":"glow","size":[4,1]}]}"#, "later version");
-        refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl"}},"uniforms":["Glow"]}"#, "later version");
+        let t = r#""targets":{"sprites":{"fragment":"shaders/glow.glsl"}}"#;
+        manifest(2, &format!(r#"{{{t},"data":[{{"name":"glow","size":[1024]}},{{"name":"heat","size":[32,32],"filter":"linear"}}],"uniforms":["Glow","Haze"]}}"#)).unwrap();
+        refused(2, &format!(r#"{{{t},"data":[{{"name":"a","size":[4096,1]}}]}}"#), "each 1 to 1024");
+        refused(2, &format!(r#"{{{t},"data":[{{"name":"a","size":[64,64]}},{{"name":"b","size":[1]}}]}}"#), "4096 texels");
+        refused(2, &format!(r#"{{{t},"data":[{{"name":"A","size":[4]}}]}}"#), "a-z first");
+        refused(2, &format!(r#"{{{t},"data":[{{"name":"a","size":[4],"filter":"cubic"}}]}}"#), "nearest");
+        refused(2, &format!(r#"{{{t},"data":[{{"name":"a","size":[1]}},{{"name":"b","size":[1]}},{{"name":"c","size":[1]}},{{"name":"d","size":[1]}},{{"name":"e","size":[1]}}]}}"#), "at most 4");
+        refused(2, &format!(r#"{{{t},"uniforms":["A","B","C","D","E","F","G","H","I"]}}"#), "at most 8");
+        refused(2, &format!(r#"{{{t},"uniforms":["rtd6_x"]}}"#), "a letter first");
+        refused(2, &format!(r#"{{{t},"uniforms":["float"]}}"#), "a letter first");
         refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl","extra":1}}}"#, "unknown field");
     }
 
@@ -1233,7 +1401,7 @@ mod manifest_tests {
         assert_eq!(static_problems(folder, &s), Vec::<String>::new());
         let f = read_hook(folder, "shaders/embers.glsl", Stage::Fragment).unwrap();
         let v = read_hook(folder, "shaders/sway.glsl", Stage::Vertex).unwrap();
-        let p = Program { target: "particles", vs: crate::particles::PART_VS, fs: crate::particles::PART_FS, defines: vec![("RTD6_BLEND", 1)], world: true };
+        let p = Program { target: "particles", vs: crate::particles::PART_VS, fs: crate::particles::PART_FS, defines: vec![("RTD6_BLEND", 1)], world: true, extra: String::new() };
         let (vs, fs) = hooked(&p, &f, Some(&v)).unwrap();
         assert!(fs.contains("#define RTD6_BLEND 1") && vs.contains("vec3 rtd6_vertex(vec3 p)"));
     }

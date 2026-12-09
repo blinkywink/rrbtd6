@@ -5064,6 +5064,9 @@ pub struct Game {
     /// The enabled mods' shader hooks (`mod_shaders`): presentation only, never hashed. One Arc
     /// per loaded match, so the renderer knows when to rebuild its overrides.
     pub(crate) mod_shaders: std::sync::Arc<Vec<crate::mod_shaders::Decl>>,
+    /// Their data textures' and uniforms' staging copies, written by scripts (`shader_write`...),
+    /// uploaded by the renderer. Presentation only: never hashed or saved; zeroed on every load.
+    pub(crate) mod_shader_data: crate::mod_shaders::Shared,
     pub mod_text: HashMap<String, String>,
     pub defs: Shared<Vec<BloonDef>>,
     /// Each bloon's speed and max health before ProgressiveDifficultyManager's late-round
@@ -8846,6 +8849,7 @@ impl Game {
             mod_events: Default::default(),
             mod_statuses: std::mem::take(&mut d.mod_statuses),
             mod_icons: std::mem::take(&mut d.mod_icons),
+            mod_shader_data: crate::mod_shaders::staging(&d.mod_shaders),
             mod_shaders: std::sync::Arc::new(std::mem::take(&mut d.mod_shaders)),
             mod_text: std::mem::take(&mut d.mod_text),
             base_defs: defs.iter().map(|d| (d.speed, d.max_health)).collect(),

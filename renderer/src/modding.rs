@@ -329,7 +329,7 @@ fn load_order<'a>(root:&Path,catalog:&'a Catalog,ids:&HashSet<String>)->Vec<&'a 
 pub fn shader_decls(root:&Path)->Vec<crate::mod_shaders::Decl>{
     let ids=enabled(root);if ids.is_empty(){return Vec::new();}
     let catalog=Catalog::scan(&directory(root));
-    load_order(root,&catalog,&ids).into_iter().filter_map(|m|m.shaders.as_ref().map(|s|crate::mod_shaders::Decl{owner:m.id.clone(),name:m.name.clone(),targets:s.targets.clone()})).collect()
+    load_order(root,&catalog,&ids).into_iter().filter_map(|m|m.shaders.as_ref().map(|s|crate::mod_shaders::Decl::of(&m.id,&m.name,s))).collect()
 }
 
 pub fn custom_mode_buttons(root:&Path,node:&mut crate::uitree::Node)->Vec<String>{

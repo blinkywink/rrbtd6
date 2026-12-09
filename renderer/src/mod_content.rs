@@ -274,7 +274,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     for manifest in mods {
         let Some(sh)=&manifest.shaders else{continue};
         if game.get("mod_shaders").is_none(){game["mod_shaders"]=json!([]);}
-        let decl=crate::mod_shaders::Decl{owner:manifest.id.clone(),name:manifest.name.clone(),targets:sh.targets.clone()};
+        let decl=crate::mod_shaders::Decl::of(&manifest.id,&manifest.name,sh);
         game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
     }
     for list in ["shop","heroes"]{

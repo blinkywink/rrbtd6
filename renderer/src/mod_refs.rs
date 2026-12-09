@@ -118,10 +118,12 @@ pub struct Call {
     /// What it may spawn (None in hit hooks) and what it spawned (`mod_spawn`).
     pub spawn: Option<crate::mod_spawn::Room>,
     pub spawns: Vec<crate::mod_spawn::Spawn>,
+    /// Bytes `shader_write` copied in this call (`mod_shaders::CALL_BYTES`).
+    pub shader_bytes: usize,
 }
 impl Call {
     pub fn new(owner: Arc<str>, api: u32) -> Self {
-        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new(), spawn: None, spawns: Vec::new() }
+        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new(), spawn: None, spawns: Vec::new(), shader_bytes: 0 }
     }
     fn charge(&mut self, units: u64) {
         self.cost += units;
@@ -453,7 +455,7 @@ impl Api<'_> {
     pub fn show(&self, r: i64, spec: &Value) -> u32 {
         let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
         let Some((look, secs)) = crate::mod_visual::Look::parse(spec, &owner, &self.g.mod_icons) else { return INVALID };
-        if split(r).is_some_and(|(k, _)| k == PROJECTILE) && (look.icon.is_some() || look.bar.is_some() || look.color.is_some() || look.effect.is_some()) { return INVALID; }
+        if split(r).is_some_and(|(k, _)| k == PROJECTILE) && (look.icon.is_some() || look.bar.is_some() || look.color.is_some() || look.effect.is_some() || look.slot.is_some()) { return INVALID; }
         let until = if secs > 0.0 { self.g.sim_elapsed + crate::mod_status::steps(secs) } else { u64::MAX };
         self.visual(r, || crate::mod_visual::Op::Show(r, owner, Some((look, until))))
     }
@@ -462,6 +464,38 @@ impl Api<'_> {
         let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
         self.visual(r, || crate::mod_visual::Op::Show(r, owner, None))
     }
+    /// `shader_id(name)`: this mod's data texture (0-3) or uniform (16-23); u32::MAX if not
+    /// declared (`mod_shaders`). Presentation only, like every `shader_*` call: the result depends
+    /// only on the manifest, the arguments and this call's own byte count.
+    pub fn shader_id(&self, name: &str) -> u32 {
+        let mut call = self.call.borrow_mut();
+        call.charge(1);
+        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
+        crate::mod_shaders::id_of(&self.g.mod_shaders, &owner, name)
+    }
+    /// `shader_write(id, offset, bytes)`: one unit per 10 bytes (1 Wasm fuel a byte).
+    pub fn shader_write(&self, id: u32, offset: u32, bytes: &[u8]) -> u32 {
+        let mut call = self.call.borrow_mut();
+        call.charge(1 + bytes.len() as u64 / 10);
+        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
+        let mut used = call.shader_bytes;
+        let r = crate::mod_shaders::write(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, offset, bytes, &mut used);
+        call.shader_bytes = used;
+        r
+    }
+    pub fn shader_dirty(&self, id: u32, first: u32, count: u32) -> u32 {
+        let mut call = self.call.borrow_mut();
+        call.charge(1);
+        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
+        crate::mod_shaders::dirty(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, first, count)
+    }
+    pub fn shader_uniform(&self, id: u32, v: [f32; 4]) -> u32 {
+        let mut call = self.call.borrow_mut();
+        call.charge(1);
+        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
+        crate::mod_shaders::uniform(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, v)
+    }
+
     /// `float_text(ref, text, colour)`: rises from where the entity (a projectile too) is now.
     pub fn float_text(&self, r: i64, text: &str, color: [u8; 3]) -> u32 {
         let Some(text) = crate::mod_visual::Text::clean(text) else { return INVALID };

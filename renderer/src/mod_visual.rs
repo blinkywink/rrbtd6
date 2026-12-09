@@ -107,6 +107,9 @@ pub struct Look {
     pub color: Option<[u8; 3]>,
     /// `EFFECTS` index.
     pub effect: Option<usize>,
+    /// The entity's texel in this mod's shader data (0-4095), drawn as `rtd6_slot` by the mod's
+    /// `sprites` hook (`mod_shaders`). Presentation only.
+    pub slot: Option<u16>,
 }
 impl Look {
     /// `show`'s map and its `seconds` (0 or none: until `hide`); None if malformed. `icons` are
@@ -125,6 +128,7 @@ impl Look {
                 "bar" => look.bar = Some(v.as_f64().filter(|b| (0.0..=1.0).contains(b))? as f32),
                 "effect" => look.effect = Some(EFFECTS.iter().position(|e| Some(*e) == v.as_str())?),
                 "seconds" => secs = v.as_f64().filter(|s| (0.0..=3600.0).contains(s))?,
+                "slot" => look.slot = Some(v.as_u64().filter(|n| *n < 4096)? as u16),
                 _ => return None,
             }
         }

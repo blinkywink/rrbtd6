@@ -3863,7 +3863,8 @@ const VINE_END_FRAMES: i32 = 23;
                 // overlay draws on its own, the overlay right over it.
                 // (A mod's tint: that one draws on its own too.)
                 let mod_tint = if mod_visuals { mod_visual::tint(&game, mod_refs::BLOON, b.id, &b.mod_data) } else { None };
-                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none();
+                // (A mod's `models` override draws through its materials: CPU-posed, mod_shaders.)
+                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none() && mod_shaders::raw_generation("models").is_none();
                 if !instance {
                     if let Some(inst) = instancer.as_mut().filter(|x| x.pending()) {
                         inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);

@@ -146,6 +146,18 @@ unsafe extern "C" {
     /// Needs api_version 2. Text (at most 48 characters) rising from `r`, colour `0xrrggbb`.
     /// Returns a status.
     #[link_name = "float_text"] pub(crate) fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
+    /// Needs api_version 2. The id of a manifest `shaders.data` texture (0-3) or `shaders.uniforms`
+    /// name (16-23) of this mod; u32::MAX if not declared. Look names up once.
+    #[link_name = "shader_id"] pub(crate) fn host_shader_id(name: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Copies `len` bytes into data texture `id`'s staging copy at byte
+    /// `offset` (texel = offset / 4, row-major). Not uploaded until marked with `shader_dirty`.
+    /// 1 fuel per byte; at most 64 KiB per hook call. Returns 0 done, 2 refused. Presentation only.
+    #[link_name = "shader_write"] pub(crate) fn host_shader_write(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. Marks `count` texels from `first` (count 0: all) of texture `id` for
+    /// upload on the next rendered frame. Returns 0 done, 2 refused.
+    #[link_name = "shader_dirty"] pub(crate) fn host_shader_dirty(id: u32, first: u32, count: u32) -> u32;
+    /// Needs api_version 2. Sets uniform `id` to (x, y, z, w); NaN or infinity refused. Returns 0 / 2.
+    #[link_name = "shader_uniform"] pub(crate) fn host_shader_uniform(id: u32, x: f64, y: f64, z: f64, w: f64) -> u32;
     /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
     /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
     #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;

@@ -354,6 +354,9 @@ pub mod visual {
         pub fn effect(self, name: &str) -> Self { self.text_key("effect", name) }
         /// How long (0: until `hide`).
         pub fn seconds(self, secs: f64) -> Self { self.number("seconds", secs) }
+        /// The entity's texel in this mod's shader data (0-4095): the `sprites` hook reads it as
+        /// `rtd6_slot` (e.g. `glow_slot(rtd6_slot)`). Presentation only.
+        pub fn slot(mut self, n: u16) -> Self { self.key("slot"); self.put(&[3]); self.put(&(n as i64).to_le_bytes()); self }
         /// Replaces this mod's look on `r`: 0 done, 1 gone, 2 refused.
         pub fn show(mut self, r: Ref) -> u32 {
             if self.bad { return 2; }
@@ -365,6 +368,47 @@ pub mod visual {
     pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }
     /// Text rising from `r` (at most 48 characters).
     pub fn float_text(r: Ref, text: &str, rgb: u32) -> u32 { unsafe { host_float_text(r, text.as_ptr(), text.len(), rgb) } }
+}
+
+/// Shader data (api_version 2): the manifest's `shaders.data` textures and `shaders.uniforms`,
+/// read by the mod's GLSL hooks. Presentation only: nothing here changes the game.
+pub mod shader {
+    use super::abi::*;
+    /// A data texture mirrored in a buffer of N bytes (4 per texel, row-major), with its own dirty
+    /// range: write texels, then `flush` copies the changed bytes and marks them for upload.
+    pub struct Data<const N: usize> { bytes: [u8; N], lo: usize, hi: usize }
+    impl<const N: usize> Data<N> {
+        pub const fn new() -> Self { Data { bytes: [0; N], lo: usize::MAX, hi: 0 } }
+        /// Texel `i`'s RGBA; widens the dirty range.
+        pub fn texel(&mut self, i: usize, rgba: [u8; 4]) {
+            let Some(t) = self.bytes.get_mut(i * 4..i * 4 + 4) else { return };
+            t.copy_from_slice(&rgba);
+            self.lo = self.lo.min(i * 4);
+            self.hi = self.hi.max(i * 4 + 4);
+        }
+        /// The whole buffer, all of it marked dirty.
+        pub fn bytes_mut(&mut self) -> &mut [u8; N] { self.lo = 0; self.hi = N; &mut self.bytes }
+        /// `shader_write` of the dirty bytes, then `shader_dirty` of the same texels; clears the
+        /// range. 0 done (or nothing to do), 2 refused.
+        pub fn flush(&mut self, name: &str) -> u32 {
+            if self.lo >= self.hi { return 0; }
+            let id = unsafe { host_shader_id(name.as_ptr(), name.len()) };
+            let (lo, hi) = (self.lo, self.hi);
+            self.lo = usize::MAX;
+            self.hi = 0;
+            let w = unsafe { host_shader_write(id, lo as u32, self.bytes[lo..hi].as_ptr(), hi - lo) };
+            if w != 0 { return w; }
+            unsafe { host_shader_dirty(id, (lo / 4) as u32, ((hi - lo + 3) / 4) as u32) }
+        }
+    }
+    /// Sets uniform `name` (a `#define` in the hooks). 0 done, 2 refused.
+    pub fn uniform(name: &str, v: [f32; 4]) -> u32 {
+        let id = unsafe { host_shader_id(name.as_ptr(), name.len()) };
+        unsafe { host_shader_uniform(id, v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64) }
+    }
+    /// Little-endian bytes for `rtd6_u16` / `rtd6_unorm16` in the hook.
+    pub fn pack_u16(v: u16) -> [u8; 2] { v.to_le_bytes() }
+    pub fn pack_unorm16(v: f32) -> [u8; 2] { ((v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16).to_le_bytes() }
 }
 
 /// Engine-tracked statuses (api_version 2), declared in the manifest (`Mod.status` in

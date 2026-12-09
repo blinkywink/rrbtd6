@@ -379,6 +379,29 @@ fn entity_functions(e:&mut Engine){
     e.register_fn("float_text",|x:i64,text:&str,color:&str|->RhaiResult<i64>{
         with_api(|a|crate::mod_visual::color(color).map_or(r::INVALID,|c|a.float_text(x,text,c)) as i64)
     });
+    // Shader data (`mod_shaders`, presentation only): names are the manifest's; statuses 0 / 2.
+    e.register_fn("shader_write",|name:&str,offset:i64,blob:rhai::Blob|->RhaiResult<i64>{
+        with_api(|a|{let id=a.shader_id(name);if offset<0||offset>u32::MAX as i64{return crate::mod_shaders::REFUSED as i64;}a.shader_write(id,offset as u32,&blob) as i64})
+    });
+    e.register_fn("shader_texel",|name:&str,i:i64,r:i64,g:i64,b:i64,al:i64|->RhaiResult<i64>{
+        with_api(|a|{
+            let id=a.shader_id(name);
+            if !(0..4096).contains(&i)||[r,g,b,al].iter().any(|c|!(0..=255).contains(c)){return crate::mod_shaders::REFUSED as i64;}
+            a.shader_write(id,(i*4) as u32,&[r as u8,g as u8,b as u8,al as u8]) as i64
+        })
+    });
+    e.register_fn("shader_dirty",|name:&str,first:i64,count:i64|->RhaiResult<i64>{
+        with_api(|a|{let id=a.shader_id(name);if first<0||count<0||first>u32::MAX as i64||count>u32::MAX as i64{return crate::mod_shaders::REFUSED as i64;}a.shader_dirty(id,first as u32,count as u32) as i64})
+    });
+    e.register_fn("shader_dirty",|name:&str|->RhaiResult<i64>{with_api(|a|{let id=a.shader_id(name);a.shader_dirty(id,0,0) as i64})});
+    e.register_fn("shader_uniform",|name:&str,v:rhai::Array|->RhaiResult<i64>{
+        with_api(|a|{
+            let id=a.shader_id(name);
+            let f:Vec<f32>=v.iter().filter_map(|x|x.as_float().ok().map(|f|f as f32).or_else(||x.as_int().ok().map(|i|i as f32))).collect();
+            if f.len()!=4||v.len()!=4{return crate::mod_shaders::REFUSED as i64;}
+            a.shader_uniform(id,[f[0],f[1],f[2],f[3]]) as i64
+        })
+    });
     e.register_fn("query",|spec:rhai::Map|->RhaiResult<Dynamic>{
         let spec:Value=rhai::serde::from_dynamic(&spec.into()).unwrap_or(Value::Null);
         with_api(|a|a.query(&spec).map_or(Dynamic::UNIT,|refs|refs.into_iter().map(Dynamic::from_int).collect::<Array>().into()))
@@ -631,6 +654,10 @@ impl Clone for Runtime {
     fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),props:self.props.clone(),pick_request:self.pick_request.clone(),last_towers:self.last_towers,..Self::default()}}
 }
 impl Runtime {
+    /// Tests: a Rhai script's `this`, as text.
+    #[cfg(test)] pub fn debug_state(&self,id:&str)->String{
+        self.scripts.iter().find(|s|s.id==id).map(|s|match &s.body{Body::Rhai{state,..}=>state.to_string(),_=>String::new()}).unwrap_or_default()
+    }
     pub fn new(defs:Vec<Definition>)->Self{
         if defs.is_empty(){return Self::default();}
         let mut e=engine();let mut scripts=Vec::new();

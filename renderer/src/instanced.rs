@@ -47,10 +47,6 @@ void main() {
 }"#;
 /// The whole marked body vertex program (as `Program::new` compiles it).
 pub(crate) fn body_vs() -> String { format!("#version 100\n{PLACE}{BODY_VS}") }
-/// The body program's shader layout.
-pub(crate) fn meta() -> mq::ShaderMeta {
-    mq::ShaderMeta { images: vec!["Texture".into()], uniforms: mq::UniformBlockLayout { uniforms: vec![mq::UniformDesc::new("Model", mq::UniformType::Mat4), mq::UniformDesc::new("Projection", mq::UniformType::Mat4)] } }
-}
 
 const OUTLINE_VS: &str = r#"
 attribute vec3 position;
@@ -159,9 +155,6 @@ pub struct Instancer {
     /// flushes many runs (regular bloons between MOABs end them); each model is posed and uploaded
     /// once for that time instead of once per run.
     posed: HashMap<String, Posed>,
-    /// A mod's `models` override of the body programs per cull (`mod_shaders`), for the registry
-    /// generation it was built for (None inside: it failed to build; stock draws).
-    mod_body: Option<(u64, Option<Vec<Program>>)>,
 }
 
 struct Posed {
@@ -185,7 +178,7 @@ impl Instancer {
             let body = crate::mod_shaders::stock(&body_vs(), crate::mod_shaders::Stage::Vertex);
             programs.push((Program::new(&body, crate::anim::toon_fs(), false, cull)?, Program::new(&format!("#version 100\n{PLACE}{OUTLINE_VS}"), crate::anim::OUTLINE_FS, true, cull)?));
         }
-        Some(Self { programs, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new(), mod_body: None })
+        Some(Self { programs, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new() })
     }
 
     /// Queues a bloon drawn with `model` at `pos` (Unity world) turned by `yaw`.
@@ -251,18 +244,9 @@ impl Instancer {
         let empty = Texture2D::empty();
         let model = Mat4::IDENTITY.to_cols_array();
         let inst_ids: Vec<mq::BufferId> = run.iter().enumerate().map(|(i, (_, inst))| stream(&mut self.instances, i, mq::BufferType::VertexBuffer, inst)).collect();
-        // (A mod's `models` hook while on: the body programs rebuilt with it once per match.)
-        let generation = crate::mod_shaders::raw_generation("models");
-        if let Some(g) = generation.filter(|g| self.mod_body.as_ref().is_none_or(|(b, _)| b != g)) {
-            let built = crate::mod_shaders::raw_override("models", &body_vs(), crate::anim::TOON_FS).and_then(|(_, r)| r.ok())
-                .and_then(|(vs, fs)| CULLS.into_iter().map(|c| Program::new(&vs, &fs, false, c)).collect::<Option<Vec<_>>>());
-            self.mod_body = Some((g, built));
-        }
-        let modded = generation.and_then(|_| self.mod_body.as_ref().and_then(|(_, p)| p.as_ref()));
-        if modded.is_some() { crate::mod_shaders::mark_drew("models"); }
         for outline in [true, false] {
             for (ci, cull) in CULLS.into_iter().enumerate() {
-                let program = if outline { &self.programs[ci].1 } else { modded.map_or(&self.programs[ci].0, |m| &m[ci]) };
+                let program = if outline { &self.programs[ci].1 } else { &self.programs[ci].0 };
                 let mut applied = false;
                 for (k, name) in &order {
                     let (k, count) = (*k, run[*k].1.len());

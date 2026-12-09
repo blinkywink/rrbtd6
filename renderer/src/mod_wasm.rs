@@ -334,6 +334,21 @@ impl Script {
                 let Some(s) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
                 entity(&mut c, crate::mod_refs::GONE, |a| a.float_text(r, &s, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
             }).map_err(e)?;
+            // Shader data (`mod_shaders`, presentation only): ids, staged writes, dirty marks, uniforms.
+            linker.func_wrap("rtd6", "shader_id", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                let Some(name) = text(&c, p, n) else { return Ok(u32::MAX) };
+                entity(&mut c, u32::MAX, |a| a.shader_id(&name))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "shader_write", |mut c: Caller<'_, Host>, id: u32, offset: u32, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                let Some(b) = bytes(&c, p, n) else { return Ok(crate::mod_shaders::REFUSED) };
+                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_write(id, offset, &b))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "shader_dirty", |mut c: Caller<'_, Host>, id: u32, first: u32, count: u32| -> Result<u32, wasmi::Error> {
+                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_dirty(id, first, count))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "shader_uniform", |mut c: Caller<'_, Host>, id: u32, x: f64, y: f64, z: f64, w: f64| -> Result<u32, wasmi::Error> {
+                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_uniform(id, [x as f32, y as f32, z as f32, w as f32]))
+            }).map_err(e)?;
             // Projectiles (`mod_spawn`): template `name` at (x, y), facing `dir` radians, credited
             // to a tower reference or 0; the projectile's reference, 0 if refused.
             linker.func_wrap("rtd6", "spawn_projectile", |mut c: Caller<'_, Host>, p: u32, n: u32, x: f64, y: f64, dir: f64, owner: i64| -> Result<i64, wasmi::Error> {
