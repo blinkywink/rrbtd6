@@ -20,22 +20,51 @@
 
   function sync(announce) {
     selects.forEach(function (s) { s.value = get(s.dataset.opt); });
-    // Version card and language notice react to the choice.
-    [].forEach.call(document.querySelectorAll(".version-card[data-needs]"), function (c) {
-      var bad = c.dataset.needs === "2" && get("api") === "1";
-      c.classList.toggle("bad", bad);
-      var ok = c.querySelector(".version-ok"), warn = c.querySelector(".version-warn");
-      if (ok) ok.hidden = bad;
-      if (warn) warn.hidden = !bad;
-    });
-    var note = document.querySelector(".lang-note");
-    if (note) note.hidden = get("lang") === note.querySelector("button").dataset.setLang;
     // The page's own "on this page" list drops sections the choice hides.
     [].forEach.call(document.querySelectorAll(".toc li"), function (li) {
       var a = li.querySelector("a"), t = a && document.getElementById(a.hash.slice(1));
       li.hidden = !!(t && hidden(t));
     });
+    pager();
+    links();
     if (announce) history.replaceState(null, "", url());
+  }
+
+  // Which pages are in the chosen variant: the sidebar list carries each page's tags.
+  function inVariant(el) {
+    return (!el.dataset.docLang || el.dataset.docLang === get("lang")) && (!el.dataset.docApi || el.dataset.docApi <= get("api"));
+  }
+  function pageIn(href) {
+    var a = document.querySelector('.side a[href="' + href + '"]');
+    return !a || inVariant(a.parentElement);
+  }
+  // Previous / next skip pages that are not in the variant.
+  function pager() {
+    var nav = document.querySelector(".pager");
+    if (!nav) return;
+    var list = [].filter.call(document.querySelectorAll(".side li"), inVariant).map(function (li) { return li.firstChild; });
+    var i = list.findIndex(function (a) { return a.getAttribute("aria-current") === "page"; });
+    if (i < 0) return;
+    function link(a, cls, label) {
+      return a ? '<a class="' + cls + '" href="' + a.getAttribute("href") + '"><span>' + label + "</span>" + a.innerHTML + "</a>" : "<span></span>";
+    }
+    nav.innerHTML = link(list[i - 1], "prev", "Previous") + link(list[i + 1], "next", "Next");
+  }
+  // A link in the text to a page outside the variant goes (an item or card) or becomes plain text.
+  var linkPlan;
+  function links() {
+    var main = document.querySelector("main");
+    if (!main) return;
+    if (!linkPlan) {
+      linkPlan = [].map.call(main.querySelectorAll('a[href^="/docs/"]'), function (a) {
+        return { a: a, href: a.getAttribute("href"), page: a.getAttribute("href").split("#")[0].split("?")[0] };
+      }).filter(function (l) { return !l.a.closest(".pager") && document.querySelector('.side a[href="' + l.page + '"]'); });
+    }
+    linkPlan.forEach(function (l) {
+      var off = !pageIn(l.page), item = l.a.classList.contains("card") ? l.a : l.a.closest("li");
+      if (item && (item === l.a || item.textContent.trim() === l.a.textContent.trim())) { item.hidden = off; return; }
+      if (off) l.a.removeAttribute("href"); else l.a.setAttribute("href", l.href);
+    });
   }
 
   function set(k, v, announce) {
@@ -44,11 +73,17 @@
     sync(announce !== false);
   }
 
+  var main = document.querySelector("main");
+  function pageOk() {
+    return !main || ((!main.dataset.pageLang || main.dataset.pageLang === get("lang")) && (!main.dataset.pageApi || main.dataset.pageApi <= get("api")));
+  }
   selects.forEach(function (s) {
-    s.addEventListener("change", function () { set(s.dataset.opt, s.value); });
-  });
-  [].forEach.call(document.querySelectorAll("[data-set-lang]"), function (b) {
-    b.addEventListener("click", function () { set("lang", b.dataset.setLang); });
+    s.addEventListener("change", function () {
+      var k = s.dataset.opt;
+      set(k, s.value);
+      // This page is not in the new variant: go to its counterpart, or the start page.
+      if (!pageOk()) location.href = ((k === "lang" && main.dataset.alt) || "/docs/") + "?lang=" + get("lang") + "&api=" + get("api");
+    });
   });
 
   // A link (or the address) that points at hidden content switches the choice so the target shows.
@@ -81,6 +116,14 @@
   }
   addEventListener("hashchange", reveal);
 
+  // Arriving (link, bookmark) at a page outside the choice: switch to a choice that includes it.
+  if (!pageOk()) {
+    var said = [];
+    if (main.dataset.pageLang && main.dataset.pageLang !== get("lang")) { set("lang", main.dataset.pageLang, false); said.push(main.dataset.pageLang === "wasm" ? "Rust + Wasm" : "Rhai"); }
+    if (main.dataset.pageApi && main.dataset.pageApi > get("api")) { set("api", main.dataset.pageApi, false); said.push("API " + main.dataset.pageApi); }
+    sync(true);
+    toast("Switched to " + said.join(" and ") + ", where that page is.");
+  }
   sync(false);
   reveal();
   // Keep the choice in the address, so a copied link opens the same view.

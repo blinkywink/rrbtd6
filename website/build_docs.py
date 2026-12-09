@@ -1691,7 +1691,7 @@ def sidebar(cur):
         for p in PAGES:
             if p["group"] == g:
                 active = ' aria-current="page"' if p is cur else ""
-                out.append(f'<li><a href="{href(p)}"{active}>{p["title"]}</a></li>')
+                out.append(f'<li{variant(p["slug"])}><a href="{href(p)}"{active}>{p["title"]}</a></li>')
         out.append("</ul>")
     return "".join(out)
 
@@ -1704,16 +1704,12 @@ def toc(body):
     return f'<aside class="toc"><p>On this page</p><ul>{items}</ul></aside>'
 
 
-# The reference pages' API version: "1", "2", or "mixed" (marked inside the page).
-NEEDS = {**dict.fromkeys(("content", "upgrades", "bloons-rounds-modes", "shop", "menus", "models", "recipes",
-                          "first-script", "quick-start", "ui", "entities", "wasm"), "1"),
-         **dict.fromkeys(("entity-api", "events", "statuses", "visuals", "projectiles"), "2"),
-         **dict.fromkeys(("manifest", "python-sdk", "scripts", "cheat-sheet", "limits"), "mixed")}
-
-
-# Pages written for one language: with the other selected, a notice offers the switch (the page stays readable).
+# Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
+# and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"first-script": "rhai", "entities": "rhai", "wasm": "wasm"}
-LANG_NAME = {"rhai": "Rhai", "wasm": "Rust + Wasm"}
+PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2"}
+# Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
+ALT_LANG = {"wasm": "/docs/scripts/", "first-script": "/docs/wasm/", "entities": "/docs/scripts/"}
 
 OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
@@ -1721,26 +1717,26 @@ OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return
 </form>"""
 
 
-def needs(slug):
-    text = {"1": ("API 1", "Works with <code>api_version</code> 1 and 2."),
-            "2": ("API 2", "Needs <code>api_version</code> 2."),
-            "mixed": ("API 1 + 2", "The <strong>API</strong> column shows the <code>api_version</code> each feature needs; 2 includes everything in 1.")}
-    if slug not in NEEDS:
-        return ""
-    badge, body = text[NEEDS[slug]]
-    warn = ""
-    if NEEDS[slug] == "2":
-        warn = '<p class="version-warn" role="status" hidden><strong>Needs <code>api_version</code> 2.</strong> You chose API 1, which lacks this.</p>'
-    return (f'<aside class="version-card" data-needs="{NEEDS[slug]}" aria-label="API version"><span class="version-badge">{badge}</span>'
-            f'<p class="version-ok">{body}</p>{warn}<a href="/docs/api2/#versions">About Mod API versions</a></aside>')
+def variant(slug):
+    """The attributes that make a docs page, or its link, part of one variant only."""
+    a = ""
+    if slug in PAGE_LANG:
+        a += f' data-doc-lang="{PAGE_LANG[slug]}"'
+    if slug in PAGE_API:
+        a += f' data-doc-api="{PAGE_API[slug]}"'
+    return a
 
 
-def lang_notice(slug):
-    lang = PAGE_LANG.get(slug)
-    if not lang:
-        return ""
-    return (f'<p class="lang-note" role="status" hidden>This page is written for <strong>{LANG_NAME[lang]}</strong>. '
-            f'<button type="button" data-set-lang="{lang}">Show {LANG_NAME[lang]}</button></p>')
+def page_attrs(slug):
+    a = variant(slug).replace("data-doc-", "data-page-")
+    if slug in ALT_LANG:
+        a += f' data-alt="{ALT_LANG[slug]}"'
+    return a
+
+
+def cards(body):
+    """Cards and links on the start page follow the page they point to."""
+    return re.sub(r'(<a class="card")( href="/docs/([a-z0-9-]*/?)")', lambda m: m.group(1) + variant(m.group(3).strip("/")) + m.group(2), body)
 
 
 INIT_JS = '''<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
@@ -1801,14 +1797,12 @@ def render(i, p):
 </div></header>
 <div class="layout">
   <nav class="side" aria-label="Documentation">{OPTS}{nav}</nav>
-  <main class="content">
+  <main class="content"{page_attrs(p["slug"])}>
     {OPTS.replace('class="doc-opts"', 'class="doc-opts doc-opts-top"')}
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
     <p class="summary">{p["summary"]}</p>
-    {needs(p["slug"])}
-    {lang_notice(p["slug"])}
-    {p["body"]}
+    {cards(p["body"])}
     {pager}
   </main>
   {toc(p["body"])}
