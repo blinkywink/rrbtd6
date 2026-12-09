@@ -1447,7 +1447,8 @@ page("coop", "Playing", "Co-op",
 {table(["Limit", "Value"], [
     ["Mods per room", "16"],
     ["Manifest text, all mods together (Rhai source included)", "24 KiB (40 KiB encoded)"],
-    ["Files in <code>assets/</code> (art, icons, Wasm modules) and pictures", "128 files, 32 MiB"],
+    ["Files in <code>assets/</code> (art, icons, Wasm modules) and pictures, all mods together", "128 files, 32 MiB"],
+    ["One mod, manifest plus all its files", "under 10 MiB"],
 ])}
 <p>Official-server interoperability isn't implemented. Use a private RustTD6 room.</p>
 """)
@@ -1456,7 +1457,7 @@ page("sharing", "Playing", "Sharing a mod",
      "Pack a mod so someone else can install it, and what never to include.",
      f"""
 <h2 id="send">What to send</h2>
-<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>.</p>
+<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, sounds, Wasm modules, icon and gallery). The online catalogue, the Mods menu and co-op rooms all refuse a mod of 10 MiB or more.</p>
 {table(["File", "Needed?"], [
     ["<code>mod.json</code>", "Yes. The built manifest is the mod; Rhai scripts are embedded in it."],
     ["<code>icon.png</code>", "Optional artwork for the Mods menu"],
@@ -1608,7 +1609,8 @@ page("limits", "Reference", "Limits & roadmap",
      f"""
 <h2 id="limits">Limits</h2>
 {versioned(["What", "Limit"], [
-    ["Manifest size", "4 MiB"],
+    ["A mod in all: manifest plus resources (art, models, sounds, Wasm modules, icon, gallery)", "under 10 MiB (10,485,760 bytes)"],
+    ["Manifest size (inside that)", "4 MiB"],
     ["Content edits per mod", "100,000"],
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
@@ -1626,7 +1628,7 @@ page("limits", "Reference", "Limits & roadmap",
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
-    ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB"],
+    ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB of art across all its mods, each mod still under 10 MiB in all"],
 ], ('API 2', 'Statuses per', 'Status icons'))}
 
 <h2 id="not-yet">Not implemented yet</h2>
@@ -1720,10 +1722,11 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
   <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
   <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
+  <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
 </ul>
 
 <h2 id="coop">A co-op room rejects my mod</h2>
-<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB. A mod with custom
+<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
 <code>assets/</code>.</p>
 

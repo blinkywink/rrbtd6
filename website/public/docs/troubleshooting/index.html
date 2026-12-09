@@ -94,10 +94,11 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
   <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
   <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
+  <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
 </ul>
 
 <h2 id="coop">A co-op room rejects my mod</h2>
-<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB. A mod with custom
+<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
 <code>assets/</code>.</p>
 

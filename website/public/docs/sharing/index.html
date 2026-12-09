@@ -57,7 +57,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
     <p class="summary">Pack a mod so someone else can install it, and what never to include.</p>
     
 <h2 id="send">What to send</h2>
-<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>.</p>
+<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, sounds, Wasm modules, icon and gallery). The online catalogue, the Mods menu and co-op rooms all refuse a mod of 10 MiB or more.</p>
 <div class="table"><table><thead><tr><th>File</th><th>Needed?</th></tr></thead><tbody><tr><td><code>mod.json</code></td><td>Yes. The built manifest is the mod; Rhai scripts are embedded in it.</td></tr><tr><td><code>icon.png</code></td><td>Optional artwork for the Mods menu</td></tr><tr><td><code>assets/</code></td><td>If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/wasm/'>Wasm scripts</a> or <a href='/docs/visuals/#icons'>icons</a></td></tr><tr><td><code>mod.py</code>, <code>.rhai</code> files, Rust source</td><td>Optional. Include them if you want others to edit and rebuild it.</td></tr></tbody></table></div>
 
 <h2 id="install">Installing someone else's mod</h2>

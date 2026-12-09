@@ -29,7 +29,11 @@ not individual local enabled lists.
 letters/digits/._-, starting alphanumeric), nonempty `name` (80 UTF-8 bytes), `version` (32
 bytes), optional `description` (1024 bytes), `author` (64 bytes), `icon`, `gallery`, `accent`
 (see Mod menu artwork), optional `content`, `on_new_sandbox`, `settings`.
-Text metadata has no control characters. Limit: 4 MiB per file, 100,000 content edits per mod,
+Text metadata has no control characters. Limit: 4 MiB per `mod.json`, 100,000 content edits per mod, and under 10 MiB (10,485,760
+bytes) for a mod in all: the manifest plus its `assets/` files (models, sounds, Wasm modules, status
+icons) and the icon and gallery pictures it names (sources and build output aren't counted). The
+game, `modsdk.py`, the online catalogue and co-op rooms all refuse a mod at or over that:
+"A mod is at most 10 MiB in all: manifest plus resources".
 256 installed mod folders. Duplicate IDs are invalid. Enabled IDs live in local settings
 under `mods`; missing/invalid enabled IDs are reported rather than silently removed.
 
@@ -136,7 +140,8 @@ clients without those mods installed. Room data is held in the room snapshot, is
 local installed mods. Event scripts are sent and run on every player: Rhai source inside the
 manifest, a Wasm module as a hash-checked file under the mod's `assets/scripts/`. Art is sent
 too: the mod's `assets/` files (models, status icons) and its icon and gallery pictures are
-listed by hash and fetched from the host in chunks (up to 128 files / 32 MiB per room). Python
+listed by hash and fetched from the host in chunks (up to 128 files / 32 MiB of art per room,
+across all its mods; each mod is under 10 MiB in all). Python
 build scripts and native code are never sent or run. Initial compiled state is checked by the
 normal load barrier. Changes clear readiness; match start locks mods. Limits: 16 data mods /
 24 KiB of source manifest text (40 KiB encoded). Identical base client/build/data are required.
@@ -876,7 +881,7 @@ The Mods screen's Online tab lists the mods in the RustTD6 catalogue
 version and whether it's installed, out of date or not installed, with its gallery and
 description on its page. Install / Update downloads the mod's zip, refuses it unless its
 size and SHA-256 match the catalogue, unpacks only files under the mod's folder (no `..`,
-no absolute paths, size-capped), checks its `mod.json` is the listed id and version and
+no absolute paths, under 10 MiB unpacked in all, `mod.json` included), checks its `mod.json` is the listed id and version and
 valid, then swaps it in for the installed copy in one step; your settings for it are
 kept. Installed mods start disabled until you turn them on. Catalogue images are checked
 the same way and cached. If the catalogue can't be reached, the installed mods work as
