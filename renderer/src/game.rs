@@ -146,10 +146,14 @@ use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
 mod mod_event_api;
+mod mod_status_api;
+use crate::mod_status::SpeedMult as _;
 #[cfg(test)]
 mod mod_entity_tests;
 #[cfg(test)]
 mod mod_event_tests;
+#[cfg(test)]
+mod mod_status_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -1550,7 +1554,8 @@ impl Bloon {
             .enumerate()
             .filter(|(k, e)| !self.effects[..*k].iter().any(|x| x.id == e.id))
             .map(|(_, e)| if let EffectKind::Slow { mult, .. } = e.kind { mult } else { 1.0 })
-            .product()
+            .product::<f32>()
+            .dmul_status(&self.mod_data)
     }
 
     /// FreezeModel.Mutator.Mutate (VERIFIED-DISASM @0x1208f10) on a MOAB-class bloon:
@@ -3470,6 +3475,8 @@ pub struct GameGrid {
     /// Bucket.largestCellSpan of each cell: (int)(largest radius / 10 + 0.5) of what it was
     /// filled with (Bucket.Add, VERIFIED-DISASM @0x25a6f20).
     span: Vec<i32>,
+    /// A write found the grid out of step with the bloon list: no more upkeep until `build`.
+    stale: bool,
 }
 
 const EMPTY: u32 = u32::MAX;
@@ -3494,6 +3501,7 @@ impl GameGrid {
         for c in &mut self.cells {
             c.clear();
         }
+        self.stale = false;
         self.of.clear();
         self.slot.clear();
         self.of.resize(bloons.len(), EMPTY);
@@ -3568,16 +3576,28 @@ impl GameGrid {
         }
     }
 
+    // The grid is upkept only while it still matches the bloon list: bloons made or removed
+    // with `grid_on` off leave it out of step until the next Fill, and the lightning phase
+    // rebuilds only the broad-phase grid before an `instant_pass`, which turns upkeep back on.
+    // So each write below first checks the length (`in_step`). (A removal and an addition
+    // with the grid off leave the length equal, which this can't see.)
+    fn in_step(&mut self, len: usize) -> bool {
+        self.stale |= self.of.len() != len;
+        !self.stale
+    }
+
     /// A bloon appended at storage index `i`: not in any cell until the grid is filled again.
     fn push(&mut self, i: usize) {
-        debug_assert_eq!(self.of.len(), i);
+        if !self.in_step(i) {
+            return;
+        }
         self.of.push(EMPTY);
         self.slot.push(EMPTY);
     }
 
     /// Bloon `i` takes over the (emptied) place `at` of the bloon it degraded from.
     fn take_place(&mut self, i: usize, at: (u32, u32)) {
-        if at.0 == EMPTY {
+        if at.0 == EMPTY || !self.in_step(i + 1) {
             return;
         }
         self.vacate(i);
@@ -3586,8 +3606,11 @@ impl GameGrid {
         self.slot[i] = at.1;
     }
 
-    /// Mirrors `bloons.swap(i, j)`.
-    fn swap(&mut self, i: usize, j: usize) {
+    /// Mirrors `bloons.swap(i, j)` on storage of length `len`.
+    fn swap(&mut self, i: usize, j: usize, len: usize) {
+        if !self.in_step(len) {
+            return;
+        }
         let (ci, ki, cj, kj) = (self.of[i], self.slot[i], self.of[j], self.slot[j]);
         if ci != EMPTY {
             self.cells[ci as usize][ki as usize] = j as u32;
@@ -3601,6 +3624,9 @@ impl GameGrid {
 
     /// Mirrors `bloons.swap_remove(i)` on storage of length `len`.
     fn swap_remove(&mut self, i: usize, len: usize) {
+        if !self.in_step(len) {
+            return;
+        }
         self.vacate(i);
         let last = len - 1;
         if i != last {
@@ -4313,6 +4339,9 @@ pub struct Buff {
     pub te_cash: f32,
     /// Its TradeEmpireBuffMutators' indicators: (icon, buff name, maxStackSize, stacks).
     pub te_icons: Vec<(String, String, i32, u32)>,
+    /// Mod API 2: the tower's statuses' multipliers (range, rate, damage, pierce), applied after
+    /// the native buffs (`range_with`, `status_rate`, `projectile`); None without one.
+    pub mod_status: Option<[f32; 4]>,
 }
 
 impl Buff {
@@ -4374,6 +4403,7 @@ impl Default for Buff {
             fan: None,
             te_cash: 0.0,
             te_icons: Vec::new(),
+            mod_status: None,
         }
     }
 }
@@ -4500,8 +4530,21 @@ impl Buff {
             return r;
         }
         let r = r * self.range_x * self.range_m * (1.0 + self.range_mult) + self.range_add + vig;
-        match &self.fan {
+        let r = match &self.fan {
             Some(fc) => r.dmax(fc.range),
+            None => r,
+        };
+        // (Mod API 2: a tower status's range, after the native buffs.)
+        match self.mod_status {
+            Some(m) => r * m[0],
+            None => r,
+        }
+    }
+
+    /// A weapon's buffed rate multiplier with a tower status's (Mod API 2), after the native ones.
+    fn status_rate(&self, r: f32) -> f32 {
+        match self.mod_status {
+            Some(m) => r * m[1],
             None => r,
         }
     }
@@ -4509,7 +4552,7 @@ impl Buff {
     /// The projectile as fired under these buffs (None if unchanged). Damage-type support reaches
     /// sub-projectiles too (explosions); pierce and speed only the shot itself.
     fn projectile(&self, p: &Proj) -> Option<Proj> {
-        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() && self.cpoep.is_empty() {
+        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() && self.cpoep.is_empty() && self.mod_status.is_none_or(|m| m[2] == 1.0 && m[3] == 1.0) {
             return None;
         }
         let mut q = p.clone();
@@ -4757,6 +4800,36 @@ impl Buff {
             }
             strip(&mut q, im);
         }
+        // (Mod API 2: a tower status's damage and pierce, after the native buffs: every damaging
+        // projectile and sub-projectile, as Sub Commander's damage reaches them, and every pierce,
+        // as CallToArms'. A bloon effect's damage over time isn't a projectile and is unchanged.)
+        if let Some([_, _, dm, pm]) = self.mod_status {
+            fn status(p: &mut Proj, dm: f32, pm: f32) {
+                if p.damage > 0.0 && dm != 1.0 {
+                    p.damage *= dm;
+                    for m in &mut p.tag_mods {
+                        m.add *= dm;
+                    }
+                    for m in &mut p.type_mods {
+                        m.add *= dm;
+                    }
+                }
+                p.pierce *= pm;
+                for c in &mut p.on_contact {
+                    status(&mut c.projectile, dm, pm);
+                }
+                for e in &mut p.on_exhaust {
+                    status(&mut e.projectile, dm, pm);
+                }
+                if let Some(cs) = p.chill_shrapnel.as_mut() {
+                    status(&mut std::sync::Arc::make_mut(cs).projectile, dm, pm);
+                }
+                for se in &mut p.state_emits {
+                    status(&mut se.projectile, dm, pm);
+                }
+            }
+            status(&mut q, dm, pm);
+        }
         Some(q)
     }
 }
@@ -4974,6 +5047,9 @@ pub struct Game {
     pub(crate) mod_hit: crate::mod_events::Hit,
     pub(crate) mod_cause: u8,
     pub(crate) mod_events: crate::mod_events::Events,
+    /// Mod API 2 stage D: the statuses the mods declare (`mod_status`; a status's key is its index).
+    pub(crate) mod_statuses: Vec<crate::mod_status::Decl>,
+    pub(crate) mod_icons: Vec<String>,
     pub mod_text: HashMap<String, String>,
     pub defs: Shared<Vec<BloonDef>>,
     /// Each bloon's speed and max health before ProgressiveDifficultyManager's late-round
@@ -8752,6 +8828,8 @@ impl Game {
             mod_hit: Default::default(),
             mod_cause: 0,
             mod_events: Default::default(),
+            mod_statuses: std::mem::take(&mut d.mod_statuses),
+            mod_icons: std::mem::take(&mut d.mod_icons),
             mod_text: std::mem::take(&mut d.mod_text),
             base_defs: defs.iter().map(|d| (d.speed, d.max_health)).collect(),
             defs: defs.into(),
@@ -22221,7 +22299,18 @@ impl Game {
         out
     }
 
+    /// The supports' buffs, then (Mod API 2) the tower statuses' multipliers.
     fn compute_buffs_raw(&self) -> Vec<Buff> {
+        let mut v = self.compute_buffs_native();
+        for (b, t) in v.iter_mut().zip(&self.towers) {
+            if t.mod_data.is_some() {
+                b.mod_status = crate::mod_status::tower(&t.mod_data);
+            }
+        }
+        v
+    }
+
+    fn compute_buffs_native(&self) -> Vec<Buff> {
         let trade_empire = self.trade_empire_mutators();
         let flagship = (0..self.towers.len()).filter_map(|t| self.tier(t).and_then(|tr| tr.flagship)).reduce(f32::min);
         (0..self.towers.len())
@@ -23094,9 +23183,16 @@ impl Game {
 
     fn damage_inner(&mut self, i: usize, mut dmg: i32, out_children: &mut Vec<u64>) -> u64 {
         #[cfg(test)] let _damage_timer=(self.pop_depth==0).then(||sim_profile::Timer::new(0));
+        // (Mod API 2: a status's damage taken modifiers, before scripts see the hit.)
+        let status_only=dmg==0;
+        if self.pop_depth==0&&dmg>0&&self.bloons[i].mod_data.is_some() {
+            if let Some((add,mult))=crate::mod_status::taken(&self.bloons[i].mod_data) {
+                dmg=((dmg as f64+add)*mult).round().clamp(0.0,1e9) as i32;
+            }
+        }
         if self.pop_depth==0&&(self.mod_runtime.intercepts & crate::mod_runtime::DAMAGE!=0||self.mod_runtime.notify & crate::mod_events::ON_HIT!=0) {
             // (api 2's `on_hit` after `before_damage`, cancelled or not.)
-            let (status_only,mut cancel)=(dmg==0,false);
+            let mut cancel=false;
             if self.mod_runtime.intercepts & crate::mod_runtime::DAMAGE!=0 {
                 let decision=self.mod_intercept("before_damage",crate::mod_runtime::Payload::Damage{bloon:i,damage:dmg});
                 cancel=decision.cancel;
@@ -23869,7 +23965,7 @@ impl Game {
                 // (IgnoreDmgImmunity is a behaviour of the bloon object: the first child keeps its
                 // addedMutator and checkedProjectiles; new children start without.)
                 if n == 0 {
-                    (ch.ign_added, ch.ign_checked) = parent_ign.clone(); ch.mod_hold = parent_mod_hold; } if parent_mod_data.is_some() { ch.mod_data = parent_mod_data.clone(); } if parent_mod_tags.is_some() { ch.mod_tags = parent_mod_tags.clone();
+                    (ch.ign_added, ch.ign_checked) = parent_ign.clone(); ch.mod_hold = parent_mod_hold; } if parent_mod_data.is_some() { ch.mod_data = parent_mod_data.clone(); let bits = crate::mod_refs::bloon_bits_of(ch, &self.defs[ch.kind]); crate::mod_status::inherit(&mut ch.mod_data, bits); } if parent_mod_tags.is_some() { ch.mod_tags = parent_mod_tags.clone();
                 }
                 // The first child is the parent object: projectiles that hit it already, and
                 // throws locked onto it, still know it.
@@ -24642,6 +24738,10 @@ impl Game {
             if let Some(b) = self.buffs.get(t) {
                 b.brew_up.iter().map(|x| x.to_bits()).collect::<Vec<_>>().hash(&mut h);
                 b.range_m.to_bits().hash(&mut h);
+                // (Mod API 2: a tower status's multipliers, only when there is one.)
+                if let Some(ms) = b.mod_status {
+                    ms.map(f32::to_bits).hash(&mut h);
+                }
                 // (An acid brew's mutator is a model change too: recording combo7_lotus rt 861,
                 // the Caltrops' 14 points reshuffled the frame after its last shot.)
                 (b.acid, b.tag_mods.len()).hash(&mut h);
@@ -25187,7 +25287,7 @@ impl Game {
         let secs = gw.post_drag_frames as f32 * (1.0 / 60.0f32) + f;
         let until = (secs / (1.0 / 60.0f32)) as i64 + self.sim_elapsed as i64;
         // thrashingProjectileRateFrames = (int)(Tower.GetTotalRateModifier x the model's).
-        let rate_mod = self.buffs.get(t).map_or(1.0, |bf| bf.brew_up.iter().fold(bf.rate_mult, |m, x| m - m * x)) * self.model_rate_mod(t);
+        let rate_mod = self.buffs.get(t).map_or(1.0, |bf| bf.brew_up.iter().fold(bf.status_rate(bf.rate_mult), |m, x| m - m * x)) * self.model_rate_mod(t);
         let thrash_rate = (rate_mod * gw.thrash_frames as f32) as i64;
         if let Some(st) = self.towers[t].weapons.get_mut(wi) {
             st.gw_effect = true;
@@ -26875,7 +26975,7 @@ impl Game {
                         st.empty_chk = (clock - 1, st.burst_left != b.count && st.ready(clock - 1));
                     }
                 }
-                let br = buff.rate_mult * start_mult;
+                let br = buff.status_rate(buff.rate_mult * start_mult);
                 // (And so is an upgrade: recording dart_upgrades_r30, Quick Shots bought at 600
                 // throws on 601, 48 frames after the last.)
                 // LifeBasedAttackSpeed.GetRate (VERIFIED-DISASM @0x180c7bfb0): rate / (baseRateIncrease
@@ -28278,7 +28378,7 @@ impl Game {
                 for weapon in &attack.weapons {
                     if std::mem::take(&mut brew_dropped) {
                         let nb = &self.compute_buffs_raw()[t];
-                        brew_rate = Some((nb.rate_mult * start_mult, nb.brew_up.clone()));
+                        brew_rate = Some((nb.status_rate(nb.rate_mult * start_mult), nb.brew_up.clone()));
                     }
                     if let Some((br, bu)) = brew_rate.as_ref() {
                         if let Some(st) = self.towers[t].weapons.get_mut(wi) {
@@ -32649,7 +32749,7 @@ impl Game {
         if self.grid_on {
             self.grid.swap(i, j);
             if self.has_grid_rank {
-                self.ggrid.swap(i, j);
+                self.ggrid.swap(i, j, self.bloons.len());
             }
         }
         let m = self.bidx.get_mut();
@@ -37477,7 +37577,7 @@ impl Game {
         }
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
-        self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers();
+        self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers(); self.mod_status_step();
         self.mod_event("on_tick",None); self.mod_flush_damage();
         self.step_native();
         if self.mod_runtime.v2 {self.mod_drain_events();}
@@ -38105,6 +38205,13 @@ impl Game {
                     if proj.damage > 0.0 {
                         proj.damage = proj.damage * b.damage_mult + b.damage_add;
                         proj.tag_mods.extend(b.tag_mods.iter().cloned());
+                    }
+                    // (Mod API 2: and its tower statuses' damage and pierce.)
+                    if let Some([_, _, dm, pm]) = b.mod_status {
+                        if proj.damage > 0.0 {
+                            proj.damage *= dm;
+                        }
+                        proj.pierce *= pm;
                     }
                 }
             }
@@ -39259,7 +39366,7 @@ pub(crate) mod tests_support {
         g.bloons[0].mod_hold=Some([1.0,2.0]);differs(&g,"hold");g.bloons[0].mod_hold=None;
         assert_eq!(g.coop_digest(),plain,"no mod state, no mod bytes");
         g.bloons[0].mod_tags=Some(Box::new(vec![("wet".into(),9,true)]));differs(&g,"tags");g.bloons[0].mod_tags=None;
-        g.bloons[0].mod_data=Some(std::sync::Arc::new(vec![crate::mod_refs::Slot{owner:"a".into(),data:vec![1],timers:vec![]}]));differs(&g,"data");
+        g.bloons[0].mod_data=Some(std::sync::Arc::new(vec![crate::mod_refs::Slot{owner:"a".into(),data:vec![1],timers:vec![], ..Default::default()}]));differs(&g,"data");
         std::sync::Arc::make_mut(g.bloons[0].mod_data.as_mut().unwrap())[0].timers.push(("t".into(),5));differs(&g,"timer");
         let data=g.bloons[0].mod_data.clone();
         g.damage(0,1,&mut Vec::new());
@@ -39745,6 +39852,8 @@ mod tests {
     fn target_segment_cache_preserves_simulation(){
         let (mut cached,_)=late_game_scenario();
         let (mut reference,_)=late_game_scenario();reference.reference_targeting=true;
+        // The clock seeds freeplay_seed (and the synced random from it): both need the same one.
+        for g in [&mut cached,&mut reference]{g.freeplay_seed=12345;g.synced=None;}
         for g in [&mut cached,&mut reference]{
             for (i,t) in g.towers.iter_mut().enumerate(){t.target=[super::TargetMode::First,super::TargetMode::Last,super::TargetMode::Close,super::TargetMode::Strong][i%4];}
             g.areas.push(serde_json::from_value(serde_json::json!({"type":3,"points":[[-20.0,-20.0],[-20.0,20.0],[20.0,20.0],[20.0,-20.0]],"height":50.0,"isBlocker":true})).unwrap());
@@ -42396,9 +42505,11 @@ mod beast_tests {
     #[ignore]
     fn all_tiers_pop() {
         let (mut g, pond) = logs_game();
-        // Support towers, cash heroes, and glue that only slows until Corrosive Glue.
-        let support = ["BananaFarm", "MonkeyVillage", "Benjamin"];
+        // Support towers (the Banana Farmer power only collects bananas: no attack), cash heroes,
+        // and glue that only slows until Corrosive Glue.
+        let support = ["BananaFarm", "MonkeyVillage", "Benjamin", "BananaFarmer"];
         let no_damage = |name: &str, key: &str| name == "GlueGunner" && key.as_bytes()[0] < b'2';
+        let lives = g.lives;
         let mut bad = Vec::new();
         let mut runs = 0;
         for def in 0..g.tower_defs.len() {
@@ -42472,6 +42583,9 @@ mod beast_tests {
                 g.projectiles.clear();
                 g.pending.clear();
                 g.round_active = false;
+                // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
+                g.lives = lives;
+                g.game_over = false;
             }
         }
         eprintln!("all_tiers_pop: {runs} runs, {} without pops", bad.len());
@@ -42492,6 +42606,7 @@ mod beast_tests {
         let pond = d.map.areas.iter().find(|a| a.kind == 1).expect("a water area").points.clone();
         let c = [pond.iter().map(|q| q[0]).sum::<f32>() / pond.len() as f32, pond.iter().map(|q| q[1]).sum::<f32>() / pond.len() as f32];
         let mut g = Game::new(d);
+        let lives = g.lives;
         let mut bad = Vec::new();
         for name in ["MonkeySub", "MonkeyBuccaneer", "Mermonkey"] {
             let def = g.tower_defs.iter().position(|(x, _)| x == name).unwrap();
@@ -42524,6 +42639,9 @@ mod beast_tests {
                 g.projectiles.clear();
                 g.pending.clear();
                 g.round_active = false;
+                // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
+                g.lives = lives;
+                g.game_over = false;
             }
         }
         assert!(bad.is_empty(), "no pops: {bad:?}");

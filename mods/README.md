@@ -427,8 +427,9 @@ timers belong to the calling mod; another mod can't see them.
   `circle: [x, y, r]` or (bloons) `path: [path, from, to]` along that path; filters: `has` /
   `lacks` (bloons; bits 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified,
   128 regrow, 256 MOAB-class), `name` (bloon or tower definition), `tag` (bloons: native or mod
-  tag), `exclude` (a reference). Order: nearest first for a circle, otherwise bloons furthest along
-  the track first and towers / projectiles by id; ties by id. Statuses come with stage D.
+  tag), `status` (bloons or towers with that status: this mod's id, or `mod:id`), `exclude` (a
+  reference). Order: nearest first for a circle, otherwise bloons furthest along the track first
+  and towers / projectiles by id; ties by id.
 - **What a hook sees**: hooks read the game as it is. In `before_damage` (mid-pass) a query sees
   every bloon with health left, the hit one with its health before the hit; bloons popped earlier
   in the pass are gone.
@@ -477,6 +478,107 @@ numbers). An event nobody listens to costs nothing but a bit test.
   same on every player), never queued.
 - Example: `tools/mod_examples/leak-insurance/` (pops build the shield, a leak costs at most 10
   lives and pays $25).
+
+### Statuses (`api_version: 2`)
+
+A status is declared in the manifest and tracked by the game: no script runs to count it down or
+deal its damage. Python: `mod.status("poison", on="bloon", duration=5.0, ...)`.
+
+```json
+"statuses": [{
+  "id": "poison", "on": "bloon",
+  "duration": 5.0, "max_stacks": 8, "reapply": "add_refresh",
+  "tick": 1.0, "tick_damage_per_stack": 1,
+  "inherit": true, "immune": ["lead"],
+  "modify": { "speed": 0.9 }
+}]
+```
+
+- `id` 1-32 of `a-z 0-9 _ -`; `on` `bloon` or `tower`; `duration` seconds (above 0, at most 3600)
+  when `apply` gives none; `max_stacks` 1-1000 (default 1); `tick` seconds between ticks (0 none,
+  else 1/60-3600); `tick_damage_per_stack` (bloons, 0-1,000,000) damage per tick x stacks;
+  `inherit` (bloons) children get it; `immune` (bloons) `lead`, `black`, `white`, `purple`,
+  `frozen`, `camo`, `fortified`, `regrow`, `moab` never take it. At most 32 per mod.
+- **Reapply** (the status is already on): `refresh` (default: stacks the larger, time left the new
+  duration), `add_refresh` (stacks added up to `max_stacks`, time left the new duration),
+  `longest` (stacks the larger, time left the longer), `ignore` (nothing changes). A reapply
+  takes the new source and never moves the next tick.
+- **Per stack**: `modify` applies once however many stacks, unless the status has
+  `"per_stack": true` (bloons and towers). Then n stacks make each multiplier m^n (compounding:
+  `speed` 0.9 at 3 stacks is 0.729) and `damage_taken_add` add x n, each result held to the range
+  one declared value may have (below). It follows the stacks at every `apply`.
+- **Bloon modifiers** while it is on (several statuses multiply):
+  `speed` (x, 0-10, like a slow), `damage_taken_add` then `damage_taken_mult` (every hit that does
+  damage: (damage + add) x mult, rounded, at least 0; before `before_damage`, so scripts see it).
+- **Tower modifiers** (multipliers, after the tower's native buffs, several statuses
+  multiply): `range` (0.01-10: the tower's and its attacks' ranges), `rate` (0.01-100: every
+  weapon's cooldown, below 1 is faster; still at least the model's minimum), `damage` and `pierce`
+  (0-100: every projectile its attacks fire, abilities' too, with their sub-projectiles, and the
+  projectiles its bloon effects emit). Not changed: damage-over-time effect ticks, sub-towers and
+  pets (they are towers of their own: give them the status), powers, cash. Without a status the
+  native values are exactly as before.
+
+| Rhai | Wasm (`status::`) | Takes effect |
+|---|---|---|
+| `apply(r, "poison", stacks)` / `apply(r, id, stacks, seconds, source)` -> status | `apply(r, id, stacks, secs, source)` | now |
+| `remove(r, "poison")` -> status | `remove(r, id)` | now |
+| `status(r, "poison")` -> `#{stacks, time, source}` or `()` | `stacks`, `time_left`, `source` -> `Option` | read now |
+
+- `id` is this mod's status; `"othermod:poison"` reads another mod's (`status`, queries), which
+  can't be applied or removed. `stacks` 1-1000 (more than `max_stacks` is capped); `seconds` 0
+  (the declared duration) to 3600; `source` a tower reference (or 0): the tower credited with its
+  damage. Status 0 done, 1 gone, 2 refused (unknown or another mod's id, wrong kind, values out of
+  range), 3 immune, 4 full (16 of this mod's statuses on the entity).
+- **Ticks and ends** happen at the start of a step (after timers, before `on_tick`), in the order
+  due step, then bloons, towers by id, then mod id, then status id; a tick due when it ends comes
+  first. A tick deals its damage through the normal damage path (hooks, children, cash) with
+  source cause `status`, `event.tag` `"mod:id"` and the pops credited to its tower, then the mod's
+  `on_status_tick(ctx)` runs if it has one. When it ends, `on_status_end(ctx)`: reason `expired`,
+  or `removed` (by `remove`; at the next step's start). `ctx.event`: `ref`, `kind`, `id`, `status`
+  (without the mod), `stacks`, `source` (tower reference or 0), `damage` (ticks), `reason`
+  (ends). Only the status's mod gets them (every script of it). A popped bloon's or sold tower's
+  statuses go with it, without events.
+- **Inheritance**: a bloon's children (the first one too) keep its statuses with `inherit` that
+  they aren't immune to, with the time left and the next tick; the others are gone. A tower keeps
+  its statuses through upgrades.
+- Statuses are in the co-op checksum. Examples: `tools/mod_examples/stacking-poison/` (every tower
+  hit adds a stack, up to 5; 1 damage per stack every 0.5 s, credited to the tower),
+  `tools/mod_examples/war-drums/` (a tower aura: towers within 60 of a Monkey Village get range
+  x 1.25, cooldown x 0.75, damage and pierce x 2).
+
+### Visuals (`api_version: 2`)
+
+What a mod shows on bloons and towers (and, as a tint, projectiles). Presentation only: it never changes the game, is not in
+the co-op checksum and draws no random numbers.
+
+- **A status's `visual`**, drawn while it is on: `tint` (`#rrggbb`, multiplies the bloon's or
+  tower's colours), `icon` (above it), `bar` (`"stacks"` of `max_stacks`, or `"time"` left of the
+  declared `duration`), `color` (the bar's and effect's), `effect` (`"ring"`, a pulsing circle, or
+  `"sparkle"`, orbiting dots).
+- **Icons** are your own PNGs, listed in the manifest: `"icons": ["icons/poison.png"]` for
+  `assets/icons/poison.png` (at most 32, each at most 256 x 256 and 256 KiB; the mod's folder is
+  named after its id). Python: `mod.icon_file("icons/poison.png", source=...)`. A mod with a
+  missing or unreadable icon does not load; co-op sends them with the mod's art.
+
+| Rhai | Wasm (`visual::`) |
+|---|---|
+| `show(r, #{tint, icon, bar, color, effect, seconds})` -> status | `Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)` |
+| `hide(r)` -> status | `hide(r)` |
+| `float_text(r, "text", "#ff4040")` -> status | `float_text(r, "text", 0xff4040)` |
+
+`show` replaces this mod's look on a bloon, tower or projectile; `bar` is a fill of 0-1,
+`seconds` 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
+characters; projectiles too) rises from where the entity is, for a second. Status 0 done, 1 gone,
+2 refused. A bloon's first child keeps its parent's look (as its reference does); statuses'
+visuals follow the statuses. Several at once: tints are averaged, up to 4 icons and 3 bars. There
+is no cap a script can see: past 4096 looks or 128 texts the extra ones are just not drawn.
+
+**Projectiles** take only `tint` (and `seconds`): `icon`, `bar`, `color` or `effect` on one is
+refused (status 2). The tint is for that projectile alone and ends with it. What it makes (splits,
+emissions, explosions) does not inherit it; tint those in `on_projectile_spawn`. Sprites and
+models are tinted. Not tinted: particle effects (trails, glows, and projectiles drawn only by
+particles), model parts with the game's own effect shaders, model outlines, lightning bolts, beams
+and orbiting glaives (the last two are not projectiles a script can refer to).
 
 ## Entity queries and interception
 

@@ -360,6 +360,25 @@ fn entity_functions(e:&mut Engine){
         let num=|v:&Dynamic|v.as_float().ok().or_else(||v.as_int().ok().map(|i|i as f64)).unwrap_or(f64::NAN);
         with_api(|a|a.shield(num(&amount),num(&cap)) as i64)
     });
+    // Statuses (stage D): `apply(ref, id, stacks)` takes the declared duration and no source.
+    let num=|v:&Dynamic|v.as_float().ok().or_else(||v.as_int().ok().map(|i|i as f64)).unwrap_or(f64::NAN);
+    e.register_fn("apply",|x:i64,id:&str,stacks:i64|->RhaiResult<i64>{with_api(|a|a.apply(x,id,stacks,0.0,0) as i64)});
+    e.register_fn("apply",move|x:i64,id:&str,stacks:i64,secs:Dynamic,source:i64|->RhaiResult<i64>{let secs=num(&secs);with_api(|a|a.apply(x,id,stacks,secs,source) as i64)});
+    e.register_fn("remove",|x:i64,id:&str|->RhaiResult<i64>{with_api(|a|a.remove(x,id) as i64)});
+    e.register_fn("status",|x:i64,id:&str|->RhaiResult<Dynamic>{with_api(|a|a.status(x,id).map_or(Dynamic::UNIT,|(stacks,time,source)|{
+        let mut m=rhai::Map::new();
+        m.insert("stacks".into(),(stacks as i64).into());m.insert("time".into(),time.into());m.insert("source".into(),source.into());
+        m.into()
+    }))});
+    // Visuals (stage E): presentation only.
+    e.register_fn("show",|x:i64,look:rhai::Map|->RhaiResult<i64>{
+        let spec:Value=rhai::serde::from_dynamic(&look.into()).unwrap_or(Value::Null);
+        with_api(|a|a.show(x,&spec) as i64)
+    });
+    e.register_fn("hide",|x:i64|->RhaiResult<i64>{with_api(|a|a.hide(x) as i64)});
+    e.register_fn("float_text",|x:i64,text:&str,color:&str|->RhaiResult<i64>{
+        with_api(|a|crate::mod_visual::color(color).map_or(r::INVALID,|c|a.float_text(x,text,c)) as i64)
+    });
     e.register_fn("query",|spec:rhai::Map|->RhaiResult<Dynamic>{
         let spec:Value=rhai::serde::from_dynamic(&spec.into()).unwrap_or(Value::Null);
         with_api(|a|a.query(&spec).map_or(Dynamic::UNIT,|refs|refs.into_iter().map(Dynamic::from_int).collect::<Array>().into()))
@@ -565,6 +584,8 @@ impl Command {
     }
 }
 enum Body {Rhai {ast:AST,state:Dynamic}, Wasm(Box<crate::mod_wasm::Script>)}
+/// What a hook's call leaves for later (`Runtime::finish`).
+struct Queued<'a>{writes:&'a mut Vec<crate::mod_refs::Write>,timer_due:&'a mut u64,status_due:&'a mut Option<u64>,status_ended:&'a mut Vec<crate::mod_status::Ended>,visuals:&'a mut crate::mod_visual::Visuals}
 struct Script {id:String,owner:std::sync::Arc<str>,api:u32,body:Body,fuel:Fuel,events:BTreeSet<String>,muted:BTreeSet<String>,interval:u32,disabled:bool}
 #[derive(Clone)]
 pub struct OwnedWidget {pub owner:String,pub widget:Widget}
@@ -582,6 +603,12 @@ pub struct Runtime {
     pub writes:Vec<crate::mod_refs::Write>,
     /// No timer is due before this step (`Game::mod_fire_timers`).
     pub timer_due:u64,
+    /// No status ticks or ends before this step (`Game::mod_status_step`), and the statuses
+    /// scripts removed since it last ran.
+    pub status_due:Option<u64>,
+    pub status_ended:Vec<crate::mod_status::Ended>,
+    /// What scripts show (`mod_visual`): presentation only, never hashed.
+    pub visuals:crate::mod_visual::Visuals,
     events:BTreeSet<String>,
     pub intercepts:u8,
     /// api 2's events someone listens to (`mod_events` bits), and whether an api 2 script runs.
@@ -621,7 +648,7 @@ impl Runtime {
         let mut runtime=Self{engine:Some(e),scripts,fuel:Some(fuel),session:SESSION.fetch_add(1,std::sync::atomic::Ordering::Relaxed),..Self::default()};
         runtime.reindex();runtime
     }
-    pub fn pending_entities(&self)->bool{!self.queries.is_empty()||!self.damage.is_empty()||!self.writes.is_empty()}
+    pub fn pending_entities(&self)->bool{!self.queries.is_empty()||!self.damage.is_empty()||!self.writes.is_empty()||self.status_due.is_some()||!self.status_ended.is_empty()}
     pub fn active(&self)->bool{self.scripts.iter().any(|s|!s.disabled)}
     pub fn loaded(&self)->bool{!self.scripts.is_empty()}
     /// An api 2 script is loaded (`Game::mod_events` is part of the co-op checksum).
@@ -629,7 +656,7 @@ impl Runtime {
     /// The shared Rhai budget can't give a high-frequency event's call its full limit, so it is
     /// skipped (as spent Wasm fuel skips one), not run into the limit (which disables the script).
     fn rhai_spent(&self,event:&str)->bool{
-        let busy=matches!(event,"on_hit"|"before_leak")||event.starts_with("on_bloon_")||event.starts_with("on_projectile_");
+        let busy=matches!(event,"on_hit"|"before_leak")||event.starts_with("on_bloon_")||event.starts_with("on_projectile_")||event.starts_with("on_status_");
         busy&&self.fuel.as_ref().is_some_and(|f|f.load(std::sync::atomic::Ordering::Relaxed)+30_000>100_000)
     }
     /// What scripts keep between calls, for the co-op checksum.
@@ -663,19 +690,29 @@ impl Runtime {
         h.update(&(self.writes.len() as u64).to_le_bytes());
         for w in &self.writes{w.hash(h);}
         h.update(&self.timer_due.to_le_bytes());
+        // (Stage D: only once statuses are in use.)
+        if self.status_due.is_some()||!self.status_ended.is_empty(){
+            h.update(&self.status_due.unwrap_or(u64::MAX).to_le_bytes());
+            h.update(&(self.status_ended.len() as u64).to_le_bytes());
+            for e in &self.status_ended{e.hash(h);}
+        }
     }
     fn call(&self,script:&Script)->CallCell{
         let mut call=crate::mod_refs::Call::new(script.owner.clone(),script.api);
         if let Body::Rhai{..}=script.body{call.ops=self.fuel.clone();}
         std::cell::RefCell::new(call)
     }
-    /// After a hook: its data and timers go onto the entities, its writes into the queue.
-    fn finish(writes:&mut Vec<crate::mod_refs::Write>,timer_due:&mut u64,g:&mut Game,call:CallCell){
+    /// After a hook: its data, timers and statuses go onto the entities, its writes into the queue.
+    fn finish(q:Queued,g:&mut Game,call:CallCell){
         let call=call.into_inner();
         for (r,slot) in call.pending{g.mod_store_slot(r,slot);}
-        *timer_due=(*timer_due).min(call.due);
-        let room=crate::mod_refs::MAX_WRITES.saturating_sub(writes.len());
-        writes.extend(call.writes.into_iter().take(room));
+        *q.timer_due=(*q.timer_due).min(call.due);
+        if call.status_due!=u64::MAX{*q.status_due=Some(q.status_due.map_or(call.status_due,|d|d.min(call.status_due)));}
+        let room=crate::mod_status::MAX_ENDED.saturating_sub(q.status_ended.len());
+        q.status_ended.extend(call.ended.into_iter().take(room));
+        let room=crate::mod_refs::MAX_WRITES.saturating_sub(q.writes.len());
+        q.writes.extend(call.writes.into_iter().take(room));
+        q.visuals.apply(call.visuals);
     }
     pub fn listens(&self,event:&str)->bool{self.events.contains(event)}
     fn prepare_budget(&mut self,tick:u64){
@@ -706,7 +743,9 @@ impl Runtime {
         let mut reindex=false;
         for k in 0..self.scripts.len() {
             let script=&self.scripts[k];
-            if script.disabled||(!script.events.contains(event)||script.muted.contains(event))||owner.is_some_and(|o|o!=script.id)
+            // (A status's events go to every script of its mod.)
+            let owned=|o:&str|if event.starts_with("on_status_"){crate::mod_status::mod_of(&script.id)==o}else{o==script.id};
+            if script.disabled||(!script.events.contains(event)||script.muted.contains(event))||owner.is_some_and(|o|!owned(o))
                 ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0
                 // (api 2's hook: an api 1 script with a function of that name keeps it uncalled.)
                 ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
@@ -761,7 +800,7 @@ impl Runtime {
                 Ok(commands)
             });
             let commands=match commands {Ok(c)=>c,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
-            Self::finish(&mut self.writes,&mut self.timer_due,g,call);
+            Self::finish(Queued{writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             for command in commands {match command {
                 Command::Listen{event,enabled}=>{
@@ -834,7 +873,7 @@ impl Runtime {
                 },
             };
             let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
-            Self::finish(&mut self.writes,&mut self.timer_due,g,call);
+            Self::finish(Queued{writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             // Only this owner and current hook are muted, after its final decision applies.
             if d.unsubscribe{reindex|=script.muted.insert(event.to_owned());}
@@ -928,6 +967,12 @@ mod tests {
         let e=engine();
         let n=e.eval::<i64>("fn get(a, b) { a + b } fn data(x) { x * 2 } fn query(m) { 7 } get(1, 2) + data(3) + query(#{})").unwrap();
         assert_eq!(n,16);
+        // (Stage D's `apply`, `remove` and `status` too.)
+        let n=e.eval::<i64>("fn apply(a, b, c) { a + b + c } fn remove(a, b) { a * b } fn status(a, b) { a - b } apply(1, 2, 3) + remove(2, 5) + status(9, 4)").unwrap();
+        assert_eq!(n,21);
+        // (Stage E's `show`, `hide` and `float_text`.)
+        let n=e.eval::<i64>("fn show(a, b) { a + b } fn hide(a) { a * 3 } fn float_text(a, b, c) { a } show(1, 2) + hide(2) + float_text(4, 0, 0)").unwrap();
+        assert_eq!(n,13);
         assert!(e.eval::<Dynamic>("query(#{kind: \"bloon\", limit: 1})").is_err());
         assert_eq!(e.eval::<i64>("ref_id(bloon_ref(42))").unwrap(),42);
     }

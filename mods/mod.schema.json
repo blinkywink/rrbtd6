@@ -620,6 +620,60 @@
           "type": "boolean"
         }
       }
+    },
+    "icons": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): PNGs under assets/ (<folder>/<file>.png, at most 256 x 256, 256 KiB) that statuses' visuals and show() may draw.",
+      "maxItems": 32,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,60}\\.png$"}
+    },
+    "statuses": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): engine-tracked statuses scripts apply with apply(ref, id, ...). See mods/README.md, Statuses.",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "on", "duration"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"},
+          "on": {"enum": ["bloon", "tower"]},
+          "duration": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "Seconds, when apply gives none."},
+          "max_stacks": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1},
+          "reapply": {"enum": ["refresh", "add_refresh", "longest", "ignore"], "default": "refresh"},
+          "tick": {"type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds between ticks (0: none; else at least 1/60)."},
+          "tick_damage_per_stack": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Bloon statuses with a tick: damage each tick x stacks."},
+          "inherit": {"type": "boolean", "description": "Bloon statuses: children get it too."},
+          "immune": {"type": "array", "items": {"enum": ["lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab"]}},
+          "per_stack": {"type": "boolean", "default": false, "description": "modify applies once per stack: multipliers become m^stacks, damage_taken_add add x stacks, each held to modify's range."},
+          "visual": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Drawn while on (presentation only).",
+            "properties": {
+              "tint": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "icon": {"type": "string", "description": "One of the manifest's icons."},
+              "bar": {"enum": ["stacks", "time"]},
+              "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "effect": {"enum": ["ring", "sparkle"]}
+            }
+          },
+          "modify": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "While on (once, whatever the stacks, unless per_stack). Bloons: speed, damage_taken_add, damage_taken_mult. Towers (after native buffs): range, rate (attack cooldown multiplier; below 1 is faster), damage, pierce.",
+            "properties": {
+              "speed": {"type": "number", "minimum": 0, "maximum": 10},
+              "damage_taken_add": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+              "damage_taken_mult": {"type": "number", "minimum": 0, "maximum": 100},
+              "range": {"type": "number", "minimum": 0.01, "maximum": 10},
+              "rate": {"type": "number", "minimum": 0.01, "maximum": 100},
+              "damage": {"type": "number", "minimum": 0, "maximum": 100},
+              "pierce": {"type": "number", "minimum": 0, "maximum": 100}
+            }
+          }
+        }
+      }
     }
   }
 }

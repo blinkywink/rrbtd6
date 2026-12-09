@@ -11,6 +11,11 @@ impl Game {
     /// last seen. 0 unless an api 2 script is loaded.
     pub(crate) fn mod_source(&mut self, attacker: u64, owner: u64, tiers: Option<[u8; 3]>, cause: u8) -> u32 {
         if !self.mod_runtime.v2 { return 0; }
+        self.mod_source_in_hook(attacker, owner, tiers, cause)
+    }
+    /// `mod_source` while a hook runs (the runtime is out of the game then; only api 2 scripts
+    /// get here).
+    pub(crate) fn mod_source_in_hook(&mut self, attacker: u64, owner: u64, tiers: Option<[u8; 3]>, cause: u8) -> u32 {
         let live = self.towers.iter().find(|t| t.id == attacker);
         let ev = &mut self.mod_events;
         let (def, paragon, now) = match live {
@@ -112,6 +117,7 @@ impl Game {
     /// spawn before anything else about that bloon), spawns of bloons still listed (by id),
     /// projectile spawns (by uid), projectile ends (as recorded, then by uid).
     pub(crate) fn mod_drain_events(&mut self) {
+        if !self.mod_runtime.visuals.is_empty() { self.mod_visual_prune(); }
         let bits = self.mod_runtime.notify;
         let ev = &mut self.mod_events;
         let bloon_mark = std::mem::replace(&mut ev.bloon_mark, self.next_id);

@@ -137,6 +137,26 @@ class Mod:
             raise ValueError(f"Missing assets/{rel}")
         return f"mod:{self.id}/{rel}"
 
+    def icon_file(self, rel, source=None):
+        """An icon for statuses' visuals and scripts' show() (api_version 2): a PNG at
+        assets/<folder>/<file>.png, at most 256 x 256 and 256 KiB. `source` copies it there."""
+        if self.manifest["api_version"] < 2: raise ValueError("Icons need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,60}\.png", rel): raise ValueError("An icon is <folder>/<file>.png")
+        if self.directory.name != self.id: raise ValueError("Put mods with icons in a folder matching the mod ID")
+        path = self.directory / "assets" / rel
+        if source is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(Path(source).read_bytes())
+        if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+        data = path.read_bytes()
+        if len(data) > 256 * 1024 or data[:8] != b"\x89PNG\r\n\x1a\n" or max(int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) > 256:
+            raise ValueError(f"assets/{rel} must be a PNG up to 256 x 256 and 256 KiB")
+        icons = self.manifest.setdefault("icons", [])
+        if rel not in icons:
+            if len(icons) >= 32: raise ValueError("A mod lists at most 32 icons")
+            icons.append(rel)
+        return rel
+
     def text(self, entries):
         """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
         self.manifest["content"].append(dict(op="text", entries=dict(entries)))
@@ -188,6 +208,45 @@ class Mod:
         self.manifest["content"].append(dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval))
         return self
 
+    STATUS_IMMUNITY = ("lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab")
+
+    def status(self, status_id, *, on, duration, max_stacks=1, reapply="refresh", tick=0, tick_damage_per_stack=0,
+               inherit=False, immune=(), modify=None, per_stack=False, visual=None):
+        """Declare an engine-tracked status (api_version 2; mods/README.md, "Statuses"). Scripts
+        apply it with apply(ref, id, ...); the game counts it down, ticks it and ends it."""
+        if self.manifest["api_version"] < 2: raise ValueError("Statuses need api_version=2")
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", status_id): raise ValueError("A status ID is 1-32 lowercase letters, digits, - and _")
+        if on not in ("bloon", "tower"): raise ValueError("on is 'bloon' or 'tower'")
+        if not 0 < duration <= 3600: raise ValueError("duration is above 0 and at most 3600 seconds")
+        if reapply not in ("refresh", "add_refresh", "longest", "ignore"): raise ValueError("reapply is refresh, add_refresh, longest or ignore")
+        if not 1 <= max_stacks <= 1000: raise ValueError("max_stacks is 1-1000")
+        if tick and not 1 / 60 <= tick <= 3600: raise ValueError("tick is 0 or 1/60 to 3600 seconds")
+        if tick_damage_per_stack and (not tick or on != "bloon"): raise ValueError("tick_damage_per_stack needs a tick, on bloons")
+        if any(i not in self.STATUS_IMMUNITY for i in immune): raise ValueError(f"immune names are {', '.join(self.STATUS_IMMUNITY)}")
+        allowed = ("speed", "damage_taken_add", "damage_taken_mult") if on == "bloon" else ("range", "rate", "damage", "pierce")
+        if any(k not in allowed for k in (modify or {})): raise ValueError(f"{on} statuses modify {', '.join(allowed)}")
+        if on == "tower" and (inherit or immune): raise ValueError("inherit and immune are for bloon statuses")
+        statuses = self.manifest.setdefault("statuses", [])
+        if any(s["id"] == status_id for s in statuses): raise ValueError(f"Status {status_id} is declared twice")
+        if len(statuses) >= 32: raise ValueError("A mod declares at most 32 statuses")
+        entry = dict(id=status_id, on=on, duration=duration, reapply=reapply)
+        if max_stacks != 1: entry["max_stacks"] = max_stacks
+        if tick: entry["tick"] = tick
+        if tick_damage_per_stack: entry["tick_damage_per_stack"] = tick_damage_per_stack
+        if inherit: entry["inherit"] = True
+        if immune: entry["immune"] = list(immune)
+        if modify: entry["modify"] = dict(modify)
+        if per_stack: entry["per_stack"] = True
+        if visual:
+            if any(k not in ("tint", "icon", "bar", "color", "effect") for k in visual): raise ValueError("visual has tint, icon, bar, color, effect")
+            if any(k in visual and not re.fullmatch(r"#[0-9a-fA-F]{6}", visual[k]) for k in ("tint", "color")): raise ValueError("Colours are #rrggbb")
+            if visual.get("bar", "stacks") not in ("stacks", "time"): raise ValueError("bar is 'stacks' or 'time'")
+            if visual.get("effect", "ring") not in ("ring", "sparkle"): raise ValueError("effect is 'ring' or 'sparkle'")
+            if "icon" in visual and visual["icon"] not in self.manifest.get("icons", []): self.icon_file(visual["icon"])
+            entry["visual"] = dict(visual)
+        statuses.append(entry)
+        return self
+
     def tower(self, name, base="DartMonkey", **patch):
         identifier = f"{self.id}-{name}"
         self.manifest["content"].append(dict(op="tower", id=identifier, base=base, patch=patch))
@@ -225,9 +284,9 @@ class Mod:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
-        # Modules travel with the manifest.
-        for edit in self.manifest["content"]:
-            module = edit.get("module")
+        # Modules and icons travel with the manifest.
+        modules = [edit.get("module") for edit in self.manifest["content"]]
+        for module in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])]:
             if module and (path.parent / module).resolve() != (self.directory / module).resolve():
                 (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
                 (path.parent / module).write_bytes((self.directory / module).read_bytes())

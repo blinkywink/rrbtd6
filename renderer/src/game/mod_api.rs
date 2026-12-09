@@ -224,9 +224,12 @@ impl Game {
     }
 
     /// Stores a mod's slot written during a hook (`mod_refs::Api`), right after it.
-    pub(crate) fn mod_store_slot(&mut self, r: i64, slot: crate::mod_refs::Slot) {
+    pub(crate) fn mod_store_slot(&mut self, r: i64, mut slot: crate::mod_refs::Slot) {
         use crate::mod_refs as m;
         let Some((kind, id)) = m::split(r) else { return };
+        if !slot.statuses.is_empty() {
+            self.mod_status_sources(&mut slot);
+        }
         let slots = match kind {
             m::BLOON => self.mod_bloon_index(id).map(|i| &mut self.bloons[i].mod_data),
             m::TOWER => self.towers.iter_mut().find(|t| t.id == id).map(|t| &mut t.mod_data),
@@ -352,7 +355,7 @@ impl Game {
                     *at > now
                 });
             }
-            list.retain(|s| !s.data.is_empty() || !s.timers.is_empty());
+            list.retain(|s| !s.is_empty());
             *slots = (!list.is_empty()).then(|| std::sync::Arc::new(list));
         };
         for b in self.bloons.iter_mut().filter(|b| b.hp > 0) {

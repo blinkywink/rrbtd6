@@ -1,0 +1,5 @@
+[
+  {"id": "poison", "on": "bloon", "duration": 3.0, "max_stacks": 5, "reapply": "add_refresh",
+   "tick": 0.5, "tick_damage_per_stack": 1, "inherit": true, "immune": ["lead"], "modify": {"speed": 0.9},
+   "visual": {"tint": "#90ff70", "bar": "stacks", "color": "#5ad93a", "icon": "icons/poison.png"}}
+]

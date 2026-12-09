@@ -22,6 +22,12 @@ unsafe extern "C" {
     #[link_name = "damage"] fn host_damage(r: i64, amount: i64, tag: *const u8, len: usize, credit: i64, layer: i64) -> u32;
     #[link_name = "query"] fn host_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
     #[link_name = "shield"] fn host_shield(amount: f64, cap: f64) -> u32;
+    #[link_name = "status_apply"] fn host_status_apply(r: i64, id: *const u8, len: usize, stacks: i64, secs: f64, source: i64) -> u32;
+    #[link_name = "status_remove"] fn host_status_remove(r: i64, id: *const u8, len: usize) -> u32;
+    #[link_name = "status_get"] fn host_status_get(r: i64, id: *const u8, len: usize, what: u32) -> f64;
+    #[link_name = "visual_show"] fn host_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
+    #[link_name = "visual_hide"] fn host_visual_hide(r: i64) -> u32;
+    #[link_name = "float_text"] fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -121,8 +127,9 @@ pub mod decide {
 }
 
 /// api_version 2's events (`mods/README.md`, "Mod API 2", "Events"). Export `on_hit`,
-/// `on_bloon_spawn`, `on_bloon_layer`, `before_leak`, `on_bloon_gone`, `on_projectile_spawn` or
-/// `on_projectile_end` to receive one; `entity::event_ref()` is the bloon or projectile.
+/// `on_bloon_spawn`, `on_bloon_layer`, `before_leak`, `on_bloon_gone`, `on_projectile_spawn`,
+/// `on_projectile_end`, `on_status_tick` or `on_status_end` (`status`) to receive one;
+/// `entity::event_ref()` is the bloon, projectile or (statuses) tower.
 pub mod events {
     use super::host_num;
     /// `source.cause`.
@@ -265,6 +272,8 @@ pub mod entity {
         pub fn name(self, name: &str) -> Self { self.text_key("name", name) }
         /// A bloon's native or mod tag.
         pub fn tag(self, tag: &str) -> Self { self.text_key("tag", tag) }
+        /// Bloons or towers with this status (this mod's id, or `mod:id` another's).
+        pub fn status(self, id: &str) -> Self { self.text_key("status", id) }
         pub fn exclude(self, r: Ref) -> Self { self.int_key("exclude", r) }
         /// At most this many (1-256); `run` uses `out`'s length otherwise.
         pub fn limit(self, n: u32) -> Self { let mut q = self.int_key("limit", n as i64); q.limit = true; q }
@@ -280,4 +289,78 @@ pub mod entity {
             (n >= 0).then_some(n as usize)
         }
     }
+}
+
+/// What the mod shows on bloons and towers, and projectiles' tint (api_version 2).
+/// Presentation only: it never affects the game. Colours are `0xrrggbb`; icons are the manifest's
+/// (`Mod.icon_file` in tools/modsdk.py). A projectile takes only `tint` and `seconds`.
+pub mod visual {
+    use super::entity::Ref;
+    use super::*;
+    /// A look to show: `Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)`.
+    pub struct Look { buf: [u8; 192], len: usize, keys: u32, bad: bool }
+    impl Look {
+        pub fn new() -> Self { Look { buf: [0; 192], len: 5, keys: 0, bad: false } }
+        fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
+        fn key(&mut self, k: &str) { self.keys += 1; self.put(&(k.len() as u32).to_le_bytes()); self.put(k.as_bytes()); }
+        fn text_key(mut self, k: &str, v: &str) -> Self { self.key(k); self.put(&[5]); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
+        fn number(mut self, k: &str, v: f64) -> Self { self.key(k); self.put(&[4]); self.put(&v.to_le_bytes()); self }
+        fn rgb(self, k: &str, rgb: u32) -> Self {
+            let mut s = *b"#000000";
+            for (i, c) in s[1..].iter_mut().enumerate() { *c = b"0123456789abcdef"[(rgb >> (20 - 4 * i) & 15) as usize]; }
+            self.text_key(k, core::str::from_utf8(&s).unwrap_or(""))
+        }
+        pub fn tint(self, rgb: u32) -> Self { self.rgb("tint", rgb) }
+        /// The bar's and effect's colour.
+        pub fn color(self, rgb: u32) -> Self { self.rgb("color", rgb) }
+        pub fn icon(self, path: &str) -> Self { self.text_key("icon", path) }
+        /// A bar filled this far (0-1).
+        pub fn bar(self, fill: f64) -> Self { self.number("bar", fill) }
+        /// "ring" or "sparkle".
+        pub fn effect(self, name: &str) -> Self { self.text_key("effect", name) }
+        /// How long (0: until `hide`).
+        pub fn seconds(self, secs: f64) -> Self { self.number("seconds", secs) }
+        /// Replaces this mod's look on `r`: 0 done, 1 gone, 2 refused.
+        pub fn show(mut self, r: Ref) -> u32 {
+            if self.bad { return 2; }
+            self.buf[0] = 7;
+            self.buf[1..5].copy_from_slice(&self.keys.to_le_bytes());
+            unsafe { host_visual_show(r, self.buf.as_ptr(), self.len) }
+        }
+    }
+    pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }
+    /// Text rising from `r` (at most 48 characters).
+    pub fn float_text(r: Ref, text: &str, rgb: u32) -> u32 { unsafe { host_float_text(r, text.as_ptr(), text.len(), rgb) } }
+}
+
+/// Engine-tracked statuses (api_version 2), declared in the manifest (`Mod.status` in
+/// tools/modsdk.py). `id` is this mod's status, or `mod:id` another mod's (read only). All
+/// immediate; the game counts them down, deals their tick damage and calls `on_status_tick` /
+/// `on_status_end` (`event.status`, `event.stacks`, `event.reason`, `event.ref`).
+pub mod status {
+    use super::entity::Ref;
+    use super::*;
+    /// `apply`'s further results: the bloon is immune, the entity has 16 of this mod's statuses.
+    pub const IMMUNE: u32 = 3;
+    pub const FULL: u32 = 4;
+    /// Applies `stacks` for `secs` seconds (0: the declared duration), credited to tower `source`
+    /// (or 0); a status already on follows its `reapply` rule.
+    pub fn apply(r: Ref, id: &str, stacks: u32, secs: f64, source: Ref) -> u32 {
+        unsafe { host_status_apply(r, id.as_ptr(), id.len(), stacks as i64, secs, source) }
+    }
+    /// Removes it (`on_status_end` with reason "removed" at the next step boundary).
+    pub fn remove(r: Ref, id: &str) -> u32 { unsafe { host_status_remove(r, id.as_ptr(), id.len()) } }
+    fn get(r: Ref, id: &str, what: u32) -> Option<f64> { let v = unsafe { host_status_get(r, id.as_ptr(), id.len(), what) }; (!v.is_nan()).then_some(v) }
+    /// Its stacks, None if `r` is gone or hasn't it.
+    pub fn stacks(r: Ref, id: &str) -> Option<u32> { get(r, id, 0).map(|v| v as u32) }
+    /// Seconds left.
+    pub fn time_left(r: Ref, id: &str) -> Option<f64> { get(r, id, 1) }
+    /// The tower it is credited to (0: none).
+    pub fn source(r: Ref, id: &str) -> Option<Ref> { get(r, id, 2).map(|v| v as Ref) }
+    /// `on_status_tick` / `on_status_end`: the status's stacks.
+    pub fn event_stacks() -> u32 { get_number("event.stacks").unwrap_or(0.0) as u32 }
+    /// `on_status_end`: a script removed it (else it expired).
+    pub fn event_removed() -> bool { let mut b = [0u8; 8]; get_str("event.reason", &mut b) == Some("removed") }
+    /// Whether the event's status is `id` (this mod's ids, without the mod).
+    pub fn event_is(id: &str) -> bool { let mut b = [0u8; 32]; get_str("event.status", &mut b) == Some(id) }
 }

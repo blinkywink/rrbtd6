@@ -742,6 +742,13 @@ impl Model {
         if self.tweens.is_empty() {
             return self.draw_at(pos, yaw, scratch);
         }
+        self.draw_posed(pos, yaw, seconds, scratch, None);
+    }
+
+    /// `draw_at_aged` posed on the CPU, the vertex colours multiplied by `tint` (a mod's; the GPU
+    /// instances share one buffer, so a tinted model can't be one). Translated-shader parts don't
+    /// read the vertex colour.
+    pub fn draw_posed(&self, pos: [f32; 3], yaw: f32, seconds: f32, scratch: &mut Vec<Vertex>, tint: Option<[u8; 3]>) {
         let mut moves: Vec<Option<Mat4>> = vec![None; self.parts.len()];
         for t in &self.tweens {
             let m = t.matrix(seconds);
@@ -764,7 +771,7 @@ impl Model {
                 }
                 let (rx, rz) = (x * c + z * s, -x * s + z * c);
                 let normal = gl(nx * c + nz * s, ny, -nx * s + nz * c).extend(0.0);
-                Vertex { position: gl(rx + pos[0], y + pos[1], rz + pos[2]), normal, ..*vx }
+                Vertex { position: gl(rx + pos[0], y + pos[1], rz + pos[2]), normal, color: crate::mod_visual::multiply(vx.color.into(), tint).into(), ..*vx }
             }));
             if let Some(fx) = self.fx.get(i).and_then(|f| f.as_ref()) {
                 let vp = unsafe { get_internal_gl() }.quad_gl.get_projection_matrix() * Mat4::from_scale(vec3(1.0, 1.0, -1.0));
@@ -948,10 +955,10 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).
-pub fn draw_oriented(m: &Model, axis: Vec3, at: Vec3, dir: Vec3, scale: f32) {
+pub fn draw_oriented(m: &Model, axis: Vec3, at: Vec3, dir: Vec3, scale: f32, tint: Option<[u8; 3]>) {
     let q = Quat::from_rotation_arc(axis, dir.normalize_or_zero());
     for p in &m.parts {
-        let verts:Vec<_> = p.vertices.iter().map(|x| Vertex { position: at + q * (x.position * scale), ..*x }).collect();
+        let verts:Vec<_> = p.vertices.iter().map(|x| Vertex { position: at + q * (x.position * scale), color: crate::mod_visual::multiply(x.color.into(), tint).into(), ..*x }).collect();
         draw_geometry(&verts,&p.indices,p.texture.as_ref());
     }
 }

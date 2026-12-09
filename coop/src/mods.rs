@@ -87,7 +87,7 @@ pub fn validate(mods:&[ModPackage])->Result<(),String>{
             ||m.version.is_empty()||m.version.len()>32||!ids.insert(&m.id){return Err("Invalid or duplicate room mod".into());}
         if blake3::hash(m.manifest.as_bytes()).to_hex().as_str()!=m.digest{return Err("Room mod hash mismatch".into());}
         let v:serde_json::Value=serde_json::from_str(&m.manifest).map_err(|_|"Invalid room mod JSON")?;
-        if v["id"]!=m.id||v["version"]!=m.version||v["api_version"]!=1{return Err("Room mod metadata mismatch or unsupported API".into());}
+        if v["id"]!=m.id||v["version"]!=m.version||!matches!(v["api_version"].as_u64(),Some(1|2)){return Err("Room mod metadata mismatch or unsupported API".into());}
     }
     if serde_json::to_vec(mods).map_err(|e|e.to_string())?.len()>MAX_ENCODED{return Err("Encoded room mod set is too large".into());}
     Ok(())

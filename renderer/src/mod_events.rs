@@ -23,9 +23,13 @@ pub const BEFORE_LEAK: u32 = 8;
 pub const BLOON_GONE: u32 = 16;
 pub const PROJ_SPAWN: u32 = 32;
 pub const PROJ_END: u32 = 64;
+/// (Stage D's, dispatched where statuses tick and end: `Game::mod_status_step`.)
+pub const STATUS_TICK: u32 = 128;
+pub const STATUS_END: u32 = 256;
 pub const BLOON_EVENTS: u32 = BLOON_SPAWN | BLOON_LAYER | BLOON_GONE;
-pub const EVENTS: [(&str, u32); 7] = [("on_hit", ON_HIT), ("on_bloon_spawn", BLOON_SPAWN), ("on_bloon_layer", BLOON_LAYER),
-    ("before_leak", BEFORE_LEAK), ("on_bloon_gone", BLOON_GONE), ("on_projectile_spawn", PROJ_SPAWN), ("on_projectile_end", PROJ_END)];
+pub const EVENTS: [(&str, u32); 9] = [("on_hit", ON_HIT), ("on_bloon_spawn", BLOON_SPAWN), ("on_bloon_layer", BLOON_LAYER),
+    ("before_leak", BEFORE_LEAK), ("on_bloon_gone", BLOON_GONE), ("on_projectile_spawn", PROJ_SPAWN), ("on_projectile_end", PROJ_END),
+    ("on_status_tick", STATUS_TICK), ("on_status_end", STATUS_END)];
 /// Hooks only api 2 scripts get: an api 1 script with a function of that name keeps it uncalled.
 pub fn v2_only(event: &str) -> bool { event == "on_timer" || EVENTS.iter().any(|e| e.0 == event) }
 
@@ -33,8 +37,6 @@ pub fn v2_only(event: &str) -> bool { event == "on_timer" || EVENTS.iter().any(|
 pub const ATTACK: u8 = 0;
 pub const ABILITY: u8 = 1;
 pub const DOT: u8 = 2;
-/// (Stage D's statuses.)
-#[allow(dead_code)]
 pub const STATUS: u8 = 3;
 pub const MOD: u8 = 4;
 pub const CAUSES: [&str; 5] = ["attack", "ability", "damage_over_time", "status", "mod"];

@@ -245,6 +245,21 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             }
         }
     }
+    // (Mod API 2: each mod's statuses, with its id; their order is the statuses' keys.)
+    for manifest in mods.iter().filter(|m|!m.statuses.is_empty()) {
+        if game.get("mod_statuses").is_none(){game["mod_statuses"]=json!([]);}
+        let list=game["mod_statuses"].as_array_mut().ok_or("Invalid statuses list")?;
+        for d in &manifest.statuses {
+            let mut d=d.clone();d.owner=manifest.id.clone();
+            list.push(serde_json::to_value(d).map_err(|e|e.to_string())?);
+        }
+    }
+    // (Mod API 2: the icons statuses and scripts may draw, by key.)
+    for manifest in mods.iter().filter(|m|!m.icons.is_empty()) {
+        if game.get("mod_icons").is_none(){game["mod_icons"]=json!([]);}
+        let list=game["mod_icons"].as_array_mut().ok_or("Invalid icons list")?;
+        list.extend(manifest.icons.iter().map(|i|json!(format!("mod:{}/{i}",manifest.id))));
+    }
     for list in ["shop","heroes"]{
         if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
             for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
@@ -397,6 +412,31 @@ mod tests{
             let script:crate::mod_runtime::Definition=serde_json::from_value(game["mod_scripts"][0].clone()).unwrap();
             assert_eq!(script.api,api);
         }
+    }
+    /// Mod API 2 statuses go manifest -> game JSON (with their mod's id) -> GameData; api 1 can't
+    /// declare them.
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn statuses_reach_the_game_with_their_mod(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let manifest=|api:u32,id:&str|super::super::Manifest::parse(&serde_json::to_vec(&json!({"api_version":api,"id":id,"name":"Example","version":"1",
+            "statuses":[{"id":"poison","on":"bloon","duration":5,"tick":1,"tick_damage_per_stack":1,"max_stacks":8,"reapply":"add_refresh"}]})).unwrap());
+        assert!(manifest(1,"a").is_err(),"api 2 only");
+        let (a,b)=(manifest(2,"a").unwrap(),manifest(2,"b").unwrap());
+        let json=compile(&original,&[&a,&b]).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&json).unwrap();
+        assert_eq!(data.mod_statuses.iter().map(|d|(d.owner.as_str(),d.id.as_str(),d.max_stacks)).collect::<Vec<_>>(),[("a","poison",8),("b","poison",8)]);
+        assert!(serde_json::from_str::<crate::data::GameData>(&compile(&original,&[]).unwrap()).unwrap().mod_statuses.is_empty());
+        // Icons: compiled to keys, and a room must carry each one.
+        let icons=json!({"api_version":2,"id":"c","name":"Example","version":"1","icons":["icons/a.png"],
+            "statuses":[{"id":"p","on":"bloon","duration":1,"visual":{"icon":"icons/a.png","tint":"#00ff00","bar":"time"}}]}).to_string();
+        let manifest=super::super::Manifest::parse(icons.as_bytes()).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+        assert_eq!(data.mod_icons,["mod:c/icons/a.png"]);
+        let room=|assets:Vec<rrbtd6_coop::AssetFile>|super::super::room_json(&original,&[rrbtd6_coop::ModPackage::with_assets(icons.clone(),assets).unwrap()]);
+        assert!(room(Vec::new()).unwrap_err().contains("isn't in the room"));
+        assert!(room(vec![rrbtd6_coop::AssetFile{path:"assets/icons/a.png".into(),size:1,digest:blake3::hash(b"x").to_hex().to_string()}]).is_ok());
+        assert!(super::super::Manifest::parse(icons.replace("icons/a.png\"]","icons/b.png\"]").as_bytes()).is_err(),"an unlisted icon");
     }
     #[test]
     #[ignore="requires locally extracted game data"]

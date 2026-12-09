@@ -46,8 +46,10 @@ mod mod_runtime;
 mod mod_wasm;
 mod mod_refs;
 mod mod_events;
+mod mod_status;
 mod mod_entities;
 mod mod_ui;
+mod mod_visual;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
@@ -782,7 +784,7 @@ fn bloon_overlays(table: &HashMap<String, data::OverlayDef>, decals: &HashMap<St
 
 /// Draws a layered projectile at Unity (x, y, z), flying along `heading` (radians), `age` seconds
 /// old. Bigger layers (glows) go first, under the smaller ones.
-fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: f32) {
+fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: f32, mod_tint: Option<[u8; 3]>) {
     for (i, l) in layers.iter().enumerate() {
         let a = heading + (l.angle + l.spin * age).to_radians();
         let k = l.scale_anim.as_ref().map_or(1.0, |an| an.at(age));
@@ -796,7 +798,7 @@ fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: 
         let (px, pz) = (x + rx * l.offset[0] + fx * l.offset[1], z + rz * l.offset[0] + fz * l.offset[1]);
         // SpriteRenderer flipX / flipY (and a mirroring parent): mirrored about the pivot.
         let (sx, sy) = (if l.flip[0] { -1.0 } else { 1.0 }, if l.flip[1] { -1.0 } else { 1.0 });
-        render3d::flat_sprite_tinted(&l.tex, px, y + i as f32 * 0.01, pz, l.w * k * sx, l.h * k * sy, l.pivot, [a.cos(), a.sin()], color);
+        render3d::flat_sprite_tinted(&l.tex, px, y + i as f32 * 0.01, pz, l.w * k * sx, l.h * k * sy, l.pivot, [a.cos(), a.sin()], mod_visual::multiply(color, mod_tint));
     }
 }
 
@@ -1287,6 +1289,7 @@ async fn game_main() {
     // and width from meta.json, drawn as a flat strip.
     let mut beam_strips: HashMap<String, Option<(Texture2D, [u8; 4], f32)>> = HashMap::new();
     let mut cash_pops: Vec<(([f32; 2], f64), f32)> = Vec::new();
+    let mut mod_icon_cache = mod_visual::Icons::default();
     // Crossbow Master's "Crit!" (CritText.prefab): (where, when).
     let mut crit_texts: Vec<([f32; 2], f32)> = Vec::new();
     // Effect prefabs (Unity particle systems): upgrade effects so far.
@@ -3253,6 +3256,7 @@ const VINE_END_FRAMES: i32 = 23;
                 p.draw(&shaders, outline_scale);
             }
             macroquad::set_draw_tag("towers");
+            let mod_visuals = mod_visual::active(&game);
             // ParagonTower.SetTowerActive (Steam build @0xd53930): a Paragon not yet active (its
             // purchase playing) has its display scaled to zero, shadow and attack displays with it
             // (recording dart_paragon_fx: scale 0 from the purchase until Finish).
@@ -3361,6 +3365,9 @@ const VINE_END_FRAMES: i32 = 23;
             for (ti, t) in game.towers.iter().enumerate() {
                 if hidden(t) || revealing(t) {
                     continue;
+                }
+                if mod_visuals {
+                    anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
                 }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
@@ -3647,6 +3654,9 @@ const VINE_END_FRAMES: i32 = 23;
                     None => draw_sphere(render3d::gl(t.pos[0], 6.0, t.pos[1]), 6.0, None, BROWN),
                 }
             }
+            if mod_visuals {
+                anim::set_tint(None);
+            }
             // Tower parts with the game's translated effect shaders (Apex Plasma Master's lightning).
             anim::draw_fx(get_time() as f32);
             // Back-pass effects (a held bloon's vines behind it), under the bloons.
@@ -3829,7 +3839,9 @@ const VINE_END_FRAMES: i32 = 23;
                 // Consecutive MOAB-class bloons draw as GPU instances (instanced.rs); anything
                 // else drawn here ends the run first, keeping the painter's order. One with an
                 // overlay draws on its own, the overlay right over it.
-                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty();
+                // (A mod's tint: that one draws on its own too.)
+                let mod_tint = if mod_visuals { mod_visual::tint(&game, mod_refs::BLOON, b.id, &b.mod_data) } else { None };
+                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none();
                 if !instance {
                     if let Some(inst) = instancer.as_mut().filter(|x| x.pending()) {
                         inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);
@@ -3855,7 +3867,13 @@ const VINE_END_FRAMES: i32 = 23;
                         continue;
                     }
                     let idle = m.idle_clip();
+                    if mod_tint.is_some() {
+                        anim::set_tint(mod_tint);
+                    }
                     m.draw(&shaders, idle, bloon_pose_t, pos, std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
+                    if mod_tint.is_some() {
+                        anim::set_tint(None);
+                    }
                     // The overlay mesh (MoabGlueBasic...): a child of the display, same space.
                     for o in &overlays {
                         if let ProjDisplay::Mesh(om) = o {
@@ -3880,6 +3898,7 @@ const VINE_END_FRAMES: i32 = 23;
                             } else {
                                 [255; 4]
                             };
+                            let tint = mod_tint.map_or(tint, |m| std::array::from_fn(|k| if k < 3 { (tint[k] as u16 * m[k] as u16 / 255) as u8 } else { tint[k] }));
                             let y = p[1] - 20.0 / 60f32.to_radians().tan();
                             // A sprite MOAB-class bloon (Test MOAB): lies at the MOAB height and
                             // turns along the track like the 3D ones (rotateToFollowPath).
@@ -4123,7 +4142,12 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             let proj_skins = trophy_cosmetics::ProjectileSkins::new(&root);
-            for p in &game.projectiles {
+            // Mods' projectile tints. The tinted ones are drawn after the rest, so they don't split
+            // the others' mesh instances; without any, the order is the list's.
+            let proj_tints = if mod_visuals { mod_visual::projectile_tints(&game) } else { Default::default() };
+            let tinted = game.projectiles.iter().filter(|p| proj_tints.contains_key(&p.uid)).take(if proj_tints.is_empty() { 0 } else { usize::MAX });
+            for p in game.projectiles.iter().filter(|p| proj_tints.is_empty() || !proj_tints.contains_key(&p.uid)).chain(tinted) {
+                let mod_tint = if proj_tints.is_empty() { None } else { proj_tints.get(&p.uid).copied() };
                 // Display height 10 (HYPOTHESIS), tilt-corrected like bloons.
                 let (x, z) = (p.pos[0], p.pos[1] - 10.0 * tilt);
                 // SetSpriteFromPierceModel (spike piles; entry i shows i + 1 spikes). HYPOTHESIS
@@ -4189,11 +4213,11 @@ const VINE_END_FRAMES: i32 = 23;
                     // real particle effect plays (real sprite prefabs load as Layers).
                     Some(ProjDisplay::Sprite { .. }) if display.and_then(|g| proj_index.get(g)).is_some_and(|n| proj_fx.contains_key(n)) => continue,
                     Some(ProjDisplay::Sprite { tex, w, h, pivot }) => {
-                        render3d::flat_sprite(tex, x, y, z, *w, *h, *pivot, [heading.cos(), heading.sin()]);
+                        render3d::flat_sprite_tinted(tex, x, y, z, *w, *h, *pivot, [heading.cos(), heading.sin()], mod_visual::multiply([255; 4], mod_tint));
                         continue;
                     }
                     Some(ProjDisplay::Layers(ls)) => {
-                        draw_layers(ls, x, y, z, heading, p.age / FPS);
+                        draw_layers(ls, x, y, z, heading, p.age / FPS, mod_tint);
                         continue;
                     }
                     Some(ProjDisplay::Mesh(m)) => {
@@ -4220,13 +4244,22 @@ const VINE_END_FRAMES: i32 = 23;
                                         eprintln!("proj-anim: {name} uid {} age {:.4} clip {} t {:.4} y {:.4} {:.4}", p.uid, p.age / FPS, am.clip_name(c), t, lo, hi);
                                     }
                                     sprite_batch.flush();
+                                    if mod_tint.is_some() {
+                                        anim::set_tint(mod_tint);
+                                    }
                                     am.draw(&shaders, c, t, [x, y, z], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
+                                    if mod_tint.is_some() {
+                                        anim::set_tint(None);
+                                    }
                                     continue;
                                 }
                             }
                         }
                         // (Its prefab's tweens play from when it was made: the pineapple's fall.)
-                        m.draw_at_aged([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch);
+                        match mod_tint {
+                            Some(_) => m.draw_posed([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch, mod_tint),
+                            None => m.draw_at_aged([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch),
+                        }
                         continue;
                     }
                     // A particle-only prefab (Wall of Fire): its own particle effect is all the game
@@ -4236,7 +4269,8 @@ const VINE_END_FRAMES: i32 = 23;
                     // fiery disc.
                     None if p.vel == [0.0, 0.0] && p.frames_left > 6.0 => {
                         let r = p.spec.radius;
-                        render3d::ground_band(p.pos[0], p.pos[1], r, r, Color::new(1.0, 0.75, 0.2, 0.35), Color::new(1.0, 0.3, 0.0, 0.55));
+                        let c = |c: Color| Color::from(mod_visual::multiply(c.into(), mod_tint));
+                        render3d::ground_band(p.pos[0], p.pos[1], r, r, c(Color::new(1.0, 0.75, 0.2, 0.35)), c(Color::new(1.0, 0.3, 0.0, 0.55)));
                         continue;
                     }
                     None => {}
@@ -4244,7 +4278,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let at = render3d::gl(x, 10.0, z);
                 let dir = render3d::gl(p.vel[0], 0.0, p.vel[1]);
                 match &dart {
-                    Some((m, axis)) => render3d::draw_oriented(m, *axis, at, dir, 1.0),
+                    Some((m, axis)) => render3d::draw_oriented(m, *axis, at, dir, 1.0, mod_tint),
                     None => {
                         let v = vec2(p.vel[0], p.vel[1]).normalize_or_zero() * 5.0;
                         draw_line_3d(render3d::gl(p.pos[0] - v.x, 10.0, p.pos[1] - v.y), render3d::gl(p.pos[0] + v.x, 10.0, p.pos[1] + v.y), BLACK);
@@ -4395,7 +4429,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 None => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - heading, &mut scratch),
                             },
                             ProjDisplay::Sprite { tex, w, .. } => render3d::flat_sprite(tex, x, 10.0, z, *w, seg, [0.5, 0.5], [ux, uy]),
-                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, heading, 0.0),
+                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, heading, 0.0, None),
                         }
                     }
                 }
@@ -5152,7 +5186,7 @@ const VINE_END_FRAMES: i32 = 23;
                     match disp {
                         ProjDisplay::Sprite { tex, w, h, pivot } => render3d::flat_sprite(tex, x, 10.0, z, *w, *h, *pivot, [spin.cos(), spin.sin()]),
                         ProjDisplay::Mesh(m) => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - spin, &mut scratch),
-                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, spin, st.age as f32 / FPS),
+                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, spin, st.age as f32 / FPS, None),
                     }
                 }
             }
@@ -5212,6 +5246,10 @@ const VINE_END_FRAMES: i32 = 23;
                 let p = game.towers[t].pos;
                 let at = render3d::to_screen(&cam, [p[0], 0.0, p[1]], vw, vh);
                 h.draw_buffs(at, &game.buff_icons_shown(t));
+            }
+            // Mods' icons, bars, effects and floating texts (mod_visual).
+            if mod_visual::active(&game) {
+                mod_visual::draw_overlay(&game, &cam, vw, vh, hud.as_ref(), &mut mod_icon_cache, &root);
             }
             // Collected cash: CashUp.prefab, "+${0}" in the title font, yellow (1, 0.85, 0) with
             // a black outline, popping in then rising and fading over its 1 s lifespan.
@@ -5344,10 +5382,11 @@ const VINE_END_FRAMES: i32 = 23;
             }
 
             // Darts.
+            let proj_tints = if mod_visual::active(&game) { mod_visual::projectile_tints(&game) } else { Default::default() };
             for p in &game.projectiles {
                 let c = view.to_screen(p.pos);
                 let v = vec2(p.vel[0], -p.vel[1]).normalize_or_zero() * 6.0 * view.s;
-                draw_line(c.x - v.x, c.y - v.y, c.x + v.x, c.y + v.y, 3.0, Color::from_rgba(60, 40, 20, 255));
+                draw_line(c.x - v.x, c.y - v.y, c.x + v.x, c.y + v.y, 3.0, Color::from(mod_visual::multiply([60, 40, 20, 255], proj_tints.get(&p.uid).copied())));
             }
 
             if let (Some(q), Some(tx)) = (marker_at(&game, picking, selected, in_map, mouse_world), &mortar_target) {

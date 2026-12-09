@@ -3485,6 +3485,7 @@ mod tests {
         // (58.x opens on the Mod Manager popup; these are RustTD6's full screen's parts.)
         browser.set_view(&mut node,false);browser.refresh_list(&mut node);
         browser.fit(&mut node,vec2(4622.0,2600.0));
+        browser.rebuild(&mut node);
         // Design rects (before `fit` scales them) of the screen's parts, around the centre.
         let base=node.find(BASE).unwrap();
         let design=|name:&str|{let n=base.find(name).unwrap();let p=browser.design.iter().find(|(d,_)|d==name).unwrap().1;

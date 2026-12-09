@@ -310,6 +310,34 @@ impl Script {
             linker.func_wrap("rtd6", "shield", |mut c: Caller<'_, Host>, amount: f64, cap: f64| -> Result<u32, wasmi::Error> {
                 entity(&mut c, crate::mod_refs::INVALID, |a| a.shield(amount, cap))
             }).map_err(e)?;
+            // Statuses (stage D): `id` this mod's (or `mod:id` another's, to read). Apply / remove
+            // return a status (3 immune, 4 full); `status_get` reads 0 stacks, 1 seconds left,
+            // 2 the source tower, NaN if `r` is gone or hasn't it.
+            linker.func_wrap("rtd6", "status_apply", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, stacks: i64, secs: f64, source: i64| -> Result<u32, wasmi::Error> {
+                let Some(id) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.apply(r, &id, stacks, secs, source))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "status_remove", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                let Some(id) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.remove(r, &id))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "status_get", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, what: u32| -> Result<f64, wasmi::Error> {
+                let Some(id) = text(&c, p, n) else { return Ok(f64::NAN) };
+                let got = entity(&mut c, None, |a| a.status(r, &id))?;
+                Ok(got.map_or(f64::NAN, |(stacks, secs, source)| match what { 0 => stacks as f64, 1 => secs, 2 => source as f64, _ => f64::NAN }))
+            }).map_err(e)?;
+            // Visuals (stage E, presentation only): `look` is an encoded map (see `encode`).
+            linker.func_wrap("rtd6", "visual_show", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                let spec = bytes(&c, p, n).and_then(|b| decode(&mut b.as_slice(), 0)).unwrap_or(Value::Null);
+                entity(&mut c, crate::mod_refs::GONE, |a| a.show(r, &spec))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "visual_hide", |mut c: Caller<'_, Host>, r: i64| -> Result<u32, wasmi::Error> {
+                entity(&mut c, crate::mod_refs::GONE, |a| a.hide(r))
+            }).map_err(e)?;
+            linker.func_wrap("rtd6", "float_text", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, rgb: u32| -> Result<u32, wasmi::Error> {
+                let Some(s) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.float_text(r, &s, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
+            }).map_err(e)?;
             // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {

@@ -92,6 +92,9 @@ Tests (`game/mod_entity_tests.rs`, all `#[ignore]`, need extracted data):
    `spawn_at`. Same on 6a142527 without this change. In release the grid's per-bloon index lists
    would silently go out of step with `bloons`. `game()` is unseeded, so tests using it vary per
    run; the new inheritance test sets `freeplay_seed = 1`. Worth a sim session.
+   Fixed: the lightning phase rebuilds only the broad-phase grid, so `GameGrid` could be out of
+   step when `instant_pass` turned upkeep on; its writes now stop until the next fill. Not checked against
+   recordings (none on this Mac).
 
 ## No-mod cost
 

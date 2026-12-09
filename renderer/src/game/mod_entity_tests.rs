@@ -172,7 +172,7 @@ fn mod_queries_order_nearest_first_and_charge_per_candidate() {
     assert_eq!(q(serde_json::json!({"kind": "bloon", "has": m::CAMO, "limit": 8})), [camo]);
     assert_eq!(q(serde_json::json!({"kind": "bloon", "path": [0, mid - 10.0, mid + 10.0], "exclude": m::make(m::BLOON, ids[0]), "limit": 8})), [ids[1]]);
     assert_eq!(q(serde_json::json!({"kind": "bloon", "name": "RedCamo", "limit": 1})), [camo]);
-    assert!(api.query(&serde_json::json!({"kind": "bloon", "limit": 1, "status": "poison"})).is_none(), "no statuses before stage D");
+    assert!(api.query(&serde_json::json!({"kind": "bloon", "limit": 1, "status": "poison"})).is_none(), "an undeclared status");
     assert!(api.take_fuel() >= 5 * 5 * m::UNIT_FUEL, "every candidate examined is charged");
 }
 
@@ -216,7 +216,7 @@ fn mod_timers_fire_in_a_fixed_order_and_only_for_api_2() {
 #[test]
 #[ignore = "requires locally extracted game data"]
 fn mod_slots_are_inherited_and_hashed() {
-    let slot = |owner: &str| Some(std::sync::Arc::new(vec![m::Slot { owner: owner.into(), data: vec![1], timers: vec![("t".into(), 99)] }]));
+    let slot = |owner: &str| Some(std::sync::Arc::new(vec![m::Slot { owner: owner.into(), data: vec![1], timers: vec![("t".into(), 99)], ..Default::default() }]));
     let mut g = game();
     let bomb = g.tower_defs.iter().position(|(id, _)| id == "BombShooter").unwrap();
     let t = place_near(&mut g, bomb, 200.0);
@@ -312,9 +312,9 @@ fn mod_ricochet_example_turns_darts_toward_the_next_bloon() {
 /// projectiles were made with it (from a projectile) and without (from a tower, or a missed
 /// inheritance path).
 fn inheritance_by_model(tower: &str, upgrades: &[usize], bloons: &[&str], steps: usize) -> std::collections::BTreeMap<String, (u32, u32)> {
-    let slot = Some(std::sync::Arc::new(vec![m::Slot { owner: "b".into(), data: vec![1], timers: vec![] }]));
+    let slot = Some(std::sync::Arc::new(vec![m::Slot { owner: "b".into(), data: vec![1], timers: vec![], ..Default::default() }]));
     let mut g = game();
-    // (Seeded: some seeds hit GameGrid::push's debug assertion with Druid lightning, see the review.)
+    // (Seeded: `game()` is not, and the models seen vary with the seed.)
     g.freeplay_seed = 1;
     let def = g.tower_defs.iter().position(|(id, _)| id == tower).unwrap_or_else(|| panic!("{tower}"));
     g.cash = 1e9;
@@ -368,7 +368,7 @@ fn mod_slots_are_inherited_on_every_emission_path() {
 #[test]
 #[ignore = "requires locally extracted game data"]
 fn mod_bloon_slots_reach_every_descendant() {
-    let slot = Some(std::sync::Arc::new(vec![m::Slot { owner: "a".into(), data: vec![7], timers: vec![("t".into(), 1_000)] }]));
+    let slot = Some(std::sync::Arc::new(vec![m::Slot { owner: "a".into(), data: vec![7], timers: vec![("t".into(), 1_000)], ..Default::default() }]));
     for (name, extra) in [("Zomg", 30), ("Rainbow", 3), ("Lead", 2)] {
         let mut g = game();
         let d = past_spawn(&g, 50.0);
@@ -390,7 +390,7 @@ fn mod_bloon_slots_reach_every_descendant() {
 #[test]
 #[ignore = "requires locally extracted game data"]
 fn mod_tower_slots_survive_the_paragon() {
-    let slot = |o: &str| Some(std::sync::Arc::new(vec![m::Slot { owner: o.into(), data: vec![1], timers: vec![] }]));
+    let slot = |o: &str| Some(std::sync::Arc::new(vec![m::Slot { owner: o.into(), data: vec![1], timers: vec![], ..Default::default() }]));
     let mut g = game();
     let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();
     g.cash = 1e12;
@@ -414,4 +414,23 @@ fn mod_tower_slots_survive_the_paragon() {
     g.remove_sacrificed();
     assert_eq!(g.towers.len(), 1);
     assert_eq!(g.towers[at(&g, placed[0])].mod_data, slot("a"));
+}
+
+/// Lightning pops after bloons were made or removed with the collision grid off (it is rebuilt
+/// only for the broad phase there): these seeds ran `GameGrid`'s upkeep out of step.
+#[test]
+fn druid_lightning_pops_with_a_stale_collision_grid() {
+    for seed in [2, 4, 7, 9] {
+        let mut g = game();
+        g.freeplay_seed = seed;
+        let def = g.tower_defs.iter().position(|(id, _)| id == "Druid").unwrap();
+        g.cash = 1e9;
+        let at = past_spawn(&g, 120.0);
+        let t = place_near(&mut g, def, at);
+        for u in [0, 0] { assert!(g.upgrade(t, u)); }
+        for s in 0..1800 {
+            if s % 30 == 0 { let (n, d) = (g.by_name[["Ceramic", "Zebra"][(s / 30) % 2]], past_spawn(&g, 0.0)); g.spawn(n, d); }
+            g.step();
+        }
+    }
 }

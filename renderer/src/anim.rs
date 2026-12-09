@@ -1119,6 +1119,7 @@ impl AnimModel {
         };
         let mut meshes = Vec::with_capacity(self.parts.len());
         let mut outlines = Vec::new();
+        let body_color = TINT.with(|t| t.get());
         for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)|blink||!p.blink_only){
             let (mut vertices,mut outline_vertices)=if reuse{
                 (take_pose_vertices(part.vcount),if part.outline>0.0{take_pose_vertices(part.vcount)}else{Vec::new()})
@@ -1167,7 +1168,7 @@ impl AnimModel {
                 let (nx, nz) = rot(vn[0], vn[2]);
                 let p = gl(px + pos[0], vp[1] + pos[1], pz + pos[2]);
                 let n = gl(nx, vn[1], nz).normalize_or_zero();
-                vertices.push(Vertex { position: p, uv: part.uv[k], color: [255; 4], normal: n.extend(0.0) });
+                vertices.push(Vertex { position: p, uv: part.uv[k], color: body_color, normal: n.extend(0.0) });
                 if part.outline > 0.0 {
                     let (col, w) = part.vout.get(k).copied().unwrap_or((part.outline_color, part.outline));
                     outline_vertices.push(Vertex {
@@ -1200,6 +1201,14 @@ impl AnimModel {
         }
         (meshes, outlines)
     }
+}
+
+thread_local! {
+    /// The colour the bodies posed now are multiplied by (a mod's tint; white otherwise).
+    static TINT: std::cell::Cell<[u8; 4]> = const { std::cell::Cell::new([255; 4]) };
+}
+pub fn set_tint(rgb: Option<[u8; 3]>) {
+    TINT.with(|t| t.set(rgb.map_or([255; 4], |c| [c[0], c[1], c[2], 255])));
 }
 
 thread_local! {

@@ -41,9 +41,13 @@ const MAX_QUERY: usize = 256;
 pub const UNIT_FUEL: u64 = 10;
 const RHAI_UNITS: u64 = 16;
 
-/// One mod's state on an entity: its bytes and named timers (due step), timers sorted by name.
+/// One script's state on an entity: its bytes and named timers (due step), timers sorted by name.
+/// A slot owned by a bare mod id (no `:`) holds that mod's statuses (`mod_status`), by key.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Slot { pub owner: String, pub data: Vec<u8>, pub timers: Vec<(String, u64)> }
+pub struct Slot { pub owner: String, pub data: Vec<u8>, pub timers: Vec<(String, u64)>, pub statuses: Vec<crate::mod_status::Status> }
+impl Slot {
+    pub fn is_empty(&self) -> bool { self.data.is_empty() && self.timers.is_empty() && self.statuses.is_empty() }
+}
 /// Every mod's slot on an entity, sorted by mod; shared (bloon children, emitted projectiles)
 /// until written. None without mods.
 pub type ModSlots = Option<Arc<Vec<Slot>>>;
@@ -51,9 +55,9 @@ pub type ModSlots = Option<Arc<Vec<Slot>>>;
 pub fn store(slots: &mut ModSlots, slot: Slot) {
     let list = Arc::make_mut(slots.get_or_insert_with(Default::default));
     match list.binary_search_by(|s| s.owner.cmp(&slot.owner)) {
-        Ok(i) if slot.data.is_empty() && slot.timers.is_empty() => { list.remove(i); }
+        Ok(i) if slot.is_empty() => { list.remove(i); }
         Ok(i) => list[i] = slot,
-        Err(_) if slot.data.is_empty() && slot.timers.is_empty() => {}
+        Err(_) if slot.is_empty() => {}
         Err(i) => list.insert(i, slot),
     }
     if list.is_empty() { *slots = None; }
@@ -65,6 +69,11 @@ pub fn hash_slots(slots: &ModSlots, h: &mut blake3::Hasher) {
         for b in [s.owner.as_bytes(), &s.data] { h.update(&(b.len() as u64).to_le_bytes()); h.update(b); }
         h.update(&(s.timers.len() as u64).to_le_bytes());
         for (name, due) in &s.timers { h.update(&(name.len() as u64).to_le_bytes()); h.update(name.as_bytes()); h.update(&due.to_le_bytes()); }
+        // (Stage D: only slots holding statuses add to the hash.)
+        if !s.statuses.is_empty() {
+            h.update(&(s.statuses.len() as u64).to_le_bytes());
+            for x in &s.statuses { x.hash(h); }
+        }
     }
 }
 
@@ -104,10 +113,15 @@ pub struct Call {
     rhai_units: u64,
     /// The earliest timer set during the call.
     pub due: u64,
+    /// The earliest status tick or end set during the call, and the statuses it removed.
+    pub status_due: u64,
+    pub ended: Vec<crate::mod_status::Ended>,
+    /// What it asked to show (presentation only: `mod_visual`).
+    pub visuals: Vec<crate::mod_visual::Op>,
 }
 impl Call {
     pub fn new(owner: Arc<str>, api: u32) -> Self {
-        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX }
+        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new() }
     }
     fn charge(&mut self, units: u64) {
         self.cost += units;
@@ -242,16 +256,21 @@ impl Api<'_> {
         call.writes.push(Write::Set { r, field, value, layer });
         OK
     }
-    /// This mod's slot on `r` as the call sees it, or None if `r` is gone.
+    /// This script's slot on `r` as the call sees it, or None if `r` is gone.
     fn slot(&self, r: i64, call: &mut Call) -> Option<Slot> {
+        let owner = call.owner.clone();
+        self.slot_of(r, &owner, call)
+    }
+    /// `owner`'s slot on `r` as the call sees it (its script's, or its mod's statuses).
+    fn slot_of(&self, r: i64, owner: &str, call: &mut Call) -> Option<Slot> {
         let (kind, id) = split(r)?;
         let i = find(self.g, kind, id, call)?;
-        if let Some((_, s)) = call.pending.iter().find(|(p, _)| *p == r) { return Some(s.clone()); }
-        Some(slots(self.g, kind, i).as_deref().and_then(|v| v.iter().find(|s| *s.owner == *call.owner)).cloned()
-            .unwrap_or_else(|| Slot { owner: call.owner.to_string(), ..Default::default() }))
+        if let Some((_, s)) = call.pending.iter().find(|(p, s)| *p == r && s.owner == owner) { return Some(s.clone()); }
+        Some(slots(self.g, kind, i).as_deref().and_then(|v| v.iter().find(|s| s.owner == owner)).cloned()
+            .unwrap_or_else(|| Slot { owner: owner.to_string(), ..Default::default() }))
     }
     fn keep(call: &mut Call, r: i64, slot: Slot) {
-        match call.pending.iter_mut().find(|(p, _)| *p == r) { Some(p) => p.1 = slot, None => call.pending.push((r, slot)) }
+        match call.pending.iter_mut().find(|(p, s)| *p == r && s.owner == slot.owner) { Some(p) => p.1 = slot, None => call.pending.push((r, slot)) }
     }
     pub fn data(&self, r: i64) -> Option<Vec<u8>> { self.slot(r, &mut self.call.borrow_mut()).map(|s| s.data) }
     pub fn set_data(&self, r: i64, bytes: &[u8]) -> u32 {
@@ -301,9 +320,146 @@ impl Api<'_> {
     pub fn shield_now(&self) -> f64 { self.g.mod_events.shield }
     /// The references `spec` matches (see `mods/README.md`), or None if it is malformed.
     pub fn query(&self, spec: &Value) -> Option<Vec<i64>> {
-        let q = Query::parse(spec)?;
+        let mut q = Query::parse(spec)?;
+        if let Some(key) = q.status.as_deref().map(|name| self.status_key(name, false)) {
+            let key = key?;
+            if self.g.mod_statuses[key as usize].bloon() != (q.kind == BLOON) { return None; }
+            q.status_key = Some(key);
+        }
         Some(q.run(self.g, &mut self.call.borrow_mut()))
     }
+
+    /// A status's key: `name` is this mod's, or `mod:name` another's (readable only, unless `own`).
+    fn status_key(&self, name: &str, own: bool) -> Option<u16> {
+        let call = self.call.borrow();
+        let mine = crate::mod_status::mod_of(&call.owner);
+        let (owner, id) = name.split_once(':').unwrap_or((mine, name));
+        if own && owner != mine { return None; }
+        self.g.mod_statuses.iter().position(|d| d.owner == owner && d.id == id).map(|k| k as u16)
+    }
+    /// `apply(ref, id, stacks, duration, source)`: `duration` seconds (0: the declared one),
+    /// `source` a tower reference or 0. Immediate. See `mod_status::Reapply`.
+    pub fn apply(&self, r: i64, name: &str, stacks: i64, secs: f64, source: i64) -> u32 {
+        use crate::mod_status as st;
+        let Some(key) = self.status_key(name, true) else { return INVALID };
+        let d = &self.g.mod_statuses[key as usize];
+        let credit = match split(source) { Some((TOWER, t)) => t, _ if source == 0 => 0, _ => return INVALID };
+        if !(1..=st::MAX_STACKS as i64).contains(&stacks) || !secs.is_finite() || !(0.0..=3600.0).contains(&secs) { return INVALID; }
+        let Some((kind, id)) = split(r) else { return GONE };
+        if kind != if d.bloon() { BLOON } else { TOWER } { return INVALID; }
+        let mut call = self.call.borrow_mut();
+        let Some(i) = find(self.g, kind, id, &mut call) else { return GONE };
+        // (Immunity and inheritance; the modifiers are set for the stacks it ends up with.)
+        let fx = d.fx();
+        if kind == BLOON && fx.immune & bloon_bits(self.g, i) != 0 { return st::IMMUNE; }
+        let Some(mut slot) = self.slot_of(r, &d.owner, &mut call) else { return GONE };
+        let now = self.g.sim_elapsed;
+        let end = now + st::steps(if secs > 0.0 { secs } else { d.duration });
+        let stacks = (stacks as u32).min(d.max_stacks);
+        match slot.statuses.binary_search_by_key(&key, |s| s.key) {
+            Ok(k) => {
+                let s = &mut slot.statuses[k];
+                match d.reapply {
+                    st::Reapply::Ignore => return OK,
+                    st::Reapply::Refresh => { s.stacks = s.stacks.max(stacks); s.end = end; }
+                    st::Reapply::AddRefresh => { s.stacks = s.stacks.saturating_add(stacks).min(d.max_stacks); s.end = end; }
+                    st::Reapply::Longest => { s.stacks = s.stacks.max(stacks); s.end = s.end.max(end); }
+                }
+                s.fx = d.fx_for(s.stacks);
+                // (The tick keeps its phase: a status reapplied often still ticks.)
+                if s.credit != credit { s.credit = credit; s.src = 0; }
+                call.status_due = call.status_due.min(s.due());
+            }
+            Err(_) if slot.statuses.len() >= st::PER_ENTITY => return st::FULL,
+            Err(k) => {
+                let tick = if d.tick > 0.0 { now + st::steps(d.tick) } else { u64::MAX };
+                let s = st::Status { key, stacks, end, tick, credit, src: 0, fx: d.fx_for(stacks) };
+                call.status_due = call.status_due.min(s.due());
+                slot.statuses.insert(k, s);
+            }
+        }
+        Self::keep(&mut call, r, slot);
+        OK
+    }
+    /// `remove(ref, id)`: immediate; its `on_status_end` (reason "removed") comes at the next
+    /// step boundary.
+    pub fn remove(&self, r: i64, name: &str) -> u32 {
+        let Some(key) = self.status_key(name, true) else { return INVALID };
+        let owner = self.g.mod_statuses[key as usize].owner.clone();
+        let mut call = self.call.borrow_mut();
+        let Some(mut slot) = self.slot_of(r, &owner, &mut call) else { return GONE };
+        if let Ok(k) = slot.statuses.binary_search_by_key(&key, |s| s.key) {
+            let s = slot.statuses.remove(k);
+            call.ended.push(crate::mod_status::Ended { at: self.g.sim_elapsed, r, key, stacks: s.stacks, credit: s.credit, src: s.src });
+            Self::keep(&mut call, r, slot);
+        }
+        OK
+    }
+    /// `status(ref, id)`: (stacks, seconds left, source tower reference), None if `r` is gone or
+    /// hasn't it (or the id is unknown).
+    pub fn status(&self, r: i64, name: &str) -> Option<(u32, f64, i64)> {
+        let key = self.status_key(name, false)?;
+        let owner = self.g.mod_statuses[key as usize].owner.clone();
+        let mut call = self.call.borrow_mut();
+        let slot = self.slot_of(r, &owner, &mut call)?;
+        let s = slot.statuses.iter().find(|s| s.key == key)?;
+        Some((s.stacks, s.end.saturating_sub(self.g.sim_elapsed) as f64 / crate::game::FPS as f64, make(TOWER, s.credit)))
+    }
+
+    /// `show(ref, look)`: this mod's look on an entity (replacing its last), drawn after the hook
+    /// returns; a projectile takes only `tint` and `seconds`. Presentation only (`mod_visual`): the
+    /// result says only whether `r` is there and the look well formed.
+    pub fn show(&self, r: i64, spec: &Value) -> u32 {
+        let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
+        let Some((look, secs)) = crate::mod_visual::Look::parse(spec, &owner, &self.g.mod_icons) else { return INVALID };
+        if split(r).is_some_and(|(k, _)| k == PROJECTILE) && (look.icon.is_some() || look.bar.is_some() || look.color.is_some() || look.effect.is_some()) { return INVALID; }
+        let until = if secs > 0.0 { self.g.sim_elapsed + crate::mod_status::steps(secs) } else { u64::MAX };
+        self.visual(r, |_, _| crate::mod_visual::Op::Show(r, owner, Some((look, until))))
+    }
+    /// `hide(ref)`: removes this mod's `show` (statuses' visuals stay).
+    pub fn hide(&self, r: i64) -> u32 {
+        let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
+        self.visual(r, |_, _| crate::mod_visual::Op::Show(r, owner, None))
+    }
+    /// `float_text(ref, text, colour)`: rises from where the entity (a projectile too) is now.
+    pub fn float_text(&self, r: i64, text: &str, color: [u8; 3]) -> u32 {
+        let Some(text) = crate::mod_visual::Text::clean(text) else { return INVALID };
+        let Some((kind, id)) = split(r) else { return GONE };
+        let mut call = self.call.borrow_mut();
+        let Some(i) = find(self.g, kind, id, &mut call) else { return GONE };
+        let (pos, height) = match kind {
+            BLOON => { let b = &self.g.bloons[i]; (b.pos, if self.g.defs[b.kind].model.is_some() { 120.0 } else { 20.0 }) }
+            TOWER => (self.g.towers[i].pos, 12.0),
+            _ => (self.g.projectiles[i].pos, 12.0),
+        };
+        Self::push_visual(&mut call, crate::mod_visual::Op::Text(crate::mod_visual::Text { at: self.g.sim_elapsed, pos, height, text, color }));
+        OK
+    }
+    fn visual(&self, r: i64, op: impl FnOnce(u8, usize) -> crate::mod_visual::Op) -> u32 {
+        let Some((kind, id)) = split(r) else { return GONE };
+        let mut call = self.call.borrow_mut();
+        let Some(i) = find(self.g, kind, id, &mut call) else { return GONE };
+        Self::push_visual(&mut call, op(kind, i));
+        OK
+    }
+    /// (A call keeps at most this many: the rest are not drawn.)
+    fn push_visual(call: &mut Call, op: crate::mod_visual::Op) {
+        if call.visuals.len() < crate::mod_visual::MAX_TEXTS * 8 { call.visuals.push(op); }
+    }
+}
+
+/// A bloon's `query` bits (`has` / `lacks`, and statuses' `immune`).
+pub fn bloon_bits(g: &Game, i: usize) -> u32 {
+    let b = &g.bloons[i];
+    bloon_bits_of(b, &g.defs[b.kind])
+}
+pub fn bloon_bits_of(b: &crate::game::Bloon, d: &crate::data::BloonDef) -> u32 {
+    b.properties(d) | if b.camo(d) { CAMO } else { 0 } | if d.tags.iter().any(|t| t == "Fortified") { FORTIFIED } else { 0 }
+        | if d.grow.is_some() { REGROW } else { 0 } | if d.is_moab { MOAB } else { 0 }
+}
+/// Whether an entity's slots hold status `key` (of mod `owner`).
+fn has_status(slots: &ModSlots, owner: &str, key: u16) -> bool {
+    slots.as_deref().into_iter().flatten().any(|s| s.owner == owner && s.statuses.iter().any(|x| x.key == key))
 }
 
 /// `query`'s bits for `has` / `lacks`: the native BloonProperties (1 lead, 2 black, 4 white,
@@ -315,12 +471,12 @@ pub const MOAB: u32 = 256;
 #[derive(Debug, PartialEq)]
 enum Shape { All, Circle([f32; 3]), Path(u8, f32, f32) }
 #[derive(Debug, PartialEq)]
-struct Query { kind: u8, shape: Shape, has: u32, lacks: u32, name: Option<String>, tag: Option<String>, exclude: i64, limit: usize }
+struct Query { kind: u8, shape: Shape, has: u32, lacks: u32, name: Option<String>, tag: Option<String>, status: Option<String>, status_key: Option<u16>, exclude: i64, limit: usize }
 impl Query {
     fn parse(v: &Value) -> Option<Self> {
         let m = v.as_object()?;
         let num = |v: &Value| v.as_f64().filter(|v| v.is_finite());
-        let mut q = Query { kind: 0, shape: Shape::All, has: 0, lacks: 0, name: None, tag: None, exclude: 0, limit: 0 };
+        let mut q = Query { kind: 0, shape: Shape::All, has: 0, lacks: 0, name: None, tag: None, status: None, status_key: None, exclude: 0, limit: 0 };
         for (k, v) in m {
             match k.as_str() {
                 "kind" => q.kind = match v.as_str()? { "bloon" => BLOON, "tower" => TOWER, "projectile" => PROJECTILE, _ => return None },
@@ -338,16 +494,19 @@ impl Query {
                 "lacks" => q.lacks = u32::try_from(v.as_u64()?).ok()?,
                 "name" => q.name = Some(v.as_str().filter(|s| s.len() <= 96)?.to_owned()),
                 "tag" => q.tag = Some(v.as_str().filter(|s| s.len() <= 64)?.to_owned()),
+                "status" => q.status = Some(v.as_str().filter(|s| !s.is_empty() && s.len() <= 98)?.to_owned()),
                 "exclude" => q.exclude = v.as_i64()?,
                 "limit" => q.limit = usize::try_from(v.as_u64()?).ok().filter(|n| (1..=MAX_QUERY).contains(n))?,
                 _ => return None,
             }
         }
         let bloon_only = q.has != 0 || q.lacks != 0 || q.tag.is_some() || matches!(q.shape, Shape::Path(..));
-        (q.kind != 0 && q.limit != 0 && (q.kind == BLOON || !bloon_only) && (q.kind != PROJECTILE || q.name.is_none())).then_some(q)
+        (q.kind != 0 && q.limit != 0 && (q.kind == BLOON || !bloon_only) && (q.kind != PROJECTILE || q.name.is_none() && q.status.is_none())).then_some(q)
     }
     fn run(&self, g: &Game, call: &mut Call) -> Vec<i64> {
         let exclude = split(self.exclude).filter(|e| e.0 == self.kind).map_or(0, |e| e.1);
+        let owner = self.status_key.map_or("", |k| g.mod_statuses[k as usize].owner.as_str());
+        let lacks_status = |slots: &ModSlots| self.status_key.is_some_and(|k| !has_status(slots, owner, k));
         let near = |p: [f32; 2]| match self.shape {
             Shape::Circle([x, y, r]) => { let (dx, dy) = (p[0] - x, p[1] - y); let d2 = dx * dx + dy * dy; (d2 <= r * r).then_some(d2) }
             _ => Some(0.0),
@@ -357,11 +516,10 @@ impl Query {
         match self.kind {
             BLOON => {
                 call.charge(g.bloons.len() as u64);
-                for b in &g.bloons {
+                for (i, b) in g.bloons.iter().enumerate() {
                     let d = &g.defs[b.kind];
-                    if b.hp <= 0 || b.id == exclude { continue; }
-                    let bits = b.properties(d) | if b.camo(d) { CAMO } else { 0 } | if d.tags.iter().any(|t| t == "Fortified") { FORTIFIED } else { 0 }
-                        | if d.grow.is_some() { REGROW } else { 0 } | if d.is_moab { MOAB } else { 0 };
+                    if b.hp <= 0 || b.id == exclude || lacks_status(&b.mod_data) { continue; }
+                    let bits = bloon_bits(g, i);
                     if bits & self.has != self.has || bits & self.lacks != 0 { continue; }
                     if self.name.as_deref().is_some_and(|n| g.mod_bloon_name(b.kind) != n) { continue; }
                     if let Some(tag) = &self.tag {
@@ -378,7 +536,7 @@ impl Query {
             TOWER => {
                 call.charge(g.towers.len() as u64);
                 for t in &g.towers {
-                    if t.id == exclude || self.name.as_deref().is_some_and(|n| g.tower_defs[t.def].0 != n) { continue; }
+                    if t.id == exclude || self.name.as_deref().is_some_and(|n| g.tower_defs[t.def].0 != n) || lacks_status(&t.mod_data) { continue; }
                     if let Some(k) = near(t.pos) { found.push((k, t.id, 0)); }
                 }
             }
@@ -410,8 +568,8 @@ mod tests {
     }
     #[test] fn mod_slots_sort_by_mod_and_vanish_when_empty() {
         let mut s: ModSlots = None;
-        store(&mut s, Slot { owner: "b".into(), data: vec![1], timers: vec![] });
-        store(&mut s, Slot { owner: "a".into(), data: vec![], timers: vec![("t".into(), 4)] });
+        store(&mut s, Slot { owner: "b".into(), data: vec![1], timers: vec![], ..Default::default() });
+        store(&mut s, Slot { owner: "a".into(), data: vec![], timers: vec![("t".into(), 4)], ..Default::default() });
         assert_eq!(s.as_deref().unwrap().iter().map(|s| s.owner.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         store(&mut s, Slot { owner: "a".into(), ..Default::default() });
         store(&mut s, Slot { owner: "b".into(), ..Default::default() });
@@ -420,9 +578,11 @@ mod tests {
     #[test] fn mod_query_specs_are_strict() {
         let ok = Query::parse(&json!({"kind":"bloon","circle":[1,2,3],"has":32,"tag":"x","exclude":0,"limit":4})).unwrap();
         assert_eq!(ok.shape, Shape::Circle([1.0, 2.0, 3.0]));
+        assert_eq!(Query::parse(&json!({"kind":"tower","status":"m:aura","limit":2})).unwrap().status.as_deref(), Some("m:aura"));
         for bad in [json!({"kind":"bloon"}), json!({"kind":"bloon","limit":0}), json!({"kind":"bloon","limit":257}),
             json!({"kind":"tower","limit":1,"has":1}), json!({"kind":"tower","limit":1,"path":[0,0,1]}),
-            json!({"kind":"bloon","limit":1,"circle":[0,0,-1]}), json!({"kind":"bloon","limit":1,"status":"x"}),
+            json!({"kind":"bloon","limit":1,"circle":[0,0,-1]}), json!({"kind":"projectile","limit":1,"status":"x"}),
+            json!({"kind":"bloon","limit":1,"status":""}),
             json!({"kind":"projectile","limit":1,"name":"x"}), json!([1])] {
             assert_eq!(Query::parse(&bad), None, "{bad}");
         }

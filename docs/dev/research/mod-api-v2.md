@@ -129,8 +129,8 @@ Each stage is one or more commits, with Rhai and Wasm tests, a no-mod state-hash
 | A | versioning, name-resolved fields, mod state in the co-op hash, remove the replaced calls | baseline `wasm-shield` still runs. Done 2026-12-08 (`compare.sh` not run) |
 | B | references, get/set, data, timers, queries | ricochet (retargets projectiles). Done 2026-12-08 (`compare.sh` not run) |
 | C | new events, source snapshots, game-level mod shield | leak insurance / economy. Done 2026-12-08 (`compare.sh` not run) |
-| D | bloon statuses, then tower statuses | stacking poison; tower aura |
-| E | visuals | poison and aura gain tint and bars |
+| D | bloon statuses, then tower statuses | stacking poison; tower aura. Done 2026-12-08 (`compare.sh` not run) |
+| E | visuals | poison and aura gain tint and bars. Done 2026-12-08 (`compare.sh` not run) |
 | Acceptance | Genshin session ports; no host changes should be needed | `genshin-reactions` |
 
 Main engine risks: projectiles are removed at about a dozen sites in `game.rs`, which need one path
@@ -206,6 +206,75 @@ Code: `renderer/src/mod_events.rs` (bits, sources, notes, the shield), `game/mod
   children outside a hit take its source's cause (an ability's stay `ability`), as do the later
   volleys of an over-time emission. Emissions of bloon effects are `Tower`, also when a hit of a
   child emission sets them off (no inherited slots).
+
+## Stage D as built (2026-12-08)
+
+Code: `renderer/src/mod_status.rs` (declarations, instances, modifiers, inheritance),
+`mod_refs::Api::apply` / `remove` / `status` and the query's `status` filter,
+`game/mod_status_api.rs` (`Game::mod_status_step`), tests `game/mod_status_tests.rs`; user docs
+`mods/README.md`, "Statuses".
+
+- Declarations: `Manifest::statuses` (api 2 only, at most 32), passed by `content::compile` into the
+  game JSON's `mod_statuses` with the mod's id (`Decl::owner`), so co-op peers get the same list;
+  `Game::mod_statuses`, a status's key is its index.
+- Storage: a status is a `mod_status::Status` in the slot owned by the bare mod id (script slots
+  are `mod:script`), so statuses are per mod (16 per entity), hashed with the slots, shared with
+  bloon children and kept through upgrades like data. Each instance copies its declaration's
+  modifiers and flags (`Fx`), so `Bloon::speed_mult` and `damage_inner` read them off the bloon.
+- Defaults chosen: `modify` applies once per status unless it declares `per_stack` (then
+  `Decl::fx_for`: m^stacks by repeated squaring, add x stacks, clamped to one value's range; set at
+  every `apply`, the only place stacks change);
+  `refresh` keeps the larger stacks; a reapply never moves the next tick; `apply` with 0 seconds
+  takes the declared duration; a status a script removes gets `on_status_end` ("removed") at the
+  next boundary (hooks can't dispatch); a popped bloon's or sold tower's statuses end silently.
+  Non-inherited statuses are dropped for every child, the first one too (as `mod_tags`).
+- Ticks and ends: `Runtime::status_due` skips the scan until one is due (`None` without statuses,
+  so `pending_entities` and the step gate are unchanged without mods); they run after timers,
+  before `on_tick`. Tick damage: `damage_from` with `Hit::of(src, STATUS)`, `src` interned when the
+  status is stored (`mod_source_in_hook`: the runtime is out of the game during a hook), tag
+  `mod:id`, pops credited to the status's tower.
+- Damage taken: `(damage + add) x mult`, rounded, in `damage_inner` at the top of a pass for hits
+  that do damage, before `before_damage`.
+- No mods: the scratch runs (`mod_free_scratch_game_digest`, 6 and 1 towers) and a support run
+  (`mod_free_support_game_digest`: a Jungle Drums Village and a Berserker Brew Alchemist buffing
+  four towers; asserts the buffs are on) give the same digests as 8673b87a. Growth (test build):
+  `Game` 9128 -> 9192, `Runtime` 896 -> 936; `Bloon`, `Tower`, `Projectile`, `Effect` unchanged
+  (`Slot`, on the heap, gained a `Vec`).
+- Tower modifiers (second commit): `Buff::mod_status` (range, rate, damage, pierce), set by
+  `compute_buffs_raw` around the unchanged native pass (`compute_buffs_native`) only for towers
+  with mod slots, and read only where it is Some, so native values are bit-identical without a
+  status. Not folded into the native fields, so `Buff::touched` (UpdatedModel) and the Trance Totem's
+  range copy don't see it. Range: end of `range_with` (after the Fan Club floor). Rate: the
+  weapons' `buff_rate` (both places it is set, so a change re-derives `rate_frames`) and the
+  Gyrfalcon's thrash rate; before the model's `rate_min` floor. Damage / pierce: end of
+  `Buff::projectile` (every damaging projectile and sub-projectile, chill shards and state emits,
+  as Sub Commander / CallToArms reach them; damage also scales tag / type additives) and bloon
+  effects' emitted projectiles (P-EFFECTBUFF). The track-point signature hashes the multipliers
+  only when present. Not applied (no sound single place): damage-over-time ticks (bloon effects
+  carry their own damage), sub-towers / pets (towers of their own), the Gyrfalcon thrash's damage,
+  powers. Growth: `Buff` 472 -> 496. Proof mod `tools/mod_examples/war-drums`.
+
+## Stage E as built (2026-12-08)
+
+Code: `renderer/src/mod_visual.rs`; user docs `mods/README.md`, "Visuals".
+
+- Status visuals live on the declaration (`Decl::visual`), never in `Status` / `Fx` (hashed).
+  Script looks and texts: `Call::visuals` -> `Runtime::visuals` (not hashed), pruned in
+  `mod_drain_events`. Calls return only gone / invalid from sim state and the compiled manifest.
+- Icons: manifest `icons` -> `mod_icons` keys; decoded at `Catalog::scan`; `room_json` requires
+  each in the room's files. Time bar: time left / declared duration, capped at 1.
+- Renderer: gated on `mod_visual::active`. Tint is the body vertex colour (`anim::set_tint`) for
+  towers and MOAB-class models (a tinted one leaves the instancer) and the sprite colour for the
+  rest; icons, bars, effects and text are a screen pass (`draw_overlay`).
+- Co-op: the room check (`coop/src/mods.rs`) refused every `api_version` but 1, so no api 2 mod
+  could be in a room (a gap since stage A); it takes 1 and 2 now. No two-client room was run.
+- Projectile tint (added later): scripts' looks only (`projectile_tints`; projectiles have no
+  status visuals), `tint` / `seconds` accepted, the rest refused. Tinted paths: sprite, layered
+  sprites, animated model, static / tweened model (CPU posed, not instanced), dart-mesh and fiery
+  disc stand-ins, 2D view lines. Tinted projectiles are drawn after the others, so untinted mesh
+  instances stay merged. Split / emitted projectiles have new uids: no look.
+- Not done: projectiles' icon / bar / effect; tint of particle effects, translated-shader parts,
+  lightning bolts; native particle effects as `effect`.
 
 ## Questions for the owner (defaults apply if unanswered)
 

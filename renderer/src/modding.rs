@@ -35,6 +35,10 @@ pub struct Manifest {
     /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
     /// official events.
     #[serde(default)] pub utility:BTreeMap<String,bool>,
+    /// Mod API 2: engine-tracked statuses (`mod_status`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub statuses:Vec<crate::mod_status::Decl>,
+    /// Mod API 2: PNGs under assets/ that statuses and scripts may draw (`mod_visual`).
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub icons:Vec<String>,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -232,6 +236,8 @@ impl Manifest {
             return Err(format!("Unknown utility switch {k}"));
         }
         for edit in &m.content{edit.validate()?;}
+        crate::mod_status::validate(&m.statuses,m.api_version)?;
+        crate::mod_visual::validate(&m.icons,&m.statuses,m.api_version)?;
         Ok(m)
     }
 }
@@ -257,6 +263,7 @@ impl Catalog {
             let manifest=std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|m|{
                 if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
+                    .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
         }).collect();
@@ -424,6 +431,11 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
         serde_json::Value::Object(o)=>o.values().for_each(|v|custom_art(v,out)),_=>{},
     }}
     let sent=|key:&str|crate::mod_assets::segments(key).is_some_and(|(owner,asset)|packages.iter().any(|p|p.id==owner&&p.assets.iter().any(|f|f.path==format!("assets/{asset}/meta.json"))));
+    for (manifest,package) in manifests.iter().zip(packages){
+        if let Some(icon)=manifest.icons.iter().find(|i|!package.assets.iter().any(|f|f.path==format!("assets/{i}"))){
+            return Err(format!("{}: assets/{icon} isn't in the room's mod files",manifest.name));
+        }
+    }
     for manifest in &manifests {for edit in &manifest.content {
         if let content::Edit::Script{module,..}=edit{
             if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){

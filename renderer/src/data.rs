@@ -32,6 +32,12 @@ pub struct GameData {
     pub challenge: Option<rrbtd6_coop::Challenge>,
     #[serde(default)]
     pub mod_scripts: Vec<crate::mod_runtime::Definition>,
+    /// Mod API 2 statuses declared by the enabled mods (`mod_status`), with their mod's id.
+    #[serde(default)]
+    pub mod_statuses: Vec<crate::mod_status::Decl>,
+    /// The enabled mods' icons (`mod_visual`), as `mod:<id>/<path>`.
+    #[serde(default)]
+    pub mod_icons: Vec<String>,
     #[serde(default)]
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
