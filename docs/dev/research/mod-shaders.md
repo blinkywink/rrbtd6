@@ -1,4 +1,4 @@
-# Mod shaders: spec (2026-12-09; owner decisions applied, nothing built)
+# Mod shaders: spec (2026-12-09; owner decisions applied; first slice built, see As built)
 
 Owner request: mods can change how the game's own world shaders draw, ship GLSL, and pass a small
 block of script data (Wasm and Rhai) to the shader as a data texture. This is a spec only. File and
@@ -713,4 +713,51 @@ hooks rather than whole programs.
 
 ## As built
 
-(Nothing yet.)
+### First slice (2026-12-09): stage A + the stage B core, `sprites` fragment only
+
+Built end to end for one target; everything else in A-F is still open.
+- **Markers** (`render3d.rs` `SPRITE_VS` / `SPRITE_FS`): `decl` + `vertex_out` in the vertex
+  program, `decl` + `fragment_color gl_FragColor` in the fragment one. Deviation from 1.3: the
+  `fragment_color` VAR is `gl_FragColor`, placed *after* the existing write (the hook line is
+  `gl_FragColor = rtd6_fragment(gl_FragColor);`), because the spec's `vec4 c` rewrite changes the
+  stock text. With markers only as extra lines, `stock()` (marker lines removed) is **byte for
+  byte** the old program; `sprite_vs()` / `sprite_fs()` feed every stock consumer (SPRITE_MAT,
+  ADD_MAT, OPAQUE_MAT, UP_MAT, static_map's raw pipeline). Test
+  `mod_shaders::marker_tests::stock_sprite_program_is_byte_identical` holds the old literals.
+  No `vertex_position` marker yet (it needs a `vec3` local = a code change), so vertex hooks fall
+  back with the 1.3 message. Markers a hook needs are checked per hook kind (fragment: `decl`,
+  `vertex_out`, `fragment_color`), not "all four".
+- **`renderer/src/mod_shaders.rs`**: marker parser / splicer (refuses unknown, duplicate,
+  wrong-stage, malformed lines), the 2.2 checker (comment stripping, directive allow-list, token
+  scan, object- and function-like macro expansion with argument substitution, Appendix A loop
+  headers with const ints, nest product, lookups x loop iterations, hook-function presence,
+  `rtd6_` names: declared / not in this build / unknown), manifest types + `validate` +
+  `check_files`, `sprite_program` (prelude, `#line 0` so driver lines are the mod file's: macOS
+  confirmed GLSL ES 1.00's "next line is n+1"), the registry (thread-local, keyed by the
+  `Arc` in `Game::mod_shaders`, built on the first world pass of a new match), `begin_world` /
+  `end_world` around the world pass in main.rs (menu worlds, overlay and HUD draw stock),
+  `sprite_override` read by `render3d::with_sprite_mat` (flat additive sprites, sprite geometry,
+  `draw_blended`); `verify_sprite_submission` stays stock.
+- **sprites inputs in this build:** `stock`, `rtd6_uv` (own highp varying), `rtd6_color`
+  (`#define` of the stock `color` varying), `Texture`, `rtd6_world` (Model x position, z negated),
+  `RTD6_API` 1, `RTD6_ADDITIVE`. `rtd6_slot` / `rtd6_kind` / clock / screen / helpers are refused
+  as "not available ... in this game version" until stage C.
+- **Manifest:** `shaders { about, targets }` (api 2). `data` / `uniforms` are refused ("needs a later
+  version"); `models` is an unknown target. `particles` / `map` / `post` load and fall back with
+  "... has no `decl` marker". Files: `assets/<folder>/<file>.glsl`, caps 16 / 8 / 64 KiB, UTF-8 no
+  NUL, folder named after the id; counted by `mod_bytes` (test). `game_json` no longer drops a
+  shader-only mod; `room_json` requires the hook files in the room's assets. `GameData` /
+  `Game::mod_shaders` carry `Decl { owner, name, targets }`: not in `coop_digest`.
+- **Errors:** miniquad `gl.rs` asserts (create shader / program, empty log) are `ShaderError`s, and
+  failed shaders / programs are deleted. Messages go to stderr and to the mod's Mods-screen page
+  ("SHADER PROBLEM", `mod_shaders::problems`), kept until the next match load. One mod per target
+  in load order, also when the first one fails (spec wording). **No toast yet** (the game has no
+  toast system), no red line on the list entry, no permission switch.
+- **SDK / docs:** `modsdk.py` `Mod.shader_hook(target, fragment, vertex=, about=)`; example
+  `tools/mod_examples/sprite-tint` (Rust + Python tests); `mods/README.md` "Shaders",
+  `mods/mod.schema.json` `shaders`, website page "Shaders" (API 2).
+- **Seen on macOS** (autotest screenshots, temporary root): a solid-blue hook turns the bloons blue
+  while Quincy, the map, particles and HUD stay stock; a hook with an undeclared name logs the
+  driver line (`ERROR: 0:2: ...`) and draws stock; no panic.
+- Next: stage B's `particles` and `map` (markers in particles.rs and static_map/OPAQUE_MAT), the
+  `vertex_position` marker, toast and list line, then C (data textures, slots, clock).
