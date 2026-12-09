@@ -1015,15 +1015,15 @@ impl Hud {
         let toasts = crate::shader_guard::toasts();
         if !toasts.is_empty() {
             let s = Self::canvas_scale();
-            let (w, h) = ((screen_width() * 0.7).min(1500.0 * s), 70.0 * s);
+            let (w, h) = ((screen_width() * 0.6).min(1700.0 * s), 100.0 * s);
             for (i, (text, a)) in toasts.iter().enumerate() {
-                let y = 150.0 * s + i as f32 * (h + 12.0 * s);
+                let y = screen_height() * 0.13 + i as f32 * (h + 14.0 * s);
                 let x = (screen_width() - w) / 2.0;
                 draw_rectangle(x, y, w, h, Color::new(0.08, 0.06, 0.04, 0.82 * a));
-                draw_rectangle_lines(x, y, w, h, 3.0 * s, Color::new(1.0, 0.78, 0.25, 0.9 * a));
+                draw_rectangle_lines(x, y, w, h, (6.0 * s).max(2.0), Color::new(1.0, 0.78, 0.25, 0.9 * a));
                 let style = TmpStyle { outline: Color::new(0.0, 0.0, 0.0, *a), outline_width: 0.2, face_dilate: 0.1, ..Default::default() };
                 self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None, text, rect: Rect::new(x + 20.0 * s, y, w - 40.0 * s, h),
-                    size: 34.0 * s, color: Color::new(1.0, 1.0, 1.0, *a), h_align: 2, v_align: 512, style: &style, bold: false, spacing: 0.0 });
+                    size: 50.0 * s, color: Color::new(1.0, 1.0, 1.0, *a), h_align: 2, v_align: 512, style: &style, bold: false, spacing: 0.0 });
             }
         }
         if !self.shader_dialog.is_open() { return; }

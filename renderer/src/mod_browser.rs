@@ -82,11 +82,18 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
     studio:Option<crate::mod_icon::Icon>,
     /// Mod shaders: its `about` and the hash of its hook files (None: a file can't be read), which
     /// the player's permission is keyed by (shader_guard).
-    shaders:Option<(String,Option<String>)>}
+    shaders:Option<(String,Option<String>)>,
+    /// Its shader problems the Mods screen can tell before a match (`mod_shaders::static_problems`).
+    shader_problems:Vec<String>}
 impl Card{
     fn blank(key:String,name:String)->Self{
         Card{key,id:None,name,version:String::new(),description:String::new(),error:None,rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,
-            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None}
+            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None,shader_problems:Vec::new()}
+    }
+    /// Its shader problems: the last match load's, else what the Mods screen can check itself.
+    fn shader_problems(&self)->Vec<String>{
+        let last=self.id.as_deref().map(crate::mod_shaders::problems).unwrap_or_default();
+        if last.is_empty(){self.shader_problems.clone()}else{last}
     }
     /// Can't be switched on (and isn't): greyed with its reason.
     fn blocked(&self)->bool{self.id.is_none()||self.error.is_some()}
@@ -284,7 +291,8 @@ fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrid
             author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
             switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
             created:source.clone().filter(|p|crate::mod_package::is_created_source(p)),btd6:source.is_some(),studio:studio(&community),community,pending:false,
-            shaders:m.shaders.as_ref().map(|s|(s.about.clone(),mod_dir(root,&e.folder).and_then(|d|crate::shader_guard::files_hash(&d,&s.targets))))}},
+            shaders:m.shaders.as_ref().map(|s|(s.about.clone(),mod_dir(root,&e.folder).and_then(|d|crate::shader_guard::files_hash(&d,&s.targets)))),
+            shader_problems:m.shaders.as_ref().and_then(|s|Some(crate::mod_shaders::static_problems(&mod_dir(root,&e.folder)?,s))).unwrap_or_default()}},
         Err(error)=>{
             // (An imported mod whose result doesn't load: the import's output, not the player's file.)
             let error=if source.is_some(){format!("RustTD6 imported this mod but can't load the result ({error}). Press Reload Mods to import it again.")}else{error.clone()};
@@ -1821,7 +1829,7 @@ impl Browser {
         let running=crate::official_mods::running();
         let shader_settings=crate::read_settings(&self.root);
         if !manager&&crate::shader_guard::safe_mode(&shader_settings)&&self.rows.iter().any(|c|c.shaders.is_some()){
-            list.push(self.list_head("Safe Mode: mod shaders are off. Select a mod with shaders to turn them back on."));
+            list.push(self.status_row("Safe Mode: mod shaders are off. Select a mod with shaders to turn them back on.",true,false));
         }
         for (k,&i) in visible.iter().enumerate(){let card=&self.rows[i];
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
@@ -1829,7 +1837,7 @@ impl Browser {
                 else if card.key.starts_with("btd6:"){Some(("Warning","Can't be applied yet \u{2022} select it to see why".to_owned(),BAD))}
                 else if card.error.is_some(){Some(("Warning","Needs attention \u{2022} select it to see why".to_owned(),BAD))}
                 // (Mod shaders: a target that fell back at the last match, or shaders waiting for the player.)
-                else if let Some(first)=card.id.as_deref().map(crate::mod_shaders::problems).and_then(|p|p.first().cloned()){
+                else if let Some(first)=card.shader_problems().first().cloned(){
                     Some(("Warning",format!("Shader problem: {} \u{2022} select it to see why",first.split(' ').next().unwrap_or("")),BAD))
                 }
                 else if on&&card.shaders.as_ref().is_some_and(|(_,h)|!h.as_deref().is_some_and(|h|crate::shader_guard::allowed(&shader_settings,card.id.as_deref().unwrap_or(""),h))){
@@ -1926,7 +1934,7 @@ impl Browser {
             }
             if card.error.is_some()&&!card.description.is_empty(){children.push(self.para("Description",&card.description,48.0,0.0));}
             // (Mod shaders: each target that fell back to stock at the last match load, mod_shaders.)
-            let shader_problems=card.id.as_deref().map(crate::mod_shaders::problems).unwrap_or_default();
+            let shader_problems=card.shader_problems();
             if !shader_problems.is_empty(){
                 children.push(self.text("ShaderTitle","SHADER PROBLEM",110.0,true));
                 let mut p=self.para("ShaderProblems",&shader_problems.join("\n"),48.0,0.0);

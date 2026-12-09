@@ -6226,6 +6226,14 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(ms) = std::env::var("RRBTD6_SHADER_STALL_TEST").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| !shader_drew.is_empty()) {
                 (total, wait) = (ms / 1000.0, ms / 1000.0);
             }
+            // RRBTD6_SHADER_HANG_TEST=<s>: once a mod shader has drawn for 120 frames, the main
+            // thread stops for that long and the process ends (a GPU that never returns, for the
+            // watchdog and the next launch's Safe Mode).
+            if let Some(secs) = std::env::var("RRBTD6_SHADER_HANG_TEST").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| !shader_drew.is_empty() && frames > 120) {
+                eprintln!("shader hang test: main thread stops for {secs} s");
+                std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+                std::process::exit(3);
+            }
             let background = autotest.is_none() && (miniquad::window::is_minimized() || miniquad::window::is_unfocused());
             if let Some((n, secs)) = shader_stalls.frame(shader_guard::Frame { total, wait, drew: !shader_drew.is_empty(), background }) {
                 shader_guard::stalled(shader_drew.clone(), n, secs);

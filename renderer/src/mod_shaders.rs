@@ -647,6 +647,21 @@ pub fn problems(id: &str) -> Vec<String> {
     PROBLEMS.lock().map(|p| p.get(id).cloned().unwrap_or_default()).unwrap_or_default()
 }
 
+/// What can be told without a GPU, for the Mods screen before any match: the markers a target
+/// lacks and the source rules (2.2), in the same wording as a match load.
+pub fn static_problems(folder: &std::path::Path, s: &Shaders) -> Vec<String> {
+    s.targets.iter().filter_map(|(target, hooks)| {
+        let r = if target != "sprites" {
+            need(target, "", Stage::Fragment, &["decl"])
+        } else if hooks.vertex.is_some() {
+            need("sprites", crate::render3d::SPRITE_VS, Stage::Vertex, &["vertex_position"])
+        } else {
+            read_hook(folder, &hooks.fragment, Stage::Fragment).and_then(|src| check(&src, &hooks.fragment, target, Stage::Fragment))
+        };
+        r.err().map(|e| format!("{target} shader not used: {}", one_line(&e)))
+    }).collect()
+}
+
 /// Builds the overrides when the match changed (spec 6.1: at match load; menu worlds never call
 /// this, and `end_world` turns overrides off after each world pass). Nothing is built in Safe
 /// Mode, with the global switch off, or for a mod the player hasn't allowed (spec 5: keyed by its
