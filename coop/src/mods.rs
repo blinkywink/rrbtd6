@@ -30,7 +30,12 @@ impl ModPackage{
 /// The host's art files by hash, served to players who ask.
 pub type AssetStore=HashMap<String,std::sync::Arc<Vec<u8>>>;
 pub const MAX_ASSET_FILES:usize=128;
+/// The room's art files together, across all its mods (the 10 MiB per mod below applies to each one).
 pub const MAX_ASSET_BYTES:u64=32*1024*1024;
+/// A mod's size in all, manifest plus resources (art, models, sounds, Wasm modules, icon, gallery), must be
+/// LESS than this. Mirrored by `MAX_MOD_BYTES` in tools/modsdk.py, `mod_catalog.rs` and `modding.rs`.
+pub const MAX_MOD_BYTES:u64=10*1024*1024;
+pub const MOD_TOO_BIG:&str="A mod is at most 10 MiB in all: manifest plus resources";
 /// Raw bytes per Wire::AssetChunk (base64 inside the 64 KiB frame).
 pub const ASSET_CHUNK:usize=40*1024;
 /// A mod's pictures: its icon and up to 8 gallery images (the Mods page's limits), each at most
@@ -72,6 +77,7 @@ fn windows_device(segment:&str)->bool{
 }
 pub fn validate(mods:&[ModPackage])->Result<(),String>{
     if mods.len()>16||mods.iter().map(|m|m.manifest.len()).sum::<usize>()>24*1024{return Err("Room mods exceed the current 16-mod / 24 KiB data limit".into());}
+    if mods.iter().any(|m|m.files().try_fold(m.manifest.len() as u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>=MAX_MOD_BYTES)){return Err(MOD_TOO_BIG.into());}
     let files:Vec<&AssetFile>=mods.iter().flat_map(|m|m.files()).collect();
     if files.len()>MAX_ASSET_FILES||files.iter().try_fold(0u64,|t,f|t.checked_add(f.size)).is_none_or(|t|t>MAX_ASSET_BYTES){return Err("Room mod art exceeds 128 files / 32 MiB".into());}
     let hashed=|f:&AssetFile|f.digest.len()==64&&f.digest.bytes().all(|b|b.is_ascii_hexdigit());
@@ -147,6 +153,20 @@ mod tests{
             assert!(ModPackage::with_files(m.clone(),Vec::new(),bad.clone()).is_err(),"{bad:?}");
         }
         for ok in ["icon.png","gallery/gallery1.png","art/shots/a-b_c.png"]{assert!(image_path_ok(ok),"{ok}");}
+    }    #[test]
+    fn a_mod_is_under_10_mib_in_all_but_a_room_may_hold_more_mods(){
+        let m=r#"{"api_version":1,"id":"example","name":"Example","version":"1"}"#.to_string();
+        let file=|p:&str,size:u64|AssetFile{path:p.into(),size,digest:"c".repeat(64)};
+        let room=MAX_MOD_BYTES-1-m.len() as u64;
+        assert!(ModPackage::with_assets(m.clone(),vec![file("assets/scripts/a.wasm",room)]).is_ok());
+        assert_eq!(ModPackage::with_assets(m.clone(),vec![file("assets/scripts/a.wasm",room+1)]).unwrap_err(),MOD_TOO_BIG);
+        // Art and pictures count together with the manifest.
+        assert!(ModPackage::with_files(m.clone(),vec![file("assets/a/a.bin",room)],vec![file("icon.png",1)]).is_err());
+        // The room's total (32 MiB of art) is a separate limit across mods.
+        let mod_of=|id:&str,size:u64|ModPackage::with_assets(format!(r#"{{"api_version":1,"id":"{id}","name":"E","version":"1"}}"#),vec![file("assets/a/a.bin",size)]).unwrap();
+        let nine=9*1024*1024;
+        assert!(validate(&[mod_of("a",nine),mod_of("b",nine),mod_of("c",nine)]).is_ok());
+        assert!(validate(&[mod_of("a",nine),mod_of("b",nine),mod_of("c",nine),mod_of("d",nine)]).is_err());
     }
 }
 

@@ -11,6 +11,10 @@ from pathlib import Path
 import re
 import runpy
 
+# A mod is LESS than this in all: manifest plus resources (coop/src/mods.rs MAX_MOD_BYTES).
+MAX_MOD_BYTES = 10 * 1024 * 1024
+MOD_TOO_BIG = "A mod is at most 10 MiB in all: manifest plus resources"
+
 
 class Projectile:
     def __init__(self, path, fields):
@@ -292,19 +296,40 @@ class Mod:
         self.manifest["content"].append(edit)
         return self
 
+    def check_size(self, manifest_bytes, out, shipped):
+        """A mod is under MAX_MOD_BYTES in all: the manifest plus every file under the output
+        folder's assets/ (what the game and co-op read) and the modules and icons about to be
+        copied there, plus the icon and gallery pictures the manifest names."""
+        sizes = {}
+        assets = out / "assets"
+        if assets.is_dir():
+            for f in assets.rglob("*"):
+                if f.is_file() and not f.is_symlink():
+                    sizes[f.relative_to(out).as_posix()] = f.stat().st_size
+        for rel in shipped:
+            sizes[rel] = (self.directory / rel).stat().st_size
+        for rel in [self.manifest.get("icon", "icon.png"), *self.manifest.get("gallery", [])]:
+            if not rel.startswith("assets/") and (out / rel).is_file():
+                sizes[rel] = (out / rel).stat().st_size
+        if manifest_bytes + sum(sizes.values()) >= MAX_MOD_BYTES:
+            raise ValueError(MOD_TOO_BIG)
+
     def write(self, path):
-        # The game's limits (renderer/src/modding.rs): MAX_CONTENT_EDITS, MAX_MANIFEST.
+        # The game's limits (renderer/src/modding.rs, coop/src/mods.rs): MAX_CONTENT_EDITS, MAX_MANIFEST,
+        # MAX_MOD_BYTES.
         if len(self.manifest["content"]) > 100_000:
             raise ValueError("At most 100,000 content edits per mod")
         data = json.dumps(self.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         if len(data.encode("utf-8")) > 4 * 1024 * 1024:
             raise ValueError("Manifest exceeds 4 MiB")
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(data, encoding="utf-8")
         # Modules and icons travel with the manifest.
         modules = [edit.get("module") for edit in self.manifest["content"]]
-        for module in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])]:
+        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] if m]
+        self.check_size(len(data.encode("utf-8")), path.parent, shipped)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data, encoding="utf-8")
+        for module in shipped:
             if module and (path.parent / module).resolve() != (self.directory / module).resolve():
                 (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
                 (path.parent / module).write_bytes((self.directory / module).read_bytes())

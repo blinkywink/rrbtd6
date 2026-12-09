@@ -10,6 +10,7 @@ pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
+use rrbtd6_coop::mods::{MAX_MOD_BYTES,MOD_TOO_BIG};
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -264,9 +265,11 @@ impl Catalog {
         let mut entries:Vec<_>=folders.into_iter().take(MAX_MODS).map(|folder|{
             let path=folder.join("mod.json");
             let manifest=std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|m|{
+                let m_len=m.len();
                 if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
                     .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
+                    .and_then(|m|if mod_bytes(&folder,&m,m_len)>=MAX_MOD_BYTES{Err(MOD_TOO_BIG.into())}else{Ok(m)})
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
         }).collect();
@@ -350,6 +353,21 @@ pub fn menu_edits(root:&Path,page:&str,node:&mut crate::uitree::Node){
 
 pub fn room_packages(root:&Path,ids:&[String])->Result<Vec<rrbtd6_coop::ModPackage>,String>{
     room_packages_with_assets(root,ids).map(|(packages,_)|packages)
+}
+/// What a mod folder ships, in bytes: mod.json plus every file under assets/ (art, models, sounds, Wasm
+/// modules) and the icon and gallery pictures the manifest names. Not counted: anything else in the folder
+/// (sources, build output), which the loader never reads. A mod must stay under MAX_MOD_BYTES.
+pub fn mod_bytes(folder:&Path,m:&Manifest,manifest_len:u64)->u64{
+    fn tree(dir:&Path,depth:u32)->u64{
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e|{
+            let Ok(t)=e.file_type() else{return 0};
+            if t.is_file(){e.metadata().map_or(0,|m|m.len())}else if t.is_dir()&&depth<8{tree(&e.path(),depth+1)}else{0}
+        }).sum()
+    }
+    let named:std::collections::BTreeSet<&str>=m.icon.as_deref().into_iter().chain(std::iter::once("icon.png")).chain(m.gallery.iter().map(String::as_str))
+        .filter(|p|art_path_ok(p)&&!p.starts_with("assets/")).collect();
+    let pictures:u64=named.iter().filter_map(|p|std::fs::symlink_metadata(folder.join(p)).ok()).filter(|m|m.is_file()).map(|m|m.len()).sum();
+    manifest_len+tree(&folder.join("assets"),0)+pictures
 }
 /// A mod's art (assets/<asset>/<file>), listed by hash for the room and kept for sending.
 fn mod_art(folder:&Path)->Result<(Vec<rrbtd6_coop::AssetFile>,rrbtd6_coop::AssetStore),String>{
@@ -605,6 +623,24 @@ mod tests{
         }
         assert_eq!(m.settings.starting_cash.as_ref().unwrap().adjust(0.0,-1.0),0.0);
         assert_eq!(m.settings.starting_lives.as_ref().unwrap().adjust(1000.0,1.0),1000.0);
+    }
+    #[test]
+    fn a_mod_folder_is_under_10_mib_in_all(){
+        let dir=std::env::temp_dir().join(format!("rusttd6-size-test-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let folder=dir.join("big");std::fs::create_dir_all(folder.join("assets/scripts")).unwrap();std::fs::create_dir_all(folder.join("target")).unwrap();
+        let manifest=serde_json::to_vec(&manifest("big")).unwrap();
+        std::fs::write(folder.join("mod.json"),&manifest).unwrap();
+        // Build output the loader never reads isn't counted.
+        std::fs::write(folder.join("target/junk.bin"),vec![0u8;(MAX_MOD_BYTES as usize)*2]).unwrap();
+        // Just under: the manifest and the resources together are MAX_MOD_BYTES - 1.
+        let room=MAX_MOD_BYTES as usize-1-manifest.len();
+        std::fs::write(folder.join("assets/scripts/a.wasm"),vec![0u8;room]).unwrap();
+        assert!(Catalog::scan(&dir).entries[0].manifest.is_ok());
+        // One more byte reaches the limit, which is refused.
+        std::fs::write(folder.join("assets/scripts/a.wasm"),vec![0u8;room+1]).unwrap();
+        assert_eq!(Catalog::scan(&dir).entries[0].manifest.as_ref().unwrap_err(),MOD_TOO_BIG);
+        let _=std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn duplicate_ids_are_all_rejected(){

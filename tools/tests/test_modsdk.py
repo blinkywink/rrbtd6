@@ -72,6 +72,23 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual((ROOT/"tools/mod_examples/entity-lab/entities.rhai").read_bytes(),
                              (ROOT/"website/public/mods/entities.rhai").read_bytes())
 
+    def test_a_mod_is_under_10_mib_in_all(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "big"
+            (folder / "assets/scripts").mkdir(parents=True)
+            sdk.Mod.author_directory = folder
+            mod = sdk.Mod("big", "Big")
+            out = folder / "mod.json"
+            size = len((json.dumps(mod.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode())
+            (folder / "build").mkdir()
+            (folder / "build/junk.bin").write_bytes(bytes(sdk.MAX_MOD_BYTES))  # not shipped: not counted
+            blob = folder / "assets/scripts/a.wasm"
+            blob.write_bytes(bytes(sdk.MAX_MOD_BYTES - 1 - size))  # just under
+            mod.write(out)
+            blob.write_bytes(bytes(sdk.MAX_MOD_BYTES - size))  # reaches the limit
+            with self.assertRaisesRegex(ValueError, "at most 10 MiB in all"):
+                mod.write(out)
+
     def test_authoring_errors_do_not_overwrite_existing_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"
