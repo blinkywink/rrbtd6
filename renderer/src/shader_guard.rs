@@ -155,6 +155,7 @@ pub fn watch(gap: f64, active: bool, written: bool) -> Watch {
 
 struct Beat { at: AtomicU64, active: AtomicBool, mods: Mutex<(Vec<String>, Vec<String>)> }
 static BEAT: Mutex<Option<Arc<Beat>>> = Mutex::new(None);
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -170,6 +171,7 @@ pub fn write_report(path: &Path, names: &[String], ids: &[String]) -> std::io::R
 
 /// A frame with no mod override (menus, loading, `pace`): keeps the watchdog quiet.
 pub fn beat_idle() {
+    if !STARTED.load(Ordering::Relaxed) { return; } // (no mod shader ever drew: no lock, nothing)
     if let Some(b) = BEAT.lock().ok().and_then(|s| s.clone()) {
         b.active.store(false, Ordering::Relaxed);
         b.at.store(now_ms(), Ordering::Relaxed);
@@ -201,6 +203,7 @@ pub fn heartbeat(root: &Path, active: bool, names: &[String], ids: &[String]) {
             }
         });
         *slot = Some(beat);
+        STARTED.store(true, Ordering::Relaxed);
     }
     let b = slot.as_ref().unwrap();
     if active { if let Ok(mut m) = b.mods.lock() { if m.0 != names { *m = (names.to_vec(), ids.to_vec()); } } }
