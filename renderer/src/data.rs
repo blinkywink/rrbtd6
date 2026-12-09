@@ -38,6 +38,9 @@ pub struct GameData {
     /// The enabled mods' icons (`mod_visual`), as `mod:<id>/<path>`.
     #[serde(default)]
     pub mod_icons: Vec<String>,
+    /// The enabled mods' shader hooks (`mod_shaders`), in load order. Presentation only.
+    #[serde(default)]
+    pub mod_shaders: Vec<crate::mod_shaders::Decl>,
     /// The enabled mods' projectile templates (`mod_spawn`), by `<mod id>:<name>`.
     #[serde(default)]
     pub mod_projectiles: HashMap<String, Proj>,

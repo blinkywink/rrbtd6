@@ -86,40 +86,41 @@ pub(crate) fn sprite_fs() -> &'static str {
     S.get_or_init(|| crate::mod_shaders::stock(SPRITE_FS, crate::mod_shaders::Stage::Fragment))
 }
 
+/// The sprite materials' pipeline: depth-tested, not depth-written, alpha blended or (`additive`)
+/// added. Shared with mod overrides of the `sprites` target (`mod_shaders`).
+pub(crate) fn sprite_params(additive: bool) -> MaterialParams {
+    MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_test: Comparison::LessOrEqual,
+            depth_write: false,
+            color_blend: Some(if additive {
+                BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::One)
+            } else {
+                BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 thread_local! {
     /// Transparent sprites (bloons, pops, projectiles): depth-tested but not depth-written, so
     /// their transparent corners don't hide what is drawn after them.
-    static SPRITE_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
-        MaterialParams {
-            pipeline_params: PipelineParams {
-                depth_test: Comparison::LessOrEqual,
-                depth_write: false,
-                color_blend: Some(BlendState::new(
-                    Equation::Add,
-                    BlendFactor::Value(BlendValue::SourceAlpha),
-                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
-                )),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    )
-    .expect("sprite shader");
+    static SPRITE_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(false))
+        .expect("sprite shader");
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
-    static ADD_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
-        MaterialParams {
-            pipeline_params: PipelineParams {
-                depth_test: Comparison::LessOrEqual,
-                depth_write: false,
-                color_blend: Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::One)),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    )
-    .expect("additive sprite shader");
+    static ADD_MAT: Material = load_material(ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() }, sprite_params(true))
+        .expect("additive sprite shader");
+}
+
+/// Runs `f` with the sprite material: a mod's `sprites` override while one is active in a match's
+/// world pass (`mod_shaders`), else the stock one. Without mods this reads one thread-local flag.
+fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
+    if let Some(m) = crate::mod_shaders::sprite_override(additive) {
+        return f(&m);
+    }
+    if additive { ADD_MAT.with(f) } else { SPRITE_MAT.with(f) }
 }
 
 /// `flat_sprite_tinted`, blended additively. With `beam` the texture's middle row runs the
@@ -131,7 +132,7 @@ pub fn flat_sprite_additive(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: 
         let p = vec2(x, z) + right * ((u - pivot[0]) * w) + fwd * ((vv - pivot[1]) * h);
         Vertex { position: gl(p.x, y, p.y), uv: vec2(u, if beam { 0.5 } else { 1.0 - vv }), color, normal: Vec4::ZERO }
     };
-    ADD_MAT.with(|m| {
+    with_sprite_mat(true, |m| {
         gl_use_material(m);
         draw_geometry(&[v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)], &[0, 1, 2, 0, 2, 3], Some(tex));
         gl_use_default_material();
@@ -143,7 +144,7 @@ fn draw_sprite_mesh(mesh: &Mesh) {
 }
 
 fn draw_sprite_geometry(vertices:&[Vertex],indices:&[u16],texture:Option<&Texture2D>){
-    SPRITE_MAT.with(|m| {
+    with_sprite_mat(false, |m| {
         gl_use_material(m);
         draw_geometry(vertices,indices,texture);
         gl_use_default_material();
@@ -736,11 +737,7 @@ impl Model {
             if b == 0 || self.hidden[i] {
                 continue;
             }
-            if b == 2 {
-                ADD_MAT.with(|mat| gl_use_material(mat));
-            } else {
-                SPRITE_MAT.with(|mat| gl_use_material(mat));
-            }
+            with_sprite_mat(b == 2, gl_use_material);
             draw_mesh(m);
             gl_use_default_material();
         }

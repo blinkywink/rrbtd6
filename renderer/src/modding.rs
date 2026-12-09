@@ -42,6 +42,9 @@ pub struct Manifest {
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub icons:Vec<String>,
     /// Mod API 2: projectile templates scripts may spawn (`mod_spawn`), api_version 2 only.
     #[serde(default,skip_serializing_if="Vec::is_empty")] pub projectiles:Vec<crate::mod_spawn::Template>,
+    /// Mod API 2: GLSL hooks for the game world's shaders (`mod_shaders`), api_version 2 only.
+    /// Presentation only: never hashed, never seen by the simulation.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub shaders:Option<crate::mod_shaders::Shaders>,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -242,6 +245,7 @@ impl Manifest {
         crate::mod_status::validate(&m.statuses,m.api_version)?;
         crate::mod_visual::validate(&m.icons,&m.statuses,m.api_version)?;
         crate::mod_spawn::validate(&m.projectiles,m.api_version)?;
+        crate::mod_shaders::validate(m.shaders.as_ref(),m.api_version)?;
         Ok(m)
     }
 }
@@ -269,6 +273,7 @@ impl Catalog {
                 if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
                     .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
+                    .and_then(|m|crate::mod_shaders::check_files(&folder,&m.id,m.shaders.as_ref()).map(|_|m))
                     .and_then(|m|if mod_bytes(&folder,&m,m_len)>=MAX_MOD_BYTES{Err(MOD_TOO_BIG.into())}else{Ok(m)})
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
@@ -311,7 +316,7 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
     mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
-    if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
+    if mods.iter().all(|m|m.content.is_empty()&&m.shaders.is_none()){return Ok(None);}
     content::compile(json,&mods).map(Some)
 }
 
@@ -455,6 +460,9 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
     for (manifest,package) in manifests.iter().zip(packages){
         if let Some(icon)=manifest.icons.iter().find(|i|!package.assets.iter().any(|f|f.path==format!("assets/{i}"))){
             return Err(format!("{}: assets/{icon} isn't in the room's mod files",manifest.name));
+        }
+        if let Some((_,_,file))=manifest.shaders.iter().flat_map(|s|s.files()).find(|f|!package.assets.iter().any(|a|a.path==format!("assets/{}",f.2))){
+            return Err(format!("{}: assets/{file} isn't in the room's mod files",manifest.name));
         }
     }
     for manifest in &manifests {for edit in &manifest.content {

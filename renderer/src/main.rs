@@ -3215,6 +3215,8 @@ const VINE_END_FRAMES: i32 = 23;
             // Render scale: the 3D view goes to an offscreen target of the scaled size (with
             // depth), drawn to the screen after (sharpened if on).
             let scaled = adv.render_scale != 1.0;
+            // Mods' shader overrides (mod_shaders): built on a new match, on for the world pass only.
+            mod_shaders::begin_world(&game.mod_shaders, &root);
             if scaled {
                 let (w, h) = (((vw * screen_dpi_scale() * adv.render_scale) as u32).max(1), ((vh * screen_dpi_scale() * adv.render_scale) as u32).max(1));
                 if view_rt.as_ref().is_none_or(|r| r.1 != w || r.2 != h) {
@@ -5194,6 +5196,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             }
             set_default_camera();
+            mod_shaders::end_world();
             if let (true, Some((rt, _, _))) = (scaled, view_rt.as_ref()) {
                 render3d::draw_scaled(&rt.texture, vw, vh, adv.sharpen && adv.render_scale < 1.0);
             }

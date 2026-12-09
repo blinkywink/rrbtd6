@@ -1910,6 +1910,13 @@ impl Browser {
                 children.push(desc);
             }
             if card.error.is_some()&&!card.description.is_empty(){children.push(self.para("Description",&card.description,48.0,0.0));}
+            // (Mod shaders: each target that fell back to stock at the last match load, mod_shaders.)
+            let shader_problems=card.id.as_deref().map(crate::mod_shaders::problems).unwrap_or_default();
+            if !shader_problems.is_empty(){
+                children.push(self.text("ShaderTitle","SHADER PROBLEM",110.0,true));
+                let mut p=self.para("ShaderProblems",&shader_problems.join("\n"),48.0,0.0);
+                if let Some(t)=&mut p.txt{t.color=BAD;}children.push(p);
+            }
             if let Some(code)=card.community.as_ref().filter(|_|card.error.is_none()&&!card.pending){
                 children.push(self.para("About",&format!("From BTD6's Content Browser (code {code}): downloaded once from Ninja Kiwi's public content server, kept on this PC and imported like a mod made with BTD6's Mod Editor. Remove deletes the download and its import."),42.0,0.0));
             }

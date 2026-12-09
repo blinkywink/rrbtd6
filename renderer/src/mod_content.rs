@@ -270,6 +270,13 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         let list=game["mod_icons"].as_array_mut().ok_or("Invalid icons list")?;
         list.extend(manifest.icons.iter().map(|i|json!(format!("mod:{}/{i}",manifest.id))));
     }
+    // (Mod API 2: shader hooks, in load order; presentation only, the renderer reads them.)
+    for manifest in mods {
+        let Some(sh)=&manifest.shaders else{continue};
+        if game.get("mod_shaders").is_none(){game["mod_shaders"]=json!([]);}
+        let decl=crate::mod_shaders::Decl{owner:manifest.id.clone(),name:manifest.name.clone(),targets:sh.targets.clone()};
+        game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
+    }
     for list in ["shop","heroes"]{
         if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
             for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
@@ -447,6 +454,22 @@ mod tests{
         assert!(room(Vec::new()).unwrap_err().contains("isn't in the room"));
         assert!(room(vec![rrbtd6_coop::AssetFile{path:"assets/icons/a.png".into(),size:1,digest:blake3::hash(b"x").to_hex().to_string()}]).is_ok());
         assert!(super::super::Manifest::parse(icons.replace("icons/a.png\"]","icons/b.png\"]").as_bytes()).is_err(),"an unlisted icon");
+    }
+    /// Mod shaders go manifest -> game JSON (`mod_shaders`, load order) -> GameData, also for a
+    /// shader-only mod; a room must carry each hook file.
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn shaders_reach_the_game_and_the_room_carries_them(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let text=json!({"api_version":2,"id":"tint","name":"Tint","version":"1","shaders":{"targets":{"sprites":{"fragment":"shaders/t.glsl"}}}}).to_string();
+        let manifest=super::super::Manifest::parse(text.as_bytes()).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+        assert_eq!(data.mod_shaders.len(),1);
+        assert_eq!((data.mod_shaders[0].owner.as_str(),data.mod_shaders[0].targets["sprites"].fragment.as_str()),("tint","shaders/t.glsl"));
+        assert!(serde_json::from_str::<crate::data::GameData>(&compile(&original,&[]).unwrap()).unwrap().mod_shaders.is_empty());
+        let room=|assets:Vec<rrbtd6_coop::AssetFile>|super::super::room_json(&original,&[rrbtd6_coop::ModPackage::with_assets(text.clone(),assets).unwrap()]);
+        assert!(room(Vec::new()).unwrap_err().contains("assets/shaders/t.glsl isn't in the room"));
+        assert!(room(vec![rrbtd6_coop::AssetFile{path:"assets/shaders/t.glsl".into(),size:1,digest:blake3::hash(b"x").to_hex().to_string()}]).is_ok());
     }
     #[test]
     #[ignore="requires locally extracted game data"]
