@@ -6243,7 +6243,8 @@ const VINE_END_FRAMES: i32 = 23;
             }
             let background = autotest.is_none() && (miniquad::window::is_minimized() || miniquad::window::is_unfocused());
             if let Some((n, secs)) = shader_stalls.frame(shader_guard::Frame { total, wait, drew: !shader_drew.is_empty(), background }) {
-                shader_guard::stalled(shader_drew.clone(), n, secs);
+                let all: Vec<String> = game.mod_shaders.iter().map(|d| d.owner.clone()).collect();
+                shader_guard::stalled(&root, shader_drew.clone(), all, n, secs);
             }
         }
         if let Some(c)=frame_capture.as_mut(){c.record(frames,frame_t0.elapsed().as_secs_f64(),frame_cpu,game.bloons.len(),game.projectiles.len(),game.towers.len(),game.round+1,game.round_active,game.towers.iter().filter(|t|t.paragon.is_some()).count());}

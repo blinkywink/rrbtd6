@@ -1,40 +1,27 @@
-//! Guards around mod shaders (docs/dev/research/mod-shaders.md 2.3, 2.4 and 5): the player's
-//! permission, the global switch, Safe Mode, stall detection, the hang watchdog, toasts and the
-//! stall dialog. Presentation only: nothing here reaches the simulation or a co-op peer; each
-//! player's own settings decide what they draw.
+//! Guards around mod shaders (docs/dev/research/mod-shaders.md 2.3, 2.4 and 5): the one player
+//! control (each mod's shaders on or off, on its Mods page), stall detection, the hang watchdog,
+//! toasts and the stall dialog. Presentation only: nothing here reaches the simulation or a co-op
+//! peer; each player's own settings decide what they draw.
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Settings keys: `{mod id: true}` for mods whose shaders the player turned off (opt-out: a mod's
-/// shaders draw when the mod is on); the global switch (true = all off); Safe Mode and the mods it
-/// was entered for.
+/// Settings key: `{mod id: true}` for mods whose shaders are off (by the player on the mod's page,
+/// or after a stall or a hang). A mod's shaders draw while the mod is on unless listed here.
 pub const OFF: &str = "mod_shaders_mod_off";
-pub const ALL_OFF: &str = "mod_shaders_off";
-pub const SAFE: &str = "mod_shaders_safe_mode";
-pub const SAFE_MODS: &str = "mod_shaders_safe_mode_mods";
+/// Keys of earlier builds (a global switch and Safe Mode), removed at launch (`startup`).
+const OLD_KEYS: &[&str] = &["mod_shaders_off", "mod_shaders_safe_mode", "mod_shaders_safe_mode_mods", "mod_shaders_allowed"];
 /// Written by the watchdog when the game stops responding with mod shaders drawing (beside the
-/// settings, atomically), folded into the settings at the next launch.
-pub const HANG_FILE: &str = "mod_shaders_safe_mode.json";
-/// The relaunch flag: Safe Mode even if the settings could not be written.
-pub const FLAG: &str = "--safe-mode-shaders";
-
-/// `--safe-mode-shaders` on this run.
-static FORCED_SAFE: AtomicBool = AtomicBool::new(false);
-/// The stall dialog turned mod shaders off for the rest of this run.
-static SESSION_OFF: AtomicBool = AtomicBool::new(false);
+/// settings, atomically), read at the next launch.
+pub const HANG_FILE: &str = "mod_shaders_hang.json";
 
 // ---------------------------------------------------------------------------------------------
-// The player's switches (spec 5, opt-out)
+// The player's control (spec 5): one switch per mod, on by default
 // ---------------------------------------------------------------------------------------------
 
-/// The mod's shaders draw (the player hasn't turned them off on its page). Keyed by id only: a
-/// new version of a shader keeps the player's choice.
+/// The mod's shaders draw. Keyed by id only: a new version of a shader keeps the choice.
 pub fn mod_on(settings: &Value, id: &str) -> bool { settings[OFF][id].as_bool() != Some(true) }
-pub fn all_off(settings: &Value) -> bool { settings[ALL_OFF].as_bool() == Some(true) }
-pub fn safe_mode(settings: &Value) -> bool { FORCED_SAFE.load(Ordering::Relaxed) || settings[SAFE].as_bool() == Some(true) }
-pub fn session_off() -> bool { SESSION_OFF.load(Ordering::Relaxed) }
 
 /// Turns one mod's shaders on or off.
 pub fn set_mod_on(root: &Path, id: &str, on: bool) { set_mods_on(root, &[id.to_owned()], on); }
@@ -42,40 +29,36 @@ fn set_mods_on(root: &Path, ids: &[String], on: bool) {
     let mut map = crate::read_settings(root)[OFF].as_object().cloned().unwrap_or_default();
     for id in ids { if on { map.remove(id); } else { map.insert(id.clone(), json!(true)); } }
     crate::save_setting(root, OFF, Value::Object(map));
-}
-pub fn set_all_off(root: &Path, off: bool) { crate::save_setting(root, ALL_OFF, json!(off)); }
-
-/// Safe Mode on, for `mods` (names). The mods that stalled (`ids`) get their own switch turned
-/// off and kept off: when the player turns Safe Mode off, the other mods' shaders draw again and
-/// the culprit stays off until the player turns it back on (so one bad mod doesn't stall again).
-fn enter_safe_mode(root: &Path, names: &[String], ids: &[String]) {
-    set_mods_on(root, ids, false);
-    crate::save_setting(root, SAFE_MODS, json!(names));
-    crate::save_setting(root, SAFE, json!(true));
-}
-/// The Mods screen's "Turn mod shaders back on".
-pub fn leave_safe_mode(root: &Path) {
-    FORCED_SAFE.store(false, Ordering::Relaxed);
-    SESSION_OFF.store(false, Ordering::Relaxed);
-    crate::save_setting(root, SAFE, json!(false));
-    crate::save_setting(root, SAFE_MODS, json!([]));
+    // (The match's overrides follow at once: rebuilt on the next frame.)
+    crate::mod_shaders::invalidate();
 }
 
 fn hang_path(root: &Path) -> PathBuf { crate::settings_path(root).with_file_name(HANG_FILE) }
 
-/// At launch: the relaunch flag, and a watchdog report from a run that stopped responding (Safe
-/// Mode, its mods' permissions withdrawn, and the dialog saying so on the home screen).
+/// Every installed mod with shaders (the hang report's "all off").
+fn shader_mods(root: &Path) -> Vec<String> {
+    crate::modding::Catalog::scan(&crate::modding::directory(root)).entries.iter()
+        .filter_map(|e| e.manifest.as_ref().ok()).filter(|m| m.shaders.is_some()).map(|m| m.id.clone()).collect()
+}
+
+/// At launch: old keys removed; and after a run that stopped responding while mod shaders drew
+/// (the watchdog's report), every mod's shaders are turned off and a dialog says which was drawing.
 pub fn startup(root: &Path) {
-    if std::env::args().any(|a| a == FLAG) {
-        FORCED_SAFE.store(true, Ordering::Relaxed);
-        crate::save_setting(root, SAFE, json!(true));
+    let settings = crate::read_settings(root);
+    if OLD_KEYS.iter().any(|k| !settings[*k].is_null()) {
+        let mut v = settings.clone();
+        if let Some(o) = v.as_object_mut() { for k in OLD_KEYS { o.remove(*k); } }
+        let path = crate::settings_path(root);
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, v.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
     }
     let path = hang_path(root);
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let report: Value = serde_json::from_str(&text).unwrap_or_default();
     let names: Vec<String> = report["mods"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-    let ids: Vec<String> = report["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-    enter_safe_mode(root, &names, &ids);
+    let mut ids = shader_mods(root);
+    ids.extend(report["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
+    set_mods_on(root, &ids, false);
     let _ = std::fs::remove_file(&path);
     open(Dialog::AfterHang { mods: names });
 }
@@ -219,8 +202,9 @@ pub fn toasts() -> Vec<(String, f32)> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dialog {
-    /// In a match: drawing stalled (frames, seconds) while these mods' shaders drew.
-    Stall { mods: Vec<(String, String, String)>, frames: u32, secs: f64 },
+    /// In a match: drawing stalled (frames, seconds) while these mods' shaders drew ((name, id,
+    /// target)); `all`: every mod with shaders in the match.
+    Stall { mods: Vec<(String, String, String)>, all: Vec<String>, frames: u32, secs: f64 },
     /// At launch, after a run that stopped responding.
     AfterHang { mods: Vec<String> },
 }
@@ -243,52 +227,36 @@ fn and_list(v: &[String]) -> String {
 }
 pub fn words(d: &Dialog) -> (String, String, String, Option<String>) {
     match d {
-        Dialog::Stall { mods, frames, secs } => {
+        Dialog::Stall { mods, frames, secs, .. } => {
+            let names: Vec<String> = mods.iter().map(|m| m.0.clone()).collect();
             let who = match mods.as_slice() {
                 [(name, _, target)] => format!("{name}'s {target} shader was"),
-                _ => format!("shaders from {} were", and_list(&mods.iter().map(|m| m.0.clone()).collect::<Vec<_>>())),
+                _ => format!("shaders from {} were", and_list(&names)),
             };
             ("Mod shaders".into(),
-             format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. Mod shaders are off for now."),
-             "Restart in Safe Mode".into(), Some("Keep playing without mod shaders".into()))
+             format!("Drawing stalled for {frames} frames ({secs:.1} s) while {who} in use. {}'s shaders are now off; turn them back on on its page in Mods.", and_list(&names)),
+             "Disable all mod shaders".into(), Some("Keep playing".into()))
         }
-        Dialog::AfterHang { mods } => ("Safe Mode".into(),
-            format!("The game stopped responding last time while {} was in use. It started in Safe Mode: mod shaders are off. You can turn them back on in Mods.", and_list(mods)),
+        Dialog::AfterHang { mods } => ("Mod shaders".into(),
+            format!("The game stopped responding last time while {} was drawing. Every mod's shaders are now off; you can turn them back on, one mod at a time, on its page in Mods.", and_list(mods)),
             "OK".into(), None),
     }
 }
 
-/// The stall detector fired: mod shaders off for this run at once (so the dialog draws at normal
-/// speed), then the dialog. `mods`: (name, id, target) of the overrides that drew.
-pub fn stalled(mods: Vec<(String, String, String)>, frames: u32, secs: f64) {
-    SESSION_OFF.store(true, Ordering::Relaxed);
-    eprintln!("Mod shaders: {frames} stalled frames ({secs:.1} s); off for this run");
-    open(Dialog::Stall { mods, frames, secs });
+/// The stall detector fired: the mods that drew have their shaders turned off at once (kept off;
+/// the match's overrides are rebuilt without them on the next frame, so the dialog draws at normal
+/// speed and no restart is needed), then the dialog. `mods`: (name, id, target).
+pub fn stalled(root: &Path, mods: Vec<(String, String, String)>, all: Vec<String>, frames: u32, secs: f64) {
+    let ids: Vec<String> = mods.iter().map(|m| m.1.clone()).collect();
+    set_mods_on(root, &ids, false);
+    eprintln!("Mod shaders: {frames} stalled frames ({secs:.1} s); {} switched off", ids.join(", "));
+    open(Dialog::Stall { mods, all, frames, secs });
 }
 
-/// The player's answer: `confirm` is the first button (Restart in Safe Mode / OK).
+/// The player's answer: `confirm` is the first button (Disable all mod shaders / OK).
 pub fn answer(root: &Path, confirm: bool) {
     let Some(d) = DIALOG.lock().ok().and_then(|mut d| d.take()) else { return };
-    if let (Dialog::Stall { mods, .. }, true) = (&d, confirm) {
-        let names: Vec<String> = mods.iter().map(|m| m.0.clone()).collect();
-        let ids: Vec<String> = mods.iter().map(|m| m.1.clone()).collect();
-        enter_safe_mode(root, &names, &ids);
-        relaunch();
-    }
-}
-
-/// Starts the game again with the flag and the same arguments, and exits (iOS can't: the setting
-/// is written and the player reopens it).
-fn relaunch() {
-    if cfg!(target_os = "ios") {
-        toast("Safe Mode is on. Close and reopen the game.".into());
-        return;
-    }
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != FLAG).collect();
-    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).arg(FLAG).spawn()) {
-        Ok(_) => std::process::exit(0),
-        Err(e) => toast(format!("Couldn't restart ({}). Safe Mode is on: mod shaders stay off.", e.kind())),
-    }
+    if let (Dialog::Stall { all, .. }, true) = (&d, confirm) { set_mods_on(root, all, false); }
 }
 
 #[cfg(test)]
@@ -355,13 +323,13 @@ mod tests {
 
     #[test]
     fn dialog_wording() {
-        let (_, body, a, b) = words(&Dialog::Stall { mods: vec![("Glow".into(), "glow".into(), "sprites".into())], frames: 15, secs: 4.52 });
-        assert_eq!(body, "Drawing stalled for 15 frames (4.5 s) while Glow's sprites shader was in use. Mod shaders are off for now.");
-        assert_eq!((a.as_str(), b.as_deref()), ("Restart in Safe Mode", Some("Keep playing without mod shaders")));
-        let (_, body, ..) = words(&Dialog::Stall { mods: vec![("A".into(), "a".into(), "sprites".into()), ("B".into(), "b".into(), "map".into())], frames: 15, secs: 3.0 });
+        let (_, body, a, b) = words(&Dialog::Stall { mods: vec![("Glow".into(), "glow".into(), "sprites".into())], all: vec![], frames: 15, secs: 4.52 });
+        assert_eq!(body, "Drawing stalled for 15 frames (4.5 s) while Glow's sprites shader was in use. Glow's shaders are now off; turn them back on on its page in Mods.");
+        assert_eq!((a.as_str(), b.as_deref()), ("Disable all mod shaders", Some("Keep playing")));
+        let (_, body, ..) = words(&Dialog::Stall { mods: vec![("A".into(), "a".into(), "sprites".into()), ("B".into(), "b".into(), "map".into())], all: vec![], frames: 15, secs: 3.0 });
         assert!(body.contains("while shaders from A and B were in use"), "{body}");
         let (_, body, ok, none) = words(&Dialog::AfterHang { mods: vec!["Glow".into()] });
-        assert!(body.starts_with("The game stopped responding last time while Glow was in use. It started in Safe Mode"));
+        assert!(body.starts_with("The game stopped responding last time while Glow was drawing. Every mod's shaders are now off"));
         assert_eq!((ok.as_str(), none), ("OK", None));
     }
 
@@ -370,6 +338,5 @@ mod tests {
         assert!(mod_on(&json!({}), "glow"), "on by default");
         let settings = json!({OFF: {"glow": true}});
         assert!(!mod_on(&settings, "glow") && mod_on(&settings, "other"));
-        assert!(!all_off(&json!({})) && all_off(&json!({ALL_OFF: true})));
     }
 }

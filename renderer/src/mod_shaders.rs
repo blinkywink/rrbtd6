@@ -820,9 +820,8 @@ fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &H
 }
 
 /// Builds the overrides when the match changed (spec 6.1: at match load; menu worlds never call
-/// this, and `end_world` turns overrides off after each world pass). Nothing is built in Safe
-/// Mode, with the global switch off, or for a mod whose shaders the player turned off (spec 5,
-/// opt-out). Failures fall back to the stock shader for that target with a message and a
+/// this, and `end_world` turns overrides off after each world pass) or a switch changed
+/// (`invalidate`). Nothing is built for a mod whose shaders are off (spec 5). Failures fall back to the stock shader for that target with a message and a
 /// toast (2.3); nothing here can stop the match.
 fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
     use crate::shader_guard as guard;
@@ -836,8 +835,7 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
         LOADED.set(true);
         let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let settings = crate::read_settings(root);
-        if guard::safe_mode(&settings) || guard::all_off(&settings) || decls.is_empty() {
-            if guard::safe_mode(&settings) && !decls.is_empty() { guard::toast("Safe Mode: mod shaders are off. Turn them back on in Mods.".into()); }
+        if decls.is_empty() {
             if let Ok(mut p) = PROBLEMS.lock() { *p = problems; }
             return;
         }
@@ -874,10 +872,12 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
 /// world pass then renders offscreen for it).
 pub fn begin_world(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) -> bool {
     sync(decls, root);
-    let on = !crate::shader_guard::session_off() && REG.with(|r| !r.borrow().hooks.is_empty());
+    let on = REG.with(|r| !r.borrow().hooks.is_empty());
     ON.set(on);
     on && REG.with(|r| r.borrow().post.is_some())
 }
+/// The player's switches changed (a stall, the Mods page): rebuild on the next world pass.
+pub fn invalidate() { REG.with(|r| r.borrow_mut().key = None); }
 /// End of the world pass: everything after (overlay, HUD, menus) draws stock.
 pub fn end_world() { ON.set(false); }
 /// Once a frame: the overrides that drew since the last call, as (name, id, target).
@@ -946,7 +946,6 @@ pub fn mark_drew(target: &'static str) { drew(target); }
 /// world pass, before the overlay and the HUD). False if there is none (the caller blits stock).
 pub fn draw_post(tex: &macroquad::texture::Texture2D, w: f32, h: f32) -> bool {
     use macroquad::prelude::*;
-    if crate::shader_guard::session_off() { return false; }
     let Some(m) = REG.with(|r| r.borrow().post.clone()) else { return false };
     m.set_uniform("rtd6_texel", vec2(1.0 / tex.width().max(1.0), 1.0 / tex.height().max(1.0)));
     gl_use_material(&m);

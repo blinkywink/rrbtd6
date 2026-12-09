@@ -1827,9 +1827,6 @@ impl Browser {
         let ordering=manager&&self.editable()&&self.query.trim().is_empty();
         let running=crate::official_mods::running();
         let shader_settings=crate::read_settings(&self.root);
-        if !manager&&crate::shader_guard::safe_mode(&shader_settings)&&self.rows.iter().any(|c|c.shaders.is_some()){
-            list.push(self.status_row("Safe Mode: mod shaders are off. Select a mod with shaders to turn them back on.",true,false));
-        }
         for (k,&i) in visible.iter().enumerate(){let card=&self.rows[i];
             let on=card.id.as_ref().is_some_and(|id|self.selected.contains(id));
             let summary=if card.pending{Some(("Status",if running{"Importing...".to_owned()}else{"Waiting to be imported \u{2022} press Reload Mods".to_owned()},YELLOW))}
@@ -1841,7 +1838,7 @@ impl Browser {
                     Some(("Warning",format!("Shader problem: {} \u{2022} select it to see why",first.split(' ').next().unwrap_or("")),BAD))
                 }
                 else if card.shaders.is_some(){
-                    let off=!crate::shader_guard::mod_on(&shader_settings,card.id.as_deref().unwrap_or(""))||crate::shader_guard::all_off(&shader_settings)||crate::shader_guard::safe_mode(&shader_settings);
+                    let off=!crate::shader_guard::mod_on(&shader_settings,card.id.as_deref().unwrap_or(""));
                     let by=if card.author.is_empty(){String::new()}else{format!("by {} \u{2022} ",card.author)};
                     let rest=format!("{by}{}",card.description);let rest=rest.trim_end_matches(" \u{2022} ");
                     Some(("Summary",if rest.is_empty(){(if off{"Shaders off"}else{"Shaders"}).to_owned()}else{format!("{} \u{2022} {rest}",if off{"Shaders off"}else{"Shaders"})},if off{YELLOW}else{Color::from_rgba(212,230,250,255)}))
@@ -1943,8 +1940,8 @@ impl Browser {
                 let mut p=self.para("ShaderProblems",&shader_problems.join("\n"),48.0,0.0);
                 if let Some(t)=&mut p.txt{t.color=BAD;}children.push(p);
             }
-            // (Mod shaders: on with the mod unless the player turns them off here; the global switch;
-            // Safe Mode. Each player's own choice, in co-op too: shader_guard.)
+            // (Mod shaders: on with the mod unless the player turns them off here, the one control;
+            // also switched off after a stall or a hang. Each player's own choice, in co-op too.)
             if let (Some(about),Some(id),None)=(&card.shaders,&card.id,&card.error){
                 let settings=crate::read_settings(&self.root);
                 children.push(self.text("ShadersTitle","SHADERS",110.0,true));
@@ -1952,13 +1949,6 @@ impl Browser {
                 if !about.is_empty(){what.push_str(&format!("\n{about}"));}
                 children.push(self.para("ShaderAbout",&what,48.0,0.0));
                 children.push(self.switch_row("shader_use","Use its shaders","Only for you: other players choose for themselves. Off: the game's own look.",crate::shader_guard::mod_on(&settings,id)));
-                children.push(self.switch_row("shader_all","Mod shaders","For every mod. Off: no mod changes how the game is drawn.",!crate::shader_guard::all_off(&settings)));
-                if crate::shader_guard::safe_mode(&settings){
-                    let who=settings[crate::shader_guard::SAFE_MODS].as_array().map(|a|a.iter().filter_map(|v|v.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-                    let what=if who.is_empty(){"Mod shaders are off. Switch off to turn them back on.".to_owned()}
-                        else{format!("Mod shaders are off: the game stalled while {who} drew. Switch off to turn them back on ({who} stays off until you switch it on).")};
-                    children.push(self.switch_row("shader_safe","Safe Mode",&what,true));
-                }
             }
             if let Some(code)=card.community.as_ref().filter(|_|card.error.is_none()&&!card.pending){
                 children.push(self.para("About",&format!("From BTD6's Content Browser (code {code}): downloaded once from Ninja Kiwi's public content server, kept on this PC and imported like a mod made with BTD6's Mod Editor. Remove deletes the download and its import."),42.0,0.0));
@@ -2289,21 +2279,12 @@ impl Browser {
             self.reset_details=true;self.rebuild(node);return true;
         }
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned().filter(|c|c.error.is_none()) {
-            // (Mod shaders: the mod's own switch, the global switch and Safe Mode.)
+            // (Mod shaders: the mod's own switch.)
             if let (Some(_),Some(id))=(&card.shaders,&card.id){
                 if hit(&format!("{DETAILS}/sw_shader_use/Toggle")){
                     let on=crate::shader_guard::mod_on(&crate::read_settings(&self.root),id);
                     crate::shader_guard::set_mod_on(&self.root,id,!on);
                     self.rebuild(node);return true;
-                }
-            }
-            if card.shaders.is_some(){
-                if hit(&format!("{DETAILS}/sw_shader_all/Toggle")){
-                    let off=crate::shader_guard::all_off(&crate::read_settings(&self.root));
-                    crate::shader_guard::set_all_off(&self.root,!off);self.rebuild(node);return true;
-                }
-                if hit(&format!("{DETAILS}/sw_shader_safe/Toggle")){
-                    crate::shader_guard::leave_safe_mode(&self.root);self.rebuild(node);return true;
                 }
             }
             if self.room.is_none() {

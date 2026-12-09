@@ -1512,7 +1512,7 @@ object never looks different by path. The vertex hook is <code>vec3 rtd6_vertex(
 <h2 id="switches">On with the mod; the player can turn them off</h2>
 <p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
 page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
-A <strong>Mod shaders</strong> switch on the same page turns every mod's shaders off. In co-op each player decides for themselves;
+That switch is the only control. In co-op each player decides for themselves;
 one who turned them off sees the game's own shaders.</p>
 
 <h2 id="errors">When a shader fails</h2>
@@ -1523,12 +1523,12 @@ list entry, and on its page under <strong>Shader problem</strong> (the source ru
 <p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
 and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
 
-<h2 id="slow">Too slow: the stall dialog and Safe Mode</h2>
-<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, mod shaders turn off at
-once and a dialog names the mod: <strong>Restart in Safe Mode</strong> or <strong>Keep playing without mod shaders</strong>. If the game
-stops responding altogether, the next launch starts in Safe Mode and says which mod was drawing. In Safe Mode no mod shader is drawn;
-the mod's page has a <strong>Safe Mode</strong> switch to turn them back on. The mod that stalled has its <strong>Use its shaders</strong>
-switch turned off until the player turns it back on, so the others draw again without it.</p>
+<h2 id="slow">Too slow: the stall dialog</h2>
+<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
+<strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
+names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
+altogether, the next launch turns every mod's shaders off and says which mod was drawing; the player turns them back on one mod at a
+time on its page.</p>
 
 <h2 id="example">Example</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects

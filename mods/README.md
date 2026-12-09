@@ -740,8 +740,8 @@ vec4 rtd6_fragment(vec4 stock) {
 - **On with the mod; the player can turn them off:** a mod's shaders draw while the mod is on.
   Its list entry carries a "Shaders" tag ("Shaders off" when they are off), and its page in the
   Mods screen has a "Use its shaders" switch (the player's own choice, kept by mod id, also across
-  new versions of the mod) and a "Mod shaders" switch for every mod. In co-op each player decides
-  for themselves; a player who turned them off draws the game's own shaders.
+  new versions of the mod). That switch is the only control. In co-op each player decides for
+  themselves; a player who turned them off draws the game's own shaders.
 - **When a hook fails** (the check above, or the graphics driver's compiler): that target draws
   the game's own shader and the match carries on. The reason goes to the log, a message at the top
   of the screen when the match starts ("Glow: sprites shader not used. See Mods for details."), a red
@@ -749,11 +749,11 @@ vec4 rtd6_fragment(vec4 stock) {
   not used: shaders/tint.glsl:12: while loops are not allowed`, or `graphics driver: ...` with the
   line in your file). The source rules are checked on the Mods screen too, before any match.
 - **Too slow:** if 15 frames in a row take over 200 ms, mostly waiting for the GPU, while a mod
-  shader draws, mod shaders turn off at once and a dialog names the mod, offering **Restart in Safe
-  Mode** or **Keep playing without mod shaders**. If the game stops responding altogether, the next
-  launch starts in Safe Mode and says why. Safe Mode (also `--safe-mode-shaders`) draws no mod
-  shader; the mod's page has a Safe Mode switch to turn them back on. The mod that stalled has its
-  "Use its shaders" switch turned off, and it stays off until the player turns it back on.
+  shader draws, that mod's "Use its shaders" switch is turned off at once (the match goes on with
+  the others, no restart) and a dialog names it, offering **Disable all mod shaders** (every mod's
+  switch off) or **Keep playing**. If the game stops responding altogether, the next launch turns
+  every mod's shaders off and says which mod was drawing; the player turns them back on one mod at
+  a time on its page.
 - **One mod per target:** if two enabled mods change the same target, the first in load order
   keeps it; the other gets a message.
 - **Presentation only:** shaders never change the game, its checksum, saves or replays. Other
