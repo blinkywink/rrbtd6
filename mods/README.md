@@ -381,7 +381,8 @@ python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py --out mods
 
 Hooks have the same names as in Rhai, as exported `extern "C" fn()`. State lives in statics.
 Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
-`get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook.
+`get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook. The `get_str`
+buffer is the text + 5 bytes (a tag byte and a u32 length); `get_str_buf_len(path)` gives the size.
 The module is copied to the mod's `assets/scripts/`; the manifest names it with its SHA-256, and
 co-op sends it like model art. The host runs it with the `wasmi` interpreter: 1,000,000 fuel per call and, for each script, 20,000,000 per simulation step (plus a 2,000,000
 reserve for `on_tick` and `on_timer`, which always guarantees one full-limit call). A call that might not get its full

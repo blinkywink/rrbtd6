@@ -9,8 +9,11 @@
 //!
 //! Encoded values (`get`, `call`, `query`, `visual_show`): a tag byte (0 unit, 1 false, 2 true,
 //! 3 i64, 4 f64, 5 string, 6 array, 7 map), little-endian numbers, u32 lengths, map keys as
-//! untagged strings in sorted order. Output buffers: the call returns the size needed; the buffer
-//! holds the data only if it fits.
+//! untagged strings in sorted order. A string is the tag 5, a u32 byte length, then the text (text
+//! + 5 bytes; a missing path is the unit value, 1 byte). Output buffers: `get` and `call` return the
+//! full encoded size even when the buffer is too small, and write nothing then. A probe with a
+//! zero-length buffer therefore reads the size; the host charges fuel for the full size on every
+//! call, probes included.
 //!
 //! Keep one import per line in the form `#[link_name = "x"] pub(crate) fn host_x(a: T, ...) -> R;`
 //! preceded by a `/// Needs api_version N` line: the host test parses exactly that.

@@ -81,11 +81,41 @@ pub fn get_number(path: &str) -> Option<f64> {
     let n = || b[1..].try_into().ok();
     match b[0] { 1 => Some(0.0), 2 => Some(1.0), 3 => n().map(|n| i64::from_le_bytes(n) as f64), 4 => n().map(f64::from_le_bytes), _ => None }
 }
-/// A string at `path`, read into `buffer`.
+/// A string at `path`, read into `buffer` (text length + 5 bytes; `get_str_buf_len` gives the size).
 pub fn get_str<'a>(path: &str, buffer: &'a mut [u8]) -> Option<&'a str> {
     let n = get_raw(path, buffer);
     if n > buffer.len() || buffer.first() != Some(&5) { return None; }
     core::str::from_utf8(buffer.get(5..n)?).ok()
+}
+
+/// The buffer size `get_str` needs for the string at `path`: its UTF-8 length + 5 (one tag byte
+/// and a u32 length). `None` if the path is missing or holds a number, boolean or unit.
+/// One probe with an empty buffer reads the size without copying (the host charges fuel for the
+/// full size, as for any read). A value of 9 bytes or fewer is then read to check its tag. Larger
+/// values cannot be checked without a buffer that big, so an array or map that large also gives
+/// `Some(size)`; `get_str` on it still returns `None`.
+pub fn get_str_buf_len(path: &str) -> Option<usize> {
+    let n = get_raw(path, &mut []);
+    let mut head = [0u8; 9];
+    let tag = if n <= head.len() { get_raw(path, &mut head); Some(head[0]) } else { None };
+    str_buf_len(n, tag)
+}
+/// `size`: what the host reported; `tag`: the first byte, known only for values of 9 bytes or fewer.
+fn str_buf_len(size: usize, tag: Option<u8>) -> Option<usize> {
+    (size >= 5 && tag.is_none_or(|t| t == 5)).then_some(size)
+}
+#[cfg(test)]
+mod tests {
+    use super::str_buf_len;
+    #[test]
+    fn buf_len() {
+        assert_eq!(str_buf_len(5, Some(5)), Some(5)); // ""
+        assert_eq!(str_buf_len(9, Some(5)), Some(9)); // "abcd"
+        assert_eq!(str_buf_len(9, Some(4)), None); // f64
+        assert_eq!(str_buf_len(1, Some(0)), None); // missing
+        assert_eq!(str_buf_len(1, Some(2)), None); // true
+        assert_eq!(str_buf_len(40, None), Some(40));
+    }
 }
 
 pub mod decide {
