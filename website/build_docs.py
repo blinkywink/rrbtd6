@@ -440,7 +440,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["Module size", "1 MiB"],
     ["Memory", "4 MiB"],
     ["Fuel per call", "1,000,000. Going over disables the script for the match."],
-    ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (about 1,000,000 of it dependable). A call that might not get its full allowance is skipped for that step."],
+    ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step."],
     ["Commands per callback", "512, and 256 KiB of JSON"],
     ["<code>command_fmt</code>", "256 bytes; a longer command is silently dropped"],
     ["<code>tick_interval</code>", "1–3600 simulation steps"],

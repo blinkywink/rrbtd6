@@ -384,7 +384,7 @@ Nothing is copied in unless asked for: `before_damage` and `before_fire` have nu
 `get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook.
 The module is copied to the mod's `assets/scripts/`; the manifest names it with its SHA-256, and
 co-op sends it like model art. The host runs it with the `wasmi` interpreter: 1,000,000 fuel per call and, for each script, 20,000,000 per simulation step (plus a 2,000,000
-reserve for `on_tick` and `on_timer`, of which about 1,000,000 is dependable). A call that might not get its full
+reserve for `on_tick` and `on_timer`, which always guarantees one full-limit call). A call that might not get its full
 limit is skipped for that step; passing the per-call limit disables the script, 4 MiB of memory, 1 MiB per module, no imports beyond the
 SDK's. Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 
