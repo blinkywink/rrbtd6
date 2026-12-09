@@ -1,4 +1,4 @@
-# Mod shaders: spec (2026-12-09; owner decisions applied; first slice built, see As built)
+# Mod shaders: spec (2026-12-09; owner decisions applied; first slice + stage D guards built, see As built)
 
 Owner request: mods can change how the game's own world shaders draw, ship GLSL, and pass a small
 block of script data (Wasm and Rhai) to the shader as a data texture. This is a spec only. File and
@@ -762,5 +762,45 @@ Built end to end for one target; everything else in A-F is still open.
 - **Seen on macOS** (autotest screenshots, temporary root): a solid-blue hook turns the bloons blue
   while Quincy, the map, particles and HUD stay stock; a hook with an undeclared name logs the
   driver line (`ERROR: 0:2: ...`) and draws stock; no panic.
-- Next: stage B's `particles` and `map` (markers in particles.rs and static_map/OPAQUE_MAT), the
-  `vertex_position` marker, toast and list line, then C (data textures, slots, clock).
+- Next: see the second pass below.
+
+### Second pass (2026-12-09): permission, messages, stall detection, watchdog, Safe Mode (stage D)
+
+- **Permission (5):** `renderer/src/shader_guard.rs`. Settings `mod_shaders_allowed` = `{mod id:
+  hash}`, the hash being blake3 over each hook file's (target, stage, path, length, bytes), so a
+  changed file asks again. `mod_shaders_off` is the global switch. The registry (`mod_shaders::sync`)
+  builds nothing in Safe Mode, with the switch off, or for a mod not allowed. Co-op: always the
+  local settings; a peer who hasn't allowed draws stock. Mods screen (`mod_browser.rs`): a SHADERS
+  section on a shader mod's page (the 5 wording, `about`, switches "Allow its shaders", "Mod
+  shaders", and "Safe Mode" while it is on). The list entry says "Changes how the game is drawn ·
+  select it to allow" (enabled, not allowed). A match toasts that once per run. There is no modal.
+- **Messages (2.3):** toast at match load per failing mod ("<Mod>: <target> shader not used. See
+  Mods for details."; `Hud::draw_shader_guard`, top centre, 6 s, at most 3). Red list line "Shader
+  problem: <target>". Problems = the last match load's, else `mod_shaders::static_problems`
+  (markers + 2.2 check, no GPU), so they show before any match.
+- **Stall (2.4):** `shader_guard::Detector`: stalled = an override drew (`mod_shaders::take_drew`),
+  window not minimized / unfocused, more than `WARMUP_FRAMES` 60 after a match's overrides were
+  built, frame > 200 ms, `next_frame` wait > half the frame. 15 in a row: mod shaders off for the
+  run, then the dialog. Any good frame resets. Loading screens are a different loop (no
+  measurement there). A window drag or a debugger stop is one long frame, so it is never a run.
+  Only `sprites` exists, so the culprit is always known: no timer queries. Test hook
+  `RRBTD6_SHADER_STALL_TEST=<ms>` (frames where a mod shader drew report that time).
+- **Watchdog:** a thread started by the first frame an override draws. `pace` and the loading
+  loop call `beat_idle`, and a match frame calls `heartbeat(active, mods)`. A gap over 3 s with
+  `active` writes `mod_shaders_safe_mode.json` (beside the settings, atomic). A heartbeat after
+  that removes it again: a window drag or a long load recovered. `shader_guard::startup` (launch)
+  folds the file into the settings: Safe Mode on, the named mods' permission withdrawn, and the
+  dialog. Test hook `RRBTD6_SHADER_HANG_TEST=<s>`: the main thread stops, then the process exits.
+- **Dialog:** a CommonPopup (`RejoinPopup` with `ask_ok` for one button). It is drawn last in the
+  front end and in matches. Input under it is blocked through `ModUi::modal` and the front end's
+  `block_input`. **Restart in Safe Mode** sets `mod_shaders_safe_mode`, records the mods and
+  withdraws their permission, then spawns `current_exe` with the same arguments plus
+  `--safe-mode-shaders` and exits. It leaves as closing the window does: no extra save. iOS only
+  gets a toast. **Keep playing** = off for this run only.
+- **Seen on macOS (autotest screenshots):** a not-allowed mod draws stock and toasts; the stall test
+  opens the dialog after 75 frames; the hang test writes the file after 3 s and the next launch
+  opens "Safe Mode" with the mod named, permission withdrawn, file removed. The Mods page shows the
+  switches and the red line. The slowest hook the rules allow (256 iterations of transcendental
+  math + 32 lookups) ran at 60 fps on this Mac's bloon sprites, so a real stall wasn't seen.
+- Still open: targets other than `sprites` (particles, map, post, models), vertex hooks, data
+  textures, uniforms, slots, the clock; Windows / Linux visual checks.

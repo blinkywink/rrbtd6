@@ -1506,17 +1506,30 @@ mod.shader_hook("sprites", "shaders/tint.glsl",
   <li>more than 32 texture lookups (a loop body counts once per iteration)</li>
 </ul>
 
+<h2 id="allow">The player allows them</h2>
+<p>A mod's shaders stay off until the player switches on <strong>Allow its shaders</strong> on the mod's page in the Mods screen.
+Until then its list entry says <em>Changes how the game is drawn</em>, and a match says so once. The choice is the player's own,
+saved with a hash of your shader files: a new version of a shader asks again. A <strong>Mod shaders</strong> switch on the same page
+turns every mod's shaders off. In co-op each player decides for themselves; one who hasn't allowed them sees the game's own shaders.</p>
+
 <h2 id="errors">When a shader fails</h2>
 <p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
-carries on. The reason is in the log and on the mod's page in the Mods screen, under <strong>Shader problem</strong>:</p>
+carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
+list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
 {code(SHADER_ERRORS, "")}
 <p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
 and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
 
+<h2 id="slow">Too slow: the stall dialog and Safe Mode</h2>
+<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, mod shaders turn off at
+once and a dialog names the mod: <strong>Restart in Safe Mode</strong> or <strong>Keep playing without mod shaders</strong>. If the game
+stops responding altogether, the next launch starts in Safe Mode and says which mod was drawing. In Safe Mode no mod shader is drawn;
+the mod's page has a <strong>Safe Mode</strong> switch to turn them back on, and the mod that stalled asks for permission again.</p>
+
 <h2 id="example">Example</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
 look warmer and darker towards the map's edges.</p>
-{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, vertex hooks, and a per-mod switch with Safe Mode.", "note")}
+{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, and vertex hooks.", "note")}
 """)
 
 page("coop", "Playing", "Co-op",

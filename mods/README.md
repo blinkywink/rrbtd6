@@ -732,18 +732,31 @@ vec4 rtd6_fragment(vec4 stock) {
   8 KiB per vertex hook, 64 KiB for all of a mod's shaders. They count in the mod's 10 MiB and travel
   to co-op players with the rest of `assets/`. The mod's folder is named after its id. A bad manifest
   entry, a missing file or a file over its size stops the mod loading (like a bad icon).
+- **The player allows them:** a mod's shaders stay off until the player switches on "Allow its
+  shaders" on its page in the Mods screen (its list entry says "Changes how the game is drawn"
+  until then, and a match says so once). The permission is the player's own, saved with the hash of
+  the mod's shader files, so a changed shader asks again. A "Mod shaders" switch on the same page
+  turns every mod's shaders off. In co-op each player decides for themselves; a player who hasn't
+  allowed them draws the game's own shaders.
 - **When a hook fails** (the check above, or the graphics driver's compiler): that target draws
-  the game's own shader and the match carries on. The reason goes to the log and to the mod's page
-  in the Mods screen ("SHADER PROBLEM": `sprites shader not used: shaders/tint.glsl:12: while loops
-  are not allowed`, or `graphics driver: ...` with the line in your file).
+  the game's own shader and the match carries on. The reason goes to the log, a message at the top
+  of the screen when the match starts ("Glow: sprites shader not used. See Mods for details."), a red
+  line on the mod's list entry and its page in the Mods screen ("SHADER PROBLEM": `sprites shader
+  not used: shaders/tint.glsl:12: while loops are not allowed`, or `graphics driver: ...` with the
+  line in your file). The source rules are checked on the Mods screen too, before any match.
+- **Too slow:** if 15 frames in a row take over 200 ms, mostly waiting for the GPU, while a mod
+  shader draws, mod shaders turn off at once and a dialog names the mod, offering **Restart in Safe
+  Mode** or **Keep playing without mod shaders**. If the game stops responding altogether, the next
+  launch starts in Safe Mode and says why. Safe Mode (also `--safe-mode-shaders`) draws no mod
+  shader; the mod's page has a Safe Mode switch to turn them back on, and the mod that stalled asks
+  for permission again.
 - **One mod per target:** if two enabled mods change the same target, the first in load order
   keeps it; the other gets a message.
 - **Presentation only:** shaders never change the game, its checksum, saves or replays. Other
   co-op players may see something different (their GPU, or their mods' shaders failing).
 - Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
   `tools/mod_examples/sprite-tint/`. Not built yet: data textures, uniforms and per-entity slots,
-  the shader clock, the other targets, the permission switch and Safe Mode
-  (`docs/dev/research/mod-shaders.md`).
+  the shader clock, the other targets and vertex hooks (`docs/dev/research/mod-shaders.md`).
 
 ## Entity queries and interception
 

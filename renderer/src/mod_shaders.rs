@@ -939,6 +939,15 @@ mod manifest_tests {
     }
 
     #[test]
+    fn the_mods_screen_tells_static_problems_before_a_match() {
+        let folder = std::path::Path::new(EXAMPLE);
+        let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/tint.glsl"},"map":{"fragment":"shaders/tint.glsl"}}}"#).unwrap();
+        assert_eq!(static_problems(folder, &s), ["map shader not used: map can't be changed by mods in this game version (its shader has no `decl` marker)"]);
+        let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/none.glsl"}}}"#).unwrap();
+        assert_eq!(static_problems(folder, &s), ["sprites shader not used: Shader assets/shaders/none.glsl is missing"]);
+    }
+
+    #[test]
     fn other_targets_are_refused_with_the_marker_message() {
         let e = need("particles", "", Stage::Fragment, &["decl"]).unwrap_err();
         assert_eq!(e, "particles can't be changed by mods in this game version (its shader has no `decl` marker)");
