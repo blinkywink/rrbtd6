@@ -51,6 +51,7 @@ mod mod_spawn;
 mod mod_entities;
 mod mod_ui;
 mod mod_visual;
+mod mod_shaders;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;

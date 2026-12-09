@@ -46,6 +46,8 @@ pub(crate) fn split_indexed_mesh(idx:&[u16],vcount:usize)->Vec<(Vec<u16>,Vec<u16
     }
 }
 
+/// The sprite / map program with its mod-shader markers (`mod_shaders`, spec 1.3): draw with
+/// `sprite_vs()` / `sprite_fs()`, the stock text without the marker lines.
 pub(crate) const SPRITE_VS: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
@@ -54,10 +56,12 @@ varying lowp vec2 uv;
 varying lowp vec4 color;
 uniform mat4 Model;
 uniform mat4 Projection;
+// @rtd6-hook decl
 void main() {
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;
+    // @rtd6-hook vertex_out
 }"#;
 
 pub(crate) const SPRITE_FS: &str = r#"#version 100
@@ -65,15 +69,28 @@ precision mediump float;
 varying lowp vec2 uv;
 varying lowp vec4 color;
 uniform sampler2D Texture;
+// @rtd6-hook decl
 void main() {
     gl_FragColor = texture2D(Texture, uv) * color;
+    // @rtd6-hook fragment_color gl_FragColor
 }"#;
+
+/// `SPRITE_VS` without its marker lines: byte for byte the program drawn before markers existed.
+pub(crate) fn sprite_vs() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| crate::mod_shaders::stock(SPRITE_VS, crate::mod_shaders::Stage::Vertex))
+}
+/// `SPRITE_FS` without its marker lines.
+pub(crate) fn sprite_fs() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| crate::mod_shaders::stock(SPRITE_FS, crate::mod_shaders::Stage::Fragment))
+}
 
 thread_local! {
     /// Transparent sprites (bloons, pops, projectiles): depth-tested but not depth-written, so
     /// their transparent corners don't hide what is drawn after them.
     static SPRITE_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: SPRITE_VS, fragment: SPRITE_FS },
+        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
         MaterialParams {
             pipeline_params: PipelineParams {
                 depth_test: Comparison::LessOrEqual,
@@ -91,7 +108,7 @@ thread_local! {
     .expect("sprite shader");
     /// Additive sprites (glow beams: Ray of Doom's BeamLight quad is light on black).
     static ADD_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: SPRITE_VS, fragment: SPRITE_FS },
+        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
         MaterialParams {
             pipeline_params: PipelineParams {
                 depth_test: Comparison::LessOrEqual,
@@ -391,7 +408,7 @@ thread_local! {
     /// Opaque map / prop meshes: depth-tested and depth-written, so the hollow logs, bridges
     /// and tunnels hide the bloon sprites under them (sprites are depth-tested, not written).
     static OPAQUE_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: SPRITE_VS, fragment: SPRITE_FS },
+        ShaderSource::Glsl { vertex: sprite_vs(), fragment: sprite_fs() },
         MaterialParams {
             pipeline_params: PipelineParams { depth_test: Comparison::LessOrEqual, depth_write: true, ..Default::default() },
             ..Default::default()
@@ -1373,7 +1390,7 @@ void main() {
 
 thread_local! {
     static UP_MAT: Material = load_material(
-        ShaderSource::Glsl { vertex: SPRITE_VS, fragment: UP_FS },
+        ShaderSource::Glsl { vertex: sprite_vs(), fragment: UP_FS },
         MaterialParams { uniforms: vec![UniformDesc::new("Texel", UniformType::Float2)], ..Default::default() },
     )
     .expect("upscale shader");

@@ -42,7 +42,7 @@ impl Programs{
     fn shared()->Option<Rc<Self>>{
         if let Some(p)=PROGRAMS.with(|p|p.borrow().upgrade()){return Some(p);}
         if unsafe{get_internal_gl()}.quad_context.info().backend!=mq::Backend::OpenGl{return None;}
-        let plain=Program::new(crate::render3d::SPRITE_VS,crate::render3d::SPRITE_FS,vec![])?;
+        let plain=Program::new(crate::render3d::sprite_vs(),crate::render3d::sprite_fs(),vec![])?;
         let gradient=Program::new(crate::render3d::GRAD_VS,crate::render3d::GRAD_FS,vec![
             mq::UniformDesc::new("Bot",mq::UniformType::Float4),mq::UniformDesc::new("Mid",mq::UniformType::Float4),
             mq::UniformDesc::new("Top",mq::UniformType::Float4),mq::UniformDesc::new("Middle",mq::UniformType::Float1),
