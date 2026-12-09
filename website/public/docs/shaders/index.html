@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Shaders | RustTD6 Mod Docs</title>
+<meta name="description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<link rel="canonical" href="https://rusttd6.com/docs/shaders/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Shaders | RustTD6 Mod Docs">
+<meta property="og:description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<meta property="og:url" content="https://rusttd6.com/docs/shaders/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/shaders/" aria-current="page">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/shaders/" aria-current="page">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content" data-page-api="2">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Scripting</p>
+    <h1>Shaders</h1>
+    <p class="summary">Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.</p>
+    
+<p>A shader mod gives the game a GLSL function. The game keeps its own shader programs and calls your function
+where they produce a pixel's colour: <code>stock</code> is what the game would draw, and you return what to draw instead.
+Shaders are presentation only. They never change the game, its co-op checksum, saves or replays, and they need no script.</p>
+
+<h2 id="manifest">The manifest</h2>
+<pre class="code" data-lang="python"><code>mod = Mod(&quot;sprite-tint&quot;, &quot;Sprite Tint&quot;, api_version=2)
+mod.shader_hook(&quot;sprites&quot;, &quot;shaders/tint.glsl&quot;,
+                about=&quot;Tints the game&#x27;s sprites warm and darkens them towards the edges of the map.&quot;)</code></pre>
+<pre class="code" data-lang="json"><code>&quot;shaders&quot;: {
+  &quot;about&quot;: &quot;Tints the game&#x27;s sprites warm and darkens them towards the edges of the map.&quot;,
+  &quot;targets&quot;: { &quot;sprites&quot;: { &quot;fragment&quot;: &quot;shaders/tint.glsl&quot; } }
+}</code></pre>
+<pre class="code" data-lang="glsl"><code>// assets/shaders/tint.glsl
+vec4 rtd6_fragment(vec4 stock) {
+    vec3 warm = stock.rgb * vec3(1.10, 0.96, 0.82);
+    float edge = length(rtd6_world.xz / vec2(150.0, 115.0));
+    float shade = 1.0 - 0.4 * smoothstep(0.45, 1.1, edge);
+    return vec4(warm * shade, stock.a);
+}</code></pre>
+<div class="table"><table><thead><tr><th>Setting</th><th>Rules</th></tr></thead><tbody><tr><td><code>targets</code></td><td><code>sprites</code>, <code>particles</code>, <code>map</code> or <code>post</code>, each <code>{{"fragment": file}}</code> (<code>sprites</code> and <code>particles</code> may add <code>"vertex"</code>)</td></tr><tr><td>files</td><td><code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code></td></tr><tr><td><code>about</code></td><td>One line, at most 200 characters: what the shaders do</td></tr></tbody></table></div>
+<p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
+
+<h2 id="targets">Targets</h2>
+<div class="table"><table><thead><tr><th>Target</th><th>Draws</th><th>In this version</th></tr></thead><tbody><tr><td><code>sprites</code></td><td>Bloons, projectiles and effect sprites, beams, the map's transparent parts</td><td>Fragment hook</td></tr><tr><td><code>particles</code></td><td>Particle effects</td><td>Draws the game's own shader, with a message</td></tr><tr><td><code>map</code></td><td>The map's solid parts</td><td>Draws the game's own shader, with a message</td></tr><tr><td><code>post</code></td><td>The finished world view, before the HUD</td><td>Draws the game's own shader, with a message</td></tr></tbody></table></div>
+<div class="callout warn"><strong>Limit</strong><p>Towers, heroes and MOAB-class models, outlines, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.</p></div>
+
+<h2 id="inputs">What a sprites hook can use</h2>
+<div class="table"><table><thead><tr><th>Name</th><th>What it is</th></tr></thead><tbody><tr><td><code>stock</code></td><td>The colour the game would draw (the parameter of <code>rtd6_fragment</code>)</td></tr><tr><td><code>rtd6_uv</code></td><td>The sprite's texture coordinate (vec2)</td></tr><tr><td><code>rtd6_color</code></td><td>Its tint and fade (vec4), already multiplied into <code>stock</code></td></tr><tr><td><code>Texture</code></td><td>Its texture, for your own <code>texture2D</code> lookups</td></tr><tr><td><code>rtd6_world</code></td><td>The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)</td></tr><tr><td><code>RTD6_ADDITIVE</code></td><td>1 for additive sprites (glows), else 0</td></tr><tr><td><code>RTD6_API</code></td><td>1; test it with <code>#if RTD6_API &gt;= 2</code> when later inputs arrive</td></tr></tbody></table></div>
+<p>The function is <code>vec4 rtd6_fragment(vec4 stock)</code>. <code>discard</code> is allowed.</p>
+
+<h2 id="rules">GLSL rules</h2>
+<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
+<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
+<ul>
+  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
+  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
+  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
+  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
+  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  256 for loops inside loops, the index not changed inside</li>
+  <li>more than 32 texture lookups (a loop body counts once per iteration)</li>
+</ul>
+
+<h2 id="errors">When a shader fails</h2>
+<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
+carries on. The reason is in the log and on the mod's page in the Mods screen, under <strong>Shader problem</strong>:</p>
+<pre class="code" data-lang=""><code>sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
+sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier &#x27;glow&#x27;</code></pre>
+<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
+and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+
+<h2 id="example">Example</h2>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
+look warmer and darker towards the map's edges.</p>
+<div class="callout note"><strong>Note</strong><p>Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, vertex hooks, and a per-mod switch with Safe Mode.</p></div>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/projectiles/"><span>Previous</span>Projectiles</a><a class="next" href="/docs/coop/"><span>Next</span>Co-op</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#inputs">What a sprites hook can use</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#example">Example</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+</body>
+</html>

@@ -687,6 +687,64 @@ its fields:
 - Example: `tools/mod_examples/trap-bloons/` (a Spike Bloon leaves road spikes where it pops, a
   Bomb Bloon explodes like a bomb; both join rounds 3 to 8).
 
+### Shaders (`api_version: 2`)
+
+A mod can change how the game world is drawn with a small GLSL function. The game keeps its own
+shader programs and calls your function where they produce a colour; you return the colour to draw.
+
+```json
+"shaders": {
+  "about": "Tints the game's sprites warm and darkens them towards the edges of the map.",
+  "targets": { "sprites": { "fragment": "shaders/tint.glsl" } }
+}
+```
+
+`assets/shaders/tint.glsl`:
+
+```glsl
+vec4 rtd6_fragment(vec4 stock) {
+    vec3 warm = stock.rgb * vec3(1.10, 0.96, 0.82);
+    float edge = length(rtd6_world.xz / vec2(150.0, 115.0));
+    return vec4(warm * (1.0 - 0.4 * smoothstep(0.45, 1.1, edge)), stock.a);
+}
+```
+
+- **What works in this version:** the `sprites` target's fragment hook. That is every bloon,
+  projectile and effect sprite, the beams, and the map's transparent parts. `particles`, `map` and
+  `post` are accepted in the manifest, but they draw the game's own shader and the Mods screen says
+  so. Vertex hooks are the same. Models (towers, heroes, MOAB-class bloons), outlines, text, the
+  HUD and every menu are never changed by a mod.
+- **Inputs (`sprites`):** `stock` (what the game would draw), `rtd6_uv` (the sprite's texture
+  coordinate), `rtd6_color` (its tint and fade, already in `stock`), `Texture` (its texture: for
+  extra `texture2D` lookups), `rtd6_world` (the pixel's map position: x, height, z; the map is
+  about 300 x 235 around 0, 0). `RTD6_ADDITIVE` is 1 for additive sprites (glows), else 0;
+  `RTD6_API` is 1. `discard` is allowed.
+- **GLSL ES 1.00** function bodies (the game adds `#version` and precision). The game checks every
+  file when a match loads and refuses: `#version`, `#extension`, `#include`, `#pragma`, `#line`;
+  `uniform` / `attribute` / `varying` declarations; `while` and `do` loops; `texture2DLod`,
+  `texture2DProj*`, `dFdx`, `dFdy`, `fwidth`; `gl_` names other than `gl_FragCoord`,
+  `gl_FrontFacing`, `gl_PointCoord`; names starting with `_`; `rtd6_` names you declare (other than
+  `rtd6_fragment`) or that the target doesn't have; `for` loops other than
+  `for (int i = A; i < B; i++)` with constant bounds (at most 64 iterations, 256 for a nest, index
+  not changed inside); more than 32 texture lookups (a loop body counts once per iteration).
+  `#define` and `#if` work; macros are expanded before the check.
+- **Files:** `<folder>/<file>.glsl` under `assets/`, UTF-8; at most 16 KiB per fragment hook,
+  8 KiB per vertex hook, 64 KiB for all of a mod's shaders. They count in the mod's 10 MiB and travel
+  to co-op players with the rest of `assets/`. The mod's folder is named after its id. A bad manifest
+  entry, a missing file or a file over its size stops the mod loading (like a bad icon).
+- **When a hook fails** (the check above, or the graphics driver's compiler): that target draws
+  the game's own shader and the match carries on. The reason goes to the log and to the mod's page
+  in the Mods screen ("SHADER PROBLEM": `sprites shader not used: shaders/tint.glsl:12: while loops
+  are not allowed`, or `graphics driver: ...` with the line in your file).
+- **One mod per target:** if two enabled mods change the same target, the first in load order
+  keeps it; the other gets a message.
+- **Presentation only:** shaders never change the game, its checksum, saves or replays. Other
+  co-op players may see something different (their GPU, or their mods' shaders failing).
+- Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
+  `tools/mod_examples/sprite-tint/`. Not built yet: data textures, uniforms and per-entity slots,
+  the shader clock, the other targets, the permission switch and Safe Mode
+  (`docs/dev/research/mod-shaders.md`).
+
 ## Entity queries and interception
 
 These interfaces are local-only, like the rest of the script runtime. The native path

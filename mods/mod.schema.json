@@ -2,6 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RustTD6 mod API 1",
   "type": "object",
+  "$defs": {
+    "shaderFragmentHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."}
+      }
+    },
+    "shaderHooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."},
+        "vertex": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec3 rtd6_vertex(vec3 p); at most 8 KiB. Not drawn in this build."}
+      }
+    }
+  },
   "additionalProperties": false,
   "required": [
     "api_version",
@@ -626,6 +645,26 @@
       "description": "Mod API 2 (api_version 2 only): PNGs under assets/ (<folder>/<file>.png, at most 256 x 256, 256 KiB) that statuses' visuals and show() may draw.",
       "maxItems": 32,
       "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,60}\\.png$"}
+    },
+    "shaders": {
+      "type": "object",
+      "description": "Mod API 2 (api_version 2 only): GLSL hook functions for the game world's shaders (presentation only). This build draws sprites fragment hooks; the other targets draw stock with a message. See mods/README.md, Shaders.",
+      "additionalProperties": false,
+      "required": ["targets"],
+      "properties": {
+        "about": {"type": "string", "maxLength": 200, "description": "One line: what the shaders do."},
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "sprites": {"$ref": "#/$defs/shaderHooks"},
+            "particles": {"$ref": "#/$defs/shaderHooks"},
+            "map": {"$ref": "#/$defs/shaderFragmentHook"},
+            "post": {"$ref": "#/$defs/shaderFragmentHook"}
+          }
+        }
+      }
     },
     "projectiles": {
       "type": "array",

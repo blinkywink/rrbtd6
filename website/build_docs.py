@@ -1432,6 +1432,93 @@ pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example
 {code(TRAP_RS, "rust")}
 """)
 
+SHADER_ERRORS = """
+sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
+sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier 'glow'
+"""
+
+SHADER_GLSL = """
+// assets/shaders/tint.glsl
+vec4 rtd6_fragment(vec4 stock) {
+    vec3 warm = stock.rgb * vec3(1.10, 0.96, 0.82);
+    float edge = length(rtd6_world.xz / vec2(150.0, 115.0));
+    float shade = 1.0 - 0.4 * smoothstep(0.45, 1.1, edge);
+    return vec4(warm * shade, stock.a);
+}
+"""
+
+page("shaders", "Scripting", "Shaders",
+     "Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.",
+     f"""
+<p>A shader mod gives the game a GLSL function. The game keeps its own shader programs and calls your function
+where they produce a pixel's colour: <code>stock</code> is what the game would draw, and you return what to draw instead.
+Shaders are presentation only. They never change the game, its co-op checksum, saves or replays, and they need no script.</p>
+
+<h2 id="manifest">The manifest</h2>
+{code('''mod = Mod("sprite-tint", "Sprite Tint", api_version=2)
+mod.shader_hook("sprites", "shaders/tint.glsl",
+                about="Tints the game's sprites warm and darkens them towards the edges of the map.")''', "python")}
+{code('''"shaders": {
+  "about": "Tints the game's sprites warm and darkens them towards the edges of the map.",
+  "targets": { "sprites": { "fragment": "shaders/tint.glsl" } }
+}''', "json")}
+{code(SHADER_GLSL, "glsl")}
+{table(["Setting", "Rules"], [
+    ["<code>targets</code>", "<code>sprites</code>, <code>particles</code>, <code>map</code> or <code>post</code>, each <code>{{\"fragment\": file}}</code> (<code>sprites</code> and <code>particles</code> may add <code>\"vertex\"</code>)"],
+    ["files", "<code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code>"],
+    ["<code>about</code>", "One line, at most 200 characters: what the shaders do"],
+])}
+<p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
+
+<h2 id="targets">Targets</h2>
+{table(["Target", "Draws", "In this version"], [
+    ["<code>sprites</code>", "Bloons, projectiles and effect sprites, beams, the map's transparent parts", "Fragment hook"],
+    ["<code>particles</code>", "Particle effects", "Draws the game's own shader, with a message"],
+    ["<code>map</code>", "The map's solid parts", "Draws the game's own shader, with a message"],
+    ["<code>post</code>", "The finished world view, before the HUD", "Draws the game's own shader, with a message"],
+])}
+{note("Towers, heroes and MOAB-class models, outlines, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.", "warn")}
+
+<h2 id="inputs">What a sprites hook can use</h2>
+{table(["Name", "What it is"], [
+    ["<code>stock</code>", "The colour the game would draw (the parameter of <code>rtd6_fragment</code>)"],
+    ["<code>rtd6_uv</code>", "The sprite's texture coordinate (vec2)"],
+    ["<code>rtd6_color</code>", "Its tint and fade (vec4), already multiplied into <code>stock</code>"],
+    ["<code>Texture</code>", "Its texture, for your own <code>texture2D</code> lookups"],
+    ["<code>rtd6_world</code>", "The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)"],
+    ["<code>RTD6_ADDITIVE</code>", "1 for additive sprites (glows), else 0"],
+    ["<code>RTD6_API</code>", "1; test it with <code>#if RTD6_API &gt;= 2</code> when later inputs arrive"],
+])}
+<p>The function is <code>vec4 rtd6_fragment(vec4 stock)</code>. <code>discard</code> is allowed.</p>
+
+<h2 id="rules">GLSL rules</h2>
+<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
+<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
+<ul>
+  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
+  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
+  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
+  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
+  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  256 for loops inside loops, the index not changed inside</li>
+  <li>more than 32 texture lookups (a loop body counts once per iteration)</li>
+</ul>
+
+<h2 id="errors">When a shader fails</h2>
+<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
+carries on. The reason is in the log and on the mod's page in the Mods screen, under <strong>Shader problem</strong>:</p>
+{code(SHADER_ERRORS, "")}
+<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
+and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+
+<h2 id="example">Example</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
+look warmer and darker towards the map's edges.</p>
+{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon), a shader clock, the particles, map, post and models targets, vertex hooks, and a per-mod switch with Safe Mode.", "note")}
+""")
+
 page("coop", "Playing", "Co-op",
      "Sharing a mod set in a private room.",
      f"""
@@ -1591,6 +1678,7 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
 {code("""cargo build --release --target wasm32-unknown-unknown \\
@@ -1804,7 +1892,7 @@ def toc(body):
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"wasm": "wasm"}
-PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2"}
+PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "shaders": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 
