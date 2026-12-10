@@ -726,6 +726,15 @@ sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon 
   Projectile at 121 only in the game; sub AirburstSplit 124, druid 82, ice ShardSpawner 268, sniper Shrapnel 716).
 - Open, paragon inv1-6 / auto: bucc rt 96 (a clone-only projectile at (-34.7, 20.6)), sniper rt 238 (bloon positions),
   spike rt 662 (a projectile 0.04 off).
+  bucc (2026-12-09 look): the rt-96 shot is the 4th throw of a plane the clone keeps. The 5-0-0's plane spawner
+  fired at 59 and its plane (tower 808, Attack + Attack Radial, rates 11 / 108) appears at 62, after the Paragon
+  (61). The game fires it at 63 / 74 / 85 and removes it after rt 89 (its 88 damage folds into the Paragon's TD
+  at 89); the Paragon's own planes come from its spawner at 182 / 257 / 347 (969, 1099, 1309). The clone keeps
+  808 for 175 throws and its spawner throws at 181 / 256. bucc_paragon_pop is the same family: a plane 606 at
+  the 60 merge lives one frame (only its W lines), so the throw report's tower indexes shift (bloons and
+  positions exact). Open: what destroys a pre-Paragon plane and when (62 -> 89 here, the same frame in _pop).
+  Look at the Paragon upgrade's sub-tower handling (Tower.UpgradeToParagon / TowerCreateTowerModel's parent
+  checks) and the clone's plane-model STAND-IN after `sync_pets` in the upgrade code.
 - DONE 2026-12-09, bucc_101-104 / 201 / 203 / 301 / 302 (P-LOSOFFSIGN): the second throw's Target was the MOAB's
   front collision circle in the clone, its centre in the game: the clone's segment line of sight from the
   CheckFromOffset point had additionalRotation's sign flipped (GetPathSegmentsInRange 58.2 @0x1810cfba0:
@@ -737,6 +746,9 @@ sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon 
   emission only finds and keeps it. Every bucc recording's FA lines show no look at a main's first fire; with the
   1-4-0's 58-frame Cannon and the 68-frame shared look the clone's looks ran one throw early (488/604/720 vs
   546/662/778). WeaponState.alt_linked. Root bucc 53 -> 55/67 (left: the 12 paragon ones). RRBTD6_NO_ALTLINK.
+- spike_042 (2026-12-09): fixed by P-ROUNDSETTRACK (master d5535eb2, below: Spike Storm's onlyTargetPathsWithBloons
+  lists made at the round set and again at their first Process). This branch's P-ABILROUNDSET (b8a69106, the same
+  OnRoundSet shuffle for ability lists only, TrackSet.round_set) was dropped in the merge for it.
 - Singles: druid_041/042/140/240/302/401/402/410, ice_051/150, mermonkey_024, sub_031, sniper_015, engineer_302/402.
 ## 2026-12-09: lg_* mixed-tower recordings (P-PTRZERO, P-GYRSTARTMAP, P-SUBABILITYINIT)
 - lg_* = 10 random towers at random spots, ability_auto, no cursor (IN lines all inactive). 8/93 matched.

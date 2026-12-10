@@ -21,6 +21,12 @@
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### MERGED INTO P-ROUNDSETTRACK: Spike Storm lists shuffled at the round set (2026-12-09)
+P-ABILROUNDSET (b8a69106) modelled TargetTrack.OnRoundSet's shuffle for onlyTargetPathsWithBloons ability lists
+(spike_042, spike_052); master's P-ROUNDSETTRACK (d5535eb2) is the same rule for every such list (own attacks
+and abilities, tower order at the start of frame 1, TrackSet.gen_pending), so the branch's code was dropped in
+the merge and spike_042 / 052 are checked under it.
+
 ### DONE A Buccaneer main gun's first throw arms no secondary (2026-12-09)
 P-ALTLINK, `WeaponState.alt_linked`: FireAlternateWeapon.EmissionStarted (VERIFIED-DECOMP 58.2 @0x180f9c600) sets
 the secondary's fireWeapon / frameOfValidFire = time + 1 only when its `behavior` link is set; with it null
