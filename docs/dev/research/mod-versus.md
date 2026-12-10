@@ -352,3 +352,22 @@ co-op-visible change.
    free gaps (sec. 4.1)?
 9. Splash/auras crossing lanes: accept (pick maps with distant lanes), or add the costlier
    `before_damage` lane filter to the example?
+
+## 8. Owner decisions (2026-12-10)
+
+1. Rounds: the unmodded default stays (native rounds, halves per lane). A mod changes it by
+   modding the rounds (e.g. an empty round set and `spawn` of every wave onto both tracks); no
+   engine mirroring.
+2. Leave: the unmodded default stays (the game's redistribution); the mod can cancel it
+   (a cancellable `before_player_left` or a `#{cancel:true}` return from `on_player_left`, to be
+   settled at build time), and `on_player_left` lets it end the match.
+3. Away / back events: later.
+4. A mod-ended match records no profile result and pays no Monkey Money.
+5. `cash` without `player` outside an action in co-op: split evenly among the players (also fixes
+   sec. 2's lost-cash bug); `player` targets one.
+7. A host quitting on purpose: the guest's frontend shows a win (treated like a Leave).
+9. Splash / auras crossing lanes: accepted for now; versus maps keep their lanes apart.
+
+Not asked, main-session defaults (owner: "everything else looks fine"): 6. placement via the mod's
+`before_place` (with the player), not co-op divisions; 8. bump VERSION with this work, new Wasm
+ids from 188.
