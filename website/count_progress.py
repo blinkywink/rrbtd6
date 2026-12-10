@@ -49,6 +49,9 @@ OTHER = [("Maps", [("Map spot checks", ["maps"]), ("Towers on many maps", ["mapt
 LIST = os.path.join(HERE, "recordings_list.txt")
 _listed = None
 
+NICE = {"lives": "Lives and leaks", "hero_levels": "Heroes at every level", "update58": "58.0 changes", "modes": "Game modes",
+        "mapdump": "Map data", "hero_maps2": "Heroes on other maps (2)", "scrapper": "Bloonscrapper", "paragon_probe": "Paragon degrees"}
+
 
 def files(set_name):
     global _listed
@@ -94,6 +97,14 @@ def main():
     sections.append(["Heroes", heroes])
     for title, rows in OTHER:
         sections.append([title, [[name, *count(sets)] for name, sets in rows]])
+    # Every other set the regression ran (not the 58.0 leftovers *_old, scratch _* sets or the
+    # per-round type sets listed above), so the site's totals are the regression's.
+    listed = {k for _, rows in OTHER for _, ks in rows for k in ks} | {k for _, ks in TOWERS for k in ks} | {k for _, k in HEROES}
+    rest = sorted(k for k in reg if k not in listed and not k.endswith("_old") and not k.startswith("_") and "_old_" not in k)
+    extra_rows = [[NICE.get(k, k.replace("_", " ")), *count([k])] for k in rest]
+    extra_rows = [r for r in extra_rows if r[2]]
+    if extra_rows:
+        sections.append(["Other checks", extra_rows])
     path = os.path.join(HERE, "progress.json")
     data = json.load(open(path, encoding="utf-8"))
     data["sections"] = sections
