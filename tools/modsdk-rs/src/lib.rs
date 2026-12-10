@@ -174,6 +174,150 @@ pub mod events {
     pub fn reason() -> u32 { n(EVENT_REASON) as u32 }
 }
 
+/// Key and mouse events (api_version 2; `mods/README.md`, "Input"). Export `on_key` and / or
+/// `on_mouse`; the manifest's `input` claims keys or buttons (the game then leaves them alone) and
+/// turns on moves. Events reach every player's copy of the script at a step boundary, stamped with
+/// the player who made them.
+pub mod input {
+    use super::{host_num, abi::{self, *}};
+    fn n(field: u32) -> f64 { unsafe { host_num(field) } }
+    /// Actions.
+    pub const DOWN: u32 = INPUT_DOWN;
+    pub const UP: u32 = INPUT_UP;
+    pub const REPEAT: u32 = INPUT_REPEAT;
+    pub const MOVE: u32 = INPUT_MOVE;
+    pub const WHEEL: u32 = INPUT_WHEEL;
+    /// Buttons.
+    pub const LEFT: u32 = MOUSE_LEFT;
+    pub const RIGHT: u32 = MOUSE_RIGHT;
+    pub const MIDDLE: u32 = MOUSE_MIDDLE;
+    /// Modifier bits (`mods()`).
+    pub const SHIFT: u32 = MOD_SHIFT;
+    pub const CTRL: u32 = MOD_CTRL;
+    pub const ALT: u32 = MOD_ALT;
+    pub const META: u32 = MOD_META;
+    /// The player (co-op slot, 0 in single player) whose input this is.
+    pub fn player() -> u32 { n(EVENT_PLAYER) as u32 }
+    /// `DOWN`, `UP`, `REPEAT` (keys), `MOVE`, `WHEEL` (mouse).
+    pub fn action() -> u32 { n(EVENT_ACTION) as u32 }
+    /// `on_key`: the key's code (`KEY_*`); `get_str("event.key", ..)` gives its name.
+    pub fn key() -> u32 { n(EVENT_CODE) as u32 }
+    pub fn mods() -> u32 { n(EVENT_MODS) as u32 }
+    pub fn shift() -> bool { mods() & SHIFT != 0 }
+    pub fn ctrl() -> bool { mods() & CTRL != 0 }
+    pub fn alt() -> bool { mods() & ALT != 0 }
+    pub fn meta() -> bool { mods() & META != 0 }
+    /// `on_mouse` down / up: `LEFT`, `RIGHT` or `MIDDLE`; `None` for moves and the wheel.
+    pub fn button() -> Option<u32> { let b = n(EVENT_BUTTON); (b >= 0.0).then_some(b as u32) }
+    /// `on_mouse`: the map position (0, 0 when not over the map).
+    pub fn mouse_x() -> f64 { n(EVENT_X) }
+    pub fn mouse_y() -> f64 { n(EVENT_Y) }
+    /// `on_mouse`: the window position, in pixels.
+    pub fn screen_x() -> f64 { n(EVENT_SCREEN_X) }
+    pub fn screen_y() -> f64 { n(EVENT_SCREEN_Y) }
+    /// `on_mouse`: over the map, not the game's HUD.
+    pub fn over_map() -> bool { n(EVENT_OVER_MAP) != 0.0 }
+    /// `on_mouse` `WHEEL`: the batch's scroll, summed.
+    pub fn wheel_x() -> f64 { n(EVENT_WHEEL_X) }
+    pub fn wheel_y() -> f64 { n(EVENT_WHEEL_Y) }
+    /// Events of this player's batch dropped past the per-batch caps.
+    pub fn dropped() -> u32 { n(EVENT_DROPPED) as u32 }
+    /// Key codes.
+    pub const KEY_A: u32 = abi::KEY_A;
+    pub const KEY_B: u32 = abi::KEY_B;
+    pub const KEY_C: u32 = abi::KEY_C;
+    pub const KEY_D: u32 = abi::KEY_D;
+    pub const KEY_E: u32 = abi::KEY_E;
+    pub const KEY_F: u32 = abi::KEY_F;
+    pub const KEY_G: u32 = abi::KEY_G;
+    pub const KEY_H: u32 = abi::KEY_H;
+    pub const KEY_I: u32 = abi::KEY_I;
+    pub const KEY_J: u32 = abi::KEY_J;
+    pub const KEY_K: u32 = abi::KEY_K;
+    pub const KEY_L: u32 = abi::KEY_L;
+    pub const KEY_M: u32 = abi::KEY_M;
+    pub const KEY_N: u32 = abi::KEY_N;
+    pub const KEY_O: u32 = abi::KEY_O;
+    pub const KEY_P: u32 = abi::KEY_P;
+    pub const KEY_Q: u32 = abi::KEY_Q;
+    pub const KEY_R: u32 = abi::KEY_R;
+    pub const KEY_S: u32 = abi::KEY_S;
+    pub const KEY_T: u32 = abi::KEY_T;
+    pub const KEY_U: u32 = abi::KEY_U;
+    pub const KEY_V: u32 = abi::KEY_V;
+    pub const KEY_W: u32 = abi::KEY_W;
+    pub const KEY_X: u32 = abi::KEY_X;
+    pub const KEY_Y: u32 = abi::KEY_Y;
+    pub const KEY_Z: u32 = abi::KEY_Z;
+    pub const KEY_0: u32 = abi::KEY_0;
+    pub const KEY_1: u32 = abi::KEY_1;
+    pub const KEY_2: u32 = abi::KEY_2;
+    pub const KEY_3: u32 = abi::KEY_3;
+    pub const KEY_4: u32 = abi::KEY_4;
+    pub const KEY_5: u32 = abi::KEY_5;
+    pub const KEY_6: u32 = abi::KEY_6;
+    pub const KEY_7: u32 = abi::KEY_7;
+    pub const KEY_8: u32 = abi::KEY_8;
+    pub const KEY_9: u32 = abi::KEY_9;
+    pub const KEY_F1: u32 = abi::KEY_F1;
+    pub const KEY_F2: u32 = abi::KEY_F2;
+    pub const KEY_F3: u32 = abi::KEY_F3;
+    pub const KEY_F4: u32 = abi::KEY_F4;
+    pub const KEY_F5: u32 = abi::KEY_F5;
+    pub const KEY_F6: u32 = abi::KEY_F6;
+    pub const KEY_F7: u32 = abi::KEY_F7;
+    pub const KEY_F8: u32 = abi::KEY_F8;
+    pub const KEY_F9: u32 = abi::KEY_F9;
+    pub const KEY_F10: u32 = abi::KEY_F10;
+    pub const KEY_F11: u32 = abi::KEY_F11;
+    pub const KEY_F12: u32 = abi::KEY_F12;
+    pub const KEY_SPACE: u32 = abi::KEY_SPACE;
+    pub const KEY_ENTER: u32 = abi::KEY_ENTER;
+    pub const KEY_TAB: u32 = abi::KEY_TAB;
+    pub const KEY_BACKSPACE: u32 = abi::KEY_BACKSPACE;
+    pub const KEY_ESCAPE: u32 = abi::KEY_ESCAPE;
+    pub const KEY_INSERT: u32 = abi::KEY_INSERT;
+    pub const KEY_DELETE: u32 = abi::KEY_DELETE;
+    pub const KEY_HOME: u32 = abi::KEY_HOME;
+    pub const KEY_END: u32 = abi::KEY_END;
+    pub const KEY_PAGE_UP: u32 = abi::KEY_PAGE_UP;
+    pub const KEY_PAGE_DOWN: u32 = abi::KEY_PAGE_DOWN;
+    pub const KEY_UP: u32 = abi::KEY_UP;
+    pub const KEY_DOWN: u32 = abi::KEY_DOWN;
+    pub const KEY_LEFT: u32 = abi::KEY_LEFT;
+    pub const KEY_RIGHT: u32 = abi::KEY_RIGHT;
+    pub const KEY_MINUS: u32 = abi::KEY_MINUS;
+    pub const KEY_EQUAL: u32 = abi::KEY_EQUAL;
+    pub const KEY_COMMA: u32 = abi::KEY_COMMA;
+    pub const KEY_PERIOD: u32 = abi::KEY_PERIOD;
+    pub const KEY_SLASH: u32 = abi::KEY_SLASH;
+    pub const KEY_SEMICOLON: u32 = abi::KEY_SEMICOLON;
+    pub const KEY_APOSTROPHE: u32 = abi::KEY_APOSTROPHE;
+    pub const KEY_LEFT_BRACKET: u32 = abi::KEY_LEFT_BRACKET;
+    pub const KEY_RIGHT_BRACKET: u32 = abi::KEY_RIGHT_BRACKET;
+    pub const KEY_BACKSLASH: u32 = abi::KEY_BACKSLASH;
+    pub const KEY_GRAVE: u32 = abi::KEY_GRAVE;
+    pub const KEY_NUM0: u32 = abi::KEY_NUM0;
+    pub const KEY_NUM1: u32 = abi::KEY_NUM1;
+    pub const KEY_NUM2: u32 = abi::KEY_NUM2;
+    pub const KEY_NUM3: u32 = abi::KEY_NUM3;
+    pub const KEY_NUM4: u32 = abi::KEY_NUM4;
+    pub const KEY_NUM5: u32 = abi::KEY_NUM5;
+    pub const KEY_NUM6: u32 = abi::KEY_NUM6;
+    pub const KEY_NUM7: u32 = abi::KEY_NUM7;
+    pub const KEY_NUM8: u32 = abi::KEY_NUM8;
+    pub const KEY_NUM9: u32 = abi::KEY_NUM9;
+    pub const KEY_NUM_ENTER: u32 = abi::KEY_NUM_ENTER;
+    pub const KEY_LEFT_SHIFT: u32 = abi::KEY_LEFT_SHIFT;
+    pub const KEY_RIGHT_SHIFT: u32 = abi::KEY_RIGHT_SHIFT;
+    pub const KEY_LEFT_CTRL: u32 = abi::KEY_LEFT_CTRL;
+    pub const KEY_RIGHT_CTRL: u32 = abi::KEY_RIGHT_CTRL;
+    pub const KEY_LEFT_ALT: u32 = abi::KEY_LEFT_ALT;
+    pub const KEY_RIGHT_ALT: u32 = abi::KEY_RIGHT_ALT;
+    pub const KEY_LEFT_META: u32 = abi::KEY_LEFT_META;
+    pub const KEY_RIGHT_META: u32 = abi::KEY_RIGHT_META;
+}
+
 /// Projectiles from the manifest's `projectiles` templates (api_version 2; `mods/README.md`,
 /// "Projectiles"). Not from hit hooks (`before_damage`, `on_hit`, `before_fire`, `before_leak`).
 pub mod projectile {

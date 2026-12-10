@@ -391,6 +391,30 @@ mod tests {
         // Every table key maps back to a miniquad key (and its code is the table's).
         for (code, name) in KEYS { assert_eq!(key_code(name), Some(code)); if !RESERVED_KEYS.contains(&name) { assert_eq!(to_keycode(code).and_then(from_keycode), Some(code), "{name}"); } }
     }
+    /// The SDK header's KEY_* / INPUT_* / MOUSE_* / EVENT_* input constants are the host's.
+    #[test]
+    fn mod_input_abi_constants_match_the_host() {
+        const ABI: &str = include_str!("../../tools/modsdk-rs/src/abi.rs");
+        let consts: Vec<(&str, u32)> = ABI.lines().filter_map(|l| {
+            let (name, v) = l.strip_prefix("pub(crate) const ")?.split_once(": u32 = ")?;
+            Some((name, v.trim_end_matches(';').parse().ok()?))
+        }).collect();
+        let get = |n: &str| consts.iter().find(|c| c.0 == n).map(|c| c.1);
+        let keys: Vec<_> = consts.iter().filter(|c| c.0.starts_with("KEY_")).collect();
+        assert_eq!(keys.len(), KEYS.len());
+        for (name, code) in keys {
+            let want = KEYS.iter().find(|k| name[4..].replace('_', "").eq_ignore_ascii_case(k.1)).map(|k| k.0 as u32);
+            assert_eq!(want, Some(*code), "{name}");
+        }
+        assert_eq!([get("INPUT_DOWN"), get("INPUT_UP"), get("INPUT_REPEAT"), get("INPUT_MOVE"), get("INPUT_WHEEL")], [DOWN, UP, REPEAT, MOVE, WHEEL].map(|v| Some(v as u32)));
+        assert_eq!([get("MOUSE_LEFT"), get("MOUSE_RIGHT"), get("MOUSE_MIDDLE")], [Some(0), Some(1), Some(2)]);
+        assert_eq!([get("MOD_SHIFT"), get("MOD_CTRL"), get("MOD_ALT"), get("MOD_META")], [SHIFT, CTRL, ALT, META].map(|v| Some(v as u32)));
+        for (c, name) in [("EVENT_PLAYER", "event.player"), ("EVENT_ACTION", "event.action"), ("EVENT_CODE", "event.code"), ("EVENT_MODS", "event.mods"),
+            ("EVENT_BUTTON", "event.button"), ("EVENT_SCREEN_X", "event.screen_x"), ("EVENT_SCREEN_Y", "event.screen_y"), ("EVENT_OVER_MAP", "event.over_map"),
+            ("EVENT_WHEEL_X", "event.wheel_x"), ("EVENT_WHEEL_Y", "event.wheel_y"), ("EVENT_DROPPED", "event.dropped")] {
+            assert_eq!(get(c), crate::mod_refs::field_id(name), "{c}");
+        }
+    }
     #[test]
     fn mod_input_payloads_have_the_documented_fields() {
         let (hook, v) = payload(1, &InputEvent::Key { code: 2, action: REPEAT, mods: SHIFT | META }, 3);

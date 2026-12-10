@@ -75,6 +75,135 @@ pub(crate) const EVENT_LIVES: u32 = 171;
 /// `on_bloon_gone` / `on_projectile_end`: the reason number.
 pub(crate) const EVENT_REASON: u32 = 172;
 
+// Needs api_version 2: input events (`on_key`, `on_mouse`; `README.md` "Input"). `num` ids:
+pub(crate) const EVENT_PLAYER: u32 = 173;
+/// `INPUT_*` below.
+pub(crate) const EVENT_ACTION: u32 = 174;
+/// `on_key`: `KEY_*` below.
+pub(crate) const EVENT_CODE: u32 = 175;
+/// `MOD_*` bits.
+pub(crate) const EVENT_MODS: u32 = 176;
+/// `on_mouse` down / up: `MOUSE_*` below; -1 for moves and the wheel.
+pub(crate) const EVENT_BUTTON: u32 = 177;
+pub(crate) const EVENT_SCREEN_X: u32 = 178;
+pub(crate) const EVENT_SCREEN_Y: u32 = 179;
+/// 1 over the map (`EVENT_X` / `EVENT_Y` are the map position then, else 0).
+pub(crate) const EVENT_OVER_MAP: u32 = 180;
+pub(crate) const EVENT_WHEEL_X: u32 = 181;
+pub(crate) const EVENT_WHEEL_Y: u32 = 182;
+/// Events of this player's batch dropped past the caps.
+pub(crate) const EVENT_DROPPED: u32 = 183;
+/// Actions (`EVENT_ACTION`).
+pub(crate) const INPUT_DOWN: u32 = 0;
+pub(crate) const INPUT_UP: u32 = 1;
+pub(crate) const INPUT_REPEAT: u32 = 2;
+pub(crate) const INPUT_MOVE: u32 = 3;
+pub(crate) const INPUT_WHEEL: u32 = 4;
+/// Modifier bits (`EVENT_MODS`).
+pub(crate) const MOD_SHIFT: u32 = 1;
+pub(crate) const MOD_CTRL: u32 = 2;
+pub(crate) const MOD_ALT: u32 = 4;
+pub(crate) const MOD_META: u32 = 8;
+/// Buttons (`EVENT_BUTTON`).
+pub(crate) const MOUSE_LEFT: u32 = 0;
+pub(crate) const MOUSE_RIGHT: u32 = 1;
+pub(crate) const MOUSE_MIDDLE: u32 = 2;
+/// Key codes (`EVENT_CODE`): physical keys, named for a US layout (`get_str("event.key")` gives
+/// the name: "A", "0", "F1", "Space", "PageUp", "Num0", "LeftShift"...).
+pub(crate) const KEY_A: u32 = 1;
+pub(crate) const KEY_B: u32 = 2;
+pub(crate) const KEY_C: u32 = 3;
+pub(crate) const KEY_D: u32 = 4;
+pub(crate) const KEY_E: u32 = 5;
+pub(crate) const KEY_F: u32 = 6;
+pub(crate) const KEY_G: u32 = 7;
+pub(crate) const KEY_H: u32 = 8;
+pub(crate) const KEY_I: u32 = 9;
+pub(crate) const KEY_J: u32 = 10;
+pub(crate) const KEY_K: u32 = 11;
+pub(crate) const KEY_L: u32 = 12;
+pub(crate) const KEY_M: u32 = 13;
+pub(crate) const KEY_N: u32 = 14;
+pub(crate) const KEY_O: u32 = 15;
+pub(crate) const KEY_P: u32 = 16;
+pub(crate) const KEY_Q: u32 = 17;
+pub(crate) const KEY_R: u32 = 18;
+pub(crate) const KEY_S: u32 = 19;
+pub(crate) const KEY_T: u32 = 20;
+pub(crate) const KEY_U: u32 = 21;
+pub(crate) const KEY_V: u32 = 22;
+pub(crate) const KEY_W: u32 = 23;
+pub(crate) const KEY_X: u32 = 24;
+pub(crate) const KEY_Y: u32 = 25;
+pub(crate) const KEY_Z: u32 = 26;
+pub(crate) const KEY_0: u32 = 30;
+pub(crate) const KEY_1: u32 = 31;
+pub(crate) const KEY_2: u32 = 32;
+pub(crate) const KEY_3: u32 = 33;
+pub(crate) const KEY_4: u32 = 34;
+pub(crate) const KEY_5: u32 = 35;
+pub(crate) const KEY_6: u32 = 36;
+pub(crate) const KEY_7: u32 = 37;
+pub(crate) const KEY_8: u32 = 38;
+pub(crate) const KEY_9: u32 = 39;
+pub(crate) const KEY_F1: u32 = 41;
+pub(crate) const KEY_F2: u32 = 42;
+pub(crate) const KEY_F3: u32 = 43;
+pub(crate) const KEY_F4: u32 = 44;
+pub(crate) const KEY_F5: u32 = 45;
+pub(crate) const KEY_F6: u32 = 46;
+pub(crate) const KEY_F7: u32 = 47;
+pub(crate) const KEY_F8: u32 = 48;
+pub(crate) const KEY_F9: u32 = 49;
+pub(crate) const KEY_F10: u32 = 50;
+pub(crate) const KEY_F11: u32 = 51;
+pub(crate) const KEY_F12: u32 = 52;
+pub(crate) const KEY_SPACE: u32 = 60;
+pub(crate) const KEY_ENTER: u32 = 61;
+pub(crate) const KEY_TAB: u32 = 62;
+pub(crate) const KEY_BACKSPACE: u32 = 63;
+pub(crate) const KEY_ESCAPE: u32 = 64;
+pub(crate) const KEY_INSERT: u32 = 65;
+pub(crate) const KEY_DELETE: u32 = 66;
+pub(crate) const KEY_HOME: u32 = 67;
+pub(crate) const KEY_END: u32 = 68;
+pub(crate) const KEY_PAGE_UP: u32 = 69;
+pub(crate) const KEY_PAGE_DOWN: u32 = 70;
+pub(crate) const KEY_UP: u32 = 71;
+pub(crate) const KEY_DOWN: u32 = 72;
+pub(crate) const KEY_LEFT: u32 = 73;
+pub(crate) const KEY_RIGHT: u32 = 74;
+pub(crate) const KEY_MINUS: u32 = 80;
+pub(crate) const KEY_EQUAL: u32 = 81;
+pub(crate) const KEY_COMMA: u32 = 82;
+pub(crate) const KEY_PERIOD: u32 = 83;
+pub(crate) const KEY_SLASH: u32 = 84;
+pub(crate) const KEY_SEMICOLON: u32 = 85;
+pub(crate) const KEY_APOSTROPHE: u32 = 86;
+pub(crate) const KEY_LEFT_BRACKET: u32 = 87;
+pub(crate) const KEY_RIGHT_BRACKET: u32 = 88;
+pub(crate) const KEY_BACKSLASH: u32 = 89;
+pub(crate) const KEY_GRAVE: u32 = 90;
+pub(crate) const KEY_NUM0: u32 = 100;
+pub(crate) const KEY_NUM1: u32 = 101;
+pub(crate) const KEY_NUM2: u32 = 102;
+pub(crate) const KEY_NUM3: u32 = 103;
+pub(crate) const KEY_NUM4: u32 = 104;
+pub(crate) const KEY_NUM5: u32 = 105;
+pub(crate) const KEY_NUM6: u32 = 106;
+pub(crate) const KEY_NUM7: u32 = 107;
+pub(crate) const KEY_NUM8: u32 = 108;
+pub(crate) const KEY_NUM9: u32 = 109;
+pub(crate) const KEY_NUM_ENTER: u32 = 110;
+pub(crate) const KEY_LEFT_SHIFT: u32 = 120;
+pub(crate) const KEY_RIGHT_SHIFT: u32 = 121;
+pub(crate) const KEY_LEFT_CTRL: u32 = 122;
+pub(crate) const KEY_RIGHT_CTRL: u32 = 123;
+pub(crate) const KEY_LEFT_ALT: u32 = 124;
+pub(crate) const KEY_RIGHT_ALT: u32 = 125;
+pub(crate) const KEY_LEFT_META: u32 = 126;
+pub(crate) const KEY_RIGHT_META: u32 = 127;
+
 // `decide` field ids (what `host_decide` takes): value 1.0 for the two flags.
 pub(crate) const DECIDE_CANCEL: u32 = 0;
 pub(crate) const DECIDE_UNSUBSCRIBE: u32 = 1;
