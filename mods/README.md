@@ -728,6 +728,55 @@ player (co-op replays carry them).
   input stream, no clipboard. Without a listening script nothing is captured.
 - Python: `mod.input(claim_keys=["B"], mouse_move=True)`. Example: `tools/mod_examples/spike-drop/`
   (B drops road spikes under the mouse, once a second per player; Rust and Rhai twins).
+- Moves also carry `dx` / `dy` (the pointer's movement since the last move, logical pixels; raw
+  while the pointer is locked: "Camera" below), and every input event `look_yaw` / `look_pitch`
+  (the player's camera look). Wasm `num` 184-187, SDK `input::dx()` / `dy()` / `look_yaw()` /
+  `look_pitch()`.
+
+### Camera (`api_version: 2`)
+
+A script can show the world from its own camera (presentation only: never part of the game
+state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or Wasm `command`
+(SDK `rtd6_mod::camera`):
+
+```rhai
+[#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
+```
+
+- `camera`: `eye` (required) `[x, height, y]`: the map position (the `x` / `y` of every other mod
+  position) and the height above the ground (Unity's x, y up, z). `yaw` degrees: 0 looks toward
+  +y (up the screen in the normal view), 90 toward +x; `pitch` degrees, positive looks up. The
+  forward vector is (sin yaw cos pitch, sin pitch, cos yaw cos pitch). Absent yaw / pitch keep the
+  view's current ones. `fov` 60 (vertical, 20-120), `near` 1, `far` 5000, `player` (a co-op slot;
+  absent: everyone), `blend_ticks` 1 (steps from the current view to this one; 0 snaps; one
+  command a step with 1 is smooth, a step behind), `mode` `"fixed"` or `"look"`, `sensitivity`
+  0.15 degrees a pixel, `pitch_min` / `pitch_max` -89 / 89. The eye is kept within 1000 of the
+  map's centre and -100 to 2000 high, other numbers clamped; NaN / infinity or a player past 3
+  is an invalid command (the script is disabled).
+- `camera_reset {player}`: the normal camera again (also when the script is disabled or a match
+  starts). While a mod camera is active the pause menu has a **Reset camera** button (the normal
+  view until the script's next `camera`).
+- **Look mode** (`mode: "look"`): the game turns the view by the mouse every frame (right turns
+  right, up looks up), at any game speed, paused too; not while a menu, popup or text field is
+  open. A `camera` with `yaw` / `pitch` snaps the look; leave them out to move only the eye. The
+  look comes back as input (with the player's input batch, like key events: single player each
+  frame, co-op at most every 0.1 s; applied before that batch's events): `on_key` / `on_mouse`
+  `ctx.event.look_yaw` / `look_pitch` (the event's player's); `on_tick` `ctx.event.looks`
+  (`[yaw, pitch]` per co-op slot) and `look_yaw` / `look_pitch` (slot 0's: single player, the
+  player), once any player has sent a look (before that `on_tick`'s event is empty). SDK
+  `input::look_yaw()`, `look_pitch()`, `look(player)`.
+- `pointer_lock {on, player}`: grabs and hides the mouse in the match; moves carry raw `dx` / `dy`
+  and clicks land at the map view's centre. Let go whenever a menu, popup, text field or modal
+  UI opens or the window loses focus (taken again after); **Escape always lets it go**, until the
+  script sends `on: true` again. macOS hides the cursor and detaches it from the mouse; Windows
+  clips it to the window and reads raw input; X11 grabs the pointer (XInput2 raw motion);
+  Wayland reports raw motion.
+- While a camera is active the world is drawn from it in perspective; bloon and pop sprites face
+  it, projectile sprites turn about their direction toward it, MOABs and props stand on their
+  real spot; clicks, tower placement, range circles and the input events' map positions follow
+  it (a click on the sky is not on the map). The HUD is unchanged.
+- Example: `tools/mod_examples/orbit-camera/` (C: an orbit, then a mouse look with the pointer
+  locked, then the normal view, per co-op player; Rust and Rhai twins).
 
 ### Shaders (`api_version: 2`)
 

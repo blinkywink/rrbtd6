@@ -225,6 +225,27 @@ mod.input(claim_keys=["B"], mouse_move=True)
 '''
 INPUT_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "drop.rhai"), encoding="utf-8").read()
 INPUT_RS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "src", "lib.rs"), encoding="utf-8").read().replace("#![no_std]\n", "")
+CAMERA_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "orbit-camera", "orbit.rhai"), encoding="utf-8").read()
+CAMERA_RS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "orbit-camera", "src", "lib.rs"), encoding="utf-8").read().replace("#![no_std]\n", "")
+CAMERA_CMD_RHAI = '''
+// A camera 60 above the map's south edge, looking up the map and 30 degrees down,
+// blended in over half a second (30 steps).
+[#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
+'''
+CAMERA_CMD_RS = '''
+use rtd6_mod::camera::{self, Camera};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_open() {
+    // A camera 60 above the map's south edge, looking up the map and 30 degrees down,
+    // blended in over half a second (30 steps).
+    Camera::new([0.0, 60.0, -150.0]).yaw(0.0).pitch(-30.0).fov(70.0).blend_ticks(30).send();
+    // Mouse look for player 0, with the pointer locked.
+    Camera::new([0.0, 12.0, -140.0]).look(0.15, -80.0, 60.0).player(0).send();
+    camera::pointer_lock(true, Some(0));
+}
+'''
+
 STATUS_PY = '''
 mod = Mod("my-mod", "My Mod", api_version=2)
 mod.status("poison", on="bloon", duration=5.0,
@@ -441,6 +462,7 @@ the game run it.</p>
   <li><a href="/docs/visuals/">Visuals</a>: tints, icons, bars, effects and floating text</li>
   <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
   <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
+  <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
 </ul>
 <p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
 
@@ -1462,6 +1484,8 @@ Nothing is captured while no loaded script has either hook.</p>
     ["<code>over_map</code>", "-", "true over the map, false over the game's HUD or off the ground"],
     ["<code>screen_x</code>, <code>screen_y</code>", "-", "window position in pixels"],
     ["<code>wheel_x</code>, <code>wheel_y</code>", "-", "the scroll (wheel only)"],
+    ["<code>dx</code>, <code>dy</code>", "-", "moves: the pointer's movement since the last move, in pixels (raw while the <a href='/docs/camera/#lock'>pointer is locked</a>)"],
+    ["<code>look_yaw</code>, <code>look_pitch</code>", "the player's <a href='/docs/camera/#look'>camera look</a> (0 without one)", "the same"],
     ["<code>dropped</code>", "events of this player's batch dropped past the limits", "the same"],
 ])}
 {table(["Rhai", "Rust"], cols=("rhai", "wasm"), rows=[
@@ -1470,6 +1494,7 @@ Nothing is captured while no loaded script has either hook.</p>
     ["<code>ctx.event.x</code>, <code>ctx.event.over_map</code>", "<code>input::mouse_x()</code>, <code>mouse_y()</code>, <code>over_map()</code>, <code>screen_x()</code>, <code>screen_y()</code>"],
     ["<code>ctx.event.shift</code>…", "<code>input::shift()</code>, <code>ctrl()</code>, <code>alt()</code>, <code>meta()</code>, <code>mods()</code>"],
     ["<code>ctx.event.player</code>, <code>ctx.event.dropped</code>", "<code>input::player()</code>, <code>input::dropped()</code>, <code>wheel_x()</code>, <code>wheel_y()</code>"],
+    ["<code>ctx.event.dx</code>, <code>ctx.event.look_yaw</code>…", "<code>input::dx()</code>, <code>dy()</code>, <code>look_yaw()</code>, <code>look_pitch()</code>"],
 ])}
 
 <h2 id="timing">When they arrive</h2>
@@ -1539,6 +1564,74 @@ vec4 rtd6_fragment(vec4 stock) {
     return vec4(warm * shade, stock.a);
 }
 """
+
+page("camera", "Scripting", "Camera",
+     "Your own world camera: anywhere, any direction, a mouse look and a pointer lock.",
+     f"""
+<p>A script can replace the game's camera with its own: a perspective view from any point, in any direction, smoothly
+moved each step or snapped. In look mode the game turns the view with the mouse every frame and hands the result back to
+your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is presentation
+only: it is never part of the game state, so each co-op player can have their own.</p>
+
+<h2 id="command">The camera command</h2>
+{code(CAMERA_CMD_RHAI, "rhai")}
+{code(CAMERA_CMD_RS, "rust")}
+{table(["Field", "Default", "Meaning"], [
+    ["<code>eye</code>", "required", "<code>[x, height, y]</code>: the map position (the <code>x</code> / <code>y</code> every other position uses) and the height above the ground"],
+    ["<code>yaw</code>", "the view's", "degrees: 0 looks up the map (toward +y, up the screen in the normal view), 90 to the right (+x), -90 to the left"],
+    ["<code>pitch</code>", "the view's", "degrees, positive looks up; -89 to 89"],
+    ["<code>fov</code>", "60", "vertical field of view, 20 to 120 degrees"],
+    ["<code>near</code>, <code>far</code>", "1, 5000", "clip distances (near 0.01 to 100, far up to 20000)"],
+    ["<code>player</code>", "everyone", "a co-op slot: only that player's view"],
+    ["<code>blend_ticks</code>", "1", "steps to move from the current view to this one; 0 snaps. One command a step with 1 is smooth (a step behind)"],
+    ["<code>mode</code>", "<code>fixed</code>", "<code>look</code>: <a href='#look'>mouse look</a>"],
+    ["<code>sensitivity</code>, <code>pitch_min</code>, <code>pitch_max</code>", "0.15, -89, 89", "look mode: degrees a pixel, and the pitch's range"],
+])}
+<p>The forward direction is (sin yaw · cos pitch, sin pitch, cos yaw · cos pitch) in (x, height, y). The eye is kept within
+1000 of the map's centre and -100 to 2000 high; other numbers are clamped to their ranges, but a NaN or infinite one, or a
+player past 3, is an invalid command (the script is disabled, as for any). <code>#{{op: "camera_reset"}}</code>
+(<code>camera::reset(None)</code>) brings back the normal camera; so does disabling the script or a new match. While a mod camera
+is active the pause menu has a <strong>Reset camera</strong> button: the normal view until your next <code>camera</code>.</p>
+
+<h2 id="look">Mouse look</h2>
+<p>With <code>mode: "look"</code> the game turns the view by the mouse every frame (right turns right, up looks up), whatever
+the game speed, even paused; not while a menu, popup or text field is open. A <code>camera</code> command with
+<code>yaw</code> / <code>pitch</code> snaps the look; leave them out to move only the eye (send the eye every step, not the
+look). The player's look also comes back to every player's copy of the script as input, so scripts can use it and stay
+in step in co-op:</p>
+{table(["Hook", "Rhai", "Rust"], cols=(None, "rhai", "wasm"), rows=[
+    ["<code>on_key</code>, <code>on_mouse</code>", "<code>ctx.event.look_yaw</code>, <code>look_pitch</code>: the event's player's", "<code>input::look_yaw()</code>, <code>look_pitch()</code>"],
+    ["<code>on_tick</code>", "<code>ctx.event.looks[player]</code> (<code>[yaw, pitch]</code>), <code>ctx.event.look_yaw</code>: player 0's (single player: the player)", "<code>input::look(player)</code>, <code>input::look_yaw()</code>"],
+])}
+<p>The look arrives like key events: with the player's next input batch (single player: each frame; co-op: at most 10 a
+second), applied before that batch's events. <code>on_tick</code>'s event has the looks once any player has sent one
+(before that it is empty, as without a camera).</p>
+
+<h2 id="lock">Pointer lock</h2>
+<p><code>#{{op: "pointer_lock", on: true}}</code> (<code>camera::pointer_lock(true, None)</code>) grabs and hides the mouse
+during the match: moves then carry the raw movement (<code>dx</code>, <code>dy</code>) and clicks land at the centre of the
+map view (placing a tower, selecting, picking). It is let go whenever a menu, popup, text field or modal UI opens, or the
+window loses focus, and taken again after. <strong>Escape always lets it go</strong>, until your script sends
+<code>pointer_lock</code> on again (for example on a click). <code>player</code> picks one co-op player, as for the camera.</p>
+<p>Platforms: macOS hides the cursor and detaches it from the mouse; Windows keeps it inside the window and reads raw
+input; Linux (X11) grabs the pointer with raw motion; Wayland reports raw motion too.</p>
+
+<h2 id="drawing">What changes on screen</h2>
+<ul>
+  <li>The map, towers, bloons and effects are drawn from your camera. Bloon and pop sprites face the camera; projectile
+  sprites turn about their direction to face it; MOABs and props stand on their real spot.</li>
+  <li>Clicking, placing towers, range circles and the input events' map positions follow your camera. A click on the sky
+  (or past the edge of the world) is not on the map.</li>
+  <li>The HUD stays as it is.</li>
+</ul>
+
+<h2 id="example">Example: orbit camera</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/orbit-camera">Orbit Camera</a>: press C for an orbit around the map, again
+for a mouse look from the map's edge with the pointer locked, again for the normal view; each co-op player has their own
+(the Rust version is the example mod; the Rhai one does the same).</p>
+{code(CAMERA_RHAI, "rhai")}
+{code(CAMERA_RS, "rust")}
+""")
 
 page("shaders", "Scripting", "Shaders",
      "Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.",
@@ -2047,7 +2140,7 @@ def toc(body):
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"wasm": "wasm"}
-PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "shaders": "2"}
+PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 
