@@ -1,0 +1,1 @@
+{"name": "cmb2140_dart_sky", "map": "Tutorial", "difficulty": "Hard", "mode": "Impoppable", "round": 79, "towers": [{"id": "DartMonkey-210", "x": -74.0, "y": 20.2, "checked": true}, {"id": "Skywarden-104", "x": 115, "y": -5, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -24,3 +24,4 @@ if [ -n "$RRBTD6_BASELINE" ]; then
 fi
 $M "cd ~/$D && export PATH=\$HOME/.cargo/bin:\$PATH && $BASE RRBTD6_JOBS=${RRBTD6_JOBS:-8} sh tools/rec/compare.sh $*"
 $M "cat ~/$D/website/regression_last.txt" > website/regression_last.txt 2>/dev/null || true
+$M "cat ~/$D/website/regression_matched.txt" > website/regression_matched.txt 2>/dev/null || true

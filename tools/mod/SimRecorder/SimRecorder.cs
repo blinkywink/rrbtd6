@@ -328,6 +328,8 @@ public class Scenario
     public int perf_until_round { get; set; } = 0;
     /// Outside perf: end the recording once round `until_round` (as shown) is finished.
     public int until_round { get; set; } = 0;
+    /// A full game: ends ("defeat: lives") once lives reach 0 (Lose is blocked, so it would sit there).
+    public bool end_on_defeat { get; set; } = false;
     /// Lives kept at this (Simulation.SetHealth, past the soft cap); negative leaves them.
     public double lives { get; set; } = -1;
 }
@@ -1192,7 +1194,7 @@ public class Recorder : MelonMod
                 if (Sc.lives > 0 && !Sc.perf)
                 {
                     sim.SetHealth((float)Sc.lives, true);
-                    Out?.WriteLine($"# lives {Sc.lives}");
+                    Out?.WriteLine("# lives " + Sc.lives.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                 }
                 InGame.instance.bridge.SetRound(Sc.round - 1, false);
                 InGame.instance.bridge.StartRound();
@@ -1273,6 +1275,8 @@ public class Recorder : MelonMod
                 if (Recorded >= Sc.frames) Done("ok");
                 // `until_round`: done once the round shown passes it (round `until_round` finished).
                 else if (Sc.until_round > 0 && InGame.instance.bridge.simulation.GetCurrentRound() + 1 > Sc.until_round) Done("ok: round " + Sc.until_round);
+                // A start-lives run that still runs out (Lose is blocked, so nothing would move again).
+                else if ((Sc.lives > 0 || Sc.end_on_defeat) && !Sc.perf && InGame.instance.bridge.simulation.Health <= 0) Done("defeat: lives");
                 break;
         }
     }

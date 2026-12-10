@@ -1,0 +1,1 @@
+{"name": "cmb0709_ninja_engineer", "map": "SpaPits", "difficulty": "Hard", "mode": "Reverse", "round": 60, "towers": [{"id": "NinjaMonkey-500", "x": 68.0, "y": -62.0, "checked": true}, {"id": "EngineerMonkey-301", "x": -80.0, "y": -98.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

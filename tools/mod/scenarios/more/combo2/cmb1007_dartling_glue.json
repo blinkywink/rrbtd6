@@ -1,0 +1,1 @@
+{"name": "cmb1007_dartling_glue", "map": "EndOfTheRoad", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 27, "towers": [{"id": "DartlingGunner-042", "x": -44.0, "y": -74.0, "checked": true}, {"id": "GlueGunner-410", "x": 76.0, "y": -46.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb2863_heli_heli", "map": "CoveredGarden", "difficulty": "Medium", "mode": "Standard", "round": 66, "towers": [{"id": "HeliPilot-011", "x": -76.0, "y": -82.0, "checked": true}, {"id": "HeliPilot-015", "x": -18.0, "y": 48.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb3655_tack_ninja", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 1, "towers": [{"id": "TackShooter-240", "x": -134.815, "y": -46.9, "checked": true}, {"id": "NinjaMonkey-320", "x": -22.0, "y": -95.8, "checked": true, "sell_frame": 1537}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

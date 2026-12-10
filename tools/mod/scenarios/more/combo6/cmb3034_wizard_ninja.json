@@ -1,0 +1,1 @@
+{"name": "cmb3034_wizard_ninja", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 38, "towers": [{"id": "WizardMonkey-210", "x": -30.0, "y": -23.8, "checked": true}, {"id": "NinjaMonkey-300", "x": -76.0, "y": 34.66, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

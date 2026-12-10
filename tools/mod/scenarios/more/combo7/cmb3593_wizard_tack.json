@@ -1,0 +1,1 @@
+{"name": "cmb3593_wizard_tack", "map": "Skates", "difficulty": "Hard", "mode": "Clicks", "round": 64, "towers": [{"id": "WizardMonkey-052", "x": 92.0, "y": -38.0, "checked": true}, {"id": "TackShooter-500", "x": -76.0, "y": 22.0, "checked": true, "sell_frame": 1959}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

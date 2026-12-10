@@ -1,0 +1,1 @@
+{"name": "cmb1456_sniper_tack", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 33, "towers": [{"id": "SniperMonkey-300", "x": -96.815, "y": -46.9, "checked": true}, {"id": "TackShooter-050", "x": 22.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

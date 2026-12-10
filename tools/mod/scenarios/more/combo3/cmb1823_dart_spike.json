@@ -1,0 +1,1 @@
+{"name": "cmb1823_dart_spike", "map": "ParkPath", "difficulty": "Hard", "mode": "Impoppable", "round": 54, "towers": [{"id": "DartMonkey-023", "x": -4.0, "y": 78.0, "checked": true}, {"id": "SpikeFactory-005", "x": -100.0, "y": -14.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

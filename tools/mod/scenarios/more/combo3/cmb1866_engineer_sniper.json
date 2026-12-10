@@ -1,0 +1,1 @@
+{"name": "cmb1866_engineer_sniper", "map": "WaterPark", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 37, "towers": [{"id": "EngineerMonkey-021", "x": -20.0, "y": -74.0, "checked": true}, {"id": "SniperMonkey-003", "x": -56.0, "y": -14.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

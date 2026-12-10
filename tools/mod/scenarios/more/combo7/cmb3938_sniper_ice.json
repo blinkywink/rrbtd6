@@ -1,0 +1,1 @@
+{"name": "cmb3938_sniper_ice", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 4, "towers": [{"id": "SniperMonkey-020", "x": 56.0, "y": -2.0, "checked": true}, {"id": "IceMonkey-202", "x": 0.0, "y": 62.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb2220_heli_dart", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 7, "towers": [{"id": "HeliPilot-320", "x": -18.0, "y": -3.8, "checked": true}, {"id": "DartMonkey-310", "x": -38.0, "y": 4.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

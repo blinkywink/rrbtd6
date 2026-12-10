@@ -1,0 +1,1 @@
+{"name": "cmb2860_wizard_super", "map": "DarkPath", "difficulty": "Hard", "mode": "Impoppable", "round": 90, "towers": [{"id": "WizardMonkey-050", "x": -104.0, "y": 54.0, "checked": true, "sell_frame": 1874}, {"id": "SuperMonkey-032", "x": -72.0, "y": 18.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

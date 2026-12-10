@@ -1,0 +1,1 @@
+{"name": "cmb0429_dartling_spike", "map": "Tutorial", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 72, "towers": [{"id": "DartlingGunner-011", "x": -80.815, "y": -30.9, "checked": true}, {"id": "SpikeFactory-500", "x": 120, "y": 0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

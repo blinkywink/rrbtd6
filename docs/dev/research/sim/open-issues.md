@@ -1018,7 +1018,33 @@
   boomerang_003_t42 rt 533); HYPOTHESIS P-BIRDGROW (a Gyrfalcon pet hits in its own Process: a regrow bloon sent
   in or before the pet's first frame has had its Grow that frame, so a snatch at the ceiling starts the timer a
   frame later; beast_003_t42 rt 78 -> 258).
+- Fixed (2026-12-10, t44/t46 tower pass): VERIFIED-DECOMP P-FREEZEHITTAGS (Freeze.Collide 58.2 @0x180fe4020 reads
+  the FreezeModifierForTags tags of the bloon hit only, and AddMutatorForNumLayers cascades that lifespan to the copies
+  the hit made: ice_040 Snowstorm on a Zebra, its White copy keeps 360 frames, not White x0.5; RRBTD6_NO_FREEZEHITTAGS);
+  VERIFIED-DECOMP P-CHILLMOABONLY (Chilled.Collide @0x180fb9180: slowMutator on a non-MOAB only without affectMoab
+  (ChilledModel +0x58), moabSlowMutator on a MOAB only with it: sky_004 / sky_005 slow no non-MOAB, the game's
+  ChilledSlow only on MOABs; RRBTD6_NO_CHILLMOABONLY). Newly match ice_040_t42/t44, sky_004_t42/t46,
+  sky_005_t42/t46; t42 215 -> 218, t44 222 -> 223, t46 224 -> 226; none newly differ (t17..t60, bad, lives,
+  hero_levels).
+- Fixed (2026-12-10, t60 MOAB-class pass): VERIFIED-DECOMP P-TAKEDOWNOFFMAP (TargetGrapplable.GetTargets
+  @0x180de4610: BloonManager.GetTargets over the range + FilterBloon, no screen bound: bucc_040/050_t60 hook the BFB
+  at x -175.9; RRBTD6_NO_TAKEDOWNOFFMAP); HYPOTHESIS P-DISTSETDEEP (DistributeToChildrenBloonModifier's 1-layer
+  mutator is copied to the hit's copies, so every layer passes overkill on: super_040/050_t60, Tech Terror's 2000 on
+  a BFB destroys the whole tree, HB "Bfb True", +920; RRBTD6_NO_DISTSETDEEP); VERIFIED-DECOMP P-MOABCANCEL
+  (TargetMoab as the only supplier, <GetTargets>d__4.MoveNext 58.2 @0x18111eb10 = Attack.GetVisibleTargets of
+  MOAB-class bloons: a cancelIfNoTargets ability (MOAB Assassin / Eliminator) waits for a MOAB in sight; bomb_040/050_t60
+  first auto-cast at 238, not 199; RRBTD6_NO_MOABCANCEL).
 - Open, leads:
+  - ice_004 / ice_005 (t44, t46). Mutable.AddMutator (58.2 @0x180f34f20) on an id already there resets it to that
+    mutator's own total (+0x28), and a copied mutator's total is what was left at the copy; Bloon.AddMutator
+    (@0x180fb0520) cascades to childrenCreatedOut. That explains Black copy 682's 45 but not the White copies' fresh 90.: a hit on a frozen Rainbow (ice_004_t46 rt 287, Ice:Regular:Freeze 45 left): the
+    game's White copies get a fresh 90, the Black copy keeps the inherited 45, the hit bloon 90; the clone gives every
+    copy the inherited 45 (a freeze-immune copy doesn't take the parent's freeze, then the cascade adds it fresh?
+    needs Bloon.CopyMutatorsFromBloon / AddMutator cascade read).
+  - mermonkey_050_t46 rt 131: the 6-frame targetless weapon (pierce 240) fires again in the game (PO 293), not in the
+    clone (one shot at 125). Mermonkey-specific.
+  - The t44/t46 tower diffs have no one shared type cause: first diffs differ per tower (druid_050 weapon 2 at 596,
+    alch_050 / village_040 a last-frame throw, desperado, engineer_004, dart_040, scrapper set gap, sky_050).
   - heli_030_t42 rt 434: a ZebraRegrow Downdraft blew back to the entrance (173.6) leaves it a frame early in the
     clone. druid_040_t42 rt 122: the game pops a group (cash +21) the clone doesn't (Jungle's Bounty vines?).
   - t42 rest (71): untriaged; many heroes (adora, brickell, churchill, corvus, dand, etienne, jones, obyn, psi,

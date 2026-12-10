@@ -1,0 +1,1 @@
+{"name": "infernal_bomb", "map": "Infernal", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "BombShooter-200", "x": -60.0, "y": -66.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "cmb3282_sky_village", "map": "Tutorial", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 23, "towers": [{"id": "Skywarden-004", "x": 115, "y": 10, "checked": true}, {"id": "MonkeyVillage-040", "x": -80.8, "y": -30.9, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

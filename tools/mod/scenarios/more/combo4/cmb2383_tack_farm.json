@@ -1,0 +1,1 @@
+{"name": "cmb2383_tack_farm", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 94, "towers": [{"id": "TackShooter-050", "x": -42.0, "y": 20.2, "checked": true}, {"id": "BananaFarm-010", "x": -46.0, "y": -31.8, "checked": true, "sell_frame": 1595}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

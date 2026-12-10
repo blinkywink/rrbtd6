@@ -1,0 +1,1 @@
+{"name": "cmb3000_glue_scrapper", "map": "MidnightMansion", "difficulty": "Hard", "mode": "Clicks", "round": 29, "towers": [{"id": "GlueGunner-052", "x": -68.0, "y": -82.0, "checked": true}, {"id": "Bloonscrapper-050", "x": 60.0, "y": 82.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

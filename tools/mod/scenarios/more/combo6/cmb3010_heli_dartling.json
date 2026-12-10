@@ -1,0 +1,1 @@
+{"name": "cmb3010_heli_dartling", "map": "Tutorial", "difficulty": "Hard", "mode": "Impoppable", "round": 21, "towers": [{"id": "HeliPilot-052", "x": -112.815, "y": -38.9, "checked": true}, {"id": "DartlingGunner-101", "x": -14.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

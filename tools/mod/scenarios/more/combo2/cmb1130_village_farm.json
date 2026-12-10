@@ -1,0 +1,1 @@
+{"name": "cmb1130_village_farm", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 2, "towers": [{"id": "MonkeyVillage-520", "x": -80.0, "y": -66.0, "checked": true, "sell_frame": 767}, {"id": "BananaFarm-100", "x": 94.0, "y": 20.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb1070_scrapper_village", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 58, "towers": [{"id": "Bloonscrapper-400", "x": -18.0, "y": -31.8, "checked": true}, {"id": "MonkeyVillage-005", "x": 50.0, "y": 72.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

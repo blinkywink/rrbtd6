@@ -1,0 +1,1 @@
+{"name": "cmb2631_boomerang_dartling", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 41, "towers": [{"id": "BoomerangMonkey-401", "x": -112.0, "y": 13.88, "checked": true}, {"id": "DartlingGunner-005", "x": -26.522, "y": 1.795, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

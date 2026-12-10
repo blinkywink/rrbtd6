@@ -1,0 +1,1 @@
+{"name": "phayze_dart_050", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 3600, "ability_auto": true, "boss": "Phayze", "towers": [{"id": "DartMonkey-050", "x": -112.815414, "y": -30.9}], "seed": 777125, "quit": true, "cash": 10000000, "spec_index": true}

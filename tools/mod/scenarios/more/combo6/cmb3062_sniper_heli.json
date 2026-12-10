@@ -1,0 +1,1 @@
+{"name": "cmb3062_sniper_heli", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 22, "towers": [{"id": "SniperMonkey-002", "x": -76.0, "y": 34.66, "checked": true}, {"id": "HeliPilot-014", "x": -84.0, "y": 54.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb0270_sniper_heli", "map": "DarkCastle", "difficulty": "Hard", "mode": "Clicks", "round": 79, "towers": [{"id": "SniperMonkey-001", "x": -68.0, "y": 30.0, "checked": true}, {"id": "HeliPilot-200", "x": 132.0, "y": -30.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

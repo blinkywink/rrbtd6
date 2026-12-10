@@ -1,0 +1,1 @@
+{"map": "Logs", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "seed": 699336078, "ability": 400, "round": 40, "frames": 1500, "ability_auto": false, "name": "brickell_l20_a0_early", "towers": [{"id": "AdmiralBrickell", "x": -9, "y": 9, "level": 20, "abilities": [{"frame": 1, "index": 0, "force": true}]}], "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "desperado_004_mkown", "map": "Tutorial", "round": 63, "mk": true, "mk_masks": "ffffffff,0,0,0,0,0", "towers": [{"id": "Desperado-004", "x": -112.815414, "y": -30.9}], "seed": 777127, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb2330_wizard_dart", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 74, "towers": [{"id": "WizardMonkey-003", "x": -104.815, "y": -34.9, "checked": true}, {"id": "DartMonkey-200", "x": -120, "y": -80, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

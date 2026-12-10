@@ -1,0 +1,1 @@
+{"name": "cmb1462_glue_wizard", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 36, "towers": [{"id": "GlueGunner-023", "x": -120, "y": -80, "checked": true}, {"id": "WizardMonkey-510", "x": -18.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

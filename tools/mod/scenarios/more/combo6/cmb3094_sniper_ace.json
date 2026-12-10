@@ -1,0 +1,1 @@
+{"name": "cmb3094_sniper_ace", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 33, "towers": [{"id": "SniperMonkey-051", "x": -78.0, "y": -39.8, "checked": true}, {"id": "MonkeyAce-050", "x": -14.0, "y": -23.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "lostcrevasse_bomb", "map": "LostCrevasse", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "BombShooter-200", "x": -12.0, "y": -48.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

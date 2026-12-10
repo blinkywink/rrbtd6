@@ -1,0 +1,1 @@
+{"name": "cmb0771_boomerang_alch", "map": "Tutorial", "difficulty": "Hard", "mode": "Impoppable", "round": 40, "towers": [{"id": "BoomerangMonkey-015", "x": 52.0, "y": 14.0, "checked": true}, {"id": "Alchemist-100", "x": -112.815, "y": -38.9, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1186,3 +1186,30 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   else only transform.ignoreParentRotation = 0. Next: what ChurchillBaseRotation.Process reads from that transform
   once it follows the base again (world = base + stored local?), and why brickell_l03_r20 rt 1107 stays still.
   Recorded 2026-12-02 (58.0). brickell_l11 / rosalia_l18 recorded 2026-12-02 (58.0).
+
+### Type-set heroes (pending/types_t17..t60, claimed 2026-12-10)
+- FIXED (VERIFIED-RECORDING, process order; RRBTD6_NO_PRESPAWN) P-PRESPAWN: the clone makes the next frame's Spawner
+  emissions at the end of the current step (`frame_spawns` -> `emit_frame_spawn`); the game's Spawner makes them
+  inside the next frame, before the towers. Input between frames (SimRecorder's Activate(true) at `ability`,
+  ability_auto's Activate(false)) can't see them yet, so ActivateAttack.CanUseAbility (cancelIfNoTargets) skips
+  bloons with id >= the frame-end emission's first id while not in a step. Example: types_t17/corvus_l10_t17. After
+  F rt 398 the game's forced Soul Harvest is cancelled (PO 779 Dark Ritual only), and Green 772 first shows in rt
+  399's lines. The clone saw it at -160.0, 173.6 and cast, so mana read 300 instead of 100. Also explains ezili's
+  "Heartstopper one frame early".
+  Newly match (none newly differ across types_t*, hero_levels, hero_maps*, mk_hero, bad, lives, paragon and 23
+  tower sets): corvus_l10_t17, corvus_l10/l20_t44, ezili_l10/l20_t17, ezili_l10/l20_t28, jones_l10_t22/t33/t42,
+  jones_l20_t17/t20/t22/t28/t33/t42/t44/t46.
+- Note: ~/rrbtd6-powers/local_extracted on the Mac pointed at a stale Dec 9 data copy (rrbtd6-tower2-data, no
+  cancel_no_targets); it now links to ~/rrbtd6-regress/local_extracted.
+- FIXED (VERIFIED-DECOMP SyphonFunding.Process 58.2 @0x1811929c0, RRBTD6_NO_SYPHONCLOCK) P-SYPHONCLOCK: Syphon Funding stays
+  active while roundTime - lastActive <= lifespanFrames (the round clock, which holds at a round's end). The clone
+  used to count down every step. types_t17/benjamin_l10_t17: forced after rt 398, the game's spawn at 1000 still
+  comes as a Blue; the clone's countdown had ended a frame earlier. Newly matches benjamin_l10_t17; none newly
+  differ (types_t*, hero sets, mk_hero, bad, lives, paragon).
+- FIXED P-LIMITDESTROY (FilterEmission VERIFIED-DECOMP 58.2 @0x180fa15f0; the destroy is HYPOTHESIS; RRBTD6_NO_LIMITDESTROY):
+  with LimitProjectileModel.limitByDestroyedPriorProjectile (+0x40), FilterEmission passes, and IsEmissionLimitedByTime
+  never limits. The prior projectile goes as the new one is made. types_t17/obyn_l10_t17 rt 1782: Wall of Trees 699
+  "X expire / exhausted / destroy", then PO 1412. The clone used to hold the throw. Only Obyn's Wall of Trees has the
+  flag. Which game method does the destroy is not read yet. Newly match obyn_l10_t17, obyn_l10_t60, obyn_l20_t17 /
+  t20 / t22 / t28 / t44 and obyn_l20_bad; none newly differ.
+

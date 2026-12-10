@@ -1,0 +1,1 @@
+{"name": "bucc_500_reverse", "map": "Logs", "difficulty": "Hard", "mode": "Reverse", "round": 63, "towers": [{"id": "MonkeyBuccaneer-500", "x": -2.8, "y": 3.0}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

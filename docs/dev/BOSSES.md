@@ -262,6 +262,12 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 | Tower-set immunity: ApplyTowerSetImmunity gives the boss immunities[0] on spawn and the next per skull (0 past the end). A hit by a projectile whose tower set equals it (damage > 0) is immune and destroys the projectile (PreCheckDamageOutcome's tower-set branch); AddBonusDamagePerHit / RemoveDamageTypeModifier / RemoveBloonTypeModifier / Freeze Collide put nothing on such a bloon. Armour or not | VERIFIED-DECOMP 58.2 @0x181364690 / @0x1813646d0 / @0x181364380, IsImmuneByTowerSet @0x1812f2ab0, VERIFIED-DISASM @0x1812f3f6e, @0x180fa8740 / @0x180ffc3d0 / @0x180fe4020; x_boss_dreadbloon (Super Brittle only at rt 341; rt 293 Ace shot 9377 gone on a rock) | `RRBTD6_NO_BOSSSETIMMUNE` |
 | SpawnBloonsUntilArmourBreaks: at a skull, initialSpawnPackSize emissions of bloonType at i x Math.Max(1, 300 / size) frames from the hit's frame, then one at the next Process and every (int)(timeBetweenSpawns x 60) until the armour breaks, through the Spawner; each carries the boss's TowerSetImmunity (Process: only with inheritImmunityFromParent) | VERIFIED-DECOMP 58.2 @0x181377730 / @0x181377950 / @0x181377760 (300.0 at 0x1843efdac); x_boss_dreadbloon rocks at 286, 287, 346... | `RRBTD6_NO_BOSSROCKS` |
 | Pop cash per layer is the model's DistributeCashModel.cash (+ additionalCash): 0 for the bosses, their rocks, MiniLychs and Tombstones (game_data `cash`, only when not 1) | VERIFIED-DECOMP GetCashForLayers @0x180fe5ba0; x_boss_dreadbloon rt 298 (two rocks popped, $0) | `RRBTD6_NO_MODELCASH` |
+| Bloon height base (Path.DistanceToPointInfoBloon): BloonModel.isBoss 180, else isMoab 120, else 20, the model flags only: "Boss"-tagged minions that aren't isBoss (Dreadbloon rocks, MiniLychs, Tombstones, Diamondback diamonds) sit at 20, so line-of-sight areas can block a seeker's line to them (Map.IsTargetLineClear: an area taller than the target's z) | VERIFIED-DECOMP 58.2 @0x1812ad690, @0x18129bd30; x_boss_dreadbloon (BZ 9226 20; Sub dart 6714 never turns for the rocks, rt 288) | `RRBTD6_NO_BOSSZFLAG` |
+| Tower-set immunity for DoT: Bloon.Damage with no projectile, PreCheckDamageOutcome tests the tower's set; equal and damage > 0: immune, nothing dealt | VERIFIED-DECOMP 58.2 @0x1812f3d20; x_boss_dreadbloon rt 543 (Mortar tick on the Magic-immune boss) | `RRBTD6_NO_BOSSSETIMMUNE` |
+| A boss action's Spawner emission goes after the round's own due the same frame (AddEmissions appends to the round's list) | VERIFIED-DECOMP 58.2 @0x1812b14c0; x_boss_dreadbloon rt 604 (Black before the rock) | `RRBTD6_NO_BOSSROCKS` |
+| DamageReduction: the bloon-behaviour pass takes DamageReductionModel.amount off each hit (in behaviour order, before the HealthPercentTrigger), none with armour on; Dreadbloon tiers 2-5 and elites (1, 2, 3) | VERIFIED-DECOMP 58.2 @0x1813245e0; x_boss_dreadbloon_elite rt 293 (80 + Cripple 5 takes 84). INFERRED: not on a 0 hit (rt 385, Bloon Crush bombs) | `RRBTD6_NO_BOSSDMGREDUCE` |
+| Rocks hold no round: IsRoundOver's bloon loop skips TypedTagsBitmask 0x80 (Rock); the Dreadbloon's rocks are emitted with the current round (SpawnBloonsUntilArmourBreaks.Process: AddEmissions(.., GetCurrentRound)) | VERIFIED-DECOMP 58.2 @0x1812b3a30; x_boss_dreadbloon_long rt 3947 (round 40 ends with rocks out) | `RRBTD6_NO_ROUNDROCK` |
+| Emission times are absolute: AddEmissions stores f32((float)Simulation.time.elapsed + time) and Process compares with the clock, so a time just past a whole frame (round 44's 1010.00006) loses the fraction once the clock is in the thousands (all rounds, not only bosses) | VERIFIED-DECOMP 58.2 @0x1812b14c0, @0x1812b3e60; x_boss_dreadbloon_long rt 5600 | `RRBTD6_NO_EMITABS` |
 
 Where each stands (first differences, --one on the Mac):
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
@@ -276,16 +282,9 @@ Where each stands (first differences, --one on the Mac):
   at its frame-start spot fixes the elite to rt 2471 and breaks x_boss_vortex. One reading that fits both: projectiles with
   ids above the hitter's had moved, those below hadn't; it needs the 58.2 order of Projectile.Process / CollisionChecker
   before it goes in.
-- Dreadbloon (+ elite): armour, tower-set immunity, rock spawns and model pop cash ported (rows above). x_boss_dreadbloon:
-  rock spawns all on the game's frames, 2 bloon frames differ (from rt 647); first state difference rt 385 (a rock takes
-  6 from a Sub dart the game's never turns to); first position difference rt 288. OPEN, one cause: a Monkey Sub dart
-  (TrackTarget distance 9999, maxSeekAngle 180, its kept Target the boss it already hit) takes rock 515 the frame after the
-  rock spawns in the clone, while the game's dart 6714 flies straight from rt 221 to 432 though towers do target rocks (AT
-  lines). Not the angle (Vector2.AngleBetween @0x1812850f0 wraps) nor FilterBloon (@0x180fb1f10, no tower-set test).
-  Next: BloonManager.GetClosestTarget (@0x181309fb0) takes a non-MOAB only on a path segment wholly in range (a partial
-  segment's bloons go through Targetting.CanHitMoab, MOABs only); check the range GetNewTarget (@0x181019de0) passes
-  (useLifetimeAsDistance, +0x46) and the clone's seek_pick against that. Elite: first difference not yet looked at
-  (914 bloon frames, from 1308).
+- Dreadbloon (+ elite): x_boss_dreadbloon_long matches (9000 frames); bloon- and state-exact over all 3600 frames (x_boss_dreadbloon, x_boss_dreadbloon_elite). Left:
+  projectile positions from rt 3546 / 3549, the Sun Temple's 18-shot ring (base 1.1996 game vs 1.7724 clone), the same
+  open ring as Bloonarius's above.
 - Phayze (+ elite): rt 182. Not looked at.
 
 ## Recording a boss (2026-11-28, WORKS)

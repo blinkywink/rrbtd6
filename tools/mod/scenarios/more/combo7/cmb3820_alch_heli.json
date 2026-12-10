@@ -1,0 +1,1 @@
+{"name": "cmb3820_alch_heli", "map": "PatsPond", "difficulty": "Hard", "mode": "Clicks", "round": 31, "towers": [{"id": "Alchemist-502", "x": -112.0, "y": -66.0, "checked": true}, {"id": "HeliPilot-031", "x": 96.0, "y": -82.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

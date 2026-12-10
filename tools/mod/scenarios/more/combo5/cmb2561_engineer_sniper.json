@@ -1,0 +1,1 @@
+{"name": "cmb2561_engineer_sniper", "map": "EnchantedGlade", "difficulty": "Hard", "mode": "Clicks", "round": 34, "towers": [{"id": "EngineerMonkey-300", "x": 8.0, "y": 94.0, "checked": true}, {"id": "SniperMonkey-300", "x": 88.0, "y": 2.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

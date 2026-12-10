@@ -1,0 +1,1 @@
+{"name": "cmb2332_engineer_druid", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 52, "towers": [{"id": "EngineerMonkey-500", "x": -2.0, "y": -15.8, "checked": true}, {"id": "Druid-240", "x": -78.0, "y": -39.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

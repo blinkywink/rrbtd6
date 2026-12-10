@@ -1,0 +1,1 @@
+{"name": "cmb1914_wizard_dartling", "map": "DarkPath", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 3, "towers": [{"id": "WizardMonkey-300", "x": -104.0, "y": 54.0, "checked": true}, {"id": "DartlingGunner-520", "x": -24.0, "y": 70.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

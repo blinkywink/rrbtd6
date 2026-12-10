@@ -1,0 +1,1 @@
+{"name": "cmb3239_druid_boomerang", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 31, "towers": [{"id": "Druid-002", "x": 36.0, "y": 82.0, "checked": true}, {"id": "BoomerangMonkey-050", "x": -62.8, "y": -37.1, "checked": true, "sell_frame": 507}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

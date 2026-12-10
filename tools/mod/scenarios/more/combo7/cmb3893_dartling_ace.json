@@ -1,0 +1,1 @@
+{"name": "cmb3893_dartling_ace", "map": "AncientPortal", "difficulty": "Hard", "mode": "Clicks", "round": 21, "towers": [{"id": "DartlingGunner-050", "x": 124.0, "y": 26.0, "checked": true}, {"id": "MonkeyAce-012", "x": 64.0, "y": -58.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

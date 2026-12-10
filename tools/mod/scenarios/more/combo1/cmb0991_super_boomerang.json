@@ -1,0 +1,1 @@
+{"name": "cmb0991_super_boomerang", "map": "Cargo", "difficulty": "Hard", "mode": "DoubleMoabHealth", "round": 61, "towers": [{"id": "SuperMonkey-032", "x": -76.0, "y": -10.0, "checked": true}, {"id": "BoomerangMonkey-032", "x": 66.0, "y": -30.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

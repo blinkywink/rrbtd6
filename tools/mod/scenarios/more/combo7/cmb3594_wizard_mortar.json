@@ -1,0 +1,1 @@
+{"name": "cmb3594_wizard_mortar", "map": "Hedge", "difficulty": "Hard", "mode": "Clicks", "round": 86, "towers": [{"id": "WizardMonkey-500", "x": -108.0, "y": -18.0, "checked": true}, {"id": "MortarMonkey-024", "x": -116.0, "y": 42.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

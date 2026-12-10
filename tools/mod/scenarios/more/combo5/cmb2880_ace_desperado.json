@@ -1,0 +1,1 @@
+{"name": "cmb2880_ace_desperado", "map": "AdorasTemple", "difficulty": "Hard", "mode": "Impoppable", "round": 79, "towers": [{"id": "MonkeyAce-051", "x": -32.0, "y": -98.0, "checked": true}, {"id": "Desperado-420", "x": 120.0, "y": -26.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

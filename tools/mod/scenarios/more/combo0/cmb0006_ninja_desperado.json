@@ -1,0 +1,1 @@
+{"name": "cmb0006_ninja_desperado", "map": "Hedge", "difficulty": "Medium", "mode": "Standard", "round": 87, "towers": [{"id": "NinjaMonkey-040", "x": -48.0, "y": 66.0, "checked": true}, {"id": "Desperado-030", "x": 128.0, "y": -22.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

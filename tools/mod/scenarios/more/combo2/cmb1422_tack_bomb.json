@@ -1,0 +1,1 @@
+{"name": "cmb1422_tack_bomb", "map": "MushroomGrotto", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 74, "towers": [{"id": "TackShooter-200", "x": -12.0, "y": -42.0, "checked": true}, {"id": "BombShooter-105", "x": 52.0, "y": 6.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"map": "Logs", "round": 40, "frames": 1500, "ability_auto": false, "name": "bucc_040_a0_sold", "towers": [{"id": "MonkeyBuccaneer-040", "x": -2.8, "y": 3.0, "abilities": [{"frame": 900, "name": "MOAB Takedown", "force": true}], "sell_frame": 960}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

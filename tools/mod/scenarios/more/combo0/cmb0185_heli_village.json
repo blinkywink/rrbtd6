@@ -1,0 +1,1 @@
+{"name": "cmb0185_heli_village", "map": "CustomMap", "difficulty": "Hard", "mode": "Clicks", "round": 3, "towers": [{"id": "HeliPilot-120", "x": -12.0, "y": 15.0, "checked": true}, {"id": "MonkeyVillage-040", "x": 0.0, "y": -57.0, "checked": true, "sell_frame": 497}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

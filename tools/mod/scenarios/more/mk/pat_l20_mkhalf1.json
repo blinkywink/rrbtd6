@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "seed": 699336078, "towers": [{"id": "PatFusty", "x": -112.815414, "y": -30.9, "level": 20}], "ability": 400, "ability_auto": true, "name": "pat_l20_mkhalf1", "round": 63, "mk": true, "mk_masks": "9907e49d,d15d1d67,16d8819,946e77d,c01,39c5", "spec_index": true, "frames": 3600}

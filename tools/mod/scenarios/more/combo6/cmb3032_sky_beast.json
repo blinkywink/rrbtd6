@@ -1,0 +1,1 @@
+{"name": "cmb3032_sky_beast", "map": "Tutorial", "difficulty": "Hard", "mode": "Impoppable", "round": 35, "towers": [{"id": "Skywarden-205", "x": -78.0, "y": -39.8, "checked": true, "sell_frame": 1433}, {"id": "BeastHandler-130", "x": -6.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

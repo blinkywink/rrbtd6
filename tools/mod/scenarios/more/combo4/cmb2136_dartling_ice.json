@@ -1,0 +1,1 @@
+{"name": "cmb2136_dartling_ice", "map": "Scrapyard", "difficulty": "Hard", "mode": "Clicks", "round": 90, "towers": [{"id": "DartlingGunner-014", "x": 36.0, "y": -34.0, "checked": true, "sell_frame": 871}, {"id": "IceMonkey-301", "x": 86.0, "y": -72.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

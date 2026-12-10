@@ -1,0 +1,1 @@
+{"name": "cmb3384_boomerang_heli", "map": "Cargo", "difficulty": "Hard", "mode": "Reverse", "round": 16, "towers": [{"id": "BoomerangMonkey-001", "x": 78.0, "y": -68.0, "checked": true}, {"id": "HeliPilot-400", "x": 68.0, "y": -28.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

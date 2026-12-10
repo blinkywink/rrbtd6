@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 1500, "ability_auto": false, "name": "ice_050_a0_moab", "towers": [{"id": "IceMonkey-050", "x": -112.815414, "y": -30.9, "abilities": [{"frame": 900, "name": "Absolute Zero", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

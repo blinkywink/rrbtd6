@@ -1,0 +1,1 @@
+{"name": "cmb0425_farm_glue", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 71, "towers": [{"id": "BananaFarm-104", "x": 60.0, "y": -22.0, "checked": true}, {"id": "GlueGunner-030", "x": -58.0, "y": -35.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

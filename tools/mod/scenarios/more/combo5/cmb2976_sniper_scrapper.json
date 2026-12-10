@@ -1,0 +1,1 @@
+{"name": "cmb2976_sniper_scrapper", "map": "TreeStump", "difficulty": "Hard", "mode": "DoubleMoabHealth", "round": 30, "towers": [{"id": "SniperMonkey-022", "x": 80.0, "y": 6.0, "checked": true}, {"id": "Bloonscrapper-401", "x": -60.0, "y": -58.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

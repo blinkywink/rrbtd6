@@ -1,0 +1,1 @@
+{"name": "cmb0126_mortar_ninja", "map": "FourCircles", "difficulty": "Hard", "mode": "Reverse", "round": 95, "towers": [{"id": "MortarMonkey-005", "x": -24.0, "y": -22.0, "checked": true}, {"id": "NinjaMonkey-004", "x": -124.0, "y": 30.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

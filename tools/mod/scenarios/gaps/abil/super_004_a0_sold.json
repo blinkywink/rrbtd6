@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 1500, "ability_auto": false, "name": "super_004_a0_sold", "towers": [{"id": "SuperMonkey-004", "x": -112.815414, "y": -30.9, "abilities": [{"frame": 900, "name": "ChampionDarkshift", "force": true}], "sell_frame": 960}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

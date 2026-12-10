@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "seed": 699336078, "towers": [{"id": "Etienne", "x": -112.815414, "y": -30.9, "level": 20}], "ability": 400, "ability_auto": true, "name": "etienne_l20_mkhalf2", "round": 63, "mk": true, "mk_masks": "e926c54c,e9d3e355,17e787d,ca65be0,eab,4747", "spec_index": true, "frames": 3600}

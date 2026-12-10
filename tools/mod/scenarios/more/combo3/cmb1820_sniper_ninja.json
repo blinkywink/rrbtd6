@@ -1,0 +1,1 @@
+{"name": "cmb1820_sniper_ninja", "map": "Tinkerton", "difficulty": "Hard", "mode": "Clicks", "round": 74, "towers": [{"id": "SniperMonkey-202", "x": 12.0, "y": 94.0, "checked": true}, {"id": "NinjaMonkey-030", "x": -16.0, "y": 66.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -68,7 +68,7 @@ for name in "$@"; do
     line=$(cat "$o"); n=$((n+1))
     rn=$(basename "$o" .rec.out); echo "$rn" >> "$ran"
     case "$line" in
-      MATCH*) m=$((m+1));;
+      MATCH*) m=$((m+1)); echo "$name $rn" >> "$OUTD/matched.txt";;
       "") echo "NO RESULT $rn (run with --one to see)"; echo "$rn" >> "$diffs";;
       *) echo "$rn" >> "$diffs"
          if [ $brief = 1 ]; then echo "DIFF $rn"; else echo "${line:0:220}"; fi;;
@@ -88,6 +88,14 @@ if [ -n "${RRBTD6_BASELINE:-}" ] && [ -f "$RRBTD6_BASELINE" ]; then
 ' ' ')"
   echo "newly match: $(comm -23 "$OUTD/old.r" "$OUTD/new.txt" | tr '
 ' ' ')"
+fi
+# Which recordings matched, by set (website/regression_matched.txt, "<set> <name>"): the site counts
+# each tower's and hero's recordings across every set by name. The sets run here replace their lines.
+MSITE="$(cd .. && pwd)/website/regression_matched.txt"
+if [ -n "$summary" ] && [ -d "$(dirname "$MSITE")" ]; then
+  touch "$MSITE" "$OUTD/matched.txt"
+  printf '%s' "$summary" | sed -E 's/^== ([^:]+):.*/ /' > "$OUTD/msets"
+  { cat "$OUTD/matched.txt"; awk 'NR==FNR{s[$1];next} !($1 in s)' "$OUTD/msets" "$MSITE"; } | sort > "$MSITE.tmp" && mv "$MSITE.tmp" "$MSITE"
 fi
 rm -rf "$OUTD"
 # The website's progress (website/count_progress.py) reads the last result of every set: merge these.

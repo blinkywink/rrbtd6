@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 1500, "ability_auto": false, "name": "heli_040_a1_sold", "towers": [{"id": "HeliPilot-040", "x": -112.815414, "y": -30.9, "abilities": [{"frame": 900, "name": "Support Drop", "force": true}], "sell_frame": 960}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

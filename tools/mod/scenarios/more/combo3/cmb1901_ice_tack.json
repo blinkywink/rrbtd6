@@ -1,0 +1,1 @@
+{"name": "cmb1901_ice_tack", "map": "Hedge", "difficulty": "Hard", "mode": "Standard", "round": 66, "towers": [{"id": "IceMonkey-520", "x": -84.0, "y": 46.0, "checked": true}, {"id": "TackShooter-030", "x": 128.0, "y": -22.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

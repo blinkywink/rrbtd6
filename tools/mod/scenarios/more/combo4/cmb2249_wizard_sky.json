@@ -1,0 +1,1 @@
+{"name": "cmb2249_wizard_sky", "map": "PatsPond", "difficulty": "Hard", "mode": "Clicks", "round": 57, "towers": [{"id": "WizardMonkey-230", "x": -140.0, "y": 74.0, "checked": true}, {"id": "Skywarden-010", "x": -84.0, "y": -98.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

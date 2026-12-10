@@ -1,0 +1,1 @@
+{"name": "cmb1156_alch_alch", "map": "MidnightMansion", "difficulty": "Hard", "mode": "Clicks", "round": 95, "towers": [{"id": "Alchemist-300", "x": 76.0, "y": 82.0, "checked": true}, {"id": "Alchemist-210", "x": -80.0, "y": -52.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

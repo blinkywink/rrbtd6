@@ -1,0 +1,1 @@
+{"name": "cmb2932_sniper_dartling", "map": "Haunted", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 75, "towers": [{"id": "SniperMonkey-310", "x": 132.0, "y": 26.0, "checked": true}, {"id": "DartlingGunner-023", "x": 56.0, "y": 34.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

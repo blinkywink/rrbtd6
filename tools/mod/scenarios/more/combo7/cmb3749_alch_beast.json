@@ -1,0 +1,1 @@
+{"name": "cmb3749_alch_beast", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 74, "towers": [{"id": "Alchemist-051", "x": -26.52, "y": 1.79, "checked": true}, {"id": "BeastHandler-050", "x": -132.0, "y": 2.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

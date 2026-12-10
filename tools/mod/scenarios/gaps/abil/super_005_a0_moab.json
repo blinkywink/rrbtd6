@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 1500, "ability_auto": false, "name": "super_005_a0_moab", "towers": [{"id": "SuperMonkey-005", "x": -112.815414, "y": -30.9, "abilities": [{"frame": 900, "name": "Legend of the Night", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

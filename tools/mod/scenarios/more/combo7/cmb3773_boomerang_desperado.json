@@ -1,0 +1,1 @@
+{"name": "cmb3773_boomerang_desperado", "map": "Geared", "difficulty": "Hard", "mode": "Clicks", "round": 37, "towers": [{"id": "BoomerangMonkey-104", "x": -36.0, "y": -46.0, "checked": true}, {"id": "Desperado-005", "x": 72.0, "y": -30.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

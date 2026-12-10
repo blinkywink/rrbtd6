@@ -1,0 +1,1 @@
+{"name": "cmb3101_glue_heli", "map": "Downstream", "difficulty": "Hard", "mode": "Reverse", "round": 75, "towers": [{"id": "GlueGunner-401", "x": 136.0, "y": -42.0, "checked": true}, {"id": "HeliPilot-050", "x": -72.0, "y": -10.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

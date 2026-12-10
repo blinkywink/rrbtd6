@@ -1,0 +1,1 @@
+{"name": "cmb3093_sky_dart", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 11, "towers": [{"id": "Skywarden-005", "x": 6.0, "y": -7.8, "checked": true}, {"id": "DartMonkey-301", "x": 96.6, "y": 30.75, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

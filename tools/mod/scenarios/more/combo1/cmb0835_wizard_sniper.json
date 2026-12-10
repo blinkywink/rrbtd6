@@ -1,0 +1,1 @@
+{"name": "cmb0835_wizard_sniper", "map": "Tutorial", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 95, "towers": [{"id": "WizardMonkey-021", "x": 96.6, "y": 30.75, "checked": true}, {"id": "SniperMonkey-200", "x": -14.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

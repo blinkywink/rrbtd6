@@ -1,0 +1,1 @@
+{"map": "Logs", "round": 40, "frames": 3600, "ability_auto": false, "name": "sub_040_a0_rstart", "until_round": 41, "towers": [{"id": "MonkeySub-040", "x": -2.8, "y": 3.0, "abilities": [{"round": 41, "name": "First Strike Capability", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

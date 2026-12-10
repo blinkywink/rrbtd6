@@ -1,0 +1,1 @@
+{"name": "cmb1750_mortar_ninja", "map": "MiddleOfTheRoad", "difficulty": "Hard", "mode": "Reverse", "round": 14, "towers": [{"id": "MortarMonkey-201", "x": -24.0, "y": 106.0, "checked": true}, {"id": "NinjaMonkey-105", "x": -64.0, "y": -14.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

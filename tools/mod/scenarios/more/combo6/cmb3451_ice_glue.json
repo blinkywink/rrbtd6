@@ -1,0 +1,1 @@
+{"name": "cmb3451_ice_glue", "map": "Hedge", "difficulty": "Medium", "mode": "Standard", "round": 36, "towers": [{"id": "IceMonkey-004", "x": -84.0, "y": 46.0, "checked": true}, {"id": "GlueGunner-100", "x": 96.0, "y": 6.0, "checked": true, "sell_frame": 996}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

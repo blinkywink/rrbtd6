@@ -1,0 +1,1 @@
+{"name": "cmb1903_heli_desperado", "map": "Encrypted", "difficulty": "Hard", "mode": "Clicks", "round": 90, "towers": [{"id": "HeliPilot-001", "x": -88.0, "y": 2.0, "checked": true}, {"id": "Desperado-302", "x": 108.0, "y": 70.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

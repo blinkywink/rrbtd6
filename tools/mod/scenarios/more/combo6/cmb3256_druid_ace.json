@@ -1,0 +1,1 @@
+{"name": "cmb3256_druid_ace", "map": "Tutorial", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 88, "towers": [{"id": "Druid-301", "x": 26.223, "y": 29.489, "checked": true}, {"id": "MonkeyAce-015", "x": -64.0, "y": 38.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

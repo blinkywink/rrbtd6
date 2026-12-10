@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "seed": 699336078, "ability": 400, "round": 40, "frames": 1500, "ability_auto": false, "name": "geraldo_l20_a1_moab", "towers": [{"id": "Geraldo", "x": -112.815414, "y": -30.9, "level": 20, "abilities": [{"frame": 900, "index": 1, "force": true}]}], "spec_index": true}

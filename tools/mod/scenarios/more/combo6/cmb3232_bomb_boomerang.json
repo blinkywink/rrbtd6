@@ -1,0 +1,1 @@
+{"name": "cmb3232_bomb_boomerang", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 13, "towers": [{"id": "BombShooter-130", "x": 14.0, "y": -31.8, "checked": true}, {"id": "BoomerangMonkey-020", "x": -30.0, "y": 8.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

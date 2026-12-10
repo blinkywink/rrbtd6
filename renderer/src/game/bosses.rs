@@ -1010,7 +1010,12 @@ impl Game {
             self.frame_spawns.push((kind, path));
             return;
         }
-        self.pending.push((due, kind, 0));
+        // (Spawner.AddEmissions (VERIFIED-DECOMP 58.2 @0x1812b14c0) appends to the round's emission
+        // list, so a round emission due the same frame goes first: recording x_boss_dreadbloon rt
+        // 604, the round's Black before the rock. `BOSS_EMIT_IDX` sorts after every round index;
+        // its spawn path is the first. P-BOSSROCKS.)
+        let idx = if env_flag!("RRBTD6_NO_BOSSROCKS") { 0 } else { super::BOSS_EMIT_IDX };
+        self.pending.push((due, kind, idx));
         self.pending.sort_by_key(|p| std::cmp::Reverse((p.0, p.2)));
     }
 
@@ -1113,7 +1118,19 @@ impl Game {
         }
         let Some(bg) = self.boss_game.as_ref() else { return dmg };
         let health = self.bloons[i].hp as i32;
-        bg.triggers.iter().fold(dmg as f32, |d, t| t.modified_damage(health, d)) as i32
+        // DamageReduction.GetModifiedDamage (VERIFIED-DECOMP 58.2 @0x1813245e0): the damage less
+        // DamageReductionModel.amount, nothing off with armour on (get_HasArmour); in the model's
+        // behaviour order, before its HealthPercentTrigger (recording x_boss_dreadbloon_elite rt 293:
+        // a Sun Temple bolt's 80 + Cripple MOAB's 5 takes 84 off DreadbloonElite1, amount 1).
+        // P-BOSSDMGREDUCE, RRBTD6_NO_BOSSDMGREDUCE.
+        // (Not on a hit of 0: recording x_boss_dreadbloon_elite rt 385, the Bloon Crush bombs' 0 hits
+        // leave the boss's health as it is. INFERRED: Bloon.Damage isn't reached with 0.)
+        let reduce = if env_flag!("RRBTD6_NO_BOSSDMGREDUCE") || dmg <= 0 || self.boss_armoured(self.bloons[i].id) {
+            0.0
+        } else {
+            bg.tier.iter().flat_map(|t| t.behaviors.iter()).filter(|b| b["type"] == "DamageReductionModel").filter_map(|b| b["amount"].as_f64()).sum::<f64>() as f32
+        };
+        bg.triggers.iter().fold(dmg as f32 - reduce, |d, t| t.modified_damage(health, d)) as i32
     }
 }
 

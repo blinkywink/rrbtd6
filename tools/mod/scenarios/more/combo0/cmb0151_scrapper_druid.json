@@ -1,0 +1,1 @@
+{"name": "cmb0151_scrapper_druid", "map": "Resort", "difficulty": "Hard", "mode": "Clicks", "round": 98, "towers": [{"id": "Bloonscrapper-100", "x": -136.0, "y": 78.0, "checked": true}, {"id": "Druid-200", "x": 72.0, "y": -102.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

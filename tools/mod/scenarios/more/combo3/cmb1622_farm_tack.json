@@ -1,0 +1,1 @@
+{"name": "cmb1622_farm_tack", "map": "Tinkerton", "difficulty": "Hard", "mode": "Clicks", "round": 77, "towers": [{"id": "BananaFarm-220", "x": -48.0, "y": 54.0, "checked": true}, {"id": "TackShooter-102", "x": -68.0, "y": -34.0, "checked": true, "sell_frame": 1856}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

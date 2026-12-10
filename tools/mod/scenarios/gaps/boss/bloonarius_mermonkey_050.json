@@ -1,0 +1,1 @@
+{"name": "bloonarius_mermonkey_050", "map": "Logs", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 3600, "ability_auto": true, "boss": "Bloonarius", "towers": [{"id": "Mermonkey-050", "x": -2.8, "y": 3.0}], "seed": 777125, "quit": true, "cash": 10000000, "spec_index": true}

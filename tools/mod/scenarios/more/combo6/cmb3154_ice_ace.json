@@ -1,0 +1,1 @@
+{"name": "cmb3154_ice_ace", "map": "Cargo", "difficulty": "Hard", "mode": "Clicks", "round": 24, "towers": [{"id": "IceMonkey-004", "x": -112.815, "y": -30.9, "checked": true, "sell_frame": 1614}, {"id": "MonkeyAce-201", "x": -76.0, "y": -10.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

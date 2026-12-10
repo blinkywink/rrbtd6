@@ -1,0 +1,1 @@
+{"name": "cmb2042_farm_dart", "map": "Encrypted", "difficulty": "Hard", "mode": "Standard", "round": 61, "towers": [{"id": "BananaFarm-050", "x": 120.0, "y": 22.0, "checked": true}, {"id": "DartMonkey-400", "x": -88.0, "y": -86.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

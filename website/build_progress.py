@@ -29,8 +29,8 @@ def row(name, done, total, count, state=""):
 def build(data):
     sections = data["sections"]
     rows_all = [r for _, rows in sections for r in rows]
-    done = sum(r[1] for r in rows_all)
-    total = sum(r[2] for r in rows_all)
+    # Unique recordings (count_progress.py's totals; the Towers / Heroes rows overlap the rest).
+    done, total = data.get("totals") or (sum(r[1] for r in rows_all), sum(r[2] for r in rows_all))
     towers = next(rows for title, rows in sections if title == "Towers")
     finished = sum(1 for t in towers if t[2] and t[1] == t[2])
     state = lambda d, t: "done" if t and d == t else ("none" if t == 0 else "")

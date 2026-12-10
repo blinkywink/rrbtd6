@@ -1,0 +1,1 @@
+{"name": "cmb0794_dart_super", "map": "Logs", "difficulty": "Hard", "mode": "Standard", "round": 90, "towers": [{"id": "DartMonkey-042", "x": -76.0, "y": -78.0, "checked": true}, {"id": "SuperMonkey-050", "x": 48.0, "y": -66.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

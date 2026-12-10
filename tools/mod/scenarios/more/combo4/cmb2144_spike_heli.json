@@ -1,0 +1,1 @@
+{"name": "cmb2144_spike_heli", "map": "WaterPark", "difficulty": "Medium", "mode": "Standard", "round": 19, "towers": [{"id": "SpikeFactory-320", "x": -36.0, "y": 84.0, "checked": true, "sell_frame": 1086}, {"id": "HeliPilot-030", "x": 68.0, "y": 86.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "sunkencolumns_ninja", "map": "SunkenColumns", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "NinjaMonkey-200", "x": 134.0, "y": 62.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

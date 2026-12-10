@@ -1,0 +1,1 @@
+{"name": "cmb2311_tack_spike", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 2, "towers": [{"id": "TackShooter-041", "x": -120.0, "y": 66.0, "checked": true}, {"id": "SpikeFactory-220", "x": -50.0, "y": -11.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb0919_sky_engineer", "map": "Scrapyard", "difficulty": "Hard", "mode": "Clicks", "round": 69, "towers": [{"id": "Skywarden-220", "x": -88.0, "y": 78.0, "checked": true, "sell_frame": 1094}, {"id": "EngineerMonkey-005", "x": -32.0, "y": -74.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

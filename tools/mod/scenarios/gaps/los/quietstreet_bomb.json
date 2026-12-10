@@ -1,0 +1,1 @@
+{"name": "quietstreet_bomb", "map": "QuietStreet", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "BombShooter-200", "x": 120.0, "y": -18.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

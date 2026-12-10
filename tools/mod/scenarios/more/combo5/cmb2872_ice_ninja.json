@@ -1,0 +1,1 @@
+{"name": "cmb2872_ice_ninja", "map": "TreeStump", "difficulty": "Hard", "mode": "Clicks", "round": 83, "towers": [{"id": "IceMonkey-022", "x": 108.0, "y": 62.0, "checked": true}, {"id": "NinjaMonkey-040", "x": 4.0, "y": 58.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

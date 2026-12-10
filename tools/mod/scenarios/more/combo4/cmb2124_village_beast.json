@@ -1,0 +1,1 @@
+{"name": "cmb2124_village_beast", "map": "AlpineRun", "difficulty": "Hard", "mode": "Clicks", "round": 94, "towers": [{"id": "MonkeyVillage-010", "x": -76.0, "y": -106.0, "checked": true}, {"id": "BeastHandler-205", "x": -88.0, "y": 18.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 1500, "ability_auto": false, "name": "druid_050_a1_moab", "towers": [{"id": "Druid-050", "x": -112.815414, "y": -30.9, "abilities": [{"frame": 900, "name": "Vine Crush", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"map": "Tutorial", "quit": true, "cash": 10000000, "seed": 699336078, "towers": [{"id": "Silas", "x": -112.815414, "y": -30.9, "level": 20}], "ability": 400, "ability_auto": true, "name": "vortex_silas_l20", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 3600, "boss": "Vortex", "spec_index": true}

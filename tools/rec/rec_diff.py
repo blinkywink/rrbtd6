@@ -12,10 +12,17 @@ import os
 import shutil
 import sys
 
+def rec_open(path):
+    """A recording, plain or gzipped (the Mac keeps them gzipped under their .rec names)."""
+    import gzip
+    with open(path, "rb") as f:
+        gz = f.read(2) == bytes([0x1F, 0x8B])
+    return gzip.open(path, "rt", encoding="utf-8", errors="ignore") if gz else open(path, encoding="utf-8", errors="ignore")
+
 
 def frames(path):
     out, cur = [], None
-    for line in open(path, encoding="utf-8", errors="ignore"):
+    for line in rec_open(path):
         if line.startswith("F "):
             f = line.split()
             # (f[1], the absolute frame, moves with load timing; the round time onwards is the game.)

@@ -1,0 +1,1 @@
+{"name": "cmb1502_tack_wizard", "map": "Tutorial", "difficulty": "Hard", "mode": "Impoppable", "round": 69, "towers": [{"id": "TackShooter-011", "x": -2.0, "y": -15.8, "checked": true}, {"id": "WizardMonkey-040", "x": -58.0, "y": -35.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "cmb0817_mortar_mortar", "map": "AlpineRun", "difficulty": "Hard", "mode": "Clicks", "round": 92, "towers": [{"id": "MortarMonkey-500", "x": -56.0, "y": -62.0, "checked": true}, {"id": "MortarMonkey-103", "x": -112.0, "y": 98.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

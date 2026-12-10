@@ -1,0 +1,1 @@
+{"name": "cmb3672_heli_boomerang", "map": "Cargo", "difficulty": "Hard", "mode": "Clicks", "round": 4, "towers": [{"id": "HeliPilot-100", "x": -112.815, "y": -30.9, "checked": true}, {"id": "BoomerangMonkey-203", "x": 68.0, "y": -28.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

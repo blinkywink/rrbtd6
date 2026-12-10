@@ -1,0 +1,1 @@
+{"name": "cmb1678_druid_engineer", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 77, "towers": [{"id": "Druid-320", "x": 26.0, "y": 8.2, "checked": true}, {"id": "EngineerMonkey-401", "x": -42.0, "y": -23.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

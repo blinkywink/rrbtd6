@@ -1,0 +1,1 @@
+{"name": "cubism_boomer", "map": "Cubism", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "BoomerangMonkey-200", "x": 11.0, "y": 1.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

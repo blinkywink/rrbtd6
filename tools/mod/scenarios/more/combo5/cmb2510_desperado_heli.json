@@ -1,0 +1,1 @@
+{"name": "cmb2510_desperado_heli", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 63, "towers": [{"id": "Desperado-021", "x": -26.52, "y": -39.77, "checked": true}, {"id": "HeliPilot-101", "x": -6.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

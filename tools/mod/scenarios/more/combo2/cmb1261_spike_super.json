@@ -1,0 +1,1 @@
+{"name": "cmb1261_spike_super", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 63, "towers": [{"id": "SpikeFactory-250", "x": 26.0, "y": 8.2, "checked": true}, {"id": "SuperMonkey-041", "x": 14.0, "y": 24.2, "checked": true, "sell_frame": 1523}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

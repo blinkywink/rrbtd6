@@ -28,20 +28,18 @@ TOWERS = [("Dart Monkey", ["dart"]), ("Boomerang Monkey", ["boomerang"]), ("Bomb
           ("Super Monkey", ["super"]), ("Ninja Monkey", ["ninja"]), ("Alchemist", ["alch"]), ("Druid", ["druid"]),
           ("Mermonkey", ["mermonkey"]), ("Banana Farm", ["farm", "farm_std"]), ("Spike Factory", ["spike"]),
           ("Monkey Village", ["village", "village_std"]), ("Engineer Monkey", ["engineer", "engineer_open"]),
-          ("Beast Handler", ["beast", "merge"]), ("Skywarden", ["sky", "sky_open"])]
+          ("Beast Handler", ["beast", "merge"]), ("Skywarden", ["sky", "sky_open"]), ("Bloonscrapper", ["scrapper"])]
+# Name tokens that mean a tower is in a recording (besides its set names): the site counts every
+# recording, in any set, whose name has one of them as a "_"-separated token.
+ALIAS = {"Banana Farm": ["bananafarm"], "Monkey Village": ["monkeyvillage"], "Alchemist": ["alchemist"],
+         "Boomerang Monkey": ["boomer"], "Super Monkey": ["supermonkey"], "Dart Monkey": ["dartmonkey"],
+         "Tack Shooter": ["tackshooter"], "Bomb Shooter": ["bombshooter"], "Sniper Monkey": ["snipermonkey"],
+         "Wizard Monkey": ["wizardmonkey"], "Ninja Monkey": ["ninjamonkey"]}
 HEROES = [("Quincy", "quincy"), ("Gwendolin", "gwen"), ("Striker Jones", "jones"), ("Obyn Greenfoot", "obyn"),
           ("Rosalia", "rosalia"), ("Captain Churchill", "churchill"), ("Benjamin", "benjamin"), ("Pat Fusty", "pat"),
           ("Ezili", "ezili"), ("Adora", "adora"), ("Etienne", "etienne"), ("Sauda", "sauda"),
           ("Admiral Brickell", "brickell"), ("Psi", "psi"), ("Geraldo", "geraldo"), ("Corvus", "corvus"),
           ("Silas", "silas"), ("DanDMonke", "dand")]
-OTHER = [("Maps", [("Map spot checks", ["maps"]), ("Towers on many maps", ["maptowers"]), ("Heroes on other maps", ["hero_maps"]), ("Tier 5 towers on other maps", ["t5_maps"]), ("Logs (water map)", ["logs"])]),
-         ("Monkey Knowledge", [("All knowledge on", ["mk"]), ("Upgraded towers", ["mk_up"]), ("Tier 4 towers", ["mk_t4"]), ("Tier 5 towers", ["mk_t5"]), ("Abilities", ["mk_ab"]), ("Combos", ["mk_combo"]), ("Heroes", ["mk_hero"]), ("Every map", ["mk_maps"]), ("Towers on maps", ["mk_maptowers"]), ("Some knowledge on", ["mk_sub"])]),
-         ("Paragons & combos", [("Paragons", ["paragon"]), ("Tower combos", ["combo", "combo_open"]), ("MOAB-class bloons", ["moab"])]),
-         ("Powers", [("Powers", ["powers"])]),
-         ("Bloon types & BADs", [("Every tier 5, paragon and hero vs a BAD", ["bad"])] + [(f"Every tier vs {t} (round {r})", [f"types_t{r}"]) for r, t in
-          [(17, "regrow"), (20, "black"), (22, "white"), (28, "lead"), (33, "camo"), (42, "rainbow"), (44, "zebra"),
-           (46, "fortified ceramic"), (60, "BFB"), (62, "purple"), (93, "DDT")]] + [("Every map, rounds 1 to 140", ["full140"])])]
-
 
 # The recordings live on the Mac only (since 2026-12-09): with none here, the names come from
 # website/recordings_list.txt (paths under the recordings folder, one per line; publish.sh refreshes
@@ -70,6 +68,49 @@ def files(set_name):
     return [f for f in fs if not SKIP.search(os.path.basename(f))]
 
 
+# Site sections for every regression set, in page order: (title, regex on the set name).
+GROUPS = [
+    ("Bloon types & BADs", r"^(types_|bad$|moab$)"),
+    ("Abilities & timing", r"^(gaps_abil|gaps_midact|ability|mk_ab$|rt$|end$)"),
+    ("Targeting & buffs", r"^(gaps_target|gaps_stack|tower$)"),
+    ("Bosses", r"^(boss$|x_boss|gaps_boss|x$)"),
+    ("Maps", r"^(maps|maptowers|map|mp$|mapdump|pathdump|hero_maps|t5_maps|gaps_los|logs$|custommap|mapmech)"),
+    ("Full games", r"^(fullgame_|full140|long$|lg$)"),
+    ("Game modes & economy", r"^(mode|more_modes|md$|lives$|gaps_play|farm_std|village_std|update58)"),
+    ("Monkey Knowledge", r"^(mk|more_mk)"),
+    ("Paragons & combos", r"^(paragon|combo|more_combo|mix$|hr$|merge$)"),
+    ("Heroes in depth", r"^(hero_levels|hero_rerec|hero_new|hero_open|silasfreeze|rerec$)"),
+    ("Powers & co-op", r"^(power|coop)"),
+]
+ALIAS_SETS = ["alchemist", "dartlinggunner", "dartmonkey", "gluegunner", "icemonkey", "monkeybuccaneer", "monkeysub",
+              "monkeyvillage", "snipermonkey", "supermonkey"]
+TYPE_NAMES = {17: "regrow", 20: "black", 22: "white", 28: "lead", 33: "camo", 42: "rainbow", 44: "zebra",
+              46: "fortified ceramic", 60: "BFB", 62: "purple", 93: "DDT"}
+GAP_NAMES = {"gaps_abil": "Ability timing (early, mid-MOAB, round start, twin, sold while active)",
+             "gaps_midact": "Mid-round sells, upgrades and support removal", "gaps_stack": "Buff stacking",
+             "gaps_target": "Targeting modes (Last, Close, Strong)", "gaps_boss": "Every boss vs every tier 5 and hero",
+             "gaps_los": "Line of sight on every map", "gaps_play": "Real-cash games", "more_mk": "Knowledge combinations",
+             "more_modes": "Every tier 5 in five modes", "x_boss": "Long boss fights", "full140": "Every map, rounds 1 to 140"}
+
+
+def nice(k):
+    m = re.match(r"^types_(xpath_|buff_)?t(\d+)$", k)
+    if m:
+        what = TYPE_NAMES.get(int(m.group(2)), f"round {m.group(2)}")
+        kind = {"xpath_": "Tier 5 crosspaths", "buff_": "Buffed towers", None: "Every tier"}[m.group(1)]
+        return f"{kind} vs {what} (round {m.group(2)})"
+    m = re.match(r"^fullgame_(\w+)$", k)
+    if m:
+        return f"Full game on every map: {m.group(1)}"
+    m = re.match(r"^more_combo(\d+)$", k)
+    if m:
+        return f"Random towers & heroes, batch {int(m.group(1)) + 1}"
+    m = re.match(r"^mkt_(\w+)$", k)
+    if m:
+        return f"Knowledge on vs off: {m.group(1)}"
+    return GAP_NAMES.get(k) or NICE.get(k, k.replace("_", " "))
+
+
 def main():
     reg_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "regression_last.txt")
     reg = {}
@@ -87,27 +128,51 @@ def main():
                 done += min(reg.get(s, 0), n)
         return done, total
 
-    open_files = [os.path.basename(f) for d in ("hero_new", "hero_open") for f in files(d)]
-    sections = [["Towers", [[name, *count(sets)] for name, sets in TOWERS]]]
-    heroes = []
-    for name, key in HEROES:
-        d, t = count([key])
-        extra = sum(1 for f in open_files if f.startswith(key + "_"))
-        heroes.append([name, d, t + extra])
-    sections.append(["Heroes", heroes])
-    for title, rows in OTHER:
-        sections.append([title, [[name, *count(sets)] for name, sets in rows]])
-    # Every other set the regression ran (not the 58.0 leftovers *_old, scratch _* sets or the
-    # per-round type sets listed above), so the site's totals are the regression's.
-    listed = {k for _, rows in OTHER for _, ks in rows for k in ks} | {k for _, ks in TOWERS for k in ks} | {k for _, k in HEROES}
-    rest = sorted(k for k in reg if k not in listed and not k.endswith("_old") and not k.startswith("_") and "_old_" not in k)
-    extra_rows = [[NICE.get(k, k.replace("_", " ")), *count([k])] for k in rest]
-    extra_rows = [r for r in extra_rows if r[2]]
-    if extra_rows:
-        sections.append(["Other checks", extra_rows])
+    # Every recording of a tower / hero in any set (by name token), matched per
+    # website/regression_matched.txt ("<set> <name>" lines from compare.sh).
+    mpath = os.path.join(HERE, "regression_matched.txt")
+    matched = set(tuple(l.split()[:2]) for l in open(mpath, encoding="utf-8") if len(l.split()) >= 2) if os.path.exists(mpath) else set()
+    allrec = []
+    for d in sorted(reg) + ["hero_new", "hero_open"]:
+        for f in files(d):
+            nm = os.path.basename(f)[:-4]
+            allrec.append((d, nm, set(nm.lower().split("_"))))
+    allrec = list({(d, nm): (d, nm, tk) for d, nm, tk in allrec}.values())
+
+    def by_token(keys):
+        keys = set(keys)
+        hit = [(d, nm) for d, nm, tk in allrec if tk & keys]
+        return sum(1 for d, nm in hit if (d, nm) in matched and not d.endswith("_open") and d != "hero_new"), len(hit)
+
+    sections = [["Towers", [[name, *by_token([k for k in sets if not k.endswith("_open")] + ALIAS.get(name, []))] for name, sets in TOWERS]]]
+    sections.append(["Heroes", [[name, *by_token([key])] for name, key in HEROES]])
+    # Every other set the regression ran, grouped by what it tests (GROUPS: first matching rule wins).
+    tower_sets = {k for _, ks in TOWERS for k in ks} | {k for _, k in HEROES} | set(ALIAS_SETS)
+    groups = {}
+    for k in sorted(reg):
+        if k in tower_sets or k.startswith("_") or k.endswith("_old") or "_old_" in k or "probe" in k:
+            continue
+        n_done, n_tot = count([k])
+        if not n_tot:
+            continue
+        title = next((t for t, rx in GROUPS if re.search(rx, k)), "Other checks")
+        groups.setdefault(title, []).append([nice(k), n_done, n_tot])
+    for title, _ in GROUPS + [("Other checks", "")]:
+        if title in groups:
+            sections.append([title, groups[title]])
+    # Totals over unique recordings (the Towers / Heroes rows overlap the other sections).
+    seen = {}
+    for k in reg:
+        if k.startswith("_") or k.endswith("_old") or "_old_" in k or "probe" in k:
+            continue
+        for f in files(k):
+            nm = os.path.basename(f)[:-4]
+            seen[(k, nm)] = (k, nm) in matched and not k.endswith("_open")
+    data_totals = [sum(seen.values()), len(seen)]
     path = os.path.join(HERE, "progress.json")
     data = json.load(open(path, encoding="utf-8"))
     data["sections"] = sections
+    data["totals"] = data_totals
     data.pop("towers", None)
     data["updated"] = datetime.date.today().isoformat()
     data["_how"] = ("python website/count_progress.py (recording counts + website/regression_last.txt), then "

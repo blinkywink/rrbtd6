@@ -1,0 +1,1 @@
+{"name": "cmb1299_druid_sniper", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 95, "towers": [{"id": "Druid-030", "x": -90.0, "y": 24.2, "checked": true}, {"id": "SniperMonkey-010", "x": 30.0, "y": 0.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

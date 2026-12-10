@@ -1,0 +1,1 @@
+{"name": "cmb1549_desperado_beast", "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "round": 63, "towers": [{"id": "Desperado-015", "x": 135.75, "y": 28.4, "checked": true}, {"id": "BeastHandler-100", "x": 10.0, "y": 12.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

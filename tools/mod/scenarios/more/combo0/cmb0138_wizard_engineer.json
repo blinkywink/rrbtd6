@@ -1,0 +1,1 @@
+{"name": "cmb0138_wizard_engineer", "map": "Encrypted", "difficulty": "Hard", "mode": "Clicks", "round": 15, "towers": [{"id": "WizardMonkey-010", "x": -108.0, "y": 30.0, "checked": true}, {"id": "EngineerMonkey-300", "x": 136.0, "y": 62.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

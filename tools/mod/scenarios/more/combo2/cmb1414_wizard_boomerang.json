@@ -1,0 +1,1 @@
+{"name": "cmb1414_wizard_boomerang", "map": "TownCentre", "difficulty": "Hard", "mode": "Clicks", "round": 27, "towers": [{"id": "WizardMonkey-101", "x": 6.0, "y": 40.0, "checked": true}, {"id": "BoomerangMonkey-002", "x": -12.0, "y": -82.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

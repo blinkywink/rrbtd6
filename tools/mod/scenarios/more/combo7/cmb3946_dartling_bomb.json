@@ -1,0 +1,1 @@
+{"name": "cmb3946_dartling_bomb", "map": "TownCentre", "difficulty": "Hard", "mode": "Clicks", "round": 52, "towers": [{"id": "DartlingGunner-510", "x": 76.0, "y": 94.0, "checked": true}, {"id": "BombShooter-100", "x": -12.0, "y": -82.0, "checked": true, "sell_frame": 550}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

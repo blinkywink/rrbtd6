@@ -1,0 +1,1 @@
+{"name": "cmb3092_boomerang_boomerang", "map": "Cubism", "difficulty": "Hard", "mode": "Reverse", "round": 39, "towers": [{"id": "BoomerangMonkey-015", "x": -16.0, "y": 6.0, "checked": true}, {"id": "BoomerangMonkey-005", "x": 112.0, "y": -34.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

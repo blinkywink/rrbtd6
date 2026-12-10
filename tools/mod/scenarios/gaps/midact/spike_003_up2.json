@@ -1,0 +1,1 @@
+{"name": "spike_003_up2", "map": "Tutorial", "round": 40, "frames": 1800, "ability_auto": true, "towers": [{"id": "SpikeFactory-003", "x": -112.815414, "y": -30.9, "upgrades": [{"frame": 600, "path": 2}, {"frame": 601, "path": 2}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

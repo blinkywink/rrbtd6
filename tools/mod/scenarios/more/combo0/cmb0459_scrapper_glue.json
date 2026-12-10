@@ -1,0 +1,1 @@
+{"name": "cmb0459_scrapper_glue", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 79, "towers": [{"id": "Bloonscrapper-103", "x": -112.815, "y": -30.9, "checked": true}, {"id": "GlueGunner-140", "x": -46.0, "y": -31.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

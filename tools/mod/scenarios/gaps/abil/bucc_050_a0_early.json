@@ -1,0 +1,1 @@
+{"map": "Logs", "round": 40, "frames": 1500, "ability_auto": false, "name": "bucc_050_a0_early", "towers": [{"id": "MonkeyBuccaneer-050", "x": -2.8, "y": 3.0, "abilities": [{"frame": 1, "name": "ZOMG Takedown", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

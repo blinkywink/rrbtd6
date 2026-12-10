@@ -1,0 +1,1 @@
+{"name": "cmb0502_heli_alch", "map": "Bazaar", "difficulty": "Hard", "mode": "Clicks", "round": 39, "towers": [{"id": "HeliPilot-120", "x": 110.0, "y": -30.0, "checked": true}, {"id": "Alchemist-510", "x": 112.0, "y": -50.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

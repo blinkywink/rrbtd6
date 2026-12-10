@@ -1,0 +1,1 @@
+{"name": "mib_sold_dartmonkey", "map": "Tutorial", "round": 28, "frames": 1800, "towers": [{"id": "MonkeyVillage-030", "x": -96.815414, "y": -30.9, "sell_frame": 600}, {"id": "DartMonkey-200", "x": -112.815414, "y": -30.9}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

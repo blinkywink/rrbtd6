@@ -1,0 +1,1 @@
+{"name": "cmb3885_heli_super", "map": "TheCabin", "difficulty": "Hard", "mode": "Clicks", "round": 74, "towers": [{"id": "HeliPilot-002", "x": 104.0, "y": 2.0, "checked": true}, {"id": "SuperMonkey-025", "x": 44.0, "y": -94.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

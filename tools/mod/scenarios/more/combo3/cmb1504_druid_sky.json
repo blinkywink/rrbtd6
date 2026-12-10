@@ -1,0 +1,1 @@
+{"name": "cmb1504_druid_sky", "map": "CoveredGarden", "difficulty": "Hard", "mode": "Clicks", "round": 51, "towers": [{"id": "Druid-200", "x": -18.0, "y": 64.0, "checked": true, "sell_frame": 1601}, {"id": "Skywarden-201", "x": -76.0, "y": -82.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

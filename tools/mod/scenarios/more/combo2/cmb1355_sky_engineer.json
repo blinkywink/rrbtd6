@@ -1,0 +1,1 @@
+{"name": "cmb1355_sky_engineer", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 11, "towers": [{"id": "Skywarden-140", "x": 25, "y": -80, "checked": true}, {"id": "EngineerMonkey-022", "x": -30.0, "y": 8.2, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

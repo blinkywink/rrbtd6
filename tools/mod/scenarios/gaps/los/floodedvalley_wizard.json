@@ -1,0 +1,1 @@
+{"name": "floodedvalley_wizard", "map": "FloodedValley", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "WizardMonkey-200", "x": -42.0, "y": -90.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

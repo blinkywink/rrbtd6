@@ -1,0 +1,1 @@
+{"name": "cmb3311_ace_farm", "map": "Hedge", "difficulty": "Hard", "mode": "Clicks", "round": 76, "towers": [{"id": "MonkeyAce-005", "x": -64.0, "y": 94.0, "checked": true}, {"id": "BananaFarm-002", "x": 60.0, "y": 78.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

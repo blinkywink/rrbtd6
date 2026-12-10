@@ -1,0 +1,1 @@
+{"name": "cmb0587_engineer_heli", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 63, "towers": [{"id": "EngineerMonkey-410", "x": -112.8, "y": -62.9, "checked": true}, {"id": "HeliPilot-400", "x": -112.8, "y": -30.9, "checked": true, "sell_frame": 818}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

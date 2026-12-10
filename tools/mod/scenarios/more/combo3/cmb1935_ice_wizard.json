@@ -1,0 +1,1 @@
+{"name": "cmb1935_ice_wizard", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 86, "towers": [{"id": "IceMonkey-103", "x": -70.0, "y": -47.8, "checked": true}, {"id": "WizardMonkey-501", "x": 10.0, "y": -71.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

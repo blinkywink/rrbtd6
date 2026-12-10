@@ -1,0 +1,1 @@
+{"name": "hedge_tack", "map": "Hedge", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "TackShooter-200", "x": 28.0, "y": 80.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "kartsndarts_ninja", "map": "KartsNDarts", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "NinjaMonkey-200", "x": 16.0, "y": 42.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

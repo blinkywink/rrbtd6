@@ -1,0 +1,1 @@
+{"name": "alch_030_last", "map": "MuddyPuddles", "round": 49, "frames": 3600, "ability_auto": true, "towers": [{"id": "Alchemist-030", "x": 2.0, "y": 108.0, "target": "Last"}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

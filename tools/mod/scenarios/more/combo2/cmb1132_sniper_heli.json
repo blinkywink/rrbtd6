@@ -1,0 +1,1 @@
+{"name": "cmb1132_sniper_heli", "map": "TheCabin", "difficulty": "Hard", "mode": "Clicks", "round": 16, "towers": [{"id": "SniperMonkey-520", "x": -76.0, "y": -10.0, "checked": true}, {"id": "HeliPilot-020", "x": 60.0, "y": -86.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

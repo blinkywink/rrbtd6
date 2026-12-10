@@ -1,0 +1,1 @@
+{"name": "cmb3781_dart_super", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 77, "towers": [{"id": "DartMonkey-410", "x": 22.0, "y": 12.2, "checked": true}, {"id": "SuperMonkey-200", "x": -80.0, "y": -66.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

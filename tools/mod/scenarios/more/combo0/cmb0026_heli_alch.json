@@ -1,0 +1,1 @@
+{"name": "cmb0026_heli_alch", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 11, "towers": [{"id": "HeliPilot-105", "x": 135.75, "y": 28.4, "checked": true}, {"id": "Alchemist-040", "x": -6.0, "y": -7.8, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

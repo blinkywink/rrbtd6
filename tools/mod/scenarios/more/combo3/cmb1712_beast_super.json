@@ -1,0 +1,1 @@
+{"name": "cmb1712_beast_super", "map": "Tutorial", "difficulty": "Hard", "mode": "AlternateBloonsRounds", "round": 91, "towers": [{"id": "BeastHandler-003", "x": -30.0, "y": 0.2, "checked": true}, {"id": "SuperMonkey-050", "x": -80.8, "y": -62.9, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

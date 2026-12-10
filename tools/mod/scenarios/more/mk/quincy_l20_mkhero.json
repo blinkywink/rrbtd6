@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "seed": 699336078, "towers": [{"id": "Quincy", "x": -112.815414, "y": -30.9, "level": 20}], "ability": 400, "ability_auto": true, "name": "quincy_l20_mkhero", "round": 63, "mk": true, "mk_masks": "0,0,0,0,1fff,0", "spec_index": true, "frames": 3600}

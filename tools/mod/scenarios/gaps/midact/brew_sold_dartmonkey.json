@@ -1,0 +1,1 @@
+{"name": "brew_sold_dartmonkey", "map": "Tutorial", "round": 40, "frames": 1800, "towers": [{"id": "Alchemist-300", "x": -96.815414, "y": -30.9, "sell_frame": 600}, {"id": "DartMonkey-200", "x": -112.815414, "y": -30.9}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

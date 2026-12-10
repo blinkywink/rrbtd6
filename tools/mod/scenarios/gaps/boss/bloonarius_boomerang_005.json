@@ -1,0 +1,1 @@
+{"name": "bloonarius_boomerang_005", "map": "Tutorial", "difficulty": "Medium", "mode": "Standard", "round": 40, "frames": 3600, "ability_auto": true, "boss": "Bloonarius", "towers": [{"id": "BoomerangMonkey-005", "x": -112.815414, "y": -30.9}], "seed": 777125, "quit": true, "cash": 10000000, "spec_index": true}

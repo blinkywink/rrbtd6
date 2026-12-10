@@ -1,0 +1,1 @@
+{"name": "cmb1340_scrapper_beast", "map": "Cracked", "difficulty": "Hard", "mode": "Clicks", "round": 31, "towers": [{"id": "Bloonscrapper-004", "x": -52.0, "y": -66.0, "checked": true}, {"id": "BeastHandler-203", "x": -88.0, "y": 70.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

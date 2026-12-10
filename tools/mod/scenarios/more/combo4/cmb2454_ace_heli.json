@@ -1,0 +1,1 @@
+{"name": "cmb2454_ace_heli", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 83, "towers": [{"id": "MonkeyAce-104", "x": -84.0, "y": 54.0, "checked": true}, {"id": "HeliPilot-005", "x": -104.815, "y": -34.9, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

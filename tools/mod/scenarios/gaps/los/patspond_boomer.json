@@ -1,0 +1,1 @@
+{"name": "patspond_boomer", "map": "PatsPond", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "BoomerangMonkey-200", "x": 48.0, "y": -108.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

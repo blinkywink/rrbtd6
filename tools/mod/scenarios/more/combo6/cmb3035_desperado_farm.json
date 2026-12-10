@@ -1,0 +1,1 @@
+{"name": "cmb3035_desperado_farm", "map": "MushroomGrotto", "difficulty": "Hard", "mode": "Impoppable", "round": 84, "towers": [{"id": "Desperado-040", "x": -12.0, "y": 18.0, "checked": true}, {"id": "BananaFarm-004", "x": -12.0, "y": 50.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"name": "anotherbrick_wizard", "map": "AnotherBrick", "round": 40, "frames": 3600, "ability_auto": true, "towers": [{"id": "WizardMonkey-200", "x": 140.0, "y": -16.0}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

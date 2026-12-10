@@ -1,0 +1,1 @@
+{"name": "cmb2764_scrapper_glue", "map": "OffTheCoast", "difficulty": "Hard", "mode": "Clicks", "round": 80, "towers": [{"id": "Bloonscrapper-050", "x": -44.0, "y": -30.0, "checked": true, "sell_frame": 788}, {"id": "GlueGunner-401", "x": 36.0, "y": -34.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

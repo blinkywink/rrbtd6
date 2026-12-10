@@ -49,133 +49,138 @@
       [
         [
           "Dart Monkey",
-          87,
-          89
+          429,
+          663
         ],
         [
           "Boomerang Monkey",
-          108,
-          111
+          134,
+          262
         ],
         [
           "Bomb Shooter",
-          35,
-          35
+          188,
+          244
         ],
         [
           "Tack Shooter",
-          26,
-          26
+          183,
+          187
         ],
         [
           "Ice Monkey",
-          26,
-          26
+          147,
+          212
         ],
         [
           "Glue Gunner",
-          34,
-          35
+          161,
+          191
         ],
         [
           "Desperado",
-          35,
-          35
+          157,
+          219
         ],
         [
           "Sniper Monkey",
-          35,
-          35
+          190,
+          206
         ],
         [
           "Monkey Sub",
-          35,
-          35
+          173,
+          237
         ],
         [
           "Monkey Buccaneer",
-          36,
-          36
+          189,
+          231
         ],
         [
           "Monkey Ace",
-          26,
-          26
+          139,
+          188
         ],
         [
           "Heli Pilot",
-          27,
-          27
+          136,
+          221
         ],
         [
           "Mortar Monkey",
-          25,
-          27
+          146,
+          285
         ],
         [
           "Dartling Gunner",
-          27,
-          27
+          150,
+          198
         ],
         [
           "Wizard Monkey",
-          35,
-          36
+          173,
+          232
         ],
         [
           "Super Monkey",
-          34,
-          35
+          193,
+          236
         ],
         [
           "Ninja Monkey",
-          35,
-          35
+          174,
+          246
         ],
         [
           "Alchemist",
-          35,
-          35
+          218,
+          322
         ],
         [
           "Druid",
-          34,
-          35
+          163,
+          287
         ],
         [
           "Mermonkey",
-          34,
-          35
+          181,
+          221
         ],
         [
           "Banana Farm",
-          26,
-          26
+          226,
+          323
         ],
         [
           "Spike Factory",
-          29,
-          29
+          152,
+          194
         ],
         [
           "Monkey Village",
-          28,
-          29
+          252,
+          368
         ],
         [
           "Engineer Monkey",
-          34,
-          35
+          166,
+          235
         ],
         [
           "Beast Handler",
-          51,
-          52
+          193,
+          235
         ],
         [
           "Skywarden",
-          25,
-          26
+          127,
+          152
+        ],
+        [
+          "Bloonscrapper",
+          64,
+          185
         ]
       ]
     ],
@@ -184,208 +189,93 @@
       [
         [
           "Quincy",
-          14,
-          14
+          45,
+          77
         ],
         [
           "Gwendolin",
-          5,
-          5
+          53,
+          56
         ],
         [
           "Striker Jones",
-          3,
-          3
+          59,
+          60
         ],
         [
           "Obyn Greenfoot",
-          3,
-          3
+          37,
+          62
         ],
         [
           "Rosalia",
-          2,
-          3
+          44,
+          77
         ],
         [
           "Captain Churchill",
-          3,
-          3
+          43,
+          60
         ],
         [
           "Benjamin",
-          3,
-          3
+          47,
+          65
         ],
         [
           "Pat Fusty",
-          3,
-          3
+          52,
+          59
         ],
         [
           "Ezili",
-          3,
-          3
+          46,
+          66
         ],
         [
           "Adora",
-          3,
-          3
+          38,
+          68
         ],
         [
           "Etienne",
-          3,
-          6
-        ],
-        [
-          "Sauda",
-          3,
-          3
-        ],
-        [
-          "Admiral Brickell",
-          3,
-          3
-        ],
-        [
-          "Psi",
-          3,
-          3
-        ],
-        [
-          "Geraldo",
-          21,
-          21
-        ],
-        [
-          "Corvus",
-          2,
-          3
-        ],
-        [
-          "Silas",
-          3,
-          3
-        ],
-        [
-          "DanDMonke",
-          3,
-          3
-        ]
-      ]
-    ],
-    [
-      "Maps",
-      [
-        [
-          "Map spot checks",
-          81,
-          82
-        ],
-        [
-          "Towers on many maps",
-          93,
-          96
-        ],
-        [
-          "Heroes on other maps",
-          35,
-          37
-        ],
-        [
-          "Tier 5 towers on other maps",
-          25,
-          25
-        ],
-        [
-          "Logs (water map)",
-          3,
-          3
-        ]
-      ]
-    ],
-    [
-      "Monkey Knowledge",
-      [
-        [
-          "All knowledge on",
-          25,
-          25
-        ],
-        [
-          "Upgraded towers",
-          93,
-          98
-        ],
-        [
-          "Tier 4 towers",
-          69,
-          74
-        ],
-        [
-          "Tier 5 towers",
-          72,
+          39,
           75
         ],
         [
-          "Abilities",
-          23,
-          25
-        ],
-        [
-          "Combos",
-          13,
-          19
-        ],
-        [
-          "Heroes",
+          "Sauda",
           50,
-          52
+          67
         ],
         [
-          "Every map",
-          80,
-          82
+          "Admiral Brickell",
+          30,
+          51
         ],
         [
-          "Towers on maps",
-          26,
-          26
+          "Psi",
+          59,
+          77
         ],
         [
-          "Some knowledge on",
-          84,
-          92
-        ]
-      ]
-    ],
-    [
-      "Paragons & combos",
-      [
-        [
-          "Paragons",
-          11,
-          12
+          "Geraldo",
+          74,
+          86
         ],
         [
-          "Tower combos",
-          14,
-          20
+          "Corvus",
+          62,
+          83
         ],
         [
-          "MOAB-class bloons",
-          5,
-          5
-        ]
-      ]
-    ],
-    [
-      "Powers",
-      [
+          "Silas",
+          29,
+          67
+        ],
         [
-          "Powers",
-          14,
-          14
+          "DanDMonke",
+          37,
+          61
         ]
       ]
     ],
@@ -393,89 +283,99 @@
       "Bloon types & BADs",
       [
         [
-          "Every tier 5, paragon and hero vs a BAD",
-          70,
-          112
+          "bad",
+          71,
+          113
+        ],
+        [
+          "moab",
+          5,
+          5
         ],
         [
           "Every tier vs regrow (round 17)",
-          347,
-          385
+          351,
+          387
         ],
         [
           "Every tier vs black (round 20)",
-          347,
-          385
+          348,
+          387
         ],
         [
           "Every tier vs white (round 22)",
-          341,
-          385
+          343,
+          387
         ],
         [
           "Every tier vs lead (round 28)",
-          349,
-          385
+          352,
+          387
         ],
         [
           "Every tier vs camo (round 33)",
-          353,
-          385
+          355,
+          387
         ],
         [
           "Every tier vs rainbow (round 42)",
-          215,
-          286
+          220,
+          288
         ],
         [
           "Every tier vs zebra (round 44)",
-          222,
-          286
+          226,
+          288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          224,
-          286
+          227,
+          288
         ],
         [
           "Every tier vs BFB (round 60)",
-          219,
-          286
+          225,
+          288
         ],
         [
           "Every tier vs purple (round 62)",
-          0,
-          286
+          208,
+          288
         ],
         [
           "Every tier vs DDT (round 93)",
-          0,
-          0
-        ],
-        [
-          "Every map, rounds 1 to 140",
-          0,
-          0
+          197,
+          287
         ]
       ]
     ],
     [
-      "Other checks",
+      "Abilities & timing",
+      [
+        [
+          "mk ab",
+          23,
+          25
+        ]
+      ]
+    ],
+    [
+      "Bosses",
       [
         [
           "boss",
           2,
           2
-        ],
+        ]
+      ]
+    ],
+    [
+      "Maps",
+      [
         [
-          "druid probe",
-          5,
-          8
-        ],
-        [
-          "Heroes at every level",
-          285,
-          285
+          "hero maps",
+          35,
+          37
         ],
         [
           "hero maps10",
@@ -543,23 +443,8 @@
           9
         ],
         [
-          "hero new",
-          2,
-          4
-        ],
-        [
-          "hero rerec",
-          1,
-          1
-        ],
-        [
-          "Lives and leaks",
-          390,
-          400
-        ],
-        [
-          "long",
-          0,
+          "logs",
+          3,
           3
         ],
         [
@@ -583,19 +468,39 @@
           75
         ],
         [
-          "maps probe",
-          6,
-          6
+          "maps",
+          81,
+          82
         ],
         [
-          "maptowers probe",
-          8,
-          8
+          "maptowers",
+          93,
+          96
         ],
         [
-          "mk rr",
-          1,
+          "t5 maps",
+          25,
+          25
+        ]
+      ]
+    ],
+    [
+      "Full games",
+      [
+        [
+          "long",
+          0,
           3
+        ]
+      ]
+    ],
+    [
+      "Game modes & economy",
+      [
+        [
+          "Lives and leaks",
+          390,
+          400
         ],
         [
           "Game modes",
@@ -603,46 +508,125 @@
           12
         ],
         [
-          "Paragon degrees",
-          9,
-          10
-        ],
-        [
-          "probe bf",
-          1,
-          1
-        ],
-        [
-          "probe sr",
-          2,
-          2
-        ],
-        [
-          "quincy probe",
-          2,
-          5
-        ],
-        [
-          "rerec",
-          1,
-          1
-        ],
-        [
-          "Bloonscrapper",
-          14,
-          17
-        ],
-        [
-          "super probe",
-          1,
-          1
-        ],
-        [
           "58.0 changes",
           851,
           1179
         ]
       ]
+    ],
+    [
+      "Monkey Knowledge",
+      [
+        [
+          "mk",
+          25,
+          25
+        ],
+        [
+          "mk combo",
+          13,
+          19
+        ],
+        [
+          "mk hero",
+          50,
+          52
+        ],
+        [
+          "mk maps",
+          80,
+          82
+        ],
+        [
+          "mk maptowers",
+          26,
+          26
+        ],
+        [
+          "mk rr",
+          1,
+          3
+        ],
+        [
+          "mk sub",
+          84,
+          92
+        ],
+        [
+          "mk t4",
+          69,
+          74
+        ],
+        [
+          "mk t5",
+          72,
+          75
+        ],
+        [
+          "mk up",
+          93,
+          98
+        ]
+      ]
+    ],
+    [
+      "Paragons & combos",
+      [
+        [
+          "combo",
+          14,
+          17
+        ],
+        [
+          "combo open",
+          0,
+          3
+        ],
+        [
+          "paragon",
+          11,
+          12
+        ]
+      ]
+    ],
+    [
+      "Heroes in depth",
+      [
+        [
+          "Heroes at every level",
+          285,
+          285
+        ],
+        [
+          "hero new",
+          2,
+          4
+        ],
+        [
+          "hero rerec",
+          1,
+          1
+        ],
+        [
+          "rerec",
+          1,
+          1
+        ]
+      ]
+    ],
+    [
+      "Powers & co-op",
+      [
+        [
+          "powers",
+          14,
+          14
+        ]
+      ]
     ]
+  ],
+  "totals": [
+    5744,
+    7861
   ]
 }

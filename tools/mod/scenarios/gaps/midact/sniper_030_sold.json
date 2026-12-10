@@ -1,0 +1,1 @@
+{"name": "sniper_030_sold", "map": "Tutorial", "round": 40, "frames": 1800, "ability_auto": true, "towers": [{"id": "SniperMonkey-030", "x": -112.815414, "y": -30.9, "sell_frame": 600}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "cmb3498_druid_alch", "map": "CoveredGarden", "difficulty": "Hard", "mode": "Clicks", "round": 34, "towers": [{"id": "Druid-030", "x": -18.0, "y": 64.0, "checked": true}, {"id": "Alchemist-102", "x": -80.0, "y": -30.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 40, "frames": 3600, "ability_auto": false, "name": "super_005_a1_rstart", "until_round": 41, "towers": [{"id": "SuperMonkey-005", "x": -112.815414, "y": -30.9, "abilities": [{"round": 41, "name": "ChampionDarkshift", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

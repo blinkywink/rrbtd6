@@ -1,0 +1,1 @@
+{"name": "cmb2794_heli_tack", "map": "FourCircles", "difficulty": "Hard", "mode": "Clicks", "round": 77, "towers": [{"id": "HeliPilot-022", "x": -24.0, "y": -22.0, "checked": true}, {"id": "TackShooter-005", "x": -128.0, "y": -62.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

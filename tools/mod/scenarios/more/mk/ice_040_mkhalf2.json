@@ -1,0 +1,1 @@
+{"name": "ice_040_mkhalf2", "map": "Tutorial", "round": 63, "mk": true, "mk_masks": "e926c54c,e9d3e355,17e787d,ca65be0,eab,4747", "towers": [{"id": "IceMonkey-040", "x": -112.815414, "y": -30.9}], "seed": 777127, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

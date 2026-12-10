@@ -226,6 +226,45 @@ BaseArea, else land 2).
   material, baseAreaType), `trackTextureData` (26: id, spriteShape). Ids: props 3xxxx, areas 4xxxx,
   terrains 5xxxx, stamps 6xxxx, tracks 7xxxx (10xxx: ambient FX props).
 
+## Pre-placed towers and powers (TowerData / PowerData)
+
+Decompiled 2026-12-10 (58.2 live addresses; research/dumps/decomp/PropManager). Not in RustTD6
+yet (custom_maps.rs parses `TowerData` / `PowerData` as raw values and drops them); none of the
+5 documents on disk has any, and no recording covers them.
+- `PropManager.OnInitialised @0x18127ffa0` (not an editor mode): `CreateProps(0, 0)`, then
+  `CreateTowers(0, loadedFromSave)`, then `CreatePowers(loadedFromSave)`, so towers go on after
+  every prop area exists.
+- `CreateTowers @0x18127f5b0`: runs unless the game is loaded from a save (GameModel+0xe9 false
+  forces it); for each customMapDataModel.towers[i] (outside the editor only when
+  `disablePlacementOnLoad` (+0x67) is false) `CreateTowerFromCustomModelData(t, i, flag)`; then
+  for each powers[i] with a position, `PowerManager.Activate(pos, powerModel, -1)`.
+- `CreateTowerFromCustomModelData @0x18127f170` (MapEditorTowerDataModel fields: towerModel 0x30,
+  positionalData 0x38, isHero 0x40, maxHeroLevel 0x44, currentHeroLevel 0x48,
+  path1..3NumBlockedTiers 0x4c..0x54, currPath1..3Tier 0x58..0x60, isNotSelectable 0x64,
+  isNotUpgradable 0x65, isNotSellable 0x66, disablePlacementOnLoad 0x67, disableAttacking 0x68,
+  disableAbilities 0x69, targetType 0x70, lockTargetTypeSwitching 0x78, frontierId 0x7c):
+  area = Map.GetAreaAtPoint(pos.x, -pos.z); height = area.GetTerrainHeight + positionalData+0x2c
+  (heightOffset); model = GameModel.GetTower(baseId, currPath1..3Tier) or, for a hero,
+  GetHeroWithNameAndLevel(baseId, currentHeroLevel); `TowerManager.CreateTower(model, (x, -z,
+  height), owner -1, areaId, ObjectId.Invalid, ..., frontierId > 0 ? it : -1)`; outside the
+  editor: `SetIsNotUpgradable(isNotUpgradable, blocked tiers 1..3)`, `set_IsSellingBlocked`,
+  `SetSelectionBlocked`, `SetAttackingDisabled(true)` if disableAttacking,
+  `set_AreAbilitiesDisabled(true)` if disableAbilities; a set targetType string ->
+  `SetTargetType(new TargetType(it))`; `set_LockTargetTypeSwitching`; `CustomMapTowerIndexId = i`.
+
+## What community maps use (survey 2026-12-10)
+
+The 25 most-liked maps (data.ninjakiwi.com/btd6/maps/filter/mostLiked, documents from the CDN)
+use only paths (1-5, 11 with pathEnabledSequence, 33 of 51 with the hidden texture 70014), areas
+(types 1 / 2 / 3), props and stamps: none has TowerData, PowerData or MapEditorLayerBehaviors, and
+every prop id is in map_editor.json. A path's `sharpCorners` doesn't reach the sim
+(`MapEditorPathData.Def @0x1814a7d50` copies nodes, layer and pathWidth only). Prop behaviors:
+GameData's MapEditorProp.behaviors are empty for all 504 props; the asset_library prop prefabs (20)
+carry MapProp / PropAnimationController / AnimationProperties only (no
+Simulation.Props.DisableTowersInRange); the 89 in the asset_references bundle are unscanned
+(UnityPy MemoryError). So the sim side covers these maps; what is left is display (corner sprites
+and borders) and the unused pre-placed towers / powers above.
+
 ## Rendering (Unity side, no sim effect)
 
 `CustomMapManagers` / `CustomMapRender` / `MapEditorSceneController` draw: the base terrain

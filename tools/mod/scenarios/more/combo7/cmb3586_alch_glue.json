@@ -1,0 +1,1 @@
+{"name": "cmb3586_alch_glue", "map": "Tinkerton", "difficulty": "Hard", "mode": "Clicks", "round": 97, "towers": [{"id": "Alchemist-204", "x": -4.0, "y": -74.0, "checked": true, "sell_frame": 563}, {"id": "GlueGunner-040", "x": 96.0, "y": -50.0, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}

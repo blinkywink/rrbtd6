@@ -1,0 +1,1 @@
+{"map": "Logs", "round": 40, "frames": 1500, "ability_auto": false, "name": "mermonkey_040_a0_moab", "towers": [{"id": "Mermonkey-040", "x": -2.8, "y": 3.0, "abilities": [{"frame": 900, "name": "MermonkyAbility", "force": true}]}], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "cmb1308_farm_sky", "map": "Tutorial", "difficulty": "Hard", "mode": "Reverse", "round": 96, "towers": [{"id": "BananaFarm-100", "x": -134.815, "y": -46.9, "checked": true, "sell_frame": 1776}, {"id": "Skywarden-410", "x": -112.8, "y": -30.9, "checked": true}], "seed": 777127, "quit": true, "cash": 10000000, "spec_index": true, "ability_auto": true, "frames": 3600}
