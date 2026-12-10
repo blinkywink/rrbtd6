@@ -1660,6 +1660,9 @@ pub fn tex_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Texture2D>> {
 /// Identity of a model texture file: exports copy the same texture into every tier / damage
 /// state that uses it (3,377 files, 723 distinct images), named "<Name>_<path id>.png". Same
 /// name and size = same image. `mip`: uploaded mipmapped (animated models) or not.
+/// Mod files (anything under a `mods` folder, including co-op room downloads) are keyed by their
+/// full path instead: mod models all name their texture `texture.png`, so two of the same size
+/// would otherwise share one GPU texture.
 pub type TexKey = (String, u64, bool);
 
 pub fn tex_key(path: &std::path::Path, mip: bool) -> Option<TexKey> {
@@ -1668,7 +1671,29 @@ pub fn tex_key(path: &std::path::Path, mip: bool) -> Option<TexKey> {
         Ok(m) => m.len(),
         Err(_) => crate::packed::len(&path.with_extension("bct"))?,
     };
-    Some((path.file_name()?.to_string_lossy().into_owned(), len, mip))
+    let name = if path.components().any(|c| c.as_os_str() == "mods") {
+        path.to_string_lossy().into_owned()
+    } else {
+        path.file_name()?.to_string_lossy().into_owned()
+    };
+    Some((name, len, mip))
+}
+
+#[cfg(test)]
+mod tex_key_tests {
+    #[test]
+    fn mod_textures_are_keyed_by_path() {
+        let dir = std::env::temp_dir().join(format!("rtd6_texkey_{}", std::process::id()));
+        let (a, b, g1, g2) = (dir.join("mods/a/texture.png"), dir.join("mods/b/texture.png"),
+                              dir.join("game/x/Foo_1.png"), dir.join("game/y/Foo_1.png"));
+        for p in [&a, &b, &g1, &g2] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, [0u8; 202]).unwrap();
+        }
+        assert_ne!(super::tex_key(&a, false), super::tex_key(&b, false));
+        assert_eq!(super::tex_key(&g1, false), super::tex_key(&g2, false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 thread_local! {

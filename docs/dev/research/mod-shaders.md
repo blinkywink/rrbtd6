@@ -131,7 +131,7 @@ stage gets only the engine's `vertex_out` writes, and a manifest `vertex` key is
 | `particles` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (the `Tint` uniform), `rtd6_world` | `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied; `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` |
 | `map` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | Opaque, depth written; transparent map parts belong to `sprites` |
 | `post` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `Texture` (the finished **3D world view only**, before the mod overlay and all UI), `rtd6_texel` (vec2) | Opaque blit of the world view to its screen rect. The HUD, menus, text and the mod overlay draw after it, untouched |
-| `models` (later) | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `rtd6_normal`, `Texture`, `rtd6_slot`, `rtd6_kind` | Opaque, alpha 1; outlines unchanged |
+| `models` (later) | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `rtd6_normal`, `Texture` (no `rtd6_slot` / `rtd6_kind`: only `sprites` has them) | Opaque, alpha 1; outlines unchanged |
 
 Engine uniforms in every hook:
 
