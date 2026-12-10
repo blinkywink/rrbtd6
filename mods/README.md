@@ -770,7 +770,8 @@ state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or 
   UI opens or the window loses focus (taken again after); **Escape always lets it go**, until the
   script sends `on: true` again. macOS hides the cursor and detaches it from the mouse; Windows
   clips it to the window and reads raw input; X11 grabs the pointer (XInput2 raw motion);
-  Wayland reports raw motion.
+  Wayland locks it with the compositor's pointer-constraints and relative-pointer protocols (a
+  compositor without them gives no raw movement while locked).
 - While a camera is active the world is drawn from it in perspective; bloon and pop sprites face
   it, projectile sprites turn about their direction toward it, MOABs and props stand on their
   real spot; clicks, tower placement, range circles and the input events' map positions follow

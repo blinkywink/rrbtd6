@@ -411,8 +411,14 @@ example `tools/mod_examples/orbit-camera`.
   Platforms (miniquad 0.4): macOS hides the cursor and detaches it from the mouse
   (`CGAssociateMouseAndMouseCursorPosition`), raw deltas from the mouse events; Windows clips the
   cursor to the window (`ClipCursor`) and reads raw input (`WM_INPUT`); X11 grabs the pointer
-  (`XGrabPointer`) with XInput2 raw motion; Wayland has raw motion; none releases the grab on focus
-  loss itself (we do). The game hides the OS cursor and draws its own, so the hand isn't drawn.
+  (`XGrabPointer`) with XInput2 raw motion; Wayland locks it with `zwp_pointer_constraints_v1` and
+  reads `zwp_relative_pointer_v1` (a compositor without them: no raw movement while locked); none
+  releases the grab on focus loss itself (we do). The moves' deltas while locked count from last
+  frame's pin (`Capture::pin`: the grab adds raw movement to the pinned position). The game hides
+  the OS cursor and draws its own, so the hand isn't drawn.
+- Also changed: `on_mouse` positions (`screen_x` / `screen_y`, and the map position picked from
+  them) were the window events' physical pixels, off by the HiDPI scale on a Retina display;
+  they are logical pixels now, like `mouse_position()`.
 - While a mod camera is active on this player: the world is drawn with it (perspective, the
   stock map viewport and aspect), picking (`render3d::pick_ground`: clicks, placement, range
   circles, the input events' world positions) uses the same matrix, and a pick behind the eye or

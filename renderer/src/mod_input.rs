@@ -281,6 +281,15 @@ pub struct Capture {
     /// The last pointer position seen (physical pixels; macroquad's, which adds the raw movement
     /// while the cursor is grabbed), for moves' deltas.
     last_xy: Option<(f32, f32)>,
+    /// Where a mod's pointer lock pinned the pointer last frame (physical pixels): this frame's
+    /// moves are raw movement added to it (`mod_camera`), so their deltas count from there.
+    pub pin: Option<(f32, f32)>,
+}
+/// A move's delta (logical pixels) from the last position seen, which it becomes.
+fn motion_delta(last: &mut Option<(f32, f32)>, x: f32, y: f32, k: f32) -> [f32; 2] {
+    let d = last.map_or([0.0, 0.0], |(lx, ly)| [(x - lx) / k, (y - ly) / k]);
+    *last = Some((x, y));
+    d
 }
 struct Sink<'a, F: FnMut(f32, f32) -> Spot> { batch: &'a mut Batch, mods: &'a mut u8, held: Option<&'a mut Vec<(bool, u8)>>, last_xy: &'a mut Option<(f32, f32)>, keys: bool, mouse: bool, moves: bool, locate: F }
 impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
@@ -299,8 +308,7 @@ impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
         // (Event positions are physical pixels; spots and deltas logical.)
         let k = miniquad::window::dpi_scale().max(0.01);
-        let delta = self.last_xy.map_or([0.0, 0.0], |(lx, ly)| [(x - lx) / k, (y - ly) / k]);
-        *self.last_xy = Some((x, y));
+        let delta = motion_delta(self.last_xy, x, y, k);
         if self.moves { let s = (self.locate)(x / k, y / k); self.batch.moved(s, delta); }
     }
     fn mouse_wheel_event(&mut self, x: f32, y: f32) {
@@ -328,6 +336,7 @@ impl Capture {
     pub fn frame(&mut self, active: bool, keys: bool, mouse: bool, moves: bool, locate: impl FnMut(f32, f32) -> Spot) {
         if !active && self.subscriber.is_none() { return; }
         let id = *self.subscriber.get_or_insert_with(macroquad::input::utils::register_input_subscriber);
+        if let Some(p) = self.pin.take() { self.last_xy = Some(p); }
         // (A gap: frames not in a match, whose events are stale.)
         let fresh = active && self.last_frame + 1 == self.now;
         self.last_frame = self.now;
@@ -382,6 +391,19 @@ mod tests {
         assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: spot(0.0), delta: [f32::NAN, 0.0] }]));
         assert!(!InputEvent::batch_valid(&[InputEvent::Wheel { x: f32::NAN, y: 0.0, mods: 0, spot: spot(0.0) }]));
         assert!(!InputEvent::batch_valid(&vec![InputEvent::Move { spot: spot(0.0), delta: [0.0; 2] }; 2]));
+    }
+    /// Moves' deltas: from the last event, or (pointer locked) from where the lock pinned the
+    /// pointer last frame, since the grab adds raw movement to that.
+    #[test]
+    fn mod_input_move_deltas_count_from_the_pin() {
+        let mut last = Some((100.0, 50.0));
+        assert_eq!(motion_delta(&mut last, 105.0, 48.0, 1.0), [5.0, -2.0]);
+        // Locked: last frame pinned at (500, 300); the grab's events are 500 + raw movement.
+        let mut c = Capture { last_xy: last, pin: Some((500.0, 300.0)), ..Capture::default() };
+        if let Some(p) = c.pin.take() { c.last_xy = Some(p); }
+        let d: Vec<_> = [(503.0, 300.0), (507.0, 296.0)].iter().map(|&(x, y)| motion_delta(&mut c.last_xy, x, y, 2.0)).collect();
+        assert_eq!(d, vec![[1.5, 0.0], [2.0, -2.0]], "physical pixels / dpi 2");
+        assert_eq!(motion_delta(&mut None, 1.0, 1.0, 1.0), [0.0, 0.0]);
     }
     #[test]
     fn mod_input_capture_releases_what_is_held_when_it_stops() {

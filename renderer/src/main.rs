@@ -2629,7 +2629,10 @@ const VINE_END_FRAMES: i32 = 23;
         // turning a look-mode camera. Released for a text field, popup or mod modal, focus lost,
         // the game over, and by Escape (until the mod asks again).
         let lock_centre = render3d::map_frame(vw, vh).center();
-        if mod_cams || mod_view.locked {
+        if mod_cams || mod_view.locked || game.mod_runtime.camera.locks.iter().any(Option::is_some) {
+            // (Locked last frame: this frame's moves are raw movement from that pin.)
+            let held = mod_view.locked;
+            mod_capture.pin = held.then(|| (lock_centre.x * screen_dpi_scale(), lock_centre.y * screen_dpi_scale()));
             let blocked = binds.muted || hud.as_ref().is_some_and(|h| h.temple_blocks()) || game.game_over || miniquad::window::is_unfocused();
             if mod_view.locked && is_key_pressed(KeyCode::Escape) { mod_view.lock_escaped = true; }
             let want = mod_view.lock_wanted(game.mod_runtime.camera.locks.get(mod_slot).and_then(Option::as_ref)) && !blocked;
@@ -2803,7 +2806,9 @@ const VINE_END_FRAMES: i32 = 23;
             game.tracers.clear();
             view.to_world(vec2(mx, my))
         };
-        let in_map = preview.is_some()||(render3d::map_frame(vw,vh).contains(vec2(mx,my)) && !Hud::layout().shop.contains(vec2(mx,my)) && Hud::layout().map.contains(vec2(mx,my)) && !hud.as_ref().is_some_and(|h| h.blocks(vec2(mx, my))));
+        let in_map = preview.is_some()||(render3d::map_frame(vw,vh).contains(vec2(mx,my)) && !Hud::layout().shop.contains(vec2(mx,my)) && Hud::layout().map.contains(vec2(mx,my)) && !hud.as_ref().is_some_and(|h| h.blocks(vec2(mx, my)))
+            // (A mod camera's sky, or past the world's edge, is off the map.)
+            && (!matches!(cam.projection, Projection::Perspective) || mouse_world[0] < 1e8));
         // (InputManager.cursorActive: the cursor's over the map; FollowTouchSetting reads it.)
         game.cursor = None;
         if in_map && mouse_world[0] < 1e8 {
@@ -5355,6 +5360,8 @@ const VINE_END_FRAMES: i32 = 23;
             }
             }
             set_default_camera();
+            // (Sprites drawn later, such as the HUD's previews, face the stock way.)
+            if mod_pose.is_some() { render3d::set_mod_view(None); }
             mod_shaders::end_world();
             if let (true, Some((rt, _, _))) = (scaled, view_rt.as_ref()) {
                 if !(post && mod_shaders::draw_post(&rt.texture, vw, vh)) {

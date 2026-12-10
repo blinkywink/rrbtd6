@@ -101,7 +101,8 @@ map view (placing a tower, selecting, picking). It is let go whenever a menu, po
 window loses focus, and taken again after. <strong>Escape always lets it go</strong>, until your script sends
 <code>pointer_lock</code> on again (for example on a click). <code>player</code> picks one co-op player, as for the camera.</p>
 <p>Platforms: macOS hides the cursor and detaches it from the mouse; Windows keeps it inside the window and reads raw
-input; Linux (X11) grabs the pointer with raw motion; Wayland reports raw motion too.</p>
+input; Linux (X11) grabs the pointer with raw motion; Wayland locks it where the compositor offers pointer constraints and
+relative motion (without them there is no movement while locked).</p>
 
 <h2 id="drawing">What changes on screen</h2>
 <ul>
