@@ -371,3 +371,11 @@ co-op-visible change.
 Not asked, main-session defaults (owner: "everything else looks fine"): 6. placement via the mod's
 `before_place` (with the player), not co-op divisions; 8. bump VERSION with this work, new Wasm
 ids from 188.
+10. Lane targeting (supersedes sec. 4.8's per-tower mask): no mask. Use the existing cancellable
+    `before_fire` (README "before_fire": owner, position, direction, count, damage, speed, pierce,
+    tiers; returns those or `cancel`). Additions to make it enough for lanes: the event carries
+    `player` (the tower's owner) and `target` (the aimed bloon's ref and `path`, absent for
+    untargeted emissions); returning `skip: true` makes the tower take its next candidate in its own
+    target order (no cooldown spent; bounded tries per attack), `target: <bloon ref>` aims at that
+    bloon instead, and `cancel` keeps today's meaning (cooldown spent). Splash and auras still cross
+    lanes (item 9).
