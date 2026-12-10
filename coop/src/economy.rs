@@ -107,6 +107,11 @@ pub fn shared_credits(amount:f64,players:&[u8],double_allowed:bool,apply_double:
         assert!(!w.transfer(0,1,-1.0));assert!(!w.transfer(0,1,f64::NAN));assert!(!w.transfer(0,2,5.0));assert!(!w.transfer(0,1,326.0));
         let total=w.total();assert!(w.transfer(0,1,100.0));assert_eq!(w.total(),total);assert_eq!(w.debts[1],100.0);
     }
+    #[test]fn a_dropped_player_takes_their_cash(){
+        let mut w=Wallets::new(650.0,vec![0,1,2]).unwrap();w.actor=Some(1);
+        assert!(w.drop_player(1));assert_eq!(w.balances,[217.0,0.0,216.0,0.0]);assert_eq!(w.players,vec![0,2]);assert_eq!(w.actor,None);
+        assert!(!w.drop_player(1));assert!(w.drop_player(2));assert!(!w.drop_player(0),"the last player stays");
+    }
     #[test]fn starting_remainder_follows_player_order(){
         assert_eq!(starting_balances(650.9,&[0,1,2,3],false,[false;4]).unwrap(),[163.0,163.0,162.0,162.0]);
         assert_eq!(starting_balances(650.0,&[0,3,1],false,[false;4]).unwrap(),[217.0,216.0,0.0,217.0]);

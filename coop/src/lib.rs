@@ -17,7 +17,10 @@ use serde::{Deserialize,Serialize};
 /// simulation data canonically (identity.rs), so a refusal can say what differs.
 /// 26: Action::ModInput (mods' key and mouse events).
 /// 27: ModInput carries the mod-camera look, InputEvent::Move the pointer's delta.
-pub const VERSION:u32=27;
+/// 29: (28 is taken by another branch) mod scripts' versus API: commands with new fields (cash
+/// `player`, spawn `path`) and new hooks, which an older build runs differently (it refuses the
+/// fields and disables the script), so mixed builds would desync. No wire change.
+pub const VERSION:u32=29;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
