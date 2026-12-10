@@ -113,6 +113,14 @@ mod tests {
         assert!(super::format_in::<4096>(format_args!(r#"{{"op":"popup","body":"{long}"}}"#)).is_some());
         assert!(super::format_in::<256>(format_args!("{long}")).is_none());
     }
+    /// The camera command's text (the host parses the same text: `mod_camera` tests).
+    #[test]
+    fn camera_json() {
+        let c = super::camera::Camera::new([1.5, 20.0, -3.0]).yaw(90.0).player(1).blend_ticks(0).look(0.2, -60.0, 70.0);
+        let b = super::format_in::<512>(format_args!("{c}")).unwrap();
+        assert_eq!(core::str::from_utf8(&b.bytes[..b.len]).unwrap(),
+            r#"{"op":"camera","eye":[1.5,20,-3],"fov":60,"near":1,"far":5000,"blend_ticks":0,"yaw":90,"player":1,"mode":"look","sensitivity":0.2,"pitch_min":-60,"pitch_max":70}"#);
+    }
     #[test]
     fn buf_len() {
         assert_eq!(str_buf_len(5, Some(5)), Some(5)); // ""
@@ -222,6 +230,28 @@ pub mod input {
     pub fn wheel_y() -> f64 { n(EVENT_WHEEL_Y) }
     /// Events of this player's batch dropped past the per-batch caps.
     pub fn dropped() -> u32 { n(EVENT_DROPPED) as u32 }
+    /// `on_mouse` move: the pointer's movement since the last move, logical pixels (raw while the
+    /// pointer is locked: `camera::pointer_lock`).
+    pub fn dx() -> f64 { n(EVENT_DX) }
+    pub fn dy() -> f64 { n(EVENT_DY) }
+    /// The mod-camera look (degrees; `camera::Camera::look`): `on_key` / `on_mouse` the event's
+    /// player's, `on_tick` slot 0's (single player: the player). 0 without one.
+    pub fn look_yaw() -> f64 { n(EVENT_LOOK_YAW) }
+    pub fn look_pitch() -> f64 { n(EVENT_LOOK_PITCH) }
+    /// `on_tick`: co-op slot `player`'s look (yaw, pitch), (0, 0) without one.
+    pub fn look(player: u32) -> (f64, f64) {
+        let mut path = [0u8; 16];
+        let at = |k: u8, path: &mut [u8; 16]| -> f64 {
+            // "event.looks.P.K"
+            let head = b"event.looks.";
+            path[..12].copy_from_slice(head);
+            path[12] = b'0' + (player.min(9) as u8);
+            path[13] = b'.';
+            path[14] = b'0' + k;
+            core::str::from_utf8(&path[..15]).ok().and_then(super::get_number).unwrap_or(0.0)
+        };
+        (at(0, &mut path), at(1, &mut path))
+    }
     /// Key codes.
     pub const KEY_A: u32 = abi::KEY_A;
     pub const KEY_B: u32 = abi::KEY_B;
@@ -361,6 +391,58 @@ pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(arg
 pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
     let Some(b) = format_in::<N>(args) else { return false };
     core::str::from_utf8(&b.bytes[..b.len]).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
+}
+
+/// `api_version: 2`: the world camera, mouse look and pointer lock (`mods/README.md`, "Camera").
+/// Unity coordinates: `eye` = [map x, height, map y]; degrees; yaw 0 looks toward +z (up the
+/// screen in the stock view), 90 toward +x; pitch positive looks up. Presentation only: the
+/// camera isn't part of the game state; in look mode the look comes back as input
+/// (`input::look_yaw` / `look_pitch` / `look`).
+pub mod camera {
+    use core::fmt;
+    /// A `camera` command; `send` it. Unset fields keep the host's defaults (yaw / pitch: the
+    /// view's current ones; fov 60, near 1, far 5000, blend 1 step, every player).
+    #[derive(Clone, Copy, Debug)]
+    pub struct Camera { eye: [f64; 3], yaw: Option<f64>, pitch: Option<f64>, fov: f64, near: f64, far: f64, player: Option<u32>, blend_ticks: u32, look: Option<(f64, f64, f64)> }
+    impl Camera {
+        pub fn new(eye: [f64; 3]) -> Self { Camera { eye, yaw: None, pitch: None, fov: 60.0, near: 1.0, far: 5000.0, player: None, blend_ticks: 1, look: None } }
+        pub fn yaw(mut self, degrees: f64) -> Self { self.yaw = Some(degrees); self }
+        pub fn pitch(mut self, degrees: f64) -> Self { self.pitch = Some(degrees); self }
+        /// Vertical field of view, 20-120 degrees.
+        pub fn fov(mut self, degrees: f64) -> Self { self.fov = degrees; self }
+        pub fn near(mut self, near: f64) -> Self { self.near = near; self }
+        pub fn far(mut self, far: f64) -> Self { self.far = far; self }
+        /// Only this co-op slot's view (default: every player's).
+        pub fn player(mut self, slot: u32) -> Self { self.player = Some(slot); self }
+        /// Steps to blend from the current view to this one (0 snaps; 1, the default, makes one
+        /// command a tick smooth).
+        pub fn blend_ticks(mut self, ticks: u32) -> Self { self.blend_ticks = ticks; self }
+        /// Look mode: the mouse turns the view every frame (`sensitivity` degrees a pixel, pitch
+        /// within `pitch_min`..`pitch_max`); set yaw / pitch only to snap the look.
+        pub fn look(mut self, sensitivity: f64, pitch_min: f64, pitch_max: f64) -> Self { self.look = Some((sensitivity, pitch_min, pitch_max)); self }
+        pub fn send(&self) -> bool { super::try_command_fmt::<512>(format_args!("{self}")) }
+    }
+    impl fmt::Display for Camera {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let [x, y, z] = self.eye;
+            write!(f, "{{\"op\":\"camera\",\"eye\":[{x},{y},{z}],\"fov\":{},\"near\":{},\"far\":{},\"blend_ticks\":{}", self.fov, self.near, self.far, self.blend_ticks)?;
+            if let Some(v) = self.yaw { write!(f, ",\"yaw\":{v}")?; }
+            if let Some(v) = self.pitch { write!(f, ",\"pitch\":{v}")?; }
+            if let Some(p) = self.player { write!(f, ",\"player\":{p}")?; }
+            if let Some((s, lo, hi)) = self.look { write!(f, ",\"mode\":\"look\",\"sensitivity\":{s},\"pitch_min\":{lo},\"pitch_max\":{hi}")?; }
+            f.write_str("}")
+        }
+    }
+    /// Back to the stock camera (`None`: every player's).
+    pub fn reset(player: Option<u32>) -> bool {
+        match player { Some(p) => super::try_command_fmt::<64>(format_args!("{{\"op\":\"camera_reset\",\"player\":{p}}}")), None => super::try_command_fmt::<64>(format_args!("{{\"op\":\"camera_reset\"}}")) }
+    }
+    /// Grab and hide the pointer (released by menus, focus loss and Escape; `on` again re-takes it
+    /// after Escape). While locked, `on_mouse` moves carry raw `input::dx` / `dy` and clicks land at
+    /// the map view's centre.
+    pub fn pointer_lock(on: bool, player: Option<u32>) -> bool {
+        match player { Some(p) => super::try_command_fmt::<96>(format_args!("{{\"op\":\"pointer_lock\",\"on\":{on},\"player\":{p}}}")), None => super::try_command_fmt::<96>(format_args!("{{\"op\":\"pointer_lock\",\"on\":{on}}}")) }
+    }
 }
 
 /// `api_version: 2`: bloons, towers and projectiles by reference (`mods/README.md`, "Mod API 2").

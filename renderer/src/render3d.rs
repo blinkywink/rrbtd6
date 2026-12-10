@@ -129,15 +129,35 @@ fn with_sprite_mat<R>(additive: bool, f: impl FnOnce(&Material) -> R) -> R {
 pub fn flat_sprite_additive(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivot: [f32; 2], dir: [f32; 2], color: [u8; 4], beam: bool) {
     let fwd = vec2(dir[0], dir[1]).normalize_or_zero();
     let right = vec2(fwd.y, -fwd.x);
+    let turn = MOD_VIEW.with(|v| v.get()).map(|b| turned(fwd, b.2));
     let v = |u: f32, vv: f32| {
-        let p = vec2(x, z) + right * ((u - pivot[0]) * w) + fwd * ((vv - pivot[1]) * h);
-        Vertex { position: gl(p.x, y, p.y), uv: vec2(u, if beam { 0.5 } else { 1.0 - vv }), color, normal: Vec4::ZERO }
+        let position = match turn {
+            Some((r3, f3)) => gl(x, y, z) + r3 * ((u - pivot[0]) * w) + f3 * ((vv - pivot[1]) * h),
+            None => { let p = vec2(x, z) + right * ((u - pivot[0]) * w) + fwd * ((vv - pivot[1]) * h); gl(p.x, y, p.y) }
+        };
+        Vertex { position, uv: vec2(u, if beam { 0.5 } else { 1.0 - vv }), color, normal: Vec4::ZERO }
     };
     with_sprite_mat(true, |m| {
         gl_use_material(m);
         draw_geometry(&[v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)], &[0, 1, 2, 0, 2, 3], Some(tex));
         gl_use_default_material();
     });
+}
+
+thread_local! {
+    /// A mod camera's billboard right / up (GL) and its Unity forward (`mod_camera`); `None`: the
+    /// stock view (the sprites as before).
+    static MOD_VIEW: std::cell::Cell<Option<(Vec3, Vec3, Vec3)>> = const { std::cell::Cell::new(None) };
+}
+pub fn set_mod_view(basis: Option<(Vec3, Vec3, Vec3)>) { MOD_VIEW.with(|v| v.set(basis)); }
+/// A flat sprite under a mod camera: it keeps its length along its ground direction `fwd` and
+/// turns about it to face the camera (Unity `view` forward). Its axes in GL space: (right, along).
+fn turned(fwd: Vec2, view: Vec3) -> (Vec3, Vec3) {
+    let along = vec3(fwd.x, 0.0, fwd.y);
+    let mut right = along.cross(view);
+    if right.length_squared() < 1e-8 { right = vec3(fwd.y, 0.0, -fwd.x); }
+    let right = right.normalize();
+    (gl(right.x, right.y, right.z), gl(along.x, along.y, along.z))
 }
 
 fn draw_sprite_mesh(mesh: &Mesh) {
@@ -1097,10 +1117,15 @@ pub fn camera(target: [f32; 2], viewport_w: f32, viewport_h: f32) -> Camera3D {
     }
 }
 
-/// Unity (x, y, z) -> logical screen position.
+/// Unity (x, y, z) -> logical screen position. A perspective (mod) camera's point behind the eye
+/// goes far off screen.
 pub fn to_screen(cam: &Camera3D, p: [f32; 3], vw: f32, vh: f32) -> Vec2 {
-    let n = cam.matrix().project_point3(gl(p[0], p[1], p[2]));
-    let f = map_frame(vw, vh);
+    to_screen_m(cam.matrix(), matches!(cam.projection, Projection::Perspective), map_frame(vw, vh), p)
+}
+pub fn to_screen_m(m: Mat4, perspective: bool, f: Rect, p: [f32; 3]) -> Vec2 {
+    let q = gl(p[0], p[1], p[2]);
+    if perspective && (m * q.extend(1.0)).w <= 1e-4 { return vec2(-1e5, -1e5); }
+    let n = m.project_point3(q);
     vec2(f.x + (n.x + 1.0) / 2.0 * f.w, f.y + (1.0 - n.y) / 2.0 * f.h)
 }
 
@@ -1108,8 +1133,13 @@ pub fn to_screen(cam: &Camera3D, p: [f32; 3], vw: f32, vh: f32) -> Vec2 {
 pub fn pick_ground(cam: &Camera3D, mouse: Vec2, vw: f32, vh: f32) -> Option<[f32; 2]> {
     let f = map_frame(vw, vh);
     if !f.contains(mouse){return None;}
+    pick_ground_m(cam.matrix(), f, mouse)
+}
+/// `pick_ground` with the view-projection and frame given. The ground behind the ray's start
+/// (a perspective camera looking up) or past the eye box (`mod_camera::BOX_XZ`) is no pick.
+pub fn pick_ground_m(m: Mat4, f: Rect, mouse: Vec2) -> Option<[f32; 2]> {
     let ndc = vec2((mouse.x - f.x) / f.w * 2.0 - 1.0, 1.0 - (mouse.y - f.y) / f.h * 2.0);
-    let inv = cam.matrix().inverse();
+    let inv = m.inverse();
     let p0 = inv.project_point3(vec3(ndc.x, ndc.y, -1.0));
     let p1 = inv.project_point3(vec3(ndc.x, ndc.y, 1.0));
     let d = p1 - p0;
@@ -1118,6 +1148,8 @@ pub fn pick_ground(cam: &Camera3D, mouse: Vec2, vw: f32, vh: f32) -> Option<[f32
     }
     let t = -p0.y / d.y;
     let h = p0 + d * t;
+    let box_ = crate::mod_camera::BOX_XZ;
+    if t < 0.0 || !(h.x.abs() <= box_ && h.z.abs() <= box_) { return None; }
     Some([h.x, -h.z])
 }
 
@@ -1158,8 +1190,7 @@ pub fn pick_ground(cam: &Camera3D, mouse: Vec2, vw: f32, vh: f32) -> Option<[f32
 pub fn billboard(tex: &Texture2D, x: f32, z: f32, lift: f32, w: f32) {
     let a = PITCH_DEG.to_radians();
     let h = w * tex.height() / tex.width();
-    let right = vec3(1.0, 0.0, 0.0);
-    let up = gl(0.0, a.cos(), a.sin());
+    let (right, up) = match MOD_VIEW.with(|v| v.get()) { Some(b) => (b.0, b.1), None => (vec3(1.0, 0.0, 0.0), gl(0.0, a.cos(), a.sin())) };
     let base = gl(x, lift, z);
     let (bl, br) = (base - right * (w / 2.0), base + right * (w / 2.0));
     let (tl, tr) = (bl + up * h, br + up * h);
@@ -1205,6 +1236,12 @@ impl SpriteBatch {
     /// Moves the next billboard within its own plane (a sprite's trim).
     pub fn shift_next(&mut self, shift: [f32; 2]) {
         self.next_shift = shift;
+    }
+    /// The billboards' right and up (GL): a mod camera's (`mod_camera::Pose::basis`) or, with
+    /// `None`, the stock view's.
+    pub fn set_basis(&mut self, basis: Option<(Vec3, Vec3)>) {
+        let a = PITCH_DEG.to_radians();
+        (self.right, self.up) = basis.unwrap_or((vec3(1.0, 0.0, 0.0), gl(0.0, a.cos(), a.sin())));
     }
     /// The next billboard's `normal` (a mod shader's slot and kind: `mod_shaders`; zero otherwise).
     pub fn normal_next(&mut self, n: Vec4) {
@@ -1266,9 +1303,13 @@ pub fn flat_sprite(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivo
 pub fn flat_sprite_tinted(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivot: [f32; 2], dir: [f32; 2], color: [u8; 4]) {
     let fwd = vec2(dir[0], dir[1]).normalize_or_zero();
     let right = vec2(fwd.y, -fwd.x);
+    let turn = MOD_VIEW.with(|v| v.get()).map(|b| turned(fwd, b.2));
     let v = |u: f32, vv: f32| {
-        let p = vec2(x, z) + right * ((u - pivot[0]) * w) + fwd * ((vv - pivot[1]) * h);
-        Vertex { position: gl(p.x, y, p.y), uv: vec2(u, 1.0 - vv), color, normal: Vec4::ZERO }
+        let position = match turn {
+            Some((r3, f3)) => gl(x, y, z) + r3 * ((u - pivot[0]) * w) + f3 * ((vv - pivot[1]) * h),
+            None => { let p = vec2(x, z) + right * ((u - pivot[0]) * w) + fwd * ((vv - pivot[1]) * h); gl(p.x, y, p.y) }
+        };
+        Vertex { position, uv: vec2(u, 1.0 - vv), color, normal: Vec4::ZERO }
     };
     draw_sprite_geometry(&[v(0.0,0.0),v(1.0,0.0),v(1.0,1.0),v(0.0,1.0)],&[0,1,2,0,2,3],Some(tex));
 }

@@ -37,8 +37,9 @@ pub enum Action{
     ModPick{owner:String,tag:String,at:[f32;2]},
     /// A player's key and mouse events for mods' `on_key` / `on_mouse` since their last send
     /// (renderer `mod_input`): keys and buttons in order, then one move, then one wheel;
-    /// `dropped` counts the events past the caps.
-    ModInput{events:Vec<InputEvent>,dropped:u16},
+    /// `dropped` counts the events past the caps. `look`: the player's mod-camera look (yaw,
+    /// pitch in degrees) when it changed since their last send (renderer `mod_camera`).
+    ModInput{events:Vec<InputEvent>,dropped:u16,#[serde(default)]look:Option<[f32;2]>},
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
@@ -105,7 +106,7 @@ impl Action{
             Self::ModTowerEvent{owner,event,..}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
             Self::ModPick{owner,tag,at}=>!owner.is_empty()&&owner.len()<=64&&owner.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
-            Self::ModInput{events,..}=>InputEvent::batch_valid(events),
+            Self::ModInput{events,look,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
@@ -124,7 +125,9 @@ pub struct Spot{pub at:[f32;2],pub screen:[f32;2],pub over_map:bool}
 pub enum InputEvent{
     Key{code:u8,action:u8,mods:u8},
     Button{button:u8,action:u8,mods:u8,spot:Spot},
-    Move{spot:Spot},
+    /// `delta`: the pointer's movement since the batch's last move, logical pixels (raw while a
+    /// mod holds the pointer lock).
+    Move{spot:Spot,#[serde(default)]delta:[f32;2]},
     Wheel{x:f32,y:f32,mods:u8,spot:Spot},
 }
 impl InputEvent{
@@ -142,7 +145,7 @@ impl InputEvent{
         match self{
             Self::Key{code,action,mods}=>*code>0&&*action<3&&*mods<16,
             Self::Button{button,action,mods,spot:s}=>*button<3&&*action<2&&*mods<16&&spot(s),
-            Self::Move{spot:s}=>spot(s),
+            Self::Move{spot:s,delta}=>spot(s)&&delta.iter().all(|v|v.is_finite()&&v.abs()<=100000.0),
             Self::Wheel{x,y,mods,spot:s}=>[x,y].iter().all(|v|v.is_finite()&&v.abs()<=10000.0)&&*mods<16&&spot(s),
         }
     }

@@ -110,6 +110,8 @@ impl Game{
                 // (`mod_spawn`'s caps.)
                 self.mod_runtime.spawn_live.len().feed(h);for &u in &self.mod_runtime.spawn_live{u.feed(h);}
                 feed!(h,self.mod_runtime.spawn_step.0,self.mod_runtime.spawn_step.1);
+                // (The players' mod-camera looks: input, once one has come.)
+                if let Some(looks)=&self.mod_runtime.looks{"looks".feed(h);for l in looks{feed!(h,l[0].to_bits(),l[1].to_bits());}}
                 for p in &self.projectiles{p.mod_src.feed(h);}
                 for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
             }

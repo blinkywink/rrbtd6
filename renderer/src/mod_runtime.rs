@@ -206,8 +206,8 @@ impl crate::mod_wasm::View for GameView<'_>{
                 (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
                 (171,&Payload::Leak{lives,..})=>return d.lives.unwrap_or(lives),
                 (172,Payload::Json(v))=>return e::reason_code(v),
-                (173..=183,Payload::Json(v))=>return crate::mod_input::field(v,field),
-                (160..=183,_)=>return 0.0,
+                (173..=187,Payload::Json(v))=>return crate::mod_input::field(v,field),
+                (160..=187,_)=>return 0.0,
                 _=>{},
             }
             return match (self.event.bloon(),&self.event){
@@ -582,6 +582,15 @@ enum Command {
     ClearBloons, ResetCooldowns,
     Ui {widget:Widget}, RemoveUi {id:String},
     Popup {title:String,body:String},
+    /// api 2: the world camera (`mod_camera`), back to the stock one, the pointer lock.
+    Camera(crate::mod_camera::Request),
+    CameraReset {#[serde(default)]player:Option<u8>},
+    PointerLock {on:bool,#[serde(default)]player:Option<u8>},
+}
+/// Tests: a command's text as the runtime parses it, if it is a `camera`.
+#[cfg(test)]
+pub(crate) fn parse_camera(json:&str)->Option<crate::mod_camera::Request>{
+    match serde_json::from_str::<Command>(json).ok()?{Command::Camera(r)=>Some(r),_=>None}
 }
 impl Command {
     fn validate(&self,g:&Game)->Result<(),String>{
@@ -605,6 +614,8 @@ impl Command {
             Self::Ui{widget}=>return widget.validate(),
             Self::RemoveUi{id}=>id.len()<=64,
             Self::Popup{title,body}=>title.len()<=160&&body.len()<=4096,
+            Self::Camera(r)=>r.valid(),
+            Self::CameraReset{player}|Self::PointerLock{player,..}=>player.is_none_or(|p|(p as usize)<crate::mod_camera::SLOTS),
             _=>true,
         };
         if valid {Ok(())}else{Err("Invalid script command".into())}
@@ -623,6 +634,11 @@ pub struct Runtime {
     pub popup:Option<(String,String)>,
     pub props:BTreeMap<(String,String),ModProp>,
     pub pick_request:Option<PickRequest>,
+    /// The mod cameras and pointer locks (`mod_camera`): presentation only, never hashed.
+    pub camera:crate::mod_camera::Store,
+    /// Each co-op slot's mod-camera look (yaw, pitch) from its input batches, once one has come:
+    /// deterministic input, hashed.
+    pub looks:Option<[[f32;2];crate::mod_camera::SLOTS]>,
     pub last_towers:usize,
     queries:Vec<(String,crate::mod_entities::Query)>,
     damage:Vec<(u64,Option<u64>,i32,Option<u64>)>,
@@ -656,7 +672,7 @@ pub struct Runtime {
 }
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
 impl Clone for Runtime {
-    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),props:self.props.clone(),pick_request:self.pick_request.clone(),last_towers:self.last_towers,..Self::default()}}
+    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),props:self.props.clone(),pick_request:self.pick_request.clone(),camera:self.camera.clone(),last_towers:self.last_towers,..Self::default()}}
 }
 impl Runtime {
     /// Tests: a Rhai script's `this`, as text.
@@ -789,6 +805,7 @@ impl Runtime {
         self.props.retain(|(owner,_),_|active.contains(owner.as_str()));
         if self.pick_request.as_ref().is_some_and(|p|!active.contains(p.owner.as_str())){self.pick_request=None;self.revision+=1;}
         self.queries.retain(|(owner,_)|active.contains(owner.as_str()));
+        self.camera.retain(|owner|active.contains(owner));
         if old!=self.widgets.len(){self.revision+=1;}
         self.intercepts=0;
         for (name,mask) in [("before_damage",DAMAGE),("before_fire",FIRE),("before_place",PLACE),("before_sell",SELL),("before_upgrade",UPGRADE)]{
@@ -842,6 +859,7 @@ impl Runtime {
                 if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{
                     command.validate(g)?;
+                    if script.api<2&&matches!(command,Command::Camera(_)|Command::CameraReset{..}|Command::PointerLock{..}){return Err("camera and pointer_lock need api_version 2".into());}
                     if let Command::Listen{event,..}=command {
                         if !script.events.contains(event){return Err(format!("No one-argument callback named {event}"));}
                     }
@@ -895,6 +913,9 @@ impl Runtime {
                 Command::Ui{widget}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=widget.id);self.widgets.push(OwnedWidget{owner:script.id.clone(),widget});self.revision+=1;},
                 Command::RemoveUi{id}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=id);self.revision+=1;},
                 Command::Popup{title,body}=>{self.popup=Some((title,body));self.revision+=1;},
+                Command::Camera(r)=>self.camera.camera(&script.id,&r),
+                Command::CameraReset{player}=>self.camera.reset(player),
+                Command::PointerLock{on,player}=>self.camera.lock(&script.id,on,player),
             }}
         }
         if reindex{self.reindex();}
@@ -962,6 +983,15 @@ impl Game {
     pub fn mod_event(&mut self,event:&str,owner:Option<&str>){
         self.mod_event_payload(event,owner,Value::Null);
     }
+    /// `on_tick`, its event the players' looks once one has come (`mod_camera`), else empty.
+    pub fn mod_tick(&mut self){
+        if !self.mod_runtime.listens("on_tick"){return;}
+        let payload=match self.mod_runtime.looks{
+            Some(l)=>json!({"looks":l,"look_yaw":l[0][0],"look_pitch":l[0][1]}),
+            None=>Value::Null,
+        };
+        self.mod_event_payload("on_tick",None,payload);
+    }
     pub fn mod_event_payload(&mut self,event:&str,owner:Option<&str>,payload:Value){
         if !self.mod_runtime.listens(event){return;}
         let mut runtime=std::mem::take(&mut self.mod_runtime);
@@ -993,13 +1023,17 @@ impl Game {
         }
         self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1]}));
     }
-    /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: each event to its
-    /// hook in order, a claimed one to its mod's scripts only, moves only to mods that asked.
-    pub fn mod_input(&mut self,player:u8,events:&[rrbtd6_coop::InputEvent],dropped:u16){
+    /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: the look first
+    /// (`mod_camera`), then each event to its hook in order, a claimed one to its mod's scripts
+    /// only, moves only to mods that asked.
+    pub fn mod_input(&mut self,player:u8,events:&[rrbtd6_coop::InputEvent],dropped:u16,look:Option<[f32;2]>){
+        let slot=(player as usize).min(crate::mod_camera::SLOTS-1);
+        if let Some(l)=look{self.mod_runtime.looks.get_or_insert_default()[slot]=l;}
         let (keys,mouse)=(self.mod_runtime.listens("on_key"),self.mod_runtime.listens("on_mouse"));
         if !keys&&!mouse{return;}
+        let look=self.mod_runtime.looks.map_or([0.0;2],|l|l[slot]);
         for e in events{
-            let (hook,payload)=crate::mod_input::payload(player,e,dropped);
+            let (hook,payload)=crate::mod_input::payload(player,e,dropped,look);
             if !self.mod_runtime.listens(hook){continue;}
             if matches!(e,rrbtd6_coop::InputEvent::Move{..}){
                 for owner in self.mod_input_claims.moves.clone(){self.mod_event_payload(hook,Some(&owner),payload.clone());}

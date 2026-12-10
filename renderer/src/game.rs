@@ -37628,7 +37628,7 @@ impl Game {
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
         self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers(); self.mod_status_step();
-        self.mod_event("on_tick",None); self.mod_flush_damage();
+        self.mod_tick(); self.mod_flush_damage();
         self.step_native();
         if self.mod_runtime.v2 {self.mod_drain_events();}
         if self.towers.len()!=towers {self.mod_runtime.last_towers=self.towers.len();self.mod_event("on_towers_changed",None);}

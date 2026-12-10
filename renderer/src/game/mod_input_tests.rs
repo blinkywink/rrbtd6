@@ -70,13 +70,13 @@ fn reaches_hooks(script: Definition) {
     let mut g = game_with(&[("m", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![script]);
     let at = [10.0, -20.0];
     let cash = g.cash;
-    let events = vec![InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: B, action: 1, mods: 0 }, InputEvent::Move { spot: spot(at[0], at[1]) }];
+    let events = vec![InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: B, action: 1, mods: 0 }, InputEvent::Move { spot: spot(at[0], at[1]), delta: [0.0; 2] }];
     // (Applied at a step boundary: the hooks run now; the move comes last in a batch, so the key
     // presses before it find no position yet.)
-    g.mod_input(0, &events, 0);
+    g.mod_input(0, &events, 0, None);
     assert_eq!(spikes_at(&g, at), 0);
     assert_eq!(g.cash, cash + 2.0, "one call per key event");
-    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0);
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None);
     assert_eq!(spikes_at(&g, at), 1, "B drops spikes at the mouse");
     g.step();
     assert_eq!(spikes_at(&g, at), 1);
@@ -97,7 +97,7 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
     let off = Spot { over_map: false, at: [0.0, 0.0], screen: [5.0, 5.0] };
     g.mod_input(1, &[InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: Q, action: 0, mods: 1 },
         InputEvent::Button { button: 1, action: 0, mods: 0, spot: spot(0.0, 0.0) }, InputEvent::Button { button: 1, action: 0, mods: 0, spot: off },
-        InputEvent::Move { spot: spot(1.0, 2.0) }, InputEvent::Wheel { x: 0.0, y: 2.0, mods: 0, spot: spot(1.0, 2.0) }], 0);
+        InputEvent::Move { spot: spot(1.0, 2.0), delta: [0.0; 2] }, InputEvent::Wheel { x: 0.0, y: 2.0, mods: 0, spot: spot(1.0, 2.0) }], 0, None);
     let calls: Vec<(String, String)> = g.mod_runtime.seen.iter().map(|(e, v)| (e.clone(), v["action"].as_str().unwrap_or("").to_owned() + v["key"].as_str().unwrap_or(""))).collect();
     // (`seen` lists each dispatch once; who got it shows in the per-script counts below.)
     assert_eq!(calls.len(), 6);
@@ -112,13 +112,13 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
 fn mod_input_every_field_on_every_event_rhai() {
     let mut g = game_with(&[("m", json!({"mouse_move": true}))], vec![rhai("m:s", "fn on_mouse(ctx) { if ctx.event.shift || ctx.event.key == \"B\" || ctx.event.wheel_y != 0.0 { return []; } [#{op: \"cash\", amount: 1}] }")]);
     let cash = g.cash;
-    for _ in 0..2 { g.mod_input(0, &[InputEvent::Move { spot: spot(1.0, 1.0) }], 0); }
+    for _ in 0..2 { g.mod_input(0, &[InputEvent::Move { spot: spot(1.0, 1.0), delta: [0.0; 2] }], 0, None); }
     assert_eq!(g.cash, cash + 2.0);
 }
 #[test]
 fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
     let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", "fn on_tick(ctx) { [] }")]);
-    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0);
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None);
     assert!(g.mod_runtime.seen.is_empty());
 }
 
@@ -136,8 +136,8 @@ fn mod_input_coop_peers_agree() {
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
     let at = [-30.0, 15.0];
     let frames = [
-        Frame { number: 1, actions: vec![Input { slot: 1, sequence: 1, action: Action::ModInput { events: vec![InputEvent::Move { spot: spot(at[0], at[1]) }], dropped: 0 } }] },
-        Frame { number: 2, actions: vec![Input { slot: 1, sequence: 2, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 0, mods: 0 }], dropped: 2 } }] },
+        Frame { number: 1, actions: vec![Input { slot: 1, sequence: 1, action: Action::ModInput { events: vec![InputEvent::Move { spot: spot(at[0], at[1]), delta: [0.0; 2] }], dropped: 0, look: None } }] },
+        Frame { number: 2, actions: vec![Input { slot: 1, sequence: 2, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 0, mods: 0 }], dropped: 2, look: None } }] },
         Frame { number: 3, actions: vec![Input { slot: 0, sequence: 1, action: Action::StartRound }] },
     ];
     for f in &frames {
@@ -148,7 +148,7 @@ fn mod_input_coop_peers_agree() {
     assert_eq!(seen(&ga, "on_key")[0]["player"].as_u64(), Some(1));
     assert_eq!(seen(&ga, "on_key")[0]["dropped"].as_u64(), Some(2));
     // A bad batch is refused before anything applies.
-    let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0 } }] };
+    let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0, look: None } }] };
     assert!(ra.apply(&mut ga, &bad).is_err());
 }
 
@@ -179,20 +179,20 @@ fn spike_drop(script: Option<Definition>) {
     assert_eq!(g.mod_input_claims.key(B), Some("spike-drop"));
     let (a, b) = ([12.0, 8.0], [-40.0, 20.0]);
     let key = |action| InputEvent::Key { code: B, action, mods: 0 };
-    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]) }], 0);
-    g.mod_input(1, &[InputEvent::Move { spot: spot(b[0], b[1]) }], 0);
-    g.mod_input(0, &[key(0), key(2), InputEvent::Key { code: Q, action: 0, mods: 0 }], 0);
-    g.mod_input(1, &[key(0)], 0);
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None);
+    g.mod_input(1, &[InputEvent::Move { spot: spot(b[0], b[1]), delta: [0.0; 2] }], 0, None);
+    g.mod_input(0, &[key(0), key(2), InputEvent::Key { code: Q, action: 0, mods: 0 }], 0, None);
+    g.mod_input(1, &[key(0)], 0, None);
     assert_eq!((spikes_at(&g, a), spikes_at(&g, b)), (1, 1), "one pile each, for each player's own mouse");
     g.step();
-    g.mod_input(0, &[key(0)], 0);
+    g.mod_input(0, &[key(0)], 0, None);
     assert_eq!(spikes_at(&g, a), 1, "once a second");
     for _ in 0..60 { g.step(); }
-    g.mod_input(0, &[InputEvent::Move { spot: Spot { at: [0.0, 0.0], screen: [1.0, 1.0], over_map: false } }], 0);
-    g.mod_input(0, &[key(0)], 0);
+    g.mod_input(0, &[InputEvent::Move { spot: Spot { at: [0.0, 0.0], screen: [1.0, 1.0], over_map: false }, delta: [0.0; 2] }], 0, None);
+    g.mod_input(0, &[key(0)], 0, None);
     assert_eq!(spikes_at(&g, [0.0, 0.0]), 0, "not over the map");
-    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]) }], 0);
-    g.mod_input(0, &[key(0)], 0);
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None);
+    g.mod_input(0, &[key(0)], 0, None);
     assert_eq!(spikes_at(&g, a), 2);
 }
 #[test]
@@ -202,3 +202,73 @@ fn mod_input_spike_drop_example_rhai() {
 }
 #[test]
 fn mod_input_spike_drop_example_wasm() { spike_drop(None); }
+
+/// The mod-camera look (`mod_camera`): a batch's look reaches `on_key` (the event's player's,
+/// applied before the batch's events) and `on_tick` (`looks` by slot; `look_yaw` slot 0's); two
+/// co-op peers given the same frames agree, and the look is in the digest; a `camera` command
+/// lands in the (unhashed) store; without a look `on_tick`'s event stays empty.
+#[test]
+fn mod_camera_look_reaches_hooks_and_peers_agree() {
+    const LOOK: &str = r#"
+fn on_tick(ctx) { if type_of(ctx.event) == "map" { this.yaw = ctx.event.look_yaw; this.p1 = ctx.event.looks[1][1]; } else { this.empty = true; } [] }
+fn on_key(ctx) { this.key_yaw = ctx.event.look_yaw; this.who = ctx.event.player;
+    [#{op: "camera", eye: [0, 20, -50], mode: "look", player: ctx.event.player, sensitivity: 0.2}, #{op: "pointer_lock", on: true}] }"#;
+    let make = || {
+        let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", LOOK)]);
+        g.freeplay_seed = 1234567;
+        let mut r = Replica::new(vec![0, 1]).unwrap();
+        r.prepare(&mut g).unwrap();
+        (g, r)
+    };
+    let ((mut ga, mut ra), (mut gb, mut rb), (mut gc, mut rc)) = (make(), make(), make());
+    let input = |slot, sequence, events, look| Input { slot, sequence, action: Action::ModInput { events, dropped: 0, look } };
+    let frames = [
+        Frame { number: 1, actions: vec![] },
+        Frame { number: 2, actions: vec![input(1, 1, vec![], Some([30.0, -10.0]))] },
+        Frame { number: 3, actions: vec![input(0, 1, vec![InputEvent::Key { code: B, action: 0, mods: 0 }], Some([5.0, 2.0]))] },
+    ];
+    for f in &frames {
+        ra.apply(&mut ga, f).unwrap();
+        rb.apply(&mut gb, f).unwrap();
+        assert_eq!(ra.digest(&ga), rb.digest(&gb), "peers disagree at frame {}", f.number);
+        if f.number == 1 { assert!(ga.mod_runtime.debug_state("m:s").contains("empty"), "no look yet: on_tick's event is empty"); }
+    }
+    let state = ga.mod_runtime.debug_state("m:s");
+    assert!(state.contains(r#""yaw": 5.0"#) && state.contains(r#""p1": -10.0"#) && state.contains(r#""key_yaw": 5.0"#) && state.contains(r#""who": 0"#), "{state}");
+    assert_eq!(ga.mod_runtime.looks.unwrap()[..2], [[5.0, 2.0], [30.0, -10.0]]);
+    // The camera command, for the key's player only (slot 0), clamped and stored; the lock for all.
+    let cams = &ga.mod_runtime.camera;
+    let c = cams.cameras[0].as_ref().expect("player 0's camera");
+    assert_eq!((c.request.eye, c.request.mode, c.request.sensitivity), ([0.0, 20.0, -50.0], crate::mod_camera::Mode::Look, 0.2));
+    assert!(cams.cameras[1].is_none() && cams.locks.iter().all(Option::is_some));
+    // Another look for slot 1: a different digest (the looks are hashed).
+    let other = [frames[0].clone(), frames[1].clone(), Frame { number: 3, actions: vec![input(0, 1, vec![InputEvent::Key { code: B, action: 0, mods: 0 }], Some([6.0, 2.0]))] }];
+    for f in &other { rc.apply(&mut gc, f).unwrap(); }
+    assert_ne!(ra.digest(&ga), rc.digest(&gc));
+    // The camera itself isn't: a game whose store differs hashes the same.
+    gb.mod_runtime.camera = Default::default();
+    assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    // A Wasm `on_tick` reads slot 0's look with `num` 184 / 185.
+    let mut g = game_with(&[], vec![wasm("w:s", r#"(module
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "{\"op\":\"cash\",\"amount\":1}")
+        (func (export "on_tick")
+            (if (f64.eq (f64.add (call $num (i32.const 184)) (call $num (i32.const 185))) (f64.const 7))
+                (then (drop (call $command (i32.const 0) (i32.const 24)))))))"#)]);
+    let cash = g.cash;
+    g.mod_input(0, &[], 0, Some([5.0, 2.0]));
+    g.step();
+    assert_eq!(g.cash, cash + 1.0, "on_tick read look_yaw + look_pitch = 7");
+}
+
+/// Old frames without `look` / `delta` (co-op VERSION 26's shape) still decode, as no look.
+#[test]
+fn mod_camera_input_wire_defaults() {
+    let a: Action = serde_json::from_str(r#"{"ModInput":{"events":[{"Move":{"spot":{"at":[1.0,2.0],"screen":[3.0,4.0],"over_map":true}}}],"dropped":0}}"#).unwrap();
+    assert_eq!(a, Action::ModInput { events: vec![InputEvent::Move { spot: Spot { at: [1.0, 2.0], screen: [3.0, 4.0], over_map: true }, delta: [0.0; 2] }], dropped: 0, look: None });
+    assert!(a.valid());
+    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([f32::NAN, 0.0]) }.valid());
+    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([0.0, 95.0]) }.valid());
+}

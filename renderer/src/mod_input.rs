@@ -149,8 +149,12 @@ pub struct Batch {
     keys: usize,
     buttons: usize,
     last: Option<Spot>,
+    /// The moves' summed deltas (`InputEvent::Move::delta`).
+    delta: [f32; 2],
     wheel: Option<(f32, f32, u8, Spot)>,
     pub dropped: u16,
+    /// The player's mod-camera look (yaw, pitch) to send, if it changed (`mod_camera`).
+    pub look: Option<[f32; 2]>,
 }
 impl Batch {
     pub fn key(&mut self, code: u8, action: u8, mods: u8) {
@@ -163,7 +167,10 @@ impl Batch {
         self.buttons += 1;
         self.events.push(InputEvent::Button { button, action, mods, spot });
     }
-    pub fn moved(&mut self, spot: Spot) { self.last = Some(spot); }
+    pub fn moved(&mut self, spot: Spot, delta: [f32; 2]) {
+        self.last = Some(spot);
+        for k in 0..2 { self.delta[k] = (self.delta[k] + delta[k]).clamp(-100000.0, 100000.0); }
+    }
     pub fn wheel(&mut self, x: f32, y: f32, mods: u8, spot: Spot) {
         let w = self.wheel.get_or_insert((0.0, 0.0, mods, spot));
         w.0 = (w.0 + x).clamp(-10000.0, 10000.0);
@@ -171,27 +178,29 @@ impl Batch {
         w.2 = mods;
         w.3 = spot;
     }
-    pub fn is_empty(&self) -> bool { self.events.is_empty() && self.last.is_none() && self.wheel.is_none() && self.dropped == 0 }
-    /// The batch to send (keys and buttons in order, then the move, then the wheel), if any.
-    pub fn take(&mut self) -> Option<(Vec<InputEvent>, u16)> {
+    pub fn is_empty(&self) -> bool { self.events.is_empty() && self.last.is_none() && self.wheel.is_none() && self.dropped == 0 && self.look.is_none() }
+    /// The batch to send (keys and buttons in order, then the move, then the wheel; the look), if
+    /// any.
+    pub fn take(&mut self) -> Option<(Vec<InputEvent>, u16, Option<[f32; 2]>)> {
         if self.is_empty() { return None; }
         let mut b = std::mem::take(self);
-        if let Some(spot) = b.last { b.events.push(InputEvent::Move { spot }); }
+        if let Some(spot) = b.last { b.events.push(InputEvent::Move { spot, delta: b.delta }); }
         if let Some((x, y, mods, spot)) = b.wheel { b.events.push(InputEvent::Wheel { x, y, mods, spot }); }
-        Some((b.events, b.dropped))
+        Some((b.events, b.dropped, b.look))
     }
 }
 
-/// The hook and its `ctx.event` for one event of player `player`'s batch.
-pub fn payload(player: u8, e: &InputEvent, dropped: u16) -> (&'static str, Value) {
+/// The hook and its `ctx.event` for one event of player `player`'s batch; `look`: that player's
+/// mod-camera look (yaw, pitch), [0, 0] without one.
+pub fn payload(player: u8, e: &InputEvent, dropped: u16, look: [f32; 2]) -> (&'static str, Value) {
     // (Every field on every event, false / 0 / "" when it doesn't apply: a Rhai `if ctx.event.shift`
     // never meets a missing field.)
     let none = Spot::default();
-    let (hook, key, button, action, m, s, wheel) = match e {
-        InputEvent::Key { code, action, mods } => ("on_key", Some(*code), None, *action, *mods, &none, [0.0, 0.0]),
-        InputEvent::Button { button, action, mods, spot } => ("on_mouse", None, Some(*button), *action, *mods, spot, [0.0, 0.0]),
-        InputEvent::Move { spot } => ("on_mouse", None, None, MOVE, 0, spot, [0.0, 0.0]),
-        InputEvent::Wheel { x, y, mods, spot } => ("on_mouse", None, None, WHEEL, *mods, spot, [*x, *y]),
+    let (hook, key, button, action, m, s, wheel, delta) = match e {
+        InputEvent::Key { code, action, mods } => ("on_key", Some(*code), None, *action, *mods, &none, [0.0, 0.0], [0.0, 0.0]),
+        InputEvent::Button { button, action, mods, spot } => ("on_mouse", None, Some(*button), *action, *mods, spot, [0.0, 0.0], [0.0, 0.0]),
+        InputEvent::Move { spot, delta } => ("on_mouse", None, None, MOVE, 0, spot, [0.0, 0.0], *delta),
+        InputEvent::Wheel { x, y, mods, spot } => ("on_mouse", None, None, WHEEL, *mods, spot, [*x, *y], [0.0, 0.0]),
     };
     let v = json!({
         "player": player, "dropped": dropped, "action": ACTIONS[action as usize], "action_code": action,
@@ -199,15 +208,17 @@ pub fn payload(player: u8, e: &InputEvent, dropped: u16) -> (&'static str, Value
         "button": button.map_or("", |b| BUTTONS[b as usize]), "button_code": button.map_or(-1, i32::from),
         "mods": m, "shift": m & SHIFT != 0, "ctrl": m & CTRL != 0, "alt": m & ALT != 0, "meta": m & META != 0,
         "x": s.at[0], "y": s.at[1], "position": s.at, "screen_x": s.screen[0], "screen_y": s.screen[1], "over_map": s.over_map,
-        "wheel_x": wheel[0], "wheel_y": wheel[1],
+        "wheel_x": wheel[0], "wheel_y": wheel[1], "dx": delta[0], "dy": delta[1],
+        "look_yaw": look[0], "look_pitch": look[1],
     });
     (hook, v)
 }
-/// `num` ids 173-183 (`mod_refs::FIELDS`) from an input payload.
+/// `num` ids 173-187 (`mod_refs::FIELDS`) from an input payload (184 / 185 also `on_tick`'s).
 pub fn field(v: &Value, field: u32) -> f64 {
     let key = match field {
         173 => "player", 174 => "action_code", 175 => "code", 176 => "mods", 177 => "button_code", 178 => "screen_x",
-        179 => "screen_y", 180 => "over_map", 181 => "wheel_x", 182 => "wheel_y", 183 => "dropped", _ => return 0.0,
+        179 => "screen_y", 180 => "over_map", 181 => "wheel_x", 182 => "wheel_y", 183 => "dropped",
+        184 => "look_yaw", 185 => "look_pitch", 186 => "dx", 187 => "dy", _ => return 0.0,
     };
     match &v[key] { Value::Bool(b) => *b as u8 as f64, x => x.as_f64().unwrap_or(0.0) }
 }
@@ -267,8 +278,11 @@ pub struct Capture {
     /// Keys (true) and buttons down in the events delivered, so capture stopping (focus lost, a
     /// menu or text field opened) still sends their `up`.
     held: Vec<(bool, u8)>,
+    /// The last pointer position seen (physical pixels; macroquad's, which adds the raw movement
+    /// while the cursor is grabbed), for moves' deltas.
+    last_xy: Option<(f32, f32)>,
 }
-struct Sink<'a, F: FnMut(f32, f32) -> Spot> { batch: &'a mut Batch, mods: &'a mut u8, held: Option<&'a mut Vec<(bool, u8)>>, keys: bool, mouse: bool, moves: bool, locate: F }
+struct Sink<'a, F: FnMut(f32, f32) -> Spot> { batch: &'a mut Batch, mods: &'a mut u8, held: Option<&'a mut Vec<(bool, u8)>>, last_xy: &'a mut Option<(f32, f32)>, keys: bool, mouse: bool, moves: bool, locate: F }
 impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
     fn update(&mut self) {}
     fn draw(&mut self) {}
@@ -283,7 +297,11 @@ impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
     fn mouse_button_down_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) { self.button(b, DOWN, x, y); }
     fn mouse_button_up_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) { self.button(b, UP, x, y); }
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
-        if self.moves { let s = (self.locate)(x, y); self.batch.moved(s); }
+        // (Event positions are physical pixels; spots and deltas logical.)
+        let k = miniquad::window::dpi_scale().max(0.01);
+        let delta = self.last_xy.map_or([0.0, 0.0], |(lx, ly)| [(x - lx) / k, (y - ly) / k]);
+        *self.last_xy = Some((x, y));
+        if self.moves { let s = (self.locate)(x / k, y / k); self.batch.moved(s, delta); }
     }
     fn mouse_wheel_event(&mut self, x: f32, y: f32) {
         if self.mouse { let (s, m) = ((self.locate)(macroquad::prelude::mouse_position().0, macroquad::prelude::mouse_position().1), *self.mods); self.batch.wheel(x, y, m, s); }
@@ -292,7 +310,8 @@ impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
 impl<F: FnMut(f32, f32) -> Spot> Sink<'_, F> {
     fn button(&mut self, b: miniquad::MouseButton, action: u8, x: f32, y: f32) {
         let code = match b { miniquad::MouseButton::Left => 0, miniquad::MouseButton::Right => 1, miniquad::MouseButton::Middle => 2, _ => return };
-        if self.mouse { let s = (self.locate)(x, y); self.batch.button(code, action, *self.mods, s); self.hold(false, code, action == DOWN); }
+        let k = miniquad::window::dpi_scale().max(0.01);
+        if self.mouse { let s = (self.locate)(x / k, y / k); self.batch.button(code, action, *self.mods, s); self.hold(false, code, action == DOWN); }
     }
     fn hold(&mut self, key: bool, code: u8, down: bool) {
         let Some(held) = self.held.as_deref_mut() else { return };
@@ -315,7 +334,7 @@ impl Capture {
         let mut throwaway = Batch::default();
         if !fresh { self.release(); }
         let (batch, held) = if fresh { (&mut self.batch, Some(&mut self.held)) } else { (&mut throwaway, None) };
-        let mut sink = Sink { batch, mods: &mut self.mods, held, keys, mouse, moves, locate };
+        let mut sink = Sink { batch, mods: &mut self.mods, held, last_xy: &mut self.last_xy, keys, mouse, moves, locate };
         macroquad::input::utils::repeat_all_miniquad_input(&mut sink, id);
     }
     /// An `up` for everything still held (capture stopped or had a gap).
@@ -334,36 +353,42 @@ mod tests {
     fn mod_input_batches_coalesce_moves_sum_wheels_and_cap_keys() {
         let mut b = Batch::default();
         assert!(b.take().is_none());
-        b.moved(spot(1.0));
+        b.moved(spot(1.0), [1.0, -2.0]);
         for k in 0..20 { b.key(2, if k % 2 == 0 { DOWN } else { UP }, 0); }
         b.wheel(0.0, 1.5, 0, spot(2.0));
         b.button(1, DOWN, SHIFT, spot(3.0));
-        b.moved(spot(4.0));
+        b.moved(spot(4.0), [0.5, 0.5]);
         b.wheel(0.0, -0.5, CTRL, spot(5.0));
-        let (events, dropped) = b.take().unwrap();
+        let (events, dropped, look) = b.take().unwrap();
+        assert_eq!(look, None);
         assert_eq!(dropped, 4);
         assert_eq!(events.len(), 16 + 1 + 2);
         assert!(matches!(events[16], InputEvent::Button { button: 1, action: DOWN, mods: SHIFT, .. }));
-        assert_eq!(events[17], InputEvent::Move { spot: spot(4.0) });
+        assert_eq!(events[17], InputEvent::Move { spot: spot(4.0), delta: [1.5, -1.5] });
         assert_eq!(events[18], InputEvent::Wheel { x: 0.0, y: 1.0, mods: CTRL, spot: spot(5.0) });
         assert!(InputEvent::batch_valid(&events));
         assert!(b.take().is_none(), "taken");
         for _ in 0..20 { b.button(2, UP, 0, spot(0.0)); }
-        let (events, dropped) = b.take().unwrap();
+        let (events, dropped, _) = b.take().unwrap();
         assert_eq!((events.len(), dropped), (InputEvent::MAX_BUTTONS, 4));
+        // A look alone is a batch (no events).
+        b.look = Some([10.0, -5.0]);
+        assert_eq!(b.take(), Some((Vec::new(), 0, Some([10.0, -5.0]))));
+        assert!(b.take().is_none());
         // Invalid ones are refused on the wire.
         assert!(!InputEvent::batch_valid(&[InputEvent::Key { code: 1, action: 3, mods: 0 }]));
-        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5000.0, 0.0], screen: [0.0, 0.0], over_map: true } }]));
-        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5.0, 0.0], screen: [0.0, 0.0], over_map: false } }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5000.0, 0.0], screen: [0.0, 0.0], over_map: true }, delta: [0.0; 2] }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5.0, 0.0], screen: [0.0, 0.0], over_map: false }, delta: [0.0; 2] }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: spot(0.0), delta: [f32::NAN, 0.0] }]));
         assert!(!InputEvent::batch_valid(&[InputEvent::Wheel { x: f32::NAN, y: 0.0, mods: 0, spot: spot(0.0) }]));
-        assert!(!InputEvent::batch_valid(&vec![InputEvent::Move { spot: spot(0.0) }; 2]));
+        assert!(!InputEvent::batch_valid(&vec![InputEvent::Move { spot: spot(0.0), delta: [0.0; 2] }; 2]));
     }
     #[test]
     fn mod_input_capture_releases_what_is_held_when_it_stops() {
         let mut c = Capture::default();
         c.held = vec![(true, 2), (false, 1)];
         c.release();
-        let (events, _) = c.batch.take().unwrap();
+        let (events, _, _) = c.batch.take().unwrap();
         assert_eq!(events, vec![InputEvent::Key { code: 2, action: UP, mods: 0 }, InputEvent::Button { button: 1, action: UP, mods: 0, spot: Spot::default() }]);
         assert!(InputEvent::batch_valid(&events) && c.held.is_empty());
     }
@@ -410,24 +435,28 @@ mod tests {
         assert_eq!([get("MOD_SHIFT"), get("MOD_CTRL"), get("MOD_ALT"), get("MOD_META")], [SHIFT, CTRL, ALT, META].map(|v| Some(v as u32)));
         for (c, name) in [("EVENT_PLAYER", "event.player"), ("EVENT_ACTION", "event.action"), ("EVENT_CODE", "event.code"), ("EVENT_MODS", "event.mods"),
             ("EVENT_BUTTON", "event.button"), ("EVENT_SCREEN_X", "event.screen_x"), ("EVENT_SCREEN_Y", "event.screen_y"), ("EVENT_OVER_MAP", "event.over_map"),
-            ("EVENT_WHEEL_X", "event.wheel_x"), ("EVENT_WHEEL_Y", "event.wheel_y"), ("EVENT_DROPPED", "event.dropped")] {
+            ("EVENT_WHEEL_X", "event.wheel_x"), ("EVENT_WHEEL_Y", "event.wheel_y"), ("EVENT_DROPPED", "event.dropped"),
+            ("EVENT_LOOK_YAW", "event.look_yaw"), ("EVENT_LOOK_PITCH", "event.look_pitch"), ("EVENT_DX", "event.dx"), ("EVENT_DY", "event.dy")] {
             assert_eq!(get(c), crate::mod_refs::field_id(name), "{c}");
         }
     }
     #[test]
     fn mod_input_payloads_have_the_documented_fields() {
-        let (hook, v) = payload(1, &InputEvent::Key { code: 2, action: REPEAT, mods: SHIFT | META }, 3);
+        let (hook, v) = payload(1, &InputEvent::Key { code: 2, action: REPEAT, mods: SHIFT | META }, 3, [30.0, -10.0]);
         assert_eq!(hook, "on_key");
         assert_eq!((v["key"].as_str(), v["action"].as_str(), v["player"].as_u64(), v["shift"].as_bool(), v["meta"].as_bool(), v["dropped"].as_u64()),
             (Some("B"), Some("repeat"), Some(1), Some(true), Some(true), Some(3)));
         assert_eq!((field(&v, 173), field(&v, 174), field(&v, 175), field(&v, 176)), (1.0, 2.0, 2.0, 9.0));
+        assert_eq!((field(&v, 184), field(&v, 185), field(&v, 186)), (30.0, -10.0, 0.0));
         let fields = |v: &Value| { let mut k: Vec<_> = v.as_object().unwrap().keys().cloned().collect(); k.sort(); k };
         let all = fields(&v);
-        for e in [InputEvent::Move { spot: spot(1.0) }, InputEvent::Button { button: 2, action: UP, mods: 0, spot: spot(1.0) }, InputEvent::Wheel { x: 1.0, y: 0.0, mods: 0, spot: spot(1.0) }] {
-            assert_eq!(fields(&payload(0, &e, 0).1), all, "every field on every event");
+        for e in [InputEvent::Move { spot: spot(1.0), delta: [0.0; 2] }, InputEvent::Button { button: 2, action: UP, mods: 0, spot: spot(1.0) }, InputEvent::Wheel { x: 1.0, y: 0.0, mods: 0, spot: spot(1.0) }] {
+            assert_eq!(fields(&payload(0, &e, 0, [0.0; 2]).1), all, "every field on every event");
         }
-        let (hook, v) = payload(0, &InputEvent::Wheel { x: 0.0, y: -2.0, mods: 0, spot: spot(7.0) }, 0);
+        let (hook, v) = payload(0, &InputEvent::Wheel { x: 0.0, y: -2.0, mods: 0, spot: spot(7.0) }, 0, [0.0; 2]);
         assert_eq!(hook, "on_mouse");
         assert_eq!((v["x"].as_f64(), v["screen_x"].as_f64(), v["wheel_y"].as_f64(), field(&v, 180), field(&v, 177)), (Some(7.0), Some(107.0), Some(-2.0), 1.0, -1.0));
+        let (_, v) = payload(0, &InputEvent::Move { spot: spot(1.0), delta: [3.0, -4.0] }, 0, [0.0; 2]);
+        assert_eq!((field(&v, 186), field(&v, 187)), (3.0, -4.0));
     }
 }

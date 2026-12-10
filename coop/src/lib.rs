@@ -16,7 +16,8 @@ use serde::{Deserialize,Serialize};
 /// 25: join requests carry the player's versions (Build) and the identity is hashed from the
 /// simulation data canonically (identity.rs), so a refusal can say what differs.
 /// 26: Action::ModInput (mods' key and mouse events).
-pub const VERSION:u32=26;
+/// 27: ModInput carries the mod-camera look, InputEvent::Move the pointer's delta.
+pub const VERSION:u32=27;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

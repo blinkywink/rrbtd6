@@ -93,6 +93,14 @@ pub(crate) const EVENT_WHEEL_X: u32 = 181;
 pub(crate) const EVENT_WHEEL_Y: u32 = 182;
 /// Events of this player's batch dropped past the caps.
 pub(crate) const EVENT_DROPPED: u32 = 183;
+/// The player's mod-camera look in degrees (`on_key` / `on_mouse`: the event's player's; `on_tick`:
+/// slot 0's, see `get("event.looks")` for each slot); 0 without one.
+pub(crate) const EVENT_LOOK_YAW: u32 = 184;
+pub(crate) const EVENT_LOOK_PITCH: u32 = 185;
+/// `on_mouse` move: the pointer's movement since the batch's last move, logical pixels (raw while
+/// the pointer is locked).
+pub(crate) const EVENT_DX: u32 = 186;
+pub(crate) const EVENT_DY: u32 = 187;
 /// Actions (`EVENT_ACTION`).
 pub(crate) const INPUT_DOWN: u32 = 0;
 pub(crate) const INPUT_UP: u32 = 1;
