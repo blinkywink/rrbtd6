@@ -58,6 +58,9 @@ pub struct Decision {
     pub speed:Option<f32>,pub pierce:Option<f32>,pub direction:Option<f32>,
     /// `before_leak` (api 2): the lives the leak costs.
     pub lives:Option<f64>,
+    /// `before_fire` (api 2, versus): pass over the aimed bloon (the tower takes its next
+    /// candidate, its cooldown given back), or aim at this bloon reference instead.
+    pub skip:bool,pub target:Option<i64>,
 }
 impl Decision {
     fn validate(&self,event:&str)->Result<(),String>{
@@ -69,6 +72,7 @@ impl Decision {
             ||event!="before_fire"&&(self.count.is_some()||self.speed.is_some()||self.pierce.is_some()||self.direction.is_some())
             ||!matches!(event,"before_fire"|"before_damage")&&self.damage.is_some()
             ||self.lives.is_some_and(|v|!v.is_finite()||!(0.0..=1e9).contains(&v))||event!="before_leak"&&self.lives.is_some()
+            ||event!="before_fire"&&(self.skip||self.target.is_some())
             ||event=="on_hit"&&self.cancel{return Err("Invalid interception decision fields".into());}
         Ok(())
     }
@@ -126,7 +130,8 @@ pub enum Payload<'a> {
     Hit {bloon:usize,damage:i32,status_only:bool},
     /// `before_leak` (api 2).
     Leak {bloon:usize,lives:f64},
-    Fire {owner:u64,position:[f32;2],direction:f32,count:u32,damage:f32,speed:f32,pierce:f32,tiers:[u8;3]},
+    /// (`target`: the bloon id it is aimed at, 0 for none.)
+    Fire {owner:u64,position:[f32;2],direction:f32,count:u32,damage:f32,speed:f32,pierce:f32,tiers:[u8;3],target:u64},
     Json(std::borrow::Cow<'a,Value>),
 }
 impl Payload<'_> {
@@ -136,7 +141,7 @@ impl Payload<'_> {
             Payload::Damage{bloon,damage}=>Payload::Damage{bloon,damage},
             Payload::Hit{bloon,damage,status_only}=>Payload::Hit{bloon,damage,status_only},
             Payload::Leak{bloon,lives}=>Payload::Leak{bloon,lives},
-            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers}=>Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers},
+            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers,target}=>Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers,target},
             Payload::Json(ref v)=>Payload::Json(std::borrow::Cow::Borrowed(v)),
         }
     }
@@ -162,8 +167,12 @@ impl Payload<'_> {
             },
             Payload::Leak{bloon,lives}=>json!({"ref":crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[*bloon].id),
                 "bloon":crate::mod_entities::bloon(g,*bloon),"lives":lives,"path":g.bloons[*bloon].path}),
-            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers}=>json!({"owner":owner,"position":position,
-                "direction":direction,"count":count,"damage":damage,"speed":speed,"pierce":pierce,"tiers":tiers,"player":g.mod_tower_player(*owner)}),
+            Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers,target}=>{
+                let aimed=(*target!=0).then(||g.mod_bloon_index(*target)).flatten();
+                json!({"owner":owner,"position":position,"direction":direction,"count":count,"damage":damage,"speed":speed,"pierce":pierce,"tiers":tiers,
+                    "player":g.mod_tower_player(*owner),"target":aimed.map(|_|crate::mod_refs::make(crate::mod_refs::BLOON,*target)),
+                    "path":aimed.map_or(-1,|i|g.bloons[i].path as i32)})
+            },
             Payload::Json(v)=>v.as_ref().clone(),
         }
     }
@@ -176,6 +185,7 @@ impl Payload<'_> {
         if let Some(x)=d.speed{v["speed"]=json!(x);}
         if let Some(x)=d.pierce{v["pierce"]=json!(x);}
         if let Some(x)=d.direction{v["direction"]=json!(x);}
+        if let Some(x)=d.target{v["target"]=json!(x);}
         v
     }
 }
@@ -209,6 +219,11 @@ impl crate::mod_wasm::View for GameView<'_>{
                 (171,&Payload::Leak{lives,..})=>return d.lives.unwrap_or(lives),
                 (172,Payload::Json(v))=>return e::reason_code(v),
                 (173,&Payload::Fire{owner,..})=>return g.mod_tower_player(owner) as f64,
+                (100|189,&Payload::Fire{target,..})=>{
+                    let r=d.target.and_then(crate::mod_refs::split).filter(|k|k.0==crate::mod_refs::BLOON).map_or(target,|k|k.1);
+                    let i=(r!=0).then(||g.mod_bloon_index(r)).flatten();
+                    return match (field,i){(100,Some(_))=>crate::mod_refs::make(crate::mod_refs::BLOON,r) as f64,(189,Some(i))=>g.bloons[i].path as f64,(100,None)=>0.0,_=>-1.0};
+                },
                 (189,&Payload::Leak{bloon,..}|&Payload::Damage{bloon,..}|&Payload::Hit{bloon,..})=>return g.bloons[bloon].path as f64,
                 (189,Payload::Json(v))=>return v["path"].as_f64().unwrap_or(-1.0),
                 (173..=187,Payload::Json(v))=>return crate::mod_input::field(v,field),
@@ -986,7 +1001,9 @@ impl Runtime {
             if d.pierce.is_some(){result.pierce=d.pierce;if let Some(c)=&mut copy{c.1["pierce"]=json!(d.pierce);}}
             if d.lives.is_some(){result.lives=d.lives;if let Some(c)=&mut copy{c.1["lives"]=json!(d.lives);}}
             if d.direction.is_some(){result.direction=d.direction;if let Some(c)=&mut copy{c.1["direction"]=json!(d.direction);}}
+            if d.target.is_some(){result.target=d.target;if let Some(c)=&mut copy{c.1["target"]=json!(d.target);}}
             if d.cancel{result.cancel=true;break;}
+            if d.skip{result.skip=true;break;}
         }
         if reindex{self.reindex();}result
     }

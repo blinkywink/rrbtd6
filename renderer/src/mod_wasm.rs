@@ -398,6 +398,9 @@ impl Script {
                 6 => d.direction = Some(value as f32),
                 // api 2: `before_leak`'s lives.
                 7 if api >= 2 => d.lives = Some(value),
+                // api 2 (versus): `before_fire`'s skip, and a bloon reference to aim at.
+                8 if api >= 2 => d.skip = value != 0.0,
+                9 if api >= 2 => d.target = Some(if value.fract() == 0.0 && value.abs() < 9e15 { value as i64 } else { 0 }),
                 _ => d.damage = Some(f64::NAN),
             }
         }).map_err(e)?;

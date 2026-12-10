@@ -176,6 +176,11 @@ pub mod decide {
     pub fn direction(v: f64) { set(DECIDE_DIRECTION, v) }
     /// `before_leak` (api_version 2): the lives this leak costs (0 or more).
     pub fn lives(v: f64) { set(DECIDE_LIVES, v) }
+    /// `before_fire` (api_version 2): pass over the aimed bloon (`entity::event_ref()`, its track
+    /// `events::path()`): the tower takes its next candidate, its cooldown given back.
+    pub fn skip() { set(DECIDE_SKIP, 1.0) }
+    /// `before_fire` (api_version 2): aim this emission at bloon `r` instead.
+    pub fn target(r: super::entity::Ref) { set(DECIDE_TARGET, r as f64) }
 }
 
 /// api_version 2's events (`mods/README.md`, "Mod API 2", "Events"). Export `on_hit`,

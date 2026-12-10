@@ -270,3 +270,98 @@ fn on_match_start(ctx) { this.paths = []; [] }
     g.start_round();
     assert!(!g.mod_runtime.active());
 }
+
+// ---- 5. before_fire: player, target, skip, target override ----
+
+/// A dart by the track's start and `n` Reds behind each other.
+fn dart_and_reds(scripts: Vec<Definition>, n: u32) -> Game {
+    let mut g = game_with(scripts);
+    let def = g.tower_defs.iter().position(|(k, _)| k == "DartMonkey").unwrap();
+    let at = near_track(&g, "DartMonkey", 60.0);
+    assert!(g.place(def, at));
+    g.step();
+    assert!(g.sandbox_spawn("Red", false, false, false, n, 0.25));
+    g
+}
+
+/// `skip` passes over the aimed bloon: the next emission (a step or two later, not a whole
+/// cooldown) goes at another one, and the skipped one is never aimed at again.
+#[test]
+fn mod_versus_before_fire_skip_takes_the_next_candidate() {
+    let script = r#"
+fn before_fire(ctx) {
+    if ctx.event.target == () { return #{}; }
+    if this.skipped == () { this.skipped = ctx.event.target; this.at = ctx.tick; this.player = ctx.event.player; this.path = ctx.event.path; return #{skip: true}; }
+    if ctx.event.target == this.skipped { this.again = true; }
+    if this.next == () { this.next = ctx.event.target; this.gap = ctx.tick - this.at; }
+    #{}
+}"#;
+    let mut g = dart_and_reds(vec![rhai(script)], 4);
+    for _ in 0..600 { g.step(); }
+    let s = state(&g, "m:s");
+    assert!(s.contains("\"next\": ") && !s.contains("again") && has(&g, "m:s", "player: 0") && has(&g, "m:s", "path: 0"), "{s}");
+    let gap: i64 = s.split("\"gap\": ").nth(1).unwrap().split([',', '}']).next().unwrap().trim().parse().unwrap();
+    assert!((1..30).contains(&gap), "the cooldown was given back: {gap} ticks ({s})");
+}
+
+/// `target: <ref>` aims the emission at that bloon: the dart leaves towards the last Red, not
+/// the first.
+#[test]
+fn mod_versus_before_fire_target_override() {
+    let script = r#"
+fn before_fire(ctx) {
+    if ctx.event.target == () || this.done != () { return #{}; }
+    let all = query_bloons(0, 64);
+    let last = all[all.len() - 1];
+    this.done = true;
+    this.want = bloon_ref(last.id);
+    #{target: bloon_ref(last.id)}
+}"#;
+    let mut g = dart_and_reds(vec![rhai(script)], 4);
+    let mut seen = None;
+    for _ in 0..600 {
+        g.step();
+        if seen.is_none() && state(&g, "m:s").contains("done") {
+            let want = state(&g, "m:s").split("\"want\": ").nth(1).unwrap().split([',', '}']).next().unwrap().trim().parse::<i64>().unwrap();
+            let id = crate::mod_refs::split(want).unwrap().1;
+            let b = g.bloons.iter().find(|b| b.id == id).map(|b| b.pos);
+            let p = g.projectiles.iter().last().map(|p| (p.pos, p.vel));
+            seen = Some((b, p));
+            break;
+        }
+    }
+    let (Some(b), Some((pos, vel))) = seen.unwrap() else { panic!("no dart / bloon") };
+    let (to, v) = ([b[0] - pos[0], b[1] - pos[1]], vel);
+    let cos = (to[0] * v[0] + to[1] * v[1]) / (to[0].hypot(to[1]) * v[0].hypot(v[1]));
+    assert!(cos > 0.9, "the dart heads for the chosen bloon (cos {cos})");
+}
+
+/// Wasm (`decide` 8): a tower whose every target is skipped passes over each bloon once (the
+/// list holds them while they live) and then has nothing to shoot; co-op peers agree.
+#[test]
+fn mod_versus_before_fire_skip_everything_wasm_coop() {
+    let text = r#"(module
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "decide" (func $decide (param i32 f64)))
+        (memory (export "memory") 1)
+        (func (export "before_fire")
+            (if (f64.ne (call $num (i32.const 100)) (f64.const 0)) (then (call $decide (i32.const 8) (f64.const 1))))))"#;
+    let make = || {
+        let (mut g, mut r) = coop(vec![wasm(text)]);
+        let at = near_track(&g, "DartMonkey", 60.0);
+        let mut f = Frames::new();
+        r.apply(&mut g, &f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at })])).unwrap();
+        assert!(g.sandbox_spawn("Red", false, false, false, 4, 0.25));
+        (g, r, f)
+    };
+    let ((mut ga, mut ra, mut fa), (mut gb, mut rb, _)) = (make(), make());
+    for _ in 0..40 {
+        let fr = fa.of(vec![]);
+        ra.apply(&mut ga, &fr).unwrap();
+        rb.apply(&mut gb, &fr).unwrap();
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    assert_eq!(ga.popped, 0);
+    let skipped: usize = ga.mod_skips.values().map(Vec::len).sum();
+    assert_eq!(skipped, ga.bloons.len().min(4), "{:?}", ga.mod_skips);
+}

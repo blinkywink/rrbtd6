@@ -52,7 +52,8 @@ impl Game{
             self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue.iter().map(|q|(q.0,q.1)).collect::<Vec<_>>(),self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);
         feed!(h,self.tech_links,self.totem_rounds,self.power_expiries,self.shield_mods,self.shield_gain,self.interval_last,self.camo_farms,self.banker_loans,self.doomed_towers,self.knock_kills);
-        // (A mod's `spawn` onto a track: only then, so other games hash as before.)
+        // (A mod's `before_fire` skips and `spawn` onto a track: only then, so other games hash as before.)
+        if !self.mod_skips.is_empty(){self.mod_skips.len().feed(h);for (t,l) in &self.mod_skips{feed!(h,t,l);}}
         if self.sandbox_queue.iter().any(|q|q.2!=ROTATE){self.sandbox_queue.iter().map(|q|q.2).collect::<Vec<u8>>().feed(h);}
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);

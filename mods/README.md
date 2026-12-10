@@ -959,6 +959,27 @@ bloons on track 1 (`track_count()` tracks; a track the map doesn't have disables
 tracks; for the same waves on every lane, give the mod an empty round set and `spawn` each wave
 onto each lane's track. Bloons can change track at junctions, so treat a lane as a set of tracks.
 
+**Lanes: `before_fire`.** Its event (api_version 2) also has `player` (the firing tower's owner),
+`target` (the aimed bloon's reference, `()` for an emission at no bloon) and `path` (that bloon's
+track, -1 without one); Wasm `events::player()`, `entity::event_ref()`, `events::path()`.
+Returning `#{skip: true}` passes over that bloon: the emission isn't made, the weapon gets its
+cooldown back at the end of the step, and the tower's targeting leaves that bloon out from then
+on (while it lives), so it takes its next candidate in its own order on the next step. A tower
+remembers up to 32 skipped bloons; skipping one it already passed over (a targeter that doesn't
+look at the list: sub-projectiles, some heroes' and abilities' own targeting) or past 32 costs the
+cooldown, as `cancel` does. `skip` without a `target` is `cancel`. `#{target: r}` aims this emission
+at bloon `r` instead (its direction, unless `direction` is returned too, and the shots' target).
+`cancel` keeps its meaning (no emission, cooldown spent). Splash, auras and other area effects
+still hit every lane.
+
+```javascript
+// Player 0 defends track 0, player 1 track 1.
+fn before_fire(ctx) {
+    if ctx.event.target != () && ctx.event.path != ctx.event.player { return #{skip: true}; }
+    #{}
+}
+```
+
 ## Entity queries and interception
 
 These interfaces are local-only, like the rest of the script runtime. The native path
@@ -1060,8 +1081,8 @@ Use ordinary callbacks/queued commands for follow-up actions.
   other collision effects, pierce consumption or cooldowns. Whole-bloon destruction
   abilities that bypass health damage do not enter this hook.
 - `before_fire`: event contains `owner`, `position`, `direction` (radians), `count`,
-  `damage`, `speed`, `pierce`, `tiers`. Return any of `damage`, `count`, `speed`,
-  `pierce`, `direction`, or `cancel`. Runs for native emissions, including emitted
+  `damage`, `speed`, `pierce`, `tiers`, and (api_version 2) `player`, `target`, `path`. Return any of `damage`, `count`, `speed`,
+  `pierce`, `direction`, or `cancel` (api_version 2 also `skip`, `target`: "Players and versus"). Runs for native emissions, including emitted
   sub-projectiles. Cancellation does not refund the weapon's cooldown. Native model
   data is copied only when a returned field requires changing it.
 - `before_place`: attempted definition ID (`tower`), `position`, `cost`; cancellation only.

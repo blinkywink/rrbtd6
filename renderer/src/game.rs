@@ -5182,6 +5182,14 @@ pub struct Game {
     /// P-FREEZEHITTAGS: the tags a cascaded after-damage freeze reads its FreezeModifierForTags
     /// from (the hit bloon's, for the copies the hit made); None: the bloon's own.
     freeze_tags: Option<Vec<String>>,
+    /// Mod API (versus, `before_fire`'s `skip`): the tower and weapon slot of the tower emission
+    /// being made; each tower's skipped bloons (its targeting passes over them while they live);
+    /// the weapons whose cooldown a skip gives back at the step's end.
+    mod_fire_from: Option<(usize, usize)>,
+    pub(crate) mod_skips: std::collections::BTreeMap<u64, Vec<u64>>,
+    mod_refunds: Vec<(u64, usize)>,
+    /// The bloon a `before_fire` `target` aimed a tower emission at, for the attack to give its shots.
+    mod_retarget: Option<u64>,
     /// The emitting weapon's Target offset from its bloon (a MOAB's collision circle: `aim_off`).
     emit_target_off: [f32; 2],
     /// The throw's Target.Position (clone frame): where a target that died in the throw was.
@@ -8939,6 +8947,10 @@ impl Game {
             emit_z: 0.0,
             emit_target: None,
             freeze_tags: None,
+            mod_fire_from: None,
+            mod_skips: Default::default(),
+            mod_refunds: Vec::new(),
+            mod_retarget: None,
             emit_target_off: [0.0; 2],
             emit_aim: None,
             in_instant: false,
@@ -27524,11 +27536,17 @@ impl Game {
                     Some(_) => 250.0,
                     None => self.stand_z(pos),
                 };
+                // (Mod API, versus: the bloons a script's `before_fire` skipped for this tower; empty
+                // without one.)
+                let mod_skip: Vec<u64> = if self.mod_skips.is_empty() { Vec::new() } else { self.mod_skips.get(&self.towers[t].id).cloned().unwrap_or_default() };
                 for &bi in &order {
                     let b = &self.bloons[bi];
                     // Path.Process (VERIFIED-DISASM @0xf6fe60) files on its segments only the bloons
                     // with offTrackCount 0; the wind's are taken after them (below).
                     if b.off_track() {
+                        continue;
+                    }
+                    if !mod_skip.is_empty() && mod_skip.contains(&b.id) {
                         continue;
                     }
                     // Bloon.isNonTargetable (Targetting.GetTargets skips it): on a stretch of
@@ -30000,6 +30018,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // ejectZ / tan 60 below the tower.)
                                 self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w));
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                 self.emit(&Origin::Tower, from, dir, emission, &spec, crit, tiers, owner);
@@ -30034,6 +30053,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 }
                                 self.emit_z = 0.0;
                                 self.emit_target = None;
+                                self.mod_fire_from = None;
                                 self.emit_target_off = [0.0; 2];
                                 self.emit_aim = None;
                             } else {
@@ -30095,6 +30115,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 self.mod_cause = if ai >= tier.attacks.len() { crate::mod_events::ABILITY } else { crate::mod_events::ATTACK };
                                 self.emit_z = if self.towers[t].weapons[w].empty_throw { 20.0 } else { ez + self.shot_base_z(t, weapon.from_air) };
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w));
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                 let mut s0 = self.projectiles.len();
@@ -30318,6 +30339,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 self.mod_cause = crate::mod_events::ATTACK;
                                 self.emit_z = 0.0;
                                 self.emit_target = None;
+                                self.mod_fire_from = None;
                                 self.emit_target_off = [0.0; 2];
                                 self.emit_aim = None;
                                 // MultiEmissionModel: its secondary projectile from the tower too.
@@ -30329,6 +30351,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     self.bursts.truncate(bursts);
                                 }
                             }
+                            // (Mod API, versus: `before_fire`'s `target` aimed the shots at another bloon.)
+                            let (target_id, aim_off) = match self.mod_retarget.take() { Some(id) => (id, [0.0f32; 2]), None => (target_id, aim_off) };
                             let aim_cache = self.bloons.iter().find(|b| b.id == target_id && target_id != 0).map(|b| [b.pos[0] + aim_off[0], b.pos[1] + aim_off[1]]);
                             for pr in &mut self.projectiles[start..] {
                                 pr.aim = (target_id != 0).then_some(target_id);
@@ -30531,12 +30555,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     self.emit_rot = grot;
                                     self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w));
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                     self.emit(&Origin::Tower, from, dir, emission, proj, crit, tiers, owner);
                                     self.emit_rot = None;
                                     self.emit_z = 0.0;
                                     self.emit_target = None;
+                                    self.mod_fire_from = None;
                                     self.emit_aim = None;
                                     if proj.instant || emission.kind == "AtTarget" || emission.kind == "InstantDamage" {
                                         for pr in &mut self.projectiles[s0..] {
@@ -36986,17 +37012,66 @@ impl Game {
     }
 
     fn emit_modded(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+        // (Versus, `docs/dev/research/mod-versus.md` sec. 8 item 10: the bloon it is aimed at, and
+        // the tower weapon a `skip` gives the cooldown back to.)
+        let fire_from = if matches!(origin, Origin::Tower) { self.mod_fire_from.take() } else { None };
+        let target = self.emit_target.filter(|&id| self.mod_bloon_index(id).is_some_and(|i| self.bloons[i].hp > 0)).unwrap_or(0);
         let event=crate::mod_runtime::Payload::Fire{owner,position:from,direction:dir,count:em.count,
-            damage:spec.damage,speed:spec.speed,pierce:spec.pierce,tiers};
+            damage:spec.damage,speed:spec.speed,pierce:spec.pierce,tiers,target};
         // A mod's handler can change bloons.
         self.target_index = None;
         let d=self.mod_intercept("before_fire",event);if d.cancel{return;}
+        if d.skip {
+            if let (Some((t, w)), true) = (fire_from, target != 0) { self.mod_fire_skip(t, w, target); }
+            return;
+        }
+        let mut dir = dir;
+        let saved = (self.emit_target, self.emit_aim, self.emit_target_off, self.emit_rot);
+        if let Some(i) = d.target.and_then(|r| match crate::mod_refs::split(r) { Some((crate::mod_refs::BLOON, id)) => self.mod_bloon_index(id), _ => None }).filter(|&i| self.bloons[i].hp > 0) {
+            let p = self.bloons[i].pos;
+            // (As the attack aims: from the tower's attack position, not the eject point.)
+            let o = fire_from.map_or(from, |(t, _)| self.attack_pos(t));
+            if d.direction.is_none() {
+                dir = (p[1] - o[1]).datan2(p[0] - o[0]);
+                // (A turning tower's shots leave along its rotation, degrees: `game_dir`'s inverse.)
+                if self.emit_rot.is_some() { self.emit_rot = Some(RAD2DEG * crt_atan2(p[0] - o[0], p[1] - o[1])); }
+            }
+            self.emit_target = Some(self.bloons[i].id);
+            if fire_from.is_some() { self.mod_retarget = Some(self.bloons[i].id); }
+            self.emit_aim = Some(p);
+            self.emit_target_off = [0.0; 2];
+        }
         let modified=(d.damage.is_some()||d.speed.is_some()||d.pierce.is_some()).then(||{
             let mut p=spec.clone();if let Some(v)=d.damage{p.damage=v as f32;}
             if let Some(v)=d.speed{p.speed=v;}if let Some(v)=d.pierce{p.pierce=v;}p
         });
         let emission=d.count.map(|n|{let mut e=em.clone();e.count=n;e});
         self.emit_native(origin,from,d.direction.unwrap_or(dir),emission.as_ref().unwrap_or(em),modified.as_ref().unwrap_or(spec),crit,tiers,owner);
+        (self.emit_target, self.emit_aim, self.emit_target_off, self.emit_rot) = saved;
+    }
+    /// `before_fire` skipped bloon `bloon` for tower `t`'s weapon `w`: the tower's targeting passes
+    /// over it from now on (while it lives), and the weapon gets its cooldown back at the step's
+    /// end, so it takes its next candidate. Bounded: a bloon skipped before (a targeter that
+    /// doesn't look at the list) or a full list costs the cooldown, as `cancel` does.
+    fn mod_fire_skip(&mut self, t: usize, w: usize, bloon: u64) {
+        const MAX_SKIPS: usize = 32;
+        let id = self.towers[t].id;
+        let list = self.mod_skips.entry(id).or_default();
+        if list.contains(&bloon) || list.len() >= MAX_SKIPS { return; }
+        list.push(bloon);
+        self.mod_refunds.push((id, w));
+    }
+    /// The step's skips: cooldowns given back, lists of gone bloons and towers dropped.
+    fn mod_skip_step(&mut self) {
+        for (id, w) in std::mem::take(&mut self.mod_refunds) {
+            if let Some(st) = self.towers.iter_mut().find(|t| t.id == id).and_then(|t| t.weapons.get_mut(w)) { st.last -= st.rate_frames; }
+        }
+        let mut skips = std::mem::take(&mut self.mod_skips);
+        skips.retain(|tower, list| {
+            list.retain(|&b| self.mod_bloon_index(b).is_some_and(|i| self.bloons[i].hp > 0));
+            !list.is_empty() && self.towers.iter().any(|t| t.id == *tower)
+        });
+        self.mod_skips = skips;
     }
     fn emit_native(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         // ScrapProjectile.OnEmit (VERIFIED-DECOMP @0x180ffac60): scrap = preloadedScrap when >= 0, else
@@ -37646,6 +37721,7 @@ impl Game {
         if self.sim_elapsed==0 {self.mod_event("on_match_start",None);}
         self.mod_tick(); self.mod_flush_damage();
         self.step_native();
+        if !self.mod_skips.is_empty() {self.mod_skip_step();}
         if self.mod_runtime.v2 {self.mod_drain_events();}
         if self.towers.len()!=towers {self.mod_runtime.last_towers=self.towers.len();self.mod_event("on_towers_changed",None);}
         if self.popped!=popped {self.mod_event("on_pop",None);}

@@ -233,6 +233,10 @@ pub(crate) const DECIDE_PIERCE: u32 = 5;
 pub(crate) const DECIDE_DIRECTION: u32 = 6;
 /// Needs api_version 2: `before_leak`'s lives (0 or more).
 pub(crate) const DECIDE_LIVES: u32 = 7;
+/// `before_fire` (api_version 2): pass over the aimed bloon (any value but 0); aim at this bloon
+/// reference instead. The aimed bloon is `num(EVENT_REF)`, its track `num(EVENT_PATH)`.
+pub(crate) const DECIDE_SKIP: u32 = 8;
+pub(crate) const DECIDE_TARGET: u32 = 9;
 
 // Every result below is 0 done / 1 entity gone / 2 refused unless said otherwise.
 #[link(wasm_import_module = "rtd6")]
