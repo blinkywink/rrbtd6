@@ -1,6 +1,7 @@
 # Mod versus (Battles-style 1v1 over private co-op): audit and spec
 
-Status: audit and spec only (2026-12-10, branch `wasm-mods`). No engine code yet.
+Status: stage 1 built (2026-12-10, branch `wasm-mods`; sec. 9). Stage 2 (per-player widgets, popup and
+pick, `end_match`, the example mod) not yet.
 The owner's decisions (settled): a shared map with two lanes, each player defending one track,
 bloons "sent" onto the other player's track; lives faked by the mod (`before_leak` returns
 `#{cancel:true}`, the mod keeps its own counters); the engine only ends the match with per-player
@@ -379,3 +380,42 @@ ids from 188.
     target order (no cooldown spent; bounded tries per attack), `target: <bloon ref>` aims at that
     bloon instead, and `cancel` keeps today's meaning (cooldown spent). Splash and auras still cross
     lanes (item 9).
+
+## 9. Stage 1 as built (2026-12-10)
+
+Tests: `renderer/src/game/mod_versus_tests.rs` (co-op pairs check digests agree). Docs: README
+"Players and versus", website `/docs/versus/`. Co-op VERSION 29 (28 is the presentation-layer
+spike branch's); no wire change. `mod_free_*` digests unchanged.
+
+- **Players.** `ctx.player` (Wasm 190) = `Game::mod_player` (actor, -1 outside an action in co-op,
+  0 single). `event.player` per sec. 3.1; payload-less hooks (`Game::mod_event`) now carry
+  `{player}`. Tower snapshots and `tower.player` (191) = `mod_tower_player` (owner, else the actor,
+  so `on_tower_placed` knows the placer without moving `claim`; else -1). `source.player` (188),
+  `event.path` (189: `before_leak`, lifecycle bloon events via `Note::path`, `before_fire`'s target).
+- **Deviation:** `on_new_game` runs in `Game::new`, before co-op is set up, so it has no
+  `players`. New `on_match_start {player, players}` fires before the first step (`sim_elapsed == 0`).
+- **Leave:** `before_player_left` (intercept; `#{cancel:true}`) skips the redistribution: towers stay
+  the leaver's (`Replica::owners`), their cash goes with them (`Wallets::drop_player`), areas stay
+  closed, Geraldo stock stays. `on_player_left {player, players}` after; `ctx.player` -1 there.
+- **Cash:** `Game::mod_cash`: `player` -> that wallet (save actor / restore around it), no player ->
+  the actor's, outside an action split evenly (the sec. 2 bug, Replica test
+  `mod_versus_cash_outside_an_action_is_split`). Clamped at 0, no `cash_mult`, no debt repayment.
+  `cash_of(slot)` reads `g.cash` for the actor (its wallet lags mid-action).
+- **Spawn:** `sandbox_queue` holds `(step, kind, track)`, `ROTATE` = today's rotation; the digest
+  feeds the old pairs and the tracks only when one is set.
+- **`before_fire`:** `Payload::Fire.target` = `emit_target` if alive; `skip` records the bloon in
+  `Game::mod_skips[tower]` (the generic candidate loop in `towers_phase` passes over it while it
+  lives; cap 32) and `mod_refunds` gives the weapon `rate_frames` back at the step's end, so the
+  next candidate is taken a step later (deviation from "same attack": the cooldown and throw state
+  are committed at throw start, long before the emission). A repeat skip of the same bloon or a full
+  list = cancel (bound). Only tower weapon emissions (`mod_fire_from`, set at the three emission
+  sites of the attack loop); sub-projectiles and bespoke targeters: skip = cancel. `target: ref`
+  re-aims (`dir` from `attack_pos`, `emit_rot` for turning towers, and `mod_retarget` replaces the
+  attack's `target_id` for the shots' aim / seek).
+- **`before_ability`:** `Game::mod_before_ability`: co-op `coop_ability` (tower known) and new
+  `player_ability*` (the HUD's single-player calls; `activate_ability*` stay hook-free for linked
+  abilities). Fires for the first tower with the ability ready (`ability_cd`, `ability_ready`); the
+  game can still refuse afterwards (a point out of reach).
+- **`before_round_start`:** in `start_round` after its early return; a cancel sets `block_auto`.
+- **Open:** `place_tower` with `player` (sec. 4.3; needs nested actor scoping: `place` pays from
+  `g.cash`); `skip` within the same attack; `target` for bespoke targeters' projectiles.
