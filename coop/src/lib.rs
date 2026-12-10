@@ -20,7 +20,11 @@ use serde::{Deserialize,Serialize};
 /// 29: (28 is taken by another branch) mod scripts' versus API: commands with new fields (cash
 /// `player`, spawn `path`) and new hooks, which an older build runs differently (it refuses the
 /// fields and disables the script), so mixed builds would desync. No wire change.
-pub const VERSION:u32=29;
+/// 30: mod actions (`ModEvent`, `ModTowerEvent`, `ModPick`) take a script ID with its colon
+/// (`<mod id>:<script>`; refused before, so mod buttons and map picks never reached a match), and
+/// versus stage 2: widgets, popups and picks for one player, `end_match`, `place_tower` for a
+/// player.
+pub const VERSION:u32=30;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

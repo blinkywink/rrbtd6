@@ -88,6 +88,9 @@ pub enum TowerChange{
     /// Tech Bot Prime: TechBotTriggerToggle's ManualFire (true) / AutoFire.
     TechManual(bool),
 }
+/// A mod script's ID as the runtime names it (`<mod id>:<script name>`).
+fn script_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))}
+fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))}
 impl Action{
     pub fn valid(&self)->bool{
         let point=|p:&[f32;2]|p.iter().all(|v|v.is_finite()&&v.abs()<=4096.0);
@@ -102,9 +105,11 @@ impl Action{
             Self::Paragon{extra,..}=>extra.is_finite()&&*extra>=0.0&&*extra<1e9,
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
-            Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
-            Self::ModTowerEvent{owner,event,..}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
-            Self::ModPick{owner,tag,at}=>!owner.is_empty()&&owner.len()<=64&&owner.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+            // (A widget's owner is its script's ID, `<mod id>:<script>`: the colon was refused
+            // until VERSION 30, so no mod button or map pick reached a co-op match.)
+            Self::ModEvent{owner,event}=>script_id(owner)&&event_name(event),
+            Self::ModTowerEvent{owner,event,..}=>script_id(owner)&&event_name(event),
+            Self::ModPick{owner,tag,at}=>script_id(owner)
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
             Self::ModInput{events,look,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
@@ -400,6 +405,14 @@ name"));
         assert!(Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:None}.valid());
         assert!(Action::Ability{tower:1,index:0,at:None,target:Some(2)}.valid());
         assert!(!Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:Some(2)}.valid());
+    }
+    /// Widget owners are script IDs, `<mod id>:<script>` (VERSION 30); event names stay plain.
+    #[test]fn mod_actions_take_script_ids(){
+        assert!(Action::ModEvent{owner:"versus-lanes:lanes".into(),event:"send_red".into()}.valid());
+        assert!(Action::ModTowerEvent{owner:"m:s".into(),event:"go".into(),tower:1}.valid());
+        assert!(Action::ModPick{owner:"m:s".into(),tag:"a:b".into(),at:[0.0,0.0]}.valid());
+        assert!(!Action::ModEvent{owner:"m:s".into(),event:"a:b".into()}.valid());
+        assert!(!Action::ModEvent{owner:"m s".into(),event:"go".into()}.valid());
     }
     #[test]fn another_player_takes_over_hosting_from_the_frames_it_has(){
         let mut f=running();

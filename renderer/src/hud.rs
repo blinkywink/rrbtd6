@@ -1048,7 +1048,7 @@ impl Hud {
     }
 
     pub fn draw(&mut self, game: &Game, mut selected: Option<usize>, placing: Option<usize>, speed: u32, auto_start: bool) -> Vec<Action> {
-        self.mod_ui.sync(game, selected);
+        self.mod_ui.sync(game, selected, game.mod_view_slot());
         crate::uitree::block_input(self.mod_ui.modal());
         // The sandbox bloon menu and the open Powers menu sit over the shop: what's under them
         // takes no clicks (their own buttons are handled after, unblocked).
@@ -2069,7 +2069,7 @@ impl Hud {
         }
         let _ = auto_start;
 
-        self.mod_ui.sync(game, selected);
+        self.mod_ui.sync(game, selected, game.mod_view_slot());
         crate::uitree::block_input(self.mod_ui.modal());
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
         if self.tsm.active {

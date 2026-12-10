@@ -556,9 +556,15 @@ pub struct Widget {
     #[serde(default)] pub actions:BTreeMap<String,String>,
     #[serde(default)] pub modal:bool,
     #[serde(default)] pub tower_types:Vec<String>,
+    /// api 2 (versus, `docs/dev/research/mod-versus.md` sec. 4.6): shown only to this co-op slot
+    /// (None: everyone). Presentation of shared state: the list is the same on every player, and
+    /// only that player's button presses are accepted.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub player:Option<u8>,
 }
 impl Widget {
     pub fn active_default(&self)->bool{self.tree.get("active").and_then(|v|v.as_bool()).unwrap_or(true)}
+    /// Drawn for (and pressable by) co-op slot `slot`.
+    pub fn shown_to(&self,slot:u8)->bool{self.player.is_none_or(|p|p==slot)}
     fn validate(&self)->Result<(),String>{
         fn walk(v:&Value,depth:usize,count:&mut usize)->bool{
             *count+=1;
@@ -567,12 +573,13 @@ impl Widget {
             v.get("children").is_none_or(|c|c.as_array().is_some_and(|a|a.iter().all(|n|walk(n,depth+1,count))))
         }
         if self.id.is_empty()||self.id.len()>64||!walk(&self.tree,0,&mut 0)||self.actions.len()>32
-            ||self.actions.iter().any(|(p,e)|p.len()>512||!event_name(e)){
+            ||self.actions.iter().any(|(p,e)|p.len()>512||!event_name(e))||self.player.is_some_and(|p|p as usize>=rrbtd6_coop::MAX_PLAYERS){
             return Err("Invalid widget tree, ID or event binding".into());
         }
         Ok(())
     }
 }
+fn valid_player(p:Option<u8>)->bool{p.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS)}
 fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')}
 fn one_f32()->f32{1.0}
 fn yes_bool()->bool{true}
@@ -592,6 +599,11 @@ pub struct PickRequest {
     pub owner:String,
     pub tag:String,
     pub prompt:String,
+    /// api 2: asked only of this co-op slot (None: everyone).
+    pub player:Option<u8>,
+    /// Put away on this computer (Escape, or picked and sent): no longer shown here, still known
+    /// for checking the pick when it arrives (`Runtime::pick_allowed`).
+    pub dismissed:bool,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
@@ -603,8 +615,8 @@ enum Command {
     TransformBloon {id:u64,#[serde(default)]layer:Option<u64>,bloon:String},
     Prop {id:String,asset:String,pos:[f32;3],#[serde(default)]rot:f32,#[serde(default="one_f32")]scale:f32,#[serde(default)]anim:String,#[serde(default="yes_bool")]visible:bool},
     RemoveProp {id:String},
-    PickMap {tag:String,#[serde(default)]prompt:String},
-    CancelPick,
+    PickMap {tag:String,#[serde(default)]prompt:String,#[serde(default)]player:Option<u8>},
+    CancelPick {#[serde(default)]player:Option<u8>},
     SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
     /// `player` (api 2): whose wallet (`Game::mod_cash`).
     Cash {amount:f64,#[serde(default)]player:Option<u8>}, Lives {value:f64},
@@ -614,7 +626,7 @@ enum Command {
     PlaceTower {tower:String,pos:[f32;2]},
     ClearBloons, ResetCooldowns,
     Ui {widget:Widget}, RemoveUi {id:String},
-    Popup {title:String,body:String},
+    Popup {title:String,body:String,#[serde(default)]player:Option<u8>},
     /// api 2: the world camera (`mod_camera`), back to the stock one, the pointer lock.
     Camera(crate::mod_camera::Request),
     CameraReset {#[serde(default)]player:Option<u8>},
@@ -638,7 +650,8 @@ impl Command {
                 &&pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)
                 &&rot.is_finite()&&rot.abs()<=1e5&&scale.is_finite()&&(0.0..=50.0).contains(scale)&&anim.len()<=64,
             Self::RemoveProp{id}=>!id.is_empty()&&id.len()<=64,
-            Self::PickMap{tag,prompt}=>!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&prompt.len()<=160,
+            Self::PickMap{tag,prompt,player}=>!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&prompt.len()<=160&&valid_player(*player),
+            Self::CancelPick{player}=>valid_player(*player),
             Self::SpawnEffect{pos,fx,scale}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(scale),
             Self::Cash{amount,player}=>amount.is_finite()&&amount.abs()<=1e9&&player.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS),
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
@@ -647,7 +660,7 @@ impl Command {
             Self::PlaceTower{tower,pos}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower),
             Self::Ui{widget}=>return widget.validate(),
             Self::RemoveUi{id}=>id.len()<=64,
-            Self::Popup{title,body}=>title.len()<=160&&body.len()<=4096,
+            Self::Popup{title,body,player}=>title.len()<=160&&body.len()<=4096&&valid_player(*player),
             Self::Camera(r)=>r.valid(),
             Self::CameraReset{player}|Self::PointerLock{player,..}=>player.is_none_or(|p|(p as usize)<crate::mod_camera::SLOTS),
             _=>true,
@@ -665,9 +678,12 @@ pub struct OwnedWidget {pub owner:String,pub widget:Widget}
 pub struct Runtime {
     engine:Option<Engine>,scripts:Vec<Script>,
     pub widgets:Vec<OwnedWidget>,pub revision:u64,pub session:u64,
-    pub popup:Option<(String,String)>,
+    /// OK popups (title, body) by who sees them: `None` everyone, `Some(slot)` one player
+    /// (`popup_for`). Presentation only, never hashed; dismissing one is local.
+    pub popups:BTreeMap<Option<u8>,(String,String)>,
     pub props:BTreeMap<(String,String),ModProp>,
-    pub pick_request:Option<PickRequest>,
+    /// Map picks asked for, at most one per audience (everyone, or one player); `pick_for`.
+    pub picks:Vec<PickRequest>,
     /// The mod cameras and pointer locks (`mod_camera`): presentation only, never hashed.
     pub camera:crate::mod_camera::Store,
     /// Each co-op slot's mod-camera look (yaw, pitch) from its input batches, once one has come:
@@ -706,7 +722,7 @@ pub struct Runtime {
 }
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
 impl Clone for Runtime {
-    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popup:self.popup.clone(),props:self.props.clone(),pick_request:self.pick_request.clone(),camera:self.camera.clone(),last_towers:self.last_towers,..Self::default()}}
+    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popups:self.popups.clone(),props:self.props.clone(),picks:self.picks.clone(),camera:self.camera.clone(),last_towers:self.last_towers,..Self::default()}}
 }
 impl Runtime {
     /// Tests: a Rhai script's `this`, as text.
@@ -828,6 +844,25 @@ impl Runtime {
         q.visuals.apply(call.visuals);
     }
     pub fn listens(&self,event:&str)->bool{self.events.contains(event)}
+    /// The OK popup co-op slot `slot` sees: its own, else everyone's.
+    pub fn popup_for(&self,slot:u8)->Option<&(String,String)>{self.popups.get(&Some(slot)).or_else(||self.popups.get(&None))}
+    /// `slot` pressed OK (local: popups aren't part of the shared state).
+    pub fn dismiss_popup(&mut self,slot:u8){
+        if self.popups.remove(&Some(slot)).is_none(){self.popups.remove(&None);}
+        self.revision+=1;
+    }
+    fn pick_index(&self,slot:u8)->Option<usize>{
+        let shown=|who:Option<u8>|self.picks.iter().position(|p|!p.dismissed&&p.player==who);
+        shown(Some(slot)).or_else(||shown(None))
+    }
+    /// The map pick co-op slot `slot` is asked for: its own, else everyone's.
+    pub fn pick_for(&self,slot:u8)->Option<&PickRequest>{self.pick_index(slot).map(|i|&self.picks[i])}
+    /// Lockstep check of a `ModPick` from `slot`: refused only when the mod asked that pick
+    /// (`owner`, `tag`) of other players alone (a pick nobody asked for is let through, as before).
+    pub fn pick_allowed(&self,owner:&str,tag:&str,slot:u8)->bool{
+        let mut asked=self.picks.iter().filter(|p|p.owner==owner&&p.tag==tag).peekable();
+        asked.peek().is_none()||asked.any(|p|p.player.is_none_or(|q|q==slot))
+    }
     fn prepare_budget(&mut self,tick:u64){
         if self.fuel_tick!=tick{self.fuel_tick=tick;for s in &mut self.scripts{s.fuel=Fuel::default();}if let Some(f)=&self.fuel{f.store(0,std::sync::atomic::Ordering::Relaxed);}}
     }
@@ -837,7 +872,7 @@ impl Runtime {
         let old=self.widgets.len();
         self.widgets.retain(|w|active.contains(w.owner.as_str()));
         self.props.retain(|(owner,_),_|active.contains(owner.as_str()));
-        if self.pick_request.as_ref().is_some_and(|p|!active.contains(p.owner.as_str())){self.pick_request=None;self.revision+=1;}
+        if self.picks.iter().any(|p|!active.contains(p.owner.as_str())){self.picks.retain(|p|active.contains(p.owner.as_str()));self.revision+=1;}
         self.queries.retain(|(owner,_)|active.contains(owner.as_str()));
         self.camera.retain(|owner|active.contains(owner));
         if old!=self.widgets.len(){self.revision+=1;}
@@ -932,8 +967,15 @@ impl Runtime {
                     self.props.insert((script.id.clone(),id.clone()),ModProp{owner:script.id.clone(),id,asset,pos,rot,scale,anim,visible});
                 },
                 Command::RemoveProp{id}=>{self.props.remove(&(script.id.clone(),id));},
-                Command::PickMap{tag,prompt}=>{self.pick_request=Some(PickRequest{owner:script.id.clone(),tag,prompt});self.revision+=1;},
-                Command::CancelPick=>{if self.pick_request.as_ref().is_some_and(|p|p.owner==script.id){self.pick_request=None;self.revision+=1;}},
+                Command::PickMap{tag,prompt,player}=>{
+                    self.picks.retain(|p|p.player!=player);
+                    self.picks.push(PickRequest{owner:script.id.clone(),tag,prompt,player,dismissed:false});self.revision+=1;
+                },
+                Command::CancelPick{player}=>{
+                    let n=self.picks.len();
+                    self.picks.retain(|p|p.owner!=script.id||player.is_some_and(|q|p.player!=Some(q)));
+                    if n!=self.picks.len(){self.revision+=1;}
+                },
                 Command::SpawnEffect{pos,fx,scale}=>g.mod_spawn_fx(pos,&fx,scale),
                 Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
@@ -947,7 +989,7 @@ impl Runtime {
                 Command::ResetCooldowns=>g.reset_cooldowns(),
                 Command::Ui{widget}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=widget.id);self.widgets.push(OwnedWidget{owner:script.id.clone(),widget});self.revision+=1;},
                 Command::RemoveUi{id}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=id);self.revision+=1;},
-                Command::Popup{title,body}=>{self.popup=Some((title,body));self.revision+=1;},
+                Command::Popup{title,body,player}=>{self.popups.insert(player,(title,body));self.revision+=1;},
                 Command::Camera(r)=>self.camera.camera(&script.id,&r),
                 Command::CameraReset{player}=>self.camera.reset(player),
                 Command::PointerLock{on,player}=>self.camera.lock(&script.id,on,player),
@@ -1060,10 +1102,11 @@ impl Game {
         self.mod_apply_writes();
     }
     pub fn mod_map_pick(&mut self,owner:&str,tag:&str,at:[f32;2]){
-        if self.mod_runtime.pick_request.as_ref().is_some_and(|p|p.owner==owner&&p.tag==tag){
-            self.mod_runtime.pick_request=None;
-            self.mod_runtime.revision+=1;
-        }
+        // (The request answered: everyone's, or the picker's own.)
+        let slot=u8::try_from(self.mod_player()).ok();
+        let n=self.mod_runtime.picks.len();
+        self.mod_runtime.picks.retain(|p|p.owner!=owner||p.tag!=tag||p.player.is_some_and(|q|Some(q)!=slot));
+        if n!=self.mod_runtime.picks.len(){self.mod_runtime.revision+=1;}
         self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1],"player":self.mod_player()}));
     }
     /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: the look first
@@ -1086,10 +1129,10 @@ impl Game {
             self.mod_event_payload(hook,owner.as_deref(),payload);
         }
     }
-    pub fn mod_cancel_pick(&mut self){
-        if self.mod_runtime.pick_request.take().is_some(){
-            self.mod_runtime.revision+=1;
-        }
+    /// The pick shown to `slot` put away on this computer (presentation: `PickRequest::dismissed`).
+    pub fn mod_cancel_pick(&mut self,slot:u8){
+        let shown=self.mod_runtime.pick_index(slot);
+        if let Some(i)=shown{self.mod_runtime.picks[i].dismissed=true;self.mod_runtime.revision+=1;}
     }
 }
 
@@ -1172,7 +1215,7 @@ mod tests {
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
         r.prepare_budget(1);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_ok());
-        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new()}});
+        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new(),player:None}});
         r.scripts[0].disabled=true;r.reindex();
         assert!(r.widgets.is_empty(),"a failed script must not leave an undismissable modal");
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
@@ -1181,7 +1224,7 @@ mod tests {
         let defs=["a","b"].map(|id|Definition{api:1,id:id.into(),tick_interval:60,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
-        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new()}});
+        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
         r.scripts[0].muted.insert("before_fire".into());r.reindex();
         assert_eq!(r.intercepts,FIRE);assert_eq!(r.widgets.len(),1);
         r.scripts[1].muted.insert("before_fire".into());r.reindex();
@@ -1290,7 +1333,7 @@ mod tests {
         game.mod_event("on_round_end",Some(owner));
         assert_eq!(game.cash,before+150.0);
         game.mod_event("on_wave",Some(owner));
-        assert_eq!(game.mod_runtime.popup.as_ref().unwrap().0,"Custom wave");
+        assert_eq!(game.mod_runtime.popup_for(0).unwrap().0,"Custom wave");
         game.mod_event("on_close",Some(owner));
         assert_eq!(game.mod_runtime.widgets.len(),1);
         let sn=game.shop.iter().position(|s|s.id=="SniperMonkey").unwrap();
@@ -1315,7 +1358,7 @@ mod tests {
         assert!((dist_to-10.0).abs()<1e-4);
         let p=Command::Prop{id:"p1".into(),asset:"mod:portal_monkey/portal".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
         assert!(serde_json::to_value(&serde_json::json!({})).is_ok());
-        let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place portal".into()},Command::CancelPick,Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
+        let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place portal".into(),player:None},Command::CancelPick{player:None},Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
     }
     #[test]
     #[ignore="requires locally extracted game data"]
@@ -1391,12 +1434,12 @@ mod tests {
         let t2=game.towers[t1].id;
         let ex_far=game.track.pos(80.0);
         assert!(game.set_point(t1,ex_far),"native set_point on Move Exit must succeed");
-        assert!(game.mod_runtime.popup.is_none(),"valid exit set_point must succeed: {:?}",game.mod_runtime.popup);
+        assert!(game.mod_runtime.popups.is_empty(),"valid exit set_point must succeed: {:?}",game.mod_runtime.popups);
         let next_mode=game.cycle_target(t1,false);
         game.set_target(t1,next_mode);
         let p_far=game.track.pos(200.0);
         assert!(game.set_point(t1,p_far),"native set_point on Gate 1 must succeed");
-        assert!(game.mod_runtime.popup.is_none(),"valid gate set_point must succeed: {:?}",game.mod_runtime.popup);
+        assert!(game.mod_runtime.popups.is_empty(),"valid gate set_point must succeed: {:?}",game.mod_runtime.popups);
         let z_id=spawn_at_dist(&mut game,"Zomg",200.0);
         for _ in 0..3 {game.step();}
         let zb=game.bloons.iter().find(|b|b.id==z_id).unwrap();

@@ -89,6 +89,8 @@ impl Game{
             Some(w)=>w.players.contains(&slot).then(||if w.actor==Some(slot){self.cash}else{w.balances[slot as usize]}),
         }
     }
+    /// Presentation only (never the simulation): the local co-op slot, 0 in single player.
+    pub(crate) fn mod_view_slot(&self)->u8{self.coop_view.unwrap_or(0)}
     /// Whether tower `id` is the shown player's (always in single player).
     pub(crate) fn is_mine(&self,id:u64)->bool{
         match (&self.coop_wallets,self.coop_view){(Some(_),Some(v))=>self.cash_owner(id)==Some(v),_=>true}

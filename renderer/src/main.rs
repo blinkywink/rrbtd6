@@ -2621,7 +2621,7 @@ const VINE_END_FRAMES: i32 = 23;
         // Input.
         // Hotkeys (keybinds.rs, rebindable in Settings > Hotkeys); none while a sandbox text
         // field is being typed in.
-        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected);}
+        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected, game.mod_view_slot());}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
         binds.muted = review.active||mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
         // Mods' pointer lock and look (`mod_camera`), before anything reads the pointer: while
@@ -2778,7 +2778,7 @@ const VINE_END_FRAMES: i32 = 23;
         let modal_ui = mod_modal || hud.as_ref().is_some_and(|h| h.sandbox.typing() || h.named.editing() || h.temple_blocks() || h.mode_popup.is_open());
         let active_pick = placing.is_some() || ability_pick.is_some() || picking.is_some()
             || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some()
-            || power_pick.is_some() || game.mod_runtime.pick_request.is_some();
+            || power_pick.is_some() || game.mod_runtime.pick_for(game.mod_view_slot()).is_some();
         if !modal_ui && is_key_pressed(KeyCode::Escape) && !active_pick {
             if hud.as_ref().is_some_and(|h| h.geraldo.open) {
                 if let Some(h) = hud.as_mut() { h.geraldo.set_open(false); }
@@ -2845,13 +2845,13 @@ const VINE_END_FRAMES: i32 = 23;
         if power_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
             power_pick = None;
         }
-        if game.mod_runtime.pick_request.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
-            game.mod_cancel_pick();
+        if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
+            game.mod_cancel_pick(game.mod_view_slot());
         }
-        if let Some(req) = game.mod_runtime.pick_request.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
+        if let Some(req) = game.mod_runtime.pick_for(game.mod_view_slot()).cloned().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
             if coop_runtime.is_some() {
                 front.coop_input(rrbtd6_coop::Action::ModPick { owner: req.owner.clone(), tag: req.tag.clone(), at: mouse_world });
-                game.mod_cancel_pick();
+                game.mod_cancel_pick(game.mod_view_slot());
             } else {
                 game.mod_map_pick(&req.owner, &req.tag, mouse_world);
             }
@@ -4278,7 +4278,7 @@ const VINE_END_FRAMES: i32 = 23;
                     m.tilt = None;
                 }
             }
-            if game.mod_runtime.pick_request.is_some() && in_map && mouse_world[0] < 1e8 {
+            if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && in_map && mouse_world[0] < 1e8 {
                 let (x, z) = (mouse_world[0], mouse_world[1]);
                 render3d::ground_band(x, z, 8.0, 8.0, Color::new(0.4, 0.85, 1.0, 0.25), Color::new(0.75, 0.45, 1.0, 0.65));
                 render3d::ground_band(x, z, 10.0, 2.0, Color::new(0.75, 0.45, 1.0, 0.75), Color::new(1.0, 1.0, 1.0, 0.0));
@@ -5718,7 +5718,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let msg = h.menus.loc.get("InvalidTarget").cloned().unwrap_or_else(|| "Invalid Target".into());
                 h.helper.set(&msg, -1.0);
             }
-            let mod_pick_cur = game.mod_runtime.pick_request.as_ref().map(|p| (p.tag.clone(), p.prompt.clone()));
+            let mod_pick_cur = game.mod_runtime.pick_for(game.mod_view_slot()).map(|p| (p.tag.clone(), p.prompt.clone()));
             if mod_pick_cur != mod_pick_was {
                 mod_pick_was = mod_pick_cur.clone();
                 if let Some((_, prompt)) = mod_pick_cur {
@@ -5728,7 +5728,7 @@ const VINE_END_FRAMES: i32 = 23;
                     h.helper.set("", -1.0);
                 }
             }
-            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_request.is_some(), placing.is_some() && !h.menus.drag_and_drop);
+            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_for(game.mod_view_slot()).is_some(), placing.is_some() && !h.menus.drag_and_drop);
             if selected.is_some() || placing.is_some() { selected_removeable = None; selected_gizmo = None; }
             // The statue's fires, timed on real time as the game does.
             for (k, (n, _)) in game.statue_fires().iter().enumerate() {
@@ -5826,7 +5826,7 @@ const VINE_END_FRAMES: i32 = 23;
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},
                     hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_payload(&event,Some(&owner),serde_json::json!({"tower":tower,"player":0}));}},
-                    hud::Action::ModDismiss=>{game.mod_runtime.popup=None;game.mod_runtime.revision+=1;},
+                    hud::Action::ModDismiss=>{let slot=game.mod_view_slot();game.mod_runtime.dismiss_popup(slot);},
                     // A Named Monkey renamed (saved by the HUD): the co-op room hears of it.
                     hud::Action::MonkeyName(key,name)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}},
                     hud::Action::Coop(action)=>{if coop_runtime.is_some(){front.coop_input(action);}},

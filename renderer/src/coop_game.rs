@@ -274,19 +274,20 @@ impl Replica{
                 self.restart(g,(**start).clone());true
             },
             // The script's operations act for the player who pressed it (their wallet).
-            // Only an event one of that mod's widgets binds to a button (its widget actions): a
-            // player can't call any other function of the mod's script.
+            // Only an event one of that mod's widgets shown to them binds to a button (its widget
+            // actions): a player can't call any other function of the mod's script.
             Action::ModEvent{owner,event}=>{
-                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.actions.values().any(|e|e==event)){return false;}
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.shown_to(slot)&&w.widget.actions.values().any(|e|e==event)){return false;}
                 g.mod_event(event,Some(owner));true
             },
             Action::ModTowerEvent{owner,event,tower}=>{
-                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.shown_to(slot)&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
                 if !self.owns(slot,*tower){return false;}
                 g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower,"player":slot}));true
             },
             Action::ModPick{owner,tag,at}=>{
-                if !g.mod_runtime.active(){return false;}
+                // (A pick the mod asked of another player only is refused.)
+                if !g.mod_runtime.active()||!g.mod_runtime.pick_allowed(owner,tag,slot){return false;}
                 g.mod_map_pick(owner,tag,*at);true
             },
             // Mods' key and mouse events, for this player (`mod_input`).

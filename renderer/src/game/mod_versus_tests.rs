@@ -451,3 +451,66 @@ fn on_key(ctx) { this.allowed = true; [] }
     assert!(ga.round_active && !ga.block_auto);
     assert!(has(&ga, "m:s", "who: 0") && has(&ga, "m:s", "asked: 2"));
 }
+
+// ---- Stage 2. Per-player widgets, popup and map pick ----
+
+const PER_PLAYER: &str = r#"
+fn on_match_start(ctx) {
+    let b = #{name: "Root", active: true, children: []};
+    [#{op: "ui", widget: #{id: "mine1", tree: b, actions: #{"": "press"}, player: 1}},
+     #{op: "ui", widget: #{id: "all", tree: b, actions: #{"": "all"}}},
+     #{op: "popup", title: "One", body: "for 1", player: 1},
+     #{op: "pick_map", tag: "p1", prompt: "Pick", player: 1}]
+}
+fn press(ctx) { this.pressed = ctx.event.player; [] }
+fn all(ctx) { this.all = ctx.event.player; [] }
+fn on_map_pick(ctx) { this.picked = ctx.event.player; [] }
+"#;
+
+/// A widget, popup or map pick with `player` is shown to that player only; the lockstep refuses
+/// another player's press of its buttons or answer to its pick (both peers alike); one without
+/// `player` is everyone's, as before.
+#[test]
+fn mod_versus_per_player_widgets_popup_and_pick() {
+    let make = || coop(vec![rhai(PER_PLAYER)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let mut f = Frames::new();
+    let ev = |e: &str| Action::ModEvent { owner: "m:s".into(), event: e.into() };
+    let pick = || Action::ModPick { owner: "m:s".into(), tag: "p1".into(), at: [1.0, 2.0] };
+    let frames = [f.of(vec![]), f.of(vec![(0, ev("press")), (0, ev("all")), (0, pick())]), f.of(vec![(1, ev("press")), (1, pick())])];
+    let mut results = Vec::new();
+    for fr in &frames {
+        let (a, b) = (ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(a, b);
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+        results.push(a);
+        if fr.number == 1 {
+            let rt = &ga.mod_runtime;
+            assert!(rt.popup_for(0).is_none() && rt.popup_for(1).is_some_and(|p| p.0 == "One"));
+            assert!(rt.pick_for(0).is_none() && rt.pick_for(1).is_some_and(|p| p.tag == "p1"));
+            let shown: Vec<(bool, bool)> = rt.widgets.iter().map(|w| (w.widget.shown_to(0), w.widget.shown_to(1))).collect();
+            assert_eq!(shown, vec![(false, true), (true, true)]);
+        }
+    }
+    assert_eq!(results[1], vec![false, true, false], "player 0 can't press player 1's widget or answer their pick");
+    assert_eq!(results[2], vec![true, true]);
+    assert!(has(&ga, "m:s", "pressed: 1") && has(&ga, "m:s", "all: 0") && has(&ga, "m:s", "picked: 1"));
+    assert!(ga.mod_runtime.pick_for(1).is_none(), "answered");
+    // Dismissing is local: player 1's OK leaves nothing for player 0 to see either way.
+    ga.mod_runtime.dismiss_popup(1);
+    assert!(ga.mod_runtime.popup_for(1).is_none());
+}
+
+/// A pick put away on the picker's own computer (Escape, or sent) is still accepted when it
+/// arrives: the check uses what was asked, not what is shown.
+#[test]
+fn mod_versus_dismissed_pick_still_validates() {
+    let (mut g, mut r) = coop(vec![rhai(PER_PLAYER)]);
+    let mut f = Frames::new();
+    r.apply(&mut g, &f.of(vec![])).unwrap();
+    g.mod_cancel_pick(1);
+    assert!(g.mod_runtime.pick_for(1).is_none());
+    let res = r.apply(&mut g, &f.of(vec![(1, Action::ModPick { owner: "m:s".into(), tag: "p1".into(), at: [0.0, 0.0] })])).unwrap();
+    assert_eq!(res, vec![true]);
+    assert!(has(&g, "m:s", "picked: 1"));
+}
