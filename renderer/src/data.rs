@@ -35,6 +35,9 @@ pub struct GameData {
     /// Mod API 2 statuses declared by the enabled mods (`mod_status`), with their mod's id.
     #[serde(default)]
     pub mod_statuses: Vec<crate::mod_status::Decl>,
+    /// The enabled mods' `input` (`mod_input`), with their mod's id, in load order.
+    #[serde(default)]
+    pub mod_input: Vec<crate::mod_input::Owned>,
     /// The enabled mods' icons (`mod_visual`), as `mod:<id>/<path>`.
     #[serde(default)]
     pub mod_icons: Vec<String>,

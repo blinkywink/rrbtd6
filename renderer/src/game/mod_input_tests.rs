@@ -1,0 +1,145 @@
+//! Mod API 2 input events (`crate::mod_input`): batches reach `on_key` / `on_mouse` at the step
+//! boundary they are applied at, claims route by load order, and co-op peers given the same
+//! frames agree.
+use super::*;
+use crate::coop_game::Replica;
+use crate::mod_runtime::{Definition, Runtime};
+use rrbtd6_coop::{Action, Frame, Input, InputEvent, Spot};
+use serde_json::{json, Value};
+
+fn original() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json")
+}
+/// A game with mods (id, `input`) compiled in, in this load order, and these scripts.
+fn game_with(mods: &[(&str, Value)], scripts: Vec<Definition>) -> Game {
+    let manifests: Vec<crate::modding::Manifest> = mods.iter().map(|(id, input)| {
+        crate::modding::Manifest::parse(&serde_json::to_vec(&json!({"api_version": 2, "id": id, "name": id, "version": "1", "input": input,
+            "projectiles": [{"name": "spikes", "from": "RoadSpikes"}]})).unwrap()).unwrap()
+    }).collect();
+    let json = crate::modding::content::compile(&original(), &manifests.iter().collect::<Vec<_>>()).unwrap();
+    let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+    d.mode = String::new();
+    let mut g = Game::new(d);
+    g.cash = 1e6;
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(scripts);
+    g
+}
+fn rhai(id: &str, source: &str) -> Definition {
+    Definition { api: 2, id: id.into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+}
+fn wasm(id: &str, text: &str) -> Definition {
+    Definition { api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+        bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
+}
+fn spot(x: f32, y: f32) -> Spot { Spot { at: [x, y], screen: [400.0 + x, 300.0 + y], over_map: true } }
+fn seen<'a>(g: &'a Game, event: &'a str) -> Vec<&'a Value> { g.mod_runtime.seen.iter().filter(|(e, _)| e == event).map(|(_, v)| v).collect() }
+const B: u8 = 2;
+const Q: u8 = 17;
+
+/// Rhai: B down drops road spikes at the last mouse position (and pays 1 per key event seen).
+const RHAI: &str = r#"
+fn on_mouse(ctx) { if ctx.event.action == "move" { this.x = ctx.event.x; this.y = ctx.event.y; } [] }
+fn on_key(ctx) {
+    if ctx.event.key == "B" && ctx.event.action == "down" && this.x != () { spawn_projectile("spikes", this.x, this.y, 0.0); }
+    [#{op: "cash", amount: 1}]
+}"#;
+/// Wasm: the same with `num` (173 player, 174 action, 175 code; moves: event.x / event.y = 22 / 23).
+fn wat() -> String {
+    r#"(module
+        (import "rtd6" "spawn_projectile" (func $spawn (param i32 i32 f64 f64 f64 i64) (result i64)))
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "spikes")
+        (data (i32.const 16) "{\"op\":\"cash\",\"amount\":1}")
+        (global $x (mut f64) (f64.const 0)) (global $y (mut f64) (f64.const 0)) (global $has (mut i32) (i32.const 0))
+        (func (export "on_mouse")
+            (if (f64.eq (call $num (i32.const 174)) (f64.const 3)) (then
+                (global.set $x (call $num (i32.const 22))) (global.set $y (call $num (i32.const 23))) (global.set $has (i32.const 1)))))
+        (func (export "on_key")
+            (if (i32.and (i32.and (f64.eq (call $num (i32.const 175)) (f64.const 2)) (f64.eq (call $num (i32.const 174)) (f64.const 0))) (global.get $has))
+                (then (drop (call $spawn (i32.const 0) (i32.const 6) (global.get $x) (global.get $y) (f64.const 0) (i64.const 0)))))
+            (drop (call $command (i32.const 16) (i32.const 24)))))"#.into()
+}
+fn spikes_at(g: &Game, at: [f32; 2]) -> usize {
+    g.projectiles.iter().filter(|p| (p.pos[0] - at[0]).abs() < 1.0 && (p.pos[1] - at[1]).abs() < 1.0).count()
+}
+
+fn reaches_hooks(script: Definition) {
+    let mut g = game_with(&[("m", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![script]);
+    let at = [10.0, -20.0];
+    let cash = g.cash;
+    let events = vec![InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: B, action: 1, mods: 0 }, InputEvent::Move { spot: spot(at[0], at[1]) }];
+    // (Applied at a step boundary: the hooks run now; the move comes last in a batch, so the key
+    // presses before it find no position yet.)
+    g.mod_input(0, &events, 0);
+    assert_eq!(spikes_at(&g, at), 0);
+    assert_eq!(g.cash, cash + 2.0, "one call per key event");
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0);
+    assert_eq!(spikes_at(&g, at), 1, "B drops spikes at the mouse");
+    g.step();
+    assert_eq!(spikes_at(&g, at), 1);
+    let keys = seen(&g, "on_key");
+    assert_eq!(keys.len(), 3);
+    assert_eq!((keys[0]["key"].as_str(), keys[0]["action"].as_str(), keys[1]["action"].as_str(), keys[0]["player"].as_u64()), (Some("B"), Some("down"), Some("up"), Some(0)));
+}
+#[test]
+fn mod_input_rhai_reaches_hooks_at_the_step_boundary() { reaches_hooks(rhai("m:s", RHAI)); }
+#[test]
+fn mod_input_wasm_reaches_hooks_at_the_step_boundary() { reaches_hooks(wasm("m:w", &wat())); }
+
+#[test]
+fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
+    let script = |id: &str| rhai(id, "fn on_key(ctx) { [] } fn on_mouse(ctx) { [] }");
+    let mut g = game_with(&[("a", json!({"claim_keys": ["B"], "claim_mouse": ["right"]})), ("b", json!({"claim_keys": ["B"], "mouse_move": true}))],
+        vec![script("a:s"), script("b:s"), rhai("c:s", "fn on_key(ctx) { [] } fn on_mouse(ctx) { [] }")]);
+    let off = Spot { over_map: false, at: [0.0, 0.0], screen: [5.0, 5.0] };
+    g.mod_input(1, &[InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: Q, action: 0, mods: 1 },
+        InputEvent::Button { button: 1, action: 0, mods: 0, spot: spot(0.0, 0.0) }, InputEvent::Button { button: 1, action: 0, mods: 0, spot: off },
+        InputEvent::Move { spot: spot(1.0, 2.0) }, InputEvent::Wheel { x: 0.0, y: 2.0, mods: 0, spot: spot(1.0, 2.0) }], 0);
+    let calls: Vec<(String, String)> = g.mod_runtime.seen.iter().map(|(e, v)| (e.clone(), v["action"].as_str().unwrap_or("").to_owned() + v["key"].as_str().unwrap_or(""))).collect();
+    // (`seen` lists each dispatch once; who got it shows in the per-script counts below.)
+    assert_eq!(calls.len(), 6);
+    let got = |id: &str, event: &str| g.mod_runtime.calls_of(id, event);
+    assert_eq!((got("a:s", "on_key"), got("b:s", "on_key"), got("c:s", "on_key")), (2, 1, 1), "B to a only (first claim), Q to all");
+    assert_eq!((got("a:s", "on_mouse"), got("b:s", "on_mouse"), got("c:s", "on_mouse")), (3, 3, 2), "right over the map to a only; off the map to all; the move to b only; the wheel to all");
+    assert_eq!(seen(&g, "on_key")[1]["shift"].as_bool(), Some(true));
+}
+
+#[test]
+fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
+    let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", "fn on_tick(ctx) { [] }")]);
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0);
+    assert!(g.mod_runtime.seen.is_empty());
+}
+
+/// Two co-op peers given the same frames (one carrying a ModInput) reach the same digest, and
+/// the batch acted for its player at the frame's start.
+#[test]
+fn mod_input_coop_peers_agree() {
+    let make = || {
+        let mut g = game_with(&[("m", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![rhai("m:s", RHAI)]);
+        g.freeplay_seed = 1234567;
+        let mut r = Replica::new(vec![0, 1]).unwrap();
+        r.prepare(&mut g).unwrap();
+        (g, r)
+    };
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let at = [-30.0, 15.0];
+    let frames = [
+        Frame { number: 1, actions: vec![Input { slot: 1, sequence: 1, action: Action::ModInput { events: vec![InputEvent::Move { spot: spot(at[0], at[1]) }], dropped: 0 } }] },
+        Frame { number: 2, actions: vec![Input { slot: 1, sequence: 2, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 0, mods: 0 }], dropped: 2 } }] },
+        Frame { number: 3, actions: vec![Input { slot: 0, sequence: 1, action: Action::StartRound }] },
+    ];
+    for f in &frames {
+        assert_eq!(ra.apply(&mut ga, f).unwrap(), rb.apply(&mut gb, f).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb), "peers disagree at frame {}", f.number);
+        if f.number == 2 { assert_eq!((spikes_at(&ga, at), spikes_at(&gb, at)), (1, 1), "the spikes were made on both"); }
+    }
+    assert_eq!(seen(&ga, "on_key")[0]["player"].as_u64(), Some(1));
+    assert_eq!(seen(&ga, "on_key")[0]["dropped"].as_u64(), Some(2));
+    // A bad batch is refused before anything applies.
+    let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0 } }] };
+    assert!(ra.apply(&mut ga, &bad).is_err());
+}

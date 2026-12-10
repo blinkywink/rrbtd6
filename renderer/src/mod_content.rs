@@ -254,6 +254,12 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
             list.push(serde_json::to_value(d).map_err(|e|e.to_string())?);
         }
     }
+    // (Mod API 2: each mod's input claims, in load order: the first claim of a key wins.)
+    for manifest in mods.iter() {
+        let Some(input)=&manifest.input else{continue};
+        if game.get("mod_input").is_none(){game["mod_input"]=json!([]);}
+        game["mod_input"].as_array_mut().ok_or("Invalid input list")?.push(json!({"owner":manifest.id,"input":input}));
+    }
     // (Mod API 2: each mod's projectile templates, `<mod id>:<name>`, resolved against the game
     // as the mods' edits left it.)
     let mut templates=serde_json::Map::new();

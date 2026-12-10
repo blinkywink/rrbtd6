@@ -206,7 +206,8 @@ impl crate::mod_wasm::View for GameView<'_>{
                 (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
                 (171,&Payload::Leak{lives,..})=>return d.lives.unwrap_or(lives),
                 (172,Payload::Json(v))=>return e::reason_code(v),
-                (160..=172,_)=>return 0.0,
+                (173..=183,Payload::Json(v))=>return crate::mod_input::field(v,field),
+                (160..=183,_)=>return 0.0,
                 _=>{},
             }
             return match (self.event.bloon(),&self.event){
@@ -645,8 +646,9 @@ pub struct Runtime {
     pub spawn_slots:Vec<(i64,crate::mod_refs::Slot)>,
     pub spawn_live:Vec<u64>,
     pub spawn_step:(u64,u32),
-    /// Tests: every api 2 event dispatched, with its payload.
+    /// Tests: every api 2 event dispatched, with its payload, and each script call (script, event).
     #[cfg(test)] pub seen:Vec<(String,Value)>,
+    #[cfg(test)] pub calls:Vec<(String,String)>,
     fuel:Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,fuel_tick:u64,
 }
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
@@ -655,6 +657,7 @@ impl Clone for Runtime {
 }
 impl Runtime {
     /// Tests: a Rhai script's `this`, as text.
+    #[cfg(test)] pub fn calls_of(&self,id:&str,event:&str)->usize{self.calls.iter().filter(|c|c.0==id&&c.1==event).count()}
     #[cfg(test)] pub fn debug_state(&self,id:&str)->String{
         self.scripts.iter().find(|s|s.id==id).map(|s|match &s.body{Body::Rhai{state,..}=>state.to_string(),_=>String::new()}).unwrap_or_default()
     }
@@ -800,13 +803,14 @@ impl Runtime {
         let mut reindex=false;
         for k in 0..self.scripts.len() {
             let script=&self.scripts[k];
-            // (A status's events go to every script of its mod.)
-            let owned=|o:&str|if event.starts_with("on_status_"){crate::mod_status::mod_of(&script.id)==o}else{o==script.id};
+            // (A status's and a claimed input's events go to every script of its mod.)
+            let owned=|o:&str|if event.starts_with("on_status_")||matches!(event,"on_key"|"on_mouse"){crate::mod_status::mod_of(&script.id)==o}else{o==script.id};
             if script.disabled||(!script.events.contains(event)||script.muted.contains(event))||owner.is_some_and(|o|!owned(o))
                 ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0
                 // (api 2's hook: an api 1 script with a function of that name keeps it uncalled.)
                 ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
             if matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
+            #[cfg(test)] self.calls.push((script.id.clone(),event.into()));
             let call=self.call(script);
             if script.api>=2{call.borrow_mut().spawn=Some(self.spawn_room(g));}
             let script=&mut self.scripts[k];
@@ -984,6 +988,22 @@ impl Game {
             self.mod_runtime.revision+=1;
         }
         self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1]}));
+    }
+    /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: each event to its
+    /// hook in order, a claimed one to its mod's scripts only, moves only to mods that asked.
+    pub fn mod_input(&mut self,player:u8,events:&[rrbtd6_coop::InputEvent],dropped:u16){
+        let (keys,mouse)=(self.mod_runtime.listens("on_key"),self.mod_runtime.listens("on_mouse"));
+        if !keys&&!mouse{return;}
+        for e in events{
+            let (hook,payload)=crate::mod_input::payload(player,e,dropped);
+            if !self.mod_runtime.listens(hook){continue;}
+            if matches!(e,rrbtd6_coop::InputEvent::Move{..}){
+                for owner in self.mod_input_claims.moves.clone(){self.mod_event_payload(hook,Some(&owner),payload.clone());}
+                continue;
+            }
+            let owner=self.mod_input_claims.owner(e).map(str::to_owned);
+            self.mod_event_payload(hook,owner.as_deref(),payload);
+        }
     }
     pub fn mod_cancel_pick(&mut self){
         if self.mod_runtime.pick_request.take().is_some(){

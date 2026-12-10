@@ -136,13 +136,16 @@ impl Call {
     }
 }
 
-/// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 160-172
-/// are read with `num` only (the event's source and details: `mod_events`).
+/// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 160-183
+/// are read with `num` only (the event's source and details: `mod_events`; input: `mod_input`).
 pub const EVENT_REF: u32 = 100;
 const FIELDS: &[(u32, &str)] = &[
     (160, "source.cause"), (161, "source.attacker"), (162, "source.tower"), (163, "source.projectile"),
     (164, "source.tier.top"), (165, "source.tier.middle"), (166, "source.tier.bottom"), (167, "source.paragon"),
     (170, "event.status_only"), (171, "event.lives"), (172, "event.reason"),
+    (173, "event.player"), (174, "event.action"), (175, "event.code"), (176, "event.mods"), (177, "event.button"),
+    (178, "event.screen_x"), (179, "event.screen_y"), (180, "event.over_map"), (181, "event.wheel_x"), (182, "event.wheel_y"),
+    (183, "event.dropped"),
     (10, "bloon.id"), (11, "bloon.layer"), (12, "bloon.hp"), (13, "bloon.x"), (14, "bloon.y"), (15, "bloon.distance"),
     (16, "bloon.path"), (17, "bloon.is_moab"), (EVENT_REF, "event.ref"),
     (101, "bloon.hold"), (102, "bloon.camo"), (103, "bloon.fortified"), (104, "bloon.regrow"), (105, "bloon.ref"),

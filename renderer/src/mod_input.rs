@@ -1,0 +1,401 @@
+//! Mod API 2: key and mouse events for scripts (`on_key`, `on_mouse`; design in
+//! `docs/dev/research/mod-api-v2.md`, "Input events"; user docs `mods/README.md`, "Input").
+//!
+//! - A fixed table of physical keys with our own stable codes (`KEYS`); keys outside it are not
+//!   delivered. Mouse: left, right, middle (miniquad reports no extra buttons), moves, the wheel.
+//! - A player's events since their last send are one `Batch` (`rrbtd6_coop::Action::ModInput`):
+//!   keys and buttons in order (at most `InputEvent::MAX_KEYS` / `MAX_BUTTONS`, the rest dropped
+//!   and counted), then one move (the last position), then one wheel (deltas summed). It is
+//!   applied at a step boundary by `Game::mod_input`, the same in single player and co-op.
+//! - Claims (the manifest's `input`): a claimed key or button (mouse: over the map) is not handled
+//!   by the game during a match, and its events go only to the claiming mod. The first mod in load
+//!   order that claims one has it.
+//! - Capture (`Capture`) runs only while a script listens.
+use rrbtd6_coop::{InputEvent, Spot};
+use macroquad::miniquad;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// Actions: keys down / up / repeat, buttons down / up; `on_mouse` also has move and wheel.
+pub const DOWN: u8 = 0;
+pub const UP: u8 = 1;
+pub const REPEAT: u8 = 2;
+pub const MOVE: u8 = 3;
+pub const WHEEL: u8 = 4;
+const ACTIONS: [&str; 5] = ["down", "up", "repeat", "move", "wheel"];
+/// Modifier bits.
+pub const SHIFT: u8 = 1;
+pub const CTRL: u8 = 2;
+pub const ALT: u8 = 4;
+pub const META: u8 = 8;
+/// Buttons, by code.
+pub const BUTTONS: [&str; 3] = ["left", "right", "middle"];
+
+/// The keys mods get: (code, name). Codes are stable (`tools/modsdk-rs/src/abi.rs` KEY_*).
+pub const KEYS: [(u8, &str); 93] = [
+    (1, "A"), (2, "B"), (3, "C"), (4, "D"), (5, "E"), (6, "F"), (7, "G"), (8, "H"), (9, "I"), (10, "J"),
+    (11, "K"), (12, "L"), (13, "M"), (14, "N"), (15, "O"), (16, "P"), (17, "Q"), (18, "R"), (19, "S"),
+    (20, "T"), (21, "U"), (22, "V"), (23, "W"), (24, "X"), (25, "Y"), (26, "Z"),
+    (30, "0"), (31, "1"), (32, "2"), (33, "3"), (34, "4"), (35, "5"), (36, "6"), (37, "7"), (38, "8"), (39, "9"),
+    (41, "F1"), (42, "F2"), (43, "F3"), (44, "F4"), (45, "F5"), (46, "F6"), (47, "F7"), (48, "F8"),
+    (49, "F9"), (50, "F10"), (51, "F11"), (52, "F12"),
+    (60, "Space"), (61, "Enter"), (62, "Tab"), (63, "Backspace"), (64, "Escape"), (65, "Insert"),
+    (66, "Delete"), (67, "Home"), (68, "End"), (69, "PageUp"), (70, "PageDown"),
+    (71, "Up"), (72, "Down"), (73, "Left"), (74, "Right"),
+    (80, "Minus"), (81, "Equal"), (82, "Comma"), (83, "Period"), (84, "Slash"), (85, "Semicolon"),
+    (86, "Apostrophe"), (87, "LeftBracket"), (88, "RightBracket"), (89, "Backslash"), (90, "Grave"),
+    (100, "Num0"), (101, "Num1"), (102, "Num2"), (103, "Num3"), (104, "Num4"), (105, "Num5"),
+    (106, "Num6"), (107, "Num7"), (108, "Num8"), (109, "Num9"), (110, "NumEnter"),
+    (120, "LeftShift"), (121, "RightShift"), (122, "LeftCtrl"), (123, "RightCtrl"),
+    (124, "LeftAlt"), (125, "RightAlt"), (126, "LeftMeta"), (127, "RightMeta"),
+];
+/// Never claimable: what `main.rs` checks directly (Escape: cancel / pause; Enter and Num
+/// Enter: confirm; F1-F6 view and dev keys; F11 full screen) and the modifiers.
+pub const RESERVED_KEYS: [&str; 18] = ["Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F6", "F11",
+    "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"];
+/// Left mouse places and selects towers: never claimable.
+pub const RESERVED_BUTTONS: [&str; 1] = ["left"];
+
+pub fn key_code(name: &str) -> Option<u8> { KEYS.iter().find(|k| k.1 == name).map(|k| k.0) }
+pub fn key_name(code: u8) -> &'static str { KEYS.iter().find(|k| k.0 == code).map_or("", |k| k.1) }
+
+/// The manifest's `input` (api 2).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Decl {
+    /// Keys (`KEYS` names) the game doesn't handle in a match; their events go to this mod only.
+    #[serde(skip_serializing_if = "Vec::is_empty")] pub claim_keys: Vec<String>,
+    /// Buttons ("right", "middle") the game doesn't handle over the map; likewise.
+    #[serde(skip_serializing_if = "Vec::is_empty")] pub claim_mouse: Vec<String>,
+    /// `on_mouse` also gets moves.
+    #[serde(skip_serializing_if = "std::ops::Not::not")] pub mouse_move: bool,
+}
+pub const MAX_CLAIMS: usize = 16;
+/// A mod's `input` in the game JSON (`mod_input`, load order), so co-op players agree.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Owned { pub owner: String, pub input: Decl }
+pub fn validate(d: Option<&Decl>, api: u32) -> Result<(), String> {
+    let Some(d) = d else { return Ok(()) };
+    if api < 2 { return Err("input needs api_version 2".into()); }
+    if d.claim_keys.len() > MAX_CLAIMS { return Err(format!("A mod claims at most {MAX_CLAIMS} keys")); }
+    for (k, key) in d.claim_keys.iter().enumerate() {
+        if key_code(key).is_none() { return Err(format!("Unknown key {key:?} in input.claim_keys (see mods/README.md, \"Input\")")); }
+        if RESERVED_KEYS.contains(&key.as_str()) { return Err(format!("{key} is the game's own key; it can't be claimed")); }
+        if d.claim_keys[..k].contains(key) { return Err(format!("{key} is claimed twice")); }
+    }
+    for (k, b) in d.claim_mouse.iter().enumerate() {
+        if !BUTTONS.contains(&b.as_str()) { return Err(format!("Unknown button {b:?} in input.claim_mouse (right or middle)")); }
+        if RESERVED_BUTTONS.contains(&b.as_str()) { return Err(format!("The {b} button is the game's own; it can't be claimed")); }
+        if d.claim_mouse[..k].contains(b) { return Err(format!("{b} is claimed twice")); }
+    }
+    Ok(())
+}
+
+/// Who has each claim, and which mods want moves, from the scripts' `input` in load order.
+#[derive(Clone, Debug, Default)]
+pub struct Claims {
+    keys: Vec<(u8, String)>,
+    buttons: Vec<(u8, String)>,
+    pub moves: Vec<String>,
+}
+impl Claims {
+    /// (mod id, its `input`) in load order; a mod may be listed once per script.
+    pub fn new<'a>(decls: impl IntoIterator<Item = (&'a str, &'a Decl)>) -> Self {
+        let mut c = Self::default();
+        for (owner, d) in decls {
+            for k in d.claim_keys.iter().filter_map(|k| key_code(k)) {
+                if !c.keys.iter().any(|x| x.0 == k) { c.keys.push((k, owner.into())); }
+            }
+            for b in d.claim_mouse.iter().filter_map(|b| BUTTONS.iter().position(|n| n == b)) {
+                if !c.buttons.iter().any(|x| x.0 == b as u8) { c.buttons.push((b as u8, owner.into())); }
+            }
+            if d.mouse_move && !c.moves.iter().any(|m| m == owner) { c.moves.push(owner.into()); }
+        }
+        c
+    }
+    pub fn key(&self, code: u8) -> Option<&str> { self.keys.iter().find(|x| x.0 == code).map(|x| x.1.as_str()) }
+    pub fn button(&self, b: u8) -> Option<&str> { self.buttons.iter().find(|x| x.0 == b).map(|x| x.1.as_str()) }
+    pub fn claimed_keys(&self) -> impl Iterator<Item = u8> + '_ { self.keys.iter().map(|x| x.0) }
+    pub fn is_empty(&self) -> bool { self.keys.is_empty() && self.buttons.is_empty() }
+    /// The mod the event goes to alone, if claimed (a button only over the map).
+    pub fn owner(&self, e: &InputEvent) -> Option<&str> {
+        match e {
+            InputEvent::Key { code, .. } => self.key(*code),
+            InputEvent::Button { button, spot, .. } if spot.over_map => self.button(*button),
+            _ => None,
+        }
+    }
+}
+/// Claims a mod loses to an earlier one in load order: (mod, message), for its Mods card.
+pub fn conflicts<'a>(mods: impl IntoIterator<Item = (&'a str, &'a str, &'a Decl)>) -> Vec<(String, String)> {
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    let mut out = Vec::new();
+    for (id, name, d) in mods {
+        for c in d.claim_keys.iter().map(|k| format!("key {k}")).chain(d.claim_mouse.iter().map(|b| format!("{b} mouse button"))) {
+            match seen.iter().find(|s| s.0 == c) {
+                Some((_, first)) => out.push((id.to_owned(), format!("Input: the {c} is claimed by {first}, earlier in the load order; this mod doesn't get it"))),
+                None => seen.push((c, name)),
+            }
+        }
+    }
+    out
+}
+
+/// One player's events since their last send.
+#[derive(Default)]
+pub struct Batch {
+    events: Vec<InputEvent>,
+    keys: usize,
+    buttons: usize,
+    last: Option<Spot>,
+    wheel: Option<(f32, f32, u8, Spot)>,
+    pub dropped: u16,
+}
+impl Batch {
+    pub fn key(&mut self, code: u8, action: u8, mods: u8) {
+        if self.keys >= InputEvent::MAX_KEYS { self.dropped = self.dropped.saturating_add(1); return; }
+        self.keys += 1;
+        self.events.push(InputEvent::Key { code, action, mods });
+    }
+    pub fn button(&mut self, button: u8, action: u8, mods: u8, spot: Spot) {
+        if self.buttons >= InputEvent::MAX_BUTTONS { self.dropped = self.dropped.saturating_add(1); return; }
+        self.buttons += 1;
+        self.events.push(InputEvent::Button { button, action, mods, spot });
+    }
+    pub fn moved(&mut self, spot: Spot) { self.last = Some(spot); }
+    pub fn wheel(&mut self, x: f32, y: f32, mods: u8, spot: Spot) {
+        let w = self.wheel.get_or_insert((0.0, 0.0, mods, spot));
+        w.0 = (w.0 + x).clamp(-10000.0, 10000.0);
+        w.1 = (w.1 + y).clamp(-10000.0, 10000.0);
+        w.2 = mods;
+        w.3 = spot;
+    }
+    pub fn is_empty(&self) -> bool { self.events.is_empty() && self.last.is_none() && self.wheel.is_none() && self.dropped == 0 }
+    /// The batch to send (keys and buttons in order, then the move, then the wheel), if any.
+    pub fn take(&mut self) -> Option<(Vec<InputEvent>, u16)> {
+        if self.is_empty() { return None; }
+        let mut b = std::mem::take(self);
+        if let Some(spot) = b.last { b.events.push(InputEvent::Move { spot }); }
+        if let Some((x, y, mods, spot)) = b.wheel { b.events.push(InputEvent::Wheel { x, y, mods, spot }); }
+        Some((b.events, b.dropped))
+    }
+}
+
+/// The hook and its `ctx.event` for one event of player `player`'s batch.
+pub fn payload(player: u8, e: &InputEvent, dropped: u16) -> (&'static str, Value) {
+    let mods = |m: u8| json!({"mods": m, "shift": m & SHIFT != 0, "ctrl": m & CTRL != 0, "alt": m & ALT != 0, "meta": m & META != 0});
+    let spot = |v: &mut Value, s: &Spot| {
+        for (k, x) in [("x", json!(s.at[0])), ("y", json!(s.at[1])), ("position", json!(s.at)), ("screen_x", json!(s.screen[0])),
+            ("screen_y", json!(s.screen[1])), ("over_map", json!(s.over_map))] { v[k] = x; }
+    };
+    let (hook, mut v) = match e {
+        InputEvent::Key { code, action, mods: m } => {
+            let mut v = mods(*m);
+            v["key"] = json!(key_name(*code));
+            v["code"] = json!(code);
+            v["action"] = json!(ACTIONS[*action as usize]);
+            v["action_code"] = json!(action);
+            ("on_key", v)
+        }
+        InputEvent::Button { button, action, mods: m, spot: s } => {
+            let mut v = mods(*m);
+            v["button"] = json!(BUTTONS[*button as usize]);
+            v["button_code"] = json!(button);
+            v["action"] = json!(ACTIONS[*action as usize]);
+            v["action_code"] = json!(action);
+            spot(&mut v, s);
+            ("on_mouse", v)
+        }
+        InputEvent::Move { spot: s } => {
+            let mut v = json!({"action": "move", "action_code": MOVE, "button": "", "button_code": -1, "mods": 0});
+            spot(&mut v, s);
+            ("on_mouse", v)
+        }
+        InputEvent::Wheel { x, y, mods: m, spot: s } => {
+            let mut v = mods(*m);
+            v["action"] = json!("wheel");
+            v["action_code"] = json!(WHEEL);
+            v["button"] = json!("");
+            v["button_code"] = json!(-1);
+            v["wheel_x"] = json!(x);
+            v["wheel_y"] = json!(y);
+            spot(&mut v, s);
+            ("on_mouse", v)
+        }
+    };
+    v["player"] = json!(player);
+    v["dropped"] = json!(dropped);
+    (hook, v)
+}
+/// `num` ids 173-183 (`mod_refs::FIELDS`) from an input payload.
+pub fn field(v: &Value, field: u32) -> f64 {
+    let key = match field {
+        173 => "player", 174 => "action_code", 175 => "code", 176 => "mods", 177 => "button_code", 178 => "screen_x",
+        179 => "screen_y", 180 => "over_map", 181 => "wheel_x", 182 => "wheel_y", 183 => "dropped", _ => return 0.0,
+    };
+    match &v[key] { Value::Bool(b) => *b as u8 as f64, x => x.as_f64().unwrap_or(0.0) }
+}
+
+/// miniquad's key codes in `KEYS` (others aren't delivered).
+fn from_keycode(k: macroquad::prelude::KeyCode) -> Option<u8> {
+    use macroquad::prelude::KeyCode as K;
+    const MAP: [(K, u8); 93] = [
+        (K::A, 1), (K::B, 2), (K::C, 3), (K::D, 4), (K::E, 5), (K::F, 6), (K::G, 7), (K::H, 8), (K::I, 9), (K::J, 10),
+        (K::K, 11), (K::L, 12), (K::M, 13), (K::N, 14), (K::O, 15), (K::P, 16), (K::Q, 17), (K::R, 18), (K::S, 19),
+        (K::T, 20), (K::U, 21), (K::V, 22), (K::W, 23), (K::X, 24), (K::Y, 25), (K::Z, 26),
+        (K::Key0, 30), (K::Key1, 31), (K::Key2, 32), (K::Key3, 33), (K::Key4, 34), (K::Key5, 35), (K::Key6, 36),
+        (K::Key7, 37), (K::Key8, 38), (K::Key9, 39),
+        (K::F1, 41), (K::F2, 42), (K::F3, 43), (K::F4, 44), (K::F5, 45), (K::F6, 46), (K::F7, 47), (K::F8, 48),
+        (K::F9, 49), (K::F10, 50), (K::F11, 51), (K::F12, 52),
+        (K::Space, 60), (K::Enter, 61), (K::Tab, 62), (K::Backspace, 63), (K::Escape, 64), (K::Insert, 65),
+        (K::Delete, 66), (K::Home, 67), (K::End, 68), (K::PageUp, 69), (K::PageDown, 70),
+        (K::Up, 71), (K::Down, 72), (K::Left, 73), (K::Right, 74),
+        (K::Minus, 80), (K::Equal, 81), (K::Comma, 82), (K::Period, 83), (K::Slash, 84), (K::Semicolon, 85),
+        (K::Apostrophe, 86), (K::LeftBracket, 87), (K::RightBracket, 88), (K::Backslash, 89), (K::GraveAccent, 90),
+        (K::Kp0, 100), (K::Kp1, 101), (K::Kp2, 102), (K::Kp3, 103), (K::Kp4, 104), (K::Kp5, 105),
+        (K::Kp6, 106), (K::Kp7, 107), (K::Kp8, 108), (K::Kp9, 109), (K::KpEnter, 110),
+        (K::LeftShift, 120), (K::RightShift, 121), (K::LeftControl, 122), (K::RightControl, 123),
+        (K::LeftAlt, 124), (K::RightAlt, 125), (K::LeftSuper, 126), (K::RightSuper, 127),
+    ];
+    MAP.iter().find(|m| m.0 == k).map(|m| m.1)
+}
+/// The `KeyCode` of a key code (for `Binds`' claimed keys).
+pub fn to_keycode(code: u8) -> Option<macroquad::prelude::KeyCode> {
+    use macroquad::prelude::KeyCode as K;
+    [K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M, K::N, K::O, K::P, K::Q, K::R, K::S,
+        K::T, K::U, K::V, K::W, K::X, K::Y, K::Z, K::Key0, K::Key1, K::Key2, K::Key3, K::Key4, K::Key5, K::Key6, K::Key7,
+        K::Key8, K::Key9, K::F7, K::F8, K::F9, K::F10, K::F12, K::Space, K::Tab, K::Backspace, K::Insert, K::Delete,
+        K::Home, K::End, K::PageUp, K::PageDown, K::Up, K::Down, K::Left, K::Right, K::Minus, K::Equal, K::Comma,
+        K::Period, K::Slash, K::Semicolon, K::Apostrophe, K::LeftBracket, K::RightBracket, K::Backslash, K::GraveAccent,
+        K::Kp0, K::Kp1, K::Kp2, K::Kp3, K::Kp4, K::Kp5, K::Kp6, K::Kp7, K::Kp8, K::Kp9]
+        .into_iter().find(|k| from_keycode(*k) == Some(code))
+}
+fn mods_of(m: miniquad::KeyMods) -> u8 {
+    (m.shift as u8) * SHIFT | (m.ctrl as u8) * CTRL | (m.alt as u8) * ALT | (m.logo as u8) * META
+}
+
+/// The window's key and mouse events for mods (macroquad's input subscriber, registered the first
+/// time a match has a listener; afterwards drained every frame in a match, and anything that piled
+/// up while not in one thrown away).
+#[derive(Default)]
+pub struct Capture {
+    subscriber: Option<usize>,
+    last_frame: u64,
+    pub batch: Batch,
+    /// The modifier keys held (wheel and button events carry them).
+    mods: u8,
+    /// When the batch was last sent (co-op: at most every 0.1 s).
+    pub sent_at: f64,
+}
+struct Sink<'a, F: FnMut(f32, f32) -> Spot> { batch: &'a mut Batch, mods: &'a mut u8, keys: bool, mouse: bool, moves: bool, locate: F }
+impl<F: FnMut(f32, f32) -> Spot> miniquad::EventHandler for Sink<'_, F> {
+    fn update(&mut self) {}
+    fn draw(&mut self) {}
+    fn key_down_event(&mut self, k: miniquad::KeyCode, m: miniquad::KeyMods, repeat: bool) {
+        *self.mods = mods_of(m);
+        if let (true, Some(code)) = (self.keys, from_keycode(k)) { self.batch.key(code, if repeat { REPEAT } else { DOWN }, *self.mods); }
+    }
+    fn key_up_event(&mut self, k: miniquad::KeyCode, m: miniquad::KeyMods) {
+        *self.mods = mods_of(m);
+        if let (true, Some(code)) = (self.keys, from_keycode(k)) { self.batch.key(code, UP, *self.mods); }
+    }
+    fn mouse_button_down_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) { self.button(b, DOWN, x, y); }
+    fn mouse_button_up_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) { self.button(b, UP, x, y); }
+    fn mouse_motion_event(&mut self, x: f32, y: f32) {
+        if self.moves { let s = (self.locate)(x, y); self.batch.moved(s); }
+    }
+    fn mouse_wheel_event(&mut self, x: f32, y: f32) {
+        if self.mouse { let (s, m) = ((self.locate)(macroquad::prelude::mouse_position().0, macroquad::prelude::mouse_position().1), *self.mods); self.batch.wheel(x, y, m, s); }
+    }
+}
+impl<F: FnMut(f32, f32) -> Spot> Sink<'_, F> {
+    fn button(&mut self, b: miniquad::MouseButton, action: u8, x: f32, y: f32) {
+        let code = match b { miniquad::MouseButton::Left => 0, miniquad::MouseButton::Right => 1, miniquad::MouseButton::Middle => 2, _ => return };
+        if self.mouse { let s = (self.locate)(x, y); self.batch.button(code, action, *self.mods, s); }
+    }
+}
+impl Capture {
+    /// This frame's events into `batch`. `active`: a match with a listener, focused, no menu or
+    /// text field open. `keys` / `mouse` / `moves`: what scripts listen to. `locate`: a screen
+    /// position's spot.
+    pub fn frame(&mut self, frame: u64, active: bool, keys: bool, mouse: bool, moves: bool, locate: impl FnMut(f32, f32) -> Spot) {
+        if !active && self.subscriber.is_none() { return; }
+        let id = *self.subscriber.get_or_insert_with(macroquad::input::utils::register_input_subscriber);
+        // (A gap: frames not in a match, whose events are stale.)
+        let fresh = active && self.last_frame + 1 == frame;
+        self.last_frame = frame;
+        let mut throwaway = Batch::default();
+        let mut sink = Sink { batch: if fresh { &mut self.batch } else { &mut throwaway }, mods: &mut self.mods, keys, mouse, moves, locate };
+        macroquad::input::utils::repeat_all_miniquad_input(&mut sink, id);
+        if !active { self.batch = Batch::default(); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn spot(x: f32) -> Spot { Spot { at: [x, 0.0], screen: [x + 100.0, 5.0], over_map: true } }
+    #[test]
+    fn mod_input_batches_coalesce_moves_sum_wheels_and_cap_keys() {
+        let mut b = Batch::default();
+        assert!(b.take().is_none());
+        b.moved(spot(1.0));
+        for k in 0..20 { b.key(2, if k % 2 == 0 { DOWN } else { UP }, 0); }
+        b.wheel(0.0, 1.5, 0, spot(2.0));
+        b.button(1, DOWN, SHIFT, spot(3.0));
+        b.moved(spot(4.0));
+        b.wheel(0.0, -0.5, CTRL, spot(5.0));
+        let (events, dropped) = b.take().unwrap();
+        assert_eq!(dropped, 4);
+        assert_eq!(events.len(), 16 + 1 + 2);
+        assert!(matches!(events[16], InputEvent::Button { button: 1, action: DOWN, mods: SHIFT, .. }));
+        assert_eq!(events[17], InputEvent::Move { spot: spot(4.0) });
+        assert_eq!(events[18], InputEvent::Wheel { x: 0.0, y: 1.0, mods: CTRL, spot: spot(5.0) });
+        assert!(InputEvent::batch_valid(&events));
+        assert!(b.take().is_none(), "taken");
+        for _ in 0..20 { b.button(2, UP, 0, spot(0.0)); }
+        let (events, dropped) = b.take().unwrap();
+        assert_eq!((events.len(), dropped), (InputEvent::MAX_BUTTONS, 4));
+        // Invalid ones are refused on the wire.
+        assert!(!InputEvent::batch_valid(&[InputEvent::Key { code: 1, action: 3, mods: 0 }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5000.0, 0.0], screen: [0.0, 0.0], over_map: true } }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Move { spot: Spot { at: [5.0, 0.0], screen: [0.0, 0.0], over_map: false } }]));
+        assert!(!InputEvent::batch_valid(&[InputEvent::Wheel { x: f32::NAN, y: 0.0, mods: 0, spot: spot(0.0) }]));
+        assert!(!InputEvent::batch_valid(&vec![InputEvent::Move { spot: spot(0.0) }; 2]));
+    }
+    #[test]
+    fn mod_input_claims_validate_and_resolve_by_load_order() {
+        let d = |keys: &[&str], mouse: &[&str]| Decl { claim_keys: keys.iter().map(|s| s.to_string()).collect(), claim_mouse: mouse.iter().map(|s| s.to_string()).collect(), mouse_move: false };
+        assert!(validate(Some(&d(&["B", "Space", "Num5"], &["right", "middle"])), 2).is_ok());
+        assert!(validate(Some(&d(&["B"], &[])), 1).unwrap_err().contains("api_version 2"));
+        assert!(validate(Some(&d(&["b"], &[])), 2).unwrap_err().contains("Unknown key"));
+        assert!(validate(Some(&d(&["Escape"], &[])), 2).unwrap_err().contains("can't be claimed"));
+        assert!(validate(Some(&d(&["LeftShift"], &[])), 2).unwrap_err().contains("can't be claimed"));
+        assert!(validate(Some(&d(&[], &["left"])), 2).unwrap_err().contains("can't be claimed"));
+        assert!(validate(Some(&d(&["B", "B"], &[])), 2).unwrap_err().contains("twice"));
+        let names: Vec<String> = KEYS.iter().filter(|k| !RESERVED_KEYS.contains(&k.1)).take(17).map(|k| k.1.to_string()).collect();
+        assert!(validate(Some(&Decl { claim_keys: names, ..Decl::default() }), 2).unwrap_err().contains("at most"));
+        let (a, b) = (d(&["B", "Q"], &["right"]), d(&["B"], &["right", "middle"]));
+        let c = Claims::new([("a", &a), ("b", &b)]);
+        assert_eq!((c.key(2), c.key(17), c.button(1), c.button(2)), (Some("a"), Some("a"), Some("a"), Some("b")));
+        let off = InputEvent::Button { button: 1, action: DOWN, mods: 0, spot: Spot { over_map: false, ..Spot::default() } };
+        assert_eq!(c.owner(&off), None, "a mouse claim holds over the map only");
+        let w = conflicts([("a", "Mod A", &a), ("b", "Mod B", &b)]);
+        assert_eq!(w.len(), 2);
+        assert!(w.iter().all(|(id, m)| id == "b" && m.contains("Mod A")));
+        // Every table key maps back to a miniquad key (and its code is the table's).
+        for (code, name) in KEYS { assert_eq!(key_code(name), Some(code)); if !RESERVED_KEYS.contains(&name) { assert_eq!(to_keycode(code).and_then(from_keycode), Some(code), "{name}"); } }
+    }
+    #[test]
+    fn mod_input_payloads_have_the_documented_fields() {
+        let (hook, v) = payload(1, &InputEvent::Key { code: 2, action: REPEAT, mods: SHIFT | META }, 3);
+        assert_eq!(hook, "on_key");
+        assert_eq!((v["key"].as_str(), v["action"].as_str(), v["player"].as_u64(), v["shift"].as_bool(), v["meta"].as_bool(), v["dropped"].as_u64()),
+            (Some("B"), Some("repeat"), Some(1), Some(true), Some(true), Some(3)));
+        assert_eq!((field(&v, 173), field(&v, 174), field(&v, 175), field(&v, 176)), (1.0, 2.0, 2.0, 9.0));
+        let (hook, v) = payload(0, &InputEvent::Wheel { x: 0.0, y: -2.0, mods: 0, spot: spot(7.0) }, 0);
+        assert_eq!(hook, "on_mouse");
+        assert_eq!((v["x"].as_f64(), v["screen_x"].as_f64(), v["wheel_y"].as_f64(), field(&v, 180), field(&v, 177)), (Some(7.0), Some(107.0), Some(-2.0), 1.0, -1.0));
+    }
+}

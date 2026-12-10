@@ -8,14 +8,15 @@ pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;
-pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
+pub use match_flow::{Action,InputEvent,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
 /// 24: lobby profiles carry Monkey Knowledge (a match runs with every player's).
 /// 25: join requests carry the player's versions (Build) and the identity is hashed from the
 /// simulation data canonically (identity.rs), so a refusal can say what differs.
-pub const VERSION:u32=25;
+/// 26: Action::ModInput (mods' key and mouse events).
+pub const VERSION:u32=26;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

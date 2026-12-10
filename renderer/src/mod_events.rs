@@ -33,7 +33,7 @@ pub const EVENTS: [(&str, u32); 9] = [("on_hit", ON_HIT), ("on_bloon_spawn", BLO
     ("before_leak", BEFORE_LEAK), ("on_bloon_gone", BLOON_GONE), ("on_projectile_spawn", PROJ_SPAWN), ("on_projectile_end", PROJ_END),
     ("on_status_tick", STATUS_TICK), ("on_status_end", STATUS_END)];
 /// Hooks only api 2 scripts get: an api 1 script with a function of that name keeps it uncalled.
-pub fn v2_only(event: &str) -> bool { event == "on_timer" || EVENTS.iter().any(|e| e.0 == event) }
+pub fn v2_only(event: &str) -> bool { matches!(event, "on_timer" | "on_key" | "on_mouse") || EVENTS.iter().any(|e| e.0 == event) }
 
 /// Causes, as numbers (`source.cause`) and names.
 pub const ATTACK: u8 = 0;

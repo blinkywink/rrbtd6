@@ -45,6 +45,8 @@ pub struct Manifest {
     /// Mod API 2: GLSL hooks for the game world's shaders (`mod_shaders`), api_version 2 only.
     /// Presentation only: never hashed, never seen by the simulation.
     #[serde(default,skip_serializing_if="Option::is_none")] pub shaders:Option<crate::mod_shaders::Shaders>,
+    /// Mod API 2: key and mouse claims, and whether `on_mouse` gets moves (`mod_input`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub input:Option<crate::mod_input::Decl>,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -246,6 +248,7 @@ impl Manifest {
         crate::mod_visual::validate(&m.icons,&m.statuses,m.api_version)?;
         crate::mod_spawn::validate(&m.projectiles,m.api_version)?;
         crate::mod_shaders::validate(m.shaders.as_ref(),m.api_version)?;
+        crate::mod_input::validate(m.input.as_ref(),m.api_version)?;
         Ok(m)
     }
 }

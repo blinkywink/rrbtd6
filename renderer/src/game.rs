@@ -163,6 +163,8 @@ mod mod_event_tests;
 mod mod_status_tests;
 #[cfg(test)]
 mod mod_spawn_tests;
+#[cfg(test)]
+mod mod_input_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -5061,6 +5063,8 @@ pub struct Game {
     /// Mod API 2 stage D: the statuses the mods declare (`mod_status`; a status's key is its index).
     pub(crate) mod_statuses: Vec<crate::mod_status::Decl>,
     pub(crate) mod_icons: Vec<String>,
+    /// Mod API 2: who has each key and button claim, and which mods get moves (`mod_input`).
+    pub mod_input_claims: crate::mod_input::Claims,
     /// The enabled mods' shader hooks (`mod_shaders`): presentation only, never hashed. One Arc
     /// per loaded match, so the renderer knows when to rebuild its overrides.
     pub(crate) mod_shaders: std::sync::Arc<Vec<crate::mod_shaders::Decl>>,
@@ -8849,6 +8853,7 @@ impl Game {
             mod_events: Default::default(),
             mod_statuses: std::mem::take(&mut d.mod_statuses),
             mod_icons: std::mem::take(&mut d.mod_icons),
+            mod_input_claims: crate::mod_input::Claims::new(d.mod_input.iter().map(|o| (o.owner.as_str(), &o.input))),
             mod_shader_data: crate::mod_shaders::staging(&d.mod_shaders),
             mod_shaders: std::sync::Arc::new(std::mem::take(&mut d.mod_shaders)),
             mod_text: std::mem::take(&mut d.mod_text),

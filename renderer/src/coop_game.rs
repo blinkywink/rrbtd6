@@ -266,6 +266,11 @@ impl Replica{
                 if !g.mod_runtime.active(){return false;}
                 g.mod_map_pick(owner,tag,*at);true
             },
+            // Mods' key and mouse events, for this player (`mod_input`).
+            Action::ModInput{events,dropped}=>{
+                if !g.mod_runtime.active(){return false;}
+                g.mod_input(slot,events,*dropped);true
+            },
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};
                 // (The room's Powers rule: off, or only the utility ones.)

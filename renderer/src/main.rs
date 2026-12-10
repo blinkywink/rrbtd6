@@ -48,6 +48,7 @@ mod mod_refs;
 mod mod_events;
 mod mod_status;
 mod mod_spawn;
+mod mod_input;
 mod mod_entities;
 mod mod_ui;
 mod mod_visual;

@@ -35,6 +35,10 @@ pub enum Action{
     ModTowerEvent{owner:String,event:String,tower:u64},
     /// A player's map click fulfilling a mod's interactive `pick_map` request.
     ModPick{owner:String,tag:String,at:[f32;2]},
+    /// A player's key and mouse events for mods' `on_key` / `on_mouse` since their last send
+    /// (renderer `mod_input`): keys and buttons in order, then one move, then one wheel;
+    /// `dropped` counts the events past the caps.
+    ModInput{events:Vec<InputEvent>,dropped:u16},
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
@@ -101,12 +105,45 @@ impl Action{
             Self::ModTowerEvent{owner,event,..}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
             Self::ModPick{owner,tag,at}=>!owner.is_empty()&&owner.len()<=64&&owner.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
+            Self::ModInput{events,..}=>InputEvent::batch_valid(events),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
                 &&!name.trim().is_empty()&&name.chars().count()<=20&&!name.chars().any(char::is_control),
             _=>true,
+        }
+    }
+}
+/// Where the pointer was: the map (world) position, the window (screen) position, and whether it
+/// was over the map (else the world position is 0, 0).
+#[derive(Clone,Copy,Debug,Default,Serialize,Deserialize,PartialEq)]
+pub struct Spot{pub at:[f32;2],pub screen:[f32;2],pub over_map:bool}
+/// One input event for mods (renderer `mod_input`: key codes, actions, buttons, modifier bits).
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub enum InputEvent{
+    Key{code:u8,action:u8,mods:u8},
+    Button{button:u8,action:u8,mods:u8,spot:Spot},
+    Move{spot:Spot},
+    Wheel{x:f32,y:f32,mods:u8,spot:Spot},
+}
+impl InputEvent{
+    /// Key and button events per batch; plus one move and one wheel.
+    pub const MAX_KEYS:usize=16;
+    pub const MAX_BUTTONS:usize=16;
+    pub fn batch_valid(events:&[InputEvent])->bool{
+        let count=|f:fn(&InputEvent)->bool|events.iter().filter(|e|f(e)).count();
+        count(|e|matches!(e,Self::Key{..}))<=Self::MAX_KEYS&&count(|e|matches!(e,Self::Button{..}))<=Self::MAX_BUTTONS
+            &&count(|e|matches!(e,Self::Move{..}))<=1&&count(|e|matches!(e,Self::Wheel{..}))<=1&&events.iter().all(Self::valid)
+    }
+    pub fn valid(&self)->bool{
+        let spot=|s:&Spot|s.at.iter().all(|v|v.is_finite()&&v.abs()<=4096.0)&&s.screen.iter().all(|v|v.is_finite()&&(0.0..=16384.0).contains(v))
+            &&(s.over_map||s.at==[0.0,0.0]);
+        match self{
+            Self::Key{code,action,mods}=>*code>0&&*action<3&&*mods<16,
+            Self::Button{button,action,mods,spot:s}=>*button<3&&*action<2&&*mods<16&&spot(s),
+            Self::Move{spot:s}=>spot(s),
+            Self::Wheel{x,y,mods,spot:s}=>[x,y].iter().all(|v|v.is_finite()&&v.abs()<=10000.0)&&*mods<16&&spot(s),
         }
     }
 }
