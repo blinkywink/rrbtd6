@@ -318,6 +318,43 @@ user docs `mods/README.md`, "Projectiles"; example `tools/mod_examples/trap-bloo
 - No mods: the `mod_free_*` digest tests are unchanged (no-mod paths untouched beyond the
   `matches!(origin, Origin::Mod)` test in `emit_inner`, behind the FIRE intercept bit).
 
+## Input events (2026-12-09)
+
+Owner request: arbitrary mouse and keyboard events for mods. Code: `renderer/src/mod_input.rs`
+(key table, batches, claims), `rrbtd6_coop::InputEvent` / `Action::ModInput`,
+`Game::mod_input`; user docs `mods/README.md`, "Input"; example `tools/mod_examples/spike-drop`.
+
+- Hooks (api 2, Rhai and Wasm, `mod_events::v2_only`): `on_key` (action down / up / repeat) and
+  `on_mouse` (down / up for left, right, middle; move; wheel). Keys come from a fixed table of
+  physical keys (US layout names, our own stable codes, `mod_input::KEYS`; others are not
+  delivered); modifiers shift / ctrl / alt / meta. Mouse events carry world and screen positions
+  and `over_map` (false over the HUD or off the ground). miniquad reports no extra buttons, so
+  none are delivered. Payload fields: `player`, `action`, `key` / `code`, `button`,
+  `x` / `y`, `screen_x` / `screen_y`, `over_map`, `wheel_x` / `wheel_y`, `shift` ..
+  `meta`, `dropped`; `num` ids 173-183 for Wasm.
+- Opt-in: capture runs only while a loaded script exports `on_key` or `on_mouse` (the macroquad
+  input subscriber is registered the first time; nothing at all without such a script). Moves
+  only for mods whose manifest says `input.mouse_move: true`.
+- Determinism: input is local but hooks change the game, so every event goes through the player
+  action path. A player's events since the last send form one batch (`Action::ModInput`, at most
+  one per 0.1 s in co-op, as `Pointer`; once per rendered frame in single player): key and button
+  events in order, then one move (the last position), then one wheel (deltas summed). It is
+  applied where `ModPick` is, `Game::mod_input` under the player's actor, a step boundary
+  (co-op: the frame's start; single player: before the frame's steps), stamped with the player
+  slot. Co-op replays record frames, so they carry it. Caps per batch: 16 key and 16 button
+  events (the rest dropped and counted in `dropped`), coordinates bounded (`InputEvent::valid`).
+- Claims (the manifest's `input.claim_keys` / `claim_mouse`): since a hook runs a step later, a
+  hook can't stop the game's handling; a mod instead claims keys or buttons, and the game ignores
+  them during a match (`Binds::pressed`; mouse only over the map). A claimed key's or button's
+  events go only to the claiming mod. Reserved, never claimable: Escape, Enter, Num Enter,
+  F1-F6, F11 (the game's direct checks in `main.rs`), the modifier keys, left mouse (placing and
+  selecting). The local `pause` binding is never suppressed. Two mods claiming one key: the
+  first in load order has it, the other's claim is ignored, with a warning on its Mods card.
+- Privacy: only while the window is focused, in a match, with no menu, popup or text field
+  (sandbox, Named Monkey, mod modal) open; no text stream, no clipboard.
+- Cost: each delivered event is one hook call from the script's step fuel (Wasm) or the shared
+  Rhai budget; per step at most 4 players x 34 events. No listener: nothing captured or sent.
+
 ## Stage D as built (2026-12-08)
 
 Code: `renderer/src/mod_status.rs` (declarations, instances, modifiers, inheritance),
