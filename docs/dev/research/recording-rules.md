@@ -159,6 +159,86 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
   round's start (round = the number the game shows, F-line round + 1). force (default) = Activate(true), else only
   when ready. Writes "AB id model" and "# tability <non-sub index> <model> <frame> <force> <ok>"; the harness
   (game.rs) activates the clone ability whose name (spaces removed) is in that model name. test_tower_ability.
+- `AbilitySpec.target` / `AbilitySpec.point` (2026-12-09): a targeted use, e.g. Portable Lake Pro's
+  Hovercraft (DoorGunner picks up `target`, Deploy drops at `point`):
+  `"abilities": [{"frame": 100, "name": "DoorGunner", "target": 0}, {"frame": 200, "name": "Deploy", "point": [10, -20]}]`.
+  `target` is another spec tower (its index in `towers`), `point` is [x, y] in game coordinates. They go into a
+  CustomInputData (objectIdValue = the target's Tower.Id, vector2Value = the point), which is sent through
+  UnityToSimulation.ApplyAbilityCustomInputData, the input-data action. Its _Impl (@0x1807d3930) finds the
+  ability by id, calls Ability.ApplyCustomInputData (DoorGunner/Deploy store it in rData) and then
+  ActivateAbility. DoorGunner.Activate takes the tower to pick up from rData.objectIdValue; Deploy.Activate drops
+  at rData.vector2Value. `force` is not used. The run writes
+  "# tabilityat <non-sub index> <model> <frame> <target's non-sub index, -1 none> <x> <y> -". ActivateAbility is
+  a queued bridge action, so the result is read at the next recorded frame and written then:
+  "# tabilityat_result <index> <model> <frame> <ok> uses U0 U1 cooldown C0 C1 at <frame read>", with ok =
+  Ability.activationsThisGame went up, plus "AB id model" when it fired, and a log line with IsActive.
+  (Recordings before 2026-12-09 evening wrote ok inside "# tabilityat", read too early: always 0, no AB line;
+  power_lakepro_hover_tw did pick up its Dart. The harness never used ok.) A target tower that doesn't exist writes "# tability_missing k frame
+  target t" (the harness skips that line). The harness (game.rs) reads it anywhere, like tability. After frame `frame` it calls the
+  clone ability whose name is in the model: with a target, Game::ability_tower_on(t, name, target); otherwise
+  Game::ability_at_tower(t, name, [x, -y]).
+- `TowerSpec.checked` (2026-12-09): the tower is placed through the game's own placement check:
+  InputManager.CreateTowerAt with ignorePlacementChecks false (param_7 = 0, so CanPlaceTowerAt(.., isTryPlacing
+  1) runs first, @0x1812c6880), at the start, at place_frame or at place_round. (Every placement, checked or
+  not, is refused when cash < cost.) Writes "# checked k frame ok cash C" (frame -1 = the start; header lines
+  for the start, body lines otherwise). A refusal writes "# refused k" and is never forced (forcePlace ignores
+  it). The harness leaves a refused tower out: at the start (as before), and now for "# place k frame" too.
+  Indices of later towers count only the towers that exist, in the game and in the clone alike.
+- `Scenario.map_actions` (2026-12-09): `[{"frame": 300, "kind": "click" | "buy", "name": "...", "index": 0}]`, after
+  that frame, by the player's own path. With any map action, the start writes one header line per candidate:
+  "# mapitem click <GameObject> clicks C locked L" (OnClickHandler), "# mapitem seq <GameObject> n sync S"
+  (InteractableClickSequence), "# mapitem removeable i <name> cost C x y active A", "# mapitem regen i <name> x y
+  active A", "# mapitem gizmo i <name> area <areaName> cost C". In names, spaces become `_`, and so do the names
+  in the specs' lines (give `name` with spaces in the JSON). A buy's `name` matches the listed model name
+  ("RemoveableModel_CrackedRemovableRock"), that name without its "<Type>Model_" prefix ("CrackedRemovableRock",
+  "PowerCore"), or a gizmo's area name ("PowerCoreArea"). These names are the game's model names, not the scene
+  GameObject names (Cracked's GameObject is RemoveableRock; the clone's map.json says Rock). Click names are
+  GameObject names. Click handlers are listed inactive ones too ("active 0"). Clicking an inactive one writes
+  "# mapclick_inactive name index frame": Scrapyard's CarCrusherClickActions is off until
+  MapEventCrusherCooldown (SimTimeElapsed 60 s of round time, useRoundTime) turns it and MapEventCrusherClick on.
+  A buy of a removeable / regen clicks at `point` [x, y] if given, else at its model position brought to the
+  ground (x, y - z / tan 60). Cracked's rock model (-22.2, 58.9, 100) gives (-22.2, 1.2), its area's centroid.
+  Map.GetDistanceFromRemovable (@0x181298cb0) tests the linked areas (AreaModel.IsPointInside), so any point inside
+  the area selects it.
+  A buy's `name` can also be "gizmo#i" / "removeable#i" / "regen#i": index i in the "# mapitem" order (Map.gizmos /
+  MapModel.removeables / regenRemovables), for names unknown before a run. A click resolves through the scene's
+  InteractableClick components first ("# mapitem iclick <its GameObject> handler <handler's GameObject> ..."):
+  `name` may be either GameObject, and the handler it's wired to fires. A GameObject can carry several handlers
+  (Ravine's InteractableSword: 1 and 23 clicks; only the wired one reaches the simulation). Gizmo results add
+  "cost C0 C1 interactable I0 I1 disabled D0 D1", with ok = any of those or cash changed. Workshop's
+  firstUseCost is 0 (WorkshopPowerCore roundCost 100 / costPerTimesUsed 150, WorkshopReverseMotor 50 / 50), so
+  the first use takes no cash.
+  Removeable / regen buys without a `point` click inside the linked areas (Map.GetAreasLinkedToRemovable
+  @0x181297c90: RemoveableModel.ids / RegenRemovableModel.areaId = Area.areaModel.id; vertex mean, bounds centre,
+  vertices pulled inward, each checked with AreaModel.IsPointInside), then the grounded model position; regens and
+  scene-made removeables have position 0,0. A target that isn't selectable and active yet is retried every frame
+  for up to 7200 frames ("# mapbuy_wait kind name index f selects X" once; the "# mapbuy" line then carries the
+  frame it was bought), so the harness applies it at that frame. Removeable / regen results add "active A0 A1";
+  ok = cash or active changed (Ancient Portal switches and SpaPits' popup are free).
+  - click: the `index`-th OnClickHandler on a GameObject named `name` gets OnActivate(inputId). The player's tap
+    (OnSceneHit, cursor-dependent) calls it once the handler's click count and lock allow; @0x1805244a0 only
+    fires onActivated(inputId, gameObject). InteractableClick.OnClick (@0x181827c00) runs its Unity effects and
+    then UnityToSimulation.InteractableClicked(inputId, gameObject.name) -> Map.InteractableClicked ->
+    InteractableClickTrigger. A `name` that is an InteractableClickSequence's GameObject activates every handler
+    of its `sequence` in order (@0x181827310: the completed sequence sends its GameObject name). Locked handlers
+    are skipped. Writes "# mapclick name index frame activated/handlers", then at the next recorded frame
+    "# mapclick_result name index frame cash before after at F" (the bridge action is queued). Every name the
+    simulation receives is written as "# mapclicked <name> <frame>" (a Map.InteractableClicked postfix).
+  - buy: a gizmo whose MapGizmoModel.name is `name` (Map.gizmos: Workshop power core / reverse motor, Tricky
+    Tracks train controller / sender, Dark Dungeons statue) -> UnityToSimulation.OnInteractWithGizmo(inputId,
+    gizmo). Otherwise the `index`-th RemoveableModel / RegenRemovableModel of that name in the map model is
+    clicked at its position: Simulation.GetSelection(position, 20). The radius is InputManager.CursorUp's
+    (@0x180db73c0, float 20 at 0x1843efc48). The selection must be that removeable; then
+    UnityToSimulation.SellRemoveable / SellRegenRemovable(inputId, it) runs, which is the sell button's queued
+    action, so the sim's own checks run. Writes "# mapbuy <gizmo|removeable|regen> name index frame - ..." at
+    once and, at the next recorded frame, "# mapbuy_result <kind> name index frame ok cash before after at F"
+    (ok = cash changed). A click that selects something else writes "# mapbuy_missing ... selects
+    <type>". The log shows cost, IsInteractable/IsDisabled (gizmos) and isActive before/after.
+  - Harness (game.rs): "# mapbuy removeable ... model i" sells map.json's i-th removeable (MapModel.removeables
+    index i) via Game::sell_removeable after that frame. Whether the two orders match is unverified; check it on
+    the first recording (verbose prints the clone's name for it). Gizmo and regen buys
+    and "# mapclicked" are parsed and only printed in verbose mode: the clone has no InteractableClick triggers,
+    gizmos or RegenRemovable sells yet (MAP_FEATURES item 3), so those recordings will differ until they exist.
 - `UpgradeSpec.round`, `TowerSpec.place_round`, `TowerSpec.sell_round`: at a round's start instead of a frame, on
   the spec's own tower; the body gets "# upgrade / # place / # sell" with the frame it happened after (the harness
   reads those lines anywhere, no change). test_round_actions.

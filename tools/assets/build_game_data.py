@@ -849,6 +849,19 @@ def main():
             push = {"amount": pf["pushAmount"], "tag": pf.get("tag") or "",
                     "only_if_damaged": bool(pf.get("onlyIfDamaged", False)),
                     "mult": {k: pf.get("multiplier" + k, 1.0) for k in ("MOAB", "BFB", "DDT", "ZOMG")}}
+        # Projectile.CollideBloon runs the behaviours by (collisionPass, model order): a Slow,
+        # RemoveDamageTypeModifier or AddBonusDamagePerHit placed after the DamageModel goes on
+        # after the damage (P-ORDERLATE, `late`; recording x_boss_vortex rt 1468, Super Brittle).
+        _order = [_b for _b in items(f["behaviors"]) if _b]
+        _dmg = next(((_b["f"].get("collisionPass", 0), _k) for _k, _b in enumerate(_order) if _b["type"] in ("DamageModel", "DamageInRingRadiusModel")), None)
+        if _dmg is not None:
+            _late_ids = set()
+            for _k, _b in enumerate(_order):
+                if _b["type"] in ("SlowModel", "RemoveDamageTypeModifierModel", "AddBonusDamagePerHitToBloonModel") and (_b["f"].get("collisionPass", 0), _k) > _dmg:
+                    _late_ids.add(_b["f"].get("mutationId") or "")
+            for _e in effects:
+                if _e.get("kind") in ("slow", "unarmor", "brittle") and _e.get("id") in _late_ids and not _e.get("after_damage"):
+                    _e["late"] = True
         out = {
             "pierce": f["pierce"], "max_pierce": f.get("maxPierce", 0.0), "radius": radius_link.get(pobj["i"], f["radius"]),
             "pid": f.get("id") or "",
@@ -952,6 +965,12 @@ def main():
             "no_hit": "FilterAllModel" in filters or f.get("canCollideWithBloons") is False,
             # ProjectileModel.dontUseCollisionChecker: CollisionChecker.Process skips it.
             "no_checker": bool(f.get("dontUseCollisionChecker")),
+            # The bosses' projectile actions (DestroyProjectilesInRadiusAction / ReflectProjectilesInRadiusAction):
+            # Projectile.get_CanBeReflected needs canCollideWithBloons and neither PowerProjectile nor
+            # CantBeReflected; DontDestroyOnContinue shots aren't destroyed; TrackTarget ones reflect undamped.
+            "boss_fx": [bool(f.get("canCollideWithBloons", True)), bool(pb.get("PowerProjectileModel")),
+                        bool(pb.get("CantBeReflectedModel")), bool(pb.get("DontDestroyOnContinueModel")),
+                        bool(pb.get("TrackTargetModel"))],
             # FilterAllExceptTargetModel: hits only the bloon it was aimed at.
             # CollideOnlyWithTargetModel (Sniper, Boomerang glaives...): only its target.
             "only_target": "FilterAllExceptTargetModel" in filters or bool(pb.get("CollideOnlyWithTargetModel"))

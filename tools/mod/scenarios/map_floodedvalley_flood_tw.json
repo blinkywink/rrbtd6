@@ -1,0 +1,1 @@
+{"name": "map_floodedvalley_flood_tw", "map": "FloodedValley", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "quit": true, "cash": 10000000, "towers": [{"id": "DartMonkey-205", "x": -42.0, "y": -90.0}], "map_actions": [{"frame": 300, "kind": "click", "name": "ButtonSequence1 (1)"}, {"frame": 400, "kind": "buy", "name": "removeable#0"}]}

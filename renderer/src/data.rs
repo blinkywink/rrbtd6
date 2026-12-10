@@ -2962,6 +2962,10 @@ pub struct Proj {
     /// Cluster fragments; instant shots hit through their own path).
     #[serde(default)]
     pub no_checker: bool,
+    /// For the bosses' projectile actions: [canCollideWithBloons, PowerProjectile, CantBeReflected,
+    /// DontDestroyOnContinue, TrackTarget] (build_game_data.py; None in an older game.json).
+    #[serde(default)]
+    pub boss_fx: Option<[bool; 5]>,
     /// LightningModel: Lightning.Process hits the bloons itself (VERIFIED-DISASM @0x180cc84d0:
     /// BloonManager.GetTargets, then Projectile.CollideBloons), dontUseCollisionChecker or not.
     #[serde(default)]
@@ -4566,6 +4570,11 @@ pub struct EffectSpec {
     /// the damage, on what the bloon is then.
     #[serde(default)]
     pub after_damage: bool,
+    /// A Slow / RemoveDamageTypeModifier / AddBonusDamagePerHit behaviour run after the
+    /// DamageModel by Projectile.CollideBloon's (collisionPass, model order): P-ORDERLATE
+    /// (`EffectSpec::after`).
+    #[serde(default)]
+    pub late: bool,
     /// An after-damage AddBehaviorToBloonModel's cascadeMutators: the children the hit made get
     /// it too (None: not from one; they do).
     #[serde(default)]
@@ -4673,6 +4682,19 @@ pub struct EffectSpec {
     pub moab_mult: f32,
     #[serde(default)]
     pub cooldown: f32,
+}
+
+impl EffectSpec {
+    /// Goes on after the hit's damage: `after_damage`, or `late` (HYPOTHESIS P-ORDERLATE:
+    /// Projectile.CollideBloon (VERIFIED-DISASM @0xc8b970) runs every behaviour by collisionPass
+    /// then model order, so Super Brittle's Permafrost (pass 1) and SuperBrittle (after the
+    /// DamageModel) go on the Red a Zebra became, not depleted with its layers; recording
+    /// x_boss_vortex rt 1468: M add Shards, M deplete 6, M add SuperBrittle, Permafrost, Freeze).
+    /// RRBTD6_NO_ORDERLATE.
+    pub fn after(&self) -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.after_damage || (self.late && !*OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_ORDERLATE").is_some()))
+    }
 }
 
 /// Per-tag change to an effect id: skip it (prevent), replace the slow multiplier (reset), scale

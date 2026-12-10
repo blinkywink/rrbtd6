@@ -1053,3 +1053,32 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
      tower behaviour vs attack transform vs attack behaviour can be found in the decompile, the +2 is proven.) Must NOT be a
      P-STALEAIM-style "keep until the base moves" (that dropped 13 recordings). Verify: brickell_l11_r60 MATCH,
      `sh tools/rec/compare.sh brickell hero_levels` and `--root brickell` (58.0) no drop; churchill and brickell_l10_mk unchanged.
+
+### BLOONARIUS PRIME heroes on 58.2 (2026-12-09, hero_maps2/4/5/6/7/9/11): 5/7, f7e2ae7a
+- FIXED (VERIFIED-DECOMP PathSegment..ctor @0x180f6d050, RRBTD6_NO_ACTIVEUNTIL) benjamin / churchill / corvus / rosalia / psi:
+  a path the map logic turns on (PathPrime1 / PathPrime2 at AfterRound 2) got its own `until_leak` (none) in
+  `logic_activate_path`, so PathPrime1's segments had distanceUntilLeak ~ its length (4..39) and came first in the First
+  list (RandomTarget's candidates: Benjamin's Trojan at rt 1789 took the 5th of 11 = Black 573, the game's 597).
+  distanceUntilLeak = Path +0x60 - centre, +0x60 = leakDist without an exit router, else the router path's plus this
+  path's length; now worked out over the map's paths, on or off, after each activation.
+- OPEN map_bloonariusprime_silas rt 489: Frozen Burial's Ice Wall 706 (made 487 at (-38.26, 20.51), the walls' order and
+  spots all match) is 9.7 from frozen MOAB 463 (rot 11.3, rear circle (0, -11) r 13.18 over it); the clone's wall hits it
+  (Knockback + Freeze 59, the MOAB goes back 0.333 a frame), the game's never does (no Knockback on 463 all run). Walls do
+  hit Blacks (1313 at 1638, double-frozen 1418 at 1809), and the 58.2 cant_moab rule (build_game_data.py: inclusive
+  ["Bad"] -> margin 40, _canary582/silas_l20_r80 rt 617) says MOAB-class can be hit. Unexplained: a bloon already under a
+  wall when it is made? Needs the CollisionChecker / ArriveAtTarget (filterCollisionWhileMoving) decompile.
+- OPEN map_bloonariusprime_dand rt 3292: Stomp 2705 hits Zebra 2574 (PathPrime2 dist 5.917) -> Black 2574 + copy White
+  2724. Draws 0.0620, 0.2841, 0.0189 (before HP), 0.5423 (after M copy) match the clone's. Game: Black clamped at
+  PathPrime1 126.53 (spawnDist - r x 1.25), White at PathPrime1 174.299, carried from PathPrime2's point 0 (46.1, -101.80).
+  Clone: White also clamped at 126.53. 174.299 = 182.488 (PathPrime1 flat length) - 8.19, which no draw x (200 - 1) + 1
+  from 5.917 gives (0.0620 -> 175.07): the copy's start distance or its draw is different (P-WINDKIDSD area).
+- FIXED (VERIFIED-DECOMP, RRBTD6_NO_FORCEDNOAREA; replaces HYPOTHESIS P-GEARHERO) Geared: which towers the gear carries.
+  Map.RotateArea @0x180f5e130 turns Map.areaTowers[area id] (Tower.RotateAroundPivot: RotateTower, whose early-out on
+  TowerModel +0xd8 (doesntRotate) only skips the turn, then PositionTower). areaTowers is filled only by
+  Map.TowerAreaChanged @0x180f605d0, the OnAreaChanged handler TowerManager.CreateTower @0x180e3b390 hooks on every
+  tower before Tower.set_AreaPlacedOn(areaPlacedOn), with no hero / farm condition. The recorder's forced
+  CreateTower ("# forced k") passes -1, so that tower is on no area and never carried: map_geared_farm_200_r40
+  (BananaFarm forced, # placedarea 4294967295) and hero_maps/map_geared_churchill / ezili (forced heroes) alike; the
+  Darts placed through CreateTowerAt are on GearArea 3 and turn. The harness now keeps area_of = -1 for a forced
+  tower (was: removed, so the geometric fallback put it on the gear). All 14 Geared recordings MATCH; map / hero_maps
+  / maptowers / map_features sets: maptowers 92 -> 93, nothing lost.

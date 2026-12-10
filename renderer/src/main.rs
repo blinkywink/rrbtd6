@@ -5477,7 +5477,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_request.is_some(), placing.is_some() && !h.menus.drag_and_drop);
             if selected.is_some() || placing.is_some() { selected_removeable = None; }
-            h.removeable = selected_removeable.and_then(|i| game.removeable(i)).map(|r| (r.cost, game.cash >= r.cost as f64));
+            h.removeable = selected_removeable.and_then(|i| game.removeable_price(i)).map(|c| (c, game.cash >= c as f64));
             // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
             // tower is in co-op (another player's shows their name and no pencil).
             {

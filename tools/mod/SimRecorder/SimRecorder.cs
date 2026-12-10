@@ -72,6 +72,12 @@ public class TowerSpec
     /// always this spec's tower. Each use writes "# tability <non-sub index> <ability model name>
     /// <frame> <force 0/1> <ok>" (the harness activates that tower's ability after the frame).
     public List<AbilitySpec> abilities { get; set; } = new();
+    /// Placed through the game's own placement check: InputManager.CreateTowerAt with
+    /// ignorePlacementChecks false (param_7 = 0: CanPlaceTowerAt(pos, model, .., isTryPlacing 1) first,
+    /// VERIFIED-DECOMP @0x1812c6880), at the start, place_frame or place_round. Writes
+    /// "# checked k frame ok cash C" (frame -1: at the start); refused, "# refused k" (never forced:
+    /// forcePlace leaves it out), so the harness leaves that tower out too.
+    public bool @checked { get; set; } = false;
 }
 
 public class UpgradeSpec
@@ -95,6 +101,43 @@ public class AbilitySpec
     public int index { get; set; } = 0;
     public string name { get; set; } = "";
     public bool force { get; set; } = true;
+    /// A targeted use (Portable Lake Pro's Hovercraft: DoorGunner picks up a tower, Deploy drops it
+    /// at a point): `target` = another spec tower (its index in `towers`, -1 none) and/or `point`
+    /// [x, y] (game coordinates) go into a CustomInputData (objectIdValue = that tower's Id,
+    /// vector2Value = the point) and the bridge's UnityToSimulation.ApplyAbilityCustomInputData, the
+    /// input-data action, whose _Impl calls Ability.ApplyCustomInputData then ActivateAbility
+    /// (VERIFIED-DECOMP @0x1807d3930); `force` is not used. Writes "# tabilityat <non-sub index>
+    /// <model> <frame> <target's non-sub index or -1> <x> <y> <ok>", ok = activationsThisGame went up.
+    public int target { get; set; } = -1;
+    public List<float> point { get; set; } = new();
+}
+
+/// A map interaction after recorded frame `frame` (Scenario.map_actions). The map's candidates are
+/// listed at the start as "# mapitem ..." header lines.
+/// kind "click": the `index`-th OnClickHandler whose GameObject is named `name` gets OnActivate(inputId),
+/// as OnSceneHit does when the player's tap passes its click count / lock (VERIFIED-DECOMP
+/// OnClickHandler.OnActivate @0x1805244a0: onActivated(inputId, gameObject) -> InteractableClick.OnClick
+/// @0x181827c00 -> UnityToSimulation.InteractableClicked(inputId, gameObject.name) -> Map.InteractableClicked
+/// -> OnInteractableClicked -> InteractableClickTrigger). A `name` that is an InteractableClickSequence's
+/// GameObject (InteractableClickSequence) activates each handler of its `sequence` in order instead (the
+/// sequence sends its GameObject name when complete, @0x181827310). A handler that is `locked` is skipped (a tap does nothing).
+/// kind "buy": a gizmo named `name` (Map.gizmos, MapGizmoModel.name: Workshop power core / reverse motor,
+/// Tricky Tracks trains, Dark Dungeons statue) -> UnityToSimulation.OnInteractWithGizmo(inputId, gizmo);
+/// else the `index`-th RemoveableModel / RegenRemovableModel named `name` in the map model: the player's
+/// click at its position (Simulation.GetSelection(position, 20), InputManager.CursorUp's radius
+/// @0x1843efc48) -> UnityToSimulation.SellRemoveable / SellRegenRemovable(inputId, it).
+public class MapActionSpec
+{
+    public int frame { get; set; } = 0;
+    public string kind { get; set; } = "click";
+    public string name { get; set; } = "";
+    public int index { get; set; } = 0;
+    /// buy: the player's click point [x, y] (game coordinates) for a removeable / regen instead of its
+    /// model's position brought to the ground (y - z / tan 60: Cracked's rock model (-22.2, 58.9, 100)
+    /// -> (-22.2, 1.2), the centroid of its area). Map.GetDistanceFromRemovable /
+    /// GetDistanceFromRegenRemovable (@0x181298cb0 / @0x181298b70) test the linked areas with
+    /// AreaModel.IsPointInside, so any point inside the area selects it.
+    public List<float> point { get; set; } = new();
 }
 
 public class MergeSpec
@@ -137,6 +180,9 @@ public class Scenario
     public List<PowerSpec> powers { get; set; } = new();
     /// Geraldo items bought after their frame: "# geraldo frame item x y".
     public List<GeraldoSpec> geraldo { get; set; } = new();
+    /// Map interactions after their frame (MapActionSpec): clicks on map interactables and map
+    /// purchases (removeables, RegenRemovables, gizmos), through the player's own path.
+    public List<MapActionSpec> map_actions { get; set; } = new();
     public bool quit { get; set; } = true;
     public bool fast { get; set; } = true;
     /// A long recording past the last round: at the blocked victory, what the victory screen's
@@ -318,6 +364,25 @@ public class Recorder : MelonMod
     internal static readonly Dictionary<int, int> SpecIds = new();
     /// Round-timed actions already done ("p k", "s k", "u k j", "a k j").
     internal static readonly HashSet<string> RoundDone = new();
+    /// Result checks for queued bridge actions (ActivateAbility, SellRemoveable, OnInteractWithGizmo,
+    /// InteractableClicked run when the simulation takes its input queue, after the call returns):
+    /// each runs at the first SpecActions with Recorded >= due.
+    internal static readonly List<(int due, Action act)> Later = new();
+
+    /// The recorder's placement: InputManager.CreateTowerAt(pos, model, Invalid, insta false,
+    /// ignoreInventoryChecks true, ignorePlacementChecks = !t.checked, editor false, -1, deductCash
+    /// false, -1). (Unchecked or checked, it refuses when cash < cost: not an insta/editor tower.)
+    internal static bool PlaceAt(Simulation sim, TowerSpec t, Il2CppAssets.Scripts.Models.Towers.TowerModel model) =>
+        sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, !t.@checked, false, -1, false, -1);
+
+    /// A checked placement's "# checked k frame ok cash C" line (null for an unchecked one).
+    internal static string CheckedLine(Simulation sim, int k, TowerSpec t, int frame, bool ok)
+    {
+        if (!t.@checked) return null;
+        var line = $"# checked {k} {frame} {(ok ? 1 : 0)} cash {sim.GetCash(-1)}";
+        MelonLogger.Msg($"SimRecorder checked placement {t.id} at {t.x},{t.y} frame {frame}: {(ok ? "accepted" : "refused")}, cash {sim.GetCash(-1)}");
+        return line;
+    }
 
     /// A spec id's TowerModel in this match's model. "X-000" is the base tower, whose model is
     /// named "X" (GetTowerFromId("DartMonkey-000") is null: CreateTowerAt(null) threw the
@@ -514,6 +579,7 @@ public class Recorder : MelonMod
         checkPlaced = false;
         PropsCreated = false;
         RoundDone.Clear();
+        Later.Clear();
         MkArmed = false;
         Recorded = 0;
         PreLines.Clear();
@@ -858,6 +924,9 @@ public class Recorder : MelonMod
                 sim.MaxSoftcapHealth = 1000000f;
                 sim.SetHealth(1000000f, true);
                 if (Sc.fast) Il2CppAssets.Scripts.Simulation.TimeManager.FastForwardActive = true;
+                if (Sc.map_actions.Count > 0)
+                    try { MapActions.List(sim, HeroLevelLines); }
+                    catch (Exception e) { LoggerInstance.Error("map items: " + e); }
                 for (int ti = 0; ti < Sc.towers.Count; ti++)
                 {
                     var t = Sc.towers[ti];
@@ -871,16 +940,18 @@ public class Recorder : MelonMod
                     // "# placeerr k type", and left out ("# refused k") when no tower was made.)
                     string err = null;
                     bool ok = false;
-                    try { ok = sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1); }
+                    try { ok = PlaceAt(sim, t, model); }
                     catch (Exception e) { err = e.GetType().Name; LoggerInstance.Error($"place {ti} {t.id}: {e}"); }
                     LoggerInstance.Msg($"placed {t.id} at {t.x},{t.y}: {ok}");
+                    if (CheckedLine(sim, ti, t, -1, ok) is string cl) HeroLevelLines.Add(cl);
                     // CHIMPS refuses some towers in the UI's placement (Banana Farm: no income);
                     // the simulation's own TowerManager.CreateTower makes it anyway, as the clone's
                     // harness does.
                     // (Refused and not forced: the game has no such tower; "# refused k" so the harness
                     // leaves it out too.)
-                    if (!ok && !Sc.forcePlace) HeroLevelLines.Add($"# refused {ti}");
-                    if (!ok && Sc.forcePlace)
+                    // (A checked placement the game refused is never forced.)
+                    if (!ok && (!Sc.forcePlace || t.@checked)) HeroLevelLines.Add($"# refused {ti}");
+                    if (!ok && Sc.forcePlace && !t.@checked)
                     {
                         // (The harness gives a forced tower Position.z 0 and no area: "# forced k".)
                         HeroLevelLines.Add($"# forced {ti}");
@@ -2439,6 +2510,13 @@ static class SimulatePatch
     {
         var sc = Recorder.Sc;
         int f = Recorder.Recorded;
+        for (int q = 0; q < Recorder.Later.Count; q++)
+            if (Recorder.Later[q].due <= f)
+            {
+                var act = Recorder.Later[q].act;
+                Recorder.Later.RemoveAt(q--);
+                Part("later", act);
+            }
         int shown = -1;
         Part("spec_round", () => shown = sim.GetCurrentRound() + 1);
         bool RoundHit(int r, string key) => r > 0 && shown >= r && Recorder.RoundDone.Add(key);
@@ -2451,11 +2529,13 @@ static class SimulatePatch
                 {
                     var model = Recorder.ModelFor(sim, ts.id);
                     var before = Recorder.TowerIds(sim);
-                    var ok = sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(ts.x, ts.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1);
+                    var ok = Recorder.PlaceAt(sim, ts, model);
                     Recorder.Remember(sim, kk, before);
                     MelonLogger.Msg($"SimRecorder placed {ts.id} at {ts.x},{ts.y} round {ts.place_round} frame {f}: {ok}");
                     Recorder.Out?.WriteLine($"# place {kk} {f}");
                     Recorder.Out?.WriteLine($"# placed {ts.id} {f} {ok}");
+                    if (Recorder.CheckedLine(sim, kk, ts, f, ok) is string cl) Recorder.Out?.WriteLine(cl);
+                    if (!ok && ts.@checked) Recorder.Out?.WriteLine($"# refused {kk}");
                 });
             for (int j = 0; j < ts.upgrades.Count; j++)
             {
@@ -2519,6 +2599,40 @@ static class SimulatePatch
                         var mname = at.model?.name ?? "?";
                         bool match = string.IsNullOrEmpty(a.name) ? seen++ == a.index : mname.Contains(a.name);
                         if (!match) continue;
+                        if (a.target >= 0 || a.point.Count == 2)
+                        {
+                            // Targeted: the input-data action (UnityToSimulation.ApplyAbilityCustomInputData).
+                            var data = new Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.CustomInputData();
+                            int ti = -1;
+                            if (a.target >= 0)
+                            {
+                                var tt = Recorder.SpecTower(sim, a.target);
+                                if (tt == null)
+                                {
+                                    MelonLogger.Msg($"SimRecorder ability {mname} of spec {kk}: no target tower (spec {a.target})");
+                                    Recorder.Out?.WriteLine($"# tability_missing {kk} {f} target {a.target}");
+                                    return;
+                                }
+                                ti = Recorder.MainIndex(sim, tt);
+                                data.objectIdValue = tt.Id;
+                            }
+                            float px = a.point.Count == 2 ? a.point[0] : 0f, py = a.point.Count == 2 ? a.point[1] : 0f;
+                            if (a.point.Count == 2) data.vector2Value = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(px, py);
+                            int uses = ab.activationsThisGame;
+                            float cd = ab.CooldownRemaining;
+                            bridge.ApplyAbilityCustomInputData(bridge.GetInputId(), tw.Id, ab.Id, data);
+                            // (ActivateAbility is queued: the result is read a frame later.)
+                            Recorder.Out?.WriteLine($"# tabilityat {mi} {mname.Replace(' ', '_')} {f} {ti} {Recorder.F(px)} {Recorder.F(py)} -");
+                            int towerId = tw.Id.Id;
+                            Recorder.Later.Add((f + 1, () =>
+                            {
+                                bool fired = ab.activationsThisGame > uses;
+                                if (fired) Recorder.Out?.WriteLine($"AB {towerId} {mname}");
+                                Recorder.Out?.WriteLine($"# tabilityat_result {mi} {mname.Replace(' ', '_')} {f} {(fired ? 1 : 0)} uses {uses} {ab.activationsThisGame} cooldown {Recorder.F(cd)} {Recorder.F(ab.CooldownRemaining)} at {Recorder.Recorded}");
+                                MelonLogger.Msg($"SimRecorder targeted ability {mname} of spec {kk} (tower {mi}) at frame {f}, target spec {a.target} (tower {ti}) point {px},{py}: {(fired ? "activated" : "not activated")} by frame {Recorder.Recorded}; uses {uses} -> {ab.activationsThisGame}, cooldown {cd} -> {ab.CooldownRemaining}, active {ab.IsActive}");
+                            }));
+                            return;
+                        }
                         bool ok = true;
                         if (a.force) ab.Activate(true);
                         else if (ab.IsReady(false) && ab.CanUseAbility()) ab.Activate(false);
@@ -2532,6 +2646,12 @@ static class SimulatePatch
                     Recorder.Out?.WriteLine($"# tability_missing {kk} {f}");
                 });
             }
+        }
+        for (int j = 0; j < sc.map_actions.Count; j++)
+        {
+            var ma = sc.map_actions[j];
+            if (ma.frame != f) continue;
+            Part("map_action", () => MapActions.Do(sim, ma, f));
         }
     }
 
@@ -2674,10 +2794,13 @@ static class SimulatePatch
                 {
                     var model = Recorder.ModelFor(__instance, ps.id);
                     var before = Recorder.TowerIds(__instance);
-                    var ok = __instance.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(ps.x, ps.y), model, ObjectId.Invalid, false, true, true, false, -1, false, -1);
-                    Recorder.Remember(__instance, Recorder.Sc.towers.IndexOf(ps), before);
+                    var ok = Recorder.PlaceAt(__instance, ps, model);
+                    int pk = Recorder.Sc.towers.IndexOf(ps);
+                    Recorder.Remember(__instance, pk, before);
                     MelonLogger.Msg($"SimRecorder placed {ps.id} at {ps.x},{ps.y} frame {Recorder.Recorded}: {ok}");
                     Recorder.Out?.WriteLine($"# placed {ps.id} {Recorder.Recorded} {ok}");
+                    if (Recorder.CheckedLine(__instance, pk, ps, Recorder.Recorded, ok) is string cl) Recorder.Out?.WriteLine(cl);
+                    if (!ok && ps.@checked) Recorder.Out?.WriteLine($"# refused {pk}");
                 });
             }
         // Upgrades go in between frames too, through the same call the upgrade buttons make.
@@ -4013,4 +4136,259 @@ static class NoHotkeyPressedPatch
 static class NoHotkeyDownPatch
 {
     static bool Prefix(ref bool __result) { if (Recorder.Out == null) return true; __result = false; return false; }
+}
+
+
+/// Scenario.map_actions (see MapActionSpec).
+static class MapActions
+{
+    static string F(float v) => Recorder.F(v);
+    static string N(string s) => string.IsNullOrEmpty(s) ? "-" : s.Replace(' ', '_');
+
+    /// A spec name matches a model's name as listed ("RemoveableModel_CrackedRemovableRock"), without
+    /// its "<Type>Model_" prefix ("CrackedRemovableRock"), or a gizmo's area name ("PowerCoreArea").
+    static bool Is(string modelName, string want, string area = null)
+    {
+        if (string.IsNullOrEmpty(want)) return false;
+        if (modelName == want || N(modelName) == N(want) || (area != null && (area == want || N(area) == N(want)))) return true;
+        if (modelName == null) return false;
+        int u = modelName.IndexOf("Model_", StringComparison.Ordinal);
+        return u >= 0 && N(modelName.Substring(u + 6)) == N(want);
+    }
+
+    /// Every OnClickHandler, inactive ones too (an inactive GameObject can't be tapped: Scrapyard's
+    /// crusher is off until MapEventCrusherCooldown's SimTimeElapsed 60 s of round time turns it on).
+    static IEnumerable<Il2CppAssets.Scripts.Unity.Map.Effects.InteractableClick> Clicks() =>
+        UnityEngine.Resources.FindObjectsOfTypeAll<Il2CppAssets.Scripts.Unity.Map.Effects.InteractableClick>().Where(c => c != null && c.gameObject.scene.IsValid());
+
+    static IEnumerable<Il2Cpp.OnClickHandler> Handlers() =>
+        UnityEngine.Resources.FindObjectsOfTypeAll<Il2Cpp.OnClickHandler>().Where(h => h != null && h.gameObject.scene.IsValid());
+
+    /// "# mapitem click <name> clicks C locked L" per OnClickHandler, "# mapitem seq <name> <n>" per
+    /// InteractableClickSequence, "# mapitem removeable i <name> cost C x y active A", "# mapitem regen
+    /// i <name> x y active A", "# mapitem gizmo i <name> area <areaName> cost C".
+    internal static void List(Simulation sim, List<string> outLines)
+    {
+        foreach (var h in Handlers())
+            outLines.Add($"# mapitem click {N(h.gameObject.name)} clicks {h.clicksBeforeActivate} locked {(h.locked ? 1 : 0)} active {(h.isActiveAndEnabled ? 1 : 0)}");
+        foreach (var ic in Clicks())
+            outLines.Add($"# mapitem iclick {N(ic.gameObject.name)} handler {N(ic.onClickHandler?.gameObject.name)} clicks {ic.onClickHandler?.clicksBeforeActivate ?? -1} active {(ic.onClickHandler != null && ic.onClickHandler.isActiveAndEnabled ? 1 : 0)}");
+        foreach (var q in UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Map.Effects.InteractableClickSequence>())
+            outLines.Add($"# mapitem seq {N(q.gameObject.name)} {q.sequence?.Length ?? 0} sync {(q.syncToSimulation ? 1 : 0)}");
+        var mm = sim.model.map;
+        if (mm.removeables != null)
+            for (int i = 0; i < mm.removeables.Length; i++)
+            {
+                var r = mm.removeables[i];
+                outLines.Add($"# mapitem removeable {i} {N(r.name)} cost {r.removealCost} {F(r.position.x)} {F(r.position.y)} z {F(r.position.z)} active {(r.isActive ? 1 : 0)}");
+            }
+        if (mm.regenRemovables != null)
+            for (int i = 0; i < mm.regenRemovables.Length; i++)
+            {
+                var r = mm.regenRemovables[i];
+                outLines.Add($"# mapitem regen {i} {N(r.name)} {F(r.position.x)} {F(r.position.y)} z {F(r.position.z)} active {(r.isActive ? 1 : 0)}");
+            }
+        var gz = sim.map.gizmos;
+        if (gz != null)
+            for (int i = 0; i < gz.Count; i++)
+            {
+                var g = gz[i];
+                outLines.Add($"# mapitem gizmo {i} {N(g.gizmoModel?.name)} area {N(g.gizmoModel?.areaName)} cost {g.GetActivateCost()}");
+            }
+    }
+
+    /// Points to click for a removeable / regen: inside its linked areas (Map.GetAreasLinkedToRemovable
+    /// @0x181297c90 matches RemoveableModel.ids, RegenRemovableModel.areaId, to Area.areaModel.id), the
+    /// polygon's vertex mean first, then the bounds centre, then each vertex pulled 25% / 50% inward;
+    /// last the model position on the ground (y - z / tan 60). Regens and scene-made removeables carry
+    /// position 0,0, so the area is what the player taps.
+    static List<(float x, float y)> BuyPoints(Simulation sim, IEnumerable<int> ids, Il2CppAssets.Scripts.Simulation.SMath.Vector3 p)
+    {
+        var pts = new List<(float, float)>();
+        var want = new HashSet<int>(ids);
+        var areas = sim.map.areas;
+        if (areas != null && want.Count > 0)
+            for (int i = 0; i < areas.Count; i++)
+            {
+                var am = areas[i]?.areaModel;
+                var poly = am?.polygon;
+                if (poly == null || !want.Contains(am.id.Id)) continue;
+                var v = poly.points;
+                if (v == null || v.Length == 0) continue;
+                float mx = 0, my = 0;
+                for (int k = 0; k < v.Length; k++) { mx += v[k].x; my += v[k].y; }
+                mx /= v.Length; my /= v.Length;
+                var cands = new List<(float, float)> { (mx, my), ((poly.boundsMin.x + poly.boundsMax.x) / 2, (poly.boundsMin.y + poly.boundsMax.y) / 2) };
+                foreach (var t in new[] { 0.25f, 0.5f })
+                    for (int k = 0; k < v.Length; k++) cands.Add((v[k].x + (mx - v[k].x) * t, v[k].y + (my - v[k].y) * t));
+                foreach (var c in cands)
+                    if (am.IsPointInside(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(c.Item1, c.Item2))) pts.Add(c);
+            }
+        pts.Add((p.x, p.y - p.z / 1.7320509f));
+        return pts;
+    }
+
+    // A buy whose target can't be selected yet (inactive, e.g. Castle Revenge's engine until its 75 s
+    // cooldown, or a removeable a click sequence reveals) is retried every frame for up to this many.
+    const int BuyWaitFrames = 7200;
+
+    internal static void Do(Simulation sim, MapActionSpec a, int f) => Do(sim, a, f, f);
+
+    static void Do(Simulation sim, MapActionSpec a, int f, int since)
+    {
+        var bridge = InGame.instance.bridge;
+        int input = bridge.GetInputId();
+        double cash0 = sim.GetCash(-1);
+        if (a.kind == "click")
+        {
+            var seq = UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.Map.Effects.InteractableClickSequence>()
+                .FirstOrDefault(q => q.gameObject.name == a.name);
+            var hs = new List<Il2Cpp.OnClickHandler>();
+            if (seq != null && seq.sequence != null)
+                foreach (var h in seq.sequence) hs.Add(h);
+            else
+            {
+                // The handler an InteractableClick is wired to (the one whose activation reaches the
+                // simulation; a GameObject can carry several: Ravine's InteractableSword has 1- and
+                // 23-click ones), named by the InteractableClick's GameObject (the name the simulation
+                // gets) or the handler's; else any handler on a GameObject of that name.
+                var wired = Clicks().Where(c => c.onClickHandler != null && (N(c.gameObject.name) == N(a.name) || N(c.onClickHandler.gameObject.name) == N(a.name))).Select(c => c.onClickHandler).ToList();
+                var all = wired.Count > 0 ? wired : Handlers().Where(x => N(x.gameObject.name) == N(a.name)).ToList();
+                var h = all.Where(x => x.isActiveAndEnabled).Skip(a.index).FirstOrDefault();
+                if (h != null) hs.Add(h);
+                else if (all.Count > 0)
+                {
+                    // (Only inactive: a player can't tap it now.)
+                    MelonLogger.Msg($"SimRecorder map click {a.name}#{a.index} frame {f}: inactive ({all.Count} found)");
+                    Recorder.Out?.WriteLine($"# mapclick_inactive {N(a.name)} {a.index} {f}");
+                    return;
+                }
+            }
+            if (hs.Count == 0)
+            {
+                MelonLogger.Msg($"SimRecorder map click {a.name}#{a.index} frame {f}: not found");
+                Recorder.Out?.WriteLine($"# mapclick_missing {N(a.name)} {a.index} {f}");
+                return;
+            }
+            int done = 0;
+            foreach (var h in hs)
+            {
+                if (h == null) continue;
+                if (h.locked) { MelonLogger.Msg($"SimRecorder map click {h.gameObject.name}: locked, skipped"); continue; }
+                h.OnActivate(input);
+                done++;
+            }
+            Recorder.Out?.WriteLine($"# mapclick {N(a.name)} {a.index} {f} {done}/{hs.Count}");
+            MelonLogger.Msg($"SimRecorder map click {a.name}#{a.index} frame {f}: {done}/{hs.Count} handlers activated" + (seq != null ? $", sequence completed {seq.sequenceCompleted} at {seq.currSeq}" : ""));
+            Recorder.Later.Add((f + 1, () =>
+            {
+                Recorder.Out?.WriteLine($"# mapclick_result {N(a.name)} {a.index} {f} cash {cash0} {sim.GetCash(-1)} at {Recorder.Recorded}");
+                MelonLogger.Msg($"SimRecorder map click {a.name}#{a.index} frame {f}: cash {cash0} -> {sim.GetCash(-1)} by frame {Recorder.Recorded}");
+            }));
+            return;
+        }
+        if (a.kind != "buy") { MelonLogger.Msg($"SimRecorder map action kind {a.kind}: unknown"); return; }
+        // "gizmo#i" / "removeable#i" / "regen#i": by index in Map.gizmos / MapModel.removeables /
+        // regenRemovables (the "# mapitem" order), for names that can't be known before a run.
+        string byKind = null; int byIndex = -1;
+        int hash = a.name.IndexOf('#');
+        if (hash > 0 && int.TryParse(a.name.Substring(hash + 1), out var bi)) { byKind = a.name.Substring(0, hash); byIndex = bi; }
+        var gz = sim.map.gizmos;
+        if (gz != null && (byKind == null || byKind == "gizmo"))
+            for (int i = 0; i < gz.Count; i++)
+            {
+                var g = gz[i];
+                if (byKind != null ? i != byIndex : !Is(g.gizmoModel?.name, a.name, g.gizmoModel?.areaName)) continue;
+                int cost = g.GetActivateCost();
+                bool can = g.IsInteractable(), off = g.IsDisabled();
+                bridge.OnInteractWithGizmo(input, g);
+                Recorder.Out?.WriteLine($"# mapbuy gizmo {N(a.name)} {i} {f} - cost {cost}");
+                int gi = i;
+                Recorder.Later.Add((f + 1, () =>
+                {
+                    double cash1 = sim.GetCash(-1);
+                    // (Workshop's first use is free, firstUseCost 0: ok is any change in cash or the gizmo's
+                    // own state, its next cost included.)
+                    int cost1 = g.GetActivateCost();
+                    bool can1 = g.IsInteractable(), off1 = g.IsDisabled();
+                    bool ok = cash1 != cash0 || cost1 != cost || can1 != can || off1 != off;
+                    Recorder.Out?.WriteLine($"# mapbuy_result gizmo {N(a.name)} {gi} {f} {(ok ? 1 : 0)} cash {cash0} {cash1} cost {cost} {cost1} interactable {(can ? 1 : 0)} {(can1 ? 1 : 0)} disabled {(off ? 1 : 0)} {(off1 ? 1 : 0)} at {Recorder.Recorded}");
+                    MelonLogger.Msg($"SimRecorder map gizmo {a.name} ({gi}) frame {f}: cost {cost} interactable {can} disabled {off} -> interactable {g.IsInteractable()} disabled {g.IsDisabled()}, cash {cash0} -> {cash1} by frame {Recorder.Recorded}");
+                }));
+                return;
+            }
+        var mm = sim.model.map;
+        bool Try<TM, TS>(string kind, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<TM> models, Func<TM, Il2CppAssets.Scripts.Simulation.SMath.Vector3> pos,
+            Func<TM, IEnumerable<int>> areaIds, Func<TS, TM> modelOf, Func<TS, bool> active, Action<TS> sell) where TM : Il2CppAssets.Scripts.Models.Model where TS : Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase
+        {
+            if (models == null || (byKind != null && byKind != kind)) return false;
+            int seen = 0;
+            for (int i = 0; i < models.Length; i++)
+            {
+                var m = models[i];
+                if (byKind != null ? i != byIndex : (!Is(m.name, a.name) || seen++ != a.index)) continue;
+                // An explicit point, else inside the linked area, else the model position on the ground.
+                var pts = a.point.Count == 2 ? new List<(float x, float y)> { (a.point[0], a.point[1]) } : BuyPoints(sim, areaIds(m), pos(m));
+                TS it = null; string got = "nothing"; float cx = 0, cy = 0;
+                foreach (var (px, py) in pts)
+                {
+                    cx = px; cy = py;
+                    var sel = sim.GetSelection(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(cx, cy), 20f);
+                    var c = sel == null ? null : sel.TryCast<TS>();
+                    if (c != null && modelOf(c)?.Pointer == m.Pointer && active(c)) { it = c; break; }
+                    var g1 = sel == null ? "nothing" : (c != null && modelOf(c)?.Pointer == m.Pointer ? "it_inactive" : (sel.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name ?? "?"));
+                    if (got != "it_inactive") got = g1;  // (it, inactive, at any point says more than the fallback's pick)
+                }
+                if (it == null)
+                {
+                    if (f - since < BuyWaitFrames)
+                    {
+                        // Not selectable yet: try again next frame (the player taps once it shows).
+                        if (f == since)
+                        {
+                            MelonLogger.Msg($"SimRecorder map {kind} {a.name}#{a.index} frame {f}: {pts.Count} points select {got}, waiting");
+                            Recorder.Out?.WriteLine($"# mapbuy_wait {kind} {N(a.name)} {a.index} {f} selects {got}");
+                        }
+                        Recorder.Later.Add((f + 1, () => Do(sim, a, f + 1, since)));
+                        return true;
+                    }
+                    MelonLogger.Msg($"SimRecorder map {kind} {a.name}#{a.index} frame {f}: a click at {cx},{cy} selects {got}, not it");
+                    Recorder.Out?.WriteLine($"# mapbuy_missing {kind} {N(a.name)} {a.index} {f} selects {got}");
+                    return true;
+                }
+                bool was = active(it);
+                sell(it);
+                Recorder.Out?.WriteLine($"# mapbuy {kind} {N(a.name)} {a.index} {f} - model {i}");
+                int mi = i;
+                Recorder.Later.Add((f + 1, () =>
+                {
+                    double cash1 = sim.GetCash(-1);
+                    // (Free ones, Ancient Portal's switches and SpaPits' popup, show only in the active flag.)
+                    bool now = active(it);
+                    Recorder.Out?.WriteLine($"# mapbuy_result {kind} {N(a.name)} {a.index} {f} {(cash1 != cash0 || now != was ? 1 : 0)} cash {cash0} {cash1} active {(was ? 1 : 0)} {(now ? 1 : 0)} at {Recorder.Recorded}");
+                    MelonLogger.Msg($"SimRecorder map {kind} {a.name}#{a.index} (model {mi}) frame {f}: active {was} -> {active(it)}, cash {cash0} -> {cash1} by frame {Recorder.Recorded}");
+                }));
+                return true;
+            }
+            return false;
+        }
+        if (Try<Il2CppAssets.Scripts.Models.Map.RemoveableModel, Il2CppAssets.Scripts.Simulation.Track.Removeable>("removeable", mm.removeables, m => m.position,
+                m => m.ids == null ? Enumerable.Empty<int>() : Enumerable.Range(0, m.ids.Count).Select(k => m.ids[k].Id).ToList(), r => r.removeableModel, r => r.isActive, r => bridge.SellRemoveable(input, r))) return;
+        if (Try<Il2CppAssets.Scripts.Models.Map.RegenRemovableModel, Il2CppAssets.Scripts.Simulation.Map.RegenRemovable>("regen", mm.regenRemovables, m => m.position,
+                m => new[] { m.areaId.Id }, r => r.regenRemovableModel, r => r.isActive, r => bridge.SellRegenRemovable(input, r))) return;
+        MelonLogger.Msg($"SimRecorder map buy {a.name}#{a.index} frame {f}: no gizmo / removeable / regen of that name");
+        Recorder.Out?.WriteLine($"# mapbuy_missing - {N(a.name)} {a.index} {f} none");
+    }
+}
+
+/// The name the simulation got (Map.InteractableClicked, the input action's target): "# mapclicked <name> <frame>".
+[HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.Track.Map), nameof(Il2CppAssets.Scripts.Simulation.Track.Map.InteractableClicked))]
+static class MapClickedLogPatch
+{
+    static void Postfix(string interactableName)
+    {
+        if (Recorder.Sc == null || Recorder.Out == null) return;
+        Recorder.Out.WriteLine($"# mapclicked {(string.IsNullOrEmpty(interactableName) ? "-" : interactableName.Replace(' ', '_'))} {Recorder.Recorded}");
+        MelonLogger.Msg($"SimRecorder: Map.InteractableClicked {interactableName} frame {Recorder.Recorded}");
+    }
 }

@@ -123,7 +123,29 @@ pub(crate) fn curve_eval(keys: &[[f32; 4]], t: f32) -> f32 {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct RegenDef {
     pub id: i64,
+    /// Its GameObject's name (the RegenRemovableModel's name).
+    #[serde(default)]
+    pub name: String,
     pub active: bool,
+    /// The Area under its GameObject (MapLoader.GatherMapAreasAndBlockers @0x18180e920:
+    /// GetComponentInParent<RegenRemovable> -> RegenRemovableModel.areaId); 0: none.
+    #[serde(default)]
+    pub area: i64,
+    /// RegenRemovableModel.setInactiveOnRemoved.
+    #[serde(default)]
+    pub inactive_on_removed: bool,
+    /// LinearRoundBasedCost; none: free (Ancient Portal's switches).
+    #[serde(default)]
+    pub cost: Option<RegenCost>,
+}
+
+/// LinearRoundBasedCostModel: defaultCost, costIncrease, firstRoundForIncrease, roundsBetweenIncreases.
+#[derive(Deserialize, Clone, Copy, Debug, Default)]
+pub struct RegenCost {
+    pub base: f32,
+    pub inc: f32,
+    pub first: i32,
+    pub between: i32,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -164,6 +186,9 @@ pub enum Trigger {
     LivesLower { lives: i32, percent: Option<f64> },
     /// OnMapLoadedWithActiveRegenRemovableTrigger (HYPOTHESIS P-REGENLOAD, `logic_start`).
     RegenLoad { apply_inactive: bool },
+    /// RepeatableTrigger: Init (@0x1812cb3e0) adds CheckIfTriggered to its triggeredBy
+    /// RegenRemovableModel's OnRemoved (+0x60), invoked by RegenRemovable.Remove (a sale).
+    RegenRemoved { id: i64 },
     /// A newer export's kind: never fires, and the map still loads.
     #[serde(other)]
     Other,
@@ -762,10 +787,8 @@ impl Game {
                 .filter(|_| towers)
                 // (The clone's base land, id 0, is first in its list; the game's BaseArea is last.)
                 .filter(|&t| self.on_area(t, area))
-                // (HYPOTHESIS P-GEARHERO: a hero isn't carried; recording
-                // hero_maps/map_geared_churchill_l10_r40, Churchill on the big gear stays at
-                // (-36, -58) every round.)
-                .filter(|&t| env_flag!("RRBTD6_NO_GEARHERO") || self.towers[t].sub.is_some() || self.hero_def(self.towers[t].def).is_none())
+                // (No hero rule: a tower the recorder forced in is on area -1, `area_of`; recordings
+                // hero_maps/map_geared_churchill_l10_r40 and map_geared_farm_200_r40.)
                 .collect();
             for ar in self.areas.iter_mut().chain(self.logic.pool.iter_mut()).filter(|ar| ar.id == area) {
                 ar.points = ar.points.iter().map(|&p| turn(p)).collect();
@@ -1210,15 +1233,93 @@ impl Game {
         l.def.removeables.iter().enumerate().find_map(|(i, r)| {
             let live = l.removeables[i].active && !l.removeables[i].sold;
             (live && l.pool.iter().any(|a| r.areas.contains(&a.id) && Self::in_area(p, a))).then_some(i)
-        })
+        }).or_else(|| self.regen_at(p))
     }
 
     pub fn removeable(&self, i: usize) -> Option<&RemoveableDef> {
         self.logic.def.removeables.get(i)
     }
 
+    /// LinearRoundBasedCost.CalculateCost (VERIFIED-DECOMP @0x1812a5360): defaultCost, plus costIncrease
+    /// for each k = first, first + between, ... while k <= GetCurrentRound + 1; times costMultiplier
+    /// (1). None: no FormulaicCost, free.
+    pub fn regen_cost(&self, j: usize) -> Option<f32> {
+        let c = self.logic.def.regens.get(j)?.cost?;
+        let r = self.round as i32 + 1;
+        let mut v = c.base;
+        if c.first <= r {
+            let mut k = c.first;
+            loop {
+                k += c.between.max(1);
+                v += c.inc;
+                if k > r {
+                    break;
+                }
+            }
+        }
+        Some(v)
+    }
+
+    /// The active RegenRemovable whose area (active) contains `p` (Map.GetDistanceFromRegenRemovable
+    /// @0x181298b70), as a removeable index past the Removeables: removeables.len() + j.
+    fn regen_at(&self, p: [f32; 2]) -> Option<usize> {
+        let l = &self.logic;
+        l.def.regens.iter().enumerate().find_map(|(j, r)| {
+            let live = l.regen_active.get(j).is_some_and(|a| a.1) && r.area != 0;
+            (live && self.areas.iter().any(|a| a.id == r.area && Self::in_area(p, a))).then_some(l.def.removeables.len() + j)
+        })
+    }
+
+    pub fn regen(&self, j: usize) -> Option<&RegenDef> {
+        self.logic.def.regens.get(j)
+    }
+
+    /// What the buy button shows for removeable index `i` (a RegenRemovable past the Removeables):
+    /// its cost.
+    pub fn removeable_price(&self, i: usize) -> Option<i32> {
+        let n = self.logic.def.removeables.len();
+        if i < n {
+            return self.removeable(i).map(|r| r.cost);
+        }
+        self.logic.def.regens.get(i - n)?;
+        Some(self.regen_cost(i - n).unwrap_or(0.0) as i32)
+    }
+
+    /// Map.SellRegenRemovable (VERIFIED-DECOMP @0x18129dfb0): only while active; with a cost
+    /// formula, false when the cash is short, else RemoveCash; its area off (Area.isActive), then
+    /// RegenRemovable.Remove (@0x1812b0420): OnRemoved (RepeatableTrigger events), then isActive
+    /// false with setInactiveOnRemoved. RRBTD6_NO_REGENSELL: not buyable.
+    pub fn sell_regen(&mut self, j: usize) -> bool {
+        if env_flag!("RRBTD6_NO_REGENSELL") {
+            return false;
+        }
+        let Some(def) = self.logic.def.regens.get(j).cloned() else { return false };
+        if !self.logic.regen_active.get(j).is_some_and(|a| a.1) {
+            return false;
+        }
+        if let Some(cost) = self.regen_cost(j) {
+            if self.cash < cost as f64 {
+                return false;
+            }
+            self.cash -= cost as f64;
+        }
+        if !self.areas.iter().any(|a| a.id == def.area) {
+            return false;
+        }
+        self.logic_area_active(def.area, false);
+        self.logic_trigger(|t| matches!(t, Trigger::RegenRemoved { id } if *id == def.id));
+        if def.inactive_on_removed {
+            self.logic.regen_active[j].1 = false;
+        }
+        true
+    }
+
     /// Map.SellRemoveable: false without the cash.
     pub fn sell_removeable(&mut self, i: usize) -> bool {
+        let n = self.logic.def.removeables.len();
+        if i >= n {
+            return self.sell_regen(i - n);
+        }
         let Some(cost) = self.logic.def.removeables.get(i).map(|r| r.cost as f64) else { return false };
         let s = self.logic.removeables[i];
         if !s.active || s.sold || self.cash < cost {
@@ -1429,6 +1530,23 @@ impl Game {
         self.track_exit = paths.iter().map(|q| route(&q.exit, q.exit_splitter)).collect();
         self.track_entry = paths.iter().map(|q| route(&q.entry, q.entry_splitter)).collect();
         self.routs.resize(ids.len().dmax(self.routs.len()), 0);
+        // PathSegment..ctor (VERIFIED-DECOMP @0x180f6d050): distanceUntilLeak = Path +0x60 - centre,
+        // +0x60 being leakDist without an exit router, else the router path's own (virtual) plus
+        // this path's length: worked out from the map's paths, on or off. A path the map turns on
+        // later chains through its exit paths like one on from the start (recording
+        // hero_maps6/map_bloonariusprime_benjamin_l10_r40 rt 1789: PathPrime1's segments, exiting
+        // into PathPrime2, come after all of PathPrime2's in the First list, so the Trojan's 5th
+        // of 11 is Black 597). RRBTD6_NO_ACTIVEUNTIL: the turned-on path's own until_leak (none).
+        if !env_flag!("RRBTD6_NO_ACTIVEUNTIL") {
+            let reversed = self.logic.reversed;
+            let all: Vec<crate::data::MapPath> = self.logic.paths.iter().cloned()
+                .chain(self.logic.dormant.iter().filter(|_| !reversed).cloned()).collect();
+            let exits: Vec<(Vec<usize>, usize)> = all.iter()
+                .map(|q| (q.exit.iter().filter_map(|t| all.iter().position(|o| o.id == *t)).collect(), 0)).collect();
+            let mut until = Game::path_until_leaks(&all, &exits);
+            until.truncate(self.logic.paths.len());
+            self.track_until = until.into();
+        }
         self.logic_rebuild_spawn_route();
     }
 
@@ -1460,6 +1578,7 @@ mod tests {
             removeables: logic.removeables.iter().map(|r| RemoveableState { active: r.active, sold: false }).collect(),
             events_active: logic.events.iter().map(|e| e.active).collect(),
             triggered: logic.events.iter().map(|e| vec![false; e.triggers.len()]).collect(),
+            regen_active: logic.regens.iter().map(|r| (r.id, r.active)).collect(),
             pool: areas.clone().into(),
             def: logic.into(),
             ..Default::default()
@@ -1630,6 +1749,24 @@ mod tests {
         let order: Vec<i64> = g.areas.iter().map(|a| a.id).filter(|&i| i != 0).collect();
         assert_eq!(order, vec![10, 11], "back in its place");
         assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
+    }
+
+    #[test]
+    fn regen_sale_cost_area_and_event() {
+        // Polyphemus's eye lid: 0 + 500 at rounds 16, 26, 36 (<= GetCurrentRound + 1 = 40).
+        let lid = RegenDef { id: 1, name: "Lid".into(), active: true, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
+        let ev = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::RegenRemoved { id: 1 }], actions: vec![Action::AreaActive { id: 11, active: false }] };
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
+        g.round = 39;
+        assert_eq!(g.regen_cost(0), Some(1500.0));
+        assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
+        g.cash = 1000.0;
+        assert!(!g.sell_removeable(0), "not enough cash");
+        g.cash = 2000.0;
+        assert!(g.sell_removeable(0));
+        assert_eq!(g.cash, 500.0);
+        assert!(!g.areas.iter().any(|a| a.id == 10 || a.id == 11), "its area off, and the event ran");
+        assert!(!g.sell_removeable(0), "inactive after the sale");
     }
 
     #[test]

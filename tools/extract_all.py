@@ -1210,7 +1210,7 @@ STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the 
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 10  # 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
+STEP_VERSIONS["map_mechanics"] = 11  # 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.

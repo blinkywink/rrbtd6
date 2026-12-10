@@ -726,8 +726,17 @@ sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon 
   Projectile at 121 only in the game; sub AirburstSplit 124, druid 82, ice ShardSpawner 268, sniper Shrapnel 716).
 - Open, paragon inv1-6 / auto: bucc rt 96 (a clone-only projectile at (-34.7, 20.6)), sniper rt 238 (bloon positions),
   spike rt 662 (a projectile 0.04 off).
-- Open, bucc_101-104 / 201 / 203 / 301 / 302 (58.1, 12-08 17:10): the second throw (rt 193-211, after the boat turns
-  79.5 -> 49.2) ejects about 1 unit / 5.7 degrees off; first throw equal.
+- DONE 2026-12-09, bucc_101-104 / 201 / 203 / 301 / 302 (P-LOSOFFSIGN): the second throw's Target was the MOAB's
+  front collision circle in the clone, its centre in the game: the clone's segment line of sight from the
+  CheckFromOffset point had additionalRotation's sign flipped (GetPathSegmentsInRange 58.2 @0x1810cfba0:
+  Vector2.Rotate(offset, additionalRotation + get_Rotation(point - tower)), Rotate clockwise), so for the
+  Buccaneer (-90, the only tower with a non-zero additionalRotation and an eject) it looked from the far side of
+  the boat, behind LogBlocksL. Root bucc 45 -> 53/67. RRBTD6_NO_LOSOFFSIGN.
+- DONE 2026-12-09, bucc_140 / 240 (P-ALTLINK): FireAlternateWeapon.EmissionStarted (58.2 @0x180f9c600, decompiled
+  2026-12-09) arms the secondary (FireWhenAlternateWeaponIsReady.fireWeapon) only once it holds it; its first
+  emission only finds and keeps it. Every bucc recording's FA lines show no look at a main's first fire; with the
+  1-4-0's 58-frame Cannon and the 68-frame shared look the clone's looks ran one throw early (488/604/720 vs
+  546/662/778). WeaponState.alt_linked. Root bucc 53 -> 55/67 (left: the 12 paragon ones). RRBTD6_NO_ALTLINK.
 - Singles: druid_041/042/140/240/302/401/402/410, ice_051/150, mermonkey_024, sub_031, sniper_015, engineer_302/402.
 ## 2026-12-09: lg_* mixed-tower recordings (P-PTRZERO, P-GYRSTARTMAP, P-SUBABILITYINIT)
 - lg_* = 10 random towers at random spots, ability_auto, no cursor (IN lines all inactive). 8/93 matched.
@@ -844,3 +853,75 @@ now matches in 589/650 (557 before the Gwendolin fix).
   KartsNDarts lists 20 points, the game 18: two lanes), Skywarden-100, NinjaMonkey-520,
   DartlingGunner-032. Later first diffs by class (from the earlier survey): state 96, bloon 62,
   clone-only projectiles 48. Single-tower sets don't all match either (alch 22/38, scrapper 13/17).
+
+## 2026-12-09 (2): rt_* families, frame 1 (P-ROUNDSETTRACK, P-CLOSESTFIRST, live drone draw)
+
+Tool: RRBTD6_RNG_LOG now tags each draw with the tower whose turn it is (`t<k>:<TowerName>`); cut a
+recording at rt 4 (`awk '/^F /{if ($3>=4) exit} {print}'`) and compare the game's `R` lines with the
+clone's draws per tower (the stream is shared, so counts and shuffle sizes, not values, tell usage).
+- P-ROUNDSETTRACK (VERIFIED-DECOMP, replaces P-ONESHUFFLE and the "made twice" rule of
+  supplied_track_point): TargetTrack.Initialise (@0x180e07c50) with onlyTargetPathsWithBloons
+  subscribes OnRoundSet (@0x180db23b0 = GeneratePoints) and sets generatePoints, so a tower there when
+  the round is set has the list made at the round set (start of frame 1, before any tower's Process,
+  tower order, the attack's own range: no support mutators yet) and again at its first Process.
+  Covers Obyn's Totem, Silas's Ice Wall, Spike Storm (SpikeFactory x-4-2 / x-5-2, ability attacks).
+  Evidence: all 4 rt SpikeFactory-042 runs and spike_042 (58.2, now matches 3600 frames): Spike
+  Storm's four lists at the frame's start and again after the tower's first throw; rt_0344: the Totem's
+  list right after them; rt_0185: Silas's Ice Wall lists 20 points at the round set, 21 in its turn
+  (a Monkey Village's range by then). Not at the early round end for ability attacks (spike_052 rt
+  133: no Spike Storm lists, only the round start's). Obyn's Brambles (TargetTrackOrDefault) list is
+  made once, as Gwendolin's: the "second shuffle" P-ONESHUFFLE modelled was the Totem's round-set list.
+  RRBTD6_NO_ROUNDSETTRACK.
+- Wizard 2-2-0 Wall of Fire, rt_0417 (open): ready at rt 1 under Jungle Drums (lastEmission 1,
+  rateFrames 332), the game throws but draws nothing; the clone finds a closest track point and draws
+  its two offsets. <GetTrackTargets>d__12 (@0x180e0bc60) yields a default Target with no draws when
+  locationFound is false, so the game likely sees no in-range segment there (AnotherBrick's walls?
+  the village's range mutator remaking the attack's segments that frame?). Tried "no point in the
+  attack's first Process": wrong, update58 md_*_ravine / md_*_cargo (a 0-2-5 at rt 1) aim at a real
+  point at once. Also: with no point the game still throws at the default Target; the clone doesn't.
+- P-DRONEPROCESS for live placement: place_at_inner defers the drone's DroneIdle draw to the
+  tower's first turn as the replay does (DroneSupport.Process @0x180d1f650).
+Still open from the list: Alchemist-013 acid pool on KartsNDarts (rt_0058: the game shuffles 18
+points, the clone 20; no range support nearby, look at Los / cant_moab margin / lanes); Engineer
+0-4-1's Cleansing Foam (TargetSelectedPoint, start on track) throws at rt 1 in the clone, not in the
+game (rt_0017, but that run is Geared and differs from rt 1 by the map anyway); Alchemist-401
+(rt_0235: 16 draws vs the game's 14 in its turn); a x1.25 projectile pierce at rt 4 in rt_0284
+(-12,71: 1248.75 vs 999, a Dartling 5-0-0) and rt_0417 ((140,-24): 7.5 vs 6); Wizard 0-5-0
+Phoenix, Bloonscrapper first shot not looked at.
+
+## 2026-12-09 (3): rt_* frame 4, Etienne's UAV (P-CAMOMODEL); acid pool lead
+
+- P-CAMOMODEL (VERIFIED-DECOMP rule, recording-placed): TrackTargetSupplier.UpdatedModel
+  (@0x180e09ed0) sets generatePoints, so any model change remakes a supplier's list at its next
+  Process. A camo mutator going on is one: Etienne's UAV (made at frame 2) puts its global camo support
+  on every tower at rt 4, and the game reshuffles both Spike Factories' main lists then (rt_0046:
+  S27 / S20 after the mortars' draws; rt_0058: S4 for the SpikeFactory-010). Spike Storm's ability
+  lists don't remake (as for the start-of-round buff). The signature in track_supply_refresh_one now
+  hashes Buffs.camo for non-ability lists. rt_0046 RNG counts now match to frame 170 (first position
+  difference rt 18 -> 90: a MonkeySub-400 missile 0.008 off, not this family). 1280 recordings
+  (rt + spike/ninja/engineer/etienne/update58 selections): 0 newly differ, 0 newly match.
+  RRBTD6_NO_CAMOMODEL. Also seen, not modelled: Etienne's drones have range 66 (his Range support)
+  for frames 1-3 and 60 from rt 4 (rt_0046, rt_0058, etienne_l10_r40): the UAV's model change runs
+  SyncMutators and strips his own support (cf. P-SYNCFROM); the clone has 60 from the start.
+- Alchemist-013 acid pool, rt_0058 (open): the clone's 20 points (DBGE prints `DBGACID`) are 10
+  pairs on KartsNDarts' two lanes inside the RemovableTyresRight infield, distances 26.9 .. 45.69 from
+  the tower (44, 62). The game's 18 fit dropping exactly the two farthest (42.93, 45.69) and keeping
+  42.33: a reach of about 42.5 (range 40.5 + 2 = 45 x 0.9?) when the list is made, though ATR shows
+  45 at frame 3. rt_0000 / rt_0576 (Alchemist-003 / -004 on KartsNDarts, away from the tyres) match.
+  Areas there are not blockers (isBlocker false, height 0).
+- P-PETNOTMADE (HYPOTHESIS, recordings): BeastHandlerLeash.ProcessLeashedTower makes the pet tower in
+  the handler's Process, so an Alchemist whose turn comes before the handler's in the pet's first
+  frame (sub age < 2) enumerates TowerManager without it in TargetFriendly's MutatedOrder (one
+  NextDouble per tower). rt_0107: Alchemist before the handler 8 draws, after it 10; rt_0154: 11.
+  ~15 rt Alchemist runs now pass frame 1. RRBTD6_NO_PETNOTMADE.
+- P-THROUGHWALLNOLOC (HYPOTHESIS, recordings): a TargetTrackOrDefault useClosestTrack attack with
+  attackThroughWalls (Wizard Wall of Fire with Guided Magic) never finds closestPoint: the first wall
+  at rt 30 draws nothing in all ~25 rt Wizard 1+/2+ middle runs, while 0-2-x .. 0-5-x draw two; the
+  wall lands where the clone already put it (rt_0029 (52.62, -19.98)). Mechanism not traced
+  (<GetVisibleInRangePathSegments>d__34 takes GetPathSegmentsInRangeFast when Attack+0xa4 is set).
+  RRBTD6_NO_THROUGHWALLNOLOC.
+- Both with P-CAMOMODEL: 2424 recordings (rt, update58, canaries, alch, beast, wizard, spike/ninja/
+  engineer selections) 0 newly differ, newly match rt_0244, rt_0292, update58/lg_56; rt 26/650.
+- Castle Revenge acid pool (rt_0143, Alchemist-103, attackThroughWalls): the game shuffles 13 points,
+  the clone 52 (none behind walls matter: through walls; none invulnerable). 15 overlapping paths
+  there: maybe only some paths' segments count (round's paths?). Open.

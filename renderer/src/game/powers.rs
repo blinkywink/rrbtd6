@@ -66,7 +66,8 @@ impl Game {
     /// `h`: gone, already carried, another player's, a hero, a tier above 4, not selectable (a
     /// sub-tower), a Geraldo item (HYPOTHESIS: its def named as an item), a pet, BeastHandler /
     /// Sheriff and Redeploy's ban lists, a TowerExpire tower (not "Marine"), a Darkshift mid-shift.
-    /// HYPOTHESIS P-DOORGUNNERBUSY: not while the Hovercraft is carrying or fetching one.
+    /// Not while the Hovercraft is carrying or fetching one (recording power_lakepro_hover_tw: a
+    /// second DoorGunner at 1000, off cooldown, while carrying the Boomerang leaves the Dart).
     pub(super) fn door_gunner_banned(&self, h: usize, target: usize) -> bool {
         let Some(tw) = self.towers.get(target) else { return true };
         let name = self.tower_defs[tw.def].0.as_str();
@@ -1733,6 +1734,49 @@ mod tests {
         for (o, w) in offs.iter().zip(want) {
             assert_eq!(on(&g, 115.0 + o.0, 10.0 + o.1), w, "offset {o:?}");
         }
+    }
+
+    /// Recording power_lakepro_refuse_tw (checked placements, CanPlaceTowerAt through
+    /// InputManager.CreateTowerAt): each spot in order, the accepted ones then placed.
+    #[test]
+    fn portable_lake_pro_refusals_recorded() {
+        let mut g = game();
+        let Some(&lake) = g.power_tower_defs.get("PortableLakePro") else { return };
+        g.sandbox = true;
+        g.cash = 1e9;
+        for (x, y) in [(115.0, -40.0), (115.0, 10.0)] {
+            assert!(g.place_at(lake, [x, -y], false));
+            g.power_tower_placed(lake);
+        }
+        let l: Vec<usize> = (0..g.towers.len()).filter(|&i| g.towers[i].def == lake).collect();
+        assert!(g.upgrade(l[1], 0) && g.upgrade(l[1], 0));
+        let def = |g: &Game, n: &str| g.power_tower_defs.get(n).copied().or_else(|| g.tower_defs.iter().position(|(m, _)| m == n)).unwrap();
+        let steps: [(&str, f32, f32, bool); 9] = [
+            ("SuperMonkey", 133.4, -10.75, false), // High Dive (small only) over B's pool
+            ("DartMonkey", 133.4, -10.75, true),
+            ("Pontoon", 100.0, -45.0, false), // A's pool: filterOut
+            ("PortableLake", 100.0, -45.0, false),
+            ("MonkeySub", 100.0, -45.0, true),
+            ("SuperMonkey", 95.0, 15.0, true), // B's pool only
+            ("SuperMonkey", -140.0, 60.0, false),
+            ("PortableLakePro", 80.0, 70.0, true), // its pool over the track
+            ("PortableLake", 80.0, 70.0, false),
+        ];
+        let mut bad = Vec::new();
+        for (n, x, y, ok) in steps {
+            let d = def(&g, n);
+            let got = g.can_place(d, [x, -y]);
+            if got != ok {
+                bad.push(format!("{n} at ({x}, {y}): clone {got}, game {ok}"));
+            }
+            if ok {
+                assert!(g.place_at(d, [x, -y], false), "{n} at ({x}, {y})");
+                if g.power_tower_defs.values().any(|&p| p == d) {
+                    g.power_tower_placed(d);
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

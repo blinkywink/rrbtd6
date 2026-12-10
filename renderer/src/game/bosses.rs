@@ -37,6 +37,13 @@ pub struct BossGame {
     /// Flights that ended this frame (sim_elapsed, bloon ids): off track when Path.Process filed
     /// the segments at the frame's start.
     pub landed: (u64, Vec<u64>),
+    /// ReflectProjectilesInRadiusAction (by its model's index): finalTick, and the model's
+    /// innerRadius^2, outerRadius^2, reflectionDamper, onlyIfImmune.
+    pub reflect: Vec<(usize, i64, f32, f32, f32, bool)>,
+    /// The frame (sim_elapsed) BuffBloonSpeed.Process last looked at the bloons.
+    pub buff_ran: u64,
+    /// SpawnDeathAnim.endDeathAnimTime (sim_elapsed; 0: not dying). P-BOSSDEATH.
+    pub death_end: u64,
 }
 
 /// A spawn's MoveWithAnimator: the bloon, startPos (clone frame), its track point, the round clock
@@ -97,6 +104,7 @@ impl Game {
             b.invulnerable = false;
             // TimeTrigger.Initialise (VERIFIED-DECOMP @0x18137e560, 58.1): lastActivatedAt = roundTime,
             // or with triggerImmediately (int)(interval x -60) (so it fires at its first Process).
+            b.reflect.clear();
             b.timers = b.tier.as_ref().map(|t| t.behaviors.iter().enumerate().filter(|(_, m)| m["type"] == "TimeTriggerModel").map(|(k, m)| {
                 let last = if m["triggerImmediately"] == true { (m["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 } else { rc };
                 (k, last, 0, rc)
@@ -117,11 +125,65 @@ impl Game {
             let bg = self.boss_game.as_ref().unwrap();
             eprintln!("BOSS rt {} t {:?} {:?} tier {} triggers {} queued {} flights {}", self.round_clock, self.boss_anim(id), b, bg.tier.is_some(), bg.triggers.len(), bg.spawn_times.len(), bg.flights.len());
         }
+        let death_end = self.boss_game.as_ref().map_or(0, |b| b.death_end);
+        if death_end > 0 {
+            // SpawnDeathAnim.Process (VERIFIED-DECOMP 58.2 @0x181363040): at endDeathAnimTime
+            // offTrackCount--, IsInvulnerable off, RootObject.Destroy (no pop, no cash); then
+            // BossBloonManager.BloonDestroyed (@0x18128e860): currentBoss null (recording
+            // x_boss_bloonarius_elite: 0 health at rt 691, offTrackCount to 871, gone from 872).
+            // The victory on the last tier isn't ported.
+            if self.sim_elapsed >= death_end {
+                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                    self.remove_bloon(j);
+                }
+                if let Some(b) = self.boss_game.as_mut() {
+                    b.current = None;
+                    b.death_end = 0;
+                    b.invulnerable = false;
+                }
+            }
+            return;
+        }
         if self.boss_anim(id).is_some_and(|t| t > 180) {
             if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
                 self.bloons[j].boss_off = false;
             }
         }
+    }
+
+    /// SpawnDeathAnim.LayersExhaused (VERIFIED-DECOMP 58.2 @0x181362dc0): a boss whose model has a
+    /// death animation (deathAnimTrigLabel) isn't destroyed at 0 health: offTrackCount++,
+    /// set_IsInvulnerable(true), RemoveAllMutators, endDeathAnimTime = now + (int)(deathAnimLength
+    /// x 60) + 1 (recording x_boss_vortex rt 3211: Vortex1 at health 0 stays where it was, untargeted,
+    /// no cash, to the end at 3391). Returns true when it took the hit. P-BOSSDEATH,
+    /// RRBTD6_NO_BOSSDEATH.
+    pub(super) fn boss_layers_exhausted(&mut self, i: usize, dmg: i32) -> bool {
+        if env_flag!("RRBTD6_NO_BOSSDEATH") {
+            return false;
+        }
+        let id = self.bloons[i].id;
+        let Some(bg) = self.boss_game.as_ref() else { return false };
+        if !bg.current.is_some_and(|c| c.0 == id) || bg.death_end > 0 || dmg < self.bloons[i].hp {
+            return false;
+        }
+        let Some(len) = bg
+            .tier
+            .as_ref()
+            .and_then(|t| t.behaviors.iter().find(|m| m["type"] == "SpawnDeathAnimModel"))
+            .filter(|m| m["deathAnimTrigLabel"].as_str().is_some_and(|s| !s.is_empty()))
+            .map(|m| m["deathAnimLength"].as_f64().unwrap_or(0.0) as f32)
+        else {
+            return false;
+        };
+        let end = self.sim_elapsed + (len * 60.0) as i32 as u64 + 1;
+        let b = &mut self.bloons[i];
+        b.hp = 0;
+        b.boss_off = true;
+        b.effects.clear();
+        let bg = self.boss_game.as_mut().unwrap();
+        bg.invulnerable = true;
+        bg.death_end = end;
+        true
     }
 
     /// A hit on the boss (bloon `i`, its health before the hit): each HealthPercentTrigger
@@ -228,6 +290,47 @@ impl Game {
                     b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
+            // StunTowersInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332a10): each tower
+            // (Factory order) but a power tower, one with Tower+0xbc set (unnamed; off for these) or
+            // whose model has ignoreStun or baseId "Spirit-Tower" (a Beast Handler pet stuns its handler
+            // instead), within radius (Vector2.DistanceSquared <= radius^2) of the boss, gets the
+            // TowerFreezeMutator for (int)(stunDuration x 60) frames (x paragonStunTimeMultiplier on a
+            // paragon) with its sub-towers (AddMutatorIncludeSubTowers). TowerFreezeMutator.Mutate
+            // (@0x1814cd850) skips cantBeStunned too, and BehaviorMutator.StunTower (@0x181270ac0) sets
+            // every WeaponModel.isStunned, which Weapon.Process (@0x180f41f80) won't fire through
+            // (recording x_boss_vortex: no throws from rt 287 to 1246, 16 s).
+            "StunTowersInRadiusActionModel" if !env_flag!("RRBTD6_NO_BOSSSTUN") => {
+                let (r, dur, pmul) = (f("radius"), f("stunDuration"), f("paragonStunTimeMultiplier"));
+                self.boss_stun_towers(i, r, dur, pmul);
+            }
+            // DestroyProjectilesInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x18130e260): each
+            // projectile (Factory order) but a PowerProjectile (ignorePowerProjectiles) or a
+            // DontDestroyOnContinue one, within radius of the boss, is destroyed (its effect is visual).
+            "DestroyProjectilesInRadiusActionModel" if !env_flag!("RRBTD6_NO_BOSSDESTROY") => {
+                let pos = self.bloons[i].pos;
+                let (r, ign) = (f("radius"), a["ignorePowerProjectiles"] == true);
+                for p in self.projectiles.iter_mut() {
+                    let fx = p.spec.boss_fx.unwrap_or([true, false, false, false, false]);
+                    if (ign && fx[1]) || fx[3] || p.boss_gone {
+                        continue;
+                    }
+                    let (dx, dy) = (pos[0] - p.pos[0], pos[1] - p.pos[1]);
+                    if !(r * r < dx * dx + dy * dy) {
+                        p.boss_gone = true;
+                    }
+                }
+            }
+            // ReflectProjectilesInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181376120):
+            // finalTick = roundTime - (int)(lifespan x -60); Initialise squares the radii.
+            "ReflectProjectilesInRadiusActionModel" if !env_flag!("RRBTD6_NO_BOSSREFLECT") => {
+                let fin = rc - (f("lifespan") * -60.0) as i32 as i64;
+                let (inner, outer) = (f("innerRadius"), f("outerRadius"));
+                let bg = self.boss_game.as_mut().unwrap();
+                bg.reflect.retain(|x| x.0 != ai);
+                bg.reflect.push((ai, fin, inner * inner, outer * outer, f("reflectionDamper"), a["onlyIfImmune"] == true));
+            }
+            // Visual / sound only.
+            "CreateEffectActionModel" | "CreateSoundOnActionModel" => {}
             t => {
                 if env_flag!("DBGBOSS") {
                     eprintln!("BOSS rt {rc} action {t} {} not run", a["actionId"]);
@@ -324,6 +427,11 @@ impl Game {
     }
 
     /// BloonModel.isInvulnerable on the current boss (SetInvulnerableAction).
+    /// The boss in its death animation (SpawnDeathAnim, P-BOSSDEATH).
+    pub(super) fn boss_dying(&self, id: u64) -> bool {
+        self.boss_game.as_ref().is_some_and(|b| b.death_end > 0 && b.current.is_some_and(|c| c.0 == id))
+    }
+
     pub(super) fn boss_invulnerable(&self, id: u64) -> bool {
         self.boss_game.as_ref().is_some_and(|b| b.invulnerable && b.current.is_some_and(|c| c.0 == id))
     }
@@ -539,6 +647,25 @@ impl Game {
             overlay: "".into(),
             seq,
         });
+        // (The Spawner comes before the bloons in the process list, so a frame's spawn is there for
+        // the boss's Process that frame, which the clone ran already: its test now; recording
+        // x_boss_vortex rt 433, a Black sent out 30 ahead of Vortex on a Process frame never shows
+        // the buff. RRBTD6_NO_BOSSBUFFSPAWNPROC.)
+        let ran = !env_flag!("RRBTD6_NO_BOSSBUFFSPAWNPROC") && self.boss_game.as_ref().is_some_and(|bg| bg.buff_ran == self.sim_elapsed);
+        let boss = self.boss_game.as_ref().and_then(|bg| bg.current).and_then(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id));
+        if let (true, Some(i), Some((_, r))) = (ran, boss, self.boss_speed_buff()) {
+            let (bpath, bdist, bpos) = (self.bloons[i].path, self.bloons[i].dist, self.bloons[i].pos);
+            let b = &self.bloons[j];
+            let off = if b.path == bpath {
+                !(b.dist < bdist - r)
+            } else {
+                let (dx, dy) = (b.pos[0] - bpos[0], b.pos[1] - bpos[1]);
+                !(r * r < dx * dx + dy * dy)
+            };
+            if off {
+                self.bloons[j].effects.retain(|e| &*e.id != "BossBloonBuffSpeed");
+            }
+        }
     }
 
     /// BuffBloonSpeed.Process (VERIFIED-DECOMP 58.1 @0x181325630): on frames divisible by 15, or
@@ -546,8 +673,138 @@ impl Game {
     /// mutator loses it when it is on the boss's path and no more than debuffInRadius behind it
     /// (distanceTraveled >= the boss's - radius), or on another path within radius of it.
     /// After bloon `id` moved: the boss's own behaviours that run in its Process after its move.
+    /// StunTowersInRadiusAction (see boss_action).
+    fn boss_stun_towers(&mut self, i: usize, r: f32, dur: f32, pmul: f32) {
+        let pos = self.bloons[i].pos;
+        let mut hit: Vec<(u64, f32)> = Vec::new();
+        for t in 0..self.towers.len() {
+            let x = &self.towers[t];
+            if self.power_tower_defs.values().any(|&d| d == x.def) || self.tower_defs[x.def].0 == "Spirit-Tower" {
+                continue;
+            }
+            // (A Beast Handler pet: its handler, by distance from the handler.)
+            let tw = match &x.sub {
+                Some(s) if s.pet => match self.towers.iter().find(|o| o.id == s.parent) { Some(o) => o, None => x },
+                _ => x,
+            };
+            let (dx, dy) = (pos[0] - tw.pos[0], pos[1] - tw.pos[1]);
+            if r * r < dx * dx + dy * dy {
+                continue;
+            }
+            let frames = if tw.paragon.is_some() { (pmul * dur * 60.0) as i32 } else { (dur * 60.0) as i32 } as f32;
+            hit.push((tw.id, frames));
+        }
+        for (id, frames) in hit {
+            for t in 0..self.towers.len() {
+                if self.towers[t].id == id || self.towers[t].sub.as_ref().is_some_and(|s| s.parent == id && !s.pet) {
+                    self.towers[t].boss_stun = frames;
+                    // (The mutation remakes the tower's behaviours: its plane's PathMovement is a Copy,
+                    // which finds its supplier again off its path; recording x_boss_vortex rt 287, the
+                    // Ace's plane catching up 1.5 and truncated to 3 places for a frame.)
+                    if let Some(a) = self.towers[t].air.as_mut() {
+                        a.pm_switch = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes the projectiles boss actions destroyed.
+    pub(super) fn boss_sweep(&mut self) {
+        if self.projectiles.iter().any(|p| p.boss_gone) {
+            self.projectiles.retain(|p| !p.boss_gone);
+        }
+    }
+
+    /// ReflectProjectilesInRadiusAction.Process (VERIFIED-DECOMP 58.2 @0x181376170), in the boss's
+    /// Process: until finalTick < roundTime, each projectile (Factory order) with CanBeReflected
+    /// (@0x180fb48b0: canCollideWithBloons, no PowerProjectile or CantBeReflected) within
+    /// outerRadius (DistanceSquared <= outer^2; with onlyIfImmune only when no DamageModel of it would
+    /// damage the boss: not modelled, false for these bosses) is destroyed inside innerRadius, else
+    /// ReflectProjectile (@0x181376630): when ApproximateIfProjectileIsAimingAtBloon (each direction
+    /// component beyond +-0.01 points the way of the boss, ApproximateNormalisedDistance @0x181375f10:
+    /// 0 within 1), a synced draw r turns its direction by a = ((float)(2r) - 1) x PI / 5 + PI (double
+    /// sin / cos, as float), a component then above 0.25 x reflectionDamper unless it has TrackTarget,
+    /// and its rotation -= (float)(a / PI) x 180.
+    fn boss_reflect(&mut self, j: usize) {
+        if env_flag!("RRBTD6_NO_BOSSREFLECT") {
+            return;
+        }
+        let rc = self.round_clock;
+        let list: Vec<(usize, i64, f32, f32, f32, bool)> = match self.boss_game.as_ref() {
+            Some(bg) if !bg.reflect.is_empty() => bg.reflect.clone(),
+            _ => return,
+        };
+        let bp = self.bloons[j].pos;
+        let bseq = self.bloons[j].cseq;
+        for (_, fin, inner2, outer2, damper, _only_immune) in list {
+            if fin < rc {
+                continue;
+            }
+            for k in 0..self.projectiles.len() {
+                let p = &self.projectiles[k];
+                let fx = p.spec.boss_fx.unwrap_or([true, false, false, false, false]);
+                if p.boss_gone || !fx[0] || fx[1] || fx[2] {
+                    continue;
+                }
+                // (The process list runs in creation order: a projectile made after the boss moves
+                // after its Process, where the clone moved it already in the collision pass; it is
+                // seen where it was, and moves along its new direction. Recording x_boss_vortex rt
+                // 287: the Ace's ring of rt 286 leaves along the reflected directions.)
+                let younger = p.cseq > bseq && !p.fresh;
+                let at = if younger { p.prev } else { p.pos };
+                let (dx, dy) = (bp[0] - at[0], bp[1] - at[1]);
+                let d2 = dx * dx + dy * dy;
+                if !(d2 <= outer2) {
+                    continue;
+                }
+                if d2 < inner2 {
+                    self.projectiles[k].boss_gone = true;
+                    continue;
+                }
+                let Some(d) = p.dir else { continue };
+                // (Game frame: y up.)
+                let sgn = |v: f32| if v > 0.01 { 1 } else if v >= -0.01 { 0 } else { -1 };
+                let near = |pv: f32, bv: f32| if 1.0 <= (pv - bv).abs() { if bv < pv { -1 } else { 1 } } else { 0 };
+                let (sx, sy) = (sgn(d[0]), sgn(d[1]));
+                let (nx, ny) = (near(at[0], bp[0]), near(-at[1], -bp[1]));
+                if !((sx == 0 || sx == nx) && (sy == 0 || sy == ny)) {
+                    continue;
+                }
+                let track = fx[4];
+                let r = self.synced_double();
+                let a = (((r + r) as f32 - 1.0) as f64 * std::f64::consts::PI) / 5.0 + std::f64::consts::PI;
+                let (sn, cs) = (a.dsin() as f32, a.dcos() as f32);
+                let mut x = d[0] * cs - d[1] * sn;
+                let mut y = d[1] * cs + d[0] * sn;
+                if !track {
+                    if 0.25 < x {
+                        x *= damper;
+                    }
+                    if 0.25 < y {
+                        y *= damper;
+                    }
+                }
+                let p = &mut self.projectiles[k];
+                p.dir = Some([x, y]);
+                let sf = if p.speed_pf > 0.0 { p.speed_pf } else { p.spec.speed * FRAME_TIME };
+                p.vel = [x * sf, -y * sf];
+                if younger {
+                    p.pos = [at[0] + p.vel[0], at[1] + p.vel[1]];
+                }
+                if let Some(g) = p.grot.as_mut() {
+                    *g -= (a / std::f64::consts::PI) as f32 * 180.0;
+                }
+            }
+        }
+    }
+
     pub(super) fn boss_after_move(&mut self, id: u64) {
         if self.boss_game.as_ref().and_then(|b| b.current).is_some_and(|(b, _)| b == id) {
+            // (In the boss's behaviour order: the Reflect action before BuffBloonSpeed.)
+            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                self.boss_reflect(j);
+            }
             if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
                 self.boss_buff_process(j);
             }
@@ -564,6 +821,9 @@ impl Game {
             }
         }
         let (bid, bpath, bdist, bpos) = (self.bloons[j].id, self.bloons[j].path, self.bloons[j].dist, self.bloons[j].pos);
+        if let Some(bg) = self.boss_game.as_mut() {
+            bg.buff_ran = self.sim_elapsed;
+        }
         for b in self.bloons.iter_mut().filter(|b| b.id != bid) {
             let Some(k) = b.effects.iter().position(|e| &*e.id == "BossBloonBuffSpeed") else { continue };
             let off = if b.path == bpath {

@@ -1,0 +1,1 @@
+{"name": "map_spapits_sequence_tw", "map": "SpaPits", "difficulty": "Hard", "mode": "Clicks", "round": 40, "frames": 3600, "seed": 777123, "quit": true, "cash": 10000000, "towers": [{"id": "DartMonkey-205", "x": 50.0, "y": -72.0}], "map_actions": [{"frame": 300, "kind": "click", "name": "UnityActions"}, {"frame": 400, "kind": "buy", "name": "removeable#0"}]}

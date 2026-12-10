@@ -366,7 +366,7 @@ fn run(dir: &Path) -> Result<()> {
     if !setup_complete(dir) {
         ui::open();
         let python = ensure_python(dir)?;
-        extract(dir, &python, &game)?;
+        extract(dir, &python, &game, compatibility::SUPPORTED_BTD6.trim())?;
         drop_depot_download(&game);
     }
 
@@ -668,7 +668,9 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
         // Extract beside the staged release: never mutate the playable asset tree on failure.
         seed_assets(dir,&payload)?;
         let python=ensure_python_from(dir,&payload.join("tools"))?;
-        extract(&payload,&python,game)?;
+        // The release being installed says which BTD6 it plays as (older ones don't: then ours).
+        let supported=remote["btd6"].as_str().unwrap_or(compatibility::SUPPORTED_BTD6).trim().to_owned();
+        extract(&payload,&python,game,&supported)?;
         let staged:serde_json::Value=serde_json::from_slice(&fs::read(payload.join("local_extracted/assets_version.json"))?)?;
         if compatibility::needs_assets(&remote,&staged){return Err("New extraction did not satisfy this build's asset requirements".into());}
         // Preserve only user-owned state, never copy stale generated assets into the new tree.
@@ -882,8 +884,8 @@ fn check_space(dir: &Path) -> Result<()> {
 }
 
 /// tools/extract_all.py skips finished steps and invalidates them by game fingerprint/output version.
-fn extract(dir: &Path, python: &Path, game: &Path) -> Result<()> {
-    btd6_version_gate(game)?;
+fn extract(dir: &Path, python: &Path, game: &Path, supported: &str) -> Result<()> {
+    btd6_version_gate(game, supported)?;
     check_space(dir)?;
     ui::stage("Reading your BTD6 files");
     say!("Checking game data (the first run extracts it from your BTD6 install; this takes a while)...");
@@ -897,8 +899,7 @@ fn extract(dir: &Path, python: &Path, game: &Path) -> Result<()> {
 /// version added: update it first. A newer one plays exactly as the supported version (its renamed or
 /// moved art is relinked), only what its update added isn't in RustTD6 yet: a note, then on. An
 /// unreadable version doesn't stop setup.
-fn btd6_version_gate(game: &Path) -> Result<()> {
-    let supported = compatibility::SUPPORTED_BTD6.trim();
+fn btd6_version_gate(game: &Path, supported: &str) -> Result<()> {
     let Some(installed) = compatibility::installed_btd6(game) else {
         say!("BTD6 version: couldn't read it; continuing (RustTD6 matches {supported})");
         return Ok(());

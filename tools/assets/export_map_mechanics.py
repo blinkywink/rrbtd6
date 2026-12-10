@@ -157,6 +157,9 @@ def map_logic(by, components, nodes, parts):
             # HYPOTHESIS P-REGENLOAD (map_logic.rs): at a new game's start, with
             # applyActionsWhenInactiveOnLoad and no RegenRemovable active, its event runs.
             return {"kind": "RegenLoad", "apply_inactive": bool(f.get("applyActionsWhenInactiveOnLoad"))}
+        if k == "RepeatableTrigger" and comp_id(f.get("triggeredBy")):
+            # Init (@0x1812cb3e0): fires on its RegenRemovable's OnRemoved (a sale).
+            return {"kind": "RegenRemoved", "id": comp_id(f["triggeredBy"])}
         return None
 
     def actions(refs, depth=0):
@@ -267,7 +270,22 @@ def map_logic(by, components, nodes, parts):
         out["platforms"] = platforms
     # RegenRemovables (Polyphemus's eye lid, Ancient Portal's switches, Castle Revenge's engine):
     # id and isActive (bought by the player; not modelled beyond their active state).
-    regens = [{"id": c["id"], "active": bool(c["fields"].get("isActive"))} for c in components if short(c) == "RegenRemovable"]
+    # area: the Area under its GameObject (MapLoader.GatherMapAreasAndBlockers: the last one wins);
+    # cost: its LinearRoundBasedCost (Map.SellRegenRemovable; none: free).
+    def regen(c):
+        f = c["fields"]
+        r = {"id": c["id"], "name": nodes[c["go"]]["name"], "active": bool(f.get("isActive")),
+             "inactive_on_removed": bool(f.get("setInactiveOnRemoved"))}
+        under_it = [a["id"] for a in areas if under(a["go"], c["go"], nodes)]
+        if under_it:
+            r["area"] = under_it[-1]
+        cf = by.get(comp_id(f.get("costFormula")))
+        if cf is not None and short(cf) == "LinearRoundBasedCost":
+            g = cf["fields"]
+            r["cost"] = {"base": g.get("baseCost", 0.0), "inc": g.get("costIncrease", 0.0),
+                         "first": g.get("firstRoundForIncrease", 0), "between": g.get("roundsBetweenIncreases", 1)}
+        return r
+    regens = [regen(c) for c in components if short(c) == "RegenRemovable"]
     if regens:
         out["regens"] = regens
     if zones:
@@ -600,7 +618,34 @@ def export(key, scripts):
     print(key, len(components), "scripts", len(nodes), "nodes", unknown, "unknown", flush=True)
 
 
+def refresh_logic(d):
+    """`--logic <out dir> <key>...`: map.json's "logic" again from an existing mechanics.json (no game
+    needed), when map.json's areas already carry their ids."""
+    mech = os.path.join(d, "mechanics.json")
+    path = os.path.join(d, "map.json")
+    if not (os.path.exists(mech) and os.path.exists(path)):
+        return
+    m = json.load(open(mech, encoding="utf-8"))
+    data = json.load(open(path, encoding="utf-8"))
+    if not data["areas"] or "id" not in data["areas"][0]:
+        return
+    components = m["components"]
+    nodes = {int(k): v for k, v in m["nodes"].items()}
+    logic = map_logic({c["id"]: c for c in components}, components, nodes, m.get("parts") or [])
+    if data.get("logic") != logic:
+        data["logic"] = logic
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+        os.replace(tmp, path)
+        print(os.path.basename(d), "logic written", flush=True)
+
+
 def main():
+    if GAME == "--logic":
+        for key in KEYS:
+            refresh_logic(os.path.join(OUT, key))
+        return
     if GAME == "--buffs":
         for key in KEYS:
             refresh_area_buffs(os.path.join(OUT, key))

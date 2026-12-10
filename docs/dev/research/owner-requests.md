@@ -4,6 +4,13 @@
      detailed notes: current status and priorities live in docs/dev/HANDOFF.md. Append new
      findings for this topic here, newest at the end of the matching section. -->
 
+### Owner-reported (2026-12-09, lower priority; not forgotten)
+
+1. OPEN: BTD6's Extras: Big Bloons, Small Bloons, Big Monkeys, Small Monkeys (the game's own switches,
+   client-side visual size only, no sim change). Port them exactly from the game's Extras menu (find the
+   setting keys and the scale values in the decompile/settings dump), then the owner looks at how the
+   switches fit RustTD6's settings UI before it ships.
+
 ### Owner-reported (2026-11-10, must be done exactly; not forgotten)
 Owner's rule: nothing half done. Each fix must look and play exactly like the game (verify against
 the game code / recordings), or it hides problems later.

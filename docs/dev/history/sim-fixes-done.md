@@ -21,6 +21,21 @@
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### DONE A Buccaneer main gun's first throw arms no secondary (2026-12-09)
+P-ALTLINK, `WeaponState.alt_linked`: FireAlternateWeapon.EmissionStarted (VERIFIED-DECOMP 58.2 @0x180f9c600) sets
+the secondary's fireWeapon / frameOfValidFire = time + 1 only when its `behavior` link is set; with it null
+(Initialise @0x180f9c880 and UpdatedModel leave it) the emission only looks the FireWhenAlternateWeaponIsReady up
+(matching weaponId) and keeps it. Recording bucc_140 FA lines: the Cannon fires at 488 / 546 / 604 / 662 / 720 /
+778, the secondary looks at 546, 662, 778 (68-frame shared cache); the clone looked at 488 and so ran a throw
+early. Root bucc 53 -> 55/67 (bucc_140, bucc_240). RRBTD6_NO_ALTLINK.
+
+### DONE Segment line of sight from a Buccaneer's side (2026-12-09)
+P-LOSOFFSIGN, `los_clear`: Attack.GetPathSegmentsInRange (VERIFIED-DECOMP 58.2 @0x1810cfba0) checks the second
+line from tower + Vector2.Rotate(CheckFromOffset, additionalRotation + get_Rotation(point - tower)); Rotate is
+clockwise, so additionalRotation goes in with the minus sign in the clone's counter-clockwise frame. Only the
+Buccaneer (-90) has both. Recording bucc_101 rt 211: the clone checked from (-119.74, -22.35), behind LogBlocksL,
+took the MOAB's front circle; the game aims at the centre. Root bucc 45 -> 53/67. RRBTD6_NO_LOSOFFSIGN.
+
 ### DONE Absolute Zero pulse radius (2026-12-09): P-PULSELINK (secondary at the linked primary's radius) fitted the Dec 2
   ice_050/052/250 and was removed: the 58.2 re-records and _complex/ability_ice_050, late_ice_050_r98 match only with the
   GlobalProjectile at its own 9999999 radius (MultiEmission.Emit @0x180f378f0 emits the model as is; OnRangeChanged

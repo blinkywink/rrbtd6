@@ -192,7 +192,7 @@ The GetModifiedDamage rule is read from the 58.2 disassembly.
 
 1. (done: boss animation curves, exported and evaluated as Unity does. Not kept: curvePosY (the height) and
    curveScale, display only; the renderer draws flying spawns at their bloon height.)
-2. **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
+2. (done, P-BOSSDEATH, but the victory isn't ported.) **Death**: `SpawnDeathAnim.LayersExhaused` (@0x181368ee0): at 0 health the boss isn't destroyed; offTrackCount++,
    IsInvulnerable, RemoveAllMutators, the "Die" animation, destroyed at endDeathAnimTime = now + (int)(len x 60) + 1
    (Blastapopoulos 5 s, others 3 s); then `BossBloonManager.BloonDestroyed` (@0x18128e860: currentBoss null,
    UnblockRoundEnding, victory when it was the last tier). Not ported: cash / pop counting at the boss's 0 health
@@ -247,6 +247,16 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 | SlowMaimMoab.Collide: class by baseId Contains Moab / Bfb / Zomg / Ddt, else TypedTagsBitmask 0x1000 (Bad) / 0x8000 (Miniboss) -> the BAD mutator ("MaimBad", no BadImmunity tag matches it); a boss (tags Moabs, Boss, Bad) takes it. Its Mutate always adds bloonPerHitDamageAddition (Cripple MOAB +5 a hit); the slow only off Bad / Miniboss, or with overrideBadSlowImmunity on one without 0x4000 (INFERRED: Boss) | VERIFIED-DECOMP 58.2 SlowMaimMoab.Collide @0x181004220, get_badMutator @0x18154b390, Mutator.Mutate @0x181541730; x_boss_* rt 182-183 (every hit +5 after the Sniper's) | `RRBTD6_NO_MAIMBOSS` |
 | Vortex BuffBloonSpeed: OnBloonSpawned gives every non-boss bloon made while it is out "BossBloonBuffSpeed" (x speedBoost 2.5, for good); Process on frames % 15 (or % 5 while the boss's TotalSpeedFrames < 0) takes it off a bloon on the boss's path no more than debuffInRadius (40) behind it, or on another path within 40 of it. Process runs in the boss's own Process, after its move and before the bloons listed after it move | VERIFIED-DECOMP 58.1 @0x1813254d0 / @0x181325630; x_boss_vortex rt 31 (MOAB 1.302 a frame), rt 288 (Black loses it against the knocked-back boss) | `RRBTD6_NO_BOSSBUFFSPEED` |
 | A boss spawn flying (MoveWithAnimator, offTrackCount) or landed this frame isn't on its path segment lists (Path.Process files them before the bloons move), so seekers don't find it there | x_boss_bloonarius rt 274 (Green 5756 lands; an Archmage bolt within 80 doesn't turn) | `RRBTD6_NO_BOSSLANDSEG` |
+| Vortex StunTowersInRadiusAction: each tower (Factory order) within radius but power towers, ignoreStun / cantBeStunned ones and Beast Handler pets (they stun their handler) gets TowerFreezeMutator for (int)(stunDuration x 60) (x paragonStunTimeMultiplier on a paragon), sub-towers too; StunTower sets WeaponModel.isStunned, Weapon.Process doesn't fire | VERIFIED-DECOMP 58.2 @0x181332a10, Mutate @0x1814cd850, StunTower @0x181270ac0, Weapon.Process @0x180f41f80; x_boss_vortex (no throws rt 287-1246) | `RRBTD6_NO_BOSSSTUN` |
+| Vortex DestroyProjectilesInRadiusAction: each projectile within radius but PowerProjectiles and DontDestroyOnContinue ones is destroyed | VERIFIED-DECOMP 58.2 @0x18130e260 | `RRBTD6_NO_BOSSDESTROY` |
+| Vortex ReflectProjectilesInRadiusAction: until finalTick (roundTime - (int)(lifespan x -60)), in the boss's Process, each CanBeReflected projectile within outerRadius is destroyed inside innerRadius, else turned by a synced draw when it points at the boss (a = ((float)(2r) - 1) x PI / 5 + PI) | VERIFIED-DECOMP 58.2 @0x181376120 / @0x181376170 / @0x181376630, CanBeReflected @0x180fb48b0 | `RRBTD6_NO_BOSSREFLECT` |
+| BuffBloonSpeed: a spawn made on a frame the boss's Process already ran gets the radius test at once | x_boss_vortex rt 433 | `RRBTD6_NO_BOSSBUFFSPAWNPROC` |
+| A seeker whose kept Target isn't IsValid (the boss invulnerable) looks again | x_boss_vortex rt 292-320 | `RRBTD6_NO_SEEKINVULN` |
+| Wind before the DamageModel: MoveWithWind.Attatched draws the distance and pushes the bloon back when the roll passes, before the damage | VERIFIED-DECOMP 58.2 Wind.Collide @0x18101ddd0, MoveWithWind.Attatched @0x18135a3e0; x_boss_vortex rt 1248 | `RRBTD6_NO_WINDFIRSTPUSH` |
+| HYPOTHESIS P-LOSTRELEASEALL: a throw released on a later frame than it started keeps the attack's Target, a dead one at its cached spot | x_boss_vortex rt 1249 | `RRBTD6_NO_LOSTRELEASEALL` |
+| HYPOTHESIS P-WINDREFILE: a bloon blown back in this collision pass is on no path segment for the rest of the pass | x_boss_vortex rt 1250 | `RRBTD6_NO_WINDREFILE` |
+| HYPOTHESIS P-ORDERLATE: Projectile.CollideBloon runs behaviours by (collisionPass, model order), so a SlowModel, RemoveDamageTypeModifier or AddBonusDamagePerHit after the DamageModel goes on after the damage (Ice Monkey's Permafrost, Embrittlement, Super Brittle: on the Red a Zebra became, not depleted with its layers), and on a bloon immune to the hit too (`late` in game.json; only Ice Monkey has any) | Projectile.CollideBloon @0xc8b970 (VERIFIED-DISASM); x_boss_vortex rt 1468 (M add Shards, M deplete 6, M add SuperBrittle / Permafrost / Freeze), ice_420 rt 3057 (Zebra: Shards, no deplete, Embrittlement) | `RRBTD6_NO_ORDERLATE` |
+| Boss death: SpawnDeathAnim.LayersExhaused with a deathAnimTrigLabel: at 0 health no pop, no cash; offTrackCount++ (no move), IsInvulnerable, RemoveAllMutators, endDeathAnimTime = now + (int)(deathAnimLength x 60) + 1; Process then destroys it (offTrackCount--, RootObject.Destroy) and the boss is no longer current. BloonDestroyed's victory isn't ported | VERIFIED-DECOMP 58.2 @0x181362dc0 / @0x181363040; x_boss_vortex rt 3211-3391 (Vortex1 at 0 where it was, cash unchanged); x_boss_bloonarius_elite (0 at rt 691, offTrackCount to 871, gone from 872) | `RRBTD6_NO_BOSSDEATH` |
 
 Where each stands (first differences, --one on the Mac):
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
@@ -254,7 +264,7 @@ Where each stands (first differences, --one on the Mac):
   frame; the use order differs). Open.
 - Lych (+ elite): rt 260 / 287: the Lych family (MiniLych spawn, the stop and the damage cut at its skull). Not ported.
 - Blastapopoulos (+ elite): rt 411: family (heat / fireballs). Not ported.
-- Vortex (+ elite): rt 287 / 286: its skull's DestroyProjectilesInRadius / Reflect. Not ported.
+- Vortex: MATCH (all 3600 frames, through its death at rt 3211). Elite: not rechecked yet.
 - Dreadbloon (+ elite): rt 182: armour (pierce 83 vs 12 on the first hit). Not ported.
 - Phayze (+ elite): rt 182. Not looked at.
 

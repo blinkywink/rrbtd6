@@ -331,7 +331,10 @@ jobs:
                    "rrbtd6-linux", "rrbtd6-launcher-linux"]
           sha = {n: hashlib.sha256(open(os.path.join("dist", n), "rb").read()).hexdigest() for n in names if os.path.exists(os.path.join("dist", n))}
           info = {"build": int(os.environ["RUN"]), "version": os.environ["VERSION"], "commit": os.environ["COMMIT"],
-                  "assets_revision": sys.argv[1], "sha256": sha}
+                  "assets_revision": sys.argv[1], "sha256": sha,
+                  # The BTD6 version this release plays as: an older launcher that installs it checks
+                  # the player's BTD6 against this, not against its own (launcher btd6_version_gate).
+                  "btd6": open("BTD6_VERSION").read().strip()}
           open("dist/version.json", "w").write(json.dumps(info) + "\n")
           print(json.dumps(info, indent=1))
           PY

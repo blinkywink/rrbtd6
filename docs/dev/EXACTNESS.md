@@ -85,7 +85,6 @@ model type handled, and the recordings (short, random and full-game) all matchin
 - `P-EXPIRESOUND` (renderer/src/game.rs:30832)
 - `P-FIRSTSPAWN` (renderer/src/game.rs:8233)
 - `P-FREEZEIMMUNE` (renderer/src/game.rs:1311)
-- `P-GEARHERO` (renderer/src/map_logic.rs:480)
 - `P-GLAIVEROT0` (renderer/src/main.rs:4645)
 - `P-GRAVET5` (renderer/src/game.rs:19957)
 - `P-GROWCHILD` (renderer/src/game.rs:20857)
