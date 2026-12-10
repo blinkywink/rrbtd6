@@ -139,6 +139,40 @@ class ModSdkTests(unittest.TestCase):
             finally:
                 sdk.Mod.author_directory = Path(".")
 
+    def test_status_glow_example_declares_data_and_uniforms(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "status-glow" / "mod.json"
+            subprocess.run([sys.executable, "-X", "utf8", "-I", str(ROOT / "tools/modsdk.py"), "build",
+                            str(ROOT / "tools/mod_examples/status-glow/mod.py"), "--out", str(destination)], check=True,
+                           stdout=subprocess.DEVNULL)
+            m = json.loads(destination.read_text(encoding="utf-8"))
+            self.assertEqual(m["shaders"]["data"], [{"name": "glow", "size": [256, 1]}])
+            self.assertEqual(m["shaders"]["uniforms"], ["Glow"])
+            self.assertTrue((destination.parent / "assets/shaders/glow.glsl").is_file())
+
+    def test_shader_data_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "glow"
+            (folder / "assets/shaders").mkdir(parents=True)
+            (folder / "assets/shaders/a.glsl").write_text("vec4 rtd6_fragment(vec4 stock) { return stock; }\n")
+            sdk.Mod.author_directory = folder
+            try:
+                mod = sdk.Mod("glow", "Glow", api_version=2)
+                with self.assertRaisesRegex(ValueError, "shader_hook first"):
+                    mod.shader_data("a", 4)
+                mod.shader_hook("sprites", "shaders/a.glsl")
+                mod.shader_data("a", 64, 32).shader_data("b", 64, 32)
+                with self.assertRaisesRegex(ValueError, "4096 texels"):
+                    mod.shader_data("c", 1)
+                with self.assertRaisesRegex(ValueError, "1 to 1024"):
+                    mod.shader_data("d", 2048)
+                for k in range(8):
+                    mod.shader_uniform(f"U{k}")
+                with self.assertRaisesRegex(ValueError, "At most 8"):
+                    mod.shader_uniform("U8")
+            finally:
+                sdk.Mod.author_directory = Path(".")
+
 
 if __name__ == "__main__":
     unittest.main()

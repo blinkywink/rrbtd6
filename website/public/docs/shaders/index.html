@@ -118,6 +118,78 @@ sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifi
 <p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
 and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
 
+<h2 id="data">Script data: data textures, uniforms and slots</h2>
+<p>Scripts pass numbers to the shaders through small textures and uniforms the manifest declares:</p>
+<pre class="code" data-lang="json"><code>&quot;shaders&quot;: {
+  &quot;targets&quot;: { &quot;sprites&quot;: { &quot;fragment&quot;: &quot;shaders/glow.glsl&quot; } },
+  &quot;data&quot;: [{ &quot;name&quot;: &quot;glow&quot;, &quot;size&quot;: [256, 1] }],
+  &quot;uniforms&quot;: [&quot;Glow&quot;]
+}</code></pre>
+<div class="table"><table><thead><tr><th>Declared</th><th>Rules</th><th>In the hooks</th></tr></thead><tbody><tr><td><code>data</code></td><td>At most 4, RGBA8, each side 1–1024, 4096 texels (16 KiB) in all; <code>filter</code> <code>nearest</code> or <code>linear</code></td><td><code>glow_at(vec2 ij)</code>, <code>glow_slot(float i)</code> (row-major), <code>glow_uv(vec2 uv)</code></td></tr><tr><td><code>uniforms</code></td><td>At most 8 vec4s, zero at start</td><td>By name: <code>Glow.rgb</code></td></tr></tbody></table></div>
+<p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
+<div class="table"><table><thead><tr><th data-doc-lang="rhai">Rhai</th><th data-doc-lang="wasm">Rust (<code>shader::</code>)</th><th>Does</th></tr></thead><tbody><tr><td data-doc-lang="rhai"><code>shader_texel("glow", i, r, g, b, a)</code></td><td data-doc-lang="wasm"><code>Data::texel(i, [r, g, b, a])</code></td><td>Writes one texel to the staging copy</td></tr><tr><td data-doc-lang="rhai"><code>shader_write("glow", offset, blob)</code></td><td data-doc-lang="wasm"><code>Data::bytes_mut()</code></td><td>Writes bytes at a byte offset</td></tr><tr><td data-doc-lang="rhai"><code>shader_dirty("glow", first, count)</code>, <code>shader_dirty("glow")</code></td><td data-doc-lang="wasm"><code>Data::flush("glow")</code> (writes and marks what changed)</td><td>Marks texels for upload on the next rendered frame</td></tr><tr><td data-doc-lang="rhai"><code>shader_uniform("Glow", [x, y, z, w])</code></td><td data-doc-lang="wasm"><code>uniform("Glow", [x, y, z, w])</code></td><td>Sets a uniform</td></tr></tbody></table></div>
+<ul>
+  <li>A write only stages bytes; <code>shader_dirty</code> marks texels, and marks merge into one range uploaded once per frame.
+  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one hook call), never depending on
+  whether this player draws the shader.</li>
+  <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
+  <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{slot: i, seconds: 0.2})</code> / <code>Look::new().slot(i)</code> puts a bloon's
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).</li>
+</ul>
+
+<h2 id="clock">The shader clock</h2>
+<div class="table"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td><code>rtd6_clock</code></td><td>x: tick mod 1800, y: tick div 1800, z: the fraction of the next tick, w: game speed (0 paused)</td></tr><tr><td><code>rtd6_tick()</code>, <code>rtd6_phase(period)</code></td><td>The tick; 0–1 through a period of ticks, without losing precision</td></tr><tr><td><code>rtd6_real</code></td><td>Seconds since the match loaded, mod 1800 (runs while paused)</td></tr><tr><td><code>rtd6_screen</code></td><td>Width, height, 1 / width, 1 / height in pixels</td></tr></tbody></table></div>
+<p>Animations on the tick stop while paused and speed up on fast forward. Nothing reads the clock back.</p>
+
+<h2 id="glow">Example: status glow</h2>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
+pulsing faster with more stacks.</p>
+<pre class="code" data-lang="glsl"><code>// glow texel: r = stacks / 8, g = seconds left / 5, b = pulse phase offset, a = 255 when used.
+vec4 rtd6_fragment(vec4 stock) {
+    if (rtd6_kind != 1.0 || rtd6_slot &lt; 0.0) return stock;   // bloons with a slot only
+    vec4 g = glow_slot(rtd6_slot);
+    if (g.a == 0.0) return stock;
+    float period = 60.0 - 45.0 * g.r;                         // ticks per pulse: faster with stacks
+    float pulse = 0.5 + 0.5 * sin(6.2832 * (rtd6_phase(period) + g.b));
+    float edge = 0.0;                                         // rim from the sprite&#x27;s own alpha
+    for (int k = 0; k &lt; 4; k++) {
+        float a = float(k) * 1.5708;
+        edge += 1.0 - texture2D(Texture, rtd6_uv + vec2(cos(a), sin(a)) * 0.004).a;
+    }
+    vec3 col = Glow.rgb * (0.4 + 0.6 * pulse) * (0.5 + 0.5 * g.g);
+    return vec4(stock.rgb + col * (0.35 + edge * 0.25) * stock.a, stock.a);
+}</code></pre>
+<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Status Glow: tower hits poison bloons; poisoned bloons glow green in the `sprites` shader,
+// pulsing faster with more stacks. Every update (tick_interval 6: 10 times a second) the poisoned
+// bloons get a texel each in the `glow` data texture and the same index as their look&#x27;s `slot`.
+fn on_new_game(ctx) { shader_uniform(&quot;Glow&quot;, [0.3, 1.0, 0.35, 1.0]); [] }
+
+fn on_hit(ctx) {
+    if ctx.event.source != () &amp;&amp; ctx.event.source.cause == &quot;attack&quot; { apply(ctx.event.ref, &quot;poison&quot;, 1); }
+    ()
+}
+
+fn on_tick(ctx) {
+    let hits = query(#{kind: &quot;bloon&quot;, status: &quot;poison&quot;, limit: 256});
+    let i = 0;
+    for r in hits {
+        let s = status(r, &quot;poison&quot;);
+        if s == () { continue; }
+        let stacks = if s.stacks * 32 &gt; 255 { 255 } else { s.stacks * 32 };
+        let left = (s.time / 5.0 * 255.0).to_int();
+        shader_texel(&quot;glow&quot;, i, stacks, if left &gt; 255 { 255 } else { left }, (r % 251), 255);
+        show(r, #{slot: i, seconds: 0.2});
+        i += 1;
+    }
+    // Last update&#x27;s texels past this one&#x27;s are cleared too.
+    for k in i..256 { shader_texel(&quot;glow&quot;, k, 0, 0, 0, 0); }
+    shader_dirty(&quot;glow&quot;);
+    []
+}
+
+fn on_status_tick(ctx) { [] }
+fn on_status_end(ctx) { [] }</code></pre>
+
 <h2 id="slow">Too slow: the stall dialog</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
 <strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
@@ -130,11 +202,11 @@ time on its page.</p>
 look warmer and darker towards the map's edges.</p>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
 warmer effects that sway (a particles vertex hook), and a vignette on the world view.</p>
-<div class="callout note"><strong>Note</strong><p>Coming later: data textures and uniforms that scripts fill (one texel per bloon) and a shader clock.</p></div>
+
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/projectiles/"><span>Previous</span>Projectiles</a><a class="next" href="/docs/coop/"><span>Next</span>Co-op</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#inputs">What a sprites hook can use (the other targets: the table above)</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#slow">Too slow: the stall dialog</a></li><li><a href="#example">Example</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#inputs">What a sprites hook can use (the other targets: the table above)</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#data">Script data: data textures, uniforms and slots</a></li><li><a href="#clock">The shader clock</a></li><li><a href="#glow">Example: status glow</a></li><li><a href="#slow">Too slow: the stall dialog</a></li><li><a href="#example">Example</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

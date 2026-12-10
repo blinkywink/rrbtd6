@@ -850,3 +850,50 @@ drawing); the dialog offers **Disable all mod shaders** / **Keep playing**. Hang
 report (`mod_shaders_hang.json`) makes the next launch switch every installed shader mod off and
 say which mod was drawing. Stall detection, the stock fallback, the toast and the red list line
 are unchanged.
+
+### Third pass, part 3 (2026-12-09): data textures, uniforms, slots, the clock (stage C)
+
+- **Manifest:** `shaders.data` (`DataDecl { name, size, filter }`; at most 4, each side 1-1024,
+  4096 texels in all, names `[a-z][a-z0-9_]{0,23}`) and `shaders.uniforms` (at most 8, not
+  `rtd6*`, `gl_*` or keywords). `Decl` carries both into `GameData::mod_shaders`.
+- **Staging:** `Game::mod_shader_data` (`mod_shaders::Shared`, an `Arc<Mutex<Staging>>` shared with
+  display copies, built zeroed by `Game::new`: match start, Continue, loads). Not in
+  `coop_digest` or saves; test `mod_shader_data_is_presentation_only` (game/mod_event_tests.rs)
+  drains the staging every step and gets the same checksums.
+- **Deviation, per-step limit:** the 64 KiB write limit is per hook *call* (`Call::shader_bytes`),
+  not per step. A per-step counter would be state outside the call deciding a status; a cloned
+  game re-running a step could then see a different status. Statuses depend only on the manifest,
+  the arguments and the call.
+- **ABI** (api 2, `tools/modsdk-rs/src/abi.rs`; `abi_header_matches_host_imports` passes):
+  `shader_id(name, len) -> u32`, `shader_write(id, offset, ptr, len) -> u32`,
+  `shader_dirty(id, first, count) -> u32`, `shader_uniform(id, x, y, z, w: f64) -> u32`. The
+  uniform takes **f64** (spec: f32), because the header grammar and its test know i32 / i64 / f64
+  only; the host stores f32. Cost: 1 unit per call plus 1 per 10 bytes written (1 Wasm fuel per
+  byte). SDK: `shader::Data<N>` (`texel`, `bytes_mut`, `flush`), `shader::uniform`,
+  `pack_u16`, `pack_unorm16`, `visual::Look::slot`. Rhai: `shader_write`, `shader_texel`,
+  `shader_dirty` (2 forms), `shader_uniform`. Not checked: the SDK on wasm32 (no wasm target on
+  this Mac; `cargo check` on the host passes).
+- **Slots:** Look key `slot` (0-4095; refused on projectiles like the other non-tint keys).
+  `mod_visual::slot`; main.rs's bloon loop gives the `sprites` owner's slot to
+  `SpriteBatch::normal_next` (`normal = (slot + 1, 1, 0, 0)`) only while that override is on.
+  The hooked sprite VS declares `attribute vec4 normal` and writes `rtd6_slot` / `rtd6_kind`.
+  Bloons only so far (kind 1). Towers / projectiles (2, 3) and the instanced `models` slot are not
+  built.
+- **Renderer:** each drawing mod's data textures are created (zeroed, clamp, its filter) at
+  build. `frame_inputs` (in `begin_world`, once per frame while on) uploads each marked range (one
+  `update_part` of the rows, or the exact span within a row) and sets every override's
+  `rtd6_clock`, `rtd6_real`, `rtd6_screen`, `rtd6_u[8]`, `rtd6_dsize<k>` and the `rtd6_d<k>`
+  samplers. A (re)build marks everything staged so far for upload, so a rebuild after a switch
+  change doesn't lose data; this can upload writes that were never marked (small deviation).
+- **Clock:** x = tick mod 1800, y = tick div 1800, z = the loop's owed time x 60 clamped to 0-1,
+  w = game speed, or 0 when no step has run for 0.1 s. `rtd6_phase` reduces each part mod the
+  period before adding.
+- **Raw paths:** while a `map` or `models` override is on, the cached static map streams and
+  instanced models are CPU-posed, because their raw pipelines can't bind the hook's uniforms and
+  textures. This replaces part 2's raw-pipeline overrides and costs only with such a mod.
+- **Example:** `tools/mod_examples/status-glow` (Rhai version of section 7; Python test + Rust
+  checks: `status_glow_example_passes_every_check`, game test
+  `mod_status_glow_example_fills_its_texels_and_slots`).
+- **Seen on macOS:** a test mod writing alternating blue / green texels and slots for every bloon,
+  plus a `Mix` uniform, drew each bloon in its texel's colour. The clock's animation was not
+  checked visually (one screenshot); its prelude compiles in every target.

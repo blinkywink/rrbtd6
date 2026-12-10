@@ -760,8 +760,42 @@ vec4 rtd6_fragment(vec4 stock) {
   co-op players may see something different (their GPU, or their mods' shaders failing).
 - Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
   `tools/mod_examples/sprite-tint/` (sprites) and `tools/mod_examples/world-look/` (map, models,
-  particles with a vertex hook, post). Not built yet: data textures, uniforms and per-entity slots,
-  the shader clock (`docs/dev/research/mod-shaders.md`).
+  particles with a vertex hook, post), `tools/mod_examples/status-glow/` (data texture, uniform,
+  slots, clock). Spec: `docs/dev/research/mod-shaders.md`.
+
+#### Script data in shaders: data textures, uniforms, slots, the clock
+
+```json
+"shaders": {
+  "targets": { "sprites": { "fragment": "shaders/glow.glsl" } },
+  "data": [{ "name": "glow", "size": [256, 1] }, { "name": "heat", "size": [32, 32], "filter": "linear" }],
+  "uniforms": ["Glow"]
+}
+```
+
+- **Data textures** (at most 4, RGBA8, each side 1-1024, 4096 texels = 16 KiB in all per mod;
+  `filter` `nearest` or `linear`). In every hook of the mod: `glow_at(vec2 ij)` (texel; outside:
+  0), `glow_slot(float i)` (texel i, row-major), `glow_uv(vec2 uv)` (sampled). **Uniforms** (at
+  most 8 vec4s, zero at start): read by name (`Glow.rgb`). Unpack helpers `rtd6_byte`,
+  `rtd6_u16(vec2)`, `rtd6_unorm16(vec2)`, `rtd6_s8`, `rtd6_hsv(vec3)`.
+- **Writing them** (any hook; presentation only, never in the checksum or saves; zeroed on every
+  match load): Rhai `shader_write("glow", byte_offset, blob)`, `shader_texel("glow", i, r, g, b,
+  a)`, `shader_dirty("glow", first_texel, count)` / `shader_dirty("glow")` (all),
+  `shader_uniform("Glow", [x, y, z, w])`; Rust `shader::Data::<N>` (`texel`, `bytes_mut`,
+  `flush("glow")`) and `shader::uniform("Glow", [..])`; the raw imports are `shader_id`,
+  `shader_write`, `shader_dirty`, `shader_uniform` (`tools/modsdk-rs/src/abi.rs`). A write only
+  stages bytes; `shader_dirty` marks texels for upload, and marks merge into one range uploaded
+  once per rendered frame. Each returns 0 (done) or 2 (refused: unknown name, out of range, NaN,
+  more than 64 KiB written in one hook call); the result never depends on whether this player
+  draws the shader.
+- **Slots** (`sprites`): `show(r, #{slot: i, seconds: 0.2})` / `Look::new().slot(i)` puts the
+  bloon's texel index on its vertices: the hook reads `rtd6_slot` (-1 none) and `rtd6_kind` (1
+  bloon, 0 anything else), e.g. `glow_slot(rtd6_slot)`. Only the shader-owning mod's slots count.
+- **The clock** in every hook: `rtd6_clock` (x: tick mod 1800, y: tick div 1800, z: the fraction
+  of the next tick, w: game speed, 0 while paused), `rtd6_tick()`, `rtd6_phase(period_ticks)` (0-1,
+  without losing precision), `rtd6_real` (seconds since the match loaded, mod 1800, runs while
+  paused), `rtd6_screen` (width, height, 1 / width, 1 / height in pixels). It only goes to the GPU:
+  nothing reads it back.
 
 ## Entity queries and interception
 

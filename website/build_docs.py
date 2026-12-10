@@ -1437,6 +1437,16 @@ sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
 sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier 'glow'
 """
 
+GLOW_MANIFEST = """
+"shaders": {
+  "targets": { "sprites": { "fragment": "shaders/glow.glsl" } },
+  "data": [{ "name": "glow", "size": [256, 1] }],
+  "uniforms": ["Glow"]
+}
+"""
+GLOW_GLSL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "assets", "shaders", "glow.glsl"), encoding="utf-8").read()
+GLOW_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "glow.rhai"), encoding="utf-8").read()
+
 SHADER_GLSL = """
 // assets/shaders/tint.glsl
 vec4 rtd6_fragment(vec4 stock) {
@@ -1523,6 +1533,44 @@ list entry, and on its page under <strong>Shader problem</strong> (the source ru
 <p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
 and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
 
+<h2 id="data">Script data: data textures, uniforms and slots</h2>
+<p>Scripts pass numbers to the shaders through small textures and uniforms the manifest declares:</p>
+{code(GLOW_MANIFEST, "json")}
+{table(["Declared", "Rules", "In the hooks"], [
+    ["<code>data</code>", "At most 4, RGBA8, each side 1–1024, 4096 texels (16 KiB) in all; <code>filter</code> <code>nearest</code> or <code>linear</code>", "<code>glow_at(vec2 ij)</code>, <code>glow_slot(float i)</code> (row-major), <code>glow_uv(vec2 uv)</code>"],
+    ["<code>uniforms</code>", "At most 8 vec4s, zero at start", "By name: <code>Glow.rgb</code>"],
+])}
+<p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
+{table(["Rhai", "Rust (<code>shader::</code>)", "Does"], cols=("rhai", "wasm"), rows=[
+    ["<code>shader_texel(\"glow\", i, r, g, b, a)</code>", "<code>Data::texel(i, [r, g, b, a])</code>", "Writes one texel to the staging copy"],
+    ["<code>shader_write(\"glow\", offset, blob)</code>", "<code>Data::bytes_mut()</code>", "Writes bytes at a byte offset"],
+    ["<code>shader_dirty(\"glow\", first, count)</code>, <code>shader_dirty(\"glow\")</code>", "<code>Data::flush(\"glow\")</code> (writes and marks what changed)", "Marks texels for upload on the next rendered frame"],
+    ["<code>shader_uniform(\"Glow\", [x, y, z, w])</code>", "<code>uniform(\"Glow\", [x, y, z, w])</code>", "Sets a uniform"],
+])}
+<ul>
+  <li>A write only stages bytes; <code>shader_dirty</code> marks texels, and marks merge into one range uploaded once per frame.
+  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one hook call), never depending on
+  whether this player draws the shader.</li>
+  <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
+  <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{{slot: i, seconds: 0.2}})</code> / <code>Look::new().slot(i)</code> puts a bloon's
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).</li>
+</ul>
+
+<h2 id="clock">The shader clock</h2>
+{table(["Name", "Value"], [
+    ["<code>rtd6_clock</code>", "x: tick mod 1800, y: tick div 1800, z: the fraction of the next tick, w: game speed (0 paused)"],
+    ["<code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>", "The tick; 0–1 through a period of ticks, without losing precision"],
+    ["<code>rtd6_real</code>", "Seconds since the match loaded, mod 1800 (runs while paused)"],
+    ["<code>rtd6_screen</code>", "Width, height, 1 / width, 1 / height in pixels"],
+])}
+<p>Animations on the tick stop while paused and speed up on fast forward. Nothing reads the clock back.</p>
+
+<h2 id="glow">Example: status glow</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
+pulsing faster with more stacks.</p>
+{code(GLOW_GLSL, "glsl")}
+{code(GLOW_RHAI, "rhai")}
+
 <h2 id="slow">Too slow: the stall dialog</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
 <strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
@@ -1535,7 +1583,7 @@ time on its page.</p>
 look warmer and darker towards the map's edges.</p>
 <p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
 warmer effects that sway (a particles vertex hook), and a vignette on the world view.</p>
-{note("Coming later: data textures and uniforms that scripts fill (one texel per bloon) and a shader clock.", "note")}
+
 """)
 
 page("coop", "Playing", "Co-op",
@@ -1698,6 +1746,8 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles (with a vertex hook) and the world view", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a data texture, a uniform, slots and the shader clock", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
 {code("""cargo build --release --target wasm32-unknown-unknown \\
