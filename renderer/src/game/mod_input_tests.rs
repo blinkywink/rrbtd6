@@ -272,3 +272,54 @@ fn mod_camera_input_wire_defaults() {
     assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([f32::NAN, 0.0]) }.valid());
     assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([0.0, 95.0]) }.valid());
 }
+
+/// The camera example (`tools/mod_examples/orbit-camera`): C cycles player 0's view through an
+/// orbit (a camera each tick on the circle, looking at the map's centre), a look-mode camera
+/// with the pointer locked, and back to the stock camera; player 1's view is left alone. The
+/// Rhai twin (`orbit.rhai`) always; the Wasm one when built (as spike-drop's).
+fn orbit_camera(script: Option<Definition>) {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/orbit-camera"));
+    let script = match script {
+        Some(s) => s,
+        None => {
+            let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/orbit.wasm"))) else {
+                eprintln!("orbit-camera not built; skipped");
+                return;
+            };
+            let m = crate::modding::Manifest::parse(&manifest).unwrap();
+            let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
+            let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+            let mut s = d.mod_scripts.remove(0);
+            s.bytes = std::sync::Arc::new(module);
+            s
+        }
+    };
+    const C: u8 = 3;
+    let mut g = game_with(&[("orbit-camera", json!({"claim_keys": ["C"]}))], vec![]);
+    g.mod_runtime = Runtime::new(vec![Definition { id: "orbit-camera:orbit".into(), tick_interval: 1, ..script }]);
+    let press = |g: &mut Game| g.mod_input(0, &[InputEvent::Key { code: C, action: 0, mods: 0 }], 0, None);
+    press(&mut g);
+    for _ in 0..3 { g.step(); }
+    let cam = |g: &Game, p: usize| g.mod_runtime.camera.cameras[p].as_ref().map(|c| c.request.clone());
+    let r = cam(&g, 0).expect("orbiting");
+    let (x, z) = (r.eye[0], r.eye[2]);
+    assert!(((x * x + z * z).sqrt() - 220.0).abs() < 0.5 && (r.eye[1] - 140.0).abs() < 1e-3, "{r:?}");
+    let f = crate::mod_camera::forward(r.yaw.unwrap(), 0.0);
+    assert!((f.x * -x + f.z * -z) / 220.0 > 0.999, "looks at the centre: {r:?}");
+    assert!(r.pitch.unwrap() < -30.0 && cam(&g, 1).is_none());
+    press(&mut g);
+    g.step();
+    let r = cam(&g, 0).expect("looking");
+    assert_eq!((r.mode, r.eye, r.blend_ticks), (crate::mod_camera::Mode::Look, [0.0, 12.0, -140.0], 30));
+    assert!(g.mod_runtime.camera.locks[0].is_some() && g.mod_runtime.camera.locks[1].is_none());
+    press(&mut g);
+    g.step();
+    assert!(cam(&g, 0).is_none() && g.mod_runtime.camera.locks[0].is_none(), "back to the stock camera");
+}
+#[test]
+fn mod_camera_orbit_example_rhai() {
+    let source = include_str!("../../../tools/mod_examples/orbit-camera/orbit.rhai");
+    orbit_camera(Some(rhai("orbit-camera:orbit", source)));
+}
+#[test]
+fn mod_camera_orbit_example_wasm() { orbit_camera(None); }

@@ -3268,7 +3268,7 @@ const VINE_END_FRAMES: i32 = 23;
             mod_view.update(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref), game.sim_elapsed, t)
         } else { None };
         let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
-        if mod_cams {
+        if mod_cams || mod_pose.is_some() {
             fx::set_camera(&cam);
             shaders.forward = (cam.target - cam.position).normalize();
             let basis = mod_pose.map(|p| p.basis());
