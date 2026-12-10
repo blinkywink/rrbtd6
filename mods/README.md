@@ -676,6 +676,14 @@ its fields:
   anything else happens in the game), so the reference is exact and usable at once: in the same
   hook `set`, `set_data`, `timer`, `show` and `float_text` on it work (they apply as it is made),
   and `get` answers `projectile.id`, `owner`, `x`, `y` (the other fields from the next hook).
+  To test that it exists in that hook, read `projectile.id`: `projectile.pierce` and the rest read
+  nothing until then.
+- **Hiding a template's art**: a projectile that doesn't move (speed 0, not instant) and has no
+  display (none or `""`) is drawn as a burst, an expanding disc at its spawn point (the game's
+  stand-in for stationary area hits). So clearing a template's sprites alone, e.g. RoadSpikes with
+  `pierce_sprites: []`, flashes a disc on every spawn. Also set `"display": "#empty"`, the game's
+  empty placeholder: it draws nothing and no burst. Python:
+  `mod.spawn_template("spikes", "RoadSpikes", pierce=10, pierce_sprites=[], display="#empty")`.
 - **Not from hit hooks** (`before_damage`, `on_hit`, `before_fire`, `before_leak`): they run in
   the middle of the game's pass, where nothing can be made, so they return 0. Note the hit (script
   state or a 1-tick `timer`) and spawn from `on_timer`, `on_tick` or a lifecycle event.

@@ -323,7 +323,9 @@ class Mod:
         """Declare a projectile template scripts spawn with spawn_projectile (api_version 2;
         mods/README.md, "Projectiles"). `from_` is a Power's projectile (RoadSpikes, GlueTrap,
         MoabMine, CamoTrap, CashDrop) or a JSON pointer to one in the game data; `overrides` are
-        merged into it (each field must exist on it)."""
+        merged into it (each field must exist on it). To hide its art, also pass
+        display="#empty": a stationary projectile with no display is drawn as a burst disc, e.g.
+        spawn_template("spikes", "RoadSpikes", pierce_sprites=[], display="#empty")."""
         if self.manifest["api_version"] < 2: raise ValueError("Projectile templates need api_version=2")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name): raise ValueError("A template name is 1-64 letters, digits, _ - .")
         if not (from_.startswith(("/tower_tiers/", "/heroes/", "/power_projectiles/")) or re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", from_)):
