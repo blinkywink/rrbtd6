@@ -83,11 +83,13 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
     /// Mod shaders: its `about` (shader_guard: on unless the player turns them off).
     shaders:Option<String>,
     /// Its shader problems the Mods screen can tell before a match (`mod_shaders::static_problems`).
-    shader_problems:Vec<String>}
+    shader_problems:Vec<String>,
+    /// Mod API 2: its key and mouse claims (`mod_input`).
+    input:Option<crate::mod_input::Decl>}
 impl Card{
     fn blank(key:String,name:String)->Self{
         Card{key,id:None,name,version:String::new(),description:String::new(),error:None,rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,
-            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None,shader_problems:Vec::new()}
+            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None,shader_problems:Vec::new(),input:None}
     }
     /// Its shader problems: the last match load's, else what the Mods screen can check itself.
     fn shader_problems(&self)->Vec<String>{
@@ -291,7 +293,8 @@ fn cards(root:&Path,catalog:&Catalog,enabled:&HashSet<String>,overrides:&Overrid
             switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
             created:source.clone().filter(|p|crate::mod_package::is_created_source(p)),btd6:source.is_some(),studio:studio(&community),community,pending:false,
             shaders:m.shaders.as_ref().map(|s|s.about.clone()),
-            shader_problems:m.shaders.as_ref().and_then(|s|Some(crate::mod_shaders::static_problems(&mod_dir(root,&e.folder)?,s))).unwrap_or_default()}},
+            shader_problems:m.shaders.as_ref().and_then(|s|Some(crate::mod_shaders::static_problems(&mod_dir(root,&e.folder)?,s))).unwrap_or_default(),
+            input:m.input.clone()}},
         Err(error)=>{
             // (An imported mod whose result doesn't load: the import's output, not the player's file.)
             let error=if source.is_some(){format!("RustTD6 imported this mod but can't load the result ({error}). Press Reload Mods to import it again.")}else{error.clone()};
@@ -1724,6 +1727,13 @@ impl Browser {
         self.refresh_list(node);
     }
     /// The cards again (in the saved order), the selection kept by key.
+    /// Its key and mouse claims that an enabled mod above it in the list already has (`mod_input`).
+    fn input_problems(&self,card:&Card)->Vec<String>{
+        let (Some(id),Some(_))=(&card.id,&card.input)else{return Vec::new()};
+        if !self.selected.contains(id){return Vec::new();}
+        let on=self.rows.iter().filter_map(|c|Some((c.id.as_deref()?,c.name.as_str(),c.input.as_ref()?))).filter(|c|self.selected.contains(c.0));
+        crate::mod_input::conflicts(on).into_iter().filter(|c|c.0==*id).map(|c|c.1).collect()
+    }
     fn load_rows(&mut self){
         let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
         self.rows=cards(&self.root,&self.catalog,&self.selected,&self.overrides,&self.switch_overrides);
@@ -1834,6 +1844,7 @@ impl Browser {
                 else if card.error.is_some(){Some(("Warning","Needs attention \u{2022} select it to see why".to_owned(),BAD))}
                 // (Mod shaders: a target that fell back at the last match; else a "Shaders" tag, and
                 // whether they're off for this player.)
+                else if !self.input_problems(card).is_empty(){Some(("Warning","Input conflict \u{2022} select it to see why".to_owned(),YELLOW))}
                 else if let Some(first)=card.shader_problems().first().cloned(){
                     Some(("Warning",format!("Shader problem: {} \u{2022} select it to see why",first.split(' ').next().unwrap_or("")),BAD))
                 }
@@ -1933,6 +1944,14 @@ impl Browser {
                 children.push(desc);
             }
             if card.error.is_some()&&!card.description.is_empty(){children.push(self.para("Description",&card.description,48.0,0.0));}
+            // (Mod input: a key or button an earlier mod in the list claims; not an error, the
+            // earlier one has it.)
+            let input_problems=self.input_problems(card);
+            if !input_problems.is_empty(){
+                children.push(self.text("InputTitle","INPUT CONFLICT",110.0,true));
+                let mut p=self.para("InputProblems",&input_problems.join("\n"),48.0,0.0);
+                if let Some(t)=&mut p.txt{t.color=YELLOW;}children.push(p);
+            }
             // (Mod shaders: each target that fell back to stock at the last match load, mod_shaders.)
             let shader_problems=card.shader_problems();
             if !shader_problems.is_empty(){
