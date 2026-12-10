@@ -2806,9 +2806,13 @@ const VINE_END_FRAMES: i32 = 23;
             game.tracers.clear();
             view.to_world(vec2(mx, my))
         };
+        // (Past the co-op bound, |v| <= 4096 in `Action::valid`, is off the map: a mod camera
+        // looking just below the horizon picks ground thousands of units away, and sending that
+        // ended co-op matches with "Invalid match input".)
+        let mouse_world = if mouse_world.iter().all(|v| v.is_finite() && v.abs() <= 4096.0) { mouse_world } else { [1e9, 1e9] };
         let in_map = preview.is_some()||(render3d::map_frame(vw,vh).contains(vec2(mx,my)) && !Hud::layout().shop.contains(vec2(mx,my)) && Hud::layout().map.contains(vec2(mx,my)) && !hud.as_ref().is_some_and(|h| h.blocks(vec2(mx, my)))
             // (A mod camera's sky, or past the world's edge, is off the map.)
-            && (!matches!(cam.projection, Projection::Perspective) || mouse_world[0] < 1e8));
+            && mouse_world[0] < 1e8);
         // (InputManager.cursorActive: the cursor's over the map; FollowTouchSetting reads it.)
         game.cursor = None;
         if in_map && mouse_world[0] < 1e8 {
@@ -2985,8 +2989,11 @@ const VINE_END_FRAMES: i32 = 23;
             macro_rules! try_place {
                 () => {
                     if coop_runtime.is_some() {
-                        front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
-                        placing = None;
+                        // (Never off the map: past the co-op bound the match would end.)
+                        if place_at.iter().all(|v| v.abs() <= 4096.0) {
+                            front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
+                            placing = None;
+                        }
                     } else if game.place(def, place_at) {
                         placing = None;
                         let t = game.towers.len() - 1;
