@@ -165,8 +165,6 @@ mod mod_status_tests;
 mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
-#[cfg(test)]
-mod fp_tmp_tests; // TEMPORARY (first-person mod); delete
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
