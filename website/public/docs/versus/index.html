@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Players &amp; versus | RustTD6 Mod Docs</title>
+<meta name="description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, and holding back abilities and rounds.">
+<link rel="canonical" href="https://rusttd6.com/docs/versus/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Players &amp; versus | RustTD6 Mod Docs">
+<meta property="og:description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, and holding back abilities and rounds.">
+<meta property="og:url" content="https://rusttd6.com/docs/versus/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/" aria-current="page">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/" aria-current="page">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content" data-page-api="2">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Scripting</p>
+    <h1>Players & versus</h1>
+    <p class="summary">Who did what in co-op, each player's cash, sending bloons down a lane, and holding back abilities and rounds.</p>
+    
+<p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
+a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
+a script never knows which player is the local one. A player is a co-op slot, 0 to 3; in single player always 0.</p>
+
+<h2 id="who">Who did it</h2>
+<p><code>ctx.player</code> (every hook; Rust <code>ctx::player()</code>) is the player whose action is running: placing,
+upgrading, selling, an ability, a widget button, a map pick, starting a round, input. Work the step does on its own
+(<code>on_tick</code>, timers, round end, pops, leaks, auto start) has -1 in co-op.</p>
+<div class="table"><table><thead><tr><th>Event</th><th>ctx.event.player</th></tr></thead><tbody><tr><td><code>on_round_start</code>, <code>on_round_end</code>, <code>on_pop</code>, <code>on_towers_changed</code>, widget buttons</td><td>the same as <code>ctx.player</code></td></tr><tr><td><code>before_place</code>, <code>before_upgrade</code>, <code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>, <code>on_map_pick</code>, tower widgets</td><td>the acting player</td></tr><tr><td><code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>before_sell</code>, tower queries</td><td>the tower's owner (the snapshot's <code>player</code>)</td></tr><tr><td><code>before_fire</code>, <code>on_status_tick</code>, <code>on_status_end</code></td><td>the tower's owner</td></tr><tr><td><code>on_key</code>, <code>on_mouse</code></td><td>the player whose input it is</td></tr></tbody></table></div>
+<p>A tower's owner is <code>get(r, "tower.player")</code>; a hit's <code>source.player</code> is its tower's owner (Rust
+<code>events::source_player()</code>). Bloon events carry the bloon's track as <code>path</code> (<code>before_leak</code>,
+<code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>; Rust <code>events::path()</code>).</p>
+
+<h2 id="players">Players and leaving</h2>
+<div class="table"><table><thead><tr><th data-doc-lang="rhai">Rhai</th><th data-doc-lang="wasm">Rust</th></tr></thead><tbody><tr><td data-doc-lang="rhai"><code>players()</code>: the filled slots</td><td data-doc-lang="wasm"><code>players::mask()</code>: a bit per slot</td></tr><tr><td data-doc-lang="rhai"><code>player_count()</code></td><td data-doc-lang="wasm"><code>players::count()</code></td></tr><tr><td data-doc-lang="rhai"><code>cash_of(slot)</code>: <code>()</code> for a slot not in the match</td><td data-doc-lang="wasm"><code>players::cash_of(slot)</code>: <code>None</code> then</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Event</th><th>When</th><th>ctx.event</th><th>May return</th></tr></thead><tbody><tr><td><code>on_match_start</code></td><td>once, before the first step (in co-op the players are known by then)</td><td><code>player</code>, <code>players</code></td><td>commands</td></tr><tr><td><code>before_player_left</code></td><td>a player is leaving (quit, timed out, desync)</td><td><code>player</code>, <code>players</code> (those left)</td><td><code>#{{cancel: true}}</code></td></tr><tr><td><code>on_player_left</code></td><td>after</td><td><code>player</code>, <code>players</code></td><td>commands</td></tr></tbody></table></div>
+<p>By default the leaver's towers are dealt out to the others and their cash split among them, as in the game.
+Cancelling <code>before_player_left</code> stops that: their towers stay theirs (still attacking, nobody can sell or upgrade
+them) and their cash goes with them.</p>
+
+<h2 id="cash">Cash per player</h2>
+<p><code>#{op: "cash", amount: 100, player: 1}</code> pays that player (negative takes, down to 0). Without
+<code>player</code> the acting player gets it; with no action running in co-op (<code>on_tick</code>, <code>on_round_end</code>,
+timers) it's split evenly among the players.</p>
+
+<h2 id="spawn">Sending bloons down a lane</h2>
+<p><code>#{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}</code> puts them on track 1 (see
+<code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
+alternating over the map's spawn tracks; for the same waves on every lane, use an empty round set and spawn each wave
+on each lane's track.</p>
+
+<h2 id="lanes">Lanes: before_fire</h2>
+<p><code>before_fire</code> also has <code>player</code>, <code>target</code> (the aimed bloon's reference, <code>()</code> for none;
+Rust <code>entity::event_ref()</code>) and <code>path</code> (its track). Return <code>#{skip: true}</code> (Rust
+<code>decide::skip()</code>) to pass over that bloon: no emission, the cooldown comes back, and the tower's targeting leaves the
+bloon out while it lives, so it takes its next candidate a step later. Up to 32 skipped bloons per tower; skipping one
+again (targeting that doesn't use the list) or past 32 costs the cooldown like <code>cancel</code>.
+<code>#{target: r}</code> (Rust <code>decide::target(r)</code>) aims the emission at bloon <code>r</code> instead.</p>
+<div class="callout warn"><strong>Limit</strong><p>Splash, auras and other area effects still hit every lane: keep a versus map's lanes apart.</p></div>
+
+<h2 id="hold">Holding back abilities and rounds</h2>
+<div class="table"><table><thead><tr><th>Interceptor</th><th>When</th><th>ctx.event</th></tr></thead><tbody><tr><td><code>before_ability</code></td><td>a player uses a ready ability (not abilities that go off by themselves)</td><td><code>player</code>, <code>tower</code>, <code>ability</code>, <code>index</code>, <code>x</code>/<code>y</code>, <code>target</code></td></tr><tr><td><code>before_round_start</code></td><td>a round is about to start, by hand or auto start</td><td><code>player</code> (-1 for auto start in co-op), <code>round</code></td></tr></tbody></table></div>
+<p>Both take <code>#{cancel: true}</code>. A cancelled round start also holds auto start until a round is started by hand.</p>
+
+<h2 id="example">Example: two lanes</h2>
+<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod&#x27;s own.
+fn on_match_start(ctx) { this.lives = [100, 100]; [] }
+fn before_place(ctx) { #{cancel: (ctx.event.position[0] &lt; 0.0) != (ctx.event.player == 0)} }
+fn before_fire(ctx) {
+    if ctx.event.target != () &amp;&amp; ctx.event.path != ctx.event.player { return #{skip: true}; }
+    #{}
+}
+fn before_leak(ctx) {
+    if ctx.event.path &lt; 2 { this.lives[ctx.event.path] -= 1; }
+    #{cancel: true}
+}
+fn on_round_end(ctx) { [#{op: &quot;cash&quot;, amount: 200}] }</code></pre>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod&#x27;s own.
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{command, decide, entity, events, get_number};
+
+static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn before_place() {
+    let left = get_number(&quot;event.position.0&quot;).unwrap_or(0.0) &lt; 0.0;
+    if left != (events::player() == 0) { decide::cancel(); }
+}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn before_fire() {
+    if entity::event_ref() != 0 &amp;&amp; events::path() != events::player() { decide::skip(); }
+}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn before_leak() {
+    if let Some(l) = LIVES.get(events::path() as usize) { l.fetch_sub(1, Relaxed); }
+    decide::cancel();
+}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_round_end() { command(r#&quot;{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:200}&quot;#); }</code></pre>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/input/"><span>Previous</span>Keys & mouse</a><a class="next" href="/docs/camera/"><span>Next</span>Camera</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#who">Who did it</a></li><li><a href="#players">Players and leaving</a></li><li><a href="#cash">Cash per player</a></li><li><a href="#spawn">Sending bloons down a lane</a></li><li><a href="#lanes">Lanes: before_fire</a></li><li><a href="#hold">Holding back abilities and rounds</a></li><li><a href="#example">Example: two lanes</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+</body>
+</html>

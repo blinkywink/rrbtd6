@@ -463,6 +463,7 @@ the game run it.</p>
   <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
   <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
   <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
+  <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
 </ul>
 <p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
 
@@ -1568,6 +1569,117 @@ vec4 rtd6_fragment(vec4 stock) {
 }
 """
 
+VERSUS_RHAI = """
+// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod's own.
+fn on_match_start(ctx) { this.lives = [100, 100]; [] }
+fn before_place(ctx) { #{cancel: (ctx.event.position[0] < 0.0) != (ctx.event.player == 0)} }
+fn before_fire(ctx) {
+    if ctx.event.target != () && ctx.event.path != ctx.event.player { return #{skip: true}; }
+    #{}
+}
+fn before_leak(ctx) {
+    if ctx.event.path < 2 { this.lives[ctx.event.path] -= 1; }
+    #{cancel: true}
+}
+fn on_round_end(ctx) { [#{op: "cash", amount: 200}] }
+"""
+
+VERSUS_RS = """
+// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod's own.
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{command, decide, entity, events, get_number};
+
+static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_place() {
+    let left = get_number("event.position.0").unwrap_or(0.0) < 0.0;
+    if left != (events::player() == 0) { decide::cancel(); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_fire() {
+    if entity::event_ref() != 0 && events::path() != events::player() { decide::skip(); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() {
+    if let Some(l) = LIVES.get(events::path() as usize) { l.fetch_sub(1, Relaxed); }
+    decide::cancel();
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() { command(r#"{"op":"cash","amount":200}"#); }
+"""
+
+page("versus", "Scripting", "Players & versus",
+     "Who did what in co-op, each player's cash, sending bloons down a lane, and holding back abilities and rounds.",
+     f"""
+<p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
+a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
+a script never knows which player is the local one. A player is a co-op slot, 0 to 3; in single player always 0.</p>
+
+<h2 id="who">Who did it</h2>
+<p><code>ctx.player</code> (every hook; Rust <code>ctx::player()</code>) is the player whose action is running: placing,
+upgrading, selling, an ability, a widget button, a map pick, starting a round, input. Work the step does on its own
+(<code>on_tick</code>, timers, round end, pops, leaks, auto start) has -1 in co-op.</p>
+{table(["Event", "ctx.event.player"], [
+    ["<code>on_round_start</code>, <code>on_round_end</code>, <code>on_pop</code>, <code>on_towers_changed</code>, widget buttons", "the same as <code>ctx.player</code>"],
+    ["<code>before_place</code>, <code>before_upgrade</code>, <code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>, <code>on_map_pick</code>, tower widgets", "the acting player"],
+    ["<code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>before_sell</code>, tower queries", "the tower's owner (the snapshot's <code>player</code>)"],
+    ["<code>before_fire</code>, <code>on_status_tick</code>, <code>on_status_end</code>", "the tower's owner"],
+    ["<code>on_key</code>, <code>on_mouse</code>", "the player whose input it is"],
+])}
+<p>A tower's owner is <code>get(r, "tower.player")</code>; a hit's <code>source.player</code> is its tower's owner (Rust
+<code>events::source_player()</code>). Bloon events carry the bloon's track as <code>path</code> (<code>before_leak</code>,
+<code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>; Rust <code>events::path()</code>).</p>
+
+<h2 id="players">Players and leaving</h2>
+{table(["Rhai", "Rust"], cols=("rhai", "wasm"), rows=[
+    ["<code>players()</code>: the filled slots", "<code>players::mask()</code>: a bit per slot"],
+    ["<code>player_count()</code>", "<code>players::count()</code>"],
+    ["<code>cash_of(slot)</code>: <code>()</code> for a slot not in the match", "<code>players::cash_of(slot)</code>: <code>None</code> then"],
+])}
+{table(["Event", "When", "ctx.event", "May return"], [
+    ["<code>on_match_start</code>", "once, before the first step (in co-op the players are known by then)", "<code>player</code>, <code>players</code>", "commands"],
+    ["<code>before_player_left</code>", "a player is leaving (quit, timed out, desync)", "<code>player</code>, <code>players</code> (those left)", "<code>#{{cancel: true}}</code>"],
+    ["<code>on_player_left</code>", "after", "<code>player</code>, <code>players</code>", "commands"],
+])}
+<p>By default the leaver's towers are dealt out to the others and their cash split among them, as in the game.
+Cancelling <code>before_player_left</code> stops that: their towers stay theirs (still attacking, nobody can sell or upgrade
+them) and their cash goes with them.</p>
+
+<h2 id="cash">Cash per player</h2>
+<p><code>#{{op: "cash", amount: 100, player: 1}}</code> pays that player (negative takes, down to 0). Without
+<code>player</code> the acting player gets it; with no action running in co-op (<code>on_tick</code>, <code>on_round_end</code>,
+timers) it's split evenly among the players.</p>
+
+<h2 id="spawn">Sending bloons down a lane</h2>
+<p><code>#{{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}}</code> puts them on track 1 (see
+<code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
+alternating over the map's spawn tracks; for the same waves on every lane, use an empty round set and spawn each wave
+on each lane's track.</p>
+
+<h2 id="lanes">Lanes: before_fire</h2>
+<p><code>before_fire</code> also has <code>player</code>, <code>target</code> (the aimed bloon's reference, <code>()</code> for none;
+Rust <code>entity::event_ref()</code>) and <code>path</code> (its track). Return <code>#{{skip: true}}</code> (Rust
+<code>decide::skip()</code>) to pass over that bloon: no emission, the cooldown comes back, and the tower's targeting leaves the
+bloon out while it lives, so it takes its next candidate a step later. Up to 32 skipped bloons per tower; skipping one
+again (targeting that doesn't use the list) or past 32 costs the cooldown like <code>cancel</code>.
+<code>#{{target: r}}</code> (Rust <code>decide::target(r)</code>) aims the emission at bloon <code>r</code> instead.</p>
+{note("Splash, auras and other area effects still hit every lane: keep a versus map's lanes apart.", "warn")}
+
+<h2 id="hold">Holding back abilities and rounds</h2>
+{table(["Interceptor", "When", "ctx.event"], [
+    ["<code>before_ability</code>", "a player uses a ready ability (not abilities that go off by themselves)", "<code>player</code>, <code>tower</code>, <code>ability</code>, <code>index</code>, <code>x</code>/<code>y</code>, <code>target</code>"],
+    ["<code>before_round_start</code>", "a round is about to start, by hand or auto start", "<code>player</code> (-1 for auto start in co-op), <code>round</code>"],
+])}
+<p>Both take <code>#{{cancel: true}}</code>. A cancelled round start also holds auto start until a round is started by hand.</p>
+
+<h2 id="example">Example: two lanes</h2>
+{code(VERSUS_RHAI, "rhai")}
+{code(VERSUS_RS, "rust")}
+""")
+
 page("camera", "Scripting", "Camera",
      "Your own world camera: anywhere, any direction, a mouse look and a pointer lock.",
      f"""
@@ -2216,7 +2328,7 @@ def toc(body):
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"wasm": "wasm"}
-PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2"}
+PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 
