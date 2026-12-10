@@ -47,6 +47,16 @@ impl Wallets{
         if self.actor==Some(slot){self.actor=None;}
         true
     }
+    /// A player left and a mod kept the redistribution from running (`before_player_left`):
+    /// their cash and debt go with them, nobody else's changes.
+    pub fn drop_player(&mut self,slot:u8)->bool{
+        if !self.players.contains(&slot)||self.players.len()<2{return false;}
+        let i=slot as usize;
+        self.balances[i]=0.0;self.debts[i]=0.0;self.repayment[i]=0.0;
+        self.players.retain(|&p|p!=slot);
+        if self.actor==Some(slot){self.actor=None;}
+        true
+    }
     pub fn transfer(&mut self,from:u8,to:u8,amount:f64)->bool{
         if from==to||!self.players.contains(&from)||!self.players.contains(&to)||!amount.is_finite()||amount<=0.0||self.balances[from as usize]<amount{return false;}
         self.balances[from as usize]-=amount;self.balances[to as usize]+=amount;true

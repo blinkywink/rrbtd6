@@ -928,6 +928,23 @@ a sub-tower is its creator's. A hit's `source.player` is its credited tower's ow
 carry the bloon's track as `path` (`before_leak`, `on_bloon_spawn`, `on_bloon_layer`,
 `on_bloon_gone`; Wasm `events::path()`, also `bloon.path` for `on_hit` / `before_damage`).
 
+**Players and slots.** `players()` is the filled slots (`[0]` in single player), `player_count()`
+their number, `cash_of(slot)` a player's cash (the acting player's as it is mid-action; `()` for a
+slot not in the match). Wasm: `players::mask()`, `players::count()`, `players::cash_of(slot)` (or
+`call("players")` / `call("cash_of", [slot])`).
+
+| Event | When | `ctx.event` | May return |
+|---|---|---|---|
+| `on_match_start` | once, before the match's first step (in co-op, after the players are known; `on_new_game` runs earlier, before co-op is set up) | `player`, `players` | commands |
+| `before_player_left` | a player is leaving (quit, dropped after a timeout or a desync), before the game deals out their towers and cash | `player`, `players` (those left) | `#{cancel: true}`: no redistribution |
+| `on_player_left` | after it | `player`, `players` | commands (end the match, pay the one left) |
+
+By default a leaver's towers are dealt out to the others (most valuable first) and their cash split
+among them, as the game does. Cancelling `before_player_left` keeps that from happening: the
+leaver's towers stay theirs (they keep attacking; nobody can sell or upgrade them), their cash goes
+with them, their placement area stays closed. Either way the leaver is no longer in `players()`.
+`ctx.player` is -1 in `on_player_left` (the leaver is gone).
+
 ## Entity queries and interception
 
 These interfaces are local-only, like the rest of the script runtime. The native path

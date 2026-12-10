@@ -56,6 +56,13 @@ impl Game{
     pub(crate) fn mod_players(&self)->Vec<u8>{
         self.coop_wallets.as_ref().map_or_else(||vec![0],|w|w.players.clone())
     }
+    /// Mod API (`cash_of`): player `slot`'s cash; None for a slot not in the match.
+    pub(crate) fn mod_cash_of(&self,slot:u8)->Option<f64>{
+        match &self.coop_wallets{
+            None=>(slot==0).then_some(self.cash),
+            Some(w)=>w.players.contains(&slot).then(||if w.actor==Some(slot){self.cash}else{w.balances[slot as usize]}),
+        }
+    }
     /// Whether tower `id` is the shown player's (always in single player).
     pub(crate) fn is_mine(&self,id:u64)->bool{
         match (&self.coop_wallets,self.coop_view){(Some(_),Some(v))=>self.cash_owner(id)==Some(v),_=>true}

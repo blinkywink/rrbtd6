@@ -75,6 +75,34 @@ pub fn call_raw(name: &str, args: &[u8], out: &mut [u8]) -> usize {
     unsafe { host_call(name.as_ptr(), name.len(), args.as_ptr(), args.len(), out.as_mut_ptr(), out.len()) as usize }
 }
 
+/// Co-op players (api_version 2; `README.md` "Players and versus"): a player is a co-op slot
+/// (0-3), always 0 in single player. `ctx::player()` and `events::player()` say who acted.
+pub mod players {
+    use super::call_raw;
+    fn number(b: &[u8]) -> Option<f64> {
+        let n = b.get(1..9)?.try_into().ok()?;
+        match b[0] { 3 => Some(i64::from_le_bytes(n) as f64), 4 => Some(f64::from_le_bytes(n)), _ => None }
+    }
+    /// The filled slots as bits (bit n: slot n is in the match).
+    pub fn mask() -> u8 {
+        let mut out = [0u8; 41];
+        let n = call_raw("players", &[6, 0, 0, 0, 0], &mut out);
+        if n > out.len() || out[0] != 6 { return 0; }
+        out[5..n].chunks(9).filter_map(number).fold(0, |m, s| m | 1u8.checked_shl(s as u32).unwrap_or(0))
+    }
+    /// How many players are in the match.
+    pub fn count() -> u32 { mask().count_ones() }
+    /// Player `slot`'s cash (the acting player's as it is now); `None` for a slot not in the match.
+    pub fn cash_of(slot: u8) -> Option<f64> {
+        let mut args = [6, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
+        args[6] = slot;
+        let mut out = [0u8; 9];
+        let n = call_raw("cash_of", &args, &mut out);
+        if n > out.len() { return None; }
+        number(&out)
+    }
+}
+
 fn scalar(path: &str) -> Option<[u8; 9]> {
     let mut b = [0; 9];
     (get_raw(path, &mut b) <= b.len()).then_some(b)

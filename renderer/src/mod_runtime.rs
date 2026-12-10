@@ -446,6 +446,11 @@ fn helper(g:&Game,name:&str,args:&[Value])->Value{
     };
     let found=||->Option<Value>{Some(match name{
         "track_count"=>json!(g.tracks.len()),
+        // (Versus, sec. 4.2-4.3: the filled slots, and a player's cash; null for a slot not in the
+        // match. The acting player's is `g.cash`, which their wallet catches up with afterwards.)
+        "players"=>json!(g.mod_players()),
+        "player_count"=>json!(g.mod_players().len()),
+        "cash_of"=>json!(g.mod_cash_of(u8::try_from(int(0)?).ok()?)?),
         "track_info"=>{
             let path=usize::try_from(int(0)?).ok()?;
             let (len,spawn,leak)=g.mod_track_info(path)?;
@@ -487,6 +492,9 @@ fn scoped_helpers(e:&mut Engine){
     fn run(name:&str,args:&[Value])->Dynamic{with_game(Dynamic::UNIT,|g|to_dyn(&helper(g,name,args)))}
     fn list(name:&str,args:&[Value])->Array{run(name,args).try_cast::<Array>().unwrap_or_default()}
     e.register_fn("track_count",||->i64{with_game(0,|g|g.tracks.len() as i64)});
+    e.register_fn("players",||list("players",&[]));
+    e.register_fn("player_count",||->i64{with_game(0,|g|g.mod_players().len() as i64)});
+    e.register_fn("cash_of",|slot:i64|run("cash_of",&[json!(slot)]));
     e.register_fn("track_info",|path:i64|run("track_info",&[json!(path)]));
     e.register_fn("point_at",|path:i64,distance:f64|run("point_at",&[json!(path),json!(distance)]));
     e.register_fn("closest_point",|x:f64,y:f64|run("closest_point",&[json!(x),json!(y)]));
@@ -986,12 +994,12 @@ impl Game {
         let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;result
     }
     /// A hook with no payload of its own: its event is `{player}` (`ctx.player`: the presser of a
-    /// widget button, the starter of a round, -1 / 0 for the step's own work); `on_new_game`'s
+    /// widget button, the starter of a round, -1 / 0 for the step's own work); `on_match_start`'s
     /// also has `players`.
     pub fn mod_event(&mut self,event:&str,owner:Option<&str>){
         if !self.mod_runtime.listens(event){return;}
         let mut payload=json!({"player":self.mod_player()});
-        if event=="on_new_game"{payload["players"]=json!(self.mod_players());}
+        if event=="on_match_start"{payload["players"]=json!(self.mod_players());}
         self.mod_event_payload(event,owner,payload);
     }
     /// `on_tick`, its event the players' looks once one has come (`mod_camera`), else empty.

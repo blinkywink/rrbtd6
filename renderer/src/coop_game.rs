@@ -109,9 +109,22 @@ impl Replica{
     /// per-player tier limits count towers by owner, so they follow).
     fn leave(&mut self,g:&mut Game,slot:u8)->bool{
         if !self.slots.contains(&slot)||self.slots.len()<2{return false;}
+        // Mod API (versus, `docs/dev/research/mod-versus.md` sec. 8 item 2): `before_player_left`
+        // returning `cancel` keeps the redistribution from running: the leaver's towers stay
+        // theirs (nobody can sell or upgrade them), their cash and debt go with them, their
+        // placement areas stay closed and their Geraldo stock stays theirs.
+        let keep=g.mod_runtime.listens("before_player_left")&&{
+            let players:Vec<u8>=g.mod_players().into_iter().filter(|&p|p!=slot).collect();
+            g.mod_intercept("before_player_left",crate::mod_runtime::Payload::json(serde_json::json!({"player":slot,"players":players}))).cancel
+        };
         self.slots.retain(|&s|s!=slot);
         // (One who left no longer holds up freeplay.)
         self.freeplay_if_all(g);
+        if keep{
+            if let Some(w)=&mut g.coop_wallets{w.drop_player(slot);}
+            self.pointers[slot as usize]=None;self.requests[slot as usize]=None;
+            return true;
+        }
         let mut remaining=self.slots.clone();remaining.sort_unstable();
         let (mut at,mut up)=(0usize,true);
         let mut deal=||{let to=remaining[at];
@@ -236,7 +249,17 @@ impl Replica{
                 if !g.use_item(i,at.unwrap_or([0.0,0.0])){return false;}
                 self.claim(g,before,slot);true
             },
-            Action::Leave=>self.leave(g,slot),
+            // (Mod API: `on_player_left` with the player and who is left, after the
+            // redistribution; the actor is gone, so `ctx.player` is -1.)
+            Action::Leave=>{
+                if !self.leave(g,slot){return false;}
+                if g.mod_runtime.listens("on_player_left"){
+                    g.coop_restore_cash();
+                    let players=g.mod_players();
+                    g.mod_event_payload("on_player_left",None,serde_json::json!({"player":slot,"players":players}));
+                }
+                true
+            },
             Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
             Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
             // (Its Leave follows in the frame.)

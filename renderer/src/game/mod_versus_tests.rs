@@ -144,3 +144,51 @@ fn on_hit(ctx) { this.hp = ctx.event.source.player; }
     assert!(g.popped > 0, "the dart popped something");
     assert!(has(&g, "m:s", "sp: 0") && has(&g, "m:s", "gp: 1") && has(&g, "m:s", "gpath: 0") && has(&g, "m:s", "hp: 1"));
 }
+
+// ---- 2. Players and slots ----
+
+const SLOTS: &str = r#"
+fn on_match_start(ctx) { this.start = ctx.event.players; this.count = player_count(); this.c1 = cash_of(1); this.c3 = cash_of(3); [] }
+fn on_player_left(ctx) { this.left = ctx.event.player; this.after = ctx.event.players; this.now = players(); this.ctxp = ctx.player; [] }
+"#;
+fn leave_game(keep: bool) -> (Game, Replica, u64, [f64; 4]) {
+    let src = if keep { format!("{SLOTS} fn before_player_left(ctx) {{ this.asked = ctx.event.player; #{{cancel: true}} }}") } else { SLOTS.to_owned() };
+    let make = || coop(vec![rhai(&src)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let at = spot(&ga, "DartMonkey", 0);
+    let mut f = Frames::new();
+    let frames = [f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at })]), f.of(vec![(1, Action::Leave)])];
+    let mut before = [0.0; 4];
+    for fr in &frames {
+        if fr.number == 2 { before = wallets(&ga); }
+        assert_eq!(ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    let id = ga.towers.iter().find(|t| t.sub.is_none()).unwrap().id;
+    (ga, ra, id, before)
+}
+
+#[test]
+fn mod_versus_players_and_leave_redistributes_by_default() {
+    let (g, r, id, before) = leave_game(false);
+    assert!(has(&g, "m:s", "start: [0, 1]") && has(&g, "m:s", "count: 2") && has(&g, "m:s", "c3: ()"));
+    assert!(has(&g, "m:s", "left: 1") && has(&g, "m:s", "after: [0]") && has(&g, "m:s", "now: [0]") && has(&g, "m:s", "ctxp: -1"));
+    assert!(r.owns(0, id), "the leaver's tower went to the one left");
+    assert_eq!(wallets(&g)[0], before[0] + before[1]);
+}
+
+#[test]
+fn mod_versus_leave_redistribution_can_be_cancelled() {
+    let (g, r, id, before) = leave_game(true);
+    assert!(has(&g, "m:s", "asked: 1") && has(&g, "m:s", "left: 1") && has(&g, "m:s", "after: [0]"));
+    assert!(r.owns(1, id) && !r.owns(0, id), "the tower stays the leaver's");
+    assert_eq!(wallets(&g), [before[0], 0.0, 0.0, 0.0], "their cash went with them");
+    assert_eq!(g.coop_wallets.as_ref().unwrap().players, vec![0]);
+}
+
+#[test]
+fn mod_versus_players_single_player() {
+    let mut g = game_with(vec![rhai(SLOTS)]);
+    g.step();
+    assert!(has(&g, "m:s", "start: [0]") && has(&g, "m:s", "count: 1") && has(&g, "m:s", "c1: ()"));
+}
