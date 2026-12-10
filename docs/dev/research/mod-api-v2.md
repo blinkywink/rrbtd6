@@ -355,6 +355,78 @@ Owner request: arbitrary mouse and keyboard events for mods. Code: `renderer/src
 - Cost: each delivered event is one hook call from the script's step fuel (Wasm) or the shared
   Rhai budget; per step at most 4 players x 34 events. No listener: nothing captured or sent.
 
+## Camera (2026-12-10)
+
+Owner request (with the first-person mod): a mod-set world camera, an engine-side mouse look and a
+pointer lock. Code: `renderer/src/mod_camera.rs` (commands, clamps, the store, the local view:
+interpolation, look, lock; the math), `mod_runtime` `Command::Camera` / `CameraReset` /
+`PointerLock`, `main.rs` (the fork, picking, the lock); user docs `mods/README.md`, "Camera";
+example `tools/mod_examples/orbit-camera`.
+
+- Commands (api 2, Rhai `#{op:...}` and Wasm `command`; SDK `rtd6_mod::camera`):
+  `camera {eye:[x,y,z], yaw, pitch, fov, near, far, player, blend_ticks, mode, sensitivity,
+  pitch_min, pitch_max}`, `camera_reset {player}`, `pointer_lock {on, player}`. `player` is a
+  co-op slot; absent = every player. Only `eye` is required: `yaw` / `pitch` absent keep the
+  view's current ones; `fov` 60, `near` 1, `far` 5000, `blend_ticks` 1, `mode` "fixed",
+  `sensitivity` 0.15, `pitch_min` -89, `pitch_max` 89.
+- Coordinates: Unity's. `eye[0]` is the map x and `eye[2]` the map y (the `x` / `y` of every
+  other mod position), `eye[1]` the height above the ground (y up). Degrees. Yaw 0 looks toward
+  +z (up the screen in the stock view), yaw 90 toward +x (right); pitch positive looks up. The
+  forward vector is (sin yaw cos pitch, sin pitch, cos yaw cos pitch) (Unity's
+  `Quaternion.Euler(-pitch, yaw, 0) * forward`). Test `mod_camera_forward_signs`.
+- Limits: a NaN / infinite number or a `player` past 3 is an invalid command (disables the
+  script, as any); everything else is clamped: eye to |x|, |z| <= 1000 and -100 <= y <= 2000,
+  pitch to [-89, 89] (and to [pitch_min, pitch_max] in look mode), fov 20-120 (vertical, a
+  perspective view), near 0.01-100, far near+1 - 20000, blend_ticks <= 600, sensitivity
+  0.001-10 degrees a pixel. Test `mod_camera_commands_validate_and_clamp`.
+- Smoothing: each command is a target. The view goes from where it is when the command arrives to
+  the target over `blend_ticks` simulation steps, measured in render time (steps done plus the
+  frame loop's fraction of the next: single player `acc * FPS`; co-op, whose steps come in
+  lockstep frames, the real time since the last stepped frame over the time per step), so a
+  command each tick with `blend_ticks` 1 moves smoothly a step behind. 0 snaps. Yaw takes the
+  shorter way round. Test `mod_camera_interpolates_by_step_fraction`.
+- Look mode (`mode: "look"`): the engine turns the local mouse's movement into yaw (right turns
+  right) and pitch (up looks up) every rendered frame, `sensitivity` degrees a logical pixel,
+  pitch within [pitch_min, pitch_max], whatever the game speed (paused or not), only while the
+  window has focus and no game menu, popup, text field or mod modal is open. A command with `yaw`
+  / `pitch` snaps the look to them; one without leaves the player's look alone (send the eye each
+  tick, not the look). Look mode ends with a `mode: "fixed"` camera or a reset.
+- The look is deterministic input: `Action::ModInput` carries `look: Option<[f32; 2]>` (the
+  player's yaw and pitch when it changed since their last send; co-op `VERSION` 27), applied
+  before that batch's events at the same step boundary (`Runtime::looks`, per slot, hashed in the
+  co-op digest once set). Payloads: `on_key` / `on_mouse` carry `look_yaw` / `look_pitch` (the
+  event's player's, after the batch's look; 0 without one) on every event; `on_tick` carries, once
+  any player has sent a look, `looks` (`[[yaw, pitch]; 4]` by slot) and `look_yaw` / `look_pitch`
+  = slot 0's (the single player, or the co-op host: read `looks[player]` for others); before any
+  look `on_tick`'s event stays empty as before. Wasm `num` 184 / 185, SDK `input::look_yaw()` /
+  `look_pitch()` / `look(player)`.
+- Pointer lock (`pointer_lock {on}`): the cursor is grabbed and hidden
+  (`macroquad::input::set_cursor_grab` + the hand cursor not drawn) while the match is in front:
+  released whenever a game menu, popup, text field or mod modal is open or the window loses focus,
+  and taken again when it closes. Escape always releases it, until the mod sends `pointer_lock
+  {on:true}` again. While locked the game's pointer is the centre of the map view (clicks place,
+  select and pick there; the HUD isn't clickable) and `on_mouse` moves carry `dx` / `dy`, the raw
+  movement in logical pixels since the batch's last move (also unlocked: the cursor's movement);
+  Wasm `num` 186 / 187, SDK `input::dx()` / `dy()`. `InputEvent::Move` carries `delta`.
+  Platforms (miniquad 0.4): macOS hides the cursor and detaches it from the mouse
+  (`CGAssociateMouseAndMouseCursorPosition`), raw deltas from the mouse events; Windows clips the
+  cursor to the window (`ClipCursor`) and reads raw input (`WM_INPUT`); X11 grabs the pointer
+  (`XGrabPointer`) with XInput2 raw motion; Wayland has raw motion; none releases the grab on focus
+  loss itself (we do). The game hides the OS cursor and draws its own, so the hand isn't drawn.
+- While a mod camera is active on this player: the world is drawn with it (perspective, the
+  stock map viewport and aspect), picking (`render3d::pick_ground`: clicks, placement, range
+  circles, the input events' world positions) uses the same matrix, and a pick behind the eye or
+  past the eye box is no pick (`over_map` false); billboards (bloons, pops) face the camera,
+  projectile and effect sprites turn about their own direction to face it, particles get the
+  camera's right / up, MOABs and props stand on their real ground spot (the stock view's height
+  offsets are for its 60 degree look), and points behind the eye aren't drawn by overlays. The
+  stock camera path is unchanged without one (the fork is one `Option` test per use).
+- Reset: `camera_reset`, a script disabled, a new match. Escape and the pause menu don't force the
+  stock camera; the pause menu shows a "Reset camera" button (not in BTD6: `docs/DEVIATIONS.md`)
+  while a mod camera is active, which shows the stock camera until the mod's next `camera`.
+- Presentation only: the camera, its blend and the lock are not hashed (`Runtime::hash_state`
+  leaves them out); the looks are input and are.
+
 ## Stage D as built (2026-12-08)
 
 Code: `renderer/src/mod_status.rs` (declarations, instances, modifiers, inheritance),
