@@ -335,7 +335,7 @@ that uses persistent state as `this.helper(ctx)` so its `this` remains bound.
 `tower_count`, `bloon_count`, `sandbox`, and (api_version 2) `player` (see "Players and versus"). It is read-only snapshot data. Return an
 array of commands. Supported commands:
 
-- `#{op:"cash", amount:100}` adds cash (negative subtracts).
+- `#{op:"cash", amount:100}` adds cash (negative subtracts); api_version 2 takes `player` (see "Players and versus").
 - `#{op:"lives", value:200}` sets lives; does not revive an ended game.
 - `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode.
 - `#{op:"clear_bloons"}` / `#{op:"reset_cooldowns"}`.
@@ -944,6 +944,13 @@ among them, as the game does. Cancelling `before_player_left` keeps that from ha
 leaver's towers stay theirs (they keep attacking; nobody can sell or upgrade them), their cash goes
 with them, their placement area stays closed. Either way the leaver is no longer in `players()`.
 `ctx.player` is -1 in `on_player_left` (the leaver is gone).
+
+**Cash per player.** `#{op: "cash", amount: 100, player: 1}` pays (or, negative, takes from) that
+player's wallet, clamped at 0 (no cash multiplier, no debt repayment); a player not in the match
+gets nothing. Without `player` the cash goes to the acting player (`ctx.player`), and in co-op work
+outside an action (`on_tick`, `on_round_end`, timers, lifecycle events) splits it evenly among the
+players. `ctx.cash` stays the acting player's cash, or everyone's together outside an action; read
+one player's with `cash_of(slot)`.
 
 ## Entity queries and interception
 

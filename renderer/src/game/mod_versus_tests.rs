@@ -192,3 +192,44 @@ fn mod_versus_players_single_player() {
     g.step();
     assert!(has(&g, "m:s", "start: [0]") && has(&g, "m:s", "count: 1") && has(&g, "m:s", "c1: ()"));
 }
+
+// ---- 3. Cash ----
+
+/// `cash` from `on_tick` (outside any action) in co-op: once lost (the step overwrote `g.cash`
+/// with the wallets' total), now split evenly among the players.
+#[test]
+fn mod_versus_cash_outside_an_action_is_split() {
+    let (mut g, mut r) = coop(vec![rhai(r#"fn on_tick(ctx) { if this.paid == () { this.paid = true; return [#{op: "cash", amount: 100}]; } [] }"#)]);
+    let before = wallets(&g);
+    let mut f = Frames::new();
+    r.apply(&mut g, &f.of(vec![])).unwrap();
+    assert_eq!(wallets(&g), [before[0] + 50.0, before[1] + 50.0, 0.0, 0.0]);
+}
+
+/// `cash` with `player`: that wallet, in an action (the actor's is caught up first) or outside
+/// one; a slot not in the match changes nothing; `cash_of` reads the actor's live cash.
+#[test]
+fn mod_versus_cash_per_player() {
+    let script = r#"
+fn on_round_start(ctx) { this.mine = cash_of(ctx.player); [#{op: "cash", amount: 10, player: 0}, #{op: "cash", amount: 1}, #{op: "cash", amount: 5, player: 3}] }
+fn on_tick(ctx) { if this.paid == () { this.paid = true; return [#{op: "cash", amount: 7, player: 1}, #{op: "cash", amount: -1e9, player: 0}]; } [] }
+"#;
+    let make = || coop(vec![rhai(script)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let before = wallets(&ga);
+    let mut f = Frames::new();
+    let frames = [f.of(vec![]), f.of(vec![(1, Action::StartRound)])];
+    for fr in &frames {
+        assert_eq!(ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    let w = wallets(&ga);
+    assert_eq!(w[0], 10.0, "cleared to 0 by the tick, then 10 from the round start (+ pops: none yet)");
+    assert_eq!(w[1], before[1] + 7.0 + 1.0);
+    assert!(has(&ga, "m:s", &format!("mine: {:?}", before[1] + 7.0)));
+    // Single player: only player 0.
+    let mut g = game_with(vec![rhai(script)]);
+    g.step();
+    g.start_round();
+    assert_eq!(g.cash, 10.0 + 1.0, "the tick's -1e9 to player 0 clamps at 0; player 1 and 3 aren't there");
+}

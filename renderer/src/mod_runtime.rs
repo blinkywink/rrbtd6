@@ -588,7 +588,8 @@ enum Command {
     PickMap {tag:String,#[serde(default)]prompt:String},
     CancelPick,
     SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
-    Cash {amount:f64}, Lives {value:f64},
+    /// `player` (api 2): whose wallet (`Game::mod_cash`).
+    Cash {amount:f64,#[serde(default)]player:Option<u8>}, Lives {value:f64},
     Spawn {name:String,count:u32,spacing:f32},
     /// Buys and places a tower as the player would (cash, land and overlap checked; refused quietly).
     PlaceTower {tower:String,pos:[f32;2]},
@@ -620,7 +621,7 @@ impl Command {
             Self::RemoveProp{id}=>!id.is_empty()&&id.len()<=64,
             Self::PickMap{tag,prompt}=>!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&prompt.len()<=160,
             Self::SpawnEffect{pos,fx,scale}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(scale),
-            Self::Cash{amount}=>amount.is_finite()&&amount.abs()<=1e9,
+            Self::Cash{amount,player}=>amount.is_finite()&&amount.abs()<=1e9&&player.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS),
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name),
             Self::PlaceTower{tower,pos}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower),
@@ -913,7 +914,7 @@ impl Runtime {
                 Command::PickMap{tag,prompt}=>{self.pick_request=Some(PickRequest{owner:script.id.clone(),tag,prompt});self.revision+=1;},
                 Command::CancelPick=>{if self.pick_request.as_ref().is_some_and(|p|p.owner==script.id){self.pick_request=None;self.revision+=1;}},
                 Command::SpawnEffect{pos,fx,scale}=>g.mod_spawn_fx(pos,&fx,scale),
-                Command::Cash{amount}=>g.cash=(g.cash+amount).clamp(0.0,1e12),
+                Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing}=>{g.sandbox_spawn(&name,false,false,false,count,spacing);},
                 Command::PlaceTower{tower,pos}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.place(def,pos);}},
@@ -1122,7 +1123,7 @@ mod tests {
         let mut state:rhai::Dynamic=rhai::Map::new().into();
         let out=e.call_fn_with_options::<Array>(CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut state),&mut scope,&ast,"run",(rhai::Map::new(),)).unwrap();
         let commands:Vec<Command>=rhai::serde::from_dynamic(&out.into()).unwrap();
-        assert!(matches!(commands[0],Command::Cash{amount} if amount==10.0));
+        assert!(matches!(commands[0],Command::Cash{amount,..} if amount==10.0));
         assert_eq!(state.cast::<rhai::Map>()["n"].as_int().unwrap(),5);
     }
     #[test]fn script_float_maths_is_the_same_code_everywhere(){

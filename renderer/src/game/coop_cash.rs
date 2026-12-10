@@ -56,6 +56,32 @@ impl Game{
     pub(crate) fn mod_players(&self)->Vec<u8>{
         self.coop_wallets.as_ref().map_or_else(||vec![0],|w|w.players.clone())
     }
+    /// Mod API `cash` command (versus, `docs/dev/research/mod-versus.md` sec. 4.3): `amount` to
+    /// `player`'s wallet; without one to the acting player's (as before), and outside an action in
+    /// co-op split evenly among the players (it used to be lost: the step makes `g.cash` the
+    /// wallets' total and never writes it back). Each wallet clamped to 0..1e12; no cash
+    /// multiplier, no debt repayment. A player not in the match: nothing.
+    pub(crate) fn mod_cash(&mut self,amount:f64,player:Option<u8>){
+        let add=|c:&mut f64,v:f64|*c=(*c+v).clamp(0.0,1e12);
+        let Some(w)=&self.coop_wallets else{
+            if player.is_none_or(|p|p==0){add(&mut self.cash,amount);}
+            return;
+        };
+        match (player,w.actor){
+            (None,Some(_))=>add(&mut self.cash,amount),
+            (Some(p),Some(a)) if p==a=>add(&mut self.cash,amount),
+            _=>{
+                if player.is_some_and(|p|!w.players.contains(&p)){return;}
+                self.coop_save_actor();
+                if let Some(w)=&mut self.coop_wallets{
+                    let to=player.map_or_else(||w.players.clone(),|p|vec![p]);
+                    let share=amount/to.len() as f64;
+                    for p in to{add(&mut w.balances[p as usize],share);}
+                }
+                self.coop_restore_cash();
+            },
+        }
+    }
     /// Mod API (`cash_of`): player `slot`'s cash; None for a slot not in the match.
     pub(crate) fn mod_cash_of(&self,slot:u8)->Option<f64>{
         match &self.coop_wallets{
