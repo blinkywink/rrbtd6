@@ -392,7 +392,8 @@ Some limits are shared by all loaded mods, so one busy mod can use them up for t
 and 64 widgets in all (the script whose command passes the limit is disabled), 4096 queued
 `set` / `damage` calls and 512 api 1 `damage_bloon` per step (the rest dropped), 64
 waiting `inspect` queries, 64 `spawn_projectile`s per step and 512 mod-spawned projectiles alive
-(the rest refused). Per mod: script looks and floating texts (an equal share each),
+(the rest refused). Input: 16 key and 16 button events per player per batch (the rest dropped
+and counted), 16 claimed keys per mod. Per mod: script looks and floating texts (an equal share each),
 fuel, data, timers and statuses.
 UI trees rebuild only when changed. Prefer round/entity hooks over frequent ticks.
 
@@ -686,6 +687,47 @@ its fields:
   checksum) like any projectile.
 - Example: `tools/mod_examples/trap-bloons/` (a Spike Bloon leaves road spikes where it pops, a
   Bomb Bloon explodes like a bomb; both join rounds 3 to 8).
+
+### Input (`api_version: 2`)
+
+Export `on_key` and / or `on_mouse` to get the players' keyboard and mouse during a match.
+Scripts change the game, so the events go through the player action path: every player's copy of
+the script gets every player's events, in the same order, at the same step, stamped with the
+player (co-op replays carry them).
+
+```json
+"input": {"claim_keys": ["B"], "claim_mouse": ["right"], "mouse_move": true}
+```
+
+- `ctx.event` (Rhai; Wasm `rtd6_mod::input`, or `get_number` / `get_str` on the same paths):
+  `player` (co-op slot, 0 alone), `action` (`down` / `up` / `repeat` for keys; `down` / `up` /
+  `move` / `wheel` for the mouse), `key` and `code` (`on_key`), `button` (`left` / `right` /
+  `middle`; empty for move and wheel), `shift` / `ctrl` / `alt` / `meta` and `mods` (bits 1, 2,
+  4, 8), `x` / `y` (map position; 0, 0 when not over the map), `over_map` (false over the HUD),
+  `screen_x` / `screen_y` (window pixels), `wheel_x` / `wheel_y`, `dropped`. Wasm `num` ids 173-183
+  and `KEY_*` / `INPUT_*` / `MOUSE_*` / `MOD_*` constants: `tools/modsdk-rs/src/abi.rs`.
+- Keys: a fixed table of physical keys named for a US layout (`renderer/src/mod_input.rs`, `KEYS`):
+  `A`-`Z` 1-26, `0`-`9` 30-39, `F1`-`F12` 41-52, `Space` `Enter` `Tab` `Backspace` `Escape`
+  `Insert` `Delete` `Home` `End` `PageUp` `PageDown` 60-70, `Up` `Down` `Left` `Right` 71-74,
+  `Minus` `Equal` `Comma` `Period` `Slash` `Semicolon` `Apostrophe` `LeftBracket` `RightBracket`
+  `Backslash` `Grave` 80-90, `Num0`-`Num9` 100-109, `NumEnter` 110, `LeftShift` `RightShift`
+  `LeftCtrl` `RightCtrl` `LeftAlt` `RightAlt` `LeftMeta` `RightMeta` 120-127. Others aren't
+  delivered; no extra mouse buttons (the window layer reports none).
+- **Batches**: a player's events since their last send (co-op: at most every 0.1 s; single
+  player: each rendered frame) reach the hooks at the next step boundary: key and button events in
+  order, then one `move` (the last position), then one `wheel` (summed). At most 16 key and 16
+  button events per batch; more are dropped and counted in `dropped`. Moves go only to mods with
+  `mouse_move: true`. Each event is one hook call (Wasm fuel or Rhai budget, as any hook).
+- **Claims**: the hook runs a step later, so it can't stop the game's own handling; claim the key
+  or button instead (`claim_keys`, at most 16; `claim_mouse`: `right`, `middle`). The game then
+  ignores it during a match (a mouse button only over the map), and its events go only to your
+  mod. Never claimable: `Escape`, `Enter`, `NumEnter`, `F1`-`F6`, `F11`, the modifier keys, the
+  left button; a player's own pause key still pauses. Two mods claiming one key: the one higher in
+  the Mods list has it, and the other's card shows an input conflict.
+- Only while the window has focus, in a match, with no menu, popup or text field open. No text
+  input stream, no clipboard. Without a listening script nothing is captured.
+- Python: `mod.input(claim_keys=["B"], mouse_move=True)`. Example: `tools/mod_examples/spike-drop/`
+  (B drops road spikes under the mouse, once a second per player; Rust and Rhai twins).
 
 ### Shaders (`api_version: 2`)
 

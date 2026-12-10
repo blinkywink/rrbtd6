@@ -144,25 +144,30 @@ fn mod_input_coop_peers_agree() {
     assert!(ra.apply(&mut ga, &bad).is_err());
 }
 
-/// The example mod (`tools/mod_examples/spike-drop`), when built (`cargo build --release --target
-/// wasm32-unknown-unknown` there, then `modsdk.py build`): B over the map drops spikes at the
-/// mouse, once a second per player; B off the map, a repeat or another key does nothing.
-#[test]
-fn mod_input_spike_drop_example() {
+/// The example mod (`tools/mod_examples/spike-drop`): B over the map drops spikes at the mouse,
+/// once a second per player; B off the map, a repeat or another key does nothing. The Rhai twin
+/// (`drop.rhai`, on the docs page) always; the Wasm one when built (`cargo build --release
+/// --target wasm32-unknown-unknown` there, then `modsdk.py build`).
+fn spike_drop(script: Option<Definition>) {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/spike-drop"));
-    let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/drop.wasm"))) else {
-        eprintln!("spike-drop not built; skipped");
-        return;
+    let script = match script {
+        Some(s) => s,
+        None => {
+            let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/drop.wasm"))) else {
+                eprintln!("spike-drop not built; skipped");
+                return;
+            };
+            let m = crate::modding::Manifest::parse(&manifest).unwrap();
+            assert_eq!(m.input, Some(crate::mod_input::Decl { claim_keys: vec!["B".into()], claim_mouse: vec![], mouse_move: true }));
+            let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
+            let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+            let mut s = d.mod_scripts.remove(0);
+            s.bytes = std::sync::Arc::new(module);
+            s
+        }
     };
-    let m = crate::modding::Manifest::parse(&manifest).unwrap();
-    let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
-    let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
-    d.mode = String::new();
-    let mut script = d.mod_scripts.remove(0);
-    script.bytes = std::sync::Arc::new(module);
-    let mut g = Game::new(d);
-    g.freeplay_seed = 1;
-    g.mod_runtime = Runtime::new(vec![script]);
+    let mut g = game_with(&[("spike-drop", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![]);
+    g.mod_runtime = Runtime::new(vec![Definition { id: "spike-drop:drop".into(), ..script }]);
     assert_eq!(g.mod_input_claims.key(B), Some("spike-drop"));
     let (a, b) = ([12.0, 8.0], [-40.0, 20.0]);
     let key = |action| InputEvent::Key { code: B, action, mods: 0 };
@@ -182,3 +187,10 @@ fn mod_input_spike_drop_example() {
     g.mod_input(0, &[key(0)], 0);
     assert_eq!(spikes_at(&g, a), 2);
 }
+#[test]
+fn mod_input_spike_drop_example_rhai() {
+    let source = include_str!("../../../tools/mod_examples/spike-drop/drop.rhai");
+    spike_drop(Some(rhai("spike-drop:drop", source)));
+}
+#[test]
+fn mod_input_spike_drop_example_wasm() { spike_drop(None); }

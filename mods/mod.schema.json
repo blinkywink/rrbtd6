@@ -680,6 +680,7 @@
         }
       }
     },
+    "input": {"type": "object", "description": "Mod API 2 (api_version 2 only): keys and mouse buttons this mod claims (the game ignores them in a match; mouse over the map only; their events go to this mod only) and whether on_mouse gets moves. See mods/README.md, Input.", "additionalProperties": false, "properties": {"claim_keys": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"enum": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "F7", "F8", "F9", "F10", "F12", "Space", "Tab", "Backspace", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right", "Minus", "Equal", "Comma", "Period", "Slash", "Semicolon", "Apostrophe", "LeftBracket", "RightBracket", "Backslash", "Grave", "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9"]}}, "claim_mouse": {"type": "array", "uniqueItems": true, "items": {"enum": ["right", "middle"]}}, "mouse_move": {"type": "boolean"}}},
     "projectiles": {
       "type": "array",
       "description": "Mod API 2 (api_version 2 only): projectile templates scripts spawn with spawn_projectile(name, x, y, dir). See mods/README.md, Projectiles.",

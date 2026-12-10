@@ -218,6 +218,13 @@ pub extern "C" fn on_bloon_gone() {
     projectile::spawn(template, x, y, 0.0);
 }
 '''
+INPUT_PY = '''
+mod = Mod("spike-drop", "Spike Drop", api_version=2)
+mod.spawn_template("spikes", "RoadSpikes", pierce=10)
+mod.input(claim_keys=["B"], mouse_move=True)
+'''
+INPUT_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "drop.rhai"), encoding="utf-8").read()
+INPUT_RS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "src", "lib.rs"), encoding="utf-8").read().replace("#![no_std]\n", "")
 STATUS_PY = '''
 mod = Mod("my-mod", "My Mod", api_version=2)
 mod.status("poison", on="bloon", duration=5.0,
@@ -652,6 +659,7 @@ page("manifest", "Content API", "The manifest",
     ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
     ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
     ["<code>projectiles</code>", "no", "API 2 only: <a href='/docs/projectiles/'>projectile templates</a> scripts spawn, at most 64"],
+    ["<code>input</code>", "no", "API 2 only: <a href='/docs/input/#claims'>keys and buttons</a> the mod claims, and whether it gets mouse moves"],
     ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>)"],
 ], ('statuses', 'icons'))}
 <p>Text metadata can't contain control characters. Duplicate IDs are invalid.</p>
@@ -761,6 +769,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
     ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
     ["<code>mod.spawn_template(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
+    ["<code>mod.input(claim_keys=(), claim_mouse=(), mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>, and asks for mouse moves (API 2)"],
     ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
 ], ('mod.status', 'icon_file'))}
 
@@ -965,7 +974,8 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
     ["<code>on_projectile_spawn</code>, <code>on_projectile_end</code>", "<a href='/docs/events/'>Projectile lifecycle</a>"],
     ["<code>on_timer</code>", "When a <a href='/docs/entity-api/#data'>timer</a> is due"],
     ["<code>on_status_tick</code>, <code>on_status_end</code>", "<a href='/docs/statuses/#events'>Statuses</a>"],
-], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status'))}
+    ["<code>on_key</code>, <code>on_mouse</code>", "A player's <a href='/docs/input/'>key and mouse events</a>, at the next step"],
+], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status', 'on_key'))}
 
 <p>No callbacks run while paused, except explicit UI actions.</p>
 
@@ -1432,6 +1442,78 @@ pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example
 {code(TRAP_RS, "rust")}
 """)
 
+page("input", "Scripting", "Keys & mouse",
+     "A player's key presses, clicks, mouse moves and scrolling, in every player's copy of your script.",
+     f"""
+<p>Export <code>on_key</code> or <code>on_mouse</code> and your script gets the player's keyboard and mouse during a match.
+Scripts change the game, so the events go through the same path as any other player action: in co-op every player's copy
+of your script gets every player's events, in the same order, at the same simulation step, each stamped with its player.
+Nothing is captured while no loaded script has either hook.</p>
+
+<h2 id="events">The events</h2>
+{table(["Field", "on_key", "on_mouse"], [
+    ["<code>player</code>", "yes", "yes: the co-op slot (0 in single player)"],
+    ["<code>action</code>", "<code>down</code>, <code>up</code>, <code>repeat</code> (held)", "<code>down</code>, <code>up</code>, <code>move</code>, <code>wheel</code>"],
+    ["<code>key</code>, <code>code</code>", "the key's name and number (<a href='#keys'>below</a>)", "-"],
+    ["<code>button</code>", "-", "<code>left</code>, <code>right</code>, <code>middle</code> (down / up; empty for move and wheel)"],
+    ["<code>shift</code>, <code>ctrl</code>, <code>alt</code>, <code>meta</code>, <code>mods</code>", "held modifiers (and as bits 1, 2, 4, 8)", "the same (not on moves)"],
+    ["<code>x</code>, <code>y</code>", "-", "map position (0, 0 when not over the map)"],
+    ["<code>over_map</code>", "-", "true over the map, false over the game's HUD or off the ground"],
+    ["<code>screen_x</code>, <code>screen_y</code>", "-", "window position in pixels"],
+    ["<code>wheel_x</code>, <code>wheel_y</code>", "-", "the scroll (wheel only)"],
+    ["<code>dropped</code>", "events of this player's batch dropped past the limits", "the same"],
+])}
+{table(["Rhai", "Rust"], cols=("rhai", "wasm"), rows=[
+    ["<code>ctx.event.key</code>, <code>ctx.event.action</code>…", "<code>input::key()</code> (a <code>KEY_*</code> code), <code>input::action()</code> (<code>DOWN</code>, <code>UP</code>, <code>REPEAT</code>, <code>MOVE</code>, <code>WHEEL</code>)"],
+    ["<code>ctx.event.button</code>", "<code>input::button()</code>: <code>Some(LEFT / RIGHT / MIDDLE)</code>, <code>None</code> for moves and the wheel"],
+    ["<code>ctx.event.x</code>, <code>ctx.event.over_map</code>", "<code>input::mouse_x()</code>, <code>mouse_y()</code>, <code>over_map()</code>, <code>screen_x()</code>, <code>screen_y()</code>"],
+    ["<code>ctx.event.shift</code>…", "<code>input::shift()</code>, <code>ctrl()</code>, <code>alt()</code>, <code>meta()</code>, <code>mods()</code>"],
+    ["<code>ctx.event.player</code>, <code>ctx.event.dropped</code>", "<code>input::player()</code>, <code>input::dropped()</code>, <code>wheel_x()</code>, <code>wheel_y()</code>"],
+])}
+
+<h2 id="timing">When they arrive</h2>
+<ul>
+  <li>A player's events since their last send are one batch: key and button events in the order they happened, then one
+  <code>move</code> with the last position, then one <code>wheel</code> with the scrolling added up.</li>
+  <li>The batch reaches your hooks at the next simulation step boundary: in single player before the frame's steps, in
+  co-op when the batch's frame starts (a player sends at most 10 a second). So a hook can't stop the game's own handling
+  of that key or click: <a href='#claims'>claim</a> it instead.</li>
+  <li>Mouse moves go only to mods whose manifest asks for them (<code>mouse_move</code>).</li>
+  <li>Only while the game window has focus, during a match, with no menu, popup or text field open. There is no text input
+  and no clipboard: keys only.</li>
+  <li>Each event is one call of your hook (Wasm fuel or the Rhai operation budget, as any hook).</li>
+</ul>
+
+<h2 id="claims">Claiming keys and buttons</h2>
+{code(INPUT_PY, "python")}
+<p>A claimed key isn't the game's during a match (B no longer picks up a Heli Pilot), and its events go to your mod only.
+A claimed <code>right</code> or <code>middle</code> button is yours while the mouse is over the map. Never claimable:
+Escape, Enter, Num Enter, F1–F6, F11, the modifier keys, the left button (placing and selecting towers); a player's own
+pause key still pauses. If two enabled mods claim the same key, the one higher in the Mods list has it, and the other's
+card says so.</p>
+
+<h2 id="keys">Keys</h2>
+<p>Physical keys, named for a US layout. Rust: <code>input::KEY_A</code>, <code>KEY_0</code>, <code>KEY_F1</code>,
+<code>KEY_PAGE_UP</code>, <code>KEY_NUM5</code>, <code>KEY_LEFT_SHIFT</code>…</p>
+{table(["Names", "Codes"], [
+    ["<code>A</code>–<code>Z</code>", "1–26"],
+    ["<code>0</code>–<code>9</code>", "30–39"],
+    ["<code>F1</code>–<code>F12</code>", "41–52"],
+    ["<code>Space</code> <code>Enter</code> <code>Tab</code> <code>Backspace</code> <code>Escape</code> <code>Insert</code> <code>Delete</code> <code>Home</code> <code>End</code> <code>PageUp</code> <code>PageDown</code>", "60–70"],
+    ["<code>Up</code> <code>Down</code> <code>Left</code> <code>Right</code>", "71–74"],
+    ["<code>Minus</code> <code>Equal</code> <code>Comma</code> <code>Period</code> <code>Slash</code> <code>Semicolon</code> <code>Apostrophe</code> <code>LeftBracket</code> <code>RightBracket</code> <code>Backslash</code> <code>Grave</code>", "80–90"],
+    ["<code>Num0</code>–<code>Num9</code>, <code>NumEnter</code>", "100–110"],
+    ["<code>LeftShift</code> <code>RightShift</code> <code>LeftCtrl</code> <code>RightCtrl</code> <code>LeftAlt</code> <code>RightAlt</code> <code>LeftMeta</code> <code>RightMeta</code>", "120–127"],
+])}
+<p>Other keys aren't delivered. The window system reports no extra mouse buttons.</p>
+
+<h2 id="example">Example: spike drop</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/spike-drop">Spike Drop</a>: press B over the map to drop road spikes under the
+mouse, once a second per player (the Rust version is the example mod; the Rhai one does the same).</p>
+{code(INPUT_RHAI, "rhai")}
+{code(INPUT_RS, "rust")}
+""")
+
 SHADER_ERRORS = """
 sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
 sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier 'glow'
@@ -1678,6 +1760,7 @@ Read the match with <code>ctx::…</code> and <code>get_number</code>, and decid
     ["<code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>, <code>on_query</code> (<a href='/docs/scripts/#hooks'>details</a>)", "1"],
     ["<code>before_damage</code>, <code>before_fire</code>, <code>before_place</code>, <code>before_sell</code>, <code>before_upgrade</code> (<a href='/docs/entities/#intercept'>details</a>)", "1"],
     ["<code>on_hit</code>, <code>before_leak</code>, <code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>, <code>on_projectile_spawn</code>, <code>on_projectile_end</code>, <code>on_timer</code>, <code>on_status_tick</code>, <code>on_status_end</code> (<a href='/docs/events/'>details</a>)", "2"],
+    ["<code>on_key</code>, <code>on_mouse</code> (<a href='/docs/input/'>details</a>)", "2"],
 ])}
 
 <h2 id="commands">Script commands</h2>
@@ -1781,6 +1864,8 @@ page("limits", "Reference", "Limits & roadmap",
     ["Statuses per mod / per entity per mod", "32 / 16 (up to 1000 stacks)"],
     ["Status icons", "32 per mod; 256 × 256 px, 256 KiB each"],
     ["Persistent script state", "64 KiB"],
+    ["API 2 input events per player per send (co-op: at most 10 sends a second)", "16 key + 16 button events (more are dropped and counted), 1 move, 1 wheel"],
+    ["API 2 claimed keys per mod", "16"],
     ["UI widgets / nodes / depth / bindings", "64 / 128 / 12 / 32"],
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
