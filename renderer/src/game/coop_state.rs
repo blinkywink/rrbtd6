@@ -27,6 +27,7 @@ impl Game{
     pub(crate) fn coop_ability(&mut self,t:usize,index:usize,point:Option<[f32;2]>,target:Option<usize>)->bool{
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
         let name=ability.name.clone();
+        if self.mod_before_ability(Some(t),&name,point,target){return false;}
         if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
             let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
             if point.is_some()||!self.ability_target_valid(&name,other){return false;}

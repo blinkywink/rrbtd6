@@ -2723,7 +2723,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }}
                 else if game.ability_targets_tower(&g.name) || game.ability_targets_point(&g.name) {
                     ability_pick = Some(g.name.clone());
-                } else if game.activate_ability(&g.name) {
+                } else if game.player_ability(&g.name) {
                     // The player's activations, for the end screens' Abilities Used.
                     game.stats.abilities += 1;
                 }
@@ -2895,13 +2895,13 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }else if game.ability_targets_point(&name) {
-                if game.activate_ability_at(&name, mouse_world) {
+                if game.player_ability_at(&name, mouse_world) {
                     game.stats.abilities += 1;
                 }
             } else {
                 match game.tower_at(mouse_world) {
                     Some(t) if game.ability_target_valid(&name, t) => {
-                        if game.activate_ability_on(&name, t) {
+                        if game.player_ability_on(&name, t) {
                             game.stats.abilities += 1;
                         }
                     }
@@ -6021,7 +6021,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }continue;}
                         if game.ability_targets_tower(&name) || game.ability_targets_point(&name) {
                             ability_pick = Some(name);
-                        } else if game.activate_ability(&name) {
+                        } else if game.player_ability(&name) {
                             game.stats.abilities += 1;
                         }
                     }

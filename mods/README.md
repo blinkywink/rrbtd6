@@ -980,6 +980,16 @@ fn before_fire(ctx) {
 }
 ```
 
+**Holding back abilities and rounds.** Two more interceptors (cancel only; api_version 2):
+
+| Interceptor | When | `ctx.event` |
+|---|---|---|
+| `before_ability` | a player uses a ready ability (the ability bar, a tower's button; not abilities that go off on their own or are set off by another) | `player`, `tower` (snapshot), `ability` (name), `index`, `x` / `y` (a point ability), `target` (a tower ability's tower reference) |
+| `before_round_start` | a round is about to start: by hand or by auto start | `player` (-1 for auto start in co-op), `round` |
+
+`#{cancel: true}` refuses it (a co-op action is refused for its player). A cancelled round start
+also stops auto start until someone starts a round by hand, which asks again.
+
 ## Entity queries and interception
 
 These interfaces are local-only, like the rest of the script runtime. The native path
@@ -1090,6 +1100,7 @@ Use ordinary callbacks/queued commands for follow-up actions.
   carrier/deck parent is sold bypasses child sell vetoes so cleanup cannot loop forever.
 - `before_upgrade`: `tower` snapshot, `paragon` flag, plus ordinary `path`/`cost` or
   paragon `extra`; cancellation only. Paths remain zero-based.
+- `before_ability`, `before_round_start` (api_version 2): see "Players and versus".
 
 Bad decisions disable the offending script and preserve the native action or earlier
 valid overrides. Disabled subscriptions are removed from the hot path, along with that script's UI widgets

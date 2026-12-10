@@ -365,3 +365,70 @@ fn mod_versus_before_fire_skip_everything_wasm_coop() {
     let skipped: usize = ga.mod_skips.values().map(Vec::len).sum();
     assert_eq!(skipped, ga.bloons.len().min(4), "{:?}", ga.mod_skips);
 }
+
+// ---- 6. before_ability, before_round_start ----
+
+/// A Dart Monkey 0-4-0 (Super Monkey Fan Club) whose ability is ready, owned by player 1, with a
+/// round running.
+fn fan_club(scripts: Vec<Definition>) -> (Game, Replica, u64, String) {
+    let (mut g, mut r) = coop(scripts);
+    let at = near_track(&g, "DartMonkey", 60.0);
+    let mut f = Frames::new();
+    r.apply(&mut g, &f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at })])).unwrap();
+    let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap();
+    if let Some(w) = &mut g.coop_wallets { w.balances = [1e6; 4]; }
+    g.coop_restore_cash();
+    for _ in 0..4 { assert!(g.upgrade(t, 1)); }
+    for cd in g.towers[t].ability_cd.values_mut() { *cd = 0.0; }
+    let name = g.tier(t).unwrap().abilities[0].name.clone();
+    let id = g.towers[t].id;
+    (g, r, id, name)
+}
+
+#[test]
+fn mod_versus_before_ability_cancels_a_players_ability() {
+    let script = r#"fn before_ability(ctx) { this.who = ctx.event.player; this.ability = ctx.event.ability; this.tower = ctx.event.tower.id; #{cancel: this.allow == ()} }
+fn on_round_end(ctx) { [] }"#;
+    let (mut g, mut r, id, name) = fan_club(vec![rhai(script)]);
+    let t = g.towers.iter().position(|t| t.id == id).unwrap();
+    let action = r.ability(&g, 1, &name).unwrap();
+    let mut f = Frames { n: 1, seq: [0, 1, 0, 0] };
+    let fr = f.of(vec![(0, Action::StartRound), (1, action.clone())]);
+    assert_eq!(r.apply(&mut g, &fr).unwrap(), vec![true, false], "cancelled");
+    assert_eq!(g.towers[t].ability_cd[&name], 0.0);
+    assert!(has(&g, "m:s", "who: 1") && has(&g, "m:s", &format!("tower: {id}")) && has(&g, "m:s", &format!("ability: {name:?}")));
+    // Single player: the HUD's `player_ability`, then without a script's say.
+    let (mut g, _, _, _) = fan_club(vec![rhai(script)]);
+    g.coop_wallets = None;
+    g.start_round();
+    assert!(!g.player_ability(&name));
+    assert!(has(&g, "m:s", "who: 0"));
+    let (mut g, _, _, _) = fan_club(vec![]);
+    g.coop_wallets = None;
+    g.start_round();
+    assert!(g.player_ability(&name));
+}
+
+#[test]
+fn mod_versus_before_round_start_holds_the_round() {
+    let script = r#"
+fn before_round_start(ctx) { this.who = ctx.event.player; this.asked += 1; #{cancel: this.allowed == ()} }
+fn on_match_start(ctx) { this.asked = 0; [] }
+fn on_key(ctx) { this.allowed = true; [] }
+"#;
+    let make = || coop(vec![rhai(script)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let mut f = Frames::new();
+    let frames = [f.of(vec![]), f.of(vec![(1, Action::StartRound)]), f.of(vec![]), f.of(vec![])];
+    for fr in &frames {
+        assert_eq!(ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    assert!(!ga.round_active && ga.block_auto, "{} {} {}", ga.round_active, ga.block_auto, state(&ga, "m:s"));
+    assert!(has(&ga, "m:s", "who: 1") && has(&ga, "m:s", "asked: 1"), "asked once, not every step");
+    // Allowed: the next start by hand goes.
+    ga.mod_input(0, &[rrbtd6_coop::InputEvent::Key { code: 2, action: 0, mods: 0 }], 0, None);
+    ra.apply(&mut ga, &f.of(vec![(0, Action::StartRound)])).unwrap();
+    assert!(ga.round_active && !ga.block_auto);
+    assert!(has(&ga, "m:s", "who: 0") && has(&ga, "m:s", "asked: 2"));
+}

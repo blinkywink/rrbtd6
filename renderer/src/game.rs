@@ -9695,6 +9695,16 @@ impl Game {
         if self.round_active || self.game_over || self.won || self.round >= self.total_rounds() {
             return;
         }
+        // Mod API (versus, `docs/dev/research/mod-versus.md` sec. 4.5): a script may hold the round
+        // back; auto start then waits for a start by hand (which asks again), so it isn't asked
+        // every step.
+        if self.mod_runtime.intercepts & crate::mod_runtime::ROUND != 0 {
+            let event = serde_json::json!({"player": self.mod_player(), "round": self.round});
+            if self.mod_intercept("before_round_start", crate::mod_runtime::Payload::json(event)).cancel {
+                self.block_auto = true;
+                return;
+            }
+        }
         self.block_auto = false;
         self.begin_round(self.round);
     }
@@ -19491,6 +19501,38 @@ impl Game {
         }
     }
 
+    /// A player's use of ability `name` (the HUD's): `before_ability` first (Mod API, versus);
+    /// `activate_ability` itself also runs for abilities other abilities set off.
+    pub fn player_ability(&mut self, name: &str) -> bool {
+        if self.mod_before_ability(None, name, None, None) { return false; }
+        self.activate_ability(name)
+    }
+    pub fn player_ability_at(&mut self, name: &str, p: [f32; 2]) -> bool {
+        if self.mod_before_ability(None, name, Some(p), None) { return false; }
+        self.activate_ability_at(name, p)
+    }
+    pub fn player_ability_on(&mut self, name: &str, target: usize) -> bool {
+        if !self.ability_target_valid(name, target) || self.mod_before_ability(None, name, None, Some(target)) { return false; }
+        self.activate_ability_on(name, target)
+    }
+    /// `before_ability` (Mod API, versus) for a player's use of ability `name`: on tower `tower`
+    /// (co-op: the one they chose), else the first that has it ready, as the activation takes;
+    /// nothing when none has. True when a script cancelled it. (The game may still refuse the
+    /// activation after, e.g. a point out of reach.)
+    pub(crate) fn mod_before_ability(&mut self, tower: Option<usize>, name: &str, at: Option<[f32; 2]>, target: Option<usize>) -> bool {
+        if self.mod_runtime.intercepts & crate::mod_runtime::ABILITY == 0 { return false; }
+        let ready = |g: &Game, t: usize| g.tier(t).and_then(|tr| tr.abilities.iter().position(|a| a.name == name)).filter(|&k| {
+            let a = &g.tier(t).unwrap().abilities[k];
+            g.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) <= 0.0 && g.ability_ready(t, a)
+        });
+        let found = match tower { Some(t) => (t < self.towers.len()).then(|| ready(self, t).map(|k| (t, k))).flatten(), None => (0..self.towers.len()).find_map(|t| ready(self, t).map(|k| (t, k))) };
+        let Some((t, index)) = found else { return false };
+        let mut event = serde_json::json!({"player": self.mod_actor_player(Some(self.towers[t].id)), "tower": crate::mod_entities::tower(self, t),
+            "ability": name, "index": index});
+        if let Some(p) = at { event["x"] = serde_json::json!(p[0]); event["y"] = serde_json::json!(p[1]); }
+        if let Some(o) = target.filter(|&o| o < self.towers.len()) { event["target"] = serde_json::json!(crate::mod_refs::make(crate::mod_refs::TOWER, self.towers[o].id)); }
+        self.mod_intercept("before_ability", crate::mod_runtime::Payload::json(event)).cancel
+    }
     pub fn activate_ability(&mut self, name: &str) -> bool {
         for t in 0..self.towers.len() {
             if self.ability_on_tower_plain(t, name) {

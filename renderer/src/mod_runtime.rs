@@ -51,6 +51,9 @@ pub const FIRE:u8=2;
 pub const PLACE:u8=4;
 pub const SELL:u8=8;
 pub const UPGRADE:u8=16;
+/// Versus (api 2): `before_ability`, `before_round_start`.
+pub const ABILITY:u8=32;
+pub const ROUND:u8=64;
 #[derive(Clone,Debug,Default,PartialEq,Deserialize)]
 #[serde(default,deny_unknown_fields)]
 pub struct Decision {
@@ -839,7 +842,8 @@ impl Runtime {
         self.camera.retain(|owner|active.contains(owner));
         if old!=self.widgets.len(){self.revision+=1;}
         self.intercepts=0;
-        for (name,mask) in [("before_damage",DAMAGE),("before_fire",FIRE),("before_place",PLACE),("before_sell",SELL),("before_upgrade",UPGRADE)]{
+        for (name,mask) in [("before_damage",DAMAGE),("before_fire",FIRE),("before_place",PLACE),("before_sell",SELL),("before_upgrade",UPGRADE),
+            ("before_ability",ABILITY),("before_round_start",ROUND)]{
             if self.events.contains(name){self.intercepts|=mask;}
         }
         let v2:Vec<&Script>=self.scripts.iter().filter(|s|!s.disabled&&s.api>=2).collect();
