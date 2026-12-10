@@ -50,132 +50,132 @@
         [
           "Dart Monkey",
           429,
-          663
+          781
         ],
         [
           "Boomerang Monkey",
           134,
-          262
+          265
         ],
         [
           "Bomb Shooter",
           188,
-          244
+          251
         ],
         [
           "Tack Shooter",
           183,
-          187
+          192
         ],
         [
           "Ice Monkey",
           147,
-          212
+          218
         ],
         [
           "Glue Gunner",
           161,
-          191
+          193
         ],
         [
           "Desperado",
           157,
-          219
+          225
         ],
         [
           "Sniper Monkey",
           190,
-          206
+          216
         ],
         [
           "Monkey Sub",
           173,
-          237
+          301
         ],
         [
           "Monkey Buccaneer",
           189,
-          231
+          233
         ],
         [
           "Monkey Ace",
           139,
-          188
+          189
         ],
         [
           "Heli Pilot",
           136,
-          221
+          222
         ],
         [
           "Mortar Monkey",
           146,
-          285
+          371
         ],
         [
           "Dartling Gunner",
           150,
-          198
+          200
         ],
         [
           "Wizard Monkey",
           173,
-          232
+          271
         ],
         [
           "Super Monkey",
           193,
-          236
+          244
         ],
         [
           "Ninja Monkey",
           174,
-          246
+          251
         ],
         [
           "Alchemist",
           218,
-          322
+          365
         ],
         [
           "Druid",
           163,
-          287
+          292
         ],
         [
           "Mermonkey",
           181,
-          221
+          235
         ],
         [
           "Banana Farm",
           226,
-          323
+          329
         ],
         [
           "Spike Factory",
           152,
-          194
+          196
         ],
         [
           "Monkey Village",
           252,
-          368
+          412
         ],
         [
           "Engineer Monkey",
           166,
-          235
+          236
         ],
         [
           "Beast Handler",
           193,
-          235
+          238
         ],
         [
           "Skywarden",
           127,
-          152
+          157
         ],
         [
           "Bloonscrapper",
@@ -190,7 +190,7 @@
         [
           "Quincy",
           45,
-          77
+          94
         ],
         [
           "Gwendolin",
@@ -200,52 +200,52 @@
         [
           "Striker Jones",
           59,
-          60
+          61
         ],
         [
           "Obyn Greenfoot",
           37,
-          62
+          63
         ],
         [
           "Rosalia",
           44,
-          77
+          116
         ],
         [
           "Captain Churchill",
           43,
-          60
+          61
         ],
         [
           "Benjamin",
           47,
-          65
+          74
         ],
         [
           "Pat Fusty",
           52,
-          59
+          70
         ],
         [
           "Ezili",
           46,
-          66
+          75
         ],
         [
           "Adora",
           38,
-          68
+          76
         ],
         [
           "Etienne",
           39,
-          75
+          93
         ],
         [
           "Sauda",
           50,
-          67
+          76
         ],
         [
           "Admiral Brickell",
@@ -255,27 +255,27 @@
         [
           "Psi",
           59,
-          77
+          85
         ],
         [
           "Geraldo",
           74,
-          86
+          101
         ],
         [
           "Corvus",
           62,
-          83
+          95
         ],
         [
           "Silas",
           29,
-          67
+          75
         ],
         [
           "DanDMonke",
           37,
-          61
+          72
         ]
       ]
     ],
@@ -353,9 +353,29 @@
       "Abilities & timing",
       [
         [
+          "end",
+          0,
+          5
+        ],
+        [
           "mk ab",
           23,
           25
+        ],
+        [
+          "rt",
+          29,
+          650
+        ]
+      ]
+    ],
+    [
+      "Targeting & buffs",
+      [
+        [
+          "tower",
+          1,
+          1
         ]
       ]
     ],
@@ -366,12 +386,27 @@
           "boss",
           2,
           2
+        ],
+        [
+          "x",
+          130,
+          227
+        ],
+        [
+          "Long boss fights",
+          3,
+          19
         ]
       ]
     ],
     [
       "Maps",
       [
+        [
+          "custommap",
+          6,
+          6
+        ],
         [
           "hero maps",
           35,
@@ -448,6 +483,41 @@
           3
         ],
         [
+          "map",
+          100,
+          137
+        ],
+        [
+          "map bazaar rosalia",
+          0,
+          2
+        ],
+        [
+          "map blons rosalia",
+          0,
+          2
+        ],
+        [
+          "map bloodypuddles mermonkey",
+          1,
+          2
+        ],
+        [
+          "map bloodypuddles rosalia",
+          0,
+          1
+        ],
+        [
+          "map cargo rosalia",
+          0,
+          1
+        ],
+        [
+          "map chutes rosalia",
+          0,
+          1
+        ],
+        [
           "map features",
           5,
           5
@@ -461,6 +531,31 @@
           "map features suspect",
           2,
           2
+        ],
+        [
+          "map geared",
+          2,
+          2
+        ],
+        [
+          "map peninsula mermonkey",
+          0,
+          1
+        ],
+        [
+          "map ravine rosalia",
+          0,
+          1
+        ],
+        [
+          "map sanctuary rosalia",
+          0,
+          1
+        ],
+        [
+          "map skates rosalia",
+          0,
+          1
         ],
         [
           "Map data",
@@ -478,6 +573,16 @@
           96
         ],
         [
+          "mp",
+          198,
+          230
+        ],
+        [
+          "pathdump",
+          3,
+          4
+        ],
+        [
           "t5 maps",
           25,
           25
@@ -487,6 +592,11 @@
     [
       "Full games",
       [
+        [
+          "lg",
+          10,
+          93
+        ],
         [
           "long",
           0,
@@ -501,6 +611,16 @@
           "Lives and leaks",
           390,
           400
+        ],
+        [
+          "md",
+          6,
+          24
+        ],
+        [
+          "mode",
+          45,
+          47
         ],
         [
           "Game modes",
@@ -578,9 +698,39 @@
           17
         ],
         [
+          "combo2",
+          4,
+          4
+        ],
+        [
+          "combo4",
+          2,
+          6
+        ],
+        [
+          "combo5",
+          0,
+          4
+        ],
+        [
+          "combo6",
+          2,
+          2
+        ],
+        [
           "combo open",
           0,
           3
+        ],
+        [
+          "hr",
+          34,
+          134
+        ],
+        [
+          "mix",
+          2,
+          2
         ],
         [
           "paragon",
@@ -611,12 +761,22 @@
           "rerec",
           1,
           1
+        ],
+        [
+          "silasfreeze",
+          5,
+          13
         ]
       ]
     ],
     [
       "Powers & co-op",
       [
+        [
+          "power",
+          7,
+          9
+        ],
         [
           "powers",
           14,
@@ -627,6 +787,6 @@
   ],
   "totals": [
     5744,
-    7861
+    9610
   ]
 }

@@ -61,10 +61,10 @@ def files(set_name):
     else:
         if _listed is None:
             _listed = [l.strip() for l in open(LIST, encoding="utf-8")] if os.path.exists(LIST) else []
-        if set_name in ("dart", "boomerang"):
+        fs = [l for l in _listed if l.startswith(f"pending/{set_name}/") and l.endswith(".rec")]
+        if not fs or set_name in ("dart", "boomerang"):
+            # A top-level set (compare.sh --root <prefix>: dart, boomerang, x_boss, rt, lg, long, ...).
             fs = [l for l in _listed if "/" not in l and l.startswith(set_name + "_") and l.endswith(".rec")]
-        else:
-            fs = [l for l in _listed if l.startswith(f"pending/{set_name}/") and l.endswith(".rec")]
     return [f for f in fs if not SKIP.search(os.path.basename(f))]
 
 
