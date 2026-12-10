@@ -396,7 +396,8 @@ fn format_in<const N: usize>(args: core::fmt::Arguments<'_>) -> Option<Buffer<N>
 pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(args); }
 /// `command_fmt` with an `N`-byte stack buffer (the stack is 1 MiB; the host's limit is 256 KiB
 /// of commands per callback). Returns `false`, sending nothing, if the text doesn't fit in `N`
-/// bytes or the host refused the command.
+/// bytes or the host refused the command. Fuel: each formatted `f64` costs thousands of
+/// instructions; format whole numbers as integers (`x as i64`).
 pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
     let Some(b) = format_in::<N>(args) else { return false };
     core::str::from_utf8(b.text()).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)

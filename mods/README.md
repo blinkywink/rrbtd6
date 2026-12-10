@@ -421,7 +421,10 @@ The module is copied to the mod's `assets/scripts/`; the manifest names it with 
 co-op sends it like model art. The host runs it with the `wasmi` interpreter: 1,000,000 fuel per call and, for each script, 20,000,000 per simulation step (plus a 2,000,000
 reserve for `on_tick` and `on_timer`, which always guarantees one full-limit call). A call that might not get its full
 limit is skipped for that step; passing the per-call limit disables the script, 4 MiB of memory, 1 MiB per module, no imports beyond the
-SDK's. Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
+SDK's. Formatting floats is the usual fuel sink: `core::fmt` spends thousands of instructions per
+`{}` / `{:.2}` on an `f64`, so 40 commands with float positions can use up a call. Write
+whole-number values as integers (`x as i64`) and keep the floats formatted per call few.
+Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 
 The raw imports (module `rtd6`: names, signatures, return values, the `api_version` each needs, field ids) are
 listed in `tools/modsdk-rs/src/abi.rs`, a standalone header for writing a guest in another language;
