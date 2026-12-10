@@ -126,6 +126,9 @@ public class AbilitySpec
 /// else the `index`-th RemoveableModel / RegenRemovableModel named `name` in the map model: the player's
 /// click at its position (Simulation.GetSelection(position, 20), InputManager.CursorUp's radius
 /// @0x1843efc48) -> UnityToSimulation.SellRemoveable / SellRegenRemovable(inputId, it).
+/// kind "theme" / "sell": the `index`-th live tower whose baseId is `name` (a map-made tower: Dark
+/// Dungeons' DungeonStatue): its TSM theme button (PerformTsmThemeAction) / its sell button
+/// (InGame.SellTower); see MapActions.TowerAction.
 public class MapActionSpec
 {
     public int frame { get; set; } = 0;
@@ -4248,6 +4251,81 @@ static class MapActions
 
     internal static void Do(Simulation sim, MapActionSpec a, int f) => Do(sim, a, f, f);
 
+    /// kind "theme" / "sell": the `index`-th live tower whose TowerModel.baseId is `name` (factory
+    /// order). "theme": its TSM theme button, as TSMThemeSmallUpgradeable.OnButtonPress
+    /// (@0x180eebf70) sends it: UnityToSimulation.PerformTsmThemeAction(inputId, towerId, buttonId,
+    /// TSMInfoModel{int1 = inputId}) (queued; _Impl @0x1807e0ec0 acts only when Tower.owner ==
+    /// inputId, then Tower.OnTsmThemeAction -> HasUpgradeableProjectiles.OnTsmThemeAction). Writes
+    /// "# maptheme <name> <index> <frame> - owner <o> input <i> count <upgradeCount> active <0/1>",
+    /// then a frame later "# maptheme_result <name> <index> <frame> <ok> cash <c0> <c1> count <n0>
+    /// <n1> model <active projectile id> at <frame>". "sell": its sell button, InGame.SellTower
+    /// (@0x180ddea10: nothing for blockSelling, else UnityToSimulation.SellTower). Writes "# mapsell
+    /// <name> <index> <frame> - block <0/1>", then "# mapsell_result <name> <index> <frame> <sold>
+    /// cash <c0> <c1> at <frame>".
+    static void TowerAction(Simulation sim, MapActionSpec a, int f, int input, double cash0)
+    {
+        var list = sim.factory.GetFactory<Tower>().up.list;
+        Tower tw = null;
+        int seen = 0;
+        for (int j = 0; j < list.Count; j++)
+        {
+            var x = list[j];
+            if (x == null || x.IsDestroyed || x.towerModel == null || x.towerModel.baseId != a.name) continue;
+            if (seen++ == a.index) { tw = x; break; }
+        }
+        if (tw == null)
+        {
+            MelonLogger.Msg($"SimRecorder map {a.kind} {a.name}#{a.index} frame {f}: no such tower");
+            Recorder.Out?.WriteLine($"# map{a.kind}_missing {N(a.name)} {a.index} {f}");
+            return;
+        }
+        if (a.kind == "sell")
+        {
+            bool block = tw.towerModel.blockSelling;
+            Il2CppAssets.Scripts.Unity.Bridge.TowerToSimulation tts = null;
+            var e = InGame.instance.bridge.GetAllTowers().GetEnumerator().Cast<Il2CppSystem.Collections.IEnumerator>();
+            while (e.MoveNext())
+            {
+                var c = e.Current.Cast<Il2CppAssets.Scripts.Unity.Bridge.TowerToSimulation>();
+                if (c.tower != null && c.tower.Id.Id == tw.Id.Id) tts = c;
+            }
+            if (tts == null) { Recorder.Out?.WriteLine($"# mapsell_missing {N(a.name)} {a.index} {f} tts"); return; }
+            InGame.instance.SellTower(input, tts);
+            Recorder.Out?.WriteLine($"# mapsell {N(a.name)} {a.index} {f} - block {(block ? 1 : 0)}");
+            Recorder.Later.Add((f + 1, () =>
+            {
+                Recorder.Out?.WriteLine($"# mapsell_result {N(a.name)} {a.index} {f} {(tw.IsDestroyed ? 1 : 0)} cash {cash0} {sim.GetCash(-1)} at {Recorder.Recorded}");
+                MelonLogger.Msg($"SimRecorder map sell {a.name}#{a.index} frame {f}: block {block}, destroyed {tw.IsDestroyed}, cash {cash0} -> {sim.GetCash(-1)}");
+            }));
+            return;
+        }
+        // (The tower's HasUpgradeableProjectiles, for the log.)
+        Il2CppAssets.Scripts.Simulation.Towers.Weapons.Behaviors.HasUpgradeableProjectiles hu = null;
+        var l = tw.attackBehaviorsInDependants.list;
+        for (int k = 0; k < l.Count && hu == null; k++)
+        {
+            var wp = l[k]?.TryCast<Weapon>();
+            if (wp == null || wp.weaponBehaviors == null) continue;
+            var wbl = wp.weaponBehaviors.list;
+            for (int q = 0; q < wbl.Count && hu == null; q++)
+                hu = wbl[q]?.TryCast<Il2CppAssets.Scripts.Simulation.Towers.Weapons.Behaviors.HasUpgradeableProjectiles>();
+        }
+        int count0 = hu?.upgradeCount ?? -1;
+        bool active0 = hu?.activeProjectile != null && !hu.activeProjectile.IsDestroyed;
+        var info = new Il2CppAssets.Scripts.Models.TowerSelectionMenuTheme.TSMInfoModel();
+        info.int1 = input;
+        InGame.instance.bridge.PerformTsmThemeAction(input, tw.Id, "Upgrade", info);
+        Recorder.Out?.WriteLine($"# maptheme {N(a.name)} {a.index} {f} - owner {tw.owner} input {input} count {count0} active {(active0 ? 1 : 0)}");
+        Recorder.Later.Add((f + 1, () =>
+        {
+            int count1 = hu?.upgradeCount ?? -1;
+            string model = hu?.activeProjectile?.projectileModel?.id ?? "-";
+            double cash1 = sim.GetCash(-1);
+            Recorder.Out?.WriteLine($"# maptheme_result {N(a.name)} {a.index} {f} {(count1 != count0 ? 1 : 0)} cash {cash0} {cash1} count {count0} {count1} model {N(model)} at {Recorder.Recorded}");
+            MelonLogger.Msg($"SimRecorder map theme {a.name}#{a.index} frame {f}: upgradeCount {count0} -> {count1}, light {model}, cash {cash0} -> {cash1}");
+        }));
+    }
+
     static void Do(Simulation sim, MapActionSpec a, int f, int since)
     {
         var bridge = InGame.instance.bridge;
@@ -4301,6 +4379,7 @@ static class MapActions
             }));
             return;
         }
+        if (a.kind == "theme" || a.kind == "sell") { TowerAction(sim, a, f, input, cash0); return; }
         if (a.kind != "buy") { MelonLogger.Msg($"SimRecorder map action kind {a.kind}: unknown"); return; }
         // "gizmo#i" / "removeable#i" / "regen#i": by index in Map.gizmos / MapModel.removeables /
         // regenRemovables (the "# mapitem" order), for names that can't be known before a run.

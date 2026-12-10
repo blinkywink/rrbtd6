@@ -968,17 +968,76 @@
   ice_050, obyn_l20 now only projectile/state frames differ), P-GALVBAD (Galvanized stun not on a BAD:
   sky_050 bloon frames 0), HYPOTHESIS P-STATEBAD (a shot's own filtered mutator doesn't count for
   DamageModifierForBloonState on a BAD). bad 68 -> 69/112.
-- Open, one-offs by first bloon-health difference (clone minus game at that frame):
-  - mermonkey_050 rt 120: the scenario's `ability 120` Snowstorm fires in the clone, the game's first
-    ability throw is rt 892 (same scenario at r40, mermonkey_050, fires at 120). Lead: why Activate(false)
-    is refused at r100 (Ability.CanUseAbility @0x181125830 iterates behaviours' vtable +0x8e8).
-  - ice_paragon rt 5462: clone BAD ahead 0.013. The game's BM lines put "IceParagon:Eclipse" (no expiry)
-    on the BAD at rt 5461 and it slows from 5462; the clone never adds that id (it adds
-    IceParagon:EclipseFreeze, stepping at frozen speed 2.25, from ~5761). Lead: the Eclipse mutator's source.
-  - wizard_050 rt 894 (+420), tack_paragon rt 198 (+80: 8 SubProjectile 10s with 5xxTackShooterMeteorDot on),
-    spike_050 rt 1050 (+10), sniper_005 rt 540 (+6), churchill_l20 rt 597 (-1200, MachineGun only hit
-    in the clone that frame), desperado_050 rt 508 (-240, DesperadoMark), engineer_paragon rt 1309 (-100)
-    and druid_paragon rt 262 (-25): no clone projectile hit that frame, the game's damage comes from
-    elsewhere (ability / non-projectile path).
+- Fixed 2 (ability_auto timing; the recorder's `AB tower model` lines give the game's auto activations):
+  P-SWITCHACTIVE (SwitchDisplay.IsActive @0x18118fca0 while its mutator lasts: wizard_050's Lord Phoenix
+  recast at 1320 not 892; weapons now match, first diff rt 935 = the known Phoenix 1-ulp drift, a
+  BaseProjectile hit a frame late), P-CANCELNOTARGET (ActivateAttack.CanUseAbility @0x181129f80 with
+  cancelIfNoTargets: an Attack of the tower with fireWithoutTarget or Attack.CanHaveTarget
+  @0x1810d58b0; TargetSelectedPointOrDefault @0x18112be60 default = a bloon inside the world bounds;
+  Ability.Activate @0x1811248c0 checks IsReady + CanUseAbility even forced, and forced never sets the
+  cooldown: mermonkey_050's 120 Snowstorm refused (BAD off screen), first diff now rt 3592 (a pierce
+  240 vs 9999999 at the tower)), P-EXHAUSTPASS (CreateProjectileOnExhaustFraction.CheckFraction
+  @0x180fc9470, passOnCollidedWith +0x52: children take the shot's collidedWith; tack_paragon's
+  SubProjectiles meet the BAD for 0, 6480 of 7393 first contacts; first diff rt 198 -> 1280, a Zomg 20
+  health). Set count unchanged at 69/112 (each recording now diverges later, on another cause). Data: tools/rec/patch_activate_cancel.py
+  and patch_exhaust_pass.py patch built game.json (build_game_data.py exports both).
+- Open, leads:
+  - churchill_l20 rt 597: the game's Armor Piercing Shells auto-cast is at 1449 / 3249 (MOAB Barrage
+    593 / 2393); the clone casts both at 594. The forced APS at 400 is still on at 593 (IsActive of its
+    ChangeDamageType / MutateProjectileOnAbility, 720 frames, not modelled), but 1449 is unexplained.
+  - desperado_050 rt 507: the game's shot 552 and its Explosion crit (x6, 288) at 506, the clone's
+    don't (48): CritRollWithDistance chance = 0.025 + 0.0025 x round(tower-to-Target distance); check
+    the Target.Position (collision circle) the BAD gives.
+  - druid_paragon: (FIXED P-BOUNTYCANUSE: CHIMPS, CanUseAbility false) the clone's ability_auto activated Jungle's Bounty (PassiveAbility, cooldown 0)
+    every frame, the game never (no AB line); rt 262 -25 from the Far / Medium SpiritOfTheForest DoTs.
+  - sniper_005 rt 540: Retaliation's auto-cast frame (game AB 539) skips a hit in the game.
+  - engineer_paragon rt 1308 (ProjectileAtEnd 1012, 100, made 1307), spike_050 rt 1050 (one spike, 10),
+    ice_paragon rt 5462 (IceParagon:Eclipse mutator never added in the clone).
   - Cash/children at the BAD's pop: sniper_paragon rt 292, wizard_paragon rt 567, super_050 rt 2395,
     bucc_paragon rt 950 (pierce 28 vs 10).
+
+### TYPE SETS (pending/types_t<round>, one single-path tier or hero level 10/20 per recording on Tutorial, abilities auto, 2026-12-10)
+- Sets: types_t17 (regrow), types_t20 (black),
+  types_t22 (white). Some t20 scenarios add a DartMonkey-205 helper (alchemist). Scenarios tools/mod/scenarios/types/t<round>/.
+- Fixed (2026-12-10): HYPOTHESIS P-WINDGROW (a MoveWithWind-carried bloon whose wind came after it grows before
+  the carry steps it: scrapper_100_t17 rt 263, the ejected RedRegrow turns Blue and steps 0.729 x 2.9);
+  VERIFIED-DECOMP P-TAGSANY (FilterWithTags @0x180f42900 passes any of its tags; data now "Grow|Purple",
+  tools/rec/patch_tags_any.py patches built game.json / mk subsets; Ezili's Heartstopper had never fired);
+  HYPOTHESIS P-ACTOWN (ActivateAttack.CanUseAbility asks only the ability's own attacks, a track-fallback
+  supplier counting as able: ezili_l10_t17's Heartstopper auto-cast at 3188 = the first Regrow, MOAB Hex never
+  without MOABs; obyn_l20_t17's Brambles at 2393 with no bloon on screen, its AT line "-1 1").
+  Counts: types_t17 340 -> 347/385, types_t20 344 -> 346, types_t22 339 -> 341, bad 69 -> 70 (corvus_l20_bad);
+  newly match also heli_030_t17, heli_040_t22, ninja_010_t17, scrapper_{010,020,100,200,300}_t17, corvus_l10/l20_t20.
+  No set dropped (scrapper, _scrapper_582, the 16 cancel-no-target towers' sets, lives, hero_levels, mk_hero, sky).
+- Fixed (2026-12-10, types_t42 rainbow 142 -> 215/286): VERIFIED-DECOMP P-EMITABS (Spawner.AddEmissions
+  @0x180f71bf0 adds (float)Simulation.time.elapsed to each emission time in f32, Process compares with
+  (float)elapsed: round 44's third Zebra group, 16.833334 s x 60 = 1010.00006, comes on round frame 1010 when the
+  absolute sum rounds down; every super_* t42 and most spike/sniper/tack/wizard t42); VERIFIED-DECOMP P-HITREGROWN
+  (Bloon.Degrade @0x180fb1ad0 calls CreatedChildren once per Damage over the final children with the hit bloon's
+  layerNumber / lowestLayerNumber: under a regrown hit bloon every new child of the cascade gets lowest 0;
+  boomerang_003_t42 rt 533); HYPOTHESIS P-BIRDGROW (a Gyrfalcon pet hits in its own Process: a regrow bloon sent
+  in or before the pet's first frame has had its Grow that frame, so a snatch at the ceiling starts the timer a
+  frame later; beast_003_t42 rt 78 -> 258).
+- Open, leads:
+  - heli_030_t42 rt 434: a ZebraRegrow Downdraft blew back to the entrance (173.6) leaves it a frame early in the
+    clone. druid_040_t42 rt 122: the game pops a group (cash +21) the clone doesn't (Jungle's Bounty vines?).
+  - t42 rest (71): untriaged; many heroes (adora, brickell, churchill, corvus, dand, etienne, jones, obyn, psi,
+    rosalia, sauda, silas, gwen), desperado_*, druid_*, mermonkey_*, scrapper_*, heli_*, ice_*, engineer_*.
+  - Alchemist, every tier in t20 (5-6 state frames): the potion's target is popped by the helper Dart in the
+    same frame (alchemist_001_t20 rt 553): the game expires the potion and makes its AcidSplash that frame
+    (pierce 15 at the bloon's spot), the clone jumps the potion there (ArriveAtTarget.OnBloonDestroyEvent) and
+    splashes a frame later. Not a type rule; the exhaust order vs the Dart's collision.
+  - sky_400_t20 rt 244: Windlash re-blows Yellow 698 (a copy made by a 2-layer hit on Black 653 at 213, WI
+    lines for both) 30 frames later; the clone doesn't re-blow the copy (windlash_step / wl state of copies).
+  - ezili_l10_t17: Heartstopper's auto-cast shot is one frame early in the clone (3188 vs 3189: the game's
+    processOnActivate shot after an ability_auto cast waits a frame) and its pierce is 10000000 vs 9999999
+    (a +1 pierce buff, Sacrificial Totem?, on the ability attack in the clone only).
+  - scrapper_003/004 (both sets): the hover air unit, the known scrapper set gap (scrapper 14/17).
+  - bananafarm_001/002 (31 position frames in both sets): not type-specific.
+  - CLAIMED by the hero session (claude/visual-gaps-cae426, 2026-12-10): every hero recording in types_t17..t46
+    (169 differ on 2026-12-10's master + f82f630d / b42a5d87: adora, benjamin, brickell, churchill, corvus, dand,
+    etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
+    towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
+  - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
+    churchill (t20; claimed above); towers desperado_004/040, druid_040/400, engineer_400_t20,
+    mermonkey_003/004/040, mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (2 position frames).

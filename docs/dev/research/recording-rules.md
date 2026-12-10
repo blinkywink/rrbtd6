@@ -240,6 +240,17 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
     "# mapclicked" calls Game::map_click. A gizmo buy ("# mapbuy gizmo <name> ...") is queued after frame - 1 and
     bought as the step to `frame` starts (Game::queued_gizmos, like a Geraldo item), with the roundTime before
     that frame's increment (map_workshop_powercore_tw MATCH).
+  - Kinds "theme" / "sell" (2026-12-09, unrecorded): `name` is a TowerModel.baseId, `index` the n-th live tower
+    of it (factory order). "theme" sends the tower's TSM theme button as TSMThemeSmallUpgradeable.OnButtonPress
+    does: UnityToSimulation.PerformTsmThemeAction(inputId, towerId, "Upgrade", TSMInfoModel{int1 = inputId})
+    (queued; _Impl needs Tower.owner == inputId). Writes "# maptheme <name> <index> <frame> - owner o input i
+    count n active 0/1" and next frame "# maptheme_result <name> <index> <frame> <ok> cash c0 c1 count n0 n1
+    model <light id> at F". "sell" presses its sell button, InGame.SellTower (blockSelling: nothing), writing
+    "# mapsell <name> <index> <frame> - block 0/1" and "# mapsell_result ... <sold> cash c0 c1 at F". Harness:
+    "# maptheme" queues Game::queued_themes like a gizmo buy (HYPOTHESIS P-THEMEFRAME, RRBTD6_NO_THEMEFRAME:
+    after the frame instead), "# mapsell" calls Game::sell_ui after the frame as "# sell" does. Probes
+    map_darkdungeons_statue_upgrade_tw (themes at 900 / 1800 / 2700: the third is past max) and
+    map_darkdungeons_statue_sell_tw (the statue refused, then the Dart sold) settle both timings.
 - `UpgradeSpec.round`, `TowerSpec.place_round`, `TowerSpec.sell_round`: at a round's start instead of a frame, on
   the spec's own tower; the body gets "# upgrade / # place / # sell" with the frame it happened after (the harness
   reads those lines anywhere, no change). test_round_actions.

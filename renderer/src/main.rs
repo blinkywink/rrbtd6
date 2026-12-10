@@ -2999,8 +2999,9 @@ const VINE_END_FRAMES: i32 = 23;
                 let mode=game.cycle_target(t, back);
                 if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Target{tower:game.towers[t].id,mode:coop_game::target_code(mode)});}else{game.towers[t].target=mode;}
             }
-            if binds.pressed("sell") {
-                if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Sell{tower:game.towers[t].id});}else{game.sell(t);}
+            // (InGame.SellTower: nothing for a blockSelling tower, Game::sell_ui.)
+            if binds.pressed("sell") && !game.sell_blocked(t) {
+                if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Sell{tower:game.towers[t].id});}else{game.sell_ui(t);}
                 selected = None;
             }
         }
@@ -5666,8 +5667,10 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     hud::Action::Sell => {
-                        if let Some(t) = selected.take() {
-                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Sell{tower:game.towers[t].id});}else{game.sell(t);}
+                        // (InGame.SellTower: a blockSelling tower stays, and stays selected.)
+                        if let Some(t) = selected.filter(|&t| !game.sell_blocked(t)) {
+                            selected = None;
+                            if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Sell{tower:game.towers[t].id});}else{game.sell_ui(t);}
                         }
                     }
                     hud::Action::Target(m) => {
@@ -5678,6 +5681,16 @@ const VINE_END_FRAMES: i32 = 23;
                     hud::Action::SetPoint => picking = selected,
                     hud::Action::MovePet(slot) => {
                         pet_pick = selected.and_then(|t| game.towers.get(t)).map(|t| (t.id, slot));
+                    }
+                    hud::Action::ThemeUpgrade => {
+                        if let Some(t) = selected {
+                            if coop_runtime.is_some() {
+                                front.coop_input(rrbtd6_coop::Action::ThemeUpgrade { tower: game.towers[t].id });
+                            } else {
+                                let id = game.towers[t].id;
+                                game.queued_themes.push((id, None));
+                            }
+                        }
                     }
                     hud::Action::TechManual(on) => {
                         if let Some(t) = selected {

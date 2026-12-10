@@ -323,6 +323,8 @@ pub struct LogicState {
     /// The active paths' data (parallel to `Game::tracks`), and paths not yet on the map.
     paths: crate::game::Shared<Vec<MapPath>>,
     pub(crate) dormant: crate::game::Shared<Vec<MapPath>>,
+    /// Every path's id in the map's order (Splitter.paths: UpdateActivePaths keeps that order).
+    path_order: Vec<i64>,
     splitter_ids: Vec<i64>,
     spawner: Option<crate::map_routes::SpawnerDef>,
     pub(super) reversed: bool,
@@ -399,6 +401,7 @@ impl LogicState {
             pool: map.areas.clone().into(),
             paths: paths.into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
+            path_order: map.paths.iter().map(|p| p.id).collect(),
             splitter_ids,
             spawner: map.spawner.clone(),
             reversed,
@@ -580,9 +583,9 @@ impl Game {
     /// StartMapTrigger and the catch-up of AfterRoundTrigger.CheckIfTriggered at a later start round.
     pub(super) fn logic_start(&mut self) {
         let round = self.round as i32;
-        // (WORK IN PROGRESS: MovingPlatformAction only with RRBTD6_PLATFORMS until Sanctuary's
-        // recordings all match with it.)
-        if env_flag!("RRBTD6_PLATFORMS") {
+        // MovingPlatformAction (on by default since 2026-12-10: every Sanctuary recording is no
+        // worse with it; RRBTD6_NO_PLATFORMS: off).
+        if !env_flag!("RRBTD6_NO_PLATFORMS") {
             self.logic_platforms_authored();
             self.logic_platforms_goto(round, false);
         }
@@ -694,7 +697,7 @@ impl Game {
 
     pub(crate) fn logic_round_set(&mut self) {
         let round = self.round as i32;
-        if env_flag!("RRBTD6_PLATFORMS") {
+        if !env_flag!("RRBTD6_NO_PLATFORMS") {
             self.logic_platforms_goto(round, true);
         }
         // ShipCaptureController.OnRoundSet (@0x180f8eef0): the ships for the round now.
@@ -735,7 +738,7 @@ impl Game {
         // map_features_new/map_sanctuary_platforms_r40: the riding Dart throws at rt 320 from where
         // the platform has carried it that frame; after the towers it throws a frame late).
         // RRBTD6_PLAT_LATE: after the towers, as RotateAreaAction.
-        if env_flag!("RRBTD6_PLATFORMS") && !env_flag!("RRBTD6_PLAT_LATE") && !env_flag!("RRBTD6_PLAT_NOPROC") {
+        if !env_flag!("RRBTD6_NO_PLATFORMS") && !env_flag!("RRBTD6_PLAT_LATE") && !env_flag!("RRBTD6_PLAT_NOPROC") {
             self.logic_platforms_process();
         }
         let lost = std::mem::take(&mut self.logic.lives_lost);
@@ -828,7 +831,7 @@ impl Game {
         if self.logic.def.events.is_empty() {
             return;
         }
-        if env_flag!("RRBTD6_PLATFORMS") && env_flag!("RRBTD6_PLAT_LATE") {
+        if !env_flag!("RRBTD6_NO_PLATFORMS") && env_flag!("RRBTD6_PLAT_LATE") {
             self.logic_platforms_process();
         }
         let now = self.steps as i64;
@@ -955,6 +958,12 @@ impl Game {
                     let (dx, dy) = (new[0] - gx, -new[1] - gy);
                     [dx + gx, -(dy + gy)]
                 };
+                // Tower.RotateTower (VERIFIED-DECOMP 58.2 @0x180d13750): TowerModel.doesntRotate
+                // skips the turn unless forced, and RotateAroundPivot (@0x180d135f0) doesn't force
+                // it (r9b 0; every other caller passes 1). RRBTD6_NO_DOESNTROTATE.
+                if self.tier(t).is_some_and(|x| x.doesnt_rotate) && !env_flag!("RRBTD6_NO_DOESNTROTATE") {
+                    continue;
+                }
                 self.towers[t].game_rot = Some(self.towers[t].game_rot.unwrap_or(0.0) + deg);
             }
         }
@@ -1145,7 +1154,7 @@ impl Game {
     /// RotateAreaAroundPivot move x and y only; recording maps/map_sanctuary_dart_205_r40, a Dart
     /// on the ground a platform sweeps under first throws at rt 44 as from z 0).
     pub(crate) fn logic_platform_fix_z(&mut self, t: usize) {
-        if !env_flag!("RRBTD6_PLATFORMS") || self.logic.def.platforms.is_empty() || self.towers[t].z_fixed.is_some() {
+        if env_flag!("RRBTD6_NO_PLATFORMS") || self.logic.def.platforms.is_empty() || self.towers[t].z_fixed.is_some() {
             return;
         }
         let z = self.terrain_z(self.towers[t].pos);
@@ -1243,6 +1252,19 @@ impl Game {
         self.emit_z = *z;
         self.emit(*pos, 0.0, &mp.emission, &mp.projectile, None, [0; 3], 0);
         (self.emit_rot, self.emit_z) = saved;
+        // A player's input (a removeable / regen sale, a click: outside a step here) runs from the
+        // bridge's queue before the frame's Simulation.time increment, so RefreshPierce /
+        // ClearHitBloons.Initialise's lastRefresh / lastClear (Simulation.time, VERIFIED-DECOMP
+        // RefreshPierce.Initialise @0x180cd53f0) is the clone's clock less one (as the gizmos'
+        // activation clock, map_gizmos.rs). Recording-backed, P-INPUTCLOCK (RRBTD6_NO_INPUTCLOCK):
+        // map_castlerevenge_engine_tw, the engine's projectile made by the sale at rt 4500
+        // refreshes its pierce at rt 4716, 4836, 4956, 4980 (0.4 s = 24 frames from rt 4500).
+        if !self.in_step && !env_flag!("RRBTD6_NO_INPUTCLOCK") {
+            for pr in &mut self.projectiles[start..] {
+                pr.refresh_t -= 1.0;
+                pr.clear_t -= 1.0;
+            }
+        }
         if priority.is_empty() {
             return;
         }
@@ -1328,7 +1350,7 @@ impl Game {
             Action::Emit { .. } if env_flag!("RRBTD6_NO_MAPEMIT") => {}
             a @ Action::Emit { .. } => self.logic_emit_perform(a),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
-            Action::MovingPlatform { .. } if !env_flag!("RRBTD6_PLATFORMS") => {}
+            Action::MovingPlatform { .. } if env_flag!("RRBTD6_NO_PLATFORMS") => {}
             Action::MovingPlatform { id } => {
                 // PerformAction (VERIFIED-DECOMP @0x180f88600): destinationTime =
                 // stateTimes[triggerNumToStateNum[triggerCount % n]], triggerCount + 1,
@@ -1479,7 +1501,14 @@ impl Game {
                     // Init: SimTimeElapsedTrigger counts from now (Init @0x1812cf010), so a cooldown
                     // event turned on again waits its full time. RRBTD6_NO_EVENT_INIT: off.
                     if active && !self.logic.events_active[e] && !env_flag!("RRBTD6_NO_EVENT_INIT") {
-                        let clock = (self.steps as u32, self.round_clock as u32);
+                        let mut clock = (self.steps as u32, self.round_clock as u32);
+                        // A player's input runs before the frame's clocks move (P-INPUTCLOCK, see
+                        // logic_emit): recording map_ancientportal_portal_tw, the right portal's
+                        // sale at rt 1200 turns on its 600-frame cooldown (event 2107), whose
+                        // left trigger area is on for the sale at rt 1800.
+                        if !self.in_step && !env_flag!("RRBTD6_NO_INPUTCLOCK") {
+                            clock = (clock.0.saturating_sub(1), clock.1.saturating_sub(self.round_active as u32));
+                        }
                         for i in 0..self.logic.def.events[e].triggers.len() {
                             if matches!(self.logic.def.events[e].triggers[i], Trigger::SimTime { .. }) {
                                 self.logic.triggered[e][i] = false;
@@ -1725,12 +1754,27 @@ impl Game {
         let mut area = self.logic.pool[order].clone();
         area.is_disabled = false;
         let pool = &self.logic.pool;
+        // SetAreaActiveAction only flips Area.isActive: the area keeps its place in Map.areas, which
+        // CreateMap sorted by height (P-AREASORT, game.rs). RRBTD6_NO_AREAREINSERT: the map.json index. So it goes back at its rank in the
+        // pool sorted the same way (stable, height descending), not at its map.json index
+        // (recording map_polyphemus_eye_r6: EyeClickArea, 45, on again at the start, is ahead of
+        // Water, 0.1, so the sub placed there stands at 45 and its darts fly over the trees).
+        let sorted = !env_flag!("RRBTD6_NO_AREASORT") && !env_flag!("RRBTD6_NO_AREAREINSERT");
+        let rank = |id: i64| -> Option<usize> {
+            let o = pool.iter().position(|q| q.id == id)?;
+            if !sorted {
+                return Some(o);
+            }
+            let h = pool[o].height;
+            Some(pool.iter().enumerate().filter(|(j, q)| q.height > h || (q.height == h && *j < o)).count())
+        };
+        let me = rank(id).unwrap_or(order);
         let at = self
             .areas
             .iter()
             .enumerate()
             .skip(1)
-            .find(|(_, a)| pool.iter().position(|q| q.id == a.id).is_some_and(|o| o > order))
+            .find(|(_, a)| rank(a.id).is_some_and(|o| o > me))
             .map_or(self.areas.len(), |(i, _)| i);
         self.areas.insert(at, area);
         self.logic_rebuild_blockers();
@@ -1835,6 +1879,14 @@ impl Game {
         let paths = &self.logic.paths;
         let off = &self.logic.inactive;
         self.spawn_tracks = (0..paths.len()).filter(|&k| paths[k].entry.is_empty() && !paths[k].name.contains("Boss") && !off.contains(&paths[k].id)).collect();
+        // Splitter.UpdateActivePaths (VERIFIED-DECOMP @0x180f62ed0) filters its paths list, the
+        // map's order, not the order the paths came on (tracks are appended as they turn on):
+        // recording map_spapits_sequence_tw, after the tar-pit switch round 41's Blacks go PathE,
+        // A, B, C, D (map order), though the event turns on A, B, C, D, E. RRBTD6_NO_PATHORDER.
+        if !env_flag!("RRBTD6_NO_PATHORDER") {
+            let order = &self.logic.path_order;
+            self.spawn_tracks.sort_by_key(|&k| order.iter().position(|id| *id == paths[k].id).unwrap_or(usize::MAX));
+        }
         if self.spawn_tracks.is_empty() {
             self.spawn_tracks.push(0);
         }

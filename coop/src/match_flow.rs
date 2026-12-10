@@ -61,6 +61,10 @@ pub enum Action{
     /// The popup's button of map machine `index` (MapGizmoToSimulation.OnButtonConfirm ->
     /// UnityToSimulation.OnInteractWithGizmo: queued, bought as the next step starts).
     Gizmo{index:u16},
+    /// The SmallUpgradeable theme's button on `tower` (UnityToSimulation.PerformTsmThemeAction ->
+    /// HasUpgradeableProjectiles.OnTsmThemeAction: the Dark Dungeons statue light's upgrade;
+    /// queued, done as the next step starts).
+    ThemeUpgrade{tower:u64},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{

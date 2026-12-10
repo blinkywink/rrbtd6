@@ -954,7 +954,7 @@ Phoenix, Bloonscrapper first shot not looked at.
   spot before moving) as it leaks. Bloon.Leaked (@0x1812f2f80) ends in RootObject.Destroy (@0x181280ca0: isDestroyed
   at once), so the shot, processed before the bloon, still saw it valid: it moves to the leaking bloon's pre-move spot
   (Game.leaked_now), then bounces at 3257. MATCH. RRBTD6_NO_INSTANTLEAKED.
-- OPEN druid_041 / 042 / 140 / 240 (Jungle's Bounty, Tutorial r40): rt 1837 a MOAB (137 hp) leaks as round 40 ends;
+- DONE (P-BOUNTYCANUSE: CHIMPS zeroes the bounty's cash, so CashPerTowerInRange.CanUseAbility @0x181155bd0 is false and OnRoundEndSim @0x1811276f0 never activates it: no +1 life; not a leak/round-end order) druid_041 / 042 / 140 / 240 (Jungle's Bounty, Tutorial r40): rt 1837 a MOAB (137 hp) leaks as round 40 ends;
   game 1e6 -> 999384, the clone 999385. Clone: TakeDamage 616 at 1e6, then the round end's Jungle's Bounty
   BonusLivesOnAbility +1 (@0x18114c6a0: set_Health(health + amount)) goes in. Game numbers fit the round end running
   BEFORE the leak's damage: the +1 clamped at MaxHealth 1e6 (set_Health @0x180bfeb90; the recorder sets MaxHealth and
@@ -980,10 +980,8 @@ Phoenix, Bloonscrapper first shot not looked at.
   shuffles anew); rt_0079 / rt_0667's frame-2 remake was the Skywarden support above.
 - Both: 2537 recordings (rt, update58, canaries, alch, beast, wizard, sky, rosalia, selections) 0
   newly differ, newly match rt_0649, update58/lg_40, lg_84; rosalia hero sets (37) unchanged. rt 27/650.
-- Open: Castle Revenge track lists (rt_0143 acid 13 vs 52; rt_0342 / rt_0675 Spike lists too): the
-  game counts one of the 4-5 overlapping paths by the castle (Path1, Path2, PathMoabTop, PathExitTop,
-  PathBoss); likely the others are hidden + inactive at round start (needs the paths' isActive /
-  isHidden from the game). rt_0058 (KartsNDarts, one path): 18 vs 20, unexplained.
+- Castle Revenge track lists: settled by P-PATHHIERARCHY, section (5). rt_0058 (KartsNDarts, one
+  path): 18 vs 20, unexplained.
 - DONE (2026-12-09, P-INTVGRID, RRBTD6_NO_INTVGRID): Ball Lightning's carried targets (CreateProjectileOnInterval ->
   BloonManager.GetTarget @0x18130ada0 -> Targetting.GetTargets @0x18131ac50, ignoreLineOfSight) come from
   CollisionGrid.GetInRange (@0x182abfc50: range, margin 40, override -1; init @0x182ac0640; MoveNext @0x182ac0880):
@@ -991,3 +989,15 @@ Phoenix, Bloonscrapper first shot not looked at.
   Replaces P-CELLCIRCLE there. druid_401 rt 2406 (carried Blue 1413 53.9 away was bolted early) now to rt 3392
   (7 position frames: bolt / bloon label swap at one spot); druid_410, druid_420_strong newly match; newly differ none
   (druid root + pending druid mk_t4 mk_t5 mk_up update58 lives combo mk_combo). druid_302 still differs (other cause).
+
+## 2026-12-09 (5): Castle Revenge's inactive path group (P-PATHHIERARCHY)
+
+- VERIFIED-DECOMP MapLoader.GatherMapPaths @0x18180ff20: the MapModel's paths are
+  currentMap.GetComponentsInChildren<Path>() (no includeInactive: false), each Path.get_Def. Castle
+  Revenge keeps its old layout (Path1-4, PathMoabTop / Bottom and their PathSpawner) under an
+  inactive "Paths" object, all active themselves; export_map.py checked only each path's own
+  GameObject, so the clone had 15 paths, the game 9, and every track-point list by the castle
+  counted the overlapping old paths too (rt_0143 acid 52 vs 13). export_map.py now skips a path
+  with an inactive ancestor (rounds_maps step 7, which drops the old castlerevenge map.json once; map_mechanics 17 adds its logic again; RRBTD6_NO_PATHHIERARCHY at export). Only Castle
+  Revenge has one (every map's mechanics.json scanned). rt_0143, rt_0279, rt_0342, rt_0564, rt_0675
+  match through rt 60, rt_0542 / rt_0678 move from frame 1 to 49 / 60. 2542 recordings: 0 newly differ, mp_castlerevenge_mortar (both copies) newly matches; rt 27/650 (the Castle Revenge rt runs differ later).

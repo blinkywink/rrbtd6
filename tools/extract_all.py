@@ -344,6 +344,13 @@ def drop_map_models(c):
     print(f"{dropped} map models will be exported again", flush=True)
 
 
+def drop_castle_revenge_map(c):
+    """Once, on installs from before rounds_maps 7: remove Castle Revenge's map.json (which the step
+    checks) so it is exported again without the paths under its inactive "Paths" group (the only map
+    with such paths; map_mechanics 17 then adds its logic again)."""
+    (c.out / "maps/castlerevenge/map.json").unlink(missing_ok=True)
+
+
 def drop_skinned_projectiles(c):
     """Once, on installs from before extended_towers 5: forget the projectile meshes with skinned
     parts (their .export_complete, which export_projectiles.py checks) so they are exported again:
@@ -1151,7 +1158,8 @@ STEP_VERSIONS["startup"] = 5
 # rounds_maps 4: track points built as the game does (Bezier / PolyLine / CurvedLineNodes), all 269 paths equal to its dumps.
 # rounds_maps 5: point heights, PointSource settings (speed, invulnerable, disablePathTargeting), isHidden.
 # rounds_maps 6: map.json base_type (the BaseArea component's type: water on Erosion).
-STEP_VERSIONS["rounds_maps"] = 6
+# rounds_maps 7: paths under an inactive parent left out (MapLoader.GatherMapPaths: Castle Revenge's old Paths group).
+STEP_VERSIONS["rounds_maps"] = 7
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
@@ -1186,7 +1194,7 @@ STEP_VERSIONS["ingame_ui"] = 8  # 8: LeastCashUsed (Cash Spent Tracker); 3: the 
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
-STEP_VERSIONS["game_data"] = 29  # 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["game_data"] = 32  # 32: projectiles' cant_hit_immune (FilterBloonIfDamageTypeModel.damageModel, P-CANTHITDMG: Metal Muncher takes Leads); 31: FilterWithTags any-of tags ("Grow|Purple"), abilities' cancel-without-target / exhaust passOnCollidedWith fields (BAD and type sets); 30: weapons' upgrades (HasUpgradeableProjectilesModel), projectiles' upgrade_cost, tiers' block_selling / doesnt_rotate; 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1210,7 +1218,7 @@ STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the 
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 16  # 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
+STEP_VERSIONS["map_mechanics"] = 17  # 17: Castle Revenge's map.json again (rounds_maps 7 exports it anew); 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.
@@ -1418,6 +1426,8 @@ def main():
                 drop_outline_models(c)
             if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
                 drop_map_models(c)
+            if name == "rounds_maps" and not args.only and state["done"].get(name, 7) < 7:
+                drop_castle_revenge_map(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 10) < 10:

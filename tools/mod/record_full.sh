@@ -8,6 +8,12 @@ MAC="evan@10.1.10.221"; KEY="$HOME/.ssh/verity_mac"; R=research/dumps/recordings
 while ps -ef | grep -q "[r]ecord_types.sh"; do sleep 60; done
 sh tools/mod/build.sh 2>&1 | tail -1
 ssh -i "$KEY" $MAC "mkdir -p rrbtd6-regress/$R/pending/full140"
+# Scenarios queued meanwhile (one path per line in /tmp/rec_queue.txt): recorded first, to the Mac's top level.
+if [ -s /tmp/rec_queue.txt ]; then
+  RECORD_BATCH=1 RECORD_SPEED=10 sh tools/mod/record.sh $(cat /tmp/rec_queue.txt) > /tmp/rec_queue.log 2>&1
+  for f in $(cat /tmp/rec_queue.txt); do n=$(basename $f .json); [ -f $R/$n.rec ] && scp -q -p -i "$KEY" $R/$n.rec $MAC:rrbtd6-regress/$R/ && rm -f $R/$n.rec && echo "queued $n: on the Mac"; done
+  mv /tmp/rec_queue.txt /tmp/rec_queue.done
+fi
 names=${*:-$(ls tools/mod/scenarios/full140 | sed 's/\.json$//')}
 for n in $names; do
   RECORD_BATCH=1 RECORD_SPEED=10 sh tools/mod/record.sh tools/mod/scenarios/full140/$n.json > /tmp/rec_full_$n.log 2>&1

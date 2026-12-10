@@ -135,6 +135,8 @@ pub enum Action {
     RegrowPick,
     /// Tech Bot Prime: manual (true) or automatic activation.
     TechManual(bool),
+    /// TSMThemeSmallUpgradeable's button: the statue light's upgrade (Game::queued_themes).
+    ThemeUpgrade,
     /// Review Map's return button (RightPanel ReviewMapReturn): back to the end screen.
     ReviewReturn,
 }
@@ -1401,6 +1403,32 @@ impl Hud {
                     out.push(Action::Hand(true));
                 } else if self.tsm.clicked(&right) {
                     out.push(Action::Hand(false));
+                }
+            }
+            // TSMThemeSmallUpgradeable.UpdateFromSimInfo (VERIFIED-DECOMP 58.2 @0x180eec030), the Dark
+            // Dungeons statue: the name DarkDungeonsStatueName; GetTsmThemeInfo's level in
+            // LevelIndicator; the button hidden at max, else interactable when canUpgrade and the
+            // cash covers the cost, its text DarkDungeonsStatueLevelUp formatted with (level + 1,
+            // cost as N0). OnButtonPress (@0x180eebf70) sends PerformTsmThemeAction (queued).
+            if theme_id == "SmallUpgradeable" {
+                if let Some((level, can, max, cost)) = game.projectile_upgrade_info(t) {
+                    if let Some(n) = self.menus.loc.get("DarkDungeonsStatueName").cloned() {
+                        self.tsm.set_text(&format!("{th}/TowerNameText"), &n);
+                    }
+                    self.tsm.set_text(&format!("{th}/LevelIndicator/Text"), &level.to_string());
+                    let b = format!("{th}/TSMActionButton");
+                    self.tsm.set_active(&b, !max);
+                    if !max {
+                        let afford = can && cost as f64 <= game.cash && !not_mine;
+                        self.tsm.set_interactable(&b, afford);
+                        let n0 = money(cost as f64).trim_start_matches('$').to_string();
+                        let text = self.menus.loc.get("DarkDungeonsStatueLevelUp").cloned().unwrap_or_else(|| "Level {0}\n${1}".into())
+                            .replace("{0}", &(level + 1).to_string()).replace("{1}", &n0);
+                        self.tsm.set_text(&format!("{b}/Text"), &text);
+                        if afford && self.tsm.clicked(&b) {
+                            out.push(Action::ThemeUpgrade);
+                        }
+                    }
                 }
             }
             // Monkey Ace: reverse (with its cooldown clock); the long button sets the centre of

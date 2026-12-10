@@ -1098,6 +1098,16 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   dontUseCollisionChecker false, canCollideWithBloons true. Next: compare a hit and a missed wall's frames
   (made+1 / made+2: ArriveAtTarget arrival with time 0 and 20 samples; the CollisionChecker cell the wall is filed
   in on its first frames), not the bloon.
+  2026-12-10 fourth pass: NOT arrival. canCollideWithBloons (Projectile +0x1a4) is cleared only by
+  ArriveAtTarget.SetTarget @0x180fa6f60 (filterCollisionWhileMoving +0x48, not arrived) and set again by
+  ArriveAtTarget.Process @0x180fa6580 once perc >= 1. With time 0 and alt speed (+0x4c) 0, timeToTake is 0, so perc is 1
+  on the first Process: time-based, with no position test. Its other writers (SilasTrackTarget, Brickell mines,
+  LineProjectileEmission, KineticCharge, TrackTargetAfterDelay, SyncProjectileMovementToTower) aren't on the wall.
+  NOT height either: the Cargo wall is at z 8.6 over a MOAB at BZ 126.6 (the same 118 gap as Spice Islands' 2 / 120),
+  and Frozen Over's walls (z 2) also miss. Cargo rt 446-452: MOAB 375 is the only bloon and nothing hits it.
+  Left: CollisionChecker.Process's per-projectile skip conditions in 58.2 and CollisionState.MoveNext, for
+  a wall made in the Frozen Burial ability's Process (made+2 hits on Spice Islands / l12, never on Cargo / Frozen Over /
+  Spillway).
 - FIXED (VERIFIED-DECOMP Path.DistanceToPath @0x180f6df20, RRBTD6_NO_ENTRYFIRST) map_bloonariusprime_dand rt 3292: the
   backward loop reads the CALLED path's entryRouter every pass, so the copy (PathPrime2 0, back 190.68) gets PathPrime1's
   182.488 added twice (-8.19 -> 174.299); `push_back` kept the current path's (none: 0, clamped 126.53). Was: Stomp 2705 hits Zebra 2574 (PathPrime2 dist 5.917) -> Black 2574 + copy White
@@ -1124,6 +1134,22 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   in the clone at now 1126 = rt 1104 (game_rot jumps to -70.43 with base -43.83); the game's attack time (W field 4) is
   1106, and its shot's rel is -25.6 vs the clone's -26.6, i.e. the aim taken ~2 frames later. Look at when
   RotateToTarget.ApplyRotation sets parentRotationOffset for the shell (attack start vs release, game.rs ~28280-28430).
+  FIXED 2026-12-10 (P-BASECHECKNEXT, RRBTD6_NO_BASECHECKNEXT): ChurchillBaseRotation.Process steps, then pauses if
+  GetGlobalBest finds nothing; CollisionChecker is first in Simulation.Simulate's list. For Churchill's frame-ahead
+  clone turn, the no-bloon check of turn N is taken at turn N+1, after the clone's next collision pass, and that
+  turn then doesn't step; elapsedPaused is turn N's frame. A bloon popped in the towers' turn by a shot made in it
+  still counts (churchill_l07_r40 rt 631: a MachineGunProjectile made and popping in one frame, so the base steps
+  once more). Newly match: churchill_l10_mk, l10_t20, l14_r60, l15_r60, l17_r80, mp_castlerevenge_mortar; none newly
+  differ (all hero/paragon/types/mk/bad/combo/update58 sets, plus --root churchill/dart). History:
+  ROOT CAUSE FOUND (2026-12-09): the aim timing is right; the base is 0.5 behind. DBGBASE now prints rc (round
+  clock): the clone's pre-turn angle at rc N equals W(N) until rt 765. The explosion 2024 (PO 763) pops all 13 bloons
+  in its first collision (H 764); the game's base stops at 5.6705 (W 765 = W 766, paused). The clone's frame-end turn
+  at rc 764 still sees those 13 alive (hp 1; they die in its rc 765), so ChurchillBaseRotation.Process's GetGlobalBest
+  (@0x180d07d20, after the MoveTowardsAngle) finds a bloon. It steps once more at rc 765 to 6.1705 before pausing, and
+  both resume at rc 1006, the clone one step behind. That gives rel -26.6 vs -25.6 at the rt-1106 throw. The fix
+  needs the clone's turn at rc N to see the bloons a new projectile's first collision (game frame N's) has popped.
+  Check where the clone runs a just-made Explosion's first collision against this frame-end turn (game.rs ~37740);
+  it affects every Churchill and dart_paragon base recording (P-BASESEEN).
   l14/l15 later differ by a Purple at rt 3287 (cash +2.2), likely the same shot.
 - jones_l05_r40 (rt 3049): Black Resistance is AddBehaviorToBloonInZone (mutationId "BlackResist", zone 9999999, no
   filters; Attatched @0x180ce3260 registers a Zoned<Bloon>, zoneEnter = TestBehavior @0x180ce36d0 adds the mutator).
@@ -1144,7 +1170,13 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   on that segment). The leader now also counts when its segment is within the brackets' reach (range + 40)
   and a circle reaches the range. Without the reach limit, rosalia_l16 rt 2062 kept a ZOMG 87 away; the game
   went home. Not decompiled: the 58.2 GetBloonTarget leader test for MOAB-class bloons is still to check.
-- brickell_l11_r60 rt 1951 (OPEN): the sea mine (SeaMineThrowing) starts at the boat's side emitter ([12,-7] /
+- brickell_l11_r60 rt 1951 FIXED (HYPOTHESIS P-OFFSETLAG, RRBTD6_NO_OFFSETLAG): the base still reads the throw's rotation 2
+  frames past the window (l11 unpauses 1 frame after it and turns to -55.688; l02 rt 1107, 57 frames after, stays
+  still; holding it always, or base + offset, breaks 14-20 Brickells). rt 2772 FIXED, MATCHES (P-INSTANTZ,
+  RRBTD6_NO_INSTANTZ): InstantDamageEmission.Emit (VERIFIED-DECOMP @0x180c61020) puts the shot at Target.Position, a
+  Vector3, so its z is the bloon's height. The BaseProjectileAOE made on exhaust keeps it (game P lines: z 120 on
+  MOAB-class bloons, 20 on others). At 11.44, the Logs map's line-of-sight blocker refused its three MOABs at rt 2771.
+  Old notes: the sea mine (SeaMineThrowing) starts at the boat's side emitter ([12,-7] /
   [-12,-7], `closest`) turned by Tower.Rotation. The game's ChurchillBaseRotation base, paused at rt 1664, unpauses
   at 1905 (240 frames) and turns from 1906 to -55.688347, the pistol's rt-1784 throw rotation, though that throw's
   ignoreParentRotationFrames (120) ended at 1904; the clone reads the base's own angle there (`base_rotation_step`,

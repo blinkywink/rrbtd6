@@ -248,6 +248,9 @@ def main():
             "danger": f.get("danger", 0.0),
             "isMoab": f["isMoab"], "isBoss": bool(f.get("isBoss", False)), "isCamo": f["isCamo"], "leakDamage": f["leakDamage"], "baseId": f.get("baseId") or "",
             "bloonProperties": f.get("bloonProperties", 0), "tags": items(f.get("tags")),
+            # DistributeCashModel.cash, what a layer pays (GetCashForLayers: cash + additionalCash);
+            # only when not 1 (the Dreadbloon's rocks and the bosses have 0).
+            **({"cash": dc["cash"]} if (dc := next((b["f"] for b in bbs if b and b["type"] == "DistributeCashModel"), None)) and dc.get("cash", 1.0) != 1.0 else {}),
             "layerNumber": f["layerNumber"], "children": children,
             "index": model_index.get(f["id"], len(model_index)),
             "isFixedMaxHealth": bool(f.get("isFixedMaxHealth", False)),
@@ -439,6 +442,7 @@ def main():
         filters, exclude_bloons, exclude_tags, require_tags = [], [], [], []
         skip_mutated, need_mutated = [], []
         glue_filter, skip_frozen, cant_hit = 0, False, 0
+        cant_hit_immune = None
         cant_moab = False
         filter_chance = None
         cone_angle = None
@@ -453,6 +457,12 @@ def main():
                     # that its damage can't hurt.
                     if x["type"] == "FilterBloonIfDamageTypeModel":
                         cant_hit |= x["f"].get("ifCantHitBloonProperties", 0)
+                        # P-CANTHITDMG (VERIFIED-DECOMP FilterBloonIfDamageType.FilterBloon @0x180e16310,
+                        # 58.2): the model's own damageModel (+0x38), when set, gives the immunities, not
+                        # the projectile's (the Bloonscrapper's shredHit: Metal Muncher's 0 lets it take Leads).
+                        fdm = deref(x["f"].get("damageModel"))
+                        if fdm:
+                            cant_hit_immune = (cant_hit_immune or 0) | (fdm.get("f") or {}).get("immuneBloonProperties", 0)
                     # FilterWithChance.FilterBloon (VERIFIED-DISASM @0x180c408a0): passes when
                     # filterChance > Simulation.syncedRandom.NextDouble(), one draw per bloon it's asked about.
                     if x["type"] == "FilterWithChanceModel":
@@ -475,7 +485,12 @@ def main():
                     # CollisionChecker grid margin is 0: recording psi_l10_r40 rt 1958).
                     if x["type"] == "FilterWithTagsModel":
                         tags = [t for t in (deref(x["f"].get("tags")) or []) if isinstance(t, str)]
-                        (exclude_tags if x["f"].get("inclusive") else require_tags).extend(tags)
+                        # (Any of them: one "A|B" entry in require_tags, whose entries must all
+                        # hold; Ezili's Heartstopper ["Grow", "Purple"], recording types_t17/ezili_l10_t17.)
+                        if x["f"].get("inclusive"):
+                            exclude_tags.extend(tags)
+                        elif tags:
+                            require_tags.append("|".join(tags))
                     # FilterMoabModel: MOAB-class only (flip: MOAB-class out); the Ninja Paragon's
                     # sticky bomb, aimed at a DDT that pops into a Ceramic, flies on through it to
                     # its lifespan (recording combo7_ninja_paragon_mk rt 847-875).
@@ -877,6 +892,9 @@ def main():
         out = {
             "pierce": f["pierce"], "max_pierce": f.get("maxPierce", 0.0), "radius": radius_link.get(pobj["i"], f["radius"]),
             "pid": f.get("id") or "",
+            # UpgradeableProjectileModel.cost (+0x38): HasUpgradeableProjectiles.Upgrade's price
+            # (VERIFIED-DECOMP 58.2 @0x180fa02c0; the Dark Dungeons statue light).
+            "upgrade_cost": next((b["f"].get("cost", 0.0) for b in pb.get("UpgradeableProjectileModel", [])), None),
             # BrickellFreezeOtherMinesModel (sea mines): freezeDuration (seconds).
             "freeze_others": next((b["f"].get("freezeDuration", 0.0) for b in pb.get("BrickellFreezeOtherMinesModel", [])), None),
             # ProjectileModel ctor: checkCollisionIntervalFrames = (int)(interval x 60), truncated.
@@ -997,6 +1015,7 @@ def main():
             "glue_filter": glue_filter,
             "skip_frozen": skip_frozen,
             "cant_hit": cant_hit,
+            "cant_hit_immune": cant_hit_immune,
             "override_filter": out_require_effects,
             "effects": effects,
             "effect_mods": effect_mods,
@@ -1555,6 +1574,8 @@ def main():
             out["on_exhaust"] = [{"fraction": ce["f"]["fraction"], "duration_fraction": ce["f"]["durationfraction"],
                                   "between_rounds": bool(ce["f"].get("canCreateInBetweenRounds")),
                                   "collide_sub": bool(ce["f"].get("collideOnSubProjectile")),
+                                  # passOnCollidedWith: the shot's collidedWith goes to each (P-EXHAUSTPASS).
+                                  "pass_on_collided": bool(ce["f"].get("passOnCollidedWith")),
                                   "projectile": projectile(deref(ce["f"]["projectile"]), depth + 1),
                                   "emission": emission(deref(ce["f"]["emission"]))}
                                  for ce in pb.get("CreateProjectileOnExhaustFractionModel", [])]
@@ -2054,7 +2075,11 @@ def main():
                         # inclusive Moabs / Frontier, no MOAB-class targets).
                         if flt and flt["type"] == "FilterWithTagsModel":
                             tags = [t for t in (deref(flt["f"].get("tags")) or []) if isinstance(t, str)]
-                            (exclude_tags if flt["f"].get("inclusive") else require_tags).extend(tags)
+                            # (Any of them: one "A|B" entry, as above.)
+                            if flt["f"].get("inclusive"):
+                                exclude_tags.extend(tags)
+                            elif tags:
+                                require_tags.append("|".join(tags))
                         if flt and flt["type"] == "FilterGlueLevelModel":
                             glue_filter = flt["f"]["glueLevel"]
                         if flt and flt["type"] == "FilterFrozenBloonsModel":
@@ -2331,6 +2356,11 @@ def main():
                                 # BananaPeelLimitProjectileModel.bananasRequired (FilterEmission @0x180f8fca0: the
                                 # tower's collected-banana count >= it; ProjectilesCreated @0x180f8fe50 takes it off).
                                 "peel_limit": next((int(x["f"].get("bananasRequired", 0)) for x in items(w["f"].get("behaviors")) if x and x["type"] == "BananaPeelLimitProjectileModel"), None),
+                                # HasUpgradeableProjectilesModel.projectiles (VERIFIED-DECOMP 58.2 Upgrade
+                                # @0x180fa02c0 / ProjectilesCreated @0x180f9fce0): the light's models by
+                                # upgradeCount (the Dark Dungeons statue; Game::upgrade_projectile).
+                                "upgrades": next(([projectile(p) for p in items(x["f"].get("projectiles")) if p]
+                                                  for x in items(w["f"].get("behaviors")) if x and x["type"] == "HasUpgradeableProjectilesModel"), []),
                                 # RandomRateModel: after each throw lastEmission += (int)(offsetRateFrames x
                                 # syncedRandom.NextDouble()) (RandomRate.ProjectilesCreated, VERIFIED-DECOMP
                                 # @0x180c901a0; Benjamin's Bloon Trojan).
@@ -2543,6 +2573,8 @@ def main():
                     "glue_filter": glue_filter, "skip_frozen": skip_frozen, "offscreen": offscreen, "cant_hit": cant_hit, "prio_moab": prio_moab, "elite_perc": elite_perc, "parent_range": parent_range, "random_position": random_position, "random_land": random_land, "random_basic": random_basic, "random_pos": random_pos,
                     "while_fx": next(([prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId")) or "", prefab_name((deref(x["f"].get("exitEffectModel")) or {"f": {}})["f"].get("assetId")) or ""] for x in items(af["behaviors"]) if x and x["type"] == "CreateEffectWhileAttackingModel"), None),
                     "fire_without_target": af.get("fireWithoutTarget", False),
+                    # TargetSelectedPointOrDefaultModel: its default GetTarget (P-CANCELNOTARGET).
+                    "point_default": any(x and x["type"] == "TargetSelectedPointOrDefaultModel" for x in items(af["behaviors"])),
                     # AttackModel.attackThroughWalls: no Map.IsTargetLineClear check.
                     "through_walls": bool(af.get("attackThroughWalls", False)),
                     # CheckTargetsWithoutOffsetsModel: Attack.CheckFromOffset (@0x180dac780) is zero, so
@@ -2666,6 +2698,8 @@ def main():
                 if x["type"] == "ActivateAttackModel" and not takedown:
                     out["activate"].append({"lifespan": xf.get("lifespan", 0.0), "one_shot": bool(xf.get("isOneShot")),
                                             "process_on_activate": bool(xf.get("processOnActivate")),
+                                            # cancelIfNoTargets: ActivateAttack.CanUseAbility (P-CANCELNOTARGET).
+                                            "cancel_no_targets": bool(xf.get("cancelIfNoTargets")),
                                             "turn_off_existing": bool(xf.get("turnOffExisting")),
                                             # endOnRoundEnd: ActivateAttack.OnRoundEnd (P-ACTIVATEROUNDEND).
                                             "end_on_round_end": bool(xf.get("endOnRoundEnd")),
@@ -3957,6 +3991,13 @@ def main():
                 # @0x180c1b520).
                 "sellback": tobj["f"].get("sellbackModifierAdd", 0.0) or 0.0,
                 "ignore_max_sell": bool(tobj["f"].get("ignoreMaxSellPercent")),
+                # TowerModel.blockSelling (+0x133): InGame.SellTower (VERIFIED-DECOMP 58.2 @0x180ddea10),
+                # the sell button's path, returns before UnityToSimulation.SellTower (Game::sell_ui).
+                "block_selling": bool(tobj["f"].get("blockSelling")),
+                # TowerModel.doesntRotate (+0xe0): Tower.RotateTower (VERIFIED-DECOMP 58.2 @0x180d13750)
+                # skips the turn unless forced; only Tower.RotateAroundPivot (a turning map area)
+                # calls it unforced (logic_turn_area).
+                "doesnt_rotate": bool(tobj["f"].get("doesntRotate")),
                 # MonkeyTemple.StartSacrifice (VERIFIED-DECOMP @0x180d43510) never sacrifices a
                 # tower whose model is a power (powerName), a paragon, ignoreTowerForSelection, a
                 # Geraldo item (geraldoItemName), a sub-tower named *Phoenix* or with an AirUnit, or

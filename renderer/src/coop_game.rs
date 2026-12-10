@@ -279,7 +279,18 @@ impl Replica{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 // Selling a ship must not silently sell another player's deck towers.
                 if g.towers.iter().any(|other|other.deck.is_some_and(|(id,_)|id==*tower)&&!self.owns(slot,other.id)){return false;}
+                // (The sell button's InGame.SellTower: nothing for a blockSelling model.)
+                if g.sell_blocked(t){return false;}
                 g.sell(t);!g.towers.iter().any(|t|t.id==*tower)
+            },
+            Action::ThemeUpgrade{tower}=>{
+                // (PerformTsmThemeAction_Impl @0x1807e0ec0 acts only for the tower's owner; a map
+                // tower the clone gave no owner (the statue: CreateTowerAction's
+                // ownerOfReleasedTower) takes anyone's, and Upgrade makes it theirs.)
+                if self.owners.get(tower).is_some_and(|&s|s!=slot){return false;}
+                let Some(t)=g.towers.iter().position(|x|x.id==*tower&&x.sub.is_none())else{return false;};
+                if g.projectile_upgrades(t).is_none(){return false;}
+                g.queued_themes.push((*tower,Some(slot)));true
             },
             Action::Target{tower,mode}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};

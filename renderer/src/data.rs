@@ -239,6 +239,11 @@ pub struct BloonDef {
     /// `BloonModel.bloonProperties` (Lead = 1, Black = 2, White = 4, Purple = 8, Frozen = 16).
     #[serde(default)]
     pub bloon_properties: u32,
+    /// DistributeCashModel.cash: what each of its layers pays (BloonDegradeStepper.GetCashForLayers,
+    /// VERIFIED-DECOMP @0x180fe5ba0: cash + additionalCash); exported only when not 1 (the Dreadbloon's
+    /// rocks and the bosses: 0).
+    #[serde(default = "one_f32")]
+    pub cash: f32,
     #[serde(default)]
     pub tags: Vec<String>,
     /// BloonModel.layerNumber (Red 1 ... Ceramic 9, MOABs 10+).
@@ -964,6 +969,12 @@ pub struct Tier {
     /// TowerModel.ignoreMaxSellPercent: the sale value isn't capped at 95% / the worth.
     #[serde(default)]
     pub ignore_max_sell: bool,
+    /// TowerModel.blockSelling: the sell button does nothing (InGame.SellTower; Game::sell_ui).
+    #[serde(default)]
+    pub block_selling: bool,
+    /// TowerModel.doesntRotate: a turning map area moves it without turning it (Tower.RotateTower).
+    #[serde(default)]
+    pub doesnt_rotate: bool,
     /// MonkeyTemple.StartSacrifice spares it: a power, paragon, ignoreTowerForSelection, Geraldo
     /// item, Phoenix / AirUnit sub-tower or the TranceTotem.
     #[serde(default)]
@@ -1409,6 +1420,9 @@ pub struct Attack {
     pub while_fx: Option<[String; 2]>,
     #[serde(default)]
     pub fire_without_target: bool,
+    /// A TargetSelectedPointOrDefaultModel supplier (its default GetTarget; P-CANCELNOTARGET).
+    #[serde(default)]
+    pub point_default: bool,
     /// AttackModel.attackThroughWalls: targets aren't checked for a clear line (Map.IsTargetLineClear).
     #[serde(default)]
     pub through_walls: bool,
@@ -1757,6 +1771,10 @@ pub struct Weapon {
     /// collected that many cash pickups since its last shot (`Tower::peel_credit`).
     #[serde(default)]
     pub peel_limit: Option<u32>,
+    /// HasUpgradeableProjectilesModel.projectiles: the live shot's model by upgradeCount (Dark
+    /// Dungeons statue light; Game::upgrade_projectile).
+    #[serde(default)]
+    pub upgrades: Vec<std::sync::Arc<Proj>>,
     /// RandomRateModel.offsetRateFrames: lastEmission + (int)(this x syncedRandom.NextDouble())
     /// after each throw.
     #[serde(default)]
@@ -2544,6 +2562,12 @@ pub struct Exhaust {
     /// Run time: the emitting projectile's Target collision-circle offset (Target.Position).
     #[serde(skip)]
     pub target_off: [f32; 2],
+    /// CreateProjectileOnExhaustFractionModel.passOnCollidedWith (P-EXHAUSTPASS).
+    #[serde(default)]
+    pub pass_on_collided: bool,
+    /// Run time: the emitting projectile's collidedWith, with pass_on_collided.
+    #[serde(skip)]
+    pub inherited: Vec<u64>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -2710,6 +2734,10 @@ pub struct Proj {
     /// ProjectileModel.id ("Collidable" for a Bloon Trap).
     #[serde(default)]
     pub pid: String,
+    /// UpgradeableProjectileModel.cost: HasUpgradeableProjectiles.Upgrade's price (the Dark
+    /// Dungeons statue light).
+    #[serde(default)]
+    pub upgrade_cost: Option<f32>,
     /// BrickellFreezeOtherMinesModel.freezeDuration: its collision freezes every mine of its
     /// tower (BrickellFreezeOtherMines.Collide @0x180c88a10).
     #[serde(default)]
@@ -3013,6 +3041,9 @@ pub struct Proj {
     /// that the damage is immune to are skipped.
     #[serde(default)]
     pub cant_hit: u32,
+    /// The FilterBloonIfDamageTypeModel's own damageModel immunities, when it has one (P-CANTHITDMG).
+    #[serde(default)]
+    pub cant_hit_immune: Option<u32>,
     /// Effects put on the bloons it hits (SlowModel, FreezeModel, DamageOverTime, ...).
     #[serde(default)]
     pub effects: Vec<EffectSpec>,
@@ -3629,6 +3660,9 @@ pub struct ActivateAttack {
     pub process_on_activate: bool,
     /// turnOffExisting: the tower's own attacks pause meanwhile.
     pub turn_off_existing: bool,
+    /// cancelIfNoTargets: CanUseAbility wants an Attack of the tower that can find a target.
+    #[serde(default)]
+    pub cancel_no_targets: bool,
     /// endOnRoundEnd: the round's end takes the attacks off (P-ACTIVATEROUNDEND).
     #[serde(default)]
     pub end_on_round_end: bool,

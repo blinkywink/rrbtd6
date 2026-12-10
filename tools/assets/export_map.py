@@ -390,6 +390,21 @@ def main():
         t = tt(o.path_id)
         if "entrySplitter" in t:
             go = tt(t["m_GameObject"]["m_PathID"])
+            # VERIFIED-DECOMP MapLoader.GatherMapPaths @0x18180ff20: the map's Path components
+            # come from GetComponentsInChildren<Path>() (includeInactive false), so a path under
+            # an inactive parent is never a sim path (Castle Revenge's old "Paths" group, its
+            # PathSpawner too: recordings rt_0143 / rt_0342 / rt_0675 count the new paths' track
+            # only). RRBTD6_NO_PATHHIERARCHY keeps them (P-PATHHIERARCHY).
+            if not os.environ.get("RRBTD6_NO_PATHHIERARCHY"):
+                fa, inactive = tt(comp(go, "Transform"))["m_Father"]["m_PathID"], False
+                while fa:
+                    ftr = tt(fa)
+                    if not tt(ftr["m_GameObject"]["m_PathID"]).get("m_IsActive", 1):
+                        inactive = True
+                        break
+                    fa = ftr["m_Father"]["m_PathID"]
+                if inactive:
+                    continue
             root = tt(comp(go, "Transform"))
             path_pts = []
             exact = None if os.environ.get("RRBTD6_OLD_PATHS") else node_points(go)

@@ -44,6 +44,31 @@ pub struct BossGame {
     pub buff_ran: u64,
     /// SpawnDeathAnim.endDeathAnimTime (sim_elapsed; 0: not dying). P-BOSSDEATH.
     pub death_end: u64,
+    /// Bloon.armour (+0x198) on the boss, oldest first: GenerateArmourAction's layers.
+    pub armour: Vec<ArmourLayer>,
+    /// ApplyTowerSetImmunity: currentImmunityIndex and Bloon.TowerSetImmunity (+0x190; 0: none).
+    pub immunity: (usize, u32),
+    /// SpawnBloonsUntilArmourBreaksAction per model: (behaviour index, isSpawningBloons,
+    /// framesToNextSpawn).
+    pub rock_spawn: Vec<(usize, bool, i32)>,
+    /// Spawner emissions these actions added, not yet made: (due frame, order, kind, the
+    /// BloonEmissionModel's tower-set immunity), made in this order.
+    pub emit_imm: Vec<(u32, u64, usize, u32)>,
+    pub emit_seq: u64,
+    /// Bloon.TowerSetImmunity of bloons those emissions made, by bloon id.
+    pub set_immune: HashMap<u64, u32>,
+}
+
+/// An armour layer (Bloon.AddArmourLayer): the GenerateArmourActionModel's index in
+/// `tier.behaviors`, its tags, and the armour left (+0x20; +0x24 the max).
+#[derive(Clone)]
+pub struct ArmourLayer {
+    pub model: usize,
+    pub tags: Vec<String>,
+    pub hp: i32,
+    pub max: i32,
+    /// The layer's bloon properties (+0x28): what PreCheckDamageOutcome tests in place of the model's.
+    pub props: u32,
 }
 
 /// A spawn's MoveWithAnimator: the bloon, startPos (clone frame), its track point, the round clock
@@ -105,10 +130,28 @@ impl Game {
             // TimeTrigger.Initialise (VERIFIED-DECOMP @0x18137e560, 58.1): lastActivatedAt = roundTime,
             // or with triggerImmediately (int)(interval x -60) (so it fires at its first Process).
             b.reflect.clear();
+            b.armour.clear();
+            b.immunity = (0, 0);
+            b.rock_spawn.clear();
             b.timers = b.tier.as_ref().map(|t| t.behaviors.iter().enumerate().filter(|(_, m)| m["type"] == "TimeTriggerModel").map(|(k, m)| {
                 let last = if m["triggerImmediately"] == true { (m["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 } else { rc };
                 (k, last, 0, rc)
             }).collect()).unwrap_or_default();
+        }
+        // GenerateArmourAction.OnSpawn (VERIFIED-DECOMP 58.2 @0x181368fb0) runs AddArmour (recording
+        // x_boss_dreadbloon: the "Armour:WeightIncrease" mutator from rt 1, 7500 health held under
+        // the hits). P-BOSSARMOUR, RRBTD6_NO_BOSSARMOUR.
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+            let tier = self.boss_game.as_ref().and_then(|b| b.tier.clone());
+            for (ai, a) in tier.iter().flat_map(|t| t.behaviors.iter().enumerate()) {
+                if a["type"] == "GenerateArmourActionModel" {
+                    self.boss_add_armour(j, ai, a);
+                }
+                // ApplyTowerSetImmunity.OnSpawn (VERIFIED-DECOMP 58.2 @0x181364690): index 0's set.
+                if a["type"] == "ApplyTowerSetImmunityModel" {
+                    self.boss_set_immunity(0, a);
+                }
+            }
         }
     }
 
@@ -330,6 +373,35 @@ impl Game {
                 bg.reflect.push((ai, fin, inner * inner, outer * outer, f("reflectionDamper"), a["onlyIfImmune"] == true));
             }
             // Visual / sound only.
+            // SpawnBloonsUntilArmourBreaksAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181377730):
+            // isSpawningBloons, framesToNextSpawn 0, SpawnInitialPack (@0x181377950):
+            // initialSpawnPackSize emissions of bloonType at i x Math.Max(1, 300 / size) frames, each
+            // with the boss's TowerSetImmunity, through Spawner.AddEmissions (recording
+            // x_boss_dreadbloon: the 75% skull at rt 286 sends rocks at 286, 346, 406, 466, 526).
+            "SpawnBloonsUntilArmourBreaksActionModel" if !env_flag!("RRBTD6_NO_BOSSROCKS") => {
+                let n = a["initialSpawnPackSize"].as_i64().unwrap_or(0) as i32;
+                let Some(&kind) = a["bloonType"].as_str().and_then(|s| self.by_name.get(s)) else { return };
+                // (The clone's Spawner step has run when the hit comes: round_frame counts this frame.)
+                let rf = self.round_frame;
+                let bg = self.boss_game.as_mut().unwrap();
+                match bg.rock_spawn.iter_mut().find(|r| r.0 == ai) {
+                    Some(r) => { r.1 = true; r.2 = 0; }
+                    None => bg.rock_spawn.push((ai, true, 0)),
+                }
+                let step = (300.0 / n.max(1) as f32).max(1.0);
+                let imm = bg.immunity.1;
+                for k in 0..n {
+                    let due = rf + ((k as f32 * step).ceil() as u32);
+                    self.boss_emit(due, kind, imm);
+                }
+            }
+            // ApplyTowerSetImmunity.PerformAction (VERIFIED-DECOMP 58.2 @0x1813646d0): the next index.
+            "ApplyTowerSetImmunityModel" => {
+                let k = self.boss_game.as_ref().map_or(0, |b| b.immunity.0) + 1;
+                self.boss_set_immunity(k, a);
+            }
+            // GenerateArmourAction.PerformAction: AddArmour, as on spawn.
+            "GenerateArmourActionModel" if !env_flag!("RRBTD6_NO_BOSSARMOUR") => self.boss_add_armour(i, ai, a),
             "CreateEffectActionModel" | "CreateSoundOnActionModel" => {}
             t => {
                 if env_flag!("DBGBOSS") {
@@ -451,6 +523,7 @@ impl Game {
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
             self.boss_timers(j);
         }
+        self.boss_rock_process();
 
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
             let (bpos, bdist, bpath, brot) = (self.bloons[j].pos, self.bloons[j].dist, self.bloons[j].path, self.bloons[j].rot);
@@ -859,6 +932,179 @@ impl Game {
 }
 
 impl Game {
+    /// GenerateArmourAction.AddArmour (VERIFIED-DECOMP 58.2 @0x181368bd0): a layer with the model's
+    /// id, tags and (int)amount as both its armour and max; Bloon.AddArmourLayer (@0x1812ee7a0)
+    /// scales those by max(coopMultiplier, 1) x armourMultiplier (when > 0; neither applies to these
+    /// single-player bosses: INFERRED, x_boss_dreadbloon breaks at 3750) and keeps them at least 1;
+    /// then the model's slowMutator (id "Armour:WeightIncrease", speedMultiplier, no end; recording BM
+    /// lines) goes on the boss. Switch RRBTD6_NO_BOSSARMOUR.
+    fn boss_add_armour(&mut self, i: usize, ai: usize, a: &serde_json::Value) {
+        if env_flag!("RRBTD6_NO_BOSSARMOUR") {
+            return;
+        }
+        let amount = (a["amount"].as_f64().unwrap_or(0.0) as f32 as i32).max(1);
+        let tags: Vec<String> = a["tags"].as_array().map(|v| v.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mult = a["speedMultiplier"].as_f64().unwrap_or(1.0) as f32;
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        let props = a["properties"].as_u64().unwrap_or(0) as u32;
+        bg.armour.push(ArmourLayer { model: ai, tags, hp: amount, max: amount, props });
+        let now = self.sim_elapsed;
+        self.effect_seq += 1;
+        let seq = self.effect_seq;
+        let b = &mut self.bloons[i];
+        b.effects.retain(|e| &*e.id != "Armour:WeightIncrease");
+        b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+    }
+
+    /// ApplyTowerSetImmunity at index `k`: GetCurrentImmunity (VERIFIED-DECOMP 58.2 @0x181364380;
+    /// not Boss Rush) is the model's immunities[k] value, 0 past the end; Bloon.TowerSetImmunity
+    /// takes it. P-BOSSSETIMMUNE, RRBTD6_NO_BOSSSETIMMUNE.
+    fn boss_set_immunity(&mut self, k: usize, a: &serde_json::Value) {
+        let v = a["immunities"].as_array().and_then(|l| l.get(k)).and_then(|e| e["v"].as_u64()).unwrap_or(0) as u32;
+        if let Some(bg) = self.boss_game.as_mut() {
+            bg.immunity = (k, v);
+        }
+    }
+
+    /// Bloon.PreCheckDamageOutcome's tower-set test (VERIFIED-DECOMP 58.2 @0x1812f3d20, as
+    /// IsImmuneByTowerSet @0x1812f2ab0): with a TowerSetImmunity, a hit by a projectile whose tower
+    /// set (Projectile +0x1c0) contains it and equals it, with damage above 0, is an immune hit
+    /// (recording x_boss_dreadbloon: the Primary Dart, Bomb and Ice Monkeys do nothing to it in
+    /// phase 1, Super Brittle only goes on at rt 341). Armour or not.
+    pub(super) fn boss_set_immune(&self, id: u64, tower: u64) -> bool {
+        if env_flag!("RRBTD6_NO_BOSSSETIMMUNE") {
+            return false;
+        }
+        let Some(bg) = self.boss_game.as_ref() else { return false };
+        let imm = if bg.current.is_some_and(|c| c.0 == id) { bg.immunity.1 } else { bg.set_immune.get(&id).copied().unwrap_or(0) };
+        if imm == 0 {
+            return false;
+        }
+        let set = self.towers.iter().position(|t| t.id == tower).and_then(|t| self.tier(t)).map_or(0, |t| t.set);
+        set & imm == imm && set == imm
+    }
+
+    /// Bloon.PreCheckDamageOutcome's property mask (VERIFIED-DECOMP 58.2 @0x1812f3d20): with armour,
+    /// the last layer's properties, not the model's (the Dreadbloon's Lead, 1, gone while armoured:
+    /// recording x_boss_dreadbloon, the armour breaks at rt 283 after its sharp hits counted).
+    /// WillDamageBloon (@0x1812f66c0) keeps the model's. P-BOSSARMOUR.
+    pub(super) fn boss_hit_props(&self, id: u64, props: u32) -> u32 {
+        if env_flag!("RRBTD6_NO_BOSSARMOUR") || !self.boss_armoured(id) {
+            return props;
+        }
+        self.boss_game.as_ref().and_then(|b| b.armour.last()).map_or(props, |l| l.props)
+    }
+
+    /// Spawner.AddEmissions for a boss action: one emission of `kind` due at round frame `due`
+    /// (Spawner.Process makes it once its time <= the round's elapsed frames), its bloon getting
+    /// TowerSetImmunity `imm`. HYPOTHESIS: the path by the clone's emission index 0 (one-path maps
+    /// only in the recordings).
+    fn boss_emit(&mut self, due: u32, kind: usize, imm: u32) {
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        bg.emit_seq += 1;
+        let seq = bg.emit_seq;
+        bg.emit_imm.push((due, seq, kind, imm));
+        // (Due already: this frame's spawns, made after the collisions as the Spawner's are.)
+        if due <= self.round_frame {
+            let path = self.spawn_tracks.first().copied().unwrap_or(0) as u8;
+            self.frame_spawns.push((kind, path));
+            return;
+        }
+        self.pending.push((due, kind, 0));
+        self.pending.sort_by_key(|p| std::cmp::Reverse((p.0, p.2)));
+    }
+
+    /// A bloon the Spawner made (bloon `j`): if a boss emission of its kind was due, it takes that
+    /// emission's TowerSetImmunity (BloonEmissionModel +0x44).
+    pub(super) fn boss_emitted(&mut self, j: usize) {
+        let (id, kind) = (self.bloons[j].id, self.bloons[j].kind);
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        let Some(k) = bg.emit_imm.iter().enumerate().filter(|(_, e)| e.2 == kind).min_by_key(|(_, e)| (e.0, e.1)).map(|(k, _)| k) else { return };
+        let (_, _, _, imm) = bg.emit_imm.remove(k);
+        if imm != 0 {
+            bg.set_immune.insert(id, imm);
+        }
+    }
+
+    /// SpawnBloonsUntilArmourBreaksAction.Process (VERIFIED-DECOMP 58.2 @0x181377760) while
+    /// isSpawningBloons: framesToNextSpawn counts down, and at 0 one emission of bloonType goes to
+    /// the Spawner (immunity: the boss's with inheritImmunityFromParent, else none) and
+    /// framesToNextSpawn = (int)(timeBetweenSpawns x 60) (recording x_boss_dreadbloon: a rock the
+    /// frame after the skull's pack, rt 287). OnArmourBroken stops it (`boss_armour_damage`).
+    fn boss_rock_process(&mut self) {
+        if env_flag!("RRBTD6_NO_BOSSROCKS") {
+            return;
+        }
+        let Some(bg) = self.boss_game.clone() else { return };
+        let Some(tier) = bg.tier.as_ref() else { return };
+        for (n, &(ai, on, frames)) in bg.rock_spawn.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            if frames > 0 {
+                self.boss_game.as_mut().unwrap().rock_spawn[n].2 = frames - 1;
+                continue;
+            }
+            let a = &tier.behaviors[ai];
+            let Some(&kind) = a["bloonType"].as_str().and_then(|s| self.by_name.get(s)) else { continue };
+            let imm = if a["inheritImmunityFromParent"] == true { bg.immunity.1 } else { 0 };
+            let due = self.round_frame + 1;
+            self.boss_emit(due, kind, imm);
+            self.boss_game.as_mut().unwrap().rock_spawn[n].2 = (a["timeBetweenSpawns"].as_f64().unwrap_or(0.0) as f32 * 60.0) as i32;
+        }
+    }
+
+    /// Whether bloon `id` is the boss with armour on (Bloon.get_HasArmour).
+    pub(super) fn boss_armoured(&self, id: u64) -> bool {
+        self.boss_game.as_ref().is_some_and(|b| b.current.is_some_and(|c| c.0 == id) && !b.armour.is_empty())
+    }
+
+    /// Bloon.ExecuteDamageTask / RecieveDamage with armour on (VERIFIED-DECOMP 58.2 @0x1812f1020 /
+    /// @0x1812f43d0): GetModifiedBloonDamage (@0x1812f1a10) skips the bloon behaviours' modifiers
+    /// (the skull cap, DamageReduction), then each of the hitting projectile's
+    /// DamageModifierForTag models whose tags meet the layer's (CalculateExtraTagDamageForArmour
+    /// @0x1812ef460: mustIncludeAllTags needs all of them, else any; x damageMultiplier when above 1,
+    /// + damageAddative when above 0, on the running total) adds to it. The damage comes off the
+    /// last layer's armour, not health, and no HealthPercentTrigger runs; at or past what's left the
+    /// layer goes (the excess is lost) and OnArmourBroken fires: GenerateArmourAction's handler
+    /// (@0x181368d40) takes the slow mutator off. Returns true when the armour took the hit.
+    pub(super) fn boss_armour_damage(&mut self, i: usize, dmg: i32) -> bool {
+        let id = self.bloons[i].id;
+        if env_flag!("RRBTD6_NO_BOSSARMOUR") || !self.boss_armoured(id) {
+            return false;
+        }
+        let mods = std::mem::take(&mut self.armour_mods);
+        let bg = self.boss_game.as_mut().unwrap();
+        let layer = bg.armour.last_mut().unwrap();
+        let mut d = dmg as f32;
+        for m in &mods {
+            let want: Vec<&str> = m.tag.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            if m.all && !want.iter().all(|w| layer.tags.iter().any(|t| t == w)) {
+                continue;
+            }
+            if layer.tags.iter().any(|t| want.contains(&t.as_str())) {
+                let mut v = d;
+                if m.mult > 1.0 {
+                    v *= m.mult;
+                }
+                if m.add > 0.0 {
+                    v += m.add;
+                }
+                d += v - d;
+            }
+        }
+        let d = d as i32;
+        if d < layer.hp {
+            layer.hp -= d;
+        } else {
+            bg.armour.pop();
+            // (SpawnBloonsUntilArmourBreaksAction.OnArmourBroken: StopSpawningBloons.)
+            bg.rock_spawn.iter_mut().for_each(|r| r.1 = false);
+            self.bloons[i].effects.retain(|e| &*e.id != "Armour:WeightIncrease");
+        }
+        true
+    }
+
     /// Bloon.Damage's BloonBehavior.GetModifiedDamage pass on the boss: each HealthPercentTrigger in
     /// turn (see boss_logic::HealthTrigger::modified_damage). Switch RRBTD6_NO_BOSSFALLTHROUGH.
     pub(super) fn boss_modified_damage(&self, i: usize, dmg: i32) -> i32 {
