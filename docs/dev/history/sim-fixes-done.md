@@ -21,6 +21,18 @@
 - Next: a clone per-hit trace (projectile uid, bloon id, layers popped, pierce before / after) for rt 2255-2257 and
   2660-2663, mapped to the game's ids by spot, to find which collision the clone charges that the game doesn't.
 
+### DONE An Instant shot follows a newer bloon that leaks this frame (2026-12-09)
+P-INSTANTLEAKED: the shot's Instant.Process runs before that bloon's Process, which leaks it (Bloon.Leaked
+@0x1812f2f80 -> RootObject.Destroy @0x181280ca0, invalid only from then), so the shot takes its spot before the
+move (Game.leaked_now). Recording sniper_040_mk58 rt 3255 MATCH. RRBTD6_NO_INSTANTLEAKED.
+
+### DONE Retaliation: a running Turbo blocks activation; counted on round time (2026-12-09)
+P-TURBOBLOCK (VERIFIED-DECOMP 58.2 Turbo.IsActive @0x1811a16b0, Ability.IsReady @0x181126900): unless
+dontBlockActivation (DanD's Transform only; data `dont_block`), a running Turbo makes its ability active, so a
+forced Activate(true) leaves it. P-TURBOROUNDTIME (HYPOTHESIS): its timed mutator counts on roundTime (a frame the
+round clock holds isn't counted). Recording sniper_015 (Retaliation 392 -> 812, forced activation at 400, clock held
+at F 485) MATCH. RRBTD6_NO_TURBOBLOCK, RRBTD6_NO_TURBOROUNDTIME.
+
 ### MERGED INTO P-ROUNDSETTRACK: Spike Storm lists shuffled at the round set (2026-12-09)
 P-ABILROUNDSET (b8a69106) modelled TargetTrack.OnRoundSet's shuffle for onlyTargetPathsWithBloons ability lists
 (spike_042, spike_052); master's P-ROUNDSETTRACK (d5535eb2) is the same rule for every such list (own attacks
@@ -1197,3 +1209,4 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
 - Targetting.GetTargets (VERIFIED-DECOMP @0x180fdbe70) per visible segment entry: a camo bloon needs the entry's canSeeCamo; inRange && LOS -> plain target; otherwise a MOAB-class bloon goes through CanHitMoab (@0x180fdb200): per collision circle, unless usingSharedRange the circle within range + its radius, then the entry's LOS or Map.IsTargetLineClear(tower -> circle). So a shared-range attack hits a MOAB on a pressed segment it can't see when the line to a circle is clear, at any distance (the 2-0-0 Sub fires at rt 853, 90 from the MOAB). Clone: `g_in` / `g_los` (pressed flags, grid entries within range + 2 = PathSegment.IsInRange, the tower's own addsToSharedGrid attacks included) and the circle path without the distance test. TargetSupplierSharedRange presses only when sharedTowerGridChanged; towerFullSightPathSegments is made once (GenerateTowerFullSightGrid / first GetTargets) and on ThrowCacheUpdated.
 - Shared camo EXACT (2026-11-16): pending/maptowers/map_lotusisland_sub_200_quincy_camo_r33 (2-0-0 Sub + Quincy L1, round 33's camo Reds / Yellows): the game's Sub never fires. Every Sub attack has FilterInvisibleSubIntelModel (isActive): CantTargetCamo = isActive (@0x180c1f8c0, shared with FilterInvisible), FilterBloon always true (@0x1804ee640). Attack.CalcCantTargetCamo (@0x180dac510): any attack behaviour's CantTargetCamo (vtable +0x8a8). GetPathSegmentsInRange (@0x180dad8f0) sets each entry's canSeeCamo = !cantTargetCamo, so Subs' own entries never see camo; PressTheGridsTogether's canSeeCamo = some entry inRange && camo && LOS; GetTargets lets a camo bloon through only on an entry with canSeeCamo (QuickTargetCheck @0x180fdc9d0 skips its camo test with usingSharedRange). Export: Sub attacks `camo` false, `intel_camo` true; clone: grid entries carry `a.camo || buff camo`, shared attacks need `g_camo`.
 - NOT DONE: Silas's shared-range attacks have shareLineOfSight true and specificTowerType "IceMonkey" (only Ice Monkeys' grid entries count): the type filter isn't exported yet (Silas is unported).
+- P-INTVGRID (2026-12-09, VERIFIED-DECOMP 58.2 @0x18131ac50 / @0x182abfc50 / @0x182ac0880): CreateProjectileOnInterval's carried-bloon targets use the real CollisionGrid query test (grid_hit: own cell, box inside, or within range + radius) instead of P-CELLCIRCLE. druid_410 / druid_420_strong match; druid_401 2406 -> 3392. RRBTD6_NO_INTVGRID.

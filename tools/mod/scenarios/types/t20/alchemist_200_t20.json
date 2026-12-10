@@ -1,0 +1,1 @@
+{"name": "alchemist_200_t20", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "round": 20, "frames": 3600, "quit": true, "cash": 10000000, "towers": [{"id": "Alchemist-200", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey-205", "x": -96.815414, "y": -30.9}], "seed": 699336078, "ability_auto": true}

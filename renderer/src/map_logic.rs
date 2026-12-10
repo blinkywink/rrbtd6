@@ -29,6 +29,38 @@ pub struct LogicDef {
     /// MovingPlatformActions (Sanctuary).
     #[serde(default)]
     pub platforms: Vec<PlatformDef>,
+    /// Map props the player taps (map_clicks.rs).
+    #[serde(default)]
+    pub clicks: Vec<ClickDef>,
+    /// MapGizmos (map_gizmos.rs).
+    #[serde(default)]
+    pub gizmos: Vec<super::map_gizmos::GizmoDef>,
+}
+
+/// An OnClickHandler the player taps: its component id, GameObject, ground point (clone frame) and
+/// clicksBeforeActivate / activationsTillDestroy / activationLockTime / clickInterval.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct ClickHandlerDef {
+    pub id: i64,
+    pub go: i64,
+    pub at: [f32; 2],
+    pub clicks: i32,
+    pub till: i32,
+    pub lock: f32,
+    pub interval: f32,
+}
+
+/// A name Map.InteractableClicked gets: an InteractableClick's (its wired handler flattened in), or
+/// an InteractableClickSequence's (its steps, timeToBreakSequence).
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct ClickDef {
+    pub name: String,
+    #[serde(default)]
+    pub handler: Option<ClickHandlerDef>,
+    #[serde(default)]
+    pub steps: Vec<ClickHandlerDef>,
+    #[serde(default, rename = "break")]
+    pub break_after: f32,
 }
 
 /// A MovingPlatformAction: its areas, triggerNumToStateNum, stateTimes, the x / z position and y
@@ -189,6 +221,13 @@ pub enum Trigger {
     /// RepeatableTrigger: Init (@0x1812cb3e0) adds CheckIfTriggered to its triggeredBy
     /// RegenRemovableModel's OnRemoved (+0x60), invoked by RegenRemovable.Remove (a sale).
     RegenRemoved { id: i64 },
+    /// InteractableClickTrigger.OnClick (VERIFIED-DECOMP @0x1812c3c10): Map.InteractableClicked's name
+    /// equals the InteractableClick's GameObject name; with cooldownDurationFrames > 0, ignored until
+    /// roundTime >= lastFrameActivated + cooldown (lastFrameActivated starts at -cooldown,
+    /// Initialise @0x1812c3b30), then lastFrameActivated = roundTime. Also
+    /// InteractableClickSequenceTrigger.SeqComplete (@0x1812c3900): the sequence's name, cd 0.
+    /// Only while its event is active (Init subscribes, DeInit unsubscribes).
+    Click { name: String, cd: u32 },
     /// A newer export's kind: never fires, and the map still loads.
     #[serde(other)]
     Other,
@@ -212,6 +251,10 @@ pub struct TargetZoneDef {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(tag = "kind")]
 pub enum Action {
+    /// DarkDungeonsFireTriggerAction: the statue notes fire `fire` (0 left, 1 right) lit for
+    /// `duration` seconds of real time (DarkDungeonsStatue.OnFireActivated @0x1812a4170,
+    /// Time.realtimeSinceStartup): only its popup reads it (map_gizmos.rs statue_fires).
+    StatueFire { fire: usize, duration: f32 },
     Path { id: i64, active: bool },
     Area { ids: Vec<i64>, create: bool },
     Removeable { id: i64, active: bool },
@@ -234,6 +277,25 @@ pub enum Action {
     MovingPlatform { id: i64 },
     /// PlayMusicUnityAction: InGameMusicFactory.SwitchNewMusicTrack(id) (`LogicState::music`).
     Music { id: String },
+    /// EmitProjectileAction (`logic_emit`): game.json map_projectiles[proj] at `pos` (clone frame,
+    /// height `z`) after `delay` frames; setDirection / emitRotationDegrees; targetPriority and
+    /// targetRange.
+    Emit {
+        proj: String,
+        pos: [f32; 2],
+        #[serde(default)]
+        z: f32,
+        #[serde(default)]
+        delay: i64,
+        #[serde(default)]
+        set_dir: bool,
+        #[serde(default)]
+        rot: f32,
+        #[serde(default)]
+        priority: String,
+        #[serde(default)]
+        range: f32,
+    },
     /// A newer export's kind: does nothing, and the map still loads.
     #[serde(other)]
     Other,
@@ -257,13 +319,13 @@ pub struct LogicState {
     /// event, per trigger (filled on first use).
     round_skip: Vec<Vec<(bool, i32)>>,
     /// Every Area of the map: DestroyArea and CreateArea move them out of and into `Game::areas`.
-    pool: crate::game::Shared<Vec<Area>>,
+    pub(super) pool: crate::game::Shared<Vec<Area>>,
     /// The active paths' data (parallel to `Game::tracks`), and paths not yet on the map.
     paths: crate::game::Shared<Vec<MapPath>>,
     pub(crate) dormant: crate::game::Shared<Vec<MapPath>>,
     splitter_ids: Vec<i64>,
     spawner: Option<crate::map_routes::SpawnerDef>,
-    reversed: bool,
+    pub(super) reversed: bool,
     /// Model parts newly hidden; the renderer takes them.
     pub hide_parts: Vec<usize>,
     /// The music track a PlayMusicUnityAction last switched to (the renderer follows it).
@@ -292,10 +354,22 @@ pub struct LogicState {
     area_off: Vec<i64>,
     /// RegenRemovable isActive per id.
     regen_active: Vec<(i64, bool)>,
+    /// SimTimeElapsedTrigger.startedCountingAt (play frames, round frames) per (event, trigger):
+    /// Init, when MapEvent.SetActive turns the event on (@0x1812c6500); none: 0.
+    sim_start: Vec<((usize, usize), (u32, u32))>,
+    /// InteractableClickTrigger.lastFrameActivated per (event, trigger).
+    click_last: Vec<((usize, usize), i64)>,
+    /// Per LogicDef::gizmos, per behaviour (map_gizmos.rs).
+    pub(super) gizmos: Vec<Vec<super::map_gizmos::GizmoState>>,
+    /// DarkDungeonsFireTriggerActions run per fire, with the last duration.
+    pub(super) statue_fires: [(u32, f32); 2],
     /// Per LogicDef::platforms.
     platforms: Vec<PlatformState>,
     /// The platforms' authored outlines are in place.
     platforms_placed: bool,
+    /// EmitProjectileAction.emitProjectileAt (Simulation.time, `sim_elapsed`) per action (by its
+    /// `proj` key), with the action: a delayed emit waiting for `logic_emit_process`.
+    emit_at: Vec<(u64, Action)>,
 }
 
 impl LogicState {
@@ -315,8 +389,13 @@ impl LogicState {
             in_round_end: false,
             area_off: Vec::new(),
             regen_active: def.regens.iter().map(|r| (r.id, r.active)).collect(),
+            sim_start: Vec::new(),
+            click_last: Vec::new(),
+            gizmos: def.gizmos.iter().map(|g| vec![Default::default(); g.behaviors.len()]).collect(),
+            statue_fires: [(0, 0.0); 2],
             platforms: vec![PlatformState::default(); def.platforms.len()],
             platforms_placed: false,
+            emit_at: Vec::new(),
             pool: map.areas.clone().into(),
             paths: paths.into(),
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
@@ -648,6 +727,8 @@ impl Game {
     /// that repeats fires once per frame only if it isn't `once`; RepeatableTrigger isn't modelled.
     pub(super) fn logic_sim_time(&mut self, play: u32, round_time: u32) {
         if self.logic.def.events.is_empty() {
+            // (A map with gizmos and no map events: TrickyTracks' trains.)
+            self.gizmos_process();
             return;
         }
         // MovingPlatformAction.Process runs before the towers' attacks (recording
@@ -661,7 +742,71 @@ impl Game {
         if lost > 0.0 {
             self.logic_lives_lost(lost, self.start_lives);
         }
-        self.logic_trigger(|t| matches!(t, Trigger::SimTime { frames, round_time: rt } if if *rt { round_time } else { play } >= *frames));
+        self.gizmos_process();
+        // SimTimeElapsedTrigger.Process (VERIFIED-DECOMP @0x1812cf210): clock - startedCountingAt >= timeFrames.
+        let starts = std::mem::take(&mut self.logic.sim_start);
+        let since = |e: usize, i: usize| starts.iter().find(|s| s.0 == (e, i)).map_or((0, 0), |s| s.1);
+        self.logic_trigger_at(|e, i, t| {
+            matches!(t, Trigger::SimTime { frames, round_time: rt } if { let s = since(e, i); if *rt { round_time.saturating_sub(s.1) } else { play.saturating_sub(s.0) } } >= *frames)
+        });
+        if self.logic.sim_start.is_empty() {
+            self.logic.sim_start = starts;
+        } else {
+            // (An action in there turned an event on: keep both, the newer first.)
+            let newer = std::mem::take(&mut self.logic.sim_start);
+            self.logic.sim_start = newer.iter().cloned().chain(starts.into_iter().filter(|s| !newer.iter().any(|n| n.0 == s.0))).collect();
+        }
+    }
+
+    /// Map.InteractableClicked (a player's tap on a map prop, or a finished click sequence): the
+    /// active events' Click triggers of that name (spaces or underscores alike). RRBTD6_NO_MAPCLICK:
+    /// none.
+    /// Frames since the game's start.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// The map's tappable props (map_clicks.rs).
+    pub fn map_clicks(&self) -> &[ClickDef] {
+        &self.logic.def.clicks
+    }
+
+    /// map_click by index in `map_clicks` (co-op's MapClick action).
+    pub fn map_click_index(&mut self, i: usize) -> bool {
+        match self.logic.def.clicks.get(i).map(|c| c.name.clone()) {
+            Some(n) => self.map_click(&n),
+            None => false,
+        }
+    }
+
+    pub fn map_click(&mut self, name: &str) -> bool {
+        if env_flag!("RRBTD6_NO_MAPCLICK") {
+            return false;
+        }
+        let key = name.replace(' ', "_");
+        let now = self.round_clock;
+        let mut any = false;
+        for e in 0..self.logic.def.events.len() {
+            for i in 0..self.logic.def.events[e].triggers.len() {
+                let Trigger::Click { name: n, cd } = &self.logic.def.events[e].triggers[i] else { continue };
+                if !self.logic.events_active[e] || n.replace(' ', "_") != key {
+                    continue;
+                }
+                let cd = *cd as i64;
+                let last = self.logic.click_last.iter().find(|c| c.0 == (e, i)).map_or(-cd, |c| c.1);
+                if cd > 0 && now < cd + last {
+                    continue;
+                }
+                match self.logic.click_last.iter_mut().find(|c| c.0 == (e, i)) {
+                    Some(c) => c.1 = now,
+                    None => self.logic.click_last.push(((e, i), now)),
+                }
+                any = true;
+                self.logic.triggered[e][i] = true;
+                self.logic_check_event(e);
+            }
+        }
+        any
     }
 
     /// The map's events have a RotateAreaAction (towers can move with an area).
@@ -1053,6 +1198,108 @@ impl Game {
         }
     }
 
+    /// EmitProjectileAction.PerformAction (VERIFIED-DECOMP @0x1812bbe60): delayFrames < 1 emits at
+    /// once; otherwise emitProjectileAt = delayFrames + Simulation.time and its Process is taken
+    /// off and added again (a second trigger while it waits moves the time on).
+    fn logic_emit_perform(&mut self, a: Action) {
+        let Action::Emit { proj, delay, .. } = &a else { return };
+        if *delay < 1 {
+            self.logic_emit(&a);
+            return;
+        }
+        let at = self.sim_elapsed + *delay as u64;
+        let key = proj.clone();
+        self.logic.emit_at.retain(|(_, x)| !matches!(x, Action::Emit { proj, .. } if *proj == key));
+        self.logic.emit_at.push((at, a));
+    }
+
+    /// EmitProjectileAction.Process (VERIFIED-DECOMP @0x1812bbf70): once emitProjectileAt <=
+    /// Simulation.time, EmitProjectile, and the process taken off.
+    pub(crate) fn logic_emit_process(&mut self) {
+        if self.logic.emit_at.is_empty() {
+            return;
+        }
+        let now = self.sim_elapsed;
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.logic.emit_at).into_iter().partition(|(at, _)| *at <= now);
+        self.logic.emit_at = wait;
+        for (_, a) in due {
+            self.logic_emit(&a);
+        }
+    }
+
+    /// EmitProjectileAction.EmitProjectile (VERIFIED-DECOMP @0x1812bb4b0): the emission model's
+    /// Emit (vtable +0x298) of the projectile model at the model's position with no Target, no
+    /// tower and no weapon; then each projectile made: with setDirection its direction is
+    /// Vector3.forward ((0, 1, 0), Vector3 .cctor @0x181288320) turned emitRotationDegrees
+    /// (Vector2.Rotate) and its rotation that direction's (`emit_rot`, as an emission's own
+    /// rotation); with a targetPriority, Projectile.SetTarget (vtable +0x7e8) of a Target on
+    /// `logic_emit_target`'s bloon. Owner 0: no tower's.
+    fn logic_emit(&mut self, a: &Action) {
+        let Action::Emit { proj, pos, z, set_dir, rot, priority, range, .. } = a else { return };
+        let Some(mp) = self.map_projectiles.get(proj).cloned() else { return };
+        let start = self.projectiles.len();
+        let saved = (self.emit_rot, self.emit_z);
+        self.emit_rot = set_dir.then_some(*rot);
+        self.emit_z = *z;
+        self.emit(*pos, 0.0, &mp.emission, &mp.projectile, None, [0; 3], 0);
+        (self.emit_rot, self.emit_z) = saved;
+        if priority.is_empty() {
+            return;
+        }
+        for k in start..self.projectiles.len() {
+            let tgt = self.logic_emit_target(*pos, priority, *range);
+            let cache = tgt.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map(|j| self.bloons[j].pos);
+            let pr = &mut self.projectiles[k];
+            pr.aim = tgt;
+            pr.aim_cache = cache;
+            if pr.spec.only_target && !pr.spec.instant {
+                pr.cot = tgt;
+            }
+            if pr.spec.seek.is_some() {
+                pr.seek = tgt;
+            }
+        }
+    }
+
+    /// EmitProjectile's Target: TargetType(targetPriority); targetRange >= 800 (.rdata
+    /// 0x1843f04cc) takes BloonManager.GetGlobalBest(position, targetRange, the type, no filter,
+    /// flags off) (VERIFIED-DECOMP @0x18130aac0): the type's global best (Targetting's cache, here
+    /// as `strong_target_from`'s leader for Strong and `drone_global_lead` for First / Last), when
+    /// Vector3.DistanceSquared2 to its Position is within min(range, 2000) (.rdata 0x1843efdb0).
+    /// STAND-IN P-MAPEMITTARGET: a range under 800 (BloonManager.GetTarget) and the other target
+    /// types give none (no map has them: Ravine's sword and Tinkerton's missile are Strong, 2000);
+    /// the flags-off key taken as the non-camo leader.
+    fn logic_emit_target(&self, pos: [f32; 2], priority: &str, range: f32) -> Option<u64> {
+        if range < 800.0 {
+            return None;
+        }
+        let ok = |g: &Self, b: &Bloon| b.hp > 0 && !b.camo(&g.defs[b.kind]);
+        let id = match priority {
+            "Strong" => {
+                let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+                let mut by_rank: Vec<&Bloon> = self.bloons.iter().filter(|b| !b.off_track()).collect();
+                by_rank.sort_by_key(|b| rank(b));
+                let mut best: Option<(f32, f32, u64)> = None;
+                for b in by_rank {
+                    if !ok(self, b) {
+                        continue;
+                    }
+                    let d = &self.defs[b.kind];
+                    if best.is_none_or(|(bd, bs, _)| d.danger > bd || (d.danger == bd && b.prev_dist > bs)) {
+                        best = Some((d.danger, b.prev_dist, b.id));
+                    }
+                }
+                best.map(|x| x.2)
+            }
+            "First" | "Last" => self.drone_global_lead(priority == "Last", &ok).map(|i| self.bloons[i].id),
+            _ => None,
+        }?;
+        let b = &self.bloons[bloon_idx(&self.bloons, &self.bidx, id)?];
+        let r = range.dmin(2000.0);
+        let (dx, dy) = (b.pos[0] - pos[0], b.pos[1] - pos[1]);
+        (dx * dx + dy * dy <= r * r).then_some(id)
+    }
+
     fn logic_check_event(&mut self, e: usize) {
         if !self.logic.events_active[e] {
             return;
@@ -1074,10 +1321,12 @@ impl Game {
         }
     }
 
-    fn logic_action(&mut self, action: Action) {
+    pub(super) fn logic_action(&mut self, action: Action) {
         match action {
             Action::Other => {}
             Action::Music { id } => self.logic.music = Some(id),
+            Action::Emit { .. } if env_flag!("RRBTD6_NO_MAPEMIT") => {}
+            a @ Action::Emit { .. } => self.logic_emit_perform(a),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
             Action::MovingPlatform { .. } if !env_flag!("RRBTD6_PLATFORMS") => {}
             Action::MovingPlatform { id } => {
@@ -1188,12 +1437,14 @@ impl Game {
                     self.logic.inactive.retain(|&x| x != id);
                     self.logic_activate_path(id);
                     if was_off {
+                        self.logic_rebuild_routes();
                         self.logic_rebuild_spawn_route();
                     }
                 } else if self.logic.paths.iter().any(|p| p.id == id) && !self.logic.inactive.contains(&id) {
                     // (Map.ChangePathActiveness off: Splitter.UpdateActivePaths drops it; bloons on
                     // it carry on. Recording map_shipcapture_dart_205_r40: the left ship's paths.)
                     self.logic.inactive.push(id);
+                    self.logic_rebuild_routes();
                     self.logic_rebuild_spawn_route();
                 }
             }
@@ -1216,8 +1467,27 @@ impl Game {
                     self.logic_destroy_removeable(i);
                 }
             }
+            Action::StatueFire { fire, duration } => {
+                if let Some(f) = self.logic.statue_fires.get_mut(fire) {
+                    f.0 += 1;
+                    f.1 = duration;
+                }
+            }
             Action::Event { id, active } => {
                 if let Some(e) = self.logic.def.events.iter().position(|ev| ev.id == id) {
+                    // MapEvent.SetActive (VERIFIED-DECOMP @0x1812c6500): a change on runs each trigger's
+                    // Init: SimTimeElapsedTrigger counts from now (Init @0x1812cf010), so a cooldown
+                    // event turned on again waits its full time. RRBTD6_NO_EVENT_INIT: off.
+                    if active && !self.logic.events_active[e] && !env_flag!("RRBTD6_NO_EVENT_INIT") {
+                        let clock = (self.steps as u32, self.round_clock as u32);
+                        for i in 0..self.logic.def.events[e].triggers.len() {
+                            if matches!(self.logic.def.events[e].triggers[i], Trigger::SimTime { .. }) {
+                                self.logic.triggered[e][i] = false;
+                                self.logic.sim_start.retain(|s| s.0 != (e, i));
+                                self.logic.sim_start.push(((e, i), clock));
+                            }
+                        }
+                    }
                     self.logic.events_active[e] = active;
                     if active {
                         self.logic_check_event(e);
@@ -1517,19 +1787,7 @@ impl Game {
         self.track_seg_inv.push(Game::path_seg_invs(&p));
         self.tracks.push(track);
         self.logic.paths.push(p);
-        let paths = &self.logic.paths;
-        let ids = &mut self.logic.splitter_ids;
-        let mut route = |to: &[i64], splitter: i64| -> (Vec<usize>, usize) {
-            let list = to.iter().filter_map(|t| paths.iter().position(|q| q.id == *t)).collect();
-            let s = ids.iter().position(|x| *x == splitter).unwrap_or_else(|| {
-                ids.push(splitter);
-                ids.len() - 1
-            });
-            (list, s)
-        };
-        self.track_exit = paths.iter().map(|q| route(&q.exit, q.exit_splitter)).collect();
-        self.track_entry = paths.iter().map(|q| route(&q.entry, q.entry_splitter)).collect();
-        self.routs.resize(ids.len().dmax(self.routs.len()), 0);
+        self.logic_rebuild_routes();
         // PathSegment..ctor (VERIFIED-DECOMP @0x180f6d050): distanceUntilLeak = Path +0x60 - centre,
         // +0x60 being leakDist without an exit router, else the router path's own (virtual) plus
         // this path's length: worked out from the map's paths, on or off. A path the map turns on
@@ -1548,6 +1806,28 @@ impl Game {
             self.track_until = until.into();
         }
         self.logic_rebuild_spawn_route();
+    }
+
+    /// Splitter.UpdateActivePaths (VERIFIED-DECOMP @0x180f62ed0): each splitter's activePaths are its
+    /// paths with isActive, in order; Rout (@0x180f62e40) takes nextPathIndex (kept; wraps to 0 past
+    /// the end) from them. So a path turned off drops out of the routes too (recording
+    /// map_workshop_powercore_tw rt 325: after the PowerCore, bloons take P4-Extra, not P4).
+    /// RRBTD6_NO_ROUTE_ACTIVE: turned-off paths stay in the routes.
+    fn logic_rebuild_routes(&mut self) {
+        let paths = &self.logic.paths;
+        let off: &[i64] = if env_flag!("RRBTD6_NO_ROUTE_ACTIVE") { &[] } else { &self.logic.inactive };
+        let ids = &mut self.logic.splitter_ids;
+        let mut route = |to: &[i64], splitter: i64| -> (Vec<usize>, usize) {
+            let list = to.iter().filter(|t| !off.contains(t)).filter_map(|t| paths.iter().position(|q| q.id == *t)).collect();
+            let s = ids.iter().position(|x| *x == splitter).unwrap_or_else(|| {
+                ids.push(splitter);
+                ids.len() - 1
+            });
+            (list, s)
+        };
+        self.track_exit = paths.iter().map(|q| route(&q.exit, q.exit_splitter)).collect();
+        self.track_entry = paths.iter().map(|q| route(&q.entry, q.entry_splitter)).collect();
+        self.routs.resize(ids.len().dmax(self.routs.len()), 0);
     }
 
     /// The spawn tracks and the spawner's route over the active paths.
@@ -1593,7 +1873,7 @@ mod tests {
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
         let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
         g.cash = 499.0;
         assert!(!g.sell_removeable(0), "not enough cash");
@@ -1613,7 +1893,7 @@ mod tests {
         // switches the music (SwitchNewMusicTrack).
         let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Music { id: "MusicTribesJaloonMix".into() }] };
-        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0)]);
         assert_eq!(g.logic.music, None);
         g.cash = 10.0;
         assert!(g.sell_removeable(0));
@@ -1624,7 +1904,7 @@ mod tests {
     fn after_round_fires_at_the_end_of_that_round_index() {
         let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0)]);
         g.round = 38;
         g.logic_round_end();
         assert_eq!(g.removeable_at([5.0, 5.0]), None);
@@ -1639,7 +1919,7 @@ mod tests {
     fn missed_after_round_fires_once_at_a_later_start() {
         let mk = |missed| EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 18, nth: 0, primes: false, missed }], actions: vec![Action::Area { ids: vec![10], create: false }] };
         for missed in [false, true] {
-            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![area(10, 1.0)]);
+            let mut g = game_with(LogicDef { removeables: vec![], events: vec![mk(missed)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0)]);
             g.round = 40;
             g.logic_start();
             assert_eq!(g.areas.iter().any(|a| a.id == 10), !missed, "missed {missed}");
@@ -1707,7 +1987,7 @@ mod tests {
     fn start_round_and_lives_triggers_fire_at_their_moment() {
         let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.round = 4;
         g.logic_round_start(0);
@@ -1716,7 +1996,7 @@ mod tests {
         g.logic_round_start(0);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
 
-        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] };
+        let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::LivesLower { lives: 0, percent: Some(0.5) }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] };
         let mut g = game_with(logic, vec![area(10, 1.0)]);
         g.lives = 60.0;
         g.logic_lives_lost(10.0, 100.0);
@@ -1738,7 +2018,7 @@ mod tests {
         let lid = area(10, 45.0);
         let off = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::StartMap], actions: vec![Action::AreaActive { id: 10, active: false }] };
         let on = EventDef { id: 3, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 6, nth: 10, primes: false, missed: false }], actions: vec![Action::AreaActive { id: 10, active: true }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![] }, vec![lid, water]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![off, on], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![lid, water]);
         assert_eq!(g.area_at_point([5.0, 5.0]).map(|a| a.id), Some(10));
         assert_eq!(g.area_discount([5.0, 5.0]), 0.0);
         g.logic_start();
@@ -1756,7 +2036,7 @@ mod tests {
         // Polyphemus's eye lid: 0 + 500 at rounds 16, 26, 36 (<= GetCurrentRound + 1 = 40).
         let lid = RegenDef { id: 1, name: "Lid".into(), active: true, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
         let ev = EventDef { id: 2, once: false, all: false, active: true, triggers: vec![Trigger::RegenRemoved { id: 1 }], actions: vec![Action::AreaActive { id: 11, active: false }] };
-        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![ev], target_zones: vec![], ship_capture: None, regens: vec![lid], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0), area(11, 1.0)]);
         g.round = 39;
         assert_eq!(g.regen_cost(0), Some(1500.0));
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
@@ -1767,6 +2047,51 @@ mod tests {
         assert_eq!(g.cash, 500.0);
         assert!(!g.areas.iter().any(|a| a.id == 10 || a.id == 11), "its area off, and the event ran");
         assert!(!g.sell_removeable(0), "inactive after the sale");
+    }
+
+    #[test]
+    fn workshop_gizmo_cost_and_duration() {
+        use super::super::map_gizmos::{GizmoBehavior, GizmoDef};
+        let motor = GizmoDef { id: 1, name: "ReverseMotor".into(), area: 0, behaviors: vec![GizmoBehavior::ReverseMotor { duration: 0.5, first: 0, round_cost: 50, tier: 10, per_use: 50, speed: 1.0 }] };
+        let mut g = game_with(LogicDef { gizmos: vec![motor], ..Default::default() }, vec![]);
+        g.logic.gizmos = vec![vec![Default::default()]];
+        g.map_speed = 1.5;
+        g.cash = 1000.0;
+        g.round = 25;
+        assert_eq!(g.gizmo_cost(0), 0, "firstUseCost");
+        assert!(g.buy_gizmo(0));
+        assert_eq!(g.map_speed, 1.0);
+        assert!(!g.gizmo_interactable(0) && !g.buy_gizmo(0), "not while active");
+        // (25 / 10 + 1) x 50 + 50 x 1
+        assert_eq!(g.gizmo_cost(0), 200);
+        let until = g.logic.gizmos[0][0].until;
+        g.round_clock = until - 1;
+        g.gizmos_process();
+        assert_eq!(g.map_speed, 1.0);
+        g.round_clock = until;
+        g.gizmos_process();
+        assert_eq!(g.map_speed, 1.5, "speed back once the duration is over");
+        assert!(g.buy_gizmo(0));
+        assert_eq!(g.cash, 800.0);
+    }
+
+    #[test]
+    fn click_cooldown_and_cooldown_event_restart() {
+        // Dark Dungeons' fire trap: a 60 s click cooldown; Scrapyard's crusher: a cooldown event
+        // turned on by the click counts its 60 s from then (SimTimeElapsedTrigger.Init).
+        let click = EventDef { id: 1, once: false, all: false, active: true, triggers: vec![Trigger::Click { name: "Fire Left".into(), cd: 3600 }], actions: vec![Action::Event { id: 2, active: true }] };
+        let cool = EventDef { id: 2, once: false, all: false, active: false, triggers: vec![Trigger::SimTime { frames: 3600, round_time: true }], actions: vec![Action::AreaActive { id: 10, active: false }, Action::Event { id: 2, active: false }] };
+        let mut g = game_with(LogicDef { removeables: vec![], events: vec![click, cool], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![] }, vec![area(10, 1.0)]);
+        g.round_clock = 300;
+        assert!(g.map_click("Fire_Left"), "first click, any time");
+        g.round_clock = 1000;
+        assert!(!g.map_click("Fire Left"), "cooling down");
+        g.logic_sim_time(4000, 3800);
+        assert!(g.areas.iter().any(|a| a.id == 10), "the cooldown event counts from its start, 300");
+        g.logic_sim_time(4100, 3900);
+        assert!(!g.areas.iter().any(|a| a.id == 10));
+        g.round_clock = 3900;
+        assert!(g.map_click("Fire Left"));
     }
 
     #[test]

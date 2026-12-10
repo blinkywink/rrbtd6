@@ -1,0 +1,1 @@
+{"name": "alch_005_bad", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "frames": 7400, "quit": true, "round": 100, "towers": [{"id": "Alchemist-005", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey", "x": -96.815414, "y": -30.9}], "ability": 120, "cash": 10000000, "ability_auto": true}

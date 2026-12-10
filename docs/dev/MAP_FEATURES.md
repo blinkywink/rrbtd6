@@ -32,7 +32,8 @@ Scenarios marked **NEW** are in `tools/mod/scenarios/` and have not been recorde
 | RegenRemovable + LinearRoundBasedCost | Map.SellRegenRemovable @0x18129dfb0 (active only; cost = LinearRoundBasedCost.CalculateCost @0x1812a5360 x costMultiplier, refused when short; its area off; RegenRemovable.Remove @0x1812b0420: OnRemoved, then inactive with setInactiveOnRemoved); RepeatableTrigger.Init @0x1812cb3e0 fires on its triggeredBy regen's OnRemoved; area link MapLoader.GatherMapAreasAndBlockers @0x18180e920 | exact (sale, cost, area, RegenRemoved events; buy UI with the removeables; RRBTD6_NO_REGENSELL) | map_polyphemus_eyelid_tw; map_ancientportal_portal_tw / map_castlerevenge_engine_tw buys exact, later diffs are their click projectiles |
 | RoundRemoveable (Three Mines Around ore) | Removeable subclass shown per round (ShowObjectOnRoundRemoveableStarted) | missing (map.json areas have no ids, so no logic) | - |
 | MapEvent + triggers | MapEvent.IsTriggered; AfterRoundTrigger TriggerCond @0x180f7a5b0 / CheckIfTriggered @0x180f79f20 / OnRoundSet @0x180f7a500 (triggerOnceIfRoundMissed); StartMap / OnMapCreated; PreBloonSpawn; RemoveableSold; StartRound; SimTimeElapsed; LivesLowerThan | exact for AfterRound / StartMap / PreBloonSpawn; ported for StartRound, LivesLowerThan, RemoveableSold; partial SimTimeElapsed (STAND-IN: never restarts) | Erosion, Cargo, Quarry, Workshop, CoveredGarden, Geared, OneTwoTree (catch-up) |
-| Triggers not modelled | InteractableClick / ClickSequence (player clicks on props), TowerPlaced, TowerInArea, BloonsPopped, OnProjectileHit, OnMapLoadedWithActiveRegenRemovable (P-REGENLOAD below), ReverseMode, Encrypted, DarkDungeonsStatueActive, AdoraSunGodDarkMap | missing | - |
+| InteractableClick / ClickSequence triggers | InteractableClickTrigger.OnClick @0x1812c3c10 (name, cooldownDurationFrames vs roundTime, lastFrameActivated from -cooldown), InteractableClickSequenceTrigger.SeqComplete @0x1812c3900; only while the event is active; MapEvent.SetActive @0x1812c6500 runs the triggers' Init: SimTimeElapsedTrigger counts from then (@0x1812cf010) | exact (RRBTD6_NO_MAPCLICK, RRBTD6_NO_EVENT_INIT); tap UI map_clicks.rs (OnClickHandler.OnSceneHit @0x180524a30, InteractableClickSequence @0x181827310; STAND-IN tap radius 14, colliders not exported); co-op MapClick | map_skulltweak_sequence_tw, map_floodedvalley_flood_tw, map_luminouscove_cave_tw match; the crusher / fire / sword / missile / bomb probes now differ only by their projectiles; map_spapits_sequence_tw: bloons take another exit after the tar-pit switch (ToggleSplitter, partial) |
+| Triggers not modelled | TowerPlaced, TowerInArea, BloonsPopped, OnProjectileHit, OnMapLoadedWithActiveRegenRemovable (P-REGENLOAD below), ReverseMode, Encrypted, DarkDungeonsStatueActive, AdoraSunGodDarkMap | missing | - |
 | Actions: PathActive, Create/DestroyArea(s), RemovableActive, SellRemoveable, MapEventActive, TriggerMapActions | Map.ChangePathActiveness @0x180f528b0, Map.CreateArea / DestroyArea @0x180f55750 (sells towers CanPlace refuses) | exact (DestroyArea's tower sell: HYPOTHESIS P-AREASELL, sub-towers only); CreateArea's FindAndDestroyTowersIfInInvalidLocations not modelled | Cargo, Quarry, Erosion, ShipCapture, CoveredGarden ezili |
 | SetAreaActiveAction | PerformAction @0x180f8e530: Area.isActive only | exact (the area leaves the area walks, blockers kept) | map_features: map_ancientportal_herozones_r40 (ClickAreaLeft off at the start), map_polyphemus_water_r40, map_polyphemus_eye_r6 |
 | OnMapLoadedWithActiveRegenRemovableTrigger | where it fires not found in the decompile | HYPOTHESIS P-REGENLOAD (RRBTD6_NO_REGENLOAD): at a new game's start, after the OnMapCreated events, the events active then run when applyActionsWhenInactiveOnLoad and no RegenRemovable is active (Polyphemus: the eye starts closed, EyeClickArea on over the water) | map_features: map_polyphemus_water_r40, _eye_r6 (exact); Ancient Portal (switches active: not fired) |
@@ -46,8 +47,8 @@ Scenarios marked **NEW** are in `tools/mod/scenarios/` and have not been recorde
 | EnablePathTargetZoneAction | EnablePathTargetZone @0x180f7c900 | exact | MushroomGrotto |
 | ShipCaptureController | GetLeft/RightShipStatus @0x181131a10 / @0x181131a20, UpdateActivePaths @0x180f8f010 | exact | ShipCapture |
 | MapMods.bloonSpeed | Map.mapWideBloonSpeed in Bloon.get_TotalSpeedFrames @0x180fb8c20 | exact | Workshop |
-| Interactive map weapons (EmitProjectileAction, CreateTowerAction, DamageModifierForBloonType, ...) | click-driven projectiles / towers (Lotus trees, Scrapyard crusher, Ravine sword, Tinkerton missile, Dark Dungeons fire + statue, Ancient Portal bomb, Castle Revenge engine, Frozen Over cave monkey, Encrypted easter egg) | missing | - |
-| Purchasable map machines | WorkshopPowerCore / WorkshopReverseMotor, TrickyTracksTrainController / Sender, DarkDungeonsStatue | missing | - |
+| Interactive map weapons (EmitProjectileAction, CreateTowerAction, DamageModifierForBloonType, ...) | click-driven projectiles / towers (Lotus trees, Scrapyard crusher, Ravine sword, Tinkerton missile, Dark Dungeons fire + statue, Ancient Portal bomb, Castle Revenge engine, Frozen Over cave monkey, Encrypted easter egg) | EmitProjectileAction **ported** (map.json logic "Emit", game.json "map_projectiles" from the scene's authoring components' get_Def; PerformAction / Process delay, EmitProjectile direction and GetGlobalBest target; RRBTD6_NO_MAPEMIT); a range under 800 / non-Strong-First-Last target STAND-IN P-MAPEMITTARGET (no map uses one). CreateTowerAction and the gizmos missing. Probes: map_darkdungeons_fire_tw, map_scrapyard_crusher_tw, map_ravine_sword_tw, map_tinkerton_missile_tw match (the harness runs "# mapclicked" before the next F line's frame, RRBTD6_NO_MAPCLICKPOS; behaviours in the scene's m_Component order, mechanics.json nodes' "order") | - |
+| Purchasable map machines | UnityToSimulation.OnInteractWithGizmo_Impl @0x1807dfc70 -> MapGizmo.OnInteract @0x1812a6810 / GetActivateCost @0x1812a5780 / IsInteractable @0x1812a61f0; WorkshopPowerCore GetActivateCost @0x1812b8c40 / OnInteract @0x1812b9140 / Activate @0x1812b8910 / Process @0x1812b91e0; WorkshopReverseMotor Activate @0x1812d1480 / Process @0x1812d1bd0; Splitter.UpdateActivePaths @0x180f62ed0 (routes over active paths only) | Workshop exact (map_gizmos.rs, RRBTD6_NO_GIZMOS / NO_GIZMO_CLOCK / NO_ROUTE_ACTIVE); DarkDungeons statue buy + CreateTowerAction exact (DarkDungeonsStatue.OnInteract @0x1812a47e0, CreateTowerActionSimBehavior PerformAction @0x18124ac50 / Process @0x18124b230: DungeonStatue at its marker 48 frames on, rotation rotationY 180, acting from the next frame (HYPOTHESIS P-CREATETOWERLATE, RRBTD6_NO_CREATETOWERLATE)); the DungeonStatue tower and its light **exact** (map_darkdungeons_statue_tw MATCH: SavedSubTowerModel accepted, RRBTD6_NO_STATUETOWER; TrackTargetOrOrbitTower ported, Game::orbit_track_step, RRBTD6_NO_ORBITTRACK; see the DungeonStatue paragraph); its UpgradeableProjectile (50000, UI only) not modelled; non-forced release spots STAND-IN P-CREATETOWERSPOT; TrickyTracks trains (TrickyTracksTrainController SendTrain @0x1812b73d0 / Process @0x1812b7070 / CreateTrain @0x1812b6450 / GetActivateCost @0x1812b6b10, TrickyTracksTrainSender OnInteract @0x1812b7be0 / IsInteractable @0x1812b7b90, FollowPath.SetPath @0x180fe3af0; RRBTD6_NO_TRAINS): see the TrickyTracks row. UI: selecting a gizmo's area opens the TowerSelectionMenu RemoveBtn popup with GetButtonText (Workshop "<key> $cost" / "Time remaining: n", statue "Activate Statue: $30,000"), confirmable per IsConfirmable (cash, interactable, statue: both fires lit within their real-time durations); the buy is queued (co-op Action::Gizmo with the buyer's wallet). Seconds rounding STAND-IN P-GIZMOSECS | Workshop, TrickyTracks, DarkDungeons |
 | LeakPoint | leak positions for the life-loss effect | not simulation (display) | - |
 | Fog / night (FogOfWarInfluence, NightModeSettings, Lightbox) | visual only in the sim's sense (the dark track's targeting is EnablePathTargetZone's) | display | - |
 
@@ -74,13 +75,13 @@ not listed again.
 | BloonariusPrime | RuleSplitter (RuleBossBloon, RulePrimeNumberRound); paths turned on after round 39 / on MOAB spawn | | exact | maps, lives, mk_maps, hero_maps* |
 | CandyFalls | CandyFallsOompaChecker (achievement) | display / achievement | n/a | 10 |
 | Cargo | MoabOnlySplitter; PathSpecial on after round 39 or a MOAB spawn; 2 Removeables | | exact | 12 |
-| CastleRevenge | 2 PathSpawners with MoabOnlySplitters, 6 exits; engine RegenRemovable (LinearRoundBasedCost), EmitProjectileAction, click area on after 75 s of round time | | routing ported (no dump); click area **ported**; engine missing | none (no dump) |
+| CastleRevenge | 2 PathSpawners with MoabOnlySplitters, 6 exits; engine RegenRemovable (LinearRoundBasedCost), EmitProjectileAction, click area on after 75 s of round time | | routing ported (no dump); click area **ported**; engine projectiles ported (EmitProjectile), map_castlerevenge_engine_tw differs: its RefreshPierce restores pierce at rt 4716, 5 frames after the first hit, the clone later | none (no dump) |
 | Chutes | AlternateRoundSplitter; 2 Removeables destroying 4 areas | | exact / ported | 9 |
 | Cornfield | 13 Removeables | | ported | 13 |
 | CoveredGarden | CycleAreasAction windows every round | | exact | 15 |
 | Cracked | 1 Removeable | | ported | 10 |
 | DarkCastle | BloonTagOnlySplitter x2, 7 Splitters, 4 Removeables | | ported (no dump) | none |
-| DarkDungeons | MoabOnlySplitter; dark invulnerable track; fire traps (click, EmitProjectile, 60 s cooldown); statue (DarkDungeonsStatue 30000, CreateTowerAction); DamageModifierForBloonType | | routing / invulnerability exact; traps and statue missing | 9 |
+| DarkDungeons | MoabOnlySplitter; dark invulnerable track; fire traps (click, EmitProjectile, 60 s cooldown); statue (DarkDungeonsStatue 30000, CreateTowerAction); DamageModifierForBloonType | | routing / invulnerability exact; fire traps **exact** (map_darkdungeons_fire_tw); statue **exact** (map_darkdungeons_statue_tw) but its 50000 light upgrade | 9 |
 | DarkPath | 8 Removeables, 9 events creating / destroying areas | | ported | 12 |
 | Downstream | 2 Removeables | | ported | 8 |
 | EnchantedGlade | AlternateRoundSplitter; LivesLowerThan events (tree visuals only) | | routing ported (no dump); events have no sim action | none |
@@ -95,7 +96,7 @@ not listed again.
 | HighFinance | AlternateRoundSplitter; 15 Removeables (CreateObjectOnRemoveableSold) | | ported | 6 |
 | KartsNDarts | tunnel (invulnerable stretch); 2 Removeables destroying areas | | exact / ported | 23 |
 | LastResort | AlternateRoundSplitter; Removeable + area events | | ported | 4 |
-| LotusIsland | 5 lotus trees (click: EmitProjectile; temple platforms TowerInAreaTrigger change them), SlowModifierForTag | | missing | 17 |
+| LotusIsland | 5 lotus trees (click: EmitProjectile; temple platforms TowerInAreaTrigger change them), SlowModifierForTag | | tree projectiles **ported** (EmitProjectile; no probe); TowerInArea changes missing | 17 |
 | LuminousCove | AlternateRoundSplitter; cave opened by clicks after three Mermonkey tier-5 placements (TowerPlacedTrigger) | | routing exact; cave missing | 6 |
 | Mesa | BloonTagOnlySplitter; 3 Removeables | | ported | 20 |
 | MidnightMansion | BloonTagOnlySplitter; CycleAreasAction fire blockers every 2 rounds; invulnerable stretches; 2 Removeables | | exact | 7 |
@@ -110,9 +111,9 @@ not listed again.
 | Quarry | MoabOnlySplitter; PathMoab on after round 39 / a MOAB; fossil / waterfall click easter eggs (no sim action) | | exact | 6 |
 | QuietStreet | MoabOnlySplitter; 7 Removeables with area events | | ported | 6 |
 | Rake | 1 Removeable | | ported | 8 |
-| Ravine | AlternateRoundSplitter + AlternateRoundMultiPath; sword (click, EmitProjectile) | | routing exact; sword missing | 6 |
+| Ravine | AlternateRoundSplitter + AlternateRoundMultiPath; sword (click, EmitProjectile) | | routing exact; sword **exact** (map_ravine_sword_tw) | 6 |
 | Sanctuary | 8 MovingPlatformActions on StartRound (platform areas move and turn, towers ride them) | PerformAction @0x180f88600, Process @0x180f88680 (disasm), MoveSimAreas @0x180f88220, GotoPostAction @0x180f87bb0; Map.RotateAreaAroundPivot @0x180f5dca0 / MoveArea @0x180f5ce40; Tower.RotateAroundPivot / PositionTower @0x180c15230 (delta form) / MoveTower @0x180c11a30 | ported behind RRBTD6_PLATFORMS (off by default): authored outlines from the scene (unrounded Transforms), catch-up GotoPostAction with the StartRound count (no GotoPreAction), curves by Unity's cubic segment cache (HYPOTHESIS P-CURVEEVAL), Process before the towers, towers on the base area not carried, tower z fixed. With it: all 9 older Sanctuary recordings MATCH, map_features_new/map_sanctuary_platforms_r40 has every platform outline and the riding Dart bit-exact to rt 3457; OPEN: a 1-ulp turn on PlatformLH1 at rt 3458 and PlatformBodyLH1 at rt 4438 (first projectile difference rt 3554), and a round-44 spawn difference at rt 6175 (as Glacial Trail's at round 13) |
-| Scrapyard | crusher (click, EmitProjectile, DamageModifierForBloonType) | | missing | 8 |
+| Scrapyard | crusher (click, EmitProjectile, DamageModifierForBloonType) | | crusher **exact** (map_scrapyard_crusher_tw) | 8 |
 | ShipCapture | ShipCaptureController paths by ship state; AlternateBloonSplitter; Removeable | | exact | 6 |
 | Skates | penguin clicks (no sim action); Removeable + area events | | ported | 6 |
 | SkullTweak | BloonTagSplitter; easter egg (click sequence -> Removeable -> ToggleSplitterAction re-routes the paths) | | routing exact; toggle **ported** but unreachable (click sequence missing) | 6 |
@@ -122,10 +123,10 @@ not listed again.
 | SunkenColumns | BloonTagOnlySplitter; 2 Removeables; raised terrain | | exact | 17 |
 | SunsetGulch | MoabOnlySplitter; paths on by AfterRound 39 / MOAB spawn | | exact | 3 |
 | ThreeMinesAround | 6 RoundRemoveables (ore mining) | | missing (no ids in map.json) | 5 |
-| Tinkerton | missile (click, EmitProjectile); reverse textures | | missing | 8 |
-| TrickyTracks | trains (TrickyTracksTrainController: cost 2500 + 2500 per use, 60 s cooldown, a projectile along 3 paths) | | missing (no dump) | none |
+| Tinkerton | missile (click, EmitProjectile); reverse textures | | missile **exact** (map_tinkerton_missile_tw) | 8 |
+| TrickyTracks | trains (TrickyTracksTrainController: cost 2500 + 2500 per use, 60 s cooldown, a projectile along 3 paths) | | **exact** (map_trickytracks_train_tw MATCH: SendTrain cost / cooldown, the train at the track's first point 61 frames on, FollowPath over the world-space track, its Damage / stun / Ceramic +120). Train projectile from the map's .sharedAssets (Data.Behaviors.Projectiles get_Defs; mechanics.json "shared"), senders' tracks (PolyLineNodes GetPoints) as mechanics.json "track". HYPOTHESIS P-TRAINPROC: the controller's Process runs after the projectiles moved (RRBTD6_TRAIN_EARLY). Not modelled: IsInteractable's Simulation+0x2a8 check (co-op?), birds / signals (view) | map_trickytracks_train_tw |
 | WaterPark | AlternateRoundSplitter; entrance event (visual) | | exact | 3 |
-| Workshop | MapMods speed 1.5; chained belts; MoabOnlySplitter; PathActive by AfterRound 39 / MOAB; WorkshopPowerCore (paths extended for 20 s) and WorkshopReverseMotor (global speed) bought by the player | | exact except the power core / motor (missing) | 11 |
+| Workshop | MapMods speed 1.5; chained belts; MoabOnlySplitter; PathActive by AfterRound 39 / MOAB; WorkshopPowerCore (paths extended for 20 s) and WorkshopReverseMotor (global speed) bought by the player | | exact (power core / motor: map_workshop_powercore_tw MATCH) | 11 |
 | XFactor | AlternateRoundMultiPathSplitter; Removeable | | ported (no dump) | none |
 
 ## Scenarios written, not recorded (record only after warning the owner)
@@ -144,6 +145,25 @@ not listed again.
    SuspendTowersOnAreaAction and ApplyTowerFreeze.
 2. Sanctuary's MovingPlatformAction (needs map.json area ids by name, Unity AnimationCurve.Evaluate, Map.MoveArea /
    RotateAreaAroundPivot / EndTowerMovementOnArea).
+- DungeonStatue tower (Dark Dungeons statue) DONE 2026-12-09, map_darkdungeons_statue_tw MATCH. Model: AttackModel range
+   9999999, fireWithoutTarget, no target supplier; weapon rate 1, eject (0, -9.2, 22.1), LimitProjectileModel (BaseProjectile,
+   limit 1, globalForPlayer: the existing limit_global), HasUpgradeableProjectiles ("DungeonStatueLights"); projectile pierce
+   9999999, radius 8, Age 9999999, TravelStrait 24, Damage 50 (+50 Moabs), ClearHitBloons 1 s, UpgradeableProjectile 50000,
+   TrackTargetOrOrbitTowerModel (maxTargetRange 99999, rotation 9, speeds 70 / 220, acceleration 20, accelerateInAngle 10,
+   startDecelerating 25, orbitSpeed 5, orbitDistance 35, orbitTolerance 20, searchDelay 0.1, bloonTagFilter "Purple"); behaviour
+   order TravelStrait before the tracker. Ported (decompiles in research/dumps/decomp/TrackTargetOrOrbitTower/ and
+   TrackTargetOrOrbitTowerModel/, 58.2): model .ctor @0x18154f030 (searchDelayFrames (int)(x60), *Frames x 1/60,
+   tagsToIgnore = Split); Initialise @0x181017780 / OnEmit @0x1810179a0 at emission (lastTargetSearchElapsed = roundTime,
+   velocity / maxSpeed = maximumSpeedFrames, the shot's direction, emittedFrom the centre); Process @0x181017bd0, GetProjectileState
+   @0x181017110 (Close GetTarget from the weapon's tower, IsBloonValid @0x181017850; the game's tracking-to-orbit point is
+   (emittedFrom + diff) x 1 / (|diff| x orbitDistance), kept as is), TrackTowards @0x1810182a0, orbit (state 3: angle +
+   orbitSpeed, Vector2.Rotate((-orbitDistance, 0), angle)), FilterCollision @0x181016f80 / FilterOutBloonTarget @0x181017030
+   (no Purples), Collide @0x181016eb0 (own Target hit: cleared, last search 0). Game::orbit_track_step after TravelStrait
+   (game.json projectile `orbit_track`, game_data 29). Settled by the recording: the search clock is roundTime (rt 414 runs
+   twice, next search 420); a newer Target leaking in the frame is still tracked (rt 968, leaked_now); the tower fires its
+   first light the frame after CreateTower (P-CREATETOWERLATE); the tower's rotation is the action's rotationY (mechanics
+   `rot`, map_mechanics 16). Not exercised by the recording: the orbit (state 3). Left: the 50000 light upgrade
+   (UpgradeableProjectile, UI only); blockSelling / doesntRotate not read (no sell-button block; the tower never turns anyway: no Target, its W lines stay 180).
 3. Player-driven map machines and weapons (RegenRemovable purchases, Workshop power core / motor, Tricky Tracks
    trains, map EmitProjectileActions behind clicks); they need UI and SimRecorder support to record.
 </content>

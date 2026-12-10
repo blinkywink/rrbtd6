@@ -254,7 +254,8 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 | A seeker whose kept Target isn't IsValid (the boss invulnerable) looks again | x_boss_vortex rt 292-320 | `RRBTD6_NO_SEEKINVULN` |
 | Wind before the DamageModel: MoveWithWind.Attatched draws the distance and pushes the bloon back when the roll passes, before the damage | VERIFIED-DECOMP 58.2 Wind.Collide @0x18101ddd0, MoveWithWind.Attatched @0x18135a3e0; x_boss_vortex rt 1248 | `RRBTD6_NO_WINDFIRSTPUSH` |
 | HYPOTHESIS P-LOSTRELEASEALL: a throw released on a later frame than it started keeps the attack's Target, a dead one at its cached spot | x_boss_vortex rt 1249 | `RRBTD6_NO_LOSTRELEASEALL` |
-| HYPOTHESIS P-WINDREFILE: a bloon blown back in this collision pass is on no path segment for the rest of the pass | x_boss_vortex rt 1250 | `RRBTD6_NO_WINDREFILE` |
+| Retarget by the model's targetType: RetargetOnContact.Retarget -> BloonManager.GetTarget; Close -> GetClosestTarget, any other -> GetTargets' first (no comparer for an unnamed type: path by path, segments entrance first). The Sun Temple's blasts (targetType "", distance 150). A bloon blown back stays on its old segment (replaces P-WINDREFILE) | VERIFIED-DECOMP 58.2 @0x180ffdfe0, @0x18130ada0, @0x18130b070; x_boss_vortex rt 1250, x_boss_vortex_elite rt 1369 | `RRBTD6_NO_RETARGETTYPE` |
+| Seekers: GetClosestTarget's off-track grid pass takes carried bloons; TrackTarget.IsBloonValid (no off-track test) keeps a carried Target; both through Projectile.FilterBloon, whose ProjectileFilter has the Tornado's FilterMutatedTarget "Wind" | VERIFIED-DECOMP 58.2 @0x181309fb0, @0x18101a2d0, @0x180fb1f10; x_boss_vortex_elite rt 1370 / 1378; druid_501 rt 145 | `RRBTD6_NO_SEEKGRIDWIND`, `RRBTD6_NO_SEEKKEEPWIND` |
 | HYPOTHESIS P-ORDERLATE: Projectile.CollideBloon runs behaviours by (collisionPass, model order), so a SlowModel, RemoveDamageTypeModifier or AddBonusDamagePerHit after the DamageModel goes on after the damage (Ice Monkey's Permafrost, Embrittlement, Super Brittle: on the Red a Zebra became, not depleted with its layers), and on a bloon immune to the hit too (`late` in game.json; only Ice Monkey has any) | Projectile.CollideBloon @0xc8b970 (VERIFIED-DISASM); x_boss_vortex rt 1468 (M add Shards, M deplete 6, M add SuperBrittle / Permafrost / Freeze), ice_420 rt 3057 (Zebra: Shards, no deplete, Embrittlement) | `RRBTD6_NO_ORDERLATE` |
 | Boss death: SpawnDeathAnim.LayersExhaused with a deathAnimTrigLabel: at 0 health no pop, no cash; offTrackCount++ (no move), IsInvulnerable, RemoveAllMutators, endDeathAnimTime = now + (int)(deathAnimLength x 60) + 1; Process then destroys it (offTrackCount--, RootObject.Destroy) and the boss is no longer current. BloonDestroyed's victory isn't ported | VERIFIED-DECOMP 58.2 @0x181362dc0 / @0x181363040; x_boss_vortex rt 3211-3391 (Vortex1 at 0 where it was, cash unchanged); x_boss_bloonarius_elite (0 at rt 691, offTrackCount to 871, gone from 872) | `RRBTD6_NO_BOSSDEATH` |
 
@@ -264,7 +265,13 @@ Where each stands (first differences, --one on the Mac):
   frame; the use order differs). Open.
 - Lych (+ elite): rt 260 / 287: the Lych family (MiniLych spawn, the stop and the damage cut at its skull). Not ported.
 - Blastapopoulos (+ elite): rt 411: family (heat / fireballs). Not ported.
-- Vortex: MATCH (all 3600 frames, through its death at rt 3211). Elite: not rechecked yet.
+- Vortex: MATCH (all 3600 frames, through its death at rt 3211). Elite: bloon-exact (0 bloon frames), 216 projectile
+  position frames from rt 1386. OPEN: the 50% skull's DestroyProjectilesInRadius (radius 60), reached by a hit in the
+  collision pass, destroys Sun Temple blast 9785 at its rt-1385 spot (58.2 away; 60.5 after its move), yet in x_boss_vortex
+  rt 1263 keeps blasts 11212 / 11221 at their moved spots (83.5 away; 53.7 at the frame start). Measuring every projectile
+  at its frame-start spot fixes the elite to rt 2471 and breaks x_boss_vortex. One reading that fits both: projectiles with
+  ids above the hitter's had moved, those below hadn't; it needs the 58.2 order of Projectile.Process / CollisionChecker
+  before it goes in.
 - Dreadbloon (+ elite): rt 182: armour (pierce 83 vs 12 on the first hit). Not ported.
 - Phayze (+ elite): rt 182. Not looked at.
 

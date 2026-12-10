@@ -1,0 +1,1 @@
+{"name": "full_fourcircles", "map": "FourCircles", "difficulty": "Hard", "mode": "Clicks", "round": 1, "frames": 2000000, "seed": 777123, "towers": [{"id": "DartMonkey-205", "x": -52.0, "y": -108.0}], "quit": true, "cash": 10000000, "until_round": 140, "lives": 1000000000.0, "freeplay": true, "ability_auto": true}

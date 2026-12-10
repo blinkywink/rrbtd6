@@ -8,6 +8,9 @@ cd "$(dirname "$0")/.."
 # The website's progress section first: recording counts and the last regression results
 # (website/count_progress.py, build_progress.py), committed on their own when they changed.
 if [ -f website/count_progress.py ] && command -v python >/dev/null 2>&1; then
+  # Recording names from the Mac (the recordings live there only).
+  ssh -o ConnectTimeout=10 -i "$HOME/.ssh/verity_mac" evan@10.1.10.221 "cd rrbtd6-regress/research/dumps/recordings && ls *.rec; ls pending/*/*.rec; ls pending/*/*.rec.gz | sed 's/\.gz\$//'" > website/recordings_list.txt.new 2>/dev/null && [ -s website/recordings_list.txt.new ] && mv website/recordings_list.txt.new website/recordings_list.txt
+  rm -f website/recordings_list.txt.new
   python -I website/count_progress.py >/dev/null && python -I website/build_progress.py >/dev/null || echo "publish: website progress not updated"
   if ! git diff --quiet -- website/progress.json website/public/index.html website/regression_last.txt 2>/dev/null; then
     git add -- website/progress.json website/public/index.html website/regression_last.txt

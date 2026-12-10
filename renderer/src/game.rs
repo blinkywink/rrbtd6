@@ -2883,6 +2883,8 @@ pub struct ActiveTurbo {
     pub mult: f32,
     pub extra_damage: f32,
     pub frames_left: f32,
+    /// The round clock of its last count (P-TURBOROUNDTIME: a frame the clock holds isn't counted).
+    pub counted: i64,
 }
 
 /// GyrfalconPattern's Target.
@@ -3625,6 +3627,8 @@ pub struct Projectile {
     /// AdoraTrackTarget: (currentVelocity, accelerating, movementDirection (game frame),
     /// lastTargetSearchElapsed).
     pub adora: Option<(f32, bool, [f32; 2], i64)>,
+    /// TrackTargetOrOrbitTower (Game::orbit_track_step).
+    pub oto: Option<Box<OrbitTrack>>,
     /// SilasTrackTarget: (phase 0 first Process / 1 waiting / 2 flying, endWaitingAt, velocity,
     /// accelerating, movementDirection (game frame, 3D)).
     pub silas: Option<(u8, i64, f32, bool, [f32; 3])>,
@@ -3994,6 +3998,23 @@ pub struct SpiritState {
     next_idle: i64,
     last_valid: i64,
     last_search: i64,
+}
+
+/// TrackTargetOrOrbitTower's fields (game frame): projectileState (0 NotSet, 1 TrackingBloon,
+/// 2 TrackingToOrbit, 3 OrbitingTower), lastTargetSearchElapsed, currentVelocity, maxSpeed,
+/// accelerating, movementDirection, trackingToOrbitPosition, orbitAngle (degrees), and the
+/// projectile's emittedFrom.
+#[derive(Clone, Debug)]
+pub struct OrbitTrack {
+    state: u8,
+    last: i64,
+    vel: f32,
+    max: f32,
+    acc: bool,
+    dir: [f32; 2],
+    tp: [f32; 2],
+    angle: f32,
+    center: [f32; 2],
 }
 
 /// KineticChargeProjectile's fields: its start and deployTo (clone frame), when it was made (step),
@@ -4724,6 +4745,8 @@ pub struct Burst {
     pub ice: bool,
 }
 
+#[path = "map_gizmos.rs"]
+pub mod map_gizmos;
 #[path = "map_logic.rs"]
 pub mod map_logic;
 
@@ -4926,6 +4949,8 @@ pub struct Game {
     /// PurchaseGeraldoItemAction like ActivatePower's): (item, point), bought at the start of the
     /// next step, after the Powers queued before them.
     pub queued_items: Vec<(usize, [f32; 2])>,
+    /// Gizmos bought (UnityToSimulation.OnInteractWithGizmo, queued): bought as the next step starts.
+    pub queued_gizmos: Vec<(usize, Option<u8>)>,
     /// HeroXpInjectionModModel: (levels, amount).
     mk_hero_injection: Option<(u8, f32)>,
     /// The players whose hero has had it (bit = slot; once a game each: the game keeps the owners
@@ -5037,6 +5062,9 @@ pub struct Game {
     /// The path lists' ranks before this frame's flush: the game flushes after the CollisionChecker
     /// (recording quincy_l20_r60 rt 525: a bounce takes the bloon first on its segment before the flush).
     plist_rank_pre: Option<FastMap<u64, u32>>,
+    /// Bloons a PushBack moved in this collision pass: (id, stamp, seg_dist before the push), for
+    /// GetClosestTarget in the same pass (HYPOTHESIS P-PUSHSEGPASS).
+    push_seg_pre: Vec<(u64, u64, f32)>,
     /// The last rotation Bloon.SetRotation gave a bloon of each model: CollisionGroupData
     /// .precalculatedOffset lives on the shared BloonModel, so every bloon of the model is measured
     /// with it (probe quincy_l12_r60_cm, CM / SR lines).
@@ -5092,6 +5120,8 @@ pub struct Game {
     heli_ghosts: Vec<(u64, [f32; 2])>,
     /// UAVs UCAV.Deactivate made this frame (tower ids): no turn till the next (P-UCAVBACKTURN).
     ucav_back: Vec<u64>,
+    /// Towers CreateTowerAction made this frame: they don't act until the next (P-CREATETOWERLATE).
+    pub(crate) late_made: Vec<u64>,
     /// The drones' HeliGroupOffset idsOfHelisUsingOffset (tower ids, in tower order): Update
     /// refills it only when a drone is added (needsUpdate), not when one goes (recording
     /// etienne_l11_r60: the 7 slots made with the swarm at rt 401 stay after it dies; at rt 2254
@@ -5344,6 +5374,8 @@ pub struct Game {
     geraldo_items: Shared<Vec<crate::data::GeraldoItem>>,
     /// GameData.power_projectiles (powers.rs).
     power_projectiles: Shared<HashMap<String, Proj>>,
+    /// game.json "map_projectiles" (map_logic.rs Action::Emit).
+    pub(crate) map_projectiles: Shared<HashMap<String, crate::data::MapProj>>,
     /// Power id -> the tower def it places (powers.rs), for the ones the clone simulates.
     power_tower_defs: Shared<HashMap<String, usize>>,
     /// Defs of Power towers with IgnoreAllMutatorsTowerModel (every mutator filtered out of them).
@@ -6500,6 +6532,9 @@ macro_rules! collide_pass {
                 || pr.spec.skip_mutated.iter().any(|m| b.mutated_by(m))
                 || (!pr.spec.need_mutated.is_empty() && !pr.spec.need_mutated.iter().all(|m| b.mutated_by(m)))
                 || pr.spec.exclude_tags.iter().any(|t| d.tags.contains(t) || b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Tag { tag } if **tag == **t)))
+                // TrackTargetOrOrbitTower.FilterCollision (VERIFIED-DECOMP 58.2 @0x181016f80): none
+                // with one of tagsToIgnore (Bloon.HasTag; the statue's light passes Purples).
+                || pr.spec.orbit_track.as_ref().is_some_and(|o| o.ignore_tags.iter().any(|t| d.tags.contains(t) || b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Tag { tag } if **tag == **t))))
                 // FilterConeAngle.FilterBloon (VERIFIED-DECOMP @0x180f3f780): the bloon's bearing from
                 // the shot (Vector2.get_Rotation of their difference) against the shot's rotation:
                 // |rotation - bearing| mod 360, folded past 180, within angle x 0.5 when inclusive.
@@ -6507,6 +6542,11 @@ macro_rules! collide_pass {
                 // FilterOfftrack.FilterBloon (VERIFIED-DECOMP @0x180f40cc0) in the shot's filter: none with
                 // offTrackCount (the Bloonscrapper's held bloons aren't slowed again).
                 || (b.off_track() && pr.spec.filters.iter().any(|f| f == "FilterOfftrackModel"))
+                // P-FILTERBADIMM: FilterBadImmunity.FilterBloon (VERIFIED-DECOMP 58.2 @0x180e320d0): no
+                // bloon with a BadImmunityModel (the Bloonscrapper's shots: the Frontier Diamond /
+                // Retribution bloons). Its second GetBehavior (MinibossImmunityModel, INFERRED) only
+                // meets MiniLychs, which the scrapper's Moabs exclude_tags already skip. RRBTD6_NO_FILTERBADIMM.
+                || (d.bad_immunity && !env_flag!("RRBTD6_NO_FILTERBADIMM") && pr.spec.filters.iter().any(|f| f == "FilterBadImmunityModel"))
                 // AddToScrapper.FilterCollision (VERIFIED-DECOMP @0x180fa3100): none with an ignoreTags tag.
                 || pr.spec.scrapper_add.as_ref().is_some_and(|sa| sa.ignore.iter().any(|t| d.tags.contains(t)))
                 // CollideExtraPierceReduction.FilterCollision (VERIFIED-DECOMP @0x180c9ca40).
@@ -6701,7 +6741,12 @@ macro_rules! collide_pass {
                 // IsCheckPassed VERIFIED-DECOMP @0x180cb3000): a slow that leaves this bloon's speed as
                 // it is, a weak stun on a DDT, doesn't count; recording combo2_big_mk rt 1291, a 0-2-4
                 // Ninja's shuriken does 3, not 3 + 4, to a weakly stunned DDT.)
-                if m.states.iter().any(|s| (if m.must_mod { b.in_state_mutated(s) } else { b.in_state(s) }) || (s != "Ice" && s != "Frozen" && s != "Glue" && pr.spec.effects.iter().any(|e| !e.after() && e.kind != "freeze" && e.id.contains(s.as_str())))) {
+                // (HYPOTHESIS P-STATEBAD: those effects go on through Bloon.AddMutator, so one
+                // BadImmunity.FilterMutation drops (58.2 @0x180ffcf40) isn't there to count on a BAD.
+                // Recording bad/mermonkey_050 rt 121 doesn't settle it: the game's Snowstorm doesn't
+                // fire there at all (clone +70 left). RRBTD6_NO_STATEBAD.)
+                let kept = |id: &str| env_flag!("RRBTD6_NO_STATEBAD") || !Self::bad_immune_def(&$s.defs[b.kind], &$s.mutator_data, id);
+                if m.states.iter().any(|s| (if m.must_mod { b.in_state_mutated(s) } else { b.in_state(s) }) || (s != "Ice" && s != "Frozen" && s != "Glue" && pr.spec.effects.iter().any(|e| !e.after() && e.kind != "freeze" && e.id.contains(s.as_str()) && kept(&e.id)))) {
                     dmg = dmg * m.mult + m.add;
                 }
             }
@@ -7153,7 +7198,16 @@ macro_rules! collide_pass {
                 // alive) its model becomes bloonId (Bloon Master Alchemist's Red).
                 if let Some(to) = $s.projectiles[$p].spec.morph_to.clone() {
                     let d0 = &$s.defs[$s.bloons[i].kind];
-                    if !d0.tags.iter().any(|t| t == "Bad" || t == "Boss") && d0.layer_number >= 2 {
+                    // P-MORPHBAD: MorphBloon.Collide (VERIFIED-DECOMP @0x180ccec80) returns for
+                    // HasTag 0x1000 Bad, TypedTagsBitmask 0x8000 Miniboss or 0x80 Rock (BloonModel.Tag
+                    // enum order), layerNumber < 2 or a BadImmunityModel (the Frontier Diamond and
+                    // Retribution bloons too); no Boss test. RRBTD6_NO_MORPHBAD: the old Bad / Boss test.
+                    let skip = if env_flag!("RRBTD6_NO_MORPHBAD") {
+                        d0.tags.iter().any(|t| t == "Bad" || t == "Boss")
+                    } else {
+                        d0.bad_immunity || d0.tags.iter().any(|t| matches!(t.as_str(), "Bad" | "Miniboss" | "Rock"))
+                    };
+                    if !skip && d0.layer_number >= 2 {
                         let mut k = $s.bloons[i].kind;
                         let mut total = $s.bloons[i].hp;
                         while let Some(&c) = $s.child_kinds[k].first() {
@@ -7457,8 +7511,7 @@ macro_rules! collide_pass {
                         // map_haunted_beast_402_r60 rt 2506, the bird's PinkRegrows dropped after
                         // thrashes hit them move on at full speed.)
                         let ok = *valid.get_or_insert(on_map(b.pos, 0.0) && spawn_ok && past_entry && !b.off_track());
-                        let immune = $s.defs[b.kind].bad_immunity
-                            && ($s.mutator_data.bad_immunity_ids.iter().any(|$p| "Knockback".starts_with($p.as_str())) || $s.mutator_data.bad_immunity_tags.iter().any(|t| "Knockback".contains(t.as_str())));
+                        let immune = Self::bad_immune_def(&$s.defs[b.kind], &$s.mutator_data, "Knockback");
                         if immune {
                             continue;
                         }
@@ -7569,7 +7622,8 @@ macro_rules! collide_pass {
                             let k0 = $s.bloons[k].dist;
                             $s.push_back(k, back);
                             let kr = $s.defs[$s.bloons[k].kind].radius;
-                            // HYPOTHESIS P-WINDKIDSD: a copy is clamped against its own path's spawnDist,
+                            // (VERIFIED-DECOMP MoveWithWind.Attatched @0x18135a3e0: the clamp reads the bloon's path
+                            // after Path.DistanceToPath, +0x160.) A copy is clamped against its own path's spawnDist,
                             // not the hit bloon's (recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt
                             // 2416: the Stomp sends Black 1307 back onto PathPrime1, its copy 1446 stays on
                             // PathPrime2 at 10.99, no spawn there). RRBTD6_NO_WINDKIDSD.
@@ -7657,6 +7711,17 @@ macro_rules! collide_pass {
                         // map_darkdungeons_dand_l10_r40 rt 3146: a Stomp sends the leading Red from 282.0 to 242.0, and
                         // the Macaque's next throw goes to the Zebra at 274.3). RRBTD6_NO_PUSHSEG.
                         if !env_flag!("RRBTD6_NO_PUSHSEG") && $s.bloons[i].wind.is_none() {
+                            // HYPOTHESIS P-PUSHSEGPASS: the refiling is Path.Process's, after the
+                            // CollisionChecker; a GetClosestTarget later in this same collision pass
+                            // still finds the bloon on its old segment (recording rosalia_l18_r80 rt
+                            // 1455: Palm Blast 3202 knocks MOAB 1076 back 5, then Grenade 3215's bounce
+                            // in that pass takes 1076, at its unmoved spot, over 2924 a segment on).
+                            // RRBTD6_NO_PUSHSEGPASS.
+                            let (bid, old, stamp) = ($s.bloons[i].id, $s.bloons[i].seg_dist, $s.sim_elapsed * 4 + $s.phase as u64);
+                            $s.push_seg_pre.retain(|e| e.1 == stamp);
+                            if !$s.push_seg_pre.iter().any(|e| e.0 == bid) {
+                                $s.push_seg_pre.push((bid, stamp, old));
+                            }
                             let b = &mut $s.bloons[i];
                             b.prev_dist = b.dist;
                             b.seg_dist = b.dist;
@@ -7774,6 +7839,13 @@ macro_rules! collide_pass {
                     // the reset holds; recording adora_l03_r20 rt 183, a bolt made at 182 hits its
                     // Black and turns for a new Pink that frame.)
                     pr.adora_reset = true;
+                }
+                // TrackTargetOrOrbitTower.Collide (VERIFIED-DECOMP 58.2 @0x181016eb0): its Target
+                // hit, the Target is cleared and lastTargetSearchElapsed = 0.
+                if let Some(o) = pr.oto.as_mut() {
+                    o.last = 0;
+                    pr.seek = None;
+                    pr.seek_off = None;
                 }
             }
             pr.pierce -= pr.spec.pierce_cost;
@@ -8563,6 +8635,7 @@ impl Game {
                 .filter_map(|x| Some((x["baseTowerID"].as_str()?.to_string(), x["mutuallyExclusiveWith"].as_str()?.to_string()))).collect(),
             queued_powers: Vec::new(),
             queued_items: Vec::new(),
+            queued_gizmos: Vec::new(),
             mk_hero_injection: d.mk_sim.iter().find(|x| x["type"] == "HeroXpInjectionModModel")
                 .map(|x| (x["levels"].as_i64().unwrap_or(0) as u8, x["amount"].as_f64().unwrap_or(0.0) as f32)),
             hero_injected: 0,
@@ -8634,6 +8707,7 @@ impl Game {
             round_banana: None,
             grid_rank_pre: None,
             plist_rank_pre: None,
+            push_seg_pre: Vec::new(),
             kind_rot: Default::default(),
             coll_group: coll_group.into(),
             kind_rot_moved: Default::default(),
@@ -8658,6 +8732,7 @@ impl Game {
             spirit_in: Default::default(),
             heli_ghosts: Vec::new(),
             ucav_back: Vec::new(),
+            late_made: Vec::new(),
             drone_offset_ids: Vec::new(),
             leaked_now: Vec::new(),
             leaked_snap: Vec::new(),
@@ -8798,6 +8873,7 @@ impl Game {
             boss_game: None,
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
+            map_projectiles: (d.map_projectiles).into(),
             power_tower_defs: (HashMap::new()).into(),
             power_ignore_mutators: (Vec::new()).into(),
             ability_expiries: Vec::new(),
@@ -9153,8 +9229,23 @@ impl Game {
     /// (Slow, Stun, Knockback, Glue, ...; recording boomerang_paragon_r98: the paragon's MOAB
     /// Press doesn't stun a BAD).
     fn bad_immune_to(&self, kind: usize, id: &str) -> bool {
-        self.defs[kind].bad_immunity
-            && (self.mutator_data.bad_immunity_ids.iter().any(|p| id.starts_with(p.as_str())) || self.mutator_data.bad_immunity_tags.iter().any(|t| id.contains(t.as_str())))
+        Self::bad_immune_def(&self.defs[kind], &self.mutator_data, id)
+    }
+
+    /// bad_immune_to on a model. P-MINIBOSSIMM: MinibossImmunity.FilterMutation (VERIFIED-DECOMP
+    /// 58.2 @0x1813577a0): an id starting with one of exclusiveMinibossAllowedList goes on, else
+    /// the BAD lists as above. HYPOTHESIS: the MinibossImmunityModel bloons are the Miniboss-tagged
+    /// ones (the model isn't exported; 10 MinibossImmunityModel in the decoded data, 10 MiniLych /
+    /// MiniLychElite models, the only Miniboss tags). RRBTD6_NO_MINIBOSSIMM.
+    fn bad_immune_def(d: &crate::data::BloonDef, md: &crate::data::BloonMutatorData, id: &str) -> bool {
+        let lists = || md.bad_immunity_ids.iter().any(|p| id.starts_with(p.as_str())) || md.bad_immunity_tags.iter().any(|t| id.contains(t.as_str()));
+        if d.bad_immunity {
+            return lists();
+        }
+        if !env_flag!("RRBTD6_NO_MINIBOSSIMM") && d.tags.iter().any(|t| t == "Miniboss") {
+            return !md.exclusive_miniboss_allowed_list.iter().any(|p| id.starts_with(p.as_str())) && lists();
+        }
+        false
     }
 
     /// BloonModel.GetTotalLeakDamage over the current models: its leak damage + its children's.
@@ -11286,6 +11377,168 @@ impl Game {
         }
     }
 
+    /// TrackTargetOrOrbitTower.Process (VERIFIED-DECOMP 58.2 @0x181017bd0; the Dark Dungeons
+    /// statue's light), run after the shot's TravelStrait move (its behaviours list TravelStrait
+    /// first: recording map_darkdungeons_statue_tw rt 350, the light 0.4 down its old direction,
+    /// then 3.333 along the turned one):
+    /// - a Target that Projectile.FilterBloon or FilterOutBloonTarget (tagsToIgnore) refuses, or
+    ///   (unless ignoreBlockers) behind a blocker, is dropped;
+    /// - GetProjectileState (@0x181017110): 1 while tracking a valid Target; else, searchDelayFrames
+    ///   after the last search, BloonManager.GetTarget (TargetType Close, maxTargetRange, from its
+    ///   weapon's tower, IsBloonValid @0x181017850) -> 1; else no Target and, by
+    ///   |Distance(position, emittedFrom) - orbitDistance| <= orbitTolerance, 3; still 2 if it was;
+    ///   else 2 with trackingToOrbitPosition = (emittedFrom + (position - emittedFrom)) x
+    ///   (1 / (magnitude x orbitDistance)) (the game's formula, a point near the origin) and
+    ///   orbitAngle = atan2 of that point from emittedFrom, in [0, 360);
+    /// - 1 / 2: TrackTowards (@0x1810182a0) the Target's position / that point: accelerating below
+    ///   accelerateInAngle off it, decelerating past startDeceleratingIfAngleGreaterThan, velocity
+    ///   +- accelerationFrames within [minimumSpeedFrames, maxSpeed], movementDirection turned by
+    ///   AngleBetween clamped to +- rotation (the shot's direction follows), position + it x velocity;
+    /// - 3: orbitAngle + orbitSpeed (less 360 while over 360), position = emittedFrom +
+    ///   Vector2.Rotate((-orbitDistance, 0), orbitAngle), its direction kept.
+    /// RRBTD6_NO_ORBITTRACK: the shot only travels straight.
+    fn orbit_track_step(&mut self, p: usize) {
+        if env_flag!("RRBTD6_NO_ORBITTRACK") {
+            return;
+        }
+        let Some(sp) = self.projectiles[p].spec.orbit_track.clone() else { return };
+        if self.projectiles[p].oto.is_none() {
+            return;
+        }
+        // (lastTargetSearchElapsed counts roundTime (Simulation +0x38): recording map_darkdungeons_statue_tw
+        // rt 414 runs twice and the next search is at rt 420, not 419.)
+        let now = self.round_clock;
+        let synth = crate::data::Seek { before_travel: false, distance: sp.range, turn_rate: 0.0, max_angle: 360.0, new_targets: true, lifetime: false, constantly: false, within: None };
+        // FilterOutBloonTarget (VERIFIED-DECOMP 58.2 @0x181017030): Bloon.HasTag of any of tagsToIgnore.
+        let ignored = |g: &Self, b: &Bloon| {
+            let d = &g.defs[b.kind];
+            sp.ignore_tags.iter().any(|t| d.tags.contains(t) || b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Tag { tag } if **tag == **t)))
+        };
+        // (Projectile.FilterBloon, the hit list included; IsTargetLineClear unless ignoreBlockers:
+        // seek_valid's tests, as for AdoraTrackTarget.)
+        let valid = |g: &Self, pr: &Projectile, b: &Bloon| g.seek_valid(pr, &synth, b, None) && !ignored(g, b);
+        let keep = {
+            let pr = &self.projectiles[p];
+            pr.seek.filter(|&id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).is_some_and(|b| valid(self, pr, b)))
+        };
+        // (The process list runs in creation order: a Target newer than the shot that leaks this
+        // frame does so after the shot's Process, which still tracks it where it was; recording
+        // map_darkdungeons_statue_tw rt 968, Black 1929 leaks and the light turns for it, PT 1929.)
+        let leaked_q = if keep.is_none() {
+            let (pb, pc, sim) = (self.projectiles[p].born, self.projectiles[p].cseq, self.sim_elapsed);
+            self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == sim && (x.3 > pb || (x.3 == pb && x.4 > pc)))).map(|x| x.1)
+        } else {
+            None
+        };
+        if keep.is_none() && leaked_q.is_none() {
+            self.projectiles[p].seek = None;
+            self.projectiles[p].seek_off = None;
+        }
+        let mut o = self.projectiles[p].oto.as_deref().cloned().unwrap();
+        let state = if o.state == 1 && (keep.is_some() || leaked_q.is_some()) {
+            1
+        } else {
+            let mut found = None;
+            // searchDelayFrames = (int)(searchDelay x 60) (TrackTargetOrOrbitTowerModel.ctor).
+            if ((sp.search_delay * 60.0) as i32 as i64) <= now - o.last {
+                o.last = now;
+                // (From Projectile.Weapon's attack's tower, else the shot itself.)
+                let from = {
+                    let pr = &self.projectiles[p];
+                    self.towers.iter().find(|t| t.id == pr.emitted_by).map_or(pr.pos, |t| t.pos)
+                };
+                let pr = &self.projectiles[p];
+                found = self.closest_target(from, sp.range, |b| valid(self, pr, b), |b| b.pos).map(|j| self.bloons[j].id);
+            }
+            if let Some(id) = found {
+                self.projectiles[p].seek = Some(id);
+                self.projectiles[p].seek_off = None;
+                1
+            } else {
+                self.projectiles[p].seek = None;
+                self.projectiles[p].seek_off = None;
+                let pp = self.projectiles[p].pos;
+                let pos = [pp[0], -pp[1]];
+                let c = o.center;
+                let (dx, dy) = (pos[0] - c[0], pos[1] - c[1]);
+                let mut e = (dx * dx + dy * dy).sqrt() - sp.orbit_dist;
+                if !(e > 0.0) {
+                    e = -e;
+                }
+                if !(e > sp.orbit_tol) {
+                    3
+                } else if o.state == 2 {
+                    2
+                } else {
+                    let s = 1.0 / ((dx * dx + dy * dy).sqrt() * sp.orbit_dist);
+                    o.tp = [(c[0] + dx) * s, (c[1] + dy) * s];
+                    let mut a = crt_atan2(o.tp[1] - c[1], o.tp[0] - c[0]);
+                    if 0.0 > a {
+                        a += std::f32::consts::TAU;
+                    }
+                    o.angle = RAD2DEG * a;
+                    2
+                }
+            }
+        };
+        o.state = state;
+        let to = match state {
+            1 => {
+                // (Target.Position: a bloon made after the shot hasn't moved yet when it processes,
+                // its previous spot, as for AdoraTrackTarget.)
+                let (born, cseq) = (self.projectiles[p].born, self.projectiles[p].cseq);
+                let id = self.projectiles[p].seek.unwrap();
+                let q = bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| if b.born > born || (b.born == born && b.cseq > cseq) { b.prev } else { b.pos }).or(leaked_q).unwrap();
+                [q[0], -q[1]]
+            }
+            2 => o.tp,
+            _ => {
+                o.angle += sp.orbit_speed;
+                while 360.0 < o.angle {
+                    o.angle += -360.0;
+                }
+                let (sn, cs) = crt_sin_cos(DEG2RAD * -o.angle);
+                let v = [-sp.orbit_dist, 0.0f32];
+                let r = [cs * v[0] - sn * v[1], cs * v[1] + sn * v[0]];
+                self.projectiles[p].pos = [o.center[0] + r[0], -(o.center[1] + r[1])];
+                self.projectiles[p].oto = Some(Box::new(o));
+                return;
+            }
+        };
+        // TrackTowards.
+        let pr = &mut self.projectiles[p];
+        let pos = [pr.pos[0], -pr.pos[1]];
+        let a = angle_between(o.dir, [to[0] - pos[0], to[1] - pos[1]]);
+        let aa = if a <= 0.0 { -a } else { a };
+        if aa < sp.accel_in {
+            o.acc = true;
+        } else if sp.decel_gt <= aa && aa != sp.decel_gt {
+            o.acc = false;
+        }
+        o.vel = (if o.acc { 1.0 } else { -1.0 }) * (sp.accel * FRAME_TIME) + o.vel;
+        if o.vel < sp.min * FRAME_TIME {
+            o.vel = sp.min * FRAME_TIME;
+        } else if o.max < o.vel {
+            o.vel = o.max;
+        }
+        let mut c = -sp.rotation;
+        if c <= a {
+            c = a;
+            if sp.rotation < a {
+                c = sp.rotation;
+            }
+        }
+        let (sn, cs) = crt_sin_cos(DEG2RAD * -c);
+        o.dir = [cs * o.dir[0] - sn * o.dir[1], cs * o.dir[1] + sn * o.dir[0]];
+        pr.dir = Some(o.dir);
+        let sf = if pr.speed_pf > 0.0 { pr.speed_pf } else { pr.spec.speed * FRAME_TIME };
+        pr.vel = [o.dir[0] * sf, -o.dir[1] * sf];
+        pr.grot = Some(RAD2DEG * crt_atan2(o.dir[0], o.dir[1]));
+        let step = [o.dir[0] * o.vel, o.dir[1] * o.vel];
+        pr.pos = [pos[0] + step[0], -(pos[1] + step[1])];
+        pr.oto = Some(Box::new(o));
+    }
+
     /// TrackTargetAfterDelay.GetNewTarget (VERIFIED-DECOMP @0x180cefc60): the model's target type
     /// ("Random": its System.Random Next(0, 4), First / Last / Close / Strong), then
     /// BloonManager.GetTarget from the shot over 99999 with its bloon filter.
@@ -11334,6 +11587,11 @@ impl Game {
     /// torpedo turns 100 degrees), and the line to it clear unless the shot ignores blockers.
     /// `also`: a layer it has just hit, not in its hits yet.
     fn seek_valid(&self, pr: &Projectile, sk: &crate::data::Seek, b: &Bloon, also: Option<u64>) -> bool {
+        self.seek_valid_in(pr, sk, b, also, false)
+    }
+
+    /// `seek_valid`; `grid`: for GetClosestTarget's off-track grid pass, which takes carried bloons.
+    fn seek_valid_in(&self, pr: &Projectile, sk: &crate::data::Seek, b: &Bloon, also: Option<u64>, grid: bool) -> bool {
         let d = &self.defs[b.kind];
         if b.hit_by(&pr.hit) || also.is_some_and(|l| b.layer == l || b.lineage.as_ref().is_some_and(|x| x.contains(&l))) || (!pr.camo && b.camo(d)) {
             return false;
@@ -11348,10 +11606,27 @@ impl Game {
         if cant_hit(pr.spec.cant_hit, &pr.spec, b.properties(d)) {
             return false;
         }
+        // (Its FilterMutatedTarget too (ProjectileFilter, VERIFIED-DISASM @0x180c20240): recording
+        // druid_501 rt 145, a Tornado (FilterMutatedTarget "Wind") lets go of Ceramic 443 it carries.)
+        if !env_flag!("RRBTD6_NO_SEEKGRIDWIND")
+            && (pr.spec.skip_mutated.iter().any(|m| b.mutated_by(m)) || (!pr.spec.need_mutated.is_empty() && !pr.spec.need_mutated.iter().all(|m| b.mutated_by(m))))
+        {
+            return false;
+        }
         // HYPOTHESIS P-SEEKOFFTRACK: a bloon the wind carries (offTrackCount) isn't a new target
         // (recording ninja_032 rt 3175: a shuriken passes over a Black blown back from its spot).
         // (A tranced one still is: recording mermonkey_004 rt 604, a trident on a totem's MOAB.)
-        if b.wind.is_some() || b.held {
+        // (Not in the off-track grid pass, whose bloons are the off-track ones (GetClosestTarget
+        // 58.2 @0x181309fb0, offTrackCount >= 1): recording x_boss_vortex_elite rt 1370, a Sun
+        // Temple seeker whose target popped takes Zebra 9665, just blown back by Vortex.
+        // P-SEEKGRIDWIND, RRBTD6_NO_SEEKGRIDWIND.)
+        // (Nor for its kept Target: TrackTarget.IsBloonValid (VERIFIED-DECOMP 58.2 @0x18101a2d0)
+        // tests FilterBloon, the angle and the line only; recording x_boss_vortex_elite rt 1378,
+        // a Sun Temple seeker keeps Zebra 9633 blown back by Vortex. A Tornado still lets go of
+        // what it carries through its FilterMutatedTarget "Wind" (druid_501). P-SEEKKEEPWIND,
+        // RRBTD6_NO_SEEKKEEPWIND.)
+        let kept = pr.seek == Some(b.id) && !env_flag!("RRBTD6_NO_SEEKKEEPWIND");
+        if (b.wind.is_some() && !((grid && !env_flag!("RRBTD6_NO_SEEKGRIDWIND")) || kept)) || b.held {
             return false;
         }
         // (Nor a nonTargetable one, as BloonManager's targetting skips it: recording
@@ -11456,7 +11731,7 @@ impl Game {
             }
             for c in cand {
                 let Some(b) = self.bloons.get(c as usize) else { continue };
-                if !b.off_track() || self.bloon_nontarget(b) || !self.seek_valid(pr, sk, b, also) {
+                if !b.off_track() || self.bloon_nontarget(b) || !self.seek_valid_in(pr, sk, b, also, true) {
                     continue;
                 }
                 if grid_hit(pr.pos, range, b.pos, b.cell_pos, self.defs[b.kind].radius) && self.line_clear(pr.pos, 0.0, b.pos) {
@@ -14034,7 +14309,27 @@ impl Game {
                             && self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_some_and(|q| (q[0] - from[0]).powi(2) + (q[1] - from[1]).powi(2) <= (range + 2.0) * (range + 2.0))
                     }
                 };
-                if let Some((_, b)) = lead.filter(|(_, b)| ok(self, b) && seg_in(b)) {
+                // HYPOTHESIS P-ROSALEADMOAB: a MOAB-class leader also counts when one of its collision circles
+                // reaches the range (as the brackets' test below): recording hero_levels/rosalia_l18_r80 rt
+                // 1881-1909 (58.2), she keeps MOAB 2942, the leader, though its segment 61 is out of range and
+                // MOAB 2961 is listed before it on that segment. RRBTD6_NO_ROSALEADMOAB.
+                // (Its segment within the brackets' reach, range + 40, as there: recording rosalia_l16_r80 rt
+                // 2062, she drops ZOMG 495, 87 from her, for home.)
+                let circle_in = |b: &Bloon| {
+                    let d = &self.defs[b.kind];
+                    let reach = range + 40.0;
+                    let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
+                    !env_flag!("RRBTD6_NO_ROSALEADMOAB")
+                        && d.is_moab
+                        && self.track_seg_ok.get(b.path as usize).and_then(|v| v.get(k)).copied().unwrap_or(false)
+                        && self.track_segs.get(b.path as usize).and_then(|sg| sg.get(k)).is_some_and(|q| (q[0] - from[0]).powi(2) + (q[1] - from[1]).powi(2) <= reach * reach)
+                        && (0..d.circles.len()).any(|ci| {
+                            let o = self.circle_off(b, ci);
+                            let c = [b.pos[0] + o[0] - from[0], b.pos[1] + o[1] - from[1]];
+                            c[0] * c[0] + c[1] * c[1] < (range + d.circles[ci][2]) * (range + d.circles[ci][2])
+                        })
+                };
+                if let Some((_, b)) = lead.filter(|(_, b)| ok(self, b) && (seg_in(b) || circle_in(b))) {
                     return Some(b.id);
                 }
                 self.typed_target_from_ex(from, range, TargetMode::First, &ok, true, false)
@@ -15279,7 +15574,13 @@ impl Game {
             if let Some(ti) = self.towers.iter().position(|t| t.id == owner) {
                 self.rage_add(ti, g[2].round());
             }
-            if let Some(k) = bloon_idx(&self.bloons, &self.bidx, id) {
+            // P-GALVBAD: Galvanized.Stun (VERIFIED-DECOMP 58.2 @0x180cc0270) adds stunMutator through
+            // Bloon.AddMutator (vtable +0x2a8), so BadImmunity.FilterMutation drops it on a BAD (its
+            // id holds "Stun"; recording bad/sky_050 rt 255: the BAD isn't stopped), checked on what
+            // the damage left. Each later stage-3 hit damages it again: GetMutatorById finds none.
+            // RRBTD6_NO_GALVBAD.
+            let immune_now = bloon_idx(&self.bloons, &self.bidx, id).is_some_and(|k| !env_flag!("RRBTD6_NO_GALVBAD") && self.bad_immune_to(self.bloons[k].kind, "GalvanizedStun"));
+            if let Some(k) = bloon_idx(&self.bloons, &self.bidx, id).filter(|_| !immune_now) {
                 self.effect_seq += 1;
                 let f = (secs * 60.0).floor();
                 let seq = self.effect_seq;
@@ -15825,6 +16126,10 @@ impl Game {
         // that destroys it draws nothing (recording sky_400 rt 2015: Blue 1206, stage 3, WI but no
         // draw; the next hit's pierce draw is the next R line). RRBTD6_NO_WLKILL.
         let valid = valid && !(attach && self.wl_kills && !env_flag!("RRBTD6_NO_WLKILL"));
+        // P-WINDBAD: WindlashBehavior.StartStage1 (VERIFIED-DECOMP 58.2 @0x18103c530) returns for
+        // TypedTagsBitmask 0x1000 (Bad) and 0x8000 (Miniboss) after its affectMoab / 0x2000 test, as
+        // Wind.Collide does: a BAD or a boss is never carried. RRBTD6_NO_WINDBAD.
+        let valid = valid && (env_flag!("RRBTD6_NO_WINDBAD") || !self.defs[self.bloons[i].kind].tags.iter().any(|t| t == "Bad" || t == "Miniboss"));
         if (st.spec.moab || !is_moab) && valid && !env_flag!("RRBTD6_WIND57") {
             // 58.0: WindlashBehavior.AddWindMutator (VERIFIED-DECOMP @0x181372c70, from Attatched
             // @0x181372df0 and Process @0x181372ee0): windActive, interval 0, then the model's
@@ -18773,6 +19078,14 @@ impl Game {
         if a.darkshift.is_some() && self.towers[t].shift.is_some() {
             return true;
         }
+        // P-TURBOBLOCK: Turbo.IsActive (VERIFIED-DECOMP 58.2 @0x1811a16b0): unless the model's
+        // dontBlockActivation (+0x40; only DanD's Transform), while the tower carries its mutator,
+        // so Ability.IsReady (@0x181126900, IsActive even for Activate(true)) refuses (recording
+        // sniper_015: Retaliation from a lost life at 392, the recorder's forced activation at 400
+        // leaves it, the 7 s ending at 812; the clone renewed it to 819). RRBTD6_NO_TURBOBLOCK.
+        if a.turbo.as_ref().is_some_and(|tb| !tb.dont_block) && self.towers[t].turbo.is_some() && !env_flag!("RRBTD6_NO_TURBOBLOCK") {
+            return true;
+        }
         // LeapingSword.IsActive (VERIFIED-DECOMP @0x180e39210): isPendingStart or finishAt != -1.
         if a.leap.is_some() && self.towers[t].leap.is_some() {
             return true;
@@ -19040,7 +19353,7 @@ impl Game {
         }
         let tw = &mut self.towers[t];
         if let Some(tb) = &a.turbo {
-            tw.turbo = Some(ActiveTurbo { mult: tb.mult, extra_damage: tb.extra_damage, frames_left: tb.lifespan * FPS });
+            tw.turbo = Some(ActiveTurbo { mult: tb.mult, extra_damage: tb.extra_damage, frames_left: tb.lifespan * FPS, counted: i64::MIN });
         }
         for sp in &a.supports {
             tw.temp_supports.retain(|(o, _, _)| o.id != sp.id);
@@ -21063,6 +21376,22 @@ impl Game {
                 if sp.min_tiers != [0; 3] && !skip.is_some_and(|t| (0..3).all(|k| self.towers[t].tiers[k] >= sp.min_tiers[k])) {
                     continue;
                 }
+                // FilterHighestTowerTier.FilterTowerModel (VERIFIED-DECOMP @0x180e16b40): a tower
+                // whose baseId is in forTowerIds (any, with none listed): a hero passes unless
+                // applyFilterToHeroLevel, else minTier <= TowerModel.tier <= maxTier (recording
+                // rt_0079: a Skywarden 1-1-0's +3 range never on the Alchemist 0-0-3 beside it).
+                // RRBTD6_NO_HIGHESTTIER.
+                if let Some((lo, hi, hero_apply, ids)) = sp.highest_tier.as_ref().filter(|_| !env_flag!("RRBTD6_NO_HIGHESTTIER")) {
+                    if ids.is_empty() || ids.iter().any(|x| x == name) {
+                        let hero = self.tower_tiers[def].as_ref().is_some_and(|tt| tt.hero.is_some());
+                        if !(hero && !*hero_apply) {
+                            let tier = skip.map_or(0, |t| if hero { self.towers[t].tiers[0] as i32 } else { self.towers[t].tiers.iter().copied().max().unwrap_or(0) as i32 });
+                            if tier < *lo || tier > *hi {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 // EnergisingTotemBehavior.OnPlace (VERIFIED-DECOMP @0x1810501a0) gives its supports
                 // GetRange (@0x18104ff80): the TowerModel's range while roundsRemaining >= 1, else 0.
                 let r = match self.totem_rounds.iter().find(|x| x.0 == src.id) {
@@ -21319,6 +21648,12 @@ impl Game {
             "CreateSoundOnMonkeyMoneyActivatedModel"];
         if TOTEM.contains(&b) {
             return !env_flag!("RRBTD6_NO_POWERTOTEM");
+        }
+        // SavedSubTower (VERIFIED-DECOMP 58.2 Initialise @0x1810bbd20, UpdatedModel @0x1810bbdb0):
+        // keeps its model, nothing more (the save's record). Dark Dungeons' DungeonStatue
+        // (CreateTowerAction, map_gizmos.rs) has no other; RRBTD6_NO_STATUETOWER keeps it out.
+        if b == "SavedSubTowerModel" {
+            return !env_flag!("RRBTD6_NO_STATUETOWER");
         }
         // Sword of Power / She-Ra / Skeletor (RRBTD6_NO_POWERMOTU): their TowerExpire (power_expiries)
         // and its effect / sound, GainShieldOnAttack (shield_gain), ActivateAbilityAfterInterval
@@ -25079,14 +25414,20 @@ impl Game {
         }
     }
 
-    /// Moves bloon `i` back `back` along its route (push-back, wind). Path.DistanceToPath: while
-    /// the distance is below 0, a path with an entry router hands the bloon to the routed path
-    /// (Splitter.Rout, round-robin) and adds that path's length; otherwise it stops at 0.
+    /// Moves bloon `i` back `back` along its route (push-back, wind). Path.DistanceToPath
+    /// (VERIFIED-DECOMP @0x180f6df20): while the distance is below 0, the entry router of the path
+    /// it was CALLED on (this+0x30, every pass, not the routed path's) hands the bloon to the routed
+    /// path (Splitter.Rout, round-robin) and adds that path's length; with none it stops at 0
+    /// (recording hero_maps9/map_bloonariusprime_dand_l10_r40 rt 3292: a Stomp copy at PathPrime2 0
+    /// goes back 190.68, PathPrime1 (182.488, no entry router) is added twice: 174.299, not 0).
+    /// RRBTD6_NO_ENTRYFIRST: the current path's router.
     fn push_back(&mut self, i: usize, back: f32) {
+        let first = self.bloons[i].path as usize;
         let b = &mut self.bloons[i];
         b.dist -= back;
         while b.dist < 0.0 {
-            let (to, s) = &self.track_entry[b.path as usize];
+            let from = if env_flag!("RRBTD6_NO_ENTRYFIRST") { b.path as usize } else { first };
+            let (to, s) = &self.track_entry[from];
             if to.is_empty() {
                 b.dist = 0.0;
                 break;
@@ -25410,7 +25751,7 @@ impl Game {
                     self.spawn_exhausted(due.into_iter().map(|e| e.0).collect());
                 }
             }
-            if absorbed.contains(&self.towers[t].id) || (only_temp.is_none() && self.ucav_back.contains(&self.towers[t].id)) {
+            if absorbed.contains(&self.towers[t].id) || (only_temp.is_none() && self.ucav_back.contains(&self.towers[t].id)) || self.late_made.contains(&self.towers[t].id) {
                 continue;
             }
             // (P-RETREATQUIET: nor does it attack: recording helipilot_004_mk rt 2492, no shots from
@@ -25637,7 +25978,14 @@ impl Game {
                 if let Some((d, _, _)) = &mut tw.ammo {
                     *d -= 1.0;
                 }
-                if let Some(tb) = &mut tw.turbo {
+                // (Its mutator is a timed one (Turbo.Activate @0x1811a13c0: AddMutatorIncludeSubTowers with
+                // lifespanFrames), one off per Mutable.RemoveExpiredMutators (@0x181277070). HYPOTHESIS
+                // P-TURBOROUNDTIME: counted on roundTime, not frames, as ability attacks' lifespans are
+                // (recording sniper_015: Retaliation from rt 392 off at 812, F 813, the clock holding at
+                // F 485). RRBTD6_NO_TURBOROUNDTIME.)
+                let rc = self.round_clock;
+                if let Some(tb) = tw.turbo.as_mut().filter(|tb| tb.counted != rc || env_flag!("RRBTD6_NO_TURBOROUNDTIME")) {
+                    tb.counted = rc;
                     tb.frames_left -= 1.0;
                     if tb.frames_left <= 0.0 {
                         tw.turbo = None;
@@ -25934,10 +26282,20 @@ impl Game {
                 if self.towers[t].acid_pts.as_ref().is_none_or(|a| a.2 != key) {
                     let no_moab = attack_no_moab(attack);
                     let tp = self.towers[t].pos;
-                    let mut segs: Vec<[f32; 2]> = self.visible_segments(pos, range, no_moab, Los::of(attack)).into_iter().map(|(pi, k)| self.track_segs[pi as usize][k]).collect();
+                    // HYPOTHESIS P-ACIDIDLE: the dormant paths' segments count too, as for the
+                    // TrackTargetSupplier lists (visible_points): recordings rt_0018 / rt_0601, the
+                    // game shuffles 21 / 19 points, the active path's 9 and the dormant one's.
+                    // RRBTD6_NO_ACIDIDLE.
+                    let mut segs: Vec<[f32; 2]> = if env_flag!("RRBTD6_NO_ACIDIDLE") {
+                        self.visible_segments(pos, range, no_moab, Los::of(attack)).into_iter().map(|(pi, k)| self.track_segs[pi as usize][k]).collect()
+                    } else {
+                        self.visible_points(pos, range, no_moab, Los::of(attack))
+                    };
                     let d2 = |q: &[f32; 2]| (q[0] - tp[0]) * (q[0] - tp[0]) + (q[1] - tp[1]) * (q[1] - tp[1]);
                     segs.sort_by(|a, b| d2(a).total_cmp(&d2(b)));
-                    if env_flag!("DBGE") { eprintln!("DBGACID rt {} range {} pos {:?} segs {:?}", self.round_clock, range, pos, segs); }
+                    if env_flag!("DBGE") {
+                        eprintln!("DBGACID rt {} range {} pos {:?} segs {:?}", self.round_clock, range, pos, segs);
+                    }
                     let n = segs.len() as i32;
                     for i in 0..n {
                         let j = self.synced_range(i, n);
@@ -30678,6 +31036,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     && (z.tag.is_empty() || has_all == z.inclusive)
                     && (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) <= r * r
                     && !seen.contains(&z.id.as_str())
+                    // P-ZONEBAD: BloonEnter (VERIFIED-DECOMP 58.2 @0x180d91960) adds the zone's
+                    // mutator through Bloon.AddMutator (vtable +0x2a8, as Chilled.SlowNearby), so
+                    // BadImmunity.FilterMutation drops ids holding a badImmunityTag (ArcticWind,
+                    // IceParagon:Arctic, ObynGreenfoot-Totem-Slow, Slow...; recordings bad/ice_050,
+                    // scrapper_005: the BAD crosses the zone at full speed). RRBTD6_NO_ZONEBAD.
+                    && (env_flag!("RRBTD6_NO_ZONEBAD") || !Self::bad_immune_def(d, &self.mutator_data, &z.id))
                 {
                     // BloonEnter adds its mutator (speedScale; speedChange is 0 in every model),
                     // which multiplies with the bloon's other slows (recording ice_250: Arctic
@@ -31011,7 +31375,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
             // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
             let leak_kind = self.bloons[i].kind;
-            let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || self.defs[leak_kind].is_boss { false } else {
+            // P-VIGIBOSS: GetModifiedLeakLivesLost and OnBloonLeaked (VERIFIED-DECOMP @0x180ddf3c0 /
+            // @0x180ddfa40) also skip TypedTagsBitmask 0x80 Rock and 0x8000 Miniboss (BloonModel.Tag
+            // enum order: the Dreadbloon's rock bloons, the MiniLychs). RRBTD6_NO_VIGIBOSS.
+            let vigi_boss = |d: &crate::data::BloonDef| d.is_boss || (!env_flag!("RRBTD6_NO_VIGIBOSS") && d.tags.iter().any(|t| t == "Rock" || t == "Miniboss"));
+            let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || vigi_boss(&self.defs[leak_kind]) { false } else {
                 (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
             };
             let b = &mut self.bloons[i];
@@ -31023,10 +31391,15 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
                 let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
                 let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
-                // (Magic Barrier's leak multiplier, rounded up: an 11 Black costs 6, a 3 Green 2.)
+                // (Magic Barrier's leak multiplier, rounded half to even: BloonModel.GetTotalLeakDamage
+                // (VERIFIED-DECOMP @0x181151e20) returns total x leakDamageMultiplier (+0xc4, the
+                // LeakDamageMutator's) through an inlined Math.Round (modf; an exact .5 goes to the even
+                // integer): an 11 Black costs 6, a 3 Green 2, a 5 Pink 2 (map_darkpath / downstream /
+                // coveredgarden_dand_l10_r40 rt ~2730));
+                // RRBTD6_NO_LEAKROUNDEVEN: rounded up.)
                 // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
                 // 616 as Magic Barrier goes off; Blacks and Greens halve).
-                let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => (lost * m as f64).ceil(), _ => lost };
+                let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => if env_flag!("RRBTD6_NO_LEAKROUNDEVEN") { (lost * m as f64).ceil() } else { (lost * m as f64).round_ties_even() }, _ => lost };
                 // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
                 // first, only what it can't hold reaches health (extraShield is never set here); with a
                 // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
@@ -31060,7 +31433,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
                 let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
                 let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
-                if let Some(m) = m.filter(|_| !self.defs[k].is_boss) {
+                if let Some(m) = m.filter(|_| !vigi_boss(&self.defs[k])) {
                     let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
                     let v = v * self.sim_cash_modifier() as f32;
                     if v > 0.0 {
@@ -31380,7 +31753,59 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
     /// `distance` + 40 of `q`, nearest segment point first; on it, the first bloon in list order
     /// that `ok` lets through whose point (by `at`) is within `distance` + 2 (a MOAB: any of its
     /// circles within `distance` + the circle's radius).
+    /// The path segment bloon `b` is filed on during this frame's collision work (PathSegment
+    /// lists as Path.Process left them), or None when it is on none.
+    fn filed_seg(&self, b: &Bloon, now4: u64) -> Option<(usize, usize)> {
+        // (Not one not yet moved: Bloon.Move files it on its segment; recording quincy_r30 rt
+        // 3125, an arrow's last bounce finds nothing though a new Zebra stands 42 off.)
+        // (Nor one made this frame that hasn't moved: recording quincy_l07_r40 rt 1853.)
+        if (b.unplaced || (self.phase == 0 && b.born >= now4)) && b.wind.is_none() {
+            return None;
+        }
+        // (A tranced bloon is on no segment: Path.Process (VERIFIED-DECOMP @0x180f6fe60) files a
+        // bloon only while its offTrackCount (+0x224) is 0; the grid pass below finds it.)
+        if b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)) {
+            return None;
+        }
+        // (BloonManager.GetClosestTarget @0x180fc9bf0 skips a nonTargetable one: recording
+        // map_kartsndarts_quincy_l10_r40 rt 1069, Quincy's arrows find no bounce in the tunnel.)
+        if self.bloon_nontarget(b) {
+            return None;
+        }
+        // HYPOTHESIS P-JUMPCLOSEST: in the collision pass of the frame after a route moved it onto
+        // another path, the bloon isn't on any path's segment list yet (recording
+        // hero_maps5/map_bloonariusprime_silas_l10_r40 rt 2115: Silas's shot 1363 bounces off Black
+        // 1346 and finds no target, Black 1355 routed onto PathPrime2 at 2114 28 away).
+        // RRBTD6_NO_JUMPCLOSEST.
+        if self.phase == 0 && b.jumped > 0 && self.sim_elapsed <= b.jumped && !env_flag!("RRBTD6_NO_JUMPCLOSEST") {
+            return None;
+        }
+        // (Path.Process files the bloons after the CollisionChecker: in the collision pass a
+        // bloon is still on the segment of its distance before its latest move; later in the
+        // frame, on its frame-start one (recordings quincy_r04 rt 649 / boomerang_500). One blown
+        // back in this pass stays on its segment till then (P-RETARGETTYPE).)
+        let sd = if self.phase == 0 { b.seg_dist } else { b.prev_dist };
+        // HYPOTHESIS P-PUSHSEGPASS (recording hero_levels/rosalia_l18_r80 rt 1456): a bloon knocked
+        // back earlier in this collision pass is still filed on its pre-push segment. RRBTD6_NO_PUSHSEGPASS.
+        let sd = if self.phase == 0 && !env_flag!("RRBTD6_NO_PUSHSEGPASS") {
+            self.push_seg_pre.iter().find(|e| e.0 == b.id && e.1 == now4).map_or(sd, |e| e.2)
+        } else {
+            sd
+        };
+        Some((b.path as usize, (b.wind_seg.unwrap_or(sd) / 7.0).dmax(0.0) as usize))
+    }
+
     fn closest_target(&self, q: [f32; 2], distance: f32, ok: impl Fn(&Bloon) -> bool, at: impl Fn(&Bloon) -> [f32; 2]) -> Option<usize> {
+        self.pick_target(q, distance, false, ok, at)
+    }
+
+    /// BloonManager.GetTarget (VERIFIED-DECOMP 58.2 @0x18130ada0): targetType Close ->
+    /// GetClosestTarget (`first` false); any other -> GetTargets' first entry (`first` true).
+    /// For a type with no comparer (VERIFIED-DECOMP @0x18130b070: First / Last / Close only) the
+    /// brackets stay in PathManager order, path by path, each path's segments entrance first, so
+    /// the first segment (not the nearest) with a bloon in range gives it; the off-track bloons
+    /// come after the brackets.
+    fn pick_target(&self, q: [f32; 2], distance: f32, first: bool, ok: impl Fn(&Bloon) -> bool, at: impl Fn(&Bloon) -> [f32; 2]) -> Option<usize> {
         #[cfg(test)] let _closest_timer=sim_profile::Timer::new(1);
         let reach = distance + 40.0;
         // (A copy made in this collision pass is filed by the next Path.Process, after it.)
@@ -31395,51 +31820,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         };
         let mut on_seg: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
         for (i, b) in self.bloons.iter().enumerate() {
-            // (Not one not yet moved: Bloon.Move files it on its segment; recording quincy_r30 rt
-            // 3125, an arrow's last bounce finds nothing though a new Zebra stands 42 off.)
-            // (Nor one made this frame that hasn't moved: recording quincy_l07_r40 rt 1853.)
-            if (b.unplaced || (self.phase == 0 && b.born >= now4)) && b.wind.is_none() {
-                continue;
-            }
-            // (A tranced bloon is on no segment: Path.Process (VERIFIED-DECOMP @0x180f6fe60) files a
-            // bloon only while its offTrackCount (+0x224) is 0; the grid pass below finds it.)
-            if b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)) {
-                continue;
-            }
-            // (BloonManager.GetClosestTarget @0x180fc9bf0 skips a nonTargetable one: recording
-            // map_kartsndarts_quincy_l10_r40 rt 1069, Quincy's arrows find no bounce in the tunnel.)
-            if self.bloon_nontarget(b) {
-                continue;
-            }
-            // HYPOTHESIS P-JUMPCLOSEST: in the collision pass of the frame after a route moved it onto
-            // another path, the bloon isn't on any path's segment list yet (recording
-            // hero_maps5/map_bloonariusprime_silas_l10_r40 rt 2115: Silas's shot 1363 bounces off Black
-            // 1346 and finds no target, Black 1355 routed onto PathPrime2 at 2114 28 away).
-            // RRBTD6_NO_JUMPCLOSEST.
-            if self.phase == 0 && b.jumped > 0 && self.sim_elapsed <= b.jumped && !env_flag!("RRBTD6_NO_JUMPCLOSEST") {
-                continue;
-            }
-            // (Path.Process files the bloons after the CollisionChecker: in the collision pass a
-            // bloon is still on the segment of its distance before its latest move; later in the
-            // frame, on its frame-start one (recordings quincy_r04 rt 649 / boomerang_500).)
-            let sd = if self.phase == 0 { b.seg_dist } else { b.prev_dist };
-            // HYPOTHESIS P-WINDREFILE: blown back in this collision pass, it is on no segment for
-            // the rest of the pass (recording x_boss_vortex rt 1250: a Sun God blast bouncing off
-            // Vortex skips Zebra 9933, just blown from 213 to 173.6, for Zebra 9941 farther off).
-            // RRBTD6_NO_WINDREFILE.
-            if self.phase == 0 && b.wind_new && b.wind_direct && !env_flag!("RRBTD6_NO_WINDREFILE") {
-                continue;
-            }
-            let k = (b.wind_seg.unwrap_or(sd) / 7.0).dmax(0.0) as usize;
-            if near(b.path as usize, k) {
-                on_seg.entry((b.path as usize, k)).or_default().push(i);
+            if let Some((pi, k)) = self.filed_seg(b, now4) {
+                if near(pi, k) {
+                    on_seg.entry((pi, k)).or_default().push(i);
+                }
             }
         }
         for (pi, sg) in self.track_segs.iter().enumerate() {
             for (k, sp) in sg.iter().enumerate() {
                 let live = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false);
                 let d2 = (sp[0] - q[0]) * (sp[0] - q[0]) + (sp[1] - q[1]) * (sp[1] - q[1]);
-                if !live || (sp[0] - q[0]).powi(2) + (sp[1] - q[1]).powi(2) > reach * reach || !(d2 < best_d) {
+                if !live || (sp[0] - q[0]).powi(2) + (sp[1] - q[1]).powi(2) > reach * reach || !(first || d2 < best_d) {
                     continue;
                 }
                 let in_range = (sp[0] - q[0]).powi(2) + (sp[1] - q[1]).powi(2) <= (distance + 2.0) * (distance + 2.0);
@@ -31468,6 +31859,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         in_range
                     };
                     if hit {
+                        if first {
+                            return Some(i);
+                        }
                         best = Some(i);
                         best_d = d2;
                         break;
@@ -31621,7 +32015,13 @@ impl Game {
         };
         let at = |b: &Bloon| if b.born < pr.born { b.pos } else { b.prev };
         let mn = rt.min_distance;
-        let best = self.closest_target(q, rt.distance, |b| !b.hit_by(&pr.hit) && (!b.camo(&self.defs[b.kind]) || pr.camo) && !(mn > 0.0 && { let a = at(b); (a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2) < mn * mn }), at);
+        // (VERIFIED-DECOMP 58.2 RetargetOnContact.Retarget @0x180ffdfe0 ->
+        // BloonManager.GetTarget with the model's targetType): an unnamed type (the Sun Temple's
+        // blasts, distance 150) takes GetTargets' first, not the closest (P-RETARGETTYPE;
+        // recordings x_boss_vortex rt 1250, Zebra 9941 on segment 26 over Zebra 9933 nearer on 30;
+        // x_boss_vortex_elite rt 1369). RRBTD6_NO_RETARGETTYPE.
+        let first = rt.target_type.as_deref().is_some_and(|t| t != "Close") && !env_flag!("RRBTD6_NO_RETARGETTYPE");
+        let best = self.pick_target(q, rt.distance, first, |b| !b.hit_by(&pr.hit) && (!b.camo(&self.defs[b.kind]) || pr.camo) && !(mn > 0.0 && { let a = at(b); (a[0] - q[0]).powi(2) + (a[1] - q[1]).powi(2) < mn * mn }), at);
         let tpos = best.map(|i| at(&self.bloons[i]));
         let tid = best.map(|i| self.bloons[i].id);
         if env_flag!("DBGRT") { eprintln!("DBGAIM RT rt {} pid {} q {:?} best {:?} tpos {:?} n {}", self.round_clock, pr.spec.pid, q, tid, tpos, self.bloons.iter().filter(|b| { let a = at(b); (a[0]-q[0]).powi(2)+(a[1]-q[1]).powi(2) <= rt.distance*rt.distance }).count()); }
@@ -31827,7 +32227,12 @@ impl Game {
         // rolled for; recording ninja_320 rt 2005.)
         // (Not after an immune hit: the shot bounces off before its collide behaviours;
         // recording ninja_030, no roll for the Leads until rt 2582; the callers check it.)
-        b.hp > 0 && b.wind.is_none() && on_map(b.pos, 0.0) && !behind && !filtered && !entering
+        // P-WINDBAD: Wind.Collide (VERIFIED-DECOMP 58.2 @0x18101ddd0) returns for TypedTagsBitmask
+        // 0x1000 (Bad) and 0x8000 (Miniboss) whatever affectMoab says (only the 0x2000 Moabs test
+        // reads it): a BAD, or a boss (tags Moabs, Boss, Bad), is never blown back. Owner report:
+        // the Druid paragon's tornado (affectMoab true) pushed BADs back. RRBTD6_NO_WINDBAD.
+        let bad = !env_flag!("RRBTD6_NO_WINDBAD") && d.tags.iter().any(|t| t == "Bad" || t == "Miniboss");
+        b.hp > 0 && b.wind.is_none() && on_map(b.pos, 0.0) && !behind && !filtered && !entering && !bad
     }
 
     #[track_caller]
@@ -33813,6 +34218,12 @@ impl Game {
                                 if (b.pos[0] - at[0]).powi(2) + (b.pos[1] - at[1]).powi(2) >= r2 {
                                     continue;
                                 }
+                                // P-CHILLBAD: Chilled.SlowNearby (VERIFIED-DECOMP 58.2 @0x180fbada0) skips
+                                // TypedTagsBitmask 0x1000 Bad / 0x8000 Miniboss (and isImmuneToSlow, not
+                                // exported). RRBTD6_NO_CHILLBAD.
+                                if !env_flag!("RRBTD6_NO_CHILLBAD") && d.tags.iter().any(|t| t == "Bad" || t == "Miniboss") {
+                                    continue;
+                                }
                                 if d.is_moab && !cn.moab {
                                     continue;
                                 }
@@ -33836,6 +34247,9 @@ impl Game {
                             let at = self.projectiles[p].pos;
                             let (hid, hpos, hlayer) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].layer);
                             let mut c: Vec<(f32, u64, [f32; 2])> = self.bloons.iter().filter(|b| b.id != hid && !b.held)
+                                // P-CHILLBAD: Chilled.ShrapnelFilter = BloonFilter (VERIFIED-DECOMP 58.2
+                                // @0x180fb90d0): no 0x1000 Bad / 0x8000 Miniboss target. RRBTD6_NO_CHILLBAD.
+                                .filter(|b| env_flag!("RRBTD6_NO_CHILLBAD") || !self.defs[b.kind].tags.iter().any(|t| t == "Bad" || t == "Miniboss"))
                                 .map(|b| ((b.pos[0] - at[0]).powi(2) + (b.pos[1] - at[1]).powi(2), b.id, b.pos))
                                 .filter(|x| x.0 <= cs.range * cs.range).collect();
                             c.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -33882,6 +34296,12 @@ impl Game {
                 // ends after 3 s though the MOAB was hit again meanwhile.)
                 let b = &self.bloons[i];
                 spec.effects.retain(|e| !(e.first_hit_only && b.effects.iter().any(|x| *x.id == *e.id)));
+                // P-CHILLBAD: Chilled.Collide (VERIFIED-DECOMP 58.2 @0x180fb9180) puts the slow on only
+                // when !IsBossOrImmune (@0x180fbabe0: 0x1000 Bad, 0x8000 Miniboss, isImmuneToSlow);
+                // hitBloon is set either way. RRBTD6_NO_CHILLBAD.
+                if !env_flag!("RRBTD6_NO_CHILLBAD") && self.defs[b.kind].tags.iter().any(|t| t == "Bad" || t == "Miniboss") {
+                    spec.effects.retain(|e| !e.first_hit_only);
+                }
             }
             // SilasApplyRime is collisionPass 1: a shot an immune bloon destroyed in pass 0's
             // Damage.Collide puts no Rime on (recording silas_l03_mk rt 3219: shot 1907 exhausted
@@ -34130,6 +34550,16 @@ impl Game {
                 "trance" => {
                     let b = &self.bloons[i];
                     if b.has_effect(&e.id) || e.immune & b.properties(&self.defs[b.kind]) != 0 {
+                        continue;
+                    }
+                    // P-TRANCEBAD: TranceBloon.Collide (VERIFIED-DECOMP 58.2 @0x18101dfd0, 58.0
+                    // @0x180cf4b30) skips the trance for TypedTagsBitmask 0x1000 Bad, 0x4000 Boss,
+                    // 0x8000 Miniboss, 4 Golden (BloonModel.Tag enum order), isBoss or a
+                    // BadImmunityModel bloon, as KnockBloonOutOfBounds does. RRBTD6_NO_TRANCEBAD.
+                    let d = &self.defs[b.kind];
+                    if !env_flag!("RRBTD6_NO_TRANCEBAD")
+                        && (d.is_boss || d.bad_immunity || d.tags.iter().any(|t| matches!(t.as_str(), "Bad" | "Boss" | "Miniboss" | "Golden")))
+                    {
                         continue;
                     }
                     let Some(c) = self.towers.iter().find(|t| t.id == owner).map(|t| t.pos) else { continue };
@@ -35460,6 +35890,41 @@ impl Game {
                 }
             }
         }
+        // VERIFIED-DECOMP P-INTVGRID (58.2): Targetting.GetTargets (@0x18131ac50; BloonManager.GetTarget
+        // @0x18130ada0 passes ignoreLineOfSight) walks CollisionGrid.GetInRange (@0x182abfc50: point,
+        // range, margin 40, radius override -1; CollisionState init @0x182ac0640) and takes the first
+        // live, not invulnerable bloon its filter passes. CollisionState.MoveNext (@0x182ac0880) yields
+        // a bucket's bloons only if it is the query's own cell, its box (Bucket.centre, grid-local,
+        // +- bucketExtent sqrt(200)) lies inside the query box, or Position is within range + the
+        // bloon's radius (then a MOAB's circles, each within range + its radius): `grid_hit`.
+        // Recording druid_401 rt 2406: carried Blue 1413 53.9 from Ball 1656 (cell centre 49.85) is
+        // left; the game's bolt waits to 2408 for a track bloon. RRBTD6_NO_INTVGRID: the older
+        // P-CELLCIRCLE square / circle below.
+        if self.has_grid_rank && !env_flag!("RRBTD6_NO_INTVGRID") {
+            let mut cand: Vec<u32> = Vec::new();
+            self.ggrid.query(pos, range, 40.0, &self.grid_offsets, &mut cand);
+            let mut off: Vec<usize> = cand
+                .into_iter()
+                .map(|c| c as usize)
+                .filter(|&i| {
+                    let b = &self.bloons[i];
+                    let d = &self.defs[b.kind];
+                    b.off_track()
+                        && takes(b)
+                        && self.ggrid.visits(pos, range, i, b.cell_pos)
+                        && grid_hit(pos, range, b.pos, b.cell_pos, d.radius)
+                        && (!d.is_moab
+                            || d.circles.is_empty()
+                            || (0..d.circles.len()).any(|ci| {
+                                let o = self.circle_off(b, ci);
+                                let c = [b.pos[0] + o[0] - pos[0], b.pos[1] + o[1] - pos[1]];
+                                c[0] * c[0] + c[1] * c[1] <= (range + d.circles[ci][2]) * (range + d.circles[ci][2])
+                            }))
+                })
+                .collect();
+            off.sort_by_cached_key(|&i| { let (r, slot, o) = self.grid_query_key(pos, i); (r, std::cmp::Reverse(slot), o) });
+            return off.first().map(|&i| self.bloons[i].id);
+        }
         let mut off: Vec<usize> = (0..self.bloons.len()).filter(|&i| (self.bloons[i].off_track()) && takes(&self.bloons[i]) && {
             // (Through collisionChecker.BloonGrid's query from it, cell by cell: any bloon in a cell
             // of the square range around it, no distance of its own; recordings druid_400 rt 2369,
@@ -36064,8 +36529,24 @@ impl Game {
                 let g = [pos[0] + ox, -pos[1] + oy];
                 Box::new(KcState { start: pos, to: [g[0], -g[1]], born: self.steps as i64, ..Default::default() })
             });
+            // TrackTargetOrOrbitTower.Initialise (VERIFIED-DECOMP 58.2 @0x181017780) / OnEmit
+            // (@0x1810179a0) as it is emitted: lastTargetSearchElapsed = roundTime, maxSpeed and
+            // currentVelocity = maximumSpeedFrames, movementDirection = the shot's direction;
+            // emittedFrom (Projectile +0x188) its emit point.
+            let oto = spec.orbit_track.as_ref().map(|o| Box::new(OrbitTrack {
+                state: 0,
+                last: self.round_clock,
+                vel: o.max * FRAME_TIME,
+                max: o.max * FRAME_TIME,
+                acc: false,
+                dir: gdir.map(|v| [v[0], -v[1]]).unwrap_or([0.0, 1.0]),
+                tp: [0.0; 2],
+                angle: 0.0,
+                center: [pos[0], -pos[1]],
+            }));
             self.projectiles.push(Projectile {
                 adora: None,
+                oto,
                 fall,
                 scale_t: 0.0,
                 radius0: spec.radius,
@@ -36424,6 +36905,18 @@ impl Game {
         for (i, at) in std::mem::take(&mut self.queued_items) {
             self.purchase_item(i, at);
         }
+        for (i, slot) in std::mem::take(&mut self.queued_gizmos) {
+            match slot {
+                Some(s) => {
+                    self.coop_actor(s);
+                    self.buy_gizmo(i);
+                    self.coop_end_actor();
+                }
+                None => {
+                    self.buy_gizmo(i);
+                }
+            }
+        }
         self.step_first_id = self.next_id;
         self.moved_early.clear();
         self.phase = 0;
@@ -36505,6 +36998,7 @@ impl Game {
             self.spawn_emitted(k, path);
         }
         self.steps += 1;
+        self.late_made.clear();
         self.logic_sim_time(self.steps as u32, self.round_clock as u32);
         // RRBTD6_BFLOG: Factory<Bloon>'s list as the frame starts ("BFC rt id,..." with x for a dead
         // entry), against a recording's BF lines.
@@ -36858,6 +37352,10 @@ impl Game {
         self.emit_by = None;
         // RotateAreaAction.Process: map logic after the towers.
         self.logic_spin();
+        // EmitProjectileAction.Process (a delayed map projectile).
+        self.logic_emit_process();
+        // TrickyTracksTrainController.Process (map_gizmos.rs, P-TRAINPROC).
+        self.trains_process();
         // ActivateLightningRodZap.Process: the ability's behaviour after its tower's attacks
         // (recording sky_052 rt 496: the attack takes a Black the zap then destroys).
         for t in 0..self.towers.len() {
@@ -37135,6 +37633,17 @@ impl Game {
             if let Some(q) = pr.target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j])).map(|b| {
                 let at = if b.born > born { b.prev } else { b.pos };
                 [at[0] + off[0], at[1] + off[1]]
+            }).or_else(|| {
+                // P-INSTANTLEAKED: such a bloon leaking this frame was still valid when the shot's
+                // Instant ran before it (Bloon.Leaked @0x1812f2f80 ends in RootObject.Destroy
+                // @0x181280ca0, isDestroyed at once, so only for one processed after the shot): the
+                // shot takes its spot before the move (recording sniper_040_mk58 rt 3255, a bounced
+                // bullet on Green 367 as it leaks, 0.94 on, then its bounce). RRBTD6_NO_INSTANTLEAKED.
+                let id = pr.target?;
+                if env_flag!("RRBTD6_NO_INSTANTLEAKED") {
+                    return None;
+                }
+                self.leaked_now.iter().find(|x| x.0 == id && x.2 == self.sim_elapsed && x.3 > born).map(|x| [x.1[0] + off[0], x.1[1] + off[1]])
             }).or(pr.instant_pos) {
                 pr.pos = q;
                 pr.instant_set = true;
@@ -37357,6 +37866,10 @@ impl Game {
                 // exhaust burst starts from its tower's rotation now).
                 self.interval_shots(Some(u));
             }
+            let ot: Vec<usize> = (0..self.projectiles.len()).filter(|&p| self.projectiles[p].oto.is_some() && self.projectiles[p].born < now4).collect();
+            for p in ot {
+                self.orbit_track_step(p);
+            }
         } else {
             self.track_targets(None);
             // AdoraTrackTarget.Process, after the bloons have moved (the process list has them
@@ -37368,6 +37881,11 @@ impl Game {
             let sl: Vec<usize> = (0..self.projectiles.len()).filter(|&p| self.projectiles[p].spec.silas.is_some() && self.projectiles[p].born < self.sim_elapsed * 4).collect();
             for p in sl {
                 self.silas_step(p);
+            }
+            // TrackTargetOrOrbitTower.Process likewise, after the bloons and its TravelStrait move.
+            let ot: Vec<usize> = (0..self.projectiles.len()).filter(|&p| self.projectiles[p].oto.is_some() && self.projectiles[p].born < self.sim_elapsed * 4).collect();
+            for p in ot {
+                self.orbit_track_step(p);
             }
             // (Still in process-list order: recording druid_502 rt 1569, Superstorm 1205's ball
             // spawn draws before Ball Lightning 2252's bolt.)
@@ -38939,6 +39457,7 @@ mod tests {
         // SimRecorder's `# boss <family> <elite> <spawnRounds> gameType ...`.
         let mut boss: Option<BossGame> = None;
         let mut map_difficulty: Option<usize> = None;
+        let mut start_lives: Option<f64> = None;
         // SimRecorder's `# camo k` (camo priority on) and `# upgrade k path frame`.
         let mut camos: Vec<usize> = Vec::new();
         // SimRecorder's `# forced k`: InputManager.CreateTowerAt refused tower k, so the recorder made
@@ -38978,7 +39497,10 @@ mod tests {
         let mut game_removeables: Vec<String> = Vec::new();
         // `# mapitem regen <i> RegenRemovableModel_<name> ...`: MapModel.regenRemovables' order.
         let mut game_regens: Vec<String> = Vec::new();
+        // `# mapitem gizmo <i> MapGizmoModel_<name> ...`: Map.gizmos' order.
+        let mut game_gizmos: Vec<String> = Vec::new();
         let mut map_clicks: Vec<(String, usize)> = Vec::new();
+        let mut map_clicks_pre: Vec<(String, usize)> = Vec::new();
         // SimRecorder's `# place k frame`: tower k placed between recorded frames frame and
         // frame + 1 (InputManager.CreateTowerAt, as at the start) instead of before the first.
         let mut late: Vec<(usize, usize)> = Vec::new();
@@ -39061,6 +39583,9 @@ mod tests {
                 }
                 Some("RES") if f.get(1..4) == Some(&["r", "20", "30"][..]) => golden = true,
                 // `# xpscale <scales> map <mapDifficulty> ...`: the map's XP tier.
+                // `# lives <v>`: the scenario's start lives, set before the first round with
+                // Simulation.SetHealth(v, ignoreSoftCaps true) (long all-round runs on every map).
+                Some("#") if f.get(1) == Some(&"lives") => start_lives = f.get(2).and_then(|v| v.parse().ok()),
                 Some("#") if f.get(1) == Some(&"xpscale") => map_difficulty = f.iter().position(|x| *x == "map").and_then(|i| f.get(i + 1)?.parse().ok()),
                 Some("#") if f.get(1) == Some(&"camo") => camos.push(f[2].parse().unwrap()),
                 Some("#") if f.get(1) == Some(&"forced") => forced.push(f[2].parse().unwrap()),
@@ -39087,11 +39612,26 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"mapitem") && f.get(2) == Some(&"removeable") => {
                     game_removeables.push(f[4].trim_start_matches("RemoveableModel_").replace('_', " "));
                 }
+                Some("#") if f.get(1) == Some(&"mapitem") && f.get(2) == Some(&"gizmo") => {
+                    game_gizmos.push(f[4].trim_start_matches("MapGizmoModel_").replace('_', " "));
+                }
                 Some("#") if f.get(1) == Some(&"mapitem") && f.get(2) == Some(&"regen") => {
                     game_regens.push(f[4].trim_start_matches("RegenRemovableModel_").replace('_', " "));
                 }
                 Some("#") if f.get(1) == Some(&"mapbuy") => map_buys.push((f[2].to_string(), f[3].to_string(), f[5].parse().unwrap(), f.iter().position(|x| *x == "model").and_then(|i| f.get(i + 1)?.parse().ok()))),
-                Some("#") if f.get(1) == Some(&"mapclicked") => map_clicks.push((f[2].to_string(), f[3].parse().unwrap())),
+                // (The click runs in the frame of the F line after it, before that frame's Process:
+                // map_scrapyard_crusher_tw's crusher (PO line before "mapclicked ... 3700", which
+                // follows F rt 3699) is in the rt 3700 and 3701 dumps and its 3-frame Age expires
+                // in rt 3702's. The label can be one on from that F line (Ravine's, Tinkerton's,
+                // Ancient Portal's later clicks), so the clone runs it before stepping to the next
+                // F line (`map_clicks_pre`). RRBTD6_NO_MAPCLICKPOS: the label, after its frame's step.)
+                Some("#") if f.get(1) == Some(&"mapclicked") => {
+                    if env_flag!("RRBTD6_NO_MAPCLICKPOS") {
+                        map_clicks.push((f[2].to_string(), f[3].parse().unwrap()))
+                    } else {
+                        map_clicks_pre.push((f[2].to_string(), frames.len()))
+                    }
+                }
                 Some("#") if f.get(1) == Some(&"tabilityat") => tabilities_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap(), [f[6].parse().unwrap(), -f[7].parse::<f32>().unwrap()])),
                 Some("#") if f.get(1) == Some(&"place") => late.push((f[2].parse().unwrap(), f[3].parse().unwrap())),
                 Some("F") => {
@@ -39214,6 +39754,9 @@ mod tests {
         }
         g.boss_game = boss;
         g.map_difficulty = map_difficulty;
+        if let Some(v) = start_lives {
+            g.lives = v;
+        }
         // The recorder raises the lives cap so leaks don't end the run (SimRecorder).
         g.lives = 1e6;
         // (With MaxHealth / MaxSoftcapHealth 1e6: Simulation.AddHealth is set_Health(health + amount)
@@ -39533,6 +40076,15 @@ mod tests {
                     None => g.pointer = None,
                 }
             }
+            // Map clicks before this frame's step (`map_clicks_pre`).
+            for (name, at) in &map_clicks_pre {
+                if *at == fi {
+                    let ok = g.map_click(name);
+                    if verbose {
+                        eprintln!("    map click {name} before frame {fi}: {ok}");
+                    }
+                }
+            }
             // Frame by frame on the game's own count (roundTime repeats on the frame between
             // rounds, which the next round starts at the end of: Simulation.Simulate,
             // BossBloonManager.AutoStartNextRound).
@@ -39640,7 +40192,21 @@ mod tests {
             // The bridge queues the sale (UnityToSimulation.SellRemoveable): cash moves a frame after
             // the recorded one ("mapbuy_result ... at f+1").
             for (kind, name, at, model) in &map_buys {
-                if *at != fi {
+                // (A gizmo is queued after `at` - 1, so it is bought as the step to `at` starts, like
+                // a Geraldo item: recording map_workshop_powercore_tw, the ReverseMotor's bloon speed
+                // shows at rt 1800 and its 1800 frames end at 3599; the PowerCore's cash at 2700.)
+                if *at != fi + (kind == "gizmo") as usize {
+                    continue;
+                }
+                // A gizmo (`- cost C`, no model index): the clone's of that name (the recorded index is
+                // Map.gizmos', in `# mapitem gizmo` order).
+                if kind == "gizmo" {
+                    let i: Option<usize> = name.strip_prefix("gizmo#").and_then(|k| k.parse::<usize>().ok()).and_then(|k| game_gizmos.get(k).cloned()).or(Some(name.replace('_', " ")))
+                        .and_then(|n| (0..g.gizmo_count()).find(|&j| g.gizmo(j).is_some_and(|d| d.name == n)));
+                    let ok = i.map(|j| g.queued_gizmos.push((j, None)));
+                    if verbose {
+                        eprintln!("    map buy gizmo {name} (clone {i:?}) at frame {fi}: {ok:?}");
+                    }
                     continue;
                 }
                 // The game's k-th removeable of that name -> the clone's k-th of that name.
@@ -39667,10 +40233,14 @@ mod tests {
                     eprintln!("    map buy {kind} {name} (model {model:?}, clone {clone:?}) at frame {fi}: {}", match ok { Some(o) => format!("{o}"), None => "no clone support / no such removeable".into() });
                 }
             }
-            // Map clicks (`# mapclicked`): no clone InteractableClick triggers yet.
+            // Map clicks (`# mapclicked`, the name the simulation got): Map.InteractableClicked, the
+            // frame the game ran it (as a sale, after the recorded frame).
             for (name, at) in &map_clicks {
-                if *at == fi + 1 && verbose {
-                    eprintln!("    map click {name} at frame {fi}: no clone InteractableClick triggers");
+                if *at == fi {
+                    let ok = g.map_click(name);
+                    if verbose {
+                        eprintln!("    map click {name} at frame {fi}: {ok}");
+                    }
                 }
             }
             // A targeted use (`# tabilityat`): DoorGunner / Tech Bot / Overclock on a tower

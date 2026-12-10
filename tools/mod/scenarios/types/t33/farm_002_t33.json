@@ -1,0 +1,1 @@
+{"name": "farm_002_t33", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "frames": 3600, "quit": true, "round": 33, "towers": [{"id": "BananaFarm-002", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey", "x": -96.815414, "y": -30.9}], "cash": 10000000, "ability_auto": true}

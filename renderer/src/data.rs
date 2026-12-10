@@ -11,6 +11,9 @@ use std::collections::HashMap;
 pub struct BloonMutatorData {
     pub bad_immunity_ids: Vec<String>,
     pub bad_immunity_tags: Vec<String>,
+    /// MinibossImmunity.FilterMutation: a mutator id starting with one of these is let onto a
+    /// Miniboss before the BAD lists are tried.
+    pub exclusive_miniboss_allowed_list: Vec<String>,
 }
 
 /// A BloonOverlayScriptable: its displayLayer and its prefab per BloonOverlayClass name.
@@ -77,6 +80,10 @@ pub struct GameData {
     /// The tower a Power places, by Power id.
     #[serde(default)]
     pub power_towers: HashMap<String, PowerTower>,
+    /// EmitProjectileActions' projectile and emission by "<map key>:<action id>" (map.json logic
+    /// "Emit" actions name them; tools/assets/build_game_data.py map_projectiles).
+    #[serde(default)]
+    pub map_projectiles: HashMap<String, MapProj>,
     /// EndRoundModModel of the difficulty (Medium: 60).
     #[serde(default)]
     pub end_round: Option<usize>,
@@ -1169,6 +1176,9 @@ pub struct Support {
     /// FilterInTowerTiersModel: the least tier on each path a tower it buffs must have.
     #[serde(default)]
     pub min_tiers: [u8; 3],
+    /// FilterHighestTowerTierModel: (minTier, maxTier, applyFilterToHeroLevel, forTowerIds).
+    #[serde(default)]
+    pub highest_tier: Option<(i32, i32, bool, Vec<String>)>,
     /// Buff icon (UiBuffIcons sprite) shown over towers it reaches (showBuffIcon).
     #[serde(default)]
     pub icon: Option<String>,
@@ -2249,6 +2259,13 @@ pub struct Alternate {
     pub priority: i32,
 }
 
+/// A map's EmitProjectileAction projectile (game.json "map_projectiles").
+#[derive(Deserialize, Clone)]
+pub struct MapProj {
+    pub projectile: Proj,
+    pub emission: Emission,
+}
+
 #[derive(Deserialize, Clone)]
 pub struct Emission {
     pub kind: String,
@@ -2622,6 +2639,9 @@ pub struct Retarget {
     /// Its TravelStrait comes first in the behaviours: a delayed bounce re-aims after the move.
     #[serde(default)]
     pub after_travel: bool,
+    /// targetType ("Close", or "" for none); None in older data (treated as Close).
+    #[serde(default)]
+    pub target_type: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -3142,6 +3162,9 @@ pub struct Proj {
     /// AdoraTrackTargetModel (Neva-Miss darts).
     #[serde(default)]
     pub adora: Option<AdoraSpec>,
+    /// TrackTargetOrOrbitTowerModel (Dark Dungeons' DungeonStatue light).
+    #[serde(default)]
+    pub orbit_track: Option<OrbitTrackSpec>,
     /// FilterAllExceptTargetModel: hits only its target bloon.
     #[serde(default)]
     pub only_target: bool,
@@ -3634,6 +3657,9 @@ pub struct Turbo {
     pub lifespan: f32,
     pub mult: f32,
     pub extra_damage: f32,
+    /// TurboModel.dontBlockActivation: a running Turbo doesn't make the ability active (P-TURBOBLOCK).
+    #[serde(default)]
+    pub dont_block: bool,
     /// projectileDisplay: the weapons' projectiles' display while it runs (display only).
     #[serde(default)]
     pub display: Option<String>,
@@ -4333,6 +4359,26 @@ pub struct AdoraSpec {
     pub after_delay: Option<f32>,
     #[serde(default)]
     pub target_type: String,
+}
+
+/// TrackTargetOrOrbitTowerModel (build_game_data.py): maxTargetRange, rotation (degrees a frame),
+/// the speeds / acceleration (units a second), the accelerate / decelerate angles, orbitSpeed
+/// (degrees a frame), orbitDistance / orbitTolerance, searchDelay (seconds), tagsToIgnore.
+#[derive(Deserialize, Clone, Debug)]
+pub struct OrbitTrackSpec {
+    pub range: f32,
+    pub rotation: f32,
+    pub min: f32,
+    pub max: f32,
+    pub accel: f32,
+    pub accel_in: f32,
+    pub decel_gt: f32,
+    pub orbit_speed: f32,
+    pub orbit_dist: f32,
+    pub orbit_tol: f32,
+    pub search_delay: f32,
+    #[serde(default)]
+    pub ignore_tags: Vec<String>,
 }
 
 /// ScrapProjectileModel's fields (build_game_data.py).

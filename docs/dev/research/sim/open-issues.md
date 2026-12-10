@@ -962,3 +962,23 @@
     range, +0x5c) -> kept and stored in lastPositionInsideParent; else the stored spot, first set to the target
     bloon if it is inside that range, else the parent's position. game.rs drone_final_tweak matches this.
   - Port plan: none needed (typed_target_from_ex / pursuit_target / drone_final_tweak cover all three branches).
+
+### BAD SET (pending/bad, round 100 BAD vs every tier 5 / paragon / level-20 hero, 2026-12-09)
+- Fixed: P-ZONEBAD (SlowBloonsZone mutators filtered by BadImmunity: silas_l20 matches; scrapper_005,
+  ice_050, obyn_l20 now only projectile/state frames differ), P-GALVBAD (Galvanized stun not on a BAD:
+  sky_050 bloon frames 0), HYPOTHESIS P-STATEBAD (a shot's own filtered mutator doesn't count for
+  DamageModifierForBloonState on a BAD). bad 68 -> 69/112.
+- Open, one-offs by first bloon-health difference (clone minus game at that frame):
+  - mermonkey_050 rt 120: the scenario's `ability 120` Snowstorm fires in the clone, the game's first
+    ability throw is rt 892 (same scenario at r40, mermonkey_050, fires at 120). Lead: why Activate(false)
+    is refused at r100 (Ability.CanUseAbility @0x181125830 iterates behaviours' vtable +0x8e8).
+  - ice_paragon rt 5462: clone BAD ahead 0.013. The game's BM lines put "IceParagon:Eclipse" (no expiry)
+    on the BAD at rt 5461 and it slows from 5462; the clone never adds that id (it adds
+    IceParagon:EclipseFreeze, stepping at frozen speed 2.25, from ~5761). Lead: the Eclipse mutator's source.
+  - wizard_050 rt 894 (+420), tack_paragon rt 198 (+80: 8 SubProjectile 10s with 5xxTackShooterMeteorDot on),
+    spike_050 rt 1050 (+10), sniper_005 rt 540 (+6), churchill_l20 rt 597 (-1200, MachineGun only hit
+    in the clone that frame), desperado_050 rt 508 (-240, DesperadoMark), engineer_paragon rt 1309 (-100)
+    and druid_paragon rt 262 (-25): no clone projectile hit that frame, the game's damage comes from
+    elsewhere (ability / non-projectile path).
+  - Cash/children at the BAD's pop: sniper_paragon rt 292, wizard_paragon rt 567, super_050 rt 2395,
+    bucc_paragon rt 950 (pierce 28 vs 10).

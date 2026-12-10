@@ -236,9 +236,10 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
     <type>". The log shows cost, IsInteractable/IsDisabled (gizmos) and isActive before/after.
   - Harness (game.rs): "# mapbuy removeable ... model i" sells map.json's i-th removeable (MapModel.removeables
     index i) via Game::sell_removeable after that frame. Whether the two orders match is unverified; check it on
-    the first recording (verbose prints the clone's name for it). Gizmo and regen buys
-    and "# mapclicked" are parsed and only printed in verbose mode: the clone has no InteractableClick triggers,
-    gizmos or RegenRemovable sells yet (MAP_FEATURES item 3), so those recordings will differ until they exist.
+    the first recording (verbose prints the clone's name for it). Regen buys go by name ("# mapitem regen"),
+    "# mapclicked" calls Game::map_click. A gizmo buy ("# mapbuy gizmo <name> ...") is queued after frame - 1 and
+    bought as the step to `frame` starts (Game::queued_gizmos, like a Geraldo item), with the roundTime before
+    that frame's increment (map_workshop_powercore_tw MATCH).
 - `UpgradeSpec.round`, `TowerSpec.place_round`, `TowerSpec.sell_round`: at a round's start instead of a frame, on
   the spec's own tower; the body gets "# upgrade / # place / # sell" with the frame it happened after (the harness
   reads those lines anywhere, no change). test_round_actions.

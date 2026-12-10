@@ -339,6 +339,8 @@ impl Replica{
             },
             // Map.SellRemoveable takes the cash of the player who bought it; anyone may.
             Action::Removeable{index}=>g.sell_removeable(*index as usize),
+            Action::MapClick{index}=>g.map_click_index(*index as usize),
+            Action::Gizmo{index}=>{if (*index as usize)<g.gizmo_count(){g.queued_gizmos.push((*index as usize,Some(slot)));}true}
             Action::CollectBanks=>{
                 let banks:Vec<usize>=(0..g.towers.len()).filter(|&o|g.towers[o].bank>0.0&&self.owns(slot,g.towers[o].id)).collect();
                 for o in banks{g.collect_bank(o);}

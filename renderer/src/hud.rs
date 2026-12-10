@@ -87,6 +87,8 @@ pub enum Action {
     Upgrade(usize),
     Sell,
     SellRemoveable,
+    /// The selected map machine's button.
+    BuyGizmo,
     /// The advanced stats' eye button: the panel shows Pops (true) or Damage (false); saved.
     ShowPops(bool),
     Target(TargetMode),
@@ -164,6 +166,9 @@ pub struct Hud {
     remove_menu: Node,
     /// The removeable's cost and whether the player can pay, while one is selected.
     pub removeable: Option<(i32, bool)>,
+    /// A selected map machine's button (MapGizmoToSimulation: GetButtonText, IsConfirmable): the
+    /// same TowerSelectionMenu RemoveBtn as a removeable's.
+    pub gizmo_button: Option<(String, bool)>,
     pub(crate) sprites: Sprites,
     pub(crate) fonts: Fonts,
     /// icon_key(upgrade name) -> sprite name.
@@ -563,6 +568,7 @@ impl Hud {
                 menu
             },
             removeable: None,
+            gizmo_button: None,
             tsm,
             sprites,
             fonts,
@@ -665,7 +671,7 @@ impl Hud {
 
     /// True if the point is over a HUD panel or button (map input should ignore it).
     pub fn blocks(&self, p: Vec2) -> bool {
-        if self.removeable.is_some() && self.remove_menu.rect("Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn").is_some_and(|r| r.contains(p)) {
+        if (self.removeable.is_some() || self.gizmo_button.is_some()) && self.remove_menu.rect("Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn").is_some_and(|r| r.contains(p)) {
             return true;
         }
         let l = Self::layout();
@@ -2014,6 +2020,14 @@ impl Hud {
             draw_tree(&mut self.remove_menu, map, &mut ctx);
             if afford && self.remove_menu.clicked(BTN) {
                 out.push(Action::SellRemoveable);
+            }
+        } else if let Some((label, ok)) = self.gizmo_button.clone() {
+            const BTN: &str = "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn";
+            self.remove_menu.set_text(&format!("{BTN}/Text"), &label);
+            self.remove_menu.set_text_color(&format!("{BTN}/Text"), if ok { WHITE } else { Color::new(1.0, 0.4, 0.4, 1.0) });
+            draw_tree(&mut self.remove_menu, map, &mut ctx);
+            if ok && self.remove_menu.clicked(BTN) {
+                out.push(Action::BuyGizmo);
             }
         }
         draw_tree(&mut self.left, map, &mut ctx);

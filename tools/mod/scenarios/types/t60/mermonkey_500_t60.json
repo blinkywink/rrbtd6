@@ -1,0 +1,1 @@
+{"name": "mermonkey_500_t60", "map": "Logs", "difficulty": "Hard", "mode": "Clicks", "frames": 3600, "quit": true, "round": 60, "towers": [{"id": "Mermonkey-500", "x": -2.8, "y": 3.0}], "ability": 120, "cash": 10000000, "seed": 48564413, "ability_auto": true}

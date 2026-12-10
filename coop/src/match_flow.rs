@@ -55,6 +55,12 @@ pub enum Action{
     /// The co-op Defeat screen's Retry, after "Restart?" (CoopDefeatScreen.OnRestartClicked ->
     /// RestartAction): the match starts again for everyone.
     Restart,
+    /// A tap on map prop `index` of the map's clickable props that reached the simulation
+    /// (Map.InteractableClicked with its name; the tapping and sequences are the sender's own UI).
+    MapClick{index:u16},
+    /// The popup's button of map machine `index` (MapGizmoToSimulation.OnButtonConfirm ->
+    /// UnityToSimulation.OnInteractWithGizmo: queued, bought as the next step starts).
+    Gizmo{index:u16},
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum TowerChange{
@@ -83,7 +89,7 @@ impl Action{
             Self::Point{at,..}|Self::Pointer{at}|Self::Collect{at}=>point(at),
             Self::Tower{change:TowerChange::MovePet{slot,at},..}=>*slot<2&&point(at),
             Self::Tower{change:TowerChange::Merge{slot,..},..}=>*slot<8,
-            Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}=>*index<1024,
+            Self::Ability{index,at,target,..}=>*index<256&&at.as_ref().is_none_or(point)&&!(at.is_some()&&target.is_some()),Self::Speed{value}=>matches!(value,1|3),Self::Removeable{index}|Self::MapClick{index}|Self::Gizmo{index}=>*index<1024,
             Self::Paragon{extra,..}=>extra.is_finite()&&*extra>=0.0&&*extra<1e9,
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),

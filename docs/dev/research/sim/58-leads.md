@@ -937,3 +937,57 @@ Phoenix, Bloonscrapper first shot not looked at.
 - Castle Revenge acid pool (rt_0143, Alchemist-103, attackThroughWalls): the game shuffles 13 points,
   the clone 52 (none behind walls matter: through walls; none invulnerable). 15 overlapping paths
   there: maybe only some paths' segments count (round's paths?). Open.
+
+## 2026-12-09 (4): root sniper, Retaliation (P-TURBOBLOCK, P-TURBOROUNDTIME)
+- sniper_015 (Cargo, Elite Defender): Retaliation from a lost life at rt 392, the recorder's forced Activate(true)
+  at 400. VERIFIED-DECOMP 58.2: Ability.IsReady (@0x181126900) checks get_IsActive even when forced; Turbo.IsActive
+  (@0x1811a16b0) is true while the tower carries its mutator unless TurboModel.dontBlockActivation (+0x40; set only
+  on DanD's Transform Ability). So the forced activation leaves it (the clone renewed it, its 7 s ending at 819 for
+  812). P-TURBOBLOCK in ability_active; data: Turbo.dont_block (build_game_data `dont_block`; local game.json,
+  game_mk.json(.zst), game_mk_all.json patched on the PC and the Mac: 36 DanD blocks; hosted data needs republishing).
+- Then it ended a frame early: Turbo.Activate (@0x1811a13c0) adds a timed mutator of lifespanFrames, one off per
+  Mutable.RemoveExpiredMutators (@0x181277070, which skips a mutator flagged +0x1d unless its argument is set);
+  its caller is virtual, not traced. The game's ends at rt 812 = F 813 with the round clock held at F 485:
+  HYPOTHESIS P-TURBOROUNDTIME, counted on roundTime (ActiveTurbo.counted), as ability attacks' lifespans are.
+  sniper_015 MATCH. RRBTD6_NO_TURBOBLOCK / RRBTD6_NO_TURBOROUNDTIME.
+- sniper_040_mk58 rt 3255 (P-INSTANTLEAKED): a bounced bullet's Instant follows Green 367 (newer than the shot, so its
+  spot before moving) as it leaks. Bloon.Leaked (@0x1812f2f80) ends in RootObject.Destroy (@0x181280ca0: isDestroyed
+  at once), so the shot, processed before the bloon, still saw it valid: it moves to the leaking bloon's pre-move spot
+  (Game.leaked_now), then bounces at 3257. MATCH. RRBTD6_NO_INSTANTLEAKED.
+- OPEN druid_041 / 042 / 140 / 240 (Jungle's Bounty, Tutorial r40): rt 1837 a MOAB (137 hp) leaks as round 40 ends;
+  game 1e6 -> 999384, the clone 999385. Clone: TakeDamage 616 at 1e6, then the round end's Jungle's Bounty
+  BonusLivesOnAbility +1 (@0x18114c6a0: set_Health(health + amount)) goes in. Game numbers fit the round end running
+  BEFORE the leak's damage: the +1 clamped at MaxHealth 1e6 (set_Health @0x180bfeb90; the recorder sets MaxHealth and
+  MaxSoftcapHealth 1e6), then -616; bananafarm_005_mk's same frame (1e6 -> 999424 = +40 first, uncapped, then -616)
+  agrees. But Bloon.Leaked (@0x1812f2f80) calls TakeDamage (@0x180bfbe40, immediate) before BloonManager.BloonLeak,
+  so the round end must come before the MOAB's own Process: find what ends the round (RoundManager / Simulate order)
+  with that MOAB still out. Not changed.
+
+## 2026-12-09 (4): rt_* acid pool lists, Skywarden range filter (P-ACIDIDLE, P-HIGHESTTIER)
+
+- P-ACIDIDLE (HYPOTHESIS, recordings; PathManager.GetPathSegmentsInRange @0x180f6ba10 takes a path
+  when !isHidden || isActive): the acid pool's list counts the dormant paths' segments too, as the
+  TrackTargetSupplier lists do (visible_points). rt_0018 / rt_0601: the game shuffles 21 / 19, the
+  active path's 9 and the dormant one's. RRBTD6_NO_ACIDIDLE.
+- P-HIGHESTTIER (VERIFIED-DECOMP FilterHighestTowerTier.FilterTowerModel @0x180e16b40): a support's
+  FilterHighestTowerTierModel: for a tower whose baseId is in forTowerIds (any, with none listed), a
+  hero passes unless applyFilterToHeroLevel, else minTier <= TowerModel.tier <= maxTier. The data
+  build dropped it: the Skywarden's +3 RangeSupport reached every tower (maxTier 2 .. 5 by the
+  Skywarden's tier); Rosalia 17-20's Dartling supports carry [4, 5, Dartling] too. rt_0079: the
+  Alchemist 0-0-3 by a Skywarden 1-1-0 keeps range 45 in the game. New `highest_tier` support field
+  (build_game_data.py; game_data step 26). RRBTD6_NO_HIGHESTTIER.
+- Not a rule: the acid list is remade on a range change (alch_052's transformation +27 range at 121
+  shuffles anew); rt_0079 / rt_0667's frame-2 remake was the Skywarden support above.
+- Both: 2537 recordings (rt, update58, canaries, alch, beast, wizard, sky, rosalia, selections) 0
+  newly differ, newly match rt_0649, update58/lg_40, lg_84; rosalia hero sets (37) unchanged. rt 27/650.
+- Open: Castle Revenge track lists (rt_0143 acid 13 vs 52; rt_0342 / rt_0675 Spike lists too): the
+  game counts one of the 4-5 overlapping paths by the castle (Path1, Path2, PathMoabTop, PathExitTop,
+  PathBoss); likely the others are hidden + inactive at round start (needs the paths' isActive /
+  isHidden from the game). rt_0058 (KartsNDarts, one path): 18 vs 20, unexplained.
+- DONE (2026-12-09, P-INTVGRID, RRBTD6_NO_INTVGRID): Ball Lightning's carried targets (CreateProjectileOnInterval ->
+  BloonManager.GetTarget @0x18130ada0 -> Targetting.GetTargets @0x18131ac50, ignoreLineOfSight) come from
+  CollisionGrid.GetInRange (@0x182abfc50: range, margin 40, override -1; init @0x182ac0640; MoveNext @0x182ac0880):
+  own cell, bucket box inside the query box, or Position within range + bloon radius (+ MOAB circles) = `grid_hit`.
+  Replaces P-CELLCIRCLE there. druid_401 rt 2406 (carried Blue 1413 53.9 away was bolted early) now to rt 3392
+  (7 position frames: bolt / bloon label swap at one spot); druid_410, druid_420_strong newly match; newly differ none
+  (druid root + pending druid mk_t4 mk_t5 mk_up update58 lives combo mk_combo). druid_302 still differs (other cause).

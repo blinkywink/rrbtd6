@@ -37,14 +37,33 @@ HEROES = [("Quincy", "quincy"), ("Gwendolin", "gwen"), ("Striker Jones", "jones"
 OTHER = [("Maps", [("Map spot checks", ["maps"]), ("Towers on many maps", ["maptowers"]), ("Heroes on other maps", ["hero_maps"]), ("Tier 5 towers on other maps", ["t5_maps"]), ("Logs (water map)", ["logs"])]),
          ("Monkey Knowledge", [("All knowledge on", ["mk"]), ("Upgraded towers", ["mk_up"]), ("Tier 4 towers", ["mk_t4"]), ("Tier 5 towers", ["mk_t5"]), ("Abilities", ["mk_ab"]), ("Combos", ["mk_combo"]), ("Heroes", ["mk_hero"]), ("Every map", ["mk_maps"]), ("Towers on maps", ["mk_maptowers"]), ("Some knowledge on", ["mk_sub"])]),
          ("Paragons & combos", [("Paragons", ["paragon"]), ("Tower combos", ["combo", "combo_open"]), ("MOAB-class bloons", ["moab"])]),
-         ("Powers", [("Powers", ["powers"])])]
+         ("Powers", [("Powers", ["powers"])]),
+         ("Bloon types & BADs", [("Every tier 5, paragon and hero vs a BAD", ["bad"])] + [(f"Every tier vs {t} (round {r})", [f"types_t{r}"]) for r, t in
+          [(17, "regrow"), (20, "black"), (22, "white"), (28, "lead"), (33, "camo"), (42, "rainbow"), (44, "zebra"),
+           (46, "fortified ceramic"), (60, "BFB"), (62, "purple"), (93, "DDT")]] + [("Every map, rounds 1 to 140", ["full140"])])]
+
+
+# The recordings live on the Mac only (since 2026-12-09): with none here, the names come from
+# website/recordings_list.txt (paths under the recordings folder, one per line; publish.sh refreshes
+# it over ssh). Only names are read.
+LIST = os.path.join(HERE, "recordings_list.txt")
+_listed = None
 
 
 def files(set_name):
-    if set_name in ("dart", "boomerang"):
-        fs = glob.glob(os.path.join(REC, f"{set_name}_*.rec"))
+    global _listed
+    if glob.glob(os.path.join(REC, "pending", "*", "*.rec")):
+        if set_name in ("dart", "boomerang"):
+            fs = glob.glob(os.path.join(REC, f"{set_name}_*.rec"))
+        else:
+            fs = glob.glob(os.path.join(REC, "pending", set_name, "*.rec"))
     else:
-        fs = glob.glob(os.path.join(REC, "pending", set_name, "*.rec"))
+        if _listed is None:
+            _listed = [l.strip() for l in open(LIST, encoding="utf-8")] if os.path.exists(LIST) else []
+        if set_name in ("dart", "boomerang"):
+            fs = [l for l in _listed if "/" not in l and l.startswith(set_name + "_") and l.endswith(".rec")]
+        else:
+            fs = [l for l in _listed if l.startswith(f"pending/{set_name}/") and l.endswith(".rec")]
     return [f for f in fs if not SKIP.search(os.path.basename(f))]
 
 

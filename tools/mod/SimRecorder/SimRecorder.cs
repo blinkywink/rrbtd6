@@ -323,6 +323,8 @@ public class Scenario
     public int perf_spawn_count { get; set; } = 0;
     public int perf_spawn_frame { get; set; } = 60;
     public int perf_until_round { get; set; } = 0;
+    /// Outside perf: end the recording once round `until_round` (as shown) is finished.
+    public int until_round { get; set; } = 0;
     /// Lives kept at this (Simulation.SetHealth, past the soft cap); negative leaves them.
     public double lives { get; set; } = -1;
 }
@@ -518,6 +520,9 @@ public class Recorder : MelonMod
         if (sceneName == "MainMenuUi") menu = true;
         if (sceneName == "LoadingUI") pressed = true;
         if (sceneName == "DefeatUI" && phase == 2 && string.IsNullOrEmpty(Sc.end)) Done("defeat");
+        // A won game (OnVictory blocked) still opens the rewards scene (insta monkey reward) and
+        // pauses the game until the stuck check fires 60 s later: end the recording there.
+        if (sceneName == "RewardsUI" && phase == 2 && string.IsNullOrEmpty(Sc.end) && !Sc.freeplay) Done("victory");
     }
 
     public override void OnInitializeMelon()
@@ -1179,6 +1184,13 @@ public class Recorder : MelonMod
                     LoggerInstance.Msg("game paused before the round start; unpausing");
                     Il2CppAssets.Scripts.Simulation.TimeManager.gamePaused = false;
                 }
+                // Start lives (not perf, which keeps them topped up instead): set once before the
+                // first round and written as `# lives` so the clone starts with the same.
+                if (Sc.lives > 0 && !Sc.perf)
+                {
+                    sim.SetHealth((float)Sc.lives, true);
+                    Out?.WriteLine($"# lives {Sc.lives}");
+                }
                 InGame.instance.bridge.SetRound(Sc.round - 1, false);
                 InGame.instance.bridge.StartRound();
                 LoggerInstance.Msg($"round set {Sc.round - 1}, start requested; current {sim.GetCurrentRound()}");
@@ -1256,6 +1268,8 @@ public class Recorder : MelonMod
                     break;
                 }
                 if (Recorded >= Sc.frames) Done("ok");
+                // `until_round`: done once the round shown passes it (round `until_round` finished).
+                else if (Sc.until_round > 0 && InGame.instance.bridge.simulation.GetCurrentRound() + 1 > Sc.until_round) Done("ok: round " + Sc.until_round);
                 break;
         }
     }

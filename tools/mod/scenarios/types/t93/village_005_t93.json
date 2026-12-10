@@ -1,0 +1,1 @@
+{"name": "village_005_t93", "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "frames": 3600, "quit": true, "round": 93, "towers": [{"id": "MonkeyVillage-005", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey", "x": -96.815414, "y": -30.9}], "ability": 120, "cash": 10000000, "seed": 945069839, "ability_auto": true}

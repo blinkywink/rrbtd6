@@ -8,6 +8,7 @@ local_extracted/maps/<key>/map.json, local_extracted/sprites/.
 Usage: python -I tools/assets/build_game_data.py <local_extracted dir> <map key> <root GameModel index>
 Writes <local_extracted>/game/game.json.
 """
+import glob
 import json
 import re
 import struct
@@ -39,6 +40,17 @@ EXTRA_TOWERS = [t for t in os.environ.get("RRBTD6_EXTRA_TOWERS", "").split(",") 
 EXTRA_HEROES = [t for t in os.environ.get("RRBTD6_EXTRA_HEROES", "").split(",") if t]
 HERO_IDS = HEROES + EXTRA_HEROES
 
+
+# Map scenes' authoring components (Assets.Scripts.Unity.Towers.*) build_game_data's map_projectiles
+# turns into models: Filters, ProjectileBehaviors, and ones on a projectile's GameObject that are neither.
+SCENE_FILTERS = {"FilterMoab", "FilterAllExceptTarget", "FilterInvisible"}
+SCENE_BEHAVIORS = {"ProjectileFilter", "Damage", "Age", "Slow", "SlowModifierForTag", "DamageModifierForBloonType",
+                   "DamageModifierForRound", "TravelStrait", "TrackTarget", "ClearHitBloons", "RefreshPierce",
+                   "CreateProjectileOnContact", "CreateEffectOnContact", "CreateSoundOnProjectileCollision"}
+SCENE_NOT_BEHAVIORS = {"Effect", "SingleEmission"}
+# BloonPropertyHelper.GetImmunitiesFromDamageType (.cctor @0x1804ddde0), as galvanize_chain's table.
+DAMAGE_TYPE_IMMUNE = {"Sharp": 0x11, "Shatter": 1, "Explosion": 2, "Fire": 8, "Cold": 5, "Glacier": 4,
+                      "Energy": 0x49, "Plasma": 0x48, "Frigid": 0xC, "Acid": 0x40, "Normal": 0}
 
 # BloonOverlayClass's names in order (Il2Cpp.BloonOverlayClass; Invalid is -1).
 OVERLAY_CLASSES = ['Red', 'Blue', 'Green', 'Yellow', 'Pink', 'White', 'RedRegrow', 'BlueRegrow', 'GreenRegrow', 'YellowRegrow', 'PinkRegrow', 'WhiteRegrow', 'Moab', 'Bfb', 'Zomg', 'Ddt', 'Bad', 'Bloonarius', 'Lych', 'MiniLych', 'Vortex', 'Dreadbloon', 'Blastapopoulos', 'Wild']
@@ -1084,6 +1096,20 @@ def main():
                             "accel_in": af.get("accelerateInAngle", 0.0), "decel_gt": af.get("startDeceleratingIfAngleGreaterThan", 0.0),
                             "lifespan": af.get("lifespan", 0.0), "after_delay": af.get("delay", 0.0),
                             "target_type": af.get("targetType") or "First"}
+        # TrackTargetOrOrbitTowerModel (Dark Dungeons' DungeonStatue light): Game::orbit_track_step.
+        # .ctor (VERIFIED-DECOMP 58.2 @0x18154f030): searchDelayFrames = (int)(searchDelay x 60),
+        # the *Frames speeds x (1/60), tagsToIgnore = bloonTagFilter.Split (unless null or empty).
+        if pb.get("TrackTargetOrOrbitTowerModel"):
+            of = pb["TrackTargetOrOrbitTowerModel"][0]["f"]
+            out["orbit_track"] = {"range": of.get("maxTargetRange", 0.0), "rotation": of.get("rotation", 0.0),
+                                  "min": of.get("minimumSpeed", 0.0), "max": of.get("maximumSpeed", 0.0),
+                                  "accel": of.get("acceleration", 0.0), "accel_in": of.get("accelerateInAngle", 0.0),
+                                  "decel_gt": of.get("startDeceleratingIfAngleGreaterThan", 0.0),
+                                  "orbit_speed": of.get("orbitSpeed", 0.0), "orbit_dist": of.get("orbitDistance", 0.0),
+                                  "orbit_tol": of.get("orbitTolerance", 0.0), "search_delay": of.get("searchDelay", 0.0),
+                                  # (The Split separator array isn't resolved; the only model's filter,
+                                  # "Purple", has no separator either way.)
+                                  "ignore_tags": [t for t in (of.get("bloonTagFilter") or "").split(",") if t]}
         if hero_track and "seek" not in out and not pb.get("AdoraTrackTargetModel") and not pb.get("SilasTrackTargetModel"):
             out["seek"] = {"distance": 9999.0, "turn_rate": hero_track.get("rotation", 9.0) * 60.0,
                            "max_angle": 360.0, "new_targets": True}
@@ -1333,7 +1359,11 @@ def main():
             out["retarget"] = {"distance": rf["distance"], "max_bounces": rf["maxBounces"], "delay": rf["delay"],
                                # RetargetOnContact.BloonFilter (VERIFIED-DECOMP @0x180cd7e90): none nearer than minDistance.
                                "min_distance": rf.get("minDistance", 0.0),
-                               "expire_if_none": rf.get("expireIfNoTargetFound", True), "after_travel": after}
+                               "expire_if_none": rf.get("expireIfNoTargetFound", True), "after_travel": after,
+                               # RetargetOnContact.Retarget (VERIFIED-DECOMP 58.2 @0x180ffdfe0) ->
+                               # BloonManager.GetTarget (@0x18130ada0) by targetType: Close the
+                               # closest; else GetTargets' first (unsorted for an unnamed type).
+                               "target_type": rf.get("targetType") or ""}
         if pb.get("LightningModel"):
             # HYPOTHESIS P-LIGHTNING: an instant shot that chains to the closest unhit bloon within
             # splitRange every `delay` until its pierce is used (the split into `splits` branches
@@ -2650,6 +2680,8 @@ def main():
                 if x["type"] == "TurboModel":
                     out["turbo"] = {"lifespan": xf.get("lifespan", 0.0), "mult": xf.get("multiplier", 1.0),
                                     "extra_damage": xf.get("extraDamage", 0),
+                                    # dontBlockActivation: Turbo.IsActive is false (P-TURBOBLOCK).
+                                    "dont_block": bool(xf.get("dontBlockActivation")),
                                     # TurboMutator.Mutate (VERIFIED-DECOMP @0x180e7ac90): each weapon's
                                     # projectile takes projectileDisplay while it runs (visual).
                                     "display": (deref(xf.get("projectileDisplay")) or {"f": {}})["f"].get("assetPath") or None}
@@ -3249,11 +3281,19 @@ def main():
               if not kind:
                   continue
               sets, bases, min_tiers, skins, area_types = [], [], [0, 0, 0], [], []
+              # FilterHighestTowerTierModel (FilterTowerModel VERIFIED-DECOMP @0x180e16b40): for a
+              # tower whose baseId is in forTowerIds (or any, the list empty), heroes pass unless
+              # applyFilterToHeroLevel; else minTier <= TowerModel.tier <= maxTier (the Skywarden's
+              # +3 range: only towers up to tier 2 .. 5).
+              highest = None
               # FilterTowerParentModel (FilterTower @0x180c216a0): not the owner's parent tower.
               not_parent = any(x and x["type"] == "FilterTowerParentModel" for x in items(sf.get("filters")))
               for x in items(sf.get("filters")):
                   if x and x["type"] == "FilterInTowerTiersModel":
                       min_tiers = [x["f"].get("path%dMinTier" % k, 0) for k in (1, 2, 3)]
+                  if x and x["type"] == "FilterHighestTowerTierModel":
+                      highest = [x["f"].get("minTier", 0), x["f"].get("maxTier", 5), bool(x["f"].get("applyFilterToHeroLevel")),
+                                 [t.strip() for t in str(deref(x["f"].get("forTowerIds")) or "").split(",") if t.strip()]]
                   if x and x["type"] == "FilterInSetModel":
                       sets.append(x["f"]["towerSet"])
                   if x and x["type"] == "FilterInBaseTowerIdModel":
@@ -3281,7 +3321,7 @@ def main():
                                "only_paragon": bool(sf.get("onlyAffectParagon")),
                                "min_tiers": min_tiers,
                                "stacks": max(sf.get("maxStacks") or 0, sf.get("stackLimit") or 0, sf.get("maxStackCount") or 0, 1),
-                               "sets": sets, "not_parent": not_parent, "bases": bases, "skins": skins, "area_types": area_types, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
+                               "sets": sets, "not_parent": not_parent, "bases": bases, "skins": skins, "area_types": area_types, "highest_tier": highest, "tier_cap": sf["upgrade"] if b["type"] == "FreeUpgradeSupportModel" else sf.get("tierCap", 5),
                                # BuffIndicatorUi: the icon shown over towers this buffs.
                                "icon": sf.get("buffIconName") if sf.get("showBuffIcon") else None,
                                # SupportModel's BuffIndicatorModel (.ctor @0x181249bb0): buffName,
@@ -4566,6 +4606,244 @@ def main():
                     res[pid] = projectile(deref(b["f"]["projectileModel"]))
         return res
 
+    # (Not a tower model: Unity.Towers.* authoring components on a map scene, each get_Def building
+    # the model; map_projectiles() below.)
+    bool_str = lambda v: v if isinstance(v, bool) or isinstance(v, int) else str(v).strip().lower() == "true"
+
+    def scene_model(c, by, comps, depth=0):
+        """An authoring component's model (get_Def), as a {"type", "f"} dict projectile() and
+        emission() read. Unknown sim behaviours raise (the projectile is then not exported)."""
+        k, f = c["type"].rsplit(".", 1)[-1], c["fields"]
+        ref = lambda v: by.get((v or {}).get("comp"))
+        if k == "Projectile":
+            # Projectile.get_Def (VERIFIED-DECOMP @0x181740250): filters and behaviors are the
+            # GetComponents<Filter> / <ProjectileBehavior> of its own GameObject (a sub-projectile's
+            # sit on a child object: Tinkerton's missile Explosion), each one's get_Def.
+            # (In m_Component order, GetComponents' order: mechanics.json nodes' "order". Ravine's
+            # sword and Tinkerton's missile list TravelStrait before TrackTarget, so the first move
+            # is straight; recording map_tinkerton_missile_tw rt 420.)
+            on = [x for x in comps if x["go"] == c["go"] and x is not c]
+            if on and any("_rank" not in x for x in on + [c]):
+                raise ValueError("no component order (mechanics.json predates nodes' \"order\")")
+            on.sort(key=lambda x: x.get("_rank", 0))
+            beh, flt = [], []
+            for x in on:
+                kx = x["type"].rsplit(".", 1)[-1]
+                if kx in SCENE_FILTERS:
+                    flt.append(scene_model(x, by, comps, depth))
+                elif kx in SCENE_BEHAVIORS:
+                    m = scene_model(x, by, comps, depth)
+                    if m is not None:
+                        beh.append(m)
+                elif kx not in SCENE_NOT_BEHAVIORS:
+                    raise ValueError(f"unhandled scene projectile component {kx}")
+            return {"type": "ProjectileModel", "i": None,
+                    "f": {"id": f.get("id") or "", "pierce": f.get("pierce", 0.0), "maxPierce": f.get("maxPierce", 0.0),
+                          "radius": f.get("radius", 0.0), "vsBlockerRadius": f.get("vsBlockerRadius", 0.0),
+                          "ignoreBlockers": bool(f.get("ignoreBlockers")),
+                          "usePointCollisionWithBloons": bool(f.get("usePointCollisionWithBloons")),
+                          "canCollisionBeBlockedByMapLos": bool(f.get("canCollisionBeBlockedByMapLos")),
+                          "dontUseCollisionChecker": bool(f.get("dontUseCollisionChecker")),
+                          "checkCollisionInterval": f.get("checkCollisionInterval", 0.0),
+                          "ignoreInvulnerable": bool(f.get("ignoreInvulnerable")),
+                          "ignorePierceExhaustion": bool(f.get("ignorePierceExhaustion")),
+                          "cantCreateSubProjectiles": bool(f.get("cantCreateSubProjectiles")),
+                          "behaviors": beh, "filters": flt}}
+        if k == "ProjectileFilter":
+            # ProjectileFilter.get_Def (VERIFIED-DECOMP @0x181759a20): its GameObject's Filters.
+            return {"type": "ProjectileFilterModel",
+                    "f": {"filters": [scene_model(x, by, comps, depth) for x in comps
+                                      if x["go"] == c["go"] and x["type"].rsplit(".", 1)[-1] in SCENE_FILTERS]}}
+        if k == "FilterMoab":
+            return {"type": "FilterMoabModel", "f": {"flip": bool(f.get("flip"))}}
+        if k == "FilterAllExceptTarget":
+            return {"type": "FilterAllExceptTargetModel", "f": {"cantBePaused": bool(f.get("cantBePaused"))}}
+        if k == "FilterInvisible":
+            # FilterInvisible.get_Def (VERIFIED-DECOMP @0x18171af10): isActive / ignoreBroadPhase
+            # parsed as bools ("!" in isActive: removed and negated).
+            s = str(f.get("isActive", "true"))
+            act = bool_str(s.replace("!", "")) != ("!" in s)
+            return {"type": "FilterInvisibleModel", "f": {"isActive": act, "ignoreBroadPhase": bool_str(f.get("ignoreBroadPhase", "false"))}}
+        if k == "Damage":
+            # Damage.get_Def (VERIFIED-DECOMP @0x1817381b0): immuneBloonProperties =
+            # GetDamagesTypeConvertedToImmuneBloonProperties(damageType, ...) (the table of
+            # BloonPropertyHelper.GetImmunitiesFromDamageType, galvanize_chain's above).
+            # (A comma list ORed; ignoreImmunityForBloonTypes would take bloon types' bits off.)
+            dts = [t.strip() for t in (f.get("damageType") or "Normal").split(",") if t.strip()]
+            if any(t not in DAMAGE_TYPE_IMMUNE for t in dts) or str(f.get("ignoreImmunityForBloonTypes") or "false").lower() not in ("false", ""):
+                raise ValueError(f"unhandled damageType {dts}")
+            imm = 0
+            for t in dts:
+                imm |= DAMAGE_TYPE_IMMUNE[t]
+            return {"type": "DamageModel", "f": {"damage": f.get("damage", 0.0), "maxDamage": f.get("maxDamage", 0.0),
+                                                 "distributeToChildren": bool_str(f.get("distributeToChildren", "false")),
+                                                 "overrideDistributeBlocker": bool_str(f.get("overrideDistributeBlocker", "false")),
+                                                 "createPopEffect": bool(f.get("createPopEffect")),
+                                                 "immuneBloonProperties": imm, "immuneBloonPropertiesOriginal": imm,
+                                                 "ignoreImmunityDestroy": bool(f.get("ignoreImmunityDestroy")),
+                                                 "ignoreDamageMultipliers": bool(f.get("ignoreDamageMultipliers"))}}
+        if k == "Age":
+            # Age.get_Def (VERIFIED-DECOMP @0x18172c430): AgeModel(lifespan, rounds, useRoundTime).
+            return {"type": "AgeModel", "f": {"lifespan": f.get("lifespan", 0.0), "rounds": f.get("rounds", 0),
+                                              "useRoundTime": bool(f.get("useRoundTime"))}}
+        if k == "Slow":
+            # Slow.get_Def (VERIFIED-DECOMP @0x18175dad0).
+            return {"type": "SlowModel", "f": {"multiplier": f.get("multiplier", 1.0), "lifespan": f.get("lifespan", 0.0),
+                                               "mutationId": f.get("mutationId") or "", "layers": f.get("layers", 1),
+                                               "overlayType": f.get("overlayType") or "", "isUnique": bool(f.get("isUnique")),
+                                               "dontRefreshDuration": bool(f.get("dontRefreshDuration")),
+                                               "cascadeMutators": bool(f.get("cascadeMutators")),
+                                               "removeMutatorIfNotMatching": bool(f.get("removeMutatorIfNotMatching")),
+                                               "chance": f.get("chance", 0.0), "glueLevel": f.get("glueLevelOverride", 0),
+                                               "matchLayersWithDamage": bool(f.get("matchLayersWithDamage")),
+                                               "dontRemoveOnBloonDegrade": bool(f.get("dontRemoveOnBloonDegrade")),
+                                               "checkFilterBeforeApplying": bool(f.get("checkFilterBeforeApplying")),
+                                               "applyAfterDamage": bool(f.get("applyAfterDamage"))}}
+        if k == "SlowModifierForTag":
+            # SlowModifierForTag.get_Def (VERIFIED-DECOMP @0x18175d4b0).
+            return {"type": "SlowModifierForTagModel", "f": {"tag": f.get("tagValue") or "", "slowId": f.get("slowId") or "",
+                                                             "slowMultiplier": f.get("multiplier", 1.0),
+                                                             "resetToUnmodified": bool(f.get("resetToUnmodified")),
+                                                             "preventMutation": bool(f.get("preventMutation")),
+                                                             "lifespanOverride": f.get("lifespanOverride", 0.0),
+                                                             "makeNotTag": bool(f.get("makeNotTag"))}}
+        if k == "DamageModifierForBloonType":
+            # DamageModifierForBloonType.get_Def (VERIFIED-DECOMP @0x181736d40).
+            return {"type": "DamageModifierForBloonTypeModel", "f": {"bloonId": f.get("bloonType") or "",
+                                                                     "damageMultiplier": f.get("multiplier", 1.0),
+                                                                     "damageAdditive": f.get("additive", 0.0),
+                                                                     "includeChildren": bool_str(f.get("includeChildTypes", "false"))}}
+        if k == "DamageModifierForRound":
+            # DamageModifierForRound.GetDamageAdditive (VERIFIED-DECOMP @0x180fda120):
+            # min(GetCurrentRound, roundCap) x damagePerRound; roundCap 0 (Ancient Portal's bomb)
+            # adds nothing from round 1 on.
+            if f.get("roundCap", 0) > 0:
+                raise ValueError("DamageModifierForRound with a roundCap")
+            return None
+        if k == "TravelStrait":
+            # TravelStrait.get_Def (VERIFIED-DECOMP @0x18175f530): lifespan = range / speed.
+            return {"type": "TravelStraitModel", "f": {"speed": f.get("speed", 0.0), "lifespan": f.get("range", 0.0) / f.get("speed", 1.0)}}
+        if k == "TrackTarget":
+            # TrackTarget.get_Def (VERIFIED-DECOMP @0x18175ebb0).
+            return {"type": "TrackTargetModel", "f": {"distance": f.get("distance", 0.0), "trackNewTargets": bool(f.get("trackNewTargets")),
+                                                      "constantlyAquireNewTarget": bool(f.get("constantlyAquireNewTarget")),
+                                                      "maxSeekAngle": f.get("maxSeekAngle", 0.0), "ignoreSeekAngle": bool(f.get("ignoreSeekAngle")),
+                                                      "turnRate": f.get("turnRate", 0.0), "overrideRotation": bool(f.get("overrideRotation")),
+                                                      "useLifetimeAsDistance": bool(f.get("useLifetimeAsDistance")),
+                                                      "expireOnContactTarget": bool(f.get("expireOnContactTarget"))}}
+        if k == "ClearHitBloons":
+            # ClearHitBloons.get_Def (VERIFIED-DECOMP @0x18172f8c0).
+            return {"type": "ClearHitBloonsModel", "f": {"interval": f.get("interval", 0.0)}}
+        if k == "RefreshPierce":
+            # RefreshPierce.get_Def (VERIFIED-DECOMP @0x18175a9b0).
+            return {"type": "RefreshPierceModel", "f": {"interval": f.get("refreshInterval", 0.0), "isBuffedByRate": bool(f.get("isBuffedByRate"))}}
+        if k == "CreateProjectileOnContact":
+            # CreateProjectileOnContact.get_Def (VERIFIED-DECOMP @0x181732220).
+            p, e = ref(f.get("projectile")), ref(f.get("emission"))
+            if p is None or e is None or depth >= 3:
+                raise ValueError("CreateProjectileOnContact without its projectile / emission")
+            return {"type": "CreateProjectileOnContactModel",
+                    "f": {"projectile": scene_model(p, by, comps, depth + 1), "emission": scene_model(e, by, comps, depth + 1),
+                          "passOnCollidedWith": bool(f.get("passOnCollidedWith")), "dontCreateAtBloon": bool(f.get("dontCreateAtBloon")),
+                          "passOnDirectionToContact": bool(f.get("passOnDirectionToContact"))}}
+        if k == "CreateEffectOnContact":
+            # (Visual: its Effect's prefab.)
+            e = ref(f.get("effect"))
+            ef = (e or {}).get("fields") or {}
+            return {"type": "CreateEffectOnContactModel",
+                    "f": {"effectModel": {"type": "EffectModel", "f": {"assetId": (ef.get("optionalDisplayPrefabRef") or {}).get("guidRef") or "",
+                                                                       "scale": ef.get("scale", 1.0), "lifespan": ef.get("lifespan", -1.0)}}}}
+        if k == "CreateSoundOnProjectileCollision":
+            return None  # (Audio: not exported for map projectiles.)
+        if k == "SingleEmission":
+            return {"type": "SingleEmissionModel", "f": {"behaviors": []}}
+        raise ValueError(f"unhandled scene model {k}")
+
+    def data_model(shared, ref, depth=0):
+        """A projectile authored as an asset (Assets.Scripts.Data.Behaviors.*, mechanics.json
+        "shared"; TrickyTracks' train) as a {"type", "f"} model dict, through each one's get_Def.
+        Unknown behaviours raise (the projectile is then not exported)."""
+        o = shared.get(f"{(ref or {}).get('file')}:{(ref or {}).get('id')}")
+        if o is None or depth > 3:
+            raise ValueError(f"no shared asset {ref}")
+        k, f = o["type"].rsplit(".", 1)[-1], o["fields"]
+        if k == "Projectile":
+            # Data.Behaviors.Projectiles.Projectile.get_Def (VERIFIED-DECOMP @0x18169f3a0): its
+            # behaviors / filters lists in order, each one's get_Def; displayBehavior is the display.
+            return {"type": "ProjectileModel", "i": None,
+                    "f": {"id": f.get("id") or "", "pierce": f.get("pierce", 0.0), "maxPierce": f.get("maxPierce", 0.0),
+                          "radius": f.get("radius", 0.0), "vsBlockerRadius": f.get("vsBlockerRadius", 0.0),
+                          "ignoreBlockers": bool(f.get("ignoreBlockers")),
+                          "usePointCollisionWithBloons": bool(f.get("usePointCollisionWithBloons")),
+                          "canCollisionBeBlockedByMapLos": bool(f.get("canCollisionBeBlockedByMapLos")),
+                          "dontUseCollisionChecker": bool(f.get("dontUseCollisionChecker")),
+                          "checkCollisionInterval": f.get("checkCollisionInterval", 0.0),
+                          "ignoreInvulnerable": bool(f.get("ignoreInvulnerable")),
+                          "ignorePierceExhaustion": bool(f.get("ignorePierceExhaustion")),
+                          "cantCreateSubProjectiles": bool(f.get("cantCreateSubProjectiles")),
+                          "behaviors": [b for b in (data_model(shared, r, depth + 1) for r in f.get("behaviors") or [] if r) if b is not None],
+                          "filters": [data_model(shared, r, depth + 1) for r in f.get("filters") or [] if r]}}
+        if k == "FollowPathProjectile":
+            # FollowPathProjectile.get_Def (VERIFIED-DECOMP @0x181697bb0): FollowPathModel(path's
+            # points or none, speed, easePath's or none, destroyAtEndOfPath). The train's has no
+            # path: TrickyTracksTrainController.CreateTrain sets it (FollowPath.SetPath).
+            if f.get("path") or f.get("easePath"):
+                raise ValueError("FollowPathProjectile with a path asset")
+            return {"type": "FollowPathModel", "f": {"path": [], "easePath": None, "speed": f.get("speed", 0.0),
+                                                     "destroyAtEndOfPath": bool(f.get("destroyAtEndOfPath"))}}
+        fields = dict(f)
+        if k == "Damage":
+            # Data.Behaviors.Projectiles.Damage.get_Def (VERIFIED-DECOMP @0x1816942a0): as the
+            # scene's, its ignoreImmunityDestroyer the model's ignoreImmunityDestroy.
+            fields["ignoreImmunityDestroy"] = fields.pop("ignoreImmunityDestroyer", 0)
+        elif k not in ("Age", "Slow", "RefreshPierce", "DamageModifierForBloonType"):
+            raise ValueError(f"unhandled shared projectile behaviour {k}")
+        # Age (@0x18168d8d0), Slow (@0x1816a3590), RefreshPierce (@0x1816a12b0) and
+        # DamageModifierForBloonType (@0x1816932e0) get_Def (VERIFIED-DECOMP): the scene
+        # components' fields and models.
+        return scene_model({"type": o["type"], "fields": fields, "go": None}, {}, [])
+
+    def map_projectiles():
+        """EmitProjectileActions' projectile and emission (game.json "map_projectiles"["<map>:<action
+        id>"], map.json logic "Emit" actions): EmitProjectileAction.get_Def (VERIFIED-DECOMP
+        @0x181823e20) makes them with the authoring components' get_Def (scene_model)."""
+        res = {}
+        for mech in sorted(glob.glob(os.path.join(root, "maps", "*", "mechanics.json"))):
+            key = os.path.basename(os.path.dirname(mech))
+            try:
+                m = json.load(open(mech, encoding="utf-8"))
+                comps, nodes = m["components"], m.get("nodes", {})
+            except (OSError, ValueError, KeyError):
+                continue
+            by = {c["id"]: c for c in comps}
+            for n in nodes.values():
+                for i, cid in enumerate(n.get("order", [])):
+                    if cid in by:
+                        by[cid]["_rank"] = i
+            for c in comps:
+                if c["type"].rsplit(".", 1)[-1] == "TrickyTracksTrainController":
+                    # TrickyTracksTrainController.CreateTrain (VERIFIED-DECOMP @0x1812b6450) makes
+                    # its trainProjectileModel itself (no emission; the clone emits it with a
+                    # SingleEmission at the track's start, map_gizmos.rs).
+                    r = c["fields"].get("projectile") or {}
+                    try:
+                        p = data_model(m.get("shared") or {}, r)
+                        res[f"{key}:{c['id']}"] = {"projectile": projectile(p),
+                                                   "emission": emission({"type": "SingleEmissionModel", "f": {"behaviors": []}})}
+                    except Exception as ex:
+                        print("map projectile", key, c["id"], "not exported:", type(ex).__name__, ex, flush=True)
+                    continue
+                if c["type"].rsplit(".", 1)[-1] != "EmitProjectileAction":
+                    continue
+                p, e = by.get((c["fields"].get("projectile") or {}).get("comp")), by.get((c["fields"].get("emission") or {}).get("comp"))
+                if p is None or e is None:
+                    continue
+                try:
+                    res[f"{key}:{c['id']}"] = {"projectile": projectile(scene_model(p, by, comps)), "emission": emission(scene_model(e, by, comps))}
+                except Exception as ex:  # (listed, not exported: the action then emits nothing)
+                    print("map projectile", key, c["id"], "not exported:", type(ex).__name__, ex, flush=True)
+        return res
+
     def power_towers():
         """The tower a Power places, by Power id: its TowerModel through tower() / tower_tiers(), as
         a shop tower's (tier 000). Kept apart from "towers" so it's never in the shop. "unmodelled":
@@ -4625,6 +4903,7 @@ def main():
     out = {
         "geraldo": geraldo_items(),
         "power_projectiles": power_projectiles(),
+        "map_projectiles": map_projectiles(),
         "power_towers": power_towers(),
         "modes": modes,
         "start": {"mode": "Medium", "cash": medium["StartingCashModModel"]["changeBase"],

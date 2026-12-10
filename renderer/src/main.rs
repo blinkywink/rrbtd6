@@ -13,6 +13,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod map_clicks;
 mod packed;
 mod review;
 mod boss_logic;
@@ -1411,6 +1412,13 @@ const VINE_END_FRAMES: i32 = 23;
     let mut selected: Option<usize> = None;
     // The removeable clicked on the map, and the model parts hidden for those bought so far.
     let mut selected_removeable: Option<usize> = None;
+    // A selected map machine (MapGizmo) and, for Dark Dungeons' statue, each fire's lighting count
+    // and the real time it was last seen lit (DarkDungeonsStatue.OnFireActivated's
+    // realtimeSinceStartup).
+    let mut selected_gizmo: Option<usize> = None;
+    let mut statue_fire_seen: [(u32, f64); 2] = [(0, 0.0); 2];
+    // Taps on the map's props (map_clicks.rs).
+    let mut map_taps = map_clicks::MapClicks::default();
     let mut memory_guard = mem_guard::MemGuard::default();
     let mut hidden_parts: Vec<usize> = Vec::new();
     // "Set Target": the tower whose aim point the next map click sets.
@@ -2661,9 +2669,10 @@ const VINE_END_FRAMES: i32 = 23;
         if !modal_ui && is_key_pressed(KeyCode::Escape) && !active_pick {
             if hud.as_ref().is_some_and(|h| h.geraldo.open) {
                 if let Some(h) = hud.as_mut() { h.geraldo.set_open(false); }
-            } else if selected.is_some() || selected_removeable.is_some() {
+            } else if selected.is_some() || selected_removeable.is_some() || selected_gizmo.is_some() {
                 selected = None;
                 selected_removeable = None;
+                selected_gizmo = None;
             } else if hud.as_ref().is_some_and(|h| h.powers.open) {
                 if let Some(h) = hud.as_mut() { h.toggle_powers(); }
             } else {
@@ -2924,6 +2933,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             let was = selected;
             let was_removeable = selected_removeable;
+            let was_gizmo = selected_gizmo;
             if !menu_open {
                 let hit = game.tower_at(mouse_world);
                 selected = if hit.is_some() && hit == was { None } else { hit };
@@ -2933,8 +2943,27 @@ const VINE_END_FRAMES: i32 = 23;
                 } else {
                     None
                 };
+                // A map machine's area (MapGizmoToSimulation, a MapInteractable): its popup.
+                selected_gizmo = if hit.is_none() && selected_removeable.is_none() {
+                    let g = game.gizmo_at(mouse_world);
+                    if g.is_some() && g == was_gizmo { None } else { g }
+                } else {
+                    None
+                };
+                // A map prop (InteractableClick / click sequence): its name to the simulation.
+                if hit.is_none() && selected_removeable.is_none() && was_removeable.is_none() && selected_gizmo.is_none() && was_gizmo.is_none() {
+                    let defs = game.map_clicks().to_vec();
+                    for i in map_taps.tap(&defs, mouse_world, get_time(), game.steps()) {
+                        if coop_runtime.is_some() {
+                            front.coop_input(rrbtd6_coop::Action::MapClick { index: i as u16 });
+                        } else {
+                            game.map_click(&defs[i].name);
+                        }
+                    }
+                }
             } else {
                 selected_removeable = None;
+                selected_gizmo = None;
             }
             // CreateSoundOnSelected: a hero says something when clicked.
             if let Some(t) = selected.filter(|&t| was != Some(t)) {
@@ -5476,7 +5505,24 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_request.is_some(), placing.is_some() && !h.menus.drag_and_drop);
-            if selected.is_some() || placing.is_some() { selected_removeable = None; }
+            if selected.is_some() || placing.is_some() { selected_removeable = None; selected_gizmo = None; }
+            // The statue's fires, timed on real time as the game does.
+            for (k, (n, _)) in game.statue_fires().iter().enumerate() {
+                if *n != statue_fire_seen[k].0 {
+                    statue_fire_seen[k] = (*n, get_time());
+                }
+            }
+            h.gizmo_button = selected_gizmo.map(|i| {
+                let loc = &h.menus.loc;
+                let text = game.gizmo_button_text(i, &|k| loc.get(k).cloned());
+                // MapGizmoToSimulation.IsConfirmable (@0x1807eeb10): the cash covers the cost and every
+                // behaviour is interactable; the statue's also needs both fires lit within their
+                // durations (AreAllFiresActive @0x1812a4110).
+                let fires = game.statue_fires();
+                let lit = (0..2).all(|k| statue_fire_seen[k].1 > 0.0 && get_time() - statue_fire_seen[k].1 <= fires[k].1 as f64);
+                let ok = game.cash >= game.gizmo_cost(i) as f64 && game.gizmo_interactable(i) && (!game.gizmo_needs_fires(i) || lit);
+                (text, ok)
+            });
             h.removeable = selected_removeable.and_then(|i| game.removeable_price(i)).map(|c| (c, game.cash >= c as f64));
             // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
             // tower is in co-op (another player's shows their name and no pencil).
@@ -5607,6 +5653,11 @@ const VINE_END_FRAMES: i32 = 23;
                             front.coop_input(rrbtd6_coop::Action::Upgrade{tower:game.towers[t].id,path:path as u8});
                         } else if t < game.towers.len() {
                             game.upgrade(t, path);
+                        }
+                    }
+                    hud::Action::BuyGizmo => {
+                        if let Some(i) = selected_gizmo {
+                            if coop_runtime.is_some() { front.coop_input(rrbtd6_coop::Action::Gizmo { index: i as u16 }); } else { game.queued_gizmos.push((i, None)); }
                         }
                     }
                     hud::Action::SellRemoveable => {

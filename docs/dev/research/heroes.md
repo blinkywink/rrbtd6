@@ -1067,7 +1067,40 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   hit Blacks (1313 at 1638, double-frozen 1418 at 1809), and the 58.2 cant_moab rule (build_game_data.py: inclusive
   ["Bad"] -> margin 40, _canary582/silas_l20_r80 rt 617) says MOAB-class can be hit. Unexplained: a bloon already under a
   wall when it is made? Needs the CollisionChecker / ArriveAtTarget (filterCollisionWhileMoving) decompile.
-- OPEN map_bloonariusprime_dand rt 3292: Stomp 2705 hits Zebra 2574 (PathPrime2 dist 5.917) -> Black 2574 + copy White
+  2026-12-09 follow-up (same in hero_maps cargo rt 449, frozenover rt 461, spillway rt 592, cubism: every 58.2 l10
+  Silas map recording, first difference = a clone wall knocking back a MOAB the game's wall never touches; the game's
+  wall keeps pierce 15 (P field 4), so it never collides). Ruled out with 58.2 decompiles: CollideExtraPierceReduction
+  (raw model "Moabs" 29, destroyProjectileIfPierceNotEnough true -> FilterCollision @0x180fc5dc0 passes; Collide would
+  spend 29 and exhaust the wall); FilterWithTags.FilterBloon @0x180f32800 (its extra case is tag "Grow" + bloon "Lych");
+  CantTargetMoab @0x180f326b0 (= build_game_data's 58.2 rule, margin 40, the MOAB's cell (16,19) is visited from the
+  wall's (16,18)); the circles (463's own rotation 11.3, rear circle 1.7 from the wall); usePointCollision (off);
+  lineage (FrozenBurial.Process @0x180e33d60 emits each wall with a new collidedWith list). Common factor: each missed
+  MOAB carries the Frozen Burial explosion's "Silas:Regular:Freeze" (463: from rt 401, the 9999999-pierce projectile
+  472, 180 frames). Still unread: Projectile.IsCollisionValid @0x180fb6170's bloon vtable +0x778 test (first, before
+  nonTargetable), CollisionState.MoveNext. The l20 canary wall (pierce 60, per-type tags) does hit a ZOMG.
+  2026-12-09 second pass (is the freeze a collision flag? no): IsCollisionValid @0x180fb6170 = isDestroyed (+0x21),
+  vtable +0x778 Bloon.get_IsInvulnerable @0x180fb8bc0 (isInvunerable +0x241, written only by Bloon.Initialise, or
+  BloonModel +0x8f), nonTargetable (+0x218, path-set, already ported) unless ProjectileModel.ignoreNonTargetable
+  (+0x80), Projectile.FilterBloon @0x180fb52b0 (HaveAlreadyCollidedWithBloonInLineage @0x180fb2840: bloon lineage
+  +0x180 vs the projectile's collidedWith +0x160; FrozenBurial.Process @0x180e33d60 news a list per wall), then each
+  behaviour's FilterCollision (only CollideExtraPierceReduction on the wall: destroy flag +0x44 true -> passes), then
+  canCollisionBeBlockedByMapLos (+0x4e). Bloon.PreCollision @0x180fb59f0 is void. Freeze / Knockback / FreezeModifier
+  have no FilterCollision. Nothing there reads a freeze. Left: CollisionState.MoveNext / the CollisionChecker grid
+  for a frozen (not moving) bloon, and ArriveAtTarget filterCollisionWhileMoving (the wall's arrive, filter_moving
+  true): is the wall still "moving" when the clone hits?
+  2026-12-09 third pass: NOT the freeze. Walls DO hit frozen MOAB-class: map_spiceislands_silas_l10_r40 rt 436
+  (wall 214 made 434 hits MOAB 155, BM Silas:Regular:Freeze + Rime, pierce 15 -> -15, CollideExtraPierceReduction),
+  silas_l12_r60 rt 432 (wall 587 made 430 hits BFB 514, Ice:Regular:Freeze). Both hit 2 frames after the wall is
+  made. Missed: map_cargo rt 447-452+ MOAB 375 (Silas + Ice freeze, Rime x2) sits 5.0 from wall 500 (made 446) the
+  whole time (MOAB circles r 14.7 / 13.2 at (0, 6.3) / (0, -11): any rotation overlaps); the clone hits at 449
+  (made + 3). In map_cargo NO wall of that cast (440..620) ever has an H line. FilterWithTags.FilterBloon
+  @0x180f4c060 reads only BloonModel tags (no mutators). Wall model: radius 3, checkCollisionInterval 0,
+  dontUseCollisionChecker false, canCollideWithBloons true. Next: compare a hit and a missed wall's frames
+  (made+1 / made+2: ArriveAtTarget arrival with time 0 and 20 samples; the CollisionChecker cell the wall is filed
+  in on its first frames), not the bloon.
+- FIXED (VERIFIED-DECOMP Path.DistanceToPath @0x180f6df20, RRBTD6_NO_ENTRYFIRST) map_bloonariusprime_dand rt 3292: the
+  backward loop reads the CALLED path's entryRouter every pass, so the copy (PathPrime2 0, back 190.68) gets PathPrime1's
+  182.488 added twice (-8.19 -> 174.299); `push_back` kept the current path's (none: 0, clamped 126.53). Was: Stomp 2705 hits Zebra 2574 (PathPrime2 dist 5.917) -> Black 2574 + copy White
   2724. Draws 0.0620, 0.2841, 0.0189 (before HP), 0.5423 (after M copy) match the clone's. Game: Black clamped at
   PathPrime1 126.53 (spawnDist - r x 1.25), White at PathPrime1 174.299, carried from PathPrime2's point 0 (46.1, -101.80).
   Clone: White also clamped at 126.53. 174.299 = 182.488 (PathPrime1 flat length) - 8.19, which no draw x (200 - 1) + 1
@@ -1082,3 +1115,42 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   Darts placed through CreateTowerAt are on GearArea 3 and turn. The harness now keeps area_of = -1 for a forced
   tower (was: removed, so the geometric fallback put it on the gear). All 14 Geared recordings MATCH; map / hero_maps
   / maptowers / map_features sets: maptowers 92 -> 93, nothing lost.
+
+### hero_levels on 58.2 (2026-12-09): 279/285; open leads
+- churchill_l14_r60 / l15_r60 (rt 1118) and l17_r80 (rt 2398): the main shell (pierce 9999999) leaves the turret ~1 deg
+  off (game rot -74.96, eject offset (-12.02, -3.63) from the tower; clone offset angle 0.8 deg further round). The
+  ChurchillBaseRotation base turns frame for frame with the game's (DBGBASE: clone now = rt + 22; -48.83 at rt 1114,
+  -49.3555 reached at 1116, as the W lines' field 6). The turret's angle on the base (turret_rel = aim - base) is set
+  in the clone at now 1126 = rt 1104 (game_rot jumps to -70.43 with base -43.83); the game's attack time (W field 4) is
+  1106, and its shot's rel is -25.6 vs the clone's -26.6, i.e. the aim taken ~2 frames later. Look at when
+  RotateToTarget.ApplyRotation sets parentRotationOffset for the shell (attack start vs release, game.rs ~28280-28430).
+  l14/l15 later differ by a Purple at rt 3287 (cash +2.2), likely the same shot.
+- jones_l05_r40 (rt 3049): Black Resistance is AddBehaviorToBloonInZone (mutationId "BlackResist", zone 9999999, no
+  filters; Attatched @0x180ce3260 registers a Zoned<Bloon>, zoneEnter = TestBehavior @0x180ce36d0 adds the mutator).
+  In the game every bloon of the run gets BlackResist the frame it appears EXCEPT Black 1771 (a round spawn at rt 2980,
+  dist 173.6): it never has it, so its IgnoreDmgImmunity never rolls and the blast at rt 3048 can't pop it; the clone
+  treats every bloon as in the zone. Unexplained: Zoned base Process (58.1 @0x1828be8d0) queues new bloons (+0x60),
+  skips destroyed ones, adds to tracked (+0x58, keyed by Id +0x14) and calls BehaviorCreated. Ideas: a tracked-Id
+  collision in that dictionary (a stale entry with the same Id), or the round spawn's direct BehaviorCreated path.
+  Need the 58.2 Zoned<Bloon>.BehaviorCreated / IsInZone and who fills the +0x60 queue.
+- rosalia_l18_r80 rt 1456 FIXED (HYPOTHESIS P-PUSHSEGPASS, RRBTD6_NO_PUSHSEGPASS): Palm Blast 3202 knocks MOAB 1076
+  back 5 at rt 1455, then in the same collision pass Grenade 3215's bounce (Retarget Close, 52.5) takes 1076 at its
+  unmoved spot (-51.54) over 2924 (-51.67, same segment 40, list rank 7 vs 2). P-PUSHSEG's immediate refiling now
+  starts after this collision pass (GetClosestTarget in the pass reads the pre-push seg_dist); First's brackets
+  later in the frame keep it. rt 1910 (58.2 re-recording) FIXED (HYPOTHESIS P-ROSALEADMOAB,
+  RRBTD6_NO_ROSALEADMOAB): the shot's start was off because the jetpack's heading drifted from rt 1881. Her mover's
+  First (GetBloonTarget) keeps MOAB 2942, the global leader, whose frame-start segment 61 is out of range (50)
+  while a collision circle reaches it; the clone fell to the brackets and took MOAB 2961 (listed before 2942
+  on that segment). The leader now also counts when its segment is within the brackets' reach (range + 40)
+  and a circle reaches the range. Without the reach limit, rosalia_l16 rt 2062 kept a ZOMG 87 away; the game
+  went home. Not decompiled: the 58.2 GetBloonTarget leader test for MOAB-class bloons is still to check.
+- brickell_l11_r60 rt 1951 (OPEN): the sea mine (SeaMineThrowing) starts at the boat's side emitter ([12,-7] /
+  [-12,-7], `closest`) turned by Tower.Rotation. The game's ChurchillBaseRotation base, paused at rt 1664, unpauses
+  at 1905 (240 frames) and turns from 1906 to -55.688347, the pistol's rt-1784 throw rotation, though that throw's
+  ignoreParentRotationFrames (120) ended at 1904; the clone reads the base's own angle there (`base_rotation_step`,
+  offset_aim past offset_aim_until) and stays at -71.3561. Holding the throw's rotation always (tried) breaks 16
+  Brickell recordings (l01-l20): it is not that. RotateToTargetAttackOffset.Process @0x181110d20 past
+  stopIgnoringRotationAt: alwaysIgnoreParentRotation (+0x4c) -> SetRotation(start dir rotated by startRotation)
+  else only transform.ignoreParentRotation = 0. Next: what ChurchillBaseRotation.Process reads from that transform
+  once it follows the base again (world = base + stored local?), and why brickell_l03_r20 rt 1107 stays still.
+  Recorded 2026-12-02 (58.0). brickell_l11 / rosalia_l18 recorded 2026-12-02 (58.0).

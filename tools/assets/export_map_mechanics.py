@@ -14,6 +14,7 @@ Positions are Unity world space, as export_map.py's. Proprietary data: local use
 """
 import glob
 import json
+import math
 import os
 import sys
 
@@ -107,7 +108,7 @@ def world_pos(nodes, go):
     return p
 
 
-def map_logic(by, components, nodes, parts):
+def map_logic(by, components, nodes, parts, key=""):
     """map.json's "logic": removeables and map events (renderer/src/map_logic.rs). A trigger or action
     the runtime doesn't have is left out, so an event with only such triggers never fires."""
     areas = [c for c in components if short(c) == "Area"]
@@ -157,6 +158,12 @@ def map_logic(by, components, nodes, parts):
             # HYPOTHESIS P-REGENLOAD (map_logic.rs): at a new game's start, with
             # applyActionsWhenInactiveOnLoad and no RegenRemovable active, its event runs.
             return {"kind": "RegenLoad", "apply_inactive": bool(f.get("applyActionsWhenInactiveOnLoad"))}
+        if k == "InteractableClickTrigger" and comp_id(f.get("interactableClick")) in by:
+            # The name Map.InteractableClicked gets: the InteractableClick's GameObject's.
+            return {"kind": "Click", "name": nodes[by[comp_id(f["interactableClick"])]["go"]]["name"],
+                    "cd": round(f.get("cooldownDuration", 0) * 60)}
+        if k == "InteractableClickSequenceTrigger" and comp_id(f.get("interactableClickSequence")) in by:
+            return {"kind": "Click", "name": nodes[by[comp_id(f["interactableClickSequence"])]["go"]]["name"], "cd": 0}
         if k == "RepeatableTrigger" and comp_id(f.get("triggeredBy")):
             # Init (@0x1812cb3e0): fires on its RegenRemovable's OnRemoved (a sale).
             return {"kind": "RegenRemoved", "id": comp_id(f["triggeredBy"])}
@@ -192,6 +199,9 @@ def map_logic(by, components, nodes, parts):
                 # roundsPerRotate 0 in the scene; the model divides by it, so taken as 1.
                 out.append({"kind": "CycleAreas", "ids": ids(f.get("areas")), "invert": bool(f.get("invert")),
                             "from_start": bool(f.get("fromStartingRound")), "per": max(1, int(f.get("roundsPerRotate") or 0))})
+            elif k == "DarkDungeonsFireTriggerAction":
+                # DarkDungeonsStatueModel.OnFireActivated: the statue notes the fire's real time.
+                out.append({"kind": "StatueFire", "fire": f.get("fire", 0), "duration": f.get("activationDuration", 0.0)})
             elif k == "SetRegenRemovableActiveAction" and comp_id(f.get("regenRemovable")):
                 out.append({"kind": "RegenActive", "id": comp_id(f["regenRemovable"]), "active": bool(f.get("isActive"))})
             elif k == "SetAreaActiveAction" and comp_id(f.get("area")):
@@ -210,6 +220,25 @@ def map_logic(by, components, nodes, parts):
                 out.append({"kind": "EnableTargetZone", "id": a["id"]})
             elif k == "MovingPlatformAction":
                 out.append({"kind": "MovingPlatform", "id": a["id"]})
+            elif (k == "EmitProjectileAction" and comp_id(f.get("projectile")) in by and comp_id(f.get("emission")) in by
+                  and (f.get("position") or {}).get("go") is not None):
+                # EmitProjectileAction.get_Def (VERIFIED-DECOMP @0x181823e20): the position object's
+                # Transform.position as (x, -z, y) (here the clone frame's x, z and the height);
+                # the model's delayFrames = (int)(delay x 60) (ctor @0x181481a50). The projectile
+                # and emission models are game.json's "map_projectiles" ["<key>:<id>"]
+                # (build_game_data.py, from this scene's authoring components).
+                # (A node's "pos" is already its world position (node(): world(tid)); world_pos
+                # would add the parents' again: Castle Revenge's EngineEject objects sit under two
+                # x -5 parents, and the engine's projectiles start at x -121 in
+                # map_castlerevenge_engine_tw.)
+                pn = nodes.get(f["position"]["go"]) or nodes.get(str(f["position"]["go"])) or {}
+                # (Unrounded when exporting from the scene: map_ravine_sword_tw's sword starts at
+                # x 40.214775, the node's 4-place 40.2148.)
+                wp = list(RAW_WORLD[f["position"]["go"]][0]) if f["position"]["go"] in RAW_WORLD else pn.get("pos", [0.0, 0.0, 0.0])
+                out.append({"kind": "Emit", "proj": f"{key}:{a['id']}", "pos": [wp[0], wp[2]], "z": wp[1],
+                            "delay": int(f.get("delay", 0.0) * 60), "set_dir": bool(f.get("setDirection")),
+                            "rot": f.get("emitRotationDegrees", 0.0), "priority": f.get("targetPriority") or "",
+                            "range": f.get("targetRange", 0.0)})
             elif k == "TriggerMapActionsAction" and depth < 8 and comp_id(f.get("mapActions")) in by:
                 out += actions(ids(by[comp_id(f["mapActions"])]["fields"].get("actions")), depth + 1)
         return out
@@ -286,6 +315,83 @@ def map_logic(by, components, nodes, parts):
                          "first": g.get("firstRoundForIncrease", 0), "between": g.get("roundsBetweenIncreases", 1)}
         return r
     regens = [regen(c) for c in components if short(c) == "RegenRemovable"]
+    # Map props the player taps (renderer/src/map_clicks.rs): the OnClickHandler an InteractableClick
+    # is wired to (its GameObject's name is what Map.InteractableClicked gets), and the steps of
+    # InteractableClickSequences that tell the simulation. "at": the handler object's ground point
+    # in the clone frame (x, z + y / tan 60, as Vector3.ToSimulationSpace).
+    t60 = math.tan(math.radians(60))
+
+    def handler(ref):
+        h = by.get(comp_id(ref))
+        if h is None:
+            return None
+        f, w = h["fields"], world_pos(nodes, h["go"])
+        return {"id": h["id"], "go": h["go"], "at": [w[0], w[2] + w[1] / t60], "clicks": f.get("clicksBeforeActivate", 1),
+                "till": f.get("activationsTillDestroy", -1), "lock": f.get("activationLockTime", -1.0),
+                "interval": f.get("clickInterval", -1.0)}
+    clicks = []
+    for c in components:
+        if short(c) == "InteractableClick":
+            h = handler(c["fields"].get("onClickHandler"))
+            if h:
+                clicks.append({"name": nodes[c["go"]]["name"], "handler": h})
+        elif short(c) == "InteractableClickSequence" and c["fields"].get("syncToSimulation"):
+            steps = [handler(r) for r in c["fields"].get("sequence") or []]
+            if steps and all(steps):
+                clicks.append({"name": nodes[c["go"]]["name"], "steps": steps,
+                               "break": c["fields"].get("timeToBreakSequence", 0.0)})
+    if clicks:
+        out["clicks"] = clicks
+    # MapGizmos (bought from their area's popup; UnityToSimulation.OnInteractWithGizmo): name (the
+    # MapGizmoModel's, its GameObject's), the Area under it (the one named after it first) and its
+    # behaviours' models (renderer/src/map_gizmos.rs).
+    gizmos = []
+    for c in components:
+        if short(c) != "MapGizmo":
+            continue
+        name = nodes[c["go"]]["name"]
+        under_it = [a for a in areas if under(a["go"], c["go"], nodes)]
+        area = next((a for a in under_it if nodes[a["go"]]["name"] in (name + "Area", name)), under_it[0] if under_it else None)
+        behaviors = []
+        for b in components:
+            if b["go"] != c["go"]:
+                continue
+            k, f = short(b), b["fields"]
+            if k in ("WorkshopPowerCore", "WorkshopReverseMotor"):
+                g = {"kind": k[len("Workshop"):], "duration": f.get("duration", 0.0), "first": f.get("firstUseCost", 0),
+                     "round_cost": f.get("roundCost", 0), "tier": f.get("roundsPerCostTier", 1), "per_use": f.get("costPerTimesUsed", 0)}
+                if k == "WorkshopPowerCore":
+                    g["normal"] = ids(f.get("normalPaths"))
+                    g["extended"] = ids(f.get("extendedPaths"))
+                else:
+                    g["speed"] = f.get("globalMapSpeedSet", 1.0)
+                behaviors.append(g)
+            elif k == "DarkDungeonsStatue" and comp_id(f.get("createStatueTower")) in by:
+                # Its CreateTowerAction (ReleaseTower): the tower, the release markers' world [x, z],
+                # the delay.
+                t = by[comp_id(f.get("createStatueTower"))]["fields"]
+                at = lambda m: (lambda w: [w[0], w[2]])(world_pos(nodes, m["go"])) if isinstance(m, dict) and m.get("go") is not None else None
+                behaviors.append({"kind": "Statue", "cost": f.get("cost", 0), "tower": t.get("towerId", ""),
+                                  "at": at(t.get("preferredReleaseMarker")), "at_rev": at(t.get("preferredReverseReleaseMarker")),
+                                  "force": bool(t.get("forceReleaseMarker", 0)), "delay": round(t.get("delay", 0.0) * 60),
+                                  # rotationY: the created tower's rotation (TowerManager.CreateTower's
+                                  # rotation argument, CreateTowerActionSimBehaviorModel +0x5c).
+                                  "rot": t.get("rotationY", 0.0)})
+            elif k == "TrickyTracksTrainController":
+                # TrickyTracksTrainController.get_Def (VERIFIED-DECOMP @0x18182fa50): delay / wait /
+                # cooldown in seconds (the model's *Frames), cost and costIncrease; the train
+                # projectile is game.json map_projectiles["<key>:<id>"] (build_game_data.py, from
+                # mechanics.json "shared").
+                behaviors.append({"kind": "TrainController", "proj": f"{key}:{b['id']}", "delay": f.get("delay", 0.0),
+                                  "wait": f.get("wait", 0.0), "cooldown": f.get("cooldown", 0.0),
+                                  "cost": f.get("cost", 0), "cost_increase": f.get("costIncrease", 0)})
+            elif k == "TrickyTracksTrainSender" and b.get("track"):
+                # TrickyTracksTrainSender.get_Def (VERIFIED-DECOMP @0x18182fcf0): senderIndex and
+                # the track (Unity world points; see export()).
+                behaviors.append({"kind": "TrainSender", "index": f.get("senderIndex", 0), "track": b["track"]})
+        gizmos.append({"id": c["id"], "name": name, "area": area["id"] if area else 0, "behaviors": behaviors})
+    if gizmos:
+        out["gizmos"] = gizmos
     if regens:
         out["regens"] = regens
     if zones:
@@ -295,7 +401,7 @@ def map_logic(by, components, nodes, parts):
     ship = next((c for c in components if short(c) == "ShipCaptureController"), None)
     if ship:
         out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths"))}
-    return out if removeables or events or zones or ship or platforms else None
+    return out if removeables or events or zones or ship or platforms or clicks or gizmos else None
 
 
 # TowerSet flags (TowerSetHelpers): the names filterInTowerSets lists.
@@ -391,17 +497,17 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
     if len(areas) == len(data["areas"]) and all(nodes[c["go"]]["name"] == a["name"] for c, a in zip(areas, data["areas"])):
         for c, a in zip(areas, data["areas"]):
             a["id"] = c["id"]
-        logic = map_logic(by, components, nodes, parts)
+        logic = map_logic(by, components, nodes, parts, os.path.basename(d))
     elif len(areas) == len(data["areas"]) and {c["id"] for c in areas} == {a.get("id") for a in data["areas"]}:
         # (Areas already carrying their ids, put in Map.areas' runtime order by import_paths.py.)
-        logic = map_logic(by, components, nodes, parts)
+        logic = map_logic(by, components, nodes, parts, os.path.basename(d))
     elif len(areas) == len(data["areas"]) and len({nodes[c["go"]]["name"] for c in areas}) == len(areas)             and {nodes[c["go"]]["name"] for c in areas} == {a["name"] for a in data["areas"]}:
         # (Unique names in another order: import_paths.py put the dump's areas in Map.areas' runtime
         # order; Sanctuary.)
         by_name = {nodes[c["go"]]["name"]: c["id"] for c in areas}
         for a in data["areas"]:
             a["id"] = by_name[a["name"]]
-        logic = map_logic(by, components, nodes, parts)
+        logic = map_logic(by, components, nodes, parts, os.path.basename(d))
     else:
         print("areas don't line up with map.json:", os.path.basename(d), len(areas), len(data["areas"]), flush=True)
     buffs_changed = logic is not None and area_buffs(components, data["areas"])
@@ -478,6 +584,12 @@ def export(key, scripts):
                         if c["component"]["m_PathID"] in objs} - {"Transform", "RectTransform", "MonoBehaviour"})
         if kinds:
             n["unity"] = kinds
+        # Its MonoBehaviours in m_Component order (GetComponents' order: a map projectile's
+        # behaviours run in it; "components" below is sorted by type).
+        order = [c["component"]["m_PathID"] for c in go["m_Component"]
+                 if c["component"]["m_PathID"] in objs and objs[c["component"]["m_PathID"]].type.name == "MonoBehaviour"]
+        if len(order) > 1:
+            n["order"] = order
         if parent:
             node(parent)
 
@@ -544,6 +656,87 @@ def export(key, scripts):
                            "fields": {k: convert(v) for k, v in t.items() if k not in BOILERPLATE}})
     scene_order = list(components)
     components.sort(key=lambda c: (c["type"], c["id"]))
+
+    def world_f32(tid):
+        """Transform.position in f32, per level from the point up (export_map.py's world_f32)."""
+        import numpy as np
+        f = np.float32
+        p = [f(0.0), f(0.0), f(0.0)]
+        while tid and tid in objs:
+            tr = tt(tid)
+            s, q, lp = tr["m_LocalScale"], tr["m_LocalRotation"], tr["m_LocalPosition"]
+            p = [p[0] * f(s["x"]), p[1] * f(s["y"]), p[2] * f(s["z"])]
+            if not (q["x"] == 0 and q["y"] == 0 and q["z"] == 0 and abs(q["w"]) == 1):
+                p = [f(c) for c in qrot((q["x"], q["y"], q["z"], q["w"]), tuple(float(c) for c in p))]
+            p = [p[0] + f(lp["x"]), p[1] + f(lp["y"]), p[2] + f(lp["z"])]
+            tid = tr["m_Father"]["m_PathID"]
+        return [float(c) for c in p]
+
+    # A TrickyTracksTrainSender's "track": TrickyTracksTrainSender.GetTrainTrackPointsArray
+    # (VERIFIED-DECOMP <GetTrainTrackPointsArray>d__5.MoveNext @0x181833e40) walks its path's
+    # GetPoints (PolyLineNodes <GetPoints>d__4.MoveNext @0x18181bc70: each child's
+    # Transform.position, or a child's own point source's points), as Unity world positions (f32).
+    # (The path is a PolyLineNodes, a SKIP type: not in "components".) A child with a point source
+    # of its own isn't followed: no track then.
+    for c in components:
+        if not c["type"].endswith(".TrickyTracksTrainSender"):
+            continue
+        pid = comp_id(c["fields"].get("path"))
+        if pid not in objs:
+            continue
+        go = tt(tt(pid)["m_GameObject"]["m_PathID"])
+        tid = transform_of.get(tt(pid)["m_GameObject"]["m_PathID"])
+        kids = [k["m_PathID"] for k in tt(tid)["m_Children"]] if tid else []
+        nested = any(objs[x["component"]["m_PathID"]].type.name == "MonoBehaviour"
+                     for k in kids for x in tt(tt(k)["m_GameObject"]["m_PathID"])["m_Component"]
+                     if x["component"]["m_PathID"] in objs)
+        if go and kids and not nested:
+            c["track"] = [world_f32(k) for k in kids]
+
+    # MonoBehaviour assets of the map's own .sharedAssets that a component references, when they
+    # are Assets.Scripts.Data.Behaviors.* (a projectile authored as an asset: TrickyTracks' train),
+    # with what they reference in turn: "shared" {"<file>:<id>": {"type", "name", "fields"}}, a
+    # reference within that file as {"file", "id"}.
+    shared_out = {}
+
+    def dump_shared(file, pid):
+        key = f"{file}:{pid}"
+        o = shared.get((file, pid))
+        if key in shared_out or o is None or o.type.name != "MonoBehaviour":
+            return
+        t = o.read_typetree()
+        name = scripts.get(t["m_Script"]["m_PathID"])
+        if not name or not name.startswith("Assets.Scripts.Data.Behaviors."):
+            return
+        shared_out[key] = None
+
+        def conv(v):
+            if is_pptr(v):
+                if not v["m_PathID"]:
+                    return None
+                if v["m_FileID"] == 0:
+                    dump_shared(file, v["m_PathID"])
+                    return {"file": file, "id": v["m_PathID"]}
+                return {"file_id": v["m_FileID"], "id": v["m_PathID"]}
+            if isinstance(v, dict):
+                return {k: conv(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [conv(x) for x in v]
+            return v
+        shared_out[key] = {"type": name, "name": t.get("m_Name", ""),
+                           "fields": {k: conv(v) for k, v in t.items() if k not in BOILERPLATE}}
+
+    def find_refs(v):
+        if isinstance(v, dict):
+            if isinstance(v.get("file"), str) and "id" in v:
+                dump_shared(v["file"], v["id"])
+            for x in v.values():
+                find_refs(x)
+        elif isinstance(v, list):
+            for x in v:
+                find_refs(x)
+    for c in components:
+        find_refs(c["fields"])
     def active_chain(go):
         while go in objs:
             if not tt(go)["m_IsActive"]:
@@ -592,9 +785,11 @@ def export(key, scripts):
     os.makedirs(d, exist_ok=True)
     tmp = os.path.join(d, "mechanics.json.tmp")
     with open(tmp, "w", encoding="utf-8") as stream:
-        json.dump({"key": key, "components": components, "animators": animators, "parts": parts,
-                   "nodes": {str(k): v for k, v in nodes.items()}},
-                  stream, separators=(",", ":"))
+        out = {"key": key, "components": components, "animators": animators, "parts": parts,
+               "nodes": {str(k): v for k, v in nodes.items()}}
+        if shared_out:
+            out["shared"] = shared_out
+        json.dump(out, stream, separators=(",", ":"))
     os.replace(tmp, os.path.join(d, "mechanics.json"))
     # MapLoader.GatherMapBloonPathSpawners: currentMap.GetComponentInChildren<PathSpawner>(), the first
     # active one depth first, a GameObject before its children.
@@ -631,7 +826,10 @@ def refresh_logic(d):
         return
     components = m["components"]
     nodes = {int(k): v for k, v in m["nodes"].items()}
-    logic = map_logic({c["id"]: c for c in components}, components, nodes, m.get("parts") or [])
+    logic = map_logic({c["id"]: c for c in components}, components, nodes, m.get("parts") or [], os.path.basename(d))
+    # (Platforms' authored outlines come from the unrounded transforms only a full export has.)
+    if logic and (data.get("logic") or {}).get("platforms"):
+        logic["platforms"] = data["logic"]["platforms"]
     if data.get("logic") != logic:
         data["logic"] = logic
         tmp = path + ".tmp"
