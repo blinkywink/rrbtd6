@@ -118,7 +118,7 @@ mod tests {
     fn camera_json() {
         let c = super::camera::Camera::new([1.5, 20.0, -3.0]).yaw(90.0).player(1).blend_ticks(0).look(0.2, -60.0, 70.0);
         let b = super::format_in::<512>(format_args!("{c}")).unwrap();
-        assert_eq!(core::str::from_utf8(&b.bytes[..b.len]).unwrap(),
+        assert_eq!(core::str::from_utf8(b.text()).unwrap(),
             r#"{"op":"camera","eye":[1.5,20,-3],"fov":60,"near":1,"far":5000,"blend_ticks":0,"yaw":90,"player":1,"mode":"look","sensitivity":0.2,"pitch_min":-60,"pitch_max":70}"#);
     }
     #[test]
@@ -366,18 +366,27 @@ pub mod projectile {
 /// (all of a callback's commands share that), 512 commands per callback.
 pub fn command(json: &str) { unsafe { host_command(json.as_ptr(), json.len()); } }
 
-struct Buffer<const N: usize> { bytes: [u8; N], len: usize }
+/// A formatting buffer that is never zeroed: wasmi charges fuel per byte for zeroing, so a
+/// zeroed 4 KiB buffer per command used up a call's fuel after a few dozen commands.
+struct Buffer<const N: usize> { bytes: core::mem::MaybeUninit<[u8; N]>, len: usize }
+impl<const N: usize> Buffer<N> {
+    fn text(&self) -> &[u8] {
+        // SAFETY: the first `len` bytes were written by `write_str`.
+        unsafe { core::slice::from_raw_parts(self.bytes.as_ptr() as *const u8, self.len) }
+    }
+}
 impl<const N: usize> Write for Buffer<N> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len + s.len();
-        self.bytes.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
+        let end = self.len.checked_add(s.len()).filter(|&e| e <= N).ok_or(core::fmt::Error)?;
+        // SAFETY: `len..end` is inside the N-byte buffer.
+        unsafe { core::ptr::copy_nonoverlapping(s.as_ptr(), (self.bytes.as_mut_ptr() as *mut u8).add(self.len), s.len()); }
         self.len = end;
         Ok(())
     }
 }
 /// Formats into an `N`-byte stack buffer; `None` if the text doesn't fit.
 fn format_in<const N: usize>(args: core::fmt::Arguments<'_>) -> Option<Buffer<N>> {
-    let mut b = Buffer { bytes: [0; N], len: 0 };
+    let mut b = Buffer { bytes: core::mem::MaybeUninit::uninit(), len: 0 };
     b.write_fmt(args).ok()?;
     Some(b)
 }
@@ -390,7 +399,7 @@ pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(arg
 /// bytes or the host refused the command.
 pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
     let Some(b) = format_in::<N>(args) else { return false };
-    core::str::from_utf8(&b.bytes[..b.len]).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
+    core::str::from_utf8(b.text()).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
 }
 
 /// `api_version: 2`: the world camera, mouse look and pointer lock (`mods/README.md`, "Camera").
