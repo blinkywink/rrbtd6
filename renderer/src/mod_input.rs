@@ -281,6 +281,8 @@ fn mods_of(m: miniquad::KeyMods) -> u8 {
 #[derive(Default)]
 pub struct Capture {
     subscriber: Option<usize>,
+    /// Main-loop iterations (`tick`), and the one this last drained in.
+    now: u64,
     last_frame: u64,
     pub batch: Batch,
     /// The modifier keys held (wheel and button events carry them).
@@ -316,15 +318,17 @@ impl<F: FnMut(f32, f32) -> Spot> Sink<'_, F> {
     }
 }
 impl Capture {
+    /// Every main-loop iteration, menus included (so frames that never drained show as a gap).
+    pub fn tick(&mut self) { self.now += 1; }
     /// This frame's events into `batch`. `active`: a match with a listener, focused, no menu or
     /// text field open. `keys` / `mouse` / `moves`: what scripts listen to. `locate`: a screen
     /// position's spot.
-    pub fn frame(&mut self, frame: u64, active: bool, keys: bool, mouse: bool, moves: bool, locate: impl FnMut(f32, f32) -> Spot) {
+    pub fn frame(&mut self, active: bool, keys: bool, mouse: bool, moves: bool, locate: impl FnMut(f32, f32) -> Spot) {
         if !active && self.subscriber.is_none() { return; }
         let id = *self.subscriber.get_or_insert_with(macroquad::input::utils::register_input_subscriber);
         // (A gap: frames not in a match, whose events are stale.)
-        let fresh = active && self.last_frame + 1 == frame;
-        self.last_frame = frame;
+        let fresh = active && self.last_frame + 1 == self.now;
+        self.last_frame = self.now;
         let mut throwaway = Batch::default();
         let mut sink = Sink { batch: if fresh { &mut self.batch } else { &mut throwaway }, mods: &mut self.mods, keys, mouse, moves, locate };
         macroquad::input::utils::repeat_all_miniquad_input(&mut sink, id);

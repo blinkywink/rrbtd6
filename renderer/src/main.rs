@@ -811,6 +811,31 @@ fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: 
     }
 }
 
+thread_local! {
+    /// Mouse buttons a match's mods claim (`mod_input`), under the cursor over the map this frame
+    /// (bit 1 << button code): the game's own handling below ignores them.
+    static MOD_MOUSE_CLAIMS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+fn mod_claimed(b: MouseButton) -> bool {
+    let bit = match b { MouseButton::Right => 2, MouseButton::Middle => 4, _ => 0 };
+    MOD_MOUSE_CLAIMS.with(|c| c.get() & bit != 0)
+}
+// (These shadow macroquad's for this file: a claimed button is not the game's.)
+fn is_mouse_button_pressed(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_pressed(b) }
+#[allow(dead_code)]
+fn is_mouse_button_down(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_down(b) }
+#[allow(dead_code)]
+fn is_mouse_button_released(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_released(b) }
+/// A screen point for mods' mouse events (`mod_input`): its map position when over the map (as
+/// the game's own `in_map` / `mouse_world`), the window position.
+fn mod_spot(hud: Option<&Hud>, view: &View, cam: &Camera3D, view3d: bool, vw: f32, vh: f32, x: f32, y: f32) -> rrbtd6_coop::Spot {
+    let p = vec2(x, y);
+    let at = if view3d { render3d::pick_ground(cam, p, vw, vh).unwrap_or([1e9, 1e9]) } else { view.to_world(p) };
+    let over_map = render3d::map_frame(vw, vh).contains(p) && !Hud::layout().shop.contains(p) && Hud::layout().map.contains(p)
+        && !hud.is_some_and(|h| h.blocks(p)) && at.iter().all(|v| v.is_finite() && v.abs() <= 4096.0);
+    rrbtd6_coop::Spot { at: if over_map { at } else { [0.0, 0.0] }, screen: [x.clamp(0.0, 16384.0), y.clamp(0.0, 16384.0)], over_map }
+}
+
 struct View {
     s: f32,
     ox: f32,
@@ -1498,6 +1523,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut coop_away_seen: Vec<u8> = Vec::new();
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
+    // Mods' key and mouse events (`mod_input`): nothing is captured until a match's script listens.
+    let mut mod_capture=mod_input::Capture::default();
     let mut coop_test_stage=0u8;
     let mut coop_test_position=None;
     let mut sprite_batch = render3d::SpriteBatch::new();
@@ -1908,6 +1935,8 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
+        MOD_MOUSE_CLAIMS.with(|c| c.set(0));
+        mod_capture.tick();
         // What plays here: the title theme on the menus; in a game its map's music, or the
         // jukebox playlist when the Settings jukebox tick is on (jukebox::place_music).
         {
@@ -2569,6 +2598,17 @@ const VINE_END_FRAMES: i32 = 23;
         if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
         binds.muted = review.active||mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
+        // Mod API 2 input (`mod_input`): claimed keys aren't the game's hotkeys in a match; claimed
+        // buttons aren't its clicks over the map (`is_mouse_button_pressed` above).
+        binds.claimed.clear();
+        if !game.mod_input_claims.is_empty() {
+            binds.claimed.extend(game.mod_input_claims.claimed_keys().filter_map(mod_input::to_keycode));
+            let (mx, my) = mouse_position();
+            if mod_spot(hud.as_ref(), &view, &cam, view3d, vw, vh, mx, my).over_map {
+                let mask = (1..3u8).filter(|b| game.mod_input_claims.button(*b).is_some()).fold(0, |m, b| m | 1 << b);
+                MOD_MOUSE_CLAIMS.with(|c| c.set(mask));
+            }
+        }
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -3040,6 +3080,24 @@ const VINE_END_FRAMES: i32 = 23;
             }
         }
 
+        // Mods' key and mouse events (`mod_input`): only while a script listens, the window has
+        // focus and no menu, popup or text field is open. Single player applies the frame's batch
+        // here, before its steps; co-op sends it (at most every 0.1 s) and every player applies it
+        // at the frame's start.
+        {
+            let (keys, mouse) = (game.mod_runtime.listens("on_key"), game.mod_runtime.listens("on_mouse"));
+            let open = open_menu.is_some() || binds.muted || hud.as_ref().is_some_and(|h| h.temple_blocks());
+            let active = (keys || mouse) && !open && !miniquad::window::is_unfocused() && !game.game_over;
+            let moves = mouse && !game.mod_input_claims.moves.is_empty();
+            mod_capture.frame(active, keys, mouse, moves, |x, y| mod_spot(hud.as_ref(), &view, &cam, view3d, vw, vh, x, y));
+            if coop_runtime.is_some() {
+                if get_time() - mod_capture.sent_at >= 0.1 {
+                    if let Some((events, dropped)) = mod_capture.batch.take() { front.coop_input(rrbtd6_coop::Action::ModInput { events, dropped }); mod_capture.sent_at = get_time(); }
+                }
+            } else if let Some((events, dropped)) = mod_capture.batch.take() {
+                game.mod_input(0, &events, dropped);
+            }
+        }
         // Fixed-step simulation (P-TIME).
         if coop_runtime.is_none(){
             // (RRBTD6_BENCH_REALTIME: a bench stepped like play, from the frame's real time.)

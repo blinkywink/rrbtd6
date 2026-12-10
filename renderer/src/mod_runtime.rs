@@ -577,6 +577,8 @@ enum Command {
     SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
     Cash {amount:f64}, Lives {value:f64},
     Spawn {name:String,count:u32,spacing:f32},
+    /// Buys and places a tower as the player would (cash, land and overlap checked; refused quietly).
+    PlaceTower {tower:String,pos:[f32;2]},
     ClearBloons, ResetCooldowns,
     Ui {widget:Widget}, RemoveUi {id:String},
     Popup {title:String,body:String},
@@ -599,6 +601,7 @@ impl Command {
             Self::Cash{amount}=>amount.is_finite()&&amount.abs()<=1e9,
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name),
+            Self::PlaceTower{tower,pos}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower),
             Self::Ui{widget}=>return widget.validate(),
             Self::RemoveUi{id}=>id.len()<=64,
             Self::Popup{title,body}=>title.len()<=160&&body.len()<=4096,
@@ -882,6 +885,7 @@ impl Runtime {
                 Command::Cash{amount}=>g.cash=(g.cash+amount).clamp(0.0,1e12),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing}=>{g.sandbox_spawn(&name,false,false,false,count,spacing);},
+                Command::PlaceTower{tower,pos}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.place(def,pos);}},
                 Command::ClearBloons=>{
                     // (`clear_bloons` notes nothing while the runtime is out of the game.)
                     if self.notify&crate::mod_events::BLOON_EVENTS!=0{for i in 0..g.bloons.len(){g.mod_note_removed(i,crate::mod_events::REMOVED);}}
