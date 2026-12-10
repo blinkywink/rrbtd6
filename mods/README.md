@@ -803,17 +803,17 @@ vec4 rtd6_fragment(vec4 stock) {
 
 - **Targets** (a target is a role: every draw path of it gets the hook):
 
-  | Target | Draws | Inputs besides `stock`, `Texture` | Vertex hook |
-  |---|---|---|---|
-  | `sprites` | bloons, projectiles, effect sprites, beams, the map's transparent parts | `rtd6_uv`, `rtd6_color`, `rtd6_world`; `RTD6_ADDITIVE` 0/1 | yes |
-  | `particles` | particle effects and their mesh parts | `rtd6_uv`, `rtd6_color`, `rtd6_tint`, `rtd6_world`; `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied, `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` | yes |
-  | `map` | the map's solid parts (streamed and cached) | `rtd6_uv`, `rtd6_color`, `rtd6_world` | no |
-  | `models` | towers, heroes, MOAB-class bloons (both draw paths) | `rtd6_uv`, `rtd6_color`, `rtd6_normal` | no |
-  | `post` | the finished world view, before the HUD (drawn offscreen while on, without MSAA) | `rtd6_uv`, `rtd6_texel` (1 / its size) | no |
+  | Target | Draws | Inputs besides `stock`, `Texture` |
+  |---|---|---|
+  | `sprites` | bloons, projectiles, effect sprites, beams, the map's transparent parts | `rtd6_uv`, `rtd6_color`, `rtd6_world`; `RTD6_ADDITIVE` 0/1 |
+  | `particles` | particle effects and their mesh parts | `rtd6_uv`, `rtd6_color`, `rtd6_tint`, `rtd6_world`; `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied, `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` |
+  | `map` | the map's solid parts (streamed and cached) | `rtd6_uv`, `rtd6_color`, `rtd6_world` |
+  | `models` | towers, heroes, MOAB-class bloons (both draw paths) | `rtd6_uv`, `rtd6_color`, `rtd6_normal` |
+  | `post` | the finished world view, before the HUD (drawn offscreen while on, without MSAA) | `rtd6_uv`, `rtd6_texel` (1 / its size) |
 
   `stock` is what the game would draw; `rtd6_color` is the vertex tint (already in `stock`);
   `rtd6_world` the pixel's map position (x, height, z; the map is about 300 x 235 around 0, 0).
-  The vertex hook is `vec3 rtd6_vertex(vec3 p)` (GL space, before the camera). `RTD6_API` is 1;
+  Mods supply fragment hooks only (a manifest `"vertex"` entry is refused). `RTD6_API` is 1;
   `discard` is allowed. Outlines, the game's effect-material shaders, text, the HUD and every menu
   are never changed by a mod.
 - **GLSL ES 1.00** function bodies (the game adds `#version` and precision). The game checks every
@@ -825,8 +825,8 @@ vec4 rtd6_fragment(vec4 stock) {
   `for (int i = A; i < B; i++)` with constant bounds (at most 64 iterations, 256 for a nest, index
   not changed inside); more than 64 texture lookups (a loop body counts once per iteration).
   `#define` and `#if` work; macros are expanded before the check.
-- **Files:** `<folder>/<file>.glsl` under `assets/`, UTF-8; at most 16 KiB per fragment hook,
-  8 KiB per vertex hook, 64 KiB for all of a mod's shaders. They count in the mod's 10 MiB and travel
+- **Files:** `<folder>/<file>.glsl` under `assets/`, UTF-8; at most 16 KiB per hook, 64 KiB for
+  all of a mod's shaders. They count in the mod's 10 MiB and travel
   to co-op players with the rest of `assets/`. The mod's folder is named after its id. A bad manifest
   entry, a missing file or a file over its size stops the mod loading (like a bad icon).
 - **On with the mod; the player can turn them off:** a mod's shaders draw while the mod is on.
@@ -852,7 +852,7 @@ vec4 rtd6_fragment(vec4 stock) {
   co-op players may see something different (their GPU, or their mods' shaders failing).
 - Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
   `tools/mod_examples/sprite-tint/` (sprites) and `tools/mod_examples/world-look/` (map, models,
-  particles with a vertex hook, post), `tools/mod_examples/status-glow/` (data texture, uniform,
+  particles, post), `tools/mod_examples/status-glow/` (data texture, uniform,
   slots, clock). Spec: `docs/dev/research/mod-shaders.md`.
 
 #### Script data in shaders: data textures, uniforms, slots, the clock

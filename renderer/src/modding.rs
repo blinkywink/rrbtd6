@@ -476,7 +476,7 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
         if let Some(icon)=manifest.icons.iter().find(|i|!package.assets.iter().any(|f|f.path==format!("assets/{i}"))){
             return Err(format!("{}: assets/{icon} isn't in the room's mod files",manifest.name));
         }
-        if let Some((_,_,file))=manifest.shaders.iter().flat_map(|s|s.files()).find(|f|!package.assets.iter().any(|a|a.path==format!("assets/{}",f.2))){
+        if let Some((_,file))=manifest.shaders.iter().flat_map(|s|s.files()).find(|f|!package.assets.iter().any(|a|a.path==format!("assets/{}",f.1))){
             return Err(format!("{}: assets/{file} isn't in the room's mod files",manifest.name));
         }
     }

@@ -1555,6 +1555,9 @@ GLOW_MANIFEST = """
 GLOW_GLSL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "assets", "shaders", "glow.glsl"), encoding="utf-8").read()
 GLOW_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "glow.rhai"), encoding="utf-8").read()
 
+SHADER_SAMPLES = {t: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shader_samples", f"{t}.glsl"), encoding="utf-8").read()
+                  for t in ("sprites", "particles", "map", "models", "post")}  # checked by mod_shaders' website_shader_samples_pass_the_check
+
 SHADER_GLSL = """
 // assets/shaders/tint.glsl
 vec4 rtd6_fragment(vec4 stock) {
@@ -1651,35 +1654,107 @@ mod.shader_hook("sprites", "shaders/tint.glsl",
 }''', "json")}
 {code(SHADER_GLSL, "glsl")}
 {table(["Setting", "Rules"], [
-    ["<code>targets</code>", "<code>sprites</code>, <code>particles</code>, <code>map</code> or <code>post</code>, each <code>{{\"fragment\": file}}</code> (<code>sprites</code> and <code>particles</code> may add <code>\"vertex\"</code>)"],
-    ["files", "<code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code>"],
+    ["<code>targets</code>", "<code>sprites</code>, <code>particles</code>, <code>map</code>, <code>models</code> or <code>post</code>, each <code>{\"fragment\": file}</code>. Mods supply fragment hooks only: a <code>\"vertex\"</code> entry is refused and the mod doesn't load"],
+    ["files", "<code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code>"],
     ["<code>about</code>", "One line, at most 200 characters: what the shaders do"],
 ])}
 <p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
 
 <h2 id="targets">Targets</h2>
-{table(["Target", "Draws", "Inputs besides <code>stock</code> and <code>Texture</code>", "Vertex hook"], [
-    ["<code>sprites</code>", "Bloons, projectiles and effect sprites, beams, the map's transparent parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code>; <code>RTD6_ADDITIVE</code>", "Yes"],
-    ["<code>particles</code>", "Particle effects and their mesh parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_tint</code>, <code>rtd6_world</code>; <code>RTD6_BLEND</code> (0 alpha, 1 add, 2 premultiplied), <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code>", "Yes"],
-    ["<code>map</code>", "The map's solid parts", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_world</code>", "No"],
-    ["<code>models</code>", "Towers, heroes and MOAB-class bloons", "<code>rtd6_uv</code>, <code>rtd6_color</code>, <code>rtd6_normal</code>", "No"],
-    ["<code>post</code>", "The finished world view, before the HUD (drawn offscreen while on, without MSAA)", "<code>rtd6_uv</code>, <code>rtd6_texel</code> (1 / its size)", "No"],
+<p>A target is a <em>role</em> in the game's 3D world pass: every draw path of it (streamed and cached map, CPU-posed and instanced
+models, every particle blend) gets your hook, so one object never looks different by path. Your function only changes the colour
+of pixels the game already draws with that role; it can't move or add geometry, and it can't change the blending or depth
+of the draw (the table below). One mod per target: the first enabled mod in load order keeps it.</p>
+{table(["Target", "Draws", "Blending", "Depth", "Defines"], [
+    ["<a href='#t-sprites'><code>sprites</code></a>", "Bloons, projectile sprites, pops, beams, the map's transparent parts", "Alpha (smooth transparency), or additive with <code>RTD6_ADDITIVE</code> 1", "Tested, not written", "<code>RTD6_ADDITIVE</code>"],
+    ["<a href='#t-particles'><code>particles</code></a>", "Particle effects: particles, trails, their sprites and mesh parts", "Alpha, additive or premultiplied (<code>RTD6_BLEND</code>)", "Tested; written only by mesh parts", "<code>RTD6_BLEND</code>, <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code>"],
+    ["<a href='#t-map'><code>map</code></a>", "The map's solid parts and props", "None: opaque, alpha is ignored (cut-outs with <code>discard</code>)", "Tested and written", "none"],
+    ["<a href='#t-models'><code>models</code></a>", "Towers, heroes, MOAB-class bloons", "None: opaque, alpha is ignored", "Tested and written", "none"],
+    ["<a href='#t-post'><code>post</code></a>", "The finished world view, once per frame", "None: opaque, alpha is ignored", "None (a flat copy to the screen)", "none"],
 ])}
-<p>A target is a role: every draw path of it (streamed and cached map, CPU-posed and instanced models) gets the hook, so one
-object never looks different by path. The vertex hook is <code>vec3 rtd6_vertex(vec3 p)</code>, the position before the camera.</p>
-{note("Outlines, the game's own effect-material shaders, text, the HUD and every menu are never changed by a mod, so the Mods screen always stays readable. The 3D worlds behind the menus always draw stock too.", "warn")}
+{note("Never changed by any target: the HUD, all text, every menu and the Mods screen, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.", "warn")}
 
-<h2 id="inputs">What a sprites hook can use (the other targets: the table above)</h2>
-{table(["Name", "What it is"], [
-    ["<code>stock</code>", "The colour the game would draw (the parameter of <code>rtd6_fragment</code>)"],
-    ["<code>rtd6_uv</code>", "The sprite's texture coordinate (vec2)"],
-    ["<code>rtd6_color</code>", "Its tint and fade (vec4), already multiplied into <code>stock</code>"],
-    ["<code>Texture</code>", "Its texture, for your own <code>texture2D</code> lookups"],
-    ["<code>rtd6_world</code>", "The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)"],
-    ["<code>RTD6_ADDITIVE</code>", "1 for additive sprites (glows), else 0"],
-    ["<code>RTD6_API</code>", "1; test it with <code>#if RTD6_API &gt;= 2</code> when later inputs arrive"],
+<h3 id="inputs">Inputs</h3>
+<p>Every hook is <code>vec4 rtd6_fragment(vec4 stock)</code>: <code>stock</code> is the colour the game would draw at that pixel,
+and you return what to draw instead. A hook may also use:</p>
+{table(["Input", "What it is", "sprites", "particles", "map", "models", "post"], [
+    ["<code>Texture</code>", "The draw's texture (sampler2D), for your own <code>texture2D</code> lookups. In <code>post</code> it is the world view", "yes", "yes", "yes", "yes", "yes"],
+    ["<code>rtd6_uv</code>", "The pixel's texture coordinate (vec2). In <code>post</code>: its place in the world view, 0–1", "yes", "yes", "yes", "yes", "yes"],
+    ["<code>rtd6_color</code>", "The vertex colour (vec4), already part of <code>stock</code>. For sprites: tint, fade and a mod's tint", "yes", "yes", "yes", "yes", "no"],
+    ["<code>rtd6_world</code>", "The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)", "yes", "yes", "yes", "no", "no"],
+    ["<code>rtd6_slot</code>", "The data-texture slot this bloon's look gave it, from the mod that owns the <code>sprites</code> hook (float, -1 none)", "yes", "no", "no", "no", "no"],
+    ["<code>rtd6_kind</code>", "1 for a bloon whose look set a slot, else 0 (float)", "yes", "no", "no", "no", "no"],
+    ["<code>rtd6_tint</code>", "The effect material's tint colour (vec4, the <code>Tint</code> uniform)", "no", "yes", "no", "no", "no"],
+    ["<code>rtd6_normal</code>", "The model vertex's normal (vec3), as the mesh carries it", "no", "no", "no", "yes", "no"],
+    ["<code>rtd6_texel</code>", "1 / the world view's size in pixels (vec2), for neighbouring lookups", "no", "no", "no", "no", "yes"],
 ])}
-<p>The function is <code>vec4 rtd6_fragment(vec4 stock)</code>. <code>discard</code> is allowed.</p>
+<p>In every target: the clock (<code>rtd6_clock</code>, <code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>, <code>rtd6_real</code>,
+<a href="#clock">below</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
+the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
+own <a href="#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
+<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
+<code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
+
+<h3 id="t-sprites"><code>sprites</code>: bloons, projectiles, pops, beams</h3>
+<ul>
+  <li><strong>Draws:</strong> bloon sprites and their overlays (glue, ice, bleed, Trophy Store decals); projectiles drawn as sprites,
+  including orbiting glaives; pop sprites; beams and glows (additive); the mortar target marker; the map's parts that have a
+  transparent standard material (alpha or additive).</li>
+  <li><strong>Doesn't draw:</strong> towers, heroes and MOAB-class 3D models (<code>models</code>), particle effects (<code>particles</code>),
+  the map's solid parts (<code>map</code>), and water, waterfalls and other parts drawn with the game's own translated shaders.</li>
+  <li><strong>Blending:</strong> alpha blended, so the alpha you return gives smooth transparency (0 hides the pixel). With
+  <code>RTD6_ADDITIVE</code> 1 (glows, beams, additive map parts) your colour is added to what's behind, scaled by its alpha.</li>
+  <li><strong>Depth:</strong> tested against what's already drawn (the map hides sprites under tunnels), never written.</li>
+  <li><strong>Slots:</strong> <code>rtd6_slot</code> / <code>rtd6_kind</code> are set only on bloons (drawn as billboards) whose look from
+  your own mod's script gave a <code>slot</code> (<a href="#data">below</a>); everything else reads -1 / 0.</li>
+</ul>
+{code(SHADER_SAMPLES["sprites"], "glsl")}
+
+<h3 id="t-particles"><code>particles</code>: particle effects</h3>
+<ul>
+  <li><strong>Draws:</strong> every effect the particle player draws with its particle material: particles (billboard, stretched,
+  horizontal, mesh), trails, and the effect's own sprites and mesh parts, for example the map's falling leaves.</li>
+  <li><strong>Doesn't draw:</strong> effect parts drawn with the game's translated shaders, and sprites drawn outside particle effects
+  (<code>sprites</code>).</li>
+  <li><strong>Blending</strong> follows the effect's material: <code>RTD6_BLEND</code> 0 alpha, 1 additive (your colour is added, scaled by its
+  alpha), 2 premultiplied (colour already multiplied by alpha: scale rgb and alpha together to fade).
+  <code>RTD6_PARTICLE_ADD</code> 1: the material adds the particle colour to its texture × tint (Unity's additive colour mode).
+  <code>RTD6_PARTICLE_MESH</code> 1: an effect's mesh part (always alpha blended).</li>
+  <li><strong>Depth:</strong> tested; mesh parts also write it, nothing else does.</li>
+</ul>
+{code(SHADER_SAMPLES["particles"], "glsl")}
+
+<h3 id="t-map"><code>map</code>: the map's solid parts</h3>
+<ul>
+  <li><strong>Draws:</strong> the ground, scenery and props drawn with the standard opaque material, whether streamed or from the
+  cached map (while a <code>map</code> hook is on the cached map streams, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> transparent map parts (<code>sprites</code>), water, waterfalls, god rays and other parts drawn with
+  the game's translated shaders, and the backdrop gradient.</li>
+  <li><strong>Blending:</strong> none. The draw is opaque, so the alpha you return is ignored: you can't make the map see-through,
+  only cut holes with <code>discard</code> (the pixel then shows whatever is behind it).</li>
+  <li><strong>Depth:</strong> tested and written: sprites behind the map stay hidden.</li>
+</ul>
+{code(SHADER_SAMPLES["map"], "glsl")}
+
+<h3 id="t-models"><code>models</code>: towers, heroes, MOAB-class bloons</h3>
+<ul>
+  <li><strong>Draws:</strong> the 3D models of towers, heroes and MOAB-class bloons, on both draw paths (while a <code>models</code> hook
+  is on, instanced models are posed on the CPU, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> outlines, model parts drawn with the game's translated shaders, and projectile models.</li>
+  <li><strong>Blending:</strong> none; <code>stock</code>'s alpha is 1 and the alpha you return is ignored (<code>discard</code> cuts holes).</li>
+  <li><strong>Depth:</strong> tested and written, with each part's face culling unchanged.</li>
+</ul>
+{code(SHADER_SAMPLES["models"], "glsl")}
+
+<h3 id="t-post"><code>post</code>: the finished world view</h3>
+<ul>
+  <li><strong>Draws:</strong> one copy of the whole finished 3D world view (everything above, after it's drawn) to its place on the
+  screen, once per frame. <code>Texture</code> is that view; read neighbouring pixels with <code>rtd6_uv ± rtd6_texel</code>.</li>
+  <li><strong>Doesn't draw:</strong> anything drawn after the world: the mod overlay, the HUD, text and menus are never post-processed.</li>
+  <li><strong>Blending:</strong> none: the copy replaces what's on screen, and the alpha you return is ignored.</li>
+  <li><strong>Depth:</strong> none. While a <code>post</code> hook is on, the world is drawn offscreen first, without MSAA.</li>
+</ul>
+{code(SHADER_SAMPLES["post"], "glsl")}
 
 <h2 id="rules">GLSL rules</h2>
 <p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
@@ -1759,7 +1834,7 @@ time on its page.</p>
 <p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
 look warmer and darker towards the map's edges.</p>
 <p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
-warmer effects that sway (a particles vertex hook), and a vignette on the world view.</p>
+warmer effects, and a vignette on the world view.</p>
 
 """)
 
@@ -1924,7 +1999,7 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles (with a vertex hook) and the world view", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles and the world view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a data texture, a uniform, slots and the shader clock", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>

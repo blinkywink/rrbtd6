@@ -1844,7 +1844,6 @@ uniform mat4 Model;
 uniform mat4 Projection;
 // @rtd6-hook decl
 void main() {
-    // @rtd6-hook vertex_position position
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;

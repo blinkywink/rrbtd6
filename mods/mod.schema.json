@@ -16,8 +16,7 @@
       "additionalProperties": false,
       "required": ["fragment"],
       "properties": {
-        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."},
-        "vertex": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec3 rtd6_vertex(vec3 p); at most 8 KiB."}
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB. Mods supply fragment hooks only: a \"vertex\" key is refused."}
       }
     }
   },

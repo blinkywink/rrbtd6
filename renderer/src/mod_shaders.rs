@@ -3,8 +3,9 @@
 //! saved or read by the simulation, and no-mod runs draw the stock programs unchanged.
 //!
 //! As built (first slice): the `sprites` target's fragment hook. The manifest names every spec
-//! target; the others (and vertex hooks) fall back to stock with a message until their markers
-//! land. Data textures, uniforms, slots, the clock, the stall dialog and Safe Mode come later.
+//! target; the others fall back to stock with a message until their markers land. Data textures,
+//! uniforms, slots, the clock, the stall dialog and Safe Mode come later. Mods supply fragment
+//! hooks only: vertex hooks were removed (2026-12-10); a manifest naming one is refused.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -41,6 +42,8 @@ fn parse_marker(line: &str, stage: Stage) -> Result<Option<Marker>, String> {
     let m = match words.as_slice() {
         ["decl"] => Marker::Decl,
         ["vertex_out"] => Marker::VertexOut,
+        // (No mod hook splices here any more; extracted shaders still carry it, so it parses and
+        // is dropped like every other marker the splice doesn't fill.)
         ["vertex_position", v] if ident(v) => Marker::VertexPosition((*v).into()),
         ["fragment_color", v] if ident(v) => Marker::FragmentColor((*v).into()),
         _ => return Err(format!("unknown marker {t:?}")),
@@ -97,32 +100,28 @@ pub fn stock(src: &str, stage: Stage) -> String {
 
 /// The targets a manifest may name. UI has none, ever.
 pub const TARGETS: &[&str] = &["sprites", "particles", "map", "post", "models"];
-/// Targets whose contract has a vertex hook.
-const VERTEX_TARGETS: &[&str] = &["sprites", "particles"];
 /// Every engine name in the spec's contracts, built or not, so a mod using one this build lacks
 /// is told "not available yet" rather than "unknown".
 const CONTRACT_NAMES: &[&str] = &[
-    "rtd6_fragment", "rtd6_vertex", "rtd6_uv", "rtd6_color", "rtd6_slot", "rtd6_kind", "rtd6_world", "rtd6_tint",
+    "rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_slot", "rtd6_kind", "rtd6_world", "rtd6_tint",
     "rtd6_texel", "rtd6_normal", "rtd6_clock", "rtd6_real", "rtd6_screen", "rtd6_u", "rtd6_tick", "rtd6_phase",
     "rtd6_byte", "rtd6_u16", "rtd6_unorm16", "rtd6_s8", "rtd6_hsv",
 ];
-/// The engine names a hook of `target` may use in this build (its hook function first).
-fn available(target: &str, stage: Stage) -> &'static [&'static str] {
-    match (target, stage) {
-        ("sprites", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
-        ("particles", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_tint", "rtd6_world"],
-        ("map", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
-        ("post", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_texel"],
-        ("models", Stage::Fragment) => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_normal"],
-        (_, Stage::Fragment) => &["rtd6_fragment"],
-        (_, Stage::Vertex) => &["rtd6_vertex"],
+/// The engine names a (fragment) hook of `target` may use in this build (its hook function first).
+fn available(target: &str) -> &'static [&'static str] {
+    match target {
+        "sprites" => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
+        "particles" => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_tint", "rtd6_world"],
+        "map" => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_world"],
+        "post" => &["rtd6_fragment", "rtd6_uv", "rtd6_texel"],
+        "models" => &["rtd6_fragment", "rtd6_uv", "rtd6_color", "rtd6_normal"],
+        _ => &["rtd6_fragment"],
     }
 }
 /// Engine names every fragment hook has (spec 1.4, 3.3).
 const COMMON: &[&str] = &["rtd6_clock", "rtd6_real", "rtd6_screen", "rtd6_tick", "rtd6_phase", "rtd6_byte", "rtd6_u16", "rtd6_unorm16", "rtd6_s8", "rtd6_hsv"];
-fn name_ok(target: &str, stage: Stage, s: &str) -> bool {
-    available(target, stage).contains(&s)
-        || (stage == Stage::Fragment && (COMMON.contains(&s) || (target == "sprites" && (s == "rtd6_slot" || s == "rtd6_kind"))))
+fn name_ok(target: &str, s: &str) -> bool {
+    available(target).contains(&s) || COMMON.contains(&s) || (target == "sprites" && (s == "rtd6_slot" || s == "rtd6_kind"))
 }
 fn contract_name(n: &str) -> bool {
     CONTRACT_NAMES.contains(&n)
@@ -134,7 +133,6 @@ fn contract_name(n: &str) -> bool {
 // ---------------------------------------------------------------------------------------------
 
 pub const MAX_FRAGMENT_BYTES: u64 = 16 * 1024;
-pub const MAX_VERTEX_BYTES: u64 = 8 * 1024;
 pub const MAX_SHADER_BYTES: u64 = 64 * 1024;
 const MAX_LOOP: i64 = 64;
 const MAX_NEST: i64 = 256;
@@ -397,9 +395,9 @@ fn loop_header(t: &[Tok], i: usize, consts: &HashMap<String, i64>) -> Result<(St
     Ok((var, n, i + k))
 }
 
-/// Checks a hook file of `target` against the source rules. `rel` names it in messages
+/// Checks a (fragment) hook file of `target` against the source rules. `rel` names it in messages
 /// (`shaders/glow.glsl:12: while loops are not allowed`).
-pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), String> {
+pub fn check(src: &str, rel: &str, target: &str) -> Result<(), String> {
     let at = |e: String| format!("{rel}:{e}");
     if src.contains('\0') { return Err(format!("{rel}: contains a NUL byte")); }
     if let Some(n) = src.lines().position(|l| l.contains(MARK)) { return Err(format!("{rel}:{}: `{MARK}` markers can't appear in a mod's file", n + 1)); }
@@ -410,7 +408,7 @@ pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), Str
     if let Some(n) = code.lines().position(|l| l.contains('\\')) { return Err(format!("{rel}:{}: line continuations (\\) are not allowed", n + 1)); }
     let t = expand(items(&code).map_err(at)?).map_err(at)?;
     let err = |k: usize, msg: String| Err(format!("{rel}:{}: {msg}", t[k].line));
-    let allowed = available(target, stage);
+    let allowed = available(target);
     let hook = allowed[0];
     // `const int NAME = [-]literal;` (loop bounds may use them).
     let mut consts = HashMap::new();
@@ -439,7 +437,7 @@ pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), Str
             let declares = k > 0 && TYPES.contains(&t[k - 1].s.as_str());
             if declares && s != hook { return err(k, format!("`{s}` is an engine name; a mod can't declare it")); }
             if declares { defined = true; }
-            if !name_ok(target, stage, s) {
+            if !name_ok(target, s) {
                 return err(k, if contract_name(s) { format!("`{s}` is not available to {target} hooks in this game version") } else { format!("`{s}` is not an engine name") });
             }
         }
@@ -459,10 +457,7 @@ pub fn check(src: &str, rel: &str, target: &str, stage: Stage) -> Result<(), Str
             if lookups > MAX_LOOKUPS { return err(k, format!("at most {MAX_LOOKUPS} texture lookups (a loop body counts once per iteration)")); }
         }
     }
-    if !defined {
-        let sig = if stage == Stage::Fragment { "vec4 rtd6_fragment(vec4 stock)" } else { "vec3 rtd6_vertex(vec3 p)" };
-        return Err(format!("{rel}: no `{sig}` function"));
-    }
+    if !defined { return Err(format!("{rel}: no `vec4 rtd6_fragment(vec4 stock)` function")); }
     Ok(())
 }
 
@@ -511,8 +506,10 @@ pub const CALL_BYTES: usize = 64 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Hooks {
     pub fragment: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vertex: Option<String>,
+    /// Vertex hooks were removed (2026-12-10): read only so `validate` can refuse an old manifest
+    /// that names one, saying why, instead of a bare "unknown field".
+    #[serde(default, skip_serializing)]
+    pub vertex: Option<serde::de::IgnoredAny>,
 }
 /// One enabled mod's hooks as a match loads them (`GameData::mod_shaders`, in load order).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -535,11 +532,9 @@ fn glsl_path_ok(rel: &str) -> bool {
     rel.ends_with(".glsl") && rel.split('/').count() == 2 && rrbtd6_coop::mods::asset_path_ok(&format!("assets/{rel}"))
 }
 impl Shaders {
-    /// Each (target, stage, file) the manifest names.
-    pub fn files(&self) -> impl Iterator<Item = (&str, Stage, &str)> {
-        self.targets.iter().flat_map(|(t, h)| {
-            std::iter::once((t.as_str(), Stage::Fragment, h.fragment.as_str())).chain(h.vertex.as_deref().map(|v| (t.as_str(), Stage::Vertex, v)))
-        })
+    /// Each (target, fragment hook file) the manifest names.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.targets.iter().map(|(t, h)| (t.as_str(), h.fragment.as_str()))
     }
 }
 
@@ -572,14 +567,14 @@ pub fn validate(s: Option<&Shaders>, api: u32) -> Result<(), String> {
     if s.targets.is_empty() { return Err("shaders.targets names no target".into()); }
     for (t, h) in &s.targets {
         if !TARGETS.contains(&t.as_str()) { return Err(format!("Unknown shader target {t:?}: one of {}", TARGETS.join(", "))); }
-        if h.vertex.is_some() && !VERTEX_TARGETS.contains(&t.as_str()) { return Err(format!("Shader target {t} has no vertex hook")); }
+        if h.vertex.is_some() { return Err(format!("shaders.targets.{t}.vertex: vertex hooks were removed; a mod supplies fragment hooks only")); }
     }
-    if let Some((_, _, bad)) = s.files().find(|f| !glsl_path_ok(f.2)) { return Err(format!("Shader {bad:?} must be <folder>/<file>.glsl under assets/")); }
+    if let Some((_, bad)) = s.files().find(|f| !glsl_path_ok(f.1)) { return Err(format!("Shader {bad:?} must be <folder>/<file>.glsl under assets/")); }
     Ok(())
 }
 
 /// At load: every hook file is there, a plain file of UTF-8 text without NUL, within the sizes
-/// (16 KiB fragment, 8 KiB vertex, 64 KiB in all). They are files under `assets/`, so the mod's
+/// (16 KiB each, 64 KiB in all). They are files under `assets/`, so the mod's
 /// 10 MiB counts them. The folder must be named after the mod (the renderer finds them there,
 /// as co-op places art).
 pub fn check_files(folder: &std::path::Path, id: &str, s: Option<&Shaders>) -> Result<(), String> {
@@ -587,8 +582,8 @@ pub fn check_files(folder: &std::path::Path, id: &str, s: Option<&Shaders>) -> R
     if folder.file_name().is_none_or(|n| n != id) { return Err(format!("Rename the mod's folder to \"{id}\" to use its shaders")); }
     let mut seen = BTreeSet::new();
     let mut total = 0;
-    for (_, stage, rel) in s.files() {
-        let text = read_hook(folder, rel, stage)?;
+    for (_, rel) in s.files() {
+        let text = read_hook(folder, rel)?;
         if seen.insert(rel) { total += text.len() as u64; }
     }
     if total > MAX_SHADER_BYTES { return Err(format!("A mod's shader files are at most {} KiB in all", MAX_SHADER_BYTES / 1024)); }
@@ -596,8 +591,8 @@ pub fn check_files(folder: &std::path::Path, id: &str, s: Option<&Shaders>) -> R
 }
 
 /// A hook file's text, checked as `check_files` describes.
-pub fn read_hook(folder: &std::path::Path, rel: &str, stage: Stage) -> Result<String, String> {
-    let cap = if stage == Stage::Fragment { MAX_FRAGMENT_BYTES } else { MAX_VERTEX_BYTES };
+pub fn read_hook(folder: &std::path::Path, rel: &str) -> Result<String, String> {
+    let cap = MAX_FRAGMENT_BYTES;
     let path = folder.join("assets").join(rel);
     let meta = std::fs::symlink_metadata(&path).ok().filter(|m| m.is_file()).ok_or_else(|| format!("Shader assets/{rel} is missing"))?;
     if meta.len() > cap { return Err(format!("Shader assets/{rel} is over {} KiB", cap / 1024)); }
@@ -633,26 +628,22 @@ pub struct Program<'a> {
     pub extra: String,
 }
 
-/// The program's (vertex, fragment) sources with a mod's hooks. The hooks' own lines are numbered
-/// from 1 (`#line 0`: in GLSL ES 1.00 the line after `#line n` is n + 1; checked on macOS), so a
+/// The program's (vertex, fragment) sources with a mod's fragment hook (the vertex stage gets only
+/// the engine's varyings). The hook's own lines are numbered from 1 (`#line 0`: in GLSL ES 1.00 the line after `#line n` is n + 1; checked on macOS), so a
 /// driver's message points into the mod's file. A marker a hook needs that the program lacks makes
 /// the target non-swappable (1.3), never a guessed splice.
-pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(String, String), String> {
+pub fn hooked(p: &Program, fragment: &str) -> Result<(String, String), String> {
     let t = p.target;
     need(t, p.vs, Stage::Vertex, &["decl", "vertex_out"])?;
     need(t, p.fs, Stage::Fragment, &["decl", "fragment_color"])?;
-    if vertex.is_some() { need(t, p.vs, Stage::Vertex, &["vertex_position"])?; }
     let world = p.world;
     let vs = splice(p.vs, Stage::Vertex, |m| match m {
         Marker::Decl => {
             let mut d = String::from("varying vec2 rtd6_uv;\n");
             if world { d.push_str("varying vec3 rtd6_world;\n"); }
             if t == "sprites" { d.push_str("attribute vec4 normal;\nvarying float rtd6_slot;\nvarying float rtd6_kind;\n"); }
-            if let Some(v) = vertex { d.push_str(&format!("#line 0\n{v}\n")); }
             Some(d)
         }
-        // (The attribute can't be assigned: a local takes its place for the rest of main.)
-        Marker::VertexPosition(var) => vertex.map(|_| format!("    vec3 rtd6_p = rtd6_vertex({var});\n#define {var} rtd6_p\n")),
         Marker::VertexOut => {
             let mut o = String::from("    rtd6_uv = texcoord;\n");
             if world { o.push_str("    rtd6_world = (Model * vec4(position, 1.0)).xyz * vec3(1.0, 1.0, -1.0);\n"); }
@@ -695,7 +686,7 @@ pub fn hooked(p: &Program, fragment: &str, vertex: Option<&str>) -> Result<(Stri
 /// The `sprites` program with a fragment hook (tests and the example's check).
 pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
-    hooked(&Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true, extra: String::new() }, hook, None)
+    hooked(&Program { target: "sprites", vs: SPRITE_VS, fs: SPRITE_FS, defines: vec![("RTD6_ADDITIVE", additive as i32)], world: true, extra: String::new() }, hook)
 }
 
 /// A driver error as the one-line reason of 2.3 (the whole log goes to stderr).
@@ -709,23 +700,19 @@ fn driver_reason(rel: &str, e: &macroquad::miniquad::ShaderError) -> String {
     format!("graphics driver: {}", if line.is_empty() { "compile failed without a message".into() } else { line })
 }
 
-/// A hook's files read and checked (2.2): (fragment source, vertex source).
-fn sources(folder: &std::path::Path, target: &str, hooks: &Hooks) -> Result<(String, Option<String>), String> {
+/// A hook's file read and checked (2.2).
+fn sources(folder: &std::path::Path, target: &str, hooks: &Hooks) -> Result<String, String> {
     if unsafe { macroquad::prelude::get_internal_gl() }.quad_context.info().backend != macroquad::miniquad::Backend::OpenGl {
         return Err("mod shaders need the OpenGL backend".into());
     }
-    let f = read_hook(folder, &hooks.fragment, Stage::Fragment)?;
-    check(&f, &hooks.fragment, target, Stage::Fragment)?;
-    let v = match &hooks.vertex {
-        Some(rel) => { let v = read_hook(folder, rel, Stage::Vertex)?; check(&v, rel, target, Stage::Vertex)?; Some(v) }
-        None => None,
-    };
-    Ok((f, v))
+    let f = read_hook(folder, &hooks.fragment)?;
+    check(&f, &hooks.fragment, target)?;
+    Ok(f)
 }
 
 /// A material for program `p` with the mod's hooks.
-fn material(p: &Program, rel: &str, f: &str, v: Option<&str>, params: macroquad::material::MaterialParams) -> Result<macroquad::material::Material, String> {
-    let (vs, fs) = hooked(p, f, v)?;
+fn material(p: &Program, rel: &str, f: &str, params: macroquad::material::MaterialParams) -> Result<macroquad::material::Material, String> {
+    let (vs, fs) = hooked(p, f)?;
     macroquad::material::load_material(macroquad::prelude::ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params).map_err(|e| match e {
         macroquad::Error::ShaderError(se) => driver_reason(rel, &se),
         other => format!("graphics driver: {other:?}"),
@@ -743,7 +730,7 @@ fn one_line(s: &str) -> String {
 
 /// One mod's checked hook for a target.
 #[derive(Clone)]
-struct Hooked { name: String, id: String, rel: String, f: String, v: Option<String> }
+struct Hooked { name: String, id: String, rel: String, f: String }
 
 #[derive(Default)]
 struct Registry {
@@ -789,13 +776,9 @@ pub fn static_problems(folder: &std::path::Path, s: &Shaders) -> Vec<String> {
         let r = programs_of(target).into_iter().try_for_each(|p| {
             need(target, &p.vs, Stage::Vertex, &["decl", "vertex_out"])?;
             need(target, &p.fs, Stage::Fragment, &["decl", "fragment_color"])?;
-            if hooks.vertex.is_some() { need(target, &p.vs, Stage::Vertex, &["vertex_position"])?; }
             Ok::<_, String>(())
         }).and_then(|_| {
-            let f = read_hook(folder, &hooks.fragment, Stage::Fragment)?;
-            check(&f, &hooks.fragment, target, Stage::Fragment)?;
-            if let Some(rel) = &hooks.vertex { check(&read_hook(folder, rel, Stage::Vertex)?, rel, target, Stage::Vertex)?; }
-            Ok(())
+            check(&read_hook(folder, &hooks.fragment)?, &hooks.fragment, target)
         });
         r.err().map(|e| format!("{target} shader not used: {}", one_line(&e)))
     }).collect()
@@ -820,14 +803,14 @@ fn bit(target: &str) -> u8 { 1 << TARGETS.iter().position(|t| *t == target).unwr
 /// Builds one target's overrides for one mod into `r` (all programs of the role, or none).
 fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &Hooks, d: &Decl) -> Result<(), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
-    let (f, v) = sources(folder, target, h)?;
-    let (rel, vv) = (h.fragment.as_str(), v.as_deref());
+    let f = sources(folder, target, h)?;
+    let rel = h.fragment.as_str();
     let extra = data_prelude(&d.data, &d.uniforms);
     let n = d.data.len();
     let prog = |vs, fs, defines, world| Program { target, vs, fs, defines, world, extra: extra.clone() };
     match target {
         "sprites" => {
-            let mat = |additive: bool| material(&prog(SPRITE_VS, SPRITE_FS, vec![("RTD6_ADDITIVE", additive as i32)], true), rel, &f, vv, engine_params(crate::render3d::sprite_params(additive), n));
+            let mat = |additive: bool| material(&prog(SPRITE_VS, SPRITE_FS, vec![("RTD6_ADDITIVE", additive as i32)], true), rel, &f, engine_params(crate::render3d::sprite_params(additive), n));
             r.sprites = Some([mat(false)?, mat(true)?]);
         }
         "particles" => {
@@ -837,7 +820,7 @@ fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &H
                     if mesh && blend != 0 { continue; }
                     let fs = if add { crate::particles::PART_ADD_FS } else { crate::particles::PART_FS };
                     let p = prog(crate::particles::PART_VS, fs, vec![("RTD6_BLEND", blend as i32), ("RTD6_PARTICLE_ADD", add as i32), ("RTD6_PARTICLE_MESH", mesh as i32)], true);
-                    m.insert((blend, add, mesh), material(&p, rel, &f, vv, engine_params(crate::particles::material_params(blend, mesh), n))?);
+                    m.insert((blend, add, mesh), material(&p, rel, &f, engine_params(crate::particles::material_params(blend, mesh), n))?);
                 }
             }
             r.particles = m;
@@ -845,22 +828,22 @@ fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &H
         // (While a map or models override is on, those draw through these materials: the cached
         // static map streams, and instanced models are posed on the CPU. Their raw pipelines
         // can't bind the hook's uniforms and data textures.)
-        "map" => r.map = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, vv, engine_params(crate::render3d::opaque_params(), n))?),
+        "map" => r.map = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, engine_params(crate::render3d::opaque_params(), n))?),
         "post" => {
             let params = macroquad::material::MaterialParams {
                 uniforms: vec![macroquad::miniquad::UniformDesc::new("rtd6_texel", macroquad::miniquad::UniformType::Float2)],
                 ..Default::default()
             };
-            r.post = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, vv, engine_params(params, n))?);
+            r.post = Some(material(&prog(SPRITE_VS, SPRITE_FS, Vec::new(), true), rel, &f, engine_params(params, n))?);
         }
         "models" => {
             let p = prog(crate::anim::TOON_VS, crate::anim::TOON_FS, Vec::new(), false);
-            let [a, b, c] = [0, 1, 2].map(|c| material(&p, rel, &f, vv, engine_params(crate::anim::unlit_params(c), n)));
+            let [a, b, c] = [0, 1, 2].map(|c| material(&p, rel, &f, engine_params(crate::anim::unlit_params(c), n)));
             r.models = Some([a?, b?, c?]);
         }
         _ => return Err(format!("{target} can't be changed by mods in this game version")),
     }
-    r.hooks.insert(target, Hooked { name: d.name.clone(), id: d.owner.clone(), rel: rel.into(), f, v });
+    r.hooks.insert(target, Hooked { name: d.name.clone(), id: d.owner.clone(), rel: rel.into(), f });
     Ok(())
 }
 
@@ -1212,7 +1195,7 @@ mod marker_tests {
 
     #[test]
     fn sprite_program_has_its_markers() {
-        assert_eq!(markers(SPRITE_VS, Stage::Vertex).unwrap(), [Marker::Decl, Marker::VertexPosition("position".into()), Marker::VertexOut]);
+        assert_eq!(markers(SPRITE_VS, Stage::Vertex).unwrap(), [Marker::Decl, Marker::VertexOut]);
         assert_eq!(markers(SPRITE_FS, Stage::Fragment).unwrap(), [Marker::Decl, Marker::FragmentColor("gl_FragColor".into())]);
     }
 
@@ -1247,7 +1230,6 @@ mod marker_tests {
             for p in progs {
                 need(t, &p.vs, Stage::Vertex, &["decl", "vertex_out"]).unwrap();
                 need(t, &p.fs, Stage::Fragment, &["decl", "fragment_color"]).unwrap();
-                if VERTEX_TARGETS.contains(t) { need(t, &p.vs, Stage::Vertex, &["vertex_position"]).unwrap(); }
             }
         }
     }
@@ -1255,18 +1237,15 @@ mod marker_tests {
     #[test]
     fn hooks_splice_into_every_target() {
         let f = "vec4 rtd6_fragment(vec4 stock) { return stock; }";
-        let v = "vec3 rtd6_vertex(vec3 p) { return p + vec3(0.0, 1.0, 0.0); }";
         for t in TARGETS {
             for p in programs_of(t) {
                 let world = *t != "models";
                 let prog = Program { target: t, vs: &p.vs, fs: &p.fs, defines: vec![("RTD6_BLEND", 1)], world, extra: String::new() };
-                let (vs, fs) = hooked(&prog, f, VERTEX_TARGETS.contains(t).then_some(v)).unwrap();
+                let (vs, fs) = hooked(&prog, f).unwrap();
                 assert!(fs.contains("gl_FragColor = rtd6_fragment(gl_FragColor);") && fs.contains("#define RTD6_BLEND 1"), "{t}");
                 assert!(vs.contains("rtd6_uv = texcoord;"), "{t}");
                 assert_eq!(vs.contains("rtd6_world ="), world, "{t}");
-                if VERTEX_TARGETS.contains(t) {
-                    assert!(vs.contains("vec3 rtd6_p = rtd6_vertex(position);\n#define position rtd6_p\n") && vs.contains("vec3 rtd6_vertex(vec3 p)"), "{t}");
-                }
+                assert!(!vs.contains("rtd6_vertex") && !fs.contains("rtd6_vertex"), "{t}");
                 // Stock lines stay, in order.
                 let (sv, sf) = (stock(&p.vs, Stage::Vertex), stock(&p.fs, Stage::Fragment));
                 for (stock, spliced) in [(&sv, &vs), (&sf, &fs)] {
@@ -1277,15 +1256,17 @@ mod marker_tests {
         }
         // A target whose program lacks a marker is refused, never guessed.
         let bare = Program { target: "map", vs: crate::render3d::sprite_vs(), fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true, extra: String::new() };
-        assert!(hooked(&bare, f, None).unwrap_err().contains("its shader has no `decl` marker"));
-        let p = Program { target: "models", vs: crate::anim::TOON_VS, fs: crate::anim::TOON_FS, defines: Vec::new(), world: false, extra: String::new() };
-        assert!(hooked(&p, f, Some(v)).unwrap_err().contains("no `vertex_position` marker"));
+        assert!(hooked(&bare, f).unwrap_err().contains("its shader has no `decl` marker"));
         // Each target's names.
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "particles", Stage::Fragment).is_ok());
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "map", Stage::Fragment).unwrap_err().contains("not available to map"));
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return texture2D(Texture, rtd6_uv + rtd6_texel); }", "a.glsl", "post", Stage::Fragment).is_ok());
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_normal.y; }", "a.glsl", "models", Stage::Fragment).is_ok());
-        assert!(check(v, "v.glsl", "sprites", Stage::Vertex).is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "particles").is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_tint; }", "a.glsl", "map").unwrap_err().contains("not available to map"));
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return texture2D(Texture, rtd6_uv + rtd6_texel); }", "a.glsl", "post").is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_normal.y; }", "a.glsl", "models").is_ok());
+        // The removed vertex hook is refused like any other rtd6_ name a mod declares or uses.
+        let v = "vec4 rtd6_fragment(vec4 stock) { return stock; }\nvec3 rtd6_vertex(vec3 p) { return p; }";
+        assert!(check(v, "v.glsl", "sprites").unwrap_err().contains("`rtd6_vertex`"));
+        let v = "vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_vertex(vec3(0.0)).x; }";
+        assert!(check(v, "v.glsl", "sprites").unwrap_err().contains("`rtd6_vertex` is not an engine name"));
     }
 
     #[test]
@@ -1308,7 +1289,7 @@ mod marker_tests {
 mod check_tests {
     use super::*;
 
-    fn frag(body: &str) -> Result<(), String> { check(&format!("vec4 rtd6_fragment(vec4 stock) {{\n{body}\n}}\n"), "shaders/t.glsl", "sprites", Stage::Fragment) }
+    fn frag(body: &str) -> Result<(), String> { check(&format!("vec4 rtd6_fragment(vec4 stock) {{\n{body}\n}}\n"), "shaders/t.glsl", "sprites") }
     fn refused(body: &str, what: &str) {
         let e = frag(body).expect_err(body);
         assert!(e.contains(what), "{body:?}: {e}");
@@ -1344,7 +1325,7 @@ mod check_tests {
         refused("vec2 rtd6_uv = vec2(0.0); return stock;", "can't declare");
         refused("return stock * rtd6_texel.x;", "not available to sprites hooks");
         frag("return stock * rtd6_clock.x * rtd6_phase(60.0) * rtd6_slot * rtd6_kind * rtd6_byte(0.5);").unwrap();
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_slot; }", "t.glsl", "map", Stage::Fragment).unwrap_err().contains("not available to map"));
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_slot; }", "t.glsl", "map").unwrap_err().contains("not available to map"));
         refused("return stock * rtd6_frobnicate;", "not an engine name");
         refused("#define W while\nfloat x = 0.0; W (x < 1.0) { x += 1.0; } return stock;", "while loops are not allowed");
         refused("#define while for\nreturn stock;", "a macro can't redefine `while`");
@@ -1376,9 +1357,9 @@ mod check_tests {
 
     #[test]
     fn needs_the_hook_function() {
-        let e = check("vec4 f(vec4 s) { return s; }", "shaders/t.glsl", "sprites", Stage::Fragment).unwrap_err();
+        let e = check("vec4 f(vec4 s) { return s; }", "shaders/t.glsl", "sprites").unwrap_err();
         assert!(e.contains("no `vec4 rtd6_fragment(vec4 stock)` function"), "{e}");
-        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_uv.x; }", "s/t.glsl", "post", Stage::Fragment).is_ok());
+        assert!(check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_uv.x; }", "s/t.glsl", "post").is_ok());
     }
 }
 
@@ -1403,7 +1384,9 @@ mod manifest_tests {
         };
         refused(1, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl"}}}"#, "api_version 2");
         refused(2, r#"{"targets":{"hud":{"fragment":"shaders/glow.glsl"}}}"#, "Unknown shader target");
-        refused(2, r#"{"targets":{"map":{"fragment":"shaders/glow.glsl","vertex":"shaders/v.glsl"}}}"#, "no vertex hook");
+        // Vertex hooks were removed (2026-12-10): an old manifest naming one fails loudly.
+        refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl","vertex":"shaders/v.glsl"}}}"#, "shaders.targets.sprites.vertex: vertex hooks were removed");
+        refused(2, r#"{"targets":{"map":{"fragment":"shaders/glow.glsl","vertex":"shaders/v.glsl"}}}"#, "shaders.targets.map.vertex");
         refused(2, r#"{"targets":{"sprites":{"fragment":"glow.glsl"}}}"#, "<folder>/<file>.glsl");
         refused(2, r#"{"targets":{"sprites":{"fragment":"shaders/glow.png"}}}"#, "<folder>/<file>.glsl");
         refused(2, r#"{"targets":{"sprites":{"fragment":"../x/glow.glsl"}}}"#, "<folder>/<file>.glsl");
@@ -1450,8 +1433,8 @@ mod manifest_tests {
         let folder = std::path::Path::new(EXAMPLE);
         let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/tint.glsl"}}}"#).unwrap();
         check_files(folder, "sprite-tint", Some(&s)).unwrap();
-        let src = read_hook(folder, "shaders/tint.glsl", Stage::Fragment).unwrap();
-        check(&src, "shaders/tint.glsl", "sprites", Stage::Fragment).unwrap();
+        let src = read_hook(folder, "shaders/tint.glsl").unwrap();
+        check(&src, "shaders/tint.glsl", "sprites").unwrap();
         let (vs, fs) = sprite_program(&src, false).unwrap();
         assert!(fs.contains("    gl_FragColor = rtd6_fragment(gl_FragColor);\n}"));
         assert!(fs.contains("#line 0\n// Sprite Tint"));
@@ -1478,9 +1461,9 @@ mod manifest_tests {
         validate(Some(&s), 2).unwrap();
         check_files(folder, "status-glow", Some(&s)).unwrap();
         assert_eq!(static_problems(folder, &s), Vec::<String>::new());
-        let f = read_hook(folder, "shaders/glow.glsl", Stage::Fragment).unwrap();
+        let f = read_hook(folder, "shaders/glow.glsl").unwrap();
         let p = Program { target: "sprites", vs: crate::render3d::SPRITE_VS, fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true, extra: data_prelude(&s.data, &s.uniforms) };
-        let (vs, fs) = hooked(&p, &f, None).unwrap();
+        let (vs, fs) = hooked(&p, &f).unwrap();
         for want in ["uniform sampler2D rtd6_d0;", "vec4 glow_slot(float i)", "#define Glow rtd6_u[0]", "uniform vec4 rtd6_clock;", "float rtd6_phase(float period)", "varying mediump float rtd6_slot;"] {
             assert!(fs.contains(want), "{want}");
         }
@@ -1505,20 +1488,37 @@ mod manifest_tests {
         assert_eq!(uniform(&decls, &sh, "glow", UNIFORM_ID, [1.0; 4]), 0);
     }
 
-    /// tools/mod_examples/world-look: every world target, a vertex hook; all pass and splice.
+    /// tools/mod_examples/world-look: every world target; all pass and splice.
     #[test]
     fn world_look_example_passes_every_check() {
         let folder = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/world-look"));
         let s: Shaders = serde_json::from_str(r#"{"targets":{"map":{"fragment":"shaders/dusk.glsl"},"models":{"fragment":"shaders/dusk.glsl"},
-            "particles":{"fragment":"shaders/embers.glsl","vertex":"shaders/sway.glsl"},"post":{"fragment":"shaders/vignette.glsl"}}}"#).unwrap();
+            "particles":{"fragment":"shaders/embers.glsl"},"post":{"fragment":"shaders/vignette.glsl"}}}"#).unwrap();
         validate(Some(&s), 2).unwrap();
         check_files(folder, "world-look", Some(&s)).unwrap();
         assert_eq!(static_problems(folder, &s), Vec::<String>::new());
-        let f = read_hook(folder, "shaders/embers.glsl", Stage::Fragment).unwrap();
-        let v = read_hook(folder, "shaders/sway.glsl", Stage::Vertex).unwrap();
+        let f = read_hook(folder, "shaders/embers.glsl").unwrap();
         let p = Program { target: "particles", vs: crate::particles::PART_VS, fs: crate::particles::PART_FS, defines: vec![("RTD6_BLEND", 1)], world: true, extra: String::new() };
-        let (vs, fs) = hooked(&p, &f, Some(&v)).unwrap();
-        assert!(fs.contains("#define RTD6_BLEND 1") && vs.contains("vec3 rtd6_vertex(vec3 p)"));
+        let (vs, fs) = hooked(&p, &f).unwrap();
+        assert!(fs.contains("#define RTD6_BLEND 1") && vs.contains("rtd6_world ="));
+    }
+
+    /// website/shader_samples (the Shaders page's per-target examples): each passes its target's
+    /// check and splices into every program of the target.
+    #[test]
+    fn website_shader_samples_pass_the_check() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../website/shader_samples"));
+        for t in TARGETS {
+            let src = std::fs::read_to_string(dir.join(format!("{t}.glsl"))).unwrap();
+            check(&src, &format!("{t}.glsl"), t).unwrap_or_else(|e| panic!("{e}"));
+            for p in programs_of(t) {
+                let prog = Program { target: t, vs: &p.vs, fs: &p.fs, defines: vec![("RTD6_ADDITIVE", 0), ("RTD6_BLEND", 0)], world: *t != "models", extra: String::new() };
+                hooked(&prog, &src).unwrap();
+            }
+        }
+        // (The page says: uniforms and data by their declared names, never the engine's storage.)
+        let e = check("vec4 rtd6_fragment(vec4 stock) { return stock * rtd6_u[0]; }", "u.glsl", "sprites").unwrap_err();
+        assert!(e.contains("not available to sprites"), "{e}");
     }
 
     #[test]
@@ -1534,8 +1534,6 @@ mod manifest_tests {
     fn other_targets_are_refused_with_the_marker_message() {
         let e = need("particles", "", Stage::Fragment, &["decl"]).unwrap_err();
         assert_eq!(e, "particles can't be changed by mods in this game version (its shader has no `decl` marker)");
-        let e = need("models", crate::anim::TOON_VS, Stage::Vertex, &["vertex_position"]).unwrap_err();
-        assert!(e.contains("no `vertex_position` marker"), "{e}");
         assert_eq!(one_line("\n  ERROR: 0:3: 'x' : undeclared\nERROR: 2\n"), "ERROR: 0:3: 'x' : undeclared");
     }
 }

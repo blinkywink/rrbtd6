@@ -125,8 +125,8 @@ class ModSdkTests(unittest.TestCase):
                 mod = sdk.Mod("glow", "Glow", api_version=2)
                 with self.assertRaisesRegex(ValueError, "target"):
                     mod.shader_hook("hud", "shaders/a.glsl")
-                with self.assertRaisesRegex(ValueError, "no vertex hook"):
-                    mod.shader_hook("map", "shaders/a.glsl", vertex="shaders/a.glsl")
+                with self.assertRaises(TypeError):  # vertex hooks were removed
+                    mod.shader_hook("sprites", "shaders/a.glsl", vertex="shaders/a.glsl")
                 with self.assertRaisesRegex(ValueError, "Missing"):
                     mod.shader_hook("map", "shaders/b.glsl")
                 (folder / "assets/shaders/big.glsl").write_bytes(b"x" * (16 * 1024 + 1))

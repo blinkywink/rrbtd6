@@ -10,7 +10,7 @@ section 8 and are reflected throughout.
 
 | Question | Decision | Why (section) |
 |---|---|---|
-| Whole-program swap or hooks? | Hook functions spliced into engine-owned programs at **named markers**: `vec4 rtd6_fragment(vec4 stock)` per target, plus `vec3 rtd6_vertex(vec3 p)` where a target allows it | Programs are shared across pipelines and differ per path; the engine keeps attributes, placement and blending; markers survive regenerating shaders (1.2, 1.3) |
+| Whole-program swap or hooks? | Hook functions spliced into engine-owned programs at **named markers**: `vec4 rtd6_fragment(vec4 stock)` per target. **Fragment hooks only**: vertex hooks were removed (owner, 2026-12-10); a manifest naming one is refused | Programs are shared across pipelines and differ per path; the engine keeps attributes, placement and blending; markers survive regenerating shaders (1.2, 1.3) |
 | Targets | `sprites`, `particles`, `map`, `post` (world only, before any UI); `models` (fragment only) later | 1.1 |
 | Never swappable | All UI (text, GrayscaleUI, menu shaders, macroquad's default), outlines, gradients, translated Unity effect shaders, the sharpen pass; and any target outside a match (menu worlds) | Readability; the Mods screen must always work; no stable contract (1.1) |
 | Dialect | GLSL ES 1.00 (`#version 100`) function bodies; the engine adds `#version`, precision and the prelude | The only dialect every shipped context compiles (2.1) |
@@ -95,7 +95,7 @@ VAR     := [A-Za-z_][A-Za-z0-9_]*          (a local of the program's main)
 | Marker | Stage | Meaning | Engine inserts at that line |
 |---|---|---|---|
 | `decl` | both | after the program's own declarations, before its first function | `#line` reset, the prelude (engine uniforms, data samplers and helpers, the mod's uniforms), engine varyings, then the mod's hook file |
-| `vertex_position VAR` | vertex | `VAR` (vec3) holds the position before `Projection * Model` | `VAR = rtd6_vertex(VAR);` (only if the mod has a vertex hook) |
+| `vertex_position VAR` | vertex | `VAR` (vec3) holds the position before `Projection * Model` | Nothing: mod vertex hooks were removed (2026-12-10). The splicer still accepts the marker (extracted shaders carry it) and drops the line; the engine's own programs no longer have it |
 | `vertex_out` | vertex | end of `main`, after all outputs | the writes of the engine varyings (`rtd6_uv`, `rtd6_slot`, `rtd6_world`, ...) |
 | `fragment_color VAR` | fragment | `VAR` (vec4) holds the final colour; the next statement writes it out | `VAR = rtd6_fragment(VAR);` |
 
@@ -122,16 +122,16 @@ Rules:
 ### 1.4 Target contracts (`RTD6_API 1`)
 
 The fragment hook is `vec4 rtd6_fragment(vec4 stock)`; its result goes out under the target's
-blend. `discard` is allowed. The vertex hook, where allowed, is `vec3 rtd6_vertex(vec3 p)` (GL
-space, before `Projection * Model`).
+blend. `discard` is allowed. There is no mod vertex hook (removed 2026-12-10, owner): the vertex
+stage gets only the engine's `vertex_out` writes, and a manifest `vertex` key is refused.
 
-| Target | Markers needed | Fragment inputs | Vertex hook | Blend / notes |
-|---|---|---|---|---|
-| `sprites` | all four | `rtd6_uv` (vec2), `rtd6_color` (vec4: native tint, fade and the stage E mod tint already multiplied; dropping it loses them), `Texture`, `rtd6_slot` (float, -1 none), `rtd6_kind` (0 none, 1 bloon, 2 tower, 3 projectile), `rtd6_world` (vec3, Unity x / height / z) | yes | Alpha, or additive with `RTD6_ADDITIVE` 1; depth tested, not written |
-| `particles` | all four | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (the `Tint` uniform), `rtd6_world` | yes | `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied; `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` |
-| `map` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | no (sprites depth-test against the map) | Opaque, depth written; transparent map parts belong to `sprites` |
-| `post` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `Texture` (the finished **3D world view only**, before the mod overlay and all UI), `rtd6_texel` (vec2) | no | Opaque blit of the world view to its screen rect. The HUD, menus, text and the mod overlay draw after it, untouched |
-| `models` (later) | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `rtd6_normal`, `Texture`, `rtd6_slot`, `rtd6_kind` | no (two vertex paths) | Opaque, alpha 1; outlines unchanged |
+| Target | Markers needed | Fragment inputs | Blend / notes |
+|---|---|---|---|
+| `sprites` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv` (vec2), `rtd6_color` (vec4: native tint, fade and the stage E mod tint already multiplied; dropping it loses them), `Texture`, `rtd6_slot` (float, -1 none), `rtd6_kind` (0 none, 1 bloon, 2 tower, 3 projectile), `rtd6_world` (vec3, Unity x / height / z) | Alpha, or additive with `RTD6_ADDITIVE` 1; depth tested, not written |
+| `particles` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_tint` (the `Tint` uniform), `rtd6_world` | `RTD6_BLEND` 0 alpha / 1 add / 2 premultiplied; `RTD6_PARTICLE_ADD`, `RTD6_PARTICLE_MESH` |
+| `map` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `Texture`, `rtd6_world` | Opaque, depth written; transparent map parts belong to `sprites` |
+| `post` | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `Texture` (the finished **3D world view only**, before the mod overlay and all UI), `rtd6_texel` (vec2) | Opaque blit of the world view to its screen rect. The HUD, menus, text and the mod overlay draw after it, untouched |
+| `models` (later) | `decl`, `vertex_out`, `fragment_color` | `rtd6_uv`, `rtd6_color`, `rtd6_normal`, `Texture`, `rtd6_slot`, `rtd6_kind` | Opaque, alpha 1; outlines unchanged |
 
 Engine uniforms in every hook:
 
@@ -192,7 +192,7 @@ the fragment stage; the stock code keeps reading `uv`, so `stock` is exactly the
 ### 2.2 Source rules (the static check)
 
 - Files are `assets/<folder>/<file>.glsl` (three path parts, `coop/src/mods.rs:61`), UTF-8 without
-  NUL; at most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB of shader source per mod.
+  NUL; at most 16 KiB per (fragment) hook, 64 KiB of shader source per mod.
   Counted in the mod's 10 MiB.
 - Refused (tokens outside comments): `#version`, `#extension`, `#include`, `#pragma`, `#line`;
   identifiers starting with `gl_` except `gl_FragCoord`, `gl_FrontFacing`, `gl_PointCoord`;
@@ -312,7 +312,8 @@ player's switches.
 ```
 
 - `targets`: keys `sprites`, `particles`, `map`, `post` (`models` later); values
-  `{ "fragment": path, "vertex": path? }`, `vertex` only where 1.4 allows. Paths are under
+  `{ "fragment": path }`; a `vertex` key is refused ("shaders.targets.<t>.vertex: vertex hooks
+  were removed; ...", 2026-12-10). Paths are under
   `assets/`, like `icons`. No UI or menu target exists.
 - `data`: at most 4 textures; `name` `[a-z][a-z0-9_]{0,23}`; `size` `[width, height]` (a
   one-number `[n]` means `[n, 1]`); `filter` `nearest` (default) or `linear`.
@@ -897,3 +898,10 @@ are unchanged.
 - **Seen on macOS:** a test mod writing alternating blue / green texels and slots for every bloon,
   plus a `Mix` uniform, drew each bloon in its texel's colour. The clock's animation was not
   checked visually (one screenshot); its prelude compiles in every target.
+
+### Vertex hooks removed (2026-12-10, owner decision)
+
+- Mods supply fragment hooks only. Removed: `Hooks.vertex` as a usable field (kept only so
+  `validate` refuses it by name), the `rtd6_vertex` splice, `MAX_VERTEX_BYTES`, vertex static
+  checks, the `vertex_position` lines in `SPRITE_VS` / `PART_VS`, `modsdk.py`'s `vertex=`, the
+  schema's `vertex`, and world-look's `sway.glsl`. The engine's `vertex_out` varyings stay.

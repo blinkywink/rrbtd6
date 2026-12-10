@@ -172,31 +172,28 @@ class Mod:
 
     SHADER_TARGETS = ("sprites", "particles", "map", "post", "models")
 
-    def shader_hook(self, target, fragment, *, vertex=None, about=None):
-        """A GLSL hook for one of the game world's shader targets (api_version 2; the game's
-        renderer/src/mod_shaders.rs). `fragment` (and `vertex`, sprites and particles only) are
-        <folder>/<file>.glsl under this mod's assets/, each defining `vec4 rtd6_fragment(vec4 stock)`
-        (`vec3 rtd6_vertex(vec3 p)`). At most 16 KiB per fragment hook, 8 KiB per vertex hook, 64 KiB
-        in all. The game checks the GLSL itself when a match loads; a hook it refuses draws the stock
-        shader and the Mods screen says why. Targets: sprites, particles, map, post, models."""
+    def shader_hook(self, target, fragment, *, about=None):
+        """A GLSL fragment hook for one of the game world's shader targets (api_version 2; the game's
+        renderer/src/mod_shaders.rs). `fragment` is <folder>/<file>.glsl under this mod's assets/,
+        defining `vec4 rtd6_fragment(vec4 stock)`. At most 16 KiB per hook, 64 KiB in all. Mods
+        supply fragment hooks only (vertex hooks were removed). The game checks the GLSL itself when
+        a match loads; a hook it refuses draws the stock shader and the Mods screen says why.
+        Targets: sprites, particles, map, post, models."""
         if self.manifest["api_version"] < 2: raise ValueError("Shaders need api_version=2")
         if target not in self.SHADER_TARGETS: raise ValueError(f"A shader target is one of {', '.join(self.SHADER_TARGETS)}")
-        if vertex is not None and target not in ("sprites", "particles"): raise ValueError(f"{target} has no vertex hook")
         if self.directory.name != self.id: raise ValueError("Put mods with shaders in a folder matching the mod ID")
         shaders = self.manifest.setdefault("shaders", {"targets": {}})
         if target in shaders["targets"]: raise ValueError(f"{target} already has a hook")
-        hooks = {}
-        for stage, rel, cap in (("fragment", fragment, 16), ("vertex", vertex, 8)):
-            if rel is None: continue
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\.glsl", rel) or rel.split("/")[1].startswith("."):
-                raise ValueError("A shader file is <folder>/<file>.glsl")
-            path = self.directory / "assets" / rel
-            if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
-            data = path.read_bytes()
-            if len(data) > cap * 1024: raise ValueError(f"assets/{rel} is over {cap} KiB")
-            if b"\0" in data: raise ValueError(f"assets/{rel} contains a NUL byte")
-            data.decode("utf-8")
-            hooks[stage] = rel
+        rel = fragment
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\.glsl", rel) or rel.split("/")[1].startswith("."):
+            raise ValueError("A shader file is <folder>/<file>.glsl")
+        path = self.directory / "assets" / rel
+        if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+        data = path.read_bytes()
+        if len(data) > 16 * 1024: raise ValueError(f"assets/{rel} is over 16 KiB")
+        if b"\0" in data: raise ValueError(f"assets/{rel} contains a NUL byte")
+        data.decode("utf-8")
+        hooks = {"fragment": rel}
         shaders["targets"][target] = hooks
         files = {r for h in shaders["targets"].values() for r in h.values()}
         if sum((self.directory / "assets" / r).stat().st_size for r in files) > 64 * 1024:
