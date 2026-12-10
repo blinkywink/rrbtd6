@@ -197,6 +197,32 @@ class Mod:
             shaders["about"] = about
         return self
 
+    def shader_data(self, name, width, height=1, filter=None):
+        """A data texture the mod's shader hooks read (`<name>_at`, `<name>_slot`, `<name>_uv`) and
+        its scripts fill (`shader_write` / `shader_texel`, then `shader_dirty`): RGBA8, each side
+        1-1024, at most 4 per mod and 4096 texels in all. `filter`: "nearest" (default) or "linear"."""
+        shaders = self.manifest.get("shaders")
+        if shaders is None: raise ValueError("Add a shader_hook first")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", name): raise ValueError("A data name is a-z first, then a-z 0-9 _, at most 24")
+        if not (1 <= width <= 1024 and 1 <= height <= 1024): raise ValueError("Each side is 1 to 1024")
+        if filter not in (None, "nearest", "linear"): raise ValueError('filter is "nearest" or "linear"')
+        data = shaders.setdefault("data", [])
+        if len(data) >= 4 or any(d["name"] == name for d in data): raise ValueError("At most 4 data textures, each named once")
+        if sum(d["size"][0] * (d["size"][1] if len(d["size"]) > 1 else 1) for d in data) + width * height > 4096:
+            raise ValueError("At most 4096 texels (16 KiB) in all")
+        data.append(dict(name=name, size=[width, height], **({"filter": filter} if filter else {})))
+        return self
+
+    def shader_uniform(self, name):
+        """A vec4 uniform the hooks read by `name` and scripts set (`shader_uniform`); at most 8."""
+        shaders = self.manifest.get("shaders")
+        if shaders is None: raise ValueError("Add a shader_hook first")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", name) or name.lower().startswith("rtd6"): raise ValueError("A uniform name is a letter first, then letters, digits and _")
+        uniforms = shaders.setdefault("uniforms", [])
+        if len(uniforms) >= 8 or name in uniforms: raise ValueError("At most 8 uniforms, each named once")
+        uniforms.append(name)
+        return self
+
     def text(self, entries):
         """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
         self.manifest["content"].append(dict(op="text", entries=dict(entries)))

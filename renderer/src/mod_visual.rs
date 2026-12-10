@@ -282,6 +282,12 @@ pub fn tint(g: &Game, kind: u8, id: u64, slots: &m::ModSlots) -> Option<[u8; 3]>
     drawn(g, m::make(kind, id), slots).and_then(|d| d.tint)
 }
 
+/// The `slot` of mod `owner`'s look on an entity (a mod shader's texel), while it lasts.
+pub fn slot(g: &Game, kind: u8, id: u64, owner: &str) -> Option<u16> {
+    let (look, until) = g.mod_runtime.visuals.shown.get(&(m::make(kind, id), owner.to_owned()))?;
+    look.slot.filter(|_| g.sim_elapsed < *until)
+}
+
 /// The tinted projectiles by uid (scripts' looks only: projectiles have no status visuals), the
 /// mods' tints averaged. Empty, without allocating, when there are none.
 pub fn projectile_tints(g: &Game) -> HashMap<u64, [u8; 3]> {

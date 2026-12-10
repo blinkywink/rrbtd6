@@ -1172,6 +1172,7 @@ pub fn billboard(tex: &Texture2D, x: f32, z: f32, lift: f32, w: f32) {
 /// the same texture merge; a texture change or a full buffer flushes.
 pub struct SpriteBatch {
     next_shift: [f32; 2],
+    next_normal: Vec4,
     tex: Option<Texture2D>,
     verts: Vec<Vertex>,
     idx: Vec<u16>,
@@ -1192,6 +1193,7 @@ impl SpriteBatch {
             verts: Vec::with_capacity(BATCH_QUADS * 4),
             idx: Vec::with_capacity(BATCH_QUADS * 6),
             next_shift: [0.0, 0.0],
+            next_normal: Vec4::ZERO,
             right: vec3(1.0, 0.0, 0.0),
             up: gl(0.0, a.cos(), a.sin()),
             flushes: 0,
@@ -1203,6 +1205,10 @@ impl SpriteBatch {
     /// Moves the next billboard within its own plane (a sprite's trim).
     pub fn shift_next(&mut self, shift: [f32; 2]) {
         self.next_shift = shift;
+    }
+    /// The next billboard's `normal` (a mod shader's slot and kind: `mod_shaders`; zero otherwise).
+    pub fn normal_next(&mut self, n: Vec4) {
+        self.next_normal = n;
     }
 
     pub fn billboard(&mut self, tex: &Texture2D, x: f32, z: f32, height: f32, w: f32, h: f32, tint: [u8; 4]) {
@@ -1220,7 +1226,8 @@ impl SpriteBatch {
         self.next_shift = [0.0, 0.0];
         let (r, u) = (self.right * (w / 2.0), self.up * (h / 2.0));
         let base = self.verts.len() as u16;
-        let v = |p: Vec3, uu: f32, vv: f32| Vertex { position: p, uv: vec2(uu, vv), color: tint, normal: Vec4::ZERO };
+        let normal = std::mem::replace(&mut self.next_normal, Vec4::ZERO);
+        let v = |p: Vec3, uu: f32, vv: f32| Vertex { position: p, uv: vec2(uu, vv), color: tint, normal };
         let [u0, v0, u1, v1] = uv;
         self.verts.extend_from_slice(&[v(c - r - u, u0, v1), v(c + r - u, u1, v1), v(c + r + u, u1, v0), v(c - r + u, u0, v0)]);
         self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);

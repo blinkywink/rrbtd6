@@ -3230,7 +3230,7 @@ const VINE_END_FRAMES: i32 = 23;
             // Mods' shader overrides (mod_shaders): built on a new match, on for the world pass only.
             // A `post` hook draws the world view from the offscreen target (single-sampled, so
             // without MSAA while it is on).
-            let post = mod_shaders::begin_world(&game.mod_shaders, &root);
+            let post = mod_shaders::begin_world(&game, &root, acc, speed as f32);
             let scaled = adv.render_scale != 1.0 || post;
             // (At full scale the offscreen view for `post` keeps the window's map viewport, so it
             // frames the world exactly as the direct path does.)
@@ -3840,6 +3840,8 @@ const VINE_END_FRAMES: i32 = 23;
             // (models/projectiles/<name>).
             let decals = trophy_cosmetics::bloon_decals(&root);
             let has_overlay = |b: &game::Bloon| b.effects.iter().any(|e| !e.overlay.is_empty()) || decals.contains_key(&game.defs[b.kind].overlay_class);
+            // (Mod shaders: the `sprites` hook's owner, whose looks' `slot`s ride on bloon vertices.)
+            let slot_owner = mod_shaders::sprites_owner();
             for b in &game.bloons {
                 if has_overlay(b) {
                     for n in bloon_overlays(&game.overlays, &decals, &game.defs[b.kind], b) {
@@ -3863,6 +3865,7 @@ const VINE_END_FRAMES: i32 = 23;
                 // overlay draws on its own, the overlay right over it.
                 // (A mod's tint: that one draws on its own too.)
                 let mod_tint = if mod_visuals { mod_visual::tint(&game, mod_refs::BLOON, b.id, &b.mod_data) } else { None };
+                let bloon_slot = slot_owner.as_deref().and_then(|o| mod_visual::slot(&game, mod_refs::BLOON, b.id, o));
                 // (A mod's `models` override draws through its materials: CPU-posed, mod_shaders.)
                 let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none() && mod_shaders::raw_generation("models").is_none();
                 if !instance {
@@ -3939,6 +3942,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 continue;
                             }
                             sprite_batch.shift_next(l.trim);
+                            if let Some(n) = bloon_slot { sprite_batch.normal_next(vec4(n as f32 + 1.0, 1.0, 0.0, 0.0)); }
                             match (&atlas, bloon_uv.get(b.kind).copied().flatten()) {
                                 (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, tint),
                                 _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w, l.h, tint),

@@ -759,6 +759,11 @@ struct Registry {
     post: Option<macroquad::material::Material>,
     /// Per cull: Nothing, Front, Back (anim::Shaders' order).
     models: Option<[macroquad::material::Material; 3]>,
+    /// The data textures of each mod whose hooks are on, by mod id (zeroed at build).
+    data: BTreeMap<String, Vec<macroquad::texture::Texture2D>>,
+    /// When the overrides were built (`rtd6_real`), and the clock's last tick and when it moved.
+    loaded: Option<std::time::Instant>,
+    last_tick: (u64, f64),
 }
 thread_local! {
     /// On only inside a match's world pass with an override built (`begin_world`).
@@ -863,7 +868,7 @@ fn build(r: &mut Registry, target: &'static str, folder: &std::path::Path, h: &H
 /// this, and `end_world` turns overrides off after each world pass) or a switch changed
 /// (`invalidate`). Nothing is built for a mod whose shaders are off (spec 5). Failures fall back to the stock shader for that target with a message and a
 /// toast (2.3); nothing here can stop the match.
-fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
+fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path, shared: Option<&Shared>) {
     use crate::shader_guard as guard;
     REG.with(|r| {
         let mut r = r.borrow_mut();
@@ -904,17 +909,85 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) {
             }
         }
         if let Ok(mut p) = PROBLEMS.lock() { *p = problems; }
+        // (Each drawing mod's data textures, zeroed: the staging copy's marks fill them.)
+        r.loaded = Some(std::time::Instant::now());
+        let owners: BTreeSet<String> = r.hooks.values().map(|h| h.id.clone()).collect();
+        for id in owners {
+            let Some(d) = decls.iter().find(|d| d.owner == id) else { continue };
+            let texs = d.data.iter().map(|t| {
+                let (w, h) = t.dims();
+                let tex = macroquad::texture::Texture2D::from_rgba8(w as u16, h as u16, &vec![0; (w * h * 4) as usize]);
+                tex.set_filter(if t.linear() { macroquad::texture::FilterMode::Linear } else { macroquad::texture::FilterMode::Nearest });
+                tex
+            }).collect();
+            r.data.insert(id, texs);
+        }
+        // (Marks made before the build upload with the next frame: everything staged so far.)
+        if let Some(sh) = shared { if let Ok(mut st) = sh.lock() { for m in st.mods.values_mut() { for t in &mut m.tex { t.dirty = Some((0, t.w * t.h - 1)); } } } }
     });
 }
 
 /// Start of a match's world pass: builds overrides on a new match, then turns them on (not after
 /// the stall dialog turned them off for this run). Returns whether a `post` override is on (the
 /// world pass then renders offscreen for it).
-pub fn begin_world(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path) -> bool {
-    sync(decls, root);
+/// `tick`: `Game::sim_elapsed`; `owed`: the frame loop's step accumulator in seconds; `speed`: the
+/// game speed (the clock's w is 0 while no step has run for a tenth of a second: paused).
+pub fn begin_world(g: &crate::game::Game, root: &std::path::Path, owed: f32, speed: f32) -> bool {
+    sync(&g.mod_shaders, root, Some(&g.mod_shader_data));
     let on = REG.with(|r| !r.borrow().hooks.is_empty());
     ON.set(on);
+    if on { REG.with(|r| frame_inputs(&mut r.borrow_mut(), &g.mod_shader_data, g.sim_elapsed, owed, speed)); }
     on && REG.with(|r| r.borrow().post.is_some())
+}
+
+/// Once a frame with overrides on: uploads the marked data texels (one `update_part` per texture
+/// of the rows the range spans, or the exact span within one row) and sets every override's
+/// engine uniforms, the mod's uniforms and data textures (spec 3.5, 1.4).
+fn frame_inputs(r: &mut Registry, shared: &Shared, tick: u64, owed: f32, speed: f32) {
+    use macroquad::prelude::*;
+    let now = get_time();
+    if r.last_tick.0 != tick { r.last_tick = (tick, now); }
+    let w = if now - r.last_tick.1 > 0.1 { 0.0 } else { speed };
+    let clock = vec4((tick % 1800) as f32, (tick / 1800) as f32, (owed * crate::game::FPS as f32).clamp(0.0, 1.0), w);
+    let real = r.loaded.map_or(0.0, |t| (t.elapsed().as_secs_f64() % 1800.0) as f32);
+    let screen = vec4(screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale(), 1.0 / (screen_width() * screen_dpi_scale()).max(1.0), 1.0 / (screen_height() * screen_dpi_scale()).max(1.0));
+    let Ok(mut st) = shared.lock() else { return };
+    for (id, texs) in &r.data {
+        let Some(m) = st.mods.get_mut(id) else { continue };
+        for (tex, t) in texs.iter().zip(m.tex.iter_mut()) {
+            let Some((a, b)) = t.dirty.take() else { continue };
+            let (y0, y1) = (a / t.w, b / t.w);
+            let (x0, x1) = if y0 == y1 { (a % t.w, b % t.w) } else { (0, t.w - 1) };
+            let (ww, hh) = (x1 - x0 + 1, y1 - y0 + 1);
+            let mut bytes = Vec::with_capacity((ww * hh * 4) as usize);
+            for y in y0..=y1 { let o = ((y * t.w + x0) * 4) as usize; bytes.extend_from_slice(&t.bytes[o..o + (ww * 4) as usize]); }
+            tex.update_part(&Image { bytes, width: ww as u16, height: hh as u16 }, x0 as i32, y0 as i32, ww as i32, hh as i32);
+        }
+    }
+    let mats: Vec<(&macroquad::material::Material, &str)> = {
+        let owner = |t: &str| r.hooks.get(t).map(|h| h.id.as_str()).unwrap_or("");
+        let mut v: Vec<(&macroquad::material::Material, &str)> = Vec::new();
+        if let Some(m) = &r.sprites { v.extend(m.iter().map(|m| (m, owner("sprites")))); }
+        v.extend(r.particles.values().map(|m| (m, owner("particles"))));
+        if let Some(m) = &r.map { v.push((m, owner("map"))); }
+        if let Some(m) = &r.post { v.push((m, owner("post"))); }
+        if let Some(m) = &r.models { v.extend(m.iter().map(|m| (m, owner("models")))); }
+        v
+    };
+    for (m, id) in mats {
+        m.set_uniform("rtd6_clock", clock);
+        m.set_uniform("rtd6_real", real);
+        m.set_uniform("rtd6_screen", screen);
+        let md = st.mods.get(id);
+        let u: Vec<Vec4> = (0..MAX_UNIFORMS).map(|k| md.map_or(Vec4::ZERO, |d| Vec4::from_array(d.uniforms[k]))).collect();
+        m.set_uniform_array("rtd6_u", &u[..]);
+        if let (Some(texs), Some(d)) = (r.data.get(id), md) {
+            for (k, (tex, t)) in texs.iter().zip(&d.tex).enumerate() {
+                m.set_uniform(&format!("rtd6_dsize{k}"), vec4(t.w as f32, t.h as f32, 1.0 / t.w as f32, 1.0 / t.h as f32));
+                m.set_texture(&format!("rtd6_d{k}"), tex.clone());
+            }
+        }
+    }
 }
 /// The player's switches changed (a stall, the Mods page): rebuild on the next world pass.
 pub fn invalidate() { REG.with(|r| r.borrow_mut().key = None); }
@@ -971,6 +1044,12 @@ pub fn raw_generation(target: &'static str) -> Option<u64> {
     REG.with(|r| { let r = r.borrow(); r.hooks.contains_key(target).then_some(r.generation) })
 }
 pub fn mark_drew(target: &'static str) { drew(target); }
+
+/// The `sprites` override's mod id while on (its looks' slots go on bloon vertices).
+pub fn sprites_owner() -> Option<String> {
+    if !ON.get() { return None; }
+    REG.with(|r| r.borrow().hooks.get("sprites").map(|h| h.id.clone()))
+}
 
 /// `post`: draws the offscreen world view `tex` to the screen through the mod's hook (after the
 /// world pass, before the overlay and the HUD). False if there is none (the caller blits stock).
@@ -1388,6 +1467,42 @@ mod manifest_tests {
             let mut rest = spliced.lines();
             for line in stock.lines() { assert!(rest.any(|l| l == line), "{line:?} missing or out of order"); }
         }
+    }
+
+    /// tools/mod_examples/status-glow: data texture, uniform, slot, clock; passes and splices with
+    /// the prelude declaring the mod's names.
+    #[test]
+    fn status_glow_example_passes_every_check() {
+        let folder = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/status-glow"));
+        let s: Shaders = serde_json::from_str(r#"{"targets":{"sprites":{"fragment":"shaders/glow.glsl"}},"data":[{"name":"glow","size":[256,1]}],"uniforms":["Glow"]}"#).unwrap();
+        validate(Some(&s), 2).unwrap();
+        check_files(folder, "status-glow", Some(&s)).unwrap();
+        assert_eq!(static_problems(folder, &s), Vec::<String>::new());
+        let f = read_hook(folder, "shaders/glow.glsl", Stage::Fragment).unwrap();
+        let p = Program { target: "sprites", vs: crate::render3d::SPRITE_VS, fs: crate::render3d::SPRITE_FS, defines: Vec::new(), world: true, extra: data_prelude(&s.data, &s.uniforms) };
+        let (vs, fs) = hooked(&p, &f, None).unwrap();
+        for want in ["uniform sampler2D rtd6_d0;", "vec4 glow_slot(float i)", "#define Glow rtd6_u[0]", "uniform vec4 rtd6_clock;", "float rtd6_phase(float period)", "varying mediump float rtd6_slot;"] {
+            assert!(fs.contains(want), "{want}");
+        }
+        assert!(vs.contains("rtd6_slot = normal.x - 1.0;") && vs.contains("attribute vec4 normal;"));
+        // Ids, writes and marks: statuses from the manifest and the call only.
+        let d = Decl::of("glow", "Glow", &s);
+        let sh = staging(std::slice::from_ref(&d));
+        let decls = [d];
+        assert_eq!((id_of(&decls, "glow", "glow"), id_of(&decls, "glow", "Glow"), id_of(&decls, "glow", "x"), id_of(&decls, "other", "glow")), (0, UNIFORM_ID, u32::MAX, u32::MAX));
+        let mut used = 0;
+        assert_eq!(write(&decls, &sh, "glow", 0, 1020, &[1, 2, 3, 4], &mut used), 0);
+        assert_eq!(write(&decls, &sh, "glow", 0, 1021, &[1, 2, 3, 4], &mut used), REFUSED, "past the end");
+        let mut full = CALL_BYTES;
+        assert_eq!(write(&decls, &sh, "glow", 0, 0, &[0], &mut full), REFUSED, "over the call's bytes");
+        assert_eq!(sh.lock().unwrap().mods["glow"].tex[0].dirty, None, "a write marks nothing");
+        assert_eq!(dirty(&decls, &sh, "glow", 0, 10, 2), 0);
+        assert_eq!(dirty(&decls, &sh, "glow", 0, 3, 1), 0);
+        assert_eq!(dirty(&decls, &sh, "glow", 0, 255, 2), REFUSED);
+        assert_eq!(sh.lock().unwrap().mods["glow"].tex[0].dirty, Some((3, 11)));
+        assert_eq!(uniform(&decls, &sh, "glow", UNIFORM_ID, [1.0, f32::NAN, 0.0, 0.0]), REFUSED);
+        assert_eq!(uniform(&decls, &sh, "glow", UNIFORM_ID + 1, [1.0; 4]), REFUSED);
+        assert_eq!(uniform(&decls, &sh, "glow", UNIFORM_ID, [1.0; 4]), 0);
     }
 
     /// tools/mod_examples/world-look: every world target, a vertex hook; all pass and splice.

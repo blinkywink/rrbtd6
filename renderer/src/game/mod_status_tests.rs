@@ -635,3 +635,49 @@ fn mod_projectile_tints_follow_projectiles_only() {
     assert!(run(wasm2("m:s", &wasm)).1, "Wasm tints too");
     assert_eq!(vis::multiply([200, 100, 50, 90], Some([255, 128, 0])), [200, 50, 0, 90]);
 }
+
+/// `tools/mod_examples/status-glow` (the mod-shaders spec's worked example, Rhai): tower hits
+/// poison bloons; every update the poisoned bloons get a texel in the `glow` data texture and the
+/// same index as their look's `slot`. The shader data never reaches the checksum: the same run
+/// with its staging copy drained every step checksums the same.
+#[test]
+#[ignore = "requires locally extracted game data"]
+fn mod_status_glow_example_fills_its_texels_and_slots() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/status-glow");
+    let src = std::fs::read_to_string(format!("{dir}/glow.rhai")).unwrap();
+    let decl: crate::mod_shaders::Decl = serde_json::from_value(json!({"owner": "status-glow", "name": "Status Glow",
+        "targets": {"sprites": {"fragment": "shaders/glow.glsl"}}, "data": [{"name": "glow", "size": [256, 1]}], "uniforms": ["Glow"]})).unwrap();
+    let run = |drain: bool| {
+        let mut g = game();
+        g.freeplay_seed = 1;
+        g.mod_runtime = Runtime::new(vec![Definition { api: 2, id: "status-glow:glow".into(), source: src.clone(), tick_interval: 6,
+            module: String::new(), digest: String::new(), bytes: Default::default() }]);
+        declare(&mut g, "status-glow", json!([{"id": "poison", "on": "bloon", "duration": 5.0, "max_stacks": 8, "reapply": "add_refresh", "tick": 1.0, "tick_damage_per_stack": 1}]));
+        g.mod_shader_data = crate::mod_shaders::staging(std::slice::from_ref(&decl));
+        g.mod_shaders = std::sync::Arc::new(vec![decl.clone()]);
+        g.mod_event("on_new_game", None);
+        let len = g.track.length();
+        let d = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        place_near(&mut g, d, len * 0.3);
+        let (mut slots, mut lit) = (0usize, 0usize);
+        let mut h = blake3::Hasher::new();
+        for s in 0..1500 {
+            if s % 250 == 0 && (100..1200).contains(&s) { g.spawn(g.by_name["Ceramic"], past_spawn(&g, 0.0)); }
+            g.step();
+            slots = slots.max(g.bloons.iter().filter(|b| crate::mod_visual::slot(&g, m::BLOON, b.id, "status-glow").is_some()).count());
+            if let Ok(mut st) = g.mod_shader_data.lock() {
+                let t = &mut st.mods.get_mut("status-glow").unwrap().tex[0];
+                lit = lit.max(t.bytes.chunks(4).filter(|p| p[3] == 255 && p[0] > 0).count());
+                if drain { t.dirty = None; t.bytes.fill(0); }
+            }
+            if s % 50 == 0 { h.update(&g.coop_digest()); }
+        }
+        let glow = g.mod_shader_data.lock().unwrap().mods["status-glow"].uniforms[0];
+        (slots, lit, glow, h.finalize())
+    };
+    let (slots, lit, glow, a) = run(false);
+    assert!(slots > 0 && lit > 0, "poisoned bloons got slots ({slots}) and lit texels ({lit})");
+    assert_eq!(glow, [0.3, 1.0, 0.35, 1.0]);
+    let (_, _, _, b) = run(true);
+    assert_eq!(a, b, "shader data is not in the checksum");
+}
