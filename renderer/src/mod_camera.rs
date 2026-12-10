@@ -246,10 +246,20 @@ impl View {
             // (A stream of requests: each blends over the gap to the next, so co-op's bursts and
             // fast forward stay smooth.)
             let b = r.blend_ticks as f64;
-            self.span = if b == 0.0 { 0.0 } else { gap.filter(|g| *g > 0 && (*g as f64) <= 30.0f64.max(b)).map_or(b, |g| b.max(g as f64)) };
-            self.from = if self.span == 0.0 { None } else { now };
+            let stream = gap.filter(|g| *g > 0 && (*g as f64) <= 30.0f64.max(b));
+            self.span = if b == 0.0 { 0.0 } else { stream.map_or(b, |g| b.max(g as f64)) };
+            // A stream whose gap sets the span blends from the previous target: starting from the
+            // pose shown made no progress when requests came every frame and co-op's render time
+            // restarted at each new step (the camera stood still). A longer blend in a stream
+            // starts one gap in, so it closes in a bit each request.
+            let (from, lead) = match stream {
+                Some(g) if b <= g as f64 => (self.to.or(now), 0.0),
+                Some(g) => (now, g as f64),
+                None => (now, 0.0),
+            };
+            self.from = if self.span == 0.0 { None } else { from };
             self.to = Some(to);
-            self.start = steps as f64;
+            self.start = steps as f64 - lead;
         }
         let to = self.to?;
         let mut pose = match self.from {
@@ -402,6 +412,18 @@ mod tests {
         v.look.as_mut().unwrap().turn(100.0, 0.0);
         let p = v.update(Some(&set(6, r#"{"eye":[110,10,0],"mode":"look"}"#)), 20, 20.0).unwrap();
         assert!((p.yaw - 5.0).abs() < 1e-4, "kept: {p:?}");
+        // A request every step, each arriving on the frame the count changes (co-op's render time
+        // is exactly the step count then): the camera still moves, a step behind.
+        let mut s = View::default();
+        for k in 0..5u64 {
+            let p = s.update(Some(&set(10 + k, &format!(r#"{{"eye":[{},10,0]}}"#, k * 10))), 30 + k, (30 + k) as f64).unwrap();
+            assert_eq!(p.eye.x, (k.saturating_sub(1) * 10) as f32, "step {k}");
+        }
+        // A 60-step blend in such a stream closes in by a gap each request.
+        let mut s = View::default();
+        s.update(Some(&set(1, r#"{"eye":[0,10,0]}"#)), 40, 40.0);
+        let p = s.update(Some(&set(2, r#"{"eye":[60,10,0],"blend_ticks":60}"#)), 41, 41.0).unwrap();
+        assert!((p.eye.x - 1.0).abs() < 1e-4, "{p:?}");
         // Co-op's clock: steps in bursts of 6 every 0.1 s.
         let mut c = View::default();
         assert_eq!(c.render_time(0, None, 0.0), 0.0);
