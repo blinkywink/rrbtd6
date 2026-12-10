@@ -105,7 +105,7 @@ impl Game {
         if self.mod_events.notes.len() >= MAX_NOTES { return; }
         let b = &self.bloons[i];
         let hit = if reason == POPPED { self.mod_hit } else { Hit::default() };
-        self.mod_events.notes.push(Note { id: b.id, layer: b.layer, kind: b.kind, pos: b.pos, reason, hit });
+        self.mod_events.notes.push(Note { id: b.id, layer: b.layer, kind: b.kind, pos: b.pos, reason, hit, path: b.path });
     }
     /// The step's lifecycle events, dispatched in this order: bloon events as they happened (a
     /// spawn before anything else about that bloon), spawns of bloons still listed (by id),
@@ -137,23 +137,23 @@ impl Game {
             for (k, n) in notes.iter().enumerate() {
                 let name = self.mod_bloon_name(n.kind);
                 if new.contains(&n.id) && spawned.insert(n.id) && bits & BLOON_SPAWN != 0 {
-                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1]})));
+                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1], "path": n.path})));
                 }
                 let now = if next[k] != usize::MAX {
                     let m = &notes[next[k]];
-                    Some((m.layer, m.kind))
+                    Some((m.layer, m.kind, m.path))
                 } else {
-                    self.mod_bloon_index(n.id).filter(|&j| self.bloons[j].hp > 0).map(|j| (self.bloons[j].layer, self.bloons[j].kind))
+                    self.mod_bloon_index(n.id).filter(|&j| self.bloons[j].hp > 0).map(|j| (self.bloons[j].layer, self.bloons[j].kind, self.bloons[j].path))
                 };
                 match now {
-                    Some((layer, kind)) => if bits & BLOON_LAYER != 0 {
+                    Some((layer, kind, path)) => if bits & BLOON_LAYER != 0 {
                         out.push(("on_bloon_layer", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": layer, "from_layer": n.layer,
-                            "bloon": self.mod_bloon_name(kind), "from_bloon": name})));
+                            "bloon": self.mod_bloon_name(kind), "from_bloon": name, "path": path})));
                     },
                     None => if bits & BLOON_GONE != 0 {
                         let source = if n.reason == POPPED { source_json(self, &n.hit) } else { Value::Null };
                         out.push(("on_bloon_gone", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1],
-                            "reason": GONE_REASONS[n.reason as usize], "source": source})));
+                            "reason": GONE_REASONS[n.reason as usize], "source": source, "path": n.path})));
                     },
                 }
             }
@@ -162,7 +162,7 @@ impl Game {
                 fresh.sort_by_key(|&j| self.bloons[j].id);
                 for j in fresh {
                     let b = &self.bloons[j];
-                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(b.id), "id": b.id, "layer": b.layer, "bloon": self.mod_bloon_name(b.kind), "x": b.pos[0], "y": b.pos[1]})));
+                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(b.id), "id": b.id, "layer": b.layer, "bloon": self.mod_bloon_name(b.kind), "x": b.pos[0], "y": b.pos[1], "path": b.path})));
                 }
             }
         }

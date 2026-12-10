@@ -5825,7 +5825,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},
-                    hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_payload(&event,Some(&owner),serde_json::json!({"tower":tower}));}},
+                    hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_payload(&event,Some(&owner),serde_json::json!({"tower":tower,"player":0}));}},
                     hud::Action::ModDismiss=>{game.mod_runtime.popup=None;game.mod_runtime.revision+=1;},
                     // A Named Monkey renamed (saved by the HUD): the co-op room hears of it.
                     hud::Action::MonkeyName(key,name)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}},

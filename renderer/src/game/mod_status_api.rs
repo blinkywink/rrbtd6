@@ -77,7 +77,7 @@ impl Game {
             let (owner, name) = (d.owner.clone(), d.id.clone());
             let r = m::make(kind, id);
             let mut v = json!({"ref": r, "kind": if kind == m::BLOON { "bloon" } else { "tower" }, "id": id, "status": name, "stacks": stacks,
-                "source": m::make(m::TOWER, credit)});
+                "source": m::make(m::TOWER, credit), "player": if credit == 0 { -1 } else { self.mod_tower_player(credit) }});
             if phase == 0 {
                 let amount = (d.tick_damage_per_stack as u64 * stacks as u64).min(1_000_000_000) as i32;
                 if kind == m::BLOON && amount > 0 {

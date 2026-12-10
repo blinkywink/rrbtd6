@@ -101,6 +101,17 @@ pub(crate) const EVENT_LOOK_PITCH: u32 = 185;
 /// the pointer is locked).
 pub(crate) const EVENT_DX: u32 = 186;
 pub(crate) const EVENT_DY: u32 = 187;
+// Needs api_version 2: players (`README.md` "Players and versus"). A player is a co-op slot (0-3),
+// always 0 in single player, -1 for none.
+/// The hit's source tower's owner (`before_damage`, `on_hit`, `on_bloon_gone`, `on_projectile_spawn`).
+pub(crate) const SOURCE_PLAYER: u32 = 188;
+/// The bloon's track (`before_leak`, `on_hit`, `before_damage`, `on_bloon_*`, `before_fire`'s target).
+pub(crate) const EVENT_PATH: u32 = 189;
+/// `ctx.player`: the player whose action is running (place, upgrade, sell, a widget button, a map
+/// pick, a round start, input), -1 for the step's own work in co-op.
+pub(crate) const CTX_PLAYER: u32 = 190;
+/// `entity_get` only: a tower's owner.
+pub(crate) const TOWER_PLAYER: u32 = 191;
 /// Actions (`EVENT_ACTION`).
 pub(crate) const INPUT_DOWN: u32 = 0;
 pub(crate) const INPUT_UP: u32 = 1;

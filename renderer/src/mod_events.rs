@@ -76,7 +76,8 @@ pub const END_REASONS: [&str; 3] = ["pierce", "expired", "removed"];
 
 /// A bloon left the list (`Game::mod_note_removed`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Note { pub id: u64, pub layer: u64, pub kind: usize, pub pos: [f32; 2], pub reason: u8, pub hit: Hit }
+/// (`path`, the bloon's track then, is derived from the bloon and not hashed.)
+pub struct Note { pub id: u64, pub layer: u64, pub kind: usize, pub pos: [f32; 2], pub reason: u8, pub hit: Hit, pub path: u8 }
 
 /// Notes and recorded ends per step; more are dropped, the same way on every player.
 pub const MAX_NOTES: usize = 16384;
@@ -142,8 +143,10 @@ pub fn source_json(g: &Game, hit: &Hit) -> Value {
     let def = s.def.checked_sub(1).and_then(|d| g.tower_defs.get(d as usize)).map_or("", |d| d.0.as_str());
     json!({"attacker": crate::mod_refs::make(crate::mod_refs::TOWER, s.attacker), "tower": crate::mod_refs::make(crate::mod_refs::TOWER, s.tower),
         "definition": def, "tiers": s.tiers, "paragon": s.paragon, "cause": CAUSES[hit.cause.unwrap_or(s.cause) as usize],
-        "projectile": crate::mod_refs::make(crate::mod_refs::PROJECTILE, hit.projectile)})
+        "projectile": crate::mod_refs::make(crate::mod_refs::PROJECTILE, hit.projectile), "player": source_player(g, &s)})
 }
+/// The player owning a source's credited tower (`Game::mod_tower_player`; -1 for no tower).
+fn source_player(g: &Game, s: &Source) -> i64 { if s.tower == 0 { -1 } else { g.mod_tower_player(s.tower) } }
 /// `source.*` numeric fields (`mod_refs::field_id`) of a hit.
 pub fn source_field(g: &Game, hit: &Hit, field: u32) -> f64 {
     let s = g.mod_events.sources.get(hit.src as usize).copied().unwrap_or_default();
@@ -155,6 +158,7 @@ pub fn source_field(g: &Game, hit: &Hit, field: u32) -> f64 {
         163 => make(PROJECTILE, hit.projectile) as f64,
         164..=166 => s.tiers[(field - 164) as usize] as f64,
         167 => s.paragon as u8 as f64,
+        188 => source_player(g, &s) as f64,
         _ => 0.0,
     }
 }
@@ -168,6 +172,7 @@ pub fn source_field_json(v: &Value, field: u32) -> f64 {
         163 => s["projectile"].as_f64().unwrap_or(0.0),
         164..=166 => s["tiers"][(field - 164) as usize].as_f64().unwrap_or(0.0),
         167 => s["paragon"].as_bool().unwrap_or(false) as u8 as f64,
+        188 => s["player"].as_f64().unwrap_or(-1.0),
         _ => 0.0,
     }
 }

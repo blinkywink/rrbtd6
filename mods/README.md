@@ -332,7 +332,7 @@ save file. Helpers must be functions; top-level script statements are not execut
 that uses persistent state as `this.helper(ctx)` so its `this` remains bound.
 
 `ctx` contains `cash`, `lives`, `round` (completed rounds), `tick`, `popped`,
-`tower_count`, `bloon_count`, and `sandbox`. It is read-only snapshot data. Return an
+`tower_count`, `bloon_count`, `sandbox`, and (api_version 2) `player` (see "Players and versus"). It is read-only snapshot data. Return an
 array of commands. Supported commands:
 
 - `#{op:"cash", amount:100}` adds cash (negative subtracts).
@@ -508,10 +508,10 @@ numbers). An event nobody listens to costs nothing but a bit test.
 | Event | When | `ctx.event` | May return |
 |---|---|---|---|
 | `on_hit` | every landed hit (not immune ones), after `before_damage`, before the damage; once per hit, also when cancelled or 0 | `ref`, `bloon`, `damage` (what it will take, 0 if cancelled), `status_only` (effects only), `tag`, `source` | nothing |
-| `before_leak` | a bloon is about to cost lives | `ref`, `bloon`, `lives` | `#{lives: n}` (0 or more), `#{cancel: true}` (no lives, no leak damage) |
-| `on_bloon_spawn` | a bloon was made this step, children included | `ref`, `id`, `layer`, `bloon`, `x`, `y` | commands |
-| `on_bloon_layer` | the same bloon (id) changed: degraded into its first child, or regrew | `ref`, `id`, `layer`, `from_layer`, `bloon`, `from_bloon` | commands |
-| `on_bloon_gone` | popped, leaked or removed (sandbox clear) | `ref`, `id`, `layer`, `bloon`, `x`, `y`, `reason`, `source` (popped only) | commands |
+| `before_leak` | a bloon is about to cost lives | `ref`, `bloon`, `lives`, `path` | `#{lives: n}` (0 or more), `#{cancel: true}` (no lives, no leak damage) |
+| `on_bloon_spawn` | a bloon was made this step, children included | `ref`, `id`, `layer`, `bloon`, `x`, `y`, `path` | commands |
+| `on_bloon_layer` | the same bloon (id) changed: degraded into its first child, or regrew | `ref`, `id`, `layer`, `from_layer`, `bloon`, `from_bloon`, `path` | commands |
+| `on_bloon_gone` | popped, leaked or removed (sandbox clear) | `ref`, `id`, `layer`, `bloon`, `x`, `y`, `reason`, `source` (popped only), `path` | commands |
 | `on_projectile_spawn` | a projectile was made this step | `ref`, `id`, `x`, `y`, `source` (if still there) | commands |
 | `on_projectile_end` | a projectile left the game | `ref`, `id`, `reason` (`pierce`, `expired`, `removed`) | commands |
 
@@ -530,7 +530,8 @@ numbers). An event nobody listens to costs nothing but a bit test.
 - **Source** (`ctx.event.source`; Wasm `events::cause()`, `attacker()`, `tower()`, `projectile()`,
   `tiers()`, `paragon()`): `attacker` (the tower that made the attack, a sub-tower itself),
   `tower` (the tower credited), `definition`, `tiers`, `paragon`, `cause` (`attack`, `ability`,
-  `damage_over_time`, `status`, `mod`), `projectile`. It is taken when the attack or effect is
+  `damage_over_time`, `status`, `mod`), `projectile`, `player` (the credited tower's owner, -1
+  without a tower; Wasm `events::source_player()`). It is taken when the attack or effect is
   made, so a damage-over-time tick from a sold tower still names it. A mod's `damage` has cause
   `mod` (`tower` its credit); a power's damage `ability` with no tower. `before_damage` gets it too.
   Known gap: projectiles made by a projectile outside a hit (on expiry, exhaust, contact children
@@ -899,6 +900,33 @@ vec4 rtd6_fragment(vec4 stock) {
   without losing precision), `rtd6_real` (seconds since the match loaded, mod 1800, runs while
   paused), `rtd6_screen` (width, height, 1 / width, 1 / height in pixels). It only goes to the GPU:
   nothing reads it back.
+
+### Players and versus (`api_version: 2`)
+
+For mods where co-op players play against each other (a Battles-style versus over a private co-op
+room). Design notes: `docs/dev/research/mod-versus.md`. Everything here runs in the co-op lockstep
+simulation, so every player's copy of the script sees the same values; a script never learns
+which player is the local one. A player is a co-op slot (0-3); in single player it is always 0.
+
+**Who did it.** `ctx.player` (every hook; Wasm `ctx::player()`) is the player whose action is
+running: placing, upgrading, selling, targeting, an ability, a widget button, a map pick, starting
+a round, input. Work the step does on its own (`on_tick`, timers, round end, pops, leaks, auto
+start, lifecycle events) has `ctx.player == -1` in co-op. `ctx.event.player` (Wasm
+`events::player()`) is on these events:
+
+| Event | `ctx.event.player` |
+|---|---|
+| `on_round_start`, `on_round_end`, `on_pop`, `on_towers_changed`, widget buttons, `on_new_game` | the same as `ctx.player` (the presser of a button, the starter of a round) |
+| `before_place`, `before_upgrade`, `on_tower_upgraded`, `on_set_point`, `on_ability`, `on_map_pick`, tower widgets (`ctx.event.tower`) | the acting player (else the tower's owner) |
+| `on_tower_placed`, `on_tower_sold`, `before_sell`, `on_query` towers, `query_tower(s)` | the tower snapshot's `player`: its owner (while it is being placed, the placer) |
+| `before_fire` | the firing tower's owner |
+| `on_status_tick`, `on_status_end` | the owner of the status's `source` tower |
+| `on_key`, `on_mouse` | the player whose input it is |
+
+A tower's owner is also `get(r, "tower.player")` (Wasm `entity::get(r, field("tower.player"))`);
+a sub-tower is its creator's. A hit's `source.player` is its credited tower's owner. Bloon events
+carry the bloon's track as `path` (`before_leak`, `on_bloon_spawn`, `on_bloon_layer`,
+`on_bloon_gone`; Wasm `events::path()`, also `bloon.path` for `on_hit` / `before_damage`).
 
 ## Entity queries and interception
 

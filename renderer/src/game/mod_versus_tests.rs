@@ -1,0 +1,146 @@
+//! Mod API for versus mods (`docs/dev/research/mod-versus.md`, stage 1): players on hooks, slots,
+//! per-player cash, spawning on a path, `before_fire`'s target / skip, `before_ability`,
+//! `before_round_start`. Co-op peers given the same frames agree.
+use super::*;
+use crate::coop_game::Replica;
+use crate::mod_runtime::{Definition, Runtime};
+use rrbtd6_coop::{Action, Frame, Input};
+use serde_json::{json, Value};
+
+fn original() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json")
+}
+fn game_with(scripts: Vec<Definition>) -> Game {
+    let mut d: crate::data::GameData = serde_json::from_str(&original()).unwrap();
+    d.mode = String::new();
+    let mut g = Game::new(d);
+    g.cash = 5000.0;
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(scripts);
+    g
+}
+fn rhai(source: &str) -> Definition {
+    Definition { api: 2, id: "m:s".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+}
+fn wasm(text: &str) -> Definition {
+    Definition { api: 2, id: "m:w".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+        bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
+}
+/// A two-player co-op game and its replica.
+fn coop(scripts: Vec<Definition>) -> (Game, Replica) {
+    let mut g = game_with(scripts);
+    let mut r = Replica::new(vec![0, 1]).unwrap();
+    r.prepare(&mut g).unwrap();
+    (g, r)
+}
+fn spot(g: &Game, kind: &str, nth: usize) -> [f32; 2] {
+    let def = g.tower_defs.iter().position(|(n, _)| n == kind).unwrap();
+    (-28..=28).flat_map(|x| (-20..=20).map(move |z| [x as f32 * 6.0, z as f32 * 6.0])).filter(|&p| g.can_place(def, p)).nth(nth * 40).expect("a spot")
+}
+/// The script's `this`, as JSON-ish text.
+fn state(g: &Game, id: &str) -> String { g.mod_runtime.debug_state(id) }
+/// `this.<key>` is `value` (as Rhai prints it).
+fn has(g: &Game, id: &str, kv: &str) -> bool {
+    let (k, v) = kv.split_once(": ").unwrap();
+    let part = format!("\"{k}\": {v}");
+    let s = state(g, id);
+    s.contains(&format!("{part},")) || s.contains(&format!("{part}}}")) || panic!("{part} not in {s}")
+}
+struct Frames { n: u64, seq: [u64; 4] }
+impl Frames {
+    fn new() -> Self { Self { n: 0, seq: [0; 4] } }
+    fn of(&mut self, acts: Vec<(u8, Action)>) -> Frame {
+        self.n += 1;
+        Frame { number: self.n, actions: acts.into_iter().map(|(slot, action)| { self.seq[slot as usize] += 1; Input { slot, sequence: self.seq[slot as usize], action } }).collect() }
+    }
+}
+fn wallets(g: &Game) -> [f64; 4] { g.coop_wallets.as_ref().unwrap().balances }
+
+// ---- 1. Player information ----
+
+const PLAYERS: &str = r#"
+fn before_place(ctx) { this.bp = ctx.event.player; #{} }
+fn on_tower_placed(ctx) { this.placed = ctx.event.player; this.placed_ctx = ctx.player; this.id = ctx.event.id; [] }
+fn on_tower_upgraded(ctx) { this.up = ctx.event.player; this.up_tower = ctx.event.tower.player; [] }
+fn on_round_start(ctx) { this.rs = ctx.event.player; [] }
+fn on_tick(ctx) { this.tick = ctx.player; if this.id != () { this.tp = get(tower_ref(this.id), "tower.player"); } [] }
+"#;
+
+#[test]
+fn mod_versus_player_on_hooks_coop_rhai() {
+    let make = || coop(vec![rhai(PLAYERS)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let at = spot(&ga, "DartMonkey", 0);
+    let mut f = Frames::new();
+    let place = f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at })]);
+    for (g, r) in [(&mut ga, &mut ra), (&mut gb, &mut rb)] { r.apply(g, &place).unwrap(); }
+    assert!(has(&ga, "m:s", "bp: 1") && has(&ga, "m:s", "placed: 1") && has(&ga, "m:s", "placed_ctx: 1"), "the placer, before it is claimed");
+    assert!(has(&ga, "m:s", "tick: -1") && has(&ga, "m:s", "tp: 1.0"), "the step's own work is -1; the tower is player 1's");
+    let id = ga.towers.iter().find(|t| t.sub.is_none()).unwrap().id;
+    let frames = [f.of(vec![(1, Action::Upgrade { tower: id, path: 0 })]), f.of(vec![(0, Action::StartRound)])];
+    for fr in &frames {
+        assert_eq!(ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    assert!(has(&ga, "m:s", "up: 1") && has(&ga, "m:s", "up_tower: 1") && has(&ga, "m:s", "rs: 0"));
+}
+
+#[test]
+fn mod_versus_player_on_hooks_single_player() {
+    let mut g = game_with(vec![rhai(PLAYERS)]);
+    let def = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+    let at = spot(&g, "DartMonkey", 0);
+    assert!(g.place(def, at));
+    g.start_round();
+    g.step();
+    assert!(has(&g, "m:s", "bp: 0") && has(&g, "m:s", "placed: 0") && has(&g, "m:s", "rs: 0") && has(&g, "m:s", "tick: 0") && has(&g, "m:s", "tp: 0.0"));
+}
+
+/// Wasm: `num` 190 (`ctx.player`) and 173 (`event.player`) in `on_tower_placed`,
+/// paid as cash so the test reads them from the wallets (191 is read through Rhai's `get` above).
+#[test]
+fn mod_versus_player_on_hooks_coop_wasm() {
+    let text = r#"(module
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "{\"op\":\"cash\",\"amount\":10}")
+        (data (i32.const 64) "{\"op\":\"cash\",\"amount\":20}")
+        (func (export "on_tower_placed")
+            (if (f64.eq (call $num (i32.const 173)) (f64.const 1)) (then (drop (call $command (i32.const 0) (i32.const 25)))))
+            (if (f64.eq (call $num (i32.const 190)) (f64.const 1)) (then (drop (call $command (i32.const 64) (i32.const 25)))))))"#;
+    let (mut g, mut r) = coop(vec![wasm(text)]);
+    let at = spot(&g, "DartMonkey", 0);
+    let before = wallets(&g);
+    let mut f = Frames::new();
+    r.apply(&mut g, &f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at })])).unwrap();
+    let cost = g.towers.iter().find(|t| t.sub.is_none()).unwrap().invested;
+    assert_eq!(wallets(&g)[1], before[1] - cost + 30.0, "both reads are player 1, paid to the placer");
+    assert_eq!(wallets(&g)[0], before[0]);
+}
+
+/// A spot for `kind` within reach of the track at `distance`.
+fn near_track(g: &Game, kind: &str, distance: f32) -> [f32; 2] {
+    let def = g.tower_defs.iter().position(|(n, _)| n == kind).unwrap();
+    [100.0f32, 140.0, 180.0, 220.0, 260.0].into_iter().flat_map(|d| { let c = g.track.pos(distance + d - 100.0); (5..20).flat_map(move |r| (0..32).map(move |k| { let a = k as f32 / 32.0 * std::f32::consts::TAU; [c[0] + r as f32 * 2.0 * a.cos(), c[1] + r as f32 * 2.0 * a.sin()] })) })
+        .find(|&p| g.can_place(def, p)).expect("a spot by the track")
+}
+
+#[test]
+fn mod_versus_source_player_and_bloon_paths() {
+    let script = r#"
+fn on_bloon_spawn(ctx) { this.sp = ctx.event.path; [] }
+fn on_bloon_gone(ctx) { if ctx.event.reason == "popped" { this.gp = ctx.event.source.player; this.gpath = ctx.event.path; } [] }
+fn on_hit(ctx) { this.hp = ctx.event.source.player; }
+"#;
+    let (mut g, mut r) = coop(vec![rhai(script)]);
+    let at = near_track(&g, "DartMonkey", 60.0);
+    let mut f = Frames::new();
+    r.apply(&mut g, &f.of(vec![(1, Action::Place { kind: "DartMonkey".into(), at }), (0, Action::StartRound)])).unwrap();
+    for _ in 0..200 {
+        r.apply(&mut g, &f.of(vec![])).unwrap();
+        if g.popped > 0 { break; }
+    }
+    assert!(g.popped > 0, "the dart popped something");
+    assert!(has(&g, "m:s", "sp: 0") && has(&g, "m:s", "gp: 1") && has(&g, "m:s", "gpath: 0") && has(&g, "m:s", "hp: 1"));
+}

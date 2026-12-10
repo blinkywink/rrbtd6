@@ -86,9 +86,9 @@ fn state_size(state:&Dynamic)->Result<(),String>{
 
 fn context(g:&Game,event:&Value)->Dynamic{
     #[derive(Serialize)]
-    struct Context<'a>{cash:f64,lives:f64,round:usize,tick:u64,popped:u64,tower_count:usize,bloon_count:usize,sandbox:bool,event:&'a Value}
+    struct Context<'a>{cash:f64,lives:f64,round:usize,tick:u64,popped:u64,tower_count:usize,bloon_count:usize,sandbox:bool,player:i64,event:&'a Value}
     rhai::serde::to_dynamic(Context{cash:g.cash,lives:g.lives,round:g.round,tick:g.sim_elapsed,popped:g.popped,
-        tower_count:g.towers.len(),bloon_count:g.bloons.len(),sandbox:g.sandbox,event}).unwrap()
+        tower_count:g.towers.len(),bloon_count:g.bloons.len(),sandbox:g.sandbox,player:g.mod_player(),event}).unwrap()
 }
 
 pub fn interval()->u32 {60}
@@ -161,9 +161,9 @@ impl Payload<'_> {
                 v
             },
             Payload::Leak{bloon,lives}=>json!({"ref":crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[*bloon].id),
-                "bloon":crate::mod_entities::bloon(g,*bloon),"lives":lives}),
+                "bloon":crate::mod_entities::bloon(g,*bloon),"lives":lives,"path":g.bloons[*bloon].path}),
             Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers}=>json!({"owner":owner,"position":position,
-                "direction":direction,"count":count,"damage":damage,"speed":speed,"pierce":pierce,"tiers":tiers}),
+                "direction":direction,"count":count,"damage":damage,"speed":speed,"pierce":pierce,"tiers":tiers,"player":g.mod_tower_player(*owner)}),
             Payload::Json(v)=>v.as_ref().clone(),
         }
     }
@@ -201,13 +201,18 @@ impl crate::mod_wasm::View for GameView<'_>{
             use crate::mod_events as e;
             if self.call.borrow().api<2{return 0.0;}
             match (field,&self.event){
-                (160..=167,Payload::Damage{..}|Payload::Hit{..})=>return e::source_field(g,&g.mod_hit,field),
-                (160..=167,Payload::Json(v))=>return e::source_field_json(v,field),
+                // (Versus, sec. 4.1: `ctx.player`, the hook's path and the source's player.)
+                (190,_)=>return g.mod_player() as f64,
+                (160..=167|188,Payload::Damage{..}|Payload::Hit{..})=>return e::source_field(g,&g.mod_hit,field),
+                (160..=167|188,Payload::Json(v))=>return e::source_field_json(v,field),
                 (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
                 (171,&Payload::Leak{lives,..})=>return d.lives.unwrap_or(lives),
                 (172,Payload::Json(v))=>return e::reason_code(v),
+                (173,&Payload::Fire{owner,..})=>return g.mod_tower_player(owner) as f64,
+                (189,&Payload::Leak{bloon,..}|&Payload::Damage{bloon,..}|&Payload::Hit{bloon,..})=>return g.bloons[bloon].path as f64,
+                (189,Payload::Json(v))=>return v["path"].as_f64().unwrap_or(-1.0),
                 (173..=187,Payload::Json(v))=>return crate::mod_input::field(v,field),
-                (160..=187,_)=>return 0.0,
+                (160..=189,_)=>return if matches!(field,188|189){-1.0}else{0.0},
                 _=>{},
             }
             return match (self.event.bloon(),&self.event){
@@ -275,11 +280,11 @@ impl crate::mod_wasm::View for GameView<'_>{
             v
         };
         let scalar=|name:&str|Some(match name{"cash"=>json!(g.cash),"lives"=>json!(g.lives),"round"=>json!(g.round),"tick"=>json!(g.sim_elapsed),
-            "popped"=>json!(g.popped),"tower_count"=>json!(g.towers.len()),"bloon_count"=>json!(g.bloons.len()),"sandbox"=>json!(g.sandbox),_=>return None});
+            "popped"=>json!(g.popped),"tower_count"=>json!(g.towers.len()),"bloon_count"=>json!(g.bloons.len()),"sandbox"=>json!(g.sandbox),"player"=>json!(g.mod_player()),_=>return None});
         match parts.next(){
             None=>{
                 let mut all=serde_json::Map::new();
-                for k in ["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox"]{all.insert(k.into(),scalar(k).unwrap_or_default());}
+                for k in ["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox","player"]{all.insert(k.into(),scalar(k).unwrap_or_default());}
                 all.insert("event".into(),self.event.value_with(g,self.decision,api));
                 Value::Object(all)
             },
@@ -980,8 +985,14 @@ impl Game {
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;result
     }
+    /// A hook with no payload of its own: its event is `{player}` (`ctx.player`: the presser of a
+    /// widget button, the starter of a round, -1 / 0 for the step's own work); `on_new_game`'s
+    /// also has `players`.
     pub fn mod_event(&mut self,event:&str,owner:Option<&str>){
-        self.mod_event_payload(event,owner,Value::Null);
+        if !self.mod_runtime.listens(event){return;}
+        let mut payload=json!({"player":self.mod_player()});
+        if event=="on_new_game"{payload["players"]=json!(self.mod_players());}
+        self.mod_event_payload(event,owner,payload);
     }
     /// `on_tick`, its event the players' looks once one has come (`mod_camera`), else empty.
     pub fn mod_tick(&mut self){
@@ -1021,7 +1032,7 @@ impl Game {
             self.mod_runtime.pick_request=None;
             self.mod_runtime.revision+=1;
         }
-        self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1]}));
+        self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1],"player":self.mod_player()}));
     }
     /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: the look first
     /// (`mod_camera`), then each event to its hook in order, a claimed one to its mod's scripts

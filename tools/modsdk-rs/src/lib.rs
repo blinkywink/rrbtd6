@@ -48,7 +48,11 @@ macro_rules! fields {
 pub fn num(field: u32) -> f64 { unsafe { host_num(field) } }
 
 /// The match, in any hook.
-pub mod ctx { use super::{host_num, abi::*}; numbers!(cash = CTX_CASH, lives = CTX_LIVES, round = CTX_ROUND, tick = CTX_TICK, popped = CTX_POPPED, tower_count = CTX_TOWER_COUNT, bloon_count = CTX_BLOON_COUNT, sandbox = CTX_SANDBOX); }
+pub mod ctx { use super::{host_num, abi::*}; numbers!(cash = CTX_CASH, lives = CTX_LIVES, round = CTX_ROUND, tick = CTX_TICK, popped = CTX_POPPED, tower_count = CTX_TOWER_COUNT, bloon_count = CTX_BLOON_COUNT, sandbox = CTX_SANDBOX);
+    /// api_version 2: the player whose action is running, -1 for the step's own work in co-op
+    /// (always 0 in single player).
+    pub fn player() -> i32 { unsafe { host_num(CTX_PLAYER) as i32 } }
+}
 /// The hit bloon, in `before_damage`.
 pub mod bloon { use super::{host_num, abi::*}; numbers!(id = BLOON_ID, layer = BLOON_LAYER, hp = BLOON_HP, x = BLOON_X, y = BLOON_Y, distance = BLOON_DISTANCE, path = BLOON_PATH, is_moab = BLOON_IS_MOAB); }
 /// `before_damage` has `damage`; `before_fire` has all of these.
@@ -180,6 +184,14 @@ pub mod events {
     pub fn lives() -> f64 { n(EVENT_LIVES) }
     /// `on_bloon_gone` / `on_projectile_end`: the reason's number (above).
     pub fn reason() -> u32 { n(EVENT_REASON) as u32 }
+    /// The source tower's owner (a co-op slot, 0 in single player, -1 without a tower).
+    pub fn source_player() -> i32 { n(SOURCE_PLAYER) as i32 }
+    /// The event's player (`event.player`): the acting player of a player action, the owner of a
+    /// tower event (`before_fire`, statuses), the leaver (`on_player_left`); -1 for none.
+    pub fn player() -> i32 { n(EVENT_PLAYER) as i32 }
+    /// The bloon's track (`before_leak`, `on_hit`, `before_damage`, `on_bloon_*`, `before_fire`'s
+    /// target); -1 without one.
+    pub fn path() -> i32 { n(EVENT_PATH) as i32 }
 }
 
 /// Key and mouse events (api_version 2; `mods/README.md`, "Input"). Export `on_key` and / or

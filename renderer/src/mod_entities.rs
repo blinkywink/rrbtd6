@@ -29,7 +29,7 @@ pub fn tower(g:&Game,i:usize)->Value{
     let t=&g.towers[i];
     let range=g.tier(i).map_or(g.tower_defs[t.def].1.range,|tr|tr.range);
     json!({"id":t.id,"tower":g.tower_defs[t.def].0,"position":t.pos,"range":range,"tiers":t.tiers,
-        "pops":t.pops,"damage":t.damage,"target":t.target.label(),"point":t.point})
+        "pops":t.pops,"damage":t.damage,"target":t.target.label(),"point":t.point,"player":g.mod_tower_player(t.id)})
 }
 pub fn bloon(g:&Game,i:usize)->Value{
     let b=&g.bloons[i];

@@ -260,7 +260,7 @@ impl Replica{
             Action::ModTowerEvent{owner,event,tower}=>{
                 if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
                 if !self.owns(slot,*tower){return false;}
-                g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower}));true
+                g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower,"player":slot}));true
             },
             Action::ModPick{owner,tag,at}=>{
                 if !g.mod_runtime.active(){return false;}

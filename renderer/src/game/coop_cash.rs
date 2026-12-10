@@ -37,6 +37,25 @@ impl Game{
             if let Some(s)=w.owners.get(&parent){return Some(*s);}
         }None
     }
+    /// Mod API (`ctx.player`): the player whose action is running, -1 for the step's own work in
+    /// co-op, always 0 in single player. From replicated state only (never `coop_view`).
+    pub(crate) fn mod_player(&self)->i64{
+        match &self.coop_wallets{None=>0,Some(w)=>w.actor.map_or(-1,i64::from)}
+    }
+    /// Mod API: the player owning tower `id` (its creator's for a sub-tower); while it is being
+    /// placed (not yet claimed), the acting player; else -1. Always 0 in single player.
+    pub(crate) fn mod_tower_player(&self,id:u64)->i64{
+        if self.coop_wallets.is_none(){return 0;}
+        self.cash_owner(id).map_or_else(||self.mod_player(),i64::from)
+    }
+    /// Mod API: a player action's player: the actor, else tower `tower`'s owner, else -1.
+    pub(crate) fn mod_actor_player(&self,tower:Option<u64>)->i64{
+        match (self.mod_player(),tower){(-1,Some(id))=>self.mod_tower_player(id),(p,_)=>p}
+    }
+    /// Mod API (`players()`): the filled slots, `[0]` in single player.
+    pub(crate) fn mod_players(&self)->Vec<u8>{
+        self.coop_wallets.as_ref().map_or_else(||vec![0],|w|w.players.clone())
+    }
     /// Whether tower `id` is the shown player's (always in single player).
     pub(crate) fn is_mine(&self,id:u64)->bool{
         match (&self.coop_wallets,self.coop_view){(Some(_),Some(v))=>self.cash_owner(id)==Some(v),_=>true}

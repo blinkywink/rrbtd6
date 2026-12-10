@@ -165,6 +165,8 @@ mod mod_status_tests;
 mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
+#[cfg(test)]
+mod mod_versus_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -13018,7 +13020,7 @@ impl Game {
     pub fn place(&mut self, def: usize, p: [f32; 2]) -> bool {
         if def>=self.tower_defs.len(){return false;}
         if self.mod_runtime.intercepts & crate::mod_runtime::PLACE!=0 {
-            let event=serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":self.place_cost(def,p)});
+            let event=serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":self.place_cost(def,p),"player":self.mod_player()});
             if self.mod_intercept("before_place",crate::mod_runtime::Payload::json(event)).cancel{return false;}
         }
         let placed_id=self.next_id;
@@ -13390,7 +13392,7 @@ impl Game {
         self.towers[t].point = Some(p);
         self.towers[t].point_z = 0.0;
         if self.mod_runtime.listens("on_set_point") {
-            let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1]});
+            let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1], "player": self.mod_actor_player(Some(self.towers[t].id))});
             self.mod_event_payload("on_set_point", None, payload);
         }
         true
@@ -19707,7 +19709,7 @@ impl Game {
             self.lives -= a.lives_cost;
         }
         self.use_ability_effects(t, a);
-        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag}); self.mod_event_payload("on_ability", None, payload); } }
+        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag, "player": self.mod_actor_player(Some(self.towers[t].id))}); self.mod_event_payload("on_ability", None, payload); } }
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {
             self.place_activate(t, a);
@@ -21098,7 +21100,7 @@ impl Game {
     /// sacrificed (no refund) for its degree.
     pub fn buy_paragon(&mut self, t: usize, extra: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true});
+            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true,"player":self.mod_actor_player(Some(self.towers[t].id))});
             if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::json(event)).cancel{return false;}
         }
         {
@@ -21225,7 +21227,7 @@ impl Game {
 
     fn upgrade_bought(&mut self, t: usize, path: usize, cost: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false});
+            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false,"player":self.mod_actor_player(Some(self.towers[t].id))});
             if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::json(event)).cancel{return false;}
         }
         // Was a Sun Temple (Some(false)) / True Sun God (Some(true)) before.
@@ -21371,7 +21373,7 @@ impl Game {
                 (!matches!(n.as_str(), "UpgradeEffect" | "UpgradeEffectTier5" | "HeroUpgradeEffect" | "HeroUpgradeEffectLv20")).then_some((o.pos, n))
             })
             .collect();
-        if self.mod_runtime.listens("on_tower_upgraded") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost}); self.mod_event_payload("on_tower_upgraded", None, payload); }
+        if self.mod_runtime.listens("on_tower_upgraded") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": self.mod_actor_player(Some(self.towers[t].id))}); self.mod_event_payload("on_tower_upgraded", None, payload); }
         for (p, n) in pets {
             self.place_fx.push((p, n, 1.0));
         }

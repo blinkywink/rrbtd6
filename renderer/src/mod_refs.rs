@@ -146,6 +146,8 @@ const FIELDS: &[(u32, &str)] = &[
     (173, "event.player"), (174, "event.action"), (175, "event.code"), (176, "event.mods"), (177, "event.button"),
     (178, "event.screen_x"), (179, "event.screen_y"), (180, "event.over_map"), (181, "event.wheel_x"), (182, "event.wheel_y"),
     (183, "event.dropped"), (184, "event.look_yaw"), (185, "event.look_pitch"), (186, "event.dx"), (187, "event.dy"),
+    // (Versus: `docs/dev/research/mod-versus.md` sec. 4.1.)
+    (188, "source.player"), (189, "event.path"), (190, "player"), (191, "tower.player"),
     (10, "bloon.id"), (11, "bloon.layer"), (12, "bloon.hp"), (13, "bloon.x"), (14, "bloon.y"), (15, "bloon.distance"),
     (16, "bloon.path"), (17, "bloon.is_moab"), (EVENT_REF, "event.ref"),
     (101, "bloon.hold"), (102, "bloon.camo"), (103, "bloon.fortified"), (104, "bloon.regrow"), (105, "bloon.ref"),
@@ -159,7 +161,7 @@ const FIELDS: &[(u32, &str)] = &[
 ];
 pub fn field_id(name: &str) -> Option<u32> { FIELDS.iter().find(|f| f.1 == name).map(|f| f.0) }
 fn field_kind(field: u32) -> Option<u8> {
-    Some(match field { 10..=17 | 101..=112 => BLOON, 120..=129 => TOWER, 140..=148 => PROJECTILE, _ => return None })
+    Some(match field { 10..=17 | 101..=112 => BLOON, 120..=129 | 191 => TOWER, 140..=148 => PROJECTILE, _ => return None })
 }
 /// `tower.target`'s numbers, and their names in api 1's `entity_patch`.
 pub fn target_label(v: f64) -> &'static str { ["First", "Last", "Close", "Strong", "Point"][(v as usize).min(4)] }
@@ -194,6 +196,7 @@ fn tower_field(g: &Game, i: usize, field: u32) -> Option<f64> {
         123 => TARGETS.iter().position(|m| *m == t.target).map_or(-1.0, |i| i as f64),
         124 => t.point.map_or(t.pos[0], |p| p[0]) as f64, 125 => t.point.map_or(t.pos[1], |p| p[1]) as f64,
         126..=128 => t.tiers[(field - 126) as usize] as f64, 129 => t.pops as f64,
+        191 => g.mod_tower_player(t.id) as f64,
         _ => return None,
     })
 }
