@@ -33,7 +33,9 @@ targeting as a per-tower path mask set by script (no per-candidate `before_targe
 - **Per-player command precedent**: `camera_reset` and `pointer_lock` take `player: Option<u8>`
   (mod_runtime.rs:587-588, 618).
 - **Native per-player placement areas**: co-op divisions (`game/coop_areas.rs:1-12`,
-  main.rs:1938-1947) already restrict each player to their own map area with the 2-player layout.
+  main.rs:1938-1947) restrict each player to their own area. The divisions are the same on every
+  map (coop_areas.rs:3-4), so the 2-player split need not line up with a map's two lanes; the
+  lane-aware option is `before_place` with `closest_point` (sketch, sec. 5).
 
 ## 2. Existing co-op bugs found
 
@@ -43,9 +45,10 @@ targeting as a per-tower path mask set by script (no per-candidate `before_targe
   back; `Replica::step` calls `coop_restore_cash` before each step (coop_game.rs:380). So a cash
   command from `on_tick` / `on_round_end` / `on_timer` / lifecycle events is overwritten, and
   `ctx.cash` there is the sum of all wallets. Inside an action it goes to the actor's wallet.
-- **`place_tower` command outside an action gives an unowned tower in co-op**: nothing claims it
-  (`claim` runs only for actions, coop_game.rs:170-175, 215; the step claims only wallet-owned
-  Power towers, 383), so no player can upgrade or sell it (`Replica::tower`, 81-84).
+- **`place_tower` command outside an action gives an unowned tower in co-op (likely; confirm)**:
+  nothing claims it (`claim` runs only for actions, coop_game.rs:170-175, 215; the step copies
+  only wallet owners, 383, and the wallet owner is written only for Powers, powers.rs:18, and
+  Geraldo's items, geraldo.rs:498), so no player can upgrade or sell it (`Replica::tower`, 81-84).
 - **`on_tower_placed` fires before the tower is owned**: it runs inside `g.place`
   (game.rs:11838-11841), `Replica::claim` runs after `g.place` returns (coop_game.rs:214-215).
 
@@ -110,17 +113,21 @@ only presentation (widget drawing) uses it.
 ### 4.1 Player fields
 
 - **`ctx.player`** (top level, every hook): the actor when an action is running, else -1 in co-op,
-  always 0 in single player. Wasm: `num` field 8 (the base block 0-7 is full; 8 is free,
-  mod_runtime.rs:185, 221).
+  always 0 in single player. Wasm: `num` id 190 `player`.
 - **`ctx.event.player`** per section 3.1. Wasm: the existing id 173 `event.player` already reads
   `v["player"]` from any JSON payload (mod_runtime.rs:209, mod_input.rs:219), so JSON-payload
   hooks need no new id. `before_fire` (a non-JSON `Payload::Fire`) gets an arm for 173.
 - **Tower `player`**: added to `mod_entities::tower` (mod_entities.rs:28-33): `cash_owner(id)`,
-  else the actor, else 0. Wasm `entity_get(r, 130)` `tower.player` (read-only; tower block
-  120-129 is in use, mod_refs.rs:154-155).
-- **`source.player`**: Wasm id 188 (new match arm: 173-187 route to `mod_input`, mod_runtime.rs:209).
+  else the actor, else 0. Wasm `entity_get(r, 191)` `tower.player` (read-only).
+- **`source.player`**: Wasm id 188.
 - **`event.path`** on lifecycle bloon events and `before_leak`: Wasm id 189. The `Note` struct
   (mod_event_api.rs) gains `path: u8`.
+- Wasm ids continue after the highest used (187, `event.dy`, mod_refs.rs:148): 188
+  `source.player`, 189 `event.path`, 190 `player`, 191 `tower.player`, 192 `tower.lanes` (4.8).
+  Implementation: `num` sends every id >= 100 to the event branch first and 173-187 to
+  `mod_input` (mod_runtime.rs:203-210), so 188-190 need their own arms there; `tower_field`
+  (mod_refs.rs:189) needs 191 and 192, `settable` (mod_refs.rs:208) 192. (The free gaps, 8 in the
+  base block and 130-131 in the tower block, would read more naturally; owner's call.)
 - Ordering fix: claim the tower before `on_tower_placed` runs, or fall back to the actor (above).
 
 ### 4.2 Players and slots
@@ -179,7 +186,8 @@ only presentation (widget drawing) uses it.
 - **`before_round_start`** `{player (actor, -1 auto), round}`; cancel only. In `start_round`
   after its own early return (game.rs:9131). A cancel sets `block_auto = true` so co-op
   auto-start (coop_game.rs:381, retried every step) doesn't call it 60 times a second; the next
-  explicit start clears it (game.rs:9134).
+  explicit start clears it (game.rs:9134). The game already sets it after a Continue
+  (continue_game.rs:35); the two uses don't conflict (both mean "wait for a manual start").
 
 ### 4.6 Per-player widgets, popup, pick
 
@@ -209,7 +217,7 @@ only presentation (widget drawing) uses it.
 ### 4.8 Lane targeting mask
 
 - Tower field `lanes` (bit per track, 0 = all tracks; tracks 32 and up can't be masked):
-  `set(r, "tower.lanes", mask)` (Wasm id 131, settable, queued like `tower.target`,
+  `set(r, "tower.lanes", mask)` (Wasm id 192, settable, queued like `tower.target`,
   mod_refs.rs:218) and `entity_patch` field `lanes`. Read back the same way.
 - Applied where a tower chooses targets: the generic helpers `first_target_from`,
   `first_targets_from`, `typed_target_from(_ex)`, `strong_target_from` (game.rs:12672-12819, about
@@ -227,10 +235,13 @@ only presentation (widget drawing) uses it.
 
 - Wire-free: everything except presence events (new payload fields, commands, hooks and Game
   fields all come from frames already sent).
-- Still bump `VERSION` (coop/src/lib.rs:20, now 27) once when this lands: a mixed build would run
-  the new commands differently (an old build refuses unknown command fields, `deny_unknown_fields`
-  mod_runtime.rs:566, and disables the script), which desyncs. 34598e2e bumped it for the camera
-  work for the same reason. Presence events need it anyway.
+- VERSION (coop/src/lib.rs:20, now 27) has been bumped only for wire changes: 09373c68 (new
+  `Action::ModInput`) and 34598e2e (looks in `ModInput`). Simulation-only mod additions did not
+  bump it (b16fc4d9, which added `before_leak`, leaves coop/src/lib.rs alone). So without presence
+  events no bump is required by precedent. Recommendation only (owner question): bump once anyway,
+  since a mixed build runs the new commands differently (an old build refuses unknown command
+  fields, `deny_unknown_fields` mod_runtime.rs:566, and disables the script), which desyncs.
+  Presence events need the bump regardless.
 
 ### 4.10 Edge cases
 
@@ -238,6 +249,14 @@ only presentation (widget drawing) uses it.
 - 3-4 players: nothing assumes two; lanes and teams are the mod's business. No spectators exist
   (`Replica::new` takes 2-4 playing slots, coop_game.rs:52-53).
 - Host takeover: the simulation doesn't change; the old host is away, then dropped with a Leave.
+- A player leaving a 1v1: the flow frames a Leave when one of two players is dropped
+  (match_flow.rs:368-377 test, two-player fixture at 423), and the host plays on alone
+  (`drop_player` refuses only when no one else is left, 222), so the remaining player gets
+  `on_player_left` and the mod's `end_match`. Gaps to confirm when implementing: the host leaving
+  on purpose "ends the room instead" (match_flow.rs:378; no Leave is framed, so the guest gets no
+  event and no result screen); transport.rs:213 says a two-player match "ends" after a desync drop.
+  The spec needs the guest's frontend to show a win (or "opponent left") in those cases, outside
+  the simulation.
 - Leaver's redistributed towers keep their `lanes` mask (another reason the mod should end the
   match in `on_player_left`).
 - A cancelled `before_place` still costs nothing; a cancelled `before_upgrade` / `before_ability`
@@ -308,7 +327,7 @@ S = up to half a day, M = 1-2 days, L = 3+ days (each with tests; regression onl
 8. `before_ability`, `before_round_start` (4.5): S each.
 9. Lane mask (4.8): L (many targeters; must not change stock sims; full regression).
 10. Presence events + VERSION bump (4.2): M.
-11. SDK and docs: `tools/modsdk-rs` (abi.rs ids 8, 130, 131, 188, 189; helpers), README tables,
+11. SDK and docs: `tools/modsdk-rs` (abi.rs ids 188-192; helpers), README tables,
     an example `tools/mod_examples/versus/` (Rhai + Rust twins): M.
 
 Order: 1, 2, 3, 4, 5, 6 (a playable faked-lives versus with send buttons, everyone seeing every
@@ -325,6 +344,11 @@ co-op-visible change.
 3. Away / back events: worth a VERSION bump and a new Action now, or later?
 4. Profile result and Monkey Money for a mod-ended match: record nothing?
 5. `cash` without `player` outside an action in co-op: split among players, or refuse?
-6. Placement: co-op divisions (native, fixed per map) or the mod's `before_place`?
-7. Splash/auras crossing lanes: accept (pick maps with distant lanes), or add the costlier
+6. Placement: co-op divisions (native, the same split on every map, so not lane-aware) or the
+   mod's `before_place` with `closest_point`?
+7. A host quitting on purpose ends the room without a framed Leave: show the guest a win from the
+   frontend?
+8. VERSION: bump with this work although it is wire-free (sec. 4.9)? Wasm ids after 187, or the
+   free gaps (sec. 4.1)?
+9. Splash/auras crossing lanes: accept (pick maps with distant lanes), or add the costlier
    `before_damage` lane filter to the example?
