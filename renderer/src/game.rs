@@ -170,6 +170,8 @@ mod mod_versus_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
+/// A queued sandbox spawn with no track of its own (`Game::sandbox_queue`).
+const ROTATE: u8 = u8::MAX;
 /// `Constants.worldXMin/Max`, `worldZMin/Max` (the wide-screen flag that adds 28 to X is
 /// compiled to `false`).
 const WORLD_X: f32 = 150.0;
@@ -5647,7 +5649,8 @@ pub struct Game {
     pub round_active: bool,
     round_frame: u32,
     /// Sandbox spawns waiting: (step they come out on, bloon type), by `steps`.
-    sandbox_queue: Vec<(u64, usize)>,
+    /// (step, bloon, track: `ROTATE` for the spawn tracks' rotation, else a mod's `spawn` path).
+    sandbox_queue: Vec<(u64, usize, u8)>,
     /// Spawner.bloonsOutsideOfTrack: MOAB-class bloons the round sent that aren't on the map yet
     /// (Tower.OnBloonEnterTrack when they are).
     outside_track: Vec<u64>,
@@ -9820,6 +9823,15 @@ impl Game {
     /// Sandbox bloon menu: `count` bloons of type `name` (with the camo / regrow / fortified
     /// variant if it exists, else the closest one that does), `spacing` seconds apart.
     pub fn sandbox_spawn(&mut self, name: &str, camo: bool, regrow: bool, fortified: bool, count: u32, spacing: f32) -> bool {
+        self.sandbox_spawn_on(name, camo, regrow, fortified, count, spacing, None)
+    }
+    /// `sandbox_spawn` onto track `path` (a mod's `spawn` with `path`: versus,
+    /// `docs/dev/research/mod-versus.md` sec. 4.4); None takes the spawn tracks in turn.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sandbox_spawn_on(&mut self, name: &str, camo: bool, regrow: bool, fortified: bool, count: u32, spacing: f32, path: Option<u8>) -> bool {
+        if path.is_some_and(|p| p as usize >= self.tracks.len() || p == ROTATE) {
+            return false;
+        }
         // There is no plain DDT: it's always camo, in the sandbox's menu too.
         let camo = camo || name == "Ddt";
         // Variant names: <Base>[Regrow][Fortified][Camo] (CeramicRegrowFortifiedCamo).
@@ -9831,7 +9843,7 @@ impl Game {
         let Some(&k) = tries.iter().find_map(|n| self.by_name.get(n)) else { return false };
         let gap = (spacing.dmax(0.0) * FPS).round() as u64;
         for i in 0..count as u64 {
-            self.sandbox_queue.push((self.steps + i * gap, k));
+            self.sandbox_queue.push((self.steps + i * gap, k, path.unwrap_or(ROTATE)));
         }
         self.sandbox_queue.sort_by_key(|q| std::cmp::Reverse(q.0));
         true
@@ -37776,12 +37788,12 @@ impl Game {
             self.round_frame += 1;
         }
         // Sandbox spawns (any time, round or not).
-        while let Some(&(f, k)) = self.sandbox_queue.last() {
+        while let Some(&(f, k, on)) = self.sandbox_queue.last() {
             if f > self.steps {
                 break;
             }
             self.sandbox_queue.pop();
-            let path = self.spawn_tracks[self.steps as usize % self.spawn_tracks.len()] as u8;
+            let path = if on != ROTATE { on } else { self.spawn_tracks[self.steps as usize % self.spawn_tracks.len()] as u8 };
             self.spawn_emitted(k, path);
         }
         self.steps += 1;

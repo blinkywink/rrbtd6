@@ -233,3 +233,40 @@ fn on_tick(ctx) { if this.paid == () { this.paid = true; return [#{op: "cash", a
     g.start_round();
     assert_eq!(g.cash, 10.0 + 1.0, "the tick's -1e9 to player 0 clamps at 0; player 1 and 3 aren't there");
 }
+
+// ---- 4. Spawning on a path ----
+
+fn quad(scripts: Vec<Definition>) -> Game {
+    let mut d: crate::data::GameData = serde_json::from_str(&original()).unwrap();
+    d.mode = String::new();
+    let mp = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/maps/quad/map.json");
+    d.map = serde_json::from_str(&std::fs::read_to_string(mp).unwrap()).unwrap();
+    let mut g = Game::new(d);
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(scripts);
+    g
+}
+
+/// `spawn` with `path` puts every bloon on that track (without, they take the spawn tracks in
+/// turn); `camo` picks the variant; `on_bloon_spawn` reports the track.
+#[test]
+fn mod_versus_spawn_on_a_path() {
+    let script = r#"
+fn on_round_start(ctx) { [#{op: "spawn", name: "Pink", count: 3, spacing: 0.1, path: 2}, #{op: "spawn", name: "Blue", count: 1, spacing: 0, camo: true}] }
+fn on_bloon_spawn(ctx) { if ctx.event.bloon == "Pink" { this.paths += [ctx.event.path]; } [] }
+fn on_match_start(ctx) { this.paths = []; [] }
+"#;
+    let mut g = quad(vec![rhai(script)]);
+    assert!(g.tracks.len() >= 3);
+    g.step();
+    g.start_round();
+    for _ in 0..30 { g.step(); }
+    let pinks: Vec<u8> = g.bloons.iter().filter(|b| g.mod_bloon_name(b.kind) == "Pink").map(|b| b.path).collect();
+    assert_eq!(pinks, [2, 2, 2]);
+    assert!(has(&g, "m:s", "paths: [2, 2, 2]"));
+    assert!(g.bloons.iter().any(|b| g.mod_bloon_name(b.kind) == "BlueCamo"));
+    // A track the map doesn't have: refused (the script is disabled).
+    let mut g = quad(vec![rhai(r#"fn on_round_start(ctx) { [#{op: "spawn", name: "Red", count: 1, spacing: 0, path: 40}] }"#)]);
+    g.start_round();
+    assert!(!g.mod_runtime.active());
+}

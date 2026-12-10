@@ -337,7 +337,7 @@ array of commands. Supported commands:
 
 - `#{op:"cash", amount:100}` adds cash (negative subtracts); api_version 2 takes `player` (see "Players and versus").
 - `#{op:"lives", value:200}` sets lives; does not revive an ended game.
-- `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode.
+- `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode (api_version 2 also takes `path`, `camo`, `regrow`, `fortified`).
 - `#{op:"clear_bloons"}` / `#{op:"reset_cooldowns"}`.
 - `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup.
 - `#{op:"ui", widget:#{id:"panel", tree:node, actions:#{"Button":"on_click"}, modal:true, tower_types:["my-mod-tower"]}}`
@@ -951,6 +951,13 @@ gets nothing. Without `player` the cash goes to the acting player (`ctx.player`)
 outside an action (`on_tick`, `on_round_end`, timers, lifecycle events) splits it evenly among the
 players. `ctx.cash` stays the acting player's cash, or everyone's together outside an action; read
 one player's with `cash_of(slot)`.
+
+**Spawning on a track.** `#{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}` puts the
+bloons on track 1 (`track_count()` tracks; a track the map doesn't have disables the script); without
+`path` they take the map's spawn tracks in turn, as before. `camo`, `regrow` and `fortified`
+(booleans) pick the variant. A map's native rounds still alternate their emissions over its spawn
+tracks; for the same waves on every lane, give the mod an empty round set and `spawn` each wave
+onto each lane's track. Bloons can change track at junctions, so treat a lane as a set of tracks.
 
 ## Entity queries and interception
 

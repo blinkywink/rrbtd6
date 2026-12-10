@@ -49,9 +49,11 @@ impl Game{
         let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.debt_rate),|w|(w.total(),w.debt(),0.0));
         self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners);}
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
-            self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue,self.popped,self.game_over,self.won,self.freeplay,
+            self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue.iter().map(|q|(q.0,q.1)).collect::<Vec<_>>(),self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);
         feed!(h,self.tech_links,self.totem_rounds,self.power_expiries,self.shield_mods,self.shield_gain,self.interval_last,self.camo_farms,self.banker_loans,self.doomed_towers,self.knock_kills);
+        // (A mod's `spawn` onto a track: only then, so other games hash as before.)
+        if self.sandbox_queue.iter().any(|q|q.2!=ROTATE){self.sandbox_queue.iter().map(|q|q.2).collect::<Vec<u8>>().feed(h);}
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);
         for t in &self.towers{

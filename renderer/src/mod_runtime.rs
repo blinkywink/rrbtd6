@@ -590,7 +590,8 @@ enum Command {
     SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
     /// `player` (api 2): whose wallet (`Game::mod_cash`).
     Cash {amount:f64,#[serde(default)]player:Option<u8>}, Lives {value:f64},
-    Spawn {name:String,count:u32,spacing:f32},
+    /// api 2 (versus): `path`, a track; `camo` / `regrow` / `fortified` variants.
+    Spawn {name:String,count:u32,spacing:f32,#[serde(default)]path:Option<u8>,#[serde(default)]camo:bool,#[serde(default)]regrow:bool,#[serde(default)]fortified:bool},
     /// Buys and places a tower as the player would (cash, land and overlap checked; refused quietly).
     PlaceTower {tower:String,pos:[f32;2]},
     ClearBloons, ResetCooldowns,
@@ -623,7 +624,8 @@ impl Command {
             Self::SpawnEffect{pos,fx,scale}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(scale),
             Self::Cash{amount,player}=>amount.is_finite()&&amount.abs()<=1e9&&player.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS),
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
-            Self::Spawn{name,count,spacing}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name),
+            Self::Spawn{name,count,spacing,path,..}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name)
+                &&path.is_none_or(|p|(p as usize)<g.tracks.len()),
             Self::PlaceTower{tower,pos}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower),
             Self::Ui{widget}=>return widget.validate(),
             Self::RemoveUi{id}=>id.len()<=64,
@@ -916,7 +918,7 @@ impl Runtime {
                 Command::SpawnEffect{pos,fx,scale}=>g.mod_spawn_fx(pos,&fx,scale),
                 Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
-                Command::Spawn{name,count,spacing}=>{g.sandbox_spawn(&name,false,false,false,count,spacing);},
+                Command::Spawn{name,count,spacing,path,camo,regrow,fortified}=>{g.sandbox_spawn_on(&name,camo,regrow,fortified,count,spacing,path);},
                 Command::PlaceTower{tower,pos}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.place(def,pos);}},
                 Command::ClearBloons=>{
                     // (`clear_bloons` notes nothing while the runtime is out of the game.)
