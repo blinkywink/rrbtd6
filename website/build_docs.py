@@ -440,6 +440,7 @@ the game run it.</p>
   <li><a href="/docs/statuses/">Statuses</a>: poison, slows and auras that the game counts down for you</li>
   <li><a href="/docs/visuals/">Visuals</a>: tints, icons, bars, effects and floating text</li>
   <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
+  <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
 </ul>
 <p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
 
@@ -2046,7 +2047,7 @@ def toc(body):
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"wasm": "wasm"}
-PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "shaders": "2"}
+PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "shaders": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 

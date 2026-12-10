@@ -107,6 +107,14 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
     assert_eq!(seen(&g, "on_key")[1]["shift"].as_bool(), Some(true));
 }
 
+/// Every field is on every event: a Rhai script reading a key field on a move keeps running.
+#[test]
+fn mod_input_every_field_on_every_event_rhai() {
+    let mut g = game_with(&[("m", json!({"mouse_move": true}))], vec![rhai("m:s", "fn on_mouse(ctx) { if ctx.event.shift || ctx.event.key == \"B\" || ctx.event.wheel_y != 0.0 { return []; } [#{op: \"cash\", amount: 1}] }")]);
+    let cash = g.cash;
+    for _ in 0..2 { g.mod_input(0, &[InputEvent::Move { spot: spot(1.0, 1.0) }], 0); }
+    assert_eq!(g.cash, cash + 2.0);
+}
 #[test]
 fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
     let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", "fn on_tick(ctx) { [] }")]);
