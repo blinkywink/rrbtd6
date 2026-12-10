@@ -150,6 +150,19 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual(m["shaders"]["uniforms"], ["Glow"])
             self.assertTrue((destination.parent / "assets/shaders/glow.glsl").is_file())
 
+    def test_input_claims(self):
+        mod = sdk.Mod("keys", "Keys", api_version=2)
+        mod.input(claim_keys=["B", "Num5"], claim_mouse=["right"], mouse_move=True)
+        self.assertEqual(mod.manifest["input"], {"claim_keys": ["B", "Num5"], "claim_mouse": ["right"], "mouse_move": True})
+        mod.input()
+        self.assertEqual(mod.manifest["input"], {})
+        for kwargs, error in [(dict(claim_keys=["Escape"]), "can't be claimed"), (dict(claim_keys=["b"]), "Unknown key"),
+                              (dict(claim_mouse=["left"]), "right or middle"), (dict(claim_keys=["B", "B"]), "each once")]:
+            with self.assertRaisesRegex(ValueError, error):
+                mod.input(**kwargs)
+        with self.assertRaisesRegex(ValueError, "api_version=2"):
+            sdk.Mod("old", "Old").input(claim_keys=["B"])
+
     def test_shader_data_limits(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory) / "glow"

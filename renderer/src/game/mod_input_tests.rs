@@ -143,3 +143,42 @@ fn mod_input_coop_peers_agree() {
     let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0 } }] };
     assert!(ra.apply(&mut ga, &bad).is_err());
 }
+
+/// The example mod (`tools/mod_examples/spike-drop`), when built (`cargo build --release --target
+/// wasm32-unknown-unknown` there, then `modsdk.py build`): B over the map drops spikes at the
+/// mouse, once a second per player; B off the map, a repeat or another key does nothing.
+#[test]
+fn mod_input_spike_drop_example() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/spike-drop"));
+    let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/drop.wasm"))) else {
+        eprintln!("spike-drop not built; skipped");
+        return;
+    };
+    let m = crate::modding::Manifest::parse(&manifest).unwrap();
+    let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
+    let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+    d.mode = String::new();
+    let mut script = d.mod_scripts.remove(0);
+    script.bytes = std::sync::Arc::new(module);
+    let mut g = Game::new(d);
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(vec![script]);
+    assert_eq!(g.mod_input_claims.key(B), Some("spike-drop"));
+    let (a, b) = ([12.0, 8.0], [-40.0, 20.0]);
+    let key = |action| InputEvent::Key { code: B, action, mods: 0 };
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]) }], 0);
+    g.mod_input(1, &[InputEvent::Move { spot: spot(b[0], b[1]) }], 0);
+    g.mod_input(0, &[key(0), key(2), InputEvent::Key { code: Q, action: 0, mods: 0 }], 0);
+    g.mod_input(1, &[key(0)], 0);
+    assert_eq!((spikes_at(&g, a), spikes_at(&g, b)), (1, 1), "one pile each, for each player's own mouse");
+    g.step();
+    g.mod_input(0, &[key(0)], 0);
+    assert_eq!(spikes_at(&g, a), 1, "once a second");
+    for _ in 0..60 { g.step(); }
+    g.mod_input(0, &[InputEvent::Move { spot: Spot { at: [0.0, 0.0], screen: [1.0, 1.0], over_map: false } }], 0);
+    g.mod_input(0, &[key(0)], 0);
+    assert_eq!(spikes_at(&g, [0.0, 0.0]), 0, "not over the map");
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]) }], 0);
+    g.mod_input(0, &[key(0)], 0);
+    assert_eq!(spikes_at(&g, a), 2);
+}

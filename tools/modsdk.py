@@ -116,6 +116,15 @@ class Tower:
         return self
 
 
+# mods/README.md, "Input" (renderer/src/mod_input.rs KEYS / RESERVED_KEYS).
+INPUT_KEYS = (set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | {f"F{n}" for n in range(1, 13)} | {f"Num{n}" for n in range(10)}
+              | {"Space", "Enter", "Tab", "Backspace", "Escape", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down",
+                 "Left", "Right", "Minus", "Equal", "Comma", "Period", "Slash", "Semicolon", "Apostrophe", "LeftBracket", "RightBracket",
+                 "Backslash", "Grave", "NumEnter", "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"})
+RESERVED_KEYS = {"Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F6", "F11",
+                 "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"}
+
+
 class Mod:
     author_directory = Path(".")
     def __init__(self, identifier, name, version="1.0.0", description="", api_version=1):
@@ -328,6 +337,26 @@ class Mod:
         entry = dict(name=name, **{"from": from_})
         if overrides: entry["projectile"] = dict(overrides)
         templates.append(entry)
+        return self
+
+    def input(self, *, claim_keys=(), claim_mouse=(), mouse_move=False):
+        """Key and mouse events (api_version 2; mods/README.md, "Input"): scripts export on_key /
+        on_mouse. `claim_keys` (names such as "B", "Space", "Num5") and `claim_mouse` ("right",
+        "middle") are left alone by the game during a match (mouse: over the map) and their events
+        go to this mod only; `mouse_move` also delivers moves to on_mouse."""
+        if self.manifest["api_version"] < 2: raise ValueError("input needs api_version=2")
+        keys, mouse = list(claim_keys), list(claim_mouse)
+        for k in keys:
+            if k not in INPUT_KEYS: raise ValueError(f"Unknown key {k!r}")
+            if k in RESERVED_KEYS: raise ValueError(f"{k} is the game's own key; it can't be claimed")
+        for b in mouse:
+            if b not in ("right", "middle"): raise ValueError(f"claim_mouse takes right or middle, not {b!r}")
+        if len(keys) > 16 or len(set(keys)) != len(keys) or len(set(mouse)) != len(mouse): raise ValueError("At most 16 keys, each once")
+        entry = {}
+        if keys: entry["claim_keys"] = keys
+        if mouse: entry["claim_mouse"] = mouse
+        if mouse_move: entry["mouse_move"] = True
+        self.manifest["input"] = entry
         return self
 
     def tower(self, name, base="DartMonkey", **patch):
