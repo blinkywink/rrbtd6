@@ -138,7 +138,7 @@ pub const MAX_VERTEX_BYTES: u64 = 8 * 1024;
 pub const MAX_SHADER_BYTES: u64 = 64 * 1024;
 const MAX_LOOP: i64 = 64;
 const MAX_NEST: i64 = 256;
-const MAX_LOOKUPS: i64 = 128;
+const MAX_LOOKUPS: i64 = 64;
 const MAX_EXPANDED: usize = 100_000;
 
 const DIRECTIVES: &[&str] = &["define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif"];
@@ -1367,9 +1367,9 @@ mod check_tests {
 
     #[test]
     fn lookups_count_per_iteration_and_through_macros() {
-        frag("float s = 0.0; for (int i = 0; i < 64; i++) { s += texture2D(Texture, rtd6_uv).a + texture2D(Texture, rtd6_uv.yx).a; } return stock * s;").unwrap();
-        refused("float s = texture2D(Texture, rtd6_uv).a; for (int i = 0; i < 64; i++) { s += texture2D(Texture, rtd6_uv).a + texture2D(Texture, rtd6_uv.yx).a; } return stock * s;", "at most 128 texture lookups");
-        refused("#define S(u) texture2D(Texture, u).a\nfloat s = S(rtd6_uv); for (int i = 0; i < 64; i++) { s += S(rtd6_uv) + S(rtd6_uv.yx); } return stock * s;", "at most 128 texture lookups");
+        frag("float s = 0.0; for (int i = 0; i < 64; i++) { s += texture2D(Texture, rtd6_uv).a; } return stock * s;").unwrap();
+        refused("float s = texture2D(Texture, rtd6_uv).a; for (int i = 0; i < 64; i++) { s += texture2D(Texture, rtd6_uv).a; } return stock * s;", "at most 64 texture lookups");
+        refused("#define S(u) texture2D(Texture, u).a\nfloat s = S(rtd6_uv); for (int i = 0; i < 32; i++) { s += S(rtd6_uv) + S(rtd6_uv.yx); } return stock * s;", "at most 64 texture lookups");
         // A loop after the first one no longer multiplies.
         frag("float s = 0.0; for (int i = 0; i < 8; i++) { s += 1.0; } s += texture2D(Texture, rtd6_uv).a; return stock * s;").unwrap();
     }

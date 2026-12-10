@@ -1516,7 +1516,7 @@ object never looks different by path. The vertex hook is <code>vec3 rtd6_vertex(
   <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
   <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
   256 for loops inside loops, the index not changed inside</li>
-  <li>more than 128 texture lookups (a loop body counts once per iteration)</li>
+  <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
 </ul>
 
 <h2 id="switches">On with the mod; the player can turn them off</h2>

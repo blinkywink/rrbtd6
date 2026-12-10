@@ -204,7 +204,7 @@ the fragment stage; the stock code keeps reading `uv`, so `stock` is exactly the
 - `for` loops follow ES 1.00 Appendix A: `for (int i = A; i <op> B; i += C)` with literals or
   literal `const int`s, the index not written in the body; at most 64 iterations each, 256 for a
   nest.
-- At most 128 texture lookups written in a fragment hook (raised from 32, 2026-12-09) (a loop body counts once per iteration).
+- At most 64 texture lookups written in a fragment hook (raised from 32, 2026-12-09) (a loop body counts once per iteration).
 - `#define` / `#if` / `#ifdef` / `#else` / `#endif` allowed; macros are expanded before the scan;
   a macro redefining a keyword is refused.
 
