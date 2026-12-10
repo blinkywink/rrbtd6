@@ -30060,7 +30060,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // ejectZ / tan 60 below the tower.)
                                 self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
-                                self.mod_fire_from = Some((t, w));
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                 self.emit(&Origin::Tower, from, dir, emission, &spec, crit, tiers, owner);
@@ -30157,7 +30157,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 self.mod_cause = if ai >= tier.attacks.len() { crate::mod_events::ABILITY } else { crate::mod_events::ATTACK };
                                 self.emit_z = if self.towers[t].weapons[w].empty_throw { 20.0 } else { ez + self.shot_base_z(t, weapon.from_air) };
                                 self.emit_target = (target_id != 0).then_some(target_id);
-                                self.mod_fire_from = Some((t, w));
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                 let mut s0 = self.projectiles.len();
@@ -30597,7 +30597,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     self.emit_rot = grot;
                                     self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
-                                self.mod_fire_from = Some((t, w));
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                     self.emit(&Origin::Tower, from, dir, emission, proj, crit, tiers, owner);

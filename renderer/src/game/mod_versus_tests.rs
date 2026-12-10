@@ -286,8 +286,7 @@ fn dart_and_reds(scripts: Vec<Definition>, n: u32) -> Game {
 
 /// `skip` passes over the aimed bloon: the next emission (a step or two later, not a whole
 /// cooldown) goes at another one, and the skipped one is never aimed at again.
-#[test]
-fn mod_versus_before_fire_skip_takes_the_next_candidate() {
+fn skip_next(kind: &str, mode: TargetMode) {
     let script = r#"
 fn before_fire(ctx) {
     if ctx.event.target == () { return #{}; }
@@ -296,12 +295,32 @@ fn before_fire(ctx) {
     if this.next == () { this.next = ctx.event.target; this.gap = ctx.tick - this.at; }
     #{}
 }"#;
-    let mut g = dart_and_reds(vec![rhai(script)], 4);
+    let mut g = game_with(vec![rhai(script)]);
+    let def = g.tower_defs.iter().position(|(k, _)| k == kind).unwrap();
+    assert!(g.place(def, near_track(&g, kind, 60.0)));
+    let t = g.towers.iter().position(|t| t.sub.is_none()).unwrap();
+    if mode != TargetMode::First { g.set_target(t, mode); }
+    g.step();
+    assert!(g.sandbox_spawn("Red", false, false, false, 4, 0.25));
     for _ in 0..600 { g.step(); }
     let s = state(&g, "m:s");
     assert!(s.contains("\"next\": ") && !s.contains("again") && has(&g, "m:s", "player: 0") && has(&g, "m:s", "path: 0"), "{s}");
     let gap: i64 = s.split("\"gap\": ").nth(1).unwrap().split([',', '}']).next().unwrap().trim().parse().unwrap();
     assert!((1..30).contains(&gap), "the cooldown was given back: {gap} ticks ({s})");
+}
+#[test]
+fn mod_versus_before_fire_skip_takes_the_next_candidate() { skip_next("DartMonkey", TargetMode::First); }
+#[test]
+fn mod_versus_before_fire_skip_last_strong_close_and_a_sniper() {
+    for mode in [TargetMode::Last, TargetMode::Strong, TargetMode::Close] { skip_next("DartMonkey", mode); }
+    skip_next("SniperMonkey", TargetMode::First);
+    skip_next("SniperMonkey", TargetMode::Strong);
+}
+#[test]
+fn mod_versus_docs_sample_compiles() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../website/build_docs.py")).unwrap();
+    let rhai_src = src.split("VERSUS_RHAI = \"\"\"").nth(1).unwrap().split("\"\"\"").next().unwrap();
+    rhai(rhai_src).validate().unwrap();
 }
 
 /// `target: <ref>` aims the emission at that bloon: the dart leaves towards the last Red, not
