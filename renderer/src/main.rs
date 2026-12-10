@@ -2430,7 +2430,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             // A co-op partner continued (or restarted) the match: the Defeat screen goes for everyone.
-            if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over {
+            if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over && game.match_result.is_none() {
                 close = true;
                 end_shown = false; review = review::Review::default();
             }
@@ -5630,7 +5630,7 @@ const VINE_END_FRAMES: i32 = 23;
             // An end screen opening this frame: its background is the map alone, blurred
             // (Backdrop::capture_map_blur), so it's taken before the HUD draws.
             let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat))
-                || ((game.won || game.game_over) && (!end_shown || review.return_pending));
+                || ((game.won || game.game_over || game.match_result.is_some()) && (!end_shown || review.return_pending));
             let mut end_map = end_opening.then(menus::Backdrop::capture_map_blur);
             // EnterCustomMode (VERIFIED-DECOMP @0x180a60e70): the selected tower is kept and
             // deselected, CancelPurchaseButton.Show, the helper message GetHelperMessage() (no
@@ -6039,7 +6039,10 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(t) = std::env::var("RRBTD6_FORCE_WIN").ok().and_then(|v| v.parse::<f64>().ok()) {
                 if get_time() > t && !game.game_over && !force_won { game.won = true; force_won = true; }
             }
-            let ended = game.won || game.game_over;
+            // (A mod's `end_match`: this player's own win or loss, `Game::mod_won`.)
+            let mod_won = game.mod_won(game.mod_view_slot());
+            let ended = game.won || game.game_over || mod_won.is_some();
+            let won_here = mod_won.unwrap_or(game.won);
             // Continued (a co-op partner's Continue too): the next end shows its screen again.
             if !ended && end_shown {
                 end_shown = false; review = review::Review::default();
@@ -6049,7 +6052,8 @@ const VINE_END_FRAMES: i32 = 23;
                 frontend::FrontEnd::coop_forget_rejoin(&root);
             }
             if ended && (!end_shown || review.return_pending) {
-                if !end_shown && !game.sandbox && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
+                // (A mod-ended match records no result and pays no Monkey Money: mod-versus.md sec. 8.)
+                if !end_shown && !game.sandbox && mod_won.is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
                     let profile_root=root.clone();let won=game.won;let completed_round=game.round;
                     let mode=game.mode_name.clone();let coop=coop_runtime.is_some();
                     let canonical_map=local_profile::map_id(&root,&map_key);
@@ -6074,21 +6078,22 @@ const VINE_END_FRAMES: i32 = 23;
                     }).is_ok(){frontend::account_preview::refresh_local(&profile_root);}});
 
                 }
-                h.menus.open_end(game.won, end_shown, game.freeplay);
+                if mod_won.is_some() { h.menus.trophy_reward = 0; }
+                h.menus.open_end(won_here, end_shown, game.freeplay);
                 // A co-op win: CoopVictoryUI (coop_end.rs).
-                let coop_win = game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
+                let coop_win = won_here && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
                 if coop_win { h.menus.coop_end.open(end_shown); }
                 // A co-op loss: CoopDefeatUI (coop_defeat.rs).
-                let coop_loss = !game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
+                let coop_loss = !won_here && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
                 if coop_loss { h.menus.coop_defeat.open(end_shown, game.freeplay); }
                 end_shown = true;
                 review.opened();
-                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
+                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if won_here { menus::Menu::Victory } else { menus::Menu::Defeat });
             }
             // InGame.DrainXpAndCheckLevelUp: a rank owed after a round's XP opens the Level Up
             // screen (one per round end; the game pauses behind it). Not in co-op or once the game
             // has ended: the home screen shows it then (MainMenu.CheckRankUp).
-            if open_menu.is_none() && menu.is_none() && coop_runtime.is_none() && !game.game_over && h.menus.level_up.check(false) {
+            if open_menu.is_none() && menu.is_none() && coop_runtime.is_none() && !game.game_over && game.match_result.is_none() && h.menus.level_up.check(false) {
                 open_menu = Some(menus::Menu::LevelUp);
             }
             // Snapshot the finished game frame (before the cursor) as the menu backdrop.

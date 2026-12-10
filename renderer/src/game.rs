@@ -5840,6 +5840,10 @@ pub struct Game {
     pub simulate_after_loss: bool,
     /// The mode's last round was beaten (the Victory screen); `freeplay` then continues.
     pub won: bool,
+    /// Mod API `end_match` (versus, `docs/dev/research/mod-versus.md` sec. 4.7): the match is
+    /// over, a bit per winning co-op slot (0: everyone lost). The game stops (no step, no round
+    /// start, no Continue / Freeplay); each player's end screen is their own win or loss.
+    pub match_result: Option<u8>,
     pub freeplay: bool,
     /// The mode's last round (EndRoundModel); the round set goes on to 140 for freeplay.
     pub end_round: usize,
@@ -9143,6 +9147,7 @@ impl Game {
             xp_account: 0.0,
             xp_towers: Vec::new(),
             won: false,
+            match_result: None,
             freeplay: false,
             rounds: (d.rounds).into(),
             apopalypse: mode.apopalypse && !d.freeplay.is_empty(),
@@ -9662,6 +9667,10 @@ impl Game {
 
     /// Victory screen's Freeplay: keep playing past the mode's last round.
     pub fn start_freeplay(&mut self) {
+        // (A mod ended the match: no freeplay after it.)
+        if self.match_result.is_some() {
+            return;
+        }
         self.freeplay = true;
         self.won = false;
     }
@@ -9692,7 +9701,7 @@ impl Game {
     }
 
     pub fn start_round(&mut self) {
-        if self.round_active || self.game_over || self.won || self.round >= self.total_rounds() {
+        if self.round_active || self.game_over || self.won || self.match_result.is_some() || self.round >= self.total_rounds() {
             return;
         }
         // Mod API (versus, `docs/dev/research/mod-versus.md` sec. 4.5): a script may hold the round
@@ -37738,6 +37747,10 @@ impl Game {
 
     pub fn step(&mut self) {
         self.prespawn_from = u64::MAX;
+        // (A mod ended the match: everything stops, as for the end screens.)
+        if self.match_result.is_some() {
+            return;
+        }
         // (Mod API 2's lifecycle records, kept at every birth and projectile removal: only an api 2
         // script's drain reads them.)
         if !self.mod_runtime.v2 && !(self.mod_events.born.is_empty() && self.projectiles.ends.is_empty()) {

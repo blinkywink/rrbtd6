@@ -82,6 +82,18 @@ impl Game{
             },
         }
     }
+    /// Mod API `end_match`: the first one ends the match; later ones are ignored. `winners`
+    /// (slots) win and every other player in the match loses; `losers` lose and the others win;
+    /// neither: everyone loses. Slots not in the match are left out.
+    pub(crate) fn mod_end_match(&mut self,winners:Option<&[u8]>,losers:Option<&[u8]>){
+        if self.match_result.is_some(){return;}
+        let bits=|s:&[u8]|s.iter().fold(0u8,|m,&p|m|1u8.checked_shl(p as u32).unwrap_or(0));
+        let all=bits(&self.mod_players());
+        let won=match (winners,losers){(Some(w),_)=>bits(w)&all,(None,Some(l))=>all&!bits(l),(None,None)=>0};
+        self.match_result=Some(won);
+    }
+    /// Presentation: whether co-op slot `slot` won a mod-ended match (None: not ended by a mod).
+    pub(crate) fn mod_won(&self,slot:u8)->Option<bool>{self.match_result.map(|m|m>>slot.min(7)&1==1)}
     /// Mod API (`cash_of`): player `slot`'s cash; None for a slot not in the match.
     pub(crate) fn mod_cash_of(&self,slot:u8)->Option<f64>{
         match &self.coop_wallets{

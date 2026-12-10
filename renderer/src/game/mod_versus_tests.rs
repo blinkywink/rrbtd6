@@ -514,3 +514,59 @@ fn mod_versus_dismissed_pick_still_validates() {
     assert_eq!(res, vec![true]);
     assert!(has(&g, "m:s", "picked: 1"));
 }
+
+// ---- Stage 2. end_match ----
+
+/// `on_player_left` ends the match for the one left (what a host's quitting comes to as well: the
+/// guest takes over and frames the old host's Leave, `match_flow` test
+/// `another_player_takes_over_hosting_from_the_frames_it_has`). The match stops; Continue,
+/// Restart and Freeplay are refused; both peers agree.
+#[test]
+fn mod_versus_end_match_on_player_left() {
+    let script = r#"fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}, #{op: "end_match", losers: ctx.event.players}] }"#;
+    let make = || coop(vec![rhai(script)]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let mut f = Frames::new();
+    let frames = [f.of(vec![(0, Action::StartRound)]), f.of(vec![(1, Action::Leave)]), f.of(vec![(0, Action::Continue), (0, Action::Freeplay), (0, Action::Restart)]), f.of(vec![])];
+    let mut results = Vec::new();
+    for fr in &frames {
+        let (a, b) = (ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(a, b);
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+        results.push(a);
+    }
+    assert_eq!(ga.match_result, Some(0b01), "player 0 won; the second end_match is ignored");
+    assert_eq!((ga.mod_won(0), ga.mod_won(1)), (Some(true), Some(false)));
+    assert_eq!(results[2], vec![false, false, false]);
+    let elapsed = ga.sim_elapsed;
+    ra.apply(&mut ga, &f.of(vec![])).unwrap();
+    assert_eq!(ga.sim_elapsed, elapsed, "stopped");
+    assert!(!ga.continue_enabled());
+    // A game nobody ended hashes as before (`mod_free_*` digests); an ended one differs.
+    let (gc, rc) = coop(vec![]);
+    let (gd, rd) = { let (mut g, r) = coop(vec![]); g.match_result = Some(1); (g, r) };
+    assert_ne!(rc.digest(&gc), rd.digest(&gd));
+}
+
+/// Single player: `winners: [0]` is a win, `losers: [0]` or no list a loss; two fields at once
+/// are refused (the script is disabled, nothing ends).
+#[test]
+fn mod_versus_end_match_single_player() {
+    let run = |cmd: &str| {
+        let mut g = game_with(vec![rhai(&format!("fn on_round_start(ctx) {{ [{cmd}] }}"))]);
+        g.step();
+        g.start_round();
+        g.match_result
+    };
+    assert_eq!(run(r#"#{op: "end_match", winners: [0]}"#), Some(1));
+    assert_eq!(run(r#"#{op: "end_match", winner: 0}"#), Some(1));
+    assert_eq!(run(r#"#{op: "end_match", losers: [0]}"#), Some(0));
+    assert_eq!(run(r#"#{op: "end_match"}"#), Some(0));
+    assert_eq!(run(r#"#{op: "end_match", winner: 0, losers: [0]}"#), None);
+    assert_eq!(run(r#"#{op: "end_match", winners: [1, 2]}"#), Some(0), "slots not in the match are left out");
+    let mut g = game_with(vec![rhai(r#"fn on_round_start(ctx) { [#{op: "end_match", winners: [0]}] }"#)]);
+    g.start_round();
+    let round = g.round;
+    g.start_freeplay();
+    assert!(!g.freeplay && g.mod_won(0) == Some(true) && g.round == round);
+}
