@@ -369,3 +369,17 @@ reader/writer and a shared `mod_wire` read for the command array. Tests: the two
 (A is today's interface, B the prototype) and `abi_header_matches_host_imports` for the block layout.
 About a day, and predict-walk can't be rebuilt here (no wasm32 target), so its real numbers need one
 build somewhere with the target. Not started; waiting for the owner's go-ahead.
+
+### Rhai presentation modules: feasible (research, 2026-12-11)
+
+`rhai_presentation_cost` (ignored test, release): a compiled AST, `call_fn` of `on_frame(dt)` with a persistent
+scope and `this`, the same 33-item frame as registered functions (frame, key_held, published, send,
+overlay_text, shader_texel, camera): empty call **46 ns**, 33-item frame **9.1 us**, 40-iteration arithmetic
+loop (~400 operations) **15.5 us** (about 39 ns an operation). Against Wasm: 1.2 us through per-item calls,
+0.6 us through the buffer. So Rhai is about 8-10x slower than Wasm for the same work, but a 60 fps frame is
+16,700 us: a typical Rhai presentation script (a few dozen calls, a few hundred operations) costs 10-30 us, 0.1-0.2%
+of a frame. Needed: a per-frame operation cap far below the sim's 30,000 (about 5,000 operations is roughly 200 us), the
+same disable-on-overrun as Wasm, and the presentation functions registered as Rhai functions over the same host
+state (the sim-side Rhai API stays unavailable to it: a separate engine, not a flag). No determinism concern (it
+never touches the checksum). Rhai gets the call-per-item shape (its calls cost 10-20 ns on top of Rhai's own
+dispatch, so a buffer would not help it), and `this` keeps its state between frames.

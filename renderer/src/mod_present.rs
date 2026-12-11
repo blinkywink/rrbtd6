@@ -706,6 +706,59 @@ mod tests {
         let (ns, fuel) = time(module("", "(memory.copy (i32.const 2048) (i32.const 0) (i32.const 32))"));
         println!("{:<24} {:>9.1} {:>10.1}", "memory.copy 32 bytes", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
     }
+    /// Research: what a Rhai presentation module would cost a frame (the same 33-item frame as
+    /// `presentation_interface_cost`, as registered functions; then an arithmetic body). `cargo test
+    /// --release -p btd6-game --bin btd6-game rhai_presentation_cost -- --ignored --nocapture`.
+    #[test] #[ignore = "timing"] fn rhai_presentation_cost() {
+        use rhai::{Dynamic, Engine, Scope, AST};
+        use std::sync::{Arc, Mutex};
+        #[derive(Default)] struct Out { sent: Vec<Vec<u8>>, texts: usize, camera: [f64; 3], shader: usize }
+        let out = Arc::new(Mutex::new(Out::default()));
+        let mut e = Engine::new();
+        e.set_max_operations(1_000_000).set_max_call_levels(16).set_max_expr_depths(32, 32).set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
+        e.disable_symbol("eval");
+        e.register_fn("frame", |i: i64| i as f64 * 0.5);
+        e.register_fn("key_held", |i: i64| i % 2 == 0);
+        e.register_fn("published", |_n: i64| rhai::Blob::from(vec![7u8; 96]));
+        let o = out.clone(); e.register_fn("send", move |b: rhai::Blob| { o.lock().unwrap().sent.push(b.to_vec()); 0_i64 });
+        let o = out.clone(); e.register_fn("overlay_text", move |_x: f64, _y: f64, t: &str, _c: i64, _s: f64| { o.lock().unwrap().texts += t.len(); 0_i64 });
+        let o = out.clone(); e.register_fn("camera", move |x: f64, y: f64, z: f64| { o.lock().unwrap().camera = [x, y, z]; 0_i64 });
+        let o = out.clone(); e.register_fn("shader_texel", move |_n: &str, i: i64, _r: i64, _g: i64, _b: i64, _a: i64| { o.lock().unwrap().shader += i as usize; 0_i64 });
+        let time = |src: &str| {
+            let ast: AST = e.compile(src).unwrap();
+            let mut scope = Scope::new();
+            let mut state = Dynamic::from(rhai::Map::new());
+            const N: u32 = 20_000;
+            let mut run = |i: u32| {
+                out.lock().unwrap().sent.clear();
+                e.call_fn_with_options::<Dynamic>(rhai::CallFnOptions::new().eval_ast(false).rewind_scope(true).bind_this_ptr(&mut state), &mut scope, &ast, "on_frame", (i as f64 / 60.0,)).unwrap();
+            };
+            for i in 0..1000 { run(i); }
+            let t = std::time::Instant::now();
+            for i in 0..N { run(i); }
+            t.elapsed().as_nanos() / N as u128
+        };
+        let empty = time("fn on_frame(dt) { }");
+        let frame33 = time(r#"
+            fn on_frame(dt) {
+                let acc = 0.0;
+                for i in 0..9 { acc += frame(i); }
+                for i in 0..6 { if key_held(i) { acc += 1.0; } }
+                let p = published(96);
+                let b = blob(32, 1);
+                for i in 0..8 { send(b); }
+                for i in 0..4 { overlay_text(8.0, 8.0, "hello", 16777215, 16.0); }
+                for i in 0..4 { shader_texel("glow", i, 1, 2, 3, 4); }
+                camera(acc, 2.0, 3.0);
+            }"#);
+        let arith = time(r#"
+            fn on_frame(dt) {
+                let x = 0.0; let y = 1.0;
+                for i in 0..40 { x += y * dt; y = y * 0.99 + x * 0.01; if x > 100.0 { x = 0.0; } }
+                this.x = x;
+            }"#);
+        println!("rhai on_frame: empty {empty} ns; 33-item frame (registered fns) {frame33} ns; 40-iteration arithmetic loop (~400 ops) {arith} ns");
+    }
     /// A loop is stopped by the frame's fuel (the layer then disables the module).
     #[test] fn frame_fuel_stops_a_loop() {
         let spin = wat::parse_str(r#"(module (func (export "on_frame") (param f64) (loop $l (br $l))))"#).unwrap();
