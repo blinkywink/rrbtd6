@@ -59,6 +59,14 @@ pub struct Text { pub at: [f32; 2], pub text: String, pub rgb: [u8; 3], pub size
 /// The game, for `on_frame`'s reads (set by the layer for the call only).
 #[derive(Clone, Copy)]
 pub struct GamePtr(pub *const crate::game::Game);
+impl GamePtr {
+    /// The game this frame reads: the one place the layer dereferences it. (`Layer::frame` makes it from a
+    /// `&Game` that outlives the module call, and the frame holding it is dropped before that call returns.)
+    pub fn game(&self) -> &crate::game::Game {
+        // SAFETY: see above; a frame is only ever made with a live reference and never kept past the call.
+        unsafe { &*self.0 }
+    }
+}
 /// A camera call, in order: this machine's mod camera (`mod_camera::Store`), set like the sim's
 /// `camera` / `camera_reset` / `pointer_lock` commands, but local: no lockstep, no blend.
 #[derive(Clone, Debug)]
@@ -180,8 +188,7 @@ const NAME_FUEL: u64 = 200;
 fn entity<R>(c: &mut Caller<'_, Host>, gone: R, f: impl FnOnce(&crate::mod_refs::Api) -> R) -> Result<R, wasmi::Error> {
     let game = c.data().frame.as_ref().and_then(|f| f.game);
     let (out, fuel) = match game {
-        // (Set by `Layer::frame` from a reference that outlives the call, and cleared after it.)
-        Some(GamePtr(p)) => { let api = crate::mod_refs::Api { g: unsafe { &*p }, call: &c.data().call }; let out = f(&api); (out, api.take_fuel()) }
+        Some(p) => { let api = crate::mod_refs::Api { g: p.game(), call: &c.data().call }; let out = f(&api); (out, api.take_fuel()) }
         None => (gone, 0),
     };
     let left = c.get_fuel()?.checked_sub(fuel + CALL_FUEL).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
@@ -366,7 +373,7 @@ impl Module {
         if len > 0 {
             let buf = &data[span(data.len(), ptr, len).ok_or("Presentation module's command array is outside its memory")?];
             let host = self.store.data();
-            let api = frame.game.map(|GamePtr(p)| crate::mod_refs::Api { g: unsafe { &*p }, call: &host.call });
+            let api = frame.game.as_ref().map(|p| crate::mod_refs::Api { g: p.game(), call: &host.call });
             let mut at = 0;
             while at < len {
                 if at + 4 > len { return Err("Presentation module's command array ends inside a command".into()); }
@@ -610,8 +617,7 @@ impl RhaiModule {
         });
         RS.with(|s| *s.borrow_mut() = Some(RState { frame, out: FrameOut::default(), room, shader_bytes: 0, inbox: std::mem::take(&mut self.inbox), owner: self.owner.clone() }));
         let run = {
-            // (Set by `Layer::frame` from a reference that outlives the call.)
-            let _scope = game.map(|GamePtr(p)| crate::mod_runtime::GameScopeGuard::enter(unsafe { &*p }, &call));
+            let _scope = game.as_ref().map(|p| crate::mod_runtime::GameScopeGuard::enter(p.game(), &call));
             let mut scope = rhai::Scope::new();
             self.engine.call_fn_with_options::<rhai::Dynamic>(
                 rhai::CallFnOptions::new().eval_ast(false).rewind_scope(true).bind_this_ptr(&mut self.state), &mut scope, &self.ast, "on_frame", (dt,))
