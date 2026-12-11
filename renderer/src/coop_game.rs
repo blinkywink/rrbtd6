@@ -258,7 +258,7 @@ impl Replica{
                 if g.mod_runtime.listens("on_player_left"){
                     g.coop_restore_cash();
                     let players=g.mod_players();
-                    g.mod_event_payload("on_player_left",None,serde_json::json!({"player":slot,"players":players}));
+                    g.mod_event_player("on_player_left",None,slot as f64,||serde_json::json!({"player":slot,"players":players}));
                 }
                 true
             },
@@ -285,7 +285,7 @@ impl Replica{
             Action::ModTowerEvent{owner,event,tower}=>{
                 if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.shown_to(slot)&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
                 if !self.owns(slot,*tower){return false;}
-                g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower,"player":slot}));true
+                g.mod_event_player(event,Some(owner),slot as f64,||serde_json::json!({"tower":*tower,"player":slot}));true
             },
             Action::ModPick{owner,tag,at}=>{
                 // (A pick the mod asked of another player only is refused.)

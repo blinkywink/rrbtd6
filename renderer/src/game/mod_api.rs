@@ -376,7 +376,9 @@ impl Game {
         due.sort();
         for (_, kind, id, owner, name) in due {
             let kind_name = match kind { m::BLOON => "bloon", m::TOWER => "tower", _ => "projectile" };
-            let payload = serde_json::json!({"ref": m::make(kind, id), "kind": kind_name, "id": id, "name": name});
+            use crate::mod_events::ev;
+            let payload = crate::mod_runtime::EventData::new().n(ev::REF, m::make(kind, id) as f64).n(ev::ID, id as f64).t(ev::NAME, &name)
+                .rhai(self.mod_runtime.rhai_listens("on_timer"), || serde_json::json!({"ref": m::make(kind, id), "kind": kind_name, "id": id, "name": name}));
             self.mod_event_payload("on_timer", Some(&owner), payload);
         }
     }

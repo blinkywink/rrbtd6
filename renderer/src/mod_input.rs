@@ -192,7 +192,7 @@ impl Batch {
 
 /// The hook and its `ctx.event` for one event of player `player`'s batch; `look`: that player's
 /// mod-camera look (yaw, pitch), [0, 0] without one.
-pub fn payload(player: u8, e: &InputEvent, dropped: u16, look: [f32; 2]) -> (&'static str, Value) {
+pub fn payload(player: u8, e: &InputEvent, dropped: u16, look: [f32; 2], rhai: &dyn Fn(&str) -> bool) -> (&'static str, crate::mod_runtime::EventData) {
     // (Every field on every event, false / 0 / "" when it doesn't apply: a Rhai `if ctx.event.shift`
     // never meets a missing field.)
     let none = Spot::default();
@@ -202,16 +202,22 @@ pub fn payload(player: u8, e: &InputEvent, dropped: u16, look: [f32; 2]) -> (&'s
         InputEvent::Move { spot, delta } => ("on_mouse", None, None, MOVE, 0, spot, [0.0, 0.0], *delta),
         InputEvent::Wheel { x, y, mods, spot } => ("on_mouse", None, None, WHEEL, *mods, spot, [*x, *y], [0.0, 0.0]),
     };
-    let v = json!({
+    let key_text = key.map_or("", key_name);
+    // (`num` 173-187, `field` below, and the position.)
+    let nums = [(173, player as f64), (174, action as f64), (175, key.unwrap_or(0) as f64), (176, m as f64), (177, button.map_or(-1, i32::from) as f64),
+        (178, s.screen[0] as f64), (179, s.screen[1] as f64), (180, s.over_map as u8 as f64), (181, wheel[0] as f64), (182, wheel[1] as f64),
+        (183, dropped as f64), (184, look[0] as f64), (185, look[1] as f64), (186, delta[0] as f64), (187, delta[1] as f64),
+        (crate::mod_events::ev::X, s.at[0] as f64), (crate::mod_events::ev::Y, s.at[1] as f64)];
+    let data = crate::mod_runtime::EventData::new().nums(&nums).t(crate::mod_events::ev::KEY, key_text).rhai(rhai(hook), || json!({
         "player": player, "dropped": dropped, "action": ACTIONS[action as usize], "action_code": action,
-        "key": key.map_or("", key_name), "code": key.unwrap_or(0),
+        "key": key_text, "code": key.unwrap_or(0),
         "button": button.map_or("", |b| BUTTONS[b as usize]), "button_code": button.map_or(-1, i32::from),
         "mods": m, "shift": m & SHIFT != 0, "ctrl": m & CTRL != 0, "alt": m & ALT != 0, "meta": m & META != 0,
         "x": s.at[0], "y": s.at[1], "position": s.at, "screen_x": s.screen[0], "screen_y": s.screen[1], "over_map": s.over_map,
         "wheel_x": wheel[0], "wheel_y": wheel[1], "dx": delta[0], "dy": delta[1],
         "look_yaw": look[0], "look_pitch": look[1],
-    });
-    (hook, v)
+    }));
+    (hook, data)
 }
 /// `num` ids 173-187 (`mod_refs::FIELDS`) from an input payload (184 / 185 also `on_tick`'s).
 pub fn field(v: &Value, field: u32) -> f64 {
@@ -357,6 +363,11 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The Rhai form (these tests check what Rhai's `ctx.event` gets).
+    fn payload(player: u8, e: &InputEvent, dropped: u16, look: [f32; 2]) -> (&'static str, Value) {
+        let (hook, data) = super::payload(player, e, dropped, look, &|_| true);
+        (hook, data.json.unwrap())
+    }
     fn spot(x: f32) -> Spot { Spot { at: [x, 0.0], screen: [x + 100.0, 5.0], over_map: true } }
     #[test]
     fn mod_input_batches_coalesce_moves_sum_wheels_and_cap_keys() {

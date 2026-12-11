@@ -211,6 +211,25 @@ info_rows! { DECIDE:
     8 Decide "skip" "before_fire: non-zero skips this shot."; 9 Decide "target" "before_fire: bloon reference to aim at.";
 }
 
+/// A field's id by name, at compile time (`const X: u32 = id("event.cost")`): a name that isn't a
+/// row fails the build. For the engine's own event code (`mod_events::ev`).
+pub const fn id(name: &str) -> u32 {
+    const fn eq(a: &str, b: &str) -> bool {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        if a.len() != b.len() { return false; }
+        let mut i = 0;
+        while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
+        true
+    }
+    let tables: [&[FieldInfo]; 5] = [bloon::FIELDS, tower::FIELDS, projectile::FIELDS, CONTEXT, TEXT];
+    let mut t = 0;
+    while t < tables.len() {
+        let mut i = 0;
+        while i < tables[t].len() { if eq(tables[t][i].name, name) { return tables[t][i].id; } i += 1; }
+        t += 1;
+    }
+    panic!("no such mod field")
+}
 /// Every `num` / entity field (one id space; `DECIDE` is another).
 pub fn all() -> impl Iterator<Item = &'static FieldInfo> {
     bloon::FIELDS.iter().chain(tower::FIELDS).chain(projectile::FIELDS).chain(CONTEXT).chain(TEXT)

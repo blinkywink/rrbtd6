@@ -123,7 +123,11 @@ impl Game {
             let live = &mut self.mod_runtime.spawn_live;
             for &(uid, _) in &ends { if let Ok(k) = live.binary_search(&uid) { live.remove(k); } }
         }
-        let mut out: Vec<(&'static str, Value)> = Vec::new();
+        use crate::mod_events::ev;
+        use crate::mod_runtime::EventData;
+        let rhai = |e: &str| self.mod_runtime.rhai_listens(e);
+        let (rh_spawn, rh_layer, rh_gone, rh_pspawn, rh_pend) = (rhai("on_bloon_spawn"), rhai("on_bloon_layer"), rhai("on_bloon_gone"), rhai("on_projectile_spawn"), rhai("on_projectile_end"));
+        let mut out: Vec<(&'static str, EventData)> = Vec::new();
         if bits & BLOON_EVENTS != 0 {
             let bloon_ref = |id: u64| crate::mod_refs::make(crate::mod_refs::BLOON, id);
             // Each note's next note about the same id.
@@ -137,7 +141,9 @@ impl Game {
             for (k, n) in notes.iter().enumerate() {
                 let name = self.mod_bloon_name(n.kind);
                 if new.contains(&n.id) && spawned.insert(n.id) && bits & BLOON_SPAWN != 0 {
-                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1], "path": n.path})));
+                    out.push(("on_bloon_spawn", EventData::new().n(ev::REF, bloon_ref(n.id) as f64).n(ev::ID, n.id as f64).n(ev::LAYER, n.layer as f64).t(ev::BLOON, name)
+                        .n(ev::X, n.pos[0] as f64).n(ev::Y, n.pos[1] as f64).n(ev::PATH, n.path as f64)
+                        .rhai(rh_spawn, || json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1], "path": n.path}))));
                 }
                 let now = if next[k] != usize::MAX {
                     let m = &notes[next[k]];
@@ -147,13 +153,21 @@ impl Game {
                 };
                 match now {
                     Some((layer, kind, path)) => if bits & BLOON_LAYER != 0 {
-                        out.push(("on_bloon_layer", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": layer, "from_layer": n.layer,
-                            "bloon": self.mod_bloon_name(kind), "from_bloon": name, "path": path})));
+                        out.push(("on_bloon_layer", EventData::new().n(ev::REF, bloon_ref(n.id) as f64).n(ev::ID, n.id as f64).n(ev::LAYER, layer as f64)
+                            .t(ev::BLOON, self.mod_bloon_name(kind)).n(ev::PATH, path as f64)
+                            .rhai(rh_layer, || json!({"ref": bloon_ref(n.id), "id": n.id, "layer": layer, "from_layer": n.layer,
+                            "bloon": self.mod_bloon_name(kind), "from_bloon": name, "path": path}))));
                     },
                     None => if bits & BLOON_GONE != 0 {
-                        let source = if n.reason == POPPED { source_json(self, &n.hit) } else { Value::Null };
-                        out.push(("on_bloon_gone", json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1],
-                            "reason": GONE_REASONS[n.reason as usize], "source": source, "path": n.path})));
+                        let reason = GONE_REASONS[n.reason as usize];
+                        let mut e = EventData::new().n(ev::REF, bloon_ref(n.id) as f64).n(ev::ID, n.id as f64).n(ev::LAYER, n.layer as f64).t(ev::BLOON, name)
+                            .n(ev::X, n.pos[0] as f64).n(ev::Y, n.pos[1] as f64).n(ev::REASON, crate::mod_events::reason_number(reason)).t(ev::REASON_NAME, reason).n(ev::PATH, n.path as f64);
+                        if n.reason == POPPED { e = e.nums(&crate::mod_events::source_nums(self, &n.hit)); }
+                        out.push(("on_bloon_gone", e.rhai(rh_gone, || {
+                            let source = if n.reason == POPPED { source_json(self, &n.hit) } else { Value::Null };
+                            json!({"ref": bloon_ref(n.id), "id": n.id, "layer": n.layer, "bloon": name, "x": n.pos[0], "y": n.pos[1],
+                                "reason": reason, "source": source, "path": n.path})
+                        })));
                     },
                 }
             }
@@ -162,7 +176,9 @@ impl Game {
                 fresh.sort_by_key(|&j| self.bloons[j].id);
                 for j in fresh {
                     let b = &self.bloons[j];
-                    out.push(("on_bloon_spawn", json!({"ref": bloon_ref(b.id), "id": b.id, "layer": b.layer, "bloon": self.mod_bloon_name(b.kind), "x": b.pos[0], "y": b.pos[1], "path": b.path})));
+                    out.push(("on_bloon_spawn", EventData::new().n(ev::REF, bloon_ref(b.id) as f64).n(ev::ID, b.id as f64).n(ev::LAYER, b.layer as f64).t(ev::BLOON, self.mod_bloon_name(b.kind))
+                        .n(ev::X, b.pos[0] as f64).n(ev::Y, b.pos[1] as f64).n(ev::PATH, b.path as f64)
+                        .rhai(rh_spawn, || json!({"ref": bloon_ref(b.id), "id": b.id, "layer": b.layer, "bloon": self.mod_bloon_name(b.kind), "x": b.pos[0], "y": b.pos[1], "path": b.path}))));
                 }
             }
         }
@@ -173,14 +189,23 @@ impl Game {
             let alive = |u: u64| live.binary_search_by_key(&u, |x| x.0).ok().map(|k| live[k].1);
             if bits & PROJ_SPAWN != 0 {
                 for uid in proj_mark + 1..=self.next_uid {
-                    let mut v = json!({"ref": proj_ref(uid), "id": uid});
+                    let mut e = EventData::new().n(ev::REF, proj_ref(uid) as f64).n(ev::ID, uid as f64);
                     if let Some(i) = alive(uid) {
                         let p = &self.projectiles[i];
-                        v["x"] = json!(p.pos[0]);
-                        v["y"] = json!(p.pos[1]);
-                        v["source"] = source_json(self, &Hit { src: p.mod_src, cause: None, projectile: uid, quiet: false });
+                        let hit = Hit { src: p.mod_src, cause: None, projectile: uid, quiet: false };
+                        e = e.n(ev::X, p.pos[0] as f64).n(ev::Y, p.pos[1] as f64).nums(&crate::mod_events::source_nums(self, &hit));
                     }
-                    out.push(("on_projectile_spawn", v));
+                    let e = e.rhai(rh_pspawn, || {
+                        let mut v = json!({"ref": proj_ref(uid), "id": uid});
+                        if let Some(i) = alive(uid) {
+                            let p = &self.projectiles[i];
+                            v["x"] = json!(p.pos[0]);
+                            v["y"] = json!(p.pos[1]);
+                            v["source"] = source_json(self, &Hit { src: p.mod_src, cause: None, projectile: uid, quiet: false });
+                        }
+                        v
+                    });
+                    out.push(("on_projectile_spawn", e));
                 }
             }
             let ev = &mut self.mod_events;
@@ -191,13 +216,17 @@ impl Game {
                 let mut done = BTreeSet::new();
                 for &(uid, reason) in &ends {
                     if ended.binary_search(&uid).is_ok() && done.insert(uid) {
-                        out.push(("on_projectile_end", json!({"ref": proj_ref(uid), "id": uid, "reason": END_REASONS[reason as usize]})));
+                        let r = END_REASONS[reason as usize];
+                        out.push(("on_projectile_end", EventData::new().n(ev::REF, proj_ref(uid) as f64).n(ev::ID, uid as f64).n(ev::REASON, crate::mod_events::reason_number(r)).t(ev::REASON_NAME, r)
+                            .rhai(rh_pend, || json!({"ref": proj_ref(uid), "id": uid, "reason": r}))));
                     }
                 }
                 // (A projectile gone without a recorded `End`: none should be; tests check.)
                 for uid in ended.into_iter().filter(|u| !done.contains(u)) {
                     #[cfg(test)] ev.unrecorded.push(uid);
-                    out.push(("on_projectile_end", json!({"ref": proj_ref(uid), "id": uid, "reason": END_REASONS[REMOVED as usize]})));
+                    let r = END_REASONS[REMOVED as usize];
+                    out.push(("on_projectile_end", EventData::new().n(ev::REF, proj_ref(uid) as f64).n(ev::ID, uid as f64).n(ev::REASON, crate::mod_events::reason_number(r)).t(ev::REASON_NAME, r)
+                        .rhai(rh_pend, || json!({"ref": proj_ref(uid), "id": uid, "reason": r}))));
                 }
                 ev.proj_live = live.iter().map(|x| x.0).collect();
             } else {

@@ -76,20 +76,27 @@ impl Game {
             let d = &self.mod_statuses[key as usize];
             let (owner, name) = (d.owner.clone(), d.id.clone());
             let r = m::make(kind, id);
+            use crate::mod_events::ev;
+            let player = if credit == 0 { -1 } else { self.mod_tower_player(credit) };
+            let mut data = crate::mod_runtime::EventData::new().n(ev::REF, r as f64).n(ev::ID, id as f64).t(ev::STATUS, &name).n(ev::STACKS, stacks as f64).n(ev::PLAYER, player as f64);
             let mut v = json!({"ref": r, "kind": if kind == m::BLOON { "bloon" } else { "tower" }, "id": id, "status": name, "stacks": stacks,
-                "source": m::make(m::TOWER, credit), "player": if credit == 0 { -1 } else { self.mod_tower_player(credit) }});
+                "source": m::make(m::TOWER, credit), "player": player});
             if phase == 0 {
                 let amount = (d.tick_damage_per_stack as u64 * stacks as u64).min(1_000_000_000) as i32;
                 if kind == m::BLOON && amount > 0 {
                     v["damage"] = json!(amount);
+                    data = data.n(ev::DAMAGE, amount as f64);
                     self.mod_status_damage(id, amount, credit, src, format!("{owner}:{name}"));
                 }
                 if self.mod_runtime.listens("on_status_tick") {
-                    self.mod_event_payload("on_status_tick", Some(&owner), v);
+                    let data = data.rhai(self.mod_runtime.rhai_listens("on_status_tick"), || v);
+                    self.mod_event_payload("on_status_tick", Some(&owner), data);
                 }
             } else if self.mod_runtime.listens("on_status_end") {
                 v["reason"] = json!(reason);
-                self.mod_event_payload("on_status_end", Some(&owner), v);
+                let data = data.n(ev::REASON, crate::mod_events::reason_number(reason)).t(ev::REASON_NAME, reason)
+                    .rhai(self.mod_runtime.rhai_listens("on_status_end"), || v);
+                self.mod_event_payload("on_status_end", Some(&owner), data);
             }
         }
     }

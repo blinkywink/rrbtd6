@@ -221,3 +221,24 @@ returned false). Fixed: the SDK allows 32, the engine's limit, with an SDK test 
 went unseen because the Wasm `versus-lanes` test skipped itself when the example's `out/` wasn't
 built, so the command-log comparisons above covered only its Rhai twin; the test now fails with
 a build instruction instead.
+
+## Events built for Wasm, Rhai's JSON as a compatibility layer (2026-12-11)
+
+Owner: the engine's API is built for Wasm; Rhai's data is a compatibility layer, built only when
+a Rhai script listens.
+
+- `mod_runtime::EventData`: an event's numbers and text by field id (`mod_events::ev`: ids looked
+  up at compile time, `mod_schema::id`, so a wrong name fails the build), what Wasm reads with
+  `num` / `event_text`. Rhai's JSON (`ctx.event`, unchanged in shape) is built at the event, in its
+  `.rhai(listens, || json!(...))`, only if a Rhai script listens to that hook
+  (`Runtime::rhai_listens`). Every JSON-payload event goes through it: bloon and projectile
+  events, statuses, timers, tower place / sell / upgrade / point / ability, round start, input,
+  ticks, picks, queries, player left, widget and tower buttons. (The hot typed payloads,
+  `before_damage` / `before_fire` / `on_hit` / `before_leak`, already worked this way.)
+- **Oracle** (tests): every event builds its JSON too (`ALWAYS_JSON`), and `check_event` asserts
+  the data reads exactly as the JSON does through the old JSON readers: every `num` id 0-255
+  bit-equal, every text field, `is_name`. Every event in every test checks every site; a
+  deliberate off-by-one in one field failed 8 tests with the field and both values.
+- **Bench** (`game/mod_bench.rs`, `cargo test --release mod_bench -- --ignored --nocapture
+  --test-threads=1`): `trap-bloons` (Wasm listening to every bloon spawn and gone, no Rhai) 10.3-10.4
+  us a step, 10.8-10.9 with every event's JSON built as before; no mod 10.2-10.3.

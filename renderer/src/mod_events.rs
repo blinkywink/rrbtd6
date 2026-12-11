@@ -140,6 +140,54 @@ pub fn hash_hit(x: &Hit, h: &mut blake3::Hasher) {
     for v in [x.src as u64, x.cause.map_or(u64::MAX, u64::from), x.projectile, x.quiet as u64] { h.update(&v.to_le_bytes()); }
 }
 
+/// Event field ids (`mod_schema`), for building `EventData`.
+pub mod ev {
+    use crate::mod_schema::id;
+    pub const REF: u32 = id("event.ref");
+    pub const PATH: u32 = id("event.path");
+    pub const REASON: u32 = id("event.reason");
+    pub const PLAYER: u32 = id("event.player");
+    pub const DAMAGE: u32 = id("event.damage");
+    pub const X: u32 = id("event.x");
+    pub const Y: u32 = id("event.y");
+    pub const STACKS: u32 = id("event.stacks");
+    pub const PARAGON: u32 = id("event.paragon");
+    pub const COST: u32 = id("event.cost");
+    pub const ROUND: u32 = id("event.round");
+    pub const ID: u32 = id("event.id");
+    pub const LAYER: u32 = id("event.layer");
+    pub const LOOK_YAW: u32 = id("event.look_yaw");
+    pub const LOOK_PITCH: u32 = id("event.look_pitch");
+    pub const LOOKS: u32 = id("event.looks.0.yaw");
+    pub const BLOON: u32 = id("event.bloon");
+    pub const TOWER: u32 = id("event.tower");
+    pub const KEY: u32 = id("event.key");
+    pub const NAME: u32 = id("event.name");
+    pub const REASON_NAME: u32 = id("event.reason_name");
+    pub const STATUS: u32 = id("event.status");
+    pub const ABILITY: u32 = id("event.ability");
+    pub const TAG: u32 = id("event.tag");
+}
+/// A hit's `source.*` numbers (`source_field`), for an event's data.
+pub fn source_nums(g: &Game, hit: &Hit) -> [(u32, f64); 9] {
+    let f = |id: u32| (id, source_field(g, hit, id));
+    [f(160), f(161), f(162), f(163), f(164), f(165), f(166), f(167), f(188)]
+}
+/// A tower's fields when the event is its snapshot (`mod_entities::tower` at the top level).
+pub fn tower_top(g: &Game, t: usize, e: crate::mod_runtime::EventData) -> crate::mod_runtime::EventData {
+    let tw = &g.towers[t];
+    e.n(ev::ID, tw.id as f64).n(ev::X, tw.pos[0] as f64).n(ev::Y, tw.pos[1] as f64).n(ev::DAMAGE, tw.damage as f64)
+        .n(ev::PLAYER, g.mod_tower_player(tw.id) as f64).t(ev::TOWER, &g.tower_defs[tw.def].0)
+}
+/// A tower's fields when its snapshot is the event's `tower`.
+pub fn tower_nested(g: &Game, t: usize, e: crate::mod_runtime::EventData) -> crate::mod_runtime::EventData {
+    let tw = &g.towers[t];
+    e.n(ev::ID, tw.id as f64).t(ev::TOWER, &g.tower_defs[tw.def].0)
+}
+/// `reason_code`'s number for a reason name.
+pub fn reason_number(r: &str) -> f64 {
+    GONE_REASONS.iter().chain(END_REASONS.iter()).position(|x| *x == r).map_or(-1.0, |i| (i % 3) as f64)
+}
 /// A source as scripts see it.
 pub fn source_json(g: &Game, hit: &Hit) -> Value {
     let s = g.mod_events.sources.get(hit.src as usize).copied().unwrap_or_default();

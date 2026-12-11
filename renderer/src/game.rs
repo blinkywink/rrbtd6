@@ -167,6 +167,8 @@ mod mod_spawn_tests;
 mod mod_input_tests;
 #[cfg(test)]
 mod mod_versus_tests;
+#[cfg(test)]
+mod mod_bench;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -9708,8 +9710,11 @@ impl Game {
         // back; auto start then waits for a start by hand (which asks again), so it isn't asked
         // every step.
         if self.mod_runtime.intercepts & crate::mod_runtime::ROUND != 0 {
-            let event = serde_json::json!({"player": self.mod_player(), "round": self.round});
-            if self.mod_intercept("before_round_start", crate::mod_runtime::Payload::json(event)).cancel {
+            use crate::mod_events::ev;
+            let rhai = self.mod_runtime.rhai_listens("before_round_start");
+            let event = crate::mod_runtime::EventData::new().n(ev::PLAYER, self.mod_player() as f64).n(ev::ROUND, self.round as f64)
+                .rhai(rhai, || serde_json::json!({"player": self.mod_player(), "round": self.round}));
+            if self.mod_intercept("before_round_start", crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel {
                 self.block_auto = true;
                 return;
             }
@@ -13063,14 +13068,20 @@ impl Game {
     pub fn place(&mut self, def: usize, p: [f32; 2]) -> bool {
         if def>=self.tower_defs.len(){return false;}
         if self.mod_runtime.intercepts & crate::mod_runtime::PLACE!=0 {
-            let event=serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":self.place_cost(def,p),"player":self.mod_player()});
-            if self.mod_intercept("before_place",crate::mod_runtime::Payload::json(event)).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,cost)=(self.mod_runtime.rhai_listens("before_place"),self.place_cost(def,p));
+            let event=crate::mod_runtime::EventData::new().t(ev::TOWER,&self.tower_defs[def].0).n(ev::X,p[0] as f64).n(ev::Y,p[1] as f64)
+                .n(ev::COST,cost as f64).n(ev::PLAYER,self.mod_player() as f64)
+                .rhai(rhai,||serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":cost,"player":self.mod_player()}));
+            if self.mod_intercept("before_place",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         let placed_id=self.next_id;
         let placed=self.place_native(def,p);
         if placed&&self.mod_runtime.listens("on_tower_placed"){
             if let Some(i)=self.towers.iter().position(|t|t.id==placed_id){
-                let event=crate::mod_entities::tower(self,i);self.mod_event_payload("on_tower_placed",None,event);}
+                let rhai=self.mod_runtime.rhai_listens("on_tower_placed");
+                let event=crate::mod_events::tower_top(self,i,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,i));
+                self.mod_event_payload("on_tower_placed",None,event);}
         }
         placed
     }
@@ -13435,7 +13446,10 @@ impl Game {
         self.towers[t].point = Some(p);
         self.towers[t].point_z = 0.0;
         if self.mod_runtime.listens("on_set_point") {
-            let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1], "player": self.mod_actor_player(Some(self.towers[t].id))});
+            use crate::mod_events::ev;
+            let (rhai, player) = (self.mod_runtime.rhai_listens("on_set_point"), self.mod_actor_player(Some(self.towers[t].id)));
+            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::X, p[0] as f64).n(ev::Y, p[1] as f64).n(ev::PLAYER, player as f64)
+                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1], "player": player}));
             self.mod_event_payload("on_set_point", None, payload);
         }
         true
@@ -19536,11 +19550,17 @@ impl Game {
         });
         let found = match tower { Some(t) => (t < self.towers.len()).then(|| ready(self, t).map(|k| (t, k))).flatten(), None => (0..self.towers.len()).find_map(|t| ready(self, t).map(|k| (t, k))) };
         let Some((t, index)) = found else { return false };
-        let mut event = serde_json::json!({"player": self.mod_actor_player(Some(self.towers[t].id)), "tower": crate::mod_entities::tower(self, t),
-            "ability": name, "index": index});
-        if let Some(p) = at { event["x"] = serde_json::json!(p[0]); event["y"] = serde_json::json!(p[1]); }
-        if let Some(o) = target.filter(|&o| o < self.towers.len()) { event["target"] = serde_json::json!(crate::mod_refs::make(crate::mod_refs::TOWER, self.towers[o].id)); }
-        self.mod_intercept("before_ability", crate::mod_runtime::Payload::json(event)).cancel
+        use crate::mod_events::ev;
+        let (rhai, player) = (self.mod_runtime.rhai_listens("before_ability"), self.mod_actor_player(Some(self.towers[t].id)));
+        let mut event = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PLAYER, player as f64).t(ev::ABILITY, name);
+        if let Some(p) = at { event = event.n(ev::X, p[0] as f64).n(ev::Y, p[1] as f64); }
+        let event = event.rhai(rhai, || {
+            let mut event = serde_json::json!({"player": player, "tower": crate::mod_entities::tower(self, t), "ability": name, "index": index});
+            if let Some(p) = at { event["x"] = serde_json::json!(p[0]); event["y"] = serde_json::json!(p[1]); }
+            if let Some(o) = target.filter(|&o| o < self.towers.len()) { event["target"] = serde_json::json!(crate::mod_refs::make(crate::mod_refs::TOWER, self.towers[o].id)); }
+            event
+        });
+        self.mod_intercept("before_ability", crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel
     }
     pub fn activate_ability(&mut self, name: &str) -> bool {
         for t in 0..self.towers.len() {
@@ -19784,7 +19804,13 @@ impl Game {
             self.lives -= a.lives_cost;
         }
         self.use_ability_effects(t, a);
-        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag, "player": self.mod_actor_player(Some(self.towers[t].id))}); self.mod_event_payload("on_ability", None, payload); } }
+        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") {
+            use crate::mod_events::ev;
+            let (rhai, player) = (self.mod_runtime.rhai_listens("on_ability"), self.mod_actor_player(Some(self.towers[t].id)));
+            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).t(ev::ABILITY, &a.name).t(ev::TAG, tag).n(ev::PLAYER, player as f64)
+                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag, "player": player}));
+            self.mod_event_payload("on_ability", None, payload);
+        } }
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {
             self.place_activate(t, a);
@@ -21175,8 +21201,11 @@ impl Game {
     /// sacrificed (no refund) for its degree.
     pub fn buy_paragon(&mut self, t: usize, extra: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true,"player":self.mod_actor_player(Some(self.towers[t].id))});
-            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::json(event)).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,player)=(self.mod_runtime.rhai_listens("before_upgrade"),self.mod_actor_player(Some(self.towers[t].id)));
+            let event=crate::mod_events::tower_nested(self,t,crate::mod_runtime::EventData::new()).n(ev::PARAGON,1.0).n(ev::PLAYER,player as f64)
+                .rhai(rhai,||serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true,"player":player}));
+            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         {
             let def = self.towers[t].def;
@@ -21302,8 +21331,11 @@ impl Game {
 
     fn upgrade_bought(&mut self, t: usize, path: usize, cost: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false,"player":self.mod_actor_player(Some(self.towers[t].id))});
-            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::json(event)).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,player)=(self.mod_runtime.rhai_listens("before_upgrade"),self.mod_actor_player(Some(self.towers[t].id)));
+            let event=crate::mod_events::tower_nested(self,t,crate::mod_runtime::EventData::new()).n(ev::PATH,path as f64).n(ev::COST,cost).n(ev::PARAGON,0.0).n(ev::PLAYER,player as f64)
+                .rhai(rhai,||serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false,"player":player}));
+            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         // Was a Sun Temple (Some(false)) / True Sun God (Some(true)) before.
         let was_temple = self.tier(t).and_then(|x| x.temple.as_ref()).map(|tp| tp.groups.iter().any(|g| g.two));
@@ -21448,7 +21480,13 @@ impl Game {
                 (!matches!(n.as_str(), "UpgradeEffect" | "UpgradeEffectTier5" | "HeroUpgradeEffect" | "HeroUpgradeEffectLv20")).then_some((o.pos, n))
             })
             .collect();
-        if self.mod_runtime.listens("on_tower_upgraded") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": self.mod_actor_player(Some(self.towers[t].id))}); self.mod_event_payload("on_tower_upgraded", None, payload); }
+        if self.mod_runtime.listens("on_tower_upgraded") {
+            use crate::mod_events::ev;
+            let (rhai, player) = (self.mod_runtime.rhai_listens("on_tower_upgraded"), self.mod_actor_player(Some(self.towers[t].id)));
+            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, path as f64).n(ev::COST, cost).n(ev::PLAYER, player as f64)
+                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": player}));
+            self.mod_event_payload("on_tower_upgraded", None, payload);
+        }
         for (p, n) in pets {
             self.place_fx.push((p, n, 1.0));
         }
@@ -21800,10 +21838,14 @@ impl Game {
     pub fn sell(&mut self, t: usize) {
         if t>=self.towers.len(){return;}
         if self.mod_runtime.intercepts & crate::mod_runtime::SELL!=0 {
-            let event=crate::mod_entities::tower(self,t);
-            if self.mod_intercept("before_sell",crate::mod_runtime::Payload::json(event)).cancel{return;}
+            let rhai=self.mod_runtime.rhai_listens("before_sell");
+            let event=crate::mod_events::tower_top(self,t,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,t));
+            if self.mod_intercept("before_sell",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return;}
         }
-        let event=self.mod_runtime.listens("on_tower_sold").then(||crate::mod_entities::tower(self,t));
+        let event=self.mod_runtime.listens("on_tower_sold").then(||{
+            let rhai=self.mod_runtime.rhai_listens("on_tower_sold");
+            crate::mod_events::tower_top(self,t,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,t))
+        });
         let count=self.towers.len();
         self.sell_native(t);
         if self.towers.len()!=count{if let Some(event)=event{self.mod_event_payload("on_tower_sold",None,event);}}

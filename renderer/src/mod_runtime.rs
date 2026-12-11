@@ -97,6 +97,20 @@ fn state_size(state:&Dynamic)->Result<(),String>{
     if serde_json::to_vec(&state).map_err(|e|e.to_string())?.len()>65536{return Err("Script state exceeds 64 KiB".into());}Ok(())
 }
 
+/// Tests: an event's data reads exactly as its Rhai JSON does through the JSON readers (every
+/// `num` id, every text field, `is_name`), so the two forms each site builds can't drift apart.
+#[cfg(test)]
+fn check_event(g:&Game,event:&str,data:&EventData){
+    use crate::mod_wasm::View;
+    let Some(json)=&data.json else{return};
+    let call:CallCell=std::cell::RefCell::new(crate::mod_refs::Call::new("check".into(),2));
+    let d=Decision::default();
+    let a=GameView{g,event:Payload::Event(std::borrow::Cow::Borrowed(data)),decision:&d,call:&call};
+    let b=GameView{g,event:Payload::Json(std::borrow::Cow::Borrowed(json)),decision:&d,call:&call};
+    for f in 0..256{assert_eq!(a.num(f).to_bits(),b.num(f).to_bits(),"{event}: field {f} ({:?}) data {} json {} ({json})",crate::mod_schema::info(f).map(|i|i.name),a.num(f),b.num(f));}
+    for f in crate::mod_schema::TEXT{assert_eq!(a.text(f.id),b.text(f.id),"{event}: {} ({json})",f.name);}
+    if let Some(n)=b.text(crate::mod_events::ev::BLOON){assert_eq!(a.is_name(&n),b.is_name(&n),"{event}: is_name");}
+}
 fn context(g:&Game,event:&Value)->Dynamic{
     #[derive(Serialize)]
     struct Context<'a>{cash:f64,lives:f64,round:usize,tick:u64,popped:u64,tower_count:usize,bloon_count:usize,sandbox:bool,player:i64,event:&'a Value}
@@ -133,6 +147,31 @@ fn wasm_call(module:&mut crate::mod_wasm::Script,event:&str,view:&dyn crate::mod
 }
 
 /// What a hook is about. The per-hit ones stay unconverted until a script needs them.
+/// An event as the engine gives it: its numbers and text by field id (`mod_schema`; Wasm reads
+/// them with `num` / `event_text`), and, only when a Rhai script listens (`rhai_listens`), the
+/// JSON Rhai's `ctx.event` gets: a compatibility layer, built where the event happens.
+/// Tests: build Rhai's JSON for every event, for `check_event` (the benchmark turns it off).
+#[cfg(test)]
+pub static ALWAYS_JSON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+#[cfg(test)]
+fn always_json() -> bool { ALWAYS_JSON.load(std::sync::atomic::Ordering::Relaxed) }
+#[cfg(not(test))]
+fn always_json() -> bool { false }
+#[derive(Clone, Debug, Default)]
+pub struct EventData { pub nums: Vec<(u32, f64)>, pub texts: Vec<(u32, String)>, pub json: Option<Value> }
+impl EventData {
+    pub fn new() -> Self { Self::default() }
+    pub fn n(mut self, id: u32, v: f64) -> Self { self.nums.push((id, v)); self }
+    pub fn nums(mut self, v: &[(u32, f64)]) -> Self { self.nums.extend_from_slice(v); self }
+    pub fn t(mut self, id: u32, v: &str) -> Self { self.texts.push((id, v.to_owned())); self }
+    /// Rhai's view, built only if a Rhai script listens (always in tests: `check_event` compares).
+    pub fn rhai(mut self, listens: bool, json: impl FnOnce() -> Value) -> Self {
+        if listens || always_json() { self.json = Some(json()); }
+        self
+    }
+    pub fn num(&self, id: u32) -> Option<f64> { self.nums.iter().find(|n| n.0 == id).map(|n| n.1) }
+    pub fn text(&self, id: u32) -> Option<&str> { self.texts.iter().find(|n| n.0 == id).map(|n| n.1.as_str()) }
+}
 pub enum Payload<'a> {
     Damage {bloon:usize,damage:i32},
     /// `on_hit` (api 2): the hit being dealt is `Game::mod_hit`.
@@ -142,6 +181,7 @@ pub enum Payload<'a> {
     /// (`target`: the bloon id it is aimed at, 0 for none.)
     Fire {owner:u64,position:[f32;2],direction:f32,count:u32,damage:f32,speed:f32,pierce:f32,tiers:[u8;3],target:u64},
     Json(std::borrow::Cow<'a,Value>),
+    Event(std::borrow::Cow<'a,EventData>),
 }
 impl Payload<'_> {
     pub fn json(v:Value)->Payload<'static>{Payload::Json(std::borrow::Cow::Owned(v))}
@@ -152,6 +192,7 @@ impl Payload<'_> {
             Payload::Leak{bloon,lives}=>Payload::Leak{bloon,lives},
             Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers,target}=>Payload::Fire{owner,position,direction,count,damage,speed,pierce,tiers,target},
             Payload::Json(ref v)=>Payload::Json(std::borrow::Cow::Borrowed(v)),
+            Payload::Event(ref v)=>Payload::Event(std::borrow::Cow::Borrowed(v)),
         }
     }
     /// The hook's bloon.
@@ -183,6 +224,7 @@ impl Payload<'_> {
                     "path":aimed.map_or(-1,|i|g.bloons[i].path as i32)})
             },
             Payload::Json(v)=>v.as_ref().clone(),
+            Payload::Event(v)=>v.json.clone().unwrap_or_default(),
         }
     }
     /// The JSON form, with what earlier scripts overrode.
@@ -215,6 +257,8 @@ impl crate::mod_wasm::View for GameView<'_>{
             match (field,&self.event){
                 // (Versus, sec. 4.1: `ctx.player`, the hook's path and the source's player.)
                 (190,_)=>return g.mod_player() as f64,
+                // (An event's data: absent, the defaults the JSON forms read.)
+                (_,Payload::Event(ev))=>return ev.num(field).unwrap_or(if matches!(field,172|188|189){-1.0}else{0.0}),
                 // (A row reading the payload: `mod_schema` paths.)
                 (_,Payload::Json(v)) if crate::mod_schema::info(field).is_some_and(|f|!f.paths.is_empty()&&f.scope!=crate::mod_schema::Scope::Text)=>{
                     let paths=crate::mod_schema::info(field).map_or(&[][..],|f|f.paths);
@@ -260,6 +304,7 @@ impl crate::mod_wasm::View for GameView<'_>{
                 match &self.event{
                     Payload::Damage{damage,..}|Payload::Hit{damage,..}=>if field==20{*damage as f64}else{0.0},
                     Payload::Leak{..}=>0.0,
+                    Payload::Event(ev)=>ev.num(field).unwrap_or(0.0),
                     &Payload::Fire{owner,position,direction,count,damage,speed,pierce,..}=>match field{
                         20=>damage as f64,21=>owner as f64,22=>position[0] as f64,23=>position[1] as f64,
                         24=>direction as f64,25=>count as f64,26=>speed as f64,_=>pierce as f64},
@@ -277,6 +322,7 @@ impl crate::mod_wasm::View for GameView<'_>{
         if let Some(bloon)=self.event.bloon(){return self.g.mod_bloon_name(self.g.bloons[bloon].kind)==name;}
         match &self.event{
             Payload::Json(v)=>v["bloon"]["bloon"]==name||v["bloon"]==name,
+            Payload::Event(ev)=>ev.text(crate::mod_events::ev::BLOON)==Some(name),
             _=>false,
         }
     }
@@ -295,6 +341,7 @@ impl crate::mod_wasm::View for GameView<'_>{
         if self.call.borrow().api<2{return None;}
         let f=crate::mod_schema::info(field).filter(|f|f.scope==crate::mod_schema::Scope::Text)?;
         if let (Some(bloon),"event.bloon")=(self.event.bloon(),f.name){return Some(self.g.mod_bloon_name(self.g.bloons[bloon].kind).to_owned());}
+        if let Payload::Event(ev)=&self.event{return ev.text(field).map(str::to_owned);}
         let Payload::Json(v)=&self.event else{return None};
         f.paths.iter().find_map(|p|v.pointer(p).and_then(Value::as_str)).map(str::to_owned)
     }
@@ -647,6 +694,8 @@ pub struct Runtime {
     /// What scripts show (`mod_visual`): presentation only, never hashed.
     pub visuals:crate::mod_visual::Visuals,
     events:BTreeSet<String>,
+    /// The hooks a Rhai script listens to: their events build Rhai's JSON (`EventData::rhai`).
+    rhai_events:BTreeSet<String>,
     pub intercepts:u8,
     /// api 2's events someone listens to (`mod_events` bits), and whether an api 2 script runs.
     pub notify:u32,
@@ -788,6 +837,8 @@ impl Runtime {
         q.visuals.apply(call.visuals);
     }
     pub fn listens(&self,event:&str)->bool{self.events.contains(event)}
+    /// Whether a Rhai script listens to `event` (then its JSON is built: `EventData::rhai`).
+    pub fn rhai_listens(&self,event:&str)->bool{self.rhai_events.contains(event)}
     /// The OK popup co-op slot `slot` sees: its own, else everyone's.
     pub fn popup_for(&self,slot:u8)->Option<&(String,String)>{self.popups.get(&Some(slot)).or_else(||self.popups.get(&None))}
     /// `slot` pressed OK (local: popups aren't part of the shared state).
@@ -812,6 +863,7 @@ impl Runtime {
     }
     fn reindex(&mut self){
         self.events=self.scripts.iter().filter(|s|!s.disabled).flat_map(|s|s.events.difference(&s.muted).cloned()).collect();
+        self.rhai_events=self.scripts.iter().filter(|s|!s.disabled&&matches!(s.body,Body::Rhai{..})).flat_map(|s|s.events.difference(&s.muted).cloned()).collect();
         let active:BTreeSet<_>=self.scripts.iter().filter(|s|!s.disabled).map(|s|s.id.as_str()).collect();
         let old=self.widgets.len();
         self.widgets.retain(|w|active.contains(w.owner.as_str()));
@@ -830,7 +882,10 @@ impl Runtime {
         self.notify=crate::mod_events::EVENTS.iter().filter(|(name,_)|v2.iter().any(|s|s.events.contains(*name)&&!s.muted.contains(*name)))
             .fold(0,|m,(_,bit)|m|bit);
     }
-    pub fn dispatch(&mut self,g:&mut Game,event:&str,owner:Option<&str>,payload:Value){
+    pub fn dispatch(&mut self,g:&mut Game,event:&str,owner:Option<&str>,data:EventData){
+        #[cfg(test)] check_event(g,event,&data);
+        let null=Value::Null;
+        let payload=data.json.as_ref().unwrap_or(&null);
         #[cfg(test)] if crate::mod_events::v2_only(event)&&event!="on_timer"{self.seen.push((event.into(),payload.clone()));}
         self.prepare_budget(g.sim_elapsed);
         let Some(e)=&self.engine else{return};
@@ -851,7 +906,7 @@ impl Runtime {
             // Small snapshots only. No serialization of models/entities on each tick.
             let result=match &mut script.body{
                 Body::Rhai{ast,state}=>{
-                    let ctx=context(g,&payload);
+                    let ctx=context(g,payload);
                     let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(state);
                     let result={
                         let _guard=GameScopeGuard::enter(g,&call);
@@ -860,7 +915,7 @@ impl Runtime {
                     result.and_then(|c|{state_size(state)?;Ok(c)})
                 },
                 Body::Wasm(module)=>{
-                    let view=GameView{g,event:Payload::Json(std::borrow::Cow::Borrowed(&payload)),decision:&Decision::default(),call:&call};
+                    let view=GameView{g,event:Payload::Event(std::borrow::Cow::Borrowed(&data)),decision:&Decision::default(),call:&call};
                     let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
                     out.and_then(|o|{
                         if o.decision!=Decision::default(){return Err("Only before_ hooks can decide".into());}
@@ -954,6 +1009,7 @@ impl Runtime {
         if reindex{self.reindex();}
     }
     pub fn intercept(&mut self,g:&mut Game,event:&str,payload:Payload)->Decision{
+        #[cfg(test)] if let Payload::Event(d)=&payload{check_event(g,event,d);}
         // The Rhai copy: built once per api version, only if a Rhai script is subscribed.
         let mut copy:Option<(u32,Value)>=None;
         #[cfg(test)] if crate::mod_events::v2_only(event){self.seen.push((event.into(),payload.value_with(g,&Decision::default(),2)));}
@@ -1020,20 +1076,35 @@ impl Game {
     /// also has `players`.
     pub fn mod_event(&mut self,event:&str,owner:Option<&str>){
         if !self.mod_runtime.listens(event){return;}
-        let mut payload=json!({"player":self.mod_player()});
-        if event=="on_match_start"{payload["players"]=json!(self.mod_players());}
+        let payload=EventData::new().n(crate::mod_events::ev::PLAYER,self.mod_player() as f64).rhai(self.mod_runtime.rhai_listens(event),||{
+            let mut payload=json!({"player":self.mod_player()});
+            if event=="on_match_start"{payload["players"]=json!(self.mod_players());}
+            payload
+        });
         self.mod_event_payload(event,owner,payload);
     }
     /// `on_tick`, its event the players' looks once one has come (`mod_camera`), else empty.
     pub fn mod_tick(&mut self){
         if !self.mod_runtime.listens("on_tick"){return;}
-        let payload=match self.mod_runtime.looks{
+        use crate::mod_events::ev;
+        let looks=self.mod_runtime.looks;
+        let mut payload=EventData::new();
+        if let Some(l)=looks{
+            payload=payload.n(ev::LOOK_YAW,l[0][0] as f64).n(ev::LOOK_PITCH,l[0][1] as f64);
+            for (k,v) in l.iter().flatten().enumerate(){payload=payload.n(ev::LOOKS+k as u32,*v as f64);}
+        }
+        let payload=payload.rhai(self.mod_runtime.rhai_listens("on_tick"),||match looks{
             Some(l)=>json!({"looks":l,"look_yaw":l[0][0],"look_pitch":l[0][1]}),
             None=>Value::Null,
-        };
+        });
         self.mod_event_payload("on_tick",None,payload);
     }
-    pub fn mod_event_payload(&mut self,event:&str,owner:Option<&str>,payload:Value){
+    /// An event whose only number is its player (`event.player`), and Rhai's JSON.
+    pub fn mod_event_player(&mut self,event:&str,owner:Option<&str>,player:f64,json:impl FnOnce()->Value){
+        let data=EventData::new().n(crate::mod_events::ev::PLAYER,player).rhai(self.mod_runtime.rhai_listens(event),json);
+        self.mod_event_payload(event,owner,data);
+    }
+    pub fn mod_event_payload(&mut self,event:&str,owner:Option<&str>,payload:EventData){
         if !self.mod_runtime.listens(event){return;}
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         runtime.dispatch(self,event,owner,payload);
@@ -1047,7 +1118,10 @@ impl Game {
         let n=self.mod_runtime.queries.len().min(8);
         let queries:Vec<_>=self.mod_runtime.queries.drain(..n).collect();
         let damage=std::mem::take(&mut self.mod_runtime.damage);
-        for (owner,query) in queries {let payload=query.snapshot(self);self.mod_event_payload("on_query",Some(&owner),payload);}
+        for (owner,query) in queries {
+            let payload=EventData::new().t(crate::mod_events::ev::TAG,&query.tag).rhai(self.mod_runtime.rhai_listens("on_query"),||query.snapshot(self));
+            self.mod_event_payload("on_query",Some(&owner),payload);
+        }
         for (id,layer,amount,tower) in damage {self.mod_damage_bloon_by(id,layer,amount,tower);}
         self.mod_apply_writes();
     }
@@ -1063,7 +1137,10 @@ impl Game {
         let n=self.mod_runtime.picks.len();
         self.mod_runtime.picks.retain(|p|p.owner!=owner||p.tag!=tag||p.player.is_some_and(|q|Some(q)!=slot));
         if n!=self.mod_runtime.picks.len(){self.mod_runtime.revision+=1;}
-        self.mod_event_payload("on_map_pick",Some(owner),json!({"tag":tag,"x":at[0],"y":at[1],"player":self.mod_player()}));
+        use crate::mod_events::ev;
+        let payload=EventData::new().t(ev::TAG,tag).n(ev::X,at[0] as f64).n(ev::Y,at[1] as f64).n(ev::PLAYER,self.mod_player() as f64)
+            .rhai(self.mod_runtime.rhai_listens("on_map_pick"),||json!({"tag":tag,"x":at[0],"y":at[1],"player":self.mod_player()}));
+        self.mod_event_payload("on_map_pick",Some(owner),payload);
     }
     /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: the look first
     /// (`mod_camera`), then each event to its hook in order, a claimed one to its mod's scripts
@@ -1075,7 +1152,7 @@ impl Game {
         if !keys&&!mouse{return;}
         let look=self.mod_runtime.looks.map_or([0.0;2],|l|l[slot]);
         for e in events{
-            let (hook,payload)=crate::mod_input::payload(player,e,dropped,look);
+            let (hook,payload)=crate::mod_input::payload(player,e,dropped,look,&|h|self.mod_runtime.rhai_listens(h));
             if !self.mod_runtime.listens(hook){continue;}
             if matches!(e,rrbtd6_coop::InputEvent::Move{..}){
                 for owner in self.mod_input_claims.moves.clone(){self.mod_event_payload(hook,Some(&owner),payload.clone());}
