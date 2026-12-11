@@ -140,15 +140,15 @@ fn on_tick(ctx) {
 }
 fn on_player_left(ctx) { [#{op: &quot;end_match&quot;, winners: ctx.event.players}] }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{ctx, decide, events, players, Cmd};
+use rtd6_mod::{ctx, decide, events, players, cmd};
 static LOSER: AtomicI32 = AtomicI32::new(-1);
 static ENDED: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn send() {
     let p = ctx::player();
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, -25).int(&quot;player&quot;, p as i64).send();
-    Cmd::new(&quot;spawn&quot;).str(&quot;name&quot;, &quot;Red&quot;).int(&quot;count&quot;, 8).num(&quot;spacing&quot;, 0.3).int(&quot;path&quot;, 1 - p as i64).send();
+    cmd::cash(-25.0).player(p as u8).send();
+    cmd::spawn(&quot;Red&quot;, 8, 0.3).path(1 - p as u8).send();
 }
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
@@ -177,7 +177,7 @@ fn on_round_end(ctx) { [#{op: &quot;cash&quot;, amount: 200}] }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod&#x27;s own.
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{decide, entity, events, get_number, Cmd};
+use rtd6_mod::{decide, entity, events, get_number, cmd};
 
 static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
 
@@ -196,7 +196,7 @@ pub extern &quot;C&quot; fn before_leak() {
     decide::cancel();
 }
 #[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn on_round_end() { Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, 200).send(); }</code></pre>
+pub extern &quot;C&quot; fn on_round_end() { cmd::cash(200.0).send(); }</code></pre>
 <p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
 play it on Infernal in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
 a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane.</p>

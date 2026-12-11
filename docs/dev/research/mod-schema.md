@@ -151,3 +151,23 @@ text. One `commands!` declaration (as `entity_fields!`) should give each op and 
 typed SDK builders (`cmd::cash(25.0).player(1).send()`) and the docs table. Free-form payloads
 (`Ui`'s tree, `Inspect` / `EntityPatch` specs) stay nested values decoded by `mod_wire`.
 Then stage 3b/c: `call` -> typed imports and `entity_rows` for all kinds; `get` -> event rows.
+
+## Stage 3a, part 2 (2026-12-11): commands by number
+
+- `renderer/src/mod_commands.rs`: one `commands!` declaration, `id Variant { id field: Type [= default] }`
+  (23 commands), generates the engine's `Command` (moved out of `mod_runtime`, which keeps
+  `validate` and the apply match), `COMMANDS` (the table) and `build(op, source)`: fields by id,
+  each value read with serde (plain types need no code; a nested one, the widget tree or an entity
+  query / patch, is a map with its own keys), defaults from the declaration, unknown / repeated /
+  missing fields refused. `camera` is a plain typed command now (its fields are `Request`'s;
+  `Command::camera_request` builds the request).
+- Wire (`mod_wire::commands`): tag 8, command id u16, field count u16, then (field id u16, value).
+  Rhai: its map (as JSON, size-checked as before) goes through `from_json`, names turned into
+  ids, into the same `build`; serde no longer derives `Command`.
+- Generated (`mod_schema`, staleness test, `RRBTD6_BLESS=1`): `mod_schema.lock` holds every command
+  id and field id (`command 11 cash`, `command 11.1 cash.amount f64`); the SDK's
+  `tools/modsdk-rs/src/commands_gen.rs` has one typed builder per command, required fields as
+  arguments and optional ones as methods (`cmd::cash(25.0).player(1).send()`,
+  `cmd::ui(|w| w.str("id", "p")).send()`); `mods/FIELDS.md` "Commands".
+- SDK: `Op` (a command by id, for one the SDK doesn't know yet) and `Value` (nested values)
+  replace `Cmd`; examples, README and website samples use `cmd::`.

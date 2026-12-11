@@ -22,11 +22,17 @@ pub const PITCH_LIMIT: f32 = 89.0;
 #[serde(rename_all = "snake_case")]
 pub enum Mode { #[default] Fixed, Look }
 
-fn fov() -> f32 { 60.0 }
-fn near() -> f32 { 1.0 }
-fn far() -> f32 { 5000.0 }
-fn blend() -> u32 { 1 }
-fn sensitivity() -> f32 { 0.15 }
+/// The `camera` command's defaults (`mod_commands`).
+pub const FOV: f32 = 60.0;
+pub const NEAR: f32 = 1.0;
+pub const FAR: f32 = 5000.0;
+pub const BLEND: u32 = 1;
+pub const SENSITIVITY: f32 = 0.15;
+fn fov() -> f32 { FOV }
+fn near() -> f32 { NEAR }
+fn far() -> f32 { FAR }
+fn blend() -> u32 { BLEND }
+fn sensitivity() -> f32 { SENSITIVITY }
 fn pitch_min() -> f32 { -PITCH_LIMIT }
 fn pitch_max() -> f32 { PITCH_LIMIT }
 

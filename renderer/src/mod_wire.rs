@@ -17,6 +17,7 @@ impl<'de> Wire<'de> {
         self.b = rest;
         Ok(a)
     }
+    fn u16(&mut self) -> Result<u16, Error> { Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap())) }
     fn len(&mut self) -> Result<usize, Error> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize) }
     fn text(&mut self) -> Result<&'de str, Error> {
         let n = self.len()?;
@@ -77,14 +78,28 @@ impl<'de> MapAccess<'de> for Items<'_, 'de> {
     fn size_hint(&self) -> Option<usize> { Some(self.left) }
 }
 
-/// Every command in `bytes`, in order; at most `max`.
-pub fn commands<T: DeserializeOwned>(bytes: &[u8], max: usize) -> Result<Vec<T>, String> {
+/// A command's fields on the wire: `count` times a u16 field id, then its value.
+struct Fields<'a, 'de> { w: &'a mut Wire<'de>, left: u16 }
+impl crate::mod_commands::Source for Fields<'_, '_> {
+    fn key(&mut self) -> Result<Option<u16>, String> {
+        if self.left == 0 { return Ok(None); }
+        self.left -= 1;
+        Ok(Some(self.w.u16().map_err(|e| e.to_string())?))
+    }
+    fn value<T: DeserializeOwned>(&mut self) -> Result<T, String> { T::deserialize(&mut *self.w).map_err(|e| e.to_string()) }
+}
+
+/// Every command in a Wasm module's command buffer, in order; at most `max`. Each is the tag 8,
+/// its command id (u16), its field count (u16), then the fields (`mod_commands`).
+pub fn commands(bytes: &[u8], max: usize) -> Result<Vec<crate::mod_commands::Command>, String> {
     let mut w = Wire { b: bytes, depth: 0 };
     let mut out = Vec::new();
     while !w.b.is_empty() {
         if out.len() == max { return Err(format!("At most {max} commands per callback")); }
-        if w.b[0] != 7 { return Err("A command is a map".into()); }
-        out.push(T::deserialize(&mut w).map_err(|e| format!("Unreadable command: {e}"))?);
+        let e = |e: Error| format!("Unreadable command: {e}");
+        if w.take(1).map_err(e)?[0] != 8 { return Err("Unreadable command: not a command".into()); }
+        let (op, left) = (w.u16().map_err(e)?, w.u16().map_err(e)?);
+        out.push(crate::mod_commands::build(op, &mut Fields { w: &mut w, left }).map_err(|m| format!("Unreadable command: {m}"))?);
     }
     Ok(out)
 }
@@ -92,26 +107,33 @@ pub fn commands<T: DeserializeOwned>(bytes: &[u8], max: usize) -> Result<Vec<T>,
 #[cfg(test)]
 mod tests {
     use super::commands;
+    use crate::mod_commands::Command;
     use crate::mod_wasm::test_guest::{cmd, V};
-    #[derive(serde::Deserialize, Debug, PartialEq)]
-    #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-    enum C { Cash { amount: f64, #[serde(default)] player: Option<u8> }, EndMatch { winners: Vec<u8> }, Popup { title: String, #[serde(default)] at: Option<[f32; 2]> } }
     #[test]
     fn mod_wire_reads_commands_into_engine_types() {
         let mut b = cmd("cash", vec![("amount", V::F(12.5)), ("player", V::F(1.0))]);
         b.extend(cmd("end_match", vec![("winners", V::L(vec![V::F(0.0), V::I(2)]))]));
-        b.extend(cmd("popup", vec![("title", V::S("hi")), ("at", V::L(vec![V::F(1.5), V::F(-2.0)]))]));
-        let got: Vec<C> = commands(&b, 512).unwrap();
-        assert_eq!(got, [C::Cash { amount: 12.5, player: Some(1) }, C::EndMatch { winners: vec![0, 2] }, C::Popup { title: "hi".into(), at: Some([1.5, -2.0]) }]);
-        // A fraction isn't an integer; unknown fields, cut-off bytes and too many are refused.
-        assert!(commands::<C>(&cmd("cash", vec![("amount", V::F(1.0)), ("player", V::F(1.5))]), 512).is_err());
-        assert!(commands::<C>(&cmd("cash", vec![("amount", V::F(1.0)), ("nope", V::I(1))]), 512).is_err());
-        assert!(commands::<C>(&b[..b.len() - 1], 512).is_err());
-        assert_eq!(commands::<C>(&b, 2).unwrap_err(), "At most 2 commands per callback");
-        assert!(commands::<C>(&[3, 0, 0, 0, 0, 0, 0, 0, 0], 512).is_err());
+        b.extend(cmd("ui", vec![("widget", V::M(vec![("id", V::S("p")), ("tree", V::M(vec![("name", V::S("Panel"))]))]))]));
+        b.extend(cmd("place_tower", vec![("tower", V::S("DartMonkey")), ("pos", V::L(vec![V::F(1.5), V::F(-2.0)]))]));
+        let got = commands(&b, 512).unwrap();
+        assert!(matches!(got[0], Command::Cash { amount, player: Some(1) } if amount == 12.5));
+        assert!(matches!(&got[1], Command::EndMatch { winners: Some(w), winner: None, losers: None } if w == &[0, 2]));
+        assert!(matches!(&got[2], Command::Ui { widget } if widget.id == "p" && widget.tree["name"] == "Panel"));
+        assert!(matches!(&got[3], Command::PlaceTower { tower, pos, player: None } if tower == "DartMonkey" && *pos == [1.5, -2.0]));
+        // A fraction isn't an integer; unknown or missing fields, cut-off bytes and too many are refused.
+        assert!(commands(&cmd("cash", vec![("amount", V::F(1.0)), ("player", V::F(1.5))]), 512).is_err());
+        assert!(commands(&cmd("cash", vec![("player", V::I(1))]), 512).unwrap_err().contains("amount is missing"));
+        let mut unknown = cmd("cash", vec![("amount", V::F(1.0))]);
+        unknown[3] += 1;
+        unknown.extend([99, 0, 3]);
+        unknown.extend(1i64.to_le_bytes());
+        assert!(commands(&unknown, 512).unwrap_err().contains("no field 99"));
+        assert!(commands(&b[..b.len() - 1], 512).is_err());
+        assert_eq!(commands(&b, 2).unwrap_err(), "At most 2 commands per callback");
+        assert!(commands(&[7, 0, 0, 0, 0], 512).is_err());
         // Nesting is bounded.
         let mut deep = V::I(0);
         for _ in 0..40 { deep = V::L(vec![deep]); }
-        assert!(commands::<C>(&cmd("cash", vec![("amount", deep)]), 512).is_err());
+        assert!(commands(&cmd("ui", vec![("widget", deep)]), 512).is_err());
     }
 }

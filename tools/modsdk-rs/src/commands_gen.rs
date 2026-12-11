@@ -1,0 +1,268 @@
+// Generated from renderer/src/mod_commands.rs by mod_schema's `generated_files_are_current` test
+// (RRBTD6_BLESS=1 rewrites it). Don't edit.
+
+use crate::{Op, Value};
+
+///Turns one of this script's hooks on or off.
+pub fn listen(event: &str, enabled: bool) -> Listen { Listen(Op::new(1).str(1, event).bool(2, enabled)) }
+/// The `listen` command (id 1); `send` it.
+#[must_use]
+pub struct Listen(Op);
+impl Listen {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Asks for a page of entities (the answer comes to `on_query`).
+pub fn inspect(query: impl FnOnce(Value) -> Value) -> Inspect { Inspect(Op::new(2).value(1, query)) }
+/// The `inspect` command (id 2); `send` it.
+#[must_use]
+pub struct Inspect(Op);
+impl Inspect {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Changes one entity (`kind`, `id`, `fields`).
+pub fn entity_patch(patch: impl FnOnce(Value) -> Value) -> EntityPatch { EntityPatch(Op::new(3).value(1, patch)) }
+/// The `entity_patch` command (id 3); `send` it.
+#[must_use]
+pub struct EntityPatch(Op);
+impl EntityPatch {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Damages a bloon (`tower`: whose pop it is).
+pub fn damage_bloon(id: u64, amount: i32) -> DamageBloon { DamageBloon(Op::new(4).int(1, id as i64).int(3, amount as i64)) }
+/// The `damage_bloon` command (id 4); `send` it.
+#[must_use]
+pub struct DamageBloon(Op);
+impl DamageBloon {
+    pub fn layer(self, v: u64) -> Self { DamageBloon(self.0.int(2, v as i64)) }
+    pub fn tower(self, v: u64) -> Self { DamageBloon(self.0.int(4, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Turns a bloon into another type.
+pub fn transform_bloon(id: u64, bloon: &str) -> TransformBloon { TransformBloon(Op::new(5).int(1, id as i64).str(3, bloon)) }
+/// The `transform_bloon` command (id 5); `send` it.
+#[must_use]
+pub struct TransformBloon(Op);
+impl TransformBloon {
+    pub fn layer(self, v: u64) -> Self { TransformBloon(self.0.int(2, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Places or moves a 3D prop.
+pub fn prop(id: &str, asset: &str, pos: [f64; 3]) -> Prop { Prop(Op::new(6).str(1, id).str(2, asset).nums(3, &pos)) }
+/// The `prop` command (id 6); `send` it.
+#[must_use]
+pub struct Prop(Op);
+impl Prop {
+    pub fn rot(self, v: f64) -> Self { Prop(self.0.num(4, v)) }
+    pub fn scale(self, v: f64) -> Self { Prop(self.0.num(5, v)) }
+    pub fn anim(self, v: &str) -> Self { Prop(self.0.str(6, v)) }
+    pub fn visible(self, v: bool) -> Self { Prop(self.0.bool(7, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn remove_prop(id: &str) -> RemoveProp { RemoveProp(Op::new(7).str(1, id)) }
+/// The `remove_prop` command (id 7); `send` it.
+#[must_use]
+pub struct RemoveProp(Op);
+impl RemoveProp {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Asks a player to pick a spot on the map (the answer comes to `on_map_pick`).
+pub fn pick_map(tag: &str) -> PickMap { PickMap(Op::new(8).str(1, tag)) }
+/// The `pick_map` command (id 8); `send` it.
+#[must_use]
+pub struct PickMap(Op);
+impl PickMap {
+    pub fn prompt(self, v: &str) -> Self { PickMap(self.0.str(2, v)) }
+    pub fn player(self, v: u8) -> Self { PickMap(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn cancel_pick() -> CancelPick { CancelPick(Op::new(9)) }
+/// The `cancel_pick` command (id 9); `send` it.
+#[must_use]
+pub struct CancelPick(Op);
+impl CancelPick {
+    pub fn player(self, v: u8) -> Self { CancelPick(self.0.int(1, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn spawn_effect(pos: [f64; 2], fx: &str) -> SpawnEffect { SpawnEffect(Op::new(10).nums(1, &pos).str(2, fx)) }
+/// The `spawn_effect` command (id 10); `send` it.
+#[must_use]
+pub struct SpawnEffect(Op);
+impl SpawnEffect {
+    pub fn scale(self, v: f64) -> Self { SpawnEffect(self.0.num(3, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Adds cash (negative subtracts); `player`: whose wallet.
+pub fn cash(amount: f64) -> Cash { Cash(Op::new(11).num(1, amount)) }
+/// The `cash` command (id 11); `send` it.
+#[must_use]
+pub struct Cash(Op);
+impl Cash {
+    pub fn player(self, v: u8) -> Self { Cash(self.0.int(2, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Sets lives.
+pub fn lives(value: f64) -> Lives { Lives(Op::new(12).num(1, value)) }
+/// The `lives` command (id 12); `send` it.
+#[must_use]
+pub struct Lives(Op);
+impl Lives {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Sends bloons; `path`: a track.
+pub fn spawn(name: &str, count: u32, spacing: f64) -> Spawn { Spawn(Op::new(13).str(1, name).int(2, count as i64).num(3, spacing)) }
+/// The `spawn` command (id 13); `send` it.
+#[must_use]
+pub struct Spawn(Op);
+impl Spawn {
+    pub fn path(self, v: u8) -> Self { Spawn(self.0.int(4, v as i64)) }
+    pub fn camo(self, v: bool) -> Self { Spawn(self.0.bool(5, v)) }
+    pub fn regrow(self, v: bool) -> Self { Spawn(self.0.bool(6, v)) }
+    pub fn fortified(self, v: bool) -> Self { Spawn(self.0.bool(7, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Buys and places a tower as the player would; `player`: bought by and owned by that player.
+pub fn place_tower(tower: &str, pos: [f64; 2]) -> PlaceTower { PlaceTower(Op::new(14).str(1, tower).nums(2, &pos)) }
+/// The `place_tower` command (id 14); `send` it.
+#[must_use]
+pub struct PlaceTower(Op);
+impl PlaceTower {
+    pub fn player(self, v: u8) -> Self { PlaceTower(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Ends the match: `winner` / `winners` win, or `losers` lose (one of them; none: everyone loses).
+pub fn end_match() -> EndMatch { EndMatch(Op::new(15)) }
+/// The `end_match` command (id 15); `send` it.
+#[must_use]
+pub struct EndMatch(Op);
+impl EndMatch {
+    pub fn winner(self, v: u8) -> Self { EndMatch(self.0.int(1, v as i64)) }
+    pub fn winners(self, v: &[u8]) -> Self { EndMatch(self.0.u8s(2, v)) }
+    pub fn losers(self, v: &[u8]) -> Self { EndMatch(self.0.u8s(3, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn clear_bloons() -> ClearBloons { ClearBloons(Op::new(16)) }
+/// The `clear_bloons` command (id 16); `send` it.
+#[must_use]
+pub struct ClearBloons(Op);
+impl ClearBloons {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn reset_cooldowns() -> ResetCooldowns { ResetCooldowns(Op::new(17)) }
+/// The `reset_cooldowns` command (id 17); `send` it.
+#[must_use]
+pub struct ResetCooldowns(Op);
+impl ResetCooldowns {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Shows a widget (`player`: to one player).
+pub fn ui(widget: impl FnOnce(Value) -> Value) -> Ui { Ui(Op::new(18).value(1, widget)) }
+/// The `ui` command (id 18); `send` it.
+#[must_use]
+pub struct Ui(Op);
+impl Ui {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn remove_ui(id: &str) -> RemoveUi { RemoveUi(Op::new(19).str(1, id)) }
+/// The `remove_ui` command (id 19); `send` it.
+#[must_use]
+pub struct RemoveUi(Op);
+impl RemoveUi {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn popup(title: &str, body: &str) -> Popup { Popup(Op::new(20).str(1, title).str(2, body)) }
+/// The `popup` command (id 20); `send` it.
+#[must_use]
+pub struct Popup(Op);
+impl Popup {
+    pub fn player(self, v: u8) -> Self { Popup(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Sets the world camera (Unity coordinates, degrees).
+pub fn camera(eye: [f64; 3]) -> Camera { Camera(Op::new(21).nums(1, &eye)) }
+/// The `camera` command (id 21); `send` it.
+#[must_use]
+pub struct Camera(Op);
+impl Camera {
+    pub fn yaw(self, v: f64) -> Self { Camera(self.0.num(2, v)) }
+    pub fn pitch(self, v: f64) -> Self { Camera(self.0.num(3, v)) }
+    pub fn fov(self, v: f64) -> Self { Camera(self.0.num(4, v)) }
+    pub fn near(self, v: f64) -> Self { Camera(self.0.num(5, v)) }
+    pub fn far(self, v: f64) -> Self { Camera(self.0.num(6, v)) }
+    pub fn player(self, v: u8) -> Self { Camera(self.0.int(7, v as i64)) }
+    pub fn blend_ticks(self, v: u32) -> Self { Camera(self.0.int(8, v as i64)) }
+    pub fn mode(self, v: &str) -> Self { Camera(self.0.str(9, v)) }
+    pub fn sensitivity(self, v: f64) -> Self { Camera(self.0.num(10, v)) }
+    pub fn pitch_min(self, v: f64) -> Self { Camera(self.0.num(11, v)) }
+    pub fn pitch_max(self, v: f64) -> Self { Camera(self.0.num(12, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn camera_reset() -> CameraReset { CameraReset(Op::new(22)) }
+/// The `camera_reset` command (id 22); `send` it.
+#[must_use]
+pub struct CameraReset(Op);
+impl CameraReset {
+    pub fn player(self, v: u8) -> Self { CameraReset(self.0.int(1, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+
+pub fn pointer_lock(on: bool) -> PointerLock { PointerLock(Op::new(23).bool(1, on)) }
+/// The `pointer_lock` command (id 23); `send` it.
+#[must_use]
+pub struct PointerLock(Op);
+impl PointerLock {
+    pub fn player(self, v: u8) -> Self { PointerLock(self.0.int(2, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}

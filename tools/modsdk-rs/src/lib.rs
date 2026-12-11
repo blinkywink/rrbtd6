@@ -102,7 +102,10 @@ pub mod players {
     /// Ends the match (`end_match`): the players in `winners` (bits, as `mask`) win, every other
     /// one loses; 0: everyone loses. Only the first end counts.
     pub fn end_match(winners: u8) -> bool {
-        (0..4i64).filter(|s| winners & (1 << s) != 0).fold(super::Cmd::new("end_match").list("winners"), |c, s| c.int("", s)).end().send()
+        let mut list = [0u8; 4];
+        let mut n = 0;
+        for s in 0..4u8 { if winners & (1 << s) != 0 { list[n] = s; n += 1; } }
+        super::cmd::end_match().winners(&list[..n]).send()
     }
 }
 
@@ -222,33 +225,47 @@ mod tests {
         }
     }
     /// Every command the SDK builds, through the one buffer (one test: the buffer is shared).
+    /// Commands show as `#id {field id: value}`.
     #[test]
     fn commands_in_the_buffer() {
-        let all = |from: usize| { let mut b = super::queued(from); let mut out = Vec::new(); while !b.is_empty() { out.push(show(&mut b)); } out.join("\n") };
+        use std::format;
+        let all = |from: usize| {
+            let mut b = super::queued(from);
+            let mut out = Vec::new();
+            while !b.is_empty() {
+                assert_eq!(b[0], 8);
+                let (op, n) = (u16::from_le_bytes([b[1], b[2]]), u16::from_le_bytes([b[3], b[4]]));
+                b = &b[5..];
+                let fields: Vec<_> = (0..n).map(|_| { let id = u16::from_le_bytes([b[0], b[1]]); b = &b[2..]; format!("{id}:{}", show(&mut b)) }).collect();
+                out.push(format!("#{op} {{{}}}", fields.join(",")));
+            }
+            out.join("\n")
+        };
         unsafe { super::COMMAND_HEADER.len = 0; }
-        assert!(super::Cmd::new("cash").num("amount", 12.5).int("player", 1).send());
+        assert!(super::cmd::cash(12.5).player(1).send());
         assert!(super::players::end_match(0b101));
-        assert!(super::Cmd::new("ui").map("widget").str("id", "p").list("children").map("").str("kind", "button").end().map("").bool("on", true).end().end().end().send());
+        assert!(super::cmd::ui(|w| w.str("id", "p").list("children").map("").str("kind", "button").end().map("").bool("on", true).end().end()).send());
         assert!(super::camera::Camera::new([1.5, 20.0, -3.0]).yaw(90.0).player(1).blend_ticks(0).look(0.2, -60.0, 70.0).send());
         assert!(super::camera::pointer_lock(true, None));
+        assert!(super::cmd::clear_bloons().send());
         assert_eq!(all(0), [
-            r#"{"op":"cash","amount":12.5,"player":1}"#,
-            r#"{"op":"end_match","winners":[0,2]}"#,
-            r#"{"op":"ui","widget":{"id":"p","children":[{"kind":"button"},{"on":true}]}}"#,
-            r#"{"op":"camera","eye":[1.5,20.0,-3.0],"fov":60.0,"near":1.0,"far":5000.0,"blend_ticks":0,"yaw":90.0,"player":1,"mode":"look","sensitivity":0.2,"pitch_min":-60.0,"pitch_max":70.0}"#,
-            r#"{"op":"pointer_lock","on":true}"#,
+            "#11 {1:12.5,2:1}",
+            "#15 {2:[0,2]}",
+            r#"#18 {1:{"id":"p","children":[{"kind":"button"},{"on":true}]}}"#,
+            "#21 {1:[1.5,20.0,-3.0],4:60.0,5:1.0,6:5000.0,8:0,2:90.0,7:1,9:\"look\",10:0.2,11:-60.0,12:70.0}",
+            "#23 {1:true}",
+            "#16 {}",
         ].join("\n"));
-        // Unclosed, over-closed or too big: nothing is queued.
+        // An unclosed nested value or too big: nothing is queued.
         let len = unsafe { super::COMMAND_HEADER.len };
-        assert!(!super::Cmd::new("ui").map("widget").send());
-        assert!(!super::Cmd::new("ui").end().send());
+        assert!(!super::cmd::ui(|w| w.map("tree")).send());
         let long = "x".repeat(super::COMMAND_BYTES);
-        assert!(!super::Cmd::new("popup").str("body", &long).send());
+        assert!(!super::cmd::popup("t", &long).send());
         assert_eq!(unsafe { super::COMMAND_HEADER.len }, len);
         // The host resets `len`; the next command starts at the front again.
         unsafe { super::COMMAND_HEADER.len = 0; }
-        assert!(super::Cmd::new("clear_bloons").send());
-        assert_eq!(all(0), r#"{"op":"clear_bloons"}"#);
+        assert!(super::Op::new(17).send());
+        assert_eq!(all(0), "#17 {}");
         assert_eq!(super::rtd6_commands() as usize, (&raw const super::COMMAND_HEADER) as usize as u32 as usize);
     }
     #[test]
@@ -505,21 +522,19 @@ pub mod projectile {
     }
 }
 
-/// Commands (`mods/README.md`): built in place in this module's own command buffer, which the
-/// host reads after the hook returns (`abi.rs`, "Commands"). No host call, no JSON, no float
-/// formatting: numbers are written as their bytes. Not from `before_*` hooks.
+/// Commands (`mods/README.md`), built in place in this module's own command buffer, which the
+/// host reads after the hook returns (`abi.rs`, "Commands"). No host call, no JSON, no names:
+/// a command and its fields go by number. Use the typed builders in `cmd`:
 ///
 /// ```ignore
-/// Cmd::new("cash").num("amount", 25.0).int("player", 1).send();
-/// Cmd::new("ui").map("widget").str("id", "panel").list("children")
-///     .map("").str("kind", "button").str("id", "buy").end()
-///     .end().end().send();
+/// cmd::cash(25.0).player(1).send();
+/// cmd::ui(|w| w.str("id", "panel").map("tree").str("name", "Panel").end()).send();
 /// ```
-/// Inside a `list`, keys are ignored (pass `""`). Build one command at a time.
+/// Not from `before_*` hooks. Build one command at a time.
 pub const COMMAND_BYTES: usize = 64 << 10;
 /// Text formatted into an `N`-byte stack buffer that is never zeroed (wasmi charges fuel per
 /// byte zeroed), for a command's strings: `text::<32>(format_args!("send{p}"))`. Integers format
-/// cheaply; each formatted f64 costs thousands of instructions, so prefer `Cmd::num` for numbers.
+/// cheaply; each formatted f64 costs thousands of instructions, so pass numbers as numbers.
 pub struct Text<const N: usize> { bytes: core::mem::MaybeUninit<[u8; N]>, len: usize, cut: bool }
 impl<const N: usize> Text<N> {
     /// The text (cut short at a character boundary if it didn't fit).
@@ -560,73 +575,117 @@ pub extern "C" fn rtd6_commands() -> u32 {
         (&raw const COMMAND_HEADER) as usize as u32
     }
 }
-const DEPTH: usize = 8;
-pub struct Cmd { at: usize, open: [(u32, u32, bool); DEPTH], depth: usize, bad: bool }
-impl Cmd {
-    /// A command `op` (`"cash"`, `"spawn"`, `"ui"`...).
-    pub fn new(op: &str) -> Self {
-        // SAFETY: as `rtd6_commands`.
-        let at = unsafe { COMMAND_HEADER.len } as usize;
-        let mut c = Cmd { at, open: [(0, 0, false); DEPTH], depth: 0, bad: false };
-        c.raw(&[7]);
-        c.open_count(true);
-        c.str("op", op)
-    }
+/// Where the next byte goes; `bad` once something didn't fit.
+#[derive(Clone, Copy)]
+struct Cursor { at: usize, bad: bool }
+impl Cursor {
     fn raw(&mut self, bytes: &[u8]) {
         if self.bad || self.at + bytes.len() > COMMAND_BYTES { self.bad = true; return; }
         // SAFETY: `at..at + len` is inside the buffer.
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), ((&raw mut COMMAND_BUFFER) as *mut u8).add(self.at), bytes.len()); }
         self.at += bytes.len();
     }
-    /// The key (in a map) and tag of the next value.
-    fn value(&mut self, k: &str, tag: u8) {
-        let Some(top) = self.depth.checked_sub(1) else { self.bad = true; return };
-        self.open[top].1 += 1;
-        if self.open[top].2 { self.raw(&(k.len() as u32).to_le_bytes()); self.raw(k.as_bytes()); }
-        self.raw(&[tag]);
+    fn patch(&self, at: usize, bytes: &[u8]) {
+        if self.bad { return; }
+        // SAFETY: `at..at + len` was written before.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), ((&raw mut COMMAND_BUFFER) as *mut u8).add(at), bytes.len()); }
     }
-    /// A map's or list's count, filled in when it closes.
+}
+/// One command by number, its fields by number (`cmd` wraps this with names and types; use it
+/// directly for a command your SDK doesn't know yet: the ids are in `mods/FIELDS.md`).
+pub struct Op { c: Cursor, count_at: usize, count: u16 }
+impl Op {
+    pub fn new(id: u16) -> Op {
+        // SAFETY: as `rtd6_commands`.
+        let mut c = Cursor { at: unsafe { COMMAND_HEADER.len } as usize, bad: false };
+        c.raw(&[8]);
+        c.raw(&id.to_le_bytes());
+        let count_at = c.at;
+        c.raw(&[0, 0]);
+        Op { c, count_at, count: 0 }
+    }
+    fn key(&mut self, id: u16) { self.count += 1; self.c.raw(&id.to_le_bytes()); }
+    pub fn num(mut self, id: u16, v: f64) -> Self { self.key(id); self.c.raw(&[4]); self.c.raw(&v.to_le_bytes()); self }
+    pub fn int(mut self, id: u16, v: i64) -> Self { self.key(id); self.c.raw(&[3]); self.c.raw(&v.to_le_bytes()); self }
+    pub fn bool(mut self, id: u16, v: bool) -> Self { self.key(id); self.c.raw(&[1 + v as u8]); self }
+    pub fn str(mut self, id: u16, v: &str) -> Self { self.key(id); self.c.raw(&[5]); self.c.raw(&(v.len() as u32).to_le_bytes()); self.c.raw(v.as_bytes()); self }
+    pub fn nums(mut self, id: u16, v: &[f64]) -> Self {
+        self.key(id);
+        self.c.raw(&[6]);
+        self.c.raw(&(v.len() as u32).to_le_bytes());
+        for x in v { self.c.raw(&[4]); self.c.raw(&x.to_le_bytes()); }
+        self
+    }
+    pub fn u8s(mut self, id: u16, v: &[u8]) -> Self {
+        self.key(id);
+        self.c.raw(&[6]);
+        self.c.raw(&(v.len() as u32).to_le_bytes());
+        for &x in v { self.c.raw(&[3]); self.c.raw(&(x as i64).to_le_bytes()); }
+        self
+    }
+    /// A nested value (a widget, an entity query): a map built in `f`, with its own keys.
+    pub fn value(mut self, id: u16, f: impl FnOnce(Value) -> Value) -> Self {
+        self.key(id);
+        let mut v = Value { c: self.c, open: [(0, 0, false); DEPTH], depth: 0 };
+        v.c.raw(&[7]);
+        v.open_count(true);
+        let mut v = f(v);
+        if v.depth != 1 { v.c.bad = true; } else { v.close(); }
+        self.c = v.c;
+        self
+    }
+    /// Queues it; false (nothing queued) if the buffer is full.
+    pub fn send(self) -> bool {
+        self.c.patch(self.count_at, &self.count.to_le_bytes());
+        if self.c.bad { return false; }
+        // SAFETY: as `rtd6_commands`.
+        unsafe { COMMAND_HEADER.len = self.c.at as u32; }
+        true
+    }
+}
+const DEPTH: usize = 8;
+/// A nested value: a map whose keys are names (`map` / `list` open more, `end` closes one; in a
+/// list, keys are ignored: pass `""`).
+pub struct Value { c: Cursor, open: [(u32, u32, bool); DEPTH], depth: usize }
+impl Value {
+    fn item(&mut self, k: &str, tag: u8) {
+        let Some(top) = self.depth.checked_sub(1) else { self.c.bad = true; return };
+        self.open[top].1 += 1;
+        if self.open[top].2 { self.c.raw(&(k.len() as u32).to_le_bytes()); self.c.raw(k.as_bytes()); }
+        self.c.raw(&[tag]);
+    }
     fn open_count(&mut self, map: bool) {
-        if self.depth == DEPTH { self.bad = true; return; }
-        self.open[self.depth] = (self.at as u32, 0, map);
-        self.raw(&[0; 4]);
+        if self.depth == DEPTH { self.c.bad = true; return; }
+        self.open[self.depth] = (self.c.at as u32, 0, map);
+        self.c.raw(&[0; 4]);
         self.depth += 1;
     }
     fn close(&mut self) {
         self.depth -= 1;
         let (at, n, _) = self.open[self.depth];
-        if self.bad { return; }
-        // SAFETY: `at..at + 4` was written by `open_count`.
-        unsafe { core::ptr::copy_nonoverlapping(n.to_le_bytes().as_ptr(), ((&raw mut COMMAND_BUFFER) as *mut u8).add(at as usize), 4); }
+        self.c.patch(at as usize, &n.to_le_bytes());
     }
-    pub fn num(mut self, k: &str, v: f64) -> Self { self.value(k, 4); self.raw(&v.to_le_bytes()); self }
-    pub fn int(mut self, k: &str, v: i64) -> Self { self.value(k, 3); self.raw(&v.to_le_bytes()); self }
-    pub fn bool(mut self, k: &str, v: bool) -> Self { self.value(k, 1 + v as u8); self }
-    pub fn str(mut self, k: &str, v: &str) -> Self { self.value(k, 5); self.raw(&(v.len() as u32).to_le_bytes()); self.raw(v.as_bytes()); self }
-    /// A list of numbers (`pos`, `eye`).
+    pub fn num(mut self, k: &str, v: f64) -> Self { self.item(k, 4); self.c.raw(&v.to_le_bytes()); self }
+    pub fn int(mut self, k: &str, v: i64) -> Self { self.item(k, 3); self.c.raw(&v.to_le_bytes()); self }
+    pub fn bool(mut self, k: &str, v: bool) -> Self { self.item(k, 1 + v as u8); self }
+    pub fn str(mut self, k: &str, v: &str) -> Self { self.item(k, 5); self.c.raw(&(v.len() as u32).to_le_bytes()); self.c.raw(v.as_bytes()); self }
+    /// A list of numbers.
     pub fn nums(self, k: &str, v: &[f64]) -> Self { v.iter().fold(self.list(k), |c, &x| c.num("", x)).end() }
-    /// A list of integers (`winners`).
+    /// A list of integers.
     pub fn ints(self, k: &str, v: &[i64]) -> Self { v.iter().fold(self.list(k), |c, &x| c.int("", x)).end() }
     /// Opens a map under `k`; close it with `end`.
-    pub fn map(mut self, k: &str) -> Self { self.value(k, 7); self.open_count(true); self }
+    pub fn map(mut self, k: &str) -> Self { self.item(k, 7); self.open_count(true); self }
     /// Opens a list under `k`; close it with `end`.
-    pub fn list(mut self, k: &str) -> Self { self.value(k, 6); self.open_count(false); self }
+    pub fn list(mut self, k: &str) -> Self { self.item(k, 6); self.open_count(false); self }
     /// Closes the innermost `map` or `list`.
     pub fn end(mut self) -> Self {
-        if self.depth <= 1 { self.bad = true; return self; }
+        if self.depth <= 1 { self.c.bad = true; return self; }
         self.close();
         self
     }
-    /// Queues it; false (nothing queued) if the buffer is full or a `map` / `list` is still open.
-    pub fn send(mut self) -> bool {
-        if self.depth != 1 { return false; }
-        self.close();
-        if self.bad { return false; }
-        // SAFETY: as `rtd6_commands`.
-        unsafe { COMMAND_HEADER.len = self.at as u32; }
-        true
-    }
 }
+/// A typed builder per command (generated from the engine's `mod_commands`).
+#[path = "commands_gen.rs"] pub mod cmd;
 /// The bytes of the commands queued since `from` (tests).
 #[cfg(test)]
 fn queued(from: usize) -> &'static [u8] {
@@ -639,7 +698,7 @@ fn queued(from: usize) -> &'static [u8] {
 /// camera isn't part of the game state; in look mode the look comes back as input
 /// (`input::look_yaw` / `look_pitch` / `look`).
 pub mod camera {
-    use super::Cmd;
+    use super::cmd;
     /// A `camera` command; `send` it. Unset fields keep the host's defaults (yaw / pitch: the
     /// view's current ones; fov 60, near 1, far 5000, blend 1 step, every player).
     #[derive(Clone, Copy, Debug)]
@@ -661,26 +720,25 @@ pub mod camera {
         /// within `pitch_min`..`pitch_max`); set yaw / pitch only to snap the look.
         pub fn look(mut self, sensitivity: f64, pitch_min: f64, pitch_max: f64) -> Self { self.look = Some((sensitivity, pitch_min, pitch_max)); self }
         pub fn send(&self) -> bool {
-            let mut c = Cmd::new("camera").nums("eye", &self.eye).num("fov", self.fov).num("near", self.near).num("far", self.far)
-                .int("blend_ticks", self.blend_ticks as i64);
-            if let Some(v) = self.yaw { c = c.num("yaw", v); }
-            if let Some(v) = self.pitch { c = c.num("pitch", v); }
-            if let Some(p) = self.player { c = c.int("player", p as i64); }
-            if let Some((s, lo, hi)) = self.look { c = c.str("mode", "look").num("sensitivity", s).num("pitch_min", lo).num("pitch_max", hi); }
+            let mut c = cmd::camera(self.eye).fov(self.fov).near(self.near).far(self.far).blend_ticks(self.blend_ticks);
+            if let Some(v) = self.yaw { c = c.yaw(v); }
+            if let Some(v) = self.pitch { c = c.pitch(v); }
+            if let Some(p) = self.player { c = c.player(p as u8); }
+            if let Some((s, lo, hi)) = self.look { c = c.mode("look").sensitivity(s).pitch_min(lo).pitch_max(hi); }
             c.send()
         }
     }
     /// Back to the stock camera (`None`: every player's).
     pub fn reset(player: Option<u32>) -> bool {
-        let c = Cmd::new("camera_reset");
-        match player { Some(p) => c.int("player", p as i64), None => c }.send()
+        let c = cmd::camera_reset();
+        match player { Some(p) => c.player(p as u8), None => c }.send()
     }
     /// Grab and hide the pointer (released by menus, focus loss and Escape; `on` again re-takes it
     /// after Escape). While locked, `on_mouse` moves carry raw `input::dx` / `dy` and clicks land at
     /// the map view's centre.
     pub fn pointer_lock(on: bool, player: Option<u32>) -> bool {
-        let c = Cmd::new("pointer_lock").bool("on", on);
-        match player { Some(p) => c.int("player", p as i64), None => c }.send()
+        let c = cmd::pointer_lock(on);
+        match player { Some(p) => c.player(p as u8), None => c }.send()
     }
 }
 

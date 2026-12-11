@@ -74,7 +74,7 @@ def table(head, rows, cols=()):
 WASM_SHIELD = '''
 #![no_std]
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use rtd6_mod::{decide, Cmd};
+use rtd6_mod::{decide, cmd};
 
 static CHARGES: AtomicU32 = AtomicU32::new(5);
 
@@ -89,7 +89,7 @@ pub extern "C" fn before_damage() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_round_end() {
-    Cmd::new("cash").int("amount", 100).send();
+    cmd::cash(100.0).send();
 }
 '''
 CARGO_TOML = '''
@@ -422,7 +422,7 @@ fn on_round_end(ctx) {
   <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
   <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
   return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
-  <code>Cmd</code> (<code>Cmd::new("cash").int("amount", 50).send()</code>), which writes it into the module's own
+  the typed builders in <code>cmd</code> (<code>cmd::cash(50.0).send()</code>), which write it, by number, into the module's own
   command buffer: no JSON, and no host call.</li>
 </ul>
 
@@ -541,7 +541,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
     ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
-    ["<code>Cmd::new(op)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: <code>num</code>, <code>int</code>, <code>bool</code>, <code>str</code>, <code>nums</code>, <code>ints</code>, and <code>map(key)</code> / <code>list(key)</code> … <code>end()</code> for nested values (not from <code>before_*</code> hooks)"],
+    ["<code>cmd::cash(amount)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks"],
 ])}
 <p>The <code>get_str</code> buffer needs the text plus 5 bytes; use <code>get_str_buf_len(path)</code> to size it.</p>
 <p data-doc-api="2">With <code>api_version=2</code>, the modules
@@ -981,7 +981,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
 Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
 <code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
-<code>Cmd</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
+<code>cmd::…().send()</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 [[/]]
 
 <h2 id="hooks">Hooks</h2>
@@ -1022,7 +1022,8 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
-<p data-doc-lang="wasm">In Rust each command is built with <code>Cmd</code> and queued with <code>send</code>. Numbers go
+<p data-doc-lang="wasm">In Rust each command has a typed builder in <code>cmd</code>, queued with <code>send</code>; it goes by number, not
+by name (<a href="{GH}/blob/main/mods/FIELDS.md#commands">the ids</a>). Numbers go
 as their bytes (a whole number also fills an integer field); <code>map</code> / <code>list</code> open nested values and
 <code>end</code> closes them. The same commands:</p>
 {code(COMMANDS_RS, "rust")}
@@ -1610,15 +1611,15 @@ fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }
 
 VERSUS_END_RS = """
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{ctx, decide, events, players, Cmd};
+use rtd6_mod::{ctx, decide, events, players, cmd};
 static LOSER: AtomicI32 = AtomicI32::new(-1);
 static ENDED: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn send() {
     let p = ctx::player();
-    Cmd::new("cash").int("amount", -25).int("player", p as i64).send();
-    Cmd::new("spawn").str("name", "Red").int("count", 8).num("spacing", 0.3).int("path", 1 - p as i64).send();
+    cmd::cash(-25.0).player(p as u8).send();
+    cmd::spawn("Red", 8, 0.3).path(1 - p as u8).send();
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
@@ -1635,7 +1636,7 @@ VERSUS_RS = """
 // Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod's own.
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{decide, entity, events, get_number, Cmd};
+use rtd6_mod::{decide, entity, events, get_number, cmd};
 
 static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
 
@@ -1654,7 +1655,7 @@ pub extern "C" fn before_leak() {
     decide::cancel();
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn on_round_end() { Cmd::new("cash").int("amount", 200).send(); }
+pub extern "C" fn on_round_end() { cmd::cash(200.0).send(); }
 """
 
 page("versus", "Scripting", "Players & versus",
@@ -2119,7 +2120,7 @@ Read the match with <code>ctx::…</code> and <code>get_number</code>, and decid
 ])}
 
 <h2 id="commands">Script commands</h2>
-<p data-doc-lang="wasm">Send each with <code>Cmd::new("op")</code> … <code>.send()</code>.</p>
+<p data-doc-lang="wasm">Send each with its builder: <code>cmd::popup(title, body).player(1).send()</code>.</p>
 {versioned(["Command", "Does"], [
     ["<code>cash</code>", "Adds cash (negative subtracts)"],
     ["<code>lives</code>", "Sets lives"],

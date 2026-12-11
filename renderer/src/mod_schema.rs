@@ -231,6 +231,10 @@ fn ident(name: &str) -> String { name.replace('.', "_") }
 pub fn lock() -> String {
     let mut out = String::from("# Generated from renderer/src/mod_schema.rs; ids are permanent (see its header).\n");
     for f in all().chain(DECIDE) { out += &format!("{} {} {} {}\n", f.scope.label(), f.id, f.name, if f.settable { "rw" } else { "r" }); }
+    for c in crate::mod_commands::COMMANDS {
+        out += &format!("command {} {}\n", c.id, c.op());
+        for f in c.fields { out += &format!("command {}.{} {}.{} {}\n", c.id, f.id, c.op(), f.name, f.ty.replace(' ', "")); }
+    }
     out
 }
 /// `tools/modsdk-rs/src/schema_gen.rs`: ids and typed entity accessors.
@@ -253,12 +257,58 @@ pub fn sdk_rust() -> String {
     }
     out
 }
+/// A command field's type in the SDK's builders: the argument type and the `Op` call writing it
+/// (`v` is the value, `{id}` the field id). Anything else is a nested value built in a closure.
+fn sdk_arg(ty: &str) -> (String, String) {
+    let t = ty.replace(' ', "");
+    let t = t.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')).unwrap_or(&t).to_string();
+    let (arg, call) = match t.as_str() {
+        "f64" | "f32" => ("f64", "num({id}, {v})"),
+        "u8" | "u16" | "u32" | "u64" | "i32" | "i64" => (t.as_str(), "int({id}, {v} as i64)"),
+        "bool" => ("bool", "bool({id}, {v})"),
+        "String" | "Mode" => ("&str", "str({id}, {v})"),
+        "[f32;2]" => ("[f64; 2]", "nums({id}, &{v})"),
+        "[f32;3]" => ("[f64; 3]", "nums({id}, &{v})"),
+        "Vec<u8>" => ("&[u8]", "u8s({id}, {v})"),
+        _ => ("impl FnOnce(Value) -> Value", "value({id}, {v})"),
+    };
+    (arg.to_string(), call.to_string())
+}
+fn rust_name(name: &str) -> String {
+    if ["ref", "type", "move", "match", "loop", "self", "use", "mod", "fn", "impl", "where", "in", "as"].contains(&name) { format!("r#{name}") } else { name.to_string() }
+}
+/// `tools/modsdk-rs/src/commands_gen.rs`: a typed builder per command, writing ids, not names.
+pub fn sdk_commands() -> String {
+    let mut out = String::from("// Generated from renderer/src/mod_commands.rs by mod_schema's `generated_files_are_current` test\n// (RRBTD6_BLESS=1 rewrites it). Don't edit.\n\nuse crate::{Op, Value};\n");
+    for c in crate::mod_commands::COMMANDS {
+        let (op, v) = (c.op(), c.variant);
+        let required: Vec<_> = c.fields.iter().filter(|f| f.required).collect();
+        let args: Vec<String> = required.iter().map(|f| format!("{}: {}", rust_name(f.name), sdk_arg(f.ty).0)).collect();
+        let mut body = format!("Op::new({})", c.id);
+        for f in &required { body += &format!(".{}", sdk_arg(f.ty).1.replace("{id}", &f.id.to_string()).replace("{v}", &rust_name(f.name))); }
+        if !c.doc.is_empty() { for l in c.doc.trim().lines() { out += &format!("\n///{l}"); } } else { out += "\n"; }
+        out += &format!("\npub fn {}({}) -> {v} {{ {v}({body}) }}\n", rust_name(&op), args.join(", "));
+        out += &format!("/// The `{op}` command (id {}); `send` it.\n#[must_use]\npub struct {v}(Op);\nimpl {v} {{\n", c.id);
+        for f in c.fields.iter().filter(|f| !f.required) {
+            let (arg, call) = sdk_arg(f.ty);
+            for l in f.doc.trim().lines().filter(|l| !l.is_empty()) { out += &format!("    ///{l}\n"); }
+            out += &format!("    pub fn {}(self, v: {arg}) -> Self {{ {v}(self.0.{}) }}\n", rust_name(f.name), call.replace("{id}", &f.id.to_string()).replace("{v}", "v"));
+        }
+        out += "    /// Queues it; false (nothing queued) if the command buffer is full.\n    pub fn send(self) -> bool { self.0.send() }\n}\n";
+    }
+    out
+}
 /// `mods/FIELDS.md`: the field reference.
 pub fn reference() -> String {
     let mut out = String::from("<!-- Generated from renderer/src/mod_schema.rs; don't edit. -->\n# Mod fields\n\nRead with `num(id)` in a hook (api 1 for ids below 100), `get(r, name)` / `entity::get` on an\nentity reference (api 2). `rw` fields can be written with `set`; values outside the range are refused.\n");
     for (title, rows) in [("Bloon", bloon::FIELDS), ("Tower", tower::FIELDS), ("Projectile", projectile::FIELDS), ("Match, event and source", CONTEXT), ("Decisions (`decide`)", DECIDE)] {
         out += &format!("\n## {title}\n\n| Id | Name | | api | |\n|---|---|---|---|---|\n");
         for f in rows { out += &format!("| {} | `{}` | {} | {} | {} |\n", f.id, f.name, if f.settable { "rw" } else { "r" }, f.api(), f.doc); }
+    }
+    out += "\n## Commands\n\nRhai: a map, `#{op: \"cash\", amount: 25}`. Rust: `cmd::cash(25.0).player(1).send()`, sent by number. Optional\nfields can be left out (each has a default).\n\n| Id | Command | Fields (id name: type) | |\n|---|---|---|---|\n";
+    for c in crate::mod_commands::COMMANDS {
+        let fields: Vec<String> = c.fields.iter().map(|f| format!("{} `{}`: {}{}", f.id, f.name, f.ty.replace(' ', ""), if f.required { "" } else { " (optional)" })).collect();
+        out += &format!("| {} | `{}` | {} | {} |\n", c.id, c.op(), fields.join("<br>"), c.doc.trim());
     }
     out
 }
@@ -283,7 +333,7 @@ mod tests {
             assert!(new.lines().any(|l| l == line), "mod_schema.lock line changed or removed: {line:?} (field ids are permanent)");
         }
         let mut stale = vec![];
-        for (path, text) in [(lock_path, new), (root.join("tools/modsdk-rs/src/schema_gen.rs"), sdk_rust()), (root.join("mods/FIELDS.md"), reference())] {
+        for (path, text) in [(lock_path, new), (root.join("tools/modsdk-rs/src/schema_gen.rs"), sdk_rust()), (root.join("tools/modsdk-rs/src/commands_gen.rs"), sdk_commands()), (root.join("mods/FIELDS.md"), reference())] {
             if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) { continue; }
             if bless { std::fs::write(&path, text).unwrap() } else { stale.push(path.display().to_string()) }
         }

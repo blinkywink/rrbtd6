@@ -124,3 +124,34 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 7 | `lives` | r | 2 | before_leak: lives it costs. |
 | 8 | `skip` | r | 2 | before_fire: non-zero skips this shot. |
 | 9 | `target` | r | 2 | before_fire: bloon reference to aim at. |
+
+## Commands
+
+Rhai: a map, `#{op: "cash", amount: 25}`. Rust: `cmd::cash(25.0).player(1).send()`, sent by number. Optional
+fields can be left out (each has a default).
+
+| Id | Command | Fields (id name: type) | |
+|---|---|---|---|
+| 1 | `listen` | 1 `event`: String<br>2 `enabled`: bool | Turns one of this script's hooks on or off. |
+| 2 | `inspect` | 1 `query`: Query | Asks for a page of entities (the answer comes to `on_query`). |
+| 3 | `entity_patch` | 1 `patch`: Patch | Changes one entity (`kind`, `id`, `fields`). |
+| 4 | `damage_bloon` | 1 `id`: u64<br>2 `layer`: Option<u64> (optional)<br>3 `amount`: i32<br>4 `tower`: Option<u64> (optional) | Damages a bloon (`tower`: whose pop it is). |
+| 5 | `transform_bloon` | 1 `id`: u64<br>2 `layer`: Option<u64> (optional)<br>3 `bloon`: String | Turns a bloon into another type. |
+| 6 | `prop` | 1 `id`: String<br>2 `asset`: String<br>3 `pos`: [f32;3]<br>4 `rot`: f32 (optional)<br>5 `scale`: f32 (optional)<br>6 `anim`: String (optional)<br>7 `visible`: bool (optional) | Places or moves a 3D prop. |
+| 7 | `remove_prop` | 1 `id`: String |  |
+| 8 | `pick_map` | 1 `tag`: String<br>2 `prompt`: String (optional)<br>3 `player`: Option<u8> (optional) | Asks a player to pick a spot on the map (the answer comes to `on_map_pick`). |
+| 9 | `cancel_pick` | 1 `player`: Option<u8> (optional) |  |
+| 10 | `spawn_effect` | 1 `pos`: [f32;2]<br>2 `fx`: String<br>3 `scale`: f32 (optional) |  |
+| 11 | `cash` | 1 `amount`: f64<br>2 `player`: Option<u8> (optional) | Adds cash (negative subtracts); `player`: whose wallet. |
+| 12 | `lives` | 1 `value`: f64 | Sets lives. |
+| 13 | `spawn` | 1 `name`: String<br>2 `count`: u32<br>3 `spacing`: f32<br>4 `path`: Option<u8> (optional)<br>5 `camo`: bool (optional)<br>6 `regrow`: bool (optional)<br>7 `fortified`: bool (optional) | Sends bloons; `path`: a track. |
+| 14 | `place_tower` | 1 `tower`: String<br>2 `pos`: [f32;2]<br>3 `player`: Option<u8> (optional) | Buys and places a tower as the player would; `player`: bought by and owned by that player. |
+| 15 | `end_match` | 1 `winner`: Option<u8> (optional)<br>2 `winners`: Option<Vec<u8>> (optional)<br>3 `losers`: Option<Vec<u8>> (optional) | Ends the match: `winner` / `winners` win, or `losers` lose (one of them; none: everyone loses). |
+| 16 | `clear_bloons` |  |  |
+| 17 | `reset_cooldowns` |  |  |
+| 18 | `ui` | 1 `widget`: Widget | Shows a widget (`player`: to one player). |
+| 19 | `remove_ui` | 1 `id`: String |  |
+| 20 | `popup` | 1 `title`: String<br>2 `body`: String<br>3 `player`: Option<u8> (optional) |  |
+| 21 | `camera` | 1 `eye`: [f32;3]<br>2 `yaw`: Option<f32> (optional)<br>3 `pitch`: Option<f32> (optional)<br>4 `fov`: f32 (optional)<br>5 `near`: f32 (optional)<br>6 `far`: f32 (optional)<br>7 `player`: Option<u8> (optional)<br>8 `blend_ticks`: u32 (optional)<br>9 `mode`: Mode (optional)<br>10 `sensitivity`: f32 (optional)<br>11 `pitch_min`: f32 (optional)<br>12 `pitch_max`: f32 (optional) | Sets the world camera (Unity coordinates, degrees). |
+| 22 | `camera_reset` | 1 `player`: Option<u8> (optional) |  |
+| 23 | `pointer_lock` | 1 `on`: bool<br>2 `player`: Option<u8> (optional) |  |

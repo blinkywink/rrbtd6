@@ -73,7 +73,7 @@ Rust or your script does a lot of work every step.</p>
 five hits on any bloon and pays $100 each round.</p>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>#![no_std]
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use rtd6_mod::{decide, Cmd};
+use rtd6_mod::{decide, cmd};
 
 static CHARGES: AtomicU32 = AtomicU32::new(5);
 
@@ -88,7 +88,7 @@ pub extern &quot;C&quot; fn before_damage() {
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() {
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, 100).send();
+    cmd::cash(100.0).send();
 }</code></pre>
 <p>A hook is an exported <code>extern "C" fn()</code> with the same name as the Rhai callback. There is no
 <code>this</code>: keep state in statics. A script must be <code>#![no_std]</code>.</p>
@@ -127,7 +127,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
 <strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
 
 <h2 id="read">Reading and answering</h2>
-<div class="table"><table><thead><tr><th>Rust</th><th>What it does</th></tr></thead><tbody><tr><td><code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code></td><td>The match, as numbers, in any hook</td></tr><tr><td><code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …</td><td>The hit bloon, in <code>before_damage</code></td></tr><tr><td><code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …</td><td><code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all</td></tr><tr><td><code>bloon_is("Red")</code>, <code>bloon_has_tag(tag)</code></td><td>Tests on the hit bloon</td></tr><tr><td><code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code></td><td>Any <code>ctx</code> field by path, such as <code>"event.tower"</code></td></tr><tr><td><code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code></td><td>An interceptor's decision (<code>before_*</code> only)</td></tr><tr><td><code>Cmd::new(op)</code> … <code>.send()</code></td><td>Any <a href='/docs/scripts/#commands'>command</a>: <code>num</code>, <code>int</code>, <code>bool</code>, <code>str</code>, <code>nums</code>, <code>ints</code>, and <code>map(key)</code> / <code>list(key)</code> … <code>end()</code> for nested values (not from <code>before_*</code> hooks)</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Rust</th><th>What it does</th></tr></thead><tbody><tr><td><code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code></td><td>The match, as numbers, in any hook</td></tr><tr><td><code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …</td><td>The hit bloon, in <code>before_damage</code></td></tr><tr><td><code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …</td><td><code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all</td></tr><tr><td><code>bloon_is("Red")</code>, <code>bloon_has_tag(tag)</code></td><td>Tests on the hit bloon</td></tr><tr><td><code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code></td><td>Any <code>ctx</code> field by path, such as <code>"event.tower"</code></td></tr><tr><td><code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code></td><td>An interceptor's decision (<code>before_*</code> only)</td></tr><tr><td><code>cmd::cash(amount)</code> … <code>.send()</code></td><td>Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks</td></tr></tbody></table></div>
 <p>The <code>get_str</code> buffer needs the text plus 5 bytes; use <code>get_str_buf_len(path)</code> to size it.</p>
 <p data-doc-api="2">With <code>api_version=2</code>, the modules
 <code>entity</code>, <code>events</code>, <code>status</code>, <code>visual</code> and <code>projectile</code> cover

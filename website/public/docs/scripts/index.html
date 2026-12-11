@@ -79,7 +79,7 @@ fn on_round_end(ctx) {
     [#{op: &quot;cash&quot;, amount: this.reward}]
 }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static REWARD: AtomicI64 = AtomicI64::new(100);
 
@@ -90,7 +90,7 @@ pub extern &quot;C&quot; fn on_new_game() { REWARD.store(100, Relaxed); }
 pub extern &quot;C&quot; fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let reward = REWARD.fetch_add(10, Relaxed) + 10;
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, reward).send();
+    cmd::cash(reward as f64).send();
 }</code></pre>
 <div data-doc-lang="rhai">
 <p>Define only the callbacks you need. Each receives <code>ctx</code> and returns an array of commands.
@@ -102,7 +102,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
 Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
 <code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
-<code>Cmd</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
+<code>cmd::…().send()</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 </div>
 
 <h2 id="hooks">Hooks</h2>
@@ -119,28 +119,28 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
-<p data-doc-lang="wasm">In Rust each command is built with <code>Cmd</code> and queued with <code>send</code>. Numbers go
+<p data-doc-lang="wasm">In Rust each command has a typed builder in <code>cmd</code>, queued with <code>send</code>; it goes by number, not
+by name (<a href="https://github.com/blinkywink/rrbtd6/blob/main/mods/FIELDS.md#commands">the ids</a>). Numbers go
 as their bytes (a whole number also fills an integer field); <code>map</code> / <code>list</code> open nested values and
 <code>end</code> closes them. The same commands:</p>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::Cmd;
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::cmd;
 
 pub fn commands(id: u64, layer: u64) {
-    Cmd::new(&quot;cash&quot;).num(&quot;amount&quot;, 100.0).send();  // add (negative subtracts)
+    cmd::cash(100.0).send();  // add (negative subtracts)
     // set; doesn&#x27;t revive an ended game
-    Cmd::new(&quot;lives&quot;).num(&quot;value&quot;, 200.0).send();
-    Cmd::new(&quot;spawn&quot;).str(&quot;name&quot;, &quot;Blue&quot;).int(&quot;count&quot;, 30).num(&quot;spacing&quot;, 0.2).send();
-    Cmd::new(&quot;clear_bloons&quot;).send();
-    Cmd::new(&quot;reset_cooldowns&quot;).send();
-    Cmd::new(&quot;popup&quot;).str(&quot;title&quot;, &quot;Hello&quot;).str(&quot;body&quot;, &quot;Your message&quot;).send();
-    Cmd::new(&quot;ui&quot;).map(&quot;widget&quot;).str(&quot;id&quot;, &quot;panel&quot;).map(&quot;tree&quot;).str(&quot;name&quot;, &quot;Panel&quot;).end()
-        .map(&quot;actions&quot;).str(&quot;Button&quot;, &quot;on_click&quot;).end().bool(&quot;modal&quot;, true).end().send();
-    Cmd::new(&quot;remove_ui&quot;).str(&quot;id&quot;, &quot;panel&quot;).send();
-    Cmd::new(&quot;inspect&quot;).map(&quot;query&quot;).str(&quot;kind&quot;, &quot;towers&quot;).int(&quot;offset&quot;, 0).int(&quot;limit&quot;, 8)
-        .str(&quot;tag&quot;, &quot;list&quot;).end().send();
-    Cmd::new(&quot;entity_patch&quot;).map(&quot;patch&quot;).str(&quot;kind&quot;, &quot;bloons&quot;).int(&quot;id&quot;, id as i64)
-        .int(&quot;layer&quot;, layer as i64).map(&quot;fields&quot;).int(&quot;hp&quot;, 50).end().end().send();
-    Cmd::new(&quot;damage_bloon&quot;).int(&quot;id&quot;, id as i64).int(&quot;layer&quot;, layer as i64).int(&quot;amount&quot;, 5).send();
-    Cmd::new(&quot;listen&quot;).str(&quot;event&quot;, &quot;before_fire&quot;).bool(&quot;enabled&quot;, true).send();
+    cmd::lives(200.0).send();
+    cmd::spawn(&quot;Blue&quot;, 30, 0.2).send();
+    cmd::clear_bloons().send();
+    cmd::reset_cooldowns().send();
+    cmd::popup(&quot;Hello&quot;, &quot;Your message&quot;).send();
+    cmd::ui(|w| w.str(&quot;id&quot;, &quot;panel&quot;).map(&quot;tree&quot;).str(&quot;name&quot;, &quot;Panel&quot;).end()
+        .map(&quot;actions&quot;).str(&quot;Button&quot;, &quot;on_click&quot;).end().bool(&quot;modal&quot;, true)).send();
+    cmd::remove_ui(&quot;panel&quot;).send();
+    cmd::inspect(|q| q.str(&quot;kind&quot;, &quot;towers&quot;).int(&quot;offset&quot;, 0).int(&quot;limit&quot;, 8).str(&quot;tag&quot;, &quot;list&quot;)).send();
+    cmd::entity_patch(|p| p.str(&quot;kind&quot;, &quot;bloons&quot;).int(&quot;id&quot;, id as i64).int(&quot;layer&quot;, layer as i64)
+        .map(&quot;fields&quot;).int(&quot;hp&quot;, 50).end()).send();
+    cmd::damage_bloon(id, 5).layer(layer).send();
+    cmd::listen(&quot;before_fire&quot;, true).send();
 }</code></pre>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: &quot;cash&quot;, amount: 100}                       // add (negative subtracts)
 // set; doesn&#x27;t revive an ended game

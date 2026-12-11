@@ -111,22 +111,21 @@ fn on_round_end(ctx) {
 }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>#![no_std]
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static BONUS: AtomicI64 = AtomicI64::new(50);
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
     BONUS.store(50, Relaxed);
-    Cmd::new(&quot;popup&quot;).str(&quot;title&quot;, &quot;Round Bonus&quot;)
-        .str(&quot;body&quot;, &quot;You get extra cash after every round.&quot;).send();
+    cmd::popup(&quot;Round Bonus&quot;, &quot;You get extra cash after every round.&quot;).send();
 }
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let paid = BONUS.fetch_add(25, Relaxed);
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, paid).send();
+    cmd::cash(paid as f64).send();
 }</code></pre>
 <ul>
   <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code data-doc-lang="rhai">this</code><span data-doc-lang="wasm">a static</span> and shows a popup.</li>
@@ -134,7 +133,7 @@ pub extern &quot;C&quot; fn on_round_end() {
   <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
   <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
   return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
-  <code>Cmd</code> (<code>Cmd::new("cash").int("amount", 50).send()</code>), which writes it into the module's own
+  the typed builders in <code>cmd</code> (<code>cmd::cash(50.0).send()</code>), which write it, by number, into the module's own
   command buffer: no JSON, and no host call.</li>
 </ul>
 

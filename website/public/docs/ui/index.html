@@ -68,20 +68,20 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 fn on_click(ctx) {
     [#{op: &quot;cash&quot;, amount: 500}, #{op: &quot;remove_ui&quot;, id: &quot;panel&quot;}]
 }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::Cmd;
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::cmd;
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
-    Cmd::new(&quot;ui&quot;).map(&quot;widget&quot;).str(&quot;id&quot;, &quot;panel&quot;)
+    cmd::ui(|w| w.str(&quot;id&quot;, &quot;panel&quot;)
         .map(&quot;tree&quot;).str(&quot;name&quot;, &quot;Panel&quot;).bool(&quot;active&quot;, true).end()
         .map(&quot;actions&quot;).str(&quot;Body/Button&quot;, &quot;on_click&quot;).end()
-        .bool(&quot;modal&quot;, true).end().send();
+        .bool(&quot;modal&quot;, true)).send();
 }
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_click() {
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, 500).send();
-    Cmd::new(&quot;remove_ui&quot;).str(&quot;id&quot;, &quot;panel&quot;).send();
+    cmd::cash(500.0).send();
+    cmd::remove_ui(&quot;panel&quot;).send();
 }</code></pre>
 
 <h2 id="tree">The tree format</h2>

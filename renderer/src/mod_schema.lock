@@ -95,3 +95,88 @@ decide 6 direction r
 decide 7 lives r
 decide 8 skip r
 decide 9 target r
+command 1 listen
+command 1.1 listen.event String
+command 1.2 listen.enabled bool
+command 2 inspect
+command 2.1 inspect.query Query
+command 3 entity_patch
+command 3.1 entity_patch.patch Patch
+command 4 damage_bloon
+command 4.1 damage_bloon.id u64
+command 4.2 damage_bloon.layer Option<u64>
+command 4.3 damage_bloon.amount i32
+command 4.4 damage_bloon.tower Option<u64>
+command 5 transform_bloon
+command 5.1 transform_bloon.id u64
+command 5.2 transform_bloon.layer Option<u64>
+command 5.3 transform_bloon.bloon String
+command 6 prop
+command 6.1 prop.id String
+command 6.2 prop.asset String
+command 6.3 prop.pos [f32;3]
+command 6.4 prop.rot f32
+command 6.5 prop.scale f32
+command 6.6 prop.anim String
+command 6.7 prop.visible bool
+command 7 remove_prop
+command 7.1 remove_prop.id String
+command 8 pick_map
+command 8.1 pick_map.tag String
+command 8.2 pick_map.prompt String
+command 8.3 pick_map.player Option<u8>
+command 9 cancel_pick
+command 9.1 cancel_pick.player Option<u8>
+command 10 spawn_effect
+command 10.1 spawn_effect.pos [f32;2]
+command 10.2 spawn_effect.fx String
+command 10.3 spawn_effect.scale f32
+command 11 cash
+command 11.1 cash.amount f64
+command 11.2 cash.player Option<u8>
+command 12 lives
+command 12.1 lives.value f64
+command 13 spawn
+command 13.1 spawn.name String
+command 13.2 spawn.count u32
+command 13.3 spawn.spacing f32
+command 13.4 spawn.path Option<u8>
+command 13.5 spawn.camo bool
+command 13.6 spawn.regrow bool
+command 13.7 spawn.fortified bool
+command 14 place_tower
+command 14.1 place_tower.tower String
+command 14.2 place_tower.pos [f32;2]
+command 14.3 place_tower.player Option<u8>
+command 15 end_match
+command 15.1 end_match.winner Option<u8>
+command 15.2 end_match.winners Option<Vec<u8>>
+command 15.3 end_match.losers Option<Vec<u8>>
+command 16 clear_bloons
+command 17 reset_cooldowns
+command 18 ui
+command 18.1 ui.widget Widget
+command 19 remove_ui
+command 19.1 remove_ui.id String
+command 20 popup
+command 20.1 popup.title String
+command 20.2 popup.body String
+command 20.3 popup.player Option<u8>
+command 21 camera
+command 21.1 camera.eye [f32;3]
+command 21.2 camera.yaw Option<f32>
+command 21.3 camera.pitch Option<f32>
+command 21.4 camera.fov f32
+command 21.5 camera.near f32
+command 21.6 camera.far f32
+command 21.7 camera.player Option<u8>
+command 21.8 camera.blend_ticks u32
+command 21.9 camera.mode Mode
+command 21.10 camera.sensitivity f32
+command 21.11 camera.pitch_min f32
+command 21.12 camera.pitch_max f32
+command 22 camera_reset
+command 22.1 camera_reset.player Option<u8>
+command 23 pointer_lock
+command 23.1 pointer_lock.on bool
+command 23.2 pointer_lock.player Option<u8>

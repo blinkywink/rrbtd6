@@ -7,22 +7,21 @@ crate and compiled for wasm32 against tools/modsdk-rs, so they cannot rot.
 BONUS_RS = '''
 #![no_std]
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static BONUS: AtomicI64 = AtomicI64::new(50);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
     BONUS.store(50, Relaxed);
-    Cmd::new("popup").str("title", "Round Bonus")
-        .str("body", "You get extra cash after every round.").send();
+    cmd::popup("Round Bonus", "You get extra cash after every round.").send();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let paid = BONUS.fetch_add(25, Relaxed);
-    Cmd::new("cash").int("amount", paid).send();
+    cmd::cash(paid as f64).send();
 }
 '''
 
@@ -34,7 +33,7 @@ mod.wasm_script("bonus",
 
 SCRIPT_FIRST_RS = '''
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static REWARD: AtomicI64 = AtomicI64::new(100);
 
@@ -45,36 +44,35 @@ pub extern "C" fn on_new_game() { REWARD.store(100, Relaxed); }
 pub extern "C" fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let reward = REWARD.fetch_add(10, Relaxed) + 10;
-    Cmd::new("cash").int("amount", reward).send();
+    cmd::cash(reward as f64).send();
 }
 '''
 
 COMMANDS_RS = '''
-use rtd6_mod::Cmd;
+use rtd6_mod::cmd;
 
 pub fn commands(id: u64, layer: u64) {
-    Cmd::new("cash").num("amount", 100.0).send();  // add (negative subtracts)
+    cmd::cash(100.0).send();  // add (negative subtracts)
     // set; doesn't revive an ended game
-    Cmd::new("lives").num("value", 200.0).send();
-    Cmd::new("spawn").str("name", "Blue").int("count", 30).num("spacing", 0.2).send();
-    Cmd::new("clear_bloons").send();
-    Cmd::new("reset_cooldowns").send();
-    Cmd::new("popup").str("title", "Hello").str("body", "Your message").send();
-    Cmd::new("ui").map("widget").str("id", "panel").map("tree").str("name", "Panel").end()
-        .map("actions").str("Button", "on_click").end().bool("modal", true).end().send();
-    Cmd::new("remove_ui").str("id", "panel").send();
-    Cmd::new("inspect").map("query").str("kind", "towers").int("offset", 0).int("limit", 8)
-        .str("tag", "list").end().send();
-    Cmd::new("entity_patch").map("patch").str("kind", "bloons").int("id", id as i64)
-        .int("layer", layer as i64).map("fields").int("hp", 50).end().end().send();
-    Cmd::new("damage_bloon").int("id", id as i64).int("layer", layer as i64).int("amount", 5).send();
-    Cmd::new("listen").str("event", "before_fire").bool("enabled", true).send();
+    cmd::lives(200.0).send();
+    cmd::spawn("Blue", 30, 0.2).send();
+    cmd::clear_bloons().send();
+    cmd::reset_cooldowns().send();
+    cmd::popup("Hello", "Your message").send();
+    cmd::ui(|w| w.str("id", "panel").map("tree").str("name", "Panel").end()
+        .map("actions").str("Button", "on_click").end().bool("modal", true)).send();
+    cmd::remove_ui("panel").send();
+    cmd::inspect(|q| q.str("kind", "towers").int("offset", 0).int("limit", 8).str("tag", "list")).send();
+    cmd::entity_patch(|p| p.str("kind", "bloons").int("id", id as i64).int("layer", layer as i64)
+        .map("fields").int("hp", 50).end()).send();
+    cmd::damage_bloon(id, 5).layer(layer).send();
+    cmd::listen("before_fire", true).send();
 }
 '''
 
 INSPECT_RS = '''
 use core::fmt::{self, Write};
-use rtd6_mod::{get_number, Cmd};
+use rtd6_mod::{get_number, cmd};
 
 // A path like "event.items.3.id", built without an allocator.
 struct Path([u8; 40], usize);
@@ -95,8 +93,7 @@ fn item(i: u32, key: &str) -> Option<f64> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
-    Cmd::new("inspect").map("query").str("kind", "towers").int("offset", 0).int("limit", 8)
-        .str("tag", "my-list").end().send();
+    cmd::inspect(|q| q.str("kind", "towers").int("offset", 0).int("limit", 8).str("tag", "my-list")).send();
 }
 
 #[unsafe(no_mangle)]
@@ -111,18 +108,18 @@ pub extern "C" fn on_query() {
 '''
 
 PATCH_RS = '''
-use rtd6_mod::Cmd;
+use rtd6_mod::cmd;
 
 pub fn patch(id: u64, layer: u64) {
-    let (id, layer) = (id as i64, layer as i64);
-    Cmd::new("entity_patch").map("patch").str("kind", "bloons").int("id", id).int("layer", layer)
-        .map("fields").int("hp", 50).end().end().send();
-    Cmd::new("entity_patch").map("patch").str("kind", "projectiles").int("id", id)
+    let (i, l) = (id as i64, layer as i64);
+    cmd::entity_patch(|p| p.str("kind", "bloons").int("id", i).int("layer", l)
+        .map("fields").int("hp", 50).end()).send();
+    cmd::entity_patch(|p| p.str("kind", "projectiles").int("id", i)
         .map("fields").num("damage", 10.0).num("pierce", 20.0).num("remaining", 2.0)
-        .nums("velocity", &[1.0, 0.0]).end().end().send();
-    Cmd::new("entity_patch").map("patch").str("kind", "towers").int("id", id)
-        .map("fields").str("target", "Strong").end().end().send();
-    Cmd::new("damage_bloon").int("id", id).int("layer", layer).int("amount", 5).send();
+        .nums("velocity", &[1.0, 0.0]).end()).send();
+    cmd::entity_patch(|p| p.str("kind", "towers").int("id", i)
+        .map("fields").str("target", "Strong").end()).send();
+    cmd::damage_bloon(id, 5).layer(layer).send();
 }
 '''
 
@@ -160,14 +157,14 @@ pub extern "C" fn before_upgrade() {
 
 LISTEN_RS = '''
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use rtd6_mod::{decide, Cmd};
+use rtd6_mod::{decide, cmd};
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    Cmd::new("listen").str("event", "before_fire").bool("enabled", enabled).send();
+    cmd::listen("before_fire", enabled).send();
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 #[unsafe(no_mangle)]
@@ -218,7 +215,7 @@ fn on_tick(ctx) {
 '''
 
 LEAK_RS = '''
-use rtd6_mod::{decide, events, Cmd};
+use rtd6_mod::{decide, events, cmd};
 
 // A leak never costs more than 10 lives.
 #[unsafe(no_mangle)]
@@ -228,7 +225,7 @@ pub extern "C" fn before_leak() {
 // Each leaked bloon pays $25.
 #[unsafe(no_mangle)]
 pub extern "C" fn on_bloon_gone() {
-    if events::reason() == events::LEAKED { Cmd::new("cash").int("amount", 25).send(); }
+    if events::reason() == events::LEAKED { cmd::cash(25.0).send(); }
 }
 '''
 
@@ -269,26 +266,26 @@ fn on_bloon_gone(ctx) {
 '''
 
 UI_RS = '''
-use rtd6_mod::Cmd;
+use rtd6_mod::cmd;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
-    Cmd::new("ui").map("widget").str("id", "panel")
+    cmd::ui(|w| w.str("id", "panel")
         .map("tree").str("name", "Panel").bool("active", true).end()
         .map("actions").str("Body/Button", "on_click").end()
-        .bool("modal", true).end().send();
+        .bool("modal", true)).send();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_click() {
-    Cmd::new("cash").int("amount", 500).send();
-    Cmd::new("remove_ui").str("id", "panel").send();
+    cmd::cash(500.0).send();
+    cmd::remove_ui("panel").send();
 }
 '''
 
 R_BONUS_RS = '''
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static BONUS: AtomicI64 = AtomicI64::new(50);
 
@@ -296,7 +293,7 @@ static BONUS: AtomicI64 = AtomicI64::new(50);
 pub extern "C" fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let bonus = BONUS.fetch_add(25, Relaxed) + 25;
-    Cmd::new("cash").int("amount", bonus).send();
+    cmd::cash(bonus as f64).send();
 }
 '''
 
@@ -334,22 +331,22 @@ pub extern "C" fn before_fire() { decide::damage(event::damage() * 2.0); }
 '''
 
 R_WAVE_RS = '''
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_round_start() {
     if ctx::round() as i64 % 5 != 4 { return; }
-    Cmd::new("spawn").str("name", "Pink").int("count", 20).num("spacing", 0.15).send();
-    Cmd::new("popup").str("title", "Bonus wave").str("body", "20 Pinks incoming!").send();
+    cmd::spawn("Pink", 20, 0.15).send();
+    cmd::popup("Bonus wave", "20 Pinks incoming!").send();
 }
 '''
 
 R_HEAL_RS = '''
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_round_end() {
-    if ctx::lives() < 20.0 { Cmd::new("lives").num("value", 20.0).send(); }
+    if ctx::lives() < 20.0 { cmd::lives(20.0).send(); }
 }
 '''
 

@@ -309,7 +309,7 @@ The same script in Rust (a Wasm module; see "WebAssembly scripts (Rust)" below).
 
 ```rust
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static REWARD: AtomicI64 = AtomicI64::new(100);
 
@@ -319,7 +319,7 @@ pub extern "C" fn on_new_game() { REWARD.store(100, Relaxed); }
 pub extern "C" fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let reward = REWARD.fetch_add(10, Relaxed) + 10;
-    Cmd::new("cash").int("amount", reward).send();
+    cmd::cash(reward as f64).send();
 }
 ```
 
@@ -417,8 +417,9 @@ python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
 ```
 
 Hooks have the same names as in Rhai, as exported `extern "C" fn()`. State lives in statics.
-Commands are built with `Cmd` (`Cmd::new("cash").int("amount", 25).send()`; `map` / `list` ...
-`end` for nested values) straight into the module's own command buffer, which the host reads after
+Commands are built with the typed builders in `cmd` (`cmd::cash(25.0).player(1).send()`; a nested
+value such as a widget in a closure, `cmd::ui(|w| w.str("id", "panel"))`), by number, not by name
+(`FIELDS.md`, "Commands"), straight into the module's own command buffer, which the host reads after
 the hook: no JSON and no host call (`tools/modsdk-rs/src/abi.rs`, "Commands"). At most 512 per
 callback; the SDK's buffer holds 64 KiB. `send` returns `false`, queueing nothing, if it is full.
 Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
@@ -1164,14 +1165,14 @@ In Rust:
 
 ```rust
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use rtd6_mod::Cmd;
+use rtd6_mod::cmd;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    Cmd::new("listen").str("event", "before_fire").bool("enabled", enabled).send();
+    cmd::listen("before_fire", enabled).send();
 }
 ```
 

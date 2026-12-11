@@ -524,12 +524,17 @@ pub(crate) mod test_guest {
             V::M(m) => { out.push(7); out.extend((m.len() as u32).to_le_bytes()); for (k, v) in m { text(k, out); put(v, out); } }
         }
     }
-    /// Command `op` with `fields`, encoded.
+    /// Command `op` with `fields` (by name), encoded with their ids (`mod_commands`).
     pub fn cmd<'a>(op: &'a str, fields: Vec<(&'a str, V<'a>)>) -> Vec<u8> {
-        let mut m = vec![("op", V::S(op))];
-        m.extend(fields);
-        let mut out = Vec::new();
-        put(&V::M(m), &mut out);
+        let c = crate::mod_commands::COMMANDS.iter().find(|c| c.op() == op).unwrap_or_else(|| panic!("no command {op}"));
+        let mut out = vec![8];
+        out.extend(c.id.to_le_bytes());
+        out.extend((fields.len() as u16).to_le_bytes());
+        for (k, v) in &fields {
+            let f = c.fields.iter().find(|f| f.name == *k).unwrap_or_else(|| panic!("{op}: no field {k}"));
+            out.extend(f.id.to_le_bytes());
+            put(v, &mut out);
+        }
         out
     }
     /// `bytes` as a data segment at `at`.
@@ -806,6 +811,6 @@ mod tests {
             assert_eq!(d.unsubscribe, left == 0);
         }
         let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
-        assert_eq!(out, test_guest::cmd("cash", vec![("amount", test_guest::V::I(100))]));
+        assert_eq!(out, test_guest::cmd("cash", vec![("amount", test_guest::V::F(100.0))]));
     }
 }

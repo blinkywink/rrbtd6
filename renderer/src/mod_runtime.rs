@@ -86,6 +86,12 @@ fn decode<T:serde::de::DeserializeOwned>(value:&Dynamic)->Result<T,String>{
     if serde_json::to_vec(&json).map_err(|e|e.to_string())?.len()>262144{return Err("Callback output exceeds 256 KiB".into());}
     serde_json::from_value(json).map_err(|e|e.to_string())
 }
+/// A Rhai callback's commands: its array (as JSON, whose size is checked) through `mod_commands`.
+fn rhai_commands(value:&Dynamic)->Result<Vec<Command>,String>{
+    let json:Value=rhai::serde::from_dynamic(value).map_err(|e|e.to_string())?;
+    if serde_json::to_vec(&json).map_err(|e|e.to_string())?.len()>262144{return Err("Callback output exceeds 256 KiB".into());}
+    json.as_array().ok_or("A callback returns an array of commands")?.iter().map(crate::mod_commands::from_json).collect()
+}
 fn state_size(state:&Dynamic)->Result<(),String>{
     let state:Value=rhai::serde::from_dynamic(state).map_err(|e|e.to_string())?;
     if serde_json::to_vec(&state).map_err(|e|e.to_string())?.len()>65536{return Err("Script state exceeds 64 KiB".into());}Ok(())
@@ -572,8 +578,6 @@ impl Widget {
 }
 fn valid_player(p:Option<u8>)->bool{p.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS)}
 fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')}
-fn one_f32()->f32{1.0}
-fn yes_bool()->bool{true}
 #[derive(Clone,Debug,PartialEq)]
 pub struct ModProp {
     pub owner:String,
@@ -596,41 +600,11 @@ pub struct PickRequest {
     /// for checking the pick when it arrives (`Runtime::pick_allowed`).
     pub dismissed:bool,
 }
-#[derive(Clone,Debug,Deserialize)]
-#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
-enum Command {
-    Listen {event:String,enabled:bool},
-    Inspect {query:crate::mod_entities::Query},
-    EntityPatch {patch:crate::mod_entities::Patch},
-    DamageBloon {id:u64,#[serde(default)]layer:Option<u64>,amount:i32,#[serde(default)]tower:Option<u64>},
-    TransformBloon {id:u64,#[serde(default)]layer:Option<u64>,bloon:String},
-    Prop {id:String,asset:String,pos:[f32;3],#[serde(default)]rot:f32,#[serde(default="one_f32")]scale:f32,#[serde(default)]anim:String,#[serde(default="yes_bool")]visible:bool},
-    RemoveProp {id:String},
-    PickMap {tag:String,#[serde(default)]prompt:String,#[serde(default)]player:Option<u8>},
-    CancelPick {#[serde(default)]player:Option<u8>},
-    SpawnEffect {pos:[f32;2],fx:String,#[serde(default="one_f32")]scale:f32},
-    /// `player` (api 2): whose wallet (`Game::mod_cash`).
-    Cash {amount:f64,#[serde(default)]player:Option<u8>}, Lives {value:f64},
-    /// api 2 (versus): `path`, a track; `camo` / `regrow` / `fortified` variants.
-    Spawn {name:String,count:u32,spacing:f32,#[serde(default)]path:Option<u8>,#[serde(default)]camo:bool,#[serde(default)]regrow:bool,#[serde(default)]fortified:bool},
-    /// Buys and places a tower as the player would (cash, land and overlap checked; refused quietly).
-    /// api 2 (versus): `player`, bought by and owned by that player (`Game::mod_place_tower`).
-    PlaceTower {tower:String,pos:[f32;2],#[serde(default)]player:Option<u8>},
-    /// api 2 (versus): ends the match; `winner` / `winners` win, or `losers` lose (one of them;
-    /// none: everyone loses).
-    EndMatch {#[serde(default)]winner:Option<u8>,#[serde(default)]winners:Option<Vec<u8>>,#[serde(default)]losers:Option<Vec<u8>>},
-    ClearBloons, ResetCooldowns,
-    Ui {widget:Widget}, RemoveUi {id:String},
-    Popup {title:String,body:String,#[serde(default)]player:Option<u8>},
-    /// api 2: the world camera (`mod_camera`), back to the stock one, the pointer lock.
-    Camera(crate::mod_camera::Request),
-    CameraReset {#[serde(default)]player:Option<u8>},
-    PointerLock {on:bool,#[serde(default)]player:Option<u8>},
-}
+use crate::mod_commands::Command;
 /// Tests: a command's text as the runtime parses it, if it is a `camera`.
 #[cfg(test)]
 pub(crate) fn parse_camera(json:&str)->Option<crate::mod_camera::Request>{
-    match serde_json::from_str::<Command>(json).ok()?{Command::Camera(r)=>Some(r),_=>None}
+    crate::mod_commands::from_json(&serde_json::from_str(json).ok()?).ok()?.camera_request()
 }
 impl Command {
     fn validate(&self,g:&Game)->Result<(),String>{
@@ -658,7 +632,7 @@ impl Command {
             Self::Ui{widget}=>return widget.validate(),
             Self::RemoveUi{id}=>id.len()<=64,
             Self::Popup{title,body,player}=>title.len()<=160&&body.len()<=4096&&valid_player(*player),
-            Self::Camera(r)=>r.valid(),
+            Self::Camera{..}=>self.camera_request().is_some_and(|r|r.valid()),
             Self::CameraReset{player}|Self::PointerLock{player,..}=>player.is_none_or(|p|(p as usize)<crate::mod_camera::SLOTS),
             _=>true,
         };
@@ -909,7 +883,7 @@ impl Runtime {
                     let result={
                         let _guard=GameScopeGuard::enter(g,&call);
                         e.call_fn_with_options::<Array>(options,&mut Scope::new(),ast,event,(ctx,))
-                    }.map_err(|e|e.to_string()).and_then(|a|decode::<Vec<Command>>(&a.into()));
+                    }.map_err(|e|e.to_string()).and_then(|a|rhai_commands(&a.into()));
                     result.and_then(|c|{state_size(state)?;Ok(c)})
                 },
                 Body::Wasm(module)=>{
@@ -917,7 +891,7 @@ impl Runtime {
                     let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
                     out.and_then(|o|{
                         if o.decision!=Decision::default(){return Err("Only before_ hooks can decide".into());}
-                        crate::mod_wire::commands::<Command>(&o.commands,512)
+                        crate::mod_wire::commands(&o.commands,512)
                     })
                 },
             };
@@ -934,7 +908,7 @@ impl Runtime {
                 if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{
                     command.validate(g)?;
-                    if script.api<2&&matches!(command,Command::Camera(_)|Command::CameraReset{..}|Command::PointerLock{..}){return Err("camera and pointer_lock need api_version 2".into());}
+                    if script.api<2&&matches!(command,Command::Camera{..}|Command::CameraReset{..}|Command::PointerLock{..}){return Err("camera and pointer_lock need api_version 2".into());}
                     if let Command::Listen{event,..}=command {
                         if !script.events.contains(event){return Err(format!("No one-argument callback named {event}"));}
                     }
@@ -990,16 +964,16 @@ impl Runtime {
                     let one=winner.map(|w|vec![w]);
                     g.mod_end_match(one.as_deref().or(winners.as_deref()),losers.as_deref());
                 },
-                Command::ClearBloons=>{
+                Command::ClearBloons{}=>{
                     // (`clear_bloons` notes nothing while the runtime is out of the game.)
                     if self.notify&crate::mod_events::BLOON_EVENTS!=0{for i in 0..g.bloons.len(){g.mod_note_removed(i,crate::mod_events::REMOVED);}}
                     g.clear_bloons();
                 },
-                Command::ResetCooldowns=>g.reset_cooldowns(),
+                Command::ResetCooldowns{}=>g.reset_cooldowns(),
                 Command::Ui{widget}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=widget.id);self.widgets.push(OwnedWidget{owner:script.id.clone(),widget});self.revision+=1;},
                 Command::RemoveUi{id}=>{self.widgets.retain(|w|w.owner!=script.id||w.widget.id!=id);self.revision+=1;},
                 Command::Popup{title,body,player}=>{self.popups.insert(player,(title,body));self.revision+=1;},
-                Command::Camera(r)=>self.camera.camera(&script.id,&r),
+                c@Command::Camera{..}=>if let Some(r)=c.camera_request(){self.camera.camera(&script.id,&r)},
                 Command::CameraReset{player}=>self.camera.reset(player),
                 Command::PointerLock{on,player}=>self.camera.lock(&script.id,on,player),
             }}
@@ -1197,7 +1171,7 @@ mod tests {
         let ast=e.compile("fn run(ctx) { this.n = 5; [#{op: \"cash\", amount: this.n * 2}] }").unwrap();
         let mut state:rhai::Dynamic=rhai::Map::new().into();
         let out=e.call_fn_with_options::<Array>(CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut state),&mut scope,&ast,"run",(rhai::Map::new(),)).unwrap();
-        let commands:Vec<Command>=rhai::serde::from_dynamic(&out.into()).unwrap();
+        let commands=rhai_commands(&out.into()).unwrap();
         assert!(matches!(commands[0],Command::Cash{amount,..} if amount==10.0));
         assert_eq!(state.cast::<rhai::Map>()["n"].as_int().unwrap(),5);
     }

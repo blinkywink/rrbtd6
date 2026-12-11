@@ -88,7 +88,7 @@ fn on_round_end(ctx) {
     [#{op: &quot;cash&quot;, amount: this.bonus}]
 }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{ctx, Cmd};
+use rtd6_mod::{ctx, cmd};
 
 static BONUS: AtomicI64 = AtomicI64::new(50);
 
@@ -96,7 +96,7 @@ static BONUS: AtomicI64 = AtomicI64::new(50);
 pub extern &quot;C&quot; fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let bonus = BONUS.fetch_add(25, Relaxed) + 25;
-    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, bonus).send();
+    cmd::cash(bonus as f64).send();
 }</code></pre>
 
 <h2 id="shield">A shield that absorbs the first 10 health hits</h2>
@@ -143,13 +143,13 @@ pub extern &quot;C&quot; fn before_fire() { decide::damage(event::damage() * 2.0
     [#{op: &quot;spawn&quot;, name: &quot;Pink&quot;, count: 20, spacing: 0.15},
      #{op: &quot;popup&quot;, title: &quot;Bonus wave&quot;, body: &quot;20 Pinks incoming!&quot;}]
 }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{ctx, Cmd};
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{ctx, cmd};
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_start() {
     if ctx::round() as i64 % 5 != 4 { return; }
-    Cmd::new(&quot;spawn&quot;).str(&quot;name&quot;, &quot;Pink&quot;).int(&quot;count&quot;, 20).num(&quot;spacing&quot;, 0.15).send();
-    Cmd::new(&quot;popup&quot;).str(&quot;title&quot;, &quot;Bonus wave&quot;).str(&quot;body&quot;, &quot;20 Pinks incoming!&quot;).send();
+    cmd::spawn(&quot;Pink&quot;, 20, 0.15).send();
+    cmd::popup(&quot;Bonus wave&quot;, &quot;20 Pinks incoming!&quot;).send();
 }</code></pre>
 
 <h2 id="heal">Top up lives when they get low</h2>
@@ -157,11 +157,11 @@ pub extern &quot;C&quot; fn on_round_start() {
     if ctx.lives &lt; 20 { return [#{op: &quot;lives&quot;, value: 20}]; }
     []
 }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{ctx, Cmd};
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{ctx, cmd};
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() {
-    if ctx::lives() &lt; 20.0 { Cmd::new(&quot;lives&quot;).num(&quot;value&quot;, 20.0).send(); }
+    if ctx::lives() &lt; 20.0 { cmd::lives(20.0).send(); }
 }</code></pre>
 <div class="callout tip"><strong>Tip</strong><p>Commands from one callback are validated together; if any is invalid, none apply and the script stops for that match.</p></div>
 
