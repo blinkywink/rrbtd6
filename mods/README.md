@@ -339,15 +339,19 @@ array of commands. Supported commands:
 - `#{op:"lives", value:200}` sets lives; does not revive an ended game.
 - `#{op:"spawn", name:"Blue", count:30, spacing:0.2}` queues native spawns in any mode (api_version 2 also takes `path`, `camo`, `regrow`, `fortified`).
 - `#{op:"clear_bloons"}` / `#{op:"reset_cooldowns"}`.
-- `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup.
+- `#{op:"popup", title:"Hello", body:"Your text"}` opens a native modal OK popup (api_version 2: `player`, see "Players and versus").
+- `#{op:"place_tower", tower:"DartMonkey", pos:[x, y]}` buys and places a tower as the acting player would (refused quietly if it can't be placed or paid for); api_version 2 takes `player`.
+- `#{op:"end_match", winners:[1]}` (api_version 2) ends the match; see "Players and versus".
 - `#{op:"ui", widget:#{id:"panel", tree:node, actions:#{"Button":"on_click"}, modal:true, tower_types:["my-mod-tower"]}}`
   creates/replaces a custom native UI tree owned by this script. When `tower_types` is non-empty,
   the widget shows only while a matching tower is selected and button actions deliver `ctx.event.tower`.
+  `player: 1` (api_version 2) shows it to that co-op player only.
 - `#{op:"remove_ui", id:"panel"}` removes one of this script's widgets.
 - `#{op:"prop", id:"gate", asset:"mod:my-mod/portal", pos:[x, y, z], rot:0.0, scale:1.0, anim:"Idle", visible:true}`
   and `#{op:"remove_prop", id:"gate"}` place, move, scale, animate, and remove custom 3D map props (max 256).
 - `#{op:"pick_map", tag:"place_portal", prompt:"Click on a track"}` and `#{op:"cancel_pick"}` enter/exit
-  interactive map-pick mode, delivering `on_map_pick(ctx)` with `ctx.event = #{tag, x, y}` (co-op synced).
+  interactive map-pick mode, delivering `on_map_pick(ctx)` with `ctx.event = #{tag, x, y, player}` (co-op synced;
+  `player` on either, api_version 2: one player's pick).
 - `#{op:"spawn_effect", pos:[x, y], fx:"...", scale:1.0}` plays an existing native particle effect on the map.
 
 ### Custom UI, not an in-game editor
@@ -971,6 +975,38 @@ cooldown, as `cancel` does. `skip` without a `target` is `cancel`. `#{target: r}
 at bloon `r` instead (its direction, unless `direction` is returned too, and the shots' target).
 `cancel` keeps its meaning (no emission, cooldown spent). Splash, auras and other area effects
 still hit every lane.
+
+**Placing for a player.** `#{op: "place_tower", tower: "DartMonkey", pos: [x, y], player: 1}` buys the
+tower as that player would (their cash, free towers and discounts, their co-op area; refused quietly if
+they can't pay or build there) and it is theirs, from any hook (another player's button, `on_tick`).
+Refund it with `cash` to make it free. Single player: only player 0. A mod's own placement doesn't go
+through `before_place` / `on_tower_placed` (as before). Without `player`: as before, the acting player's.
+
+**Each player's own panel, popup and pick.** `player: 1` on a widget (`ui`), a `popup` or a `pick_map`
+shows it to that player only. The widget list is the same on every player's copy (it is part of the
+shared script state); only what each one draws differs. Only that player can press its buttons (another
+player's press is refused in co-op, so `ctx.player` in the handler is always them) and only they can
+answer the pick; a modal widget blocks only them. Without `player`: everyone, as before. A popup for one
+player and one for everyone can be up at once (theirs is shown first); dismissing is local. A new
+`pick_map` replaces the one for the same audience; `#{op: "cancel_pick", player: 1}` cancels only that
+player's.
+
+**Ending the match.** `#{op: "end_match", winners: [1]}` (or `winner: 1`, or `losers: [0]`: everyone else
+wins; none of them: everyone loses) ends it: each player sees their own Victory or Defeat screen. Single
+player: `winners: [0]` is a win, `[]` a loss. Only the first one counts; players not in the match are left
+out. The game stops (no more steps, no round start, Continue, Restart or Freeplay), and a match a mod
+ended records no result on the profile and pays no Monkey Money. Wasm: `players::end_match(mask)` (the
+winners as bits). Hit hooks can't send commands: note a loss in `before_leak` and end the match from
+`on_tick` or `on_bloon_gone`. A player leaving is the place to end it too (`on_player_left`): a host
+quitting on purpose comes there as well, since another player takes the match over and frames the old
+host's leave (within about ten seconds).
+
+**Example.** `tools/mod_examples/versus-lanes` (Rust `src/lib.rs`, Rhai twin `lanes.rhai`; play it on
+Infernal in a private co-op room): native rounds held with `before_round_start` and the mod's own waves
+sent down both lanes every 20 s, income every 6 s, a send panel per player (`player`), 100 lives each
+(`before_leak` cancelled), towers only on your side (`before_place` with `closest_point`) and shooting only
+at your lane (`before_fire` skip), `end_match` at 0 lives or when a player leaves. Wasm helpers it uses:
+`track::count()`, `track::closest(x, y)`.
 
 ```javascript
 // Player 0 defends track 0, player 1 track 1.

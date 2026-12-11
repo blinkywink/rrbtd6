@@ -1585,6 +1585,50 @@ fn before_leak(ctx) {
 fn on_round_end(ctx) { [#{op: "cash", amount: 200}] }
 """
 
+VERSUS_END_RHAI = """
+// Each player's own send button; the match ends when someone's lives run out.
+fn on_match_start(ctx) {
+    let out = [];
+    for p in ctx.event.players {
+        out.push(#{op: "ui", widget: #{id: `send${p}`, player: p, actions: #{"": "send"},
+            tree: #{name: "Send", active: true, children: []}}});
+    }
+    out
+}
+fn send(ctx) {   // only the panel's player can press it: ctx.player is that player
+    [#{op: "cash", amount: -25, player: ctx.player}, #{op: "spawn", name: "Red", count: 8, spacing: 0.3, path: 1 - ctx.player}]
+}
+fn before_leak(ctx) { this.loser = ctx.event.path; #{cancel: true} }   // a leak on your lane (track = slot) loses
+fn on_tick(ctx) {
+    if this.loser != () && !this.ended { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
+    []
+}
+fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }
+"""
+
+VERSUS_END_RS = """
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{ctx, decide, events, players, try_command_fmt};
+static LOSER: AtomicI32 = AtomicI32::new(-1);
+static ENDED: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn send() {
+    let p = ctx::player();
+    try_command_fmt::<128>(format_args!(r#"{{"op":"cash","amount":-25,"player":{p}}}"#));
+    try_command_fmt::<128>(format_args!(r#"{{"op":"spawn","name":"Red","count":8,"spacing":0.3,"path":{}}}"#, 1 - p));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let loser = LOSER.load(Relaxed);
+    if loser >= 0 && !ENDED.swap(true, Relaxed) { players::end_match(players::mask() & !(1 << loser)); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn on_player_left() { players::end_match(players::mask()); }
+"""
+
 VERSUS_RS = """
 // Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod's own.
@@ -1612,7 +1656,7 @@ pub extern "C" fn on_round_end() { command(r#"{"op":"cash","amount":200}"#); }
 """
 
 page("versus", "Scripting", "Players & versus",
-     "Who did what in co-op, each player's cash, sending bloons down a lane, and holding back abilities and rounds.",
+     "Who did what in co-op, each player's cash, sending bloons down a lane, holding back abilities and rounds, each player's own panel, and ending the match.",
      f"""
 <p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
 a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
@@ -1656,8 +1700,12 @@ timers) it's split evenly among the players.</p>
 <h2 id="spawn">Sending bloons down a lane</h2>
 <p><code>#{{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}}</code> puts them on track 1 (see
 <code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
-alternating over the map's spawn tracks; for the same waves on every lane, use an empty round set and spawn each wave
-on each lane's track.</p>
+alternating over the map's spawn tracks; for the same waves on every lane, change the rounds (an empty round set, or hold
+them with <code>before_round_start</code> as the example below does) and spawn each wave on each lane's track.</p>
+<p><code>#{{op: "place_tower", tower: "DartMonkey", pos: [x, y], player: 1}}</code> buys a tower for that player, as they
+would: from their cash (refused if they can't pay, or can't build there), and it's theirs. Refund it with
+<code>cash</code> to make it free. A mod's own placement doesn't go through <code>before_place</code> or
+<code>on_tower_placed</code>.</p>
 
 <h2 id="lanes">Lanes: before_fire</h2>
 <p><code>before_fire</code> also has <code>player</code>, <code>target</code> (the aimed bloon's reference, <code>()</code> for none;
@@ -1675,9 +1723,32 @@ again (targeting that doesn't use the list) or past 32 costs the cooldown like <
 ])}
 <p>Both take <code>#{{cancel: true}}</code>. A cancelled round start also holds auto start until a round is started by hand.</p>
 
+<h2 id="own">Each player's own panel, popup and pick</h2>
+<p>A widget (<code>ui</code>), <code>popup</code> or <code>pick_map</code> with <code>player: 1</code> shows only to that player.
+The list of widgets is still the same for everyone (the script is shared); only what each player sees differs. Only
+that player can press its buttons, so <code>ctx.player</code> in its handler is always them, and only they can answer the
+pick. A modal widget blocks only its player. Without <code>player</code>, everyone sees it, as before.
+<code>#{{op: "cancel_pick", player: 1}}</code> cancels just that player's pick.</p>
+
+<h2 id="end">Ending the match</h2>
+<p><code>#{{op: "end_match", winners: [1]}}</code> ends the match: those players see their Victory screen, every other player
+their Defeat screen. Or <code>winner: 1</code>, or <code>losers: [0]</code> (everyone else wins); with none of them everyone
+loses. Single player: <code>winners: [0]</code> is a win. Only the first one counts. The game stops (no Continue, Freeplay
+or Restart), and a match a mod ended records no result on the player's profile and pays no Monkey Money. Rust:
+<code>players::end_match(mask)</code> (winners as bits). Hit hooks (<code>before_leak</code>) can't send commands: note the loss
+there and end the match from <code>on_tick</code> or <code>on_bloon_gone</code>.</p>
+<p>When a player leaves, <code>on_player_left</code> is the place to hand the others the win. That covers a host quitting
+on purpose too: another player takes over the match and the old host's leave reaches the script (within about ten
+seconds).</p>
+{code(VERSUS_END_RHAI, "rhai")}
+{code(VERSUS_END_RS, "rust")}
+
 <h2 id="example">Example: two lanes</h2>
 {code(VERSUS_RHAI, "rhai")}
 {code(VERSUS_RS, "rust")}
+<p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
+play it on Infernal in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
+a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane.</p>
 """)
 
 page("camera", "Scripting", "Camera",

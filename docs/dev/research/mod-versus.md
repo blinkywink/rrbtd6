@@ -419,3 +419,43 @@ spike branch's); no wire change. `mod_free_*` digests unchanged.
 - **`before_round_start`:** in `start_round` after its early return; a cancel sets `block_auto`.
 - **Open:** `place_tower` with `player` (sec. 4.3; needs nested actor scoping: `place` pays from
   `g.cash`); `skip` within the same attack; `target` for bespoke targeters' projectiles.
+
+## 10. Stage 2 as built (2026-12-10)
+
+Tests: `renderer/src/game/mod_versus_tests.rs` (stage 2 sections; co-op pairs check digests and
+action results agree). Docs: README "Players and versus", website `/docs/versus/` (#own, #end,
+example). Co-op VERSION 30.
+
+- **Co-op bug found:** `Action::ModEvent` / `ModTowerEvent` / `ModPick` refused an owner with a
+  colon, but every script ID is `<mod id>:<script>` (mod_content.rs), so no mod button or map pick
+  ever reached a co-op match. Now `script_id` (alphanumerics and `._-:`, up to 160) in
+  `match_flow.rs`; that is a wire-level acceptance change, hence VERSION 30.
+- **Per player (sec. 4.6, built as `player: Option<u8>` rather than `players`):** `Widget::player`,
+  `popup` / `pick_map` / `cancel_pick` `player`. `Runtime::popups` (by audience; `popup_for`,
+  `dismiss_popup`, local), `Runtime::picks` (one per audience; `pick_for`; a local cancel only
+  marks it `dismissed`, so the picker's own copy still validates the pick when it arrives:
+  `pick_allowed`). `ModUi::sync` keeps every widget (it zips with the runtime's list) and forces
+  another player's inactive. Local slot: `Game::mod_view_slot` (`coop_view`, presentation only).
+- **`end_match`:** `winner` / `winners` / `losers` (one; none = everyone loses). `Game::match_result`
+  (winner bits), fed to `coop_digest` only when set; `step` and `start_round` return early,
+  `continue_enabled` false, `start_freeplay` a no-op (co-op Continue / Restart / Freeplay are refused
+  anyway: not `game_over` / `won`). Frontend: `Game::mod_won(local slot)` picks Victory /
+  CoopVictory or Defeat / CoopDefeat; no profile record, no Monkey Money (`trophy_reward` 0), the
+  Freeplay buttons hidden, the Defeat screen's "continued" close and the level-up check skip it.
+- **Host quitting on purpose (sec. 8 item 7):** no frontend handling needed. `Wire::Bye` makes the
+  guest take over (`transport.rs` `take_over`), which `drop_player`s the old host: a framed Leave
+  (`match_flow` test `another_player_takes_over_hosting_from_the_frames_it_has`), so
+  `on_player_left` runs and the mod ends the match, after the takeover's hold (up to about 10 s).
+- **`place_tower` `player`:** `Game::mod_place_tower`: that player's actor scope (the current actor
+  set aside and restored; outside an action the step's free towers / discounts kept), charged and
+  checked as their own placement, the tower written to `Wallets::owners` (the replica's step takes it
+  up; `Replica::claim` no longer overwrites an owner already there). Decision: charged, not free (a
+  mod refunds with `cash`). Mod placements still skip `before_place` / `on_tower_placed` (the runtime
+  is out of the game during dispatch).
+- **Example `tools/mod_examples/versus-lanes`** (Rhai `lanes.rhai`, Rust `src/lib.rs`; tests
+  `mod_versus_lanes_example_rhai` / `_wasm`, the Wasm one skipped when not built). Map: Infernal (top
+  track 0 / bottom track 1, 13.8 apart at the closest; the only two-lane map with halves). Rounds:
+  held with `before_round_start` (the mod's waves come from `on_tick`); towers fire with no round
+  running. SDK: `players::end_match`, `track::count`, `track::closest`.
+- **Open:** the shared HUD lives still show the mode's lives (the mod's are on each panel); with
+  rounds held, round-based income (farms, round bonus) doesn't happen; splash still crosses lanes.

@@ -321,6 +321,8 @@ fn mod_versus_docs_sample_compiles() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../website/build_docs.py")).unwrap();
     let rhai_src = src.split("VERSUS_RHAI = \"\"\"").nth(1).unwrap().split("\"\"\"").next().unwrap();
     rhai(rhai_src).validate().unwrap();
+    let end_src = src.split("VERSUS_END_RHAI = \"\"\"").nth(1).unwrap().split("\"\"\"").next().unwrap();
+    rhai(end_src).validate().unwrap();
 }
 
 /// `target: <ref>` aims the emission at that bloon: the dart leaves towards the last Red, not

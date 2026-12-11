@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
 <title>Players &amp; versus | RustTD6 Mod Docs</title>
-<meta name="description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, and holding back abilities and rounds.">
+<meta name="description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, holding back abilities and rounds, each player&#x27;s own panel, and ending the match.">
 <link rel="canonical" href="https://rusttd6.com/docs/versus/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Players &amp; versus | RustTD6 Mod Docs">
-<meta property="og:description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, and holding back abilities and rounds.">
+<meta property="og:description" content="Who did what in co-op, each player&#x27;s cash, sending bloons down a lane, holding back abilities and rounds, each player&#x27;s own panel, and ending the match.">
 <meta property="og:url" content="https://rusttd6.com/docs/versus/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -54,7 +54,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 </form>
     <p class="crumb">Scripting</p>
     <h1>Players & versus</h1>
-    <p class="summary">Who did what in co-op, each player's cash, sending bloons down a lane, and holding back abilities and rounds.</p>
+    <p class="summary">Who did what in co-op, each player's cash, sending bloons down a lane, holding back abilities and rounds, each player's own panel, and ending the match.</p>
     
 <p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
 a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
@@ -84,8 +84,12 @@ timers) it's split evenly among the players.</p>
 <h2 id="spawn">Sending bloons down a lane</h2>
 <p><code>#{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}</code> puts them on track 1 (see
 <code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
-alternating over the map's spawn tracks; for the same waves on every lane, use an empty round set and spawn each wave
-on each lane's track.</p>
+alternating over the map's spawn tracks; for the same waves on every lane, change the rounds (an empty round set, or hold
+them with <code>before_round_start</code> as the example below does) and spawn each wave on each lane's track.</p>
+<p><code>#{op: "place_tower", tower: "DartMonkey", pos: [x, y], player: 1}</code> buys a tower for that player, as they
+would: from their cash (refused if they can't pay, or can't build there), and it's theirs. Refund it with
+<code>cash</code> to make it free. A mod's own placement doesn't go through <code>before_place</code> or
+<code>on_tower_placed</code>.</p>
 
 <h2 id="lanes">Lanes: before_fire</h2>
 <p><code>before_fire</code> also has <code>player</code>, <code>target</code> (the aimed bloon's reference, <code>()</code> for none;
@@ -99,6 +103,62 @@ again (targeting that doesn't use the list) or past 32 costs the cooldown like <
 <h2 id="hold">Holding back abilities and rounds</h2>
 <div class="table"><table><thead><tr><th>Interceptor</th><th>When</th><th>ctx.event</th></tr></thead><tbody><tr><td><code>before_ability</code></td><td>a player uses a ready ability (not abilities that go off by themselves)</td><td><code>player</code>, <code>tower</code>, <code>ability</code>, <code>index</code>, <code>x</code>/<code>y</code>, <code>target</code></td></tr><tr><td><code>before_round_start</code></td><td>a round is about to start, by hand or auto start</td><td><code>player</code> (-1 for auto start in co-op), <code>round</code></td></tr></tbody></table></div>
 <p>Both take <code>#{cancel: true}</code>. A cancelled round start also holds auto start until a round is started by hand.</p>
+
+<h2 id="own">Each player's own panel, popup and pick</h2>
+<p>A widget (<code>ui</code>), <code>popup</code> or <code>pick_map</code> with <code>player: 1</code> shows only to that player.
+The list of widgets is still the same for everyone (the script is shared); only what each player sees differs. Only
+that player can press its buttons, so <code>ctx.player</code> in its handler is always them, and only they can answer the
+pick. A modal widget blocks only its player. Without <code>player</code>, everyone sees it, as before.
+<code>#{op: "cancel_pick", player: 1}</code> cancels just that player's pick.</p>
+
+<h2 id="end">Ending the match</h2>
+<p><code>#{op: "end_match", winners: [1]}</code> ends the match: those players see their Victory screen, every other player
+their Defeat screen. Or <code>winner: 1</code>, or <code>losers: [0]</code> (everyone else wins); with none of them everyone
+loses. Single player: <code>winners: [0]</code> is a win. Only the first one counts. The game stops (no Continue, Freeplay
+or Restart), and a match a mod ended records no result on the player's profile and pays no Monkey Money. Rust:
+<code>players::end_match(mask)</code> (winners as bits). Hit hooks (<code>before_leak</code>) can't send commands: note the loss
+there and end the match from <code>on_tick</code> or <code>on_bloon_gone</code>.</p>
+<p>When a player leaves, <code>on_player_left</code> is the place to hand the others the win. That covers a host quitting
+on purpose too: another player takes over the match and the old host's leave reaches the script (within about ten
+seconds).</p>
+<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Each player&#x27;s own send button; the match ends when someone&#x27;s lives run out.
+fn on_match_start(ctx) {
+    let out = [];
+    for p in ctx.event.players {
+        out.push(#{op: &quot;ui&quot;, widget: #{id: `send${p}`, player: p, actions: #{&quot;&quot;: &quot;send&quot;},
+            tree: #{name: &quot;Send&quot;, active: true, children: []}}});
+    }
+    out
+}
+fn send(ctx) {   // only the panel&#x27;s player can press it: ctx.player is that player
+    [#{op: &quot;cash&quot;, amount: -25, player: ctx.player}, #{op: &quot;spawn&quot;, name: &quot;Red&quot;, count: 8, spacing: 0.3, path: 1 - ctx.player}]
+}
+fn before_leak(ctx) { this.loser = ctx.event.path; #{cancel: true} }   // a leak on your lane (track = slot) loses
+fn on_tick(ctx) {
+    if this.loser != () &amp;&amp; !this.ended { this.ended = true; return [#{op: &quot;end_match&quot;, losers: [this.loser]}]; }
+    []
+}
+fn on_player_left(ctx) { [#{op: &quot;end_match&quot;, winners: ctx.event.players}] }</code></pre>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{ctx, decide, events, players, try_command_fmt};
+static LOSER: AtomicI32 = AtomicI32::new(-1);
+static ENDED: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn send() {
+    let p = ctx::player();
+    try_command_fmt::&lt;128&gt;(format_args!(r#&quot;{{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:-25,&quot;player&quot;:{p}}}&quot;#));
+    try_command_fmt::&lt;128&gt;(format_args!(r#&quot;{{&quot;op&quot;:&quot;spawn&quot;,&quot;name&quot;:&quot;Red&quot;,&quot;count&quot;:8,&quot;spacing&quot;:0.3,&quot;path&quot;:{}}}&quot;#, 1 - p));
+}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_tick() {
+    let loser = LOSER.load(Relaxed);
+    if loser &gt;= 0 &amp;&amp; !ENDED.swap(true, Relaxed) { players::end_match(players::mask() &amp; !(1 &lt;&lt; loser)); }
+}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_player_left() { players::end_match(players::mask()); }</code></pre>
 
 <h2 id="example">Example: two lanes</h2>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
@@ -137,10 +197,13 @@ pub extern &quot;C&quot; fn before_leak() {
 }
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() { command(r#&quot;{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:200}&quot;#); }</code></pre>
+<p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
+play it on Infernal in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
+a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/input/"><span>Previous</span>Keys & mouse</a><a class="next" href="/docs/camera/"><span>Next</span>Camera</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#who">Who did it</a></li><li><a href="#players">Players and leaving</a></li><li><a href="#cash">Cash per player</a></li><li><a href="#spawn">Sending bloons down a lane</a></li><li><a href="#lanes">Lanes: before_fire</a></li><li><a href="#hold">Holding back abilities and rounds</a></li><li><a href="#example">Example: two lanes</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#who">Who did it</a></li><li><a href="#players">Players and leaving</a></li><li><a href="#cash">Cash per player</a></li><li><a href="#spawn">Sending bloons down a lane</a></li><li><a href="#lanes">Lanes: before_fire</a></li><li><a href="#hold">Holding back abilities and rounds</a></li><li><a href="#own">Each player's own panel, popup and pick</a></li><li><a href="#end">Ending the match</a></li><li><a href="#example">Example: two lanes</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">
