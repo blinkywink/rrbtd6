@@ -1,0 +1,117 @@
+//! The examples under `tools/mod_examples`, built with the current SDK and run in a real game: the
+//! official mod API v2 example tests. They fail, not skip, when an example is not built:
+//! `sh tools/mod_examples/build_all.sh` (see `tools/mod_api_tests.sh`, which runs the whole suite).
+use super::tests_support::{game, place_near};
+use super::*;
+use crate::mod_runtime::{Definition, Present, Runtime};
+use std::sync::Arc;
+
+/// A built example's Wasm module (`target/wasm32-unknown-unknown/release/<file>.wasm`).
+pub(super) fn built(example: &str, file: &str) -> Vec<u8> {
+    let path = format!("{}/../tools/mod_examples/{example}/target/wasm32-unknown-unknown/release/{file}.wasm", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}\nbuild it first: sh tools/mod_examples/build_all.sh {example}"))
+}
+/// A built example's manifest (`out/mod.json`, from `modsdk.py build`).
+pub(super) fn manifest(example: &str) -> crate::modding::Manifest {
+    let path = format!("{}/../tools/mod_examples/{example}/out/mod.json", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}\nbuild it first: sh tools/mod_examples/build_all.sh {example}"));
+    crate::modding::Manifest::parse(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+/// A sim script (and its presentation module) of a built example.
+pub(super) fn script(id: &str, sim: Vec<u8>, present: Option<Vec<u8>>, tick_interval: u32) -> Definition {
+    let present = present.map_or_else(Present::default, |p| Present { module: format!("assets/scripts/{id}.present.wasm"), digest: String::new(), bytes: Arc::new(p) });
+    Definition { present, api: 2, id: id.into(), source: String::new(), tick_interval, module: String::new(), digest: String::new(), bytes: Arc::new(sim) }
+}
+/// A game as the app loads an example: its content, statuses and shaders declared, its scripts running.
+pub(super) fn example_game(manifest: &crate::modding::Manifest, scripts: Vec<Definition>) -> Game {
+    let original = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json");
+    let json = crate::modding::content::compile(&original, &[manifest]).unwrap();
+    let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+    d.mode = String::new();
+    d.mod_shaders = manifest.shaders.iter().map(|s| crate::mod_shaders::Decl::of(&manifest.id, &manifest.name, s)).collect();
+    let mut g = Game::new(d);
+    g.cash = 1e9;
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(scripts);
+    g
+}
+fn input(frame: u32) -> crate::mod_present::Input {
+    let dt = 1.0 / 60.0;
+    crate::mod_present::Input { slot: 0, dt, now: 1.0 + frame as f64 * dt, look: None, keys: 0, sps: 60.0, screen: [800.0, 600.0] }
+}
+
+/// `tools/mod_examples/status-glow`: a tower's hit poisons a bloon (the sim module); the
+/// presentation module reads it and writes its texel of the `glow` data texture, the uniform and the
+/// bloon's look slot, while the co-op checksum stays what a game without the presentation module has.
+#[test]
+fn status_glow_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
+    let (sim, present) = (built("status-glow", "status_glow_sim"), built("status-glow", "status_glow_present"));
+    let m = manifest("status-glow");
+    let run = |with_layer: bool| {
+        let mut g = example_game(&m, vec![script("status-glow:glow", sim.clone(), Some(present.clone()), 60)]);
+        assert_eq!(g.mod_runtime.frame_modules.len(), 1);
+        let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+        let len = g.track.length();
+        place_near(&mut g, dart, len * 0.3);
+        let mut layer = crate::mod_present::Layer::default();
+        layer.sync(&g.mod_runtime);
+        let (mut lit, mut slots, mut digest) = (0u32, 0usize, blake3::Hasher::new());
+        for s in 0..900u32 {
+            // (Early rounds' bloons pop at the first hit, so poison would not outlast it: Ceramics do.)
+            if s % 100 == 0 { let at = g.mod_track_info(0).unwrap().1 + 40.0; g.spawn(g.by_name["Ceramic"], at); }
+            g.step();
+            if s % 10 == 0 { digest.update(&g.coop_digest()); }
+            if with_layer {
+                layer.pull(&mut g.mod_runtime);
+                let drawn = layer.frame(&g, &input(s));
+                slots += drawn.visuals.iter().filter(|op| matches!(op, crate::mod_visual::Op::Show(_, _, Some((l, _))) if l.slot.is_some())).count();
+                g.mod_runtime.visuals.apply(drawn.visuals);
+                let staging = g.mod_shader_data.lock().unwrap();
+                let data = &staging.mods["status-glow"];
+                if data.tex[0].bytes.chunks(4).any(|t| t[3] == 255 && t[0] > 0) { lit += 1; }
+            }
+        }
+        let poisoned = g.bloons.iter().any(|b| b.mod_data.as_deref().into_iter().flatten().any(|s| !s.statuses.is_empty()));
+        (digest.finalize(), lit, slots, g.popped, poisoned)
+    };
+    let (with, lit, slots, _, _) = run(true);
+    let (without, none, _, _, _) = run(false);
+    assert_eq!(with, without, "the presentation module changed the game");
+    assert!(lit > 0 && slots > 0, "a poisoned bloon got a glow texel ({lit} frames) and a slot look ({slots})");
+    assert_eq!(none, 0);
+}
+
+/// `tools/mod_examples/leak-insurance`: the sim module `publish`es the banked points, and the
+/// presentation module puts them on screen as text; running it changes no checksum.
+#[test]
+fn leak_insurance_presentation_shows_the_published_points_and_changes_nothing_else() {
+    let (sim, present) = (built("leak-insurance", "leak_insurance"), built("leak-insurance", "leak_insurance_present"));
+    let m = manifest("leak-insurance");
+    let run = |with_layer: bool| {
+        let mut g = example_game(&m, vec![script("leak-insurance:insurance", sim.clone(), Some(present.clone()), 1)]);
+        let len = g.track.length();
+        for (name, at) in [("TackShooter", 0.3), ("DartMonkey", 0.2), ("DartMonkey", 0.4)] {
+            let d = g.tower_defs.iter().position(|(n, _)| n == name).unwrap();
+            place_near(&mut g, d, len * at);
+        }
+        let mut layer = crate::mod_present::Layer::default();
+        layer.sync(&g.mod_runtime);
+        let (mut digest, mut lines) = (blake3::Hasher::new(), Vec::<String>::new());
+        for s in 0..2500u32 {
+            if !g.round_active && !g.game_over && g.round < 8 { g.start_round(); }
+            g.step();
+            if s % 50 == 0 { digest.update(&g.coop_digest()); }
+            if with_layer {
+                layer.pull(&mut g.mod_runtime);
+                for t in layer.frame(&g, &input(s)).texts { if lines.last() != Some(&t.text) { lines.push(t.text); } }
+            }
+        }
+        (digest.finalize(), lines)
+    };
+    let (with, lines) = run(true);
+    let (without, none) = run(false);
+    assert_eq!(with, without, "the presentation module changed the game");
+    assert!(none.is_empty());
+    assert!(lines.iter().any(|l| l.starts_with("Leak insurance: ") && l.ends_with(" pops to the next)")), "{lines:?}");
+    assert!(lines.iter().any(|l| !l.starts_with("Leak insurance: 0 points")), "points were banked and shown: {lines:?}");
+}

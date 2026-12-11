@@ -830,9 +830,14 @@ mod tests {
         fresh.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
         assert_eq!(hash(&s), hash(&fresh), "the same state hashes the same, however it was reached");
     }
-    /// `RTD6_GUEST_WASM=<built wasm-shield> cargo test --profile game ... wasm_checksum_cost -- --ignored --nocapture`
+    /// The built tools/mod_examples/wasm-shield (`sh tools/mod_examples/build_all.sh wasm-shield`), or `RTD6_GUEST_WASM=<another guest>`.
+    fn guest_wasm() -> Vec<u8> {
+        let path = std::env::var("RTD6_GUEST_WASM").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/wasm-shield/target/wasm32-unknown-unknown/release/wasm_shield.wasm").into());
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e} (sh tools/mod_examples/build_all.sh wasm-shield)"))
+    }
+    /// `cargo test --profile game ... wasm_checksum_cost -- --ignored --nocapture`
     #[test] #[ignore = "timing; needs a built guest module"] fn wasm_checksum_cost() {
-        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 2).unwrap();
+        let mut s = Script::new(&guest_wasm(), 2).unwrap();
         let pages = s.instance.get_memory(&s.store, "memory").map_or(0, |m| m.data(&s.store).len() / 65536);
         let full = |s: &Script| { let mut h = blake3::Hasher::new(); for n in &s.state_names { if let Some(wasmi::Extern::Memory(m)) = s.instance.get_export(&s.store, n) { h.update(m.data(&s.store)); } } h.finalize() };
         let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..200 { f(); } t.elapsed().as_nanos() / 200 };
@@ -882,7 +887,7 @@ mod tests {
     }
     /// `RTD6_GUEST_WASM=<built tools/mod_examples/wasm-shield> cargo test ... -- --ignored`
     #[test] #[ignore = "needs a built guest module"] fn sdk_example_runs() {
-        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 2).unwrap();
+        let mut s = Script::new(&guest_wasm(), 2).unwrap();
         for left in (0..5).rev() {
             let d = s.call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision;
             assert!(d.cancel);

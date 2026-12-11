@@ -206,8 +206,7 @@ fn spike_drop(script: Option<Definition>) {
         Some(s) => s,
         None => {
             let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/drop.wasm"))) else {
-                eprintln!("spike-drop not built; skipped");
-                return;
+                panic!("spike-drop is not built: sh tools/mod_examples/build_all.sh spike-drop");
             };
             let m = crate::modding::Manifest::parse(&manifest).unwrap();
             assert_eq!(m.input, Some(crate::mod_input::Decl { claim_keys: vec!["B".into()], claim_mouse: vec![], mouse_move: true }));
@@ -328,8 +327,7 @@ fn orbit_camera(script: Option<Definition>) {
         Some(s) => s,
         None => {
             let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/orbit.wasm"))) else {
-                eprintln!("orbit-camera not built; skipped");
-                return;
+                panic!("orbit-camera is not built: sh tools/mod_examples/build_all.sh orbit-camera");
             };
             let m = crate::modding::Manifest::parse(&manifest).unwrap();
             let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
@@ -381,7 +379,7 @@ fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
 fn presentation_module_predicts_and_never_snaps() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
     let (Ok(sim), Ok(present)) = (std::fs::read(format!("{dir}predict_walk_sim.wasm")), std::fs::read(format!("{dir}predict_walk_present.wasm"))) else {
-        eprintln!("SKIPPED: predict-walk not built (cargo build --release --target wasm32-unknown-unknown in tools/mod_examples/predict-walk)"); return;
+        panic!("predict-walk is not built: sh tools/mod_examples/build_all.sh predict-walk");
     };
     let present = crate::mod_runtime::Present { module: "assets/scripts/walk.present.wasm".into(), digest: String::new(), bytes: std::sync::Arc::new(present) };
     let def = || Definition { present: present.clone(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim.clone()) };
@@ -444,7 +442,7 @@ fn predict_walk_speed() -> f64 { 60.0 }
 #[test]
 fn predict_walk_refuses_bad_messages() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
-    let Ok(sim) = std::fs::read(format!("{dir}predict_walk_sim.wasm")) else { eprintln!("SKIPPED: predict-walk not built"); return };
+    let Ok(sim) = std::fs::read(format!("{dir}predict_walk_sim.wasm")) else { panic!("predict-walk is not built: sh tools/mod_examples/build_all.sh predict-walk") };
     let def = Definition { present: Default::default(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim) };
     let mut g = game_with(&[("pw", json!({}))], vec![def]);
     g.step();

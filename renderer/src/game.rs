@@ -168,6 +168,10 @@ mod mod_input_tests;
 #[cfg(test)]
 mod mod_versus_tests;
 #[cfg(test)]
+mod mod_first_person_tests;
+#[cfg(test)]
+mod mod_example_tests;
+#[cfg(test)]
 mod mod_bench;
 pub(crate) use det_minmax::DetMinMax;
 

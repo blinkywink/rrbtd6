@@ -1677,7 +1677,8 @@ GLOW_MANIFEST = """
 }
 """
 GLOW_GLSL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "assets", "shaders", "glow.glsl"), encoding="utf-8").read()
-GLOW_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "glow.rhai"), encoding="utf-8").read()
+GLOW_SIM = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "sim", "src", "lib.rs"), encoding="utf-8").read()
+GLOW_PRESENT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "present", "src", "lib.rs"), encoding="utf-8").read()
 
 SHADER_SAMPLES = {t: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shader_samples", f"{t}.glsl"), encoding="utf-8").read()
                   for t in ("sprites", "particles", "map", "models", "post")}  # checked by mod_shaders' website_shader_samples_pass_the_check
@@ -2027,6 +2028,12 @@ GLSL but cannot fill it. Because only one module writes a texture, there is no o
 <p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
 agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
 the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+<p><code>tools/mod_examples/first-person/</code> (and its twin <code>first-person-rhai</code>, whose presentation module is Rhai): a
+Minecraft-style first person. The sim module owns the game state: the players' bodies, the blocks (props), road spikes under ground
+blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
+<code>step</code> and sets the eye, sends the walk as messages, locks the pointer, draws the hotbar, crosshair and what the crosshair
+is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. Clicks and the wheel stay the sim's input
+events: a presentation module sees keys, not mouse buttons.</p>
 """)
 
 
@@ -2213,9 +2220,14 @@ and Rhai have no shader calls: a texture written from a sim hook arrives a locks
 
 <h2 id="glow">Example: status glow</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
-pulsing faster with more stacks.</p>
+pulsing faster with more stacks. The sim module only poisons; the presentation module (Rust + Wasm, the only place shader
+data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
 {code(GLOW_GLSL, "glsl")}
-{code(GLOW_RHAI, "rhai")}
+<div data-doc-lang="wasm">
+{code(GLOW_SIM, "rust")}
+{code(GLOW_PRESENT, "rust")}
+</div>
+<p data-doc-lang="rhai">A script with a presentation module has a Wasm sim module, so this example is Rust + Wasm only.</p>
 
 <h2 id="slow">Too slow: the stall dialog</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
@@ -2389,13 +2401,15 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
 {table(["Example", "Shows", "API"], [
     [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "1"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/ricochet'>ricochet</a>", "Projectiles turn to another bloon after a hit: queries, data, setting velocity", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", "Pops bank points that leaks spend; leaks are capped and pay out", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", "Pops bank points that leaks spend; leaks are capped and pay out; a presentation module shows the points", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles and the world view", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a data texture, a uniform, slots and the shader clock", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns blocks and bodies, the presentation module the eye, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
 {code("""cargo build --release --target wasm32-unknown-unknown \\

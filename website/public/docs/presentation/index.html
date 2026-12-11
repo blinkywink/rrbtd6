@@ -162,6 +162,12 @@ GLSL but cannot fill it. Because only one module writes a texture, there is no o
 <p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
 agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
 the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+<p><code>tools/mod_examples/first-person/</code> (and its twin <code>first-person-rhai</code>, whose presentation module is Rhai): a
+Minecraft-style first person. The sim module owns the game state: the players' bodies, the blocks (props), road spikes under ground
+blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
+<code>step</code> and sets the eye, sends the walk as messages, locks the pointer, draws the hotbar, crosshair and what the crosshair
+is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. Clicks and the wheel stay the sim's input
+events: a presentation module sees keys, not mouse buttons.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/camera/"><span>Previous</span>Camera</a><a class="next" href="/docs/shaders/"><span>Next</span>Shaders</a></nav>
   </main>

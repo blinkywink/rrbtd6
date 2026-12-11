@@ -244,7 +244,8 @@ and Rhai have no shader calls: a texture written from a sim hook arrives a locks
 
 <h2 id="glow">Example: status glow</h2>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
-pulsing faster with more stacks.</p>
+pulsing faster with more stacks. The sim module only poisons; the presentation module (Rust + Wasm, the only place shader
+data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
 <pre class="code" data-lang="glsl"><code>// glow texel: r = stacks / 8, g = seconds left / 5, b = pulse phase offset, a = 255 when used.
 vec4 rtd6_fragment(vec4 stock) {
     if (rtd6_kind != 1.0 || rtd6_slot &lt; 0.0) return stock;   // bloons with a slot only
@@ -260,31 +261,58 @@ vec4 rtd6_fragment(vec4 stock) {
     vec3 col = Glow.rgb * (0.4 + 0.6 * pulse) * (0.5 + 0.5 * g.g);
     return vec4(stock.rgb + col * (0.35 + edge * 0.25) * stock.a, stock.a);
 }</code></pre>
-<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Status Glow (sim half): tower hits poison bloons, and every update (tick_interval 6: 10 times a
-// second) the poisoned bloons get the same index as their look&#x27;s `slot`. Shader data is written by
-// a presentation module only (Rust + Wasm), so this Rhai script no longer fills the `glow` texels or
-// the `Glow` uniform: the shader reads zeros until the example is ported to a Wasm sim + present pair.
-fn on_new_game(ctx) { [] }
+<div data-doc-lang="wasm">
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>//! Status Glow, the sim module (lockstep, the same for every player): a tower&#x27;s attack that lands
+//! poisons the bloon. That is all the game state there is; the glow is the presentation module&#x27;s.
+#![no_std]
+use rtd6_mod::{entity, events, status};
 
-fn on_hit(ctx) {
-    if ctx.event.source != () &amp;&amp; ctx.event.source.cause == &quot;attack&quot; { apply(ctx.event.ref, &quot;poison&quot;, 1); }
-    ()
-}
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_hit() {
+    // (Not the poison&#x27;s own ticks, nor other mods&#x27; damage.)
+    if events::cause() != events::ATTACK { return; }
+    status::apply(entity::event_ref(), &quot;poison&quot;, 1, 0.0, events::tower());
+}</code></pre>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>//! Status Glow, the presentation module (this machine, every rendered frame). It reads the game
+//! itself: every poisoned bloon gets a texel of the `glow` data texture (stacks, time left, a pulse
+//! phase) and the same index as its look&#x27;s `slot`, which the `sprites` shader
+//! (assets/shaders/glow.glsl) reads. Shader data is written only here; the sim module neither knows
+//! nor hashes any of it.
+#![no_std]
+use rtd6_mod::{entity::{Query, Ref}, present::frame, shader, visual::Look};
 
-fn on_tick(ctx) {
-    let hits = query(#{kind: &quot;bloon&quot;, status: &quot;poison&quot;, limit: 256});
-    let i = 0;
-    for r in hits {
-        let s = status(r, &quot;poison&quot;);
-        if s == () { continue; }
-        show(r, #{slot: i, seconds: 0.2});
-        i += 1;
+/// The data texture&#x27;s texels (mod.py: `shader_data(&quot;glow&quot;, 256, 1)`); a bloon per texel.
+const TEXELS: usize = 256;
+/// A poisoned bloon&#x27;s status ends after this long (mod.py: duration 5.0).
+const POISON_SECONDS: f64 = 5.0;
+static mut GLOW: shader::Data&lt;{ TEXELS * 4 }&gt; = shader::Data::new();
+static mut LAST: usize = 0;
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_frame(_dt: f64) {
+    let glow = unsafe { &amp;mut *core::ptr::addr_of_mut!(GLOW) };
+    let last = unsafe { &amp;mut *core::ptr::addr_of_mut!(LAST) };
+    let mut refs: [Ref; TEXELS] = [0; TEXELS];
+    let n = frame::query(&amp;Query::bloons().status(&quot;poison&quot;).limit(TEXELS as u32), &amp;mut refs).unwrap_or(0).min(TEXELS);
+    let mut used = 0;
+    for &amp;r in &amp;refs[..n] {
+        let Some(stacks) = frame::status_stacks(r, &quot;poison&quot;) else { continue };
+        let left = frame::status_time_left(r, &quot;poison&quot;).unwrap_or(0.0);
+        let stacks = (stacks * 32).min(255) as u8;
+        let left = (left / POISON_SECONDS * 255.0).clamp(0.0, 255.0) as u8;
+        glow.texel(used, [stacks, left, (r % 251) as u8, 255]);
+        // (A look lasts a moment: 0.2 s keeps it on through a slow frame; the next frame renews it.)
+        frame::show(r, Look::new().slot(used as u16).seconds(0.2));
+        used += 1;
     }
-    []
-}
-
-fn on_status_tick(ctx) { [] }
-fn on_status_end(ctx) { [] }</code></pre>
+    // Texels the last frame used and this one does not are cleared.
+    for k in used..(*last).max(used) { glow.texel(k, [0, 0, 0, 0]); }
+    *last = used;
+    glow.flush(&quot;glow&quot;);
+    shader::uniform(&quot;Glow&quot;, [0.3, 1.0, 0.35, 1.0]);
+}</code></pre>
+</div>
+<p data-doc-lang="rhai">A script with a presentation module has a Wasm sim module, so this example is Rust + Wasm only.</p>
 
 <h2 id="slow">Too slow: the stall dialog</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's

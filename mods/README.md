@@ -470,6 +470,11 @@ The raw imports (module `rtd6`: names, signatures, return values, the `api_versi
 listed in `tools/modsdk-rs/src/abi.rs`, a standalone header for writing a guest in another language;
 a host test checks it against the host's linker.
 
+Every example under `tools/mod_examples` builds with `sh tools/mod_examples/build_all.sh [example ...]`
+(it needs a toolchain with the `wasm32-unknown-unknown` target, `RTD6_WASM_TOOLCHAIN=<dir with rustup/
+and cargo/>` if yours is elsewhere), and `sh tools/mod_api_tests.sh` runs the whole mod API test suite
+on them (`docs/dev/MOD_API_V2_TESTS.md`).
+
 A mod with a Wasm module must live in a folder named after its ID. Floats are deterministic (every
 NaN is the canonical one), so co-op players compute the same bits. Modules that change tables
 (`table.set/grow/fill/copy/init`, `elem.drop`) or have mutable reference globals are refused.
@@ -1041,8 +1046,22 @@ in co-op). Shader hooks (`shaders.targets`), `shader_data` / `shader_uniform` de
 `slot` of a look work as before; a Rhai mod can still declare and read a texture in its GLSL, but
 cannot fill it.
 
-Example: `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
+Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns blocks and bodies, the
+presentation module the eye, hotbar text and the glass shader's view; `first-person-rhai` has a Rhai
+presentation module), `tools/mod_examples/status-glow/` (shader data from a presentation module),
+`tools/mod_examples/leak-insurance/` (screen text), and `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
 for the movement both must agree on). Design notes: `docs/dev/research/mod-presentation-layer.md`.
+
+Example: `tools/mod_examples/first-person/` (a Minecraft-style first person: a sim module, a presentation
+module and a shared crate for the grid, the physics and the wire formats; its twin `first-person-rhai`
+has a Rhai presentation module). The sim module owns the game state: the players' bodies, the blocks (props), road spikes
+under ground blocks, cash, and each player's camera settings. The presentation module (every frame on its
+machine) predicts the player's own walk with the sim's `step` and sets the eye (`frame::eye`), sends the walk
+as `move` messages (a few ticks of the same keys and look) and a hotbar pick or an E / F mode change, locks the
+pointer and gives it back on the sim's `to_present` hints, draws the hotbar, crosshair and what the crosshair is
+on (`overlay_text`), and sets the glass shader's `Look` uniform to this machine's own view. If the sim ends
+elsewhere than it predicted (a block changed under the player) it rebuilds the eye from the published world. The
+clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.
 
 ### Players and versus (`api_version: 2`)
 

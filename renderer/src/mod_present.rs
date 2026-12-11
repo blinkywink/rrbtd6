@@ -1235,7 +1235,7 @@ mod tests {
             for i in 1000..21_000 { fuel = m.frame(f(i), 16, FRAME_FUEL).1; }
             (t.elapsed().as_nanos() / 20_000, fuel)
         };
-        let empty = wat::parse_str(r#"(module (func (export "on_frame") (param f64)))"#).unwrap();
+        let empty = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "rtd6_present") (result i32) (i32.const 1024)) (func (export "on_frame") (param f64)))"#).unwrap();
         let (ns, fuel) = time(&mut Module::new(&empty, "m").unwrap(), 0);
         println!("empty on_frame: {ns} ns, {fuel} fuel");
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/predict_walk_present.wasm");
