@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Heroes &amp; crosspaths | RustTD6 Mod Docs</title>
+<meta name="description" content="Hero levels, xp curves and abilities; crosspath rules; and the commands that level and upgrade towers.">
+<link rel="canonical" href="https://rusttd6.com/docs/heroes/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Heroes &amp; crosspaths | RustTD6 Mod Docs">
+<meta property="og:description" content="Hero levels, xp curves and abilities; crosspath rules; and the commands that level and upgrade towers.">
+<meta property="og:url" content="https://rusttd6.com/docs/heroes/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/" aria-current="page">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/" aria-current="page">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Content API</p>
+    <h1>Heroes & crosspaths</h1>
+    <p class="summary">Hero levels, xp curves and abilities; crosspath rules; and the commands that level and upgrade towers.</p>
+    
+<p>Heroes are towers whose upgrades are levels: one path, level 1 to the hero's last (20 for the game's heroes). Everything
+below works on a hero you cloned with <code>mod.tower("my-hero", base="Quincy")</code>, or on a native one. A clone joins the hero
+list rather than the shop.</p>
+
+<h2 id="levels">Levels and the xp curve</h2>
+<pre class="code" data-lang="python"><code>quincy = mod.tower(&quot;quincy-plus&quot;, base=&quot;Quincy&quot;)
+quincy.hero_level(10, xp=4000, name=&quot;Veteran&quot;, stats={&quot;range&quot;: 60})   # level 10 and every later one
+quincy.hero_level(1, stats={&quot;range&quot;: 50})                             # level 1 = every level
+quincy.xp_scale(1.5)                                                  # xp gained x 1.5</code></pre>
+<ul>
+  <li><code>tower.hero_level(level, …)</code> is <code>tower.upgrade(0, level, …)</code>: the edit applies to that level's state and
+  every later one, levels 10–20 included. It takes the same <code>stats</code>, <code>weapon</code> and <code>projectile</code>
+  edits as an <a href="/docs/upgrades/">upgrade</a>.</li>
+  <li>A level is priced by its xp, not a cash cost: pass <code>xp=</code> (a hero's <code>cost</code> is refused). The price in cash is
+  the xp still needed times the hero's <code>cost_per_xp</code> (<code>/tower_tiers/&lt;hero&gt;/hero/cost_per_xp</code>), at least 11.</li>
+  <li><code>name</code> renames both the level and its upgrade.</li>
+  <li><code>xp_scale</code> is the game's own xp multiplier for that hero. Monkey Knowledge's bonus stacks with it.</li>
+</ul>
+
+<h2 id="abilities">Abilities</h2>
+<pre class="code" data-lang="python"><code>quincy.edit_ability(&quot;Rapid Shot&quot;, cooldown=30.0)                         # every state that has it
+quincy.remove_ability(&quot;Storm of Arrows&quot;, tier=15)                         # from level 15 on
+quincy.edit_ability(&quot;Volley&quot;, tier=12, cooldown=50.0, custom_tag=&quot;volley&quot;)  # new, scripted</code></pre>
+<ul>
+  <li>An ability is found by <code>name</code> in each state from (<code>path</code>, <code>tier</code>) on; <code>tier=0</code> is every
+  state. On a hero <code>tier</code> is the level.</li>
+  <li>A change touches only the states that already have the ability; nested objects are merged. A new ability (or one made with
+  <code>copy_from</code>, a JSON pointer to any ability) goes into every state that lacks it, so it can also be copied from another tower.</li>
+  <li>Fields are the game's ability fields; an unknown one fails the build. <code>custom_tag</code> makes the ability scripted:
+  using it calls your script's <code>on_ability</code>, with <code>ctx.event.tower</code>, <code>ability</code> (its name), <code>tag</code> and <code>player</code>.</li>
+  <li>Towers other than heroes take the same edit, with <code>path</code> and <code>tier</code> naming the upgrade that grants it.</li>
+</ul>
+
+<h2 id="read">Reading a hero</h2>
+<div class="table"><table><thead><tr><th>Field / helper</th><th>Gives</th></tr></thead><tbody><tr><td><code>tower.tier.top</code></td><td>The hero's level (path 0's tier)</td></tr><tr><td><code>tower.hero.xp</code>, <code>tower.hero.next_xp</code></td><td>Xp toward the next level; the xp it costs (0 at the last level)</td></tr><tr><td><code>tower.hero.max_level</code>, <code>tower.hero.xp_scale</code></td><td>The last level (0 for other towers); the curve's multiplier</td></tr><tr><td><code>tower.hero.xp_rate</code></td><td>Writable, 0–100: this hero's xp gains are multiplied by it (default 1)</td></tr><tr><td><code>tower.abilities</code></td><td>How many abilities the tower has now</td></tr><tr><td><code>ability(tower, index)</code></td><td><code>#{cooldown_left, cooldown, ready, uses}</code>: seconds; <code>uses</code> this round</td></tr><tr><td><code>hero_level_xp(tower, level)</code></td><td>The xp that level needs (nothing for a level the hero lacks)</td></tr></tbody></table></div>
+<p>Fields are read with <code>get(tower_ref(id), "tower.hero.xp")</code> (<a href="/docs/entity-api/">API 2</a>); the helpers are plain calls.</p>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{cmd, entity, fields::tower_ref, helpers};
+
+pub fn hero(id: u64) {
+    let hero = entity::tower(id);
+    let _level = tower_ref::tier_top(hero);          // a hero&#x27;s level
+    let _next_xp = tower_ref::hero_next_xp(hero);    // 0 at its last level
+    tower_ref::set_hero_xp_rate(hero, 2.0);          // every xp it gains, twice
+    let _cooldown = helpers::ability(id as f64, 0).map(|a| a.cooldown_left);
+    let _price = helpers::hero_level_xp(id as f64, 10);
+    cmd::hero_xp(id, 500.0).send();
+}
+
+pub fn buy(id: u64) {
+    // The next middle-path upgrade, from player 1&#x27;s cash and only if it is their tower.
+    if helpers::next_upgrade(id as f64, 1).is_some() {
+        cmd::upgrade_tower(id, 1).player(1).send();
+    }
+    let tower = entity::tower(id);
+    tower_ref::set_crosspath_high(tower, 1.0);       // this tower: back to one path above tier 2
+}</code></pre>
+
+<h2 id="commands">Commands</h2>
+<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: &quot;hero_xp&quot;, tower: id, amount: 500}                 // as if it earned 500 xp
+#{op: &quot;upgrade_tower&quot;, tower: id, path: 1}               // the acting player buys the middle path&#x27;s next tier
+#{op: &quot;upgrade_tower&quot;, tower: id, path: 1, player: 1}    // player 1&#x27;s cash, player 1&#x27;s own tower only</code></pre>
+<ul>
+  <li><code>hero_xp</code> adds xp the way the game does (the hero's <code>xp_scale</code>, Monkey Knowledge and <code>xp_rate</code>
+  apply) and levels it up with the level-up's own effects: abilities, sounds, new stats. Not a hero, or gone: nothing happens.</li>
+  <li><code>upgrade_tower</code> buys the tower's next upgrade on <code>path</code> (0 top, 1 middle, 2 bottom; a hero's next
+  level: 0) as a player would: their cash and discounts, and the tower's crosspath rule. With <code>player</code> it is paid from
+  that player's cash and only works on their own tower; without it, from the acting player's. If it can't be bought, nothing happens;
+  the <code>next_upgrade(tower, path)</code> helper tells you the cost first (nothing if it can't be bought).</li>
+  <li><code>before_upgrade</code> isn't asked for an upgrade your script commanded.</li>
+  <li><code>on_tower_upgraded</code> comes once for each upgrade a command makes (and each level a hero gains from xp: path 0,
+  cost 0, its owner as the player), right after the callback that sent the command and after its other commands applied.
+  The command doesn't return the new level; read it from the event, or from <code>tower.tier.top</code> afterwards.</li>
+</ul>
+
+<h2 id="crosspaths">Crosspath rules</h2>
+<pre class="code" data-lang="python"><code>dart = mod.tower(&quot;dart-plus&quot;, base=&quot;DartMonkey&quot;)
+dart.crosspath(high=2)                               # two paths may go above tier 2: 5-5-0 is allowed
+dart.crosspath(high=2, states={&quot;550&quot;: &quot;500&quot;})        # the same, but 5-5-0 copies 5-0-0 instead of 5-2-0</code></pre>
+<p>The game lets a tower use two of its paths, and only one of them above tier 2 (so 5-2-0 but not 5-3-0). The rule is
+<code>paths</code> (1–3 paths used), <code>high</code> (0–3 of them above <code>above</code>) and <code>above</code> (0–5). A
+<code>crosspath</code> edit sets the ones you pass and keeps the rest.</p>
+<ul>
+  <li>A combination also needs a tier state, which the game pre-bakes. Every combination a new rule allows that has no state
+  gets one, copied from <code>states</code> (<code>{"550": "500"}</code>: new key → the state it copies) or, if left out, from
+  its nearest state: its highest path, the next capped at tier 2 (5-5-0 copies 5-2-0).</li>
+  <li>A copy has only its source's effects and draws its source's model. A 5-5-0 copied from 5-2-0 lacks the middle path's tier
+  3–5 effects; add them with <code>upgrade</code> or <code>edit_ability</code> calls written after the <code>crosspath</code> call
+  (they reach states by their digits, so a 5-5-0 includes the middle path's tier 3–5 upgrades).</li>
+  <li>Heroes are refused: their levels are one path.</li>
+</ul>
+<p>A placed tower can carry its own rule through three writable fields, <code>tower.crosspath.paths</code> (1–3),
+<code>tower.crosspath.high</code> (0–3) and <code>tower.crosspath.above</code> (0–5). They override the tower's definition for that
+tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
+make the rule stricter.</p>
+<div class="callout warn"><strong>Limit</strong><p>Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.</p></div>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/upgrades/"><span>Previous</span>Upgrades</a><a class="next" href="/docs/bloons-rounds-modes/"><span>Next</span>Bloons, rounds & modes</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#levels">Levels and the xp curve</a></li><li><a href="#abilities">Abilities</a></li><li><a href="#read">Reading a hero</a></li><li><a href="#commands">Commands</a></li><li><a href="#crosspaths">Crosspath rules</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+</body>
+</html>

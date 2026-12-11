@@ -67,6 +67,31 @@ pub fn commands(id: u64, layer: u64) {
         .map("fields").int("hp", 50).end()).send();
     cmd::damage_bloon(id, 5).layer(layer).send();
     cmd::listen("before_fire", true).send();
+    cmd::hero_xp(id, 500.0).send();
+    cmd::upgrade_tower(id, 1).player(1).send();
+}
+'''
+
+HERO_RS = '''
+use rtd6_mod::{cmd, entity, fields::tower_ref, helpers};
+
+pub fn hero(id: u64) {
+    let hero = entity::tower(id);
+    let _level = tower_ref::tier_top(hero);          // a hero's level
+    let _next_xp = tower_ref::hero_next_xp(hero);    // 0 at its last level
+    tower_ref::set_hero_xp_rate(hero, 2.0);          // every xp it gains, twice
+    let _cooldown = helpers::ability(id as f64, 0).map(|a| a.cooldown_left);
+    let _price = helpers::hero_level_xp(id as f64, 10);
+    cmd::hero_xp(id, 500.0).send();
+}
+
+pub fn buy(id: u64) {
+    // The next middle-path upgrade, from player 1's cash and only if it is their tower.
+    if helpers::next_upgrade(id as f64, 1).is_some() {
+        cmd::upgrade_tower(id, 1).player(1).send();
+    }
+    let tower = entity::tower(id);
+    tower_ref::set_crosspath_high(tower, 1.0);       // this tower: back to one path above tier 2
 }
 '''
 

@@ -719,7 +719,8 @@ page("content", "Content API", "Content operations",
 {code('''{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey",
  "patch": {"cost": 100}}''', "json")}
 <p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
-base fields such as cost, range or icon. No game assets are copied or distributed. Heroes can't be clone bases.</p>
+base fields such as cost, range or icon. No game assets are copied or distributed. A cloned hero joins the hero list, not the
+shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="bloon"><code>bloon</code></h2>
 {code('''{"op": "bloon", "id": "quickstart.durable-red", "base": "Red",
@@ -748,6 +749,28 @@ base fields such as cost, range or icon. No game assets are copied or distribute
     ["<code>freeplay</code>", "Freeplay round groups"],
 ])}
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
+
+<h2 id="upgrade-patch"><code>upgrade_patch</code></h2>
+{code('''{"op": "upgrade_patch", "tower": "quickstart.dart", "path": 0, "tier": 2,
+ "cost": 250, "name": "Sharper Darts", "stats": {"range": 40}}''', "json")}
+<p>Edits an upgrade and every tower state that includes it (later tiers and crosspaths). The SDK's
+<a href="/docs/upgrades/"><code>tower.upgrade</code></a> writes it. On a hero, <code>path</code> is 0, <code>tier</code> is the
+level, and <code>xp</code> replaces <code>cost</code>.</p>
+
+<h2 id="ability"><code>ability</code></h2>
+{code('''{"op": "ability", "tower": "quickstart.quincy", "tier": 12, "name": "Volley",
+ "patch": {"cooldown": 50.0, "custom_tag": "volley"}}
+{"op": "ability", "tower": "quickstart.quincy", "tier": 15, "name": "Storm of Arrows", "remove": true}''', "json")}
+<p>Adds, changes or removes an ability by name in every state that includes the upgrade (<code>tier</code> 0: every state;
+on a hero, <code>tier</code> is the level). <code>from</code> copies an existing ability; <code>custom_tag</code> makes it a
+scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#abilities">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="crosspath"><code>crosspath</code></h2>
+{code('''{"op": "crosspath", "tower": "quickstart.dart", "high": 2}
+{"op": "crosspath", "tower": "quickstart.dart", "paths": 3, "high": 3, "above": 2,
+ "states": {"550": "500"}}''', "json")}
+<p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
+See <a href="/docs/heroes/#crosspaths">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="copy"><code>copy</code></h2>
 <p><code>{{"op": "copy", "from": &lt;pointer&gt;, "path": &lt;pointer&gt;}}</code> copies an existing native definition to another
@@ -778,7 +801,12 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>tower.projectile(**fields)</code>", "Edits a weapon's projectile (or takes a template)"],
     ["<code>tower.weapon(rate=…)</code>", "Edits a weapon; <code>rate</code> is seconds between shots"],
     ["<code>tower.stats(**fields)</code>", "Edits the tower definition"],
-    ["<code>tower.upgrade(path, tier, …)</code>", "Edits one upgrade and its later states"],
+    ["<code>tower.upgrade(path, tier, …)</code>", "Edits one upgrade and its later states (a hero: <code>xp=</code> too)"],
+    ["<code>tower.hero_level(level, …)</code>", "Edits a <a href='/docs/heroes/#levels'>hero's level</a> and every later one"],
+    ["<code>tower.xp_scale(scale)</code>", "A hero's xp curve speed"],
+    ["<code>tower.edit_ability(name, tier=, path=, copy_from=, …)</code>", "Adds or changes an <a href='/docs/heroes/#abilities'>ability</a>"],
+    ["<code>tower.remove_ability(name, tier=, path=)</code>", "Removes an ability"],
+    ["<code>tower.crosspath(paths=, high=, above=, states=)</code>", "Sets the tower's <a href='/docs/heroes/#crosspaths'>crosspath rule</a>"],
     ["<code>tower.shop(before|after|index, category, visible)</code>", "Places the tower in the shop"],
     ["<code>tower.model(name)</code>", "Uses a custom baked model"],
     ["<code>mod.projectile(name, base_tower, **fields)</code>", "Reusable projectile template"],
@@ -824,7 +852,8 @@ page("upgrades", "Content API", "Upgrades",
 
 <h2 id="rules">How upgrade edits apply</h2>
 <ul>
-  <li>Paths are 0–2 and tiers 1–5.</li>
+  <li>Paths are 0–2 and tiers 1–5. A hero has one path: its levels (1–20 for the game's heroes) are tiers of path 0; see
+  <a href="/docs/heroes/#levels">Heroes &amp; crosspaths</a>.</li>
   <li>The edit sets the purchase price and the resulting tier states, including later tiers and crosspaths.</li>
   <li>Values are absolute replacements: write lower tiers first, then higher tiers to override them.</li>
   <li><code>stats</code> edits native tower-tier fields, <code>weapon</code> the primary weapon, and <code>projectile</code> that weapon's projectile.</li>
@@ -839,7 +868,96 @@ tower.upgrade(0, 2, projectile=bomb)''', "python")}
 A plain dict keeps any behaviours you don't mention.</p>
 <p>Secondary weapons and other attacks can be edited through explicit <code>set</code>/<code>copy</code> paths or per-tier
 <code>tower.weapon</code>/<code>tower.projectile</code> calls.</p>
+<p>Which combinations a tower may buy is its <a href="/docs/heroes/#crosspaths">crosspath rule</a>, which a mod can change.</p>
 {note("Fourth upgrade paths aren't supported: the engine and upgrade screen store exactly three paths.", "warn")}
+""")
+page("heroes", "Content API", "Heroes & crosspaths",
+     "Hero levels, xp curves and abilities; crosspath rules; and the commands that level and upgrade towers.",
+     f"""
+<p>Heroes are towers whose upgrades are levels: one path, level 1 to the hero's last (20 for the game's heroes). Everything
+below works on a hero you cloned with <code>mod.tower("my-hero", base="Quincy")</code>, or on a native one. A clone joins the hero
+list rather than the shop.</p>
+
+<h2 id="levels">Levels and the xp curve</h2>
+{code('''quincy = mod.tower("quincy-plus", base="Quincy")
+quincy.hero_level(10, xp=4000, name="Veteran", stats={"range": 60})   # level 10 and every later one
+quincy.hero_level(1, stats={"range": 50})                             # level 1 = every level
+quincy.xp_scale(1.5)                                                  # xp gained x 1.5''', "python")}
+<ul>
+  <li><code>tower.hero_level(level, …)</code> is <code>tower.upgrade(0, level, …)</code>: the edit applies to that level's state and
+  every later one, levels 10–20 included. It takes the same <code>stats</code>, <code>weapon</code> and <code>projectile</code>
+  edits as an <a href="/docs/upgrades/">upgrade</a>.</li>
+  <li>A level is priced by its xp, not a cash cost: pass <code>xp=</code> (a hero's <code>cost</code> is refused). The price in cash is
+  the xp still needed times the hero's <code>cost_per_xp</code> (<code>/tower_tiers/&lt;hero&gt;/hero/cost_per_xp</code>), at least 11.</li>
+  <li><code>name</code> renames both the level and its upgrade.</li>
+  <li><code>xp_scale</code> is the game's own xp multiplier for that hero. Monkey Knowledge's bonus stacks with it.</li>
+</ul>
+
+<h2 id="abilities">Abilities</h2>
+{code('''quincy.edit_ability("Rapid Shot", cooldown=30.0)                         # every state that has it
+quincy.remove_ability("Storm of Arrows", tier=15)                         # from level 15 on
+quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")  # new, scripted''', "python")}
+<ul>
+  <li>An ability is found by <code>name</code> in each state from (<code>path</code>, <code>tier</code>) on; <code>tier=0</code> is every
+  state. On a hero <code>tier</code> is the level.</li>
+  <li>A change touches only the states that already have the ability; nested objects are merged. A new ability (or one made with
+  <code>copy_from</code>, a JSON pointer to any ability) goes into every state that lacks it, so it can also be copied from another tower.</li>
+  <li>Fields are the game's ability fields; an unknown one fails the build. <code>custom_tag</code> makes the ability scripted:
+  using it calls your script's <code>on_ability</code>, with <code>ctx.event.tower</code>, <code>ability</code> (its name), <code>tag</code> and <code>player</code>.</li>
+  <li>Towers other than heroes take the same edit, with <code>path</code> and <code>tier</code> naming the upgrade that grants it.</li>
+</ul>
+
+<h2 id="read">Reading a hero</h2>
+{table(["Field / helper", "Gives"], [
+    ["<code>tower.tier.top</code>", "The hero's level (path 0's tier)"],
+    ["<code>tower.hero.xp</code>, <code>tower.hero.next_xp</code>", "Xp toward the next level; the xp it costs (0 at the last level)"],
+    ["<code>tower.hero.max_level</code>, <code>tower.hero.xp_scale</code>", "The last level (0 for other towers); the curve's multiplier"],
+    ["<code>tower.hero.xp_rate</code>", "Writable, 0–100: this hero's xp gains are multiplied by it (default 1)"],
+    ["<code>tower.abilities</code>", "How many abilities the tower has now"],
+    ["<code>ability(tower, index)</code>", "<code>#{cooldown_left, cooldown, ready, uses}</code>: seconds; <code>uses</code> this round"],
+    ["<code>hero_level_xp(tower, level)</code>", "The xp that level needs (nothing for a level the hero lacks)"],
+])}
+<p>Fields are read with <code>get(tower_ref(id), "tower.hero.xp")</code> (<a href="/docs/entity-api/">API 2</a>); the helpers are plain calls.</p>
+{code(HERO_RS, "rust")}
+
+<h2 id="commands">Commands</h2>
+{code('''#{op: "hero_xp", tower: id, amount: 500}                 // as if it earned 500 xp
+#{op: "upgrade_tower", tower: id, path: 1}               // the acting player buys the middle path's next tier
+#{op: "upgrade_tower", tower: id, path: 1, player: 1}    // player 1's cash, player 1's own tower only''', "rhai")}
+<ul>
+  <li><code>hero_xp</code> adds xp the way the game does (the hero's <code>xp_scale</code>, Monkey Knowledge and <code>xp_rate</code>
+  apply) and levels it up with the level-up's own effects: abilities, sounds, new stats. Not a hero, or gone: nothing happens.</li>
+  <li><code>upgrade_tower</code> buys the tower's next upgrade on <code>path</code> (0 top, 1 middle, 2 bottom; a hero's next
+  level: 0) as a player would: their cash and discounts, and the tower's crosspath rule. With <code>player</code> it is paid from
+  that player's cash and only works on their own tower; without it, from the acting player's. If it can't be bought, nothing happens;
+  the <code>next_upgrade(tower, path)</code> helper tells you the cost first (nothing if it can't be bought).</li>
+  <li><code>before_upgrade</code> isn't asked for an upgrade your script commanded.</li>
+  <li><code>on_tower_upgraded</code> comes once for each upgrade a command makes (and each level a hero gains from xp: path 0,
+  cost 0, its owner as the player), right after the callback that sent the command and after its other commands applied.
+  The command doesn't return the new level; read it from the event, or from <code>tower.tier.top</code> afterwards.</li>
+</ul>
+
+<h2 id="crosspaths">Crosspath rules</h2>
+{code('''dart = mod.tower("dart-plus", base="DartMonkey")
+dart.crosspath(high=2)                               # two paths may go above tier 2: 5-5-0 is allowed
+dart.crosspath(high=2, states={"550": "500"})        # the same, but 5-5-0 copies 5-0-0 instead of 5-2-0''', "python")}
+<p>The game lets a tower use two of its paths, and only one of them above tier 2 (so 5-2-0 but not 5-3-0). The rule is
+<code>paths</code> (1–3 paths used), <code>high</code> (0–3 of them above <code>above</code>) and <code>above</code> (0–5). A
+<code>crosspath</code> edit sets the ones you pass and keeps the rest.</p>
+<ul>
+  <li>A combination also needs a tier state, which the game pre-bakes. Every combination a new rule allows that has no state
+  gets one, copied from <code>states</code> (<code>{{"550": "500"}}</code>: new key → the state it copies) or, if left out, from
+  its nearest state: its highest path, the next capped at tier 2 (5-5-0 copies 5-2-0).</li>
+  <li>A copy has only its source's effects and draws its source's model. A 5-5-0 copied from 5-2-0 lacks the middle path's tier
+  3–5 effects; add them with <code>upgrade</code> or <code>edit_ability</code> calls written after the <code>crosspath</code> call
+  (they reach states by their digits, so a 5-5-0 includes the middle path's tier 3–5 upgrades).</li>
+  <li>Heroes are refused: their levels are one path.</li>
+</ul>
+<p>A placed tower can carry its own rule through three writable fields, <code>tower.crosspath.paths</code> (1–3),
+<code>tower.crosspath.high</code> (0–3) and <code>tower.crosspath.above</code> (0–5). They override the tower's definition for that
+tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
+make the rule stricter.</p>
+{note("Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.", "warn")}
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -1040,7 +1158,10 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 #{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
                               fields: #{hp: 50}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}
-#{op: "listen", event: "before_fire", enabled: true}''', "rhai")}
+#{op: "listen", event: "before_fire", enabled: true}
+#{op: "hero_xp", tower: id, amount: 500}
+#{op: "upgrade_tower", tower: id, path: 1, player: 1}''', "rhai")}
+<p><code>hero_xp</code> and <code>upgrade_tower</code> are described under <a href="/docs/heroes/#commands">Heroes &amp; crosspaths</a>.</p>
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
 
@@ -1670,7 +1791,7 @@ upgrading, selling, an ability, a widget button, a map pick, starting a round, i
 (<code>on_tick</code>, timers, round end, pops, leaks, auto start) has -1 in co-op.</p>
 {table(["Event", "ctx.event.player"], [
     ["<code>on_round_start</code>, <code>on_round_end</code>, <code>on_pop</code>, <code>on_towers_changed</code>, widget buttons", "the same as <code>ctx.player</code>"],
-    ["<code>before_place</code>, <code>before_upgrade</code>, <code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>, <code>on_map_pick</code>, tower widgets", "the acting player"],
+    ["<code>before_place</code>, <code>before_upgrade</code>, <code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>, <code>on_map_pick</code>, tower widgets", "the acting player (for a hero's xp levels and the upgrades of <code>hero_xp</code> / <code>upgrade_tower</code> commands: the tower's owner, or the command's <code>player</code>)"],
     ["<code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>before_sell</code>, tower queries", "the tower's owner (the snapshot's <code>player</code>)"],
     ["<code>before_fire</code>, <code>on_status_tick</code>, <code>on_status_end</code>", "the tower's owner"],
     ["<code>on_key</code>, <code>on_mouse</code>", "the player whose input it is"],
@@ -2131,6 +2252,7 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
     ["<code>inspect</code>", "Asks for live <a href='/docs/entities/'>entity</a> data"],
     ["<code>entity_patch</code> / <code>damage_bloon</code>", "Edits a live tower, bloon or projectile"],
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
+    ["<code>hero_xp</code> / <code>upgrade_tower</code>", "Gives a hero xp; buys a tower's next upgrade (<a href='/docs/heroes/#commands'>details</a>)"],
 ], ())}
 
 [[api2]]
@@ -2230,7 +2352,7 @@ page("limits", "Reference", "Limits & roadmap",
 
 <h2 id="not-yet">Not implemented yet</h2>
 <ul>
-  <li>Fourth (and further) upgrade paths</li>
+  <li>Fourth (and further) upgrade paths, tiers above 5, and hero levels past a hero's last (no edit creates new tier states; crosspath combinations only copy existing ones)</li>
   <li>Arbitrary new frontend screens (in-match overlays and menu edits work)</li>
   <li>Custom map registration and import</li>
   <li>Arbitrary new native behaviour types and unrestricted engine writes</li>
@@ -2257,7 +2379,8 @@ page("units", "Reference", "Units & coordinates",
     ["<code>direction</code> (<code>before_fire</code>)", "Radians"],
     ["Entity <code>position</code>", "Native world coordinates"],
     ["<code>ctx.round</code>", "Completed rounds"],
-    ["Upgrade paths / tiers", "Paths 0–2, tiers 1–5 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers"],
+    ["Upgrade paths / tiers", "Paths 0–2, tiers 1–5 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers. A hero: path 0, tier = level (1–20)"],
+    ["Ability <code>cooldown</code>", "Seconds (the <code>ability</code> helper reports seconds too)"],
     ["Spawn <code>spacing</code>", "Seconds between bloons"],
     ["UI rects", "3840 × 2160 reference canvas, Y up"],
     ["Models", "Game units; the starter robot is about 14 units tall"],
