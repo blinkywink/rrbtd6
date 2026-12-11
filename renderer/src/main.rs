@@ -2617,7 +2617,7 @@ const VINE_END_FRAMES: i32 = 23;
         // picks what was seen); re-posed after the steps for drawing. Without one, the stock
         // camera as before.
         let mod_slot = if coop_runtime.is_some() { front.coop_slot() as usize } else { 0 };
-        let mod_cams = mod_view.engaged() || game.mod_runtime.camera.cameras.iter().any(Option::is_some);
+        let mod_cams = mod_view.engaged() || game.mod_runtime.camera.cameras.iter().chain(&mod_present.camera.cameras).any(Option::is_some);
         let cam = match mod_view.shown.filter(|_| mod_cams && !mod_view.stock) { Some(p) => p.camera(&cam), None => cam };
         fx::set_camera(&cam);
         if frames%30==10&&std::env::var_os("RRBTD6_VIEWPORT_CHECK").is_some(){
@@ -2647,13 +2647,13 @@ const VINE_END_FRAMES: i32 = 23;
         // turning a look-mode camera. Released for a text field, popup or mod modal, focus lost,
         // the game over, and by Escape (until the mod asks again).
         let lock_centre = render3d::map_frame(vw, vh).center();
-        if mod_cams || mod_view.locked || game.mod_runtime.camera.locks.iter().any(Option::is_some) {
+        if mod_cams || mod_view.locked || game.mod_runtime.camera.locks.iter().chain(&mod_present.camera.locks).any(Option::is_some) {
             // (Locked last frame: this frame's moves are raw movement from that pin.)
             let held = mod_view.locked;
             mod_capture.pin = held.then(|| (lock_centre.x * screen_dpi_scale(), lock_centre.y * screen_dpi_scale()));
             let blocked = binds.muted || hud.as_ref().is_some_and(|h| h.temple_blocks()) || game.game_over || miniquad::window::is_unfocused();
             if mod_view.locked && is_key_pressed(KeyCode::Escape) { mod_view.lock_escaped = true; }
-            let want = mod_view.lock_wanted(game.mod_runtime.camera.locks.get(mod_slot).and_then(Option::as_ref)) && !blocked;
+            let want = mod_view.lock_wanted(mod_present.camera.locks.get(mod_slot).and_then(Option::as_ref).or(game.mod_runtime.camera.locks.get(mod_slot).and_then(Option::as_ref))) && !blocked;
             let delta = mod_view.pointer_delta(mouse_position(), (lock_centre.x, lock_centre.y));
             if want != mod_view.locked { mod_view.locked = want; macroquad::input::set_cursor_grab(want); }
             if mod_view.locked {
@@ -3319,15 +3319,19 @@ const VINE_END_FRAMES: i32 = 23;
         // SPIKE: the presentation layer's frame (`mod_present`): its eye replaces the mod camera's.
         mod_present.sync(&game.mod_runtime);
         // (SPIKE debug: RRBTD6_PRESENT_OFF skips `on_frame`, to time the layer against no layer.)
+        mod_present.pull(&mut game.mod_runtime);
         let (present_eye, texts) = if mod_present.active() && std::env::var_os("RRBTD6_PRESENT_OFF").is_none() {
             let sps = if coop_runtime.is_some() { FPS as f64 } else { FPS as f64 * speed as f64 };
             let input = mod_present::Input { slot: mod_slot, dt: get_frame_time() as f64, now: get_time(), look: mod_view.look.map(|l| [l.yaw, l.pitch]), keys: present_keys, sps, screen: [screen_width(), screen_height()] };
-            mod_present.frame(&mut game.mod_runtime, Some((game.mod_shaders.clone(), game.mod_shader_data.clone())), &input)
+            let drawn = mod_present.frame(&game, &input);
+            // (Its looks and floating texts: the game's look store, which only the renderer reads.)
+            game.mod_runtime.visuals.apply(drawn.visuals);
+            (drawn.eye, drawn.texts)
         } else { (None, Vec::new()) };
         present_texts = texts;
-        let mod_pose = if mod_cams || game.mod_runtime.camera.cameras.iter().any(Option::is_some) {
+        let mod_pose = if mod_cams || game.mod_runtime.camera.cameras.iter().chain(&mod_present.camera.cameras).any(Option::is_some) {
             let t = mod_view.render_time(game.sim_elapsed, coop_runtime.is_none().then_some(acc * FPS), get_time());
-            mod_view.update(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref), game.sim_elapsed, t)
+            mod_view.update(mod_present.camera.cameras.get(mod_slot).and_then(Option::as_ref).or(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref)), game.sim_elapsed, t)
                 .map(|mut p| {
                     // SPIKE debug: RRBTD6_PRESENT_LOG prints each frame's sim eye and layer eye.
                     if std::env::var_os("RRBTD6_PRESENT_LOG").is_some() { eprintln!("present-log frame {} step {} keys {present_keys:#x} sim_eye {:.2?} layer_eye {:.2?} req {:?}", frames - present_from.unwrap_or(0), game.sim_elapsed, p.eye.to_array(), present_eye,

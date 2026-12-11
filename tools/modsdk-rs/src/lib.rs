@@ -751,6 +751,8 @@ pub mod entity {
         fn spec(&self, limit: usize) -> crate::Spec {
             if self.limit { self.s.clone() } else { self.s.clone().int(q::LIMIT, limit.clamp(1, 256) as i64) }
         }
+        /// The encoded query for `limit` matches (the presentation module's `frame::query`).
+        pub(crate) fn encoded(&self, limit: usize) -> Option<crate::Spec> { let mut s = self.spec(limit); s.bytes()?; Some(s) }
         /// Fills `out` and returns how many matched (out holds the first `out.len()`), or None if
         /// the query was refused.
         pub fn run(&self, out: &mut [Ref]) -> Option<usize> {
@@ -804,6 +806,11 @@ pub mod visual {
         pub fn show(mut self, r: Ref) -> u32 {
             let Some(b) = self.0.bytes() else { return 2 };
             unsafe { host_visual_show(r, b.as_ptr(), b.len()) }
+        }
+        /// The same, from a presentation module (`present::frame::show`).
+        pub(crate) fn show_present(mut self, r: Ref) -> u32 {
+            let Some(b) = self.0.bytes() else { return 2 };
+            unsafe { present_visual_show(r, b.as_ptr(), b.len()) }
         }
     }
     pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }
@@ -937,6 +944,46 @@ pub mod present {
         /// The next message the sim module sent with `to_present`, into `out`: its size (Some even
         /// when it did not fit: then nothing was taken off), None if none is waiting.
         pub fn recv(out: &mut [u8]) -> Option<usize> { let n = unsafe { present_recv(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+        /// What reads the game, from here (the sim module's calls of these names, read only: the
+        /// game as this machine has it between steps; the sim never agrees on what is read here).
+        pub fn field(name: &str) -> u32 { unsafe { present_field(name.as_ptr(), name.len()) } }
+        pub fn entity_get(r: crate::entity::Ref, field: u32) -> Option<f64> { let v = unsafe { present_entity_get(r, field) }; (!v.is_nan()).then_some(v) }
+        /// Status `id` on `r`: its stacks, None if gone or absent.
+        pub fn status_stacks(r: crate::entity::Ref, id: &str) -> Option<u32> { let v = unsafe { present_status_get(r, id.as_ptr(), id.len(), 0) }; (!v.is_nan()).then_some(v as u32) }
+        /// Seconds left of status `id` on `r`.
+        pub fn status_time_left(r: crate::entity::Ref, id: &str) -> Option<f64> { let v = unsafe { present_status_get(r, id.as_ptr(), id.len(), 1) }; (!v.is_nan()).then_some(v) }
+        /// Fills `out` with the query's matches (as `Query::run`): how many matched, None if refused.
+        pub fn query(q: &crate::entity::Query, out: &mut [crate::entity::Ref]) -> Option<usize> {
+            let mut s = q.encoded(out.len())?;
+            let b = s.bytes()?;
+            let n = unsafe { present_query(b.as_ptr(), b.len(), out.as_mut_ptr(), out.len()) };
+            (n >= 0).then_some(n as usize)
+        }
+        /// The query's matches as rows (as `Query::rows`): per match its reference, then each of `fields`.
+        pub fn query_rows(q: &crate::entity::Query, fields: &[u32], out: &mut [f64]) -> Option<usize> {
+            let mut s = q.encoded(out.len() / (1 + fields.len()))?;
+            let b = s.bytes()?;
+            let n = unsafe { present_query_rows(b.as_ptr(), b.len(), fields.as_ptr(), fields.len(), out.as_mut_ptr() as *mut u8, out.len() * 8) };
+            (n >= 0).then_some(n as usize)
+        }
+        /// Read helper `id` with `args`; how many outputs it wrote into `out`, None if refused.
+        pub fn helper(id: u32, args: &[f64], out: &mut [f64]) -> Option<usize> {
+            let n = unsafe { present_helper(id, args.as_ptr(), args.len(), out.as_mut_ptr(), out.len()) };
+            (n >= 0).then_some(n as usize)
+        }
+        /// What shows something, from here: a look on `r` (0 done, 1 gone, 2 refused), floating text, hide.
+        pub fn show(r: crate::entity::Ref, look: crate::visual::Look) -> u32 { look.show_present(r) }
+        pub fn hide(r: crate::entity::Ref) -> u32 { unsafe { present_visual_hide(r) } }
+        pub fn float_text(r: crate::entity::Ref, text: &str, rgb: u32) -> u32 { unsafe { present_float_text(r, text.as_ptr(), text.len(), rgb) } }
+        /// This machine's mod camera now (degrees). `yaw` / `pitch` None keep the current ones; `mouse_look`
+        /// makes the mouse turn them (read them back with `look()`). Supersedes the sim module's camera
+        /// until `camera_reset`.
+        pub fn camera(eye: [f64; 3], yaw: Option<f64>, pitch: Option<f64>, fov: f64, mouse_look: bool) -> u32 {
+            unsafe { present_camera(eye[0], eye[1], eye[2], yaw.unwrap_or(f64::NAN), pitch.unwrap_or(f64::NAN), fov, mouse_look as u32) }
+        }
+        pub fn camera_reset() -> u32 { unsafe { present_camera_reset() } }
+        /// Grabs the pointer for mouse look (Escape frees it).
+        pub fn pointer_lock(on: bool) -> u32 { unsafe { present_pointer_lock(on as u32) } }
         /// The mod's shader data (`shader::*` wraps these): written only here, never in the sim.
         pub fn shader_id(name: &str) -> u32 { unsafe { present_shader_id(name.as_ptr(), name.len()) } }
         pub fn shader_write(id: u32, offset: u32, bytes: &[u8]) -> u32 { unsafe { present_shader_write(id, offset, bytes.as_ptr(), bytes.len()) } }

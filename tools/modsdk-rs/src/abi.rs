@@ -348,6 +348,34 @@ unsafe extern "C" {
     /// Presentation. Screen text this frame at (x, y) logical pixels, colour 0xRRGGBB, `size`
     /// 4-200 pixels; at most 128 bytes, 64 texts a frame.
     #[link_name = "overlay_text"] pub(crate) fn present_overlay_text(x: f64, y: f64, ptr: *const u8, len: usize, rgb: u32, size: f64) -> u32;
+    // What reads the game without changing it: the sim module's calls of these names, read only
+    // (what the game is now on this machine, between steps; never what the sim must agree on).
+    /// Presentation. A `num` / entity field id by name; u32::MAX for an unknown one.
+    #[link_name = "field"] pub(crate) fn present_field(name: *const u8, len: usize) -> u32;
+    /// Presentation. A native field of entity `r`; NaN if it is gone or has no such field.
+    #[link_name = "entity_get"] pub(crate) fn present_entity_get(r: i64, field: u32) -> f64;
+    /// Presentation. Status `id` on `r`: `what` 0 stacks, 1 seconds left, 2 source tower; NaN if none.
+    #[link_name = "status_get"] pub(crate) fn present_status_get(r: i64, id: *const u8, len: usize, what: u32) -> f64;
+    /// Presentation. An entity query (`entity::Query`): writes up to `cap` references; returns how many matched, -1 refused.
+    #[link_name = "query"] pub(crate) fn present_query(spec: *const u8, len: usize, out: *mut i64, cap: usize) -> i32;
+    /// Presentation. A query's matches as rows of f64 (reference, then `n` field ids' values).
+    #[link_name = "query_rows"] pub(crate) fn present_query_rows(spec: *const u8, len: usize, fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
+    /// Presentation. Read helper `id` (`helpers`, `mods/FIELDS.md`): `n` f64 arguments; up to `cap` f64 outputs.
+    #[link_name = "helper"] pub(crate) fn present_helper(id: u32, args: *const f64, n: usize, out: *mut f64, cap: usize) -> i32;
+    // What shows something without changing the game.
+    /// Presentation. A look on `r` (`visual::Look`), as the sim's `visual_show`. Returns 0 / 1 gone / 2 refused.
+    #[link_name = "visual_show"] pub(crate) fn present_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
+    /// Presentation. Removes this mod's look on `r`.
+    #[link_name = "visual_hide"] pub(crate) fn present_visual_hide(r: i64) -> u32;
+    /// Presentation. Text (at most 48 characters) rising from `r`, colour `0xrrggbb`.
+    #[link_name = "float_text"] pub(crate) fn present_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
+    /// Presentation. This machine's mod camera (degrees; yaw / pitch NaN: keep the current; `look` 1:
+    /// mouse look), at once. At most 16 camera calls a frame (3 past that).
+    #[link_name = "camera"] pub(crate) fn present_camera(x: f64, y: f64, z: f64, yaw: f64, pitch: f64, fov: f64, look: u32) -> u32;
+    /// Presentation. Ends this module's camera (the sim's, if any, shows again).
+    #[link_name = "camera_reset"] pub(crate) fn present_camera_reset() -> u32;
+    /// Presentation. Grabs (1) or frees (0) the pointer for mouse look; Escape frees it.
+    #[link_name = "pointer_lock"] pub(crate) fn present_pointer_lock(on: u32) -> u32;
 }
 
 /// `frame` fields: the frame's seconds, this machine's clock (seconds), the look (degrees; NaN

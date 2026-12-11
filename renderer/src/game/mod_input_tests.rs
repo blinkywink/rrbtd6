@@ -408,7 +408,8 @@ fn presentation_module_predicts_and_never_snaps() {
         // W over 0-40, D and S over 70-95 (a turning look throughout).
         let keys = if f < 40 { 1u128 << 23 } else if (70..95).contains(&f) { 1 << 4 | 1 << 19 } else { 0 };
         let input = crate::mod_present::Input { slot: 0, dt, now: 1.0 + f as f64 * dt, look: Some([f as f32 * 0.7, 0.0]), keys, sps: 60.0, screen: [800.0, 600.0] };
-        let eye = layer.frame(&mut a.mod_runtime, None, &input).0.expect("an eye");
+        layer.pull(&mut a.mod_runtime);
+        let eye = layer.frame(&a, &input).eye.expect("an eye");
         if let Some(l) = last {
             let d = ((eye[0] - l[0]).powi(2) + (eye[2] - l[2]).powi(2)).sqrt();
             assert!(d <= (predict_walk_speed() * dt) as f32 * 1.001, "frame {f}: the eye jumped {d}");
@@ -479,4 +480,51 @@ fn sim_only_mod_digest() {
         }
         eprintln!("sim-only mod digest {name}: {} popped {}", blake3::hash(&h), g.popped);
     }
+}
+
+/// The presentation module reads the game (`entity_get`) and shows on it (`float_text`, `visual_show`
+/// ops, handed to the game's look store), and none of it reaches the simulation: the same run without
+/// the module checksums the same.
+#[test]
+#[ignore = "requires locally extracted game data"]
+fn presentation_module_reads_and_shows_without_touching_the_game() {
+    let wasm = wat::parse_str(r#"(module
+        (import "rtd6_present" "entity_get" (func $get (param i64 i32) (result f64)))
+        (import "rtd6_present" "float_text" (func $text (param i64 i32 i32 i32) (result i32)))
+        (import "rtd6_present" "field" (func $field (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "bloon.hp")
+        (data (i32.const 16) "hello")
+        (func (export "on_frame") (param f64) (local $r i64)
+            (local.set $r (i64.const 281474976710657))
+            (f64.store (i32.const 64) (call $get (local.get $r) (call $field (i32.const 0) (i32.const 8))))
+            (i32.store (i32.const 72) (call $text (local.get $r) (i32.const 16) (i32.const 5) (i32.const 16711680)))))"#).unwrap();
+    let run = |present: bool| {
+        let mut g = game_with(&[("m", json!({}))], vec![]);
+        let by = g.by_name["Red"];
+        g.spawn(by, 0.0);
+        let id = g.bloons[0].id;
+        let hp = g.bloons[0].hp as f64;
+        let mut m = crate::mod_present::Module::new(&wasm, "m").unwrap();
+        let mut visuals = 0;
+        let mut h = blake3::Hasher::new();
+        for _ in 0..30 {
+            g.step();
+            h.update(&g.coop_digest());
+            if present {
+                let r = crate::mod_refs::make(crate::mod_refs::BLOON, id);
+                assert_eq!(r, 281474976710657, "the test's hard-coded reference is bloon 1");
+                let frame = crate::mod_present::Frame { game: Some(crate::mod_present::GamePtr(&g)), ..Default::default() };
+                let out = m.frame(frame, 16, crate::mod_present::FRAME_FUEL).0.unwrap();
+                visuals += out.visuals.len();
+                g.mod_runtime.visuals.apply(out.visuals);
+            }
+        }
+        (h.finalize(), visuals, hp)
+    };
+    let (a, shown, hp) = run(true);
+    let (b, none, _) = run(false);
+    assert_eq!(a, b, "the presentation module changed nothing the sim checksums");
+    assert!(shown > 0 && none == 0, "its floating text was queued ({shown})");
+    assert!(hp > 0.0);
 }
