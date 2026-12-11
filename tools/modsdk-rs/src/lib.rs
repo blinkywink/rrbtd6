@@ -812,7 +812,8 @@ pub mod visual {
 }
 
 /// Shader data (api_version 2): the manifest's `shaders.data` textures and `shaders.uniforms`,
-/// read by the mod's GLSL hooks. Presentation only: nothing here changes the game.
+/// read by the mod's GLSL hooks. Written only by a script's presentation module (the sim module has
+/// no shader calls, so a texture never lags a lockstep batch): build the module with these.
 pub mod shader {
     use super::abi::*;
     /// A data texture mirrored in a buffer of N bytes (4 per texel, row-major), with its own dirty
@@ -833,19 +834,19 @@ pub mod shader {
         /// range. 0 done (or nothing to do), 2 refused.
         pub fn flush(&mut self, name: &str) -> u32 {
             if self.lo >= self.hi { return 0; }
-            let id = unsafe { host_shader_id(name.as_ptr(), name.len()) };
+            let id = unsafe { present_shader_id(name.as_ptr(), name.len()) };
             let (lo, hi) = (self.lo, self.hi);
             self.lo = usize::MAX;
             self.hi = 0;
-            let w = unsafe { host_shader_write(id, lo as u32, self.bytes[lo..hi].as_ptr(), hi - lo) };
+            let w = unsafe { present_shader_write(id, lo as u32, self.bytes[lo..hi].as_ptr(), hi - lo) };
             if w != 0 { return w; }
-            unsafe { host_shader_dirty(id, (lo / 4) as u32, ((hi - lo + 3) / 4) as u32) }
+            unsafe { present_shader_dirty(id, (lo / 4) as u32, ((hi - lo + 3) / 4) as u32) }
         }
     }
     /// Sets uniform `name` (a `#define` in the hooks). 0 done, 2 refused.
     pub fn uniform(name: &str, v: [f32; 4]) -> u32 {
-        let id = unsafe { host_shader_id(name.as_ptr(), name.len()) };
-        unsafe { host_shader_uniform(id, v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64) }
+        let id = unsafe { present_shader_id(name.as_ptr(), name.len()) };
+        unsafe { present_shader_uniform(id, v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64) }
     }
     /// Little-endian bytes for `rtd6_u16` / `rtd6_unorm16` in the hook.
     pub fn pack_u16(v: u16) -> [u8; 2] { v.to_le_bytes() }
@@ -882,4 +883,64 @@ pub mod status {
     pub fn event_removed() -> bool { let mut b = [0u8; 8]; crate::event_text(crate::fields::id::EVENT_REASON_NAME, &mut b) == Some("removed") }
     /// Whether the event's status is `id` (this mod's ids, without the mod).
     pub fn event_is(id: &str) -> bool { let mut b = [0u8; 32]; crate::event_text(crate::fields::id::EVENT_STATUS, &mut b) == Some(id) }
+}
+
+/// SPIKE: the presentation layer (`docs/dev/research/mod-presentation-layer.md`).
+///
+/// A script may have a separate presentation module (modsdk.py `wasm_script(..., present=...)`):
+/// another crate that exports `#[unsafe(no_mangle)] pub extern "C" fn on_frame(dt: f64)` and runs on
+/// each player's machine every rendered frame, outside the lockstep. It may call only the
+/// functions in `present::frame` (anything else fails when the mod loads): it reads what the
+/// sim script `publish`es and this machine's live keys and look, sets that frame's presentation,
+/// and `send`s bytes to the sim script's `on_message` (every player, the same step).
+/// Share the code both sides must agree on (movement, say) in a plain crate both depend on.
+pub mod present {
+    use super::abi::*;
+    /// Sim: hand `bytes` (at most 16 KiB) to the presentation module. 0 done.
+    pub fn publish(bytes: &[u8]) -> u32 { unsafe { host_publish(bytes.as_ptr(), bytes.len()) } }
+    /// Sim, in `on_message`: the message into `out`: its size (Some even when it did not fit:
+    /// then nothing was written); None outside `on_message`. Untrusted bytes: check everything.
+    pub fn message(out: &mut [u8]) -> Option<usize> { let n = unsafe { host_message(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+    /// Sim: queue `bytes` (at most 1 KiB, 16 a call) for the presentation module's `recv`. It reads
+    /// them on a frame after this step, never inside it. 0 done, 2 too long, 3 full.
+    pub fn to_present(bytes: &[u8]) -> u32 { unsafe { host_to_present(bytes.as_ptr(), bytes.len()) } }
+
+    /// The presentation module's calls (only there).
+    pub mod frame {
+        use crate::abi::*;
+        /// Done, refused, full.
+        pub const OK: u32 = 0;
+        pub const INVALID: u32 = 2;
+        pub const FULL: u32 = 3;
+        fn n(field: u32) -> f64 { unsafe { present_frame(field) } }
+        pub fn dt() -> f64 { n(FRAME_DT) }
+        pub fn time() -> f64 { n(FRAME_TIME) }
+        /// The local look (degrees), None without look mode.
+        pub fn look() -> Option<(f64, f64)> { let (y, p) = (n(FRAME_YAW), n(FRAME_PITCH)); (!y.is_nan()).then_some((y, p)) }
+        pub fn slot() -> u32 { n(FRAME_SLOT) as u32 }
+        /// The step the published buffer is from, None before the first.
+        pub fn published_tick() -> Option<u64> { let t = n(FRAME_PUBLISHED_TICK); (!t.is_nan()).then_some(t as u64) }
+        pub fn steps_per_second() -> f64 { n(FRAME_STEPS_PER_SECOND) }
+        /// The window's logical size, for `overlay_text`.
+        pub fn screen() -> (f64, f64) { (n(FRAME_SCREEN_W), n(FRAME_SCREEN_H)) }
+        /// The last buffer the sim published, into `out`: its size (Some even when it did not
+        /// fit: then nothing was written), None if nothing was published yet.
+        pub fn published(out: &mut [u8]) -> Option<usize> { let n = unsafe { present_published(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+        pub fn key_held(code: u32) -> bool { unsafe { present_key_held(code) != 0 } }
+        /// This frame's camera eye (look mode keeps the local look).
+        pub fn eye(x: f64, y: f64, z: f64) -> u32 { unsafe { present_eye(x, y, z) } }
+        /// `bytes` (at most 256) for the sim script's `on_message`, with this player's next input
+        /// batch. OK, INVALID (too long) or FULL (16 already wait for the batch; dropped).
+        pub fn send(bytes: &[u8]) -> u32 { unsafe { present_send(bytes.as_ptr(), bytes.len()) } }
+        /// Screen text this frame (logical pixels, 0xRRGGBB, 4-200 pixels high).
+        pub fn overlay_text(x: f64, y: f64, text: &str, rgb: u32, size: f64) -> u32 { unsafe { present_overlay_text(x, y, text.as_ptr(), text.len(), rgb, size) } }
+        /// The next message the sim module sent with `to_present`, into `out`: its size (Some even
+        /// when it did not fit: then nothing was taken off), None if none is waiting.
+        pub fn recv(out: &mut [u8]) -> Option<usize> { let n = unsafe { present_recv(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+        /// The mod's shader data (`shader::*` wraps these): written only here, never in the sim.
+        pub fn shader_id(name: &str) -> u32 { unsafe { present_shader_id(name.as_ptr(), name.len()) } }
+        pub fn shader_write(id: u32, offset: u32, bytes: &[u8]) -> u32 { unsafe { present_shader_write(id, offset, bytes.as_ptr(), bytes.len()) } }
+        pub fn shader_dirty(id: u32, first: u32, count: u32) -> u32 { unsafe { present_shader_dirty(id, first, count) } }
+        pub fn shader_uniform(id: u32, v: [f64; 4]) -> u32 { unsafe { present_shader_uniform(id, v[0], v[1], v[2], v[3]) } }
+    }
 }

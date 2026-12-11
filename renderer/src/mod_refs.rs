@@ -421,38 +421,6 @@ impl Api<'_> {
         let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
         self.visual(r, || crate::mod_visual::Op::Show(r, owner, None))
     }
-    /// `shader_id(name)`: this mod's data texture (0-3) or uniform (16-23); u32::MAX if not
-    /// declared (`mod_shaders`). Presentation only, like every `shader_*` call: the result depends
-    /// only on the manifest, the arguments and this call's own byte count.
-    pub fn shader_id(&self, name: &str) -> u32 {
-        let mut call = self.call.borrow_mut();
-        call.charge(1);
-        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
-        crate::mod_shaders::id_of(&self.g.mod_shaders, &owner, name)
-    }
-    /// `shader_write(id, offset, bytes)`: one unit per 10 bytes (1 Wasm fuel a byte).
-    pub fn shader_write(&self, id: u32, offset: u32, bytes: &[u8]) -> u32 {
-        let mut call = self.call.borrow_mut();
-        call.charge(1 + bytes.len() as u64 / 10);
-        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
-        let mut used = call.shader_bytes;
-        let r = crate::mod_shaders::write(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, offset, bytes, &mut used);
-        call.shader_bytes = used;
-        r
-    }
-    pub fn shader_dirty(&self, id: u32, first: u32, count: u32) -> u32 {
-        let mut call = self.call.borrow_mut();
-        call.charge(1);
-        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
-        crate::mod_shaders::dirty(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, first, count)
-    }
-    pub fn shader_uniform(&self, id: u32, v: [f32; 4]) -> u32 {
-        let mut call = self.call.borrow_mut();
-        call.charge(1);
-        let owner = crate::mod_status::mod_of(&call.owner).to_owned();
-        crate::mod_shaders::uniform(&self.g.mod_shaders, &self.g.mod_shader_data, &owner, id, v)
-    }
-
     /// `float_text(ref, text, colour)`: rises from where the entity (a projectile too) is now.
     pub fn float_text(&self, r: i64, text: &str, color: [u8; 3]) -> u32 {
         let Some(text) = crate::mod_visual::Text::clean(text) else { return INVALID };

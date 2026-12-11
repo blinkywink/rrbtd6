@@ -158,12 +158,14 @@ fn always_json() -> bool { false }
 /// them with `num` / `event_text`), and, only when a Rhai script listens (`rhai_listens`), the
 /// JSON Rhai's `ctx.event` gets: a compatibility layer, built where the event happens.
 #[derive(Clone, Debug, Default)]
-pub struct EventData { pub nums: Vec<(u32, f64)>, pub texts: Vec<(u32, String)>, pub json: Option<Value> }
+pub struct EventData { pub nums: Vec<(u32, f64)>, pub texts: Vec<(u32, String)>, pub json: Option<Value>, pub bytes: Option<Vec<u8>> }
 impl EventData {
     pub fn new() -> Self { Self::default() }
     pub fn n(mut self, id: u32, v: f64) -> Self { self.nums.push((id, v)); self }
     pub fn nums(mut self, v: &[(u32, f64)]) -> Self { self.nums.extend_from_slice(v); self }
     pub fn t(mut self, id: u32, v: &str) -> Self { self.texts.push((id, v.to_owned())); self }
+    /// `on_message`'s bytes (`View::message`).
+    pub fn bytes(mut self, v: Vec<u8>) -> Self { self.bytes = Some(v); self }
     /// Rhai's view, built only if a Rhai script listens (always in tests: `check_event` compares).
     pub fn rhai(mut self, listens: bool, json: impl FnOnce() -> Value) -> Self {
         if listens || always_json() { self.json = Some(json()); }
@@ -338,6 +340,9 @@ impl crate::mod_wasm::View for GameView<'_>{
             _=>false,
         }
     }
+    fn message(&self)->Option<Vec<u8>>{
+        match &self.event{Payload::Event(ev)=>ev.bytes.clone(),_=>None}
+    }
     fn text(&self,field:u32)->Option<String>{
         if self.call.borrow().api<2{return None;}
         let f=crate::mod_schema::info(field).filter(|f|f.scope==crate::mod_schema::Scope::Text)?;
@@ -361,6 +366,20 @@ pub struct Definition {
     /// The mod's `api_version`, left out for 1.
     #[serde(default="one",skip_serializing_if="is_one")] pub api:u32,
     #[serde(default="interval")] pub tick_interval:u32,
+    /// SPIKE (`docs/dev/research/mod-presentation-layer.md`): the script's presentation module,
+    /// a separate Wasm file run on each player's machine every rendered frame (`mod_present`).
+    #[serde(default,skip_serializing_if="Present::is_none")] pub present:Present,
+}
+/// A presentation module: its file (assets/<dir>/<name>.wasm, sent in co-op like the module),
+/// its SHA-256, and its bytes (`load_modules`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Present {
+    pub module:String, pub digest:String,
+    #[serde(skip)] pub bytes:std::sync::Arc<Vec<u8>>,
+}
+impl Present {
+    pub fn is_none(&self)->bool{self.module.is_empty()}
 }
 fn engine()->Engine {
     let mut e=Engine::new();
@@ -421,29 +440,7 @@ fn entity_functions(e:&mut Engine){
     e.register_fn("float_text",|x:i64,text:&str,color:&str|->RhaiResult<i64>{
         with_api(|a|crate::mod_visual::color(color).map_or(r::INVALID,|c|a.float_text(x,text,c)) as i64)
     });
-    // Shader data (`mod_shaders`, presentation only): names are the manifest's; statuses 0 / 2.
-    e.register_fn("shader_write",|name:&str,offset:i64,blob:rhai::Blob|->RhaiResult<i64>{
-        with_api(|a|{let id=a.shader_id(name);if offset<0||offset>u32::MAX as i64{return crate::mod_shaders::REFUSED as i64;}a.shader_write(id,offset as u32,&blob) as i64})
-    });
-    e.register_fn("shader_texel",|name:&str,i:i64,r:i64,g:i64,b:i64,al:i64|->RhaiResult<i64>{
-        with_api(|a|{
-            let id=a.shader_id(name);
-            if !(0..4096).contains(&i)||[r,g,b,al].iter().any(|c|!(0..=255).contains(c)){return crate::mod_shaders::REFUSED as i64;}
-            a.shader_write(id,(i*4) as u32,&[r as u8,g as u8,b as u8,al as u8]) as i64
-        })
-    });
-    e.register_fn("shader_dirty",|name:&str,first:i64,count:i64|->RhaiResult<i64>{
-        with_api(|a|{let id=a.shader_id(name);if first<0||count<0||first>u32::MAX as i64||count>u32::MAX as i64{return crate::mod_shaders::REFUSED as i64;}a.shader_dirty(id,first as u32,count as u32) as i64})
-    });
-    e.register_fn("shader_dirty",|name:&str|->RhaiResult<i64>{with_api(|a|{let id=a.shader_id(name);a.shader_dirty(id,0,0) as i64})});
-    e.register_fn("shader_uniform",|name:&str,v:rhai::Array|->RhaiResult<i64>{
-        with_api(|a|{
-            let id=a.shader_id(name);
-            let f:Vec<f32>=v.iter().filter_map(|x|x.as_float().ok().map(|f|f as f32).or_else(||x.as_int().ok().map(|i|i as f32))).collect();
-            if f.len()!=4||v.len()!=4{return crate::mod_shaders::REFUSED as i64;}
-            a.shader_uniform(id,[f[0],f[1],f[2],f[3]]) as i64
-        })
-    });
+    // (No shader data calls: a script's shader data is written by its presentation module, `mod_present`.)
     e.register_fn("query",|spec:rhai::Map|->RhaiResult<Dynamic>{
         let spec:Value=rhai::serde::from_dynamic(&spec.into()).unwrap_or(Value::Null);
         with_api(|a|a.query(&spec).map_or(Dynamic::UNIT,|refs|refs.into_iter().map(Dynamic::from_int).collect::<Array>().into()))
@@ -558,6 +555,11 @@ impl Definition {
             ||self.digest.len()!=64||!self.digest.bytes().all(|b|b.is_ascii_hexdigit()){
             return Err(format!("Script {}: a module is assets/<folder>/<name>.wasm with its digest, and no source",self.id));
         }
+        let p=&self.present;
+        if !p.is_none()&&(self.module.is_empty()||!p.module.ends_with(".wasm")||!rrbtd6_coop::mods::asset_path_ok(&p.module)||p.module==self.module
+            ||p.digest.len()!=64||!p.digest.bytes().all(|b|b.is_ascii_hexdigit())){
+            return Err(format!("Script {}: a presentation module is another assets/<folder>/<name>.wasm with its digest, beside a module",self.id));
+        }
         Ok(())
     }
 }
@@ -568,12 +570,21 @@ fn sha256(b:&[u8])->String{
 /// Reads each module from `mods/<mod id>/` (a script's ID is `<mod id>:<name>`), checking its hash.
 /// One that is missing or differs stays empty and its script is disabled.
 pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
+    let read=|owner:&str,file:&str,digest:&str,max:usize|{
+        let path=mods.join(owner).join(file);
+        std::fs::metadata(&path).ok().filter(|m|m.len()<=max as u64)
+            .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(digest))
+    };
     for d in scripts.iter_mut().filter(|d|!d.module.is_empty()){
-        let owner=d.id.split(':').next().unwrap_or("");
-        let path=mods.join(owner).join(&d.module);
-        let bytes=std::fs::metadata(&path).ok().filter(|m|m.len()<=crate::mod_wasm::MAX_BYTES as u64)
-            .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(&d.digest));
-        match bytes{Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}
+        let owner=d.id.split(':').next().unwrap_or("").to_owned();
+        match read(&owner,&d.module,&d.digest,crate::mod_wasm::MAX_BYTES){Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}
+        // (A missing presentation module leaves the script without one; the sim is unaffected.)
+        if !d.present.is_none(){
+            match read(&owner,&d.present.module,&d.present.digest,crate::mod_present::MAX_BYTES){
+                Some(b)=>d.present.bytes=std::sync::Arc::new(b),
+                None=>eprintln!("Mod script {}: presentation module {} is missing or changed",d.id,d.present.module),
+            }
+        }
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -726,10 +737,24 @@ pub struct Runtime {
     #[cfg(test)] pub seen:Vec<(String,Value)>,
     #[cfg(test)] pub calls:Vec<(String,String)>,
     fuel:Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,fuel_tick:u64,
+    /// SPIKE presentation layer (`docs/dev/research/mod-presentation-layer.md`), none of it hashed
+    /// (the sim never reads it): each script's last `publish`, and the Wasm scripts with a
+    /// presentation module (script id, its bytes; `mod_present::Layer` runs one of each).
+    pub published:BTreeMap<String,Published>,
+    pub frame_modules:Vec<(String,std::sync::Arc<Vec<u8>>)>,
+    /// The messages the sim modules sent their presentation modules (`to_present`), oldest first:
+    /// (script id, bytes). Made in steps, read by `mod_present::Layer` after them; never hashed;
+    /// the newest `TO_PRESENT_KEPT` are kept.
+    pub to_present:std::collections::VecDeque<(String,Vec<u8>)>,
 }
+pub const TO_PRESENT_KEPT:usize=256;
+/// A `publish`: the bytes and the step.
+#[derive(Clone)]
+pub struct Published{pub bytes:std::sync::Arc<[u8]>,pub tick:u64}
 /// A display copy (`sim_thread::view_of`): the widgets and popup the HUD draws, no script engine.
 impl Clone for Runtime {
-    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popups:self.popups.clone(),props:self.props.clone(),picks:self.picks.clone(),camera:self.camera.clone(),last_towers:self.last_towers,..Self::default()}}
+    fn clone(&self)->Self{Self{widgets:self.widgets.clone(),revision:self.revision,session:self.session,popups:self.popups.clone(),props:self.props.clone(),picks:self.picks.clone(),camera:self.camera.clone(),last_towers:self.last_towers,
+        published:self.published.clone(),frame_modules:self.frame_modules.clone(),..Self::default()}}
 }
 impl Runtime {
     /// Tests: a Rhai script's `this`, as text.
@@ -739,7 +764,7 @@ impl Runtime {
     }
     pub fn new(defs:Vec<Definition>)->Self{
         if defs.is_empty(){return Self::default();}
-        let mut e=engine();let mut scripts=Vec::new();
+        let mut e=engine();let mut scripts=Vec::new();let mut frame_modules=Vec::new();
         let fuel=std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));let used=fuel.clone();
         e.on_progress(move |_|{
             (used.fetch_add(1,std::sync::atomic::Ordering::Relaxed)>100_000).then(||Dynamic::from("Shared mod operation budget exceeded"))
@@ -751,7 +776,10 @@ impl Runtime {
                     (Body::Rhai{ast,state:rhai::Map::new().into()},events)
                 })
             }else{
-                crate::mod_wasm::Script::new(&d.bytes,d.api).map(|m|{let events=m.hooks().map(str::to_owned).collect();(Body::Wasm(Box::new(m)),events)})
+                crate::mod_wasm::Script::new(&d.bytes,d.api).map(|m|{
+                    if d.api>=2&&!d.present.bytes.is_empty(){frame_modules.push((d.id.clone(),d.present.bytes.clone()));}
+                    let events=m.hooks().map(str::to_owned).collect();(Body::Wasm(Box::new(m)),events)
+                })
             };
             match body{
                 Ok((body,events))=>scripts.push(Script{owner:d.id.as_str().into(),id:d.id,api:d.api,body,fuel:Fuel::default(),events,muted:BTreeSet::new(),interval:d.tick_interval,disabled:false}),
@@ -759,7 +787,7 @@ impl Runtime {
             }
         }
         static SESSION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
-        let mut runtime=Self{engine:Some(e),scripts,fuel:Some(fuel),session:SESSION.fetch_add(1,std::sync::atomic::Ordering::Relaxed),..Self::default()};
+        let mut runtime=Self{engine:Some(e),scripts,fuel:Some(fuel),session:SESSION.fetch_add(1,std::sync::atomic::Ordering::Relaxed),frame_modules,..Self::default()};
         // (Mods share the visual limits equally: every loaded mod, the same on every player.)
         runtime.visuals.mods=runtime.scripts.iter().map(|s|crate::mod_status::mod_of(&s.id)).collect::<BTreeSet<_>>().len();
         runtime.reindex();runtime
@@ -931,7 +959,19 @@ impl Runtime {
                 Body::Wasm(module)=>{
                     let view=GameView{g,event:Payload::Event(std::borrow::Cow::Borrowed(&data)),decision:&Decision::default(),call:&call};
                     let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
-                    out.and_then(|o|{
+                    out.and_then(|mut o|{
+                        if let Some(b)=o.published.take(){
+                            // (Steps done: a hook inside a step (on_tick...) sees that step done, as
+                            // `sim_elapsed` counts it only at the step's end; input hooks run between steps.)
+                            let tick=g.sim_elapsed+!matches!(event,"on_key"|"on_mouse") as u64;
+                            self.published.insert(script.id.clone(),Published{bytes:b.into(),tick});
+                        }
+                        // (Only for a script that has a presentation module here; a message waits for the
+                        // frame after the step, so it is seen after the step that made it.)
+                        if !o.to_present.is_empty()&&self.frame_modules.iter().any(|f|f.0==script.id){
+                            self.to_present.extend(o.to_present.drain(..).map(|m|(script.id.clone(),m)));
+                            while self.to_present.len()>TO_PRESENT_KEPT{self.to_present.pop_front();}
+                        }
                         if o.decision!=Decision::default(){return Err("Only before_ hooks can decide".into());}
                         crate::mod_wire::commands(&o.commands,512)
                     })
@@ -1178,9 +1218,25 @@ impl Game {
     /// Player `player`'s key and mouse batch (`mod_input`), at a step boundary: the look first
     /// (`mod_camera`), then each event to its hook in order, a claimed one to its mod's scripts
     /// only, moves only to mods that asked.
-    pub fn mod_input(&mut self,player:u8,events:&[rrbtd6_coop::InputEvent],dropped:u16,look:Option<[f32;2]>){
+    ///
+    /// SPIKE (`docs/dev/research/mod-presentation-layer.md`): then the batch's presentation
+    /// messages, in order, each to its script's `on_message` (untrusted bytes: the script checks them).
+    pub fn mod_input(&mut self,player:u8,events:&[rrbtd6_coop::InputEvent],dropped:u16,look:Option<[f32;2]>,messages:&[rrbtd6_coop::ModMessage]){
         let slot=(player as usize).min(crate::mod_camera::SLOTS-1);
         if let Some(l)=look{self.mod_runtime.looks.get_or_insert_default()[slot]=l;}
+        self.mod_input_events(player,slot,events,dropped);
+        if !messages.is_empty()&&self.mod_runtime.listens("on_message"){
+            for m in messages.iter().take(rrbtd6_coop::ModMessage::MAX_BATCH){
+                if m.bytes.len()>rrbtd6_coop::ModMessage::MAX_BYTES{continue;}
+                // (`num` 173: the sender, as for the input events.)
+                let rhai=self.mod_runtime.rhai_listens("on_message");
+                let data=EventData::new().n(173,player as f64).bytes(m.bytes.clone())
+                    .rhai(rhai,||serde_json::json!({"player":player,"data":m.bytes}));
+                self.mod_event_payload("on_message",Some(&m.to),data);
+            }
+        }
+    }
+    fn mod_input_events(&mut self,player:u8,slot:usize,events:&[rrbtd6_coop::InputEvent],dropped:u16){
         let (keys,mouse)=(self.mod_runtime.listens("on_key"),self.mod_runtime.listens("on_mouse"));
         if !keys&&!mouse{return;}
         let look=self.mod_runtime.looks.map_or([0.0;2],|l|l[slot]);
@@ -1221,7 +1277,7 @@ mod tests {
         let mods=std::env::temp_dir().join(format!("rtd6-modules-{}",std::process::id()));
         std::fs::create_dir_all(mods.join("m/assets/scripts")).unwrap();
         std::fs::write(mods.join("m/assets/scripts/a.wasm"),b"abc").unwrap();
-        let def=|digest:&str|Definition{api:1,id:"m:a".into(),source:String::new(),module:"assets/scripts/a.wasm".into(),
+        let def=|digest:&str|Definition{present:Default::default(),api:1,id:"m:a".into(),source:String::new(),module:"assets/scripts/a.wasm".into(),
             digest:digest.into(),bytes:Default::default(),tick_interval:60};
         let mut defs=[def(&sha256(b"abc")),def(&sha256(b"abd"))];
         defs[0].validate().unwrap();
@@ -1275,7 +1331,7 @@ mod tests {
         assert!(Decision{damage:Some(2.0),..Default::default()}.validate("before_place").is_err());
         assert!(Decision{count:Some(0),..Default::default()}.validate("before_fire").is_err());
         assert!(Decision{speed:Some(f32::NAN),..Default::default()}.validate("before_fire").is_err());
-        let mut r=Runtime::new(vec![Definition{api:1,id:"fuel".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{} }".into()}]);
+        let mut r=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"fuel".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{} }".into()}]);
         assert_eq!(r.intercepts,DAMAGE);
         r.fuel.as_ref().unwrap().store(100_001,std::sync::atomic::Ordering::Relaxed);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
@@ -1287,7 +1343,7 @@ mod tests {
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
     }
     #[test]fn muted_hooks_keep_owner_widgets_and_other_subscribers(){
-        let defs=["a","b"].map(|id|Definition{api:1,id:id.into(),tick_interval:60,
+        let defs=["a","b"].map(|id|Definition{present:Default::default(),api:1,id:id.into(),tick_interval:60,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
         r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
@@ -1302,7 +1358,7 @@ mod tests {
     fn subscriptions_preserve_state_ui_and_other_owners(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"switch".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
+        g.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"switch".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
             fn on_new_game(ctx) {
                 this.hits=0;
                 [#{op:"listen",event:"before_damage",enabled:false},
@@ -1329,8 +1385,8 @@ mod tests {
         assert!(g.mod_runtime.widgets.is_empty());assert!(!g.mod_runtime.active());
 
         g.mod_runtime=Runtime::new(vec![
-            Definition{api:1,id:"first".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:2,unsubscribe:true} }".into()},
-            Definition{api:1,id:"second".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:ctx.event.damage*3} }".into()},
+            Definition{present:Default::default(),api:1,id:"first".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:2,unsubscribe:true} }".into()},
+            Definition{present:Default::default(),api:1,id:"second".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_damage(ctx) { #{damage:ctx.event.damage*3} }".into()},
         ]);
         assert_eq!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).damage,Some(6.0));
         assert_eq!(g.mod_runtime.intercepts,DAMAGE,"other owners remain subscribed");
@@ -1341,7 +1397,7 @@ mod tests {
     fn entity_lab_features_unsubscribe_when_idle(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root.join("local_extracted/game/game.json")).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"lab".into(),tick_interval:60,
+        g.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"lab".into(),tick_interval:60,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:std::fs::read_to_string(root.join("tools/mod_examples/entity-lab/entities.rhai")).unwrap()}]);
         g.mod_event("on_new_game",None);
         assert_eq!(g.mod_runtime.intercepts,0);assert!(!g.mod_runtime.listens("on_tick"));
@@ -1361,7 +1417,7 @@ mod tests {
     fn widget_replacement_at_capacity_and_failure_cleanup(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"limits".into(),tick_interval:60,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
+        g.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"limits".into(),tick_interval:60,module:String::new(),digest:String::new(),bytes:Default::default(),source:r#"
             fn batch(start) {
                 let out=[];
                 for n in start..(start+32) {out.push(#{op:"ui",widget:#{id:"w"+n,tree:#{name:"Panel",active:true},modal:true}});}
@@ -1404,13 +1460,13 @@ mod tests {
         assert_eq!(game.mod_runtime.widgets.len(),1);
         let sn=game.shop.iter().position(|s|s.id=="SniperMonkey").unwrap();
         assert_eq!(game.shop[sn+1].id,"DartMonkey");
-        game.mod_runtime=Runtime::new(vec![Definition{api:1,id:"broken".into(),tick_interval:1,
+        game.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"broken".into(),tick_interval:1,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { [#{op:\"cash\",amount:999}, #{op:\"lives\",value:-1}] }".into()}]);
         let before=game.cash;
         game.mod_event("on_tick",None);
         assert_eq!(game.cash,before,"invalid batches must not apply earlier valid commands");
         assert!(!game.mod_runtime.active());
-        game.mod_runtime=Runtime::new(vec![Definition{api:1,id:"loop".into(),tick_interval:1,
+        game.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"loop".into(),tick_interval:1,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { loop {} [] }".into()}]);
         game.mod_event("on_tick",None);
         assert!(!game.mod_runtime.active());
@@ -1425,7 +1481,7 @@ mod tests {
         let (h,d)=(place_near(&mut g,quincy,200.0),place_near(&mut g,dart,320.0));
         let (hid,did)=(g.towers[h].id,g.towers[d].id);
         let next=g.hero_progress(h).unwrap().1;
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"xp".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+        g.mod_runtime=Runtime::new(vec![Definition{present: Default::default(), api:1,id:"xp".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
             source:format!("fn on_tick(ctx) {{ [#{{op:\"hero_xp\",tower:{hid},amount:{}}}, #{{op:\"hero_xp\",tower:{did},amount:500.0}}] }}
                 fn on_tower_upgraded(ctx) {{ [#{{op:\"cash\",amount:0.5 + ctx.event.path + ctx.event.cost}}] }}",next+1.0)}]);
         let cash=g.cash;
@@ -1477,7 +1533,7 @@ mod tests {
             {"op":"ability","tower":"Quincy","tier":12,"name":"Volley","patch":{"cooldown":5.0,"custom_tag":"volley"}}]}"#).unwrap();
         let mut g=Game::new(serde_json::from_str(&crate::modding::content::compile(&data,&[&manifest]).unwrap()).unwrap());
         g.cash=1e9;
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"ab".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+        g.mod_runtime=Runtime::new(vec![Definition{present: Default::default(), api:1,id:"ab".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
             source:"fn on_ability(ctx) { [#{op:\"cash\",amount:7.0}] } fn on_tower_upgraded(ctx) { [#{op:\"cash\",amount:0.5}] }".into()}]);
         let def=|g:&Game,n:&str|g.tower_defs.iter().position(|(id,_)|id==n).unwrap();
         let (qd,dd)=(def(&g,"Quincy"),def(&g,"ab_dart"));
@@ -1529,7 +1585,7 @@ mod tests {
         let (id0,id1)=(g.towers[d0].id,g.towers[d1].id);
         // Each tick: buy every upgrade the rule allows; `on_tower_upgraded` (noted after the commands)
         // counts them and keeps the last cost.
-        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"up".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+        g.mod_runtime=Runtime::new(vec![Definition{present: Default::default(), api:1,id:"up".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
             source:format!("fn on_tick(ctx) {{ let out = []; for p in 0..3 {{ if type_of(next_upgrade({id1}, p)) != \"()\" {{ out.push(#{{op:\"upgrade_tower\",tower:{id1},path:p}}); }} }}
                 out.push(#{{op:\"upgrade_tower\",tower:{id0},path:1,player:1}}); out }}
                 fn on_tower_upgraded(ctx) {{ [#{{op:\"lives\",value:ctx.event.cost}}] }}")}]);

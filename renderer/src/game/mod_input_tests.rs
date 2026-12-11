@@ -27,10 +27,10 @@ fn game_with(mods: &[(&str, Value)], scripts: Vec<Definition>) -> Game {
     g
 }
 fn rhai(id: &str, source: &str) -> Definition {
-    Definition { api: 2, id: id.into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+    Definition { present:Default::default(),api: 2, id: id.into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
 }
 fn wasm(id: &str, text: &str) -> Definition {
-    Definition { api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present:Default::default(),api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
 fn spot(x: f32, y: f32) -> Spot { Spot { at: [x, y], screen: [400.0 + x, 300.0 + y], over_map: true } }
@@ -76,10 +76,10 @@ fn reaches_hooks(script: Definition) {
     let events = vec![InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: B, action: 1, mods: 0 }, InputEvent::Move { spot: spot(at[0], at[1]), delta: [0.0; 2] }];
     // (Applied at a step boundary: the hooks run now; the move comes last in a batch, so the key
     // presses before it find no position yet.)
-    g.mod_input(0, &events, 0, None);
+    g.mod_input(0, &events, 0, None, &[]);
     assert_eq!(spikes_at(&g, at), 0);
     assert_eq!(g.cash, cash + 2.0, "one call per key event");
-    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None);
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None, &[]);
     assert_eq!(spikes_at(&g, at), 1, "B drops spikes at the mouse");
     g.step();
     assert_eq!(spikes_at(&g, at), 1);
@@ -100,7 +100,7 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
     let off = Spot { over_map: false, at: [0.0, 0.0], screen: [5.0, 5.0] };
     g.mod_input(1, &[InputEvent::Key { code: B, action: 0, mods: 0 }, InputEvent::Key { code: Q, action: 0, mods: 1 },
         InputEvent::Button { button: 1, action: 0, mods: 0, spot: spot(0.0, 0.0) }, InputEvent::Button { button: 1, action: 0, mods: 0, spot: off },
-        InputEvent::Move { spot: spot(1.0, 2.0), delta: [0.0; 2] }, InputEvent::Wheel { x: 0.0, y: 2.0, mods: 0, spot: spot(1.0, 2.0) }], 0, None);
+        InputEvent::Move { spot: spot(1.0, 2.0), delta: [0.0; 2] }, InputEvent::Wheel { x: 0.0, y: 2.0, mods: 0, spot: spot(1.0, 2.0) }], 0, None, &[]);
     let calls: Vec<(String, String)> = g.mod_runtime.seen.iter().map(|(e, v)| (e.clone(), v["action"].as_str().unwrap_or("").to_owned() + v["key"].as_str().unwrap_or(""))).collect();
     // (`seen` lists each dispatch once; who got it shows in the per-script counts below.)
     assert_eq!(calls.len(), 6);
@@ -115,13 +115,13 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
 fn mod_input_every_field_on_every_event_rhai() {
     let mut g = game_with(&[("m", json!({"mouse_move": true}))], vec![rhai("m:s", "fn on_mouse(ctx) { if ctx.event.shift || ctx.event.key == \"B\" || ctx.event.wheel_y != 0.0 { return []; } [#{op: \"cash\", amount: 1}] }")]);
     let cash = g.cash;
-    for _ in 0..2 { g.mod_input(0, &[InputEvent::Move { spot: spot(1.0, 1.0), delta: [0.0; 2] }], 0, None); }
+    for _ in 0..2 { g.mod_input(0, &[InputEvent::Move { spot: spot(1.0, 1.0), delta: [0.0; 2] }], 0, None, &[]); }
     assert_eq!(g.cash, cash + 2.0);
 }
 #[test]
 fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
     let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", "fn on_tick(ctx) { [] }")]);
-    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None);
+    g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None, &[]);
     assert!(g.mod_runtime.seen.is_empty());
 }
 
@@ -139,8 +139,8 @@ fn mod_input_coop_peers_agree() {
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
     let at = [-30.0, 15.0];
     let frames = [
-        Frame { number: 1, actions: vec![Input { slot: 1, sequence: 1, action: Action::ModInput { events: vec![InputEvent::Move { spot: spot(at[0], at[1]), delta: [0.0; 2] }], dropped: 0, look: None } }] },
-        Frame { number: 2, actions: vec![Input { slot: 1, sequence: 2, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 0, mods: 0 }], dropped: 2, look: None } }] },
+        Frame { number: 1, actions: vec![Input { slot: 1, sequence: 1, action: Action::ModInput { events: vec![InputEvent::Move { spot: spot(at[0], at[1]), delta: [0.0; 2] }], dropped: 0, look: None, messages: vec![] } }] },
+        Frame { number: 2, actions: vec![Input { slot: 1, sequence: 2, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 0, mods: 0 }], dropped: 2, look: None, messages: vec![] } }] },
         Frame { number: 3, actions: vec![Input { slot: 0, sequence: 1, action: Action::StartRound }] },
     ];
     for f in &frames {
@@ -151,7 +151,48 @@ fn mod_input_coop_peers_agree() {
     assert_eq!(seen(&ga, "on_key")[0]["player"].as_u64(), Some(1));
     assert_eq!(seen(&ga, "on_key")[0]["dropped"].as_u64(), Some(2));
     // A bad batch is refused before anything applies.
-    let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0, look: None } }] };
+    let bad = Frame { number: 4, actions: vec![Input { slot: 1, sequence: 3, action: Action::ModInput { events: vec![InputEvent::Key { code: B, action: 9, mods: 0 }], dropped: 0, look: None, messages: vec![] } }] };
+    assert!(ra.apply(&mut ga, &bad).is_err());
+}
+
+/// Presentation messages on the co-op path: `ModInput.messages` from two players in one frame,
+/// through JSON (base64) and `Replica::apply`, reach `on_message` in action order with the right
+/// player on both peers, and the peers' digests agree (the script folds the bytes into its state).
+#[test]
+fn mod_messages_coop_peers_agree_in_order() {
+    let wat = r#"(module
+        (import "rtd6" "message" (func $message (param i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (global $acc (mut i32) (i32.const 0))
+        (func (export "on_message") (local $n i32) (local $i i32)
+            (local.set $n (call $message (i32.const 0) (i32.const 256)))
+            (block $done (loop $l
+                (br_if $done (i32.ge_s (local.get $i) (local.get $n)))
+                (global.set $acc (i32.add (i32.mul (global.get $acc) (i32.const 31)) (i32.load8_u (local.get $i))))
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br $l)))))"#;
+    let make = || {
+        let mut g = game_with(&[("m", json!({}))], vec![wasm("m:s", wat)]);
+        let mut r = Replica::new(vec![0, 1]).unwrap();
+        r.prepare(&mut g).unwrap();
+        (g, r)
+    };
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let msg = |b: &[u8]| rrbtd6_coop::ModMessage { to: "m:s".into(), bytes: b.to_vec() };
+    let input = |slot, messages| Input { slot, sequence: 1, action: Action::ModInput { events: vec![], dropped: 0, look: None, messages } };
+    let frame = Frame { number: 1, actions: vec![input(1, vec![msg(&[1, 2]), msg(&[3])]), input(0, vec![msg(&[4]), msg(&[]), msg(&[255; 256])])] };
+    let frame: Frame = serde_json::from_str(&serde_json::to_string(&frame).unwrap()).unwrap();
+    assert!(serde_json::to_string(&frame).unwrap().contains("\"bytes\":\"AQI=\""), "base64 on the wire");
+    let before = ra.digest(&ga);
+    assert_eq!(ra.apply(&mut ga, &frame).unwrap(), rb.apply(&mut gb, &frame).unwrap());
+    assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    assert_ne!(ra.digest(&ga), before, "the messages reached the script's state");
+    for g in [&ga, &gb] {
+        let got: Vec<(u64, usize)> = seen(g, "on_message").iter().map(|v| (v["player"].as_u64().unwrap(), v["data"].as_array().unwrap().len())).collect();
+        assert_eq!(got, [(1, 2), (1, 1), (0, 1), (0, 0), (0, 256)]);
+    }
+    // Over the caps: refused before anything applies.
+    let bad = Frame { number: 2, actions: vec![Input { slot: 0, sequence: 2, action: Action::ModInput { events: vec![], dropped: 0, look: None, messages: vec![msg(&[0]); 17] } }] };
     assert!(ra.apply(&mut ga, &bad).is_err());
 }
 
@@ -182,20 +223,20 @@ fn spike_drop(script: Option<Definition>) {
     assert_eq!(g.mod_input_claims.key(B), Some("spike-drop"));
     let (a, b) = ([12.0, 8.0], [-40.0, 20.0]);
     let key = |action| InputEvent::Key { code: B, action, mods: 0 };
-    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None);
-    g.mod_input(1, &[InputEvent::Move { spot: spot(b[0], b[1]), delta: [0.0; 2] }], 0, None);
-    g.mod_input(0, &[key(0), key(2), InputEvent::Key { code: Q, action: 0, mods: 0 }], 0, None);
-    g.mod_input(1, &[key(0)], 0, None);
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None, &[]);
+    g.mod_input(1, &[InputEvent::Move { spot: spot(b[0], b[1]), delta: [0.0; 2] }], 0, None, &[]);
+    g.mod_input(0, &[key(0), key(2), InputEvent::Key { code: Q, action: 0, mods: 0 }], 0, None, &[]);
+    g.mod_input(1, &[key(0)], 0, None, &[]);
     assert_eq!((spikes_at(&g, a), spikes_at(&g, b)), (1, 1), "one pile each, for each player's own mouse");
     g.step();
-    g.mod_input(0, &[key(0)], 0, None);
+    g.mod_input(0, &[key(0)], 0, None, &[]);
     assert_eq!(spikes_at(&g, a), 1, "once a second");
     for _ in 0..60 { g.step(); }
-    g.mod_input(0, &[InputEvent::Move { spot: Spot { at: [0.0, 0.0], screen: [1.0, 1.0], over_map: false }, delta: [0.0; 2] }], 0, None);
-    g.mod_input(0, &[key(0)], 0, None);
+    g.mod_input(0, &[InputEvent::Move { spot: Spot { at: [0.0, 0.0], screen: [1.0, 1.0], over_map: false }, delta: [0.0; 2] }], 0, None, &[]);
+    g.mod_input(0, &[key(0)], 0, None, &[]);
     assert_eq!(spikes_at(&g, [0.0, 0.0]), 0, "not over the map");
-    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None);
-    g.mod_input(0, &[key(0)], 0, None);
+    g.mod_input(0, &[InputEvent::Move { spot: spot(a[0], a[1]), delta: [0.0; 2] }], 0, None, &[]);
+    g.mod_input(0, &[key(0)], 0, None, &[]);
     assert_eq!(spikes_at(&g, a), 2);
 }
 #[test]
@@ -224,7 +265,7 @@ fn on_key(ctx) { this.key_yaw = ctx.event.look_yaw; this.who = ctx.event.player;
         (g, r)
     };
     let ((mut ga, mut ra), (mut gb, mut rb), (mut gc, mut rc)) = (make(), make(), make());
-    let input = |slot, sequence, events, look| Input { slot, sequence, action: Action::ModInput { events, dropped: 0, look } };
+    let input = |slot, sequence, events, look| Input { slot, sequence, action: Action::ModInput { events, dropped: 0, look, messages: vec![] } };
     let frames = [
         Frame { number: 1, actions: vec![] },
         Frame { number: 2, actions: vec![input(1, 1, vec![], Some([30.0, -10.0]))] },
@@ -262,7 +303,7 @@ fn on_key(ctx) { this.key_yaw = ctx.event.look_yaw; this.who = ctx.event.player;
             (if (f64.eq (f64.add (call $num (i32.const 184)) (call $num (i32.const 185))) (f64.const 7))
                 (then (call $send (i32.const 0) (i32.const {n}))))))"#, d = data(0, &cash), n = cash.len()))]);
     let cash = g.cash;
-    g.mod_input(0, &[], 0, Some([5.0, 2.0]));
+    g.mod_input(0, &[], 0, Some([5.0, 2.0]), &[]);
     g.step();
     assert_eq!(g.cash, cash + 1.0, "on_tick read look_yaw + look_pitch = 7");
 }
@@ -271,10 +312,10 @@ fn on_key(ctx) { this.key_yaw = ctx.event.look_yaw; this.who = ctx.event.player;
 #[test]
 fn mod_camera_input_wire_defaults() {
     let a: Action = serde_json::from_str(r#"{"ModInput":{"events":[{"Move":{"spot":{"at":[1.0,2.0],"screen":[3.0,4.0],"over_map":true}}}],"dropped":0}}"#).unwrap();
-    assert_eq!(a, Action::ModInput { events: vec![InputEvent::Move { spot: Spot { at: [1.0, 2.0], screen: [3.0, 4.0], over_map: true }, delta: [0.0; 2] }], dropped: 0, look: None });
+    assert_eq!(a, Action::ModInput { events: vec![InputEvent::Move { spot: Spot { at: [1.0, 2.0], screen: [3.0, 4.0], over_map: true }, delta: [0.0; 2] }], dropped: 0, look: None, messages: vec![] });
     assert!(a.valid());
-    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([f32::NAN, 0.0]) }.valid());
-    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([0.0, 95.0]) }.valid());
+    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([f32::NAN, 0.0]), messages: vec![] }.valid());
+    assert!(!Action::ModInput { events: vec![], dropped: 0, look: Some([0.0, 95.0]), messages: vec![] }.valid());
 }
 
 /// The camera example (`tools/mod_examples/orbit-camera`): C cycles player 0's view through an
@@ -301,7 +342,7 @@ fn orbit_camera(script: Option<Definition>) {
     const C: u8 = 3;
     let mut g = game_with(&[("orbit-camera", json!({"claim_keys": ["C"]}))], vec![]);
     g.mod_runtime = Runtime::new(vec![Definition { id: "orbit-camera:orbit".into(), tick_interval: 1, ..script }]);
-    let press = |g: &mut Game| g.mod_input(0, &[InputEvent::Key { code: C, action: 0, mods: 0 }], 0, None);
+    let press = |g: &mut Game| g.mod_input(0, &[InputEvent::Key { code: C, action: 0, mods: 0 }], 0, None, &[]);
     press(&mut g);
     for _ in 0..3 { g.step(); }
     let cam = |g: &Game, p: usize| g.mod_runtime.camera.cameras[p].as_ref().map(|c| c.request.clone());
@@ -327,3 +368,115 @@ fn mod_camera_orbit_example_rhai() {
 }
 #[test]
 fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
+
+/// SPIKE presentation layer (`crate::mod_present`, `tools/mod_examples/predict-walk`: build it
+/// with `cargo build --release --target wasm32-unknown-unknown` there). The live co-op check saw
+/// key downs applied 10-11 steps after the press and ups 6, so the eye snapped 3.2 units on
+/// release. Now the presentation module sends its walk as messages, batched every 0.1 s and
+/// applied after a delay that varies per batch (6-11 frames), with a 22-frame sim stall: the eye moves on the press frame,
+/// never jumps (no frame moves it more than one frame's walk), stands still bit for bit while no
+/// key is held, and ends exactly where the sim does. Running it every frame leaves the game's
+/// digest exactly as a twin game's that never runs it (the twin gets the same batches).
+#[test]
+fn presentation_module_predicts_and_never_snaps() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
+    let (Ok(sim), Ok(present)) = (std::fs::read(format!("{dir}predict_walk_sim.wasm")), std::fs::read(format!("{dir}predict_walk_present.wasm"))) else {
+        eprintln!("SKIPPED: predict-walk not built (cargo build --release --target wasm32-unknown-unknown in tools/mod_examples/predict-walk)"); return;
+    };
+    let present = crate::mod_runtime::Present { module: "assets/scripts/walk.present.wasm".into(), digest: String::new(), bytes: std::sync::Arc::new(present) };
+    let def = || Definition { present: present.clone(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim.clone()) };
+    let mods = [("pw", json!({"claim_keys": ["W", "A", "S", "D"]}))];
+    let (mut a, mut b) = (game_with(&mods, vec![def()]), game_with(&mods, vec![def()]));
+    assert_eq!(a.mod_runtime.frame_modules.len(), 1);
+    let mut layer = crate::mod_present::Layer::default();
+    layer.sync(&a.mod_runtime);
+    assert!(layer.active());
+    let pos = |g: &Game| { let b = &g.mod_runtime.published["pw:walk"].bytes; [0, 8].map(|k| f64::from_le_bytes(b[k..k + 8].try_into().unwrap())) };
+    let step = |a: &mut Game, b: &mut Game| { a.step(); b.step(); assert_eq!(a.coop_digest(), b.coop_digest(), "the presentation module changed the game"); };
+    for _ in 0..10 { step(&mut a, &mut b); }
+    let dt = 1.0 / 60.0;
+    let delays = [10, 6, 8, 11, 6, 7, 9];
+    // (Batches in flight: (frame to apply at, messages).)
+    let mut flight: std::collections::VecDeque<(u32, Vec<rrbtd6_coop::ModMessage>)> = Default::default();
+    let (mut last, mut moved_at) = (None::<[f32; 3]>, None);
+    let (mut batches, mut messages) = (0, 0);
+    for f in 0..200u32 {
+        while flight.front().is_some_and(|(at, _)| *at <= f) {
+            let (_, m) = flight.pop_front().unwrap();
+            for g in [&mut a, &mut b] { g.mod_input(0, &[], 0, None, &m); }
+        }
+        // W over 0-40, D and S over 70-95 (a turning look throughout).
+        let keys = if f < 40 { 1u128 << 23 } else if (70..95).contains(&f) { 1 << 4 | 1 << 19 } else { 0 };
+        let input = crate::mod_present::Input { slot: 0, dt, now: 1.0 + f as f64 * dt, look: Some([f as f32 * 0.7, 0.0]), keys, sps: 60.0, screen: [800.0, 600.0] };
+        let eye = layer.frame(&mut a.mod_runtime, None, &input).0.expect("an eye");
+        if let Some(l) = last {
+            let d = ((eye[0] - l[0]).powi(2) + (eye[2] - l[2]).powi(2)).sqrt();
+            assert!(d <= (predict_walk_speed() * dt) as f32 * 1.001, "frame {f}: the eye jumped {d}");
+            if keys == 0 { assert_eq!(eye, l, "frame {f}: the eye moved with no key held"); }
+        }
+        if f == 0 { moved_at = Some(eye); }
+        if f == 1 { assert!(eye[2] > moved_at.unwrap()[2], "walking starts at once"); }
+        last = Some(eye);
+        if f % 6 == 5 {
+            let m = layer.take_messages();
+            if !m.is_empty() { messages += m.len(); batches += 1; flight.push_back((f + delays[batches % delays.len()], m)); }
+        }
+        // (A co-op stall: the sim waits 22 frames while this machine's clock goes on, as live.)
+        if !(20..42).contains(&f) { step(&mut a, &mut b); }
+    }
+    // (The rest lands.)
+    flight.push_back((0, layer.take_messages()));
+    for (_, m) in flight.drain(..) { for g in [&mut a, &mut b] { g.mod_input(0, &[], 0, None, &m); } }
+    step(&mut a, &mut b);
+    assert!(batches > 10 && messages > 60, "{batches} batches, {messages} messages");
+    assert_eq!(layer.dropped, 0);
+    // The sim is exactly where the eye is.
+    let p = pos(&a);
+    let eye = last.unwrap();
+    assert_eq!([p[0] as f32, p[1] as f32], [eye[0], eye[2]], "sim and eye differ");
+    assert!(p[0].hypot(p[1] + 140.0) > 10.0, "it walked: {p:?}");
+}
+fn predict_walk_speed() -> f64 { 60.0 }
+
+/// The sim treats messages as untrusted: malformed, old and repeated ones change nothing, and the
+/// time budget caps a flood (`on_message`, predict-walk).
+#[test]
+fn predict_walk_refuses_bad_messages() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
+    let Ok(sim) = std::fs::read(format!("{dir}predict_walk_sim.wasm")) else { eprintln!("SKIPPED: predict-walk not built"); return };
+    let def = Definition { present: Default::default(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim) };
+    let mut g = game_with(&[("pw", json!({}))], vec![def]);
+    g.step();
+    let z = |g: &Game| f64::from_le_bytes(g.mod_runtime.published["pw:walk"].bytes[8..16].try_into().unwrap());
+    let msg = |seq: u32, dt: f32, held: u8| { let mut b = seq.to_le_bytes().to_vec(); b.extend(dt.to_le_bytes()); b.extend(0f32.to_le_bytes()); b.push(held); rrbtd6_coop::ModMessage { to: "pw:walk".into(), bytes: b } };
+    let send = |g: &mut Game, m: Vec<rrbtd6_coop::ModMessage>| { g.mod_input(0, &[], 0, None, &m); g.step(); z(g) };
+    let z0 = z(&g);
+    let mut short = msg(1, 0.05, 1); short.bytes.pop();
+    let mut other = msg(1, 0.05, 1); other.to = "pw:other".into();
+    assert_eq!(send(&mut g, vec![short, msg(1, f32::NAN, 1), msg(1, 0.2, 1), msg(1, 0.05, 99), other]), z0, "malformed: nothing");
+    let z1 = send(&mut g, vec![msg(5, 0.05, 1)]);
+    assert!((z1 - (z0 + 3.0)).abs() < 1e-5, "{z1}");
+    assert_eq!(send(&mut g, vec![msg(5, 0.05, 1), msg(4, 0.05, 1)]), z1, "old and repeated: nothing");
+    // A flood: 40 x 0.1 s in one step walks at most the budget (1 s banked).
+    let z2 = send(&mut g, (6..46).map(|s| msg(s, 0.1, 1)).collect::<Vec<_>>().chunks(16).next().unwrap().to_vec());
+    assert!(z2 - z1 <= 60.0 * 1.0 + 1e-9, "{}", z2 - z1);
+}
+
+/// Prints the digest of a game with sim-only mods (Wasm and Rhai, input-driven), to compare
+/// across commits (the presentation-layer spike keeps it).
+#[test]
+#[ignore = "prints a digest"]
+fn sim_only_mod_digest() {
+    for (name, script) in [("wasm", wasm("m:s", &wat())), ("rhai", rhai("m:s", RHAI))] {
+        let mut g = game_with(&[("m", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![script]);
+        g.freeplay_seed = 99;
+        let mut h = Vec::new();
+        for i in 0..600u32 {
+            if i % 50 == 0 { g.mod_input(0, &[InputEvent::Move { spot: spot(i as f32 / 10.0, -20.0), delta: [0.0; 2] }, InputEvent::Key { code: B, action: 0, mods: 0 }], 0, Some([i as f32 % 90.0, 0.0]), &[]); }
+            if i == 10 { g.start_round(); }
+            g.step();
+            if i % 60 == 0 { h.extend(g.coop_digest()); }
+        }
+        eprintln!("sim-only mod digest {name}: {} popped {}", blake3::hash(&h), g.popped);
+    }
+}

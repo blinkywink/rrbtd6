@@ -11,11 +11,11 @@ const RUNS: usize = 5;
 fn root() -> std::path::PathBuf { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..") }
 fn wasm(example: &str, file: &str, id: &str) -> Definition {
     let p = root().join(format!("tools/mod_examples/{example}/target/wasm32-unknown-unknown/release/{file}.wasm"));
-    Definition { api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present: Default::default(), api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(std::fs::read(&p).unwrap_or_else(|_| panic!("build {}", p.display()))) }
 }
 fn rhai(file: &str, id: &str) -> Definition {
-    Definition { api: 2, id: id.into(), source: std::fs::read_to_string(root().join(file)).unwrap(), tick_interval: 1,
+    Definition { present: Default::default(), api: 2, id: id.into(), source: std::fs::read_to_string(root().join(file)).unwrap(), tick_interval: 1,
         module: String::new(), digest: String::new(), bytes: Default::default() }
 }
 /// The default map, three Dart Monkeys (one upgraded), rounds started as they end.

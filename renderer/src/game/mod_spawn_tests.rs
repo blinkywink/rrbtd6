@@ -27,10 +27,10 @@ fn game_with(projectiles: Value, scripts: Vec<Definition>) -> Game {
     g
 }
 fn rhai(source: &str) -> Definition {
-    Definition { api: 2, id: "m:s".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+    Definition { present:Default::default(),api: 2, id: "m:s".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
 }
 fn wasm(text: &str) -> Definition {
-    Definition { api: 2, id: "m:w".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present:Default::default(),api: 2, id: "m:w".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
 fn spikes() -> Value { json!([{"name": "spikes", "from": "RoadSpikes"}, {"name": "bomb", "from": BOMB}]) }
@@ -208,7 +208,7 @@ fn on_tick(ctx) {
 }
 fn on_projectile_spawn(ctx) { if ctx.event.ref == this.r { [#{op: "cash", amount: 7}] } else { [] } }
 "#;
-    let cancel = Definition { api: 1, id: "c:cancel".into(), source: "fn before_fire(ctx) { #{cancel: true} }".into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 };
+    let cancel = Definition { present:Default::default(),api: 1, id: "c:cancel".into(), source: "fn before_fire(ctx) { #{cancel: true} }".into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 };
     let mut g = game_with(spikes(), vec![rhai(src), cancel]);
     let len = g.track.length();
     let d = g.tower_defs.iter().position(|(n, _)| n == "TackShooter").unwrap();
@@ -338,7 +338,7 @@ fn mod_trap_bloons_example_spikes_and_bomb() {
     d.mode = String::new();
     let mut g = Game::new(d);
     g.freeplay_seed = 1;
-    g.mod_runtime = Runtime::new(vec![Definition { api: 2, id: "trap-bloons:traps".into(), source: String::new(), tick_interval: 60,
+    g.mod_runtime = Runtime::new(vec![Definition { present:Default::default(),api: 2, id: "trap-bloons:traps".into(), source: String::new(), tick_interval: 60,
         module: String::new(), digest: String::new(), bytes: wasm }]);
     let len = g.track.length();
     g.start_round();

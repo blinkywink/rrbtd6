@@ -309,9 +309,11 @@ class Mod:
         self.manifest["content"].append(dict(op="script",id=name,source=source,tick_interval=tick_interval))
         return self
 
-    def wasm_script(self, name, *, file, tick_interval=60):
+    def wasm_script(self, name, *, file, tick_interval=60, present=None):
         """Add a module built for wasm32 (tools/modsdk-rs; api_version 2). It is copied into this mod's
-        assets/scripts/, which co-op sends to other players with the rest of assets/."""
+        assets/scripts/, which co-op sends to other players with the rest of assets/.
+        present: an optional presentation module (a separate wasm32 build that exports on_frame), run
+        on each player's machine every rendered frame."""
         if self.manifest["api_version"] < 2: raise ValueError("Wasm scripts need api_version=2")
         data=(self.directory/file).read_bytes()
         if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
@@ -319,7 +321,15 @@ class Mod:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,59}",name):raise ValueError("A script name is letters, digits, - and _")
         module=f"assets/scripts/{name}.wasm"
         (self.directory/module).parent.mkdir(parents=True,exist_ok=True);(self.directory/module).write_bytes(data)
-        self.manifest["content"].append(dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval))
+        edit=dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval)
+        if present is not None:
+            if self.manifest["api_version"] < 2: raise ValueError("A presentation module needs api_version=2")
+            pdata=(self.directory/present).read_bytes()
+            if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
+            pmodule=f"assets/scripts/{name}.present.wasm"
+            (self.directory/pmodule).write_bytes(pdata)
+            edit["present"]=dict(module=pmodule,digest=hashlib.sha256(pdata).hexdigest())
+        self.manifest["content"].append(edit)
         return self
 
     STATUS_IMMUNITY = ("lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab")
@@ -456,7 +466,7 @@ class Mod:
             raise ValueError("Manifest exceeds 4 MiB")
         path = Path(path)
         # Modules, icons and shader files travel with the manifest.
-        modules = [edit.get("module") for edit in self.manifest["content"]]
+        modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]
         shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
         shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
         self.check_size(len(data.encode("utf-8")), path.parent, shipped)

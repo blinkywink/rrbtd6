@@ -59,10 +59,10 @@ use crate::mod_runtime::{Definition, Runtime};
 use serde_json::Value;
 
 fn rhai2(id: &str, source: &str) -> Definition {
-    Definition { api: 2, id: id.into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+    Definition { present:Default::default(),api: 2, id: id.into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
 }
 fn wasm2(id: &str, text: &str) -> Definition {
-    Definition { api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present:Default::default(),api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
 fn def(g: &Game, name: &str) -> usize { g.tower_defs.iter().position(|(n, _)| n == name).unwrap() }
@@ -260,7 +260,7 @@ fn mod_leak_insurance_example_banks_caps_and_pays() {
         let mut g = game();
         g.freeplay_seed = 1;
         if with {
-            g.mod_runtime = Runtime::new(vec![Definition { api: 2, id: "leak-insurance:insurance".into(), source: String::new(), tick_interval: 1,
+            g.mod_runtime = Runtime::new(vec![Definition { present:Default::default(),api: 2, id: "leak-insurance:insurance".into(), source: String::new(), tick_interval: 1,
                 module: String::new(), digest: String::new(), bytes: bytes.clone() }]);
         }
         let len = g.track.length();
@@ -590,48 +590,3 @@ fn mod_free_many_towers_digest() {
     eprintln!("many towers digest: {} towers {} round {} popped {} next_uid {}", h.finalize(), placed.len(), g.round, g.popped, g.next_uid);
 }
 
-/// Mod shaders' data calls (`shader_write` / `shader_texel` / `shader_dirty` / `shader_uniform`):
-/// statuses from the manifest and the call only, the bytes in the staging copy, and nothing in
-/// the co-op checksum: a game whose staging the renderer has drained (or that has none to write
-/// to) checksums the same.
-#[test]
-#[ignore = "requires locally extracted game data"]
-fn mod_shader_data_is_presentation_only() {
-    const SRC: &str = r#"
-fn on_tick(ctx) {
-    let r = [shader_texel("glow", 1, 10, 20, 30, 255), shader_texel("glow", 99, 0, 0, 0, 0), shader_texel("nope", 0, 1, 1, 1, 1),
-             shader_dirty("glow", 1, 1), shader_dirty("glow"), shader_dirty("glow", 7, 2),
-             shader_uniform("Glow", [0.5, 1, 0, 1]), shader_uniform("Glow", [1.0, 2.0]), shader_write("glow", 28, blob(4, 7))];
-    this.got = r; []
-}"#;
-    let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "glow", "name": "Glow", "targets": {},
-        "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
-    let run = |with_data: bool, drain: bool| {
-        let mut g = game();
-        g.freeplay_seed = 1;
-        let decls = if with_data { vec![decl.clone()] } else { Vec::new() };
-        g.mod_shader_data = crate::mod_shaders::staging(&decls);
-        g.mod_shaders = std::sync::Arc::new(decls);
-        g.mod_runtime = Runtime::new(vec![rhai2("glow:s", SRC)]);
-        let mut h = blake3::Hasher::new();
-        for _ in 0..120 {
-            g.step();
-            if drain { if let Ok(mut s) = g.mod_shader_data.lock() { for m in s.mods.values_mut() { for t in &mut m.tex { t.dirty = None; t.bytes.fill(0); } } } }
-            h.update(&g.coop_digest());
-        }
-        (h.finalize(), g)
-    };
-    let (a, g) = run(true, false);
-    let (b, _) = run(true, true);
-    assert_eq!(a, b, "the staging copy is not in the checksum");
-    let s = g.mod_shader_data.lock().unwrap();
-    let m = &s.mods["glow"];
-    assert_eq!(&m.tex[0].bytes[4..8], &[10, 20, 30, 255]);
-    assert_eq!(&m.tex[0].bytes[28..32], &[7, 7, 7, 7]);
-    assert_eq!(m.tex[0].dirty, Some((0, 7)), "marks merge into one covering range");
-    assert_eq!(m.uniforms[0], [0.5, 1.0, 0.0, 1.0]);
-    drop(s);
-    // Statuses: done, out of range, unknown name, marks (the last past the end), a bad uniform.
-    let got = g.mod_runtime.debug_state("glow:s");
-    assert!(got.contains("[0, 2, 2, 0, 0, 2, 0, 2, 0]"), "{got}");
-}

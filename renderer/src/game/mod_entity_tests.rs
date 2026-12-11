@@ -6,10 +6,10 @@ use crate::mod_refs::{self as m, Api, Call};
 use crate::mod_runtime::{Definition, Runtime};
 
 fn rhai2(source: &str) -> Definition {
-    Definition { api: 2, id: "rhai".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+    Definition { present:Default::default(),api: 2, id: "rhai".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
 }
 fn wasm2(text: &str) -> Definition {
-    Definition { api: 2, id: "wasm".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present:Default::default(),api: 2, id: "wasm".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
 use crate::mod_wasm::test_guest::{json as spec_json, spec, V};
@@ -267,7 +267,7 @@ fn mod_ricochet_example_turns_darts_toward_the_next_bloon() {
         let mut g = game();
         g.freeplay_seed = 1;
         if with {
-            g.mod_runtime = Runtime::new(vec![Definition { api: 2, id: "ricochet:ricochet".into(), source: String::new(), tick_interval: 1,
+            g.mod_runtime = Runtime::new(vec![Definition { present:Default::default(),api: 2, id: "ricochet:ricochet".into(), source: String::new(), tick_interval: 1,
                 module: String::new(), digest: String::new(), bytes: bytes.clone() }]);
         }
         let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();

@@ -8,7 +8,7 @@ pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;
-pub use match_flow::{Action,InputEvent,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
+pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
@@ -24,7 +24,9 @@ use serde::{Deserialize,Serialize};
 /// (`<mod id>:<script>`; refused before, so mod buttons and map picks never reached a match), and
 /// versus stage 2: widgets, popups and picks for one player, `end_match`, `place_tower` for a
 /// player.
-pub const VERSION:u32=30;
+/// 31: `ModInput` carries presentation messages (`ModMessage`) from a mod's presentation module to the
+/// script's `on_message`, ordered with the other inputs; an older build can't decode it.
+pub const VERSION:u32=31;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

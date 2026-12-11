@@ -481,9 +481,11 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
         }
     }
     for manifest in &manifests {for edit in &manifest.content {
-        if let content::Edit::Script{module,..}=edit{
-            if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){
-                return Err(format!("{}: {module} isn't in the room's mod files",manifest.name));
+        if let content::Edit::Script{module,present,..}=edit{
+            for module in [module,&present.module]{
+                if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){
+                    return Err(format!("{}: {module} isn't in the room's mod files",manifest.name));
+                }
             }
         }
         // Event scripts run inside the simulation on every player (no wall clock: rhai no_time;
@@ -663,6 +665,28 @@ mod tests{
         // One more byte reaches the limit, which is refused.
         std::fs::write(folder.join("assets/scripts/a.wasm"),vec![0u8;room+1]).unwrap();
         assert_eq!(Catalog::scan(&dir).entries[0].manifest.as_ref().unwrap_err(),MOD_TOO_BIG);
+        let _=std::fs::remove_dir_all(&dir);
+    }
+    /// SPIKE presentation layer: a room mod's presentation module travels with it (its file is in
+    /// the package's assets beside the sim module), and a room that lacks it is refused.
+    #[test]
+    fn room_packages_carry_the_presentation_module(){
+        let out=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../tools/mod_examples/predict-walk/out"));
+        if !out.join("assets/scripts/walk.present.wasm").is_file(){eprintln!("SKIPPED: predict-walk not packaged (modsdk.py build)");return;}
+        let dir=std::env::temp_dir().join(format!("rusttd6-present-room-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let folder=dir.join("mods/predict-walk/assets/scripts");std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(out.join("mod.json"),dir.join("mods/predict-walk/mod.json")).unwrap();
+        for f in ["walk.wasm","walk.present.wasm"]{std::fs::copy(out.join("assets/scripts").join(f),folder.join(f)).unwrap();}
+        let root=dir.join("local_extracted");std::fs::create_dir_all(&root).unwrap();
+        // (Room validation reads the base game data.)
+        let game=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game"));
+        if !game.join("game.json").is_file(){eprintln!("SKIPPED: no locally extracted game data");let _=std::fs::remove_dir_all(&dir);return;}
+        #[cfg(unix)] std::os::unix::fs::symlink(game,root.join("game")).unwrap();
+        #[cfg(not(unix))] {eprintln!("SKIPPED: needs a symlink");let _=std::fs::remove_dir_all(&dir);return;}
+        let (packages,_)=room_packages_with_assets(&root,&["predict-walk".into()]).unwrap();
+        let paths:Vec<&str>=packages[0].assets.iter().map(|f|f.path.as_str()).collect();
+        assert!(paths.contains(&"assets/scripts/walk.wasm")&&paths.contains(&"assets/scripts/walk.present.wasm"),"{paths:?}");
         let _=std::fs::remove_dir_all(&dir);
     }
     #[test]

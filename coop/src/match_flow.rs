@@ -39,7 +39,10 @@ pub enum Action{
     /// (renderer `mod_input`): keys and buttons in order, then one move, then one wheel;
     /// `dropped` counts the events past the caps. `look`: the player's mod-camera look (yaw,
     /// pitch in degrees) when it changed since their last send (renderer `mod_camera`).
-    ModInput{events:Vec<InputEvent>,dropped:u16,#[serde(default)]look:Option<[f32;2]>},
+    /// `messages` (protocol 28): what the player's mod presentation modules `send` since their last
+    /// send (renderer `mod_present`), for the sims' `on_message`; untrusted bytes.
+    ModInput{events:Vec<InputEvent>,dropped:u16,#[serde(default)]look:Option<[f32;2]>,
+        #[serde(default,skip_serializing_if="Vec::is_empty")]messages:Vec<ModMessage>},
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
@@ -111,7 +114,8 @@ impl Action{
             Self::ModTowerEvent{owner,event,..}=>script_id(owner)&&event_name(event),
             Self::ModPick{owner,tag,at}=>script_id(owner)
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
-            Self::ModInput{events,look,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0),
+            Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
+                &&ModMessage::batch_valid(messages),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
@@ -119,6 +123,32 @@ impl Action{
                 &&!name.trim().is_empty()&&name.chars().count()<=20&&!name.chars().any(char::is_control),
             _=>true,
         }
+    }
+}
+/// SPIKE (renderer `mod_present`, docs/dev/research/mod-presentation-layer.md): bytes a mod's
+/// presentation module sent to its script `to` (`<mod id>:<name>`), base64 on the wire.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub struct ModMessage{pub to:String,#[serde(with="b64")]pub bytes:Vec<u8>}
+impl ModMessage{
+    /// Bytes per message and messages per batch (more are dropped where they are sent, and counted).
+    pub const MAX_BYTES:usize=256;
+    pub const MAX_BATCH:usize=16;
+    pub fn batch_valid(messages:&[ModMessage])->bool{
+        messages.len()<=Self::MAX_BATCH&&messages.iter().all(|m|m.bytes.len()<=Self::MAX_BYTES&&!m.to.is_empty()&&m.to.len()<=160
+            &&m.to.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_:".contains(&b)))
+    }
+}
+mod b64{
+    use base64::Engine as _;
+    pub fn serialize<S:serde::Serializer>(b:&[u8],s:S)->Result<S::Ok,S::Error>{s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(b))}
+    pub fn deserialize<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<u8>,D::Error>{
+        let s=<String as serde::Deserialize>::deserialize(d)?;
+        // (At most MAX_BYTES: a longer string is refused before decoding, a longer result after.)
+        let too_long=||serde::de::Error::custom("mod message too long");
+        if s.len()>(super::ModMessage::MAX_BYTES+2)/3*4{return Err(too_long());}
+        let b=base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).map_err(serde::de::Error::custom)?;
+        if b.len()>super::ModMessage::MAX_BYTES{return Err(too_long());}
+        Ok(b)
     }
 }
 /// Where the pointer was: the map (world) position, the window (screen) position, and whether it

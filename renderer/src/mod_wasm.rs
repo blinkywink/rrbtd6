@@ -12,6 +12,14 @@ const MEMORY_BYTES: usize = 4 << 20;
 const COMMAND_BYTES: usize = 256 << 10;
 pub const CALL_FUEL: u64 = 1_000_000;
 
+/// The presentation layer (`docs/dev/research/mod-presentation-layer.md`): what `publish` may hand
+/// the script's presentation module at a time, one `to_present` message's size, and how many a hook may send.
+pub const PUBLISH_BYTES: usize = 16 << 10;
+pub const PRESENT_MESSAGE_BYTES: usize = 1024;
+pub const PRESENT_MESSAGES_PER_CALL: usize = 16;
+/// `to_present`'s result past that.
+const PRESENT_FULL: u32 = 3;
+
 /// What a running hook can read. `field` numbers are the ABI: `tools/modsdk-rs/src/lib.rs`.
 pub trait View {
     fn num(&self, field: u32) -> f64;
@@ -19,6 +27,8 @@ pub trait View {
     fn has_tag(&self, tag: &str) -> bool;
     /// An event's text field (`mod_schema` `TEXT`), in the hooks that have it.
     fn text(&self, _field: u32) -> Option<String> { None }
+    /// `on_message`: the bytes a player's presentation module sent (untrusted).
+    fn message(&self) -> Option<Vec<u8>> { None }
     /// api_version 2's entity calls, for a script of that version.
     fn api(&self) -> Option<crate::mod_refs::Api<'_>> { None }
 }
@@ -27,10 +37,17 @@ struct Host {
     view: Option<*const (dyn View + 'static)>,
     limits: StoreLimits,
     decision: Decision,
+    /// What the call published (for the presentation module), and the messages it sent it.
+    published: Option<Vec<u8>>,
+    to_present: Vec<Vec<u8>>,
 }
 
 pub struct Output {
     pub decision: Decision,
+    /// The call's last `publish` (for the presentation module).
+    pub published: Option<Vec<u8>>,
+    /// The call's `to_present` messages, in order.
+    pub to_present: Vec<Vec<u8>>,
     /// The bytes the hook left in its command buffer (`rtd6_commands`): encoded commands, in
     /// order, read into the engine's commands by `mod_wire::commands`.
     pub commands: Vec<u8>,
@@ -212,9 +229,13 @@ impl Script {
         let engine = Engine::new(&config);
         let exposed = expose(wasm);
         let module = Module::new(&engine, exposed.as_deref().unwrap_or(wasm)).map_err(|e| e.to_string())?;
+        // (A presentation import is refused by name: the sim module never runs per frame.)
+        if let Some(i) = module.imports().find(|i| i.module() == crate::mod_present::IMPORT_MODULE) {
+            return Err(format!("Sim module imports {}.{}: presentation calls belong in the script's presentation module (manifest `present`)", i.module(), i.name()));
+        }
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_BYTES).table_elements(4096)
             .instances(1).memories(1).tables(1).build();
-        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default() });
+        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default(), published: None, to_present: Vec::new() });
         store.limiter(|h| &mut h.limits);
         store.set_fuel(CALL_FUEL).map_err(|e| e.to_string())?;
         let mut linker = <Linker<Host>>::new(&engine);
@@ -280,20 +301,35 @@ impl Script {
                 let Some(s) = text(&c, p, n) else { return Ok(crate::mod_refs::INVALID) };
                 entity(&mut c, crate::mod_refs::GONE, |a| a.float_text(r, &s, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
             }).map_err(e)?;
-            // Shader data (`mod_shaders`, presentation only): ids, staged writes, dirty marks, uniforms.
-            linker.func_wrap("rtd6", "shader_id", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-                let Some(name) = text(&c, p, n) else { return Ok(u32::MAX) };
-                entity(&mut c, u32::MAX, |a| a.shader_id(&name))
+            // (No shader data imports: it is written by the presentation module, `mod_present`.)
+            // The presentation layer. `publish` hands the script's presentation module a buffer (the
+            // latest per script wins; charged by size). `to_present` queues a message for it (at
+            // most 16 a call; delivered after the step). `message`, in `on_message`: the bytes a
+            // player's presentation module sent (size, written if it fits; -1 elsewhere): untrusted.
+            linker.func_wrap("rtd6", "publish", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                if n as usize > PUBLISH_BYTES { return Ok(crate::mod_refs::INVALID); }
+                let Some(b) = bytes(&c, p, n) else { return Err(wasmi::Error::new("bad pointer")) };
+                let left = c.get_fuel()?.checked_sub(b.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+                c.set_fuel(left)?;
+                c.data_mut().published = Some(b);
+                Ok(0)
             }).map_err(e)?;
-            linker.func_wrap("rtd6", "shader_write", |mut c: Caller<'_, Host>, id: u32, offset: u32, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-                let Some(b) = bytes(&c, p, n) else { return Ok(crate::mod_shaders::REFUSED) };
-                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_write(id, offset, &b))
+            linker.func_wrap("rtd6", "to_present", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                if n as usize > PRESENT_MESSAGE_BYTES { return Ok(crate::mod_refs::INVALID); }
+                let Some(b) = bytes(&c, p, n) else { return Err(wasmi::Error::new("bad pointer")) };
+                let left = c.get_fuel()?.checked_sub(b.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+                c.set_fuel(left)?;
+                let h = c.data_mut();
+                if h.to_present.len() >= PRESENT_MESSAGES_PER_CALL { return Ok(PRESENT_FULL); }
+                h.to_present.push(b);
+                Ok(0)
             }).map_err(e)?;
-            linker.func_wrap("rtd6", "shader_dirty", |mut c: Caller<'_, Host>, id: u32, first: u32, count: u32| -> Result<u32, wasmi::Error> {
-                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_dirty(id, first, count))
-            }).map_err(e)?;
-            linker.func_wrap("rtd6", "shader_uniform", |mut c: Caller<'_, Host>, id: u32, x: f64, y: f64, z: f64, w: f64| -> Result<u32, wasmi::Error> {
-                entity(&mut c, crate::mod_shaders::REFUSED, |a| a.shader_uniform(id, [x as f32, y as f32, z as f32, w as f32]))
+            linker.func_wrap("rtd6", "message", |mut c: Caller<'_, Host>, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let Some(b) = view(&c).and_then(|v| v.message()) else { return Ok(-1) };
+                let left = c.get_fuel()?.checked_sub(b.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+                c.set_fuel(left)?;
+                if b.len() <= cap as usize { write_out(&mut c, out, &b)?; }
+                Ok(b.len() as i32)
             }).map_err(e)?;
             // Projectiles (`mod_spawn`): template `name` at (x, y), facing `dir` radians, credited
             // to a tower reference or 0; the projectile's reference, 0 if refused.
@@ -426,6 +462,8 @@ impl Script {
         let view: *const (dyn View + 'static) = unsafe { std::mem::transmute(view) };
         let h = self.store.data_mut();
         (h.view, h.decision) = (Some(view), Decision::default());
+        h.published = None;
+        h.to_present.clear();
         // (Whatever an earlier hook left unread is dropped.)
         let _ = self.take_commands();
         let run = hook.call(&mut self.store, ());
@@ -434,7 +472,8 @@ impl Script {
         // Read (and reset) even after a trap, so nothing carries into the next hook.
         let commands = self.take_commands();
         let result = run.map_err(|e| e.to_string()).and_then(|()| {
-            Ok(Output { decision: std::mem::take(&mut self.store.data_mut().decision), commands: commands? })
+            let h = self.store.data_mut();
+            Ok(Output { decision: std::mem::take(&mut h.decision), published: h.published.take(), to_present: std::mem::take(&mut h.to_present), commands: commands? })
         });
         (result, used)
     }
@@ -579,9 +618,13 @@ mod tests {
         const HOST: &str = include_str!("mod_wasm.rs");
         // (name, wasm params, wasm result, api_version) from abi.rs.
         let mut abi: Vec<(String, Vec<&str>, Option<&str>, u32)> = Vec::new();
+        // (The `rtd6_present` block: the presentation module's imports, `mod_present`.)
+        let mut present: Vec<(String, Vec<&str>, Option<&str>)> = Vec::new();
         let mut needs = 0;
+        let mut block = "";
         for line in ABI.lines().map(str::trim) {
             if let Some(v) = line.strip_prefix("/// Needs api_version ") { needs = v.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap(); continue; }
+            if let Some(m) = line.strip_prefix("#[link(wasm_import_module = \"") { block = m.split('"').next().unwrap(); continue; }
             let Some(rest) = line.strip_prefix("#[link_name = \"") else { continue };
             let (name, rest) = rest.split_once("\"] ").unwrap_or_else(|| panic!("abi.rs: unparsable import line: {line}"));
             let (params, ret) = rest.split_once(" fn ").and_then(|(_, r)| r.split_once('(')).and_then(|(_, r)| r.split_once(')')).unwrap_or_else(|| panic!("abi.rs: no signature: {line}"));
@@ -593,6 +636,7 @@ mod tests {
             let params: Vec<&str> = params.split(',').filter(|p| !p.trim().is_empty())
                 .map(|p| wasm(p.split_once(':').unwrap_or_else(|| panic!("abi.rs: `{name}` parameter without type")).1)).collect();
             let ret = ret.trim().trim_end_matches(';').trim().strip_prefix("->").map(wasm);
+            if block == crate::mod_present::IMPORT_MODULE { present.push((name.to_string(), params, ret)); continue; }
             assert!(needs >= 1, "abi.rs: import `{name}` has no `/// Needs api_version N` line above it");
             abi.push((name.to_string(), params, ret, needs));
             needs = 0;
@@ -610,6 +654,63 @@ mod tests {
             assert!(Script::new(&guest, 2).is_ok(), "rtd6.{name}: host linker rejects abi.rs signature {sig} at api 2");
             assert_eq!(*api, 2, "rtd6.{name}: abi.rs says api_version {api}; Wasm starts at 2");
             assert_eq!(Script::new(&guest, 1).err().as_deref(), Some("Wasm scripts need api_version 2"));
+        }
+        // The presentation linker: the same names as abi.rs's block and `mod_present::IMPORTS`.
+        const PRESENT_HOST: &str = include_str!("mod_present.rs");
+        let host: Vec<&str> = PRESENT_HOST.split("linker.func_wrap(\"rtd6_present\", \"").skip(1).map(|r| r.split('"').next().unwrap()).collect();
+        let names: Vec<&str> = present.iter().map(|p| p.0.as_str()).collect();
+        assert!(!names.is_empty(), "abi.rs: no rtd6_present block");
+        assert_eq!(host, names, "abi.rs's rtd6_present block and mod_present.rs's linker differ");
+        assert_eq!(crate::mod_present::IMPORTS.to_vec(), names, "mod_present::IMPORTS");
+        for (name, params, ret) in &present {
+            let sig = format!("(param {}) {}", params.join(" "), ret.map_or(String::new(), |r| format!("(result {r})")));
+            let sig = if params.is_empty() { sig.replace("(param ) ", "") } else { sig };
+            let guest = wat::parse_str(format!("(module (import \"rtd6_present\" \"{name}\" (func {sig})) (memory (export \"memory\") 1) (func (export \"on_frame\") (param f64)))")).unwrap();
+            assert!(crate::mod_present::Module::new(&guest, "m").is_ok(), "rtd6_present.{name}: host linker rejects abi.rs signature {sig}");
+        }
+    }
+    /// The presentation layer: `publish` and `to_present` hand bytes out of a hook; `message` reads
+    /// `on_message`'s bytes (and -1 elsewhere); the presentation imports are not the sim's.
+    #[test] fn publish_and_message() {
+        let wasm = wat::parse_str(r#"(module
+            (import "rtd6" "publish" (func $publish (param i32 i32) (result i32)))
+            (import "rtd6" "to_present" (func $to_present (param i32 i32) (result i32)))
+            (import "rtd6" "message" (func $message (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{\"op")
+            (func (export "on_tick") (local $i i32)
+                (i32.store (i32.const 100) (call $publish (i32.const 0) (i32.const 4)))
+                (i32.store (i32.const 104) (call $message (i32.const 200) (i32.const 16)))
+                (i32.store (i32.const 112) (call $to_present (i32.const 0) (i32.const 1025)))
+                (loop $l
+                    (i32.store (i32.const 116) (call $to_present (i32.const 0) (i32.add (local.get $i) (i32.const 1))))
+                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                    (br_if $l (i32.lt_u (local.get $i) (i32.const 17)))))
+            (func (export "on_message")
+                (i32.store (i32.const 108) (call $message (i32.const 200) (i32.const 16)))))"#).unwrap();
+        assert!(Script::new(&wasm, 1).is_err(), "api 2 only");
+        let mut sim = Script::new(&wasm, 2).unwrap();
+        let out = sim.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        assert_eq!(out.published.as_deref(), Some(&b"{\"op"[..]));
+        assert_eq!(out.to_present.len(), 16, "at most 16 a call, in order");
+        assert!(out.to_present.iter().enumerate().all(|(i, m)| m.len() == i + 1));
+        let m = sim.instance.get_memory(&sim.store, "memory").unwrap();
+        let word = |s: &Script, at: usize| i32::from_le_bytes(m.data(&s.store)[at..at + 4].try_into().unwrap());
+        assert_eq!((word(&sim, 100), word(&sim, 104), word(&sim, 112), word(&sim, 116)), (0, -1, 2, 3), "published, no message, too long, full");
+        assert!(sim.call("on_tick", &Fake, CALL_FUEL).0.unwrap().to_present.len() == 16, "a new call starts empty");
+        struct Msg;
+        impl View for Msg {
+            fn num(&self, _: u32) -> f64 { 0.0 }
+            fn is_name(&self, _: &str) -> bool { false }
+            fn has_tag(&self, _: &str) -> bool { false }
+            fn message(&self) -> Option<Vec<u8>> { Some(vec![7, 8, 9]) }
+        }
+        sim.call("on_message", &Msg, CALL_FUEL).0.unwrap();
+        assert_eq!(word(&sim, 108), 3);
+        assert_eq!(&m.data(&sim.store)[200..203], [7, 8, 9]);
+        for import in ["frame", "key_held", "published", "send", "recv"] {
+            let guest = wat::parse_str(format!(r#"(module (import "rtd6_present" "{import}" (func)))"#)).unwrap();
+            assert!(Script::new(&guest, 2).is_err(), "rtd6_present.{import} is not a sim import");
         }
     }
     #[test] fn field_names_resolve_for_api_2_only() {

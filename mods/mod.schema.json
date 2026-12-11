@@ -632,6 +632,15 @@
                 "type": "string",
                 "pattern": "^[0-9a-fA-F]{64}$"
               },
+              "present": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["module", "digest"],
+                "properties": {
+                  "module": {"type": "string", "maxLength": 140},
+                  "digest": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+                }
+              },
               "tick_interval": {
                 "type": "integer",
                 "minimum": 1,

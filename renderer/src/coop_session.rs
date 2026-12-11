@@ -95,6 +95,11 @@ impl Session{
         self.leave();self.root=Some(root.to_owned());self.host=true;self.status="Opening private room...".into();self.error=false;
         self.client=Some(Client::host(Self::options(root),settings));self.revision+=1;
         if !queued.is_empty(){self.select_mods(root,queued);}
+        // SPIKE debug: RRBTD6_COOP_TEST_MODS=a,b: the playtest host's room mods, from the mods
+        // folder with their files (RRBTD6_COOP_TEST_MANIFEST sends none, so no Wasm module).
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){
+            if let Ok(ids)=std::env::var("RRBTD6_COOP_TEST_MODS"){self.select_mods(root,ids.split(',').map(str::to_owned).collect());}
+        }
         if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){
             if let Some(path)=std::env::var_os("RRBTD6_COOP_TEST_MANIFEST"){
                 let (tx,rx)=std::sync::mpsc::sync_channel(1);self.mod_job=Some(rx);let root=root.to_owned();

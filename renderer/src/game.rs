@@ -39556,10 +39556,10 @@ pub(crate) mod tests_support {
     }
 
     fn wasm(text:&str)->crate::mod_runtime::Definition{
-        crate::mod_runtime::Definition{api:2,id:"wasm".into(),source:String::new(),tick_interval:60,module:String::new(),digest:String::new(),
+        crate::mod_runtime::Definition{present:Default::default(),api:2,id:"wasm".into(),source:String::new(),tick_interval:60,module:String::new(),digest:String::new(),
             bytes:std::sync::Arc::new(wat::parse_str(text).unwrap())}
     }
-    fn rhai(source:&str)->crate::mod_runtime::Definition{crate::mod_runtime::Definition{api:1,id:"rhai".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60}}
+    fn rhai(source:&str)->crate::mod_runtime::Definition{crate::mod_runtime::Definition{present:Default::default(),api:1,id:"rhai".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60}}
     /// Doubles damage on a Green.
     const DOUBLE:&str=r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
@@ -39668,7 +39668,7 @@ pub(crate) mod tests_support {
         }
     }
     fn entity_script(source:&str)->crate::mod_runtime::Runtime{
-        crate::mod_runtime::Runtime::new(vec![crate::mod_runtime::Definition{api:1,
+        crate::mod_runtime::Runtime::new(vec![crate::mod_runtime::Definition{present:Default::default(),api:1,
             id:"entity-tests".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60,
         }])
     }

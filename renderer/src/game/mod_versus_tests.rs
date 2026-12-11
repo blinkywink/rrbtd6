@@ -20,10 +20,10 @@ fn game_with(scripts: Vec<Definition>) -> Game {
     g
 }
 fn rhai(source: &str) -> Definition {
-    Definition { api: 2, id: "m:s".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
+    Definition { present: Default::default(), api: 2, id: "m:s".into(), source: source.into(), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 }
 }
 fn wasm(text: &str) -> Definition {
-    Definition { api: 2, id: "m:w".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
+    Definition { present: Default::default(), api: 2, id: "m:w".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
 /// A two-player co-op game and its replica.
@@ -449,7 +449,7 @@ fn on_key(ctx) { this.allowed = true; [] }
     assert!(!ga.round_active && ga.block_auto, "{} {} {}", ga.round_active, ga.block_auto, state(&ga, "m:s"));
     assert!(has(&ga, "m:s", "who: 1") && has(&ga, "m:s", "asked: 1"), "asked once, not every step");
     // Allowed: the next start by hand goes.
-    ga.mod_input(0, &[rrbtd6_coop::InputEvent::Key { code: 2, action: 0, mods: 0 }], 0, None);
+    ga.mod_input(0, &[rrbtd6_coop::InputEvent::Key { code: 2, action: 0, mods: 0 }], 0, None, &[]);
     ra.apply(&mut ga, &f.of(vec![(0, Action::StartRound)])).unwrap();
     assert!(ga.round_active && !ga.block_auto);
     assert!(has(&ga, "m:s", "who: 0") && has(&ga, "m:s", "asked: 2"));

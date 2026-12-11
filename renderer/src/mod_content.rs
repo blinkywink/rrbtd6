@@ -6,7 +6,8 @@ use std::collections::HashSet;
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum Edit {
-    Script {id:String,#[serde(default)] source:String,#[serde(default)] module:String,#[serde(default)] digest:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32},
+    Script {id:String,#[serde(default)] source:String,#[serde(default)] module:String,#[serde(default)] digest:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32,
+        #[serde(default,skip_serializing_if="crate::mod_runtime::Present::is_none")] present:crate::mod_runtime::Present},
     Shop {tower:String,#[serde(default)] before:Option<String>,#[serde(default)] after:Option<String>,#[serde(default)] index:Option<usize>,#[serde(default)] visible:Option<bool>,#[serde(default)] category:Option<u32>},
     /// Clone a complete tower including tiers; model/portrait references stay shared.
     Tower {id:String,base:String,#[serde(default)] patch:Value},
@@ -62,7 +63,7 @@ fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
 impl Edit {
     pub fn validate(&self)->Result<(),String>{
         match self {
-            Self::Script{id,source,module,digest,tick_interval}=>crate::mod_runtime::Definition{id:id.clone(),source:source.clone(),module:module.clone(),digest:digest.clone(),bytes:Default::default(),tick_interval:*tick_interval,api:1}.validate()?,
+            Self::Script{id,source,module,digest,tick_interval,present}=>crate::mod_runtime::Definition{present:present.clone(),id:id.clone(),source:source.clone(),module:module.clone(),digest:digest.clone(),bytes:Default::default(),tick_interval:*tick_interval,api:1}.validate()?,
             Self::Shop{tower,before,after,index,category,..}=>{
                 if !identifier(tower)||before.iter().chain(after).any(|v|!identifier(v))
                     ||usize::from(before.is_some())+usize::from(after.is_some())+usize::from(index.is_some())>1
@@ -206,9 +207,11 @@ impl Edit {
                 }
                 if touched==0{return Err(if *remove{format!("No state has ability {name}")}else{"No tier state includes that upgrade".into()});}
             },
-            Self::Script{id,source,module,digest,tick_interval}=>{
+            Self::Script{id,source,module,digest,tick_interval,present}=>{
                 if game.get("mod_scripts").is_none(){game["mod_scripts"]=json!([]);}
-                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"module":module,"digest":digest,"tick_interval":tick_interval}));
+                let mut script=json!({"id":id,"source":source,"module":module,"digest":digest,"tick_interval":tick_interval});
+                if !present.is_none(){script["present"]=json!({"module":present.module,"digest":present.digest});}
+                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(script);
             },
             Self::Shop{tower,before,after,index,visible,category}=>{
                 let list=game["shop"].as_array_mut().ok_or("Missing shop")?;

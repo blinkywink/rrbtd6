@@ -293,18 +293,6 @@ unsafe extern "C" {
     /// Needs api_version 2. Text (at most 48 characters) rising from `r`, colour `0xrrggbb`.
     /// Returns a status.
     #[link_name = "float_text"] pub(crate) fn host_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
-    /// Needs api_version 2. The id of a manifest `shaders.data` texture (0-3) or `shaders.uniforms`
-    /// name (16-23) of this mod; u32::MAX if not declared. Look names up once.
-    #[link_name = "shader_id"] pub(crate) fn host_shader_id(name: *const u8, len: usize) -> u32;
-    /// Needs api_version 2. Copies `len` bytes into data texture `id`'s staging copy at byte
-    /// `offset` (texel = offset / 4, row-major). Not uploaded until marked with `shader_dirty`.
-    /// 1 fuel per byte; at most 64 KiB per hook call. Returns 0 done, 2 refused. Presentation only.
-    #[link_name = "shader_write"] pub(crate) fn host_shader_write(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
-    /// Needs api_version 2. Marks `count` texels from `first` (count 0: all) of texture `id` for
-    /// upload on the next rendered frame. Returns 0 done, 2 refused.
-    #[link_name = "shader_dirty"] pub(crate) fn host_shader_dirty(id: u32, first: u32, count: u32) -> u32;
-    /// Needs api_version 2. Sets uniform `id` to (x, y, z, w); NaN or infinity refused. Returns 0 / 2.
-    #[link_name = "shader_uniform"] pub(crate) fn host_shader_uniform(id: u32, x: f64, y: f64, z: f64, w: f64) -> u32;
     /// Needs api_version 2. An entity query's matches as rows: `spec` as for `query`, `fields` `n`
     /// u32 field ids of the query's kind (at most 16); writes whole rows (reference, then each
     /// field) of f64 to `out` (`cap` bytes). Returns how many matched, -1 if refused.
@@ -318,4 +306,59 @@ unsafe extern "C" {
     /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
     /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
     #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
+    // SPIKE presentation layer (docs/dev/research/mod-presentation-layer.md): a script may have a
+    // separate presentation module (manifest `present`, the block below), run on each player's
+    // machine every rendered frame, outside the lockstep.
+    /// Needs api_version 2. Hands `len` bytes (at most 16 KiB; 1 fuel a byte) to this script's
+    /// presentation module (the last call of a step wins). Returns 0, 2 too long.
+    #[link_name = "publish"] pub(crate) fn host_publish(ptr: *const u8, len: usize) -> u32;
+    /// Needs api_version 2. In `on_message`: the message's bytes (from a player's presentation
+    /// module: untrusted), their size (written if it fits); -1 elsewhere. The sender: `input::player()`.
+    #[link_name = "message"] pub(crate) fn host_message(out: *mut u8, cap: usize) -> i32;
+    /// Needs api_version 2. Queues `len` bytes (at most 1 KiB; 1 fuel a byte; at most 16 a call) for
+    /// this script's presentation module, which reads them with `recv` on a frame after this step.
+    /// Returns 0, 2 too long, 3 the call already sent 16.
+    #[link_name = "to_present"] pub(crate) fn host_to_present(ptr: *const u8, len: usize) -> u32;
 }
+
+// The presentation module's imports: it may import only these (anything else, `rtd6` included,
+// is refused when it loads), and the sim module none of them. Results: 0 done, 2 refused, 3 full.
+#[link(wasm_import_module = "rtd6_present")]
+unsafe extern "C" {
+    /// Presentation. A FRAME_* number of this frame; NaN for an unknown field.
+    #[link_name = "frame"] pub(crate) fn present_frame(field: u32) -> f64;
+    /// Presentation. Key `code` (KEY_*) is held on this machine now (while mods have the input).
+    #[link_name = "key_held"] pub(crate) fn present_key_held(code: u32) -> u32;
+    /// Presentation. The last buffer the sim script published: its size (written if it fits), -1 none.
+    #[link_name = "published"] pub(crate) fn present_published(out: *mut u8, cap: usize) -> i32;
+    /// Presentation. This frame's mod-camera eye (look mode keeps the local look).
+    #[link_name = "eye"] pub(crate) fn present_eye(x: f64, y: f64, z: f64) -> u32;
+    /// Presentation. `len` bytes (at most 256) for the sim script's `on_message`, with this
+    /// player's next input batch (at most 16 messages a batch: 3 when full, counted as dropped).
+    #[link_name = "send"] pub(crate) fn present_send(ptr: *const u8, len: usize) -> u32;
+    /// Presentation. The next message the sim module sent with `to_present` (made in a step before
+    /// this frame): its size, written and taken off if it fits (else it stays); -1 none.
+    #[link_name = "recv"] pub(crate) fn present_recv(out: *mut u8, cap: usize) -> i32;
+    /// Presentation. As `shader_id` / `shader_write` / `shader_dirty` / `shader_uniform`, on the
+    /// same data. Only the presentation module writes shader data: the sim module has no such calls.
+    #[link_name = "shader_id"] pub(crate) fn present_shader_id(name: *const u8, len: usize) -> u32;
+    #[link_name = "shader_write"] pub(crate) fn present_shader_write(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
+    #[link_name = "shader_dirty"] pub(crate) fn present_shader_dirty(id: u32, first: u32, count: u32) -> u32;
+    #[link_name = "shader_uniform"] pub(crate) fn present_shader_uniform(id: u32, x: f64, y: f64, z: f64, w: f64) -> u32;
+    /// Presentation. Screen text this frame at (x, y) logical pixels, colour 0xRRGGBB, `size`
+    /// 4-200 pixels; at most 128 bytes, 64 texts a frame.
+    #[link_name = "overlay_text"] pub(crate) fn present_overlay_text(x: f64, y: f64, ptr: *const u8, len: usize, rgb: u32, size: f64) -> u32;
+}
+
+/// `frame` fields: the frame's seconds, this machine's clock (seconds), the look (degrees; NaN
+/// without look mode), this player's co-op slot (0 alone), the step the published buffer is
+/// from (NaN: none yet), sim steps per second (60 x game speed alone), the window's logical size.
+pub(crate) const FRAME_DT: u32 = 0;
+pub(crate) const FRAME_TIME: u32 = 1;
+pub(crate) const FRAME_YAW: u32 = 2;
+pub(crate) const FRAME_PITCH: u32 = 3;
+pub(crate) const FRAME_SLOT: u32 = 4;
+pub(crate) const FRAME_PUBLISHED_TICK: u32 = 5;
+pub(crate) const FRAME_STEPS_PER_SECOND: u32 = 6;
+pub(crate) const FRAME_SCREEN_W: u32 = 7;
+pub(crate) const FRAME_SCREEN_H: u32 = 8;

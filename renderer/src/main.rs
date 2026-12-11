@@ -44,6 +44,7 @@ mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
 mod mod_wasm;
+mod mod_present;
 mod mod_refs;
 mod mod_schema;
 mod mod_wire;
@@ -1540,6 +1541,11 @@ const VINE_END_FRAMES: i32 = 23;
     let mut mod_capture=mod_input::Capture::default();
     // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
     let mut mod_view=mod_camera::View::default();
+    // SPIKE: the mod presentation layer (`mod_present`).
+    let mut mod_present=mod_present::Layer::default();
+    let mut present_from: Option<u32> = None;
+    let mut present_keys: u128;
+    let mut present_texts: Vec<mod_present::Text>;
     let mut coop_test_stage=0u8;
     let mut coop_test_position=None;
     let mut sprite_batch = render3d::SpriteBatch::new();
@@ -3163,12 +3169,35 @@ const VINE_END_FRAMES: i32 = 23;
             // (While locked, every event is at the pinned centre.)
             let locked = mod_view.locked.then_some(lock_centre);
             mod_capture.frame(active, keys, mouse, moves, |x, y| { let p = locked.unwrap_or(vec2(x, y)); mod_spot(hud.as_ref(), &view, &cam, view3d, vw, vh, p.x, p.y) });
+            // (SPIKE: the presentation layer's live keys, under the same rule as capture's: no
+            // menu, focus, a match on. Its sim script need not listen to keys.)
+            present_keys = if !open && !miniquad::window::is_unfocused() && !game.game_over && mod_present.active() { mod_present::keys_held() } else { 0 };
+            // SPIKE debug (autotest only): RRBTD6_PRESENT_KEYS=W:120-240,D:200-260 holds those mod
+            // keys over those rendered frames (counted from the layer's first active frame) for
+            // the presentation layer (as held keys; nothing goes to `on_key`).
+            if mod_present.active() { present_from.get_or_insert(frames); }
+            if let Some(spec) = autotest.as_ref().and(std::env::var("RRBTD6_PRESENT_KEYS").ok()).filter(|_| mod_present.active()) {
+                let frames = frames - present_from.unwrap_or(frames);
+                for item in spec.split(',') {
+                    let Some((name, range)) = item.split_once(':') else { continue };
+                    let Some((from, to)) = range.split_once('-').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))) else { continue };
+                    let Some(&(code, _)) = mod_input::KEYS.iter().find(|k| k.1.eq_ignore_ascii_case(name)) else { continue };
+                    if (from..to).contains(&frames) && mod_present.active() { present_keys |= 1u128 << code; }
+                }
+            }
+            // (SPIKE: the batch also carries the presentation modules' messages, `mod_present`.)
             if coop_runtime.is_some() {
                 if get_time() - mod_capture.sent_at >= 0.1 {
-                    if let Some((events, dropped, look)) = mod_capture.batch.take() { front.coop_input(rrbtd6_coop::Action::ModInput { events, dropped, look }); mod_capture.sent_at = get_time(); }
+                    let messages = mod_present.take_messages();
+                    if let Some((events, dropped, look)) = mod_capture.batch.take().or_else(|| (!messages.is_empty()).then(Default::default)) {
+                        front.coop_input(rrbtd6_coop::Action::ModInput { events, dropped, look, messages }); mod_capture.sent_at = get_time();
+                    }
                 }
-            } else if let Some((events, dropped, look)) = mod_capture.batch.take() {
-                game.mod_input(0, &events, dropped, look);
+            } else {
+                let messages = mod_present.take_messages();
+                if let Some((events, dropped, look)) = mod_capture.batch.take().or_else(|| (!messages.is_empty()).then(Default::default)) {
+                    game.mod_input(0, &events, dropped, look, &messages);
+                }
             }
         }
         // Fixed-step simulation (P-TIME).
@@ -3287,9 +3316,23 @@ const VINE_END_FRAMES: i32 = 23;
         }
         // The mod camera after the steps (`mod_camera`): blended to this frame's render time
         // (single player: the steps owed, `acc`; co-op: its own clock). Its billboards' basis.
+        // SPIKE: the presentation layer's frame (`mod_present`): its eye replaces the mod camera's.
+        mod_present.sync(&game.mod_runtime);
+        // (SPIKE debug: RRBTD6_PRESENT_OFF skips `on_frame`, to time the layer against no layer.)
+        let (present_eye, texts) = if mod_present.active() && std::env::var_os("RRBTD6_PRESENT_OFF").is_none() {
+            let sps = if coop_runtime.is_some() { FPS as f64 } else { FPS as f64 * speed as f64 };
+            let input = mod_present::Input { slot: mod_slot, dt: get_frame_time() as f64, now: get_time(), look: mod_view.look.map(|l| [l.yaw, l.pitch]), keys: present_keys, sps, screen: [screen_width(), screen_height()] };
+            mod_present.frame(&mut game.mod_runtime, Some((game.mod_shaders.clone(), game.mod_shader_data.clone())), &input)
+        } else { (None, Vec::new()) };
+        present_texts = texts;
         let mod_pose = if mod_cams || game.mod_runtime.camera.cameras.iter().any(Option::is_some) {
             let t = mod_view.render_time(game.sim_elapsed, coop_runtime.is_none().then_some(acc * FPS), get_time());
             mod_view.update(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref), game.sim_elapsed, t)
+                .map(|mut p| {
+                    // SPIKE debug: RRBTD6_PRESENT_LOG prints each frame's sim eye and layer eye.
+                    if std::env::var_os("RRBTD6_PRESENT_LOG").is_some() { eprintln!("present-log frame {} step {} keys {present_keys:#x} sim_eye {:.2?} layer_eye {:.2?} req {:?}", frames - present_from.unwrap_or(0), game.sim_elapsed, p.eye.to_array(), present_eye,
+                        game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
+                    if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
         } else { None };
         let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
         if mod_cams || mod_pose.is_some() {
@@ -5443,6 +5486,10 @@ const VINE_END_FRAMES: i32 = 23;
             if mod_visual::active(&game) {
                 mod_visual::draw_overlay(&game, &cam, vw, vh, hud.as_ref(), &mut mod_icon_cache, &root);
             }
+            // SPIKE: presentation modules' screen texts this frame (`mod_present`).
+            for t in &present_texts {
+                draw_text(&t.text, t.at[0], t.at[1], t.size, Color::from_rgba(t.rgb[0], t.rgb[1], t.rgb[2], 255));
+            }
             // Collected cash: CashUp.prefab, "+${0}" in the title font, yellow (1, 0.85, 0) with
             // a black outline, popping in then rising and fading over its 1 s lifespan.
             cash_pops.extend(game.cash_pops.drain(..).map(|c| (c, now)));
@@ -6264,6 +6311,12 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 game.start_round();
+            }
+            // SPIKE debug: RRBTD6_PRESENT_SHOTS=a,b,...: also save those frames (<path>.<frame>.png).
+            // (Counted like RRBTD6_PRESENT_KEYS when that is set.)
+            let rel = frames - present_from.unwrap_or(0);
+            if present_from.is_some_and(|f| f <= frames) && std::env::var("RRBTD6_PRESENT_SHOTS").is_ok_and(|v| v.split(',').any(|f| f.parse::<u32>().ok() == Some(rel))) {
+                get_screen_data().export_png(&format!("{path}.{rel}.png"));
             }
             // RRBTD6_BURST=n: also save the n frames before the final one (<path>.<frame>.png).
             let last = std::env::var("RRBTD6_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(420u32);
