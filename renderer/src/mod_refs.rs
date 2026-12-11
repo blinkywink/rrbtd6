@@ -139,7 +139,7 @@ impl Call {
 /// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 160-187
 /// are read with `num` only (the event's source and details: `mod_events`; input: `mod_input`).
 pub const EVENT_REF: u32 = 100;
-const FIELDS: &[(u32, &str)] = &[
+pub(crate) const FIELDS: &[(u32, &str)] = &[
     (160, "source.cause"), (161, "source.attacker"), (162, "source.tower"), (163, "source.projectile"),
     (164, "source.tier.top"), (165, "source.tier.middle"), (166, "source.tier.bottom"), (167, "source.paragon"),
     (170, "event.status_only"), (171, "event.lives"), (172, "event.reason"),
@@ -189,7 +189,7 @@ pub fn bloon_field(g: &Game, i: usize, field: u32) -> Option<f64> {
         _ => return None,
     })
 }
-fn tower_field(g: &Game, i: usize, field: u32) -> Option<f64> {
+pub(crate) fn tower_field(g: &Game, i: usize, field: u32) -> Option<f64> {
     let t = &g.towers[i];
     Some(match field {
         120 => t.id as f64, 121 => t.pos[0] as f64, 122 => t.pos[1] as f64,
@@ -200,7 +200,7 @@ fn tower_field(g: &Game, i: usize, field: u32) -> Option<f64> {
         _ => return None,
     })
 }
-fn projectile_field(g: &Game, i: usize, field: u32) -> Option<f64> {
+pub(crate) fn projectile_field(g: &Game, i: usize, field: u32) -> Option<f64> {
     let p = &g.projectiles[i];
     Some(match field {
         140 => p.uid as f64, 141 => p.owner as f64, 142 => p.pos[0] as f64, 143 => p.pos[1] as f64,

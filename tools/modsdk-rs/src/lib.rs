@@ -4,6 +4,9 @@
 use core::fmt::Write;
 
 mod abi;
+/// Every field id, and typed entity accessors: generated from the engine's schema
+/// (`renderer/src/mod_schema.rs`), so a new engine field appears here without hand edits.
+#[path = "schema_gen.rs"] pub mod fields;
 use abi::*;
 
 #[cfg(target_arch = "wasm32")]
