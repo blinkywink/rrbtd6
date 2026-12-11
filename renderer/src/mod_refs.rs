@@ -288,7 +288,7 @@ impl Api<'_> {
     /// The references `spec` matches (see `mods/README.md`), or None if it is malformed.
     /// A Rhai script's `query(#{...})`.
     pub fn query(&self, spec: &Value) -> Option<Vec<i64>> {
-        self.query_spec(&serde_json::from_value(spec.clone()).ok()?)
+        self.query_spec(&QuerySpec::json(spec)?)
     }
     fn prepared(&self, spec: &QuerySpec) -> Option<Query> {
         let mut q = Query::parse(spec)?;
@@ -404,9 +404,14 @@ impl Api<'_> {
     /// `show(ref, look)`: this mod's look on an entity (replacing its last), drawn after the hook
     /// returns; a projectile takes only `tint` and `seconds`. Presentation only (`mod_visual`): the
     /// result says only whether `r` is there and the look well formed.
-    pub fn show(&self, r: i64, spec: &Value) -> u32 {
+    /// Rhai's `show(ref, #{...})`: the map as a `Spec::Look`, refused if it isn't one.
+    pub fn show_json(&self, r: i64, look: &Value) -> u32 {
+        crate::mod_commands::spec_from_json(crate::mod_commands::LOOK, look).map_or(INVALID, |s| self.show(r, s))
+    }
+    /// `show(ref, look)`: `look` a `Spec::Look` (from a module's bytes or a Rhai map).
+    pub fn show(&self, r: i64, spec: crate::mod_commands::Spec) -> u32 {
         let owner = crate::mod_status::mod_of(&self.call.borrow().owner).to_owned();
-        let Some((look, secs)) = crate::mod_visual::Look::parse(spec, &owner, &self.g.mod_icons) else { return INVALID };
+        let Some((look, secs)) = crate::mod_visual::Look::of(spec, &owner, &self.g.mod_icons) else { return INVALID };
         if split(r).is_some_and(|(k, _)| k == PROJECTILE) && (look.icon.is_some() || look.bar.is_some() || look.color.is_some() || look.effect.is_some() || look.slot.is_some()) { return INVALID; }
         let until = if secs > 0.0 { self.g.sim_elapsed + crate::mod_status::steps(secs) } else { u64::MAX };
         self.visual(r, || crate::mod_visual::Op::Show(r, owner, Some((look, until))))
@@ -505,12 +510,18 @@ pub const MOAB: u32 = 256;
 #[derive(Debug, PartialEq)]
 enum Shape { All, Circle([f32; 3]), Path(u8, f32, f32) }
 #[derive(Debug, PartialEq)]
-/// An entity query (`query`, `query_rows`; Rhai `query(#{...})`), as scripts write it.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// An entity query (`mod_commands::Spec::Query`: `query`, `query_rows`, Rhai `query(#{...})`).
 pub struct QuerySpec {
-    kind: String, circle: Option<[f64; 3]>, path: Option<(u64, f64, f64)>, has: Option<u64>, lacks: Option<u64>,
+    kind: String, circle: Option<[f64; 3]>, path: Option<[f64; 3]>, has: Option<u64>, lacks: Option<u64>,
     name: Option<String>, tag: Option<String>, status: Option<String>, exclude: Option<i64>, limit: Option<u64>,
+}
+impl QuerySpec {
+    pub fn of(s: crate::mod_commands::Spec) -> Option<Self> {
+        let crate::mod_commands::Spec::Query { kind, circle, path, has, lacks, name, tag, status, exclude, limit } = s else { return None };
+        Some(QuerySpec { kind, circle, path, has, lacks, name, tag, status, exclude, limit })
+    }
+    /// A Rhai map's query.
+    pub fn json(v: &Value) -> Option<Self> { Self::of(crate::mod_commands::spec_from_json(crate::mod_commands::QUERY, v).ok()?) }
 }
 struct Query { kind: u8, shape: Shape, has: u32, lacks: u32, name: Option<String>, tag: Option<String>, status: Option<String>, status_key: Option<u16>, exclude: i64, limit: usize }
 impl Query {
@@ -523,7 +534,10 @@ impl Query {
             if c[2] < 0.0 { return None; }
             q.shape = Shape::Circle(c);
         }
-        if let Some((path, from, to)) = v.path { q.shape = Shape::Path(u8::try_from(path).ok()?, num(from)?, num(to)?); }
+        if let Some([path, from, to]) = v.path {
+            if path.fract() != 0.0 || !(0.0..=255.0).contains(&path) { return None; }
+            q.shape = Shape::Path(path as u8, num(from)?, num(to)?);
+        }
         if let Some(has) = v.has { q.has = u32::try_from(has).ok()?; }
         if let Some(lacks) = v.lacks { q.lacks = u32::try_from(lacks).ok()?; }
         if let Some(n) = &v.name { q.name = Some(n.clone()).filter(|s| s.len() <= 96); q.name.as_ref()?; }
@@ -613,7 +627,7 @@ mod tests {
         assert_eq!(s, None);
     }
     /// A spec as Rhai's map gives it (through `QuerySpec`).
-    fn parse(v: &Value) -> Option<Query> { Query::parse(&serde_json::from_value(v.clone()).ok()?) }
+    fn parse(v: &Value) -> Option<Query> { Query::parse(&QuerySpec::json(v)?) }
     #[test] fn mod_query_specs_are_strict() {
         let ok = parse(&json!({"kind":"bloon","circle":[1,2,3],"has":32,"tag":"x","exclude":0,"limit":4})).unwrap();
         assert_eq!(ok.shape, Shape::Circle([1.0, 2.0, 3.0]));

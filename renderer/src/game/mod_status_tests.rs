@@ -72,10 +72,9 @@ fn wasm2(id: &str, text: &str) -> Definition {
     Definition { api: 2, id: id.into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
-/// A value as `mod_wasm::encode` bytes, escaped for a WAT data string.
-fn wat_bytes(v: Value) -> (String, usize) {
-    let mut b = Vec::new();
-    crate::mod_wasm::encode(&v, &mut b);
+use crate::mod_wasm::test_guest::{spec, V};
+/// Bytes escaped for a WAT data string, and their length.
+fn wat_bytes(b: Vec<u8>) -> (String, usize) {
     (b.iter().map(|x| format!("\\{x:02x}")).collect(), b.len())
 }
 /// `owner`'s declarations, as `content::compile` passes them on.
@@ -254,8 +253,8 @@ fn on_tick(ctx) {
 fn on_status_tick(ctx) { [] }
 fn on_status_end(ctx) { [] }"#;
 fn parity_wasm() -> String {
-    let (spec, n) = wat_bytes(json!({"kind": "bloon", "limit": 8}));
-    let (spec2, n2) = wat_bytes(json!({"kind": "bloon", "status": "poison", "limit": 8}));
+    let (spec2, n2) = wat_bytes(spec("query", vec![("kind", V::S("bloon")), ("status", V::S("poison")), ("limit", V::I(8))]));
+    let (spec, n) = wat_bytes(spec("query", vec![("kind", V::S("bloon")), ("limit", V::I(8))]));
     format!(r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
         (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
@@ -490,8 +489,7 @@ fn mod_status_per_stack_follows_the_stacks() {
 #[ignore = "requires locally extracted game data"]
 fn mod_visuals_never_reach_the_simulation() {
     use crate::mod_visual as vis;
-    let look = json!({"tint": "#ff0000", "icon": "icons/a.png", "bar": 0.5, "seconds": 1.0});
-    let (map, len) = wat_bytes(look.clone());
+    let (map, len) = wat_bytes(spec("look", vec![("tint", V::S("#ff0000")), ("icon", V::S("icons/a.png")), ("bar", V::F(0.5)), ("seconds", V::F(1.0))]));
     let wasm = format!(r##"(module
       (import "rtd6" "field" (func $field (param i32 i32) (result i32)))
       (import "rtd6" "num" (func $num (param i32) (result f64)))
@@ -564,11 +562,11 @@ fn mod_visuals_never_reach_the_simulation() {
     let red = m::make(m::BLOON, g.spawn(g.by_name["Red"], 50.0));
     let before = g.coop_digest();
     hook(&mut g, "m:s", |a| {
-        assert_eq!(a.show(red, &json!({"icon": "icons/a.png"})), m::INVALID, "not listed");
-        assert_eq!(a.show(m::make(m::BLOON, 999_999), &json!({})), m::GONE);
-        assert_eq!(a.show(m::make(m::PROJECTILE, 999_999), &json!({})), m::GONE);
+        assert_eq!(a.show_json(red, &json!({"icon": "icons/a.png"})), m::INVALID, "not listed");
+        assert_eq!(a.show_json(m::make(m::BLOON, 999_999), &json!({})), m::GONE);
+        assert_eq!(a.show_json(m::make(m::PROJECTILE, 999_999), &json!({})), m::GONE);
         assert_eq!(a.float_text(red, "", [0; 3]), m::INVALID);
-        assert_eq!(a.show(red, &json!({"tint": "#102030"})), m::OK);
+        assert_eq!(a.show_json(red, &json!({"tint": "#102030"})), m::OK);
         assert_eq!(a.hide(red), m::OK);
     });
     assert_eq!(g.coop_digest(), before);
@@ -580,7 +578,7 @@ fn mod_visuals_never_reach_the_simulation() {
 #[ignore = "requires locally extracted game data"]
 fn mod_projectile_tints_follow_projectiles_only() {
     use crate::mod_visual as vis;
-    let (map, len) = wat_bytes(json!({"tint": "#ff8000"}));
+    let (map, len) = wat_bytes(spec("look", vec![("tint", V::S("#ff8000"))]));
     let wasm = format!(r##"(module
       (import "rtd6" "field" (func $field (param i32 i32) (result i32)))
       (import "rtd6" "num" (func $num (param i32) (result f64)))
@@ -612,10 +610,10 @@ fn mod_projectile_tints_follow_projectiles_only() {
                     let before = g.coop_digest();
                     hook(&mut g, "m:s", |a| {
                         for bad in [json!({"icon": "icons/a.png"}), json!({"bar": 0.5}), json!({"color": "#000000"}), json!({"effect": "ring"})] {
-                            assert_eq!(a.show(r, &bad), m::INVALID, "{bad}");
+                            assert_eq!(a.show_json(r, &bad), m::INVALID, "{bad}");
                         }
                         assert_eq!(a.hide(r), m::OK);
-                        assert_eq!(a.show(r, &json!({"tint": "#ff8000", "seconds": 5})), m::OK);
+                        assert_eq!(a.show_json(r, &json!({"tint": "#ff8000", "seconds": 5})), m::OK);
                     });
                     assert_eq!(g.coop_digest(), before);
                     tinted = Some(uid);

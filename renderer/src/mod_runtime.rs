@@ -150,11 +150,12 @@ fn wasm_call(module:&mut crate::mod_wasm::Script,event:&str,view:&dyn crate::mod
 /// An event as the engine gives it: its numbers and text by field id (`mod_schema`; Wasm reads
 /// them with `num` / `event_text`), and, only when a Rhai script listens (`rhai_listens`), the
 /// JSON Rhai's `ctx.event` gets: a compatibility layer, built where the event happens.
-/// Tests: build Rhai's JSON for every event, for `check_event` (the benchmark turns it off).
+// Tests: build Rhai's JSON for every event, for `check_event`. The benchmark turns it off on
+// its own thread (thread-local: other tests running at the same time keep it).
 #[cfg(test)]
-pub static ALWAYS_JSON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+thread_local! { pub static ALWAYS_JSON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
 #[cfg(test)]
-fn always_json() -> bool { ALWAYS_JSON.load(std::sync::atomic::Ordering::Relaxed) }
+fn always_json() -> bool { ALWAYS_JSON.with(|c| c.get()) }
 #[cfg(not(test))]
 fn always_json() -> bool { false }
 #[derive(Clone, Debug, Default)]
@@ -414,7 +415,7 @@ fn entity_functions(e:&mut Engine){
     // Visuals (stage E): presentation only.
     e.register_fn("show",|x:i64,look:rhai::Map|->RhaiResult<i64>{
         let spec:Value=rhai::serde::from_dynamic(&look.into()).unwrap_or(Value::Null);
-        with_api(|a|a.show(x,&spec) as i64)
+        with_api(|a|a.show_json(x,&spec) as i64)
     });
     e.register_fn("hide",|x:i64|->RhaiResult<i64>{with_api(|a|a.hide(x) as i64)});
     e.register_fn("float_text",|x:i64,text:&str,color:&str|->RhaiResult<i64>{
@@ -1529,8 +1530,8 @@ mod tests {
 #[cfg(test)]
 mod bulk_read {
     use super::*;
-    use crate::mod_wasm::{test_guest::{data, value, V}, Script, CALL_FUEL};
-    fn spec() -> Vec<u8> { value(&V::M(vec![("kind", V::S("bloon")), ("limit", V::I(256))])) }
+    use crate::mod_wasm::{test_guest::{data, spec as encode_spec, V}, Script, CALL_FUEL};
+    fn spec() -> Vec<u8> { encode_spec("query", vec![("kind", V::S("bloon")), ("limit", V::I(256))]) }
     const SUM: &str = "(local.set $acc (f64.add (local.get $acc) (f64.add (f64.add (f64.load (i32.add (local.get $b) (i32.const 8))) (f64.load (i32.add (local.get $b) (i32.const 16)))) (f64.add (f64.load (i32.add (local.get $b) (i32.const 24))) (f64.load (i32.add (local.get $b) (i32.const 32)))))))";
     fn per_field() -> String {
         let spec = spec();

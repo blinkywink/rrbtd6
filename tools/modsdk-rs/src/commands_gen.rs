@@ -266,3 +266,30 @@ impl PointerLock {
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
+
+/// Spec ids (`query`, `visual_show`): the record's, then each field's.
+pub mod spec {
+    pub const QUERY: u16 = 1;
+    pub mod query {
+        pub const KIND: u16 = 1;
+        pub const CIRCLE: u16 = 2;
+        pub const PATH: u16 = 3;
+        pub const HAS: u16 = 4;
+        pub const LACKS: u16 = 5;
+        pub const NAME: u16 = 6;
+        pub const TAG: u16 = 7;
+        pub const STATUS: u16 = 8;
+        pub const EXCLUDE: u16 = 9;
+        pub const LIMIT: u16 = 10;
+    }
+    pub const LOOK: u16 = 2;
+    pub mod look {
+        pub const TINT: u16 = 1;
+        pub const COLOR: u16 = 2;
+        pub const ICON: u16 = 3;
+        pub const BAR: u16 = 4;
+        pub const EFFECT: u16 = 5;
+        pub const SECONDS: u16 = 6;
+        pub const SLOT: u16 = 7;
+    }
+}

@@ -95,8 +95,8 @@ fn on_tick(ctx) {
     []
 }"#;
 fn fold_wasm() -> String {
-    let mut spec = Vec::new();
-    crate::mod_wasm::encode(&serde_json::json!({"kind": "tower", "limit": 1}), &mut spec);
+    use crate::mod_wasm::test_guest::V;
+    let spec = crate::mod_wasm::test_guest::spec("query", vec![("kind", V::S("tower")), ("limit", V::I(1))]);
     let bytes: String = spec.iter().map(|x| format!("\\{x:02x}")).collect();
     format!(r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))

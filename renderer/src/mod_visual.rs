@@ -114,24 +114,21 @@ pub struct Look {
 impl Look {
     /// `show`'s map and its `seconds` (0 or none: until `hide`); None if malformed. `icons` are
     /// the compiled keys (`Game::mod_icons`), `owner` the calling mod.
-    pub fn parse(spec: &Value, owner: &str, icons: &[String]) -> Option<(Look, f64)> {
-        let (mut look, mut secs) = (Look::default(), 0.0);
-        for (k, v) in spec.as_object()? {
-            match k.as_str() {
-                "tint" => look.tint = Some(color(v.as_str()?)?),
-                "color" => look.color = Some(color(v.as_str()?)?),
-                "icon" => {
-                    let key = format!("mod:{owner}/{}", v.as_str()?);
-                    if !icons.contains(&key) { return None; }
-                    look.icon = Some(key);
-                }
-                "bar" => look.bar = Some(v.as_f64().filter(|b| (0.0..=1.0).contains(b))? as f32),
-                "effect" => look.effect = Some(EFFECTS.iter().position(|e| Some(*e) == v.as_str())?),
-                "seconds" => secs = v.as_f64().filter(|s| (0.0..=3600.0).contains(s))?,
-                "slot" => look.slot = Some(v.as_u64().filter(|n| *n < 4096)? as u16),
-                _ => return None,
-            }
+    /// A `Spec::Look` checked: the look and its seconds (0: until hidden), or None if any field is bad.
+    pub fn of(spec: crate::mod_commands::Spec, owner: &str, icons: &[String]) -> Option<(Look, f64)> {
+        let crate::mod_commands::Spec::Look { tint, color: c, icon, bar, effect, seconds, slot } = spec else { return None };
+        let mut look = Look::default();
+        if let Some(t) = tint { look.tint = Some(color(&t)?); }
+        if let Some(c) = c { look.color = Some(color(&c)?); }
+        if let Some(i) = icon {
+            let key = format!("mod:{owner}/{i}");
+            if !icons.contains(&key) { return None; }
+            look.icon = Some(key);
         }
+        if let Some(b) = bar { look.bar = Some(Some(b).filter(|b| (0.0..=1.0).contains(b))? as f32); }
+        if let Some(e) = effect { look.effect = Some(EFFECTS.iter().position(|x| *x == e)?); }
+        let secs = match seconds { Some(s) => Some(s).filter(|s| (0.0..=3600.0).contains(s))?, None => 0.0 };
+        if let Some(n) = slot { look.slot = Some(Some(n).filter(|n| *n < 4096)? as u16); }
         Some((look, secs))
     }
 }
@@ -396,14 +393,18 @@ pub fn draw_overlay(g: &Game, cam: &Camera3D, vw: f32, vh: f32, hud: Option<&cra
 mod tests {
     use super::*;
     use serde_json::json;
+    /// A look as Rhai's map gives it (through `Spec::Look`).
+    fn parse(v: &serde_json::Value, owner: &str, icons: &[String]) -> Option<(Look, f64)> {
+        Look::of(crate::mod_commands::spec_from_json(crate::mod_commands::LOOK, v).ok()?, owner, icons)
+    }
     #[test] fn mod_visual_specs_are_strict() {
         let icons = ["mod:m/icons/a.png".to_string()];
-        let (look, secs) = Look::parse(&json!({"tint":"#80ff00","icon":"icons/a.png","bar":0.5,"effect":"ring","seconds":2}), "m", &icons).unwrap();
+        let (look, secs) = parse(&json!({"tint":"#80ff00","icon":"icons/a.png","bar":0.5,"effect":"ring","seconds":2}), "m", &icons).unwrap();
         assert_eq!((look.tint, look.bar, look.effect, secs), (Some([128, 255, 0]), Some(0.5), Some(0), 2.0));
         for bad in [json!({"tint":"red"}), json!({"icon":"icons/b.png"}), json!({"icon":"../a.png"}), json!({"bar":2}), json!({"effect":"fire"}), json!({"size":1}), json!(1)] {
-            assert!(Look::parse(&bad, "m", &icons).is_none(), "{bad}");
+            assert!(parse(&bad, "m", &icons).is_none(), "{bad}");
         }
-        assert!(Look::parse(&json!({"icon":"icons/a.png"}), "n", &icons).is_none(), "another mod's icon");
+        assert!(parse(&json!({"icon":"icons/a.png"}), "n", &icons).is_none(), "another mod's icon");
         assert!(validate(&["icons/a.png".into()], &[], 2).is_ok());
         for bad in ["a.png", "icons/a.jpg", "../a.png", "icons/x/a.png", "mod:m/icons/a.png"] {
             assert!(validate(&[bad.into()], &[], 2).is_err(), "{bad}");

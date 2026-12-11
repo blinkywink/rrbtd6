@@ -12,10 +12,9 @@ fn wasm2(text: &str) -> Definition {
     Definition { api: 2, id: "wasm".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(),
         bytes: std::sync::Arc::new(wat::parse_str(text).unwrap()) }
 }
-/// A value as `mod_wasm::encode` bytes, escaped for a WAT data string.
-fn wat_bytes(v: serde_json::Value) -> (String, usize) {
-    let mut b = Vec::new();
-    crate::mod_wasm::encode(&v, &mut b);
+use crate::mod_wasm::test_guest::{json as spec_json, spec, V};
+/// Bytes escaped for a WAT data string, and their length.
+fn wat_bytes(b: Vec<u8>) -> (String, usize) {
     (b.iter().map(|x| format!("\\{x:02x}")).collect(), b.len())
 }
 fn slot_data(g: &Game, i: usize, owner: &str) -> Option<Vec<u8>> {
@@ -45,7 +44,7 @@ fn on_timer(ctx) {
     []
 }"#;
 fn wasm_calls() -> String {
-    let (spec, n) = wat_bytes(serde_json::json!({"kind": "bloon", "limit": 8}));
+    let (spec, n) = wat_bytes(spec("query", vec![("kind", V::S("bloon")), ("limit", V::I(8))]));
     format!(r#"(module
         (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
         (import "rtd6" "set_data" (func $set_data (param i64 i32 i32) (result i32)))
@@ -122,7 +121,7 @@ fn mod_query_in_before_damage_never_sees_a_dead_bloon() {
         let b = blob(2, 0); b[0] = q.len(); b[1] = if q[0] == me { 1 } else { 0 };
         set_data(me, b);
         #{} }"#;
-    let (spec, n) = wat_bytes(serde_json::json!({"kind": "bloon", "circle": [0.0, 0.0, 5000.0], "limit": 8}));
+    let (spec, n) = wat_bytes(spec("query", vec![("kind", V::S("bloon")), ("circle", V::L(vec![V::F(0.0), V::F(0.0), V::F(5000.0)])), ("limit", V::I(8))]));
     let wasm = format!(r#"(module
         (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
         (import "rtd6" "set_data" (func $set_data (param i64 i32 i32) (result i32)))
@@ -446,7 +445,9 @@ fn mod_hook_cost_query() {
     let kinds = ["Red", "Zebra", "Ceramic", "LeadCamo", "Rainbow"];
     for k in 0..2500 { g.spawn(g.by_name[kinds[k % kinds.len()]], len * (0.02 + 0.9 * k as f32 / 2500.0)); }
     let c = g.track.pos(len * 0.5);
-    let spec = serde_json::json!({"kind": "bloon", "circle": [c[0], c[1], 60.0], "limit": 16});
+    let fields = vec![("kind", V::S("bloon")), ("circle", V::L(vec![V::F(c[0] as f64), V::F(c[1] as f64), V::F(60.0)])), ("limit", V::I(16))];
+    let spec_bytes = spec("query", fields.clone());
+    let spec = spec_json(&V::M(fields));
     let call = std::cell::RefCell::new(Call::new("x".into(), 2));
     let api = Api { g: &g, call: &call };
     let found = api.query(&spec).unwrap().len();
@@ -460,7 +461,7 @@ fn mod_hook_cost_query() {
     for _ in 0..200 { std::hint::black_box(api.query(&all)); }
     let all_ns = t.elapsed().as_nanos() / 200;
     // The same from Wasm: 20 queries per on_tick against an empty on_tick.
-    let (bytes, size) = wat_bytes(spec.clone());
+    let (bytes, size) = wat_bytes(spec_bytes);
     let module = |k: u32| format!(r#"(module
         (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
         (memory (export "memory") 1)

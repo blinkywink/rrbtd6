@@ -260,6 +260,10 @@ pub fn lock() -> String {
         let args: Vec<String> = h.args.iter().map(|(n, t)| format!("{n}:{t}")).collect();
         out += &format!("helper {} {}({}) -> {}\n", h.id, h.name, args.join(","), h.outputs.join(","));
     }
+    for c in crate::mod_commands::SPECS {
+        out += &format!("spec {} {}\n", c.id, c.op());
+        for f in c.fields { out += &format!("spec {}.{} {}.{} {}\n", c.id, f.id, c.op(), f.name, f.ty.replace(' ', "")); }
+    }
     for c in crate::mod_commands::COMMANDS {
         out += &format!("command {} {}\n", c.id, c.op());
         for f in c.fields { out += &format!("command {}.{} {}.{} {}\n", c.id, f.id, c.op(), f.name, f.ty.replace(' ', "")); }
@@ -325,6 +329,13 @@ pub fn sdk_commands() -> String {
         }
         out += "    /// Queues it; false (nothing queued) if the command buffer is full.\n    pub fn send(self) -> bool { self.0.send() }\n}\n";
     }
+    out += "\n/// Spec ids (`query`, `visual_show`): the record's, then each field's.\npub mod spec {\n";
+    for c in crate::mod_commands::SPECS {
+        out += &format!("    pub const {}: u16 = {};\n    pub mod {} {{\n", c.op().to_uppercase(), c.id, c.op());
+        for f in c.fields { out += &format!("        pub const {}: u16 = {};\n", f.name.to_uppercase(), f.id); }
+        out += "    }\n";
+    }
+    out += "}\n";
     out
 }
 /// `tools/modsdk-rs/src/helpers_gen.rs`: a typed function per read helper.
@@ -360,6 +371,11 @@ pub fn reference() -> String {
     for h in crate::mod_helpers::HELPERS {
         let args: Vec<String> = h.args.iter().map(|(n, t)| format!("{n}: {t}")).collect();
         out += &format!("| {} | `{}({})` | {} | {} |\n", h.id, h.name, args.join(", "), h.outputs.join(", "), h.doc.trim());
+    }
+    out += "\n## Specs (`query`, `visual_show`)\n\nSent by number as commands are; Rhai passes a map.\n\n| Id | Spec | Fields (id name: type) | |\n|---|---|---|---|\n";
+    for c in crate::mod_commands::SPECS {
+        let fields: Vec<String> = c.fields.iter().map(|f| format!("{} `{}`: {}{}", f.id, f.name, f.ty.replace(' ', ""), if f.required { "" } else { " (optional)" })).collect();
+        out += &format!("| {} | `{}` | {} | {} |\n", c.id, c.op(), fields.join("<br>"), c.doc.trim().replace('\n', " "));
     }
     out += "\n## Commands\n\nRhai: a map, `#{op: \"cash\", amount: 25}`. Rust: `cmd::cash(25.0).player(1).send()`, sent by number. Optional\nfields can be left out (each has a default).\n\n| Id | Command | Fields (id name: type) | |\n|---|---|---|---|\n";
     for c in crate::mod_commands::COMMANDS {

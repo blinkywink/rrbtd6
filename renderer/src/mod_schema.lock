@@ -123,6 +123,25 @@ helper 3 track_count() -> count
 helper 4 track_info(path:usize) -> length,spawn_dist,leak_dist
 helper 5 point_at(path:usize,distance:f32) -> x,y,heading
 helper 6 closest_point(x:f32,y:f32) -> path,distance,x,y,heading,dist_to_track
+spec 1 query
+spec 1.1 query.kind String
+spec 1.2 query.circle Option<[f64;3]>
+spec 1.3 query.path Option<[f64;3]>
+spec 1.4 query.has Option<u64>
+spec 1.5 query.lacks Option<u64>
+spec 1.6 query.name Option<String>
+spec 1.7 query.tag Option<String>
+spec 1.8 query.status Option<String>
+spec 1.9 query.exclude Option<i64>
+spec 1.10 query.limit Option<u64>
+spec 2 look
+spec 2.1 look.tint Option<String>
+spec 2.2 look.color Option<String>
+spec 2.3 look.icon Option<String>
+spec 2.4 look.bar Option<f64>
+spec 2.5 look.effect Option<String>
+spec 2.6 look.seconds Option<f64>
+spec 2.7 look.slot Option<u64>
 command 1 listen
 command 1.1 listen.event String
 command 1.2 listen.enabled bool

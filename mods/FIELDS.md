@@ -165,6 +165,15 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 5 | `point_at(path: usize, distance: f32)` | x, y, heading | The point `distance` along a track, and its heading. |
 | 6 | `closest_point(x: f32, y: f32)` | path, distance, x, y, heading, dist_to_track | The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is. |
 
+## Specs (`query`, `visual_show`)
+
+Sent by number as commands are; Rhai passes a map.
+
+| Id | Spec | Fields (id name: type) | |
+|---|---|---|---|
+| 1 | `query` | 1 `kind`: String<br>2 `circle`: Option<[f64;3]> (optional)<br>3 `path`: Option<[f64;3]> (optional)<br>4 `has`: Option<u64> (optional)<br>5 `lacks`: Option<u64> (optional)<br>6 `name`: Option<String> (optional)<br>7 `tag`: Option<String> (optional)<br>8 `status`: Option<String> (optional)<br>9 `exclude`: Option<i64> (optional)<br>10 `limit`: Option<u64> (optional) | An entity query (`query`, `query_rows`; Rhai `query(#{...})`). `kind`: "bloon", "tower" or "projectile"; `circle` [x, y, radius]; `path` [track, from, to] (bloons); `has` / `lacks` `bloon.properties` bits; `limit` 1-256. |
+| 2 | `look` | 1 `tint`: Option<String> (optional)<br>2 `color`: Option<String> (optional)<br>3 `icon`: Option<String> (optional)<br>4 `bar`: Option<f64> (optional)<br>5 `effect`: Option<String> (optional)<br>6 `seconds`: Option<f64> (optional)<br>7 `slot`: Option<u64> (optional) | A look on an entity (`visual_show`; Rhai `show(r, #{...})`): colours "#rrggbb", `bar` 0-1, `effect` "ring" / "sparkle", `seconds` 0-3600 (0: until hidden), `slot` 0-4095. |
+
 ## Commands
 
 Rhai: a map, `#{op: "cash", amount: 25}`. Rust: `cmd::cash(25.0).player(1).send()`, sent by number. Optional

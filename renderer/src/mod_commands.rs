@@ -36,19 +36,19 @@ pub trait Source {
     fn value<T: DeserializeOwned>(&mut self) -> Result<T, String>;
 }
 
-macro_rules! commands {
-    ($( $(#[doc = $doc:literal])* $id:literal $V:ident {
+macro_rules! records {
+    ($E:ident, $TABLE:ident, $build:ident; $( $(#[doc = $doc:literal])* $id:literal $V:ident {
         $( $(#[doc = $fdoc:literal])* $fid:literal $f:ident : $t:ty $(= $def:expr)? ),* $(,)?
     } )*) => {
         #[derive(Clone, Debug)]
-        pub enum Command { $( $(#[doc = $doc])* $V { $( $f: $t ),* }, )* }
-        pub const COMMANDS: &[CommandInfo] = &[$(CommandInfo {
+        pub enum $E { $( $(#[doc = $doc])* $V { $( $f: $t ),* }, )* }
+        pub const $TABLE: &[CommandInfo] = &[$(CommandInfo {
             id: $id, variant: stringify!($V), doc: concat!($($doc),*),
-            fields: &[$(CommandField { id: $fid, name: stringify!($f), ty: stringify!($t), required: commands!(@required $($def)?), doc: concat!($($fdoc),*) }),*],
+            fields: &[$(CommandField { id: $fid, name: stringify!($f), ty: stringify!($t), required: records!(@required $($def)?), doc: concat!($($fdoc),*) }),*],
         }),*];
         /// Command `op` from `s`'s fields: every required one once, no unknown or repeated one.
         #[allow(unused_mut, unreachable_code)]
-        pub fn build<S: Source>(op: u16, s: &mut S) -> Result<Command, String> {
+        pub fn $build<S: Source>(op: u16, s: &mut S) -> Result<$E, String> {
             match op {
                 $($id => {
                     $( let mut $f: Option<$t> = None; )*
@@ -61,9 +61,9 @@ macro_rules! commands {
                             k => return Err(format!("{}: no field {k}", snake(stringify!($V)))),
                         }
                     }
-                    Ok(Command::$V { $( $f: match $f { Some(v) => v, None => commands!(@default $V $f $($def)?) } ),* })
+                    Ok($E::$V { $( $f: match $f { Some(v) => v, None => records!(@default $V $f $($def)?) } ),* })
                 })*
-                _ => Err(format!("No command {op}")),
+                _ => Err(format!("No {} {op}", snake(stringify!($E)))),
             }
         }
     };
@@ -73,7 +73,7 @@ macro_rules! commands {
     (@default $V:ident $f:ident) => { return Err(format!("{}: {} is missing", snake(stringify!($V)), stringify!($f))) };
 }
 
-commands! {
+records! { Command, COMMANDS, build;
     /// Turns one of this script's hooks on or off.
     1 Listen { 1 event: String, 2 enabled: bool }
     /// Asks for a page of entities (the answer comes to `on_query`).
@@ -115,6 +115,27 @@ commands! {
     23 PointerLock { 1 on: bool, 2 player: Option<u8> = None }
 }
 
+records! { Spec, SPECS, build_spec;
+    /// An entity query (`query`, `query_rows`; Rhai `query(#{...})`). `kind`: "bloon", "tower" or
+    /// "projectile"; `circle` [x, y, radius]; `path` [track, from, to] (bloons); `has` / `lacks`
+    /// `bloon.properties` bits; `limit` 1-256.
+    1 Query { 1 kind: String, 2 circle: Option<[f64; 3]> = None, 3 path: Option<[f64; 3]> = None, 4 has: Option<u64> = None,
+        5 lacks: Option<u64> = None, 6 name: Option<String> = None, 7 tag: Option<String> = None, 8 status: Option<String> = None,
+        9 exclude: Option<i64> = None, 10 limit: Option<u64> = None }
+    /// A look on an entity (`visual_show`; Rhai `show(r, #{...})`): colours "#rrggbb", `bar` 0-1,
+    /// `effect` "ring" / "sparkle", `seconds` 0-3600 (0: until hidden), `slot` 0-4095.
+    2 Look { 1 tint: Option<String> = None, 2 color: Option<String> = None, 3 icon: Option<String> = None, 4 bar: Option<f64> = None,
+        5 effect: Option<String> = None, 6 seconds: Option<f64> = None, 7 slot: Option<u64> = None }
+}
+pub const QUERY: u16 = 1;
+pub const LOOK: u16 = 2;
+/// A Rhai map as spec `id` (`QUERY`, `LOOK`): names turned into ids, then `build_spec`.
+pub fn spec_from_json(id: u16, v: &Value) -> Result<Spec, String> {
+    let map = v.as_object().ok_or("A spec is a map")?;
+    let c = SPECS.iter().find(|c| c.id == id).ok_or("No such spec")?;
+    build_spec(id, &mut Json { c, it: map.iter(), cur: None })
+}
+
 impl Command {
     /// A `camera` command's request (`mod_camera`).
     pub fn camera_request(&self) -> Option<cam::Request> {
@@ -124,6 +145,7 @@ impl Command {
 }
 
 pub fn info(op: u16) -> Option<&'static CommandInfo> { COMMANDS.iter().find(|c| c.id == op) }
+pub fn spec_info(id: u16) -> Option<&'static CommandInfo> { SPECS.iter().find(|c| c.id == id) }
 
 /// A Rhai callback's command (its map, as JSON): names turned into ids, then `build`.
 pub fn from_json(v: &Value) -> Result<Command, String> {
@@ -155,6 +177,8 @@ mod tests {
     use serde_json::json;
     #[test]
     fn mod_commands_ids_are_unique_and_rhai_maps_build() {
+        assert!(matches!(spec_from_json(QUERY, &json!({"kind": "bloon", "limit": 4, "circle": [1, 2, 3]})), Ok(Spec::Query { limit: Some(4), circle: Some(c), .. }) if c == [1.0, 2.0, 3.0]));
+        assert!(spec_from_json(LOOK, &json!({"tint": "#ff0000", "zoom": 2})).unwrap_err().contains("no field zoom"));
         let mut ids: Vec<u16> = COMMANDS.iter().map(|c| c.id).collect();
         ids.dedup();
         assert_eq!(ids.len(), COMMANDS.len());

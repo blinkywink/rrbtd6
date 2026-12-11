@@ -86,6 +86,18 @@ pub fn value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     Ok(v)
 }
 
+/// One spec (`mod_commands::Spec`: an entity query, a look) from a module: the tag 8, its id,
+/// its field count, then the fields, as a command; nothing after it.
+pub fn spec(bytes: &[u8]) -> Result<crate::mod_commands::Spec, String> {
+    let mut w = Wire { b: bytes, depth: 0 };
+    let e = |e: Error| e.to_string();
+    if w.take(1).map_err(e)?[0] != 8 { return Err("not a spec".into()); }
+    let (id, left) = (w.u16().map_err(e)?, w.u16().map_err(e)?);
+    let s = crate::mod_commands::build_spec(id, &mut Fields { w: &mut w, left })?;
+    if !w.b.is_empty() { return Err("trailing bytes".into()); }
+    Ok(s)
+}
+
 /// A command's fields on the wire: `count` times a u16 field id, then its value.
 struct Fields<'a, 'de> { w: &'a mut Wire<'de>, left: u16 }
 impl crate::mod_commands::Source for Fields<'_, '_> {

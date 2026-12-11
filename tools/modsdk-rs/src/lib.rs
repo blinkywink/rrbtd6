@@ -577,6 +577,37 @@ impl Value {
         self
     }
 }
+/// A spec (an entity query, a look): a typed record by number, as commands are, in its own
+/// 256-byte buffer (so a builder can be cloned and kept). Ids: `cmd::spec`.
+#[derive(Clone)]
+pub struct Spec { buf: [u8; 256], len: usize, count: u16, bad: bool }
+impl Spec {
+    pub fn new(id: u16) -> Self {
+        let mut s = Spec { buf: [0; 256], len: 0, count: 0, bad: false };
+        s.put(&[8]);
+        s.put(&id.to_le_bytes());
+        s.put(&[0, 0]);
+        s
+    }
+    fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
+    fn key(&mut self, id: u16, tag: u8) { self.count += 1; self.put(&id.to_le_bytes()); self.put(&[tag]); }
+    pub fn num(mut self, id: u16, v: f64) -> Self { self.key(id, 4); self.put(&v.to_le_bytes()); self }
+    pub fn int(mut self, id: u16, v: i64) -> Self { self.key(id, 3); self.put(&v.to_le_bytes()); self }
+    pub fn str(mut self, id: u16, v: &str) -> Self { self.key(id, 5); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
+    pub fn nums(mut self, id: u16, v: &[f64]) -> Self {
+        self.key(id, 6);
+        self.put(&(v.len() as u32).to_le_bytes());
+        for x in v { self.put(&[4]); self.put(&x.to_le_bytes()); }
+        self
+    }
+    /// Its bytes, or None if it didn't fit.
+    pub fn bytes(&mut self) -> Option<&[u8]> {
+        if self.bad { return None; }
+        let n = self.count.to_le_bytes();
+        self.buf[3..5].copy_from_slice(&n);
+        Some(&self.buf[..self.len])
+    }
+}
 /// A typed builder per command (generated from the engine's `mod_commands`).
 #[path = "commands_gen.rs"] pub mod cmd;
 /// Read helpers by number (generated from the engine's `mod_helpers`).
@@ -694,64 +725,50 @@ pub mod entity {
 
     /// A query: `Query::bloons().circle(x, y, 40.0).lacks(CAMO).run(&mut out)`. Nearest first for
     /// a circle; otherwise bloons furthest along the track first, towers and projectiles by id.
+    /// Written by number (`cmd::spec::query`).
     #[derive(Clone)]
-    pub struct Query { buf: [u8; 192], len: usize, keys: u32, limit: bool, bad: bool }
+    pub struct Query { s: crate::Spec, limit: bool }
     impl Query {
-        fn new(kind: &str) -> Self { Query { buf: [0; 192], len: 5, keys: 0, limit: false, bad: false }.text_key("kind", kind) }
+        fn new(kind: &str) -> Self { Query { s: crate::Spec::new(crate::cmd::spec::QUERY).str(q::KIND, kind), limit: false } }
         pub fn bloons() -> Self { Self::new("bloon") }
         pub fn towers() -> Self { Self::new("tower") }
         pub fn projectiles() -> Self { Self::new("projectile") }
-        fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
-        fn key(&mut self, k: &str) { self.keys += 1; self.put(&(k.len() as u32).to_le_bytes()); self.put(k.as_bytes()); }
-        fn int_key(mut self, k: &str, v: i64) -> Self { self.key(k); self.put(&[3]); self.put(&v.to_le_bytes()); self }
-        fn text_key(mut self, k: &str, v: &str) -> Self { self.key(k); self.put(&[5]); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
-        fn floats(mut self, k: &str, v: [f64; 3]) -> Self {
-            self.key(k); self.put(&[6]); self.put(&3u32.to_le_bytes());
-            for x in v { self.put(&[4]); self.put(&x.to_le_bytes()); }
-            self
-        }
-        pub fn circle(self, x: f64, y: f64, radius: f64) -> Self { self.floats("circle", [x, y, radius]) }
+        fn with(self, f: impl FnOnce(crate::Spec) -> crate::Spec) -> Self { Query { s: f(self.s), ..self } }
+        pub fn circle(self, x: f64, y: f64, radius: f64) -> Self { self.with(|s| s.nums(q::CIRCLE, &[x, y, radius])) }
         /// Bloons on `path` from `from` to `to` along it.
-        pub fn path(self, path: u32, from: f64, to: f64) -> Self {
-            let mut q = self; q.key("path"); q.put(&[6]); q.put(&3u32.to_le_bytes());
-            q.put(&[3]); q.put(&(path as i64).to_le_bytes());
-            for x in [from, to] { q.put(&[4]); q.put(&x.to_le_bytes()); }
-            q
-        }
-        pub fn has(self, bits: u32) -> Self { self.int_key("has", bits as i64) }
-        pub fn lacks(self, bits: u32) -> Self { self.int_key("lacks", bits as i64) }
+        pub fn path(self, path: u32, from: f64, to: f64) -> Self { self.with(|s| s.nums(q::PATH, &[path as f64, from, to])) }
+        pub fn has(self, bits: u32) -> Self { self.with(|s| s.int(q::HAS, bits as i64)) }
+        pub fn lacks(self, bits: u32) -> Self { self.with(|s| s.int(q::LACKS, bits as i64)) }
         /// A bloon's (e.g. "Red") or tower's (e.g. "DartMonkey") definition.
-        pub fn name(self, name: &str) -> Self { self.text_key("name", name) }
+        pub fn name(self, name: &str) -> Self { self.with(|s| s.str(q::NAME, name)) }
         /// A bloon's native or mod tag.
-        pub fn tag(self, tag: &str) -> Self { self.text_key("tag", tag) }
+        pub fn tag(self, tag: &str) -> Self { self.with(|s| s.str(q::TAG, tag)) }
         /// Bloons or towers with this status (this mod's id, or `mod:id` another's).
-        pub fn status(self, id: &str) -> Self { self.text_key("status", id) }
-        pub fn exclude(self, r: Ref) -> Self { self.int_key("exclude", r) }
+        pub fn status(self, id: &str) -> Self { self.with(|s| s.str(q::STATUS, id)) }
+        pub fn exclude(self, r: Ref) -> Self { self.with(|s| s.int(q::EXCLUDE, r)) }
         /// At most this many (1-256); `run` uses `out`'s length otherwise.
-        pub fn limit(self, n: u32) -> Self { let mut q = self.int_key("limit", n as i64); q.limit = true; q }
+        pub fn limit(self, n: u32) -> Self { Query { s: self.s.int(q::LIMIT, n as i64), limit: true } }
+        fn spec(&self, limit: usize) -> crate::Spec {
+            if self.limit { self.s.clone() } else { self.s.clone().int(q::LIMIT, limit.clamp(1, 256) as i64) }
+        }
         /// Fills `out` and returns how many matched (out holds the first `out.len()`), or None if
         /// the query was refused.
         pub fn run(&self, out: &mut [Ref]) -> Option<usize> {
-            let mut q = self.clone();
-            if !q.limit { q = q.int_key("limit", out.len().clamp(1, 256) as i64); }
-            if q.bad { return None; }
-            q.buf[0] = 7;
-            q.buf[1..5].copy_from_slice(&q.keys.to_le_bytes());
-            let n = unsafe { host_query(q.buf.as_ptr(), q.len, out.as_mut_ptr(), out.len()) };
+            let mut spec = self.spec(out.len());
+            let b = spec.bytes()?;
+            let n = unsafe { host_query(b.as_ptr(), b.len(), out.as_mut_ptr(), out.len()) };
             (n >= 0).then_some(n as usize)
         }
         /// The matches as rows: per match its reference, then each of `fields` (field ids of this
         /// kind, `fields::id`, at most 16), in `out` (whole rows that fit). Returns how many matched.
         pub fn rows(&self, fields: &[u32], out: &mut [f64]) -> Option<usize> {
-            let mut q = self.clone();
-            if !q.limit { q = q.int_key("limit", (out.len() / (1 + fields.len())).clamp(1, 256) as i64); }
-            if q.bad { return None; }
-            q.buf[0] = 7;
-            q.buf[1..5].copy_from_slice(&q.keys.to_le_bytes());
-            let n = unsafe { host_query_rows(q.buf.as_ptr(), q.len, fields.as_ptr(), fields.len(), out.as_mut_ptr() as *mut u8, out.len() * 8) };
+            let mut spec = self.spec(out.len() / (1 + fields.len()));
+            let b = spec.bytes()?;
+            let n = unsafe { host_query_rows(b.as_ptr(), b.len(), fields.as_ptr(), fields.len(), out.as_mut_ptr() as *mut u8, out.len() * 8) };
             (n >= 0).then_some(n as usize)
         }
     }
+    use crate::cmd::spec::query as q;
 }
 
 /// What the mod shows on bloons and towers, and projectiles' tint (api_version 2).
@@ -761,37 +778,32 @@ pub mod visual {
     use super::entity::Ref;
     use super::*;
     /// A look to show: `Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)`.
-    pub struct Look { buf: [u8; 192], len: usize, keys: u32, bad: bool }
+    use crate::cmd::spec::{look as f, LOOK};
+    pub struct Look(Spec);
     impl Look {
-        pub fn new() -> Self { Look { buf: [0; 192], len: 5, keys: 0, bad: false } }
-        fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
-        fn key(&mut self, k: &str) { self.keys += 1; self.put(&(k.len() as u32).to_le_bytes()); self.put(k.as_bytes()); }
-        fn text_key(mut self, k: &str, v: &str) -> Self { self.key(k); self.put(&[5]); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
-        fn number(mut self, k: &str, v: f64) -> Self { self.key(k); self.put(&[4]); self.put(&v.to_le_bytes()); self }
-        fn rgb(self, k: &str, rgb: u32) -> Self {
+        pub fn new() -> Self { Look(Spec::new(LOOK)) }
+        fn rgb(self, k: u16, rgb: u32) -> Self {
             let mut s = *b"#000000";
             for (i, c) in s[1..].iter_mut().enumerate() { *c = b"0123456789abcdef"[(rgb >> (20 - 4 * i) & 15) as usize]; }
-            self.text_key(k, core::str::from_utf8(&s).unwrap_or(""))
+            Look(self.0.str(k, core::str::from_utf8(&s).unwrap_or("")))
         }
-        pub fn tint(self, rgb: u32) -> Self { self.rgb("tint", rgb) }
+        pub fn tint(self, rgb: u32) -> Self { self.rgb(f::TINT, rgb) }
         /// The bar's and effect's colour.
-        pub fn color(self, rgb: u32) -> Self { self.rgb("color", rgb) }
-        pub fn icon(self, path: &str) -> Self { self.text_key("icon", path) }
+        pub fn color(self, rgb: u32) -> Self { self.rgb(f::COLOR, rgb) }
+        pub fn icon(self, path: &str) -> Self { Look(self.0.str(f::ICON, path)) }
         /// A bar filled this far (0-1).
-        pub fn bar(self, fill: f64) -> Self { self.number("bar", fill) }
+        pub fn bar(self, fill: f64) -> Self { Look(self.0.num(f::BAR, fill)) }
         /// "ring" or "sparkle".
-        pub fn effect(self, name: &str) -> Self { self.text_key("effect", name) }
+        pub fn effect(self, name: &str) -> Self { Look(self.0.str(f::EFFECT, name)) }
         /// How long (0: until `hide`).
-        pub fn seconds(self, secs: f64) -> Self { self.number("seconds", secs) }
+        pub fn seconds(self, secs: f64) -> Self { Look(self.0.num(f::SECONDS, secs)) }
         /// The entity's texel in this mod's shader data (0-4095): the `sprites` hook reads it as
         /// `rtd6_slot` (e.g. `glow_slot(rtd6_slot)`). Presentation only.
-        pub fn slot(mut self, n: u16) -> Self { self.key("slot"); self.put(&[3]); self.put(&(n as i64).to_le_bytes()); self }
+        pub fn slot(self, n: u16) -> Self { Look(self.0.int(f::SLOT, n as i64)) }
         /// Replaces this mod's look on `r`: 0 done, 1 gone, 2 refused.
         pub fn show(mut self, r: Ref) -> u32 {
-            if self.bad { return 2; }
-            self.buf[0] = 7;
-            self.buf[1..5].copy_from_slice(&self.keys.to_le_bytes());
-            unsafe { host_visual_show(r, self.buf.as_ptr(), self.len) }
+            let Some(b) = self.0.bytes() else { return 2 };
+            unsafe { host_visual_show(r, b.as_ptr(), b.len()) }
         }
     }
     pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }

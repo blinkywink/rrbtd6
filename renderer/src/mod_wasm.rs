@@ -309,10 +309,10 @@ impl Script {
                 let got = entity(&mut c, None, |a| a.status(r, &id))?;
                 Ok(got.map_or(f64::NAN, |(stacks, secs, source)| match what { 0 => stacks as f64, 1 => secs, 2 => source as f64, _ => f64::NAN }))
             }).map_err(e)?;
-            // Visuals (stage E, presentation only): `look` is an encoded map (see `encode`).
+            // Visuals (stage E, presentation only): `look` an encoded `Spec::Look` (`mod_wire::spec`).
             linker.func_wrap("rtd6", "visual_show", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-                let spec = bytes(&c, p, n).and_then(|b| decode(&mut b.as_slice(), 0)).unwrap_or(Value::Null);
-                entity(&mut c, crate::mod_refs::GONE, |a| a.show(r, &spec))
+                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()) else { return Ok(crate::mod_refs::INVALID) };
+                entity(&mut c, crate::mod_refs::GONE, |a| a.show(r, spec))
             }).map_err(e)?;
             linker.func_wrap("rtd6", "visual_hide", |mut c: Caller<'_, Host>, r: i64| -> Result<u32, wasmi::Error> {
                 entity(&mut c, crate::mod_refs::GONE, |a| a.hide(r))
@@ -346,7 +346,7 @@ impl Script {
             // `fields` `n` u32 field ids; writes whole rows (reference, fields...) as f64 and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query_rows", |mut c: Caller<'_, Host>, p: u32, n: u32, fp: u32, fnum: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::value(&b).ok()) else { return Ok(-1) };
+                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
                 let Some(fb) = bytes(&c, fp, fnum.min(17).saturating_mul(4)) else { return Err(wasmi::Error::new("bad pointer")) };
                 let fields: Vec<u32> = fb.chunks_exact(4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
                 let Some((rows, data)) = entity(&mut c, None, |a| a.query_rows(&spec, &fields, cap as usize))? else { return Ok(-1) };
@@ -375,7 +375,7 @@ impl Script {
             // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::value(&b).ok()) else { return Ok(-1) };
+                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
                 let Some(refs) = entity(&mut c, None, |a| a.query_spec(&spec))? else { return Ok(-1) };
                 let fit: Vec<u8> = refs.iter().take(cap as usize).flat_map(|r| r.to_le_bytes()).collect();
                 write_out(&mut c, out, &fit)?;
@@ -504,7 +504,28 @@ pub(crate) mod test_guest {
             (i32.store (i32.const 60004) (i32.add (local.get $at) (local.get $n))))
         (func (export "rtd6_commands") (result i32) (i32.store (i32.const 60000) (i32.const 60016)) (i32.const 60000))"#;
     /// A value in the command encoding (`mod_wasm::decode`).
+    #[derive(Clone)]
     pub enum V<'a> { I(i64), F(f64), B(bool), S(&'a str), L(Vec<V<'a>>), M(Vec<(&'a str, V<'a>)>) }
+    /// The same value as Rhai's map gives it (a test running one spec through both).
+    pub fn json(v: &V) -> serde_json::Value {
+        match v {
+            V::I(i) => (*i).into(), V::F(f) => (*f).into(), V::B(b) => (*b).into(), V::S(s) => (*s).into(),
+            V::L(l) => l.iter().map(json).collect(), V::M(m) => m.iter().map(|(k, v)| (k.to_string(), json(v))).collect(),
+        }
+    }
+    /// Spec `name` (`mod_commands::SPECS`: "query", "look") with `fields` by name, encoded with ids.
+    pub fn spec<'a>(name: &'a str, fields: Vec<(&'a str, V<'a>)>) -> Vec<u8> {
+        let c = crate::mod_commands::SPECS.iter().find(|c| c.op() == name).unwrap_or_else(|| panic!("no spec {name}"));
+        let mut out = vec![8];
+        out.extend(c.id.to_le_bytes());
+        out.extend((fields.len() as u16).to_le_bytes());
+        for (k, v) in &fields {
+            let f = c.fields.iter().find(|f| f.name == *k).unwrap_or_else(|| panic!("{name}: no field {k}"));
+            out.extend(f.id.to_le_bytes());
+            put(v, &mut out);
+        }
+        out
+    }
     fn put(v: &V, out: &mut Vec<u8>) {
         let text = |s: &str, out: &mut Vec<u8>| { out.extend((s.len() as u32).to_le_bytes()); out.extend(s.as_bytes()); };
         match v {

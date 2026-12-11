@@ -242,3 +242,16 @@ a Rhai script listens.
 - **Bench** (`game/mod_bench.rs`, `cargo test --release mod_bench -- --ignored --nocapture
   --test-threads=1`): `trap-bloons` (Wasm listening to every bloon spawn and gone, no Rhai) 10.3-10.4
   us a step, 10.8-10.9 with every event's JSON built as before; no mod 10.2-10.3.
+
+## Query and look specs by number (2026-12-11)
+
+`commands!` is now `records!` (enum, table, build function), invoked twice: `Command` and `Spec`
+(`Query`, `Look`). A spec goes on the wire as a command does (tag 8, its id, field count, then
+field id and value) and through the same typed `build` (`build_spec`), for Wasm
+(`mod_wire::spec`: `query`, `query_rows`, `visual_show`) and Rhai (`spec_from_json`: `query(#{..})`,
+`show(r, #{..})`). `QuerySpec::of` and `Look::of` take the typed spec; nothing parses a spec map.
+Generated: lock lines (`spec 1 query`, `spec 1.2 query.circle Option<[f64;3]>`), `FIELDS.md`
+"Specs", SDK ids `cmd::spec::{QUERY, query::CIRCLE, LOOK, look::TINT, ...}`. The SDK's
+`entity::Query` and `visual::Look` keep their methods and write those ids into a `Spec` (a small
+cloneable record buffer). Tests build specs by name and value (`test_guest::spec`), no JSON.
+Left: `mod_wasm::encode` / `decode` (the generic value format) are now used only by tests.

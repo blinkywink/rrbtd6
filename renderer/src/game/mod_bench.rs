@@ -72,13 +72,13 @@ fn mod_bench() {
         ("trap-bloons (Wasm, every bloon spawn and gone)", Box::new(|| darts(vec![wasm("trap-bloons", "trap_bloons", "trap-bloons:traps")])), true),
     ];
     // (Tests build Rhai's JSON for every event, for `check_event`; off here, as in the game.)
-    crate::mod_runtime::ALWAYS_JSON.store(false, std::sync::atomic::Ordering::Relaxed);
+    crate::mod_runtime::ALWAYS_JSON.with(|c| c.set(false));
     for (name, make, rounds) in &cases {
         let (ns, end) = time(make.as_ref(), *rounds);
         eprintln!("BENCH {name}: {:.1} us/step | {end}", ns / 1000.0);
     }
     // The JSON's cost: the Wasm-only case with every event's JSON built anyway (as before).
-    crate::mod_runtime::ALWAYS_JSON.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::mod_runtime::ALWAYS_JSON.with(|c| c.set(true));
     let (ns, end) = time(&|| darts(vec![wasm("trap-bloons", "trap_bloons", "trap-bloons:traps")]), true);
     eprintln!("BENCH trap-bloons, JSON built for every event: {:.1} us/step | {end}", ns / 1000.0);
 }
