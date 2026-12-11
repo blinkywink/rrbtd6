@@ -477,7 +477,7 @@ impl Runtime{
     use rrbtd6_coop::Input;
     fn input(slot:u8,sequence:u64,action:Action)->Input{Input{slot,sequence,action}}
     fn spots()->[[f32;2];2]{let mut g=tests_support::game();let dart=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();let a=tests_support::place_near(&mut g,dart,180.0);let p=g.towers[a].pos;let b=tests_support::place_near(&mut g,dart,240.0);[p,g.towers[b].pos]}
-    #[test]fn freeplay_starts_once_every_player_has_pressed_it(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn freeplay_starts_once_every_player_has_pressed_it(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Freeplay)]}).unwrap(),vec![false],"only after a win");
         g.won=true;
@@ -486,7 +486,7 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,1,Action::Freeplay)]}).unwrap(),vec![true]);
         assert!(g.freeplay,"the last press starts it for everyone");
     }
-    #[test]fn a_power_tower_acts_at_the_next_step_and_belongs_to_its_user(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_power_tower_acts_at_the_next_step_and_belongs_to_its_user(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         assert!(g.power_usable("BananaFarmer",&serde_json::Value::Null));
         r.powers.insert("BananaFarmer".into(),serde_json::Value::Null);
@@ -497,7 +497,7 @@ impl Runtime{
         let t=g.towers.iter().find(|t|t.sub.is_none()).expect("the farmer");
         assert!(r.owns(1,t.id));assert_eq!(g.coop_wallets.as_ref().unwrap().owners.get(&t.id),Some(&1));
     }
-    #[test]fn free_towers_belong_to_their_player(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn free_towers_belong_to_their_player(){
         let mut g=tests_support::game();g.cash=2000.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         g.coop_free[1].push(("DartMonkey".into(),1));
         let [a,b]=spots();
@@ -506,7 +506,7 @@ impl Runtime{
         assert!(w.balances[0]<1000.0,"player 1 pays");assert_eq!(w.balances[1],1000.0,"player 2's free Dart");
         assert!(g.coop_free[1].iter().all(|(_,n)|*n==0));
     }
-    #[test]fn a_restart_puts_everyone_back_at_the_start(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_restart_puts_everyone_back_at_the_start(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         r.start=Some(Box::new(g.clone()));let start=g.coop_digest();
         let [a,_]=spots();
@@ -519,7 +519,7 @@ impl Runtime{
         assert_ne!(g.coop_digest(),start,"the frame's steps ran on the new game");
         assert_eq!(r.frame,3,"the frames go on");
     }
-    #[test]fn a_continue_replays_the_lost_round_for_everyone_and_splits_its_cash(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_continue_replays_the_lost_round_for_everyone_and_splits_its_cash(){
         let mut g=tests_support::game();g.cash=0.0;g.coop_init_cash(vec![0,1]).unwrap();let mut r=Replica::new(vec![0,1]).unwrap();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Continue)]}).unwrap(),vec![false],"only after a defeat");
         g.round=30;g.round_active=true;g.lives=0.0;g.game_over=true;
@@ -528,7 +528,7 @@ impl Runtime{
         assert_eq!(g.coop_wallets.as_ref().unwrap().balances[..2],[1000.0,1000.0],"200 x 10, shared");
         assert_eq!(r.continues,vec![(1,200)],"only the applied Continue's presser pays");
     }
-    #[test]fn ownership_survives_swap_remove_and_unowned_actions_are_rejected(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn ownership_survives_swap_remove_and_unowned_actions_are_rejected(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:(0..2).map(|s|input(s,1,Action::Place{kind:"DartMonkey".into(),at:p[s as usize]})).collect()}).unwrap(),vec![true,true]);
         let host=g.towers[0].id;let guest=g.towers[1].id;
@@ -536,7 +536,7 @@ impl Runtime{
         assert_eq!(g.towers[0].id,guest);assert!(r.owns(1,guest));
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,4,Action::Upgrade{tower:guest,path:0})]}).unwrap(),vec![true]);
     }
-    #[test]fn tower_settings_apply_only_to_the_owners_towers(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn tower_settings_apply_only_to_the_owners_towers(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:(0..2).map(|s|input(s,1,Action::Place{kind:"DartMonkey".into(),at:p[s as usize]})).collect()}).unwrap(),vec![true,true]);
         let host=g.towers[0].id;
@@ -553,7 +553,7 @@ impl Runtime{
         let def=g.tower_defs.iter().position(|(n,_)|n==kind).unwrap();
         (0..40).map(|k|g.track.pos((d+25.0*k as f32)%g.track.length())).flat_map(|c|[24.0f32,34.0,44.0,60.0].into_iter().flat_map(move|r|(0..24).map(move|k|{let a=k as f32/24.0*std::f32::consts::TAU;[c[0]+r*a.cos(),c[1]+r*a.sin()]}))).find(|&p|g.can_place(def,p)).unwrap()
     }
-    #[test]fn each_player_places_only_their_own_hero_once(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn each_player_places_only_their_own_hero_once(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         r.heroes[0]=Some("Quincy".into());r.heroes[1]=Some("Quincy".into());
         let place=|k:&str,at|Action::Place{kind:k.into(),at};
@@ -565,7 +565,7 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(1,3,place("Quincy",c))]}).unwrap(),vec![false]);
         assert_eq!(g.towers.iter().filter(|t|g.hero_def(t.def).is_some()).count(),2);
     }
-    #[test]fn a_paragon_takes_every_players_towers_of_its_kind_and_its_buyer_pays(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_paragon_takes_every_players_towers_of_its_kind_and_its_buyer_pays(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         let mut frame=0;let mut seq=[0u64;2];
         let mut act=|g:&mut Game,r:&mut Replica,slot:u8,a:Action|{frame+=1;seq[slot as usize]+=1;r.apply(g,&Frame{number:frame,actions:vec![input(slot,seq[slot as usize],a)]}).unwrap()[0]};
@@ -587,7 +587,7 @@ impl Runtime{
     /// MonkeyTemple.StartSacrifice (VERIFIED-DECOMP @0x180d43510): the towers in range go whoever
     /// owns them (each destroyed as its owner's, Simulation.DestroyTower(tower, tower.owner)), so a
     /// teammate's tower is sacrificed too; the ownership map drops it and two clients agree.
-    #[test]fn a_sun_temple_sacrifices_a_teammates_tower_in_range_and_clients_agree(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_sun_temple_sacrifices_a_teammates_tower_in_range_and_clients_agree(){
         let mut ga=tests_support::game();let mut gb=tests_support::game();
         // (As a match does: the room's seed, and each client's prepare.)
         ga.freeplay_seed=1234567;gb.freeplay_seed=1234567;
@@ -621,7 +621,7 @@ impl Runtime{
     /// DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): each Hero gets the round's XP divided
     /// by the number of Heroes in the game, every player's counted. Two players' Quincys each get
     /// half of what one Quincy (the other player heroless) does for the same round.
-    #[test]fn the_round_xp_is_split_between_every_players_hero(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn the_round_xp_is_split_between_every_players_hero(){
         fn quincy_xp(players:&[u8])->Vec<f32>{
             let mut g=tests_support::game();g.freeplay_seed=1234567;
             // (Always a two-player match; `players` are those who place a hero.)
@@ -648,7 +648,7 @@ impl Runtime{
     /// dontAffectOthersInCoop counts only for its tower's owner. Rosalia at level 20: her aircraft
     /// discount (not own-only) takes 10% off both players' Heli Pilots alike; her Anti-Bloon
     /// discount (own-only) takes 30% off The Anti-Bloon for her owner's Super Monkey only.
-    #[test]fn an_own_only_discount_helps_only_its_towers_owner(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn an_own_only_discount_helps_only_its_towers_owner(){
         let mut g=tests_support::game();g.freeplay_seed=1234567;
         let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("Rosalia".into());r.prepare(&mut g).unwrap();
         let mut frame=0;let mut seq=[0u64;2];
@@ -682,7 +682,7 @@ impl Runtime{
     /// TowerManager.IsTowerPathTierLocked (VERIFIED-DECOMP @0x180c2c9f0) asks the buyer's own
     /// TowerInventory: one of each tier 5 per player. Player 0 can't make a second Anti-Bloon;
     /// player 1 still can.
-    #[test]fn each_player_may_have_their_own_tier_five_of_a_kind(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn each_player_may_have_their_own_tier_five_of_a_kind(){
         let mut g=tests_support::game();g.freeplay_seed=1234567;
         let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         if let Some(w)=g.coop_wallets.as_mut(){w.balances=[1e7;4];}
@@ -698,7 +698,7 @@ impl Runtime{
         assert!(!act(&mut g,&mut r,0,Action::Upgrade{tower:supers[1].1,path:1}),"not a second one for player 0");
         assert!(act(&mut g,&mut r,1,Action::Upgrade{tower:supers[2].1,path:1}),"player 1's own Anti-Bloon");
     }
-    #[test]fn emotes_are_recorded_for_the_hud_and_change_nothing_else(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn emotes_are_recorded_for_the_hud_and_change_nothing_else(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         let cash=g.cash;
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Emote{id:"EmoteBeggingMonkey".into()})]}).unwrap(),vec![true]);
@@ -707,14 +707,14 @@ impl Runtime{
         assert_eq!(r.emotes,vec![(1,"EmoteBeggingMonkey".to_string())]);
         assert_eq!(g.cash,cash);assert!(g.towers.is_empty());
     }
-    #[test]fn powers_are_used_by_id_and_recorded_for_the_users_profile(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn powers_are_used_by_id_and_recorded_for_the_users_profile(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();
         r.powers.insert("Thrive".into(),serde_json::json!([{"type":"ThriveModel","cashScale":1.25}]));
         let at=g.track.pos(100.0);
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(1,1,Action::Power{id:"Thrive".into(),at}),input(0,1,Action::Power{id:"Nope".into(),at})]}).unwrap(),vec![true,false]);
         assert_eq!(r.powers_used,vec![(1,"Thrive".to_string())]);assert_eq!(r.powers_count,[0,1,0,0],"kept for the end screens");
     }
-    #[test]fn a_leaving_players_towers_and_cash_go_to_the_others(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_leaving_players_towers_and_cash_go_to_the_others(){
         let mut g=tests_support::game();g.cash=3000.0;let mut r=Replica::new(vec![0,1,2]).unwrap();
         let p=[free_spot(&g,"DartMonkey",150.0),free_spot(&g,"DartMonkey",300.0)];
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![
@@ -734,12 +734,12 @@ impl Runtime{
         // Nothing more from them.
         assert!(r.begin(&mut g,&Frame{number:4,actions:vec![input(2,4,Action::StartRound)]}).is_err());
     }
-    #[test]fn invalid_batch_does_not_partially_apply(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn invalid_batch_does_not_partially_apply(){
         let mut g=tests_support::game();let mut r=Replica::new(vec![0,1]).unwrap();let before=r.digest(&g);
         assert!(r.begin(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::StartRound),input(1,2,Action::StartRound)]}).is_err());
         assert_eq!(r.digest(&g),before);assert!(!g.round_active);
     }
-    #[test]fn donations_and_requests_are_ordered_and_do_not_repay_debt(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn donations_and_requests_are_ordered_and_do_not_repay_debt(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();r.prepare(&mut g).unwrap();
         g.coop_wallets.as_mut().unwrap().borrow(1,100.0,0.5);
         let actions=vec![input(0,1,Action::Donate{to:1,amount:100.0}),input(0,2,Action::Donate{to:1,amount:300.0}),input(1,1,Action::Donate{to:1,amount:1.0}),input(1,2,Action::Donate{to:3,amount:1.0}),input(1,3,Action::RequestCash),input(1,4,Action::RequestCash)];
@@ -749,7 +749,7 @@ impl Runtime{
         let before=r.digest(&g);
         assert!(r.begin(&mut g,&Frame{number:2,actions:vec![input(0,3,Action::Donate{to:1,amount:f64::NAN})]}).is_err());assert_eq!(r.digest(&g),before);
     }
-    #[test]fn purchases_and_refunds_cannot_spend_another_players_wallet(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn purchases_and_refunds_cannot_spend_another_players_wallet(){
         let mut g=tests_support::game();g.cash=650.0;let mut r=Replica::new(vec![0,1]).unwrap();let p=spots();
         assert_eq!(r.apply(&mut g,&Frame{number:1,actions:vec![input(0,1,Action::Place{kind:"DartMonkey".into(),at:p[0]})]}).unwrap(),vec![true]);
         let id=g.towers[0].id;let own=g.coop_wallets.as_ref().unwrap().balances[0];assert!(own<325.0);
@@ -759,7 +759,7 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:3,actions:vec![input(0,3,Action::Sell{tower:id})]}).unwrap(),vec![true]);
         assert_eq!(g.coop_wallets.as_ref().unwrap().balances,[own+refund,325.0,0.0,0.0]);
     }
-    #[test]fn render_pacing_and_independently_drained_effects_do_not_change_simulation(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn render_pacing_and_independently_drained_effects_do_not_change_simulation(){
         let mut a=tests_support::game();let mut b=tests_support::game();b.freeplay_seed=a.freeplay_seed;let mut ra=Replica::new(vec![0,1]).unwrap();let mut rb=Replica::new(vec![0,1]).unwrap();let p=spots();
         for number in 1..=300{
             let actions=match number{1=>vec![input(0,1,Action::Place{kind:"DartMonkey".into(),at:p[0]}),input(1,1,Action::Place{kind:"DartMonkey".into(),at:p[1]})],2=>vec![input(0,2,Action::StartRound)],_=>vec![]};
@@ -777,7 +777,7 @@ impl Runtime{
         for _ in 0..100{std::hint::black_box(replica.digest(&g));}
         eprintln!("Co-op checksum: {} bloons, {:.3} ms average",g.bloons.len(),start.elapsed().as_secs_f64()*10.0);
     }
-    #[test]fn pointers_are_independent_and_ability_sources_are_owned(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn pointers_are_independent_and_ability_sources_are_owned(){
         let mut g=tests_support::game();let def=g.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
         let a=tests_support::place_near(&mut g,def,180.0);let id_a=g.towers[a].id;
         let b=tests_support::place_near(&mut g,def,240.0);let id_b=g.towers[b].id;
@@ -791,7 +791,7 @@ impl Runtime{
         assert_eq!(r.apply(&mut g,&Frame{number:2,actions:vec![input(0,2,action)]}).unwrap(),vec![true]);
         assert!(g.towers[a].ability_cd[&name]>0.0);
     }
-    #[test]fn targeted_overclock_matches_single_player_and_accepts_an_ally_target(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn targeted_overclock_matches_single_player_and_accepts_an_ally_target(){
         fn setup()->(Game,usize,usize){
             let mut g=tests_support::game();let source=g.tower_defs.iter().position(|(n,_)|n=="EngineerMonkey").unwrap();
             let target=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();
@@ -809,7 +809,7 @@ impl Runtime{
         while replica.active(){native.step();replica.step(&mut peer);}
         assert_eq!(native.coop_digest(),peer.coop_digest());assert!(peer.towers[b].overclock.is_some());
     }
-    #[test]fn targeted_darkshift_matches_single_player_and_bad_targets_do_not_spend_cooldown(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn targeted_darkshift_matches_single_player_and_bad_targets_do_not_spend_cooldown(){
         fn setup()->(Game,usize){let mut g=tests_support::game();let d=g.tower_defs.iter().position(|(n,_)|n=="SuperMonkey").unwrap();let t=tests_support::place_near(&mut g,d,260.0);for _ in 0..3{assert!(g.upgrade(t,2));}for cd in g.towers[t].ability_cd.values_mut(){*cd=0.0;}g.start_round();(g,t)}
         let (mut native,t)=setup();let (mut peer,_)=setup();peer.freeplay_seed=native.freeplay_seed;
         let name=native.tier(t).unwrap().abilities.iter().find(|a|a.darkshift.is_some()).unwrap().name.clone();
@@ -828,7 +828,7 @@ impl Runtime{
         for _ in 0..120{native.step();peer.step();}
         assert_eq!(native.coop_digest(),peer.coop_digest());assert_eq!(peer.towers[t].pos,at);
     }
-    #[test]fn targeted_mega_mine_matches_single_player(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn targeted_mega_mine_matches_single_player(){
         fn setup()->Game{
             let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
             let mut data:crate::data::GameData=serde_json::from_slice(&std::fs::read(root.join("game/game.json")).unwrap()).unwrap();

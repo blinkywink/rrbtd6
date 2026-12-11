@@ -87,7 +87,7 @@ impl Game{
 
 #[cfg(test)]mod tests{
     use super::*;
-    #[test]fn income_and_loans_stay_with_the_producer_after_sale(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn income_and_loans_stay_with_the_producer_after_sale(){
         let mut g=tests_support::game();g.cash=650.0;g.coop_init_cash(vec![0,1]).unwrap();
         g.coop_wallets.as_mut().unwrap().owners.insert(42,1);
         g.earn(1.0);g.earn_for(42,20.0);
@@ -97,7 +97,7 @@ impl Game{
         assert_eq!(w.balances,[325.5,455.5,0.0,0.0]);assert_eq!(w.debts,[0.0,90.0,0.0,0.0]);
         assert_eq!(g.cash_for_tower(42),455.5);
     }
-    #[test]fn local_hud_projection_never_changes_authoritative_money_or_checksum(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn local_hud_projection_never_changes_authoritative_money_or_checksum(){
         let mut g=tests_support::game();g.cash=650.0;g.coop_init_cash(vec![0,1]).unwrap();
         g.coop_wallets.as_mut().unwrap().owners.insert(42,1);g.earn_for(42,20.0);
         let hash=g.coop_digest();g.coop_project_cash(0);assert_eq!(g.cash,325.0);assert_eq!(g.coop_digest(),hash);
@@ -105,7 +105,7 @@ impl Game{
         g.coop_actor(0);g.cash-=100.0;g.coop_end_actor();
         assert_eq!(g.coop_wallets.as_ref().unwrap().balances,[225.0,345.0,0.0,0.0]);assert_eq!(g.cash,570.0);
     }
-    #[test]fn an_ally_collecting_bananas_pays_the_farm_owner_and_banks_do_too(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn an_ally_collecting_bananas_pays_the_farm_owner_and_banks_do_too(){
         let mut g=tests_support::game();let farm=g.tower_defs.iter().position(|(n,_)|n=="BananaFarm").unwrap();
         let at=(-28..=28).flat_map(|x|(-20..=20).map(move |z|[x as f32*5.0,z as f32*5.0])).find(|&p|g.can_place(farm,p)).expect("farm placement");
         assert!(g.place(farm,at));let t=g.towers.len()-1;let id=g.towers[t].id;

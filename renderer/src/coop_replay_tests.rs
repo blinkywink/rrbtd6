@@ -27,6 +27,7 @@ fn apply(g:&mut Game,frame:&Frame){
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
 fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
     let mut a=tests_support::game();let mut b=tests_support::game();
     let dart=a.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
@@ -66,6 +67,7 @@ fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
 /// then playing on beside the others); with 3+ players the last one leaves at three quarters (its
 /// towers and cash pass on, it sends nothing more); a defeat is answered with a Continue.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
 fn a_long_three_player_match_never_diverges(){
     use crate::coop_game::Replica;
     use rrbtd6_coop::TowerChange;
