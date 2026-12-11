@@ -1,4 +1,4 @@
-//! Ultimate Crosspathing: RustTD6 Utility's `ultimate_crosspathing` switch, a port of doombubbles'
+//! Ultimate Crosspathing: the bundled `ultimate-crosspathing` mod (mods/), a port of doombubbles'
 //! BTD6 mod of the same name (github.com/doombubbles/ultimate-crosspathing, 1.9.1 for BTD6 58.1).
 //!
 //! What the mod does, and what this does the same way:
@@ -18,8 +18,8 @@
 //!
 //! RustTD6's models are its own flattened TowerModels (data.rs Tier), so the merge works on
 //! game.json's `tower_tiers`, before the data is read: every rule above applies field by field.
-//! The switch is local single-player only, like the other Utility switches (co-op must run the
-//! same models on every client).
+//! It applies while that mod is enabled in the Mods screen, in local single-player games only, like
+//! RustTD6 Utility's game switches (co-op must run the same models on every client).
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -29,10 +29,17 @@ pub const MAX_TIERS_MIN: u8 = 7;
 pub const MAX_TIERS_MAX: u8 = 15;
 /// Settings.MaxTiersPowersPro's default and maximum: every Powers Pro upgrade.
 pub const MAX_TIERS_POWERS_PRO: u8 = 9;
-/// The RustTD6 Utility switch.
-pub const SWITCH: &str = "ultimate_crosspathing";
+/// The mod's ID (mods/ultimate-crosspathing/mod.json, installed with the client).
+pub const MOD_ID: &str = "ultimate-crosspathing";
 /// settings.json key for the mod's "Max Tiers" setting (7..=15; 15 when missing).
 pub const SETTING_MAX_TIERS: &str = "ultimate_crosspathing_max_tiers";
+
+/// Whether the Ultimate Crosspathing mod is enabled (and installed).
+pub fn on(root: &std::path::Path) -> bool {
+    crate::modding::enabled(root).contains(MOD_ID)
+        && crate::modding::Catalog::scan(&crate::modding::directory(root)).entries.iter()
+            .any(|e| e.manifest.as_ref().is_ok_and(|m| m.id == MOD_ID))
+}
 
 /// The "Max Tiers" setting from settings.json, clamped to the mod's slider range.
 pub fn max_tiers_setting(settings: &Value) -> u8 {
@@ -52,7 +59,7 @@ pub fn priorities(base: &str) -> (usize, usize, usize) {
     }
 }
 
-/// Whether a tower of `base` may be at `next` with the switch on (the tier state must also exist
+/// Whether a tower of `base` may be at `next` with the mod on (the tier state must also exist
 /// in the data). `tiers_per_path`: 5, or 3 for Powers Pro. Patches.cs: a path is closed only once
 /// the tiers add up to Max Tiers; the Beast Handler can't open a third path.
 pub fn allowed(base: &str, next: [u8; 3], max_tiers: u8, tiers_per_path: u8) -> bool {
@@ -545,7 +552,7 @@ mod tests {
 
     /// With the extracted game data (setup's local_extracted; skipped without it): every crosspath
     /// of every tower reads as a model, a Dart Monkey goes 4-3-3 then 5-5-5 and plays a round, and
-    /// with the switch off the 5-2-0 rule holds.
+    /// with the mod off the 5-2-0 rule holds.
     #[test]
     fn real_data_crosspaths_load_and_play() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
@@ -595,6 +602,28 @@ mod tests {
             assert!(g.upgrade(t, path));
         }
         assert!((0..3).all(|p| g.next_upgrade(t, p).is_none()));
+    }
+
+    #[test]
+    fn its_own_mod_ships_with_the_client_and_turns_it_on() {
+        let m = crate::modding::Manifest::parse(crate::modding::BUNDLED_CROSSPATHING).unwrap();
+        assert_eq!(m.id, MOD_ID);
+        assert!(m.utility.is_empty() && m.content.is_empty(), "a mod of its own, not a Utility switch");
+        let base = std::env::temp_dir().join(format!("rusttd6-crosspath-{}", std::process::id()));
+        let root = base.join("local_extracted");
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(!on(&root), "not installed");
+        crate::modding::install_bundled(&root);
+        let file = crate::modding::directory(&root).join(MOD_ID).join("mod.json");
+        assert_eq!(std::fs::read(&file).unwrap(), crate::modding::BUNDLED_CROSSPATHING);
+        assert!(!on(&root), "installed, off until the mod is enabled");
+        std::fs::write(root.join("settings.json"), r#"{"mods":["rusttd6-utility"]}"#).unwrap();
+        assert!(!on(&root), "another mod enabled");
+        std::fs::write(root.join("settings.json"), r#"{"mods":["ultimate-crosspathing"]}"#).unwrap();
+        assert!(on(&root));
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+        assert!(!on(&root), "enabled but no longer in the Mods folder");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

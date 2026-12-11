@@ -5625,7 +5625,7 @@ pub struct Game {
     pub utility_local: bool,
     pub util_cash: bool,
     pub util_lives: bool,
-    /// RustTD6 Utility's Ultimate Crosspathing (crosspath.rs): its Max Tiers, 0 when off (the
+    /// The Ultimate Crosspathing mod (crosspath.rs): its Max Tiers, 0 when off (the
     /// game's 5-2-0 rule).
     pub uc_max_tiers: u8,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).

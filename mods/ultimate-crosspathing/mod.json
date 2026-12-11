@@ -1,0 +1,8 @@
+{
+  "api_version": 1,
+  "id": "ultimate-crosspathing",
+  "name": "Ultimate Crosspathing",
+  "version": "1.0.0",
+  "description": "Towers can take upgrades on all three paths, up to 5-5-5, in single-player games. Upgrades keep their prices, and each crosspath's stats combine its paths, as in doombubbles' BTD6 mod. Set ultimate_crosspathing_max_tiers in settings.json (7 to 15) to cap the upgrades in all. Never applies in co-op rooms or official events; takes effect from the next new or restarted game.",
+  "author": "RustTD6"
+}

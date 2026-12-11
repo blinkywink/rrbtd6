@@ -452,8 +452,8 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
     // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
     // that no longer matches the data format falls back to the plain game data (was a panic).
-    // RustTD6 Utility's Ultimate Crosspathing: every crosspath's model, built from the data above.
-    let crosspaths = (local_mods && modding::utility_on(crosspath::SWITCH))
+    // The Ultimate Crosspathing mod (when enabled): every crosspath's model, built from the data above.
+    let crosspaths = (local_mods && crosspath::on(root))
         .then(|| crosspath::extend_game_json(skinned.as_deref().or(compiled.as_deref()).unwrap_or(json))).flatten();
     let mut d = [crosspaths.as_deref(), skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
         .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())

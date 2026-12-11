@@ -44,7 +44,6 @@ pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
     ("free_continues","Free Continues","Continuing after a defeat costs nothing."),
     ("infinite_cash","Infinite Cash","Single-player games: cash never runs out."),
     ("infinite_lives","Infinite Lives","Single-player games: lives never run out."),
-    ("ultimate_crosspathing","Ultimate Crosspathing","Single-player games: towers take upgrades on all three paths, up to 5-5-5."),
 ];
 /// Saved switch choices: mod ID -> switch -> on.
 pub type SwitchOverrides=BTreeMap<String,BTreeMap<String,bool>>;
@@ -84,17 +83,27 @@ const BUNDLED_UTILITY_ART:&[(&str,&[u8])]=&[
     ("gallery/gallery2.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery2.png")),
     ("gallery/gallery3.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery3.png")),
 ];
+/// The Ultimate Crosspathing mod (crosspath.rs) ships with the client too, the same way.
+pub const BUNDLED_CROSSPATHING:&[u8]=include_bytes!("../../mods/ultimate-crosspathing/mod.json");
 pub fn install_bundled(root:&Path){
-    let dir=directory(root).join("rusttd6-utility");
+    install_one(root,"rusttd6-utility",BUNDLED_UTILITY,BUNDLED_UTILITY_ART);
+    install_one(root,crate::crosspath::MOD_ID,BUNDLED_CROSSPATHING,&[]);
+}
+fn install_one(root:&Path,folder:&str,manifest:&[u8],art:&[(&str,&[u8])]){
+    let dir=directory(root).join(folder);
     // (An installed copy from an older client version is replaced, so new switches appear; one with
     // the same version is left as it is.)
     if let Ok(bytes)=std::fs::read(dir.join("mod.json")) {
-        let bundled=Manifest::parse(BUNDLED_UTILITY).map(|m|m.version).ok();
+        let bundled=Manifest::parse(manifest).map(|m|m.version).ok();
         if Manifest::parse(&bytes).ok().map(|m|m.version)==bundled{return;}
     }
-    if std::fs::create_dir_all(dir.join("gallery")).is_ok(){
-        for (path,bytes) in BUNDLED_UTILITY_ART{let _=std::fs::write(dir.join(path),bytes);}
-        let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);
+    if std::fs::create_dir_all(&dir).is_ok(){
+        for (path,bytes) in art{
+            let file=dir.join(path);
+            if let Some(parent)=file.parent(){let _=std::fs::create_dir_all(parent);}
+            let _=std::fs::write(file,bytes);
+        }
+        let _=std::fs::write(dir.join("mod.json"),manifest);
     }
 }
 #[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
@@ -441,7 +450,7 @@ pub fn apply_new_sandbox(root:&Path,game:&mut crate::game::Game,local:bool){
     game.utility_local=local;
     game.util_cash=local&&utility_on("infinite_cash");
     game.util_lives=local&&utility_on("infinite_lives");
-    game.uc_max_tiers=if local&&utility_on(crate::crosspath::SWITCH){crate::crosspath::max_tiers_setting(&crate::read_settings(root))}else{0};
+    game.uc_max_tiers=if local&&crate::crosspath::on(root){crate::crosspath::max_tiers_setting(&crate::read_settings(root))}else{0};
     if !local||!game.sandbox{return;}
     let selected=enabled(root);if selected.is_empty(){return;}
     match Catalog::scan(&directory(root)).compile_with(&selected,&overrides(root)){
