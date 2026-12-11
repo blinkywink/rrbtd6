@@ -114,13 +114,13 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 
 | Id | Name | | api | |
 |---|---|---|---|---|
-| 0 | `cancel` | r | 2 | Non-zero cancels. |
-| 1 | `unsubscribe` | r | 2 | Non-zero stops this hook. |
-| 2 | `damage` | r | 2 | Damage. |
-| 3 | `count` | r | 2 | Projectiles: integer 1 to 256. |
-| 4 | `speed` | r | 2 | Speed. |
-| 5 | `pierce` | r | 2 | Pierce. |
-| 6 | `direction` | r | 2 | Direction. |
+| 0 | `cancel` | r | 1 | Non-zero cancels. |
+| 1 | `unsubscribe` | r | 1 | Non-zero stops this hook. |
+| 2 | `damage` | r | 1 | Damage. |
+| 3 | `count` | r | 1 | Projectiles: integer 1 to 256. |
+| 4 | `speed` | r | 1 | Speed. |
+| 5 | `pierce` | r | 1 | Pierce. |
+| 6 | `direction` | r | 1 | Direction. |
 | 7 | `lives` | r | 2 | before_leak: lives it costs. |
 | 8 | `skip` | r | 2 | before_fire: non-zero skips this shot. |
 | 9 | `target` | r | 2 | before_fire: bloon reference to aim at. |

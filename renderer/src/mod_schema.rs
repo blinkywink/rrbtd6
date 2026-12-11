@@ -45,7 +45,11 @@ impl Scope {
 pub struct FieldInfo { pub id: u32, pub name: &'static str, pub scope: Scope, pub settable: bool, pub doc: &'static str }
 impl FieldInfo {
     /// The manifest `api_version` a script needs to read it with `num` (ids below 100 are api 1's).
-    pub fn api(&self) -> u32 { if self.id < crate::mod_refs::EVENT_REF && self.scope != Scope::Decide { 1 } else { 2 } }
+    /// (`decide`: 0-6 are api 1's, `lives` / `skip` / `target` api 2's.)
+    pub fn api(&self) -> u32 {
+        let first_api2 = if self.scope == Scope::Decide { 7 } else { crate::mod_refs::EVENT_REF };
+        if self.id < first_api2 { 1 } else { 2 }
+    }
 }
 
 /// One entity kind's rows. `$ctx` builds what a getter sees from (game, index); `$cur` what a
@@ -299,6 +303,54 @@ mod tests {
         assert!(DECIDE.iter().enumerate().all(|(i, f)| f.id == i as u32));
         for f in all() { assert_eq!(field_id(f.name), Some(f.id)); }
         assert_eq!(m::make(BLOON, 1) > 0, true);
+    }
+
+    /// Every writable row of every kind, through the real queue: the value reads back (as the
+    /// getter rounds it) and a pair's other coordinate is untouched. New `rw` rows are covered
+    /// without editing this.
+    #[test]
+    #[ignore = "requires locally extracted game data"]
+    fn mod_schema_every_write_reads_back() {
+        let mut g = game();
+        let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();
+        g.cash = 1e12;
+        for name in ["Red", "Zebra", "Lead", "Ceramic", "Moab", "Purple"] { assert!(g.debug_spawn(name, 3, 30.0), "{name}"); }
+        for _ in 0..120 { g.step(); }
+        let at = g.bloons[0].pos;
+        let mut n = 0;
+        'place: for dy in (-60..60).step_by(6) { for dx in (-60..60).step_by(6) { if g.place(dart, [at[0] + dx as f32, at[1] + dy as f32]) { n += 1; if n == 4 { break 'place; } } } }
+        for _ in 0..600 { if !g.projectiles.is_empty() { break; } g.step(); }
+        assert!(!g.towers.is_empty() && !g.projectiles.is_empty(), "need a tower and a projectile");
+        let mut checked = 0;
+        for (kind, rows) in [(BLOON, bloon::FIELDS), (TOWER, tower::FIELDS), (PROJECTILE, projectile::FIELDS)] {
+            let r = match kind { BLOON => make(BLOON, g.bloons[0].id), TOWER => make(TOWER, g.towers[0].id), _ => make(PROJECTILE, g.projectiles[0].uid) };
+            for f in rows.iter().filter(|f| f.settable) {
+                let now = get(&g, kind, 0, f.id).unwrap();
+                // An in-range value that changes it (else one that is allowed: camo only takes 0).
+                // (A path must also be one of the map's tracks: the game's rule, past the row's.)
+                let ok = |v: f64| settable(f.id, v) && (f.name != "bloon.path" || (v as usize) < g.tracks.len());
+                let v = [1.0, 0.0, 2.0, 3.0, 120.5, 1.5].into_iter().filter(|&v| ok(v))
+                    .find(|&v| v != now).or_else(|| [0.0, 1.0].into_iter().find(|&v| settable(f.id, v))).unwrap();
+                let partner = f.name.strip_suffix(".x").map(|p| format!("{p}.y")).or_else(|| f.name.strip_suffix(".y").map(|p| format!("{p}.x")))
+                    .and_then(|n| field_id(&n));
+                let before = partner.map(|p| get(&g, kind, 0, p).unwrap());
+                let mut w = g.clone();
+                w.mod_runtime.writes.push(m::Write::Set { r, field: f.id, value: v, layer: 0 });
+                w.mod_apply_writes();
+                let got = get(&w, kind, 0, f.id).unwrap();
+                // (A target point lands only on a tower that aims at points, `mod_entities`
+                // `Patch::apply`; refused, the game must be untouched.)
+                if f.name.starts_with("tower.point.") && !w.uses_point(0) && !w.has_point_attack(0) {
+                    assert_eq!(w.coop_digest(), g.coop_digest(), "{} refused but changed the game", f.name);
+                    checked += 1;
+                    continue;
+                }
+                assert!((got - v).abs() <= 1e-4 * v.abs().max(1.0), "{} = {v}: reads {got}", f.name);
+                if let (Some(p), Some(b)) = (partner, before) { assert_eq!(get(&w, kind, 0, p).unwrap().to_bits(), b.to_bits(), "{} moved {p}", f.name); }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, all().filter(|f| f.settable).count());
     }
 
     #[test]

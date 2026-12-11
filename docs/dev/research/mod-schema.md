@@ -1,4 +1,4 @@
-# Mod field schema: one row per field, everything else generated
+# Mod field schema: one row per field, the rest generated from it
 
 Branch `spike/mod-schema` (worktree `/Volumes/OmData/rrbtd6-spike-schema`, from `wasm-mods` at
 `aebd143f`). Not merged. Goal (owner): adding an engine field must take no
@@ -42,6 +42,17 @@ rules next to each other.
     and typed accessors `bloon_ref::hp(r)`, `bloon_ref::set_hp(r, v)`, ... per kind.
   - `mods/FIELDS.md`: the field reference table (id, name, r / rw, api, doc).
 - Adding a field: one row, run the test with the bless. Forgetting the bless fails the test.
+- Every writable row is also checked through the real queue (`mod_schema_every_write_reads_back`):
+  the value reads back and a pair's other coordinate is untouched; a write the game refuses
+  (a target point on a tower that doesn't aim at points) must leave the game unchanged. It loops
+  the rows, so new writable fields are covered without editing it.
+
+**Still written by hand** (not touched because stage 2 is editing them; migration step 1 deletes
+them and points at `fields::id` / `FIELDS.md`): the SDK's `abi.rs` field constants (with other
+names: `EVENT_CAUSE` for `source.cause`, `CTX_*`, `DECIDE_*`) and `lib.rs`'s `ctx` / `bloon` /
+`event` `numbers!` modules; the README field bullet (around line 462); the field table in
+`website/build_docs.py`; the Rhai `context` struct and the `get` scalar list in `mod_runtime`.
+Until then, a new field also needs those touched by hand.
 
 ## Reads and writes without strings
 
@@ -65,8 +76,11 @@ Already true before the spike for Wasm: names resolve once at load (`field`), th
   instructions). The host reads it into the same serde `Command` enum, so no per-command code.
   Byte-exact tests on both sides (`cmd_bytes`, `command_bin_reads_the_sdk_bytes`). Host side, a
   `spawn` command: JSON text 1053 ns (74 bytes), encoded 547 ns (101 bytes). The host saving is
-  small; the point is the guest's. (The spike re-serialises the decoded value to JSON so the
-  runtime's `Command` parse is unchanged; the real version passes the values straight through.)
+  small; the point is the guest's. Limits: on the host the spike still goes through JSON
+  (decode, `to_writer`, then the runtime's `from_slice`) so the runtime is unchanged; the real
+  version passes decoded values to `from_value` or deserialises from the tag bytes directly.
+  `Cmd` has no nested values, so widget and popup trees (which versus stage 2 uses) still need
+  JSON `command` until it does.
 
 ## Verified (2026-12-10)
 
@@ -94,7 +108,7 @@ Already true before the spike for Wasm: names resolve once at load (`field`), th
 
 Stage 2 edits the same files (`mod_refs`, `mod_runtime`, `mod_wasm`, commands), so this lands
 after it, as: (1) the schema and generated files (this branch's first commits, rebased: new
-fields stage 2 adds become rows); (2) `entity_rows` for all kinds with filters; (3) remove Wasm
-`get` / `call` / JSON `command`, rebuild the Wasm examples (owners of `first-person`,
+fields stage 2 adds become rows), deleting the hand-kept copies listed above; (2) `entity_rows` for all kinds with filters; (3) remove Wasm
+`get` / `call` / JSON `command` (kept on this branch only because of the stage 2 overlap), give `Cmd` nested values first, rebuild the Wasm examples (owners of `first-person`,
 `video-player`, `bad-apple`, `genshin-reactions` rebuild theirs); (4) fuel recalibration with an
 api bump; (5) Rhai property getters.
