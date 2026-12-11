@@ -1885,7 +1885,7 @@ impl Browser {
                 let sprites:Vec<Option<String>>=(0..card.gallery.len()).map(|g|Some(format!("mod-browser/{}/g{g}",card.key))).collect();
                 children.push(self.gallery_block(&sprites));
             }
-            let can_reset=self.room.is_none()&&card.error.is_none()&&(card.settings.starting_cash.is_some()||card.settings.starting_lives.is_some()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
+            let can_reset=self.room.is_none()&&card.error.is_none()&&(!card.settings.is_empty()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
             let mut version=if card.version.is_empty(){if card.btd6{"BTD6 mod".to_owned()}else{"Local mod".to_owned()}}else{format!("Version {}",card.version)};
             if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} Code {code}"));}
             if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
@@ -1922,9 +1922,9 @@ impl Browser {
                     children.push(self.text("EffectsTitle","WHAT IT CHANGES",110.0,true));
                     children.push(self.para("Effects",&effects.join("\n"),52.0,0.0));
                 }
-                let controls=[("starting_cash","Starting cash",&card.settings.starting_cash,card.rules.starting_cash),
-                    ("starting_lives","Starting lives",&card.settings.starting_lives,card.rules.starting_lives)];
-                if self.room.is_none()&&(controls.iter().any(|(_,_,control,_)|control.is_some())||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id))) {
+                // Starting cash and lives, then the mod's own settings (its content's `$setting`s).
+                let controls=card.settings.controls();
+                if self.room.is_none()&&(!controls.is_empty()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id))) {
                     children.push(self.text("SettingsTitle","SETTINGS",110.0,true));
                     if let Some(error)=self.catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok())
                         .find(|m|Some(&m.id)==card.id.as_ref()).and_then(|m|m.resolved(&self.overrides).err()) {
@@ -1932,8 +1932,9 @@ impl Browser {
                         if let Some(t)=&mut warning.txt{t.color=BAD;}children.push(warning);
                     }
                     let mut section:Option<&str>=None;
-                    for (key,label,control,value) in controls {
-                        let (Some(control),Some(value))=(control,value) else{continue;};
+                    for (key,label,control) in &controls {
+                        let Some(value)=card.rules.get(key) else{continue;};
+                        let (key,label)=(key.as_str(),label.as_str());
                         // The author's section heading, label and line under it (manifest).
                         if control.section.is_some()&&control.section.as_deref()!=section{
                             section=control.section.as_deref();
@@ -1941,7 +1942,6 @@ impl Browser {
                             if let Some(t)=&mut head.txt{t.color=accent(card.accent.as_deref());t.size=56.0;t.auto=true;t.min=40.0;t.max=56.0;}
                             children.push(head);
                         }
-                        let label=control.label.as_deref().unwrap_or(label);
                         // The label, the number field and - / + at the right end.
                         let mut row=block();row.name=key.into();row.rt.size=vec2(DW,170.0);row.le_pref=row.rt.size;
                         let input_x=DW-710.0;
@@ -2058,8 +2058,7 @@ impl Browser {
         self.search_focus=false;self.paint_toolbar(node);
         let Some(card)=self.focus.and_then(|i|self.rows.get(i)) else{return;};
         let Some(id)=card.id.clone() else{return;};
-        let value=match key{"starting_cash"=>card.rules.starting_cash,_=>card.rules.starting_lives};
-        let Some(value)=value else{return;};
+        let Some(value)=card.rules.get(key) else{return;};
         self.edit=Some(NumberEdit{id,key:key.into(),text:format!("{value:.0}"),select_all:true});
         self.notice=None;self.paint_edit(node);self.footer(node);
     }
@@ -2089,18 +2088,14 @@ impl Browser {
     fn commit_edit(&mut self,node:&mut Node)->bool{
         let Some(edit)=&self.edit else{return true;};
         let Some(card)=self.focus.and_then(|i|self.rows.get(i)).filter(|c|c.id.as_deref()==Some(edit.id.as_str())) else{return self.cancel_edit(node);};
-        let control=match edit.key.as_str(){"starting_cash"=>card.settings.starting_cash.as_ref(),_=>card.settings.starting_lives.as_ref()};
-        let Some(control)=control else{return self.cancel_edit(node);};
+        let Some(control)=card.settings.control(&edit.key) else{return self.cancel_edit(node);};
         let value=edit.text.parse::<f64>().ok().filter(|v|control.accepts(*v));
         let Some(value)=value else{
             self.notice=Some(format!("Enter a whole number from {} to {}, in steps of {}. Press Esc to cancel.",control.min,control.max,control.step));
             self.footer(node);return false;
         };
-        let mut rules=card.rules.clone();
-        match edit.key.as_str(){"starting_cash"=>rules.starting_cash=Some(value),_=>rules.starting_lives=Some(value)}
-        let saved=serde_json::json!({"starting_cash":card.settings.starting_cash.as_ref().and(rules.starting_cash),
-            "starting_lives":card.settings.starting_lives.as_ref().and(rules.starting_lives)});
-        self.overrides.insert(edit.id.clone(),saved);self.edit=None;
+        let mut rules=card.rules.clone();rules.set(&edit.key,value);
+        self.overrides.insert(edit.id.clone(),rules.saved(&card.settings));self.edit=None;
         self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);true
     }
     pub fn input(&mut self,node:&mut Node){
@@ -2164,12 +2159,13 @@ impl Browser {
         if self.extra.cb{return self.click_browser(node,pointer);}
         if self.extra.popup{return self.click_popup(node,pointer);}
         if node.rect(&format!("{DETAILS}/Header/ResetSettings")).is_some_and(|r|r.contains(pointer)){self.edit=None;}
-        let input=["starting_cash","starting_lives"].into_iter().find(|key|node.rect(&format!("{DETAILS}/{key}/Input")).is_some_and(|r|r.contains(pointer)));
+        let keys:Vec<String>=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.settings.controls().into_iter().map(|(k,_,_)|k).collect()).unwrap_or_default();
+        let input=keys.into_iter().find(|key|node.rect(&format!("{DETAILS}/{key}/Input")).is_some_and(|r|r.contains(pointer)));
         if let Some(edit)=&self.edit{
-            if input==Some(edit.key.as_str()){return true;}
+            if input.as_deref()==Some(edit.key.as_str()){return true;}
             if !self.commit_edit(node){return true;}
         }
-        if let Some(key)=input{self.begin_edit(node,key);return true;}
+        if let Some(key)=input{self.begin_edit(node,&key);return true;}
         if node.rect(&format!("{TOOLS}/Search/Clear")).is_some_and(|r|r.contains(pointer)){
             self.query.clear();self.search_focus=true;self.search_select_all=true;self.reset_list=true;self.refresh_list(node);return true;
         }
@@ -2250,21 +2246,16 @@ impl Browser {
                 if let Some(id)=&card.id{self.overrides.remove(id);}
                 self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);return true;
             }
-            for (key,control,value) in [("starting_cash",&card.settings.starting_cash,card.rules.starting_cash),
-                ("starting_lives",&card.settings.starting_lives,card.rules.starting_lives)] {
-                let (Some(control),Some(value))=(control,value) else{continue;};
+            for (key,_,control) in card.settings.controls() {
+                let Some(value)=card.rules.get(&key) else{continue;};
                 for (action,direction) in [("Minus",-1.0),("Plus",1.0)] {
                     if hit(&format!("{DETAILS}/{key}/{action}")) {
                         let next=control.adjust(value,direction);
                         if next!=value {
                             let id=card.id.as_ref().unwrap();
                             // Normalize stale settings through the same resolver used by gameplay.
-                            let mut rules=card.rules.clone();
-                            match key{"starting_cash"=>rules.starting_cash=Some(next),_=>rules.starting_lives=Some(next)}
-                            let saved=serde_json::json!({
-                                "starting_cash":card.settings.starting_cash.as_ref().and(rules.starting_cash),
-                                "starting_lives":card.settings.starting_lives.as_ref().and(rules.starting_lives)});
-                            self.overrides.insert(id.clone(),saved);
+                            let mut rules=card.rules.clone();rules.set(&key,next);
+                            self.overrides.insert(id.clone(),rules.saved(&card.settings));
                             self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);
                         }
                         return true;
@@ -3359,6 +3350,29 @@ mod tests {
         click(&mut browser,&mut node,&format!("{DETAILS}/Header/ResetSettings"));
         assert!(browser.pending_settings.take().unwrap().is_empty());
         assert_eq!(browser.rows[0].rules,manifest.on_new_sandbox);
+    }
+    #[test]
+    fn a_mods_own_settings_get_controls_that_save_and_reset(){
+        let manifest=Manifest::parse(include_bytes!("../../mods/ultimate-crosspathing/mod.json")).unwrap();
+        let (mut browser,mut node)=fixture(vec![Entry{folder:"ultimate-crosspathing".into(),manifest:Ok(manifest.clone())}],HashSet::new());
+        let text=|node:&Node,path:&str|node.find(path).unwrap().txt.as_ref().unwrap().text.clone();
+        assert!(text(&node,&format!("{DETAILS}/max_tiers/Value")).contains("Max Tiers"));
+        assert_eq!(text(&node,&format!("{DETAILS}/max_tiers/Input/Text")),"15");
+        click(&mut browser,&mut node,&format!("{DETAILS}/max_tiers/Plus"));
+        assert!(browser.pending_settings.is_none(),"15 is the highest");
+        click(&mut browser,&mut node,&format!("{DETAILS}/max_tiers/Minus"));
+        let saved=browser.pending_settings.take().unwrap();
+        assert_eq!(saved["ultimate-crosspathing"],json!({"max_tiers":14.0}));
+        assert_eq!(manifest.resolved(&saved).unwrap().values["max_tiers"],14.0);
+        // Typed: checked against the setting's range.
+        browser.begin_edit(&mut node,"max_tiers");browser.edit_text(&mut node,"3",false,false);
+        assert!(!browser.commit_edit(&mut node));assert!(browser.notice.as_ref().unwrap().contains("from 7 to 15"));
+        browser.edit_text(&mut node,"9",false,true);assert!(browser.commit_edit(&mut node));
+        assert_eq!(browser.pending_settings.take().unwrap()["ultimate-crosspathing"]["max_tiers"],json!(9.0));
+        click(&mut browser,&mut node,&format!("{DETAILS}/Header/ResetSettings"));
+        assert!(browser.pending_settings.take().unwrap().is_empty());
+        assert_eq!(browser.rows[0].rules.values["max_tiers"],15.0);
+        assert!(browser.selected.is_empty(),"changing settings doesn't enable the mod");
     }
     #[test]
     fn mod_settings_can_recover_after_author_removes_controls(){

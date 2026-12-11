@@ -26,8 +26,14 @@ pub enum Edit {
     Remove {path:String,index:usize},
     AllModes {patch:Value},
     Menu {page:String,path:String,#[serde(default)] text:Option<String>,#[serde(default)] visible:Option<bool>},
+    /// Which tier states towers may be upgraded to (mod_rules.rs), in place of BTD6's 5-2-0 rule.
+    /// At most one enabled mod may set them.
+    UpgradeRules(super::rules::Spec),
+    /// Builds the tier states towers lack from the ones they have (mod_tiers.rs), so upgrade rules
+    /// can reach them. Existing states are never replaced.
+    GenerateTiers(super::tiers::Generate),
 }
-fn identifier(id:&str)->bool {
+pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
 }
 fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
@@ -91,6 +97,8 @@ impl Edit {
             },
             Self::Menu{page,path,text,..}=>{if !identifier(page)||path.is_empty()||path.len()>512||text.as_ref().is_some_and(|t|t.len()>1024){return Err("Invalid menu edit".into());}},
             Self::AllModes{patch}=>{if !patch.is_object(){return Err("all_modes needs an object patch".into());}},
+            Self::UpgradeRules(spec)=>spec.validate()?,
+            Self::GenerateTiers(spec)=>spec.validate()?,
         }
         Ok(())
     }
@@ -98,6 +106,12 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
+            Self::UpgradeRules(spec)=>{
+                if !game["upgrade_rules"].is_null(){return Err("upgrade rules are already set by another enabled mod; only one mod at a time can set them".into());}
+                if let Some(id)=spec.towers.keys().find(|id|game["towers"].get(id.as_str()).is_none()){return Err(format!("upgrade_rules: unknown tower {id}"));}
+                game["upgrade_rules"]=serde_json::to_value(spec.resolve()?).map_err(|e|e.to_string())?;
+            },
+            Self::GenerateTiers(spec)=>{spec.apply(game)?;},
             Self::Script{id,source,tick_interval}=>{
                 if game.get("mod_scripts").is_none(){game["mod_scripts"]=json!([]);}
                 game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"tick_interval":tick_interval}));
@@ -232,6 +246,9 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     let mut game:Value=serde_json::from_str(json).map_err(|e|e.to_string())?;
     let mut writes=HashSet::new();
     for manifest in mods {
+        // (Settings the caller didn't fill in, `Manifest::with_settings`, take their defaults.)
+        let filled;
+        let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{*manifest};
         for edit in &manifest.content {
             let key=match edit{Edit::Set{path,..}|Edit::Copy{path,..}=>Some(path.clone()),_=>None};
             if let Some(key)=key{if !writes.insert(key.clone()){return Err(format!("Conflicting content edits at {key}"));}}
@@ -275,6 +292,8 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     let cash_ok=|c:f64|c.is_finite()&&(0.0..=1e9).contains(&c);
     if !cash_ok(data.start.cash)||data.modes.values().any(|m|!cash_ok(m.cash)||!cash_ok(m.cash*m.cash_start_mult)){return Err("Starting cash must be between 0 and 1,000,000,000".into());}
     for tiers in data.tower_tiers.values(){
+        let state=|k:&str|super::tiers::triple(k).is_some();
+        if tiers.look_like.iter().any(|(key,from)|!state(key)||!state(from)||!tiers.tiers.contains_key(from)){return Err("Invalid look_like tier state".into());}
         if tiers.visuals.iter().any(|(key,model)|key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||crate::mod_assets::segments(model).is_none()) {return Err("Invalid per-tier model reference".into());}
     }
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{

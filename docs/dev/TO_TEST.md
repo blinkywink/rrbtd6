@@ -563,3 +563,11 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - [ ] Monkey Village 0-0-5 (Monkey-Opolis): with no Banana Farm in the Village's range the upgrade shows "Requires Banana Farm" and can't be bought. With farms in range it costs $5,000 per farm (before discounts). Buying it removes those farms (no refund) and its crates pay more the more the farms were worth.
 - [ ] Monkey Village buff icons: two Villages near a tower show each buff icon once, with no "x2".
+
+## Ultimate Crosspathing mod (Claude, 2026-12-11)
+- [ ] Copy `mods/ultimate-crosspathing` into the Mods folder, Reload Mods, switch it on, start a new game. A Dart Monkey can go 4-3-3, then 5-5-5; each step's look matches the nearest normal upgrade, and it keeps attacking.
+- [ ] A few others at 5-5-5 (Bomb Shooter, Dartling Gunner, Wizard, Druid, Engineer): they place, fire and don't crash; their attacks hit at the tower's range.
+- [ ] Set Max Tiers to 7 in the mod's settings, restart: the eighth upgrade can't be bought. Back to 15 after Reset to Defaults.
+- [ ] Beast Handler still stops at two paths; Powers Pro towers stop at 9 upgrades.
+- [ ] Switch the mod off and restart: the usual 5-2-0 limit is back.
+- [ ] Co-op: the host enables it in the room; a guest is asked to allow it, then both can buy 5-5-5 and see the same states.

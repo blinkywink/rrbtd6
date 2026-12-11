@@ -89,7 +89,9 @@
     },
     "settings": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/customSetting"
+      },
       "properties": {
         "starting_cash": {
           "type": "object",
@@ -179,7 +181,12 @@
             }
           }
         }
-      }
+      },
+      "description": "Controls in the Mods screen: starting_cash and starting_lives (new local Sandbox games), and up to 16 settings of the mod's own, by name.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "maxProperties": 18
     },
     "content": {
       "type": "array",
@@ -581,6 +588,206 @@
                 "minimum": 0
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "description": "Which tier states towers may be upgraded to, in place of BTD6's 5-2-0 rule. At most one enabled mod may set them.",
+            "properties": {
+              "op": {
+                "const": "upgrade_rules"
+              },
+              "max_paths": {
+                "description": "How many paths may have upgrades (BTD6: 2).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "above_tier": {
+                "description": "The highest tier that still counts as low (BTD6: 2).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "max_above": {
+                "description": "How many paths may go above above_tier (BTD6: 1).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "max_total": {
+                "description": "The most upgrades in all paths together; no limit when not set.",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 15
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "power_pro": {
+                "$ref": "#/$defs/limits",
+                "description": "Towers whose paths stop at tier 3 (Powers Pro)."
+              },
+              "towers": {
+                "type": "object",
+                "maxProperties": 512,
+                "additionalProperties": {
+                  "$ref": "#/$defs/limits"
+                },
+                "description": "One tower's own limits, by tower ID (these win over power_pro)."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "description": "Builds the tier states towers lack (4-3-0, 5-5-5...) from the ones they have. Existing states are never replaced.",
+            "properties": {
+              "op": {
+                "const": "generate_tiers"
+              },
+              "towers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 512,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The towers to fill in; every tower with three upgrade paths when not given (never heroes)."
+              },
+              "max_total": {
+                "description": "The most upgrades a new state may have (15 when not given).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 15
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "path_priority": {
+                "type": "object",
+                "maxProperties": 512,
+                "description": "Path order, highest priority first, by tower ID; \"default\" for the rest ([0, 2, 1] when not given).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      0,
+                      1,
+                      2
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "uniqueItems": true
+                }
+              },
+              "merge": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "How two states are merged (the defaults are doombubbles' Ultimate Crosspathing rules).",
+                "properties": {
+                  "keep": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "keep_containing": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "scale": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "scale_containing": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "list_keys": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "left_state_fields": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "new_attacks_reach_range": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
           }
         ]
       }
@@ -612,6 +819,131 @@
           "type": "boolean"
         }
       }
+    }
+  },
+  "$defs": {
+    "settingRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "$setting"
+      ],
+      "properties": {
+        "$setting": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        }
+      },
+      "description": "The value of one of this mod's own settings (settings.<name>), filled in when the mod is applied."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_paths": {
+          "description": "How many paths may have upgrades (BTD6: 2).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "above_tier": {
+          "description": "The highest tier that still counts as low (BTD6: 2).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "max_above": {
+          "description": "How many paths may go above above_tier (BTD6: 1).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "max_total": {
+          "description": "The most upgrades in all paths together; no limit when not set.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        }
+      }
+    },
+    "customSetting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max",
+        "step",
+        "default",
+        "label"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "max": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "default": {
+          "type": "integer",
+          "description": "The value until the player changes it: from min to max, in steps of step."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "The control's label."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "A line shown under the control."
+        },
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "The section heading the control sits under."
+        }
+      },
+      "description": "One of the mod's own settings, a number the player picks in the Mods screen; content uses it as {\"$setting\": \"<name>\"}."
     }
   }
 }
