@@ -202,20 +202,18 @@ mod.spawn_template(
     "/projectile/on_contact/0/projectile")
 '''
 TRAP_RS = '''
-use rtd6_mod::{events, get_number, get_str, projectile};
+use rtd6_mod::{event, event_text, events, fields::id, projectile};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_bloon_gone() {
     if events::reason() != events::POPPED { return; }
     let mut buf = [0u8; 48];
-    let template = match get_str("event.bloon", &mut buf) {
+    let template = match event_text(id::EVENT_BLOON, &mut buf) {
         Some("trap-bloons-SpikeBloon") => "spikes",
         Some("trap-bloons-BombBloon") => "bomb",
         _ => return,
     };
-    let (Some(x), Some(y)) =
-        (get_number("event.x"), get_number("event.y")) else { return };
-    projectile::spawn(template, x, y, 0.0);
+    projectile::spawn(template, event::x(), event::y(), 0.0);
 }
 '''
 INPUT_PY = '''
@@ -539,11 +537,12 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["<code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …", "The hit bloon, in <code>before_damage</code>"],
     ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
-    ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
+    ["<code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code>", "Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='{GH}/blob/main/mods/FIELDS.md'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code>"],
+    ["<code>helpers::closest_point(x, y)</code>, <code>track_info(path)</code>, <code>players()</code>, …", "Read helpers by number: numbers in, numbers out"],
+    ["<code>Query::bloons()…rows(&amp;[fields], &amp;mut out)</code>", "Entities and their fields in one call: a row per match"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
     ["<code>cmd::cash(amount)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks"],
 ])}
-<p>The <code>get_str</code> buffer needs the text plus 5 bytes; use <code>get_str_buf_len(path)</code> to size it.</p>
 <p data-doc-api="2">With <code>api_version=2</code>, the modules
 <code>entity</code>, <code>events</code>, <code>status</code>, <code>visual</code> and <code>projectile</code> cover
 <a href="/docs/api2/">API 2</a>.</p>
@@ -980,7 +979,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 <p>Define only the hooks you need, each an exported <code>extern "C" fn()</code> with the same name as the Rhai callback and
 no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
 Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
-<code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
+field by number with <code>num</code> and <code>event_text</code>, and sends commands with
 <code>cmd::…().send()</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 [[/]]
 
@@ -1007,8 +1006,8 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
 <p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
 <code>ctx::tick()</code>, <code>ctx::popped()</code>, <code>ctx::tower_count()</code>, <code>ctx::bloon_count()</code> and
-<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1), or <code>get_number("cash")</code> by path.
-<code>event</code> fields are read by path too, such as <code>get_number("event.x")</code>.</p>
+<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1).
+<code>event</code> fields are read by number, such as <code>event::x()</code> or <code>num(fields::id::EVENT_COST)</code>.</p>
 {table(["Field", "Meaning"], [
     ["<code>cash</code>", "Current cash"],
     ["<code>lives</code>", "Current lives"],
@@ -1636,13 +1635,13 @@ VERSUS_RS = """
 // Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod's own.
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{decide, entity, events, get_number, cmd};
+use rtd6_mod::{decide, entity, event, events, cmd};
 
 static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
 
 #[unsafe(no_mangle)]
 pub extern "C" fn before_place() {
-    let left = get_number("event.position.0").unwrap_or(0.0) < 0.0;
+    let left = event::x() < 0.0;
     if left != (events::player() == 0) { decide::cancel(); }
 }
 #[unsafe(no_mangle)]
@@ -2110,7 +2109,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
 <h2 id="hooks">Script hooks</h2>
 <p data-doc-lang="rhai">In Rhai a hook is a function that takes <code>ctx</code>: <code>fn on_hit(ctx) {{ … }}</code>.</p>
 <p data-doc-lang="wasm">In Rust a hook is an exported function with no arguments: <code>#[unsafe(no_mangle)] pub extern "C" fn on_hit() {{ … }}</code>.
-Read the match with <code>ctx::…</code> and <code>get_number</code>, and decide with <code>decide::…</code>
+Read the match with <code>ctx::…</code> and <code>num</code>, and decide with <code>decide::…</code>
 (<a href="/docs/wasm/#read">the full list</a>).</p>
 {table(["Hooks", "API"], [
     ["<code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>, <code>on_query</code> (<a href='/docs/scripts/#hooks'>details</a>)", "1"],

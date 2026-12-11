@@ -215,6 +215,11 @@ impl crate::mod_wasm::View for GameView<'_>{
             match (field,&self.event){
                 // (Versus, sec. 4.1: `ctx.player`, the hook's path and the source's player.)
                 (190,_)=>return g.mod_player() as f64,
+                // (A row reading the payload: `mod_schema` paths.)
+                (_,Payload::Json(v)) if crate::mod_schema::info(field).is_some_and(|f|!f.paths.is_empty()&&f.scope!=crate::mod_schema::Scope::Text)=>{
+                    let paths=crate::mod_schema::info(field).map_or(&[][..],|f|f.paths);
+                    return paths.iter().find_map(|p|v.pointer(p)).and_then(|x|x.as_f64().or_else(||x.as_bool().map(|b|b as u8 as f64))).unwrap_or(0.0);
+                },
                 (160..=167|188,Payload::Damage{..}|Payload::Hit{..})=>return e::source_field(g,&g.mod_hit,field),
                 (160..=167|188,Payload::Json(v))=>return e::source_field_json(v,field),
                 (170,&Payload::Hit{status_only,..})=>return status_only as u8 as f64,
@@ -258,9 +263,10 @@ impl crate::mod_wasm::View for GameView<'_>{
                     &Payload::Fire{owner,position,direction,count,damage,speed,pierce,..}=>match field{
                         20=>damage as f64,21=>owner as f64,22=>position[0] as f64,23=>position[1] as f64,
                         24=>direction as f64,25=>count as f64,26=>speed as f64,_=>pierce as f64},
-                    Payload::Json(v)=>{
-                        let v=&v[key];
-                        if matches!(field,22|23){v[(field-22) as usize].as_f64().unwrap_or(0.0)}else{v.as_f64().unwrap_or(0.0)}
+                    Payload::Json(j)=>{
+                        let v=&j[key];
+                        // (Bloon events carry `x` / `y`, not `position`.)
+                        if matches!(field,22|23){v[(field-22) as usize].as_f64().or_else(||j[if field==22{"x"}else{"y"}].as_f64()).unwrap_or(0.0)}else{v.as_f64().unwrap_or(0.0)}
                     },
                 }
             },
@@ -270,7 +276,7 @@ impl crate::mod_wasm::View for GameView<'_>{
     fn is_name(&self,name:&str)->bool{
         if let Some(bloon)=self.event.bloon(){return self.g.mod_bloon_name(self.g.bloons[bloon].kind)==name;}
         match &self.event{
-            Payload::Json(v)=>v["bloon"]["bloon"]==name,
+            Payload::Json(v)=>v["bloon"]["bloon"]==name||v["bloon"]==name,
             _=>false,
         }
     }
@@ -285,46 +291,13 @@ impl crate::mod_wasm::View for GameView<'_>{
             _=>false,
         }
     }
-    fn get(&self,path:&str)->Value{
-        let g=self.g;
-        let api=self.call.borrow().api;
-        let mut parts=path.split('.').filter(|p|!p.is_empty()).peekable();
-        let at=|mut v:Value,parts:&mut dyn Iterator<Item=&str>|{
-            for p in parts{v=match &mut v{Value::Array(a)=>p.parse::<usize>().ok().and_then(|i|a.get_mut(i)).map(Value::take),
-                Value::Object(m)=>m.remove(p),_=>None}.unwrap_or(Value::Null);}
-            v
-        };
-        let scalar=|name:&str|Some(match name{"cash"=>json!(g.cash),"lives"=>json!(g.lives),"round"=>json!(g.round),"tick"=>json!(g.sim_elapsed),
-            "popped"=>json!(g.popped),"tower_count"=>json!(g.towers.len()),"bloon_count"=>json!(g.bloons.len()),"sandbox"=>json!(g.sandbox),"player"=>json!(g.mod_player()),_=>return None});
-        match parts.next(){
-            None=>{
-                let mut all=serde_json::Map::new();
-                for k in ["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox","player"]{all.insert(k.into(),scalar(k).unwrap_or_default());}
-                all.insert("event".into(),self.event.value_with(g,self.decision,api));
-                Value::Object(all)
-            },
-            Some("event")=>{
-                // One field of the hit bloon, without describing the whole bloon.
-                if let Payload::Damage{bloon,damage}=self.event{
-                    match parts.peek(){
-                        Some(&"damage")=>return at(self.decision.damage.map_or(json!(damage),|d|json!(d)),&mut parts.skip(1)),
-                        Some(&"tag")=>return g.mod_damage_tag.as_ref().map_or(Value::Null,|t|json!(t)),
-                        Some(&"bloon")=>{
-                            parts.next();
-                            let b=&g.bloons[bloon];
-                            let field=match parts.peek(){Some(&"id")=>Some(json!(b.id)),Some(&"hp")=>Some(json!(b.hp)),
-                                Some(&"layer")=>Some(json!(b.layer)),Some(&"bloon")=>Some(json!(g.mod_bloon_name(b.kind))),_=>None};
-                            return match field{Some(v)=>at(v,&mut parts.skip(1)),None=>at(crate::mod_entities::bloon(g,bloon),&mut parts)};
-                        },
-                        _=>{},
-                    }
-                }
-                at(self.event.value_with(g,self.decision,api),&mut parts)
-            },
-            Some(name)=>at(scalar(name).unwrap_or_default(),&mut parts),
-        }
+    fn text(&self,field:u32)->Option<String>{
+        if self.call.borrow().api<2{return None;}
+        let f=crate::mod_schema::info(field).filter(|f|f.scope==crate::mod_schema::Scope::Text)?;
+        if let (Some(bloon),"event.bloon")=(self.event.bloon(),f.name){return Some(self.g.mod_bloon_name(self.g.bloons[bloon].kind).to_owned());}
+        let Payload::Json(v)=&self.event else{return None};
+        f.paths.iter().find_map(|p|v.pointer(p).and_then(Value::as_str)).map(str::to_owned)
     }
-    fn call(&self,name:&str,args:&[Value])->Value{helper(self.g,name,args)}
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1475,20 +1448,20 @@ mod tests {
     }
 }
 
-/// SPIKE: reading 4 fields of 256 bloons three ways (per-field calls, the JSON helper, one bulk call).
+/// Reading 4 fields of 256 bloons: one `entity_get` call per field, or one `query_rows`.
 #[cfg(test)]
-mod spike_bulk_read {
+mod bulk_read {
     use super::*;
-    use crate::mod_wasm::{encode, Script, CALL_FUEL};
-    fn esc(v: Value) -> (String, usize) { let mut b = Vec::new(); encode(&v, &mut b); (b.iter().map(|x| format!("\\{x:02x}")).collect(), b.len()) }
+    use crate::mod_wasm::{test_guest::{data, value, V}, Script, CALL_FUEL};
+    fn spec() -> Vec<u8> { value(&V::M(vec![("kind", V::S("bloon")), ("limit", V::I(256))])) }
     const SUM: &str = "(local.set $acc (f64.add (local.get $acc) (f64.add (f64.add (f64.load (i32.add (local.get $b) (i32.const 8))) (f64.load (i32.add (local.get $b) (i32.const 16)))) (f64.add (f64.load (i32.add (local.get $b) (i32.const 24))) (f64.load (i32.add (local.get $b) (i32.const 32)))))))";
     fn per_field() -> String {
-        let (spec, n) = esc(json!({"kind":"bloon","limit":256}));
+        let spec = spec();
         format!(r#"(module
           (import "rtd6" "query" (func $query (param i32 i32 i32 i32) (result i32)))
           (import "rtd6" "entity_get" (func $get (param i64 i32) (result f64)))
           (import "rtd6" "decide" (func $decide (param i32 f64)))
-          (memory (export "memory") 4) (data (i32.const 0) "{spec}")
+          (memory (export "memory") 4) {d}
           (func (export "on_tick") (local $n i32) (local $i i32) (local $r i64) (local $acc f64)
             (local.set $n (call $query (i32.const 0) (i32.const {n}) (i32.const 1024) (i32.const 256)))
             (if (i32.gt_s (local.get $n) (i32.const 256)) (then (local.set $n (i32.const 256))))
@@ -1499,48 +1472,38 @@ mod spike_bulk_read {
                 (f64.add (call $get (local.get $r) (i32.const 12)) (call $get (local.get $r) (i32.const 13)))
                 (f64.add (call $get (local.get $r) (i32.const 14)) (call $get (local.get $r) (i32.const 15))))))
               (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))
-            (call $decide (i32.const 2) (local.get $acc))))"#)
+            (call $decide (i32.const 2) (local.get $acc))))"#, d = data(0, &spec), n = spec.len())
     }
     fn bulk() -> String {
+        let spec = spec();
         format!(r#"(module
-          (import "rtd6" "entity_rows" (func $rows (param i32 i32 i32 i32) (result i32)))
+          (import "rtd6" "query_rows" (func $rows (param i32 i32 i32 i32 i32 i32) (result i32)))
           (import "rtd6" "decide" (func $decide (param i32 f64)))
-          (memory (export "memory") 4) (data (i32.const 0) "\0c\00\00\00\0d\00\00\00\0e\00\00\00\0f\00\00\00")
+          (memory (export "memory") 4) {d} (data (i32.const 512) "\0c\00\00\00\0d\00\00\00\0e\00\00\00\0f\00\00\00")
           (func (export "on_tick") (local $n i32) (local $i i32) (local $b i32) (local $acc f64)
-            (local.set $n (call $rows (i32.const 0) (i32.const 4) (i32.const 1024) (i32.const 200000)))
+            (local.set $n (call $rows (i32.const 0) (i32.const {n}) (i32.const 512) (i32.const 4) (i32.const 1024) (i32.const 200000)))
             (block $done (loop $l
               (br_if $done (i32.ge_s (local.get $i) (local.get $n)))
               (local.set $b (i32.add (i32.const 1024) (i32.mul (local.get $i) (i32.const 40))))
               {SUM}
               (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))
-            (call $decide (i32.const 2) (local.get $acc))))"#)
-    }
-    /// Host side only: the guest still has to decode the encoded tree (not counted).
-    fn json_helper() -> String {
-        let (args, an) = esc(json!([0.0, 0.0, 1e9, 256]));
-        format!(r#"(module
-          (import "rtd6" "call" (func $call (param i32 i32 i32 i32 i32 i32) (result i32)))
-          (import "rtd6" "decide" (func $decide (param i32 f64)))
-          (memory (export "memory") 4) (data (i32.const 0) "query_bloons_near") (data (i32.const 32) "{args}")
-          (func (export "on_tick")
-            (call $decide (i32.const 2) (f64.convert_i32_u
-              (call $call (i32.const 0) (i32.const 17) (i32.const 32) (i32.const {an}) (i32.const 1024) (i32.const 250000))))))"#)
+            (call $decide (i32.const 2) (local.get $acc))))"#, d = data(0, &spec), n = spec.len())
     }
     #[test]
-    #[ignore = "requires locally extracted game data; timing spike"]
-    fn spike_bulk_read_costs() {
+    #[ignore = "requires locally extracted game data; timing"]
+    fn bulk_read_costs() {
         let mut g = crate::game::tests_support::game();
         assert!(g.debug_spawn("Red", 256, 2.0));
         for _ in 0..5 { g.step(); }
         let live = g.bloons.iter().filter(|b| b.hp > 0).count();
         let mut sums = Vec::new();
-        for (name, wat) in [("per-field entity_get", per_field()), ("bulk entity_rows", bulk()), ("call(query_bloons_near), host only", json_helper())] {
+        for (name, wat) in [("per-field entity_get", per_field()), ("one query_rows", bulk())] {
             let mut s = Script::new(&wat::parse_str(&wat).unwrap(), 2).unwrap();
             let (mut fuel, mut out) = (0, 0.0);
             let iters = 300;
             let t = std::time::Instant::now();
             for _ in 0..iters {
-                let call: CallCell = std::cell::RefCell::new(crate::mod_refs::Call::new("spike".into(), 2));
+                let call: CallCell = std::cell::RefCell::new(crate::mod_refs::Call::new("bulk".into(), 2));
                 let decision = Decision::default();
                 let view = GameView { g: &g, event: Payload::json(json!({})), decision: &decision, call: &call };
                 let (r, used) = s.call("on_tick", &view, CALL_FUEL);
@@ -1548,7 +1511,7 @@ mod spike_bulk_read {
                 fuel = used;
             }
             let us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
-            eprintln!("SPIKE {live} bloons x 4 fields | {name}: {us:.1} us/call, fuel {fuel}, result {out}");
+            eprintln!("{live} bloons x 4 fields | {name}: {us:.1} us/call, fuel {fuel}, result {out}");
             sums.push(out);
         }
         assert!((sums[0] - sums[1]).abs() <= 1e-9 * sums[0].abs().max(1.0), "same values either way: {sums:?}");

@@ -175,6 +175,50 @@ pub mod id {
     pub const EVENT_PATH: u32 = 189;
     /// The acting player (-1 the step's own work).
     pub const PLAYER: u32 = 190;
+    /// Status events: its stacks.
+    pub const EVENT_STACKS: u32 = 192;
+    /// Upgrade hooks: 1 for a paragon.
+    pub const EVENT_PARAGON: u32 = 193;
+    /// Placing / upgrading: the cost.
+    pub const EVENT_COST: u32 = 194;
+    /// Round hooks: the round.
+    pub const EVENT_ROUND: u32 = 195;
+    /// The event's entity id (bloon, projectile, tower).
+    pub const EVENT_ID: u32 = 196;
+    /// Bloon events: the layer.
+    pub const EVENT_LAYER: u32 = 197;
+    /// `on_tick`: player 0's look (look mode).
+    pub const EVENT_LOOKS_0_YAW: u32 = 210;
+    /// 
+    pub const EVENT_LOOKS_0_PITCH: u32 = 211;
+    /// Player 1's.
+    pub const EVENT_LOOKS_1_YAW: u32 = 212;
+    /// 
+    pub const EVENT_LOOKS_1_PITCH: u32 = 213;
+    /// Player 2's.
+    pub const EVENT_LOOKS_2_YAW: u32 = 214;
+    /// 
+    pub const EVENT_LOOKS_2_PITCH: u32 = 215;
+    /// Player 3's.
+    pub const EVENT_LOOKS_3_YAW: u32 = 216;
+    /// 
+    pub const EVENT_LOOKS_3_PITCH: u32 = 217;
+    /// The bloon type's name.
+    pub const EVENT_BLOON: u32 = 200;
+    /// The tower type's name.
+    pub const EVENT_TOWER: u32 = 201;
+    /// The key's name.
+    pub const EVENT_KEY: u32 = 202;
+    /// The name (an ability's, a widget action's).
+    pub const EVENT_NAME: u32 = 203;
+    /// Why it happened (`on_bloon_gone`, `on_projectile_end`).
+    pub const EVENT_REASON_NAME: u32 = 204;
+    /// The status.
+    pub const EVENT_STATUS: u32 = 205;
+    /// The ability.
+    pub const EVENT_ABILITY: u32 = 206;
+    /// The tag (a pick's, a query's, an ability's).
+    pub const EVENT_TAG: u32 = 207;
 }
 /// `decide` ids.
 pub mod decide_id {

@@ -98,20 +98,18 @@ pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example
     spawn_projectile(template, ctx.event.x, ctx.event.y, 0.0);
     []
 }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{events, get_number, get_str, projectile};
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{event, event_text, events, fields::id, projectile};
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_bloon_gone() {
     if events::reason() != events::POPPED { return; }
     let mut buf = [0u8; 48];
-    let template = match get_str(&quot;event.bloon&quot;, &amp;mut buf) {
+    let template = match event_text(id::EVENT_BLOON, &amp;mut buf) {
         Some(&quot;trap-bloons-SpikeBloon&quot;) =&gt; &quot;spikes&quot;,
         Some(&quot;trap-bloons-BombBloon&quot;) =&gt; &quot;bomb&quot;,
         _ =&gt; return,
     };
-    let (Some(x), Some(y)) =
-        (get_number(&quot;event.x&quot;), get_number(&quot;event.y&quot;)) else { return };
-    projectile::spawn(template, x, y, 0.0);
+    projectile::spawn(template, event::x(), event::y(), 0.0);
 }</code></pre>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/visuals/"><span>Previous</span>Visuals</a><a class="next" href="/docs/input/"><span>Next</span>Keys & mouse</a></nav>

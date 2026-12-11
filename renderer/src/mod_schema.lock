@@ -85,6 +85,28 @@ event 187 event.dy r
 source 188 source.player r
 event 189 event.path r
 match 190 player r
+event 192 event.stacks r
+event 193 event.paragon r
+event 194 event.cost r
+event 195 event.round r
+event 196 event.id r
+event 197 event.layer r
+event 210 event.looks.0.yaw r
+event 211 event.looks.0.pitch r
+event 212 event.looks.1.yaw r
+event 213 event.looks.1.pitch r
+event 214 event.looks.2.yaw r
+event 215 event.looks.2.pitch r
+event 216 event.looks.3.yaw r
+event 217 event.looks.3.pitch r
+text 200 event.bloon r
+text 201 event.tower r
+text 202 event.key r
+text 203 event.name r
+text 204 event.reason_name r
+text 205 event.status r
+text 206 event.ability r
+text 207 event.tag r
 decide 0 cancel r
 decide 1 unsubscribe r
 decide 2 damage r
@@ -95,6 +117,12 @@ decide 6 direction r
 decide 7 lives r
 decide 8 skip r
 decide 9 target r
+helper 1 players() -> mask
+helper 2 cash_of(slot:u8) -> cash
+helper 3 track_count() -> count
+helper 4 track_info(path:usize) -> length,spawn_dist,leak_dist
+helper 5 point_at(path:usize,distance:f32) -> x,y,heading
+helper 6 closest_point(x:f32,y:f32) -> path,distance,x,y,heading,dist_to_track
 command 1 listen
 command 1.1 listen.event String
 command 1.2 listen.enabled bool

@@ -1,0 +1,36 @@
+// Generated from renderer/src/mod_helpers.rs by mod_schema's `generated_files_are_current` test
+// (RRBTD6_BLESS=1 rewrites it). Don't edit.
+
+use crate::abi::host_helper;
+fn run<const N: usize>(id: u32, args: &[f64]) -> Option<[f64; N]> {
+    let mut out = [0.0; N];
+    let k = unsafe { host_helper(id, args.as_ptr(), args.len(), out.as_mut_ptr(), N) };
+    (k == N as i32).then_some(out)
+}
+
+///The co-op slots in the match, as bits (bit n: slot n; 1 in single player).
+pub fn players() -> Option<f64> { run::<1>(1, &[]).map(|o| o[0]) }
+
+///Player `slot`'s cash (the acting player's as it is now); none for a slot not in the match.
+pub fn cash_of(slot: u8) -> Option<f64> { run::<1>(2, &[slot as f64]).map(|o| o[0]) }
+
+///How many tracks the map has.
+pub fn track_count() -> Option<f64> { run::<1>(3, &[]).map(|o| o[0]) }
+
+///A track's length and where bloons come on and leave.
+pub fn track_info(path: u32) -> Option<TrackInfo> { run::<3>(4, &[path as f64]).map(|o| TrackInfo { length: o[0], spawn_dist: o[1], leak_dist: o[2] }) }
+/// `track_info`'s answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackInfo { pub length: f64, pub spawn_dist: f64, pub leak_dist: f64 }
+
+///The point `distance` along a track, and its heading.
+pub fn point_at(path: u32, distance: f64) -> Option<PointAt> { run::<3>(5, &[path as f64, distance as f64]).map(|o| PointAt { x: o[0], y: o[1], heading: o[2] }) }
+/// `point_at`'s answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointAt { pub x: f64, pub y: f64, pub heading: f64 }
+
+///The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is.
+pub fn closest_point(x: f64, y: f64) -> Option<ClosestPoint> { run::<6>(6, &[x as f64, y as f64]).map(|o| ClosestPoint { path: o[0], distance: o[1], x: o[2], y: o[3], heading: o[4], dist_to_track: o[5] }) }
+/// `closest_point`'s answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClosestPoint { pub path: f64, pub distance: f64, pub x: f64, pub y: f64, pub heading: f64, pub dist_to_track: f64 }

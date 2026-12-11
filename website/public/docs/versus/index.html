@@ -177,13 +177,13 @@ fn on_round_end(ctx) { [#{op: &quot;cash&quot;, amount: 200}] }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod&#x27;s own.
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{decide, entity, events, get_number, cmd};
+use rtd6_mod::{decide, entity, event, events, cmd};
 
 static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn before_place() {
-    let left = get_number(&quot;event.position.0&quot;).unwrap_or(0.0) &lt; 0.0;
+    let left = event::x() &lt; 0.0;
     if left != (events::player() == 0) { decide::cancel(); }
 }
 #[unsafe(no_mangle)]

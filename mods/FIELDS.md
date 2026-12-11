@@ -109,6 +109,33 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 188 | `source.player` | r | 2 | The source's co-op slot (-1 none). |
 | 189 | `event.path` | r | 2 | The event bloon's track (-1 none). |
 | 190 | `player` | r | 2 | The acting player (-1 the step's own work). |
+| 192 | `event.stacks` | r | 2 | Status events: its stacks. |
+| 193 | `event.paragon` | r | 2 | Upgrade hooks: 1 for a paragon. |
+| 194 | `event.cost` | r | 2 | Placing / upgrading: the cost. |
+| 195 | `event.round` | r | 2 | Round hooks: the round. |
+| 196 | `event.id` | r | 2 | The event's entity id (bloon, projectile, tower). |
+| 197 | `event.layer` | r | 2 | Bloon events: the layer. |
+| 210 | `event.looks.0.yaw` | r | 2 | `on_tick`: player 0's look (look mode). |
+| 211 | `event.looks.0.pitch` | r | 2 |  |
+| 212 | `event.looks.1.yaw` | r | 2 | Player 1's. |
+| 213 | `event.looks.1.pitch` | r | 2 |  |
+| 214 | `event.looks.2.yaw` | r | 2 | Player 2's. |
+| 215 | `event.looks.2.pitch` | r | 2 |  |
+| 216 | `event.looks.3.yaw` | r | 2 | Player 3's. |
+| 217 | `event.looks.3.pitch` | r | 2 |  |
+
+## Event text (`event_text`)
+
+| Id | Name | | api | |
+|---|---|---|---|---|
+| 200 | `event.bloon` | r | 2 | The bloon type's name. |
+| 201 | `event.tower` | r | 2 | The tower type's name. |
+| 202 | `event.key` | r | 2 | The key's name. |
+| 203 | `event.name` | r | 2 | The name (an ability's, a widget action's). |
+| 204 | `event.reason_name` | r | 2 | Why it happened (`on_bloon_gone`, `on_projectile_end`). |
+| 205 | `event.status` | r | 2 | The status. |
+| 206 | `event.ability` | r | 2 | The ability. |
+| 207 | `event.tag` | r | 2 | The tag (a pick's, a query's, an ability's). |
 
 ## Decisions (`decide`)
 
@@ -124,6 +151,19 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 7 | `lives` | r | 2 | before_leak: lives it costs. |
 | 8 | `skip` | r | 2 | before_fire: non-zero skips this shot. |
 | 9 | `target` | r | 2 | before_fire: bloon reference to aim at. |
+
+## Read helpers (Wasm)
+
+`rtd6_mod::helpers::closest_point(x, y)`: numbers in, numbers out, by id (Rhai has the same helpers by name).
+
+| Id | Helper | Returns | |
+|---|---|---|---|
+| 1 | `players()` | mask | The co-op slots in the match, as bits (bit n: slot n; 1 in single player). |
+| 2 | `cash_of(slot: u8)` | cash | Player `slot`'s cash (the acting player's as it is now); none for a slot not in the match. |
+| 3 | `track_count()` | count | How many tracks the map has. |
+| 4 | `track_info(path: usize)` | length, spawn_dist, leak_dist | A track's length and where bloons come on and leave. |
+| 5 | `point_at(path: usize, distance: f32)` | x, y, heading | The point `distance` along a track, and its heading. |
+| 6 | `closest_point(x: f32, y: f32)` | path, distance, x, y, heading, dist_to_track | The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is. |
 
 ## Commands
 

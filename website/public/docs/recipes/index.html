@@ -120,12 +120,12 @@ pub extern &quot;C&quot; fn before_damage() {
 
 <h2 id="no-sell">Stop a tower type being sold</h2>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>fn before_sell(ctx) { #{cancel: ctx.event.tower == &quot;DartMonkey&quot;} }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{decide, get_str};
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{decide, event_text, fields::id};
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn before_sell() {
     let mut buf = [0u8; 64];
-    if get_str(&quot;event.tower&quot;, &amp;mut buf) == Some(&quot;DartMonkey&quot;) {
+    if event_text(id::EVENT_TOWER, &amp;mut buf) == Some(&quot;DartMonkey&quot;) {
         decide::cancel();
     }
 }</code></pre>

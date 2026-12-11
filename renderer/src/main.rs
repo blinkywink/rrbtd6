@@ -48,6 +48,7 @@ mod mod_refs;
 mod mod_schema;
 mod mod_wire;
 mod mod_commands;
+mod mod_helpers;
 mod mod_events;
 mod mod_status;
 mod mod_spawn;

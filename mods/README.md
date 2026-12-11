@@ -422,9 +422,10 @@ value such as a widget in a closure, `cmd::ui(|w| w.str("id", "panel"))`), by nu
 (`FIELDS.md`, "Commands"), straight into the module's own command buffer, which the host reads after
 the hook: no JSON and no host call (`tools/modsdk-rs/src/abi.rs`, "Commands"). At most 512 per
 callback; the SDK's buffer holds 64 KiB. `send` returns `false`, queueing nothing, if it is full.
-Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
-`get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook. The `get_str`
-buffer is the text + 5 bytes (a tag byte and a u32 length); `get_str_buf_len(path)` gives the size.
+Nothing is copied in unless asked for, and nothing goes by name: `num(id)` reads any field by number
+(`fields::id::EVENT_COST`; `FIELDS.md`), `event_text(id, &mut buf)` a text field (`EVENT_TOWER`),
+`helpers::...` the read helpers (`closest_point`, `track_info`, `players`, ...), and
+`Query::bloons()...rows(&fields, &mut out)` entities with their fields, a row each.
 The module is copied to the mod's `assets/scripts/`; the manifest names it with its SHA-256, and
 co-op sends it like model art. The host runs it with the `wasmi` interpreter: 1,000,000 fuel per call and, for each script, 20,000,000 per simulation step (plus a 2,000,000
 reserve for `on_tick` and `on_timer`, which always guarantees one full-limit call). A call that might not get its full
@@ -487,7 +488,7 @@ timers belong to the calling mod; another mod can't see them.
 - **Timers**: up to 8 names (32 bytes) per entity per mod; `ticks` 1-10,000,000 simulation steps
   from now, 0 cancels, setting a name again moves it. When due, the mod's `on_timer(ctx)` runs at
   the start of a step, before `on_tick`, with `ctx.event = #{ref, kind, id, name}` (Wasm:
-  `entity::event_ref()`, `get_str("event.name", ..)`); a fired timer is gone. Order: due step,
+  `entity::event_ref()`, `event_text(fields::id::EVENT_NAME, ..)`); a fired timer is gone. Order: due step,
   then bloons, towers, projectiles by id, then mod id, then name.
 - **Inheritance**: a bloon's children copy its data and timers; a tower keeps them through
   upgrades; projectiles a projectile makes (on contact, on expiry, exhaust and the like) copy them.
@@ -719,7 +720,7 @@ player (co-op replays carry them).
 "input": {"claim_keys": ["B"], "claim_mouse": ["right"], "mouse_move": true}
 ```
 
-- `ctx.event` (Rhai; Wasm `rtd6_mod::input`, or `get_number` / `get_str` on the same paths):
+- `ctx.event` (Rhai; Wasm `rtd6_mod::input`, or `num` / `event_text` with the `fields::id` numbers):
   `player` (co-op slot, 0 alone), `action` (`down` / `up` / `repeat` for keys; `down` / `up` /
   `move` / `wheel` for the mouse), `key` and `code` (`on_key`), `button` (`left` / `right` /
   `middle`; empty for move and wheel), `shift` / `ctrl` / `alt` / `meta` and `mods` (bits 1, 2,
@@ -938,8 +939,8 @@ carry the bloon's track as `path` (`before_leak`, `on_bloon_spawn`, `on_bloon_la
 
 **Players and slots.** `players()` is the filled slots (`[0]` in single player), `player_count()`
 their number, `cash_of(slot)` a player's cash (the acting player's as it is mid-action; `()` for a
-slot not in the match). Wasm: `players::mask()`, `players::count()`, `players::cash_of(slot)` (or
-`call("players")` / `call("cash_of", [slot])`).
+slot not in the match). Wasm: `players::mask()`, `players::count()`, `players::cash_of(slot)` (the
+read helpers `helpers::players()` / `helpers::cash_of(slot)`).
 
 | Event | When | `ctx.event` | May return |
 |---|---|---|---|
@@ -1068,7 +1069,8 @@ Synchronous read helpers inside callbacks also expose bounded track and entity q
 `track_count()`, `track_info(path)`, `point_at(path, distance)` (`#{x, y, heading}`),
 `closest_point(x, y)` (`#{path, distance, x, y, heading, dist_to_track}`),
 `query_bloons_near(x, y, radius, limit)`, `query_bloons(offset, limit)`,
-`query_towers(offset, limit)`, `query_tower(id)`, and `has_mod_tag(bloon_id, tag)`.
+`query_towers(offset, limit)`, `query_tower(id)`, and `has_mod_tag(bloon_id, tag)`. (Rhai. Wasm has
+the track ones as `helpers::...` by number, and entities through `Query` / `rows`.)
 
 Positions use native world coordinates. Projectile velocity is world units per step;
 `remaining` is seconds. Position/remaining snapshots may be null for native infinities.

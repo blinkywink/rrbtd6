@@ -146,7 +146,7 @@ pub extern "C" fn before_fire() {
 #[unsafe(no_mangle)]
 pub extern "C" fn before_place() {
     let p = events::player();
-    let (Some(x), Some(y)) = (rtd6_mod::get_number("event.position.0"), rtd6_mod::get_number("event.position.1")) else { return };
+    let (x, y) = (rtd6_mod::event::x(), rtd6_mod::event::y());
     let mine = (0..4).contains(&p) && track::closest(x, y).is_some_and(|c| c.path == st().lane[p as usize]);
     if !mine { decide::cancel(); }
 }

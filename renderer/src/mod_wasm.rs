@@ -18,10 +18,8 @@ pub trait View {
     fn num(&self, field: u32) -> f64;
     fn is_name(&self, name: &str) -> bool;
     fn has_tag(&self, tag: &str) -> bool;
-    /// The value at a dotted path of the Rhai `ctx` ("" is all of it, "event.bloon.hp" one field).
-    fn get(&self, path: &str) -> Value;
-    /// A Rhai script's read helper (`query_bloons_near`, `track_info`...).
-    fn call(&self, name: &str, args: &[Value]) -> Value;
+    /// An event's text field (`mod_schema` `TEXT`), in the hooks that have it.
+    fn text(&self, _field: u32) -> Option<String> { None }
     /// api_version 2's entity calls, for a script of that version.
     fn api(&self) -> Option<crate::mod_refs::Api<'_>> { None }
 }
@@ -72,20 +70,6 @@ pub fn decode(bytes: &mut &[u8], depth: u8) -> Option<Value> {
         _ => return None,
     })
 }
-/// Writes `v` for the guest if it fits and returns the size needed. Host work costs the guest
-/// fuel by the size of what it asked for, so queries stay inside the budget (and deterministic).
-fn give(c: &mut Caller<'_, Host>, v: &Value, ptr: u32, cap: u32) -> Result<u32, wasmi::Error> {
-    let mut out = Vec::new();
-    encode(v, &mut out);
-    let left = c.get_fuel()?.checked_sub(out.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
-    c.set_fuel(left)?;
-    if out.len() <= cap as usize {
-        let m = c.get_export("memory").and_then(|m| m.into_memory()).ok_or_else(|| wasmi::Error::new("no memory"))?;
-        m.write(c, ptr as usize, &out).map_err(|_| wasmi::Error::new("bad pointer"))?;
-    }
-    Ok(out.len() as u32)
-}
-
 pub struct Output {
     pub decision: Decision,
     /// The bytes the hook left in its command buffer (`rtd6_commands`): encoded commands, in
@@ -358,20 +342,41 @@ impl Script {
                 let Some(name) = text(&c, p, n) else { return Ok(0) };
                 entity(&mut c, 0, |a| a.spawn_projectile(&name, x, y, dir, owner))
             }).map_err(e)?;
-            // SPIKE: bulk read. `fields` is `n` u32 ids; writes rows of (ref, fields...) as f64,
-            // whole rows up to `cap` bytes; returns the row count, or -1 for a bad field list.
-            linker.func_wrap("rtd6", "entity_rows", |mut c: Caller<'_, Host>, fp: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let Some(fb) = bytes(&c, fp, n.saturating_mul(4)) else { return Err(wasmi::Error::new("bad pointer")) };
+            // An entity query's matches as rows: `spec` an encoded map (`mod_refs::QuerySpec`),
+            // `fields` `n` u32 field ids; writes whole rows (reference, fields...) as f64 and
+            // returns how many matched, or -1 for a malformed spec.
+            linker.func_wrap("rtd6", "query_rows", |mut c: Caller<'_, Host>, p: u32, n: u32, fp: u32, fnum: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::value(&b).ok()) else { return Ok(-1) };
+                let Some(fb) = bytes(&c, fp, fnum.min(17).saturating_mul(4)) else { return Err(wasmi::Error::new("bad pointer")) };
                 let fields: Vec<u32> = fb.chunks_exact(4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
-                let Some((rows, data)) = entity(&mut c, None, |a| a.rows(&fields, cap as usize))? else { return Ok(-1) };
+                let Some((rows, data)) = entity(&mut c, None, |a| a.query_rows(&spec, &fields, cap as usize))? else { return Ok(-1) };
                 write_out(&mut c, out, &data)?;
                 Ok(rows as i32)
+            }).map_err(e)?;
+            // An event's text field (`mod_schema` `TEXT`): its UTF-8 length (written only if it
+            // fits in `cap`), -1 if the hook has none.
+            linker.func_wrap("rtd6", "event_text", |mut c: Caller<'_, Host>, field: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let Some(t) = view(&c).and_then(|v| v.text(field)) else { return Ok(-1) };
+                if t.len() <= cap as usize { write_out(&mut c, out, t.as_bytes())?; }
+                Ok(t.len() as i32)
+            }).map_err(e)?;
+            // A read helper by number (`mod_helpers`): `n` f64 arguments; writes up to `cap`
+            // outputs (f64) and returns how many it has, or -1 (unknown, bad argument, nothing).
+            linker.func_wrap("rtd6", "helper", |mut c: Caller<'_, Host>, id: u32, ap: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                if n > 8 || id > u16::MAX as u32 { return Ok(-1); }
+                let Some(ab) = bytes(&c, ap, n * 8) else { return Err(wasmi::Error::new("bad pointer")) };
+                let args: Vec<f64> = ab.chunks_exact(8).map(|x| f64::from_le_bytes(x.try_into().unwrap())).collect();
+                let mut o = [0.0; crate::mod_helpers::MAX_OUT];
+                let Some(k) = entity(&mut c, None, |a| a.helper(id as u16, &args, &mut o))? else { return Ok(-1) };
+                let fit: Vec<u8> = o[..k.min(cap as usize)].iter().flat_map(|v| v.to_le_bytes()).collect();
+                write_out(&mut c, out, &fit)?;
+                Ok(k as i32)
             }).map_err(e)?;
             // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-                let spec = bytes(&c, p, n).and_then(|b| decode(&mut b.as_slice(), 0)).unwrap_or(Value::Null);
-                let Some(refs) = entity(&mut c, None, |a| a.query(&spec))? else { return Ok(-1) };
+                let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::value(&b).ok()) else { return Ok(-1) };
+                let Some(refs) = entity(&mut c, None, |a| a.query_spec(&spec))? else { return Ok(-1) };
                 let fit: Vec<u8> = refs.iter().take(cap as usize).flat_map(|r| r.to_le_bytes()).collect();
                 write_out(&mut c, out, &fit)?;
                 Ok(refs.len() as i32)
@@ -382,19 +387,6 @@ impl Script {
         }).map_err(e)?;
         linker.func_wrap("rtd6", "has_tag", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
             text(&c, p, n).zip(view(&c)).is_some_and(|(s, v)| v.has_tag(&s)) as u32
-        }).map_err(e)?;
-        // Both return the size needed and write only if it fits.
-        linker.func_wrap("rtd6", "get", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<u32, wasmi::Error> {
-            let v = text(&c, p, n).zip(view(&c)).map_or(Value::Null, |(path, v)| v.get(&path));
-            give(&mut c, &v, out, cap)
-        }).map_err(e)?;
-        linker.func_wrap("rtd6", "call", |mut c: Caller<'_, Host>, p: u32, n: u32, a: u32, an: u32, out: u32, cap: u32| -> Result<u32, wasmi::Error> {
-            let args = bytes(&c, a, an).and_then(|b| decode(&mut b.as_slice(), 0));
-            let v = match (text(&c, p, n), args, view(&c)) {
-                (Some(name), Some(Value::Array(args)), Some(v)) => v.call(&name, &args),
-                _ => Value::Null,
-            };
-            give(&mut c, &v, out, cap)
         }).map_err(e)?;
         linker.func_wrap("rtd6", "decide", |mut c: Caller<'_, Host>, field: u32, value: f64| {
             let d = &mut c.data_mut().decision;
@@ -416,7 +408,7 @@ impl Script {
             }
         }).map_err(e)?;
         // (A module built with an SDK from before the command buffer imports what is gone.)
-        if let Some(old) = module.imports().find(|i| i.module() == "rtd6" && ["command", "command_bin"].contains(&i.name())) {
+        if let Some(old) = module.imports().find(|i| i.module() == "rtd6" && ["command", "command_bin", "call", "entity_rows", "get"].contains(&i.name())) {
             return Err(format!("This mod imports rtd6::{}, which is gone: rebuild it with the current rtd6-mod SDK", old.name()));
         }
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
@@ -524,6 +516,8 @@ pub(crate) mod test_guest {
             V::M(m) => { out.push(7); out.extend((m.len() as u32).to_le_bytes()); for (k, v) in m { text(k, out); put(v, out); } }
         }
     }
+    /// One value, encoded (a query spec).
+    pub fn value(v: &V) -> Vec<u8> { let mut out = Vec::new(); put(v, &mut out); out }
     /// Command `op` with `fields` (by name), encoded with their ids (`mod_commands`).
     pub fn cmd<'a>(op: &'a str, fields: Vec<(&'a str, V<'a>)>) -> Vec<u8> {
         let c = crate::mod_commands::COMMANDS.iter().find(|c| c.op() == op).unwrap_or_else(|| panic!("no command {op}"));
@@ -553,8 +547,6 @@ mod tests {
         fn num(&self, field: u32) -> f64 { field as f64 * 10.0 }
         fn is_name(&self, name: &str) -> bool { name == "Red" }
         fn has_tag(&self, tag: &str) -> bool { tag == "wet" }
-        fn get(&self, path: &str) -> Value { path.into() }
-        fn call(&self, name: &str, _: &[Value]) -> Value { name.into() }
     }
     fn guest() -> String {
         let clear = cmd("clear_bloons", vec![]);

@@ -189,11 +189,10 @@ impl Api<'_> {
         };
         crate::mod_schema::get(self.g, kind, i, field)
     }
-    /// SPIKE: `mod_schema::bloon_rows`, charged to the call.
-    pub fn rows(&self, fields: &[u32], cap: usize) -> Option<(usize, Vec<u8>)> {
-        let (n, out, units) = crate::mod_schema::bloon_rows(self.g, fields, cap)?;
-        self.call.borrow_mut().charge(units);
-        Some((n, out))
+    /// A read helper by number (`mod_helpers`), charged to the call.
+    pub fn helper(&self, id: u16, args: &[f64], out: &mut [f64; crate::mod_helpers::MAX_OUT]) -> Option<usize> {
+        self.call.borrow_mut().charge(4);
+        crate::mod_helpers::run(self.g, id, args, out)
     }
     pub fn set(&self, r: i64, field: u32, value: f64, layer: u64) -> u32 {
         let Some((kind, id)) = split(r) else { return GONE };
@@ -287,14 +286,42 @@ impl Api<'_> {
         make(PROJECTILE, uid)
     }
     /// The references `spec` matches (see `mods/README.md`), or None if it is malformed.
+    /// A Rhai script's `query(#{...})`.
     pub fn query(&self, spec: &Value) -> Option<Vec<i64>> {
+        self.query_spec(&serde_json::from_value(spec.clone()).ok()?)
+    }
+    fn prepared(&self, spec: &QuerySpec) -> Option<Query> {
         let mut q = Query::parse(spec)?;
         if let Some(key) = q.status.as_deref().map(|name| self.status_key(name, false)) {
             let key = key?;
             if self.g.mod_statuses[key as usize].bloon() != (q.kind == BLOON) { return None; }
             q.status_key = Some(key);
         }
-        Some(q.run(self.g, &mut self.call.borrow_mut()))
+        Some(q)
+    }
+    /// The references matching `spec`, in its order (nearest first, or furthest along the track).
+    pub fn query_spec(&self, spec: &QuerySpec) -> Option<Vec<i64>> {
+        let q = self.prepared(spec)?;
+        Some(q.run(self.g, &mut self.call.borrow_mut()).into_iter().map(|(r, _)| r).collect())
+    }
+    /// `query_spec`'s matches as rows: the reference, then each of `fields` (at most 16, all of
+    /// the query's kind), little-endian f64; whole rows that fit `cap` bytes. Returns how many
+    /// matched and the bytes.
+    pub fn query_rows(&self, spec: &QuerySpec, fields: &[u32], cap: usize) -> Option<(usize, Vec<u8>)> {
+        let q = self.prepared(spec)?;
+        if fields.len() > 16 || fields.iter().any(|&f| crate::mod_schema::field_kind(f) != Some(q.kind)) { return None; }
+        let mut call = self.call.borrow_mut();
+        let found = q.run(self.g, &mut call);
+        let row = 8 * (1 + fields.len());
+        let mut out = Vec::with_capacity(cap.min(found.len() * row));
+        for &(r, i) in &found {
+            if out.len() + row > cap { break; }
+            out.extend((r as f64).to_le_bytes());
+            for &f in fields { out.extend(crate::mod_schema::get(self.g, q.kind, i, f).unwrap_or(f64::NAN).to_le_bytes()); }
+        }
+        // (A quarter unit a value read.)
+        call.charge((out.len() / 8) as u64 / 4);
+        Some((found.len(), out))
     }
 
     /// A status's key: `name` is this mod's, or `mod:name` another's (readable only, unless `own`).
@@ -478,39 +505,37 @@ pub const MOAB: u32 = 256;
 #[derive(Debug, PartialEq)]
 enum Shape { All, Circle([f32; 3]), Path(u8, f32, f32) }
 #[derive(Debug, PartialEq)]
+/// An entity query (`query`, `query_rows`; Rhai `query(#{...})`), as scripts write it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuerySpec {
+    kind: String, circle: Option<[f64; 3]>, path: Option<(u64, f64, f64)>, has: Option<u64>, lacks: Option<u64>,
+    name: Option<String>, tag: Option<String>, status: Option<String>, exclude: Option<i64>, limit: Option<u64>,
+}
 struct Query { kind: u8, shape: Shape, has: u32, lacks: u32, name: Option<String>, tag: Option<String>, status: Option<String>, status_key: Option<u16>, exclude: i64, limit: usize }
 impl Query {
-    fn parse(v: &Value) -> Option<Self> {
-        let m = v.as_object()?;
-        let num = |v: &Value| v.as_f64().filter(|v| v.is_finite());
+    fn parse(v: &QuerySpec) -> Option<Self> {
+        let num = |v: f64| v.is_finite().then_some(v as f32);
         let mut q = Query { kind: 0, shape: Shape::All, has: 0, lacks: 0, name: None, tag: None, status: None, status_key: None, exclude: 0, limit: 0 };
-        for (k, v) in m {
-            match k.as_str() {
-                "kind" => q.kind = match v.as_str()? { "bloon" => BLOON, "tower" => TOWER, "projectile" => PROJECTILE, _ => return None },
-                "circle" => {
-                    let a = v.as_array().filter(|a| a.len() == 3)?;
-                    let c = [num(&a[0])? as f32, num(&a[1])? as f32, num(&a[2])? as f32];
-                    if c[2] < 0.0 { return None; }
-                    q.shape = Shape::Circle(c);
-                }
-                "path" => {
-                    let a = v.as_array().filter(|a| a.len() == 3)?;
-                    q.shape = Shape::Path(u8::try_from(a[0].as_u64()?).ok()?, num(&a[1])? as f32, num(&a[2])? as f32);
-                }
-                "has" => q.has = u32::try_from(v.as_u64()?).ok()?,
-                "lacks" => q.lacks = u32::try_from(v.as_u64()?).ok()?,
-                "name" => q.name = Some(v.as_str().filter(|s| s.len() <= 96)?.to_owned()),
-                "tag" => q.tag = Some(v.as_str().filter(|s| s.len() <= 64)?.to_owned()),
-                "status" => q.status = Some(v.as_str().filter(|s| !s.is_empty() && s.len() <= 98)?.to_owned()),
-                "exclude" => q.exclude = v.as_i64()?,
-                "limit" => q.limit = usize::try_from(v.as_u64()?).ok().filter(|n| (1..=MAX_QUERY).contains(n))?,
-                _ => return None,
-            }
+        q.kind = match v.kind.as_str() { "bloon" => BLOON, "tower" => TOWER, "projectile" => PROJECTILE, _ => return None };
+        if let Some([x, y, r]) = v.circle {
+            let c = [num(x)?, num(y)?, num(r)?];
+            if c[2] < 0.0 { return None; }
+            q.shape = Shape::Circle(c);
         }
+        if let Some((path, from, to)) = v.path { q.shape = Shape::Path(u8::try_from(path).ok()?, num(from)?, num(to)?); }
+        if let Some(has) = v.has { q.has = u32::try_from(has).ok()?; }
+        if let Some(lacks) = v.lacks { q.lacks = u32::try_from(lacks).ok()?; }
+        if let Some(n) = &v.name { q.name = Some(n.clone()).filter(|s| s.len() <= 96); q.name.as_ref()?; }
+        if let Some(t) = &v.tag { q.tag = Some(t.clone()).filter(|s| s.len() <= 64); q.tag.as_ref()?; }
+        if let Some(st) = &v.status { q.status = Some(st.clone()).filter(|s| !s.is_empty() && s.len() <= 98); q.status.as_ref()?; }
+        if let Some(e) = v.exclude { q.exclude = e; }
+        if let Some(l) = v.limit { q.limit = usize::try_from(l).ok().filter(|n| (1..=MAX_QUERY).contains(n))?; }
         let bloon_only = q.has != 0 || q.lacks != 0 || q.tag.is_some() || matches!(q.shape, Shape::Path(..));
         (q.kind != 0 && q.limit != 0 && (q.kind == BLOON || !bloon_only) && (q.kind != PROJECTILE || q.name.is_none() && q.status.is_none())).then_some(q)
     }
-    fn run(&self, g: &Game, call: &mut Call) -> Vec<i64> {
+    /// (reference, index) of each match, in order.
+    fn run(&self, g: &Game, call: &mut Call) -> Vec<(i64, usize)> {
         let exclude = split(self.exclude).filter(|e| e.0 == self.kind).map_or(0, |e| e.1);
         let owner = self.status_key.map_or("", |k| g.mod_statuses[k as usize].owner.as_str());
         let lacks_status = |slots: &ModSlots| self.status_key.is_some_and(|k| !has_status(slots, owner, k));
@@ -519,7 +544,7 @@ impl Query {
             _ => Some(0.0),
         };
         // (key, id, layer): nearest first, or furthest along the track for bloons without a circle.
-        let mut found: Vec<(f32, u64, u64)> = Vec::new();
+        let mut found: Vec<(f32, u64, u64, usize)> = Vec::new();
         match self.kind {
             BLOON => {
                 call.charge(g.bloons.len() as u64);
@@ -542,26 +567,26 @@ impl Query {
                     if let Some(tag) = &self.tag {
                         if !d.tags.iter().any(|t| t == tag) && !b.mod_tags.as_deref().into_iter().flatten().any(|(t, exp, _)| t == tag && *exp > g.sim_elapsed) { continue; }
                     }
-                    found.push((key, b.id, b.layer));
+                    found.push((key, b.id, b.layer, i));
                 }
             }
             TOWER => {
                 call.charge(g.towers.len() as u64);
-                for t in &g.towers {
+                for (i, t) in g.towers.iter().enumerate() {
                     if t.id == exclude || self.name.as_deref().is_some_and(|n| g.tower_defs[t.def].0 != n) || lacks_status(&t.mod_data) { continue; }
-                    if let Some(k) = near(t.pos) { found.push((k, t.id, 0)); }
+                    if let Some(k) = near(t.pos) { found.push((k, t.id, 0, i)); }
                 }
             }
             _ => {
                 call.charge(g.projectiles.len() as u64);
-                for p in &g.projectiles {
+                for (i, p) in g.projectiles.iter().enumerate() {
                     if p.uid == exclude { continue; }
-                    if let Some(k) = near(p.pos) { found.push((k, p.uid, 0)); }
+                    if let Some(k) = near(p.pos) { found.push((k, p.uid, 0, i)); }
                 }
             }
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-        found.iter().take(self.limit).map(|f| make(self.kind, f.1)).collect()
+        found.iter().take(self.limit).map(|f| (make(self.kind, f.1), f.3)).collect()
     }
 }
 
@@ -587,16 +612,18 @@ mod tests {
         store(&mut s, Slot { owner: "b".into(), ..Default::default() });
         assert_eq!(s, None);
     }
+    /// A spec as Rhai's map gives it (through `QuerySpec`).
+    fn parse(v: &Value) -> Option<Query> { Query::parse(&serde_json::from_value(v.clone()).ok()?) }
     #[test] fn mod_query_specs_are_strict() {
-        let ok = Query::parse(&json!({"kind":"bloon","circle":[1,2,3],"has":32,"tag":"x","exclude":0,"limit":4})).unwrap();
+        let ok = parse(&json!({"kind":"bloon","circle":[1,2,3],"has":32,"tag":"x","exclude":0,"limit":4})).unwrap();
         assert_eq!(ok.shape, Shape::Circle([1.0, 2.0, 3.0]));
-        assert_eq!(Query::parse(&json!({"kind":"tower","status":"m:aura","limit":2})).unwrap().status.as_deref(), Some("m:aura"));
+        assert_eq!(parse(&json!({"kind":"tower","status":"m:aura","limit":2})).unwrap().status.as_deref(), Some("m:aura"));
         for bad in [json!({"kind":"bloon"}), json!({"kind":"bloon","limit":0}), json!({"kind":"bloon","limit":257}),
             json!({"kind":"tower","limit":1,"has":1}), json!({"kind":"tower","limit":1,"path":[0,0,1]}),
             json!({"kind":"bloon","limit":1,"circle":[0,0,-1]}), json!({"kind":"projectile","limit":1,"status":"x"}),
             json!({"kind":"bloon","limit":1,"status":""}),
             json!({"kind":"projectile","limit":1,"name":"x"}), json!([1])] {
-            assert_eq!(Query::parse(&bad), None, "{bad}");
+            assert!(parse(&bad).is_none(), "{bad}");
         }
     }
 }

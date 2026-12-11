@@ -33,16 +33,18 @@ fn check(v: f64, f: impl FnOnce(f64) -> bool) -> bool { f(v) }
 fn write<C>(c: C, x: f64, f: impl FnOnce(C, f64) -> Apply) -> Apply { f(c, x) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope { Bloon, Tower, Projectile, Match, Event, Source, Decide }
+pub enum Scope { Bloon, Tower, Projectile, Match, Event, Source, Decide, Text }
 impl Scope {
     pub fn label(self) -> &'static str {
-        ["bloon", "tower", "projectile", "match", "event", "source", "decide"][self as usize]
+        ["bloon", "tower", "projectile", "match", "event", "source", "decide", "text"][self as usize]
     }
     pub fn entity_kind(self) -> Option<u8> {
         match self { Self::Bloon => Some(BLOON), Self::Tower => Some(TOWER), Self::Projectile => Some(PROJECTILE), _ => None }
     }
 }
-pub struct FieldInfo { pub id: u32, pub name: &'static str, pub scope: Scope, pub settable: bool, pub doc: &'static str }
+/// `paths`: where a value lives in an event's payload (JSON pointers, first found wins), for the
+/// rows `num` / `event_text` read from it generically.
+pub struct FieldInfo { pub id: u32, pub name: &'static str, pub scope: Scope, pub settable: bool, pub doc: &'static str, pub paths: &'static [&'static str] }
 impl FieldInfo {
     /// The manifest `api_version` a script needs to read it with `num` (ids below 100 are api 1's).
     /// (`decide`: 0-6 are api 1's, `lives` / `skip` / `target` api 2's.)
@@ -59,7 +61,7 @@ macro_rules! entity_fields {
      $( $id:literal $name:literal $doc:literal => get $get:expr $(, set $ok:expr => $apply:expr)? ;)*) => {
         pub mod $m {
             use super::*;
-            pub const FIELDS: &[FieldInfo] = &[$(FieldInfo { id: $id, name: $name, scope: Scope::$scope, settable: entity_fields!(@has $($ok)?), doc: $doc }),*];
+            pub const FIELDS: &[FieldInfo] = &[$(FieldInfo { id: $id, name: $name, scope: Scope::$scope, settable: entity_fields!(@has $($ok)?), doc: $doc, paths: &[] }),*];
             pub fn get(g: &Game, i: usize, field: u32) -> Option<f64> {
                 let ($cg, $ci) = (g, i);
                 match field { $($id => Some(read($ctx, $get)),)* _ => None }
@@ -151,8 +153,8 @@ entity_fields! { projectile, Projectile, ctx |g, i| (g, &g.projectiles[i]), cur 
 }
 
 macro_rules! info_rows {
-    ($table:ident: $( $id:literal $scope:ident $name:literal $doc:literal; )*) => {
-        pub const $table: &[FieldInfo] = &[$(FieldInfo { id: $id, name: $name, scope: Scope::$scope, settable: false, doc: $doc }),*];
+    ($table:ident: $( $id:literal $scope:ident $name:literal $doc:literal $([$($p:literal),*])?; )*) => {
+        pub const $table: &[FieldInfo] = &[$(FieldInfo { id: $id, name: $name, scope: Scope::$scope, settable: false, doc: $doc, paths: &[$($($p),*)?] }),*];
     };
 }
 // Values: `mod_runtime::GameView::num` (they depend on the hook).
@@ -178,6 +180,28 @@ info_rows! { CONTEXT:
     186 Event "event.dx" "Pointer lock: x movement."; 187 Event "event.dy" "Pointer lock: y movement.";
     188 Source "source.player" "The source's co-op slot (-1 none)."; 189 Event "event.path" "The event bloon's track (-1 none).";
     190 Match "player" "The acting player (-1 the step's own work).";
+    // (Read from the event's payload: `paths`.)
+    192 Event "event.stacks" "Status events: its stacks." ["/stacks"];
+    193 Event "event.paragon" "Upgrade hooks: 1 for a paragon." ["/paragon"];
+    194 Event "event.cost" "Placing / upgrading: the cost." ["/cost"];
+    195 Event "event.round" "Round hooks: the round." ["/round"];
+    196 Event "event.id" "The event's entity id (bloon, projectile, tower)." ["/id", "/tower/id"];
+    197 Event "event.layer" "Bloon events: the layer." ["/layer"];
+    210 Event "event.looks.0.yaw" "`on_tick`: player 0's look (look mode)." ["/looks/0/0"]; 211 Event "event.looks.0.pitch" "" ["/looks/0/1"];
+    212 Event "event.looks.1.yaw" "Player 1's." ["/looks/1/0"]; 213 Event "event.looks.1.pitch" "" ["/looks/1/1"];
+    214 Event "event.looks.2.yaw" "Player 2's." ["/looks/2/0"]; 215 Event "event.looks.2.pitch" "" ["/looks/2/1"];
+    216 Event "event.looks.3.yaw" "Player 3's." ["/looks/3/0"]; 217 Event "event.looks.3.pitch" "" ["/looks/3/1"];
+}
+// Text in an event (`event_text`): from the payload, or the hook's bloon's name.
+info_rows! { TEXT:
+    200 Text "event.bloon" "The bloon type's name." ["/bloon/bloon", "/bloon"];
+    201 Text "event.tower" "The tower type's name." ["/tower/tower", "/tower"];
+    202 Text "event.key" "The key's name." ["/key"];
+    203 Text "event.name" "The name (an ability's, a widget action's)." ["/name"];
+    204 Text "event.reason_name" "Why it happened (`on_bloon_gone`, `on_projectile_end`)." ["/reason"];
+    205 Text "event.status" "The status." ["/status"];
+    206 Text "event.ability" "The ability." ["/ability"];
+    207 Text "event.tag" "The tag (a pick's, a query's, an ability's)." ["/tag"];
 }
 // `decide(id, value)`: what a `before_*` hook changes (`mod_wasm` "decide").
 info_rows! { DECIDE:
@@ -189,7 +213,7 @@ info_rows! { DECIDE:
 
 /// Every `num` / entity field (one id space; `DECIDE` is another).
 pub fn all() -> impl Iterator<Item = &'static FieldInfo> {
-    bloon::FIELDS.iter().chain(tower::FIELDS).chain(projectile::FIELDS).chain(CONTEXT)
+    bloon::FIELDS.iter().chain(tower::FIELDS).chain(projectile::FIELDS).chain(CONTEXT).chain(TEXT)
 }
 /// A field's id by name (`field("bloon.hp")`, Rhai `get(r, "bloon.hp")`).
 pub fn field_id(name: &str) -> Option<u32> {
@@ -206,24 +230,6 @@ pub fn settable(field: u32, v: f64) -> bool {
     match field_kind(field) { Some(BLOON) => bloon::settable(field, v), Some(TOWER) => tower::settable(field, v), Some(_) => projectile::settable(field, v), None => false }
 }
 
-/// Bulk read: per live bloon (list order), its reference then each field, as little-endian f64.
-/// Returns how many rows there are, the whole rows that fit in `cap` bytes, and the host work.
-pub fn bloon_rows(g: &Game, fields: &[u32], cap: usize) -> Option<(usize, Vec<u8>, u64)> {
-    if fields.is_empty() || fields.len() > 16 || fields.iter().any(|f| field_kind(*f) != Some(BLOON)) { return None; }
-    let row = 8 * (1 + fields.len());
-    let (mut n, mut out) = (0, Vec::with_capacity(cap.min(g.bloons.len() * row)));
-    for (i, b) in g.bloons.iter().enumerate() {
-        if b.hp <= 0 { continue; }
-        n += 1;
-        if out.len() + row > cap { continue; }
-        out.extend((make(BLOON, b.id) as f64).to_le_bytes());
-        for &f in fields { out.extend(bloon::get(g, i, f).unwrap_or(f64::NAN).to_le_bytes()); }
-    }
-    // Host work in `mod_refs` units: the scan, plus a quarter unit a value.
-    let units = g.bloons.len() as u64 + (n * fields.len()) as u64 / 4;
-    Some((n, out, units))
-}
-
 // ---- Generated files ----
 
 fn ident(name: &str) -> String { name.replace('.', "_") }
@@ -231,6 +237,10 @@ fn ident(name: &str) -> String { name.replace('.', "_") }
 pub fn lock() -> String {
     let mut out = String::from("# Generated from renderer/src/mod_schema.rs; ids are permanent (see its header).\n");
     for f in all().chain(DECIDE) { out += &format!("{} {} {} {}\n", f.scope.label(), f.id, f.name, if f.settable { "rw" } else { "r" }); }
+    for h in crate::mod_helpers::HELPERS {
+        let args: Vec<String> = h.args.iter().map(|(n, t)| format!("{n}:{t}")).collect();
+        out += &format!("helper {} {}({}) -> {}\n", h.id, h.name, args.join(","), h.outputs.join(","));
+    }
     for c in crate::mod_commands::COMMANDS {
         out += &format!("command {} {}\n", c.id, c.op());
         for f in c.fields { out += &format!("command {}.{} {}.{} {}\n", c.id, f.id, c.op(), f.name, f.ty.replace(' ', "")); }
@@ -298,12 +308,39 @@ pub fn sdk_commands() -> String {
     }
     out
 }
+/// `tools/modsdk-rs/src/helpers_gen.rs`: a typed function per read helper.
+pub fn sdk_helpers() -> String {
+    let mut out = String::from("// Generated from renderer/src/mod_helpers.rs by mod_schema's `generated_files_are_current` test\n// (RRBTD6_BLESS=1 rewrites it). Don't edit.\n\nuse crate::abi::host_helper;\nfn run<const N: usize>(id: u32, args: &[f64]) -> Option<[f64; N]> {\n    let mut out = [0.0; N];\n    let k = unsafe { host_helper(id, args.as_ptr(), args.len(), out.as_mut_ptr(), N) };\n    (k == N as i32).then_some(out)\n}\n");
+    for h in crate::mod_helpers::HELPERS {
+        let ty = |t: &str| match t { "u8" => "u8", "usize" => "u32", _ => "f64" };
+        let args: Vec<String> = h.args.iter().map(|(n, t)| format!("{n}: {}", ty(t))).collect();
+        let pass: Vec<String> = h.args.iter().map(|(n, _)| format!("{n} as f64")).collect();
+        let n = h.outputs.len();
+        out += "\n";
+        for l in h.doc.trim().lines() { out += &format!("///{l}\n"); }
+        if n == 1 {
+            out += &format!("pub fn {}({}) -> Option<f64> {{ run::<1>({}, &[{}]).map(|o| o[0]) }}\n", h.name, args.join(", "), h.id, pass.join(", "));
+        } else {
+            let st: String = h.name.split('_').map(|w| { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_ascii_uppercase().to_string() + c.as_str()) }).collect();
+            let fields: Vec<String> = h.outputs.iter().map(|o| format!("pub {o}: f64")).collect();
+            let fill: Vec<String> = h.outputs.iter().enumerate().map(|(i, o)| format!("{o}: o[{i}]")).collect();
+            out += &format!("pub fn {}({}) -> Option<{st}> {{ run::<{n}>({}, &[{}]).map(|o| {st} {{ {} }}) }}\n", h.name, args.join(", "), h.id, pass.join(", "), fill.join(", "));
+            out += &format!("/// `{}`'s answer.\n#[derive(Clone, Copy, Debug, PartialEq)]\npub struct {st} {{ {} }}\n", h.name, fields.join(", "));
+        }
+    }
+    out
+}
 /// `mods/FIELDS.md`: the field reference.
 pub fn reference() -> String {
     let mut out = String::from("<!-- Generated from renderer/src/mod_schema.rs; don't edit. -->\n# Mod fields\n\nRead with `num(id)` in a hook (api 1 for ids below 100), `get(r, name)` / `entity::get` on an\nentity reference (api 2). `rw` fields can be written with `set`; values outside the range are refused.\n");
-    for (title, rows) in [("Bloon", bloon::FIELDS), ("Tower", tower::FIELDS), ("Projectile", projectile::FIELDS), ("Match, event and source", CONTEXT), ("Decisions (`decide`)", DECIDE)] {
+    for (title, rows) in [("Bloon", bloon::FIELDS), ("Tower", tower::FIELDS), ("Projectile", projectile::FIELDS), ("Match, event and source", CONTEXT), ("Event text (`event_text`)", TEXT), ("Decisions (`decide`)", DECIDE)] {
         out += &format!("\n## {title}\n\n| Id | Name | | api | |\n|---|---|---|---|---|\n");
         for f in rows { out += &format!("| {} | `{}` | {} | {} | {} |\n", f.id, f.name, if f.settable { "rw" } else { "r" }, f.api(), f.doc); }
+    }
+    out += "\n## Read helpers (Wasm)\n\n`rtd6_mod::helpers::closest_point(x, y)`: numbers in, numbers out, by id (Rhai has the same helpers by name).\n\n| Id | Helper | Returns | |\n|---|---|---|---|\n";
+    for h in crate::mod_helpers::HELPERS {
+        let args: Vec<String> = h.args.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+        out += &format!("| {} | `{}({})` | {} | {} |\n", h.id, h.name, args.join(", "), h.outputs.join(", "), h.doc.trim());
     }
     out += "\n## Commands\n\nRhai: a map, `#{op: \"cash\", amount: 25}`. Rust: `cmd::cash(25.0).player(1).send()`, sent by number. Optional\nfields can be left out (each has a default).\n\n| Id | Command | Fields (id name: type) | |\n|---|---|---|---|\n";
     for c in crate::mod_commands::COMMANDS {
@@ -333,7 +370,7 @@ mod tests {
             assert!(new.lines().any(|l| l == line), "mod_schema.lock line changed or removed: {line:?} (field ids are permanent)");
         }
         let mut stale = vec![];
-        for (path, text) in [(lock_path, new), (root.join("tools/modsdk-rs/src/schema_gen.rs"), sdk_rust()), (root.join("tools/modsdk-rs/src/commands_gen.rs"), sdk_commands()), (root.join("mods/FIELDS.md"), reference())] {
+        for (path, text) in [(lock_path, new), (root.join("tools/modsdk-rs/src/schema_gen.rs"), sdk_rust()), (root.join("tools/modsdk-rs/src/commands_gen.rs"), sdk_commands()), (root.join("tools/modsdk-rs/src/helpers_gen.rs"), sdk_helpers()), (root.join("mods/FIELDS.md"), reference())] {
             if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) { continue; }
             if bless { std::fs::write(&path, text).unwrap() } else { stale.push(path.display().to_string()) }
         }

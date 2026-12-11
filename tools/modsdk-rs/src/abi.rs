@@ -255,12 +255,6 @@ unsafe extern "C" {
     #[link_name = "is_name"] pub(crate) fn host_is_name(ptr: *const u8, len: usize) -> u32;
     /// Needs api_version 2. `before_damage`: 1 if the hit bloon has this tag (native or mod).
     #[link_name = "has_tag"] pub(crate) fn host_has_tag(ptr: *const u8, len: usize) -> u32;
-    /// Needs api_version 2. Reads the value at a dotted path of the Rhai `ctx` ("event.tower",
-    /// "event.items.0.id") encoded into `out`; returns the size it needs.
-    #[link_name = "get"] pub(crate) fn host_get(path: *const u8, len: usize, out: *mut u8, cap: usize) -> u32;
-    /// Needs api_version 2. A read helper (`query_bloons_near`, `track_info`...): `args` is an
-    /// encoded array, the result is encoded into `out`; returns the size it needs.
-    #[link_name = "call"] pub(crate) fn host_call(name: *const u8, len: usize, args: *const u8, args_len: usize, out: *mut u8, cap: usize) -> u32;
     /// Needs api_version 2. Sets decision `field` (`DECIDE_*`) to `value` for the hook; no result.
     #[link_name = "decide"] pub(crate) fn host_decide(field: u32, value: f64);
     /// Needs api_version 2. Native field `field` (a `field` id) of entity reference `r`; NaN if
@@ -311,10 +305,17 @@ unsafe extern "C" {
     #[link_name = "shader_dirty"] pub(crate) fn host_shader_dirty(id: u32, first: u32, count: u32) -> u32;
     /// Needs api_version 2. Sets uniform `id` to (x, y, z, w); NaN or infinity refused. Returns 0 / 2.
     #[link_name = "shader_uniform"] pub(crate) fn host_shader_uniform(id: u32, x: f64, y: f64, z: f64, w: f64) -> u32;
+    /// Needs api_version 2. An entity query's matches as rows: `spec` as for `query`, `fields` `n`
+    /// u32 field ids of the query's kind (at most 16); writes whole rows (reference, then each
+    /// field) of f64 to `out` (`cap` bytes). Returns how many matched, -1 if refused.
+    #[link_name = "query_rows"] pub(crate) fn host_query_rows(spec: *const u8, len: usize, fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
+    /// Needs api_version 2. Event text field `field` (`fields::id::EVENT_BLOON`, ...): writes its
+    /// UTF-8 to `out` if it fits in `cap`; returns its length, -1 if the hook has none.
+    #[link_name = "event_text"] pub(crate) fn host_event_text(field: u32, out: *mut u8, cap: usize) -> i32;
+    /// Needs api_version 2. Read helper `id` (`helpers`, `mods/FIELDS.md`): `n` f64 arguments;
+    /// writes up to `cap` f64 outputs. Returns how many it has, -1 if refused or nothing there.
+    #[link_name = "helper"] pub(crate) fn host_helper(id: u32, args: *const f64, n: usize, out: *mut f64, cap: usize) -> i32;
     /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
     /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
     #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
-    /// Needs api_version 2. SPIKE: per live bloon, its reference then each of `fields` (at most
-    /// 16 bloon field ids), little-endian f64, whole rows only. Returns the row count, -1 if refused.
-    #[link_name = "entity_rows"] pub(crate) fn host_entity_rows(fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
 }

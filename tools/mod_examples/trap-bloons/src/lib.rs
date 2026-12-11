@@ -4,12 +4,12 @@
 //! - Bomb Bloon: popped, it goes off like a Bomb Shooter's bomb, popping the bloons around it.
 //! Both are tinted when they appear, so they can be told apart.
 #![no_std]
-use rtd6_mod::{entity, events, get_number, get_str, projectile, visual};
+use rtd6_mod::{entity, event, event_text, events, fields::id, projectile, visual};
 
 const SPIKE: &str = "trap-bloons-SpikeBloon";
 const BOMB: &str = "trap-bloons-BombBloon";
 
-fn bloon<'a>(buf: &'a mut [u8]) -> &'a str { get_str("event.bloon", buf).unwrap_or("") }
+fn bloon<'a>(buf: &'a mut [u8]) -> &'a str { event_text(id::EVENT_BLOON, buf).unwrap_or("") }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_bloon_spawn() {
@@ -23,6 +23,5 @@ pub extern "C" fn on_bloon_gone() {
     if events::reason() != events::POPPED { return; }
     let mut buf = [0u8; 48];
     let template = match bloon(&mut buf) { SPIKE => "spikes", BOMB => "bomb", _ => return };
-    let (Some(x), Some(y)) = (get_number("event.x"), get_number("event.y")) else { return };
-    projectile::spawn(template, x, y, 0.0);
+    projectile::spawn(template, event::x(), event::y(), 0.0);
 }

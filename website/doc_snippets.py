@@ -71,38 +71,16 @@ pub fn commands(id: u64, layer: u64) {
 '''
 
 INSPECT_RS = '''
-use core::fmt::{self, Write};
-use rtd6_mod::{get_number, cmd};
+use rtd6_mod::{entity::Query, fields::id};
 
-// A path like "event.items.3.id", built without an allocator.
-struct Path([u8; 40], usize);
-impl Write for Path {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        let end = self.1 + s.len();
-        let room = self.0.get_mut(self.1..end).ok_or(fmt::Error)?;
-        room.copy_from_slice(s.as_bytes());
-        self.1 = end;
-        Ok(())
-    }
-}
-fn item(i: u32, key: &str) -> Option<f64> {
-    let mut p = Path([0; 40], 0);
-    write!(p, "event.items.{i}.{key}").ok()?;
-    get_number(core::str::from_utf8(&p.0[..p.1]).ok()?)
-}
-
+// Wasm reads entities directly (no inspect round trip): up to 8 towers, each a row of
+// its reference, then the fields asked for, as numbers.
 #[unsafe(no_mangle)]
 pub extern "C" fn on_new_game() {
-    cmd::inspect(|q| q.str("kind", "towers").int("offset", 0).int("limit", 8).str("tag", "my-list")).send();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn on_query() {
-    let mut i = 0;
-    while let Some(id) = item(i, "id") {
-        // id is a stable entity ID, not an array index.
-        let _ = id;
-        i += 1;
+    let mut rows = [0.0; 8 * 3];
+    let n = Query::towers().limit(8).rows(&[id::TOWER_X, id::TOWER_Y], &mut rows).unwrap_or(0);
+    for row in rows.chunks(3).take(n.min(8)) {
+        let (_tower, _x, _y) = (row[0] as i64, row[1], row[2]);
     }
 }
 '''
@@ -124,11 +102,11 @@ pub fn patch(id: u64, layer: u64) {
 '''
 
 INTERCEPT_RS = '''
-use rtd6_mod::{bloon_is, decide, event, get_number, get_str};
+use rtd6_mod::{bloon_is, decide, event, event_text, fields::id, num};
 
 fn tower_is(name: &str) -> bool {
     let mut buf = [0u8; 64];
-    get_str("event.tower", &mut buf) == Some(name)
+    event_text(id::EVENT_TOWER, &mut buf) == Some(name)
 }
 
 #[unsafe(no_mangle)]
@@ -151,7 +129,7 @@ pub extern "C" fn before_sell() {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn before_upgrade() {
-    if get_number("event.paragon") == Some(1.0) { decide::cancel(); }
+    if num(id::EVENT_PARAGON) == 1.0 { decide::cancel(); }
 }
 '''
 
@@ -312,12 +290,12 @@ pub extern "C" fn before_damage() {
 '''
 
 R_NOSELL_RS = '''
-use rtd6_mod::{decide, get_str};
+use rtd6_mod::{decide, event_text, fields::id};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn before_sell() {
     let mut buf = [0u8; 64];
-    if get_str("event.tower", &mut buf) == Some("DartMonkey") {
+    if event_text(id::EVENT_TOWER, &mut buf) == Some("DartMonkey") {
         decide::cancel();
     }
 }

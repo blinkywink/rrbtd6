@@ -101,7 +101,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 <p>Define only the hooks you need, each an exported <code>extern "C" fn()</code> with the same name as the Rhai callback and
 no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
 Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
-<code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
+field by number with <code>num</code> and <code>event_text</code>, and sends commands with
 <code>cmd::…().send()</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 </div>
 
@@ -113,8 +113,8 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
 <p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
 <code>ctx::tick()</code>, <code>ctx::popped()</code>, <code>ctx::tower_count()</code>, <code>ctx::bloon_count()</code> and
-<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1), or <code>get_number("cash")</code> by path.
-<code>event</code> fields are read by path too, such as <code>get_number("event.x")</code>.</p>
+<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1).
+<code>event</code> fields are read by number, such as <code>event::x()</code> or <code>num(fields::id::EVENT_COST)</code>.</p>
 <div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>cash</code></td><td>Current cash</td></tr><tr><td><code>lives</code></td><td>Current lives</td></tr><tr><td><code>round</code></td><td>Completed rounds</td></tr><tr><td><code>tick</code></td><td>Simulation step</td></tr><tr><td><code>popped</code></td><td>Pops (in <code>on_pop</code>, this step's)</td></tr><tr><td><code>tower_count</code>, <code>bloon_count</code></td><td>Live counts</td></tr><tr><td><code>sandbox</code></td><td>Whether this is a Sandbox match</td></tr><tr><td><code>event</code></td><td>Hook-specific data, when present</td></tr></tbody></table></div>
 
 <h2 id="commands">Commands</h2>

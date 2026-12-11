@@ -171,3 +171,53 @@ Then stage 3b/c: `call` -> typed imports and `entity_rows` for all kinds; `get` 
   `cmd::ui(|w| w.str("id", "p")).send()`); `mods/FIELDS.md` "Commands".
 - SDK: `Op` (a command by id, for one the SDK doesn't know yet) and `Value` (nested values)
   replace `Cmd`; examples, README and website samples use `cmd::`.
+
+## Stages 3b and 3c (2026-12-11): no `call`, no `get` for Wasm
+
+Wasm now reads nothing by name and gets no JSON from the host (Rhai keeps both).
+
+- **3b, read helpers by number** (`renderer/src/mod_helpers.rs`): one `helpers!` declaration per
+  helper (id, typed arguments, named outputs) generates `run` and `HELPERS`; one import,
+  `helper(id, args, n, out, cap)`, numbers in and out. Generated SDK wrappers
+  (`tools/modsdk-rs/src/helpers_gen.rs`: `helpers::closest_point(x, y) -> Option<ClosestPoint>`),
+  lock lines (`helper 6 closest_point(x:f32,y:f32) -> ...`), `FIELDS.md` "Read helpers". The SDK's
+  `players::` / `track::` wrap them. Helpers: `players`, `cash_of`, `track_count`, `track_info`,
+  `point_at`, `closest_point`.
+- **3b, entities with their fields**: `query_rows(spec, fields, out)` runs any entity query (any
+  kind, its filters and order) and writes a row per match: reference, then the fields (schema
+  getters), f64. Replaces the spike's bloon-only `entity_rows` and the `query_*` JSON helpers. The
+  query spec is a typed serde struct (`mod_refs::QuerySpec`): Wasm's is read from the bytes
+  (`mod_wire::value`), Rhai's from its map; `query` takes the same. SDK `Query::...rows(&fields,
+  &mut out)`. 4 fields of 256 bloons (`mod_runtime::bulk_read::bulk_read_costs`): one `entity_get` per
+  field 68.3 us, fuel 21,810; one `query_rows` 10.2 us, fuel 15,539 (same values).
+- **3c, event fields by number**: schema rows can name payload paths (`event.stacks`,
+  `event.paragon`, `event.cost`, `event.round`, `event.id`, `event.layer`, `event.looks.P.yaw /
+  pitch`), read by `num` generically; `event.x` / `y` also read bloon events' `x` / `y`. Text rows
+  (`TEXT` scope: `event.bloon`, `event.tower`, `event.key`, `event.name`, `event.reason_name`,
+  `event.status`, `event.ability`, `event.tag`) through one import, `event_text(field, out, cap)`.
+  `is_name` also matches a payload whose `bloon` is the name.
+- **Gone for Wasm**: `call`, `get`, `entity_rows` (a module importing one, or `command` /
+  `command_bin`, is refused: "rebuild it with the current rtd6-mod SDK"); SDK `get_number`,
+  `get_str`, `get_str_buf_len`, `call_raw`. Examples and docs ported; the docs' `inspect` Rust twin
+  now reads entities with `Query::rows`.
+- **Still**: the payloads are built as JSON for every event (Rhai's `ctx.event` needs them); Wasm
+  reads them by number, but a Wasm-only hook could skip building them with typed payloads. The
+  query spec and `visual_show`'s look are still maps with string keys (they could go by number
+  like commands). Rhai's helpers and `get` still go through JSON (allowed: owner, 2026-12-11).
+
+## Benchmark and a bug it found (2026-12-11)
+
+Whole simulation steps, the same test in both engines (3,000 steps, best of 5, twice each; Wasm
+examples built with each engine's SDK). Microseconds a step, original `wasm-mods` / this branch:
+no mod, default map, 3 Darts 10.5-10.6 / 10.2-10.5; `ricochet` (Wasm entity reads and writes)
+11.1 / 11.1-11.3; no mod, Infernal, 2-player co-op 1.0 / 1.0; `versus-lanes` Wasm 15.9-16.3 /
+16.1-16.3; `versus-lanes` Rhai 22.4-22.9 / 22.0-22.1. No difference past the noise, and the same
+end state in each case: a step is mostly the simulation. The gains are per call (`query_rows`
+above). Bench copies and `game/mod_bench.rs`: `/Volumes/OmData/rrbtd6-spike-schema-target/bench/`.
+
+The bench found that the SDK's nested-value builder allowed 8 levels while `versus-lanes`'s
+send panel nests 9: since stage 3a the Wasm example's panels were silently not sent (`send`
+returned false). Fixed: the SDK allows 32, the engine's limit, with an SDK test of 10 levels. It
+went unseen because the Wasm `versus-lanes` test skipped itself when the example's `out/` wasn't
+built, so the command-log comparisons above covered only its Rhai twin; the test now fails with
+a build instruction instead.

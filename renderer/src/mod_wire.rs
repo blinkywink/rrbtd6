@@ -78,6 +78,14 @@ impl<'de> MapAccess<'de> for Items<'_, 'de> {
     fn size_hint(&self) -> Option<usize> { Some(self.left) }
 }
 
+/// One encoded value (a query spec, say) read into `T`; the bytes must hold exactly it.
+pub fn value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let mut w = Wire { b: bytes, depth: 0 };
+    let v = T::deserialize(&mut w).map_err(|e| e.to_string())?;
+    if !w.b.is_empty() { return Err("trailing bytes".into()); }
+    Ok(v)
+}
+
 /// A command's fields on the wire: `count` times a u16 field id, then its value.
 struct Fields<'a, 'de> { w: &'a mut Wire<'de>, left: u16 }
 impl crate::mod_commands::Source for Fields<'_, '_> {

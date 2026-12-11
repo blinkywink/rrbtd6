@@ -684,10 +684,9 @@ fn mod_versus_lanes_example_rhai() {
 #[test]
 fn mod_versus_lanes_example_wasm() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes"));
-    let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/lanes.wasm"))) else {
-        eprintln!("versus-lanes not built; skipped");
-        return;
-    };
+    // (Built, not skipped: a skip once hid the SDK dropping the send panels.)
+    let build = "build tools/mod_examples/versus-lanes first (cargo build --release --target wasm32-unknown-unknown, then modsdk.py build: see its mod.py)";
+    let (manifest, module) = (std::fs::read(dir.join("out/mod.json")).expect(build), std::fs::read(dir.join("out/assets/scripts/lanes.wasm")).expect(build));
     let m = crate::modding::Manifest::parse(&manifest).unwrap();
     let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
     let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();

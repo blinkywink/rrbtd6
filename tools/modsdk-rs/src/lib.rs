@@ -67,38 +67,16 @@ pub fn bloon_has_tag(tag: &str) -> bool { unsafe { host_has_tag(tag.as_ptr(), ta
 // Values cross as bytes: a tag (0 unit, 1 false, 2 true, 3 i64, 4 f64, 5 string, 6 array,
 // 7 map), little-endian numbers, u32 lengths, map keys as untagged strings in sorted order.
 
-/// Reads the value at a dotted path of the Rhai `ctx`, e.g. "event.tower" or "event.items.0.id".
-/// Returns the size it needs; `out` holds it only if that fits.
-pub fn get_raw(path: &str, out: &mut [u8]) -> usize {
-    unsafe { host_get(path.as_ptr(), path.len(), out.as_mut_ptr(), out.len()) as usize }
-}
-/// A read helper (`query_bloons_near`, `track_info`...); `args` is an encoded array.
-pub fn call_raw(name: &str, args: &[u8], out: &mut [u8]) -> usize {
-    unsafe { host_call(name.as_ptr(), name.len(), args.as_ptr(), args.len(), out.as_mut_ptr(), out.len()) as usize }
-}
 
 /// Co-op players (api_version 2; `README.md` "Players and versus"): a player is a co-op slot
 /// (0-3), always 0 in single player. `ctx::player()` and `events::player()` say who acted.
 pub mod players {
-    use super::{call_raw, number};
     /// The filled slots as bits (bit n: slot n is in the match).
-    pub fn mask() -> u8 {
-        let mut out = [0u8; 41];
-        let n = call_raw("players", &[6, 0, 0, 0, 0], &mut out);
-        if n > out.len() || out[0] != 6 { return 0; }
-        out[5..n].chunks(9).filter_map(number).fold(0, |m, s| m | 1u8.checked_shl(s as u32).unwrap_or(0))
-    }
+    pub fn mask() -> u8 { super::helpers::players().map_or(0, |m| m as u8) }
     /// How many players are in the match.
     pub fn count() -> u32 { mask().count_ones() }
     /// Player `slot`'s cash (the acting player's as it is now); `None` for a slot not in the match.
-    pub fn cash_of(slot: u8) -> Option<f64> {
-        let mut args = [6, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0];
-        args[6] = slot;
-        let mut out = [0u8; 9];
-        let n = call_raw("cash_of", &args, &mut out);
-        if n > out.len() { return None; }
-        number(&out)
-    }
+    pub fn cash_of(slot: u8) -> Option<f64> { super::helpers::cash_of(slot) }
     /// Ends the match (`end_match`): the players in `winners` (bits, as `mask`) win, every other
     /// one loses; 0: everyone loses. Only the first end counts.
     pub fn end_match(winners: u8) -> bool {
@@ -109,105 +87,32 @@ pub mod players {
     }
 }
 
-/// A tagged number (3 i64, 4 f64) at the start of `b`.
-fn number(b: &[u8]) -> Option<f64> {
-    let n = b.get(1..9)?.try_into().ok()?;
-    match b.first()? { 3 => Some(i64::from_le_bytes(n) as f64), 4 => Some(f64::from_le_bytes(n)), _ => None }
-}
-/// The number under `key` in an encoded map of plain values (a helper's `#{...}` result).
-fn map_number(b: &[u8], key: &str) -> Option<f64> {
-    let int = |at: usize| -> Option<usize> { Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize) };
-    if *b.first()? != 7 { return None; }
-    let mut at = 5;
-    for _ in 0..int(1)? {
-        let k = int(at)?;
-        let name = b.get(at + 4..at + 4 + k)?;
-        at += 4 + k;
-        let size = match *b.get(at)? { 0..=2 => 1, 3 | 4 => 9, 5 => 5 + int(at + 1)?, _ => return None };
-        if name == key.as_bytes() { return number(b.get(at..at + size)?); }
-        at += size;
-    }
-    None
-}
-
 /// The map's tracks (`track_count`, `closest_point`; api_version 2).
 pub mod track {
-    use super::{call_raw, map_number, number};
     /// How many tracks the map has.
-    pub fn count() -> u32 {
-        let mut out = [0u8; 9];
-        if call_raw("track_count", &[6, 0, 0, 0, 0], &mut out) > out.len() { return 0; }
-        number(&out).map_or(0, |n| n as u32)
-    }
+    pub fn count() -> u32 { super::helpers::track_count().map_or(0, |n| n as u32) }
     /// The track point nearest a map position.
     #[derive(Clone, Copy, Debug)]
     pub struct Closest { pub path: i32, pub distance: f64, pub x: f64, pub y: f64, pub heading: f64, pub dist_to_track: f64 }
     /// The track point nearest (`x`, `y`): its track, distance along it, position, heading and
     /// how far it is from (`x`, `y`). `None` on a map without tracks.
     pub fn closest(x: f64, y: f64) -> Option<Closest> {
-        let mut args = [0u8; 23];
-        args[0] = 6; args[1] = 2; args[5] = 4; args[14] = 4;
-        args[6..14].copy_from_slice(&x.to_le_bytes());
-        args[15..23].copy_from_slice(&y.to_le_bytes());
-        let mut out = [0u8; 192];
-        let n = call_raw("closest_point", &args, &mut out);
-        let b = out.get(..n)?;
-        let get = |k| map_number(b, k);
-        Some(Closest { path: get("path")? as i32, distance: get("distance")?, x: get("x")?, y: get("y")?, heading: get("heading")?, dist_to_track: get("dist_to_track")? })
+        let c = super::helpers::closest_point(x, y)?;
+        Some(Closest { path: c.path as i32, distance: c.distance, x: c.x, y: c.y, heading: c.heading, dist_to_track: c.dist_to_track })
     }
 }
 
-fn scalar(path: &str) -> Option<[u8; 9]> {
-    let mut b = [0; 9];
-    (get_raw(path, &mut b) <= b.len()).then_some(b)
-}
-/// A number or boolean at `path`.
-pub fn get_number(path: &str) -> Option<f64> {
-    let b = scalar(path)?;
-    let n = || b[1..].try_into().ok();
-    match b[0] { 1 => Some(0.0), 2 => Some(1.0), 3 => n().map(|n| i64::from_le_bytes(n) as f64), 4 => n().map(f64::from_le_bytes), _ => None }
-}
-/// A string at `path`, read into `buffer` (text length + 5 bytes; `get_str_buf_len` gives the size).
-pub fn get_str<'a>(path: &str, buffer: &'a mut [u8]) -> Option<&'a str> {
-    let n = get_raw(path, buffer);
-    if n > buffer.len() || buffer.first() != Some(&5) { return None; }
-    core::str::from_utf8(buffer.get(5..n)?).ok()
-}
-
-/// The buffer size `get_str` needs for the string at `path`: its UTF-8 length + 5 (one tag byte
-/// and a u32 length). `None` if the path is missing or holds a number, boolean or unit.
-/// One probe with an empty buffer reads the size without copying (the host charges fuel for the
-/// full size, as for any read). A value of 9 bytes or fewer is then read to check its tag. Larger
-/// values cannot be checked without a buffer that big, so an array or map that large also gives
-/// `Some(size)`; `get_str` on it still returns `None`.
-pub fn get_str_buf_len(path: &str) -> Option<usize> {
-    let n = get_raw(path, &mut []);
-    let mut head = [0u8; 9];
-    let tag = if n <= head.len() { get_raw(path, &mut head); Some(head[0]) } else { None };
-    str_buf_len(n, tag)
-}
-/// `size`: what the host reported; `tag`: the first byte, known only for values of 9 bytes or fewer.
-fn str_buf_len(size: usize, tag: Option<u8>) -> Option<usize> {
-    (size >= 5 && tag.is_none_or(|t| t == 5)).then_some(size)
+/// Event text field `field` (`fields::id::EVENT_BLOON`, `EVENT_TOWER`, ...) in this hook, read
+/// into `buf`; `None` if the hook has none or it doesn't fit.
+pub fn event_text<'a>(field: u32, buf: &'a mut [u8]) -> Option<&'a str> {
+    let n = unsafe { host_event_text(field, buf.as_mut_ptr(), buf.len()) };
+    if n < 0 || n as usize > buf.len() { return None; }
+    core::str::from_utf8(&buf[..n as usize]).ok()
 }
 #[cfg(test)]
 mod tests {
     extern crate std;
     use std::vec::Vec;
-    use super::str_buf_len;
-    /// A helper's map as the host encodes it (`mod_wasm::encode`: sorted keys, tagged values).
-    #[test]
-    fn map_numbers() {
-        let mut b: Vec<u8> = std::vec![7, 3, 0, 0, 0];
-        let key = |b: &mut Vec<u8>, k: &str| { b.extend((k.len() as u32).to_le_bytes()); b.extend(k.as_bytes()); };
-        key(&mut b, "a"); b.push(5); b.extend(2u32.to_le_bytes()); b.extend(b"hi");
-        key(&mut b, "path"); b.push(3); b.extend(1i64.to_le_bytes());
-        key(&mut b, "x"); b.push(4); b.extend(2.5f64.to_le_bytes());
-        assert_eq!(super::map_number(&b, "path"), Some(1.0));
-        assert_eq!(super::map_number(&b, "x"), Some(2.5));
-        assert_eq!(super::map_number(&b, "a"), None);
-        assert_eq!(super::map_number(&b, "y"), None);
-    }
     /// Encoded values as JSON text, keys in written order (tests' own reader).
     fn show(b: &mut &[u8]) -> std::string::String {
         use std::format;
@@ -256,6 +161,10 @@ mod tests {
             "#23 {1:true}",
             "#16 {}",
         ].join("\n"));
+        // Deep nesting (a widget tree: `versus-lanes` goes 9 deep) is fine.
+        unsafe { super::COMMAND_HEADER.len = 0; }
+        assert!(super::cmd::ui(|w| (0..10).fold(w, |w, _| w.map("c")).num("x", 1.0)).send() == false, "unclosed");
+        assert!(super::cmd::ui(|w| { let w = (0..10).fold(w, |w, _| w.map("c")); (0..10).fold(w, |w, _| w.end()) }).send(), "10 deep");
         // An unclosed nested value or too big: nothing is queued.
         let len = unsafe { super::COMMAND_HEADER.len };
         assert!(!super::cmd::ui(|w| w.map("tree")).send());
@@ -267,15 +176,6 @@ mod tests {
         assert!(super::Op::new(17).send());
         assert_eq!(all(0), "#17 {}");
         assert_eq!(super::rtd6_commands() as usize, (&raw const super::COMMAND_HEADER) as usize as u32 as usize);
-    }
-    #[test]
-    fn buf_len() {
-        assert_eq!(str_buf_len(5, Some(5)), Some(5)); // ""
-        assert_eq!(str_buf_len(9, Some(5)), Some(9)); // "abcd"
-        assert_eq!(str_buf_len(9, Some(4)), None); // f64
-        assert_eq!(str_buf_len(1, Some(0)), None); // missing
-        assert_eq!(str_buf_len(1, Some(2)), None); // true
-        assert_eq!(str_buf_len(40, None), Some(40));
     }
 }
 
@@ -368,7 +268,7 @@ pub mod input {
     pub fn player() -> u32 { n(EVENT_PLAYER) as u32 }
     /// `DOWN`, `UP`, `REPEAT` (keys), `MOVE`, `WHEEL` (mouse).
     pub fn action() -> u32 { n(EVENT_ACTION) as u32 }
-    /// `on_key`: the key's code (`KEY_*`); `get_str("event.key", ..)` gives its name.
+    /// `on_key`: the key's code (`KEY_*`); `event_text(fields::id::EVENT_KEY, ..)` gives its name.
     pub fn key() -> u32 { n(EVENT_CODE) as u32 }
     pub fn mods() -> u32 { n(EVENT_MODS) as u32 }
     pub fn shift() -> bool { mods() & SHIFT != 0 }
@@ -400,17 +300,9 @@ pub mod input {
     pub fn look_pitch() -> f64 { n(EVENT_LOOK_PITCH) }
     /// `on_tick`: co-op slot `player`'s look (yaw, pitch), (0, 0) without one.
     pub fn look(player: u32) -> (f64, f64) {
-        let mut path = [0u8; 16];
-        let at = |k: u8, path: &mut [u8; 16]| -> f64 {
-            // "event.looks.P.K"
-            let head = b"event.looks.";
-            path[..12].copy_from_slice(head);
-            path[12] = b'0' + (player.min(9) as u8);
-            path[13] = b'.';
-            path[14] = b'0' + k;
-            core::str::from_utf8(&path[..15]).ok().and_then(super::get_number).unwrap_or(0.0)
-        };
-        (at(0, &mut path), at(1, &mut path))
+        if player > 3 { return (0.0, 0.0); }
+        let yaw = crate::fields::id::EVENT_LOOKS_0_YAW + 2 * player;
+        (n(yaw), n(yaw + 1))
     }
     /// Key codes.
     pub const KEY_A: u32 = abi::KEY_A;
@@ -643,7 +535,8 @@ impl Op {
         true
     }
 }
-const DEPTH: usize = 8;
+/// How deep nested values go (the engine reads 32: `mod_wire`).
+const DEPTH: usize = 32;
 /// A nested value: a map whose keys are names (`map` / `list` open more, `end` closes one; in a
 /// list, keys are ignored: pass `""`).
 pub struct Value { c: Cursor, open: [(u32, u32, bool); DEPTH], depth: usize }
@@ -686,6 +579,8 @@ impl Value {
 }
 /// A typed builder per command (generated from the engine's `mod_commands`).
 #[path = "commands_gen.rs"] pub mod cmd;
+/// Read helpers by number (generated from the engine's `mod_helpers`).
+#[path = "helpers_gen.rs"] pub mod helpers;
 /// The bytes of the commands queued since `from` (tests).
 #[cfg(test)]
 fn queued(from: usize) -> &'static [u8] {
@@ -845,6 +740,17 @@ pub mod entity {
             let n = unsafe { host_query(q.buf.as_ptr(), q.len, out.as_mut_ptr(), out.len()) };
             (n >= 0).then_some(n as usize)
         }
+        /// The matches as rows: per match its reference, then each of `fields` (field ids of this
+        /// kind, `fields::id`, at most 16), in `out` (whole rows that fit). Returns how many matched.
+        pub fn rows(&self, fields: &[u32], out: &mut [f64]) -> Option<usize> {
+            let mut q = self.clone();
+            if !q.limit { q = q.int_key("limit", (out.len() / (1 + fields.len())).clamp(1, 256) as i64); }
+            if q.bad { return None; }
+            q.buf[0] = 7;
+            q.buf[1..5].copy_from_slice(&q.keys.to_le_bytes());
+            let n = unsafe { host_query_rows(q.buf.as_ptr(), q.len, fields.as_ptr(), fields.len(), out.as_mut_ptr() as *mut u8, out.len() * 8) };
+            (n >= 0).then_some(n as usize)
+        }
     }
 }
 
@@ -959,9 +865,9 @@ pub mod status {
     /// The tower it is credited to (0: none).
     pub fn source(r: Ref, id: &str) -> Option<Ref> { get(r, id, 2).map(|v| v as Ref) }
     /// `on_status_tick` / `on_status_end`: the status's stacks.
-    pub fn event_stacks() -> u32 { get_number("event.stacks").unwrap_or(0.0) as u32 }
+    pub fn event_stacks() -> u32 { num(crate::fields::id::EVENT_STACKS) as u32 }
     /// `on_status_end`: a script removed it (else it expired).
-    pub fn event_removed() -> bool { let mut b = [0u8; 8]; get_str("event.reason", &mut b) == Some("removed") }
+    pub fn event_removed() -> bool { let mut b = [0u8; 8]; crate::event_text(crate::fields::id::EVENT_REASON_NAME, &mut b) == Some("removed") }
     /// Whether the event's status is `id` (this mod's ids, without the mod).
-    pub fn event_is(id: &str) -> bool { let mut b = [0u8; 32]; get_str("event.status", &mut b) == Some(id) }
+    pub fn event_is(id: &str) -> bool { let mut b = [0u8; 32]; crate::event_text(crate::fields::id::EVENT_STATUS, &mut b) == Some(id) }
 }
