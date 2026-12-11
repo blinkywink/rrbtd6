@@ -68,7 +68,7 @@ tutorial builds a small script mod from an empty folder.</p>
 <h2 id="mod">2. Write mod.py</h2>
 <pre class="code" data-lang="python"><code>mod = Mod(&quot;round-bonus&quot;, &quot;Round Bonus&quot;, description=&quot;Extra cash every round.&quot;)
 mod.script(&quot;bonus&quot;, file=&quot;bonus.rhai&quot;)</code></pre>
-<pre class="code" data-lang="python" data-doc-lang="wasm"><code>mod = Mod(&quot;round-bonus&quot;, &quot;Round Bonus&quot;, description=&quot;Extra cash every round.&quot;)
+<pre class="code" data-lang="python" data-doc-lang="wasm"><code>mod = Mod(&quot;round-bonus&quot;, &quot;Round Bonus&quot;, description=&quot;Extra cash every round.&quot;, api_version=2)
 mod.wasm_script(&quot;bonus&quot;,
     file=&quot;target/wasm32-unknown-unknown/release/round_bonus.wasm&quot;)</code></pre>
 <p>The mod has no content edits, just one script. <code>file</code> is read from the same folder when you build.</p>
@@ -111,23 +111,22 @@ fn on_round_end(ctx) {
 }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>#![no_std]
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{command, command_fmt, ctx};
+use rtd6_mod::{ctx, Cmd};
 
 static BONUS: AtomicI64 = AtomicI64::new(50);
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
     BONUS.store(50, Relaxed);
-    command(concat!(
-        r#&quot;{&quot;op&quot;:&quot;popup&quot;,&quot;title&quot;:&quot;Round Bonus&quot;,&quot;#,
-        r#&quot;&quot;body&quot;:&quot;You get extra cash after every round.&quot;}&quot;#));
+    Cmd::new(&quot;popup&quot;).str(&quot;title&quot;, &quot;Round Bonus&quot;)
+        .str(&quot;body&quot;, &quot;You get extra cash after every round.&quot;).send();
 }
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let paid = BONUS.fetch_add(25, Relaxed);
-    command_fmt(format_args!(r#&quot;{{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:{paid}}}&quot;#));
+    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, paid).send();
 }</code></pre>
 <ul>
   <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code data-doc-lang="rhai">this</code><span data-doc-lang="wasm">a static</span> and shows a popup.</li>
@@ -135,7 +134,8 @@ pub extern &quot;C&quot; fn on_round_end() {
   <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
   <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
   return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
-  <code>command</code> or <code>command_fmt</code>, as JSON.</li>
+  <code>Cmd</code> (<code>Cmd::new("cash").int("amount", 50).send()</code>), which writes it into the module's own
+  command buffer: no JSON, and no host call.</li>
 </ul>
 
 <h2 id="build">4. Build and play</h2>

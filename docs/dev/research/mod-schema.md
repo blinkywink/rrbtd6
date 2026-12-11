@@ -112,3 +112,42 @@ fields stage 2 adds become rows), deleting the hand-kept copies listed above; (2
 `get` / `call` / JSON `command` (kept on this branch only because of the stage 2 overlap), give `Cmd` nested values first, rebuild the Wasm examples (owners of `first-person`,
 `video-player`, `bad-apple`, `genshin-reactions` rebuild theirs); (4) fuel recalibration with an
 api bump; (5) Rhai property getters.
+
+## Stage 3a as built (2026-12-11): commands without JSON or host calls
+
+Rebased on `wasm-mods` after versus stage 2 (it added only commands, no fields).
+
+- **Wasm needs api_version 2** (owner, 2026-12-11): `Script::new` refuses api 1, every import is
+  always linked, `modsdk.py wasm_script` refuses api 1, `abi.rs` `API_VERSION_MIN = 2`. Rhai keeps
+  api 1.
+- **Command buffer** (`abi.rs` "Commands"): the guest exports `rtd6_commands() -> u32`, the
+  address of `{ptr, len}`; it appends encoded commands to its own memory and the host reads them
+  after the hook (after a trap too) and zeroes `len`. No `command` import (a module importing
+  `command` / `command_bin` is refused: "rebuild it with the current rtd6-mod SDK"). The host
+  only bounds-checks and copies the bytes (`Output::commands: Vec<u8>`).
+- **No JSON on the host for Wasm**: `mod_wire.rs` is a serde `Deserializer` over the tag format,
+  so `mod_wire::commands::<Command>` reads the bytes into the engine's `Command` with no
+  `serde_json::Value` (serde's internal tagged-enum buffering only). A whole f64 is offered as an
+  integer, so integer fields read numbers the SDK writes as f64. Rhai is unchanged (Dynamic ->
+  JSON -> `Command`, its size check included).
+- **SDK**: `Cmd::new(op).num/int/bool/str/nums/ints/map/list/end(...).send()` writes straight
+  into a 64 KiB static buffer (no zeroing, no host call); `send` commits, so an unfinished or
+  oversized command queues nothing. `Text<N>` / `text()` format strings into a never-zeroed stack
+  buffer. `command`, `command_fmt`, `try_command_fmt`, `command_bin` are gone; camera, pointer
+  lock and `end_match` use `Cmd`.
+- **Tests**: the WAT test modules send encoded commands through their own buffer
+  (`mod_wasm::test_guest`: `BUFFER`, `$send`, `cmd`, `data`); no JSON shim.
+- **Verified**: every example rebuilt (OmData rustup); example / versus / SDK-example tests pass
+  and log the **same 78 decoded command batches** as the JSON build (test-only
+  `RRBTD6_MOD_COMMAND_LOG`); `mod` filter 260 pass (the 3 failures need fixtures / a local mod);
+  `coop` 52 pass; SDK tests; all 26 website Rust samples compile; `check.sh` only
+  `test_dxbc_disasm`.
+- **Breaks** the off-branch Wasm examples (`first-person`, `genshin-reactions`, `video-player`,
+  `bad-apple` in `rrbtd6-wasm`): rebuild with `api_version=2` and `Cmd`.
+
+**Next (owner, 2026-12-11): constants, not strings.** `Cmd` still writes the op and keys as
+text. One `commands!` declaration (as `entity_fields!`) should give each op and field a fixed id
+(in the lock), generate the `Command` enum with its serde attributes (Rhai), a typed decoder by id,
+typed SDK builders (`cmd::cash(25.0).player(1).send()`) and the docs table. Free-form payloads
+(`Ui`'s tree, `Inspect` / `EntityPatch` specs) stay nested values decoded by `mod_wire`.
+Then stage 3b/c: `call` -> typed imports and `entity_rows` for all kinds; `get` -> event rows.

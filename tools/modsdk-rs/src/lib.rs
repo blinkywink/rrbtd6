@@ -1,7 +1,6 @@
 //! Guest side of RustTD6's WebAssembly mods (host: `renderer/src/mod_wasm.rs`). A hook is an
 //! exported `extern "C" fn()` named like the Rhai callback. Keep state in statics.
 #![no_std]
-use core::fmt::Write;
 
 mod abi;
 /// Every field id, and typed entity accessors: generated from the engine's schema
@@ -103,11 +102,7 @@ pub mod players {
     /// Ends the match (`end_match`): the players in `winners` (bits, as `mask`) win, every other
     /// one loses; 0: everyone loses. Only the first end counts.
     pub fn end_match(winners: u8) -> bool {
-        let mut list = [0u8; 8];
-        let mut n = 0;
-        for s in 0..4u8 { if winners & (1 << s) != 0 { list[n] = b'0' + s; list[n + 1] = b','; n += 2; } }
-        let list = core::str::from_utf8(&list[..n.saturating_sub(1)]).unwrap_or("");
-        super::try_command_fmt::<64>(format_args!("{{\"op\":\"end_match\",\"winners\":[{list}]}}"))
+        (0..4i64).filter(|s| winners & (1 << s) != 0).fold(super::Cmd::new("end_match").list("winners"), |c, s| c.int("", s)).end().send()
     }
 }
 
@@ -210,31 +205,51 @@ mod tests {
         assert_eq!(super::map_number(&b, "a"), None);
         assert_eq!(super::map_number(&b, "y"), None);
     }
-    #[test]
-    fn long_formats() {
-        let long = "x".repeat(1500);
-        assert!(super::format_in::<4096>(format_args!(r#"{{"op":"popup","body":"{long}"}}"#)).is_some());
-        assert!(super::format_in::<256>(format_args!("{long}")).is_none());
+    /// Encoded values as JSON text, keys in written order (tests' own reader).
+    fn show(b: &mut &[u8]) -> std::string::String {
+        use std::format;
+        fn take<'a>(b: &mut &'a [u8], n: usize) -> &'a [u8] { let (a, r) = b.split_at(n); *b = r; a }
+        fn len(b: &mut &[u8]) -> usize { u32::from_le_bytes(take(b, 4).try_into().unwrap()) as usize }
+        fn text(b: &mut &[u8]) -> std::string::String { let n = len(b); std::string::String::from_utf8(take(b, n).to_vec()).unwrap() }
+        match take(b, 1)[0] {
+            0 => "null".into(), 1 => "false".into(), 2 => "true".into(),
+            3 => format!("{}", i64::from_le_bytes(take(b, 8).try_into().unwrap())),
+            4 => format!("{:?}", f64::from_le_bytes(take(b, 8).try_into().unwrap())),
+            5 => format!("{:?}", text(b)),
+            6 => { let n = len(b); let v: Vec<_> = (0..n).map(|_| show(b)).collect(); format!("[{}]", v.join(",")) }
+            7 => { let n = len(b); let v: Vec<_> = (0..n).map(|_| { let k = text(b); format!("{k:?}:{}", show(b)) }).collect(); format!("{{{}}}", v.join(",")) }
+            t => panic!("tag {t}"),
+        }
     }
-    /// SPIKE: `Cmd`'s bytes; the host's `command_bin_reads_the_sdk_bytes` reads the same ones.
+    /// Every command the SDK builds, through the one buffer (one test: the buffer is shared).
     #[test]
-    fn cmd_bytes() {
-        let mut c = super::Cmd::<64>::new("cash").num("amount", 12.5);
-        let keys = c.keys.to_le_bytes();
-        unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), (c.b.bytes.as_mut_ptr() as *mut u8).add(1), 4); }
-        let mut want = vec![7, 2, 0, 0, 0, 2, 0, 0, 0, b'o', b'p', 5, 4, 0, 0, 0, b'c', b'a', b's', b'h', 6, 0, 0, 0];
-        want.extend(b"amount");
-        want.push(4);
-        want.extend(12.5f64.to_le_bytes());
-        assert_eq!(c.b.text(), &want[..]);
-    }
-    /// The camera command's text (the host parses the same text: `mod_camera` tests).
-    #[test]
-    fn camera_json() {
-        let c = super::camera::Camera::new([1.5, 20.0, -3.0]).yaw(90.0).player(1).blend_ticks(0).look(0.2, -60.0, 70.0);
-        let b = super::format_in::<512>(format_args!("{c}")).unwrap();
-        assert_eq!(core::str::from_utf8(b.text()).unwrap(),
-            r#"{"op":"camera","eye":[1.5,20,-3],"fov":60,"near":1,"far":5000,"blend_ticks":0,"yaw":90,"player":1,"mode":"look","sensitivity":0.2,"pitch_min":-60,"pitch_max":70}"#);
+    fn commands_in_the_buffer() {
+        let all = |from: usize| { let mut b = super::queued(from); let mut out = Vec::new(); while !b.is_empty() { out.push(show(&mut b)); } out.join("\n") };
+        unsafe { super::COMMAND_HEADER.len = 0; }
+        assert!(super::Cmd::new("cash").num("amount", 12.5).int("player", 1).send());
+        assert!(super::players::end_match(0b101));
+        assert!(super::Cmd::new("ui").map("widget").str("id", "p").list("children").map("").str("kind", "button").end().map("").bool("on", true).end().end().end().send());
+        assert!(super::camera::Camera::new([1.5, 20.0, -3.0]).yaw(90.0).player(1).blend_ticks(0).look(0.2, -60.0, 70.0).send());
+        assert!(super::camera::pointer_lock(true, None));
+        assert_eq!(all(0), [
+            r#"{"op":"cash","amount":12.5,"player":1}"#,
+            r#"{"op":"end_match","winners":[0,2]}"#,
+            r#"{"op":"ui","widget":{"id":"p","children":[{"kind":"button"},{"on":true}]}}"#,
+            r#"{"op":"camera","eye":[1.5,20.0,-3.0],"fov":60.0,"near":1.0,"far":5000.0,"blend_ticks":0,"yaw":90.0,"player":1,"mode":"look","sensitivity":0.2,"pitch_min":-60.0,"pitch_max":70.0}"#,
+            r#"{"op":"pointer_lock","on":true}"#,
+        ].join("\n"));
+        // Unclosed, over-closed or too big: nothing is queued.
+        let len = unsafe { super::COMMAND_HEADER.len };
+        assert!(!super::Cmd::new("ui").map("widget").send());
+        assert!(!super::Cmd::new("ui").end().send());
+        let long = "x".repeat(super::COMMAND_BYTES);
+        assert!(!super::Cmd::new("popup").str("body", &long).send());
+        assert_eq!(unsafe { super::COMMAND_HEADER.len }, len);
+        // The host resets `len`; the next command starts at the front again.
+        unsafe { super::COMMAND_HEADER.len = 0; }
+        assert!(super::Cmd::new("clear_bloons").send());
+        assert_eq!(all(0), r#"{"op":"clear_bloons"}"#);
+        assert_eq!(super::rtd6_commands() as usize, (&raw const super::COMMAND_HEADER) as usize as u32 as usize);
     }
     #[test]
     fn buf_len() {
@@ -490,84 +505,132 @@ pub mod projectile {
     }
 }
 
-/// Any command from `mods/README.md`, as JSON. Not usable from `before_*` hooks. Up to 256 KiB
-/// (all of a callback's commands share that), 512 commands per callback.
-pub fn command(json: &str) { unsafe { host_command(json.as_ptr(), json.len()); } }
-
-/// A formatting buffer that is never zeroed: wasmi charges fuel per byte for zeroing, so a
-/// zeroed 4 KiB buffer per command used up a call's fuel after a few dozen commands.
-struct Buffer<const N: usize> { bytes: core::mem::MaybeUninit<[u8; N]>, len: usize }
-impl<const N: usize> Buffer<N> {
-    fn text(&self) -> &[u8] {
-        // SAFETY: the first `len` bytes were written by `write_str`.
-        unsafe { core::slice::from_raw_parts(self.bytes.as_ptr() as *const u8, self.len) }
+/// Commands (`mods/README.md`): built in place in this module's own command buffer, which the
+/// host reads after the hook returns (`abi.rs`, "Commands"). No host call, no JSON, no float
+/// formatting: numbers are written as their bytes. Not from `before_*` hooks.
+///
+/// ```ignore
+/// Cmd::new("cash").num("amount", 25.0).int("player", 1).send();
+/// Cmd::new("ui").map("widget").str("id", "panel").list("children")
+///     .map("").str("kind", "button").str("id", "buy").end()
+///     .end().end().send();
+/// ```
+/// Inside a `list`, keys are ignored (pass `""`). Build one command at a time.
+pub const COMMAND_BYTES: usize = 64 << 10;
+/// Text formatted into an `N`-byte stack buffer that is never zeroed (wasmi charges fuel per
+/// byte zeroed), for a command's strings: `text::<32>(format_args!("send{p}"))`. Integers format
+/// cheaply; each formatted f64 costs thousands of instructions, so prefer `Cmd::num` for numbers.
+pub struct Text<const N: usize> { bytes: core::mem::MaybeUninit<[u8; N]>, len: usize, cut: bool }
+impl<const N: usize> Text<N> {
+    /// The text (cut short at a character boundary if it didn't fit).
+    pub fn as_str(&self) -> &str {
+        // SAFETY: the first `len` bytes were written by `write_str`, whole `str`s.
+        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(self.bytes.as_ptr() as *const u8, self.len)) }
     }
+    /// Whether it was cut short.
+    pub fn cut(&self) -> bool { self.cut }
 }
-impl<const N: usize> Write for Buffer<N> {
+impl<const N: usize> core::fmt::Write for Text<N> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len.checked_add(s.len()).filter(|&e| e <= N).ok_or(core::fmt::Error)?;
-        // SAFETY: `len..end` is inside the N-byte buffer.
-        unsafe { core::ptr::copy_nonoverlapping(s.as_ptr(), (self.bytes.as_mut_ptr() as *mut u8).add(self.len), s.len()); }
-        self.len = end;
+        let mut take = s.len().min(N - self.len);
+        while !s.is_char_boundary(take) { take -= 1; }
+        // SAFETY: `len..len + take` is inside the N-byte buffer.
+        unsafe { core::ptr::copy_nonoverlapping(s.as_ptr(), (self.bytes.as_mut_ptr() as *mut u8).add(self.len), take); }
+        self.len += take;
+        if take < s.len() { self.cut = true; return Err(core::fmt::Error); }
         Ok(())
     }
 }
-/// Formats into an `N`-byte stack buffer; `None` if the text doesn't fit.
-fn format_in<const N: usize>(args: core::fmt::Arguments<'_>) -> Option<Buffer<N>> {
-    let mut b = Buffer { bytes: core::mem::MaybeUninit::uninit(), len: 0 };
-    b.write_fmt(args).ok()?;
-    Some(b)
+/// `format_args!` into a `Text`.
+pub fn text<const N: usize>(args: core::fmt::Arguments<'_>) -> Text<N> {
+    let mut t = Text { bytes: core::mem::MaybeUninit::uninit(), len: 0, cut: false };
+    let _ = core::fmt::Write::write_fmt(&mut t, args);
+    t
 }
-/// `command` with formatting, for commands up to 4 KiB (a UI tree of a few widgets); a longer
-/// one is dropped. Use `try_command_fmt` to know, or `command` with a `&'static str` (the host
-/// takes up to 256 KiB).
-pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(args); }
-/// `command_fmt` with an `N`-byte stack buffer (the stack is 1 MiB; the host's limit is 256 KiB
-/// of commands per callback). Returns `false`, sending nothing, if the text doesn't fit in `N`
-/// bytes or the host refused the command. Fuel: each formatted `f64` costs thousands of
-/// instructions; format whole numbers as integers (`x as i64`).
-pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
-    let Some(b) = format_in::<N>(args) else { return false };
-    core::str::from_utf8(b.text()).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
+#[repr(C)]
+struct CommandHeader { ptr: u32, len: u32 }
+static mut COMMAND_HEADER: CommandHeader = CommandHeader { ptr: 0, len: 0 };
+static mut COMMAND_BUFFER: [u8; COMMAND_BYTES] = [0; COMMAND_BYTES];
+/// The command buffer's header, for the host (called once at load).
+#[unsafe(no_mangle)]
+pub extern "C" fn rtd6_commands() -> u32 {
+    // SAFETY: a Wasm module runs one call at a time; the host only reads between calls.
+    unsafe {
+        COMMAND_HEADER.ptr = (&raw const COMMAND_BUFFER) as usize as u32;
+        (&raw const COMMAND_HEADER) as usize as u32
+    }
 }
-
-/// SPIKE: any command as an encoded map (`command_bin`): numbers go as raw f64 / i64 bytes, so no
-/// float formatting and no JSON. `Cmd::<256>::new("cash").num("amount", 12.5).send()`. Nested
-/// values (a widget tree) aren't covered yet: use `command` for those.
-pub struct Cmd<const N: usize> { b: Buffer<N>, keys: u32, bad: bool }
-impl<const N: usize> Cmd<N> {
+const DEPTH: usize = 8;
+pub struct Cmd { at: usize, open: [(u32, u32, bool); DEPTH], depth: usize, bad: bool }
+impl Cmd {
+    /// A command `op` (`"cash"`, `"spawn"`, `"ui"`...).
     pub fn new(op: &str) -> Self {
-        let mut c = Cmd { b: Buffer { bytes: core::mem::MaybeUninit::uninit(), len: 0 }, keys: 0, bad: false };
-        c.raw(&[7, 0, 0, 0, 0]);
+        // SAFETY: as `rtd6_commands`.
+        let at = unsafe { COMMAND_HEADER.len } as usize;
+        let mut c = Cmd { at, open: [(0, 0, false); DEPTH], depth: 0, bad: false };
+        c.raw(&[7]);
+        c.open_count(true);
         c.str("op", op)
     }
     fn raw(&mut self, bytes: &[u8]) {
-        if self.bad || self.b.len + bytes.len() > N { self.bad = true; return; }
-        // SAFETY: `len..len + bytes.len()` is inside the N-byte buffer.
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (self.b.bytes.as_mut_ptr() as *mut u8).add(self.b.len), bytes.len()); }
-        self.b.len += bytes.len();
+        if self.bad || self.at + bytes.len() > COMMAND_BYTES { self.bad = true; return; }
+        // SAFETY: `at..at + len` is inside the buffer.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), ((&raw mut COMMAND_BUFFER) as *mut u8).add(self.at), bytes.len()); }
+        self.at += bytes.len();
     }
-    fn key(&mut self, k: &str, tag: u8) { self.keys += 1; self.raw(&(k.len() as u32).to_le_bytes()); self.raw(k.as_bytes()); self.raw(&[tag]); }
-    pub fn num(mut self, k: &str, v: f64) -> Self { self.key(k, 4); self.raw(&v.to_le_bytes()); self }
-    pub fn int(mut self, k: &str, v: i64) -> Self { self.key(k, 3); self.raw(&v.to_le_bytes()); self }
-    pub fn bool(mut self, k: &str, v: bool) -> Self { self.key(k, 1 + v as u8); self }
-    pub fn str(mut self, k: &str, v: &str) -> Self { self.key(k, 5); self.raw(&(v.len() as u32).to_le_bytes()); self.raw(v.as_bytes()); self }
-    /// `[x, y]`-style number lists (`pos`).
-    pub fn nums(mut self, k: &str, v: &[f64]) -> Self {
-        self.key(k, 6);
-        self.raw(&(v.len() as u32).to_le_bytes());
-        for x in v { self.raw(&[4]); self.raw(&x.to_le_bytes()); }
+    /// The key (in a map) and tag of the next value.
+    fn value(&mut self, k: &str, tag: u8) {
+        let Some(top) = self.depth.checked_sub(1) else { self.bad = true; return };
+        self.open[top].1 += 1;
+        if self.open[top].2 { self.raw(&(k.len() as u32).to_le_bytes()); self.raw(k.as_bytes()); }
+        self.raw(&[tag]);
+    }
+    /// A map's or list's count, filled in when it closes.
+    fn open_count(&mut self, map: bool) {
+        if self.depth == DEPTH { self.bad = true; return; }
+        self.open[self.depth] = (self.at as u32, 0, map);
+        self.raw(&[0; 4]);
+        self.depth += 1;
+    }
+    fn close(&mut self) {
+        self.depth -= 1;
+        let (at, n, _) = self.open[self.depth];
+        if self.bad { return; }
+        // SAFETY: `at..at + 4` was written by `open_count`.
+        unsafe { core::ptr::copy_nonoverlapping(n.to_le_bytes().as_ptr(), ((&raw mut COMMAND_BUFFER) as *mut u8).add(at as usize), 4); }
+    }
+    pub fn num(mut self, k: &str, v: f64) -> Self { self.value(k, 4); self.raw(&v.to_le_bytes()); self }
+    pub fn int(mut self, k: &str, v: i64) -> Self { self.value(k, 3); self.raw(&v.to_le_bytes()); self }
+    pub fn bool(mut self, k: &str, v: bool) -> Self { self.value(k, 1 + v as u8); self }
+    pub fn str(mut self, k: &str, v: &str) -> Self { self.value(k, 5); self.raw(&(v.len() as u32).to_le_bytes()); self.raw(v.as_bytes()); self }
+    /// A list of numbers (`pos`, `eye`).
+    pub fn nums(self, k: &str, v: &[f64]) -> Self { v.iter().fold(self.list(k), |c, &x| c.num("", x)).end() }
+    /// A list of integers (`winners`).
+    pub fn ints(self, k: &str, v: &[i64]) -> Self { v.iter().fold(self.list(k), |c, &x| c.int("", x)).end() }
+    /// Opens a map under `k`; close it with `end`.
+    pub fn map(mut self, k: &str) -> Self { self.value(k, 7); self.open_count(true); self }
+    /// Opens a list under `k`; close it with `end`.
+    pub fn list(mut self, k: &str) -> Self { self.value(k, 6); self.open_count(false); self }
+    /// Closes the innermost `map` or `list`.
+    pub fn end(mut self) -> Self {
+        if self.depth <= 1 { self.bad = true; return self; }
+        self.close();
         self
     }
-    /// Sends it; false if it didn't fit in `N` bytes or the host refused it.
+    /// Queues it; false (nothing queued) if the buffer is full or a `map` / `list` is still open.
     pub fn send(mut self) -> bool {
+        if self.depth != 1 { return false; }
+        self.close();
         if self.bad { return false; }
-        let keys = self.keys.to_le_bytes();
-        // SAFETY: bytes 1..5 were written by `new`.
-        unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), (self.b.bytes.as_mut_ptr() as *mut u8).add(1), 4); }
-        let t = self.b.text();
-        unsafe { host_command_bin(t.as_ptr(), t.len()) != 0 }
+        // SAFETY: as `rtd6_commands`.
+        unsafe { COMMAND_HEADER.len = self.at as u32; }
+        true
     }
+}
+/// The bytes of the commands queued since `from` (tests).
+#[cfg(test)]
+fn queued(from: usize) -> &'static [u8] {
+    unsafe { core::slice::from_raw_parts(((&raw const COMMAND_BUFFER) as *const u8).add(from), COMMAND_HEADER.len as usize - from) }
 }
 
 /// `api_version: 2`: the world camera, mouse look and pointer lock (`mods/README.md`, "Camera").
@@ -576,7 +639,7 @@ impl<const N: usize> Cmd<N> {
 /// camera isn't part of the game state; in look mode the look comes back as input
 /// (`input::look_yaw` / `look_pitch` / `look`).
 pub mod camera {
-    use core::fmt;
+    use super::Cmd;
     /// A `camera` command; `send` it. Unset fields keep the host's defaults (yaw / pitch: the
     /// view's current ones; fov 60, near 1, far 5000, blend 1 step, every player).
     #[derive(Clone, Copy, Debug)]
@@ -597,28 +660,27 @@ pub mod camera {
         /// Look mode: the mouse turns the view every frame (`sensitivity` degrees a pixel, pitch
         /// within `pitch_min`..`pitch_max`); set yaw / pitch only to snap the look.
         pub fn look(mut self, sensitivity: f64, pitch_min: f64, pitch_max: f64) -> Self { self.look = Some((sensitivity, pitch_min, pitch_max)); self }
-        pub fn send(&self) -> bool { super::try_command_fmt::<512>(format_args!("{self}")) }
-    }
-    impl fmt::Display for Camera {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            let [x, y, z] = self.eye;
-            write!(f, "{{\"op\":\"camera\",\"eye\":[{x},{y},{z}],\"fov\":{},\"near\":{},\"far\":{},\"blend_ticks\":{}", self.fov, self.near, self.far, self.blend_ticks)?;
-            if let Some(v) = self.yaw { write!(f, ",\"yaw\":{v}")?; }
-            if let Some(v) = self.pitch { write!(f, ",\"pitch\":{v}")?; }
-            if let Some(p) = self.player { write!(f, ",\"player\":{p}")?; }
-            if let Some((s, lo, hi)) = self.look { write!(f, ",\"mode\":\"look\",\"sensitivity\":{s},\"pitch_min\":{lo},\"pitch_max\":{hi}")?; }
-            f.write_str("}")
+        pub fn send(&self) -> bool {
+            let mut c = Cmd::new("camera").nums("eye", &self.eye).num("fov", self.fov).num("near", self.near).num("far", self.far)
+                .int("blend_ticks", self.blend_ticks as i64);
+            if let Some(v) = self.yaw { c = c.num("yaw", v); }
+            if let Some(v) = self.pitch { c = c.num("pitch", v); }
+            if let Some(p) = self.player { c = c.int("player", p as i64); }
+            if let Some((s, lo, hi)) = self.look { c = c.str("mode", "look").num("sensitivity", s).num("pitch_min", lo).num("pitch_max", hi); }
+            c.send()
         }
     }
     /// Back to the stock camera (`None`: every player's).
     pub fn reset(player: Option<u32>) -> bool {
-        match player { Some(p) => super::try_command_fmt::<64>(format_args!("{{\"op\":\"camera_reset\",\"player\":{p}}}")), None => super::try_command_fmt::<64>(format_args!("{{\"op\":\"camera_reset\"}}")) }
+        let c = Cmd::new("camera_reset");
+        match player { Some(p) => c.int("player", p as i64), None => c }.send()
     }
     /// Grab and hide the pointer (released by menus, focus loss and Escape; `on` again re-takes it
     /// after Escape). While locked, `on_mouse` moves carry raw `input::dx` / `dy` and clicks land at
     /// the map view's centre.
     pub fn pointer_lock(on: bool, player: Option<u32>) -> bool {
-        match player { Some(p) => super::try_command_fmt::<96>(format_args!("{{\"op\":\"pointer_lock\",\"on\":{on},\"player\":{p}}}")), None => super::try_command_fmt::<96>(format_args!("{{\"op\":\"pointer_lock\",\"on\":{on}}}")) }
+        let c = Cmd::new("pointer_lock").bool("on", on);
+        match player { Some(p) => c.int("player", p as i64), None => c }.send()
     }
 }
 

@@ -74,7 +74,7 @@ def table(head, rows, cols=()):
 WASM_SHIELD = '''
 #![no_std]
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use rtd6_mod::{command_fmt, decide};
+use rtd6_mod::{decide, Cmd};
 
 static CHARGES: AtomicU32 = AtomicU32::new(5);
 
@@ -89,7 +89,7 @@ pub extern "C" fn before_damage() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_round_end() {
-    command_fmt(format_args!(r#"{{"op":"cash","amount":{}}}"#, 100));
+    Cmd::new("cash").int("amount", 100).send();
 }
 '''
 CARGO_TOML = '''
@@ -113,7 +113,7 @@ strip = true
 [workspace]
 '''
 SHIELD_PY = '''
-mod = Mod("wasm-shield", "Wasm Shield")
+mod = Mod("wasm-shield", "Wasm Shield", api_version=2)
 mod.wasm_script("shield",
     file="target/wasm32-unknown-unknown/release/wasm_shield.wasm")
 '''
@@ -422,7 +422,8 @@ fn on_round_end(ctx) {
   <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
   <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
   return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
-  <code>command</code> or <code>command_fmt</code>, as JSON.</li>
+  <code>Cmd</code> (<code>Cmd::new("cash").int("amount", 50).send()</code>), which writes it into the module's own
+  command buffer: no JSON, and no host call.</li>
 </ul>
 
 <h2 id="build">4. Build and play</h2>
@@ -469,8 +470,8 @@ the game run it.</p>
 
 <h2 id="versions">API 1 and API 2</h2>
 <p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
-there is one reference, and it marks which version each feature needs. Mods that don't use anything new can stay
-on 1.</p>
+there is one reference, and it marks which version each feature needs. Rhai mods that don't use anything new can
+stay on 1; Rust (Wasm) scripts need 2.</p>
 
 <h2 id="on">Turn it on</h2>
 {code('mod = Mod("my-mod", "My Mod", api_version=2)', "python")}
@@ -505,6 +506,7 @@ Rust or your script does a lot of work every step.</p>
 
 <h2 id="needs">You need</h2>
 <ul>
+  <li><code>api_version=2</code> in the mod (<code>Mod(..., api_version=2)</code>): Wasm scripts start at <a href="/docs/api2/">API 2</a>.</li>
   <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code></li>
   <li>Python 3.10 or newer, to build the manifest</li>
   <li>The <a href="{GH}">RustTD6 repository</a>: the Rust SDK is <a href="{GH}/tree/main/tools/modsdk-rs"><code>tools/modsdk-rs</code></a></li>
@@ -539,7 +541,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
     ["<code>get_number(path)</code>, <code>get_str(path, &amp;mut buf)</code>, <code>get_str_buf_len(path)</code>", "Any <code>ctx</code> field by path, such as <code>\"event.tower\"</code>"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
-    ["<code>command(json)</code>, <code>command_fmt(…)</code>", "Any <a href='/docs/scripts/#commands'>command</a>, as JSON (not from <code>before_*</code> hooks)"],
+    ["<code>Cmd::new(op)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: <code>num</code>, <code>int</code>, <code>bool</code>, <code>str</code>, <code>nums</code>, <code>ints</code>, and <code>map(key)</code> / <code>list(key)</code> … <code>end()</code> for nested values (not from <code>before_*</code> hooks)"],
 ])}
 <p>The <code>get_str</code> buffer needs the text plus 5 bytes; use <code>get_str_buf_len(path)</code> to size it.</p>
 <p data-doc-api="2">With <code>api_version=2</code>, the modules
@@ -553,8 +555,7 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["Memory", "4 MiB"],
     ["Fuel per call", "1,000,000. Going over disables the script for the match."],
     ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step."],
-    ["Commands per callback", "512, and 256 KiB of JSON"],
-    ["<code>command_fmt</code>", "4 KiB; a longer command is dropped. <code>try_command_fmt::&lt;N&gt;</code> picks the size and returns <code>false</code> if it doesn't fit; <code>command</code> takes any length"],
+    ["Commands per callback", "512; the SDK's command buffer holds 64 KiB (the host takes up to 256 KiB)"],
     ["<code>tick_interval</code>", "1–3600 simulation steps"],
 ])}
 <ul>
@@ -980,7 +981,7 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
 Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
 <code>ctx</code> field by path with <code>get_number</code> and <code>get_str</code>, and sends commands with
-<code>command(json)</code> or <code>command_fmt</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
+<code>Cmd</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
 [[/]]
 
 <h2 id="hooks">Hooks</h2>
@@ -1021,8 +1022,9 @@ Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx:
 
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
-<p data-doc-lang="wasm">In Rust each command is a JSON object passed to <code>command</code>, or built with
-<code>command_fmt</code> (4 KiB at most; <code>command</code> takes up to 256 KiB). The same commands:</p>
+<p data-doc-lang="wasm">In Rust each command is built with <code>Cmd</code> and queued with <code>send</code>. Numbers go
+as their bytes (a whole number also fills an integer field); <code>map</code> / <code>list</code> open nested values and
+<code>end</code> closes them. The same commands:</p>
 {code(COMMANDS_RS, "rust")}
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
 // set; doesn't revive an ended game
@@ -1608,15 +1610,15 @@ fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }
 
 VERSUS_END_RS = """
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{ctx, decide, events, players, try_command_fmt};
+use rtd6_mod::{ctx, decide, events, players, Cmd};
 static LOSER: AtomicI32 = AtomicI32::new(-1);
 static ENDED: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn send() {
     let p = ctx::player();
-    try_command_fmt::<128>(format_args!(r#"{{"op":"cash","amount":-25,"player":{p}}}"#));
-    try_command_fmt::<128>(format_args!(r#"{{"op":"spawn","name":"Red","count":8,"spacing":0.3,"path":{}}}"#, 1 - p));
+    Cmd::new("cash").int("amount", -25).int("player", p as i64).send();
+    Cmd::new("spawn").str("name", "Red").int("count", 8).num("spacing", 0.3).int("path", 1 - p as i64).send();
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
@@ -1633,7 +1635,7 @@ VERSUS_RS = """
 // Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
 // and track 1. Lives are the mod's own.
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use rtd6_mod::{command, decide, entity, events, get_number};
+use rtd6_mod::{decide, entity, events, get_number, Cmd};
 
 static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
 
@@ -1652,7 +1654,7 @@ pub extern "C" fn before_leak() {
     decide::cancel();
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn on_round_end() { command(r#"{"op":"cash","amount":200}"#); }
+pub extern "C" fn on_round_end() { Cmd::new("cash").int("amount", 200).send(); }
 """
 
 page("versus", "Scripting", "Players & versus",
@@ -2117,7 +2119,7 @@ Read the match with <code>ctx::…</code> and <code>get_number</code>, and decid
 ])}
 
 <h2 id="commands">Script commands</h2>
-<p data-doc-lang="wasm">Send each as JSON with <code>command(json)</code> or <code>command_fmt(format_args!(…))</code>.</p>
+<p data-doc-lang="wasm">Send each with <code>Cmd::new("op")</code> … <code>.send()</code>.</p>
 {versioned(["Command", "Does"], [
     ["<code>cash</code>", "Adds cash (negative subtracts)"],
     ["<code>lives</code>", "Sets lives"],

@@ -39486,7 +39486,7 @@ pub(crate) mod tests_support {
     }
 
     fn wasm(text:&str)->crate::mod_runtime::Definition{
-        crate::mod_runtime::Definition{api:1,id:"wasm".into(),source:String::new(),tick_interval:60,module:String::new(),digest:String::new(),
+        crate::mod_runtime::Definition{api:2,id:"wasm".into(),source:String::new(),tick_interval:60,module:String::new(),digest:String::new(),
             bytes:std::sync::Arc::new(wat::parse_str(text).unwrap())}
     }
     fn rhai(source:&str)->crate::mod_runtime::Definition{crate::mod_runtime::Definition{api:1,id:"rhai".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60}}

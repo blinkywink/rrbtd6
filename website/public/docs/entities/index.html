@@ -73,7 +73,7 @@ fn on_query(ctx) {
     []
 }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::fmt::{self, Write};
-use rtd6_mod::{command, get_number};
+use rtd6_mod::{get_number, Cmd};
 
 // A path like &quot;event.items.3.id&quot;, built without an allocator.
 struct Path([u8; 40], usize);
@@ -94,9 +94,8 @@ fn item(i: u32, key: &amp;str) -&gt; Option&lt;f64&gt; {
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
-    command(concat!(
-        r#&quot;{&quot;op&quot;:&quot;inspect&quot;,&quot;query&quot;:&quot;#,
-        r#&quot;{&quot;kind&quot;:&quot;towers&quot;,&quot;offset&quot;:0,&quot;limit&quot;:8,&quot;tag&quot;:&quot;my-list&quot;}}&quot;#));
+    Cmd::new(&quot;inspect&quot;).map(&quot;query&quot;).str(&quot;kind&quot;, &quot;towers&quot;).int(&quot;offset&quot;, 0).int(&quot;limit&quot;, 8)
+        .str(&quot;tag&quot;, &quot;my-list&quot;).end().send();
 }
 
 #[unsafe(no_mangle)]
@@ -128,24 +127,18 @@ Position and remaining can be null for native infinities.</p>
 #{op: &quot;entity_patch&quot;, patch: #{kind: &quot;towers&quot;, id: t.id,
                               fields: #{target: &quot;Strong&quot;}}}
 #{op: &quot;damage_bloon&quot;, id: b.id, layer: b.layer, amount: 5}</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::command_fmt;
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::Cmd;
 
 pub fn patch(id: u64, layer: u64) {
-    command_fmt(format_args!(concat!(
-        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;bloons&quot;,&quot;#,
-        r#&quot;&quot;id&quot;:{},&quot;layer&quot;:{},&quot;fields&quot;:{{&quot;hp&quot;:50}}}}}}&quot;#),
-        id, layer));
-    command_fmt(format_args!(concat!(
-        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;projectiles&quot;,&quot;#,
-        r#&quot;&quot;id&quot;:{},&quot;fields&quot;:{{&quot;damage&quot;:10,&quot;pierce&quot;:20,&quot;#,
-        r#&quot;&quot;remaining&quot;:2.0,&quot;velocity&quot;:[1.0,0.0]}}}}}}&quot;#),
-        id));
-    command_fmt(format_args!(concat!(
-        r#&quot;{{&quot;op&quot;:&quot;entity_patch&quot;,&quot;patch&quot;:{{&quot;kind&quot;:&quot;towers&quot;,&quot;#,
-        r#&quot;&quot;id&quot;:{},&quot;fields&quot;:{{&quot;target&quot;:&quot;Strong&quot;}}}}}}&quot;#),
-        id));
-    command_fmt(format_args!(
-        r#&quot;{{&quot;op&quot;:&quot;damage_bloon&quot;,&quot;id&quot;:{id},&quot;layer&quot;:{layer},&quot;amount&quot;:5}}&quot;#));
+    let (id, layer) = (id as i64, layer as i64);
+    Cmd::new(&quot;entity_patch&quot;).map(&quot;patch&quot;).str(&quot;kind&quot;, &quot;bloons&quot;).int(&quot;id&quot;, id).int(&quot;layer&quot;, layer)
+        .map(&quot;fields&quot;).int(&quot;hp&quot;, 50).end().end().send();
+    Cmd::new(&quot;entity_patch&quot;).map(&quot;patch&quot;).str(&quot;kind&quot;, &quot;projectiles&quot;).int(&quot;id&quot;, id)
+        .map(&quot;fields&quot;).num(&quot;damage&quot;, 10.0).num(&quot;pierce&quot;, 20.0).num(&quot;remaining&quot;, 2.0)
+        .nums(&quot;velocity&quot;, &amp;[1.0, 0.0]).end().end().send();
+    Cmd::new(&quot;entity_patch&quot;).map(&quot;patch&quot;).str(&quot;kind&quot;, &quot;towers&quot;).int(&quot;id&quot;, id)
+        .map(&quot;fields&quot;).str(&quot;target&quot;, &quot;Strong&quot;).end().end().send();
+    Cmd::new(&quot;damage_bloon&quot;).int(&quot;id&quot;, id).int(&quot;layer&quot;, layer).int(&quot;amount&quot;, 5).send();
 }</code></pre>
 <ul>
   <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary and doesn't credit a tower.</li>
@@ -214,17 +207,14 @@ pub extern &quot;C&quot; fn before_upgrade() {
 // Apply the last shield charge, then stop receiving damage callbacks:
 fn before_damage(ctx) { #{cancel: true, unsubscribe: true} }</code></pre>
 <pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use rtd6_mod::{command_fmt, decide};
+use rtd6_mod::{decide, Cmd};
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    command_fmt(format_args!(concat!(
-        r#&quot;{{&quot;op&quot;:&quot;listen&quot;,&quot;event&quot;:&quot;before_fire&quot;,&quot;#,
-        r#&quot;&quot;enabled&quot;:{}}}&quot;#),
-        enabled));
+    Cmd::new(&quot;listen&quot;).str(&quot;event&quot;, &quot;before_fire&quot;).bool(&quot;enabled&quot;, enabled).send();
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 #[unsafe(no_mangle)]

@@ -15,9 +15,13 @@
 //! zero-length buffer therefore reads the size; the host charges fuel for the full size on every
 //! call, probes included.
 //!
-//! `command` takes one JSON command of any length: all of a callback's commands together may be 256 KiB,
-//! at most 512 of them. The SDK's `command_fmt` formats into a 4 KiB stack buffer (`try_command_fmt::<N>`
-//! picks the size and reports failure); `command(&str)` has no such limit.
+//! Commands (`mods/README.md`) need no import. The module exports `rtd6_commands() -> u32`,
+//! returning the address of a header of two little-endian u32s: `ptr`, `len`. During a hook the
+//! guest appends commands to its own memory at `ptr..ptr + len`, each one encoded map (the format
+//! above), and raises `len`. After the hook returns (or traps) the host reads them and sets `len`
+//! to 0; `ptr` is the guest's to keep. A callback's commands are at most 256 KiB and 512 of them;
+//! `before_*` hooks send none. The host calls `rtd6_commands` once at load and refuses a module
+//! without it. A whole-number f64 reads as an integer, so integer fields take any number.
 //!
 //! Keep one import per line in the form `#[link_name = "x"] pub(crate) fn host_x(a: T, ...) -> R;`
 //! preceded by a `/// Needs api_version N` line: the host test parses exactly that.
@@ -27,7 +31,7 @@
 /// The import module name.
 pub(crate) const MODULE: &str = "rtd6";
 /// The lowest and highest manifest `api_version` this ABI describes.
-pub(crate) const API_VERSION_MIN: u32 = 1;
+pub(crate) const API_VERSION_MIN: u32 = 2;
 pub(crate) const API_VERSION_MAX: u32 = 2;
 
 // `num` field ids (what `host_num` takes). Ids not listed read 0 (api 1) or come from `field`.
@@ -241,27 +245,24 @@ pub(crate) const DECIDE_TARGET: u32 = 9;
 // Every result below is 0 done / 1 entity gone / 2 refused unless said otherwise.
 #[link(wasm_import_module = "rtd6")]
 unsafe extern "C" {
-    /// Needs api_version 1. The number in field `field` (ids above), in the hooks that have it;
+    /// Needs api_version 2. The number in field `field` (ids above), in the hooks that have it;
     /// else 0. Never a non-canonical NaN.
     #[link_name = "num"] pub(crate) fn host_num(field: u32) -> f64;
     /// Needs api_version 2. The `num` id of a field name ("cash", "bloon.hp", "event.damage");
     /// `u32::MAX` if unknown (it reads 0). Look names up once.
     #[link_name = "field"] pub(crate) fn host_field(name: *const u8, len: usize) -> u32;
-    /// Needs api_version 1. `before_damage`: 1 if the hit bloon is this definition (e.g. "Red").
+    /// Needs api_version 2. `before_damage`: 1 if the hit bloon is this definition (e.g. "Red").
     #[link_name = "is_name"] pub(crate) fn host_is_name(ptr: *const u8, len: usize) -> u32;
-    /// Needs api_version 1. `before_damage`: 1 if the hit bloon has this tag (native or mod).
+    /// Needs api_version 2. `before_damage`: 1 if the hit bloon has this tag (native or mod).
     #[link_name = "has_tag"] pub(crate) fn host_has_tag(ptr: *const u8, len: usize) -> u32;
-    /// Needs api_version 1. Reads the value at a dotted path of the Rhai `ctx` ("event.tower",
+    /// Needs api_version 2. Reads the value at a dotted path of the Rhai `ctx` ("event.tower",
     /// "event.items.0.id") encoded into `out`; returns the size it needs.
     #[link_name = "get"] pub(crate) fn host_get(path: *const u8, len: usize, out: *mut u8, cap: usize) -> u32;
-    /// Needs api_version 1. A read helper (`query_bloons_near`, `track_info`...): `args` is an
+    /// Needs api_version 2. A read helper (`query_bloons_near`, `track_info`...): `args` is an
     /// encoded array, the result is encoded into `out`; returns the size it needs.
     #[link_name = "call"] pub(crate) fn host_call(name: *const u8, len: usize, args: *const u8, args_len: usize, out: *mut u8, cap: usize) -> u32;
-    /// Needs api_version 1. Sets decision `field` (`DECIDE_*`) to `value` for the hook; no result.
+    /// Needs api_version 2. Sets decision `field` (`DECIDE_*`) to `value` for the hook; no result.
     #[link_name = "decide"] pub(crate) fn host_decide(field: u32, value: f64);
-    /// Needs api_version 1. Queues any command of `mods/README.md` as JSON (not from `before_*`
-    /// hooks); returns 1 if queued, else 0.
-    #[link_name = "command"] pub(crate) fn host_command(ptr: *const u8, len: usize) -> u32;
     /// Needs api_version 2. Native field `field` (a `field` id) of entity reference `r`; NaN if
     /// the entity is gone or lacks it.
     #[link_name = "entity_get"] pub(crate) fn host_entity_get(r: i64, field: u32) -> f64;
@@ -316,7 +317,4 @@ unsafe extern "C" {
     /// Needs api_version 2. SPIKE: per live bloon, its reference then each of `fields` (at most
     /// 16 bloon field ids), little-endian f64, whole rows only. Returns the row count, -1 if refused.
     #[link_name = "entity_rows"] pub(crate) fn host_entity_rows(fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
-    /// Needs api_version 1. SPIKE: `command` with the command as one encoded map (the `get`
-    /// format) instead of JSON text. Returns 1 if taken.
-    #[link_name = "command_bin"] pub(crate) fn host_command_bin(ptr: *const u8, len: usize) -> u32;
 }

@@ -75,8 +75,8 @@ the game run it.</p>
 
 <h2 id="versions">API 1 and API 2</h2>
 <p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
-there is one reference, and it marks which version each feature needs. Mods that don't use anything new can stay
-on 1.</p>
+there is one reference, and it marks which version each feature needs. Rhai mods that don't use anything new can
+stay on 1; Rust (Wasm) scripts need 2.</p>
 
 <h2 id="on">Turn it on</h2>
 <pre class="code" data-lang="python"><code>mod = Mod(&quot;my-mod&quot;, &quot;My Mod&quot;, api_version=2)</code></pre>

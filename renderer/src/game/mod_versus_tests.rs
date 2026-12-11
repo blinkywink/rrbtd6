@@ -2,6 +2,7 @@
 //! per-player cash, spawning on a path, `before_fire`'s target / skip, `before_ability`,
 //! `before_round_start`. Co-op peers given the same frames agree.
 use super::*;
+use crate::mod_wasm::test_guest::{cmd, data, V, BUFFER};
 use crate::coop_game::Replica;
 use crate::mod_runtime::{Definition, Runtime};
 use rrbtd6_coop::{Action, Frame, Input};
@@ -100,15 +101,16 @@ fn mod_versus_player_on_hooks_single_player() {
 /// paid as cash so the test reads them from the wallets (191 is read through Rhai's `get` above).
 #[test]
 fn mod_versus_player_on_hooks_coop_wasm() {
-    let text = r#"(module
+    let (ten, twenty) = (cmd("cash", vec![("amount", V::F(10.0))]), cmd("cash", vec![("amount", V::F(20.0))]));
+    let text = &format!(r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
-        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
         (memory (export "memory") 1)
-        (data (i32.const 0) "{\"op\":\"cash\",\"amount\":10}")
-        (data (i32.const 64) "{\"op\":\"cash\",\"amount\":20}")
+        {BUFFER}
+        {d10}
+        {d20}
         (func (export "on_tower_placed")
-            (if (f64.eq (call $num (i32.const 173)) (f64.const 1)) (then (drop (call $command (i32.const 0) (i32.const 25)))))
-            (if (f64.eq (call $num (i32.const 190)) (f64.const 1)) (then (drop (call $command (i32.const 64) (i32.const 25)))))))"#;
+            (if (f64.eq (call $num (i32.const 173)) (f64.const 1)) (then (call $send (i32.const 0) (i32.const {n10}))))
+            (if (f64.eq (call $num (i32.const 190)) (f64.const 1)) (then (call $send (i32.const 64) (i32.const {n20}))))))"#, d10 = data(0, &ten), d20 = data(64, &twenty), n10 = ten.len(), n20 = twenty.len());
     let (mut g, mut r) = coop(vec![wasm(text)]);
     let at = spot(&g, "DartMonkey", 0);
     let before = wallets(&g);

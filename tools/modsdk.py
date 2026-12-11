@@ -269,8 +269,9 @@ class Mod:
         return self
 
     def wasm_script(self, name, *, file, tick_interval=60):
-        """Add a module built for wasm32 (tools/modsdk-rs). It is copied into this mod's
+        """Add a module built for wasm32 (tools/modsdk-rs; api_version 2). It is copied into this mod's
         assets/scripts/, which co-op sends to other players with the rest of assets/."""
+        if self.manifest["api_version"] < 2: raise ValueError("Wasm scripts need api_version=2")
         data=(self.directory/file).read_bytes()
         if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
         if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")

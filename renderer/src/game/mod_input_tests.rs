@@ -2,6 +2,7 @@
 //! boundary they are applied at, claims route by load order, and co-op peers given the same
 //! frames agree.
 use super::*;
+use crate::mod_wasm::test_guest::{cmd, data, V, BUFFER};
 use crate::coop_game::Replica;
 use crate::mod_runtime::{Definition, Runtime};
 use rrbtd6_coop::{Action, Frame, Input, InputEvent, Spot};
@@ -46,13 +47,15 @@ fn on_key(ctx) {
 }"#;
 /// Wasm: the same with `num` (173 player, 174 action, 175 code; moves: event.x / event.y = 22 / 23).
 fn wat() -> String {
-    r#"(module
+    let cash = cmd("cash", vec![("amount", V::F(1.0))]);
+    let (cash_data, n) = (data(16, &cash), cash.len());
+    format!(r#"(module
         (import "rtd6" "spawn_projectile" (func $spawn (param i32 i32 f64 f64 f64 i64) (result i64)))
         (import "rtd6" "num" (func $num (param i32) (result f64)))
-        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
         (memory (export "memory") 1)
+        {BUFFER}
         (data (i32.const 0) "spikes")
-        (data (i32.const 16) "{\"op\":\"cash\",\"amount\":1}")
+        {cash_data}
         (global $x (mut f64) (f64.const 0)) (global $y (mut f64) (f64.const 0)) (global $has (mut i32) (i32.const 0))
         (func (export "on_mouse")
             (if (f64.eq (call $num (i32.const 174)) (f64.const 3)) (then
@@ -60,7 +63,7 @@ fn wat() -> String {
         (func (export "on_key")
             (if (i32.and (i32.and (f64.eq (call $num (i32.const 175)) (f64.const 2)) (f64.eq (call $num (i32.const 174)) (f64.const 0))) (global.get $has))
                 (then (drop (call $spawn (i32.const 0) (i32.const 6) (global.get $x) (global.get $y) (f64.const 0) (i64.const 0)))))
-            (drop (call $command (i32.const 16) (i32.const 24)))))"#.into()
+            (call $send (i32.const 16) (i32.const {n}))))"#)
 }
 fn spikes_at(g: &Game, at: [f32; 2]) -> usize {
     g.projectiles.iter().filter(|p| (p.pos[0] - at[0]).abs() < 1.0 && (p.pos[1] - at[1]).abs() < 1.0).count()
@@ -249,14 +252,15 @@ fn on_key(ctx) { this.key_yaw = ctx.event.look_yaw; this.who = ctx.event.player;
     gb.mod_runtime.camera = Default::default();
     assert_eq!(ra.digest(&ga), rb.digest(&gb));
     // A Wasm `on_tick` reads slot 0's look with `num` 184 / 185.
-    let mut g = game_with(&[], vec![wasm("w:s", r#"(module
+    let cash = cmd("cash", vec![("amount", V::F(1.0))]);
+    let mut g = game_with(&[], vec![wasm("w:s", &format!(r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
-        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
         (memory (export "memory") 1)
-        (data (i32.const 0) "{\"op\":\"cash\",\"amount\":1}")
+        {BUFFER}
+        {d}
         (func (export "on_tick")
             (if (f64.eq (f64.add (call $num (i32.const 184)) (call $num (i32.const 185))) (f64.const 7))
-                (then (drop (call $command (i32.const 0) (i32.const 24)))))))"#)]);
+                (then (call $send (i32.const 0) (i32.const {n}))))))"#, d = data(0, &cash), n = cash.len()))]);
     let cash = g.cash;
     g.mod_input(0, &[], 0, Some([5.0, 2.0]));
     g.step();

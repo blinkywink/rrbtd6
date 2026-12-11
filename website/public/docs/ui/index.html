@@ -68,22 +68,20 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 fn on_click(ctx) {
     [#{op: &quot;cash&quot;, amount: 500}, #{op: &quot;remove_ui&quot;, id: &quot;panel&quot;}]
 }</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::command;
-
-// The node tree, as JSON (a macro so that it can go inside concat!).
-macro_rules! panel { () =&gt; { r#&quot;{&quot;name&quot;:&quot;Panel&quot;,&quot;active&quot;:true}&quot;# }; }
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::Cmd;
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_new_game() {
-    command(concat!(
-        r#&quot;{&quot;op&quot;:&quot;ui&quot;,&quot;widget&quot;:{&quot;id&quot;:&quot;panel&quot;,&quot;tree&quot;:&quot;#, panel!(),
-        r#&quot;,&quot;actions&quot;:{&quot;Body/Button&quot;:&quot;on_click&quot;},&quot;modal&quot;:true}}&quot;#));
+    Cmd::new(&quot;ui&quot;).map(&quot;widget&quot;).str(&quot;id&quot;, &quot;panel&quot;)
+        .map(&quot;tree&quot;).str(&quot;name&quot;, &quot;Panel&quot;).bool(&quot;active&quot;, true).end()
+        .map(&quot;actions&quot;).str(&quot;Body/Button&quot;, &quot;on_click&quot;).end()
+        .bool(&quot;modal&quot;, true).end().send();
 }
 
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_click() {
-    command(r#&quot;{&quot;op&quot;:&quot;cash&quot;,&quot;amount&quot;:500}&quot;#);
-    command(r#&quot;{&quot;op&quot;:&quot;remove_ui&quot;,&quot;id&quot;:&quot;panel&quot;}&quot;#);
+    Cmd::new(&quot;cash&quot;).int(&quot;amount&quot;, 500).send();
+    Cmd::new(&quot;remove_ui&quot;).str(&quot;id&quot;, &quot;panel&quot;).send();
 }</code></pre>
 
 <h2 id="tree">The tree format</h2>

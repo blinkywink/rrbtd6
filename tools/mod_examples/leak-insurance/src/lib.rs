@@ -23,7 +23,7 @@ pub extern "C" fn on_bloon_gone() {
             if pops >= POPS_PER_POINT { POINTS.store((POINTS.load(Relaxed) + 1).min(MAX_POINTS), Relaxed); }
             POPS.store(pops % POPS_PER_POINT, Relaxed);
         }
-        events::LEAKED => rtd6_mod::command_fmt(format_args!(r#"{{"op":"cash","amount":{CLAIM}}}"#)),
+        events::LEAKED => { rtd6_mod::Cmd::new("cash").int("amount", CLAIM as i64).send(); }
         _ => {}
     }
 }

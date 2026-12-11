@@ -2,6 +2,7 @@
 //! and Wasm, in a real game.
 use super::tests_support::place_near;
 use super::*;
+use crate::mod_wasm::test_guest::{cmd, data, V, BUFFER};
 use crate::mod_runtime::{Definition, Runtime};
 use serde_json::{json, Value};
 
@@ -101,13 +102,15 @@ fn on_projectile_spawn(ctx) { if ctx.event.ref == this.r && this.miss == 0 { [#{
 fn on_bloon_gone(ctx) { [] }
 "#;
 fn spikes_wat(x: f32, y: f32, tower: i64) -> String {
+    let cash = cmd("cash", vec![("amount", V::F(1000000.0))]);
+    let (cash_data, n) = (data(16, &cash), cash.len());
     format!(r#"(module
         (import "rtd6" "spawn_projectile" (func $spawn (param i32 i32 f64 f64 f64 i64) (result i64)))
         (import "rtd6" "num" (func $num (param i32) (result f64)))
-        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
         (memory (export "memory") 1)
+        {BUFFER}
         (data (i32.const 0) "spikes")
-        (data (i32.const 16) "{{\"op\":\"cash\",\"amount\":1000000}}")
+        {cash_data}
         (global $r (mut i64) (i64.const 0))
         (global $done (mut i32) (i32.const 0))
         (func (export "on_tick")
@@ -116,7 +119,7 @@ fn spikes_wat(x: f32, y: f32, tower: i64) -> String {
                 (global.set $r (call $spawn (i32.const 0) (i32.const 6) (f64.const {x}) (f64.const {y}) (f64.const 0) (i64.const {tower}))))))
         (func (export "on_projectile_spawn")
             (if (f64.eq (call $num (i32.const 100)) (f64.convert_i64_s (global.get $r)))
-                (then (drop (call $command (i32.const 16) (i32.const 30))))))
+                (then (call $send (i32.const 16) (i32.const {n})))))
         (func (export "on_bloon_gone")))"#)
 }
 fn spikes_pop(wasm_script: bool) {
@@ -237,19 +240,22 @@ fn on_tick(ctx) {
 }
 fn on_timer(ctx) { [#{op: "cash", amount: 1}] }
 "#;
-const SAME_HOOK_WAT: &str = r#"(module
+fn same_hook_wat() -> String {
+    let (big, small) = (cmd("cash", vec![("amount", V::F(1000.0))]), cmd("cash", vec![("amount", V::F(1.0))]));
+    let (big_data, small_data, nb, ns) = (data(16, &big), data(64, &small), big.len(), small.len());
+    format!(r#"(module
     (import "rtd6" "spawn_projectile" (func $spawn (param i32 i32 f64 f64 f64 i64) (result i64)))
     (import "rtd6" "set_data" (func $set_data (param i64 i32 i32) (result i32)))
     (import "rtd6" "timer" (func $timer (param i64 i32 i32 i64) (result i32)))
     (import "rtd6" "entity_set" (func $set (param i64 i32 f64 i64) (result i32)))
     (import "rtd6" "entity_get" (func $get (param i64 i32) (result f64)))
-    (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
     (memory (export "memory") 1)
+    {BUFFER}
     (data (i32.const 0) "spikes")
     (data (i32.const 8) "\2a")
     (data (i32.const 12) "t")
-    (data (i32.const 16) "{\"op\":\"cash\",\"amount\":1000}")
-    (data (i32.const 64) "{\"op\":\"cash\",\"amount\":1}")
+    {big_data}
+    {small_data}
     (global $done (mut i32) (i32.const 0))
     (func (export "on_tick") (local $r i64)
         (if (i32.eqz (global.get $done)) (then
@@ -261,8 +267,9 @@ const SAME_HOOK_WAT: &str = r#"(module
                             (call $set (local.get $r) (i32.const 147) (f64.const 3) (i64.const 0)))))
                     (i32.and (f64.eq (call $get (local.get $r) (i32.const 142)) (f64.const 12.5))
                              (f64.eq (call $get (local.get $r) (i32.const 143)) (f64.const -7))))
-                (then (drop (call $command (i32.const 16) (i32.const 27))))))))
-    (func (export "on_timer") (drop (call $command (i32.const 64) (i32.const 24)))))"#;
+                (then (call $send (i32.const 16) (i32.const {nb})))))))
+    (func (export "on_timer") (call $send (i32.const 64) (i32.const {ns}))))"#)
+}
 fn same_hook(script: Definition, owner: &str) {
     let mut g = game_with(spikes(), vec![script]);
     let cash = g.cash;
@@ -280,7 +287,7 @@ fn same_hook(script: Definition, owner: &str) {
 fn mod_spawn_reference_works_in_the_same_hook_rhai() { same_hook(rhai(SAME_HOOK_RHAI), "m:s"); }
 #[test]
 #[ignore = "requires locally extracted game data"]
-fn mod_spawn_reference_works_in_the_same_hook_wasm() { same_hook(wasm(SAME_HOOK_WAT), "m:w"); }
+fn mod_spawn_reference_works_in_the_same_hook_wasm() { same_hook(wasm(&same_hook_wat()), "m:w"); }
 
 /// Spawned from `on_bloon_gone` (inside the end-of-step drain): one spawn event and one end for
 /// the projectile, nothing unrecorded; the same run twice gives the same checksums; a mod-free

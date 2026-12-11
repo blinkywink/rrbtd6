@@ -9,8 +9,7 @@
 //! - Towers shoot only at their own lane (`before_fire` skip) and go only on their own side
 //!   (`before_place`).
 #![no_std]
-use core::fmt::{self, Display};
-use rtd6_mod::{ctx, decide, entity, events, players, track, try_command_fmt};
+use rtd6_mod::{ctx, decide, entity, events, players, text, track, Cmd};
 
 const START_LIVES: i32 = 100;
 const START_ECO: i32 = 60;
@@ -31,49 +30,40 @@ fn st() -> &'static mut State {
 fn slots(mask: u8) -> impl Iterator<Item = usize> { (0..4).filter(move |s| mask & (1 << s) != 0) }
 
 // ---- The send panel (the widget tree format of `mods/README.md`, "Custom UI") ----
-struct Rect(i32, i32, i32, i32, &'static str);
-impl Display for Rect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Rect(x, y, w, h, a) = self;
-        write!(f, r#"{{"anchor_min":[{a},0.5],"anchor_max":[{a},0.5],"pos":[{x}.0,{y}.0],"size":[{w}.0,{h}.0],"pivot":[0.5,0.5],"scale":[1.0,1.0],"rot_z":0.0}}"#)
-    }
+fn rect(c: Cmd, x: f64, y: f64, w: f64, h: f64, anchor: f64) -> Cmd {
+    c.map("rect").nums("anchor_min", &[anchor, 0.5]).nums("anchor_max", &[anchor, 0.5]).nums("pos", &[x, y])
+        .nums("size", &[w, h]).nums("pivot", &[0.5, 0.5]).nums("scale", &[1.0, 1.0]).num("rot_z", 0.0).end()
 }
-struct Label<T: Display>(&'static str, T, i32, &'static str);
-impl<T: Display> Display for Label<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Label(name, text, y, anchor) = self;
-        write!(f, r#"{{"name":"{name}","active":true,"rect":{},"comps":[{{"type":"TextMeshProUGUI","enabled":true,"m_text":"{text}","m_fontSize":52.0,"color":[1.0,1.0,1.0,1.0]}}],"children":[]}}"#, Rect(0, *y, 640, 90, anchor))
-    }
+fn label(c: Cmd, name: &str, text: &str, y: f64, anchor: f64) -> Cmd {
+    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, 640.0, 90.0, anchor);
+    c.list("comps").map("").str("type", "TextMeshProUGUI").bool("enabled", true).str("m_text", text).num("m_fontSize", 52.0)
+        .nums("color", &[1.0; 4]).end().end().list("children").end().end()
 }
-struct Button(usize, i32);
-impl Display for Button {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (name, bloon, count, cost, _) = SENDS[self.0];
-        write!(f, r#"{{"name":"{name}","active":true,"rect":{},"comps":[{{"type":"Image","enabled":true,"sprite":"GreenBtnLong","m_Type":1,"color":[1.0,1.0,1.0,1.0]}},{{"type":"Button","enabled":true}}],"children":[{}]}}"#,
-            Rect(0, self.1, 600, 130, "0.5"), Label("Caption", format_args!("{count} {bloon}: ${cost}"), 0, "0.5"))
-    }
-}
-struct Foes(usize);
-impl Display for Foes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = st();
-        for q in slots(s.players).filter(|&q| q != self.0) { write!(f, " {}", s.lives[q])?; }
-        Ok(())
-    }
+fn button(c: Cmd, i: usize, y: f64) -> Cmd {
+    let (name, bloon, count, cost, _) = SENDS[i];
+    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, 600.0, 130.0, 0.5);
+    let c = c.list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "GreenBtnLong").int("m_Type", 1)
+        .nums("color", &[1.0; 4]).end().map("").str("type", "Button").bool("enabled", true).end().end();
+    label(c.list("children"), "Caption", text::<48>(format_args!("{count} {bloon}: ${cost}")).as_str(), 0.0, 0.5).end().end()
 }
 fn panel(p: usize) {
     let s = st();
-    try_command_fmt::<8192>(format_args!(
-        r#"{{"op":"ui","widget":{{"id":"send{p}","player":{p},"tree":{{"name":"Send","active":true,"rect":{},"comps":[{{"type":"Image","enabled":true,"sprite":"MainBGPanelBlue","m_Type":1,"color":[1.0,1.0,1.0,1.0]}}],"children":[{},{},{},{},{}]}},"actions":{{"Red":"send_red","Green":"send_green","Pink":"send_pink"}}}}}}"#,
-        Rect(380, 0, 700, 900, "0.0"),
-        Label("Eco", format_args!("Eco: ${} every 6 s", s.eco[p]), 300, "0.5"),
-        Label("Lives", format_args!("Lives: {}  Foe:{}", s.lives[p], Foes(p)), 210, "0.5"),
-        Button(0, 80), Button(1, -70), Button(2, -220)));
+    let mut foes = text::<48>(format_args!("Lives: {}  Foe:", s.lives[p]));
+    for q in slots(s.players).filter(|&q| q != p) { let _ = core::fmt::Write::write_fmt(&mut foes, format_args!(" {}", s.lives[q])); }
+    let c = Cmd::new("ui").map("widget").str("id", text::<8>(format_args!("send{p}")).as_str()).int("player", p as i64)
+        .map("tree").str("name", "Send").bool("active", true);
+    let c = rect(c, 380.0, 0.0, 700.0, 900.0, 0.0)
+        .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &[1.0; 4]).end().end()
+        .list("children");
+    let c = label(c, "Eco", text::<48>(format_args!("Eco: ${} every 6 s", s.eco[p])).as_str(), 300.0, 0.5);
+    let c = label(c, "Lives", foes.as_str(), 210.0, 0.5);
+    let c = button(button(button(c, 0, 80.0), 1, -70.0), 2, -220.0);
+    c.end().end().map("actions").str("Red", "send_red").str("Green", "send_green").str("Pink", "send_pink").end().end().send();
 }
 fn panels() { for p in slots(st().players) { panel(p); } }
 
-fn spawn(name: &str, count: u32, spacing: &str, path: i32) {
-    try_command_fmt::<160>(format_args!(r#"{{"op":"spawn","name":"{name}","count":{count},"spacing":{spacing},"path":{path}}}"#));
+fn spawn(name: &str, count: u32, spacing: f64, path: i32) {
+    Cmd::new("spawn").str("name", name).int("count", count as i64).num("spacing", spacing).int("path", path as i64).send();
 }
 
 #[unsafe(no_mangle)]
@@ -99,14 +89,14 @@ pub extern "C" fn on_tick() {
     if s.over { return; }
     s.ticks += 1;
     if s.ticks % ECO_EVERY == 0 {
-        for p in slots(s.players) { try_command_fmt::<96>(format_args!(r#"{{"op":"cash","amount":{},"player":{p}}}"#, s.eco[p])); }
+        for p in slots(s.players) { Cmd::new("cash").int("amount", s.eco[p] as i64).int("player", p as i64).send(); }
         panels();
     }
     if s.ticks % WAVE_EVERY == 0 {
         let k = s.wave as usize;
         let (name, count) = WAVES.get(k).copied().unwrap_or(("Ceramic", 8 + 4 * (k - WAVES.len()) as u32));
         s.wave += 1;
-        for p in slots(s.players) { spawn(name, count, "0.4", s.lane[p]); }
+        for p in slots(s.players) { spawn(name, count, 0.4, s.lane[p]); }
     }
     // Lives at 0 (before_leak can't send commands): those players lose.
     let losers = slots(s.players).filter(|&p| s.lives[p] <= 0).fold(0u8, |m, p| m | 1 << p);
@@ -123,8 +113,8 @@ fn send(i: usize) {
     if s.over || !(0..4).contains(&p) || players::cash_of(p as u8).is_none_or(|c| c < cost as f64) { return; }
     let p = p as usize;
     s.eco[p] += eco;
-    try_command_fmt::<96>(format_args!(r#"{{"op":"cash","amount":-{cost},"player":{p}}}"#));
-    for q in slots(s.players).filter(|&q| q != p) { spawn(bloon, count, "0.25", s.lane[q]); }
+    Cmd::new("cash").int("amount", -cost as i64).int("player", p as i64).send();
+    for q in slots(s.players).filter(|&q| q != p) { spawn(bloon, count, 0.25, s.lane[q]); }
     panel(p);
 }
 #[unsafe(no_mangle)]

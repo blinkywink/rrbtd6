@@ -917,11 +917,19 @@ impl Runtime {
                     let Some(out)=wasm_call(module,event,&view,&mut script.fuel) else{continue};
                     out.and_then(|o|{
                         if o.decision!=Decision::default(){return Err("Only before_ hooks can decide".into());}
-                        if o.commands.is_empty(){return Ok(Vec::new());}
-                        serde_json::from_slice::<Vec<Command>>(&o.commands).map_err(|e|e.to_string())
+                        crate::mod_wire::commands::<Command>(&o.commands,512)
                     })
                 },
             };
+            // (Tests: every callback's commands to a file, to compare a mod's output across builds.)
+            #[cfg(test)]
+            if let (Ok(c),Some(path))=(&result,std::env::var_os("RRBTD6_MOD_COMMAND_LOG")){
+                if !c.is_empty(){
+                    use std::io::Write;
+                    let line=format!("{} {} {} {:?}\n",script.id,event,g.sim_elapsed,c);
+                    let _=std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f|f.write_all(line.as_bytes()));
+                }
+            }
             let commands=result.and_then(|commands|{
                 if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{

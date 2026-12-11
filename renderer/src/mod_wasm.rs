@@ -30,9 +30,6 @@ struct Host {
     view: Option<*const (dyn View + 'static)>,
     limits: StoreLimits,
     decision: Decision,
-    commands: Vec<u8>,
-    count: usize,
-    api: u32,
 }
 
 /// The binary form of a script value: a tag byte (0 unit, 1 false, 2 true, 3 i64, 4 f64,
@@ -91,12 +88,16 @@ fn give(c: &mut Caller<'_, Host>, v: &Value, ptr: u32, cap: u32) -> Result<u32, 
 
 pub struct Output {
     pub decision: Decision,
-    /// `command` calls as a JSON array, empty when there were none.
+    /// The bytes the hook left in its command buffer (`rtd6_commands`): encoded commands, in
+    /// order, read into the engine's commands by `mod_wire::commands`.
     pub commands: Vec<u8>,
 }
 
 pub struct Script {
     store: Store<Host>, hooks: Vec<(String, TypedFunc<(), ()>)>, instance: wasmi::Instance, state_names: Vec<String>,
+    /// Where the guest's command buffer header is (`rtd6_commands`): `ptr`, `len`, little-endian u32s.
+    /// None: the module sends no commands (it doesn't export `rtd6_commands`).
+    commands_at: Option<usize>,
     /// The checksum's view of the memory, kept between checksums (`hash_state`).
     memory_hash: std::sync::Mutex<MemoryHash>,
 }
@@ -257,6 +258,8 @@ fn text(c: &Caller<'_, Host>, ptr: u32, len: u32) -> Option<String> {
 
 impl Script {
     pub fn new(wasm: &[u8], api: u32) -> Result<Self, String> {
+        // (Rust / Wasm mods start at api_version 2; api 1 is Rhai's.)
+        if api < 2 { return Err("Wasm scripts need api_version 2".into()); }
         if wasm.len() > MAX_BYTES { return Err("Wasm script is too large".into()); }
         check(wasm)?;
         let mut config = Config::default();
@@ -268,13 +271,13 @@ impl Script {
         let module = Module::new(&engine, exposed.as_deref().unwrap_or(wasm)).map_err(|e| e.to_string())?;
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_BYTES).table_elements(4096)
             .instances(1).memories(1).tables(1).build();
-        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default(), commands: Vec::new(), count: 0, api });
+        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default() });
         store.limiter(|h| &mut h.limits);
         store.set_fuel(CALL_FUEL).map_err(|e| e.to_string())?;
         let mut linker = <Linker<Host>>::new(&engine);
         let e = |e: wasmi::errors::LinkerError| e.to_string();
         linker.func_wrap("rtd6", "num", |c: Caller<'_, Host>, field: u32| canonical(view(&c).map_or(0.0, |v| v.num(field)))).map_err(e)?;
-        if api >= 2 {
+        {
             // The `num` id of a field name; `u32::MAX` (which reads 0) for an unknown one.
             linker.func_wrap("rtd6", "field", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
                 text(&c, p, n).and_then(|name| crate::mod_runtime::field_id(&name)).unwrap_or(u32::MAX)
@@ -394,7 +397,6 @@ impl Script {
             give(&mut c, &v, out, cap)
         }).map_err(e)?;
         linker.func_wrap("rtd6", "decide", |mut c: Caller<'_, Host>, field: u32, value: f64| {
-            let api = c.data().api;
             let d = &mut c.data_mut().decision;
             match field {
                 0 => d.cancel = value != 0.0,
@@ -405,41 +407,18 @@ impl Script {
                 4 => d.speed = Some(value as f32),
                 5 => d.pierce = Some(value as f32),
                 6 => d.direction = Some(value as f32),
-                // api 2: `before_leak`'s lives.
-                7 if api >= 2 => d.lives = Some(value),
+                // `before_leak`'s lives.
+                7 => d.lives = Some(value),
                 // api 2 (versus): `before_fire`'s skip, and a bloon reference to aim at.
-                8 if api >= 2 => d.skip = value != 0.0,
-                9 if api >= 2 => d.target = Some(if value.fract() == 0.0 && value.abs() < 9e15 { value as i64 } else { 0 }),
+                8 => d.skip = value != 0.0,
+                9 => d.target = Some(if value.fract() == 0.0 && value.abs() < 9e15 { value as i64 } else { 0 }),
                 _ => d.damage = Some(f64::NAN),
             }
         }).map_err(e)?;
-        // One command as JSON, the same shape a Rhai callback returns.
-        linker.func_wrap("rtd6", "command", |mut c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
-            let Some(command) = bytes(&c, p, n) else { return 0 };
-            let h = c.data_mut();
-            if h.count >= 512 || h.commands.len() + command.len() > COMMAND_BYTES { h.count = usize::MAX; return 0; }
-            if h.count > 0 { h.commands.push(b','); }
-            h.commands.extend(command);
-            h.count += 1;
-            1
-        }).map_err(e)?;
-        // SPIKE: one command as an encoded value (the `get` / `call` format: no text, no float
-        // formatting in the guest); the same `Command` enum reads it.
-        linker.func_wrap("rtd6", "command_bin", |mut c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
-            let Some(bytes) = bytes(&c, p, n) else { return 0 };
-            let mut rest = bytes.as_slice();
-            let Some(v) = decode(&mut rest, 0).filter(|v| rest.is_empty() && v.is_object()) else { return 0 };
-            let h = c.data_mut();
-            let at = h.commands.len();
-            if h.count > 0 { h.commands.push(b','); }
-            if serde_json::to_writer(&mut h.commands, &v).is_err() || h.count >= 512 || h.commands.len() > COMMAND_BYTES {
-                h.commands.truncate(at);
-                h.count = usize::MAX;
-                return 0;
-            }
-            h.count += 1;
-            1
-        }).map_err(e)?;
+        // (A module built with an SDK from before the command buffer imports what is gone.)
+        if let Some(old) = module.imports().find(|i| i.module() == "rtd6" && ["command", "command_bin"].contains(&i.name())) {
+            return Err(format!("This mod imports rtd6::{}, which is gone: rebuild it with the current rtd6-mod SDK", old.name()));
+        }
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
         let mut hooks = Vec::new();
         for export in module.exports() {
@@ -451,7 +430,16 @@ impl Script {
             }
         }
         let state_names = module.exports().map(|e| e.name().to_owned()).filter(|n| n.starts_with(STATE)).collect();
-        Ok(Self { store, hooks, instance, state_names, memory_hash: Default::default() })
+        // The command buffer: the guest appends encoded commands to its own memory (no host call
+        // per command); after each hook the host reads them and sets `len` back to 0.
+        let commands_at = match instance.get_typed_func::<(), u32>(&store, "rtd6_commands") {
+            Ok(f) => Some(f.call(&mut store, ()).map_err(|e| e.to_string())? as usize),
+            Err(_) if instance.get_export(&store, "rtd6_commands").is_none() => None,
+            Err(_) => return Err("rtd6_commands must be a function () -> i32".into()),
+        };
+        let mut s = Self { store, hooks, instance, state_names, commands_at, memory_hash: Default::default() };
+        s.take_commands().map_err(|e| format!("rtd6_commands: {e}"))?;
+        Ok(s)
     }
     /// The guest's state between calls: its memory and globals (tables: see `check`).
     pub fn hash_state(&self, h: &mut blake3::Hasher) {
@@ -486,25 +474,75 @@ impl Script {
         let view: *const (dyn View + '_) = view;
         let view: *const (dyn View + 'static) = unsafe { std::mem::transmute(view) };
         let h = self.store.data_mut();
-        (h.view, h.decision, h.count) = (Some(view), Decision::default(), 0);
-        h.commands.clear();
+        (h.view, h.decision) = (Some(view), Decision::default());
+        // (Whatever an earlier hook left unread is dropped.)
+        let _ = self.take_commands();
         let run = hook.call(&mut self.store, ());
         let used = fuel - self.store.get_fuel().unwrap_or(0);
-        let h = self.store.data_mut();
-        h.view = None;
+        self.store.data_mut().view = None;
+        // Read (and reset) even after a trap, so nothing carries into the next hook.
+        let commands = self.take_commands();
         let result = run.map_err(|e| e.to_string()).and_then(|()| {
-            if h.count == usize::MAX { return Err("Too many commands".into()); }
-            let mut json = Vec::new();
-            if h.count > 0 { json.push(b'['); json.append(&mut h.commands); json.push(b']'); }
-            Ok(Output { decision: std::mem::take(&mut h.decision), commands: json })
+            Ok(Output { decision: std::mem::take(&mut self.store.data_mut().decision), commands: commands? })
         });
         (result, used)
+    }
+    /// The bytes in the guest's command buffer (bounds checked, not read); sets its `len` to 0.
+    fn take_commands(&mut self) -> Result<Vec<u8>, String> {
+        let Some(at) = self.commands_at else { return Ok(Vec::new()) };
+        let memory = self.instance.get_memory(&self.store, "memory").ok_or("No memory")?;
+        let data = memory.data_mut(&mut self.store);
+        let head = data.get_mut(at..at.wrapping_add(8)).ok_or("Command buffer header outside memory")?;
+        let word = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]) as usize;
+        let (ptr, len) = (word(0), word(4));
+        head[4..8].fill(0);
+        if len > COMMAND_BYTES { return Err("A callback's commands are at most 256 KiB".into()); }
+        Ok(ptr.checked_add(len).and_then(|end| data.get(ptr..end)).ok_or("Command buffer outside memory")?.to_vec())
+    }
+}
+
+/// Tests: what a WAT guest needs to send commands as the SDK does (`abi.rs`, "Commands").
+#[cfg(test)]
+pub(crate) mod test_guest {
+    /// The command buffer (header at 60000, bytes from 60016) and `$send (ptr, len)`, which
+    /// appends `len` encoded bytes from `ptr`. Goes after the module's one-page memory.
+    pub const BUFFER: &str = r#"(func $send (param $p i32) (param $n i32) (local $at i32)
+            (local.set $at (i32.load (i32.const 60004)))
+            (memory.copy (i32.add (i32.const 60016) (local.get $at)) (local.get $p) (local.get $n))
+            (i32.store (i32.const 60004) (i32.add (local.get $at) (local.get $n))))
+        (func (export "rtd6_commands") (result i32) (i32.store (i32.const 60000) (i32.const 60016)) (i32.const 60000))"#;
+    /// A value in the command encoding (`mod_wasm::decode`).
+    pub enum V<'a> { I(i64), F(f64), B(bool), S(&'a str), L(Vec<V<'a>>), M(Vec<(&'a str, V<'a>)>) }
+    fn put(v: &V, out: &mut Vec<u8>) {
+        let text = |s: &str, out: &mut Vec<u8>| { out.extend((s.len() as u32).to_le_bytes()); out.extend(s.as_bytes()); };
+        match v {
+            V::I(i) => { out.push(3); out.extend(i.to_le_bytes()); }
+            V::F(f) => { out.push(4); out.extend(f.to_le_bytes()); }
+            V::B(b) => out.push(1 + *b as u8),
+            V::S(s) => { out.push(5); text(s, out); }
+            V::L(l) => { out.push(6); out.extend((l.len() as u32).to_le_bytes()); l.iter().for_each(|v| put(v, out)); }
+            V::M(m) => { out.push(7); out.extend((m.len() as u32).to_le_bytes()); for (k, v) in m { text(k, out); put(v, out); } }
+        }
+    }
+    /// Command `op` with `fields`, encoded.
+    pub fn cmd<'a>(op: &'a str, fields: Vec<(&'a str, V<'a>)>) -> Vec<u8> {
+        let mut m = vec![("op", V::S(op))];
+        m.extend(fields);
+        let mut out = Vec::new();
+        put(&V::M(m), &mut out);
+        out
+    }
+    /// `bytes` as a data segment at `at`.
+    pub fn data(at: u32, bytes: &[u8]) -> String {
+        let hex: String = bytes.iter().map(|b| format!("\\{b:02x}")).collect();
+        format!(r#"(data (i32.const {at}) "{hex}")"#)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_guest::{cmd, data, V, BUFFER};
     struct Fake;
     impl View for Fake {
         fn num(&self, field: u32) -> f64 { field as f64 * 10.0 }
@@ -513,24 +551,28 @@ mod tests {
         fn get(&self, path: &str) -> Value { path.into() }
         fn call(&self, name: &str, _: &[Value]) -> Value { name.into() }
     }
-    const GUEST: &str = r#"(module
+    fn guest() -> String {
+        let clear = cmd("clear_bloons", vec![]);
+        format!(r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
         (import "rtd6" "has_tag" (func $tag (param i32 i32) (result i32)))
         (import "rtd6" "decide" (func $decide (param i32 f64)))
-        (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
         (memory (export "memory") 1)
-        (data (i32.const 0) "wet{\"op\":\"clear_bloons\"}")
+        {BUFFER}
+        (data (i32.const 0) "wet")
+        {clear_data}
         (global $n (mut f64) (f64.const 0))
         (func (export "before_damage")
             (global.set $n (f64.add (global.get $n) (f64.const 1)))
             (if (call $tag (i32.const 0) (i32.const 3))
                 (then (call $decide (i32.const 2) (f64.add (call $num (i32.const 3)) (global.get $n))))))
         (func (export "on_round_end")
-            (drop (call $command (i32.const 3) (i32.const 21)))
-            (drop (call $command (i32.const 3) (i32.const 21))))
+            (call $send (i32.const 16) (i32.const {n}))
+            (call $send (i32.const 16) (i32.const {n})))
         (func (export "on_tick") (loop $l (br $l)))
-        (func (export "_private")))"#;
-    fn script() -> Script { Script::new(&wat::parse_str(GUEST).unwrap(), 1).unwrap() }
+        (func (export "_private")))"#, clear_data = data(16, &clear), n = clear.len())
+    }
+    fn script() -> Script { Script::new(&wat::parse_str(guest()).unwrap(), 2).unwrap() }
     #[test] fn hooks_read_on_demand_keep_state_and_return_decisions() {
         let mut s = script();
         let mut hooks: Vec<_> = s.hooks().collect();
@@ -542,8 +584,7 @@ mod tests {
             assert!(used > 0 && used < 1000);
         }
         let (r, _) = s.call("on_round_end", &Fake, CALL_FUEL);
-        let json: Vec<serde_json::Value> = serde_json::from_slice(&r.unwrap().commands).unwrap();
-        assert_eq!(json.len(), 2);
+        assert_eq!(r.unwrap().commands, [cmd("clear_bloons", vec![]), cmd("clear_bloons", vec![])].concat());
     }
     #[test] fn fuel_stops_loops_at_the_same_point() {
         let (a, used_a) = script().call("on_tick", &Fake, 5000);
@@ -553,11 +594,11 @@ mod tests {
     }
     #[test] fn unknown_imports_and_oversized_memory_are_refused() {
         for bad in [r#"(module (import "env" "open" (func)))"#, r#"(module (memory 100))"#] {
-            assert!(Script::new(&wat::parse_str(bad).unwrap(), 1).is_err());
+            assert!(Script::new(&wat::parse_str(bad).unwrap(), 2).is_err());
         }
     }
     /// `tools/modsdk-rs/src/abi.rs` (the guest ABI "header") and the host linker must list the same
-    /// imports with the same types, and the api 2 ones must be refused for api 1.
+    /// imports with the same types; every import is api 2's (Wasm has no api 1).
     #[test] fn abi_header_matches_host_imports() {
         const ABI: &str = include_str!("../../tools/modsdk-rs/src/abi.rs");
         const HOST: &str = include_str!("mod_wasm.rs");
@@ -592,9 +633,8 @@ mod tests {
             let wat_src = format!("(module (import \"rtd6\" \"{name}\" (func {sig})) (memory (export \"memory\") 1))");
             let guest = wat::parse_str(&wat_src).unwrap();
             assert!(Script::new(&guest, 2).is_ok(), "rtd6.{name}: host linker rejects abi.rs signature {sig} at api 2");
-            let at_1 = Script::new(&guest, 1).is_ok();
-            assert_eq!(at_1, *api == 1, "rtd6.{name}: abi.rs says api_version {api} but the host {} it at api 1",
-                if at_1 { "accepts" } else { "refuses" });
+            assert_eq!(*api, 2, "rtd6.{name}: abi.rs says api_version {api}; Wasm starts at 2");
+            assert_eq!(Script::new(&guest, 1).err().as_deref(), Some("Wasm scripts need api_version 2"));
         }
     }
     #[test] fn field_names_resolve_for_api_2_only() {
@@ -631,7 +671,7 @@ mod tests {
         let guest = wat::parse_str(r#"(module (memory 1) (global $n (mut i32) (i32.const 0))
             (func (export "on_pop") (global.set $n (i32.add (global.get $n) (i32.const 1))))
             (func (export "on_tick") (i32.store8 (i32.const 9) (i32.const 1))))"#).unwrap();
-        let mut s = Script::new(&guest, 1).unwrap();
+        let mut s = Script::new(&guest, 2).unwrap();
         let mut seen = vec![hash(&s)];
         for hook in ["on_pop", "on_tick"] {
             s.call(hook, &Fake, CALL_FUEL).0.unwrap();
@@ -656,14 +696,14 @@ mod tests {
             let guest = format!(r#"(module (global $in64 (mut i64) (i64.const 0xFFF4000000000001)) (global $in32 (mut i32) (i32.const 0xFFA00001))
                 (global $out (export "out") (mut i64) (i64.const 0))
                 (func (export "on_tick") (global.set $out (i64.reinterpret_f64 {op}))))"#);
-            let mut s = Script::new(&wat::parse_str(&guest).unwrap(), 1).unwrap();
+            let mut s = Script::new(&wat::parse_str(&guest).unwrap(), 2).unwrap();
             s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
             let out = s.instance.get_global(&s.store, "out").unwrap().get(&s.store);
             assert_eq!(out.i64().unwrap() as u64, want, "{op}");
         }
         let guest = r#"(module (global $out (export "out") (mut i32) (i32.const 0))
             (func (export "on_tick") (global.set $out (i32.reinterpret_f32 (f32.demote_f64 (f64.reinterpret_i64 (i64.const 0xFFF4000000000001)))))))"#;
-        let mut s = Script::new(&wat::parse_str(guest).unwrap(), 1).unwrap();
+        let mut s = Script::new(&wat::parse_str(guest).unwrap(), 2).unwrap();
         s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
         assert_eq!(s.instance.get_global(&s.store, "out").unwrap().get(&s.store).i32().unwrap() as u32, 0x7FC0_0000);
         assert_eq!(canonical(f64::from_bits(0xFFF8_0000_0000_0001)).to_bits(), 0x7FF8_0000_0000_0000);
@@ -674,19 +714,19 @@ mod tests {
             r#"(module (table 1 funcref) (func $f) (elem declare func $f) (func (export "on_tick") (table.set 0 (i32.const 0) (ref.func $f))))"#,
             r#"(module (global (mut funcref) (ref.null func)))"#,
         ] {
-            assert!(Script::new(&wat::parse_str(bad).unwrap(), 1).is_err(), "{bad}");
+            assert!(Script::new(&wat::parse_str(bad).unwrap(), 2).is_err(), "{bad}");
         }
         // A fixed table for call_indirect, as Rust guests have, is fine.
         let ok = r#"(module (table 1 funcref) (func $f) (elem (i32.const 0) $f) (func (export "on_tick") (call_indirect (i32.const 0))))"#;
-        Script::new(&wat::parse_str(ok).unwrap(), 1).unwrap();
+        Script::new(&wat::parse_str(ok).unwrap(), 2).unwrap();
     }
     #[test] fn wasm_memory_hash_follows_every_change() {
         let hash = |s: &Script| { let mut h = blake3::Hasher::new(); s.hash_state(&mut h); h.finalize() };
         let guest = wat::parse_str(r#"(module (memory 2) (global $v (mut i32) (i32.const 1))
             (func (export "on_tick") (i32.store8 (i32.const 70000) (global.get $v)) (global.set $v (i32.const 0)))
             (func (export "on_pop")))"#).unwrap();
-        let mut s = Script::new(&guest, 1).unwrap();
-        let mut fresh = Script::new(&guest, 1).unwrap();
+        let mut s = Script::new(&guest, 2).unwrap();
+        let mut fresh = Script::new(&guest, 2).unwrap();
         let start = hash(&s);
         s.call("on_pop", &Fake, CALL_FUEL).0.unwrap();
         assert_eq!(hash(&s), start, "no change");
@@ -702,7 +742,7 @@ mod tests {
     }
     /// `RTD6_GUEST_WASM=<built wasm-shield> cargo test --profile game ... wasm_checksum_cost -- --ignored --nocapture`
     #[test] #[ignore = "timing; needs a built guest module"] fn wasm_checksum_cost() {
-        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 1).unwrap();
+        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 2).unwrap();
         let pages = s.instance.get_memory(&s.store, "memory").map_or(0, |m| m.data(&s.store).len() / 65536);
         let full = |s: &Script| { let mut h = blake3::Hasher::new(); for n in &s.state_names { if let Some(wasmi::Extern::Memory(m)) = s.instance.get_export(&s.store, n) { h.update(m.data(&s.store)); } } h.finalize() };
         let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..200 { f(); } t.elapsed().as_nanos() / 200 };
@@ -713,41 +753,42 @@ mod tests {
     }
     #[test] fn a_command_of_several_kib_goes_through() {
         // The host takes a command far longer than the SDK's old 256-byte buffer.
-        let json = format!(r#"{{"op":"popup","title":"t","body":"{}"}}"#, "x".repeat(3000));
+        let body = "x".repeat(3000);
+        let popup = cmd("popup", vec![("title", V::S("t")), ("body", V::S(&body))]);
         let wat = format!(r#"(module
-            (import "rtd6" "command" (func $command (param i32 i32) (result i32)))
             (memory (export "memory") 1)
-            (data (i32.const 0) "{}")
-            (func (export "on_round_end") (drop (call $command (i32.const 0) (i32.const {})))))"#, json.replace('"', "\\\""), json.len());
-        let mut s = Script::new(&wat::parse_str(wat).unwrap(), 1).unwrap();
+            {BUFFER}
+            {d}
+            (func (export "on_round_end") (call $send (i32.const 0) (i32.const {n}))))"#, d = data(0, &popup), n = popup.len());
+        let mut s = Script::new(&wat::parse_str(wat).unwrap(), 2).unwrap();
         let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
-        assert_eq!(String::from_utf8(out).unwrap(), format!("[{json}]"));
+        assert_eq!(out, popup);
     }
-    /// SPIKE: the SDK's `Cmd` bytes (its `cmd_bytes` test) arrive as the same command as the JSON
-    /// text; and the host's cost of each path.
-    #[test] fn command_bin_reads_the_sdk_bytes() {
-        let mut bin = vec![7u8, 2, 0, 0, 0, 2, 0, 0, 0, b'o', b'p', 5, 4, 0, 0, 0, b'c', b'a', b's', b'h', 6, 0, 0, 0];
-        bin.extend(b"amount");
-        bin.push(4);
-        bin.extend(12.5f64.to_le_bytes());
-        let data: String = bin.iter().map(|b| format!("\\{b:02x}")).collect();
-        let wat = format!(r#"(module
-            (import "rtd6" "command_bin" (func $c (param i32 i32) (result i32)))
+    /// A module built before the command buffer is refused with a reason.
+    #[test] fn an_old_command_import_says_rebuild() {
+        let old = wat::parse_str(r#"(module (import "rtd6" "command" (func (param i32 i32) (result i32))) (memory (export "memory") 1))"#).unwrap();
+        assert!(Script::new(&old, 2).err().unwrap().contains("rebuild it with the current rtd6-mod SDK"));
+    }
+    /// The buffer: read after the hook, `len` reset; a bad header or a truncated command fails
+    /// the hook and leaves nothing for the next one.
+    #[test] fn the_command_buffer_is_read_and_reset() {
+        let end = cmd("end_match", vec![("winners", V::L(vec![V::F(0.0), V::F(1.0)]))]);
+        let mut s = Script::new(&wat::parse_str(format!(r#"(module
             (memory (export "memory") 1)
-            (data (i32.const 0) "{data}")
-            (func (export "on_round_end") (drop (call $c (i32.const 0) (i32.const {n}))) (drop (call $c (i32.const 0) (i32.const {short})))))"#, n = bin.len(), short = bin.len() - 1);
-        let mut s = Script::new(&wat::parse_str(wat).unwrap(), 1).unwrap();
-        let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
-        assert_eq!(String::from_utf8(out).unwrap(), r#"[{"amount":12.5,"op":"cash"}]"#, "a truncated command is refused");
-        // Host cost per command, parsed to a JSON value either way (the runtime's next step).
-        let text = br#"{"op":"spawn","name":"Red","count":12,"spacing":0.75,"path":1,"camo":true}"#;
-        let v: serde_json::Value = serde_json::from_slice(text).unwrap();
-        let mut enc = Vec::new();
-        encode(&v, &mut enc);
-        let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..20_000 { f(); } t.elapsed().as_nanos() as f64 / 20_000.0 };
-        let json_ns = time(&mut || { std::hint::black_box(serde_json::from_slice::<serde_json::Value>(std::hint::black_box(text)).unwrap()); });
-        let bin_ns = time(&mut || { std::hint::black_box(decode(&mut std::hint::black_box(enc.as_slice()), 0).unwrap()); });
-        eprintln!("SPIKE command host parse: JSON text {json_ns:.0} ns ({} bytes), encoded {bin_ns:.0} ns ({} bytes)", text.len(), enc.len());
+            {BUFFER}
+            {d}
+            (func (export "on_round_end") (call $send (i32.const 0) (i32.const {n})))
+            (func (export "on_tick") (call $send (i32.const 0) (i32.const 3)))
+            (func (export "on_round_start") (i32.store (i32.const 60004) (i32.const 300000)))
+            (func (export "on_new_game") (i32.store (i32.const 60000) (i32.const 70000)) (i32.store (i32.const 60004) (i32.const 1))))"#,
+            d = data(0, &end), n = end.len())).unwrap(), 2).unwrap();
+        for _ in 0..2 { assert_eq!(s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands, end, "read, then reset"); }
+        // The runtime refuses what it can't read (`mod_wire`); the host only checks the bounds.
+        assert_eq!(s.call("on_tick", &Fake, CALL_FUEL).0.unwrap().commands, end[..3]);
+        assert_eq!(s.call("on_round_start", &Fake, CALL_FUEL).0.err().unwrap(), "A callback's commands are at most 256 KiB");
+        assert_eq!(s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands, end, "nothing left over");
+        // (`ptr` is the guest's: one pointing outside memory fails its hooks.)
+        assert_eq!(s.call("on_new_game", &Fake, CALL_FUEL).0.err().unwrap(), "Command buffer outside memory");
     }
     #[test] fn values_round_trip() {
         let v = serde_json::json!({"a": [1, -2, 2.5, true, false, null, "x"], "b": {}});
@@ -758,13 +799,13 @@ mod tests {
     }
     /// `RTD6_GUEST_WASM=<built tools/mod_examples/wasm-shield> cargo test ... -- --ignored`
     #[test] #[ignore = "needs a built guest module"] fn sdk_example_runs() {
-        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 1).unwrap();
+        let mut s = Script::new(&std::fs::read(std::env::var("RTD6_GUEST_WASM").unwrap()).unwrap(), 2).unwrap();
         for left in (0..5).rev() {
             let d = s.call("before_damage", &Fake, CALL_FUEL).0.unwrap().decision;
             assert!(d.cancel);
             assert_eq!(d.unsubscribe, left == 0);
         }
-        let json = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
-        assert_eq!(String::from_utf8(json).unwrap(), r#"[{"op":"cash","amount":100}]"#);
+        let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
+        assert_eq!(out, test_guest::cmd("cash", vec![("amount", test_guest::V::I(100))]));
     }
 }

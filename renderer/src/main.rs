@@ -46,6 +46,7 @@ mod mod_runtime;
 mod mod_wasm;
 mod mod_refs;
 mod mod_schema;
+mod mod_wire;
 mod mod_events;
 mod mod_status;
 mod mod_spawn;

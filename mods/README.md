@@ -309,7 +309,7 @@ The same script in Rust (a Wasm module; see "WebAssembly scripts (Rust)" below).
 
 ```rust
 use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
-use rtd6_mod::{command_fmt, ctx};
+use rtd6_mod::{ctx, Cmd};
 
 static REWARD: AtomicI64 = AtomicI64::new(100);
 
@@ -319,7 +319,7 @@ pub extern "C" fn on_new_game() { REWARD.store(100, Relaxed); }
 pub extern "C" fn on_round_end() {
     if ctx::sandbox() != 0.0 { return; }
     let reward = REWARD.fetch_add(10, Relaxed) + 10;
-    command_fmt(format_args!(r#"{{"op":"cash","amount":{reward}}}"#));
+    Cmd::new("cash").int("amount", reward).send();
 }
 ```
 
@@ -404,6 +404,8 @@ UI trees rebuild only when changed. Prefer round/entity hooks over frequent tick
 
 ## WebAssembly scripts (Rust)
 
+Wasm scripts need `api_version: 2` (`Mod(..., api_version=2)`); API 1 is Rhai only.
+
 A script can be a Wasm module instead of Rhai source. Write it with `tools/modsdk-rs`
 (example: `tools/mod_examples/wasm-shield/`), build it, then embed it:
 
@@ -415,9 +417,10 @@ python -I tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \
 ```
 
 Hooks have the same names as in Rhai, as exported `extern "C" fn()`. State lives in statics.
-`command(json)` sends a command of any length (a callback's commands share 256 KiB, at most 512);
-`command_fmt` formats into a 4 KiB buffer and drops a longer one, and `try_command_fmt::<N>` picks
-the size and returns `false` if it doesn't fit.
+Commands are built with `Cmd` (`Cmd::new("cash").int("amount", 25).send()`; `map` / `list` ...
+`end` for nested values) straight into the module's own command buffer, which the host reads after
+the hook: no JSON and no host call (`tools/modsdk-rs/src/abi.rs`, "Commands"). At most 512 per
+callback; the SDK's buffer holds 64 KiB. `send` returns `false`, queueing nothing, if it is full.
 Nothing is copied in unless asked for: `before_damage` and `before_fire` have numeric getters, and
 `get_number` / `get_str` read any `ctx` field by path (`"event.tower"`) in every hook. The `get_str`
 buffer is the text + 5 bytes (a tag byte and a u32 length); `get_str_buf_len(path)` gives the size.
@@ -1161,15 +1164,14 @@ In Rust:
 
 ```rust
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use rtd6_mod::command_fmt;
+use rtd6_mod::Cmd;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn on_toggle() {
     let enabled = !ENABLED.fetch_xor(true, Relaxed);
-    command_fmt(format_args!(
-        r#"{{"op":"listen","event":"before_fire","enabled":{enabled}}}"#));
+    Cmd::new("listen").str("event", "before_fire").bool("enabled", enabled).send();
 }
 ```
 
