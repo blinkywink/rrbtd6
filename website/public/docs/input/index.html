@@ -25,6 +25,7 @@
 (function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
 for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
 var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
 d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
 </head>
 <body>

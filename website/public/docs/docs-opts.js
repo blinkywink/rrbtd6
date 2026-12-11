@@ -1,4 +1,5 @@
-// The Language (Rhai | Rust + Wasm) and API (1 | 2) selectors. Blocks tagged data-doc-lang / data-doc-api
+// The Language (Rhai | Rust + Wasm) and API (1 | 2) selectors; Rust + Wasm needs API 2, so the two choices that
+// would combine it with API 1 are disabled. Blocks tagged data-doc-lang / data-doc-api
 // are hidden by CSS from the attributes the inline script in <head> sets on <html> before the first paint.
 // This file wires the selectors, remembers the choice (localStorage and ?lang=&api=), and handles links to
 // hidden content. Without JavaScript the selectors stay hidden and every page shows everything.
@@ -18,8 +19,23 @@
   }
   function hidden(el) { return !el.getClientRects().length; }
 
+  // Rust + Wasm scripts need API 2: the two never go together with API 1. Returns true if it moved the API.
+  function enforce() {
+    if (get("lang") !== "wasm" || get("api") !== "1") return false;
+    root.dataset.docApi = "2"; save("api", "2");
+    return true;
+  }
+
   function sync(announce) {
-    selects.forEach(function (s) { s.value = get(s.dataset.opt); });
+    enforce();
+    selects.forEach(function (s) {
+      s.value = get(s.dataset.opt);
+      // Rust + Wasm can't be picked under API 1, and API 1 can't be picked under Rust + Wasm.
+      [].forEach.call(s.options, function (o) {
+        o.disabled = (s.dataset.opt === "lang" && o.value === "wasm" && get("api") === "1") ||
+                     (s.dataset.opt === "api" && o.value === "1" && get("lang") === "wasm");
+      });
+    });
     // The page's own "on this page" list drops sections the choice hides.
     [].forEach.call(document.querySelectorAll(".toc li"), function (li) {
       var a = li.querySelector("a"), t = a && document.getElementById(a.hash.slice(1));
@@ -96,9 +112,8 @@
       if (el.dataset.docApi) api = api || el.dataset.docApi;
     }
     var changed = [];
-    if (lang && lang !== get("lang")) { set("lang", lang, false); changed.push(lang === "wasm" ? "Rust + Wasm" : "Rhai"); }
-    if (api && api > get("api")) { set("api", api, false); changed.push("API " + api); }
-    if (changed.length) {
+    if (lang && lang !== get("lang")) { set("lang", lang, false); changed.push(lang === "wasm" ? "Rust + Wasm (API 2)" : "Rhai"); }
+    if (api && api > get("api")) { set("api", api, false); changed.push("API " + api); }    if (changed.length) {
       sync(true);
       toast("Showing " + changed.join(" and ") + ", where that section is.");
       t.scrollIntoView();
@@ -119,7 +134,7 @@
   // Arriving (link, bookmark) at a page outside the choice: switch to a choice that includes it.
   if (!pageOk()) {
     var said = [];
-    if (main.dataset.pageLang && main.dataset.pageLang !== get("lang")) { set("lang", main.dataset.pageLang, false); said.push(main.dataset.pageLang === "wasm" ? "Rust + Wasm" : "Rhai"); }
+    if (main.dataset.pageLang && main.dataset.pageLang !== get("lang")) { set("lang", main.dataset.pageLang, false); said.push(main.dataset.pageLang === "wasm" ? "Rust + Wasm (API 2)" : "Rhai"); }
     if (main.dataset.pageApi && main.dataset.pageApi > get("api")) { set("api", main.dataset.pageApi, false); said.push("API " + main.dataset.pageApi); }
     sync(true);
     toast("Switched to " + said.join(" and ") + ", where that page is.");
