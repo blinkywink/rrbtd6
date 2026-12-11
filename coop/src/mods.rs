@@ -95,7 +95,7 @@ pub fn validate(mods:&[ModPackage])->Result<(),String>{
 pub fn mode_ids(mods:&[ModPackage])->Vec<String>{
     let mut ids=Vec::new();
     for package in mods{if let Ok(v)=serde_json::from_str::<serde_json::Value>(&package.manifest){
-        for op in v["content"].as_array().into_iter().flatten(){if op["op"]=="mode"{if let Some(id)=op["id"].as_str(){ids.push(id.to_owned());}}}
+        for op in v["content"].as_array().into_iter().flatten(){if op["op"]=="mode"&&let Some(id)=op["id"].as_str(){ids.push(id.to_owned());}}
     }}
     ids.sort();ids.dedup();ids
 }

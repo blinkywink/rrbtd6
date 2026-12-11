@@ -63,7 +63,7 @@ impl Path {
                 leak_dist = total;
             }
             if i + 1 < points.len() {
-                total = points[i].point.distance(points[i + 1].point) + total;
+                total += points[i].point.distance(points[i + 1].point);
             }
         }
 
@@ -132,7 +132,7 @@ impl Path {
     pub fn point_info_bloon(&self, d: f32, is_moab: bool, is_boss: bool) -> QuickPoint {
         let mut p = self.point_info(d);
         let h = if is_boss { 180.0 } else if is_moab { 120.0 } else { 20.0 };
-        p.pos.z = h + p.pos.z;
+        p.pos.z += h;
         p.pos.y -= 4.0;
         p
     }

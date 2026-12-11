@@ -61,10 +61,10 @@ static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// A line for setup.log (and the console, when started from one).
 pub fn log(text: &str) {
     println!("{text}");
-    if let Some(lock) = LOG.get() {
-        if let Some(file) = lock.lock().unwrap().as_mut() {
-            let _ = writeln!(file, "{text}");
-        }
+    if let Some(lock) = LOG.get()
+        && let Some(file) = lock.lock().unwrap().as_mut()
+    {
+        let _ = writeln!(file, "{text}");
     }
 }
 
@@ -445,10 +445,10 @@ fn folder_problem(folder: &Path) -> Option<String> {
         return Some(format!("The folder path is {} characters long; Windows limits file paths to 260 and the game data goes about 160 deep.", text.chars().count()));
     }
     for var in ["ProgramFiles", "ProgramFiles(x86)", "SystemRoot"] {
-        if let Some(root) = std::env::var_os(var) {
-            if folder.starts_with(PathBuf::from(root)) {
-                return Some("Windows only lets administrators change files there, so RustTD6 couldn't save its data.".into());
-            }
+        if let Some(root) = std::env::var_os(var)
+            && folder.starts_with(PathBuf::from(root))
+        {
+            return Some("Windows only lets administrators change files there, so RustTD6 couldn't save its data.".into());
         }
     }
     if fs::create_dir_all(folder).and_then(|_| fs::write(folder.join(".write-test"), b"ok")).and_then(|_| fs::remove_file(folder.join(".write-test"))).is_err() {
@@ -678,7 +678,7 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
             let old=dir.join("local_extracted").join(name);
             if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
         }
-        for name in ["online"]{preserve_user_tree(&dir.join("local_extracted").join(name),&payload.join("local_extracted").join(name))?;}
+        preserve_user_tree(&dir.join("local_extracted").join("online"),&payload.join("local_extracted").join("online"))?;
     }
     transaction::install(dir)?;
     Ok(Update::Installed)
@@ -700,11 +700,11 @@ fn seed_assets(installed:&Path,payload:&Path)->Result<()>{
     }
     preserve_user_tree(&installed.join("research/dumps"),&payload.join("research/dumps"))?;
     let checkpoint=new.join(".extract_state.json");
-    if let Ok(bytes)=fs::read(&checkpoint){if let Ok(mut value)=serde_json::from_slice::<serde_json::Value>(&bytes){
+    if let Ok(bytes)=fs::read(&checkpoint)&&let Ok(mut value)=serde_json::from_slice::<serde_json::Value>(&bytes){
         // Ordinary copies lose within-tree deduplication; always compact the staged tree again.
         if let Some(done)=value["done"].as_object_mut(){done.remove("dedupe");}
         fs::write(checkpoint,serde_json::to_vec(&value)?)?;
-    }}
+    }
     Ok(())
 }
 
@@ -869,16 +869,16 @@ fn bundled_python(root: &Path, requirements: &str) -> Result<bool> {
 fn check_space(dir: &Path) -> Result<()> {
     let first = !dir.join("local_extracted/game/game.json").is_file();
     let need: u64 = if first { 15 } else { 7 } << 30;
-    if let Some(free) = system::free_bytes(dir) {
-        if free < need {
-            return Err(format!(
-                "Not enough free disk space: setup needs about {} GB free on the drive with {} and {:.1} GB are free. Free up some space and start RustTD6 again.",
-                need >> 30,
-                dir.display(),
-                free as f64 / (1u64 << 30) as f64
-            )
-            .into());
-        }
+    if let Some(free) = system::free_bytes(dir)
+        && free < need
+    {
+        return Err(format!(
+            "Not enough free disk space: setup needs about {} GB free on the drive with {} and {:.1} GB are free. Free up some space and start RustTD6 again.",
+            need >> 30,
+            dir.display(),
+            free as f64 / (1u64 << 30) as f64
+        )
+        .into());
     }
     Ok(())
 }

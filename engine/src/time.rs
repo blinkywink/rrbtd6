@@ -36,7 +36,7 @@ impl FrameClock {
     /// `capped` mirrors the `this[0xE0] == null` branch: true in normal
     /// play, so at most `time_scale + 1` ticks accrue per rendered frame.
     pub fn advance(&mut self, scaled_dt: f32, time_scale: f32, capped: bool) -> u32 {
-        self.acc = (scaled_dt * 60.0f32) as f64 + self.acc;
+        self.acc += (scaled_dt * 60.0f32) as f64;
         if capped {
             self.acc = self.acc.min(time_scale as f64 + 1.0);
         }

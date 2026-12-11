@@ -130,7 +130,7 @@ pub fn cap_angle(mut a: f32) -> f32 {
 /// gives `i32::MIN` (Rust's `as` would saturate instead).
 #[inline]
 pub fn cvttss2si(v: f32) -> i32 {
-    if v.is_nan() || v >= 2147483648.0 || v < -2147483648.0 { i32::MIN } else { v as i32 }
+    if v.is_nan() || !(-2147483648.0..2147483648.0).contains(&v) { i32::MIN } else { v as i32 }
 }
 
 #[cfg(test)]
