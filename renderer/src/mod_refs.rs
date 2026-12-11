@@ -136,99 +136,12 @@ impl Call {
     }
 }
 
-/// Field ids (`field_id`), shared with `num`: 10-17 are api 1's, the rest api 2's. 160-187
-/// are read with `num` only (the event's source and details: `mod_events`; input: `mod_input`).
+/// Field ids, names, getters and write checks: `mod_schema` (one row each). Ids below this are
+/// api 1's.
 pub const EVENT_REF: u32 = 100;
-pub(crate) const FIELDS: &[(u32, &str)] = &[
-    (160, "source.cause"), (161, "source.attacker"), (162, "source.tower"), (163, "source.projectile"),
-    (164, "source.tier.top"), (165, "source.tier.middle"), (166, "source.tier.bottom"), (167, "source.paragon"),
-    (170, "event.status_only"), (171, "event.lives"), (172, "event.reason"),
-    (173, "event.player"), (174, "event.action"), (175, "event.code"), (176, "event.mods"), (177, "event.button"),
-    (178, "event.screen_x"), (179, "event.screen_y"), (180, "event.over_map"), (181, "event.wheel_x"), (182, "event.wheel_y"),
-    (183, "event.dropped"), (184, "event.look_yaw"), (185, "event.look_pitch"), (186, "event.dx"), (187, "event.dy"),
-    // (Versus: `docs/dev/research/mod-versus.md` sec. 4.1.)
-    (188, "source.player"), (189, "event.path"), (190, "player"), (191, "tower.player"),
-    (10, "bloon.id"), (11, "bloon.layer"), (12, "bloon.hp"), (13, "bloon.x"), (14, "bloon.y"), (15, "bloon.distance"),
-    (16, "bloon.path"), (17, "bloon.is_moab"), (EVENT_REF, "event.ref"),
-    (101, "bloon.hold"), (102, "bloon.camo"), (103, "bloon.fortified"), (104, "bloon.regrow"), (105, "bloon.ref"),
-    (106, "bloon.properties"), (107, "bloon.lead"), (108, "bloon.black"), (109, "bloon.white"), (110, "bloon.zebra"),
-    (111, "bloon.purple"), (112, "bloon.frozen"),
-    (120, "tower.id"), (121, "tower.x"), (122, "tower.y"), (123, "tower.target"), (124, "tower.point.x"), (125, "tower.point.y"),
-    (126, "tower.tier.top"), (127, "tower.tier.middle"), (128, "tower.tier.bottom"), (129, "tower.pops"),
-    (140, "projectile.id"), (141, "projectile.owner"), (142, "projectile.x"), (143, "projectile.y"),
-    (144, "projectile.velocity.x"), (145, "projectile.velocity.y"), (146, "projectile.damage"), (147, "projectile.pierce"),
-    (148, "projectile.remaining"),
-];
-pub fn field_id(name: &str) -> Option<u32> { FIELDS.iter().find(|f| f.1 == name).map(|f| f.0) }
-pub(crate) fn field_kind(field: u32) -> Option<u8> {
-    Some(match field { 10..=17 | 101..=112 => BLOON, 120..=129 | 191 => TOWER, 140..=148 => PROJECTILE, _ => return None })
-}
-/// `tower.target`'s numbers, and their names in api 1's `entity_patch`.
+/// `tower.target`'s numbers, and their names in api 1's `entity_patch` (`mod_schema::TARGETS`).
 pub fn target_label(v: f64) -> &'static str { ["First", "Last", "Close", "Strong", "Point"][(v as usize).min(4)] }
-const TARGETS: [crate::game::TargetMode; 5] = {
-    use crate::game::TargetMode::*;
-    [First, Last, Close, Strong, Point]
-};
-
-/// A bloon's field (by index), for `get` and the `num` of a hook about that bloon.
-pub fn bloon_field(g: &Game, i: usize, field: u32) -> Option<f64> {
-    let b = &g.bloons[i];
-    let d = &g.defs[b.kind];
-    Some(match field {
-        10 => b.id as f64, 11 => b.layer as f64, 12 => b.hp as f64, 13 => b.pos[0] as f64, 14 => b.pos[1] as f64,
-        15 => b.dist as f64, 16 => b.path as f64, 17 => d.is_moab as u8 as f64,
-        101 => b.mod_hold.is_some() as u8 as f64, 102 => b.camo(d) as u8 as f64,
-        103 => d.tags.iter().any(|t| t == "Fortified") as u8 as f64, 104 => d.grow.is_some() as u8 as f64,
-        105 => make(BLOON, b.id) as f64,
-        // The bits native immunity checks (`Bloon::properties`: the model's, plus frozen, less
-        // what RemoveBloonProperty took off), with `query`'s camo / fortified / regrow / MOAB.
-        106..=112 => {
-            let bits = bloon_bits_of(b, d);
-            match field { 106 => bits as f64, 110 => (bits & 6 == 6) as u8 as f64, _ => (bits & [LEAD, BLACK, WHITE, 0, PURPLE, FROZEN][(field - 107) as usize] != 0) as u8 as f64 }
-        }
-        _ => return None,
-    })
-}
-pub(crate) fn tower_field(g: &Game, i: usize, field: u32) -> Option<f64> {
-    let t = &g.towers[i];
-    Some(match field {
-        120 => t.id as f64, 121 => t.pos[0] as f64, 122 => t.pos[1] as f64,
-        123 => TARGETS.iter().position(|m| *m == t.target).map_or(-1.0, |i| i as f64),
-        124 => t.point.map_or(t.pos[0], |p| p[0]) as f64, 125 => t.point.map_or(t.pos[1], |p| p[1]) as f64,
-        126..=128 => t.tiers[(field - 126) as usize] as f64, 129 => t.pops as f64,
-        191 => g.mod_tower_player(t.id) as f64,
-        _ => return None,
-    })
-}
-pub(crate) fn projectile_field(g: &Game, i: usize, field: u32) -> Option<f64> {
-    let p = &g.projectiles[i];
-    Some(match field {
-        140 => p.uid as f64, 141 => p.owner as f64, 142 => p.pos[0] as f64, 143 => p.pos[1] as f64,
-        144 => p.vel[0] as f64, 145 => p.vel[1] as f64, 146 => p.spec.damage as f64, 147 => p.pierce as f64,
-        148 => p.frames_left as f64 / 60.0,
-        _ => return None,
-    })
-}
-/// Whether `value` may be written to `field` (checked when queued; the entity at apply time).
-pub(crate) fn settable(field: u32, v: f64) -> bool {
-    let int = v.fract() == 0.0;
-    v.is_finite() && match field {
-        12 => int && (1.0..=1e9).contains(&v),
-        13 | 14 => v.abs() <= 2000.0,
-        15 => (0.0..=1e6).contains(&v),
-        16 => int && (0.0..=255.0).contains(&v),
-        101 => v == 0.0 || v == 1.0,
-        // Camo can be removed (as RemoveBloonModifiers does), not added.
-        102 => v == 0.0,
-        123 => int && (0.0..TARGETS.len() as f64).contains(&v),
-        124 | 125 => v.abs() <= 1000.0,
-        144 | 145 => v.abs() <= 1e5,
-        146 | 147 => (0.0..=1e9).contains(&v),
-        148 => (0.0..=3600.0).contains(&v),
-        _ => false,
-    }
-}
-
+use crate::mod_schema::{field_kind, settable};
 /// Where a live entity is. Bloons with no health left are gone (a pass can leave them in the
 /// list until it ends): a script never sees a dead bloon.
 fn find(g: &Game, kind: u8, id: u64, call: &mut Call) -> Option<usize> {
@@ -274,7 +187,7 @@ impl Api<'_> {
             let s = call.spawns.iter().find(|s| s.uid == id)?;
             return match field { 140 => Some(s.uid as f64), 141 => Some(s.owner as f64), 142 => Some(s.at[0] as f64), 143 => Some(s.at[1] as f64), _ => None };
         };
-        match kind { BLOON => bloon_field(self.g, i, field), TOWER => tower_field(self.g, i, field), _ => projectile_field(self.g, i, field) }
+        crate::mod_schema::get(self.g, kind, i, field)
     }
     /// SPIKE: `mod_schema::bloon_rows`, charged to the call.
     pub fn rows(&self, fields: &[u32], cap: usize) -> Option<(usize, Vec<u8>)> {

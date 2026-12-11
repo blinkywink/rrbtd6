@@ -459,7 +459,7 @@ mod tests {
             ("EVENT_BUTTON", "event.button"), ("EVENT_SCREEN_X", "event.screen_x"), ("EVENT_SCREEN_Y", "event.screen_y"), ("EVENT_OVER_MAP", "event.over_map"),
             ("EVENT_WHEEL_X", "event.wheel_x"), ("EVENT_WHEEL_Y", "event.wheel_y"), ("EVENT_DROPPED", "event.dropped"),
             ("EVENT_LOOK_YAW", "event.look_yaw"), ("EVENT_LOOK_PITCH", "event.look_pitch"), ("EVENT_DX", "event.dx"), ("EVENT_DY", "event.dy")] {
-            assert_eq!(get(c), crate::mod_refs::field_id(name), "{c}");
+            assert_eq!(get(c), crate::mod_schema::field_id(name), "{c}");
         }
     }
     #[test]

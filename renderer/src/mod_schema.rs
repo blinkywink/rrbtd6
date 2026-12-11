@@ -4,9 +4,10 @@
 //! page). A test (`generated_files_are_current`) fails when those files are stale; run it with
 //! `RRBTD6_BLESS=1` to rewrite them. Design: `docs/dev/research/mod-schema.md`.
 //!
-//! Ids are fixed forever: a queued write is hashed with its field id (`mod_refs` `Write::Set`),
-//! so ids feed the co-op digest and replays. `mod_schema.lock` records every id; the test refuses
-//! a changed or missing line, and only `RRBTD6_BLESS=1` adds new ones.
+//! Ids only grow: a mod built against an older SDK keeps reading the same fields after the
+//! engine adds new ones, so it never needs rebuilding for that. (Ids also feed the co-op digest,
+//! through queued writes.) `mod_schema.lock` records every id; the test refuses a changed or
+//! missing line, and `RRBTD6_BLESS=1` adds new ones. Retiring a field is a deliberate lock edit.
 //!
 //! Three kinds of row:
 //! - entity fields (`bloon.*`, `tower.*`, `projectile.*`): getter and optional write, generated
@@ -298,37 +299,6 @@ mod tests {
         assert!(DECIDE.iter().enumerate().all(|(i, f)| f.id == i as u32));
         for f in all() { assert_eq!(field_id(f.name), Some(f.id)); }
         assert_eq!(m::make(BLOON, 1) > 0, true);
-    }
-
-    /// TEMPORARY (removed with the hand tables): the rows against `mod_refs`' hand code.
-    #[test]
-    #[ignore = "requires locally extracted game data"]
-    fn mod_schema_matches_the_hand_tables() {
-        for (id, name) in m::FIELDS { assert_eq!(field_id(name), Some(*id), "{name}"); }
-        for f in all() { if f.id >= 10 && !(20..=27).contains(&f.id) { assert!(m::FIELDS.iter().any(|x| x.0 == f.id && x.1 == f.name), "{}", f.name); } }
-        for id in 0..200 { assert_eq!(field_kind(id), m::field_kind(id), "{id}"); }
-        let probes = [-1e10, -2001.0, -2000.0, -1000.5, -1000.0, -1.5, -1.0, -0.0, 0.0, 0.5, 1.0, 2.0, 4.0, 5.0, 255.0, 256.0, 1000.0, 1000.5, 2000.0, 2000.5, 3600.0, 3600.5, 1e5, 1e5 + 1.0, 1e6, 1e6 + 1.0, 1e9, 1e9 + 1.0, f64::NAN, f64::INFINITY];
-        for id in 0..200 { for v in probes { assert_eq!(settable(id, v), m::settable(id, v), "{id} {v}"); } }
-        let mut g = game();
-        let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();
-        g.cash = 1e12;
-        for name in ["Red", "Zebra", "Lead", "Ceramic", "Moab", "Purple"] { assert!(g.debug_spawn(name, 3, 30.0), "{name}"); }
-        for _ in 0..120 { g.step(); }
-        let at = g.bloons[0].pos;
-        let mut n = 0;
-        'outer: for dy in (-60..60).step_by(6) { for dx in (-60..60).step_by(6) { if g.place(dart, [at[0] + dx as f32, at[1] + dy as f32]) { n += 1; if n == 4 { break 'outer; } } } }
-        let (mut most, mut seen) = (0, 0);
-        for _ in 0..600 {
-            g.step();
-            if g.projectiles.len() > most { most = g.projectiles.len(); }
-            let bits = |v: Option<f64>| v.map(f64::to_bits);
-            for i in 0..g.bloons.len() { for f in bloon::FIELDS { assert_eq!(bits(bloon::get(&g, i, f.id)), bits(m::bloon_field(&g, i, f.id)), "{}", f.name); } }
-            for i in 0..g.towers.len() { for f in tower::FIELDS { assert_eq!(bits(tower::get(&g, i, f.id)), bits(m::tower_field(&g, i, f.id)), "{}", f.name); } }
-            for i in 0..g.projectiles.len() { for f in projectile::FIELDS { assert_eq!(bits(projectile::get(&g, i, f.id)), bits(m::projectile_field(&g, i, f.id)), "{}", f.name); } }
-            seen += g.projectiles.len();
-        }
-        assert!(n == 4 && seen > 0, "towers {n}, projectile rows {seen}");
-        eprintln!("towers {n}, max projectiles {most}, projectile rows compared {seen}");
     }
 
     #[test]

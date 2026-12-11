@@ -192,15 +192,8 @@ impl Payload<'_> {
         v
     }
 }
-/// api_version 2: the names of `num`'s fields.
-pub fn field_id(name:&str)->Option<u32>{
-    const NAMES:[(u32,[&str;8]);3]=[
-        (0,["cash","lives","round","tick","popped","tower_count","bloon_count","sandbox"]),
-        (10,["bloon.id","bloon.layer","bloon.hp","bloon.x","bloon.y","bloon.distance","bloon.path","bloon.is_moab"]),
-        (20,["event.damage","event.owner","event.x","event.y","event.direction","event.count","event.speed","event.pierce"])];
-    NAMES.iter().find_map(|(base,names)|names.iter().position(|n|*n==name).map(|i|base+i as u32))
-        .or_else(||crate::mod_refs::field_id(name))
-}
+/// api_version 2: the id of a `num` / entity field by name (`mod_schema`).
+pub fn field_id(name:&str)->Option<u32>{crate::mod_schema::field_id(name)}
 struct GameView<'a>{g:&'a Game,event:Payload<'a>,decision:&'a Decision,call:&'a CallCell}
 impl crate::mod_wasm::View for GameView<'_>{
     fn api(&self)->Option<crate::mod_refs::Api<'_>>{
@@ -235,7 +228,7 @@ impl crate::mod_wasm::View for GameView<'_>{
             }
             return match (self.event.bloon(),&self.event){
                 (Some(bloon),_)=>if field==crate::mod_refs::EVENT_REF{crate::mod_refs::make(crate::mod_refs::BLOON,g.bloons[bloon].id) as f64}
-                    else{crate::mod_refs::bloon_field(g,bloon,field).unwrap_or(0.0)},
+                    else{crate::mod_schema::bloon::get(g,bloon,field).unwrap_or(0.0)},
                 (None,Payload::Json(v)) if field==crate::mod_refs::EVENT_REF=>v["ref"].as_f64().unwrap_or(0.0),
                 _=>0.0,
             };
@@ -245,9 +238,7 @@ impl crate::mod_wasm::View for GameView<'_>{
             5=>g.towers.len() as f64,6=>g.bloons.len() as f64,7=>g.sandbox as u8 as f64,
             10..=17=>{
                 let Some(bloon)=self.event.bloon() else{return 0.0};
-                let b=&g.bloons[bloon];
-                match field{10=>b.id as f64,11=>b.layer as f64,12=>b.hp as f64,13=>b.pos[0] as f64,14=>b.pos[1] as f64,
-                    15=>b.dist as f64,16=>b.path as f64,_=>g.defs[b.kind].is_moab as u8 as f64}
+                crate::mod_schema::bloon::get(g,bloon,field).unwrap_or(0.0)
             },
             // An earlier script's override wins; a Rhai script before this one has made it JSON.
             20..=27=>{

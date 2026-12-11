@@ -272,7 +272,7 @@ impl Game {
 
     /// api 2's queued `set` and `damage`, in call order: each checks its entity again.
     pub(crate) fn mod_apply_writes(&mut self) {
-        use crate::mod_entities::{Fields, Kind, Patch};
+        use crate::mod_entities::{Kind, Patch};
         use crate::mod_refs as m;
         for w in std::mem::take(&mut self.mod_runtime.writes) {
             match w {
@@ -285,52 +285,28 @@ impl Game {
                     self.mod_damage_tag = None;
                 }
                 m::Write::Set { r, field, value, layer } => {
+                    use crate::mod_schema as schema;
                     let Some((kind, id)) = m::split(r) else { continue };
-                    let mut f = Fields::default();
-                    let v = value as f32;
-                    match kind {
+                    let (i, effect) = match kind {
                         m::BLOON => {
                             let Some(i) = self.mod_bloon_index(id).filter(|&i| self.bloons[i].hp > 0 && (layer == 0 || self.bloons[i].layer == layer)) else { continue };
-                            let pos = self.bloons[i].pos;
-                            match field {
-                                12 => f.hp = Some(value as i32),
-                                13 => f.position = Some([v, pos[1]]),
-                                14 => f.position = Some([pos[0], v]),
-                                15 => f.distance = Some(v),
-                                16 => f.path = Some(value as u8),
-                                101 => f.hold = Some(value != 0.0),
-                                102 => {
-                                    self.mod_remove_camo(i);
-                                    continue;
-                                }
-                                _ => continue,
-                            }
-                            self.mod_patch_bloon(id, Some(self.bloons[i].layer), &f);
+                            (i, schema::bloon::apply(self, i, field, value))
                         }
                         m::TOWER => {
-                            let Some(t) = self.towers.iter().find(|t| t.id == id) else { continue };
-                            let point = t.point.unwrap_or(t.pos);
-                            match field {
-                                123 => f.target = Some(m::target_label(value).to_owned()),
-                                124 => f.point = Some([v, point[1]]),
-                                125 => f.point = Some([point[0], v]),
-                                _ => continue,
-                            }
-                            Patch { kind: Kind::Towers, id, layer: None, fields: f }.apply(self);
+                            let Some(i) = self.towers.iter().position(|t| t.id == id) else { continue };
+                            (i, schema::tower::apply(self, i, field, value))
                         }
                         _ => {
-                            let Some(p) = self.projectiles.iter().find(|p| p.uid == id) else { continue };
-                            let vel = p.vel;
-                            match field {
-                                144 => f.velocity = Some([v, vel[1]]),
-                                145 => f.velocity = Some([vel[0], v]),
-                                146 => f.damage = Some(v),
-                                147 => f.pierce = Some(v),
-                                148 => f.remaining = Some(v),
-                                _ => continue,
-                            }
-                            Patch { kind: Kind::Projectiles, id, layer: None, fields: f }.apply(self);
+                            let Some(i) = self.projectiles.iter().position(|p| p.uid == id) else { continue };
+                            (i, schema::projectile::apply(self, i, field, value))
                         }
+                    };
+                    match (effect, kind) {
+                        (None, _) => {}
+                        (Some(schema::Apply::RemoveCamo), _) => self.mod_remove_camo(i),
+                        (Some(schema::Apply::Patch(f)), m::BLOON) => self.mod_patch_bloon(id, Some(self.bloons[i].layer), &f),
+                        (Some(schema::Apply::Patch(f)), m::TOWER) => Patch { kind: Kind::Towers, id, layer: None, fields: f }.apply(self),
+                        (Some(schema::Apply::Patch(f)), _) => Patch { kind: Kind::Projectiles, id, layer: None, fields: f }.apply(self),
                     }
                 }
             }
