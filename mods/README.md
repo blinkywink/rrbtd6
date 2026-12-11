@@ -342,7 +342,9 @@ pub extern "C" fn on_round_end() {
 
 Define only the callbacks you need. Available hooks: `on_new_game`, `on_round_start`,
 `on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_tower_upgraded`, `on_set_point`, `on_towers_changed`,
-`on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step. Tick interval uses
+`on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step.
+`on_tower_upgraded` also comes once for each level a hero gains from xp (path 0, cost 0, the
+hero's owner as player; not for levels a `hero_xp` command gives). Tick interval uses
 simulation steps (60 per simulated second), not render frames. No callbacks run while
 paused, except explicit UI actions. `this` is a per-script, per-match map; it is not a
 save file. Helpers must be functions; top-level script statements are not executed. Call a helper

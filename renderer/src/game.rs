@@ -13034,6 +13034,7 @@ impl Game {
             }
         }
         self.towers[t].xp += x * scale * bonus * self.towers[t].mod_xp_rate;
+        let from_level = self.towers[t].tiers[0];
         let mut leveled = false;
         while let Some(next) = h.levels.iter().find(|l| l.level == self.towers[t].tiers[0] + 1) {
             if self.towers[t].xp < next.xp {
@@ -13057,6 +13058,17 @@ impl Game {
             let s = self.tier_sounds(t);
             self.sound(&s.upgrade, None);
             self.voice(&s.hero_upgrade, VOICE, VOICE_GAP);
+            // Mods: each level gained from xp is an upgrade on path 0 costing nothing, the owner's.
+            // (Not while the runtime is applying commands: a `hero_xp`'s levels go unnoted.)
+            if self.mod_runtime.listens("on_tower_upgraded") {
+                use crate::mod_events::ev;
+                let (rhai, player) = (self.mod_runtime.rhai_listens("on_tower_upgraded"), self.mod_tower_player(self.towers[t].id));
+                for _ in from_level..self.towers[t].tiers[0] {
+                    let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, 0.0).n(ev::COST, 0.0).n(ev::PLAYER, player as f64)
+                        .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": 0, "cost": 0.0, "player": player}));
+                    self.mod_event_payload("on_tower_upgraded", None, payload);
+                }
+            }
         }
     }
 

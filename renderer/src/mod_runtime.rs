@@ -1435,6 +1435,52 @@ mod tests {
         assert_eq!(crate::mod_helpers::run(&g,8,&[hid as f64,3.0],&mut out),Some(1));
         assert_eq!(out[0],level3);
     }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn ability_edits_play_in_the_game(){
+        use crate::game::tests_support::place_near;
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let manifest=crate::modding::Manifest::parse(br#"{"api_version":1,"id":"abilities","name":"Abilities","version":"1.0.0","content":[
+            {"op":"tower","id":"ab_dart","base":"DartMonkey"},
+            {"op":"ability","tower":"ab_dart","path":0,"tier":1,"name":"Blade Maelstrom","from":"/tower_tiers/TackShooter/tiers/040/abilities/0","patch":{"cooldown":5.0}},
+            {"op":"ability","tower":"Quincy","tier":15,"name":"Storm of Arrows","remove":true},
+            {"op":"ability","tower":"Quincy","tier":12,"name":"Volley","patch":{"cooldown":5.0,"custom_tag":"volley"}}]}"#).unwrap();
+        let mut g=Game::new(serde_json::from_str(&crate::modding::content::compile(&data,&[&manifest]).unwrap()).unwrap());
+        g.cash=1e9;
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"ab".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+            source:"fn on_ability(ctx) { [#{op:\"cash\",amount:7.0}] } fn on_tower_upgraded(ctx) { [#{op:\"cash\",amount:0.5}] }".into()}]);
+        let def=|g:&Game,n:&str|g.tower_defs.iter().position(|(id,_)|id==n).unwrap();
+        let (qd,dd)=(def(&g,"Quincy"),def(&g,"ab_dart"));
+        let h=place_near(&mut g,qd,200.0);
+        let d=place_near(&mut g,dd,320.0);
+        let names=|g:&Game,t:usize|g.tier(t).unwrap().abilities.iter().map(|a|a.name.clone()).collect::<Vec<_>>();
+        assert!(names(&g,d).is_empty());
+        assert!(g.upgrade(d,0));
+        assert_eq!(names(&g,d),["Blade Maelstrom"]);
+        g.start_round();
+        assert!(g.debug_spawn("Red",40,8.0));
+        let level_to=|g:&mut Game,level:u8|while g.towers[h].tiers[0]<level{let (have,need)=g.hero_progress(h).unwrap();g.add_hero_xp(h,need-have+0.5);};
+        let cash=g.cash;
+        level_to(&mut g,12);
+        assert_eq!(g.cash,cash+11.0*0.5,"on_tower_upgraded for each of the 11 levels gained from xp");
+        assert_eq!(names(&g,h),["Rapid Shot","Storm of Arrows","Volley"]);
+        for cd in g.towers[h].ability_cd.values_mut(){*cd=0.0;}
+        let cash=g.cash;
+        assert!(g.activate_ability("Volley"));
+        assert_eq!(g.cash,cash+7.0,"on_ability ran the script");
+        for level in [15,20]{
+            level_to(&mut g,level);
+            assert_eq!(names(&g,h),["Rapid Shot","Volley"],"level {level}");
+        }
+        // The copied ability with its own attack, and the hero's native ones, in play.
+        for t in [h,d]{for cd in g.towers[t].ability_cd.values_mut(){*cd=0.0;}}
+        assert!(g.activate_ability("Blade Maelstrom"));
+        assert!(g.activate_ability("Rapid Shot"));
+        let pops=g.towers[d].pops;
+        for _ in 0..600{g.step();}
+        assert!(g.towers[d].pops>pops,"the copied Blade Maelstrom's dart tower keeps popping");
+    }
     #[test]fn track_spline_closest_point_and_prop_pick_commands(){
         let tr=crate::game::Track::new(vec![[0.0,0.0],[100.0,0.0],[100.0,50.0]]);
         let (d,pos,head,dist_to)=tr.closest([40.0,10.0]);
