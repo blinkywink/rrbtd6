@@ -539,6 +539,173 @@ mod tests {
         assert!(f64::from_le_bytes(memory[120..128].try_into().unwrap()).is_nan(), "no game: nothing to read");
         assert!(out.visuals.is_empty());
     }
+    /// What the interface costs per rendered frame (research: `mod-presentation-layer.md`, "Interface
+    /// cost"). Run: `cargo test --release -p btd6-game --bin btd6-game presentation_interface_cost -- --ignored --nocapture`.
+    /// A is today's interface, one host call per item; B is the same work through memory the host fills
+    /// before the frame and reads after it (a frame block in, an out buffer back), which is how the
+    /// sim module's command buffer works. Same inputs and outputs in both; B's host side is real
+    /// (the writes, the reads, decoding the messages, copying the shader range).
+    #[test] #[ignore = "timing"] fn presentation_interface_cost() {
+        let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
+            "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
+        let decls = Arc::new(vec![decl]);
+        let shared = crate::mod_shaders::staging(&decls);
+        let published: Arc<[u8]> = Arc::from(&[7u8; 96][..]);
+        let looped = |import: &str, n: u32, call: &str| format!(
+            "(local.set $i (i32.const 0)) (loop $l{import} {call} (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l{import} (i32.lt_u (local.get $i) (i32.const {n}))))");
+        // A: today. 33 host calls: 9 frame, 6 key_held, published, 8 send (32 bytes), 4 overlay_text, 2 shader_id,
+        // shader_write (16 bytes), shader_dirty, shader_uniform.
+        let a = wat::parse_str(format!(r#"(module
+            (import "rtd6_present" "frame" (func $frame (param i32) (result f64)))
+            (import "rtd6_present" "key_held" (func $key (param i32) (result i32)))
+            (import "rtd6_present" "published" (func $pub (param i32 i32) (result i32)))
+            (import "rtd6_present" "send" (func $send (param i32 i32) (result i32)))
+            (import "rtd6_present" "overlay_text" (func $text (param f64 f64 i32 i32 i32 f64) (result i32)))
+            (import "rtd6_present" "shader_id" (func $sid (param i32 i32) (result i32)))
+            (import "rtd6_present" "shader_write" (func $swrite (param i32 i32 i32 i32) (result i32)))
+            (import "rtd6_present" "shader_dirty" (func $sdirty (param i32 i32 i32) (result i32)))
+            (import "rtd6_present" "shader_uniform" (func $suni (param i32 f64 f64 f64 f64) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 64) "hello") (data (i32.const 160) "glow") (data (i32.const 168) "Glow")
+            (func (export "on_frame") (param f64) (local $i i32) (local $id i32)
+                {} {} (drop (call $pub (i32.const 512) (i32.const 96))) {} {}
+                (local.set $id (call $sid (i32.const 160) (i32.const 4)))
+                (drop (call $swrite (local.get $id) (i32.const 0) (i32.const 128) (i32.const 16)))
+                (drop (call $sdirty (local.get $id) (i32.const 0) (i32.const 4)))
+                (drop (call $suni (call $sid (i32.const 168) (i32.const 4)) (f64.const 1) (f64.const 0) (f64.const 0) (f64.const 1)))))"#,
+            looped("f", 9, "(drop (call $frame (local.get $i)))"), looped("k", 6, "(drop (call $key (local.get $i)))"),
+            looped("s", 8, "(drop (call $send (i32.const 0) (i32.const 32)))"),
+            looped("t", 4, "(drop (call $text (f64.const 8) (f64.const 8) (i32.const 64) (i32.const 5) (i32.const 16777215) (f64.const 16)))"))).unwrap();
+        // B: nothing imported. The host writes the frame block at 1024 (9 f64, keys u128, published len + 96 bytes) and zeroes the
+        // headers at 1216 (message count, message bytes, command bytes, shader dirty lo / hi, uniform mask); the guest reads
+        // its inputs where they are and appends outputs to its own memory: messages (u32 length + bytes) at 2056, commands
+        // (the overlay texts, 28 bytes each) at 3072, texels in place at 4096, uniforms at 4000.
+        let b = wat::parse_str(format!(r#"(module
+            (memory (export "memory") 1)
+            (data (i32.const 64) "hello")
+            (func (export "on_frame") (param f64) (local $i i32) (local $acc f64) (local $keys i64) (local $len i32) (local $at i32)
+                {} (local.set $keys (i64.load (i32.const 1096)))
+                {}
+                (local.set $acc (f64.add (local.get $acc) (f64.convert_i32_u (i32.load (i32.const 1112)))))
+                (local.set $len (i32.load (i32.const 1220)))
+                {}
+                (i32.store (i32.const 1220) (local.get $len)) (i32.store (i32.const 1216) (i32.const 8))
+                (local.set $len (i32.load (i32.const 1224)))
+                {}
+                (i32.store (i32.const 1224) (local.get $len))
+                (i32.store (i32.const 4096) (i32.const 1)) (i32.store (i32.const 4100) (i32.const 2)) (i32.store (i32.const 4104) (i32.const 3)) (i32.store (i32.const 4108) (i32.const 4))
+                (i32.store (i32.const 1228) (i32.const 0)) (i32.store (i32.const 1232) (i32.const 4))
+                (f32.store (i32.const 4000) (f32.const 1)) (f32.store (i32.const 4012) (f32.const 1)) (i32.store (i32.const 1236) (i32.const 1))
+                (f64.store (i32.const 8) (local.get $acc))))"#,
+            looped("f", 9, "(local.set $acc (f64.add (local.get $acc) (f64.load (i32.add (i32.const 1024) (i32.shl (local.get $i) (i32.const 3))))))"),
+            looped("k", 6, "(local.set $acc (f64.add (local.get $acc) (f64.convert_i64_u (i64.and (i64.shr_u (local.get $keys) (i64.extend_i32_u (local.get $i))) (i64.const 1)))))"),
+            looped("s", 8, "(i32.store (i32.add (i32.const 2056) (local.get $len)) (i32.const 32)) (memory.copy (i32.add (i32.const 2060) (local.get $len)) (i32.const 0) (i32.const 32)) (local.set $len (i32.add (local.get $len) (i32.const 36)))"),
+            looped("t", 4, "(local.set $at (i32.add (i32.const 3072) (local.get $len))) (i32.store (local.get $at) (i32.const 7)) (f32.store offset=4 (local.get $at) (f32.const 8)) (f32.store offset=8 (local.get $at) (f32.const 8)) (i32.store offset=12 (local.get $at) (i32.const 16777215)) (f32.store offset=16 (local.get $at) (f32.const 16)) (i32.store offset=20 (local.get $at) (i32.const 5)) (memory.copy (i32.add (local.get $at) (i32.const 24)) (i32.const 64) (i32.const 4)) (local.set $len (i32.add (local.get $len) (i32.const 28)))"))).unwrap();
+        const N: u32 = 20_000;
+        let frame_of = |i: u32| { let mut f = frame(1.0 / 60.0); f.nums[FRAME_TIME] = i as f64 / 60.0; f.keys = 0b101010; f.published = Some(published.clone()); f.shaders = Some((decls.clone(), shared.clone())); f };
+
+        let mut m = Module::new(&a, "m").unwrap();
+        for i in 0..1000 { m.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
+        let t = std::time::Instant::now();
+        let mut fuel_a = 0;
+        let mut sent = 0;
+        for i in 0..N { let (out, fuel) = m.frame(frame_of(i), 16, FRAME_FUEL); sent += out.unwrap().sent.len(); fuel_a = fuel; }
+        let ns_a = t.elapsed().as_nanos() / N as u128;
+        assert_eq!(sent, 8 * N as usize);
+
+        // B's host side: what a real host does around the call.
+        let mut m = Module::new(&b, "m").unwrap();
+        let mem = m.instance.get_memory(&m.store, "memory").unwrap();
+        let mut run = |m: &mut Module, i: u32| {
+            let mut block = [0u8; 216];
+            let nums = [1.0 / 60.0, i as f64 / 60.0, 0.0, 0.0, 0.0, 0.0, 60.0, 800.0, 600.0];
+            for (k, v) in nums.iter().enumerate() { block[k * 8..k * 8 + 8].copy_from_slice(&v.to_le_bytes()); }
+            block[72..80].copy_from_slice(&0b101010u64.to_le_bytes());
+            block[88..92].copy_from_slice(&96u32.to_le_bytes());
+            block[92..188].copy_from_slice(&published);
+            mem.write(&mut m.store, 1024, &block).unwrap();
+            let (r, fuel) = m.frame(frame_of(i), 16, FRAME_FUEL);
+            r.unwrap();
+            let data = mem.data(&m.store);
+            let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+            let (count, bytes, cmds, lo, hi, mask) = (word(1216), word(1220), word(1224), word(1228), word(1232), word(1236));
+            // the messages: u32 length + bytes
+            let mut out: Vec<Vec<u8>> = Vec::with_capacity(count);
+            let mut at = 2056;
+            while at < 2056 + bytes { let n = word(at); out.push(data[at + 4..at + 4 + n].to_vec()); at += 4 + n; }
+            let commands = data[3072..3072 + cmds].to_vec();
+            if hi > lo { if let Ok(mut s) = shared.lock() { if let Some(t) = s.mods.get_mut("m").and_then(|m| m.tex.get_mut(0)) { t.bytes[lo * 4..hi * 4].copy_from_slice(&data[4096 + lo * 4..4096 + hi * 4]); } } }
+            if mask != 0 { if let Ok(mut s) = shared.lock() { if let Some(m) = s.mods.get_mut("m") { for (k, u) in m.uniforms[0].iter_mut().enumerate() { *u = f32::from_le_bytes(data[4000 + k * 4..4004 + k * 4].try_into().unwrap()); } } } }
+            (out.len(), commands.len(), fuel)
+        };
+        for i in 0..1000 { run(&mut m, i); }
+        let t = std::time::Instant::now();
+        let mut last = (0, 0, 0);
+        for i in 0..N { last = run(&mut m, i); }
+        let ns_b = t.elapsed().as_nanos() / N as u128;
+        assert_eq!((last.0, last.1), (8, 112));
+        // The floor (an empty on_frame through the same `frame` call), and B's guest alone (no host reads or writes).
+        let empty = wat::parse_str(r#"(module (func (export "on_frame") (param f64)))"#).unwrap();
+        let mut e = Module::new(&empty, "m").unwrap();
+        let t = std::time::Instant::now();
+        for i in 0..N { e.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
+        let ns_floor = t.elapsed().as_nanos() / N as u128;
+        let t = std::time::Instant::now();
+        for i in 0..N { mem.write(&mut m.store, 1216, &[0u8; 24]).unwrap(); m.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
+        let ns_b_guest = t.elapsed().as_nanos() / N as u128;
+        println!("floor (empty on_frame, same entry): {ns_floor} ns; B's guest alone: {ns_b_guest} ns");
+        println!("A, one host call per item (33 calls): {ns_a} ns a frame, {fuel_a} fuel");
+        println!("B, frame block in, out buffer back (0 calls): {ns_b} ns a frame (host side included), {} fuel", last.2);
+    }
+    /// What each presentation import costs one call at a time, against a store of the same size done
+    /// as plain guest code (no host call): ns a call and guest fuel a call, 200 calls per frame.
+    /// `cargo test --release -p btd6-game --bin btd6-game presentation_call_cost -- --ignored --nocapture`.
+    #[test] #[ignore = "timing"] fn presentation_call_cost() {
+        let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
+            "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
+        let decls = Arc::new(vec![decl]);
+        let shared = crate::mod_shaders::staging(&decls);
+        let published: Arc<[u8]> = Arc::from(&[7u8; 96][..]);
+        // (name, the import, the call)
+        let calls: [(&str, &str, &str); 12] = [
+            ("frame(field)", r#"(import "rtd6_present" "frame" (func $c (param i32) (result f64)))"#, "(drop (call $c (i32.const 0)))"),
+            ("key_held(code)", r#"(import "rtd6_present" "key_held" (func $c (param i32) (result i32)))"#, "(drop (call $c (i32.const 3)))"),
+            ("published(96 bytes)", r#"(import "rtd6_present" "published" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 512) (i32.const 96)))"),
+            ("send(32 bytes)", r#"(import "rtd6_present" "send" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 32)))"),
+            ("eye(x, y, z)", r#"(import "rtd6_present" "eye" (func $c (param f64 f64 f64) (result i32)))"#, "(drop (call $c (f64.const 1) (f64.const 2) (f64.const 3)))"),
+            ("camera(7 args)", r#"(import "rtd6_present" "camera" (func $c (param f64 f64 f64 f64 f64 f64 i32) (result i32)))"#, "(drop (call $c (f64.const 1) (f64.const 2) (f64.const 3) (f64.const 0) (f64.const 0) (f64.const 60) (i32.const 0)))"),
+            ("overlay_text(5 bytes)", r#"(import "rtd6_present" "overlay_text" (func $c (param f64 f64 i32 i32 i32 f64) (result i32)))"#, "(drop (call $c (f64.const 8) (f64.const 8) (i32.const 64) (i32.const 5) (i32.const 16777215) (f64.const 16)))"),
+            ("shader_id(name)", r#"(import "rtd6_present" "shader_id" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 160) (i32.const 4)))"),
+            ("shader_write(16 bytes)", r#"(import "rtd6_present" "shader_write" (func $c (param i32 i32 i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 0) (i32.const 128) (i32.const 16)))"),
+            ("shader_dirty", r#"(import "rtd6_present" "shader_dirty" (func $c (param i32 i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 0) (i32.const 4)))"),
+            ("shader_uniform", r#"(import "rtd6_present" "shader_uniform" (func $c (param i32 f64 f64 f64 f64) (result i32)))"#, "(drop (call $c (i32.const 16) (f64.const 1) (f64.const 0) (f64.const 0) (f64.const 1)))"),
+            ("entity_get (no game)", r#"(import "rtd6_present" "entity_get" (func $c (param i64 i32) (result f64)))"#, "(drop (call $c (i64.const 1) (i32.const 12)))"),
+        ];
+        let frame_of = |i: u32| { let mut f = frame(1.0 / 60.0); f.nums[FRAME_TIME] = i as f64; f.published = Some(published.clone()); f.shaders = Some((decls.clone(), shared.clone())); f };
+        const N: u32 = 4000;
+        let body = |call: &str, n: u32| format!("(local.set $i (i32.const 0)) (loop $l {call} (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l (i32.lt_u (local.get $i) (i32.const {n}))))");
+        let time = |wat: String| {
+            let mut m = Module::new(&wat::parse_str(wat).unwrap(), "m").unwrap();
+            let mut f = (0, 0);
+            for i in 0..200 { m.frame(frame_of(i), 100_000, 50_000_000).0.unwrap(); }
+            let t = std::time::Instant::now();
+            for i in 0..N { f.1 = m.frame(frame_of(i), 100_000, 50_000_000).1; }
+            ((t.elapsed().as_nanos() / N as u128) as f64, f.1 as f64)
+        };
+        let module = |import: &str, call: &str| format!(r#"(module {import} (memory (export "memory") 1) (data (i32.const 64) "hello") (data (i32.const 160) "glow")
+            (func (export "on_frame") (param f64) (local $i i32) {}))"#, body(call, 200));
+        let (floor_ns, floor_fuel) = time(module("", "(nop)"));
+        println!("{:<24} {:>9} {:>10}   (per call, loop overhead removed; 0 fuel = not charged)", "import", "ns a call", "fuel a call");
+        for (name, import, call) in calls {
+            let (ns, fuel) = time(module(import, call));
+            println!("{name:<24} {:>9.1} {:>10.1}", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
+        }
+        // The same stores without a call: 4 stores = what a guest-side buffer costs for a small record.
+        let (ns, fuel) = time(module("", "(i32.store (i32.const 2048) (i32.const 1)) (i32.store (i32.const 2052) (i32.const 2)) (i32.store (i32.const 2056) (i32.const 3)) (i32.store (i32.const 2060) (i32.const 4))"));
+        println!("{:<24} {:>9.1} {:>10.1}", "4 plain i32 stores", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
+        let (ns, fuel) = time(module("", "(memory.copy (i32.const 2048) (i32.const 0) (i32.const 32))"));
+        println!("{:<24} {:>9.1} {:>10.1}", "memory.copy 32 bytes", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
+    }
     /// A loop is stopped by the frame's fuel (the layer then disables the module).
     #[test] fn frame_fuel_stops_a_loop() {
         let spin = wat::parse_str(r#"(module (func (export "on_frame") (param f64) (loop $l (br $l))))"#).unwrap();

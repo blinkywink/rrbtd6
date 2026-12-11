@@ -270,3 +270,102 @@ Left over:
 - Test clients killed by the run script leave a `coop-rejoin.json` (a dead room's ticket) in
   `local_extracted`. Delete it by hand.
 - Pointer lock grabs the real mouse in autotest windows.
+
+## Interface cost and a buffer interface (research, 2026-12-11)
+
+Question (owner): optimise the presentation interface the way the sim module's was (guest-side
+command buffer, bulk reads, no per-item host calls, fuel against measured time): the fewest
+instructions to pass messages, above all on the presentation module's side.
+
+### Measured (release build, wasmi, this machine; `cargo test --release -p btd6-game --bin btd6-game
+presentation_call_cost presentation_interface_cost -- --ignored --nocapture`)
+
+One host call, loop overhead removed (200 calls a frame), and what the guest is charged:
+
+| import | ns a call | fuel a call |
+|---|---|---|
+| `frame(field)` / `key_held` / `entity_get` | 10-12 | 2-3 |
+| `published` (96 bytes) | 21-28 | 3 |
+| `eye` / `camera` | 12-18 | 4-8 |
+| `send` (32 bytes) | 35-37 | 3 |
+| `overlay_text` (5 bytes) | 44 | 7 |
+| `shader_dirty` / `shader_uniform` | 40-42 | 4-6 |
+| `shader_id` (a name lookup, per texture per call) | 55 | 3 |
+| `shader_write` (16 bytes) | 65 | 5 |
+| four plain `i32.store`s in the guest | 2.8 | 12 |
+| `memory.copy` of 32 bytes in the guest | 8 | 4 |
+
+- **A guest instruction is about 0.25 ns; a host call is 10-65 ns, i.e. 40-260 instructions, and is
+  charged 2-8 fuel.** The same finding as the sim side (`mod-schema.md`: fuel doesn't follow cost). So
+  a call-per-item interface is slow *and* under-metered: a module can spend its 200,000-fuel frame on
+  host calls that cost ten to thirty times more time than their fuel says.
+- **A realistic frame** (9 frame fields, 6 keys, the published buffer, 8 messages of 32 bytes, 4
+  texts, a shader texture write, dirty mark and uniform: 33 calls): **1,230 ns** today against
+  **590 ns** through memory (a prototype in WAT with the host's side included: write the frame block,
+  read the out buffer, decode the messages, copy the dirty texels). The floor of the entry itself is
+  87 ns, so the interface part is 1,140 ns against 500 ns. The prototype's guest runs *more*
+  instructions (696 fuel against 359: the loops and copies are guest work now), and is still twice as
+  fast, because a call costs more than a hundred instructions.
+- Today's per-item calls are also where the host allocates (`Vec` per message, `String` per text,
+  a lock and a name lookup per shader call).
+
+### Proposal: one block in guest memory, no per-item calls
+
+Like `rtd6_commands`: the module exports `rtd6_present() -> u32`, the address of a `#[repr(C)]` block the
+SDK keeps in a static (addresses in a wasm memory never move, so the host looks it up once at load).
+Everything the host gives or takes goes through it; the host bounds-checks every pointer and length
+it reads (a module can write what it likes into its own block).
+
+| Part | Who writes | Content | Replaces |
+|---|---|---|---|
+| `frame` | host, before `on_frame` | dt, time, yaw, pitch, slot, steps per second, screen size, key bitmask (u128), published tick, counts | `frame(field)` x N, `key_held` x K: one load each, nothing for what is not read |
+| `published` | host, only when its tick changed | the sim's latest buffer, into a guest array (`published_ptr`, `cap` in the block) | `published` copy every frame (a 16 KiB copy 60 times a second when nothing changed) |
+| `inbox` | host | the sim's `to_present` messages since the last frame, length-prefixed, into a guest array | `recv` x M |
+| `outbox` | guest | `count`, `len`, length-prefixed messages for the sim, in a guest array; the host drains and zeroes it | `send` x M |
+| `commands` | guest | `Cmd`-encoded commands in a guest array (the sim module's own encoding and `mod_wire` reader): overlay text, looks, floating text, camera reset, pointer lock | `overlay_text`, `visual_*`, `float_text`, `camera_reset`, `pointer_lock` |
+| `camera` | guest | a slot: `flag` (none / set / reset), eye, yaw, pitch, fov, look, lock | `camera`, `eye`: 7 stores, latest wins, nothing queued |
+| `shader` | guest | per texture: its address and size (static, in manifest order: no `shader_id`), dirty `lo` / `hi`; per uniform: a vec4 and a dirty mask | `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform`: the guest writes texels where they live, the host copies only the dirty range after the frame |
+
+What stays an import is what has to look at the game: `entity_get`, `status_get`, `query`, `query_rows`,
+`helper`, `field` (10-30 ns each; prefer `query_rows`, one call for a set, and prefer the sim
+module's `publish`, which hands over exactly what the module draws, with no reads at all).
+
+**Guest cost of a message** (SDK: `out.message(n, |buf| ...)`): `reserve` (load `len`, add, compare with
+the array's capacity) about 6 instructions, the fields written in place (the stores the module needs anyway: no
+second copy), `commit` (store `len`, bump `count`) about 6. About 12 instructions of overhead a message
+against 5 for a call plus the 40-260 instruction equivalent of the call's time, and no buffer to
+build first. Camera, eye and shader uniforms are "latest wins" slots, so they cost only their stores
+(7 for a camera) however often they are set in a frame. Texels cost one store each and the
+dirty range is two compare-and-stores.
+
+**Sim to presentation without a call, too.** The sim module already has a command buffer. `publish` and
+`to_present` can be two more *commands* in it (`Cmd::new("to_present").bytes(..)`), applied at the step
+boundary like every command: no host call, no new import, and "waits for the next step" holds by
+construction (the commands of a hook are applied after it). They need a bytes field in `Cmd` / `mod_wire`
+(today's `Cmd` has numbers, strings and lists; bytes can ride as an int list until then, or a small
+`bytes` tag is added).
+
+**Host cost.** Per frame: one memcpy of the frame block (about 200 bytes) in, headers (24 bytes) out,
+the outbox, command array and dirty texel ranges only when their lengths are not zero, no per-item
+allocation (the host reuses its vectors; messages are decoded as slices). The prototype's host side was
+210 ns of its 590 ns, mostly the decode into owned `Vec`s and two mutex locks, which a real version
+cuts (one lock for both shader copies, borrowed slices).
+
+**Metering.** Charge what costs time: host work by bytes and counts (the sim does this for entity
+calls), and recalibrate import fuel from the table (one fuel is about 0.25 ns: `entity_get` about 40,
+`query` by its work, `send` is gone). The presentation ABI is unreleased, so no version bump is
+needed, but the 200,000-fuel frame budget should be revisited with the new charges.
+
+**Messages to the sim, the wire.** Unchanged: at most 16 a batch, 256 bytes each, `ModMessage` in
+`Action::ModInput`. Optional: a **mailbox slot** (a fixed record the guest overwrites, the host sends
+only when changed) for state-like messages; not for predict-walk, which needs its ordered segments.
+
+### What it costs to build
+
+SDK: the block, `frame::dt()` and friends become loads from it (same names, so modules only recompile),
+`send`/`message` helpers write in place, `shader::Data` registers its address in the block. Host:
+`mod_present` loses most of its linker (the 11 per-item imports go; the reads stay), gains the block
+reader/writer and a shared `mod_wire` read for the command array. Tests: the two benchmarks above
+(A is today's interface, B the prototype) and `abi_header_matches_host_imports` for the block layout.
+About a day, and predict-walk can't be rebuilt here (no wasm32 target), so its real numbers need one
+build somewhere with the target. Not started; waiting for the owner's go-ahead.
