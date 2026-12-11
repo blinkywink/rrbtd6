@@ -1250,7 +1250,7 @@ impl Game {
         let saved = (self.emit_rot, self.emit_z);
         self.emit_rot = set_dir.then_some(*rot);
         self.emit_z = *z;
-        self.emit(*pos, 0.0, &mp.emission, &mp.projectile, None, [0; 3], 0);
+        self.emit(&crate::game::Origin::Tower, *pos, 0.0, &mp.emission, &mp.projectile, None, [0; 3], 0);
         (self.emit_rot, self.emit_z) = saved;
         // A player's input (a removeable / regen sale, a click: outside a step here) runs from the
         // bridge's queue before the frame's Simulation.time increment, so RefreshPierce /

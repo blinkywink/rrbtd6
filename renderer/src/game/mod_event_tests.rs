@@ -309,7 +309,7 @@ fn mod_v2_regrowth_is_a_layer_event() {
     // (A step begins: the child isn't new any more.)
     g.step_first_id = g.next_id;
     for _ in 0..(3 * 60 + 2) {
-        g.regrow();
+        g.regrow(&Default::default());
     }
     g.mod_drain_events();
     let layers: Vec<(String, String)> = seen(&g, "on_bloon_layer").filter(|v| v["id"] == id)

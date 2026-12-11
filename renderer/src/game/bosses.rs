@@ -289,7 +289,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "PauseMovement");
-                    b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // WaitForSecondsAction.PerformAction (VERIFIED-DECOMP @0x1813396a0, 58.1): startingTime =
@@ -330,7 +330,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "SetSpeedPercent");
-                    b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // StunTowersInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332a10): each tower
@@ -708,6 +708,7 @@ impl Game {
         let seq = self.effect_seq;
         let added = self.sim_elapsed;
         self.bloons[j].effects.push(Effect {
+            src: 0,
             kind: EffectKind::Slow { mult: boost, glue: 0, bonus: 0.0 },
             id: "BossBloonBuffSpeed".into(),
             frames_left: f32::INFINITY,
@@ -785,7 +786,7 @@ impl Game {
     /// Removes the projectiles boss actions destroyed.
     pub(super) fn boss_sweep(&mut self) {
         if self.projectiles.iter().any(|p| p.boss_gone) {
-            self.projectiles.retain(|p| !p.boss_gone);
+            self.projectiles.retain(End::Removed, |p| !p.boss_gone);
         }
     }
 
@@ -953,7 +954,7 @@ impl Game {
         let seq = self.effect_seq;
         let b = &mut self.bloons[i];
         b.effects.retain(|e| &*e.id != "Armour:WeightIncrease");
-        b.effects.push(Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+        b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
     }
 
     /// ApplyTowerSetImmunity at index `k`: GetCurrentImmunity (VERIFIED-DECOMP 58.2 @0x181364380;

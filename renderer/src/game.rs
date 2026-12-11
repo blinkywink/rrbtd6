@@ -5958,7 +5958,7 @@ macro_rules! collide_pass {
     while $p < $s.projectiles.len() {
         $s.proj_cursor = $p;
         if $s.projectiles[$p].boss_gone {
-            $s.projectiles.remove($p);
+            $s.projectiles.remove($p, End::Removed);
             continue;
         }
         // (The instant pass: only this frame's InstantDamageEmission projectiles, made after the
@@ -28685,7 +28685,7 @@ impl Game {
                         if weapon.limit_destroyed && !env_flag!("RRBTD6_NO_LIMITDESTROY") {
                             if out >= n as usize {
                                 let drop: Vec<u64> = self.projectiles.iter().filter(|pr| (pr.owner == id || pr.emitted_by == id) && pr.spec.pid == weapon.limit_id).map(|pr| pr.uid).take(out + 1 - n as usize).collect();
-                                self.projectiles.retain(|pr| !drop.contains(&pr.uid));
+                                self.projectiles.retain(End::Removed, |pr| !drop.contains(&pr.uid));
                             }
                             return false;
                         }
@@ -31325,7 +31325,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 let st = &self.towers[t].weapons[w];
                                 let alive = st.upg_active.is_some_and(|u| self.projectiles.iter().any(|q| q.uid == u));
                                 if alive {
-                                    self.projectiles.truncate(start);
+                                    self.projectiles.truncate(start, End::Removed);
                                 } else {
                                     let count = st.upg_count as usize;
                                     self.towers[t].weapons[w].upg_active = Some(self.projectiles[start].uid);
