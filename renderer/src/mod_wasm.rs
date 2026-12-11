@@ -4,7 +4,6 @@
 //! are counted, not timed, so co-op players stop a script at the same instruction. Floats are
 //! deterministic too: wasmi's `deterministic` feature (the Wasm 3.0 deterministic profile) makes
 //! every NaN an operation produces canonical, and NaNs the host hands in are canonical as well.
-use serde_json::Value;
 use wasmi::{Caller, Config, Engine, ExternType, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 use crate::mod_runtime::Decision;
 
@@ -30,46 +29,6 @@ struct Host {
     decision: Decision,
 }
 
-/// The binary form of a script value: a tag byte (0 unit, 1 false, 2 true, 3 i64, 4 f64,
-/// 5 string, 6 array, 7 map), numbers little-endian, u32 lengths / counts, map keys as strings
-/// without a tag, in sorted order.
-pub fn encode(v: &Value, out: &mut Vec<u8>) {
-    let text = |s: &str, out: &mut Vec<u8>| { out.extend((s.len() as u32).to_le_bytes()); out.extend(s.as_bytes()); };
-    match v {
-        Value::Null => out.push(0),
-        Value::Bool(b) => out.push(1 + *b as u8),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => { out.push(3); out.extend(i.to_le_bytes()); }
-            None => { out.push(4); out.extend(n.as_f64().unwrap_or(0.0).to_le_bytes()); }
-        },
-        Value::String(s) => { out.push(5); text(s, out); }
-        Value::Array(a) => { out.push(6); out.extend((a.len() as u32).to_le_bytes()); a.iter().for_each(|v| encode(v, out)); }
-        Value::Object(m) => {
-            out.push(7);
-            out.extend((m.len() as u32).to_le_bytes());
-            let mut keys: Vec<_> = m.keys().collect();
-            keys.sort();
-            for k in keys { text(k, out); encode(&m[k], out); }
-        }
-    }
-}
-pub fn decode(bytes: &mut &[u8], depth: u8) -> Option<Value> {
-    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> { let (a, rest) = b.split_at_checked(n)?; *b = rest; Some(a) }
-    fn len(b: &mut &[u8]) -> Option<usize> { Some(u32::from_le_bytes(take(b, 4)?.try_into().ok()?) as usize) }
-    fn text(b: &mut &[u8]) -> Option<String> { let n = len(b)?; String::from_utf8(take(b, n)?.to_vec()).ok() }
-    if depth > 32 { return None; }
-    Some(match take(bytes, 1)?[0] {
-        0 => Value::Null,
-        t @ (1 | 2) => Value::Bool(t == 2),
-        3 => i64::from_le_bytes(take(bytes, 8)?.try_into().ok()?).into(),
-        // Rhai's serde turns a non-finite float into null too.
-        4 => serde_json::Number::from_f64(f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?)).map_or(Value::Null, Value::Number),
-        5 => Value::String(text(bytes)?),
-        6 => { let n = len(bytes)?; let mut a = Vec::new(); for _ in 0..n { a.push(decode(bytes, depth + 1)?); } Value::Array(a) }
-        7 => { let n = len(bytes)?; let mut m = serde_json::Map::new(); for _ in 0..n { let k = text(bytes)?; m.insert(k, decode(bytes, depth + 1)?); } Value::Object(m) }
-        _ => return None,
-    })
-}
 pub struct Output {
     pub decision: Decision,
     /// The bytes the hook left in its command buffer (`rtd6_commands`): encoded commands, in
@@ -342,7 +301,7 @@ impl Script {
                 let Some(name) = text(&c, p, n) else { return Ok(0) };
                 entity(&mut c, 0, |a| a.spawn_projectile(&name, x, y, dir, owner))
             }).map_err(e)?;
-            // An entity query's matches as rows: `spec` an encoded map (`mod_refs::QuerySpec`),
+            // An entity query's matches as rows: `spec` an encoded `Spec::Query` (`mod_wire::spec`),
             // `fields` `n` u32 field ids; writes whole rows (reference, fields...) as f64 and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query_rows", |mut c: Caller<'_, Host>, p: u32, n: u32, fp: u32, fnum: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
@@ -372,7 +331,7 @@ impl Script {
                 write_out(&mut c, out, &fit)?;
                 Ok(k as i32)
             }).map_err(e)?;
-            // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
+            // `spec` an encoded `Spec::Query` (`mod_wire::spec`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
                 let Some(spec) = bytes(&c, p, n).and_then(|b| crate::mod_wire::spec(&b).ok()).and_then(crate::mod_refs::QuerySpec::of) else { return Ok(-1) };
@@ -503,7 +462,7 @@ pub(crate) mod test_guest {
             (memory.copy (i32.add (i32.const 60016) (local.get $at)) (local.get $p) (local.get $n))
             (i32.store (i32.const 60004) (i32.add (local.get $at) (local.get $n))))
         (func (export "rtd6_commands") (result i32) (i32.store (i32.const 60000) (i32.const 60016)) (i32.const 60000))"#;
-    /// A value in the command encoding (`mod_wasm::decode`).
+    /// A value in the command encoding (`mod_wire`).
     #[derive(Clone)]
     pub enum V<'a> { I(i64), F(f64), B(bool), S(&'a str), L(Vec<V<'a>>), M(Vec<(&'a str, V<'a>)>) }
     /// The same value as Rhai's map gives it (a test running one spec through both).
@@ -537,8 +496,6 @@ pub(crate) mod test_guest {
             V::M(m) => { out.push(7); out.extend((m.len() as u32).to_le_bytes()); for (k, v) in m { text(k, out); put(v, out); } }
         }
     }
-    /// One value, encoded (a query spec).
-    pub fn value(v: &V) -> Vec<u8> { let mut out = Vec::new(); put(v, &mut out); out }
     /// Command `op` with `fields` (by name), encoded with their ids (`mod_commands`).
     pub fn cmd<'a>(op: &'a str, fields: Vec<(&'a str, V<'a>)>) -> Vec<u8> {
         let c = crate::mod_commands::COMMANDS.iter().find(|c| c.op() == op).unwrap_or_else(|| panic!("no command {op}"));
@@ -807,13 +764,6 @@ mod tests {
         assert_eq!(s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands, end, "nothing left over");
         // (`ptr` is the guest's: one pointing outside memory fails its hooks.)
         assert_eq!(s.call("on_new_game", &Fake, CALL_FUEL).0.err().unwrap(), "Command buffer outside memory");
-    }
-    #[test] fn values_round_trip() {
-        let v = serde_json::json!({"a": [1, -2, 2.5, true, false, null, "x"], "b": {}});
-        let mut b = Vec::new();
-        encode(&v, &mut b);
-        assert_eq!(decode(&mut b.as_slice(), 0), Some(v));
-        assert_eq!(decode(&mut &b[..b.len() - 1], 0), None);
     }
     /// `RTD6_GUEST_WASM=<built tools/mod_examples/wasm-shield> cargo test ... -- --ignored`
     #[test] #[ignore = "needs a built guest module"] fn sdk_example_runs() {

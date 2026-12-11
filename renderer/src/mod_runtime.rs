@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rhai::{Array, AST, CallFnOptions, Dynamic, Engine, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::game::{DetMath, Game};
+use crate::game::Game;
 
 type CallCell=std::cell::RefCell<crate::mod_refs::Call>;
 thread_local! {
@@ -146,10 +146,6 @@ fn wasm_call(module:&mut crate::mod_wasm::Script,event:&str,view:&dyn crate::mod
     Some(result)
 }
 
-/// What a hook is about. The per-hit ones stay unconverted until a script needs them.
-/// An event as the engine gives it: its numbers and text by field id (`mod_schema`; Wasm reads
-/// them with `num` / `event_text`), and, only when a Rhai script listens (`rhai_listens`), the
-/// JSON Rhai's `ctx.event` gets: a compatibility layer, built where the event happens.
 // Tests: build Rhai's JSON for every event, for `check_event`. The benchmark turns it off on
 // its own thread (thread-local: other tests running at the same time keep it).
 #[cfg(test)]
@@ -158,6 +154,9 @@ thread_local! { pub static ALWAYS_JSON: std::cell::Cell<bool> = const { std::cel
 fn always_json() -> bool { ALWAYS_JSON.with(|c| c.get()) }
 #[cfg(not(test))]
 fn always_json() -> bool { false }
+/// An event as the engine gives it: its numbers and text by field id (`mod_schema`; Wasm reads
+/// them with `num` / `event_text`), and, only when a Rhai script listens (`rhai_listens`), the
+/// JSON Rhai's `ctx.event` gets: a compatibility layer, built where the event happens.
 #[derive(Clone, Debug, Default)]
 pub struct EventData { pub nums: Vec<(u32, f64)>, pub texts: Vec<(u32, String)>, pub json: Option<Value> }
 impl EventData {
@@ -173,6 +172,7 @@ impl EventData {
     pub fn num(&self, id: u32) -> Option<f64> { self.nums.iter().find(|n| n.0 == id).map(|n| n.1) }
     pub fn text(&self, id: u32) -> Option<&str> { self.texts.iter().find(|n| n.0 == id).map(|n| n.1.as_str()) }
 }
+/// What a hook is about. The per-hit ones stay unconverted until a script needs them.
 pub enum Payload<'a> {
     Damage {bloon:usize,damage:i32},
     /// `on_hit` (api 2): the hit being dealt is `Game::mod_hit`.
@@ -771,10 +771,10 @@ impl Runtime {
             for m in &s.muted{text(h,m.as_bytes());}
             match &s.body{
                 Body::Rhai{state,..}=>{
-                    // `state_size` has checked it converts; map keys come out sorted.
-                    let mut out=Vec::new();
-                    crate::mod_wasm::encode(&rhai::serde::from_dynamic(state).unwrap_or_default(),&mut out);
-                    text(h,&out);
+                    // `state_size` has checked it converts; map keys come out sorted (serde_json's
+                    // map is ordered without `preserve_order`).
+                    let state:Value=rhai::serde::from_dynamic(state).unwrap_or_default();
+                    text(h,&serde_json::to_vec(&state).unwrap_or_default());
                 },
                 Body::Wasm(module)=>module.hash_state(h),
             }

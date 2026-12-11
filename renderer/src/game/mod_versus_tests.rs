@@ -6,7 +6,6 @@ use crate::mod_wasm::test_guest::{cmd, data, V, BUFFER};
 use crate::coop_game::Replica;
 use crate::mod_runtime::{Definition, Runtime};
 use rrbtd6_coop::{Action, Frame, Input};
-use serde_json::{json, Value};
 
 fn original() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json")

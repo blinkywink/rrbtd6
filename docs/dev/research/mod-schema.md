@@ -254,4 +254,5 @@ Generated: lock lines (`spec 1 query`, `spec 1.2 query.circle Option<[f64;3]>`),
 "Specs", SDK ids `cmd::spec::{QUERY, query::CIRCLE, LOOK, look::TINT, ...}`. The SDK's
 `entity::Query` and `visual::Look` keep their methods and write those ids into a `Spec` (a small
 cloneable record buffer). Tests build specs by name and value (`test_guest::spec`), no JSON.
-Left: `mod_wasm::encode` / `decode` (the generic value format) are now used only by tests.
+The generic value encoder (`mod_wasm::encode` / `decode`) is gone: the co-op checksum hashes Rhai
+state as serde_json bytes (ordered keys), and tests encode through `test_guest`.
