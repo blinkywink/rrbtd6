@@ -313,4 +313,10 @@ unsafe extern "C" {
     /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
     /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
     #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
+    /// Needs api_version 2. SPIKE: per live bloon, its reference then each of `fields` (at most
+    /// 16 bloon field ids), little-endian f64, whole rows only. Returns the row count, -1 if refused.
+    #[link_name = "entity_rows"] pub(crate) fn host_entity_rows(fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
+    /// Needs api_version 1. SPIKE: `command` with the command as one encoded map (the `get`
+    /// format) instead of JSON text. Returns 1 if taken.
+    #[link_name = "command_bin"] pub(crate) fn host_command_bin(ptr: *const u8, len: usize) -> u32;
 }

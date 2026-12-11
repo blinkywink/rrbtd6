@@ -216,6 +216,18 @@ mod tests {
         assert!(super::format_in::<4096>(format_args!(r#"{{"op":"popup","body":"{long}"}}"#)).is_some());
         assert!(super::format_in::<256>(format_args!("{long}")).is_none());
     }
+    /// SPIKE: `Cmd`'s bytes; the host's `command_bin_reads_the_sdk_bytes` reads the same ones.
+    #[test]
+    fn cmd_bytes() {
+        let mut c = super::Cmd::<64>::new("cash").num("amount", 12.5);
+        let keys = c.keys.to_le_bytes();
+        unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), (c.b.bytes.as_mut_ptr() as *mut u8).add(1), 4); }
+        let mut want = vec![7, 2, 0, 0, 0, 2, 0, 0, 0, b'o', b'p', 5, 4, 0, 0, 0, b'c', b'a', b's', b'h', 6, 0, 0, 0];
+        want.extend(b"amount");
+        want.push(4);
+        want.extend(12.5f64.to_le_bytes());
+        assert_eq!(c.b.text(), &want[..]);
+    }
     /// The camera command's text (the host parses the same text: `mod_camera` tests).
     #[test]
     fn camera_json() {
@@ -517,6 +529,45 @@ pub fn command_fmt(args: core::fmt::Arguments<'_>) { try_command_fmt::<4096>(arg
 pub fn try_command_fmt<const N: usize>(args: core::fmt::Arguments<'_>) -> bool {
     let Some(b) = format_in::<N>(args) else { return false };
     core::str::from_utf8(b.text()).is_ok_and(|s| unsafe { host_command(s.as_ptr(), s.len()) } != 0)
+}
+
+/// SPIKE: any command as an encoded map (`command_bin`): numbers go as raw f64 / i64 bytes, so no
+/// float formatting and no JSON. `Cmd::<256>::new("cash").num("amount", 12.5).send()`. Nested
+/// values (a widget tree) aren't covered yet: use `command` for those.
+pub struct Cmd<const N: usize> { b: Buffer<N>, keys: u32, bad: bool }
+impl<const N: usize> Cmd<N> {
+    pub fn new(op: &str) -> Self {
+        let mut c = Cmd { b: Buffer { bytes: core::mem::MaybeUninit::uninit(), len: 0 }, keys: 0, bad: false };
+        c.raw(&[7, 0, 0, 0, 0]);
+        c.str("op", op)
+    }
+    fn raw(&mut self, bytes: &[u8]) {
+        if self.bad || self.b.len + bytes.len() > N { self.bad = true; return; }
+        // SAFETY: `len..len + bytes.len()` is inside the N-byte buffer.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (self.b.bytes.as_mut_ptr() as *mut u8).add(self.b.len), bytes.len()); }
+        self.b.len += bytes.len();
+    }
+    fn key(&mut self, k: &str, tag: u8) { self.keys += 1; self.raw(&(k.len() as u32).to_le_bytes()); self.raw(k.as_bytes()); self.raw(&[tag]); }
+    pub fn num(mut self, k: &str, v: f64) -> Self { self.key(k, 4); self.raw(&v.to_le_bytes()); self }
+    pub fn int(mut self, k: &str, v: i64) -> Self { self.key(k, 3); self.raw(&v.to_le_bytes()); self }
+    pub fn bool(mut self, k: &str, v: bool) -> Self { self.key(k, 1 + v as u8); self }
+    pub fn str(mut self, k: &str, v: &str) -> Self { self.key(k, 5); self.raw(&(v.len() as u32).to_le_bytes()); self.raw(v.as_bytes()); self }
+    /// `[x, y]`-style number lists (`pos`).
+    pub fn nums(mut self, k: &str, v: &[f64]) -> Self {
+        self.key(k, 6);
+        self.raw(&(v.len() as u32).to_le_bytes());
+        for x in v { self.raw(&[4]); self.raw(&x.to_le_bytes()); }
+        self
+    }
+    /// Sends it; false if it didn't fit in `N` bytes or the host refused it.
+    pub fn send(mut self) -> bool {
+        if self.bad { return false; }
+        let keys = self.keys.to_le_bytes();
+        // SAFETY: bytes 1..5 were written by `new`.
+        unsafe { core::ptr::copy_nonoverlapping(keys.as_ptr(), (self.b.bytes.as_mut_ptr() as *mut u8).add(1), 4); }
+        let t = self.b.text();
+        unsafe { host_command_bin(t.as_ptr(), t.len()) != 0 }
+    }
 }
 
 /// `api_version: 2`: the world camera, mouse look and pointer lock (`mods/README.md`, "Camera").

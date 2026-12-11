@@ -423,6 +423,23 @@ impl Script {
             h.count += 1;
             1
         }).map_err(e)?;
+        // SPIKE: one command as an encoded value (the `get` / `call` format: no text, no float
+        // formatting in the guest); the same `Command` enum reads it.
+        linker.func_wrap("rtd6", "command_bin", |mut c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
+            let Some(bytes) = bytes(&c, p, n) else { return 0 };
+            let mut rest = bytes.as_slice();
+            let Some(v) = decode(&mut rest, 0).filter(|v| rest.is_empty() && v.is_object()) else { return 0 };
+            let h = c.data_mut();
+            let at = h.commands.len();
+            if h.count > 0 { h.commands.push(b','); }
+            if serde_json::to_writer(&mut h.commands, &v).is_err() || h.count >= 512 || h.commands.len() > COMMAND_BYTES {
+                h.commands.truncate(at);
+                h.count = usize::MAX;
+                return 0;
+            }
+            h.count += 1;
+            1
+        }).map_err(e)?;
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
         let mut hooks = Vec::new();
         for export in module.exports() {
@@ -705,6 +722,32 @@ mod tests {
         let mut s = Script::new(&wat::parse_str(wat).unwrap(), 1).unwrap();
         let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
         assert_eq!(String::from_utf8(out).unwrap(), format!("[{json}]"));
+    }
+    /// SPIKE: the SDK's `Cmd` bytes (its `cmd_bytes` test) arrive as the same command as the JSON
+    /// text; and the host's cost of each path.
+    #[test] fn command_bin_reads_the_sdk_bytes() {
+        let mut bin = vec![7u8, 2, 0, 0, 0, 2, 0, 0, 0, b'o', b'p', 5, 4, 0, 0, 0, b'c', b'a', b's', b'h', 6, 0, 0, 0];
+        bin.extend(b"amount");
+        bin.push(4);
+        bin.extend(12.5f64.to_le_bytes());
+        let data: String = bin.iter().map(|b| format!("\\{b:02x}")).collect();
+        let wat = format!(r#"(module
+            (import "rtd6" "command_bin" (func $c (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{data}")
+            (func (export "on_round_end") (drop (call $c (i32.const 0) (i32.const {n}))) (drop (call $c (i32.const 0) (i32.const {short})))))"#, n = bin.len(), short = bin.len() - 1);
+        let mut s = Script::new(&wat::parse_str(wat).unwrap(), 1).unwrap();
+        let out = s.call("on_round_end", &Fake, CALL_FUEL).0.unwrap().commands;
+        assert_eq!(String::from_utf8(out).unwrap(), r#"[{"amount":12.5,"op":"cash"}]"#, "a truncated command is refused");
+        // Host cost per command, parsed to a JSON value either way (the runtime's next step).
+        let text = br#"{"op":"spawn","name":"Red","count":12,"spacing":0.75,"path":1,"camo":true}"#;
+        let v: serde_json::Value = serde_json::from_slice(text).unwrap();
+        let mut enc = Vec::new();
+        encode(&v, &mut enc);
+        let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..20_000 { f(); } t.elapsed().as_nanos() as f64 / 20_000.0 };
+        let json_ns = time(&mut || { std::hint::black_box(serde_json::from_slice::<serde_json::Value>(std::hint::black_box(text)).unwrap()); });
+        let bin_ns = time(&mut || { std::hint::black_box(decode(&mut std::hint::black_box(enc.as_slice()), 0).unwrap()); });
+        eprintln!("SPIKE command host parse: JSON text {json_ns:.0} ns ({} bytes), encoded {bin_ns:.0} ns ({} bytes)", text.len(), enc.len());
     }
     #[test] fn values_round_trip() {
         let v = serde_json::json!({"a": [1, -2, 2.5, true, false, null, "x"], "b": {}});
