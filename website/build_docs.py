@@ -1950,7 +1950,7 @@ page("presentation", "Scripting", "Presentation layer",
 player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
 players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
 game: it is not in the checksum, a rejoin snapshot or a save.</p>
-{note("Rust + Wasm and API 2 only. A Rhai script has no presentation module.", "note")}
+{note("Rust + Wasm and API 2 only: the sim module is Rust. The presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>.", "note")}
 
 <h2 id="module">The module</h2>
 {code(PRESENT_PY, "python")}
@@ -1962,6 +1962,24 @@ game: it is not in the checksum, a rejoin snapshot or a save.</p>
   <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
 </ul>
 {code(PRESENT_RS, "rust")}
+
+<h2 id="rhai">Rhai instead of Wasm</h2>
+<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
+<code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
+It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
+in it. <code>this</code> keeps its state between frames.</p>
+{code(PRESENT_RHAI, "rhai", doc="wasm")}
+{table(["Rust", "Rhai"], [
+    ["<code>frame::dt / time / ...</code>, <code>key_held(code)</code>", "<code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code>"],
+    ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
+    ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
+    ["<code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code>", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
+    ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
+])}
+<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
+a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
+(reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
 
 <h2 id="api">What it can use</h2>
 <p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.

@@ -313,8 +313,10 @@ class Mod:
     def wasm_script(self, name, *, file, tick_interval=60, present=None):
         """Add a module built for wasm32 (tools/modsdk-rs; api_version 2). It is copied into this mod's
         assets/scripts/, which co-op sends to other players with the rest of assets/.
-        present: an optional presentation module (a separate wasm32 build that exports on_frame), run
-        on each player's machine every rendered frame."""
+        present: an optional presentation module run on each player's machine every rendered frame:
+        a separate wasm32 build that exports on_frame (a .wasm file), or Rhai source defining
+        on_frame(dt) (a .rhai file, at most 32 KiB; about 8-10x slower than Wasm, 5,000 operations a
+        frame, `this` keeps its state)."""
         if self.manifest["api_version"] < 2: raise ValueError("Wasm scripts need api_version=2")
         data=(self.directory/file).read_bytes()
         if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
@@ -326,8 +328,15 @@ class Mod:
         if present is not None:
             if self.manifest["api_version"] < 2: raise ValueError("A presentation module needs api_version=2")
             pdata=(self.directory/present).read_bytes()
-            if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
-            pmodule=f"assets/scripts/{name}.present.wasm"
+            if str(present).endswith(".rhai"):
+                try: text=pdata.decode("utf-8")
+                except UnicodeDecodeError: raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)") from None
+                if len(pdata)>32*1024 or not re.search(r"\bfn\s+on_frame\s*\(",text) or pdata[:4]==b"\0asm":
+                    raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)")
+                pmodule=f"assets/scripts/{name}.present.rhai"
+            else:
+                if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
+                pmodule=f"assets/scripts/{name}.present.wasm"
             (self.directory/pmodule).write_bytes(pdata)
             edit["present"]=dict(module=pmodule,digest=hashlib.sha256(pdata).hexdigest())
         self.manifest["content"].append(edit)

@@ -637,7 +637,7 @@
                 "additionalProperties": false,
                 "required": ["module", "digest"],
                 "properties": {
-                  "module": {"type": "string", "maxLength": 140},
+                  "module": {"type": "string", "maxLength": 140, "description": "assets/<folder>/<name>.wasm (a Wasm presentation module exporting on_frame) or assets/<folder>/<name>.rhai (Rhai source defining on_frame(dt); at most 32 KiB, 5,000 operations a frame)."},
                   "digest": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
                 }
               },

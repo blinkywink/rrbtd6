@@ -327,7 +327,175 @@ impl Module {
     }
 }
 
-struct Entry { id: String, module: Module, disabled: bool }
+// ---- Rhai presentation modules --------------------------------------------------------------
+// A script's presentation module may be Rhai source instead of Wasm: the same `on_frame(dt)`, the
+// same reads and the same effects (screen text, camera, shader data, looks, messages), as Rhai
+// functions of a separate engine, so the sim module's Rhai calls are not in it. About 8-10x
+// slower than Wasm (`rhai_presentation_cost`), still a fraction of a percent of a frame; its
+// budget is `RHAI_OPS` operations a frame. `this` keeps its state between frames.
+
+/// Operations one `on_frame` may run, host work (entity reads) charged like the sim engine's.
+pub const RHAI_OPS: u64 = 5_000;
+/// Largest source.
+pub const RHAI_MAX_BYTES: usize = 32 * 1024;
+
+struct RState { frame: Frame, out: FrameOut, room: usize, shader_bytes: usize, inbox: std::collections::VecDeque<Vec<u8>>, owner: String }
+thread_local! {
+    /// The running Rhai `on_frame`'s state (set by `RhaiModule::frame` for the call only).
+    static RS: std::cell::RefCell<Option<RState>> = const { std::cell::RefCell::new(None) };
+}
+fn with_state<R>(default: R, f: impl FnOnce(&mut RState) -> R) -> R { RS.with(|s| s.borrow_mut().as_mut().map_or(default, f)) }
+fn num(v: &rhai::Dynamic) -> f64 { v.as_float().ok().or_else(|| v.as_int().ok().map(|i| i as f64)).unwrap_or(f64::NAN) }
+type ShaderParts = (Arc<Vec<crate::mod_shaders::Decl>>, crate::mod_shaders::Shared, String, u32);
+fn shader_parts(name: &str) -> Option<ShaderParts> {
+    with_state(None, |s| s.frame.shaders.as_ref().map(|(d, sh)| (d.clone(), sh.clone(), s.owner.clone())))
+        .map(|(d, sh, o)| { let id = crate::mod_shaders::id_of(&d, &o, name); (d, sh, o, id) })
+}
+/// Writes `bytes` at texel `first` of data texture `name` and marks those texels for upload.
+fn shader_put(name: &str, first: i64, bytes: &[u8]) -> i64 {
+    let refused = crate::mod_shaders::REFUSED as i64;
+    let (Some((decls, shared, owner, id)), Ok(first)) = (shader_parts(name), u32::try_from(first)) else { return refused };
+    let Some(offset) = first.checked_mul(4) else { return refused };
+    if bytes.is_empty() || bytes.len() % 4 != 0 { return refused; }
+    let mut used = with_state(0, |s| s.shader_bytes);
+    let r = crate::mod_shaders::write(&decls, &shared, &owner, id, offset, bytes, &mut used);
+    with_state((), |s| s.shader_bytes = used);
+    if r != 0 { return r as i64; }
+    crate::mod_shaders::dirty(&decls, &shared, &owner, id, first, (bytes.len() / 4) as u32) as i64
+}
+fn rhai_engine(ops: Arc<std::sync::atomic::AtomicU64>) -> rhai::Engine {
+    use rhai::Dynamic;
+    let mut e = rhai::Engine::new();
+    e.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
+    e.set_max_call_levels(16).set_max_expr_depths(32, 32).set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
+    e.disable_symbol("eval");
+    e.on_print(|_| {});
+    e.on_debug(|_, _, _| {});
+    e.on_progress(move |_| (ops.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= RHAI_OPS).then(|| Dynamic::from("Presentation frame budget exceeded")));
+    // Reads and looks as the sim engine has them (`get`, `status`, `query`, `show`, `hide`, `float_text`, refs, helpers):
+    crate::mod_runtime::entity_reads(&mut e);
+    crate::mod_runtime::scoped_helpers(&mut e);
+    // This frame, as `frame(FRAME_*)`, `key_held(code)`:
+    e.register_fn("frame", |field: i64| -> f64 { with_state(f64::NAN, |s| usize::try_from(field).ok().and_then(|k| s.frame.nums.get(k).copied()).unwrap_or(f64::NAN)) });
+    e.register_fn("key_held", |code: i64| -> bool { with_state(false, |s| (0..128).contains(&code) && s.frame.keys >> code & 1 != 0) });
+    // The sim module's last `publish` (a blob; () if none) and the next `to_present` message (taken off; () if none):
+    e.register_fn("published", || -> Dynamic { with_state(Dynamic::UNIT, |s| s.frame.published.as_ref().map_or(Dynamic::UNIT, |b| Dynamic::from_blob(b.to_vec()))) });
+    e.register_fn("recv", || -> Dynamic { with_state(Dynamic::UNIT, |s| s.inbox.pop_front().map_or(Dynamic::UNIT, Dynamic::from_blob)) });
+    // Bytes for the sim module's `on_message`, with this player's next input batch: 0, 2 too long, 3 batch full.
+    e.register_fn("send", |b: rhai::Blob| -> i64 {
+        with_state(INVALID as i64, |s| {
+            if b.len() > ModMessage::MAX_BYTES { return INVALID as i64; }
+            if s.room == 0 { s.out.dropped += 1; return FULL as i64; }
+            s.room -= 1;
+            s.out.sent.push(b.to_vec());
+            OK as i64
+        })
+    });
+    e.register_fn("eye", |x: Dynamic, y: Dynamic, z: Dynamic| -> i64 {
+        let v = [num(&x), num(&y), num(&z)];
+        if !v.iter().all(|v| v.is_finite()) { return INVALID as i64; }
+        with_state(INVALID as i64, |s| { s.out.eye = Some(v); OK as i64 })
+    });
+    e.register_fn("overlay_text", |x: Dynamic, y: Dynamic, text: &str, rgb: i64, size: Dynamic| -> i64 {
+        let (x, y, size) = (num(&x), num(&y), num(&size));
+        if ![x, y, size].iter().all(|v| v.is_finite()) || !(4.0..=200.0).contains(&size) || text.len() > TEXT_BYTES || text.chars().any(char::is_control) { return INVALID as i64; }
+        with_state(INVALID as i64, |s| {
+            if s.out.texts.len() >= MAX_TEXTS { return FULL as i64; }
+            s.out.texts.push(Text { at: [x as f32, y as f32], text: text.to_owned(), rgb: [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8], size: size as f32 });
+            OK as i64
+        })
+    });
+    // This machine's camera, as `rtd6_present.camera` (yaw / pitch (): keep the current):
+    e.register_fn("camera", |x: Dynamic, y: Dynamic, z: Dynamic, yaw: Dynamic, pitch: Dynamic, fov: Dynamic, look: bool| -> i64 {
+        use crate::mod_camera as cam;
+        let (x, y, z, yaw, pitch, fov) = (num(&x), num(&y), num(&z), num(&yaw), num(&pitch), num(&fov));
+        with_state(INVALID as i64, |s| {
+            let slot = s.frame.nums[FRAME_SLOT] as u8;
+            let opt = |v: f64| (!v.is_nan()).then_some(v as f32);
+            let r = cam::Request { eye: [x as f32, y as f32, z as f32], yaw: opt(yaw), pitch: opt(pitch), fov: fov as f32, near: cam::NEAR, far: cam::FAR,
+                player: Some(slot), blend_ticks: 0, mode: if look { cam::Mode::Look } else { cam::Mode::Fixed },
+                sensitivity: cam::SENSITIVITY, pitch_min: -cam::PITCH_LIMIT, pitch_max: cam::PITCH_LIMIT };
+            if ![x, y, z, fov].iter().all(|v| v.is_finite()) || !r.valid() { return INVALID as i64; }
+            if s.out.camera.len() >= MAX_CAMERA_CALLS { return FULL as i64; }
+            s.out.camera.push(CameraCall::Set(r));
+            OK as i64
+        })
+    });
+    e.register_fn("camera_reset", || -> i64 { with_state(INVALID as i64, |s| if s.out.camera.len() >= MAX_CAMERA_CALLS { FULL as i64 } else { s.out.camera.push(CameraCall::Reset); OK as i64 }) });
+    e.register_fn("pointer_lock", |on: bool| -> i64 { with_state(INVALID as i64, |s| if s.out.camera.len() >= MAX_CAMERA_CALLS { FULL as i64 } else { s.out.camera.push(CameraCall::Lock(on)); OK as i64 }) });
+    // Shader data of this mod (`mod_shaders`), by declared name; 0 done, 2 refused. `shader_texel(name, index, r, g, b, a)`,
+    // `shader_texels(name, first, blob)` (RGBA bytes), `shader_uniform(name, x, y, z, w)`.
+    e.register_fn("shader_texel", |name: &str, index: i64, r: i64, g: i64, b: i64, a: i64| -> i64 { shader_put(name, index, &[r, g, b, a].map(|v| v.clamp(0, 255) as u8)) });
+    e.register_fn("shader_texels", |name: &str, first: i64, b: rhai::Blob| -> i64 { shader_put(name, first, &b) });
+    e.register_fn("shader_uniform", |name: &str, x: Dynamic, y: Dynamic, z: Dynamic, w: Dynamic| -> i64 {
+        let Some((decls, shared, owner, id)) = shader_parts(name) else { return crate::mod_shaders::REFUSED as i64 };
+        crate::mod_shaders::uniform(&decls, &shared, &owner, id, [num(&x) as f32, num(&y) as f32, num(&z) as f32, num(&w) as f32]) as i64
+    });
+    e
+}
+
+/// One loaded Rhai presentation module.
+pub struct RhaiModule {
+    engine: rhai::Engine, ast: rhai::AST, state: rhai::Dynamic, ops: Arc<std::sync::atomic::AtomicU64>,
+    inbox: std::collections::VecDeque<Vec<u8>>, owner: String,
+}
+impl RhaiModule {
+    /// Compiles a presentation module's Rhai source of mod `owner`. Refused: too large, a syntax error,
+    /// no `on_frame(dt)`. Top-level statements are not run.
+    pub fn new(source: &str, owner: &str) -> Result<Self, String> {
+        if source.len() > RHAI_MAX_BYTES { return Err("Presentation module is too large".into()); }
+        let ops = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let engine = rhai_engine(ops.clone());
+        let ast = engine.compile(source).map_err(|e| e.to_string())?;
+        if !ast.iter_functions().any(|f| f.name == "on_frame" && f.params.len() == 1) { return Err("Presentation module has no on_frame(dt) function".into()); }
+        Ok(Self { engine, ast, state: rhai::Map::new().into(), ops, inbox: Default::default(), owner: owner.to_owned() })
+    }
+    pub fn deliver(&mut self, messages: impl IntoIterator<Item = Vec<u8>>) {
+        self.inbox.extend(messages);
+        while self.inbox.len() > INBOX { self.inbox.pop_front(); }
+    }
+    /// As `Module::frame`: what it asked for and the operations it used (the `fuel` argument is Wasm's, `RHAI_OPS` is the limit here).
+    pub fn frame(&mut self, frame: Frame, room: usize, _fuel: u64) -> (Result<FrameOut, String>, u64) {
+        self.ops.store(0, std::sync::atomic::Ordering::Relaxed);
+        let dt = frame.nums[FRAME_DT];
+        let game = frame.game;
+        let call = crate::mod_runtime::CallCell::new({
+            let mut c = crate::mod_refs::Call::new(self.owner.as_str().into(), 2);
+            c.ops = Some(self.ops.clone());
+            c
+        });
+        RS.with(|s| *s.borrow_mut() = Some(RState { frame, out: FrameOut::default(), room, shader_bytes: 0, inbox: std::mem::take(&mut self.inbox), owner: self.owner.clone() }));
+        let run = {
+            // (Set by `Layer::frame` from a reference that outlives the call.)
+            let _scope = game.map(|GamePtr(p)| crate::mod_runtime::GameScopeGuard::enter(unsafe { &*p }, &call));
+            let mut scope = rhai::Scope::new();
+            self.engine.call_fn_with_options::<rhai::Dynamic>(
+                rhai::CallFnOptions::new().eval_ast(false).rewind_scope(true).bind_this_ptr(&mut self.state), &mut scope, &self.ast, "on_frame", (dt,))
+        };
+        let st = RS.with(|s| s.borrow_mut().take());
+        let used = self.ops.load(std::sync::atomic::Ordering::Relaxed);
+        let Some(mut st) = st else { return (Err("no state".into()), used) };
+        self.inbox = std::mem::take(&mut st.inbox);
+        st.out.visuals = std::mem::take(&mut call.borrow_mut().visuals);
+        (run.map_err(|e| e.to_string()).map(|_| st.out), used)
+    }
+}
+
+/// A script's presentation module, Wasm or Rhai (a Wasm file starts with `\0asm`).
+enum Kind { Wasm(Module), Rhai(RhaiModule) }
+impl Kind {
+    fn load(bytes: &[u8], owner: &str) -> Result<Self, String> {
+        if bytes.starts_with(b"\0asm") { return Module::new(bytes, owner).map(Kind::Wasm); }
+        let source = std::str::from_utf8(bytes).map_err(|_| "Presentation module is neither Wasm nor UTF-8 Rhai source".to_owned())?;
+        RhaiModule::new(source, owner).map(Kind::Rhai)
+    }
+    fn deliver(&mut self, m: Vec<u8>) { match self { Kind::Wasm(k) => k.deliver([m]), Kind::Rhai(k) => k.deliver([m]) } }
+    fn frame(&mut self, frame: Frame, room: usize, fuel: u64) -> (Result<FrameOut, String>, u64) {
+        match self { Kind::Wasm(k) => k.frame(frame, room, fuel), Kind::Rhai(k) => k.frame(frame, room, fuel) }
+    }
+}
+
+struct Entry { id: String, module: Kind, disabled: bool }
 
 /// This machine's frame: the player's slot, the frame's seconds, the clock, the look, the mod
 /// keys held now, sim steps per second (60 x speed alone), the window's logical size.
@@ -360,7 +528,7 @@ impl Layer {
         if rt.session == self.session { return; }
         *self = Layer { session: rt.session, ..Layer::default() };
         for (id, bytes) in &rt.frame_modules {
-            match Module::new(bytes, crate::mod_status::mod_of(id)) {
+            match Kind::load(bytes, crate::mod_status::mod_of(id)) {
                 Ok(module) => self.scripts.push(Entry { id: id.clone(), module, disabled: false }),
                 Err(e) => eprintln!("Mod script {id}: presentation module not loaded: {e}"),
             }
@@ -372,7 +540,7 @@ impl Layer {
     /// each one's module: they are read by `recv` in the frame after the step that made them.
     pub fn pull(&mut self, rt: &mut Runtime) {
         for (id, m) in std::mem::take(&mut rt.to_present) {
-            if let Some(e) = self.scripts.iter_mut().find(|e| e.id == id && !e.disabled) { e.module.deliver([m]); }
+            if let Some(e) = self.scripts.iter_mut().find(|e| e.id == id && !e.disabled) { e.module.deliver(m); }
         }
     }
     /// Runs every `on_frame` against game `g`. Its looks go to `Visuals::apply` (the caller), its
@@ -758,6 +926,100 @@ mod tests {
                 this.x = x;
             }"#);
         println!("rhai on_frame: empty {empty} ns; 33-item frame (registered fns) {frame33} ns; 40-iteration arithmetic loop (~400 ops) {arith} ns");
+    }
+    /// A Rhai presentation module: state in `this`, what it shows and sends, what it reads, `recv`.
+    #[test] fn rhai_module_runs_on_frame() {
+        let src = r#"
+            fn on_frame(dt) {
+                this.n = if this.n == () { 1 } else { this.n + 1 };
+                overlay_text(8, 8.5, "frames " + this.n, 0xff0000, 16);
+                send(blob(4, this.n));
+                if key_held(1) { eye(1, 2, 3); }
+                let p = published();
+                if p != () { overlay_text(0, 0, "pub " + p.len(), 0xffffff, 12); }
+                let m = recv();
+                if m != () { overlay_text(0, 20, "got " + m[0], 0xffffff, 12); }
+                camera(0, 10, 0, (), -30, 60, true);
+                camera_reset();
+                pointer_lock(true);
+            }"#;
+        let mut m = RhaiModule::new(src, "m").unwrap();
+        m.deliver([vec![9u8, 9]]);
+        let mut f = frame(1.0 / 60.0);
+        f.keys = 0b10;
+        f.published = Some(Arc::from(&[1u8, 2, 3][..]));
+        let (out, ops) = m.frame(f.clone(), 16, FRAME_FUEL);
+        let out = out.unwrap();
+        assert!(ops > 10 && ops < RHAI_OPS, "{ops}");
+        assert_eq!(out.texts.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["frames 1", "pub 3", "got 9"]);
+        assert_eq!(out.texts[0].at, [8.0, 8.5]);
+        assert_eq!(out.texts[0].rgb, [255, 0, 0]);
+        assert_eq!((out.sent, out.eye), (vec![vec![1u8; 4]], Some([1.0, 2.0, 3.0])));
+        match (&out.camera[0], &out.camera[1], &out.camera[2]) {
+            (CameraCall::Set(r), CameraCall::Reset, CameraCall::Lock(true)) => assert_eq!((r.eye, r.yaw, r.pitch), ([0.0, 10.0, 0.0], None, Some(-30.0))),
+            other => panic!("{other:?}"),
+        }
+        // `this` keeps its state, the message was taken off, and a full batch refuses `send`.
+        let out = m.frame(f.clone(), 0, FRAME_FUEL).0.unwrap();
+        assert_eq!(out.texts[0].text, "frames 2");
+        assert!(out.sent.is_empty() && out.dropped == 1 && out.texts.len() == 2);
+    }
+    /// The sim engine's writes are not in a presentation module, and a frame is over budget past `RHAI_OPS`.
+    #[test] fn rhai_module_is_limited() {
+        for call in ["damage(1, 5, \"x\", 0)", "set(1, \"bloon.hp\", 1)", "spawn_projectile(\"p\", 0, 0, 0)", "apply(1, \"s\", 1)", "shader_write(0)"] {
+            let mut m = RhaiModule::new(&format!("fn on_frame(dt) {{ {call}; }}"), "m").unwrap();
+            let err = m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap_err();
+            assert!(err.contains("not found"), "{call}: {err}");
+        }
+        assert!(RhaiModule::new("fn on_frame(dt) { this.x = ; }", "m").is_err());
+        assert!(RhaiModule::new("fn other(dt) { }", "m").err().is_some_and(|e| e.contains("on_frame")));
+        assert!(RhaiModule::new(&" ".repeat(RHAI_MAX_BYTES + 1), "m").is_err());
+        let mut spin = RhaiModule::new("fn on_frame(dt) { loop { } }", "m").unwrap();
+        let (r, ops) = spin.frame(frame(0.0), 16, FRAME_FUEL);
+        assert!(r.is_err() && ops >= RHAI_OPS, "{ops}");
+        // (The next frame starts with a full budget.)
+        let mut ok = RhaiModule::new("fn on_frame(dt) { for i in 0..100 { } }", "m").unwrap();
+        for _ in 0..3 { assert!(ok.frame(frame(0.0), 16, FRAME_FUEL).0.is_ok()); }
+    }
+    /// Shader data from Rhai: texels and uniforms by declared name, only this mod's.
+    #[test] fn rhai_module_writes_shader_data() {
+        let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
+            "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
+        let decls = Arc::new(vec![decl]);
+        let shared = crate::mod_shaders::staging(&decls);
+        let mut m = RhaiModule::new(r#"
+            fn on_frame(dt) {
+                this.codes = [shader_texel("glow", 2, 1, 2, 3, 4), shader_texel("glow", 8, 1, 2, 3, 4), shader_texel("nope", 0, 1, 2, 3, 4),
+                    shader_texels("glow", 4, blob(8, 7)), shader_uniform("Glow", 1, 0.5, 0, 1), shader_uniform("Nope", 1, 0, 0, 1)];
+                overlay_text(0, 0, this.codes.to_string(), 0, 12);
+            }"#, "m").unwrap();
+        let mut f = frame(0.0);
+        f.shaders = Some((decls.clone(), shared.clone()));
+        let out = m.frame(f, 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(out.texts[0].text, "[0, 2, 2, 0, 0, 2]");
+        let s = shared.lock().unwrap();
+        let t = &s.mods["m"];
+        assert_eq!(&t.tex[0].bytes[8..12], &[1, 2, 3, 4]);
+        assert_eq!(&t.tex[0].bytes[16..24], &[7; 8]);
+        assert_eq!(t.tex[0].dirty, Some((2, 5)));
+        assert_eq!(t.uniforms[0], [1.0, 0.5, 0.0, 1.0]);
+    }
+    /// The Rhai example on the website's Presentation page (`website/doc_snippets.py`) compiles and runs.
+    #[test] fn doc_rhai_example_runs() {
+        let snippets = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../website/doc_snippets.py")).unwrap();
+        let src = snippets.split("PRESENT_RHAI = '''").nth(1).and_then(|s| s.split("'''").next()).expect("PRESENT_RHAI");
+        // (Its entity reads need a game, `rhai_presentation_module_reads_and_shows_without_touching_the_game`; without one it stops at the first.)
+        let mut m = RhaiModule::new(src, "m").unwrap();
+        let err = m.frame(frame(1.0 / 60.0), 16, FRAME_FUEL).0.unwrap_err();
+        assert!(err.contains("needs api_version 2"), "{err}");
+    }
+    /// A script's presentation file is Wasm if it starts with `\0asm`, else Rhai source; the layer runs it.
+    #[test] fn layer_loads_either_kind() {
+        assert!(matches!(Kind::load(b"fn on_frame(dt) { }", "m"), Ok(Kind::Rhai(_))));
+        let wasm = wat::parse_str(r#"(module (func (export "on_frame") (param f64)))"#).unwrap();
+        assert!(matches!(Kind::load(&wasm, "m"), Ok(Kind::Wasm(_))));
+        assert!(Kind::load(&[0xff, 0xfe, 1], "m").is_err());
+        assert!(Kind::load(b"fn on_frame(dt) { loop {", "m").is_err());
     }
     /// A loop is stopped by the frame's fuel (the layer then disables the module).
     #[test] fn frame_fuel_stops_a_loop() {

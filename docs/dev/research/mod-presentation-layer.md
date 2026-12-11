@@ -383,3 +383,14 @@ same disable-on-overrun as Wasm, and the presentation functions registered as Rh
 state (the sim-side Rhai API stays unavailable to it: a separate engine, not a flag). No determinism concern (it
 never touches the checksum). Rhai gets the call-per-item shape (its calls cost 10-20 ns on top of Rhai's own
 dispatch, so a buffer would not help it), and `this` keeps its state between frames.
+
+**Built (2026-12-11).** `mod_present::RhaiModule`: a separate engine (`rhai_engine`) with the presentation functions
+only, over a thread-local `RState` (same host state shape as the Wasm `Host`); the reads and looks are the sim engine's
+own registrations (`mod_runtime::entity_reads`, `scoped_helpers`, entered with `GameScopeGuard` as the sim does), so
+there is one definition of `get` / `status` / `query` / `show` / `hide` / `float_text`. Budget `RHAI_OPS` = 5,000 operations
+a frame through `on_progress`; entity host work is charged to the same counter (`Call.ops`). A manifest's `present` is
+`.wasm` or `.rhai` (`Present` validation); the layer tells them apart by the `\0asm` magic (`Kind::load`). Rhai-only
+names: `shader_texel`, `shader_texels`, `shader_uniform` by declared name (texels marked for upload by the call),
+`frame(field)`, `published()` / `recv()` returning a blob or `()`. The sim module must still be Wasm (a Rhai sim script
+has no `publish` / `to_present`, so a Rhai sim with a presentation module is not offered). Tests: `rhai_module_*`,
+`layer_loads_either_kind`, the ignored `rhai_presentation_module_reads_and_shows_without_touching_the_game`.

@@ -121,6 +121,15 @@ class ModSdkTests(unittest.TestCase):
                 sdk.Mod("walk", "Walk", api_version=2).wasm_script("w", file="sim.wasm", present="bad.wasm")
             with self.assertRaisesRegex(ValueError, "api_version=2"):
                 sdk.Mod("walk", "Walk").wasm_script("w", file="sim.wasm", present="present.wasm")
+            # Rhai source works too (a .rhai file defining on_frame).
+            (folder / "p.rhai").write_text("fn on_frame(dt) { overlay_text(8, 8, \"hi\", 0xffffff, 16); }")
+            mod = sdk.Mod("walk", "Walk", api_version=2)
+            mod.wasm_script("walk", file="sim.wasm", present="p.rhai")
+            self.assertEqual(mod.manifest["content"][0]["present"]["module"], "assets/scripts/walk.present.rhai")
+            self.assertTrue((folder / "assets/scripts/walk.present.rhai").is_file())
+            (folder / "q.rhai").write_text("fn other() { }")
+            with self.assertRaisesRegex(ValueError, "Rhai presentation module"):
+                sdk.Mod("walk", "Walk", api_version=2).wasm_script("w", file="sim.wasm", present="q.rhai")
 
     def test_authoring_errors_do_not_overwrite_existing_manifest(self):
         with tempfile.TemporaryDirectory() as directory:

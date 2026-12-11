@@ -102,6 +102,20 @@ mod.wasm_script("walk",
     present="target/wasm32-unknown-unknown/release/walk_present.wasm")
 '''
 
+PRESENT_RHAI = '''
+// Presentation module in Rhai: runs every frame on this machine; `this` keeps its state.
+fn on_frame(dt) {
+    this.frames = if this.frames == () { 1 } else { this.frames + 1 };
+    let hp = get(bloon_ref(1), "bloon.hp");
+    if hp != () { float_text(bloon_ref(1), "hp " + hp, "#ff0000"); }
+    overlay_text(8, 8, "frame " + this.frames, 0xffffff, 16);
+    shader_texel("glow", 0, 255, 128, 0, 255);
+    shader_uniform("Glow", 1.0, 0.5, 0.0, 1.0);
+    if key_held(3) { send(blob(2, 7)); }          // for the sim module's on_message
+    let m = recv();                               // a to_present message, () if none
+}
+'''
+
 PRESENT_SIM_RS = '''
 use rtd6_mod::{input, present};
 

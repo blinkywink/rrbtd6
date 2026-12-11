@@ -6,15 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use crate::game::Game;
 
-type CallCell=std::cell::RefCell<crate::mod_refs::Call>;
+pub(crate) type CallCell=std::cell::RefCell<crate::mod_refs::Call>;
 thread_local! {
     static CURRENT_GAME: Cell<Option<*const Game>> = const { Cell::new(None) };
     /// The running Rhai hook's entity work (`mod_refs::Call`).
     static CURRENT_CALL: Cell<Option<*const CallCell>> = const { Cell::new(None) };
 }
-struct GameScopeGuard(Option<*const Game>,Option<*const CallCell>);
+pub(crate) struct GameScopeGuard(Option<*const Game>,Option<*const CallCell>);
 impl GameScopeGuard {
-    fn enter(g: &Game, call: &CallCell) -> Self {
+    pub(crate) fn enter(g: &Game, call: &CallCell) -> Self {
         let prev = CURRENT_GAME.with(|c| c.replace(Some(g as *const Game)));
         let call = CURRENT_CALL.with(|c| c.replace(Some(call as *const CallCell)));
         Self(prev,call)
@@ -370,7 +370,7 @@ pub struct Definition {
     /// a separate Wasm file run on each player's machine every rendered frame (`mod_present`).
     #[serde(default,skip_serializing_if="Present::is_none")] pub present:Present,
 }
-/// A presentation module: its file (assets/<dir>/<name>.wasm, sent in co-op like the module),
+/// A presentation module: its file (assets/<dir>/<name>.wasm, or Rhai source <name>.rhai; sent in co-op like the module),
 /// its SHA-256, and its bytes (`load_modules`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -399,17 +399,11 @@ type RhaiResult<T>=Result<T,Box<rhai::EvalAltResult>>;
 fn entity_functions(e:&mut Engine){
     use crate::mod_refs as r;
     let field=|name:&str|field_id(name).unwrap_or(u32::MAX);
-    e.register_fn("bloon_ref",|id:i64|r::make(r::BLOON,id as u64));
-    e.register_fn("tower_ref",|id:i64|r::make(r::TOWER,id as u64));
-    e.register_fn("projectile_ref",|id:i64|r::make(r::PROJECTILE,id as u64));
-    e.register_fn("ref_id",|x:i64|r::split(x).map_or(0,|(_,id)|id as i64));
-    e.register_fn("ref_kind",|x:i64|match r::split(x){Some((r::BLOON,_))=>"bloon",Some((r::TOWER,_))=>"tower",Some(_)=>"projectile",None=>""}.to_owned());
-    e.register_fn("get",move|x:i64,name:&str|->RhaiResult<Dynamic>{with_api(|a|a.get(x,field(name)).map_or(Dynamic::UNIT,Dynamic::from_float))});
+    entity_reads(e);
     e.register_fn("set",move|x:i64,name:&str,v:f64|->RhaiResult<i64>{with_api(|a|a.set(x,field(name),v,0) as i64)});
     e.register_fn("set",move|x:i64,name:&str,v:i64|->RhaiResult<i64>{with_api(|a|a.set(x,field(name),v as f64,0) as i64)});
     e.register_fn("set",move|x:i64,name:&str,v:f64,layer:i64|->RhaiResult<i64>{with_api(|a|if layer<0{r::INVALID as i64}else{a.set(x,field(name),v,layer as u64) as i64})});
     e.register_fn("set",move|x:i64,name:&str,v:i64,layer:i64|->RhaiResult<i64>{with_api(|a|if layer<0{r::INVALID as i64}else{a.set(x,field(name),v as f64,layer as u64) as i64})});
-    e.register_fn("data",|x:i64|->RhaiResult<Dynamic>{with_api(|a|a.data(x).map_or(Dynamic::UNIT,Dynamic::from_blob))});
     e.register_fn("set_data",|x:i64,b:rhai::Blob|->RhaiResult<i64>{with_api(|a|a.set_data(x,&b) as i64)});
     e.register_fn("timer",|x:i64,name:&str,ticks:i64|->RhaiResult<i64>{with_api(|a|a.timer(x,name,ticks) as i64)});
     e.register_fn("damage",|x:i64,amount:i64,tag:&str,credit:i64|->RhaiResult<i64>{with_api(|a|a.damage(x,amount,tag,credit,0) as i64)});
@@ -426,6 +420,19 @@ fn entity_functions(e:&mut Engine){
     e.register_fn("apply",|x:i64,id:&str,stacks:i64|->RhaiResult<i64>{with_api(|a|a.apply(x,id,stacks,0.0,0) as i64)});
     e.register_fn("apply",move|x:i64,id:&str,stacks:i64,secs:Dynamic,source:i64|->RhaiResult<i64>{let secs=num(&secs);with_api(|a|a.apply(x,id,stacks,secs,source) as i64)});
     e.register_fn("remove",|x:i64,id:&str|->RhaiResult<i64>{with_api(|a|a.remove(x,id) as i64)});
+}
+/// The Rhai calls that only read (and `show` / `hide` / `float_text`, which are looks): the sim engine has them
+/// (`entity_functions`) and so does a Rhai presentation module (`mod_present`). api_version 2.
+pub(crate) fn entity_reads(e:&mut Engine){
+    use crate::mod_refs as r;
+    let field=|name:&str|field_id(name).unwrap_or(u32::MAX);
+    e.register_fn("bloon_ref",|id:i64|r::make(r::BLOON,id as u64));
+    e.register_fn("tower_ref",|id:i64|r::make(r::TOWER,id as u64));
+    e.register_fn("projectile_ref",|id:i64|r::make(r::PROJECTILE,id as u64));
+    e.register_fn("ref_id",|x:i64|r::split(x).map_or(0,|(_,id)|id as i64));
+    e.register_fn("ref_kind",|x:i64|match r::split(x){Some((r::BLOON,_))=>"bloon",Some((r::TOWER,_))=>"tower",Some(_)=>"projectile",None=>""}.to_owned());
+    e.register_fn("get",move|x:i64,name:&str|->RhaiResult<Dynamic>{with_api(|a|a.get(x,field(name)).map_or(Dynamic::UNIT,Dynamic::from_float))});
+    e.register_fn("data",|x:i64|->RhaiResult<Dynamic>{with_api(|a|a.data(x).map_or(Dynamic::UNIT,Dynamic::from_blob))});
     e.register_fn("status",|x:i64,id:&str|->RhaiResult<Dynamic>{with_api(|a|a.status(x,id).map_or(Dynamic::UNIT,|(stacks,time,source)|{
         let mut m=rhai::Map::new();
         m.insert("stacks".into(),(stacks as i64).into());m.insert("time".into(),time.into());m.insert("source".into(),source.into());
@@ -527,7 +534,7 @@ fn helper(g:&Game,name:&str,args:&[Value])->Value{
     })};
     found().unwrap_or(Value::Null)
 }
-fn scoped_helpers(e:&mut Engine){
+pub(crate) fn scoped_helpers(e:&mut Engine){
     fn run(name:&str,args:&[Value])->Dynamic{with_game(Dynamic::UNIT,|g|to_dyn(&helper(g,name,args)))}
     fn list(name:&str,args:&[Value])->Array{run(name,args).try_cast::<Array>().unwrap_or_default()}
     e.register_fn("track_count",||->i64{with_game(0,|g|g.tracks.len() as i64)});
@@ -556,9 +563,9 @@ impl Definition {
             return Err(format!("Script {}: a module is assets/<folder>/<name>.wasm with its digest, and no source",self.id));
         }
         let p=&self.present;
-        if !p.is_none()&&(self.module.is_empty()||!p.module.ends_with(".wasm")||!rrbtd6_coop::mods::asset_path_ok(&p.module)||p.module==self.module
+        if !p.is_none()&&(self.module.is_empty()||!(p.module.ends_with(".wasm")||p.module.ends_with(".rhai"))||!rrbtd6_coop::mods::asset_path_ok(&p.module)||p.module==self.module
             ||p.digest.len()!=64||!p.digest.bytes().all(|b|b.is_ascii_hexdigit())){
-            return Err(format!("Script {}: a presentation module is another assets/<folder>/<name>.wasm with its digest, beside a module",self.id));
+            return Err(format!("Script {}: a presentation module is another assets/<folder>/<name>.wasm (or .rhai) with its digest, beside a module",self.id));
         }
         Ok(())
     }
@@ -1287,6 +1294,13 @@ mod tests {
         assert!(defs[1].bytes.is_empty());
         let mut escape=def(&sha256(b"abc"));escape.module="assets/../a.wasm".into();
         assert!(escape.validate().is_err());
+    }
+    #[test]fn a_presentation_module_is_wasm_or_rhai_source_beside_a_module(){
+        let digest=sha256(b"abc");
+        let def=|present:&str|Definition{present:Present{module:present.into(),digest:digest.clone(),bytes:Default::default()},api:2,id:"m:a".into(),source:String::new(),
+            module:"assets/scripts/a.wasm".into(),digest:digest.clone(),bytes:Default::default(),tick_interval:60};
+        for ok in ["assets/scripts/a.present.wasm","assets/scripts/a.present.rhai"]{def(ok).validate().unwrap();}
+        for bad in ["assets/scripts/a.present.txt","assets/scripts/a.wasm","assets/../a.rhai"]{assert!(def(bad).validate().is_err(),"{bad}");}
     }
     #[test] fn api_1_scripts_keep_their_own_functions_named_like_api_2_calls(){
         // A script's own function wins over the registered one, so an api 1 helper named `get`,

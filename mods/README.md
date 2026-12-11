@@ -978,6 +978,18 @@ the `rtd6_present` calls below, and the sim module may import none of them (the 
 imports are refused when it loads, naming the import). Limits: 1 MiB file, 8 MiB memory, 200,000
 fuel a frame.
 
+**Rhai instead of Wasm.** The presentation module may also be Rhai source: a `.rhai` file defining
+`on_frame(dt)` (`present="present.rhai"`; the sim module is still Wasm). It runs in its own engine with
+only the presentation calls (no `set`, `damage`, `apply`...), `this` keeps its state between frames,
+and the budget is 5,000 operations a frame (32 KiB of source). About 8 to 10 times slower than Wasm:
+a 33-call frame is about 9 microseconds, 0.05% of a 60 fps frame. The calls: `frame(field)`,
+`key_held(code)`, `published()` / `recv()` (a blob, or `()`), `send(blob)`, `get`, `status`, `query`,
+the helpers (`players()`, `query_bloons_near`...), `show`, `hide`, `float_text`, `overlay_text(x, y,
+text, rgb, size)`, `camera(x, y, z, yaw, pitch, fov, look)` (`()` keeps the current yaw or pitch),
+`camera_reset()`, `pointer_lock(on)`, `eye(x, y, z)`, and the shader data by declared name:
+`shader_texel(name, index, r, g, b, a)`, `shader_texels(name, first, blob)`,
+`shader_uniform(name, x, y, z, w)`.
+
 **What it can use: anything that does not change the game.** (The test: is it in the co-op
 checksum, a rejoin snapshot, or something the sim reads back? Then it is the sim module's.)
 

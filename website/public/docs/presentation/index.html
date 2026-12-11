@@ -61,7 +61,7 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
 players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
 game: it is not in the checksum, a rejoin snapshot or a save.</p>
-<div class="callout note"><strong>Note</strong><p>Rust + Wasm and API 2 only. A Rhai script has no presentation module.</p></div>
+<div class="callout note"><strong>Note</strong><p>Rust + Wasm and API 2 only: the sim module is Rust. The presentation module itself may be Rust or <a href="#rhai">Rhai source</a>.</p></div>
 
 <h2 id="module">The module</h2>
 <pre class="code" data-lang="python"><code>mod = Mod(&quot;walk&quot;, &quot;Walk&quot;, description=&quot;A presentation module predicts the walk.&quot;, api_version=2)
@@ -97,6 +97,27 @@ pub extern &quot;C&quot; fn on_frame(dt: f64) {
     // Ask the sim module for something: it checks, and every player&#x27;s copy agrees.
     frame::send(&amp;1.5f64.to_le_bytes());
 }</code></pre>
+
+<h2 id="rhai">Rhai instead of Wasm</h2>
+<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
+<code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
+It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
+in it. <code>this</code> keeps its state between frames.</p>
+<pre class="code" data-lang="rhai" data-doc-lang="wasm"><code>// Presentation module in Rhai: runs every frame on this machine; `this` keeps its state.
+fn on_frame(dt) {
+    this.frames = if this.frames == () { 1 } else { this.frames + 1 };
+    let hp = get(bloon_ref(1), &quot;bloon.hp&quot;);
+    if hp != () { float_text(bloon_ref(1), &quot;hp &quot; + hp, &quot;#ff0000&quot;); }
+    overlay_text(8, 8, &quot;frame &quot; + this.frames, 0xffffff, 16);
+    shader_texel(&quot;glow&quot;, 0, 255, 128, 0, 255);
+    shader_uniform(&quot;Glow&quot;, 1.0, 0.5, 0.0, 1.0);
+    if key_held(3) { send(blob(2, 7)); }          // for the sim module&#x27;s on_message
+    let m = recv();                               // a to_present message, () if none
+}</code></pre>
+<div class="table"><table><thead><tr><th>Rust</th><th>Rhai</th></tr></thead><tbody><tr><td><code>frame::dt / time / ...</code>, <code>key_held(code)</code></td><td><code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code></td></tr><tr><td><code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code></td><td><code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai</td></tr><tr><td><code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code></td><td>The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep</td></tr><tr><td><code>overlay_text</code></td><td><code>overlay_text(x, y, text, rgb, size)</code></td></tr><tr><td><code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code></td><td><code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)</td></tr><tr><td><code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code></td><td><code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none</td></tr></tbody></table></div>
+<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
+a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
+(reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
 
 <h2 id="api">What it can use</h2>
 <p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
@@ -138,7 +159,7 @@ the position, so the camera never snaps. Design notes: <code>docs/dev/research/m
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/camera/"><span>Previous</span>Camera</a><a class="next" href="/docs/shaders/"><span>Next</span>Shaders</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#module">The module</a></li><li><a href="#api">What it can use</a></li><li><a href="#messages">Messages between the two modules</a></li><li><a href="#shaders">Shader data has one writer</a></li><li><a href="#example">Example</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#module">The module</a></li><li><a href="#rhai">Rhai instead of Wasm</a></li><li><a href="#api">What it can use</a></li><li><a href="#messages">Messages between the two modules</a></li><li><a href="#shaders">Shader data has one writer</a></li><li><a href="#example">Example</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

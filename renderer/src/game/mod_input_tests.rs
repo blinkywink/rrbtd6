@@ -485,6 +485,36 @@ fn sim_only_mod_digest() {
 /// The presentation module reads the game (`entity_get`) and shows on it (`float_text`, `visual_show`
 /// ops, handed to the game's look store), and none of it reaches the simulation: the same run without
 /// the module checksums the same.
+/// The same with a Rhai presentation module: it reads an entity and floats text over it, and the
+/// sim checksum is the same with and without it.
+#[test]
+#[ignore = "requires locally extracted game data"]
+fn rhai_presentation_module_reads_and_shows_without_touching_the_game() {
+    let src = r##"fn on_frame(dt) { let r = bloon_ref(1); let hp = get(r, "bloon.hp"); if hp != () { float_text(r, "hp " + hp, "#ff0000"); } }"##;
+    let run = |present: bool| {
+        let mut g = game_with(&[("m", json!({}))], vec![]);
+        let by = g.by_name["Red"];
+        g.spawn(by, 0.0);
+        let mut m = crate::mod_present::RhaiModule::new(src, "m").unwrap();
+        let mut visuals = 0;
+        let mut h = blake3::Hasher::new();
+        for _ in 0..30 {
+            g.step();
+            h.update(&g.coop_digest());
+            if present {
+                let frame = crate::mod_present::Frame { game: Some(crate::mod_present::GamePtr(&g)), ..Default::default() };
+                let out = m.frame(frame, 16, crate::mod_present::FRAME_FUEL).0.unwrap();
+                visuals += out.visuals.len();
+                g.mod_runtime.visuals.apply(out.visuals);
+            }
+        }
+        (h.finalize(), visuals)
+    };
+    let (a, shown) = run(true);
+    let (b, none) = run(false);
+    assert_eq!(a, b, "the presentation module changed nothing the sim checksums");
+    assert!(shown > 0 && none == 0, "its floating text was queued ({shown})");
+}
 #[test]
 #[ignore = "requires locally extracted game data"]
 fn presentation_module_reads_and_shows_without_touching_the_game() {
