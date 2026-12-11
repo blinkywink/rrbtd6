@@ -5625,6 +5625,9 @@ pub struct Game {
     pub utility_local: bool,
     pub util_cash: bool,
     pub util_lives: bool,
+    /// RustTD6 Utility's Ultimate Crosspathing (crosspath.rs): its Max Tiers, 0 when off (the
+    /// game's 5-2-0 rule).
+    pub uc_max_tiers: u8,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).
     /// OnSandboxHealthChanged starts it at 300 when health reaches 0.
     pub sandbox_health_timer: i32,
@@ -9113,6 +9116,7 @@ impl Game {
             utility_local: false,
             util_cash: false,
             util_lives: false,
+            uc_max_tiers: 0,
             sandbox_health_timer: -1,
             instant_hits: Vec::new(),
             last_set_health: mode.lives,
@@ -20649,10 +20653,17 @@ impl Game {
         if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
             return None;
         }
-        // BTD6 crosspath rule: at most two paths used, at most one above tier 2.
+        // BTD6 crosspath rule: at most two paths used, at most one above tier 2 (Ultimate
+        // Crosspathing: any paths, up to its Max Tiers in all).
         let used = next.iter().filter(|&&x| x > 0).count();
         let high = next.iter().filter(|&&x| x > 2).count();
-        if used > 2 || high > 1 || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
+        let rule = if self.uc_max_tiers > 0 && tt.hero.is_none() {
+            let per_path = tt.upgrades.iter().map(|u| u.tier + 1).max().unwrap_or(5) as u8;
+            crate::crosspath::allowed(&self.tower_defs[tw.def].0, next, self.uc_max_tiers, per_path)
+        } else {
+            used <= 2 && high <= 1
+        };
+        if !rule || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
             return None;
         }
         // BeastHandlerUpgradeLock.IsUpgradeBlocked (VERIFIED-DISASM @0xd220e0): buying a path's

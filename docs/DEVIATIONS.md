@@ -449,7 +449,7 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
 - (2026-12-01) Mod pages show the manifest's `author`, `icon` (any PNG in the folder), an
   `accent` colour for the title and headings, and a `gallery` of up to 8 screenshots at the
   top, clicked through with arrows and dots. Authors can label, describe and group their
-  settings (`label`, `description`, `section`). The bundled RustTD6 Utility (1.2.0) has an
+  settings (`label`, `description`, `section`). The bundled RustTD6 Utility (1.3.0) has an
   original icon and three gallery images.
 - (2026-12-01) The Mods screen's Online tab is the RustTD6 mod catalogue
   (github.com/blinkywink/rusttd6-mods): icons, authors, installed / update / not installed,
@@ -702,9 +702,16 @@ claimed from the single final capture (concurrent asset work affects timings).
   counted in Lifetime Monkey Money.
 - The client comes with a **RustTD6 Utility** mod (Mods screen) whose switches, all off by default,
   give all Monkey Knowledge (learned or not), infinite Monkey Money, infinite Powers, unlimited
-  Knowledge points, free Continues, and infinite cash or lives in single-player games (never in co-op or official events).
+  Knowledge points, free Continues, infinite cash or lives, and Ultimate Crosspathing in single-player games (never in co-op or official events).
   With unlimited Knowledge points the Knowledge screens' points counter (under Monkey Money, top
   right) shows ∞.
+- (2026-12-11) RustTD6 Utility's **Ultimate Crosspathing** switch (off by default) ports doombubbles'
+  BTD6 mod (github.com/doombubbles/ultimate-crosspathing): no 5-2-0 rule; any upgrades on all three
+  paths up to settings.json `ultimate_crosspathing_max_tiers` in all (7-15, default 15 = 5-5-5;
+  Powers Pro all 9; the Beast Handler two paths). Upgrades keep their prices; Paragons are
+  unchanged. The missing tier states are merged from two existing ones and their common ancestor
+  as the mod does (renderer/src/crosspath.rs); a crosspath with no exported model shows the
+  closest exported one, path priority first.
 - Learned Monkey Knowledge can be switched off one item at a time (the Knowledge panel's tick;
   it shows struck through and isn't played with) and back on. With RustTD6 Utility's All Monkey
   Knowledge on, the Knowledge screen shows every item as learned; switching it off shows what was

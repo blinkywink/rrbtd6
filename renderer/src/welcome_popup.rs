@@ -94,6 +94,8 @@ pub fn switch_icon(key: &str) -> Option<&'static str> {
         "free_continues" => "IngameUi/ContinueIcon",
         "infinite_cash" => "Ui/CoinIcon",
         "infinite_lives" => "Ui/LivesIcon",
+        // The home menu's Monkeys button art: the towers whose paths open up.
+        "ultimate_crosspathing" => "MainMenuUiAtlas/HomeMonkeysBtn",
         _ => return None,
     })
 }

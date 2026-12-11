@@ -41,9 +41,11 @@ are saved locally (settings' `mod_switches`) and apply while the mod is enabled.
 `infinite_monkey_money` (Powers, Continues and Knowledge cost nothing), `infinite_powers` (every
 Power usable, none used up), `all_knowledge` (single-player games play with every Monkey
 Knowledge, learned or not), `unlimited_knowledge` (Knowledge without points), `free_continues`,
-`infinite_cash` and `infinite_lives` (single-player games). They never apply in co-op rooms or
+`infinite_cash`, `infinite_lives` and `ultimate_crosspathing` (upgrades on all three paths, the
+BTD6 Ultimate Crosspathing mod's rules; settings.json `ultimate_crosspathing_max_tiers` 7-15, default
+15) (single-player games). They never apply in co-op rooms or
 official events; game switches take effect from the next new or restarted game. The client ships
-the **RustTD6 Utility** mod (`mods/rusttd6-utility`) with all seven, off by default; it is written
+the **RustTD6 Utility** mod (`mods/rusttd6-utility`) with all eight, off by default; it is written
 into the Mods folder on startup when missing and never overwrites an edited copy.
 
 ## Content operations

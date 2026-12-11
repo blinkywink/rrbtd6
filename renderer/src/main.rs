@@ -33,6 +33,7 @@ mod ui_sound;
 mod data;
 mod game;
 mod modding;
+mod crosspath;
 mod official_mods;
 mod mod_package;
 mod mod_editor;
@@ -163,6 +164,9 @@ fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,St
                 }
             }
         }
+        // Ultimate Crosspathing's tier states have no exported model: the closest one's.
+        crosspath::fill_model_keys(name, &mut idx);
+        if let Some(attacks) = attack_index.last_mut() { crosspath::fill_model_keys(name, attacks); }
         tier_index.push(idx);
     }
     (tier_index,attack_index)
@@ -448,7 +452,10 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
     // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
     // that no longer matches the data format falls back to the plain game data (was a panic).
-    let mut d = [skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
+    // RustTD6 Utility's Ultimate Crosspathing: every crosspath's model, built from the data above.
+    let crosspaths = (local_mods && modding::utility_on(crosspath::SWITCH))
+        .then(|| crosspath::extend_game_json(skinned.as_deref().or(compiled.as_deref()).unwrap_or(json))).flatten();
+    let mut d = [crosspaths.as_deref(), skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
         .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
         .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).

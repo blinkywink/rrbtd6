@@ -610,6 +610,9 @@
         },
         "infinite_lives": {
           "type": "boolean"
+        },
+        "ultimate_crosspathing": {
+          "type": "boolean"
         }
       }
     }
