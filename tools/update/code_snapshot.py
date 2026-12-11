@@ -126,7 +126,7 @@ def snapshot(game, name, dll=None, methods_path=None):
     print(f"{len(snap)} cited methods snapshotted ({len(missing)} cited names not found as methods) -> {path}")
 
 
-REG = re.compile(r"([re]?[abcd]x|[abcd][lh]|[re]?[sd]il?|[re]?[sb]pl?|r\d+[dwb]?|xmm\d+|ymm\d+)")
+REG = re.compile(r"\b([re]?[abcd]x|[abcd][lh]|[re]?[sd]il?|[re]?[sb]pl?|r\d+[dwb]?|xmm\d+|ymm\d+)\b")
 
 
 def shape(body):
