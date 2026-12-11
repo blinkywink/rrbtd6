@@ -179,11 +179,13 @@ impl Replica{
     fn freeplay_if_all(&mut self,g:&mut Game){
         if g.won&&!g.freeplay&&self.slots.iter().all(|&s|self.freeplay_confirmed[s as usize]){g.start_freeplay();self.freeplay_confirmed=[false;MAX_PLAYERS];}
     }
-    /// Towers made by the player's action (from index `before` on) are theirs.
+    /// Towers made by the player's action (from index `before` on) are theirs, except one a mod
+    /// placed for a player meanwhile (`place_tower` with `player`: already in the wallets' owners).
     fn claim(&mut self,g:&mut Game,before:usize,slot:u8){
         for tower in &g.towers[before.min(g.towers.len())..]{
-            self.owners.insert(tower.id,slot);
-            if tower.sub.is_none(){if let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,slot);}}
+            let to=g.coop_wallets.as_ref().and_then(|w|w.owners.get(&tower.id).copied()).unwrap_or(slot);
+            self.owners.insert(tower.id,to);
+            if tower.sub.is_none(){if let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,to);}}
         }
     }
     fn action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{

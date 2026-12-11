@@ -570,3 +570,35 @@ fn mod_versus_end_match_single_player() {
     g.start_freeplay();
     assert!(!g.freeplay && g.mod_won(0) == Some(true) && g.round == round);
 }
+
+// ---- Stage 2. place_tower for a player ----
+
+/// `place_tower` with `player`: paid from that player's wallet and theirs, from another player's
+/// action (that player's cash untouched) or from the step's own work; a player not in the match
+/// gets nothing. Peers agree.
+#[test]
+fn mod_versus_place_tower_for_a_player() {
+    let make = |a: [f32; 2], b: [f32; 2]| coop(vec![rhai(&format!(r#"
+fn on_match_start(ctx) {{ [#{{op: "ui", widget: #{{id: "w", tree: #{{name: "B", active: true, children: []}}, actions: #{{"": "buy"}}}}}}] }}
+fn buy(ctx) {{ [#{{op: "place_tower", tower: "DartMonkey", pos: [{}, {}], player: 1}}, #{{op: "place_tower", tower: "DartMonkey", pos: [0.0, 0.0], player: 3}}] }}
+fn on_tick(ctx) {{ if ctx.tick == 3 {{ return [#{{op: "place_tower", tower: "DartMonkey", pos: [{}, {}], player: 0}}]; }} [] }}
+"#, a[0], a[1], b[0], b[1]))]);
+    let (probe, _) = coop(vec![]);
+    let (a, b) = (spot(&probe, "DartMonkey", 0), spot(&probe, "DartMonkey", 3));
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(a, b), make(a, b));
+    let before = wallets(&ga);
+    let mut f = Frames::new();
+    let frames = [f.of(vec![]), f.of(vec![(0, Action::ModEvent { owner: "m:s".into(), event: "buy".into() })]), f.of(vec![]), f.of(vec![]), f.of(vec![])];
+    for fr in &frames {
+        assert_eq!(ra.apply(&mut ga, fr).unwrap(), rb.apply(&mut gb, fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    let towers: Vec<(u64, [f32; 2], f64)> = ga.towers.iter().filter(|t| t.sub.is_none()).map(|t| (t.id, t.pos, t.invested)).collect();
+    assert_eq!(towers.len(), 2, "{towers:?}");
+    let by_pos = |p: [f32; 2]| towers.iter().find(|t| (t.1[0] - p[0]).abs() < 0.01 && (t.1[1] - p[1]).abs() < 0.01).unwrap();
+    let (one, zero) = (by_pos(a), by_pos(b));
+    assert!(ra.owns(1, one.0) && ra.owns(0, zero.0), "owned by the player named");
+    let w = wallets(&ga);
+    assert_eq!(w[1], before[1] - one.2, "player 1 paid for theirs");
+    assert_eq!(w[0], before[0] - zero.2, "player 0 for theirs, not for the button's");
+}

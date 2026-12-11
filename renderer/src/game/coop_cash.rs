@@ -82,6 +82,33 @@ impl Game{
             },
         }
     }
+    /// Mod API `place_tower` with `player` (versus, sec. 4.3): bought and placed as that player
+    /// would (their cash, free towers, discounts and placement area; refused if they can't), and
+    /// theirs (`Wallets::owners`, which the replica's claim and step take up). Inside another
+    /// player's action that player is set aside and back after. Single player: only 0. Without
+    /// `player`: as before (the acting player's).
+    pub(crate) fn mod_place_tower(&mut self,def:usize,pos:[f32;2],player:Option<u8>)->bool{
+        let Some(p)=player else{return self.place(def,pos)};
+        let Some(w)=&self.coop_wallets else{return p==0&&self.place(def,pos)};
+        if !w.players.contains(&p){return false;}
+        let prev=w.actor;
+        if prev==Some(p){return self.mod_place_owned(def,pos,p);}
+        // (Outside an action the step's own free towers / discounts are kept as they were.)
+        let saved=prev.is_none().then(||(std::mem::take(&mut self.free_towers),std::mem::take(&mut self.sim_discounts)));
+        if prev.is_some(){self.coop_end_actor();}
+        self.coop_actor(p);
+        let placed=self.mod_place_owned(def,pos,p);
+        self.coop_end_actor();
+        match (prev,saved){(Some(a),_)=>self.coop_actor(a),(None,Some((f,d)))=>{self.free_towers=f;self.sim_discounts=d;},_=>{}}
+        placed
+    }
+    fn mod_place_owned(&mut self,def:usize,pos:[f32;2],p:u8)->bool{
+        let before=self.towers.len();
+        if !self.place(def,pos){return false;}
+        let made:Vec<u64>=self.towers[before..].iter().filter(|t|t.sub.is_none()).map(|t|t.id).collect();
+        if let Some(w)=&mut self.coop_wallets{for id in made{w.owners.insert(id,p);}}
+        true
+    }
     /// Mod API `end_match`: the first one ends the match; later ones are ignored. `winners`
     /// (slots) win and every other player in the match loses; `losers` lose and the others win;
     /// neither: everyone loses. Slots not in the match are left out.

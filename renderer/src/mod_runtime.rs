@@ -623,7 +623,8 @@ enum Command {
     /// api 2 (versus): `path`, a track; `camo` / `regrow` / `fortified` variants.
     Spawn {name:String,count:u32,spacing:f32,#[serde(default)]path:Option<u8>,#[serde(default)]camo:bool,#[serde(default)]regrow:bool,#[serde(default)]fortified:bool},
     /// Buys and places a tower as the player would (cash, land and overlap checked; refused quietly).
-    PlaceTower {tower:String,pos:[f32;2]},
+    /// api 2 (versus): `player`, bought by and owned by that player (`Game::mod_place_tower`).
+    PlaceTower {tower:String,pos:[f32;2],#[serde(default)]player:Option<u8>},
     /// api 2 (versus): ends the match; `winner` / `winners` win, or `losers` lose (one of them;
     /// none: everyone loses).
     EndMatch {#[serde(default)]winner:Option<u8>,#[serde(default)]winners:Option<Vec<u8>>,#[serde(default)]losers:Option<Vec<u8>>},
@@ -660,7 +661,7 @@ impl Command {
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing,path,..}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name)
                 &&path.is_none_or(|p|(p as usize)<g.tracks.len()),
-            Self::PlaceTower{tower,pos}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower),
+            Self::PlaceTower{tower,pos,player}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower)&&valid_player(*player),
             Self::EndMatch{winner,winners,losers}=>[winner.is_some(),winners.is_some(),losers.is_some()].iter().filter(|b|**b).count()<=1
                 &&valid_player(*winner)&&[winners,losers].iter().all(|l|l.as_ref().is_none_or(|l|l.len()<=rrbtd6_coop::MAX_PLAYERS&&l.iter().all(|&p|valid_player(Some(p))))),
             Self::Ui{widget}=>return widget.validate(),
@@ -985,7 +986,7 @@ impl Runtime {
                 Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing,path,camo,regrow,fortified}=>{g.sandbox_spawn_on(&name,camo,regrow,fortified,count,spacing,path);},
-                Command::PlaceTower{tower,pos}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.place(def,pos);}},
+                Command::PlaceTower{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.mod_place_tower(def,pos,player);}},
                 Command::EndMatch{winner,winners,losers}=>{
                     let one=winner.map(|w|vec![w]);
                     g.mod_end_match(one.as_deref().or(winners.as_deref()),losers.as_deref());
