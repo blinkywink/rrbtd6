@@ -50,9 +50,15 @@ impl<'de> Deserializer<'de> for &mut Wire<'de> {
     fn deserialize_option<V: Visitor<'de>>(self, v: V) -> Result<V::Value, Error> {
         if self.b.first() == Some(&0) { self.b = &self.b[1..]; v.visit_none() } else { v.visit_some(self) }
     }
+    /// A unit variant is its name as text (`"look"`), as in JSON; the SDK writes it that way.
+    fn deserialize_enum<V: Visitor<'de>>(self, _name: &'static str, _variants: &'static [&'static str], v: V) -> Result<V::Value, Error> {
+        if self.b.first() != Some(&5) { return Err(de::Error::custom("an enum is written as its variant's name")); }
+        self.b = &self.b[1..];
+        v.visit_enum(de::value::BorrowedStrDeserializer::new(self.text()?))
+    }
     serde::forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct
-        newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+        newtype_struct seq tuple tuple_struct map struct identifier ignored_any
     }
 }
 /// A list's items, or a map's entries (its keys untagged strings).
@@ -140,6 +146,11 @@ mod tests {
         assert!(matches!(&got[1], Command::EndMatch { winners: Some(w), winner: None, losers: None } if w == &[0, 2]));
         assert!(matches!(&got[2], Command::Ui { widget } if widget.id == "p" && widget.tree["name"] == "Panel"));
         assert!(matches!(&got[3], Command::PlaceTower { tower, pos, player: None } if tower == "DartMonkey" && *pos == [1.5, -2.0]));
+        // A unit variant is its name (the SDK writes the camera's `mode` that way); a number or an unknown name is refused.
+        let cam = |m: V| cmd("camera", vec![("eye", V::L(vec![V::F(0.0), V::F(1.0), V::F(2.0)])), ("mode", m)]);
+        assert!(matches!(commands(&cam(V::S("look")), 512).unwrap()[0], Command::Camera { mode: crate::mod_camera::Mode::Look, .. }));
+        assert!(commands(&cam(V::S("sideways")), 512).is_err());
+        assert!(commands(&cam(V::F(1.0)), 512).is_err());
         // A fraction isn't an integer; unknown or missing fields, cut-off bytes and too many are refused.
         assert!(commands(&cmd("cash", vec![("amount", V::F(1.0)), ("player", V::F(1.5))]), 512).is_err());
         assert!(commands(&cmd("cash", vec![("player", V::I(1))]), 512).unwrap_err().contains("amount is missing"));
