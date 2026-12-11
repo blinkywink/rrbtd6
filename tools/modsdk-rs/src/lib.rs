@@ -78,11 +78,7 @@ pub fn call_raw(name: &str, args: &[u8], out: &mut [u8]) -> usize {
 /// Co-op players (api_version 2; `README.md` "Players and versus"): a player is a co-op slot
 /// (0-3), always 0 in single player. `ctx::player()` and `events::player()` say who acted.
 pub mod players {
-    use super::call_raw;
-    fn number(b: &[u8]) -> Option<f64> {
-        let n = b.get(1..9)?.try_into().ok()?;
-        match b[0] { 3 => Some(i64::from_le_bytes(n) as f64), 4 => Some(f64::from_le_bytes(n)), _ => None }
-    }
+    use super::{call_raw, number};
     /// The filled slots as bits (bit n: slot n is in the match).
     pub fn mask() -> u8 {
         let mut out = [0u8; 41];
@@ -100,6 +96,63 @@ pub mod players {
         let n = call_raw("cash_of", &args, &mut out);
         if n > out.len() { return None; }
         number(&out)
+    }
+    /// Ends the match (`end_match`): the players in `winners` (bits, as `mask`) win, every other
+    /// one loses; 0: everyone loses. Only the first end counts.
+    pub fn end_match(winners: u8) -> bool {
+        let mut list = [0u8; 8];
+        let mut n = 0;
+        for s in 0..4u8 { if winners & (1 << s) != 0 { list[n] = b'0' + s; list[n + 1] = b','; n += 2; } }
+        let list = core::str::from_utf8(&list[..n.saturating_sub(1)]).unwrap_or("");
+        super::try_command_fmt::<64>(format_args!("{{\"op\":\"end_match\",\"winners\":[{list}]}}"))
+    }
+}
+
+/// A tagged number (3 i64, 4 f64) at the start of `b`.
+fn number(b: &[u8]) -> Option<f64> {
+    let n = b.get(1..9)?.try_into().ok()?;
+    match b.first()? { 3 => Some(i64::from_le_bytes(n) as f64), 4 => Some(f64::from_le_bytes(n)), _ => None }
+}
+/// The number under `key` in an encoded map of plain values (a helper's `#{...}` result).
+fn map_number(b: &[u8], key: &str) -> Option<f64> {
+    let int = |at: usize| -> Option<usize> { Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize) };
+    if *b.first()? != 7 { return None; }
+    let mut at = 5;
+    for _ in 0..int(1)? {
+        let k = int(at)?;
+        let name = b.get(at + 4..at + 4 + k)?;
+        at += 4 + k;
+        let size = match *b.get(at)? { 0..=2 => 1, 3 | 4 => 9, 5 => 5 + int(at + 1)?, _ => return None };
+        if name == key.as_bytes() { return number(b.get(at..at + size)?); }
+        at += size;
+    }
+    None
+}
+
+/// The map's tracks (`track_count`, `closest_point`; api_version 2).
+pub mod track {
+    use super::{call_raw, map_number, number};
+    /// How many tracks the map has.
+    pub fn count() -> u32 {
+        let mut out = [0u8; 9];
+        if call_raw("track_count", &[6, 0, 0, 0, 0], &mut out) > out.len() { return 0; }
+        number(&out).map_or(0, |n| n as u32)
+    }
+    /// The track point nearest a map position.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Closest { pub path: i32, pub distance: f64, pub x: f64, pub y: f64, pub heading: f64, pub dist_to_track: f64 }
+    /// The track point nearest (`x`, `y`): its track, distance along it, position, heading and
+    /// how far it is from (`x`, `y`). `None` on a map without tracks.
+    pub fn closest(x: f64, y: f64) -> Option<Closest> {
+        let mut args = [0u8; 23];
+        args[0] = 6; args[1] = 2; args[5] = 4; args[14] = 4;
+        args[6..14].copy_from_slice(&x.to_le_bytes());
+        args[15..23].copy_from_slice(&y.to_le_bytes());
+        let mut out = [0u8; 192];
+        let n = call_raw("closest_point", &args, &mut out);
+        let b = out.get(..n)?;
+        let get = |k| map_number(b, k);
+        Some(Closest { path: get("path")? as i32, distance: get("distance")?, x: get("x")?, y: get("y")?, heading: get("heading")?, dist_to_track: get("dist_to_track")? })
     }
 }
 
@@ -138,7 +191,22 @@ fn str_buf_len(size: usize, tag: Option<u8>) -> Option<usize> {
 }
 #[cfg(test)]
 mod tests {
+    extern crate std;
+    use std::vec::Vec;
     use super::str_buf_len;
+    /// A helper's map as the host encodes it (`mod_wasm::encode`: sorted keys, tagged values).
+    #[test]
+    fn map_numbers() {
+        let mut b: Vec<u8> = std::vec![7, 3, 0, 0, 0];
+        let key = |b: &mut Vec<u8>, k: &str| { b.extend((k.len() as u32).to_le_bytes()); b.extend(k.as_bytes()); };
+        key(&mut b, "a"); b.push(5); b.extend(2u32.to_le_bytes()); b.extend(b"hi");
+        key(&mut b, "path"); b.push(3); b.extend(1i64.to_le_bytes());
+        key(&mut b, "x"); b.push(4); b.extend(2.5f64.to_le_bytes());
+        assert_eq!(super::map_number(&b, "path"), Some(1.0));
+        assert_eq!(super::map_number(&b, "x"), Some(2.5));
+        assert_eq!(super::map_number(&b, "a"), None);
+        assert_eq!(super::map_number(&b, "y"), None);
+    }
     #[test]
     fn long_formats() {
         let long = "x".repeat(1500);

@@ -602,3 +602,89 @@ fn on_tick(ctx) {{ if ctx.tick == 3 {{ return [#{{op: "place_tower", tower: "Dar
     assert_eq!(w[1], before[1] - one.2, "player 1 paid for theirs");
     assert_eq!(w[0], before[0] - zero.2, "player 0 for theirs, not for the button's");
 }
+
+// ---- Stage 2. The example: tools/mod_examples/versus-lanes ----
+
+/// Infernal (track 0 the top lane, track 1 the bottom one), two players.
+fn infernal(scripts: Vec<Definition>) -> (Game, Replica) {
+    let mut d: crate::data::GameData = serde_json::from_str(&original()).unwrap();
+    d.mode = String::new();
+    let mp = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/maps/infernal/map.json");
+    d.map = serde_json::from_str(&std::fs::read_to_string(mp).unwrap()).unwrap();
+    let mut g = Game::new(d);
+    g.cash = 4000.0;
+    g.freeplay_seed = 1;
+    g.mod_runtime = Runtime::new(scripts);
+    let mut r = Replica::new(vec![0, 1]).unwrap();
+    r.prepare(&mut g).unwrap();
+    (g, r)
+}
+/// A Dart Monkey spot within `reach` of track `path` and nearer it than the other.
+fn lane_spot(g: &Game, path: usize, reach: f32) -> [f32; 2] {
+    let def = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+    (-40..=40).flat_map(|x| (-30..=30).map(move |z| [x as f32 * 4.0, z as f32 * 4.0]))
+        .find(|&p| g.can_place(def, p) && g.mod_closest_track_point(p).is_some_and(|c| c.0 as usize == path && c.4 < reach)).expect("a spot by the lane")
+}
+
+/// The example's Rhai twin (the docs page shows it) in a co-op pair: each player's own panel,
+/// native rounds held, placing only on your side, sends onto the other lane, faked lives and
+/// `end_match` for the player whose lives run out; the peers agree throughout.
+fn versus_lanes(script: Definition) {
+    let make = || infernal(vec![script.clone()]);
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
+    let mut f = Frames::new();
+    let mut run = |ga: &mut Game, gb: &mut Game, acts: Vec<(u8, Action)>| {
+        let fr = f.of(acts);
+        let (a, b) = (ra.apply(ga, &fr).unwrap(), rb.apply(gb, &fr).unwrap());
+        assert_eq!(a, b);
+        if fr.number % 200 == 0 || !a.is_empty() { assert_eq!(ra.digest(ga), rb.digest(gb), "frame {}", fr.number); }
+        a
+    };
+    run(&mut ga, &mut gb, vec![]);
+    let panels: Vec<Option<u8>> = ga.mod_runtime.widgets.iter().map(|w| w.widget.player).collect();
+    assert_eq!(panels, vec![Some(0), Some(1)], "a send panel each");
+    let (mine, theirs) = (lane_spot(&ga, 0, 30.0), lane_spot(&ga, 1, 30.0));
+    let place = |at| Action::Place { kind: "DartMonkey".into(), at };
+    let send = |e: &str| Action::ModEvent { owner: script.id.clone(), event: e.into() };
+    assert_eq!(run(&mut ga, &mut gb, vec![(1, Action::StartRound), (0, place(theirs)), (0, place(mine))]), vec![true, false, true],
+        "rounds held; player 0 places on their own side only");
+    assert!(!ga.round_active);
+    let before = wallets(&ga);
+    assert_eq!(run(&mut ga, &mut gb, vec![(0, send("send_pink")), (0, send("send_pink")), (0, send("send_pink")), (0, send("send_pink")), (1, send("send_red"))]),
+        vec![true; 5]);
+    assert_eq!(wallets(&ga)[0], before[0] - 600.0);
+    assert_eq!(wallets(&ga)[1], before[1] - 25.0);
+    let mut leaked_on = [false; 2];
+    for _ in 0..6000 {
+        run(&mut ga, &mut gb, vec![]);
+        for b in &ga.bloons { leaked_on[b.path as usize % 2] = true; }
+        if ga.match_result.is_some() { break; }
+    }
+    assert_eq!(ga.match_result, Some(0b01), "player 1's lives ran out: {}", state(&ga, &script.id));
+    assert_eq!(ga.lives, gb.lives, "the shared lives aren't used");
+    assert!(leaked_on[0] && leaked_on[1]);
+    assert!(ga.towers.iter().any(|t| t.pops > 0), "player 0's dart pops on its lane (no round running)");
+    assert_eq!(ra.digest(&ga), rb.digest(&gb));
+}
+#[test]
+fn mod_versus_lanes_example_rhai() {
+    let source = include_str!("../../../tools/mod_examples/versus-lanes/lanes.rhai");
+    versus_lanes(Definition { id: "versus-lanes:lanes".into(), tick_interval: 60, ..rhai(source) });
+}
+/// The Wasm twin (`src/lib.rs`), when built (`cargo build --release --target
+/// wasm32-unknown-unknown` there, then `modsdk.py build`).
+#[test]
+fn mod_versus_lanes_example_wasm() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes"));
+    let (Ok(manifest), Ok(module)) = (std::fs::read(dir.join("out/mod.json")), std::fs::read(dir.join("out/assets/scripts/lanes.wasm"))) else {
+        eprintln!("versus-lanes not built; skipped");
+        return;
+    };
+    let m = crate::modding::Manifest::parse(&manifest).unwrap();
+    let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
+    let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
+    let mut s = d.mod_scripts.remove(0);
+    s.bytes = std::sync::Arc::new(module);
+    assert_eq!((s.id.as_str(), s.api, s.tick_interval), ("versus-lanes:lanes", 2, 60));
+    versus_lanes(s);
+}
