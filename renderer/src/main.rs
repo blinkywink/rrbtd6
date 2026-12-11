@@ -258,6 +258,14 @@ fn overlay_mod_visuals(game:&Game,tiers:&mut [HashMap<String,String>],attacks:&m
             tiers[i].insert(key.clone(),model.clone());tiers[i].remove(&format!("{key}_top"));
             attacks[i].remove(key);
         }
+        // Tier states a mod built (generate_tiers) are drawn as the existing state they look like.
+        for (key,from) in &definitions.look_like{
+            if tiers[i].contains_key(key){continue;}
+            for suffix in ["","_top"]{
+                if let Some(model)=tiers[i].get(&format!("{from}{suffix}")).cloned(){tiers[i].insert(format!("{key}{suffix}"),model);}
+            }
+            if let Some(display)=attacks[i].get(from).cloned(){attacks[i].entry(key.clone()).or_insert(display);}
+        }
     }}
 }
 

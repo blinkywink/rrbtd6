@@ -4,11 +4,17 @@ use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 
 #[path="mod_content.rs"]
 pub mod content;
+#[path="mod_rules.rs"]
+pub mod rules;
+#[path="mod_tiers.rs"]
+pub mod tiers;
 
 pub const API_VERSION:u32=1;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
+/// A mod's own settings (besides starting cash and lives): at most this many.
+pub const MAX_CUSTOM_SETTINGS:usize=16;
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +40,8 @@ pub struct Manifest {
     /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
     /// official events.
     #[serde(default)] pub utility:BTreeMap<String,bool>,
+    /// Whether `content` refers to the mod's settings (`{"$setting": ...}`), worked out by `parse`.
+    #[serde(skip)] uses_settings:bool,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -96,22 +104,29 @@ pub fn install_bundled(root:&Path){
         let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);
     }
 }
+/// A mod's setting values: starting cash and lives (new local Sandbox games), and the values of
+/// the mod's own settings (`values`, by name), which its content refers to.
 #[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct SandboxRules {
-    pub starting_cash:Option<f64>,
-    pub starting_lives:Option<f64>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub starting_cash:Option<f64>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub starting_lives:Option<f64>,
+    #[serde(flatten)] pub values:BTreeMap<String,f64>,
 }
-/// Optional editor controls for the existing Sandbox hooks, not new simulation hooks.
+/// The controls a mod offers in the Mods screen: starting cash and lives for new local Sandbox
+/// games, and the mod's own settings (`custom`, by name; each needs a `label` and a `default`),
+/// which its content uses as `{"$setting": "name"}`.
 #[derive(Clone,Debug,Default,Deserialize,Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SandboxSettings {
-    pub starting_cash:Option<NumberSetting>,
-    pub starting_lives:Option<NumberSetting>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub starting_cash:Option<NumberSetting>,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub starting_lives:Option<NumberSetting>,
+    #[serde(flatten)] pub custom:BTreeMap<String,NumberSetting>,
 }
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NumberSetting {pub min:f64,pub max:f64,pub step:f64,
+    /// A mod's own setting's value until the player changes it (starting cash and lives take
+    /// theirs from `on_new_sandbox`).
+    #[serde(default,skip_serializing_if="Option::is_none")] pub default:Option<f64>,
     /// Author's presentation (all optional): the control's label, a line under it, and the
     /// section heading it sits under.
     #[serde(default,skip_serializing_if="Option::is_none")] pub label:Option<String>,
@@ -153,20 +168,74 @@ pub fn overrides(root:&Path)->Overrides {
     serde_json::from_value(crate::read_settings(root)["mod_settings"].clone()).unwrap_or_default()
 }
 impl Manifest {
+    /// Every setting's value: the defaults, then the player's saved choices (each checked
+    /// against its control).
     pub fn resolved(&self,overrides:&Overrides)->Result<SandboxRules,String>{
-        let Some(value)=overrides.get(&self.id) else{return Ok(self.on_new_sandbox.clone());};
-        let saved:SandboxRules=serde_json::from_value(value.clone()).map_err(|_|format!("{}: invalid settings. Reset this mod's settings.",self.name))?;
         let mut rules=self.on_new_sandbox.clone();
-        for (key,control,value,target) in [
-            ("starting_cash",&self.settings.starting_cash,saved.starting_cash,&mut rules.starting_cash),
-            ("starting_lives",&self.settings.starting_lives,saved.starting_lives,&mut rules.starting_lives)] {
-            if let Some(value)=value {
-                let valid=control.as_ref().is_some_and(|c|c.accepts(value));
-                if !valid{return Err(format!("{}: {key} settings are no longer valid. Reset this mod's settings.",self.name));}
-                *target=Some(value);
-            }
+        rules.values=self.default_values();
+        let Some(value)=overrides.get(&self.id) else{return Ok(rules);};
+        let saved:SandboxRules=serde_json::from_value(value.clone()).map_err(|_|format!("{}: invalid settings. Reset this mod's settings.",self.name))?;
+        let keys=[("starting_cash",saved.starting_cash),("starting_lives",saved.starting_lives)].into_iter()
+            .filter_map(|(k,v)|Some((k.to_owned(),v?))).chain(saved.values);
+        for (key,value) in keys {
+            let valid=self.settings.control(&key).is_some_and(|c|c.accepts(value));
+            if !valid{return Err(format!("{}: {key} settings are no longer valid. Reset this mod's settings.",self.name));}
+            rules.set(&key,value);
         }
         Ok(rules)
+    }
+    /// The mod's own settings' defaults.
+    pub fn default_values(&self)->BTreeMap<String,f64>{
+        self.settings.custom.iter().filter_map(|(k,c)|Some((k.clone(),c.default?))).collect()
+    }
+    /// Whether the content refers to settings that `with_settings` fills in.
+    pub fn uses_settings(&self)->bool{self.uses_settings}
+    /// This mod with each `{"$setting": name}` in its content replaced by the setting's value.
+    pub fn with_settings(&self,values:&BTreeMap<String,f64>)->Result<Self,String>{
+        let mut out=self.clone();
+        if self.uses_settings {
+            out.content=self.content.iter().map(|edit|{
+                let mut value=serde_json::to_value(edit).map_err(|e|e.to_string())?;
+                rules::fill_settings(&mut value,values)?;
+                serde_json::from_value(value).map_err(|e|format!("{}: {e}",self.name))
+            }).collect::<Result<_,String>>()?;
+            out.uses_settings=false;
+        }
+        Ok(out)
+    }
+    /// The setting names the content refers to.
+    fn setting_refs(&self)->Result<Vec<String>,String>{
+        let value=serde_json::to_value(&self.content).map_err(|e|e.to_string())?;
+        let mut refs=Vec::new();rules::setting_refs(&value,&mut refs);
+        let mut refs:Vec<String>=refs.into_iter().map(str::to_owned).collect();refs.sort();refs.dedup();
+        Ok(refs)
+    }
+}
+impl SandboxSettings {
+    /// One control by its key.
+    pub fn control(&self,key:&str)->Option<&NumberSetting>{
+        match key{"starting_cash"=>self.starting_cash.as_ref(),"starting_lives"=>self.starting_lives.as_ref(),_=>self.custom.get(key)}
+    }
+    /// Every control, in the Mods screen's order: (key, label, control). Starting cash and lives
+    /// first, then the mod's own settings by name.
+    pub fn controls(&self)->Vec<(String,String,&NumberSetting)>{
+        let builtin=[("starting_cash","Starting cash",&self.starting_cash),("starting_lives","Starting lives",&self.starting_lives)].into_iter()
+            .filter_map(|(k,l,c)|Some((k.to_owned(),c.as_ref()?.label.clone().unwrap_or_else(||l.to_owned()),c.as_ref()?)));
+        builtin.chain(self.custom.iter().map(|(k,c)|(k.clone(),c.label.clone().unwrap_or_else(||k.clone()),c))).collect()
+    }
+    pub fn is_empty(&self)->bool{self.starting_cash.is_none()&&self.starting_lives.is_none()&&self.custom.is_empty()}
+}
+impl SandboxRules {
+    /// One setting's value by its key.
+    pub fn get(&self,key:&str)->Option<f64>{
+        match key{"starting_cash"=>self.starting_cash,"starting_lives"=>self.starting_lives,_=>self.values.get(key).copied()}
+    }
+    pub fn set(&mut self,key:&str,value:f64){
+        match key{"starting_cash"=>self.starting_cash=Some(value),"starting_lives"=>self.starting_lives=Some(value),_=>{self.values.insert(key.to_owned(),value);}}
+    }
+    /// The values to save for the controls a mod offers (settings.json `mod_settings`).
+    pub fn saved(&self,settings:&SandboxSettings)->serde_json::Value{
+        serde_json::Value::Object(settings.controls().into_iter().filter_map(|(k,_,_)|Some((k.clone(),serde_json::json!(self.get(&k)?)))).collect())
     }
 }
 impl NumberSetting {
@@ -218,7 +287,28 @@ impl Manifest {
         if m.accent.as_ref().is_some_and(|a|!ACCENTS.iter().any(|(n,_)|n==a)){
             return Err(format!("accent must be one of {}",ACCENTS.iter().map(|(n,_)|*n).collect::<Vec<_>>().join(", ")));
         }
-        for c in [&m.settings.starting_cash,&m.settings.starting_lives].into_iter().flatten(){
+        if let Some(key)=m.on_new_sandbox.values.keys().next(){
+            return Err(format!("on_new_sandbox sets starting_cash and starting_lives only (found {key}); a mod's own settings go under settings, each with a default"));
+        }
+        for (key,c) in [("starting_cash",&m.settings.starting_cash),("starting_lives",&m.settings.starting_lives)]{
+            if c.as_ref().is_some_and(|c|c.default.is_some()){return Err(format!("{key} takes its default from on_new_sandbox, not settings"));}
+        }
+        if m.settings.custom.len()>MAX_CUSTOM_SETTINGS{return Err(format!("A mod may have at most {MAX_CUSTOM_SETTINGS} settings of its own"));}
+        for (key,c) in &m.settings.custom {
+            if key.is_empty()||key.len()>32||!key.as_bytes()[0].is_ascii_lowercase()||!key.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
+                return Err(format!("Setting name {key:?}: 1-32 lowercase letters, digits or underscores, starting with a letter"));
+            }
+            if c.label.is_none(){return Err(format!("Setting {key} needs a label"));}
+            if ![c.min,c.max,c.step].iter().all(|v|v.is_finite()&&v.fract()==0.0&&v.abs()<=1e12)||c.min>c.max||c.step<1.0||(c.max-c.min)%c.step!=0.0{
+                return Err(format!("Setting {key} needs whole-number min and max (min no more than max) and a positive step that divides the range"));
+            }
+            match c.default{
+                None=>return Err(format!("Setting {key} needs a default")),
+                Some(d) if !c.accepts(d)=>return Err(format!("Setting {key}'s default must be from {} to {} in steps of {}",c.min,c.max,c.step)),
+                _=>{},
+            }
+        }
+        for c in [&m.settings.starting_cash,&m.settings.starting_lives].into_iter().flatten().chain(m.settings.custom.values()){
             for (key,text,max) in [("label",&c.label,48),("description",&c.description,240),("section",&c.section,48)]{
                 if text.as_ref().is_some_and(|t|t.len()>max||t.trim().is_empty()||t.chars().any(char::is_control)){
                     return Err(format!("Setting {key} is empty, too long (at most {max}), or contains control characters"));
@@ -231,6 +321,20 @@ impl Manifest {
             return Err(format!("Unknown utility switch {k}"));
         }
         for edit in &m.content{edit.validate()?;}
+        let mut m=m;
+        let refs=m.setting_refs()?;
+        if let Some(name)=refs.iter().find(|r|!m.settings.custom.contains_key(*r)){
+            return Err(format!("Content uses setting \"{name}\", which settings doesn't define"));
+        }
+        m.uses_settings=!refs.is_empty();
+        if m.uses_settings {
+            // The content must be valid at every setting's default, lowest and highest value.
+            for (which,pick) in [("default",0),("lowest",1),("highest",2)]{
+                let values=m.settings.custom.iter().map(|(k,c)|(k.clone(),[c.default.unwrap_or(c.min),c.min,c.max][pick])).collect();
+                let filled=m.with_settings(&values).map_err(|e|format!("Content with each setting at its {which} value: {e}"))?;
+                for edit in &filled.content{edit.validate().map_err(|e|format!("Content with each setting at its {which} value: {e}"))?;}
+            }
+        }
         Ok(m)
     }
 }
@@ -298,6 +402,10 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
     mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
     if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
+    // Each mod's own settings, as the player set them in the Mods screen.
+    let overrides=overrides(root);
+    let filled:Vec<Option<Manifest>>=mods.iter().map(|m|m.uses_settings().then(||m.with_settings(&m.resolved(&overrides)?.values)).transpose()).collect::<Result<_,_>>()?;
+    let mods:Vec<&Manifest>=mods.iter().zip(&filled).map(|(m,f)|f.as_ref().unwrap_or(m)).collect();
     content::compile(json,&mods).map(Some)
 }
 
@@ -382,8 +490,10 @@ pub fn room_packages_with_assets(root:&Path,ids:&[String])->Result<(Vec<rrbtd6_c
     for id in sorted{
         let (folder,manifest)=catalog.entries.iter().find_map(|e|e.manifest.as_ref().ok().filter(|m|m.id==id).map(|m|(e.folder.clone(),m)))
             .ok_or_else(||format!("Missing or invalid room mod: {id}"))?;
-        let mut manifest=manifest.clone();
-        manifest.on_new_sandbox=manifest.resolved(&overrides)?;
+        // (The host's setting values: every player compiles the same content.)
+        let mut rules=manifest.resolved(&overrides)?;
+        let mut manifest=manifest.with_settings(&rules.values)?;
+        rules.values.clear();manifest.on_new_sandbox=rules;
         let (assets,files)=mod_art(&directory(root).join(&folder))?;
         // Art keys are mod:<folder>/<asset>; players get it in a folder named after the ID.
         if !assets.is_empty()&&folder!=id{return Err(format!("{}: rename its folder to \"{id}\" to share its art in co-op",manifest.name));}
@@ -518,6 +628,79 @@ mod tests{
         s["settings"]["starting_cash"]["label"]=json!("");
         assert!(Manifest::parse(s.to_string().as_bytes()).is_err(),"empty label");
     }
+    const CROSSPATHING:&[u8]=include_bytes!("../../mods/ultimate-crosspathing/mod.json");
+    #[test]
+    fn a_mods_own_settings_default_save_and_fill_its_content(){
+        let m=Manifest::parse(CROSSPATHING).unwrap();
+        assert!(m.uses_settings());
+        assert_eq!(m.default_values()["max_tiers"],15.0);
+        assert_eq!(m.settings.controls().iter().map(|(k,l,_)|(k.as_str(),l.as_str())).collect::<Vec<_>>(),[("max_tiers","Max Tiers")]);
+        let mut saved=Overrides::new();
+        assert_eq!(m.resolved(&saved).unwrap().values["max_tiers"],15.0);
+        saved.insert(m.id.clone(),json!({"max_tiers":9}));
+        let rules=m.resolved(&saved).unwrap();assert_eq!(rules.get("max_tiers"),Some(9.0));
+        assert_eq!(rules.saved(&m.settings),json!({"max_tiers":9.0}));
+        let filled=m.with_settings(&rules.values).unwrap();assert!(!filled.uses_settings());
+        let text=serde_json::to_string(&filled.content).unwrap();
+        assert!(!text.contains("$setting"));assert!(text.contains(r#""max_total":9"#),"{text}");
+        // Sent to a room, the filled copy reads back with nothing left to fill.
+        let again=Manifest::parse(&serde_json::to_vec(&filled).unwrap()).unwrap();assert!(!again.uses_settings());
+        // A saved value the setting no longer accepts, or an unknown one, asks for a reset.
+        for bad in [json!({"max_tiers":20}),json!({"max_tiers":6}),json!({"tiers":9})]{
+            saved.insert(m.id.clone(),bad.clone());
+            assert!(m.resolved(&saved).unwrap_err().contains("Reset this mod's settings"),"{bad}");
+        }
+        assert!(m.with_settings(&BTreeMap::new()).unwrap_err().contains("Unknown setting \"max_tiers\""));
+    }
+    #[test]
+    #[ignore = "requires locally extracted game data"]
+    fn ultimate_crosspathing_lets_every_path_reach_five_on_the_real_data(){
+        let json=std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game.json")).expect("game.json");
+        let m=Manifest::parse(CROSSPATHING).unwrap();
+        let game=|max:f64|{
+            let m=m.with_settings(&BTreeMap::from([("max_tiers".to_owned(),max)])).unwrap();
+            let d:crate::data::GameData=serde_json::from_str(&content::compile(&json,&[&m]).unwrap()).unwrap();
+            let mut g=crate::game::Game::new(d);g.cash=1e9;g
+        };
+        let dart=|g:&crate::game::Game|g.tower_defs.iter().position(|(d,_)|d=="DartMonkey").unwrap();
+        let mut g=game(15.0);let def=dart(&g);let t=crate::game::tests_support::place_near(&mut g,def,400.0);
+        for path in [0,0,0,0,1,1,1,2,2,2,0,1,1,2,2]{assert!(g.upgrade(t,path),"path {path}");}
+        assert!(g.next_upgrade(t,0).is_none());
+        for _ in 0..600{g.step();}
+        // Max tiers 7 stops at seven upgrades in all.
+        let mut g=game(7.0);let t=crate::game::tests_support::place_near(&mut g,def,400.0);
+        for path in [0,0,0,0,1,1,1]{assert!(g.upgrade(t,path));}
+        assert!((0..3).all(|p|g.next_upgrade(t,p).is_none()));
+        // Without the mod, 5-2-0 is still the most.
+        let mut g=crate::game::tests_support::game();let t=crate::game::tests_support::place_near(&mut g,def,400.0);
+        for path in [0,0,0,0,0,1,1]{assert!(g.upgrade(t,path));}
+        assert!((0..3).all(|p|g.next_upgrade(t,p).is_none()));
+    }
+    #[test]
+    fn a_mods_own_settings_are_checked_with_clear_errors(){
+        let base=||{let mut m=manifest("rules");m["on_new_sandbox"]=json!({});
+            m["settings"]=json!({"paths":{"min":1,"max":3,"step":1,"default":3,"label":"Paths"}});
+            m["content"]=json!([{"op":"upgrade_rules","max_paths":{"$setting":"paths"}}]);m};
+        assert!(Manifest::parse(base().to_string().as_bytes()).is_ok());
+        let cases:[(&str,fn(&mut serde_json::Value),&str);9]=[
+            ("no default",|m|{m["settings"]["paths"].as_object_mut().unwrap().remove("default");},"default"),
+            ("no label",|m|{m["settings"]["paths"].as_object_mut().unwrap().remove("label");},"label"),
+            ("bad name",|m|{let v=m["settings"]["paths"].take();m["settings"]=json!({"Paths!":v});
+                m["content"][0]["max_paths"]=json!({"$setting":"Paths!"});},"name"),
+            ("undefined ref",|m|m["content"][0]["max_paths"]=json!({"$setting":"lanes"}),"doesn't define"),
+            ("default out of range",|m|m["settings"]["paths"]["default"]=json!(4),"default"),
+            ("range past the field",|m|m["settings"]["paths"]["max"]=json!(4),"max_paths must be a whole number from 1 to 3"),
+            ("step",|m|m["settings"]["paths"]["step"]=json!(5),"step"),
+            ("sandbox value",|m|m["on_new_sandbox"]=json!({"paths":2}),""),
+            ("built-in default",|m|{m["on_new_sandbox"]=json!({"starting_cash":100});
+                m["settings"]["starting_cash"]=json!({"min":0,"max":1000,"step":100,"default":100});},"default"),
+        ];
+        for (name,change,expect) in cases{
+            let mut m=base();change(&mut m);
+            let err=Manifest::parse(m.to_string().as_bytes()).expect_err(name);
+            assert!(err.contains(expect),"{name}: {err}");
+        }
+    }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){
         for key in ["api","id","negative","fractional","too_large","unknown"]{
@@ -538,13 +721,13 @@ mod tests{
     }
     #[test]
     fn hook_only_changes_new_local_sandbox_values(){
-        let rules=SandboxRules{starting_cash:Some(100000.0),starting_lives:Some(200.0)};
+        let rules=SandboxRules{starting_cash:Some(100000.0),starting_lives:Some(200.0),..Default::default()};
         for (local,sandbox) in [(false,false),(false,true),(true,false),(true,true)]{
             let (mut cash,mut lives)=(650.0,100.0);rules.apply(local,sandbox,&mut cash,&mut lives);
             assert_eq!((cash,lives),if local&&sandbox{(100000.0,200.0)}else{(650.0,100.0)});
         }
         let (mut cash,mut lives)=(650.0,100.0);
-        SandboxRules{starting_cash:Some(42.0),starting_lives:None}.apply(true,true,&mut cash,&mut lives);
+        SandboxRules{starting_cash:Some(42.0),..Default::default()}.apply(true,true,&mut cash,&mut lives);
         assert_eq!((cash,lives),(42.0,100.0));
     }
 
@@ -558,7 +741,7 @@ mod tests{
         let expected=m.resolved(&saved).unwrap();
         let catalog=Catalog{entries:vec![Entry{folder:"practice".into(),manifest:Ok(m.clone())}]};
         assert_eq!(catalog.compile_with(&enabled,&saved).unwrap(),expected);
-        assert_eq!(expected,SandboxRules{starting_cash:Some(120000.0),starting_lives:Some(321.0)});
+        assert_eq!(expected,SandboxRules{starting_cash:Some(120000.0),starting_lives:Some(321.0),..Default::default()});
         let roundtrip:Overrides=serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
         assert_eq!(m.resolved(&roundtrip).unwrap(),expected);
         saved.remove(&m.id);assert_eq!(m.resolved(&saved).unwrap(),m.on_new_sandbox);

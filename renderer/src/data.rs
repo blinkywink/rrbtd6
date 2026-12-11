@@ -36,6 +36,9 @@ pub struct GameData {
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
+    /// A mod's upgrade rules (`upgrade_rules`); BTD6's 5-2-0 rule when none.
+    #[serde(default)]
+    pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
     /// CollisionGrid.orderedNeighborOffsets: (dx, dy) cell offsets in the order a collision
     /// query visits them (from a SimRecorder dump; empty: storage order).
     #[serde(default)]
@@ -741,6 +744,9 @@ pub struct TowerTiers {
     /// Optional author-owned visual overrides, keyed by the native tier state.
     #[serde(default)]
     pub visuals: HashMap<String,String>,
+    /// Tier states a mod built (`generate_tiers`): the existing state each one is drawn as.
+    #[serde(default)]
+    pub look_like: HashMap<String,String>,
     /// The Paragon: its TowerModel's tier data and its upgrade.
     #[serde(default)]
     pub paragon: Option<ParagonDef>,

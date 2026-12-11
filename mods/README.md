@@ -68,6 +68,10 @@ Operations run in written order; enabled manifests compile in sorted ID order.
 - `menu`: `{op,page,path,text?,visible?}` changes an existing frontend scene node when loaded.
   `page` is the prefab filename without `.json`, e.g. `MainMenuUI`; paths are Node-relative.
   Dynamic UI bindings can replace a load-time edit. No arbitrary UI code executes.
+- `upgrade_rules`: `{op,max_paths?,above_tier?,max_above?,max_total?,power_pro?,towers?}` changes
+  which upgrade combinations towers may buy. See Upgrade rules and crosspaths below.
+- `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?}` builds the upgrade states a
+  game doesn't have (such as `553`) by merging the states it does. See below.
 
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
 Patches reject misspelled/missing fields. Definitions are deserialized before use; an invalid
@@ -75,6 +79,53 @@ content transaction leaves the base data unchanged and reports its error in the 
 The native engine executes existing behavior types: arbitrary new behavior, scripted widgets,
 custom profile counters and a custom art importer remain future API work. This is not a
 MelonLoader compatibility layer. Do not bundle or redistribute extracted BTD6 content.
+
+## Upgrade rules and crosspaths
+
+By default a tower may use two paths, and only one of them past tier 2 (BTD6's 5-2-0 rule).
+`upgrade_rules` replaces that for every non-hero tower while the mod is enabled:
+
+| Field | Meaning | BTD6 | Range |
+|---|---|---|---|
+| `max_paths` | paths with at least one upgrade | 2 | 1-3 |
+| `above_tier` | the tier a path must pass to count as "above" | 2 | 0-5 |
+| `max_above` | paths past `above_tier` | 1 | 0-3 |
+| `max_total` | upgrades across all paths (none: no limit) | none | 1-15 |
+
+`power_pro` sets the same fields for Powers Pro towers (towers whose paths stop at tier 3), and
+`towers` sets them for named towers, e.g. `"towers": {"BeastHandler": {"max_paths": 2}}`. A tower's
+own limits win, then `power_pro`, then the top-level fields; a field left out keeps the level
+below it. Heroes keep their own levels. Only one enabled mod may set upgrade rules; a second is
+reported as a conflict. A rule only allows an upgrade the game has a state for, so a mod that
+opens more combinations also needs `generate_tiers` (or its own tiers).
+
+`generate_tiers` fills in every missing three-digit state of each tower in `towers` (default:
+every non-hero tower with three paths), at most `max_total` upgrades in all (default 15). Each new
+state is merged from the two existing states it sits between, the same way as the Ultimate
+Crosspathing mod for BTD6: the path ranked first in `path_priority` keeps its own state, and the
+other's numbers are added on top.
+
+- `path_priority`: per tower ID, the order the three paths rank in, e.g. `{"BombShooter": [2,1,0],
+  "default": [0,2,1]}` (`default` covers the rest; without it, `[0,2,1]`).
+- `merge` (all optional; defaults shown):
+  - `keep: ["is_power_tower","is_power_pro"]` and `keep_containing: ["anim","offset","eject","rate"]`:
+    number fields named, or whose names contain these, keep the left state's value.
+  - `scale: ["rate"]` and `scale_containing: ["pierce","range"]`: these are scaled by the right
+    state's change instead of added. An exact `scale` name wins over everything; then `keep`
+    and `keep_containing`; then `scale_containing`. Names are matched in lower case.
+  - `list_keys: ["model_name","name","id"]`: lists of objects are matched item by item by the
+    first of these fields they have; items only the right state has are added.
+  - `left_state_fields: ["portrait","tsm_theme","set"]`: copied whole from the left state.
+  - `new_attacks_reach_range: true`: attacks the merge adds get the merged tower's range.
+
+A generated state looks like the existing state it is closest to (the one the priority puts it
+next to), recorded per tower in `tower_tiers[...].look_like`. States the game can't read after
+merging are left out, so the rules simply don't offer them. Upgrade prices and paragons are
+unchanged.
+
+[`mods/ultimate-crosspathing`](ultimate-crosspathing/mod.json) is the full example: it lets every
+path reach tier 5 at once (up to 5-5-5), with a Max Tiers setting. To install it, copy that folder
+into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
 
 ## Python authoring helpers
 
@@ -118,6 +169,20 @@ control sits under; controls with the same section share one heading):
 "settings": { "starting_cash": { "min": 0, "max": 1000000, "step": 10000,
   "label": "Bank", "description": "What you start every Sandbox with.", "section": "Economy" } }
 ```
+
+A mod can also offer settings of its own and use them in its content. Give each one a name
+(1-32 of `a-z`, `0-9`, `_`, starting with a letter), a `label` and a `default`; content refers to
+it with `{"$setting": "name"}` wherever a number goes in `set`/`patch` values and the
+`upgrade_rules` and `generate_tiers` numbers:
+
+```json
+"settings": { "max_tiers": { "min": 7, "max": 15, "step": 1, "default": 15, "label": "Max Tiers" } },
+"content": [ { "op": "upgrade_rules", "max_paths": 3, "max_total": { "$setting": "max_tiers" } } ]
+```
+
+A mod may have up to 16 of its own settings. The content is checked at each setting's default,
+lowest and highest value when the mod loads, so a range the content can't take (such as
+`max_total` up to 20) is reported then. A co-op room's host sends its own values to the room.
 
 Bounds, default and step are whole numbers. Step must be positive; both bounds and default
 align to it from `min`. Overrides live in local `mod_settings`, survive disable, and use the
@@ -243,7 +308,8 @@ paths or per-tier `tower.weapon` / `tower.projectile` calls.
 
 This is a growing authoring API, not unrestricted access to every game system.
 Extra upgrade paths (fourth paths and beyond) are not supported: the current engine
-and upgrade UI store exactly three paths. Existing menu text/visibility can be
+and upgrade UI store exactly three paths. Generated crosspath states reuse an existing state's
+model; they don't get new art. Existing menu text/visibility can be
 patched. Script-created interactive in-match UI is supported; arbitrary new frontend screens remain pending.
 Custom-map registration/import is not implemented. Additional native simulation behaviors also
 need engine hooks; changing data does not invent an unsupported behavior.

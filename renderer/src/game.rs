@@ -5625,6 +5625,8 @@ pub struct Game {
     pub utility_local: bool,
     pub util_cash: bool,
     pub util_lives: bool,
+    /// A content mod's upgrade rules (modding/mod_rules.rs); None: BTD6's 5-2-0 rule.
+    pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).
     /// OnSandboxHealthChanged starts it at 300 when health reaches 0.
     pub sandbox_health_timer: i32,
@@ -9113,6 +9115,7 @@ impl Game {
             utility_local: false,
             util_cash: false,
             util_lives: false,
+            upgrade_rules: d.upgrade_rules.take(),
             sandbox_health_timer: -1,
             instant_hits: Vec::new(),
             last_set_health: mode.lives,
@@ -20649,10 +20652,18 @@ impl Game {
         if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
             return None;
         }
-        // BTD6 crosspath rule: at most two paths used, at most one above tier 2.
+        // BTD6 crosspath rule: at most two paths used, at most one above tier 2 (or a content
+        // mod's upgrade rules; Powers Pro towers are the ones whose paths stop at tier 3).
         let used = next.iter().filter(|&&x| x > 0).count();
         let high = next.iter().filter(|&&x| x > 2).count();
-        if used > 2 || high > 1 || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
+        let rule = match &self.upgrade_rules {
+            Some(rules) if tt.hero.is_none() => {
+                let three_tier = tt.upgrades.iter().map(|u| u.tier + 1).max().is_some_and(|t| t <= 3);
+                rules.allows(&self.tower_defs[tw.def].0, next, three_tier)
+            }
+            _ => used <= 2 && high <= 1,
+        };
+        if !rule || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
             return None;
         }
         // BeastHandlerUpgradeLock.IsUpgradeBlocked (VERIFIED-DISASM @0xd220e0): buying a path's

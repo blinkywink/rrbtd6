@@ -798,3 +798,17 @@ claimed from the single final capture (concurrent asset work affects timings).
   the display at 60 Hz with broken scaling until a restart.
 - In every mode, the process has a hard memory limit of half the PC's total commit (6 to 16 GB). Past it the
   game crashes, instead of taking the PC down.
+
+## Crosspath modding and Ultimate Crosspathing (2026-12-11)
+
+- Mods can change the upgrade rule (`upgrade_rules`: how many paths, how many past a tier, an
+  upgrade cap, with separate limits for Powers Pro towers and named towers) and generate the
+  upgrade states the game lacks (`generate_tiers`), and can offer their own number settings for
+  their content to use. With no mod enabled the 5-2-0 rule and the game data are unchanged.
+- `mods/ultimate-crosspathing` is RustTD6's version of doombubbles' Ultimate Crosspathing for
+  BTD6: up to 5-5-5 with a Max Tiers setting (7 to 15, default 15), Powers Pro towers capped at 9
+  upgrades and the Beast Handler kept to two paths. It ships in the repo but isn't installed by
+  default. A generated state shows the model of the closest existing state, and upgrade prices
+  and paragons are as in the base game. The BTD6 mod's path-priority table and merge rules are
+  copied as data; the original builds new states by deep-merging the game's own models, which
+  this follows on RustTD6's tower data.

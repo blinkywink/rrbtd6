@@ -1,0 +1,172 @@
+{
+  "api_version": 1,
+  "id": "ultimate-crosspathing",
+  "name": "Ultimate Crosspathing",
+  "version": "2.0.0",
+  "description": "Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath's stats combine its paths, as in doombubbles' BTD6 mod. Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.",
+  "author": "RustTD6 (after doombubbles)",
+  "accent": "purple",
+  "settings": {
+    "max_tiers": {
+      "min": 7,
+      "max": 15,
+      "step": 1,
+      "default": 15,
+      "label": "Max Tiers",
+      "description": "The most upgrades one tower can have in all three paths together. 15 is a full 5-5-5."
+    }
+  },
+  "content": [
+    {
+      "op": "generate_tiers",
+      "path_priority": {
+        "BananaFarm": [
+          1,
+          2,
+          0
+        ],
+        "BananaFarmerPro": [
+          0,
+          1,
+          2
+        ],
+        "Bloonscrapper": [
+          2,
+          0,
+          1
+        ],
+        "BombShooter": [
+          2,
+          1,
+          0
+        ],
+        "BoomerangMonkey": [
+          1,
+          2,
+          0
+        ],
+        "DartlingGunner": [
+          2,
+          0,
+          1
+        ],
+        "GlueGunner": [
+          2,
+          0,
+          1
+        ],
+        "IceMonkey": [
+          2,
+          0,
+          1
+        ],
+        "Mermonkey": [
+          1,
+          2,
+          0
+        ],
+        "MonkeyBoostPro": [
+          0,
+          1,
+          2
+        ],
+        "MonkeyBuccaneer": [
+          0,
+          1,
+          2
+        ],
+        "PortableLakePro": [
+          0,
+          1,
+          2
+        ],
+        "Skywarden": [
+          0,
+          1,
+          2
+        ],
+        "SniperMonkey": [
+          1,
+          2,
+          0
+        ],
+        "SpikeFactory": [
+          2,
+          1,
+          0
+        ],
+        "SuperMonkey": [
+          0,
+          1,
+          2
+        ],
+        "SuperMonkeyBeacon": [
+          1,
+          2,
+          0
+        ],
+        "TackShooter": [
+          0,
+          1,
+          2
+        ],
+        "TechBotPrime": [
+          2,
+          0,
+          1
+        ],
+        "default": [
+          0,
+          2,
+          1
+        ]
+      },
+      "merge": {
+        "keep": [
+          "is_power_tower",
+          "is_power_pro"
+        ],
+        "keep_containing": [
+          "anim",
+          "offset",
+          "eject",
+          "rate"
+        ],
+        "scale": [
+          "rate"
+        ],
+        "scale_containing": [
+          "pierce",
+          "range"
+        ],
+        "list_keys": [
+          "model_name",
+          "name",
+          "id"
+        ],
+        "left_state_fields": [
+          "portrait",
+          "tsm_theme",
+          "set"
+        ],
+        "new_attacks_reach_range": true
+      }
+    },
+    {
+      "op": "upgrade_rules",
+      "max_paths": 3,
+      "max_above": 3,
+      "max_total": {
+        "$setting": "max_tiers"
+      },
+      "power_pro": {
+        "max_total": 9
+      },
+      "towers": {
+        "BeastHandler": {
+          "max_paths": 2
+        }
+      }
+    }
+  ]
+}
