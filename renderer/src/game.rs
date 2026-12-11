@@ -2685,6 +2685,8 @@ pub struct Tower {
     pub ammo: Option<(f32, u32, crate::data::AmmoSwap)>,
     /// Heroes: XP towards the next level (`Hero.xp`, reset by each level-up's cost).
     pub xp: f32,
+    /// A mod's multiplier on the xp this hero gains (`tower.hero.xp_rate`; 1 otherwise).
+    pub mod_xp_rate: f32,
     /// A Paragon: its degree and its tier with the degree's stat changes applied.
     pub paragon: Option<(u32, std::sync::Arc<Tier>)>,
     /// ParagonTower.activeAt (Simulation.time): its attacks stay paused until after it.
@@ -13031,7 +13033,7 @@ impl Game {
                 bonus += p;
             }
         }
-        self.towers[t].xp += x * scale * bonus;
+        self.towers[t].xp += x * scale * bonus * self.towers[t].mod_xp_rate;
         let mut leveled = false;
         while let Some(next) = h.levels.iter().find(|l| l.level == self.towers[t].tiers[0] + 1) {
             if self.towers[t].xp < next.xp {
@@ -13293,6 +13295,7 @@ impl Game {
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
+            mod_xp_rate: 1.0,
             deck,
             area_on,
             hover_target: None,
@@ -17388,6 +17391,7 @@ impl Game {
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
+            mod_xp_rate: 1.0,
             deck: None,
             area_on: None,
             hover_target: None,
@@ -19175,7 +19179,7 @@ impl Game {
         }
     }
 
-    fn ability_ready(&self, t: usize, a: &crate::data::Ability) -> bool {
+    pub(crate) fn ability_ready(&self, t: usize, a: &crate::data::Ability) -> bool {
         // (DoorGunner.DisableTower: a carried tower's abilities are paused.)
         !self.towers[t].redeploying
             && self.hover_ability_ok(t, a)

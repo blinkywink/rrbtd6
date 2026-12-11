@@ -54,8 +54,8 @@ into the Mods folder on startup when missing and never overwrites an edited copy
 
 Operations run in written order; enabled manifests compile in sorted ID order.
 
-- `tower`: `{op,id,base,patch?}` clones a non-hero tower, tiers, shop entry and shared visual
-  references. `patch` changes existing base fields such as cost/range/icon. Use namespaced
+- `tower`: `{op,id,base,patch?}` clones a tower, tiers, shop entry and shared visual
+  references (a hero's copy joins the hero list, not the shop). `patch` changes existing base fields such as cost/range/icon. Use namespaced
   IDs (the SDK prefixes the mod ID). No game assets are copied or distributed.
 - `bloon`: `{op,id,base,patch?}` clones a bloon and adds it to the Sandbox list. Camel-case
   native fields include `maxHealth`, `isCamo`; children must exist and cannot form cycles.
@@ -63,8 +63,20 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   selector; IDs are stable names, not indices.
 - `all_modes`: `{op,patch}` changes every mode present at this point in the operation list.
 - `set`: `{op,path,value}` replaces an existing JSON Pointer. Roots: `towers`, `tower_tiers`,
-  `bloons`, `modes`, `start`, `rounds`, `round_sets`, `freeplay`. Weapon/projectile/upgrade and
+  `bloons`, `modes`, `start`, `rounds`, `round_sets`, `freeplay`, `heroes`, `power_towers`,
+  `power_projectiles`. A hero's xp curve: `/tower_tiers/<hero>/hero/xp_scale` (xp gained x it),
+  `.../hero/cost_per_xp` (a level's price per xp still needed), `.../hero/levels/<i>/xp`. Weapon/projectile/upgrade and
   native statistics changes use these paths. Duplicate exact `set` paths conflict.
+- `upgrade_patch`: `{op,tower,path,tier,name?,icon?,cost?,stats?,weapon?,projectile?,...}` changes
+  an upgrade and every state that includes it (later tiers, crosspaths). On a hero: path 0, `tier`
+  the level (1: every level), its states `<level>00` (all of them, 10-20 too), `xp` in place of
+  `cost` (a level is priced from its xp), `name` changing both the level and its upgrade.
+- `ability`: `{op,tower,path?,tier,name,from?,patch?,remove?}` adds, changes or removes ability
+  `name` in every state that includes upgrade (`path`, `tier`); tier 0 is every state, on a hero
+  `tier` is the level. A change touches only the states that already have it (nested objects
+  merged); a new one (or one with `from`, a JSON pointer to an ability to copy) goes into every
+  state that lacks it. `custom_tag` makes it a scripted ability (`on_ability`). Fields are the
+  game's ability fields; an unknown one is refused, and the result must read as an ability.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
   The SDK uses this for reusable projectile templates, e.g.
   `bomb = mod.projectile("bomb", base_tower="BombShooter", damage=10)` and
@@ -94,6 +106,11 @@ mod.mode("practice", base="Medium", cash=2000)
 # Optional global/edit examples:
 mod.all_modes(lives=500)
 mod.set("/modes/Medium/cash", 1500)
+# Heroes: levels, xp curve, abilities.
+quincy = mod.tower("quincy-plus", base="Quincy")
+quincy.hero_level(10, xp=4000, stats={"range": 60}).xp_scale(1.5)
+quincy.edit_ability("Rapid Shot", cooldown=30.0).remove_ability("Storm of Arrows", tier=15)
+quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")
 ```
 
 Projectile/weapon helpers default to tier `000`, attack 0, weapon 0. Pass `tier`, `attack` or
@@ -774,6 +791,12 @@ state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or 
   0.15 degrees a pixel, `pitch_min` / `pitch_max` -89 / 89. The eye is kept within 1000 of the
   map's centre and -100 to 2000 high, other numbers clamped; NaN / infinity or a player past 3
   is an invalid command (the script is disabled).
+- `hero_xp {tower, amount}`: gives hero `tower` xp as the game does (its `xp_scale`, Monkey
+  Knowledge's bonus and `tower.hero.xp_rate` apply) and levels it up with the level-up's effects
+  (abilities, sounds). Not a hero, or gone: nothing. Hero numbers: `tower.tier.top` (level),
+  `tower.hero.xp`, `next_xp`, `max_level`, `xp_scale`, `xp_rate` (writable: 0-100, x every gain);
+  abilities: `tower.abilities` and the `ability(tower, index)` helper; a level's cost:
+  `hero_level_xp(tower, level)`.
 - `camera_reset {player}`: the normal camera again (also when the script is disabled or a match
   starts). While a mod camera is active the pause menu has a **Reset camera** button (the normal
   view until the script's next `camera`).
@@ -1069,8 +1092,10 @@ Synchronous read helpers inside callbacks also expose bounded track and entity q
 `track_count()`, `track_info(path)`, `point_at(path, distance)` (`#{x, y, heading}`),
 `closest_point(x, y)` (`#{path, distance, x, y, heading, dist_to_track}`),
 `query_bloons_near(x, y, radius, limit)`, `query_bloons(offset, limit)`,
-`query_towers(offset, limit)`, `query_tower(id)`, and `has_mod_tag(bloon_id, tag)`. (Rhai. Wasm has
-the track ones as `helpers::...` by number, and entities through `Query` / `rows`.)
+`query_towers(offset, limit)`, `query_tower(id)`, `has_mod_tag(bloon_id, tag)`,
+`ability(tower_id, index)` (`#{cooldown_left, cooldown, ready, uses}`: seconds, this round's uses)
+and `hero_level_xp(tower_id, level)`. (Rhai. Wasm has the track, ability and hero ones as
+`helpers::...` by number, and entities through `Query` / `rows`.)
 
 Positions use native world coordinates. Projectile velocity is world units per step;
 `remaining` is seconds. Position/remaining snapshots may be null for native infinities.

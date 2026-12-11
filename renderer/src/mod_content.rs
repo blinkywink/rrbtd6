@@ -11,7 +11,13 @@ pub enum Edit {
     /// Clone a complete tower including tiers; model/portrait references stay shared.
     Tower {id:String,base:String,#[serde(default)] patch:Value},
     TowerModel {tower:String,asset:String,muzzle:[f32;3],release:f32},
-    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
+    /// An upgrade and every state that includes it. On a hero: path 0, `tier` is the level (1: every
+    /// level), its state keys are `<level>00`, and `xp` (not `cost`) prices the level.
+    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] xp:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
+    /// Adds, changes or removes ability `name` in every state that includes upgrade (`path`, `tier`):
+    /// tier 0 is every state; on a hero `tier` is the level. A new one copies `from` (a JSON pointer to
+    /// an ability) or starts empty; `patch` sets its fields (`custom_tag` scripts it: `on_ability`).
+    Ability {tower:String,#[serde(default)] path:usize,tier:u8,name:String,#[serde(default)] from:Option<String>,#[serde(default)] patch:Value,#[serde(default)] remove:bool},
     Text {entries:std::collections::BTreeMap<String,String>},
     Map {id:String,definition:crate::mod_maps::Definition},
     Bloon {id:String,base:String,#[serde(default)] patch:Value},
@@ -29,6 +35,14 @@ pub enum Edit {
 }
 fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+}
+/// Whether tier state `key` includes upgrade (`path`, `tier`): a hero's `<level>00` at or above the
+/// level; a tower's three-digit key with `path` at or above the tier.
+fn includes(hero:bool,key:&str,path:usize,tier:u8)->bool{
+    let reached=if hero {key.strip_suffix("00").and_then(|l|l.parse::<u8>().ok())}
+        else if key.len()==3&&key.bytes().all(|b|(b'0'..=b'5').contains(&b)) {Some(key.as_bytes()[path]-b'0')}
+        else {None};
+    reached.is_some_and(|r|r>=tier)
 }
 fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
     let Some(fields)=patch.as_object() else {if patch.is_null(){return Ok(());}return Err("patch must be an object".into());};
@@ -50,18 +64,26 @@ impl Edit {
                 }
             },
             Self::Map{id,definition}=>{if !identifier(id){return Err("Invalid custom map ID".into());}definition.validate()?;},
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,name,icon,cost,xp,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 if let Some(from)=projectile_from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
-                if !identifier(tower)||*path>=3||!(1..=5).contains(tier){return Err("Upgrade edits currently support paths 0–2 and tiers 1–5".into());}
+                // (Tiers above 5 are hero levels; `apply` refuses them on other towers.)
+                if !identifier(tower)||*path>=3||!(1..=99).contains(tier){return Err("Upgrade edits support paths 0–2 and tiers 1–5 (hero levels: 1–99)".into());}
                 if name.as_ref().is_some_and(|n|n.trim().is_empty()||n.len()>96||n.chars().any(char::is_control))
                     ||icon.as_ref().is_some_and(|i|!crate::mod_assets::sprite_key_ok(i)&&!identifier(i)){
                     return Err("Invalid upgrade name or icon".into());
                 }
-                if cost.is_some_and(|c|!c.is_finite()||c<0.0)||[stats,weapon,projectile].iter().any(|p|!p.is_null()&&!p.is_object())
+                if cost.is_some_and(|c|!c.is_finite()||c<0.0)||xp.is_some_and(|x|!x.is_finite()||x<=0.0)||[stats,weapon,projectile].iter().any(|p|!p.is_null()&&!p.is_object())
                     ||model.as_ref().is_some_and(|s|crate::mod_assets::segments(s).is_none())
                     ||muzzle.is_some_and(|m|m.iter().any(|v|!v.is_finite()))||release.is_some_and(|v|!v.is_finite()||!(0.0..=5.0).contains(&v)){
                     return Err("Invalid upgrade fields, model or socket".into());
                 }
+            },
+            Self::Ability{tower,path,tier,name,from,patch,..}=>{
+                if !identifier(tower)||*path>=3||*tier>99||name.trim().is_empty()||name.len()>96||name.chars().any(char::is_control){
+                    return Err("An ability edit needs a tower, path 0–2, tier 0–99 and a name".into());
+                }
+                if let Some(from)=from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
+                if !patch.is_null()&&!patch.is_object(){return Err("Ability patch must be an object".into());}
             },
             Self::Text{entries}=>{
                 if entries.len()>512||entries.iter().any(|(k,v)|k.trim().is_empty()||k.len()>128||k.chars().any(char::is_control)||v.len()>1024||v.chars().any(char::is_control)){
@@ -98,6 +120,51 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
+            Self::Ability{tower,path,tier,name,from,patch,remove}=>{
+                // The fields an ability has: any extracted ability's, and the mod ones. (`Ability` keeps
+                // fields it doesn't know, so a misspelt one is refused here.)
+                let mut known:HashSet<String>=["custom_tag","icon"].map(String::from).into();
+                for t in game["tower_tiers"].as_object().into_iter().flat_map(|o|o.values()){
+                    for state in t["tiers"].as_object().into_iter().flat_map(|o|o.values()){
+                        for a in state["abilities"].as_array().into_iter().flatten(){known.extend(a.as_object().into_iter().flat_map(|o|o.keys().cloned()));}
+                    }
+                }
+                if let Some(bad)=patch.as_object().into_iter().flat_map(|o|o.keys()).find(|k|!known.contains(*k)){return Err(format!("Unknown ability field {bad}"));}
+                let template=match from {
+                    Some(from)=>{let t=game.pointer(from).filter(|t|t.get("name").is_some()).ok_or("Unknown ability template")?.clone();t},
+                    None=>json!({"name":name,"cooldown":30.0}),
+                };
+                let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown ability tower")?;
+                let hero=definitions["hero"].is_object();
+                if !hero&&*tier>5{return Err("Tiers above 5 are hero levels".into());}
+                // An edit (no `from`) of an ability some of these states have changes only those; a new
+                // one (or `from`) goes into every state that lacks it.
+                let add=from.is_some()||!definitions["tiers"].as_object().into_iter().flatten()
+                    .any(|(k,st)|includes(hero,k,*path,*tier)&&st["abilities"].as_array().is_some_and(|l|l.iter().any(|a|a["name"]==*name)));
+                let mut touched=0;
+                for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
+                    if !includes(hero,key,*path,*tier){continue;}
+                    if state.get("abilities").is_none(){state["abilities"]=json!([]);}
+                    let list=state["abilities"].as_array_mut().ok_or("Tier state abilities must be a list")?;
+                    let at=list.iter().position(|a|a["name"]==*name);
+                    let ability=match (at,*remove) {
+                        (Some(i),true)=>{list.remove(i);touched+=1;continue;},
+                        (None,true)=>continue,
+                        (None,false) if !add=>continue,
+                        (Some(i),false)=>&mut list[i],
+                        (None,false)=>{let mut a=template.clone();a["name"]=json!(name);list.push(a);list.last_mut().unwrap()},
+                    };
+                    for (k,v) in patch.as_object().into_iter().flatten(){
+                        match ability.get_mut(k) {
+                            Some(slot) if v.is_object()&&slot.is_object()=>merge(slot,v)?,
+                            _=>{ability[k]=v.clone();},
+                        }
+                    }
+                    serde_json::from_value::<crate::data::Ability>(ability.clone()).map_err(|e|format!("Ability {name}: {e}"))?;
+                    touched+=1;
+                }
+                if touched==0{return Err(if *remove{format!("No state has ability {name}")}else{"No tier state includes that upgrade".into()});}
+            },
             Self::Script{id,source,module,digest,tick_interval}=>{
                 if game.get("mod_scripts").is_none(){game["mod_scripts"]=json!([]);}
                 game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"module":module,"digest":digest,"tick_interval":tick_interval}));
@@ -119,17 +186,35 @@ impl Edit {
                 if !game["mod_maps"][id].is_null(){return Err(format!("Duplicate map ID {id}"));}
                 game["mod_maps"][id]=serde_json::to_value(definition).map_err(|e|e.to_string())?;
             },
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,name,icon,cost,xp,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 let copied=projectile_from.as_ref().map(|from|game.pointer(from).cloned().ok_or("Unknown projectile template")).transpose()?;
                 let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown upgrade tower")?;
-                let upgrade=definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.iter_mut()
-                    .find(|u|u["path"].as_u64()==Some(*path as u64)&&u["tier"].as_u64()==Some((*tier-1) as u64)).ok_or("Upgrade does not exist")?;
-                if let Some(name)=name{upgrade["name"]=json!(name);}
-                if let Some(icon)=icon{upgrade["icon"]=json!(icon);}
-                if let Some(cost)=cost{upgrade["cost"]=json!(cost);}
+                let hero=definitions["hero"].is_object();
+                if hero {
+                    if *path!=0{return Err("A hero's levels are path 0".into());}
+                    if cost.is_some(){return Err("A hero level's price comes from its xp; set xp".into());}
+                    if *tier==1&&(name.is_some()||icon.is_some()||xp.is_some()){return Err("Level 1 has no name, icon or xp; it changes stats only".into());}
+                    let level=definitions["hero"]["levels"].as_array_mut().ok_or("Hero has no levels")?.iter_mut()
+                        .find(|l|l["level"].as_u64()==Some(*tier as u64));
+                    match level {
+                        Some(level)=>{if let Some(name)=name{level["name"]=json!(name);}if let Some(xp)=xp{level["xp"]=json!(xp);}},
+                        None if *tier>1=>return Err("Hero level does not exist".into()),
+                        None=>{},
+                    }
+                } else if *tier>5||xp.is_some() {
+                    return Err("Tiers above 5 and xp are for hero levels".into());
+                }
+                // (A hero's level 1 is its placed state: no upgrade entry.)
+                if !hero||*tier>1 {
+                    let upgrade=definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.iter_mut()
+                        .find(|u|u["path"].as_u64()==Some(*path as u64)&&u["tier"].as_u64()==Some((*tier-1) as u64)).ok_or("Upgrade does not exist")?;
+                    if let Some(name)=name{upgrade["name"]=json!(name);}
+                    if let Some(icon)=icon{upgrade["icon"]=json!(icon);}
+                    if let Some(cost)=cost{upgrade["cost"]=json!(cost);}
+                }
                 let mut visual_keys=Vec::new();
                 for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
-                    if key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||key.as_bytes()[*path]-b'0'<*tier{continue;}
+                    if !includes(hero,key,*path,*tier){continue;}
                     if let Some(obj)=state.as_object_mut(){for k in ["mod_point","mod_targets"]{if !obj.contains_key(k)&&stats.get(k).is_some(){obj.insert(k.to_owned(),Value::Null);}}}
                     merge(state,stats)?;
                     if !weapon.is_null()||!projectile.is_null()||copied.is_some()||muzzle.is_some()||release.is_some(){
@@ -361,7 +446,7 @@ mod tests{
         let state=json!({"range":32,"attacks":[{"weapons":[{"rate":1,"eject":[0,0,0],"animation_offset":0,"projectile":{"damage":1,"display":"original","pierce_sprites":["old-stage"]}}]}]});
         let mut game=json!({"tower_tiers":{"robot":{"upgrades":[{"path":0,"tier":0,"cost":100}],"tiers":{}}}});
         for key in ["000","100","200","102","010"]{game["tower_tiers"]["robot"]["tiers"][key]=state.clone();}
-        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,name:None,icon:None,cost:Some(150.),stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
+        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,name:None,icon:None,cost:Some(150.),xp:None,stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
         assert_eq!(game["tower_tiers"]["robot"]["upgrades"][0]["cost"],150.);
         for key in ["100","200","102"]{
             let tier=&game["tower_tiers"]["robot"]["tiers"][key];
@@ -423,6 +508,95 @@ mod tests{
         assert_eq!(game["heroes"][2]["id"],"hkf_Quincy");assert_eq!(game["heroes"][2]["cost"],100);assert_eq!(game["heroes"][2]["hero"],true);
         assert_eq!(game["heroes"][3]["id"],"hkf_Gwen");assert_eq!(game["towers"]["hkf_Gwen"]["model"],"Gwendolin");
         assert!(game["tower_tiers"]["hkf_Quincy"]["hero"].is_object());
+    }
+    #[test]
+    fn hero_level_edits_reach_every_later_level(){
+        let state=json!({"range":50,"attacks":[{"weapons":[{"rate":1,"projectile":{"damage":1}}]}]});
+        let mut game=json!({"tower_tiers":{"Hero":{"hero":{"xp_scale":1,"cost_per_xp":1,"levels":[]},"upgrades":[],"tiers":{}}}});
+        for level in 1..=12u8{
+            game["tower_tiers"]["Hero"]["tiers"][format!("{level}00")]=state.clone();
+            if level>1{
+                game["tower_tiers"]["Hero"]["hero"]["levels"].as_array_mut().unwrap().push(json!({"level":level,"name":format!("L{level}"),"xp":100*level as u32}));
+                game["tower_tiers"]["Hero"]["upgrades"].as_array_mut().unwrap().push(json!({"name":format!("L{level}"),"cost":0,"path":0,"tier":level-1}));
+            }
+        }
+        let edit=|tier,name:Option<&str>,cost,xp,stats|Edit::UpgradePatch{tower:"Hero".into(),path:0,tier,name:name.map(Into::into),icon:None,cost,xp,
+            stats,weapon:Value::Null,projectile:json!({"damage":3}),projectile_from:None,model:None,muzzle:None,release:None};
+        // Level 3 and on: three- and four-digit state keys alike (`1000`..`1200` were skipped before).
+        edit(3,Some("Sharper"),None,Some(777.),json!({"range":60})).apply(&mut game).unwrap();
+        let tiers=&game["tower_tiers"]["Hero"]["tiers"];
+        for level in 1..=12u8{
+            let (want_range,want_damage)=if level>=3{(60,3)}else{(50,1)};
+            assert_eq!(tiers[format!("{level}00")]["range"],want_range,"level {level}");
+            assert_eq!(tiers[format!("{level}00")]["attacks"][0]["weapons"][0]["projectile"]["damage"],want_damage,"level {level}");
+        }
+        let h=&game["tower_tiers"]["Hero"];
+        assert_eq!((h["hero"]["levels"][1]["name"].as_str(),h["hero"]["levels"][1]["xp"].as_f64()),(Some("Sharper"),Some(777.)));
+        assert_eq!(h["upgrades"][1]["name"],"Sharper");
+        // Level 1 is every level; a level past the hero's last, a price, or another path is refused.
+        edit(1,None,None,None,json!({"range":70})).apply(&mut game).unwrap();
+        assert!((1..=12u8).all(|l|game["tower_tiers"]["Hero"]["tiers"][format!("{l}00")]["range"]==70));
+        assert!(edit(13,None,None,Some(5.),Value::Null).apply(&mut game).is_err());
+        assert!(edit(4,None,Some(10.),None,Value::Null).apply(&mut game).is_err());
+        assert!(edit(1,Some("x"),None,None,Value::Null).apply(&mut game).is_err());
+        let mut other=edit(4,None,None,None,Value::Null);if let Edit::UpgradePatch{path,..}=&mut other{*path=1;}
+        assert!(other.apply(&mut game).is_err());
+        // Other towers keep tiers 1-5 and no xp.
+        let mut tower=json!({"tower_tiers":{"T":{"upgrades":[{"path":0,"tier":0,"cost":1}],"tiers":{"100":{"range":1}}}}});
+        let t=|tier,xp|Edit::UpgradePatch{tower:"T".into(),path:0,tier,name:None,icon:None,cost:None,xp,stats:Value::Null,weapon:Value::Null,projectile:Value::Null,projectile_from:None,model:None,muzzle:None,release:None};
+        assert!(t(6,None).apply(&mut tower).is_err()&&t(1,Some(5.)).apply(&mut tower).is_err()&&t(1,None).apply(&mut tower).is_ok());
+    }
+    #[test]
+    fn ability_edits_add_change_and_remove_by_name(){
+        let rapid=json!({"name":"Rapid","cooldown":45.0,"turbo":{"lifespan":12.0,"mult":0.25,"extra_damage":0}});
+        let mut game=json!({"tower_tiers":{"Hero":{"hero":{"xp_scale":1,"cost_per_xp":1,"levels":[]},"tiers":{}},
+            "T":{"tiers":{"000":{"abilities":[]},"010":{"abilities":[]},"020":{"abilities":[]},"100":{"abilities":[]}}}}});
+        for level in 1..=12u8{
+            game["tower_tiers"]["Hero"]["tiers"][format!("{level}00")]=json!({"abilities":if level>=3{vec![rapid.clone()]}else{vec![]}});
+        }
+        let ab=|tower:&str,path,tier,name:&str,from:Option<&str>,patch:Value,remove|Edit::Ability{tower:tower.into(),path,tier,name:name.into(),
+            from:from.map(Into::into),patch,remove};
+        let names=|g:&Value,tower:&str,key:&str|g["tower_tiers"][tower]["tiers"][key]["abilities"].as_array().unwrap().iter()
+            .map(|a|a["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        // Edit: only the states that have it (levels 3+), nested fields merged, an unknown field refused.
+        ab("Hero",0,1,"Rapid",None,json!({"cooldown":30.0,"turbo":{"mult":0.5}}),false).apply(&mut game).unwrap();
+        assert!(names(&game,"Hero","200").is_empty());
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["1200"]["abilities"][0]["turbo"],json!({"lifespan":12.0,"mult":0.5,"extra_damage":0}));
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["300"]["abilities"][0]["cooldown"],30.0);
+        assert!(ab("Hero",0,1,"Rapid",None,json!({"coolddown":1}),false).apply(&mut game).is_err());
+        // Add: a scripted one from level 10, and a copy of Rapid on a tower's middle path from tier 2.
+        ab("Hero",0,10,"Storm",None,json!({"cooldown":60.0,"custom_tag":"storm"}),false).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"Hero","900"),names(&game,"Hero","1000")),(vec!["Rapid".to_owned()],vec!["Rapid".to_owned(),"Storm".to_owned()]));
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["1200"]["abilities"][1]["custom_tag"],"storm");
+        ab("T",1,2,"Burst",Some("/tower_tiers/Hero/tiers/300/abilities/0"),json!({"cooldown":20.0}),false).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"T","010").len(),names(&game,"T","020"),names(&game,"T","100").len()),(0,vec!["Burst".to_owned()],0));
+        assert_eq!(game["tower_tiers"]["T"]["tiers"]["020"]["abilities"][0]["turbo"]["mult"],0.5);
+        // Remove: from level 5 on; nothing to remove is an error; a tower's tier 6 is refused.
+        ab("Hero",0,5,"Rapid",None,Value::Null,true).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"Hero","400"),names(&game,"Hero","500")),(vec!["Rapid".to_owned()],vec![]));
+        assert_eq!(names(&game,"Hero","1000"),vec!["Storm".to_owned()]);
+        assert!(ab("Hero",0,5,"Rapid",None,Value::Null,true).apply(&mut game).is_err());
+        assert!(ab("T",0,6,"X",None,Value::Null,false).apply(&mut game).is_err());
+        assert!(ab("T",0,1,"Bad",None,json!({"cooldown":"soon"}),false).apply(&mut game).is_err(),"must deserialize as an ability");
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn hero_levels_compile_into_the_game(){
+        let data=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let manifest=crate::modding::Manifest::parse(br#"{"api_version":1,"id":"herolevels","name":"Hero levels","version":"1.0.0","content":[
+            {"op":"set","path":"/tower_tiers/Quincy/hero/levels/7/xp","value":1234},
+            {"op":"set","path":"/tower_tiers/Quincy/hero/xp_scale","value":2},
+            {"op":"upgrade_patch","tower":"Quincy","path":0,"tier":10,"xp":4321,"stats":{"range":99}}]}"#).unwrap();
+        let game=crate::game::Game::new(serde_json::from_str(&super::compile(&data,&[&manifest]).unwrap()).unwrap());
+        let def=game.tower_defs.iter().position(|(n,_)|n=="Quincy").unwrap();
+        let h=game.hero_def(def).unwrap();
+        assert_eq!(h.xp_scale,2.0);
+        // (A raw `set` reaches hero data; `upgrade_patch` also carries a level's stats to every later one.)
+        let xp=|level|h.levels.iter().find(|l|l.level==level).map(|l|l.xp);
+        assert_eq!((xp(9),xp(10)),(Some(1234.0),Some(4321.0)));
+        let tiers=&game.tower_tiers[def].as_ref().unwrap().tiers;
+        assert_eq!((tiers["1000"].range,tiers["2000"].range),(99.0,99.0));
+        assert_ne!(tiers["900"].range,99.0);
     }
     #[test]
     #[ignore="requires locally extracted game data"]

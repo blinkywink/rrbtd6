@@ -46,6 +46,23 @@ impl Track {
 }
 
 impl Game {
+    /// Tower `id`'s ability `index` now: (seconds of cooldown left, its full cooldown, 1 if it can be
+    /// used now, uses this round).
+    pub(crate) fn mod_ability(&self, id: u64, index: usize) -> Option<[f64; 4]> {
+        let t = self.towers.iter().position(|t| t.id == id)?;
+        let a = self.tier(t)?.abilities.get(index)?;
+        let tw = &self.towers[t];
+        let left = tw.ability_cd.get(&a.name).copied().unwrap_or(0.0) / FPS;
+        let ready = left <= 0.0 && self.ability_ready(t, a);
+        Some([left.max(0.0) as f64, a.cooldown as f64, ready as u8 as f64, tw.ability_round.get(&a.name).copied().unwrap_or(0) as f64])
+    }
+
+    /// The xp hero `id` needs for `level`.
+    pub(crate) fn mod_hero_level_xp(&self, id: u64, level: u8) -> Option<f64> {
+        let tw = self.towers.iter().find(|t| t.id == id)?;
+        self.hero_def(tw.def)?.levels.iter().find(|l| l.level == level).map(|l| l.xp as f64)
+    }
+
     pub(crate) fn mod_track_info(&self, path: usize) -> Option<(f32, f32, f32)> {
         let tr = self.tracks.get(path)?;
         let len = tr.length();

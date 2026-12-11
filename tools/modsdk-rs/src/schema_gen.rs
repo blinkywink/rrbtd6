@@ -55,7 +55,7 @@ pub mod id {
     pub const TOWER_POINT_X: u32 = 124;
     /// Its target point (its position if none): -1000 to 1000.
     pub const TOWER_POINT_Y: u32 = 125;
-    /// Upgrade tier.
+    /// Upgrade tier (a hero's level).
     pub const TOWER_TIER_TOP: u32 = 126;
     /// Upgrade tier.
     pub const TOWER_TIER_MIDDLE: u32 = 127;
@@ -63,6 +63,18 @@ pub mod id {
     pub const TOWER_TIER_BOTTOM: u32 = 128;
     /// Pop count.
     pub const TOWER_POPS: u32 = 129;
+    /// A hero's xp toward its next level (its level is `tower.tier.top`); 0 for other towers.
+    pub const TOWER_HERO_XP: u32 = 130;
+    /// The xp its next level costs; 0 at its last level or not a hero.
+    pub const TOWER_HERO_NEXT_XP: u32 = 131;
+    /// Its last level; 0 for other towers.
+    pub const TOWER_HERO_MAX_LEVEL: u32 = 132;
+    /// Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers.
+    pub const TOWER_HERO_XP_SCALE: u32 = 133;
+    /// A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none).
+    pub const TOWER_HERO_XP_RATE: u32 = 134;
+    /// How many abilities it has now (`ability` helper: index 0 up).
+    pub const TOWER_ABILITIES: u32 = 135;
     /// Owner's co-op slot.
     pub const TOWER_PLAYER: u32 = 191;
     /// Id.
@@ -312,7 +324,7 @@ pub mod tower_ref {
     /// Its target point (its position if none): -1000 to 1000.
     pub fn point_y(r: Ref) -> Option<f64> { get(r, super::id::TOWER_POINT_Y) }
     pub fn set_point_y(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_POINT_Y, v) }
-    /// Upgrade tier.
+    /// Upgrade tier (a hero's level).
     pub fn tier_top(r: Ref) -> Option<f64> { get(r, super::id::TOWER_TIER_TOP) }
     /// Upgrade tier.
     pub fn tier_middle(r: Ref) -> Option<f64> { get(r, super::id::TOWER_TIER_MIDDLE) }
@@ -320,6 +332,19 @@ pub mod tower_ref {
     pub fn tier_bottom(r: Ref) -> Option<f64> { get(r, super::id::TOWER_TIER_BOTTOM) }
     /// Pop count.
     pub fn pops(r: Ref) -> Option<f64> { get(r, super::id::TOWER_POPS) }
+    /// A hero's xp toward its next level (its level is `tower.tier.top`); 0 for other towers.
+    pub fn hero_xp(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP) }
+    /// The xp its next level costs; 0 at its last level or not a hero.
+    pub fn hero_next_xp(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_NEXT_XP) }
+    /// Its last level; 0 for other towers.
+    pub fn hero_max_level(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_MAX_LEVEL) }
+    /// Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers.
+    pub fn hero_xp_scale(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP_SCALE) }
+    /// A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none).
+    pub fn hero_xp_rate(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP_RATE) }
+    pub fn set_hero_xp_rate(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_HERO_XP_RATE, v) }
+    /// How many abilities it has now (`ability` helper: index 0 up).
+    pub fn abilities(r: Ref) -> Option<f64> { get(r, super::id::TOWER_ABILITIES) }
     /// Owner's co-op slot.
     pub fn player(r: Ref) -> Option<f64> { get(r, super::id::TOWER_PLAYER) }
 }

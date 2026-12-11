@@ -48,6 +48,17 @@ class ModSdkTests(unittest.TestCase):
         self.assertIn("BombShooter",mod.manifest["content"][-1]["projectile_from"])
         self.assertEqual(mod.manifest["content"][-1]["projectile"]["damage"],10)
         with self.assertRaises(ValueError):tower.upgrade(3,1)
+        with self.assertRaises(ValueError):tower.upgrade(1,6)
+        hero=mod.tower("quincy2",base="Quincy")
+        hero.hero_level(10,xp=4000,stats={"range":60}).xp_scale(1.5)
+        hero.edit_ability("Rapid Shot",cooldown=30.0).remove_ability("Storm of Arrows",tier=15)
+        hero.edit_ability("Volley",tier=12,copy_from="/tower_tiers/Quincy/tiers/1000/abilities/1",custom_tag="volley")
+        edits=mod.manifest["content"][-5:]
+        self.assertEqual((edits[0]["op"],edits[0]["path"],edits[0]["tier"],edits[0]["xp"]),("upgrade_patch",0,10,4000))
+        self.assertEqual(edits[1]["path"],"/tower_tiers/"+hero.id+"/hero/xp_scale")
+        self.assertEqual((edits[2]["op"],edits[2]["tier"],edits[2]["patch"]),("ability",0,{"cooldown":30.0}))
+        self.assertEqual((edits[3]["name"],edits[3]["remove"],edits[3]["tier"]),("Storm of Arrows",True,15))
+        self.assertEqual((edits[4]["from"],edits[4]["patch"]),("/tower_tiers/Quincy/tiers/1000/abilities/1",{"custom_tag":"volley"}))
 
     def test_existing_towers_shop_and_embedded_scripts(self):
         mod=sdk.Mod("test","Test")

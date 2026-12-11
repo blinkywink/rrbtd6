@@ -39,10 +39,16 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 123 | `tower.target` | rw | 2 | 0 First, 1 Last, 2 Close, 3 Strong, 4 Point; -1 another mode. |
 | 124 | `tower.point.x` | rw | 2 | Its target point (its position if none): -1000 to 1000. |
 | 125 | `tower.point.y` | rw | 2 | Its target point (its position if none): -1000 to 1000. |
-| 126 | `tower.tier.top` | r | 2 | Upgrade tier. |
+| 126 | `tower.tier.top` | r | 2 | Upgrade tier (a hero's level). |
 | 127 | `tower.tier.middle` | r | 2 | Upgrade tier. |
 | 128 | `tower.tier.bottom` | r | 2 | Upgrade tier. |
 | 129 | `tower.pops` | r | 2 | Pop count. |
+| 130 | `tower.hero.xp` | r | 2 | A hero's xp toward its next level (its level is `tower.tier.top`); 0 for other towers. |
+| 131 | `tower.hero.next_xp` | r | 2 | The xp its next level costs; 0 at its last level or not a hero. |
+| 132 | `tower.hero.max_level` | r | 2 | Its last level; 0 for other towers. |
+| 133 | `tower.hero.xp_scale` | r | 2 | Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers. |
+| 134 | `tower.hero.xp_rate` | rw | 2 | A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none). |
+| 135 | `tower.abilities` | r | 2 | How many abilities it has now (`ability` helper: index 0 up). |
 | 191 | `tower.player` | r | 2 | Owner's co-op slot. |
 
 ## Projectile
@@ -164,6 +170,8 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 4 | `track_info(path: usize)` | length, spawn_dist, leak_dist | A track's length and where bloons come on and leave. |
 | 5 | `point_at(path: usize, distance: f32)` | x, y, heading | The point `distance` along a track, and its heading. |
 | 6 | `closest_point(x: f32, y: f32)` | path, distance, x, y, heading, dist_to_track | The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is. |
+| 7 | `ability(tower: u64, index: usize)` | cooldown_left, cooldown, ready, uses | Tower `tower`'s ability `index` (0 up to `tower.abilities`): seconds of cooldown left, its full cooldown, 1 if it can be used now, and its uses this round. |
+| 8 | `hero_level_xp(tower: u64, level: u8)` | xp | The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have. |
 
 ## Specs (`query`, `visual_show`)
 
@@ -204,3 +212,4 @@ fields can be left out (each has a default).
 | 21 | `camera` | 1 `eye`: [f32;3]<br>2 `yaw`: Option<f32> (optional)<br>3 `pitch`: Option<f32> (optional)<br>4 `fov`: f32 (optional)<br>5 `near`: f32 (optional)<br>6 `far`: f32 (optional)<br>7 `player`: Option<u8> (optional)<br>8 `blend_ticks`: u32 (optional)<br>9 `mode`: Mode (optional)<br>10 `sensitivity`: f32 (optional)<br>11 `pitch_min`: f32 (optional)<br>12 `pitch_max`: f32 (optional) | Sets the world camera (Unity coordinates, degrees). |
 | 22 | `camera_reset` | 1 `player`: Option<u8> (optional) |  |
 | 23 | `pointer_lock` | 1 `on`: bool<br>2 `player`: Option<u8> (optional) |  |
+| 24 | `hero_xp` | 1 `tower`: u64<br>2 `amount`: f32 | Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up. |

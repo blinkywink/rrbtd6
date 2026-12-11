@@ -487,6 +487,11 @@ fn helper(g:&Game,name:&str,args:&[Value])->Value{
         "players"=>json!(g.mod_players()),
         "player_count"=>json!(g.mod_players().len()),
         "cash_of"=>json!(g.mod_cash_of(u8::try_from(int(0)?).ok()?)?),
+        "ability"=>{
+            let [cooldown_left,cooldown,ready,uses]=g.mod_ability(u64::try_from(int(0)?).ok()?,usize::try_from(int(1)?).ok()?)?;
+            json!({"cooldown_left":cooldown_left,"cooldown":cooldown,"ready":ready!=0.0,"uses":uses})
+        },
+        "hero_level_xp"=>json!(g.mod_hero_level_xp(u64::try_from(int(0)?).ok()?,u8::try_from(int(1)?).ok()?)?),
         "track_info"=>{
             let path=usize::try_from(int(0)?).ok()?;
             let (len,spawn,leak)=g.mod_track_info(path)?;
@@ -532,6 +537,8 @@ fn scoped_helpers(e:&mut Engine){
     e.register_fn("player_count",||->i64{with_game(0,|g|g.mod_players().len() as i64)});
     e.register_fn("cash_of",|slot:i64|run("cash_of",&[json!(slot)]));
     e.register_fn("track_info",|path:i64|run("track_info",&[json!(path)]));
+    e.register_fn("ability",|tower:i64,index:i64|run("ability",&[json!(tower),json!(index)]));
+    e.register_fn("hero_level_xp",|tower:i64,level:i64|run("hero_level_xp",&[json!(tower),json!(level)]));
     e.register_fn("point_at",|path:i64,distance:f64|run("point_at",&[json!(path),json!(distance)]));
     e.register_fn("closest_point",|x:f64,y:f64|run("closest_point",&[json!(x),json!(y)]));
     e.register_fn("query_bloons_near",|x:f64,y:f64,radius:f64,limit:i64|list("query_bloons_near",&[json!(x),json!(y),json!(radius),json!(limit)]));
@@ -988,6 +995,7 @@ impl Runtime {
                 Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing,path,camo,regrow,fortified}=>{g.sandbox_spawn_on(&name,camo,regrow,fortified,count,spacing,path);},
+                Command::HeroXp{tower,amount}=>{if amount.is_finite()&&let Some(t)=g.towers.iter().position(|t|t.id==tower&&t.sub.is_none()){g.add_hero_xp(t,amount);}},
                 Command::PlaceTower{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.mod_place_tower(def,pos,player);}},
                 Command::EndMatch{winner,winners,losers}=>{
                     let one=winner.map(|w|vec![w]);
@@ -1382,6 +1390,50 @@ mod tests {
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { loop {} [] }".into()}]);
         game.mod_event("on_tick",None);
         assert!(!game.mod_runtime.active());
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn hero_xp_command_levels_a_hero_as_the_game_does(){
+        use crate::game::tests_support::{game,place_near};
+        let mut g=game();
+        let quincy=g.tower_defs.iter().position(|(n,_)|n=="Quincy").unwrap();
+        let dart=g.tower_defs.iter().position(|(n,_)|n=="DartMonkey").unwrap();
+        let (h,d)=(place_near(&mut g,quincy,200.0),place_near(&mut g,dart,320.0));
+        let (hid,did)=(g.towers[h].id,g.towers[d].id);
+        let next=g.hero_progress(h).unwrap().1;
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"xp".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+            source:format!("fn on_tick(ctx) {{ [#{{op:\"hero_xp\",tower:{hid},amount:{}}}, #{{op:\"hero_xp\",tower:{did},amount:500.0}}] }}",next+1.0)}]);
+        g.mod_event("on_tick",None);
+        assert!(g.mod_runtime.active());
+        assert_eq!(g.towers[h].tiers[0],2,"one level's xp (+1) reaches level 2");
+        assert_eq!(g.towers[h].xp,1.0);
+        assert_eq!((g.towers[d].tiers,g.towers[d].xp),([0,0,0],0.0),"not a hero: nothing");
+        let field=|g:&Game,t,id|crate::mod_schema::tower::get(g,t,id).unwrap();
+        assert_eq!(field(&g,h,130),1.0,"tower.hero.xp");
+        let level3=g.mod_hero_level_xp(hid,3).unwrap();
+        assert_eq!((field(&g,h,131),field(&g,h,132),field(&g,h,133)),(level3,20.0,1.0),"next_xp, max_level, xp_scale");
+        assert_eq!((field(&g,d,131),field(&g,d,132),field(&g,d,134)),(0.0,0.0,1.0),"a dart monkey: no hero numbers");
+        // xp_rate 0: hero_xp gives nothing; 2: twice.
+        g.mod_runtime.writes.push(crate::mod_refs::Write::Set{r:crate::mod_refs::make(crate::mod_refs::TOWER,hid),field:134,value:0.0,layer:0});
+        g.mod_apply_writes();
+        g.mod_event("on_tick",None);
+        assert_eq!((g.towers[h].tiers[0],g.towers[h].xp),(2,1.0));
+        g.towers[h].mod_xp_rate=2.0;
+        g.add_hero_xp(h,10.0);
+        assert_eq!(g.towers[h].xp,21.0);
+        // Abilities by index: Quincy's first (Rapid Shot) comes at level 3.
+        assert_eq!(field(&g,h,135),0.0);
+        assert!(g.mod_ability(hid,0).is_none());
+        g.add_hero_xp(h,level3 as f32);
+        assert_eq!((g.towers[h].tiers[0],field(&g,h,135)),(3,1.0));
+        // (A newly gained ability starts part-way into its cooldown, as in the game.)
+        let [left,cooldown,ready,uses]=g.mod_ability(hid,0).unwrap();
+        assert_eq!(cooldown,g.tier(h).unwrap().abilities[0].cooldown as f64);
+        assert!(left>0.0&&left<=cooldown&&ready==0.0&&uses==0.0,"{left} {ready} {uses}");
+        let mut out=[0.0;crate::mod_helpers::MAX_OUT];
+        assert_eq!(crate::mod_helpers::run(&g,7,&[hid as f64,0.0],&mut out),Some(4));
+        assert_eq!(crate::mod_helpers::run(&g,8,&[hid as f64,3.0],&mut out),Some(1));
+        assert_eq!(out[0],level3);
     }
     #[test]fn track_spline_closest_point_and_prop_pick_commands(){
         let tr=crate::game::Track::new(vec![[0.0,0.0],[100.0,0.0],[100.0,50.0]]);

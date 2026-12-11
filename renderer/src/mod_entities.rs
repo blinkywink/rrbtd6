@@ -72,6 +72,7 @@ pub struct Fields {
     pub slow:Option<SlowPatch>,
     pub tag_add:Option<TagPatch>,
     pub tag_remove:Option<String>,
+    pub xp_rate:Option<f32>,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,7 +84,7 @@ fn target(s:&str)->Option<TargetMode>{Some(match s{
 impl Patch {
     pub fn validate(&self)->Result<(),String>{
         let f=&self.fields;
-        let has_tower=f.target.is_some()||f.point.is_some();
+        let has_tower=f.target.is_some()||f.point.is_some()||f.xp_rate.is_some();
         let has_proj=f.damage.is_some()||f.pierce.is_some()||f.velocity.is_some()||f.remaining.is_some();
         let has_bloon=f.hp.is_some()||f.distance.is_some()||f.path.is_some()||f.hold.is_some()||f.position.is_some()
             ||f.slow.is_some()||f.tag_add.is_some()||f.tag_remove.is_some();
@@ -95,6 +96,7 @@ impl Patch {
             ||f.tag_add.as_ref().is_some_and(|t|t.name.is_empty()||t.name.len()>64||!t.secs.is_finite()||!(0.0..=3600.0).contains(&t.secs))
             ||f.tag_remove.as_ref().is_some_and(|s|s.is_empty()||s.len()>64)
             ||[f.damage,f.pierce].into_iter().flatten().any(|v|!v.is_finite()||!(0.0..=1e9).contains(&v))
+            ||f.xp_rate.is_some_and(|v|!v.is_finite()||!(0.0..=100.0).contains(&v))
             ||f.remaining.is_some_and(|v|!v.is_finite()||!(0.0..=3600.0).contains(&v))
             ||f.velocity.is_some_and(|v|v.iter().any(|x|!x.is_finite()||x.abs()>1e5))
             ||f.point.is_some_and(|v|v.iter().any(|x|!x.is_finite()||x.abs()>1000.0))
@@ -112,6 +114,7 @@ impl Patch {
                     if g.target_modes(i).contains(&mode){g.towers[i].target=mode;}
                 }
                 if let Some(point)=f.point{if g.uses_point(i)||g.has_point_attack(i){g.towers[i].point=Some(point);}}
+                if let Some(rate)=f.xp_rate{g.towers[i].mod_xp_rate=rate;}
             },
             Kind::Bloons=>g.mod_patch_bloon(self.id,self.layer,f),
             Kind::Projectiles=>if let Some(p)=g.projectiles.iter_mut().find(|p|p.uid==self.id){

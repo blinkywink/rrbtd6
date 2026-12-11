@@ -15,6 +15,7 @@ trait Arg: Sized { fn arg(v: f64) -> Option<Self>; }
 impl Arg for f64 { fn arg(v: f64) -> Option<Self> { v.is_finite().then_some(v) } }
 impl Arg for f32 { fn arg(v: f64) -> Option<Self> { (v.is_finite() && v.abs() <= 1e9).then_some(v as f32) } }
 impl Arg for u8 { fn arg(v: f64) -> Option<Self> { (v.fract() == 0.0 && (0.0..=255.0).contains(&v)).then_some(v as u8) } }
+impl Arg for u64 { fn arg(v: f64) -> Option<Self> { (v.fract() == 0.0 && (0.0..=9007199254740992.0).contains(&v)).then_some(v as u64) } }
 impl Arg for usize { fn arg(v: f64) -> Option<Self> { (v.fract() == 0.0 && (0.0..=1e9).contains(&v)).then_some(v as usize) } }
 
 macro_rules! helpers {
@@ -57,6 +58,11 @@ helpers! {
     /// The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is.
     6 closest_point(x: f32, y: f32) -> [path, distance, x, y, heading, dist_to_track] = |g| g.mod_closest_track_point([x, y])
         .map(|(p, d, pos, h, to)| [p as f64, d as f64, pos[0] as f64, pos[1] as f64, h as f64, to as f64]);
+    /// Tower `tower`'s ability `index` (0 up to `tower.abilities`): seconds of cooldown left, its
+    /// full cooldown, 1 if it can be used now, and its uses this round.
+    7 ability(tower: u64, index: usize) -> [cooldown_left, cooldown, ready, uses] = |g| g.mod_ability(tower, index);
+    /// The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have.
+    8 hero_level_xp(tower: u64, level: u8) -> [xp] = |g| g.mod_hero_level_xp(tower, level).map(|x| [x]);
 }
 
 #[cfg(test)]

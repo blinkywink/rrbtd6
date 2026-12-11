@@ -428,14 +428,37 @@
               "tier": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 5
+                "maximum": 99,
+                "description": "1-5; on a hero, the level (1: every level)."
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 96
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "cost": {
                 "type": [
                   "number",
                   "null"
                 ],
-                "minimum": 0
+                "minimum": 0,
+                "description": "Not on a hero: a hero level's price comes from its xp."
+              },
+              "xp": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "exclusiveMinimum": 0,
+                "description": "A hero level only: the xp it needs."
               },
               "stats": {
                 "type": [
@@ -485,6 +508,56 @@
                   "string",
                   "null"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "tier",
+              "name"
+            ],
+            "properties": {
+              "op": {
+                "const": "ability"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "path": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "tier": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99,
+                "description": "0: every state; 1-5 on path; on a hero, the level."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "JSON pointer to an ability to copy (a new one only)."
+              },
+              "patch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "remove": {
+                "type": "boolean"
               }
             }
           },

@@ -113,6 +113,8 @@ records! { Command, COMMANDS, build;
         10 sensitivity: f32 = cam::SENSITIVITY, 11 pitch_min: f32 = -cam::PITCH_LIMIT, 12 pitch_max: f32 = cam::PITCH_LIMIT }
     22 CameraReset { 1 player: Option<u8> = None }
     23 PointerLock { 1 on: bool, 2 player: Option<u8> = None }
+    /// Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up.
+    24 HeroXp { 1 tower: u64, 2 amount: f32 }
 }
 
 records! { Spec, SPECS, build_spec;

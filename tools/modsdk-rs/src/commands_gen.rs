@@ -267,6 +267,16 @@ impl PointerLock {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up.
+pub fn hero_xp(tower: u64, amount: f64) -> HeroXp { HeroXp(Op::new(24).int(1, tower as i64).num(2, amount)) }
+/// The `hero_xp` command (id 24); `send` it.
+#[must_use]
+pub struct HeroXp(Op);
+impl HeroXp {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
     pub const QUERY: u16 = 1;

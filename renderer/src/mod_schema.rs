@@ -27,6 +27,7 @@ fn patch(f: impl FnOnce(&mut Fields)) -> Apply { let mut x = Fields::default(); 
 fn int(v: f64) -> bool { v.fract() == 0.0 }
 fn bits(b: &Bloon, d: &BloonDef) -> u32 { crate::mod_refs::bloon_bits_of(b, d) }
 fn b01(v: bool) -> f64 { v as u8 as f64 }
+fn hero<'a>(g: &'a Game, t: &Tower) -> Option<&'a crate::data::HeroDef> { g.hero_def(t.def) }
 // (Closures through generic functions, so a row's `|(g, b, d)|` needs no types written.)
 fn read<C>(c: C, f: impl FnOnce(C) -> f64) -> f64 { f(c) }
 fn check(v: f64, f: impl FnOnce(f64) -> bool) -> bool { f(v) }
@@ -128,10 +129,17 @@ entity_fields! { tower, Tower, ctx |g, i| (g, &g.towers[i]), cur |g, i| { let t 
         set |v| v.abs() <= 1000.0 => |p: [f32; 2], x| patch(|f| f.point = Some([x as f32, p[1]]));
     125 "tower.point.y" "Its target point (its position if none): -1000 to 1000." => get |(_, t): (&Game, &Tower)| t.point.map_or(t.pos[1], |p| p[1]) as f64,
         set |v| v.abs() <= 1000.0 => |p: [f32; 2], x| patch(|f| f.point = Some([p[0], x as f32]));
-    126 "tower.tier.top" "Upgrade tier." => get |(_, t): (&Game, &Tower)| t.tiers[0] as f64;
+    126 "tower.tier.top" "Upgrade tier (a hero's level)." => get |(_, t): (&Game, &Tower)| t.tiers[0] as f64;
     127 "tower.tier.middle" "Upgrade tier." => get |(_, t): (&Game, &Tower)| t.tiers[1] as f64;
     128 "tower.tier.bottom" "Upgrade tier." => get |(_, t): (&Game, &Tower)| t.tiers[2] as f64;
     129 "tower.pops" "Pop count." => get |(_, t): (&Game, &Tower)| t.pops as f64;
+    130 "tower.hero.xp" "A hero's xp toward its next level (its level is `tower.tier.top`); 0 for other towers." => get |(_, t): (&Game, &Tower)| t.xp as f64;
+    131 "tower.hero.next_xp" "The xp its next level costs; 0 at its last level or not a hero." => get |(g, t): (&Game, &Tower)| hero(g, t).and_then(|h| h.levels.iter().find(|l| l.level == t.tiers[0] + 1)).map_or(0.0, |l| l.xp as f64);
+    132 "tower.hero.max_level" "Its last level; 0 for other towers." => get |(g, t): (&Game, &Tower)| hero(g, t).map_or(0.0, |h| h.levels.iter().map(|l| l.level).max().unwrap_or(1) as f64);
+    133 "tower.hero.xp_scale" "Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers." => get |(g, t): (&Game, &Tower)| hero(g, t).map_or(0.0, |h| h.xp_scale as f64);
+    134 "tower.hero.xp_rate" "A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none)." => get |(_, t): (&Game, &Tower)| t.mod_xp_rate as f64,
+        set |v| (0.0..=100.0).contains(&v) => |_, x| patch(|f| f.xp_rate = Some(x as f32));
+    135 "tower.abilities" "How many abilities it has now (`ability` helper: index 0 up)." => get |(g, t): (&Game, &Tower)| g.tier_of(t).map_or(0.0, |tr| tr.abilities.len() as f64);
     191 "tower.player" "Owner's co-op slot." => get |(g, t): (&Game, &Tower)| g.mod_tower_player(t.id) as f64;
 }
 

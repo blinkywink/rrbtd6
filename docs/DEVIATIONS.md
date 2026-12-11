@@ -371,8 +371,9 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 - Co-op rooms send mods' data, event scripts and model art (assets/, by hash, fetched in
   chunks on Download); custom maps are future work.
 - Current implementation: upgrade_patch edits cost/tier stats/primary weapon/projectile
-  and per-tier model/muzzle across later and crosspath states. Three paths remain the
-  current limit. Arbitrary custom UI and custom maps are still pending.
+  and per-tier model/muzzle across later and crosspath states, and a hero's levels (all of
+  them, xp per level); `ability` adds / changes / removes abilities by name. Three paths, five
+  tiers and the hero's existing levels (no new ones past its last) remain the current limit. Arbitrary custom UI and custom maps are still pending.
 
 ## 14. Simplified co-op entry (2026-10-29)
 

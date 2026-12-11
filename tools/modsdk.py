@@ -60,13 +60,16 @@ class Tower:
             self.weapon(tier=tier, eject=[-muzzle[0], muzzle[2], muzzle[1]], animation_offset=release)
         return self
 
-    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, stats=None, weapon=None, projectile=None, model=None):
-        """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5.
+    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, xp=None, stats=None, weapon=None, projectile=None, model=None):
+        """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5; on a hero, path 0 and
+        tier = the level (1: every level, up to its last), priced by `xp` instead of `cost`.
         Values are absolute replacements; later calls override earlier calls.
         """
-        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 5:
-            raise ValueError("The current engine supports paths 0–2, tiers 1–5; extra paths are not implemented yet")
+        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= (99 if path == 0 else 5):
+            raise ValueError("Paths 0–2, tiers 1–5 (a hero's levels: path 0, tier = level); extra paths are not implemented yet")
         edit=dict(op="upgrade_patch", tower=self.id, path=path, tier=tier)
+        if xp is not None:
+            edit["xp"] = xp
         if name is not None:
             edit["name"] = name
         if icon is not None:
@@ -85,6 +88,32 @@ class Tower:
             socket=json.loads((self.mod.directory/"assets"/model/"meta.json").read_text(encoding="utf-8")).get("mod_socket",{})
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
+        return self
+
+    def hero_level(self, level, **fields):
+        """Edit hero level `level` and every later one (name=, xp=, stats=, weapon=, projectile=, ...)."""
+        return self.upgrade(0, level, **fields)
+
+    def xp_scale(self, scale):
+        """A hero's xp curve speed: xp it gains x `scale` (the game's own HeroModel.xpScale)."""
+        self.mod.set(f"/tower_tiers/{self.id}/hero/xp_scale", float(scale))
+        return self
+
+    def edit_ability(self, name, *, tier=0, path=0, copy_from=None, **fields):
+        """Add or change ability `name` in every state from (`path`, `tier`) on (a hero: tier = level;
+        0: every state). An existing one changes only where it is; a new one copies `copy_from` (a JSON
+        pointer to an ability) or starts with just a name. `custom_tag=` makes `on_ability` fire."""
+        edit = dict(op="ability", tower=self.id, path=path, tier=tier, name=name)
+        if copy_from is not None:
+            edit["from"] = copy_from
+        if fields:
+            edit["patch"] = fields
+        self.mod.manifest["content"].append(edit)
+        return self
+
+    def remove_ability(self, name, *, tier=0, path=0):
+        """Remove ability `name` from every state from (`path`, `tier`) on."""
+        self.mod.manifest["content"].append(dict(op="ability", tower=self.id, path=path, tier=tier, name=name, remove=True))
         return self
 
     def ability(self, *, tiers, name, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False):

@@ -34,3 +34,12 @@ pub fn closest_point(x: f64, y: f64) -> Option<ClosestPoint> { run::<6>(6, &[x a
 /// `closest_point`'s answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClosestPoint { pub path: f64, pub distance: f64, pub x: f64, pub y: f64, pub heading: f64, pub dist_to_track: f64 }
+
+///Tower `tower`'s ability `index` (0 up to `tower.abilities`): seconds of cooldown left, its full cooldown, 1 if it can be used now, and its uses this round.
+pub fn ability(tower: f64, index: u32) -> Option<Ability> { run::<4>(7, &[tower as f64, index as f64]).map(|o| Ability { cooldown_left: o[0], cooldown: o[1], ready: o[2], uses: o[3] }) }
+/// `ability`'s answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ability { pub cooldown_left: f64, pub cooldown: f64, pub ready: f64, pub uses: f64 }
+
+///The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have.
+pub fn hero_level_xp(tower: f64, level: u8) -> Option<f64> { run::<1>(8, &[tower as f64, level as f64]).map(|o| o[0]) }
