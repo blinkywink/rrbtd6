@@ -323,6 +323,7 @@ custom in-match UI.</p>
   <li>Text and visibility of existing menu nodes</li>
   <li>Event scripts: cash, lives, spawning, popups, custom UI, entity queries and behaviour interceptors</li>
   <li>With <a href="/docs/api2/">API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
+  <li>With API 2: <a href="/docs/camera/">cameras</a>, <a href="/docs/input/">keys and mouse</a>, <a href="/docs/shaders/">shaders</a> and a <a href="/docs/presentation/">presentation layer</a> that runs on each player's machine every frame</li>
 </ul>
 
 {note("This is not a MelonLoader compatibility layer: BTD6 MelonLoader mods do not run in RustTD6, and no DLLs are injected. Never bundle or redistribute extracted BTD6 content in a mod.")}
@@ -462,9 +463,12 @@ the game run it.</p>
   <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
   <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
   <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
+  <li><a href="/docs/shaders/">Shaders</a>: GLSL fragment hooks for sprites, particles, the map, the post pass and models, with data textures and uniforms your script fills</li>
+  <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's machine every frame, for a camera, screen text and shader data that must not wait for co-op</li>
   <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
 </ul>
-<p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
+<p>All of it except the presentation layer and shader data is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.
+Those two belong to a Wasm script's presentation module (Rust, or Rhai source).</p>
 
 <h2 id="versions">API 1 and API 2</h2>
 <p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
@@ -693,12 +697,16 @@ page("manifest", "Content API", "The manifest",
     ["<code>version</code>", "yes", "At most 32 bytes"],
     ["<code>description</code>", "no", "At most 1024 bytes"],
     ["<code>content</code>", "no", "List of content operations (see <a href='/docs/content/'>Content operations</a>)"],
+    ["<code>author</code>, <code>icon</code>, <code>gallery</code>", "no", "Shown on the mod's page: the author (64 bytes), an icon PNG and up to 8 gallery screenshots (<a href='/docs/mods-menu/'>The Mods menu</a>)"],
+    ["<code>accent</code>", "no", "Colours the mod page's title and headings: one of <code>blue</code>, <code>green</code>, <code>red</code>, <code>orange</code>, <code>yellow</code>, <code>purple</code>, <code>pink</code>, <code>teal</code>"],
+    ["<code>utility</code>", "no", "On/off switches the mod offers, with their defaults, shown as buttons on the Mods screen: <code>infinite_monkey_money</code>, <code>infinite_powers</code>, <code>all_knowledge</code>, <code>unlimited_knowledge</code>, <code>free_continues</code>, <code>infinite_cash</code>, <code>infinite_lives</code>. Local single-player only: never in co-op rooms or official events"],
     ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
+    ["<code>shaders</code>", "no", "API 2 only: <a href='/docs/shaders/'>GLSL fragment hooks</a> (<code>targets</code>, <code>about</code>) and the data textures and uniforms they read (<code>data</code>, <code>uniforms</code>); hooks are at most 16 KiB each and 64 KiB in all. The SDK writes it: <code>shader_hook</code>, <code>shader_data</code>, <code>shader_uniform</code>"],
     ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
     ["<code>projectiles</code>", "no", "API 2 only: <a href='/docs/projectiles/'>projectile templates</a> scripts spawn, at most 64"],
     ["<code>input</code>", "no", "API 2 only: <a href='/docs/input/#claims'>keys and buttons</a> the mod claims, and whether it gets mouse moves"],
     ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>)"],
-], ('statuses', 'icons'))}
+], ('statuses', 'icons', 'projectiles', 'input', 'shaders'))}
 <p>Text metadata can't contain control characters. Duplicate IDs are invalid.</p>
 
 <h2 id="order">Order and conflicts</h2>
@@ -850,7 +858,7 @@ page("python-sdk", "Content API", "Python SDK",
 emits content operations, so anything here can also be written as raw JSON.</p>
 
 {versioned(["Helper", "Does"], [
-    ["<code>Mod(id, name, description=…, api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>API 2</a>"],
+    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\", api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>API 2</a>"],
     ["<code>mod.tower(name, base, **patch)</code>", "Clones a tower; returns a handle"],
     ["<code>mod.existing_tower(id)</code>", "Handle for a native tower (for <code>.shop</code>, <code>.stats</code>, <code>.upgrade</code>)"],
     ["<code>tower.projectile(**fields)</code>", "Edits a weapon's projectile (or takes a template)"],
@@ -861,6 +869,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>tower.xp_scale(scale)</code>", "A hero's xp curve speed"],
     ["<code>tower.edit_ability(name, tier=, path=, copy_from=, …)</code>", "Adds or changes an <a href='/docs/heroes/#abilities'>ability</a>"],
     ["<code>tower.remove_ability(name, tier=, path=)</code>", "Removes an ability"],
+    ["<code>tower.ability(tiers=, name=, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False)</code>", "Adds a scripted or native ability entry to each upgrade tier key in <code>tiers</code> (such as <code>['040', '050']</code>)"],
     ["<code>tower.crosspath(paths=, high=, above=, states=)</code>", "Sets the tower's <a href='/docs/heroes/#crosspaths'>crosspath rule</a>"],
     ["<code>tower.shop(before|after|index, category, visible)</code>", "Places the tower in the shop"],
     ["<code>tower.model(name)</code>", "Uses a custom baked model"],
@@ -872,13 +881,18 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
+    ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
+    ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
     ["@rhai <code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
-    ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=…)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a>"],
+    ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
+    ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shaders/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
+    ["<code>mod.shader_uniform(name)</code>", "Declares a vec4 uniform the hooks read and the presentation module sets; at most 8 (API 2)"],
     ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
     ["<code>mod.spawn_template(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
     ["<code>mod.input(claim_keys=(), claim_mouse=(), mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>, and asks for mouse moves (API 2)"],
     ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
-], ('mod.status', 'icon_file'))}
+], ('mod.status', 'icon_file', 'wasm_script', 'shader_', 'spawn_template', 'mod.input'))}
 
 <h2 id="defaults">Tiers, attacks and weapons</h2>
 <p>Projectile and weapon helpers default to tier <code>000</code>, attack 0 and weapon 0. Pass <code>tier="100"</code>,
@@ -2113,7 +2127,7 @@ game: it is not in the checksum, a rejoin snapshot or a save.</p>
   <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
   <li>It may import <strong>only</strong> the reads below (the Wasm import module <code>rtd6_present</code>), and the sim module may
   import none of them. The wrong import is refused when the module loads, naming it.</li>
-  <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame. A trap or an exhausted budget stops only that module.</li>
+  <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame (1,000,000 to load it: data segments and a start function). A trap or an exhausted budget stops only that module (<a href="/docs/troubleshooting/#presentation">Troubleshooting</a>). Every number is under <a href="#limits">Limits</a>.</li>
   <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
 </ul>
 {code(PRESENT_RS, "rust")}
@@ -2129,10 +2143,14 @@ in it. <code>this</code> keeps its state between frames.</p>
     ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
     ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
     ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
-    ["<code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code>", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
+    ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
     ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
 ])}
-<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
+<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
+0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
+<code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
+read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
+There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
 a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
 (reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
 
@@ -2166,11 +2184,23 @@ damage and spawns stay the sim module's.</p>
 <h2 id="messages">Messages between the two modules</h2>
 <p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
 {table(["Direction", "Call", "Arrives"], [
-    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code>, in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
+    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
     ["Sim to presentation", "<code>present::publish(bytes)</code>: the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
     ["Sim to presentation", "<code>present::to_present(bytes)</code>: a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
 ])}
 {code(PRESENT_SIM_RS, "rust")}
+
+<h2 id="limits">Limits</h2>
+{table(["What", "Limit"], [
+    ["Module file / memory", "Wasm: 1 MiB / 8 MiB. Rhai source: 32 KiB"],
+    ["Work a frame", "Wasm: 200,000 fuel. Rhai: 5,000 operations. Loading a Wasm module (data segments and a start function): 1,000,000 fuel. Past it, only that module stops"],
+    ["Screen text (<code>overlay_text</code>)", "64 a frame (<code>FULL</code> past that); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped"],
+    ["Floating text (<code>float_text</code>)", "At most 48 characters, no control characters, not empty; longer text is dropped"],
+    ["Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)", "16 a frame together; past that <code>FULL</code>. The eye stays within the <a href=\"/docs/camera/\">camera's</a> box"],
+    ["Messages to the sim (<code>send</code>)", "256 bytes each, 16 a batch; <code>frame::dropped()</code> (Rust) is how many of the last frame's did not fit"],
+    ["Messages from the sim (<code>to_present</code>)", "A module's inbox holds 64 unread ones; the oldest are dropped"],
+    ["Shader writes", "64 KiB of texels a frame; more are skipped (a Rhai call returns 2)"],
+])}
 
 <h2 id="shaders">Shader data has one writer</h2>
 <p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
@@ -2469,11 +2499,17 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.all_modes(**fields)</code>", "Changes every mode"],
     ["<code>mod.projectile(name, base_tower=, base_tier=, **fields)</code>", "A projectile template to give towers"],
     ["<code>mod.script(name, source | file=, tick_interval=60)</code>", "Embeds an event script"],
-    ["@wasm <code>mod.wasm_script(name, file=, tick_interval=60)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>"],
-    ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "API 2: <a href='/docs/statuses/'>statuses</a> and icons"],
+    ["@wasm <code>mod.wasm_script(name, file=, tick_interval=60, present=None)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>; <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a> (<code>.wasm</code>, or <code>.rhai</code> source)"],
+    ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "<a href='/docs/statuses/'>Statuses</a> and icons"],
+    ["<code>mod.spawn_template(name, from_, **overrides)</code>", "A <a href='/docs/projectiles/'>projectile template</a> scripts spawn"],
+    ["<code>mod.input(claim_keys=, claim_mouse=, mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>"],
+    ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a>"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>, <code>mod.shader_uniform(name)</code>", "A <a href='/docs/shaders/#data'>data texture</a> and a vec4 uniform the presentation module writes"],
+    ["<code>mod.text({key: text})</code>", "Adds or overrides text keys"],
+    ["<code>mod.asset_png(rel)</code>", "Reference to a PNG under <code>assets/</code> (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>)"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
     ["<code>mod.set</code> / <code>insert</code> / <code>remove</code> / <code>copy</code>", "Raw edits by JSON Pointer path"],
-], ('mod.status',))}
+], ('mod.status', 'wasm_script', 'spawn_template', 'mod.input', 'shader_'))}
 
 <h2 id="tower">Tower handle</h2>
 {versioned(["Call", "Does"], [
@@ -2483,6 +2519,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>.upgrade(path, tier, cost=, stats=, weapon=, projectile=, model=)</code>", "Edits an upgrade (paths 0–2, tiers 1–5)"],
     ["<code>.shop(before= | after= | index=, visible=, category=)</code>", "Moves, hides or recategorises it in the shop"],
     ["<code>.model(asset, tiers=None)</code>", "Uses a baked custom model"],
+    ["<code>.ability(tiers=, name=, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False)</code>", "Adds an ability entry to each tier key in <code>tiers</code> (<code>['040', '050']</code>)"],
 ], ())}
 
 <h2 id="hooks">Script hooks</h2>
@@ -2525,6 +2562,15 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
 ], cols=("rhai", "wasm"))}
 [[/]]
 
+<h2 id="more">Camera, input, presentation and shaders</h2>
+{table(["Call", "Does", "Page"], [
+    ["<code>#{op: &quot;camera&quot;, eye: [x, height, y], yaw:, pitch:, fov:, blend_ticks:, player:, mode:}</code>, <code>#{op: &quot;camera_reset&quot;}</code>; Rust: <code>Camera::new(eye)….send()</code>, <code>camera::reset</code>, <code>camera::pointer_lock(on, player)</code>", "A world camera from a sim script, in lockstep", "<a href='/docs/camera/'>Camera</a>"],
+    ["<code>on_key</code>, <code>on_mouse</code>, <code>mod.input(claim_keys=, claim_mouse=, mouse_move=)</code>", "Keys and mouse, stamped with the player", "<a href='/docs/input/'>Keys &amp; mouse</a>"],
+    ["<code>on_frame(dt)</code>, <code>mod.wasm_script(..., present=)</code>; Rust <code>frame::…</code>, Rhai <code>frame(field)</code>, <code>overlay_text</code>, <code>camera</code>, <code>pointer_lock</code>; <code>frame::send</code> and the sim's <code>on_message</code>", "The per-machine presentation module and its messages to the sim", "<a href='/docs/presentation/'>Presentation layer</a>"],
+    ["<code>rtd6_fragment(vec4 stock)</code>; Rust <code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code>; Rhai <code>shader_texel</code>, <code>shader_texels</code>, <code>shader_uniform</code>", "GLSL hooks, and filling their data from the presentation module", "<a href='/docs/shaders/'>Shaders</a>"],
+])}
+<p>All of these need API 2; the presentation module and shader data need a Wasm script.</p>
+
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
 # then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
@@ -2566,6 +2612,9 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles and the world view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on Infernal: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns blocks and bodies, the presentation module the eye, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
@@ -2607,14 +2656,25 @@ page("limits", "Reference", "Limits & roadmap",
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
+    ["API 2 projectile templates per mod", "64"],
+    ["API 2 spawned projectiles, all mods together", "64 spawns a step; 512 alive at once (more are refused)"],
+    ["API 2 camera eye", "Within 1000 of the map's centre, -100 to 2000 high; pitch -89 to 89; co-op slots 0 to 3"],
+    ["API 2 shader hooks / data / uniforms", "16 KiB each and 64 KiB in all / 4 textures, each side 1–1024, 4096 texels in all / 8"],
+    ["API 2 presentation module file / memory", "Wasm 1 MiB / 8 MiB; Rhai source 32 KiB"],
+    ["API 2 presentation work a frame", "Wasm 200,000 fuel (1,000,000 to load); Rhai 5,000 operations"],
+    ["API 2 presentation screen text / floating text", "64 a frame, 128 bytes each, size 4–200 / 48 characters"],
+    ["API 2 presentation camera calls a frame", "16"],
+    ["API 2 presentation messages to the sim / inbox from the sim", "256 bytes each, 16 a batch / 64 unread, the oldest dropped"],
+    ["API 2 presentation shader writes", "64 KiB of texels a frame"],
     ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB of art across all its mods, each mod still under 10 MiB in all"],
-], ('API 2', 'Statuses per', 'Status icons'))}
+], ('API 2', 'Statuses per', 'Status icons', '@wasm'))}
+<p>The <a href="/docs/presentation/#limits">Presentation layer</a> page explains its numbers.</p>
 
 <h2 id="not-yet">Not implemented yet</h2>
 <ul>
   <li>Fourth (and further) upgrade paths, tiers above 5, and hero levels past a hero's last (no edit creates new tier states; crosspath combinations only copy existing ones)</li>
   <li>Arbitrary new frontend screens (in-match overlays and menu edits work)</li>
-  <li>Custom map registration and import</li>
+  <li>A map importer or editor. The <a href="/docs/content/#map"><code>map</code> operation</a> registers a playable map from a hand-written definition and a baked model (the SDK has no helper for it), but it has not been verified end to end</li>
   <li>Arbitrary new native behaviour types and unrestricted engine writes</li>
   <li>New profile counters</li>
 </ul>
@@ -2703,6 +2763,12 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
   <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
   <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
+</ul>
+
+<h2 id="presentation">A presentation module doesn't work</h2>
+<ul>
+  <li><strong>"Mod script &lt;id&gt;: presentation module not loaded: …" in the client log:</strong> the module was refused when the match loaded, and the rest of the message says why. Causes: the file is over 1 MiB (Rhai source: 32 KiB); it imports something outside the <code>rtd6_present</code> list (the message names the import: sim calls are not allowed in it); it lacks <code>on_frame</code> or the <code>rtd6_present</code> block (build it with the Rust SDK); a start function used over 1,000,000 fuel; or Rhai source has no <code>on_frame(dt)</code> or isn't UTF-8. Fix it, rebuild and reload.</li>
+  <li><strong>"Presentation frame budget exceeded":</strong> a Rhai presentation module ran over 5,000 operations in one frame. A Wasm one that runs out of its 200,000 fuel, or traps, is stopped the same way. The log says "Mod script &lt;id&gt; presentation module disabled" with the error; only that module stops for the match (its camera ends), and the game goes on. Do less a frame: read with one <code>query_rows</code> instead of many <code>entity_get</code>s, or let the sim module <code>publish</code> what it needs.</li>
 </ul>
 
 <h2 id="coop">A co-op room rejects my mod</h2>

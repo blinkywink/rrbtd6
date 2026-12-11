@@ -285,7 +285,7 @@ This is a growing authoring API, not unrestricted access to every game system.
 Extra upgrade paths (fourth paths and beyond) are not supported: the current engine
 and upgrade UI store exactly three paths. Existing menu text/visibility can be
 patched. Script-created interactive in-match UI is supported; arbitrary new frontend screens remain pending.
-Custom-map registration/import is not implemented. Additional native simulation behaviors also
+There is no map importer or editor; the `map` content operation registers a playable map from a hand-written definition and a baked model, with no SDK helper (documented on the website's Content operations page; not verified end to end). Additional native simulation behaviors also
 need engine hooks; changing data does not invent an unsupported behavior.
 
 The intended direction is a general mod platform: arbitrary upgrade graphs, complete
@@ -963,10 +963,9 @@ vec4 rtd6_fragment(vec4 stock) {
   presentation module has `shader_texel(name, i, r, g, b, a)`, `shader_texels(name, first, blob)`
   and `shader_uniform(name, x, y, z, w)`, which return 0 or 2. Rust, in the presentation module:
   `shader::Data::<N>` (`texel`, `bytes_mut`, `flush("glow")`) and `shader::uniform("Glow", [..])`;
-  the raw imports are `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform`
-  (`tools/modsdk-rs/src/abi.rs`, the `rtd6_present` block). A write only stages bytes;
-  `shader_dirty` marks texels for upload, and marks merge into one range uploaded once per rendered
-  frame. In Rust, `Data::flush` and `shader::uniform` return 0 (done) or 2 (refused: not a data
+  the only raw import is `shader_id` (`Data::flush` calls it once); texel and uniform writes go
+  through the `rtd6_present` block in the module's memory (`tools/modsdk-rs/src/abi.rs`), and the
+  host uploads the dirty texel range once per rendered frame. In Rust, `Data::flush` and `shader::uniform` return 0 (done) or 2 (refused: not a data
   texture or uniform of this mod); `Data::texel` and `bytes_mut` return nothing, and an unknown
   name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped
   silently. A texture is one module's: the mod's own presentation module writes it, so
