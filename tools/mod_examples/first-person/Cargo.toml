@@ -1,0 +1,23 @@
+[package]
+name = "first-person"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rtd6-mod = { path = "../../modsdk-rs" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]
+
+[features]
+selftest = []
