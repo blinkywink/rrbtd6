@@ -395,6 +395,7 @@ impl Replica{
         self.remaining-=1;
         if self.remaining==0{self.frame+=1;self.inherit(g);return true;}false
     }
+    #[cfg(test)]
     pub fn apply(&mut self,g:&mut Game,frame:&Frame)->Result<Vec<bool>,String>{
         let results=self.begin(g,frame)?;
         while self.active(){self.step(g);}Ok(results)

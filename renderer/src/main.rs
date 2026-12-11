@@ -917,6 +917,8 @@ async fn game_main() {
     if std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
         apply_window_size(&adv);
     }
+    // Read only by the Windows fullscreen check below.
+    #[cfg(target_os = "windows")]
     let mut display_pending = true;
     mark("hud");
     let mut hud = Hud::load(&root, &game).await;
@@ -2245,7 +2247,8 @@ const VINE_END_FRAMES: i32 = 23;
                 Some(frontend::FrontAction::Advanced(a)) => {
                     if a.fullscreen != adv.fullscreen {
                         apply_display_mode(&a);
-                        display_pending = true;
+                        #[cfg(target_os = "windows")]
+                        { display_pending = true; }
                     }
                     if a.window_size != adv.window_size {
                         apply_window_size(&a);
