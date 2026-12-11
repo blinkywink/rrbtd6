@@ -2786,6 +2786,8 @@ pub struct Tower {
     pub items: Vec<(usize, u32)>,
     /// Highest tier any path may reach (Worn Hero's Cape Super Monkeys: 3).
     pub tier_cap: u8,
+    /// A mod's crosspath rule for this tower (`tower.crosspath.*`; none: its definition's).
+    pub mod_crosspath: Option<crate::data::Crosspath>,
     /// A one-off animation the game triggered (the temple opening: Animator state
     /// SunTempleUpgrade / SunTempleUpgradeTier5) and seconds since (display only).
     pub show: Option<(String, f32)>,
@@ -13059,17 +13061,31 @@ impl Game {
             self.sound(&s.upgrade, None);
             self.voice(&s.hero_upgrade, VOICE, VOICE_GAP);
             // Mods: each level gained from xp is an upgrade on path 0 costing nothing, the owner's.
-            // (Not while the runtime is applying commands: a `hero_xp`'s levels go unnoted.)
-            if self.mod_runtime.listens("on_tower_upgraded") {
-                use crate::mod_events::ev;
-                let (rhai, player) = (self.mod_runtime.rhai_listens("on_tower_upgraded"), self.mod_tower_player(self.towers[t].id));
-                for _ in from_level..self.towers[t].tiers[0] {
-                    let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, 0.0).n(ev::COST, 0.0).n(ev::PLAYER, player as f64)
-                        .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": 0, "cost": 0.0, "player": player}));
-                    self.mod_event_payload("on_tower_upgraded", None, payload);
-                }
+            // (While commands apply the runtime is out of the game and this notes nothing; `hero_xp`
+            // notes its levels itself.)
+            let player = self.mod_tower_player(self.towers[t].id);
+            for _ in from_level..self.towers[t].tiers[0] {
+                self.mod_note_upgraded(t, 0, 0.0, player);
             }
         }
+    }
+
+    /// Mods' `on_tower_upgraded` for tower `t`'s upgrade on `path` (`cost`, by `player`).
+    pub(crate) fn mod_note_upgraded(&mut self, t: usize, path: usize, cost: f64, player: i64) {
+        if !self.mod_runtime.listens("on_tower_upgraded") {
+            return;
+        }
+        use crate::mod_events::ev;
+        let rhai = self.mod_runtime.rhai_listens("on_tower_upgraded");
+        let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, path as f64).n(ev::COST, cost).n(ev::PLAYER, player as f64)
+            .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": player}));
+        self.mod_event_payload("on_tower_upgraded", None, payload);
+    }
+
+    /// Tower `t`'s crosspath rule: a mod's for it, else its definition's, else the game's.
+    pub(crate) fn crosspath(&self, t: usize) -> crate::data::Crosspath {
+        let tw = &self.towers[t];
+        tw.mod_crosspath.or_else(|| self.tower_tiers[tw.def].as_ref().and_then(|tt| tt.crosspath)).unwrap_or(crate::data::Crosspath::GAME)
     }
 
     /// XP still needed for tower `t`'s next level, and that level's xpCost.
@@ -13316,6 +13332,7 @@ impl Game {
             redeploying: false,
             items: Vec::new(),
             tier_cap: 5,
+            mod_crosspath: None,
             boosts: Vec::new(),
             biohacked: 0.0,
             paragon: None,
@@ -17412,6 +17429,7 @@ impl Game {
             redeploying: false,
             items: Vec::new(),
             tier_cap: 5,
+            mod_crosspath: None,
             boosts: Vec::new(),
             biohacked: 0.0,
             paragon: None,
@@ -20952,10 +20970,9 @@ impl Game {
         if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
             return None;
         }
-        // BTD6 crosspath rule: at most two paths used, at most one above tier 2.
-        let used = next.iter().filter(|&&x| x > 0).count();
-        let high = next.iter().filter(|&&x| x > 2).count();
-        if used > 2 || high > 1 || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
+        // BTD6 crosspath rule: at most two paths used, at most one above tier 2 (a mod may set its
+        // own, for the tower or its definition: `crosspath`).
+        if !self.crosspath(t).allows(next) || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
             return None;
         }
         // BeastHandlerUpgradeLock.IsUpgradeBlocked (VERIFIED-DISASM @0xd220e0): buying a path's
@@ -21496,13 +21513,8 @@ impl Game {
                 (!matches!(n.as_str(), "UpgradeEffect" | "UpgradeEffectTier5" | "HeroUpgradeEffect" | "HeroUpgradeEffectLv20")).then_some((o.pos, n))
             })
             .collect();
-        if self.mod_runtime.listens("on_tower_upgraded") {
-            use crate::mod_events::ev;
-            let (rhai, player) = (self.mod_runtime.rhai_listens("on_tower_upgraded"), self.mod_actor_player(Some(self.towers[t].id)));
-            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, path as f64).n(ev::COST, cost).n(ev::PLAYER, player as f64)
-                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": player}));
-            self.mod_event_payload("on_tower_upgraded", None, payload);
-        }
+        let player = self.mod_actor_player(Some(self.towers[t].id));
+        self.mod_note_upgraded(t, path, cost, player);
         for (p, n) in pets {
             self.place_fx.push((p, n, 1.0));
         }

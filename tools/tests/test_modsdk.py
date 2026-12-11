@@ -49,6 +49,8 @@ class ModSdkTests(unittest.TestCase):
         self.assertEqual(mod.manifest["content"][-1]["projectile"]["damage"],10)
         with self.assertRaises(ValueError):tower.upgrade(3,1)
         with self.assertRaises(ValueError):tower.upgrade(1,6)
+        tower.crosspath(high=2,states={"550":"500"})
+        self.assertEqual(mod.manifest["content"][-1],{"op":"crosspath","tower":tower.id,"high":2,"states":{"550":"500"}})
         hero=mod.tower("quincy2",base="Quincy")
         hero.hero_level(10,xp=4000,stats={"range":60}).xp_scale(1.5)
         hero.edit_ability("Rapid Shot",cooldown=30.0).remove_ability("Storm of Arrows",tier=15)

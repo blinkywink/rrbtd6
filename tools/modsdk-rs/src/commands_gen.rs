@@ -277,6 +277,17 @@ impl HeroXp {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Buys a tower's next upgrade on `path` (0 top, 1 middle, 2 bottom; a hero's level: 0) as the player would; `player`: from that player's cash, their own tower only.
+pub fn upgrade_tower(tower: u64, path: u8) -> UpgradeTower { UpgradeTower(Op::new(25).int(1, tower as i64).int(2, path as i64)) }
+/// The `upgrade_tower` command (id 25); `send` it.
+#[must_use]
+pub struct UpgradeTower(Op);
+impl UpgradeTower {
+    pub fn player(self, v: u8) -> Self { UpgradeTower(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
     pub const QUERY: u16 = 1;

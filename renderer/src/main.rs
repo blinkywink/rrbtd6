@@ -185,7 +185,15 @@ fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,St
 /// The tier-index keys of tower `t`'s model and, for a Paragon, of its top: the display level's
 /// own versions when exported ("paragon3", "paragon_top3"), else the first level's.
 fn model_keys(game: &Game, t: &game::Tower, idx: &HashMap<String, String>) -> (String, Option<String>) {
-    let Some(lvl) = game.paragon_level(t) else { return (t.tier_key(), None) };
+    let Some(lvl) = game.paragon_level(t) else {
+        // (A mod's copied crosspath state shows its source's model: `TowerTiers::model_from`.)
+        let key = t.tier_key();
+        let key = match game.tower_tiers[t.def].as_ref().and_then(|tt| tt.model_from.get(&key)) {
+            Some(from) if !idx.contains_key(&key) => from.clone(),
+            _ => key,
+        };
+        return (key, None);
+    };
     let pick = |base: &str| {
         let k = format!("{base}{lvl}");
         if idx.contains_key(&k) { k } else { base.to_string() }

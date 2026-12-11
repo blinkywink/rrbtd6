@@ -73,6 +73,8 @@ pub struct Fields {
     pub tag_add:Option<TagPatch>,
     pub tag_remove:Option<String>,
     pub xp_rate:Option<f32>,
+    /// `tower.crosspath.*`: each sets one number of the tower's own rule.
+    pub crosspath_paths:Option<u8>,pub crosspath_high:Option<u8>,pub crosspath_above:Option<u8>,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +86,7 @@ fn target(s:&str)->Option<TargetMode>{Some(match s{
 impl Patch {
     pub fn validate(&self)->Result<(),String>{
         let f=&self.fields;
-        let has_tower=f.target.is_some()||f.point.is_some()||f.xp_rate.is_some();
+        let has_tower=f.target.is_some()||f.point.is_some()||f.xp_rate.is_some()||f.crosspath_paths.is_some()||f.crosspath_high.is_some()||f.crosspath_above.is_some();
         let has_proj=f.damage.is_some()||f.pierce.is_some()||f.velocity.is_some()||f.remaining.is_some();
         let has_bloon=f.hp.is_some()||f.distance.is_some()||f.path.is_some()||f.hold.is_some()||f.position.is_some()
             ||f.slow.is_some()||f.tag_add.is_some()||f.tag_remove.is_some();
@@ -96,6 +98,7 @@ impl Patch {
             ||f.tag_add.as_ref().is_some_and(|t|t.name.is_empty()||t.name.len()>64||!t.secs.is_finite()||!(0.0..=3600.0).contains(&t.secs))
             ||f.tag_remove.as_ref().is_some_and(|s|s.is_empty()||s.len()>64)
             ||[f.damage,f.pierce].into_iter().flatten().any(|v|!v.is_finite()||!(0.0..=1e9).contains(&v))
+            ||f.crosspath_paths.is_some_and(|v|!(1..=3).contains(&v))||f.crosspath_high.is_some_and(|v|v>3)||f.crosspath_above.is_some_and(|v|v>5)
             ||f.xp_rate.is_some_and(|v|!v.is_finite()||!(0.0..=100.0).contains(&v))
             ||f.remaining.is_some_and(|v|!v.is_finite()||!(0.0..=3600.0).contains(&v))
             ||f.velocity.is_some_and(|v|v.iter().any(|x|!x.is_finite()||x.abs()>1e5))
@@ -115,6 +118,13 @@ impl Patch {
                 }
                 if let Some(point)=f.point{if g.uses_point(i)||g.has_point_attack(i){g.towers[i].point=Some(point);}}
                 if let Some(rate)=f.xp_rate{g.towers[i].mod_xp_rate=rate;}
+                if f.crosspath_paths.is_some()||f.crosspath_high.is_some()||f.crosspath_above.is_some(){
+                    let mut c=g.crosspath(i);
+                    if let Some(v)=f.crosspath_paths{c.paths=v;}
+                    if let Some(v)=f.crosspath_high{c.high=v;}
+                    if let Some(v)=f.crosspath_above{c.above=v;}
+                    g.towers[i].mod_crosspath=Some(c);
+                }
             },
             Kind::Bloons=>g.mod_patch_bloon(self.id,self.layer,f),
             Kind::Projectiles=>if let Some(p)=g.projectiles.iter_mut().find(|p|p.uid==self.id){

@@ -63,6 +63,9 @@ helpers! {
     7 ability(tower: u64, index: usize) -> [cooldown_left, cooldown, ready, uses] = |g| g.mod_ability(tower, index);
     /// The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have.
     8 hero_level_xp(tower: u64, level: u8) -> [xp] = |g| g.mod_hero_level_xp(tower, level).map(|x| [x]);
+    /// What tower `tower`'s next upgrade on `path` costs the acting player now (a hero: its next
+    /// level); none if it has none or the crosspath rule doesn't allow it.
+    9 next_upgrade(tower: u64, path: usize) -> [cost] = |g| g.mod_next_upgrade(tower, path).map(|c| [c]);
 }
 
 #[cfg(test)]

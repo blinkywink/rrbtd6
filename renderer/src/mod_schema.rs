@@ -28,6 +28,9 @@ fn int(v: f64) -> bool { v.fract() == 0.0 }
 fn bits(b: &Bloon, d: &BloonDef) -> u32 { crate::mod_refs::bloon_bits_of(b, d) }
 fn b01(v: bool) -> f64 { v as u8 as f64 }
 fn hero<'a>(g: &'a Game, t: &Tower) -> Option<&'a crate::data::HeroDef> { g.hero_def(t.def) }
+fn rule(g: &Game, t: &Tower) -> crate::data::Crosspath {
+    t.mod_crosspath.or_else(|| g.tower_tiers[t.def].as_ref().and_then(|tt| tt.crosspath)).unwrap_or(crate::data::Crosspath::GAME)
+}
 // (Closures through generic functions, so a row's `|(g, b, d)|` needs no types written.)
 fn read<C>(c: C, f: impl FnOnce(C) -> f64) -> f64 { f(c) }
 fn check(v: f64, f: impl FnOnce(f64) -> bool) -> bool { f(v) }
@@ -139,6 +142,12 @@ entity_fields! { tower, Tower, ctx |g, i| (g, &g.towers[i]), cur |g, i| { let t 
     133 "tower.hero.xp_scale" "Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers." => get |(g, t): (&Game, &Tower)| hero(g, t).map_or(0.0, |h| h.xp_scale as f64);
     134 "tower.hero.xp_rate" "A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none)." => get |(_, t): (&Game, &Tower)| t.mod_xp_rate as f64,
         set |v| (0.0..=100.0).contains(&v) => |_, x| patch(|f| f.xp_rate = Some(x as f32));
+    136 "tower.crosspath.paths" "Its crosspath rule: paths it may use, 1 to 3 (the game's: 2). A combination also needs a state (`crosspath` content edit)." => get |(g, t): (&Game, &Tower)| rule(g, t).paths as f64,
+        set |v| int(v) && (1.0..=3.0).contains(&v) => |_, x| patch(|f| f.crosspath_paths = Some(x as u8));
+    137 "tower.crosspath.high" "Its crosspath rule: paths that may go above `tower.crosspath.above`, 0 to 3 (the game's: 1)." => get |(g, t): (&Game, &Tower)| rule(g, t).high as f64,
+        set |v| int(v) && (0.0..=3.0).contains(&v) => |_, x| patch(|f| f.crosspath_high = Some(x as u8));
+    138 "tower.crosspath.above" "Its crosspath rule: the tier `tower.crosspath.high` counts paths above, 0 to 5 (the game's: 2)." => get |(g, t): (&Game, &Tower)| rule(g, t).above as f64,
+        set |v| int(v) && (0.0..=5.0).contains(&v) => |_, x| patch(|f| f.crosspath_above = Some(x as u8));
     135 "tower.abilities" "How many abilities it has now (`ability` helper: index 0 up)." => get |(g, t): (&Game, &Tower)| g.tier_of(t).map_or(0.0, |tr| tr.abilities.len() as f64);
     191 "tower.player" "Owner's co-op slot." => get |(g, t): (&Game, &Tower)| g.mod_tower_player(t.id) as f64;
 }

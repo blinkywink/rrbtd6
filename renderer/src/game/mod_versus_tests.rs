@@ -606,6 +606,38 @@ fn on_tick(ctx) {{ if ctx.tick == 3 {{ return [#{{op: "place_tower", tower: "Dar
     assert_eq!(w[0], before[0] - zero.2, "player 0 for theirs, not for the button's");
 }
 
+/// `upgrade_tower` with `player`: only that player's own tower, paid from their wallet, noted as
+/// theirs (`on_tower_upgraded`); peers agree.
+#[test]
+fn mod_versus_upgrade_tower_for_a_player() {
+    let make = |a: [f32; 2], b: [f32; 2]| coop(vec![rhai(&format!(r#"
+fn on_tick(ctx) {{
+    if ctx.tick == 2 {{ return [#{{op: "place_tower", tower: "DartMonkey", pos: [{}, {}], player: 1}}, #{{op: "place_tower", tower: "DartMonkey", pos: [{}, {}], player: 0}}]; }}
+    if ctx.tick == 3 {{ let out = []; for t in query_towers(0, 10) {{ out.push(#{{op: "upgrade_tower", tower: t.id, path: 0, player: 1}}); }} return out; }}
+    []
+}}
+fn on_tower_upgraded(ctx) {{ [#{{op: "lives", value: 100 + ctx.event.player}}] }}
+"#, a[0], a[1], b[0], b[1]))]);
+    let (probe, _) = coop(vec![]);
+    let (a, b) = (spot(&probe, "DartMonkey", 0), spot(&probe, "DartMonkey", 3));
+    let ((mut ga, mut ra), (mut gb, mut rb)) = (make(a, b), make(a, b));
+    let mut f = Frames::new();
+    let before = wallets(&ga);
+    for _ in 0..6 {
+        let fr = f.of(vec![]);
+        assert_eq!(ra.apply(&mut ga, &fr).unwrap(), rb.apply(&mut gb, &fr).unwrap());
+        assert_eq!(ra.digest(&ga), rb.digest(&gb));
+    }
+    let tiers = |p: [f32; 2]| ga.towers.iter().find(|t| t.sub.is_none() && (t.pos[0] - p[0]).abs() < 0.01 && (t.pos[1] - p[1]).abs() < 0.01).unwrap();
+    let (one, zero) = (tiers(a), tiers(b));
+    assert_eq!((one.tiers, zero.tiers), ([1, 0, 0], [0, 0, 0]), "player 1's own tower only");
+    let after = wallets(&ga);
+    assert!(one.invested > zero.invested);
+    assert_eq!(before[1] - after[1], one.invested, "player 1 paid for their tower and its upgrade");
+    assert_eq!(before[0] - after[0], zero.invested, "player 0 only for theirs");
+    assert_eq!(ga.lives, 101.0, "noted as player 1's");
+}
+
 // ---- Stage 2. The example: tools/mod_examples/versus-lanes ----
 
 /// Infernal (track 0 the top lane, track 1 the bottom one), two players.

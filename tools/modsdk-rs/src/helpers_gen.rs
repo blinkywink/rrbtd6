@@ -43,3 +43,6 @@ pub struct Ability { pub cooldown_left: f64, pub cooldown: f64, pub ready: f64, 
 
 ///The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have.
 pub fn hero_level_xp(tower: f64, level: u8) -> Option<f64> { run::<1>(8, &[tower as f64, level as f64]).map(|o| o[0]) }
+
+///What tower `tower`'s next upgrade on `path` costs the acting player now (a hero: its next level); none if it has none or the crosspath rule doesn't allow it.
+pub fn next_upgrade(tower: f64, path: u32) -> Option<f64> { run::<1>(9, &[tower as f64, path as f64]).map(|o| o[0]) }

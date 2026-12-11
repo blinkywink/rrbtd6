@@ -115,6 +115,9 @@ records! { Command, COMMANDS, build;
     23 PointerLock { 1 on: bool, 2 player: Option<u8> = None }
     /// Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up.
     24 HeroXp { 1 tower: u64, 2 amount: f32 }
+    /// Buys a tower's next upgrade on `path` (0 top, 1 middle, 2 bottom; a hero's level: 0) as the
+    /// player would; `player`: from that player's cash, their own tower only.
+    25 UpgradeTower { 1 tower: u64, 2 path: u8, 3 player: Option<u8> = None }
 }
 
 records! { Spec, SPECS, build_spec;

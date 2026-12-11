@@ -102,6 +102,32 @@ impl Game{
         match (prev,saved){(Some(a),_)=>self.coop_actor(a),(None,Some((f,d)))=>{self.free_towers=f;self.sim_discounts=d;},_=>{}}
         placed
     }
+    /// Mod API `upgrade_tower`: buys tower `id`'s next upgrade on `path` as the player would (their
+    /// cash and discounts; refused if they can't, the upgrade isn't allowed, or with `player` the
+    /// tower isn't theirs). Without `player`: the acting player's, as a bought upgrade is. Some((what
+    /// it cost, the player)) when bought.
+    pub(crate) fn mod_upgrade_tower(&mut self,id:u64,path:u8,player:Option<u8>)->Option<(f64,i64)>{
+        let t=self.towers.iter().position(|t|t.id==id&&t.sub.is_none())?;
+        if path>2{return None;}
+        let path=path as usize;
+        let cost=self.next_upgrade(t,path)?.1;
+        let Some(p)=player else{
+            let by=self.mod_actor_player(Some(id));
+            return self.upgrade(t,path).then_some((cost,by));
+        };
+        if self.mod_tower_player(id)!=p as i64{return None;}
+        let Some(w)=&self.coop_wallets else{return (p==0&&self.upgrade(t,path)).then_some((cost,0))};
+        if !w.players.contains(&p){return None;}
+        let prev=w.actor;
+        if prev==Some(p){return self.upgrade(t,path).then_some((cost,p as i64));}
+        let saved=prev.is_none().then(||(std::mem::take(&mut self.free_towers),std::mem::take(&mut self.sim_discounts)));
+        if prev.is_some(){self.coop_end_actor();}
+        self.coop_actor(p);
+        let done=self.upgrade(t,path);
+        self.coop_end_actor();
+        match (prev,saved){(Some(a),_)=>self.coop_actor(a),(None,Some((f,d)))=>{self.free_towers=f;self.sim_discounts=d;},_=>{}}
+        done.then_some((cost,p as i64))
+    }
     fn mod_place_owned(&mut self,def:usize,pos:[f32;2],p:u8)->bool{
         let before=self.towers.len();
         if !self.place(def,pos){return false;}

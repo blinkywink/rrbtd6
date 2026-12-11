@@ -77,6 +77,14 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   merged); a new one (or one with `from`, a JSON pointer to an ability to copy) goes into every
   state that lacks it. `custom_tag` makes it a scripted ability (`on_ability`). Fields are the
   game's ability fields; an unknown one is refused, and the result must read as an ability.
+- `crosspath`: `{op,tower,paths?,high?,above?,states?}` sets a tower's crosspath rule: at most
+  `paths` paths used (1-3), at most `high` of them (0-3) above tier `above` (0-5); each left out
+  keeps the current one, at first the game's 2 / 1 / 2. Every combination the rule allows that has
+  no state gets one: `states` (`{"550": "500"}`, new key -> the existing state it copies), else a
+  copy of its nearest state (its highest path, the next capped at tier 2: 5-5-0 copies 5-2-0). A
+  copy keeps only its source's effects and shows its source's model; `upgrade_patch` and `ability`
+  edits written after it reach it by its digits (a 5-5-0 includes the middle path's tier 3-5
+  upgrades). Not for heroes. Three paths and five tiers stay the limit.
 - `copy`: `{op,from,path}` copies an existing native definition to another existing path.
   The SDK uses this for reusable projectile templates, e.g.
   `bomb = mod.projectile("bomb", base_tower="BombShooter", damage=10)` and
@@ -107,10 +115,13 @@ mod.mode("practice", base="Medium", cash=2000)
 mod.all_modes(lives=500)
 mod.set("/modes/Medium/cash", 1500)
 # Heroes: levels, xp curve, abilities.
+dart = mod.tower("dart-plus", base="DartMonkey")
 quincy = mod.tower("quincy-plus", base="Quincy")
 quincy.hero_level(10, xp=4000, stats={"range": 60}).xp_scale(1.5)
 quincy.edit_ability("Rapid Shot", cooldown=30.0).remove_ability("Storm of Arrows", tier=15)
 quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")
+# Crosspaths: two paths to tier 5 (5-5-0), the new states copied from their nearest.
+dart.crosspath(high=2)
 ```
 
 Projectile/weapon helpers default to tier `000`, attack 0, weapon 0. Pass `tier`, `attack` or
@@ -344,7 +355,8 @@ Define only the callbacks you need. Available hooks: `on_new_game`, `on_round_st
 `on_round_end`, `on_tower_placed`, `on_tower_sold`, `on_tower_upgraded`, `on_set_point`, `on_towers_changed`,
 `on_pop`, `on_ability`, `on_map_pick`, `on_query`, and `on_tick`. Pop callbacks aggregate all pops in one simulation step.
 `on_tower_upgraded` also comes once for each level a hero gains from xp (path 0, cost 0, the
-hero's owner as player; not for levels a `hero_xp` command gives). Tick interval uses
+hero's owner as player), and for the upgrades `upgrade_tower` and `hero_xp` commands make, right
+after the callback that sent them (its commands applied first). Tick interval uses
 simulation steps (60 per simulated second), not render frames. No callbacks run while
 paused, except explicit UI actions. `this` is a per-script, per-match map; it is not a
 save file. Helpers must be functions; top-level script statements are not executed. Call a helper
@@ -799,6 +811,15 @@ state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or 
   `tower.hero.xp`, `next_xp`, `max_level`, `xp_scale`, `xp_rate` (writable: 0-100, x every gain);
   abilities: `tower.abilities` and the `ability(tower, index)` helper; a level's cost:
   `hero_level_xp(tower, level)`.
+- `upgrade_tower {tower, path, player}`: buys a tower's next upgrade on `path` (0 top, 1 middle,
+  2 bottom; a hero's next level: 0) as the player would: their cash and discounts, the tower's
+  crosspath rule. `player`: from that player's wallet, and only their own tower; without it the
+  acting player's, as a bought upgrade. Refused (nothing happens) when it can't be bought; the
+  `next_upgrade(tower, path)` helper gives the cost, or nothing. `before_upgrade` isn't asked
+  (the mod chose it); `on_tower_upgraded` comes after the command's batch.
+- Crosspath fields (writable, a tower's own rule over its definition's): `tower.crosspath.paths`
+  (1-3), `tower.crosspath.high` (0-3), `tower.crosspath.above` (0-5). A combination also needs a
+  state, so outside a `crosspath` edit's tower they can only make the rule stricter.
 - `camera_reset {player}`: the normal camera again (also when the script is disabled or a match
   starts). While a mod camera is active the pause menu has a **Reset camera** button (the normal
   view until the script's next `camera`).
@@ -1095,8 +1116,8 @@ Synchronous read helpers inside callbacks also expose bounded track and entity q
 `closest_point(x, y)` (`#{path, distance, x, y, heading, dist_to_track}`),
 `query_bloons_near(x, y, radius, limit)`, `query_bloons(offset, limit)`,
 `query_towers(offset, limit)`, `query_tower(id)`, `has_mod_tag(bloon_id, tag)`,
-`ability(tower_id, index)` (`#{cooldown_left, cooldown, ready, uses}`: seconds, this round's uses)
-and `hero_level_xp(tower_id, level)`. (Rhai. Wasm has the track, ability and hero ones as
+`ability(tower_id, index)` (`#{cooldown_left, cooldown, ready, uses}`: seconds, this round's uses),
+`hero_level_xp(tower_id, level)` and `next_upgrade(tower_id, path)` (its cost, or nothing). (Rhai. Wasm has the track, ability and hero ones as
 `helpers::...` by number, and entities through `Query` / `rows`.)
 
 Positions use native world coordinates. Projectile velocity is world units per step;

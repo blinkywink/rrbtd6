@@ -73,6 +73,12 @@ pub mod id {
     pub const TOWER_HERO_XP_SCALE: u32 = 133;
     /// A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none).
     pub const TOWER_HERO_XP_RATE: u32 = 134;
+    /// Its crosspath rule: paths it may use, 1 to 3 (the game's: 2). A combination also needs a state (`crosspath` content edit).
+    pub const TOWER_CROSSPATH_PATHS: u32 = 136;
+    /// Its crosspath rule: paths that may go above `tower.crosspath.above`, 0 to 3 (the game's: 1).
+    pub const TOWER_CROSSPATH_HIGH: u32 = 137;
+    /// Its crosspath rule: the tier `tower.crosspath.high` counts paths above, 0 to 5 (the game's: 2).
+    pub const TOWER_CROSSPATH_ABOVE: u32 = 138;
     /// How many abilities it has now (`ability` helper: index 0 up).
     pub const TOWER_ABILITIES: u32 = 135;
     /// Owner's co-op slot.
@@ -343,6 +349,15 @@ pub mod tower_ref {
     /// A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none).
     pub fn hero_xp_rate(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP_RATE) }
     pub fn set_hero_xp_rate(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_HERO_XP_RATE, v) }
+    /// Its crosspath rule: paths it may use, 1 to 3 (the game's: 2). A combination also needs a state (`crosspath` content edit).
+    pub fn crosspath_paths(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_PATHS) }
+    pub fn set_crosspath_paths(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_PATHS, v) }
+    /// Its crosspath rule: paths that may go above `tower.crosspath.above`, 0 to 3 (the game's: 1).
+    pub fn crosspath_high(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_HIGH) }
+    pub fn set_crosspath_high(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_HIGH, v) }
+    /// Its crosspath rule: the tier `tower.crosspath.high` counts paths above, 0 to 5 (the game's: 2).
+    pub fn crosspath_above(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_ABOVE) }
+    pub fn set_crosspath_above(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_ABOVE, v) }
     /// How many abilities it has now (`ability` helper: index 0 up).
     pub fn abilities(r: Ref) -> Option<f64> { get(r, super::id::TOWER_ABILITIES) }
     /// Owner's co-op slot.

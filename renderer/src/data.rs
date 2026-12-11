@@ -768,6 +768,29 @@ pub struct TowerTiers {
     /// Heroes: XP leveling (tiers are [level, 0, 0]).
     #[serde(default)]
     pub hero: Option<HeroDef>,
+    /// A mod's crosspath rule (none: the game's).
+    #[serde(default)]
+    pub crosspath: Option<Crosspath>,
+    /// A mod's tier states copied from another (the `crosspath` edit): the state whose model each
+    /// one shows.
+    #[serde(default)]
+    pub model_from: HashMap<String, String>,
+}
+
+/// Which tier combinations may be bought: at most `paths` paths used, at most `high` of them above
+/// tier `above` (a state for the combination must exist too).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Crosspath {
+    pub paths: u8,
+    pub high: u8,
+    pub above: u8,
+}
+impl Crosspath {
+    /// BTD6's: two paths, one above tier 2.
+    pub const GAME: Crosspath = Crosspath { paths: 2, high: 1, above: 2 };
+    pub fn allows(&self, t: [u8; 3]) -> bool {
+        t.iter().filter(|&&x| x > 0).count() <= self.paths as usize && t.iter().filter(|&&x| x > self.above).count() <= self.high as usize
+    }
 }
 
 impl TowerTiers {

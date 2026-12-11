@@ -491,6 +491,7 @@ fn helper(g:&Game,name:&str,args:&[Value])->Value{
             let [cooldown_left,cooldown,ready,uses]=g.mod_ability(u64::try_from(int(0)?).ok()?,usize::try_from(int(1)?).ok()?)?;
             json!({"cooldown_left":cooldown_left,"cooldown":cooldown,"ready":ready!=0.0,"uses":uses})
         },
+        "next_upgrade"=>json!(g.mod_next_upgrade(u64::try_from(int(0)?).ok()?,usize::try_from(int(1)?).ok()?)?),
         "hero_level_xp"=>json!(g.mod_hero_level_xp(u64::try_from(int(0)?).ok()?,u8::try_from(int(1)?).ok()?)?),
         "track_info"=>{
             let path=usize::try_from(int(0)?).ok()?;
@@ -538,6 +539,7 @@ fn scoped_helpers(e:&mut Engine){
     e.register_fn("cash_of",|slot:i64|run("cash_of",&[json!(slot)]));
     e.register_fn("track_info",|path:i64|run("track_info",&[json!(path)]));
     e.register_fn("ability",|tower:i64,index:i64|run("ability",&[json!(tower),json!(index)]));
+    e.register_fn("next_upgrade",|tower:i64,path:i64|run("next_upgrade",&[json!(tower),json!(path)]));
     e.register_fn("hero_level_xp",|tower:i64,level:i64|run("hero_level_xp",&[json!(tower),json!(level)]));
     e.register_fn("point_at",|path:i64,distance:f64|run("point_at",&[json!(path),json!(distance)]));
     e.register_fn("closest_point",|x:f64,y:f64|run("closest_point",&[json!(x),json!(y)]));
@@ -712,6 +714,10 @@ pub struct Runtime {
     /// `Game::mod_apply_spawns`), the uids of mod-spawned projectiles still alive (sorted), and
     /// the step and number spawned in it (`mod_spawn`'s caps).
     pub spawns:Vec<crate::mod_spawn::Spawn>,
+    /// Upgrades the dispatch's commands made (`upgrade_tower`, `hero_xp`'s levels): (tower id, path,
+    /// cost, player), noted as `on_tower_upgraded` right after it (the runtime is out of the game
+    /// while commands apply, so the upgrade can't note them itself).
+    pub upgraded:Vec<(u64,u8,f64,i64)>,
     /// Slots (data, timers) the dispatch's hooks wrote on those, stored once they are made.
     pub spawn_slots:Vec<(i64,crate::mod_refs::Slot)>,
     pub spawn_live:Vec<u64>,
@@ -995,7 +1001,15 @@ impl Runtime {
                 Command::Cash{amount,player}=>g.mod_cash(amount,player),
                 Command::Lives{value}=>{g.lives=value;g.last_set_health=value;},
                 Command::Spawn{name,count,spacing,path,camo,regrow,fortified}=>{g.sandbox_spawn_on(&name,camo,regrow,fortified,count,spacing,path);},
-                Command::HeroXp{tower,amount}=>{if amount.is_finite()&&let Some(t)=g.towers.iter().position(|t|t.id==tower&&t.sub.is_none()){g.add_hero_xp(t,amount);}},
+                Command::HeroXp{tower,amount}=>{if amount.is_finite()&&let Some(t)=g.towers.iter().position(|t|t.id==tower&&t.sub.is_none()){
+                    let from=g.towers[t].tiers[0];
+                    g.add_hero_xp(t,amount);
+                    let player=g.mod_tower_player(tower);
+                    for _ in from..g.towers[t].tiers[0]{self.upgraded.push((tower,0,0.0,player));}
+                }},
+                Command::UpgradeTower{tower,path,player}=>{
+                    if let Some((cost,by))=g.mod_upgrade_tower(tower,path,player){self.upgraded.push((tower,path,cost,by));}
+                },
                 Command::PlaceTower{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.mod_place_tower(def,pos,player);}},
                 Command::EndMatch{winner,winners,losers}=>{
                     let one=winner.map(|w|vec![w]);
@@ -1078,7 +1092,16 @@ impl Runtime {
 impl Game {
     pub fn mod_intercept(&mut self,event:&str,payload:Payload)->Decision{
         let mut runtime=std::mem::take(&mut self.mod_runtime);
-        let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;result
+        let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;
+        self.mod_note_command_upgrades();
+        result
+    }
+    /// `on_tower_upgraded` for the upgrades the last dispatch's commands made, in order.
+    fn mod_note_command_upgrades(&mut self){
+        if self.mod_runtime.upgraded.is_empty(){return;}
+        for (id,path,cost,player) in std::mem::take(&mut self.mod_runtime.upgraded){
+            if let Some(t)=self.towers.iter().position(|t|t.id==id){self.mod_note_upgraded(t,path as usize,cost,player);}
+        }
     }
     /// A hook with no payload of its own: its event is `{player}` (`ctx.player`: the presser of a
     /// widget button, the starter of a round, -1 / 0 for the step's own work); `on_match_start`'s
@@ -1118,6 +1141,7 @@ impl Game {
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         runtime.dispatch(self,event,owner,payload);
         self.mod_runtime=runtime;
+        self.mod_note_command_upgrades();
         // (Its `spawn_projectile`s, now: nothing native has run since, so their uids are the ones
         // the calls returned.)
         if !self.mod_runtime.spawns.is_empty(){let s=std::mem::take(&mut self.mod_runtime.spawns);self.mod_apply_spawns(s);}
@@ -1402,9 +1426,12 @@ mod tests {
         let (hid,did)=(g.towers[h].id,g.towers[d].id);
         let next=g.hero_progress(h).unwrap().1;
         g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"xp".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
-            source:format!("fn on_tick(ctx) {{ [#{{op:\"hero_xp\",tower:{hid},amount:{}}}, #{{op:\"hero_xp\",tower:{did},amount:500.0}}] }}",next+1.0)}]);
+            source:format!("fn on_tick(ctx) {{ [#{{op:\"hero_xp\",tower:{hid},amount:{}}}, #{{op:\"hero_xp\",tower:{did},amount:500.0}}] }}
+                fn on_tower_upgraded(ctx) {{ [#{{op:\"cash\",amount:0.5 + ctx.event.path + ctx.event.cost}}] }}",next+1.0)}]);
+        let cash=g.cash;
         g.mod_event("on_tick",None);
         assert!(g.mod_runtime.active());
+        assert_eq!(g.cash,cash+0.5,"the command's level is noted after it (on_tower_upgraded: path 0, cost 0)");
         assert_eq!(g.towers[h].tiers[0],2,"one level's xp (+1) reaches level 2");
         assert_eq!(g.towers[h].xp,1.0);
         assert_eq!((g.towers[d].tiers,g.towers[d].xp),([0,0,0],0.0),"not a hero: nothing");
@@ -1480,6 +1507,54 @@ mod tests {
         let pops=g.towers[d].pops;
         for _ in 0..600{g.step();}
         assert!(g.towers[d].pops>pops,"the copied Blade Maelstrom's dart tower keeps popping");
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn upgrade_tower_and_crosspath_rules(){
+        use crate::game::tests_support::place_near;
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let manifest=crate::modding::Manifest::parse(br#"{"api_version":1,"id":"cp","name":"Crosspaths","version":"1.0.0","content":[
+            {"op":"tower","id":"cp_dart","base":"DartMonkey"},
+            {"op":"crosspath","tower":"cp_dart","paths":3,"high":3}]}"#).unwrap();
+        let mut g=Game::new(serde_json::from_str(&crate::modding::content::compile(&data,&[&manifest]).unwrap()).unwrap());
+        g.cash=1e9;
+        let def=|g:&Game,n:&str|g.tower_defs.iter().position(|(id,_)|id==n).unwrap();
+        let (plain,cp)=(def(&g,"DartMonkey"),def(&g,"cp_dart"));
+        assert_eq!(g.tower_tiers[cp].as_ref().unwrap().model_from.get("555").map(String::as_str),Some("520"));
+        let d0=place_near(&mut g,plain,200.0);
+        let d1=place_near(&mut g,cp,320.0);
+        let (id0,id1)=(g.towers[d0].id,g.towers[d1].id);
+        // Each tick: buy every upgrade the rule allows; `on_tower_upgraded` (noted after the commands)
+        // counts them and keeps the last cost.
+        g.mod_runtime=Runtime::new(vec![Definition{api:1,id:"up".into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),
+            source:format!("fn on_tick(ctx) {{ let out = []; for p in 0..3 {{ if type_of(next_upgrade({id1}, p)) != \"()\" {{ out.push(#{{op:\"upgrade_tower\",tower:{id1},path:p}}); }} }}
+                out.push(#{{op:\"upgrade_tower\",tower:{id0},path:1,player:1}}); out }}
+                fn on_tower_upgraded(ctx) {{ [#{{op:\"lives\",value:ctx.event.cost}}] }}")}]);
+        let mut last=0.0;
+        for _ in 0..5{
+            let costs:Vec<f64>=(0..3).filter_map(|p|g.mod_next_upgrade(id1,p)).collect();
+            let cash=g.cash;
+            g.mod_event("on_tick",None);
+            assert!(g.mod_runtime.active());
+            assert!((cash-g.cash-costs.iter().sum::<f64>()).abs()<1e-6,"paid what next_upgrade said");
+            last=*costs.last().unwrap();
+            assert_eq!(g.lives,last,"on_tower_upgraded came for each, last cost last");
+        }
+        assert_eq!((g.towers[d1].tiers,g.lives),([5,5,5],last),"5-5-5 under its own rule");
+        assert_eq!(g.towers[d0].tiers,[0,0,0],"single player: no player 1");
+        assert!(g.tier(d1).is_some());
+        for _ in 0..60{g.step();}
+        // The plain Dart Monkey keeps the game's rule; a tower's own rule (here one path) is stricter.
+        assert!(g.upgrade(d0,0)&&g.upgrade(d0,0)&&g.upgrade(d0,0)&&g.upgrade(d0,1)&&g.upgrade(d0,1));
+        assert!(!g.upgrade(d0,1)&&!g.upgrade(d0,2),"3-2-0: the game's rule");
+        let d2=place_near(&mut g,plain,420.0);
+        let id2=g.towers[d2].id;
+        g.mod_runtime.writes.push(crate::mod_refs::Write::Set{r:crate::mod_refs::make(crate::mod_refs::TOWER,id2),field:136,value:1.0,layer:0});
+        g.mod_apply_writes();
+        assert_eq!(crate::mod_schema::tower::get(&g,d2,136),Some(1.0));
+        assert!(g.upgrade(d2,2)&&!g.upgrade(d2,0),"one path");
+        assert_eq!(g.mod_next_upgrade(id2,0),None);
     }
     #[test]fn track_spline_closest_point_and_prop_pick_commands(){
         let tr=crate::game::Track::new(vec![[0.0,0.0],[100.0,0.0],[100.0,50.0]]);

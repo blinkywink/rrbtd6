@@ -48,6 +48,9 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 132 | `tower.hero.max_level` | r | 2 | Its last level; 0 for other towers. |
 | 133 | `tower.hero.xp_scale` | r | 2 | Its hero's xp scale (xp gained x this, before `tower.hero.xp_rate`); 0 for other towers. |
 | 134 | `tower.hero.xp_rate` | rw | 2 | A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none). |
+| 136 | `tower.crosspath.paths` | rw | 2 | Its crosspath rule: paths it may use, 1 to 3 (the game's: 2). A combination also needs a state (`crosspath` content edit). |
+| 137 | `tower.crosspath.high` | rw | 2 | Its crosspath rule: paths that may go above `tower.crosspath.above`, 0 to 3 (the game's: 1). |
+| 138 | `tower.crosspath.above` | rw | 2 | Its crosspath rule: the tier `tower.crosspath.high` counts paths above, 0 to 5 (the game's: 2). |
 | 135 | `tower.abilities` | r | 2 | How many abilities it has now (`ability` helper: index 0 up). |
 | 191 | `tower.player` | r | 2 | Owner's co-op slot. |
 
@@ -172,6 +175,7 @@ entity reference (api 2). `rw` fields can be written with `set`; values outside 
 | 6 | `closest_point(x: f32, y: f32)` | path, distance, x, y, heading, dist_to_track | The track point nearest (`x`, `y`): its track, distance along it, position, heading and how far away it is. |
 | 7 | `ability(tower: u64, index: usize)` | cooldown_left, cooldown, ready, uses | Tower `tower`'s ability `index` (0 up to `tower.abilities`): seconds of cooldown left, its full cooldown, 1 if it can be used now, and its uses this round. |
 | 8 | `hero_level_xp(tower: u64, level: u8)` | xp | The xp hero `tower` needs for `level` (2 up); none for a level it doesn't have. |
+| 9 | `next_upgrade(tower: u64, path: usize)` | cost | What tower `tower`'s next upgrade on `path` costs the acting player now (a hero: its next level); none if it has none or the crosspath rule doesn't allow it. |
 
 ## Specs (`query`, `visual_show`)
 
@@ -213,3 +217,4 @@ fields can be left out (each has a default).
 | 22 | `camera_reset` | 1 `player`: Option<u8> (optional) |  |
 | 23 | `pointer_lock` | 1 `on`: bool<br>2 `player`: Option<u8> (optional) |  |
 | 24 | `hero_xp` | 1 `tower`: u64<br>2 `amount`: f32 | Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up. |
+| 25 | `upgrade_tower` | 1 `tower`: u64<br>2 `path`: u8<br>3 `player`: Option<u8> (optional) | Buys a tower's next upgrade on `path` (0 top, 1 middle, 2 bottom; a hero's level: 0) as the player would; `player`: from that player's cash, their own tower only. |

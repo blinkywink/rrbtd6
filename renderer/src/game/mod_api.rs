@@ -57,6 +57,13 @@ impl Game {
         Some([left.max(0.0) as f64, a.cooldown as f64, ready as u8 as f64, tw.ability_round.get(&a.name).copied().unwrap_or(0) as f64])
     }
 
+    /// Tower `id`'s next upgrade on `path`: its cost.
+    pub(crate) fn mod_next_upgrade(&self, id: u64, path: usize) -> Option<f64> {
+        let t = self.towers.iter().position(|t| t.id == id && t.sub.is_none())?;
+        if path > 2 { return None; }
+        self.next_upgrade(t, path).map(|(_, cost)| cost)
+    }
+
     /// The xp hero `id` needs for `level`.
     pub(crate) fn mod_hero_level_xp(&self, id: u64, level: u8) -> Option<f64> {
         let tw = self.towers.iter().find(|t| t.id == id)?;

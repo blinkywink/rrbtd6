@@ -18,6 +18,13 @@ pub enum Edit {
     /// tier 0 is every state; on a hero `tier` is the level. A new one copies `from` (a JSON pointer to
     /// an ability) or starts empty; `patch` sets its fields (`custom_tag` scripts it: `on_ability`).
     Ability {tower:String,#[serde(default)] path:usize,tier:u8,name:String,#[serde(default)] from:Option<String>,#[serde(default)] patch:Value,#[serde(default)] remove:bool},
+    /// A tower's crosspath rule: at most `paths` paths used, `high` of them above tier `above` (each
+    /// left out keeps the current, at first the game's 2 / 1 / 2). Every combination the rule allows
+    /// that has no state gets one: `states` (new key -> the existing key it copies), else a copy of
+    /// its nearest one (its highest path, the next capped at tier 2). Copies keep only their source's
+    /// effects; `upgrade_patch` / `ability` edits after this one reach them by their digits.
+    Crosspath {tower:String,#[serde(default)] paths:Option<u8>,#[serde(default)] high:Option<u8>,#[serde(default)] above:Option<u8>,
+        #[serde(default)] states:std::collections::BTreeMap<String,String>},
     Text {entries:std::collections::BTreeMap<String,String>},
     Map {id:String,definition:crate::mod_maps::Definition},
     Bloon {id:String,base:String,#[serde(default)] patch:Value},
@@ -85,6 +92,13 @@ impl Edit {
                 if let Some(from)=from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
                 if !patch.is_null()&&!patch.is_object(){return Err("Ability patch must be an object".into());}
             },
+            Self::Crosspath{tower,paths,high,above,states}=>{
+                let key=|k:&str|k.len()==3&&k.bytes().all(|b|(b'0'..=b'5').contains(&b));
+                if !identifier(tower)||paths.is_some_and(|v|!(1..=3).contains(&v))||high.is_some_and(|v|v>3)||above.is_some_and(|v|v>5)
+                    ||states.len()>216||states.iter().any(|(n,f)|!key(n)||!key(f)){
+                    return Err("A crosspath edit needs a tower, paths 1–3, high 0–3, above 0–5 and three-digit state keys".into());
+                }
+            },
             Self::Text{entries}=>{
                 if entries.len()>512||entries.iter().any(|(k,v)|k.trim().is_empty()||k.len()>128||k.chars().any(char::is_control)||v.len()>1024||v.chars().any(char::is_control)){
                     return Err("Invalid mod text entry".into());
@@ -120,6 +134,33 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
+            Self::Crosspath{tower,paths,high,above,states}=>{
+                let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
+                if tt["hero"].is_object(){return Err("A hero has one path".into());}
+                let was=tt.get("crosspath").and_then(|c|serde_json::from_value::<crate::data::Crosspath>(c.clone()).ok()).unwrap_or(crate::data::Crosspath::GAME);
+                let rule=crate::data::Crosspath{paths:paths.unwrap_or(was.paths),high:high.unwrap_or(was.high),above:above.unwrap_or(was.above)};
+                tt["crosspath"]=json!({"paths":rule.paths,"high":rule.high,"above":rule.above});
+                let tiers=tt["tiers"].as_object_mut().ok_or("Tower has no tier states")?;
+                let mut made:Vec<(String,String)>=Vec::new();
+                for (new,from) in states{
+                    if tiers.contains_key(new){return Err(format!("State {new} already exists"));}
+                    let state=tiers.get(from).ok_or_else(||format!("Unknown source state {from}"))?.clone();
+                    tiers.insert(new.clone(),state);made.push((new.clone(),from.clone()));
+                }
+                for t in (0..216u8).map(|n|[n/36,n/6%6,n%6]){
+                    let new=format!("{}{}{}",t[0],t[1],t[2]);
+                    if !rule.allows(t)||tiers.contains_key(&new){continue;}
+                    let mut order=[0usize,1,2];order.sort_by_key(|&i|(std::cmp::Reverse(t[i]),i));
+                    let mut src=[0u8;3];src[order[0]]=t[order[0]];src[order[1]]=t[order[1]].min(2);
+                    let from=format!("{}{}{}",src[0],src[1],src[2]);
+                    if let Some(state)=tiers.get(&from).cloned(){tiers.insert(new.clone(),state);made.push((new,from));}
+                }
+                for (new,from) in made{
+                    let model=tt.get("model_from").and_then(|m|m.get(&from)).and_then(Value::as_str).unwrap_or(&from).to_owned();
+                    tt["model_from"][&new]=json!(model);
+                    if let Some(v)=tt.get("visuals").and_then(|v|v.get(&from)).cloned(){tt["visuals"][&new]=v;}
+                }
+            },
             Self::Ability{tower,path,tier,name,from,patch,remove}=>{
                 // The fields an ability has: any extracted ability's, and the mod ones. (`Ability` keeps
                 // fields it doesn't know, so a misspelt one is refused here.)
@@ -578,6 +619,35 @@ mod tests{
         assert!(ab("Hero",0,5,"Rapid",None,Value::Null,true).apply(&mut game).is_err());
         assert!(ab("T",0,6,"X",None,Value::Null,false).apply(&mut game).is_err());
         assert!(ab("T",0,1,"Bad",None,json!({"cooldown":"soon"}),false).apply(&mut game).is_err(),"must deserialize as an ability");
+    }
+    #[test]
+    fn crosspath_edits_set_the_rule_and_fill_the_new_states(){
+        let mut game=json!({"tower_tiers":{"T":{"tiers":{},"visuals":{"520":"mod:x/five"}},"H":{"hero":{"levels":[]},"tiers":{}}}});
+        // The game's states: two paths, one above tier 2.
+        for t in (0..216u8).map(|n|[n/36,n/6%6,n%6]).filter(|&t|crate::data::Crosspath::GAME.allows(t)){
+            game["tower_tiers"]["T"]["tiers"][format!("{}{}{}",t[0],t[1],t[2])]=json!({"from":format!("{}{}{}",t[0],t[1],t[2])});
+        }
+        assert_eq!(game["tower_tiers"]["T"]["tiers"].as_object().unwrap().len(),64);
+        let cp=|paths,high,above,states:&[(&str,&str)]|Edit::Crosspath{tower:"T".into(),paths,high,above,
+            states:states.iter().map(|(a,b)|(a.to_string(),b.to_string())).collect()};
+        // Two paths both to 5: 5-5-0 and the like, from the nearest state; 5-5-0 by hand from 5-0-0.
+        cp(None,Some(2),None,&[("550","500")]).apply(&mut game).unwrap();
+        let tt=&game["tower_tiers"]["T"];
+        assert_eq!(tt["crosspath"],json!({"paths":2,"high":2,"above":2}));
+        assert_eq!(tt["tiers"].as_object().unwrap().len(),64+9*3,"three path pairs, 3-5 x 3-5 each");
+        assert_eq!((tt["tiers"]["550"]["from"].as_str(),tt["model_from"]["550"].as_str()),(Some("500"),Some("500")));
+        assert_eq!((tt["tiers"]["045"]["from"].as_str(),tt["model_from"]["045"].as_str(),tt["tiers"].get("345")),(Some("025"),Some("025"),None));
+        assert_eq!((tt["tiers"]["530"]["from"].as_str(),tt["visuals"]["530"].as_str()),(Some("520"),Some("mod:x/five")));
+        // All three paths, any tiers: 5-5-5 from 5-2-0; a state that's there is kept.
+        cp(Some(3),Some(3),None,&[]).apply(&mut game).unwrap();
+        let tt=&game["tower_tiers"]["T"];
+        assert_eq!(tt["tiers"].as_object().unwrap().len(),216);
+        assert_eq!((tt["tiers"]["555"]["from"].as_str(),tt["tiers"]["550"]["from"].as_str()),(Some("520"),Some("500")));
+        assert_eq!(tt["crosspath"],json!({"paths":3,"high":3,"above":2}));
+        // Refused: a hero, a state that exists, a bad key or number.
+        assert!(Edit::Crosspath{tower:"H".into(),paths:Some(3),high:None,above:None,states:Default::default()}.apply(&mut game).is_err());
+        assert!(cp(None,None,None,&[("550","500")]).apply(&mut game).is_err());
+        assert!(cp(None,None,None,&[("56","500")]).validate().is_err()&&cp(Some(4),None,None,&[]).validate().is_err()&&cp(None,None,Some(6),&[]).validate().is_err());
     }
     #[test]
     #[ignore="requires locally extracted game data"]

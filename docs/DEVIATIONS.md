@@ -372,8 +372,10 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
   chunks on Download); custom maps are future work.
 - Current implementation: upgrade_patch edits cost/tier stats/primary weapon/projectile
   and per-tier model/muzzle across later and crosspath states, and a hero's levels (all of
-  them, xp per level); `ability` adds / changes / removes abilities by name. Three paths, five
-  tiers and the hero's existing levels (no new ones past its last) remain the current limit. Arbitrary custom UI and custom maps are still pending.
+  them, xp per level); `ability` adds / changes / removes abilities by name; `crosspath` sets a
+  tower's crosspath rule (its new combinations copy their nearest state's effects and model).
+  Three paths, five tiers and the hero's existing levels (no new ones past its last) remain the
+  current limit. Arbitrary custom UI and custom maps are still pending.
 
 ## 14. Simplified co-op entry (2026-10-29)
 

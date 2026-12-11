@@ -516,6 +516,48 @@
             "additionalProperties": false,
             "required": [
               "op",
+              "tower"
+            ],
+            "properties": {
+              "op": {
+                "const": "crosspath"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "paths": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "high": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "above": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "states": {
+                "type": "object",
+                "maxProperties": 216,
+                "propertyNames": {
+                  "pattern": "^[0-5]{3}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[0-5]{3}$"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
               "tower",
               "tier",
               "name"

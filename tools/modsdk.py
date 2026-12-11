@@ -90,6 +90,18 @@ class Tower:
         self.mod.manifest["content"].append(edit)
         return self
 
+    def crosspath(self, *, paths=None, high=None, above=None, states=None):
+        """This tower's crosspath rule: at most `paths` paths used, `high` of them above tier `above`
+        (left out: the current; at first the game's 2 / 1 / 2). Combinations the rule newly allows
+        get states copied from `states` ({"550": "500"}) or their nearest one. Call it before the
+        upgrade / ability edits that should reach those states."""
+        edit = dict(op="crosspath", tower=self.id)
+        for key, value in (("paths", paths), ("high", high), ("above", above), ("states", states)):
+            if value is not None:
+                edit[key] = value
+        self.mod.manifest["content"].append(edit)
+        return self
+
     def hero_level(self, level, **fields):
         """Edit hero level `level` and every later one (name=, xp=, stats=, weapon=, projectile=, ...)."""
         return self.upgrade(0, level, **fields)

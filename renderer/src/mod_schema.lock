@@ -34,6 +34,9 @@ tower 131 tower.hero.next_xp r
 tower 132 tower.hero.max_level r
 tower 133 tower.hero.xp_scale r
 tower 134 tower.hero.xp_rate rw
+tower 136 tower.crosspath.paths rw
+tower 137 tower.crosspath.high rw
+tower 138 tower.crosspath.above rw
 tower 135 tower.abilities r
 tower 191 tower.player r
 projectile 140 projectile.id r
@@ -131,6 +134,7 @@ helper 5 point_at(path:usize,distance:f32) -> x,y,heading
 helper 6 closest_point(x:f32,y:f32) -> path,distance,x,y,heading,dist_to_track
 helper 7 ability(tower:u64,index:usize) -> cooldown_left,cooldown,ready,uses
 helper 8 hero_level_xp(tower:u64,level:u8) -> xp
+helper 9 next_upgrade(tower:u64,path:usize) -> cost
 spec 1 query
 spec 1.1 query.kind String
 spec 1.2 query.circle Option<[f64;3]>
@@ -238,3 +242,7 @@ command 23.2 pointer_lock.player Option<u8>
 command 24 hero_xp
 command 24.1 hero_xp.tower u64
 command 24.2 hero_xp.amount f32
+command 25 upgrade_tower
+command 25.1 upgrade_tower.tower u64
+command 25.2 upgrade_tower.path u8
+command 25.3 upgrade_tower.player Option<u8>
