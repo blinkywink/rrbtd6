@@ -538,14 +538,27 @@ the module into the mod's <code>assets/scripts/</code> and records its SHA-256 i
     ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
     ["<code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code>", "Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='{GH}/blob/main/mods/FIELDS.md'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code>"],
-    ["<code>helpers::closest_point(x, y)</code>, <code>track_info(path)</code>, <code>players()</code>, …", "Read helpers by number: numbers in, numbers out"],
+    ["<code>helpers::track_count()</code>, <code>track_info(path)</code>, <code>point_at(path, distance)</code>, <code>closest_point(x, y)</code>, <code>ability(tower, index)</code>, <code>hero_level_xp(tower, level)</code>, <code>next_upgrade(tower, path)</code>, <code>players()</code>, <code>cash_of(slot)</code>", "Read helpers: numbers in, numbers out, <code>None</code> when the answer isn't there. Signatures and what they return are under <a href='/docs/entities/#helpers'>Read helpers</a>"],
     ["<code>Query::bloons()…rows(&amp;[fields], &amp;mut out)</code>", "Entities and their fields in one call: a row per match"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
     ["<code>cmd::cash(amount)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks"],
 ])}
-<p data-doc-api="2">With <code>api_version=2</code>, the modules
-<code>entity</code>, <code>events</code>, <code>status</code>, <code>visual</code> and <code>projectile</code> cover
-<a href="/docs/api2/">API 2</a>.</p>
+<p>Every module of the Rust SDK; the API 2 ones need <code>api_version=2</code> (<a href="/docs/api2/">About Mod API versions</a>).</p>
+{versioned(["Module", "What it is for"], [
+    ["<code>ctx</code>, <code>bloon</code>, <code>event</code>", "The match, the hit bloon and the hook's event, as numbers (above)"],
+    ["<code>cmd</code>, <code>helpers</code>, <code>fields</code>", "Typed command builders, read helpers and the field ids, generated from the engine's tables"],
+    ["<code>decide</code>", "An interceptor's decision (cancel, change damage, count, speed...)"],
+    ["<code>entity</code>", "<a href='/docs/entity-api/'>Bloons, towers and projectiles by reference</a>: get, set, damage, data and timers"],
+    ["<code>events</code>", "What the <a href='/docs/events/'>hit, bloon, projectile and status hooks</a> were about: the hit, the source, the bloon's track"],
+    ["<code>status</code>", "<a href='/docs/statuses/'>Statuses</a>: apply, remove and read stacks"],
+    ["<code>visual</code>", "<a href='/docs/visuals/'>Looks on entities</a>: tint, icon, bar, effect, floating text"],
+    ["<code>projectile</code>", "<a href='/docs/projectiles/'>Projectiles</a> from your templates"],
+    ["<code>players</code>, <code>track</code>", "<a href='/docs/versus/'>Co-op players</a> (mask, count, cash, ending the match) and the map's tracks (count, the nearest point)"],
+    ["<code>input</code>", "<a href='/docs/input/'>Keys and mouse</a> in <code>on_key</code> and <code>on_mouse</code>, stamped with the player"],
+    ["<code>camera</code>", "<a href='/docs/camera/'>The world camera</a>: set, reset, look mode, pointer lock"],
+    ["<code>present</code> (with <code>present::frame</code>)", "The <a href='/docs/presentation/'>presentation module</a>'s side and its link to the sim module: publish, queues, messages, per-frame calls"],
+    ["<code>shader</code>", "<a href='/docs/shaders/'>Shader data</a>: textures and uniforms, written from a presentation module only"],
+], ("entity", "events", "status", "visual", "projectile", "players", "track", "input", "camera", "present", "shader"))}
 
 <h2 id="limits">Limits</h2>
 <p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
@@ -747,6 +760,7 @@ shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
     ["<code>start</code>", "Starting values"],
     ["<code>rounds</code>, <code>round_sets</code>", "Round groups and round sets"],
     ["<code>freeplay</code>", "Freeplay round groups"],
+    ["<code>heroes</code>, <code>power_towers</code>, <code>power_projectiles</code>", "Hero and power-tower definitions, and power projectiles"],
 ])}
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
 
@@ -786,6 +800,47 @@ array entry doesn't create a new native behaviour type.</p>
 <p>Changes an existing frontend node's <code>text</code> or <code>visible</code> state when that scene loads. <code>page</code>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
+
+<h2 id="text"><code>text</code></h2>
+{code('''{"op": "text", "entries": {"Sharper Darts Description": "Darts fly farther and hit harder."}}''', "json")}
+<p>Adds or overrides localization text keys that the game's menus and HUD look up (names, and
+<code>&lt;Name&gt; Description</code> for upgrade descriptions). Later entries replace earlier ones for the same key. At most
+512 entries; a key is up to 128 characters, a value up to 1024, neither with control characters. The SDK writes it with
+<code>mod.text({{...}})</code>, and <a href="/docs/upgrades/"><code>tower.upgrade(description=...)</code></a> adds the
+description key for you.</p>
+
+<h2 id="round-set"><code>round_set</code></h2>
+{code('''{"op": "round_set", "id": "quickstart.rounds", "base": "DefaultRoundSet"}
+{"op": "set", "path": "/round_sets/quickstart.rounds/0/0/count", "value": 30}
+{"op": "mode", "id": "quickstart.long", "base": "Medium", "patch": {"round_set": "quickstart.rounds"}}''', "json")}
+<p>Clones a round set under a new <code>id</code> (letters, digits and <code>._-</code>, at most 96 characters; not
+<code>DefaultRoundSet</code>, and not one that already exists). <code>base</code> is <code>DefaultRoundSet</code>, the
+plain <code>rounds</code> list, or another round set. The copy is independent: <code>set</code> edits at
+<code>/round_sets/&lt;id&gt;/...</code> change only it. A mode picks a set by name with its <code>round_set</code> field,
+and a challenge by its round sets. There is no SDK helper yet: append the op by hand with
+<code>mod.manifest["content"].append(dict(op="round_set", id=..., base=...))</code>. At most 256 round sets in all.</p>
+
+<h2 id="map"><code>map</code></h2>
+{code('''{"op": "map", "id": "my-mod-arena",
+ "definition": {"name": "Arena", "difficulty": 0, "model": "mod:my-mod/arena",
+   "data": {"path": [[-150, 0], [150, 0]],
+            "areas": [{"type": 2, "points": [[-150, -116], [150, -116], [150, 116], [-150, 116]]}],
+            "terrain": {"min": [-150, -116], "max": [150, 116]}}}}''', "json")}
+<p>Registers a playable map. It joins the map list of the game's map selection (under the difficulty group
+<code>difficulty</code>, 0 to 3) while the mod is enabled. Fields of <code>definition</code>:</p>
+{table(["Field", "Meaning"], [
+    ["<code>id</code> (on the op)", "Must start with your mod's id and a hyphen (<code>my-mod-arena</code>); a map with another prefix is ignored. Duplicate ids are refused"],
+    ["<code>name</code>", "Display name, 1 to 80 characters, no control characters"],
+    ["<code>difficulty</code>", "0 to 3, the map's group in the selection"],
+    ["<code>model</code>", "A <a href='/docs/models/'>custom model</a> asset (<code>mod:my-mod/arena</code>) that draws the map. It must be a baked model with a <code>meta.json</code>, and a <code>preview.png</code> next to it, which is also the terrain picture; without both the map is left out (a note is printed)"],
+    ["<code>data</code>", "The map's geometry, in the shape of the game's own map data: <code>path</code> (2 to 2048 points, at most 20,000 units long), <code>areas</code> (1 to 128 placement polygons: <code>type</code> 0 to 5 with 0 track, 1 water, 2 land, 3 unplaceable, <code>points</code> of 3 to 512 vertices, optional <code>holes</code> (up to 32), <code>height</code>, <code>blockers</code> as [x, y, radius]), <code>terrain</code> (<code>min</code> / <code>max</code>, required, inside the 300 by 232 arena: x within -150 to 150, y within -116 to 116), and optionally <code>paths</code> (up to 32 tracks, each with <code>id</code>, <code>active</code>, <code>points</code>, optional <code>points_z</code>, <code>speeds</code>, <code>entry</code> / <code>exit</code> ids, with at least one active)"],
+])}
+<p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
+mod loads, and a map that fails is refused with the reason. A bad map that slips through falls back to the normal map data.
+There is no SDK helper: append the op to <code>mod.manifest["content"]</code> by hand. The native quick caches
+(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
+game map files in the mod API, and the baked model that draws the map is yours to make (see
+<a href="/docs/models/">Custom models</a>).</p>
 """)
 
 page("python-sdk", "Content API", "Python SDK",
@@ -1117,9 +1172,15 @@ field by number with <code>num</code> and <code>event_text</code>, and sends com
     ["<code>on_timer</code>", "When a <a href='/docs/entity-api/#data'>timer</a> is due"],
     ["<code>on_status_tick</code>, <code>on_status_end</code>", "<a href='/docs/statuses/#events'>Statuses</a>"],
     ["<code>on_key</code>, <code>on_mouse</code>", "A player's <a href='/docs/input/'>key and mouse events</a>, at the next step"],
-], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status', 'on_key'))}
+    ["<code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>", "After an upgrade (also each hero level from xp, and your <code>upgrade_tower</code>s), a target-point change, and an <a href='/docs/heroes/#abilities'>ability</a> use"],
+    ["<code>on_map_pick</code>", "A player answered a <a href='#more-commands'><code>pick_map</code></a>: <code>ctx.event</code> is <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>"],
+    ["<code>on_match_start</code>", "Once, before the first step (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
+    ["<code>on_player_left</code>", "After a co-op player has left (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
+    ["<code>on_message</code>", "A message sent by a player's <a href='/docs/presentation/'>presentation module</a> (<code>frame::send</code>), in order, at the same step for every player; untrusted bytes, so check them"],
+    ["<code>before_fire</code>, <code>before_place</code>, <code>before_upgrade</code>, <code>before_sell</code>, <code>before_ability</code>, <code>before_round_start</code>, <code>before_player_left</code>", "<a href='/docs/entities/'>Interceptors</a> that can cancel or change what is about to happen (the last three: <a href='/docs/versus/'>Players &amp; versus</a>)"],
+], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status', 'on_key', 'on_match_start', 'on_player_left', 'on_message', 'before_ability'))}
 
-<p>No callbacks run while paused, except explicit UI actions.</p>
+<p>Hooks from <code>on_timer</code> down need API 2: an API 1 script keeps a function of that name uncalled. No callbacks run while paused, except explicit UI actions.</p>
 
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
 <p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
@@ -1162,6 +1223,21 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 #{op: "hero_xp", tower: id, amount: 500}
 #{op: "upgrade_tower", tower: id, path: 1, player: 1}''', "rhai")}
 <p><code>hero_xp</code> and <code>upgrade_tower</code> are described under <a href="/docs/heroes/#commands">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="more-commands">More commands</h2>
+<p>The rest of the command list:</p>
+{table(["Command", "Fields", "Does"], [
+    ["<code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)", "<code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name", "Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid"],
+    ["<code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)", "<code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code>", "Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a>"],
+    ["<code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)", "optional <code>player</code>", "Cancels the pending pick (with <code>player</code>, only that player's)"],
+    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>"],
+    ["<code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code>", "", "<a href='/docs/versus/'>Players &amp; versus</a>"],
+    ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>", "", "<a href='/docs/camera/'>Camera</a>"],
+])}
+{code('''#{op: "transform_bloon", id: b.id, layer: b.layer, bloon: "Red"}
+#{op: "pick_map", tag: "place_portal", prompt: "Click on a track"}
+// the answer, later:
+fn on_map_pick(ctx) { [#{op: "popup", title: "Picked", body: ctx.event.tag}] }''', "rhai")}
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
 
@@ -1255,6 +1331,24 @@ fn on_query(ctx) {
 ])}
 <p>Positions are native world coordinates. Projectile velocity is world units per step; <code>remaining</code> is seconds.
 Position and remaining can be null for native infinities.</p>
+
+<h2 id="helpers">Read helpers</h2>
+<p>Calls that answer at once inside a callback, with no round trip. They never change the match.
+A missing entity, a bad argument or a path the map lacks gives <code>()</code> in Rhai and <code>None</code> in Rust.</p>
+{table(["Rhai", "Rust (<code>helpers</code>)", "Returns"], cols=("rhai", "wasm", None), rows=[
+    ["<code>track_count()</code>", "<code>track::count()</code> or <code>helpers::track_count()</code>", "How many tracks the map has"],
+    ["<code>track_info(path)</code>", "<code>helpers::track_info(path: u32)</code>", "<code>#{path, length, spawn_dist, leak_dist}</code>: the track's length, and where bloons come on and leave"],
+    ["<code>point_at(path, distance)</code>", "<code>helpers::point_at(path: u32, distance: f64) -&gt; Option&lt;PointAt&gt;</code>", "<code>#{x, y, heading}</code>: the point <code>distance</code> along that track (clamped to its length) and its heading"],
+    ["<code>closest_point(x, y)</code>", "<code>track::closest(x, y)</code> or <code>helpers::closest_point(x, y)</code>", "<code>#{path, distance, x, y, heading, dist_to_track}</code>: the nearest track point"],
+    ["<code>query_bloons_near(x, y, radius, limit)</code>", "(<code>Query</code>, below)", "Up to <code>limit</code> (at most 256) bloon snapshots within <code>radius</code>"],
+    ["<code>query_bloons(offset, limit)</code>, <code>query_towers(offset, limit)</code>", "(<code>Query</code>)", "A page of snapshots at once, at most 256 (the order of the match's list, as in <code>inspect</code>)"],
+    ["<code>query_tower(id)</code>", "(<code>Query</code>)", "One tower's snapshot, or <code>()</code> if it is gone"],
+    ["<code>has_mod_tag(bloon_id, tag)</code>", "(no Rust helper; <code>bloon_has_tag</code> tests the game's own tags, not these)", "Whether the bloon (by its <code>id</code>, any layer) carries a timed tag your mod added with <code>tag_add</code> that has not run out"],
+    ["<code>ability(tower, index)</code>", "<code>helpers::ability(tower: f64, index: u32) -&gt; Option&lt;Ability&gt;</code>", "<code>#{cooldown_left, cooldown, ready, uses}</code>: seconds left, the full cooldown, whether it can be used now, and its uses this round"],
+    ["<code>hero_level_xp(tower, level)</code>", "<code>helpers::hero_level_xp(tower: f64, level: u8) -&gt; Option&lt;f64&gt;</code>", "The xp that hero needs for that level; nothing for a level it lacks"],
+    ["<code>next_upgrade(tower, path)</code>", "<code>helpers::next_upgrade(tower: f64, path: u32) -&gt; Option&lt;f64&gt;</code>", "What the tower's next upgrade on <code>path</code> (0 to 2) costs now; nothing if it has none or the crosspath rule forbids it"],
+    ["<code>players()</code>, <code>player_count()</code>, <code>cash_of(slot)</code>", "<code>players::mask()</code>, <code>count()</code>, <code>cash_of(slot)</code>", "<a href='/docs/versus/#players'>Players &amp; versus</a>"],
+])}
 
 <h2 id="patch">Edit by ID</h2>
 {code('''#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
