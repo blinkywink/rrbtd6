@@ -993,14 +993,31 @@ text, rgb, size)`, `camera(x, y, z, yaw, pitch, fov, look)` (`()` keeps the curr
 **What it can use: anything that does not change the game.** (The test: is it in the co-op
 checksum, a rejoin snapshot, or something the sim reads back? Then it is the sim module's.)
 
-| Calls | What |
-|---|---|
-| `frame::dt / time / look / slot / steps_per_second / screen / published_tick`, `key_held(code)` | this frame, this machine's clock, live keys and look |
-| `field`, `entity_get`, `status_stacks`, `status_time_left`, `query`, `query_rows`, `helper` | read the game as this machine has it between steps (the sim's calls of those names, read only) |
-| `show`, `hide`, `float_text` | looks and floating text on entities (see "Visuals") |
-| `camera`, `camera_reset`, `pointer_lock`, `eye` | this machine's camera; when set it replaces the sim module's camera for this player (see "Camera") |
-| `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform` | the mod's shader data: **written only here** (see "Shaders") |
-| `overlay_text(x, y, text, rgb, size)` | screen text this frame |
+The module talks to the game through a **block in its own memory** (`rtd6_present()`, exported by the
+SDK): before `on_frame` the host writes the frame, the keys, the published buffer and the sim's messages
+there; after it the host takes what the module wrote there. So nearly everything below is a few loads
+and stores in the module, with **no host call** (a call costs 40 to 260 instructions' worth of time; a
+frame of 33 per-item calls measured 1,230 ns; the same frame through the block about 780 ns with the
+host's side of it counted, 100 ns of that the floor of running an idle module). Only reading the game is
+still a call.
+
+| Calls | What | Cost in the module |
+|---|---|---|
+| `frame::dt / time / look / slot / steps_per_second / screen / published_tick`, `key_held(code)` | this frame, this machine's clock, live keys and look | a load each |
+| `frame::published_bytes()` / `published(&mut buf)` | the sim's last `publish`, copied in only when it changes | a load (in place) |
+| `frame::messages()` / `recv(&mut buf)` | the sim's `to_present` messages since the last frame, in place | a load each |
+| `frame::send(bytes)` / `send_with(n, \|buf\| ...)` | messages for the sim (below) | reserve, write in place, commit: about a dozen instructions |
+| `frame::overlay_text(x, y, text, rgb, size)` | screen text this frame (64 a frame) | a record in the command array |
+| `frame::show`, `hide`, `float_text` | looks and floating text on entities (see "Visuals"); fire and forget | a record |
+| `frame::camera`, `eye` | this machine's camera, latest call wins; while set it replaces the sim module's for this player (see "Camera") | its stores |
+| `frame::camera_reset`, `pointer_lock` | end the camera, grab the pointer | a record |
+| `shader::Data::texel / flush`, `shader::uniform` | the mod's shader data: **written only here**, in place; the host copies the dirty texel range after the frame (see "Shaders") | a store a texel, the range in about ten stores |
+| `frame::field`, `entity_get`, `status_stacks`, `status_time_left`, `query`, `query_rows`, `helper` | read the game as this machine has it between steps (the sim's calls of those names, read only) | **a host call** (10 to 30 ns; prefer one `query_rows` to many `entity_get`s, and the sim module's `publish` to either) |
+
+The module's buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes,
+16 KiB of commands a frame (`FULL` past that). The host checks every pointer, length and count in the
+block each frame; a block that lies about itself (a length past its buffer, an unknown command) stops
+the module like a trap. `shader_id` is the one other import, for setup (`Data::flush(name)` calls it once).
 
 What it reads is not what the sim agrees on (another player's machine may be a step ahead), so
 nothing it reads may decide anything: anything the game should do goes to the sim module as a
@@ -1009,7 +1026,7 @@ message. Entity writes, commands, timers, statuses, damage and spawns stay the s
 **Messages between the two modules.** There is no direct call: both directions wait for a step,
 and in co-op for the players' input to reconcile.
 - *Presentation to sim:* `frame::send(bytes)` (at most 256 bytes, 16 per batch; `FULL` past that,
-  counted as dropped). The bytes go out with this player's next input batch, and every player's sim
+  counted as dropped; `frame::dropped()` says how many of the last frame's the batch had no room for). The bytes go out with this player's next input batch, and every player's sim
   module gets them in order, at the same step, in `on_message` (`present::message(&mut buf)`, the
   sender `input::player()`). They are untrusted: check everything. Sent messages are in
   `Action::ModInput` (co-op protocol 31).

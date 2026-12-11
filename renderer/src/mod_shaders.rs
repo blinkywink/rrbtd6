@@ -1084,6 +1084,34 @@ pub fn id_of(decls: &[Decl], owner: &str, name: &str) -> u32 {
     d.uniforms.iter().position(|u| u == name).map_or(u32::MAX, |k| UNIFORM_ID + k as u32)
 }
 
+/// Texels in data texture `id` of mod `owner`.
+pub fn texel_count(decls: &[Decl], owner: &str, id: usize) -> Option<u32> {
+    decl_of(decls, owner).and_then(|d| d.data.get(id)).map(|t| { let (w, h) = t.dims(); w * h })
+}
+
+/// A presentation module's frame, from its block: texel ranges `(texture, first texel, bytes)` (4 bytes a
+/// texel, inside the texture) copied in and marked for upload, and uniforms `(index, value)`, under one
+/// lock. Out-of-range or non-finite entries are skipped; at most `CALL_BYTES` of texels.
+pub fn apply_block(decls: &[Decl], shared: &Shared, owner: &str, textures: &[(usize, u32, &[u8])], uniforms: &[(usize, [f32; 4])]) {
+    let Some(d) = decl_of(decls, owner) else { return };
+    let Ok(mut s) = shared.lock() else { return };
+    let Some(m) = s.mods.get_mut(owner) else { return };
+    let mut used = 0;
+    for &(id, first, bytes) in textures {
+        let (Some(t), Some(tex)) = (d.data.get(id), m.tex.get_mut(id)) else { continue };
+        let (w, h) = t.dims();
+        let end = first as usize * 4 + bytes.len();
+        if bytes.is_empty() || bytes.len() % 4 != 0 || end > (w * h * 4) as usize || used + bytes.len() > CALL_BYTES { continue; }
+        used += bytes.len();
+        tex.bytes[first as usize * 4..end].copy_from_slice(bytes);
+        let (a, b) = (first, first + (bytes.len() / 4) as u32 - 1);
+        tex.dirty = Some(tex.dirty.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+    }
+    for &(k, v) in uniforms {
+        if k < d.uniforms.len() && k < MAX_UNIFORMS && v.iter().all(|x| x.is_finite()) { m.uniforms[k] = v; }
+    }
+}
+
 /// `shader_write(id, offset, bytes)`: copies into the staging copy (not marked). `used`: the
 /// call's bytes so far. 0 done, 2 refused (unknown id, out of range, over CALL_BYTES).
 pub fn write(decls: &[Decl], shared: &Shared, owner: &str, id: u32, offset: u32, bytes: &[u8], used: &mut usize) -> u32 {

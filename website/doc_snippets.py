@@ -142,12 +142,10 @@ static mut GLOW: shader::Data<1024> = shader::Data::new();
 // The presentation module: runs on this machine every rendered frame, outside the lockstep.
 #[unsafe(no_mangle)]
 pub extern "C" fn on_frame(dt: f64) {
-    // What the sim module published (the last buffer) and what it queued for us.
-    let mut seen = [0u8; 16];
-    let _published = frame::published(&mut seen);
-    let mut note = [0u8; 64];
-    while let Some(n) = frame::recv(&mut note) {
-        if n > note.len() { break; }               // too long for this buffer: it stays queued
+    // What the sim module published (the last buffer, read in place) and what it queued for us.
+    let _published = frame::published_bytes();
+    for note in frame::messages() {
+        let _first = note.first();                 // each message, in place: no copy, no call
     }
     // Camera, shader data and screen text happen here, with no lag behind the batch.
     frame::camera([0.0, 20.0, 0.0], None, Some(-30.0), 60.0, false);

@@ -24,11 +24,9 @@ use wasmi::{Caller, Config, Engine, ExternType, Linker, Module as WasmModule, St
 /// The Wasm import module of the presentation API (`tools/modsdk-rs/src/abi.rs`).
 pub const IMPORT_MODULE: &str = "rtd6_present";
 /// Every import a presentation module may have (all functions of `IMPORT_MODULE`).
-pub const IMPORTS: [&str; 23] = ["frame", "key_held", "published", "eye", "send", "recv", "shader_id", "shader_write", "shader_dirty", "shader_uniform", "overlay_text",
+pub const IMPORTS: [&str; 7] = ["shader_id",
     // What reads the game without changing it (the sim's calls of these names, read only):
-    "field", "entity_get", "status_get", "query", "query_rows", "helper",
-    // What shows something without changing it: looks and floating text on entities, this machine's camera.
-    "visual_show", "visual_hide", "float_text", "camera", "camera_reset", "pointer_lock"];
+    "field", "entity_get", "status_get", "query", "query_rows", "helper"];
 /// A presentation module's file and memory.
 pub const MAX_BYTES: usize = 1 << 20;
 const MEMORY_BYTES: usize = 8 << 20;
@@ -84,23 +82,99 @@ pub struct Frame {
 pub struct FrameOut { pub eye: Option<[f64; 3]>, pub texts: Vec<Text>, pub sent: Vec<Vec<u8>>, pub dropped: u32,
     pub visuals: Vec<crate::mod_visual::Op>, pub camera: Vec<CameraCall> }
 
+/// The block the module shares with the host (`rtd6_present()` returns its address; abi.rs `PB_*`
+/// and the SDK's `PresentBlock`): byte offsets, little endian, only u32 and f64 so it is the same
+/// on wasm32 and natively. The host writes the frame, the published buffer and the inbox before
+/// `on_frame`; the module appends to its outbox and command array, sets the camera, eye and
+/// uniform slots and marks shader texels dirty, and the host reads and zeroes those after it. The
+/// module registers its buffers (`*_PTR`, `*_CAP`) once, in `rtd6_present()`.
+pub mod blk {
+    /// 9 f64: dt, time, yaw, pitch, slot, published tick, steps per second, screen width, height.
+    pub const NUMS: usize = 0;
+    /// Two u64: the keys held (bit = mod key code), low then high.
+    pub const KEYS: usize = 72;
+    /// The sim's published buffer: its length (u32::MAX none; past `PUBLISHED_CAP` it was not written).
+    pub const PUBLISHED_LEN: usize = 88;
+    /// The inbox: bytes and messages the host wrote this frame (u32 length + bytes each).
+    pub const INBOX_LEN: usize = 92;
+    pub const INBOX_COUNT: usize = 96;
+    /// Messages of the last frame that did not fit the batch (`send`'s FULL).
+    pub const DROPPED: usize = 100;
+    pub const PUBLISHED_PTR: usize = 104;
+    pub const PUBLISHED_CAP: usize = 108;
+    pub const INBOX_PTR: usize = 112;
+    pub const INBOX_CAP: usize = 116;
+    pub const OUTBOX_PTR: usize = 120;
+    pub const OUTBOX_CAP: usize = 124;
+    pub const CMD_PTR: usize = 128;
+    pub const CMD_CAP: usize = 132;
+    /// The module's: bytes and messages in the outbox (u32 length + bytes each) and bytes of commands.
+    pub const OUTBOX_LEN: usize = 136;
+    pub const OUTBOX_COUNT: usize = 140;
+    pub const CMD_LEN: usize = 144;
+    /// FLAG_*: which slots are set this frame.
+    pub const FLAGS: usize = 148;
+    /// The camera slot: 6 f64 (x, y, z, yaw, pitch, fov; NaN yaw / pitch keep the current); the eye slot: 3 f64.
+    pub const CAMERA: usize = 152;
+    pub const EYE: usize = 200;
+    /// Data texture `i` (manifest order): the address of its texels (4 bytes each, in the module's memory),
+    /// the dirty texel range `[lo, hi)`.
+    pub const TEX_PTR: usize = 224;
+    pub const TEX_LO: usize = 240;
+    pub const TEX_HI: usize = 256;
+    /// Uniform `k` is set this frame (bit k); its value is 4 f32 at `UNIFORMS + 16 k`.
+    pub const UNIFORM_MASK: usize = 272;
+    /// Counts frames: a module reading its inbox lazily can tell a new frame.
+    pub const FRAME_NO: usize = 276;
+    pub const UNIFORMS: usize = 280;
+    pub const BYTES: usize = 408;
+    pub const FLAG_CAMERA: u32 = 1;
+    pub const FLAG_LOOK: u32 = 2;
+    pub const FLAG_EYE: u32 = 4;
+    /// Commands: records `[op u8, 0, payload length u16][payload]`.
+    /// TEXT: x f32, y f32, rgb u32, size f32, then the UTF-8 text. SHOW: ref i64, then a look (`mod_wire::spec`).
+    /// HIDE: ref i64. FLOAT: ref i64, rgb u32, then the text. CAMERA_RESET: none. POINTER_LOCK: on u8.
+    pub const CMD_TEXT: u8 = 1;
+    pub const CMD_SHOW: u8 = 2;
+    pub const CMD_HIDE: u8 = 3;
+    pub const CMD_FLOAT: u8 = 4;
+    pub const CMD_CAMERA_RESET: u8 = 5;
+    pub const CMD_POINTER_LOCK: u8 = 6;
+    /// Most bytes of outbox or commands a frame.
+    pub const BUFFER_MAX: usize = 64 * 1024;
+    /// (name, offset) for the abi.rs check (`abi_header_matches_host_imports`).
+    pub const OFFSETS: [(&str, usize); 26] = [("NUMS", NUMS), ("KEYS", KEYS), ("PUBLISHED_LEN", PUBLISHED_LEN), ("INBOX_LEN", INBOX_LEN), ("INBOX_COUNT", INBOX_COUNT),
+        ("DROPPED", DROPPED), ("PUBLISHED_PTR", PUBLISHED_PTR), ("PUBLISHED_CAP", PUBLISHED_CAP), ("INBOX_PTR", INBOX_PTR), ("INBOX_CAP", INBOX_CAP),
+        ("OUTBOX_PTR", OUTBOX_PTR), ("OUTBOX_CAP", OUTBOX_CAP), ("CMD_PTR", CMD_PTR), ("CMD_CAP", CMD_CAP), ("OUTBOX_LEN", OUTBOX_LEN),
+        ("OUTBOX_COUNT", OUTBOX_COUNT), ("CMD_LEN", CMD_LEN), ("FLAGS", FLAGS), ("CAMERA", CAMERA), ("EYE", EYE), ("TEX_PTR", TEX_PTR),
+        ("TEX_LO", TEX_LO), ("TEX_HI", TEX_HI), ("UNIFORM_MASK", UNIFORM_MASK), ("FRAME_NO", FRAME_NO), ("UNIFORMS", UNIFORMS)];
+}
+
 struct Host {
     limits: StoreLimits,
     /// The mod (`<mod id>`) whose shader data it may write.
     owner: String,
+    /// The frame being run, for the reads (`entity_get`, `shader_id`...).
     frame: Option<Frame>,
-    out: FrameOut,
-    /// Messages this frame may still send (the batch's room).
-    room: usize,
-    shader_bytes: usize,
-    /// The sim module's `to_present` messages not read yet, oldest first (`recv`).
-    inbox: std::collections::VecDeque<Vec<u8>>,
     /// The entity calls' bookkeeping (`mod_refs::Api`): fuel and the looks it queued.
     call: std::cell::RefCell<crate::mod_refs::Call>,
 }
 
 /// One loaded presentation module.
-pub struct Module { store: Store<Host>, on_frame: TypedFunc<f64, ()>, #[allow(dead_code)] instance: wasmi::Instance }
+pub struct Module {
+    store: Store<Host>, on_frame: TypedFunc<f64, ()>, memory: wasmi::Memory,
+    /// Where its block is (`rtd6_present()`).
+    block: usize,
+    /// The published buffer last copied in (it is copied again only when it changes).
+    last_published: Option<Arc<[u8]>>,
+    /// The sim module's `to_present` messages not delivered yet, oldest first.
+    inbox: std::collections::VecDeque<Vec<u8>>,
+    dropped: u32, frames: u32,
+}
+
+/// Fuel a host call costs beyond wasmi's: its measured time (one fuel is about 0.25 ns).
+const CALL_FUEL: u64 = 36;
+const NAME_FUEL: u64 = 200;
 
 /// Runs an entity read (or look) against the frame's game, then charges the guest the host work.
 fn entity<R>(c: &mut Caller<'_, Host>, gone: R, f: impl FnOnce(&crate::mod_refs::Api) -> R) -> Result<R, wasmi::Error> {
@@ -110,7 +184,7 @@ fn entity<R>(c: &mut Caller<'_, Host>, gone: R, f: impl FnOnce(&crate::mod_refs:
         Some(GamePtr(p)) => { let api = crate::mod_refs::Api { g: unsafe { &*p }, call: &c.data().call }; let out = f(&api); (out, api.take_fuel()) }
         None => (gone, 0),
     };
-    let left = c.get_fuel()?.checked_sub(fuel).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+    let left = c.get_fuel()?.checked_sub(fuel + CALL_FUEL).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
     c.set_fuel(left)?;
     Ok(out)
 }
@@ -128,10 +202,16 @@ fn shaders(c: &Caller<'_, Host>) -> Option<(Arc<Vec<crate::mod_shaders::Decl>>, 
     let h = c.data();
     h.frame.as_ref()?.shaders.as_ref().map(|(d, s)| (d.clone(), s.clone(), h.owner.clone()))
 }
+fn u32_at(d: &[u8], at: usize) -> u32 { u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]) }
+fn f64_at(d: &[u8], at: usize) -> f64 { f64::from_le_bytes(d[at..at + 8].try_into().unwrap_or([0; 8])) }
+fn f32_at(d: &[u8], at: usize) -> f32 { f32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]) }
+/// `ptr..ptr + len` if it is inside `size` bytes.
+fn span(size: usize, ptr: u32, len: usize) -> Option<std::ops::Range<usize>> { let a = ptr as usize; let b = a.checked_add(len)?; (b <= size).then_some(a..b) }
 
 impl Module {
     /// Loads a presentation module of mod `owner`. Refused: an import outside `IMPORTS` (named in
-    /// the error), no `on_frame(f64)`, too large, or a start function past `START_FUEL`.
+    /// the error), no `on_frame(f64)`, no `rtd6_present() -> u32` (the block) or `memory`, a block
+    /// outside its memory, too large, or a start function past `START_FUEL`.
     pub fn new(wasm: &[u8], owner: &str) -> Result<Self, String> {
         if wasm.len() > MAX_BYTES { return Err("Presentation module is too large".into()); }
         let mut config = Config::default();
@@ -144,80 +224,20 @@ impl Module {
             }
         }
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_BYTES).table_elements(4096).instances(1).memories(1).tables(1).build();
-        let mut store = Store::new(&engine, Host { limits, owner: owner.to_owned(), frame: None, out: FrameOut::default(), room: 0, shader_bytes: 0, inbox: Default::default(), call: std::cell::RefCell::new(crate::mod_refs::Call::new(owner.into(), 2)) });
+        let mut store = Store::new(&engine, Host { limits, owner: owner.to_owned(), frame: None, call: std::cell::RefCell::new(crate::mod_refs::Call::new(owner.into(), 2)) });
         store.limiter(|h| &mut h.limits);
         store.set_fuel(START_FUEL).map_err(|e| e.to_string())?;
         let mut linker = <Linker<Host>>::new(&engine);
         let e = |e: wasmi::errors::LinkerError| e.to_string();
-        // A FRAME_* number of this frame (NaN outside `on_frame` or for an unknown field).
-        linker.func_wrap("rtd6_present", "frame", |c: Caller<'_, Host>, field: u32| -> f64 {
-            c.data().frame.as_ref().and_then(|f| f.nums.get(field as usize).copied()).unwrap_or(f64::NAN)
-        }).map_err(e)?;
-        // A key (mod key code) held on this machine now (while mods have the input).
-        linker.func_wrap("rtd6_present", "key_held", |c: Caller<'_, Host>, code: u32| -> u32 {
-            c.data().frame.as_ref().is_some_and(|f| code < 128 && f.keys >> code & 1 != 0) as u32
-        }).map_err(e)?;
-        // The last buffer the sim script published: its size (written if it fits), -1 none.
-        linker.func_wrap("rtd6_present", "published", |mut c: Caller<'_, Host>, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-            let Some(b) = c.data().frame.as_ref().and_then(|f| f.published.clone()) else { return Ok(-1) };
-            if b.len() <= cap as usize { write(&mut c, out, &b)?; }
-            Ok(b.len() as i32)
-        }).map_err(e)?;
-        // This frame's mod-camera eye (look mode keeps the local look).
-        linker.func_wrap("rtd6_present", "eye", |mut c: Caller<'_, Host>, x: f64, y: f64, z: f64| -> u32 {
-            if ![x, y, z].iter().all(|v| v.is_finite()) { return INVALID; }
-            c.data_mut().out.eye = Some([x, y, z]);
-            OK
-        }).map_err(e)?;
-        // Bytes for the sim script's `on_message`, with this player's next input batch.
-        linker.func_wrap("rtd6_present", "send", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-            if n as usize > ModMessage::MAX_BYTES { return Ok(INVALID); }
-            let Some(b) = read(&c, p, n, ModMessage::MAX_BYTES) else { return Err(wasmi::Error::new("bad pointer")) };
-            let h = c.data_mut();
-            if h.room == 0 { h.out.dropped += 1; return Ok(FULL); }
-            h.room -= 1;
-            h.out.sent.push(b);
-            Ok(OK)
-        }).map_err(e)?;
-        // The next message from the sim module (`to_present`, made in a step before this frame):
-        // its size, written and taken off if it fits (else it stays); -1 none.
-        linker.func_wrap("rtd6_present", "recv", |mut c: Caller<'_, Host>, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
-            let Some(n) = c.data().inbox.front().map(Vec::len) else { return Ok(-1) };
-            if n <= cap as usize {
-                let m = c.data_mut().inbox.pop_front().unwrap_or_default();
-                write(&mut c, out, &m)?;
-            }
-            Ok(n as i32)
-        }).map_err(e)?;
         // The mod's shader data (`mod_shaders`; u32::MAX / 2 refused): only this module writes it
         // (the sim module has no shader calls), so the sim never waits on, or lags behind, a texture.
-        linker.func_wrap("rtd6_present", "shader_id", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
-            let (Some(name), Some((decls, _, owner))) = (read(&c, p, n, 64).and_then(|b| String::from_utf8(b).ok()), shaders(&c)) else { return u32::MAX };
-            crate::mod_shaders::id_of(&decls, &owner, &name)
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "shader_write", |mut c: Caller<'_, Host>, id: u32, offset: u32, p: u32, n: u32| -> u32 {
-            let (Some(b), Some((decls, shared, owner))) = (read(&c, p, n, crate::mod_shaders::CALL_BYTES), shaders(&c)) else { return crate::mod_shaders::REFUSED };
-            let mut used = c.data().shader_bytes;
-            let r = crate::mod_shaders::write(&decls, &shared, &owner, id, offset, &b, &mut used);
-            c.data_mut().shader_bytes = used;
-            r
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "shader_dirty", |c: Caller<'_, Host>, id: u32, first: u32, count: u32| -> u32 {
-            let Some((decls, shared, owner)) = shaders(&c) else { return crate::mod_shaders::REFUSED };
-            crate::mod_shaders::dirty(&decls, &shared, &owner, id, first, count)
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "shader_uniform", |c: Caller<'_, Host>, id: u32, x: f64, y: f64, z: f64, w: f64| -> u32 {
-            let Some((decls, shared, owner)) = shaders(&c) else { return crate::mod_shaders::REFUSED };
-            crate::mod_shaders::uniform(&decls, &shared, &owner, id, [x as f32, y as f32, z as f32, w as f32])
-        }).map_err(e)?;
-        // Screen text this frame: (x, y) logical pixels, colour 0xRRGGBB, size in pixels.
-        linker.func_wrap("rtd6_present", "overlay_text", |mut c: Caller<'_, Host>, x: f64, y: f64, p: u32, n: u32, rgb: u32, size: f64| -> u32 {
-            let Some(text) = read(&c, p, n, TEXT_BYTES).and_then(|b| String::from_utf8(b).ok()) else { return INVALID };
-            if ![x, y, size].iter().all(|v| v.is_finite()) || !(4.0..=200.0).contains(&size) || text.chars().any(char::is_control) { return INVALID; }
-            let out = &mut c.data_mut().out;
-            if out.texts.len() >= MAX_TEXTS { return FULL; }
-            out.texts.push(Text { at: [x as f32, y as f32], text, rgb: [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8], size: size as f32 });
-            OK
+        // `shader_id` is for a module's setup (data texture `i` is slot `i` of the block's texture table);
+        // texels and uniforms go through the block.
+        linker.func_wrap("rtd6_present", "shader_id", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+            let left = c.get_fuel()?.checked_sub(NAME_FUEL).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+            c.set_fuel(left)?;
+            let (Some(name), Some((decls, _, owner))) = (read(&c, p, n, 64).and_then(|b| String::from_utf8(b).ok()), shaders(&c)) else { return Ok(u32::MAX) };
+            Ok(crate::mod_shaders::id_of(&decls, &owner, &name))
         }).map_err(e)?;
         // Reads (as the sim module's calls of the same names; nothing here changes the game):
         linker.func_wrap("rtd6_present", "field", |c: Caller<'_, Host>, p: u32, n: u32| -> u32 {
@@ -257,75 +277,199 @@ impl Module {
             write(&mut c, out, &fit)?;
             Ok(k as i32)
         }).map_err(e)?;
-        // Looks on entities and floating text (`mod_visual`, `Api::show`...): they only queue; `Layer`
-        // hands them to the game's look store after the frame. Results: 0 done, 1 gone, 2 invalid.
-        linker.func_wrap("rtd6_present", "visual_show", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32| -> Result<u32, wasmi::Error> {
-            let Some(spec) = read(&c, p, n, QUERY_BYTES).and_then(|b| crate::mod_wire::spec(&b).ok()) else { return Ok(INVALID) };
-            entity(&mut c, crate::mod_refs::GONE, |a| a.show(r, spec))
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "visual_hide", |mut c: Caller<'_, Host>, r: i64| -> Result<u32, wasmi::Error> {
-            entity(&mut c, crate::mod_refs::GONE, |a| a.hide(r))
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "float_text", |mut c: Caller<'_, Host>, r: i64, p: u32, n: u32, rgb: u32| -> Result<u32, wasmi::Error> {
-            let Some(s) = read(&c, p, n, TEXT_BYTES).and_then(|b| String::from_utf8(b).ok()) else { return Ok(INVALID) };
-            entity(&mut c, crate::mod_refs::GONE, |a| a.float_text(r, &s, [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
-        }).map_err(e)?;
-        // This machine's mod camera, as the sim's `camera` command (degrees; yaw / pitch NaN: keep
-        // the current; `look` 1: mouse look) but at once and only here. `camera_reset` ends it,
-        // `pointer_lock` grabs the pointer (Escape ends it).
-        linker.func_wrap("rtd6_present", "camera", |mut c: Caller<'_, Host>, x: f64, y: f64, z: f64, yaw: f64, pitch: f64, fov: f64, look: u32| -> u32 {
-            use crate::mod_camera as cam;
-            let slot = c.data().frame.as_ref().map_or(0, |f| f.nums[FRAME_SLOT] as u8);
-            let opt = |v: f64| (!v.is_nan()).then_some(v as f32);
-            let r = cam::Request { eye: [x as f32, y as f32, z as f32], yaw: opt(yaw), pitch: opt(pitch), fov: fov as f32, near: cam::NEAR, far: cam::FAR,
-                player: Some(slot), blend_ticks: 0, mode: if look != 0 { cam::Mode::Look } else { cam::Mode::Fixed },
-                sensitivity: cam::SENSITIVITY, pitch_min: -cam::PITCH_LIMIT, pitch_max: cam::PITCH_LIMIT };
-            if ![x, y, z, fov].iter().all(|v| v.is_finite()) || !r.valid() { return INVALID; }
-            let out = &mut c.data_mut().out;
-            if out.camera.len() >= MAX_CAMERA_CALLS { return FULL; }
-            out.camera.push(CameraCall::Set(r));
-            OK
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "camera_reset", |mut c: Caller<'_, Host>| -> u32 {
-            let out = &mut c.data_mut().out;
-            if out.camera.len() >= MAX_CAMERA_CALLS { return FULL; }
-            out.camera.push(CameraCall::Reset);
-            OK
-        }).map_err(e)?;
-        linker.func_wrap("rtd6_present", "pointer_lock", |mut c: Caller<'_, Host>, on: u32| -> u32 {
-            let out = &mut c.data_mut().out;
-            if out.camera.len() >= MAX_CAMERA_CALLS { return FULL; }
-            out.camera.push(CameraCall::Lock(on != 0));
-            OK
-        }).map_err(e)?;
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
         let on_frame = instance.get_typed_func::<f64, ()>(&store, "on_frame").map_err(|_| "Presentation module has no on_frame(f64) export".to_owned())?;
-        Ok(Self { store, on_frame, instance })
+        let memory = instance.get_memory(&store, "memory").ok_or("Presentation module has no memory export")?;
+        let block_of = instance.get_typed_func::<(), u32>(&store, "rtd6_present")
+            .map_err(|_| "Presentation module has no rtd6_present() -> u32 export (its block: build it with rtd6_mod)".to_owned())?;
+        let block = block_of.call(&mut store, ()).map_err(|e| e.to_string())? as usize;
+        if block % 8 != 0 || block.checked_add(blk::BYTES).is_none_or(|end| end > memory.data_size(&store)) {
+            return Err("Presentation module's block (rtd6_present) is not 8-aligned inside its memory".into());
+        }
+        Ok(Self { store, on_frame, memory, block, last_published: None, inbox: Default::default(), dropped: 0, frames: 0 })
     }
     /// Tests: the guest's memory.
-    #[cfg(test)] fn memory(&self) -> Vec<u8> { self.instance.get_memory(&self.store, "memory").map(|m| m.data(&self.store).to_vec()).unwrap_or_default() }
-    /// The sim module's messages made since the last frame, for `recv` (in order; at most `INBOX` kept).
+    #[cfg(test)] fn memory(&self) -> Vec<u8> { self.memory.data(&self.store).to_vec() }
+    /// The sim module's messages made since the last frame (in order; at most `INBOX` kept). They reach the
+    /// module's inbox array on the next frame, as many as fit.
     pub fn deliver(&mut self, messages: impl IntoIterator<Item = Vec<u8>>) {
-        let inbox = &mut self.store.data_mut().inbox;
-        inbox.extend(messages);
-        while inbox.len() > INBOX { inbox.pop_front(); }
+        self.inbox.extend(messages);
+        while self.inbox.len() > INBOX { self.inbox.pop_front(); }
+    }
+    /// Fills the block before `on_frame`: the frame, the published buffer (when it changed), the inbox.
+    fn write_block(&mut self, frame: &Frame) -> Result<(), String> {
+        let b = self.block;
+        let data = self.memory.data_mut(&mut self.store);
+        if b + blk::BYTES > data.len() { return Err("Presentation module's block is outside its memory".into()); }
+        for (k, v) in frame.nums.iter().enumerate() { data[b + blk::NUMS + k * 8..b + blk::NUMS + k * 8 + 8].copy_from_slice(&v.to_le_bytes()); }
+        data[b + blk::KEYS..b + blk::KEYS + 8].copy_from_slice(&(frame.keys as u64).to_le_bytes());
+        data[b + blk::KEYS + 8..b + blk::KEYS + 16].copy_from_slice(&((frame.keys >> 64) as u64).to_le_bytes());
+        self.frames = self.frames.wrapping_add(1);
+        let mut put = |data: &mut [u8], off: usize, v: u32| data[b + off..b + off + 4].copy_from_slice(&v.to_le_bytes());
+        put(data, blk::FRAME_NO, self.frames);
+        put(data, blk::DROPPED, self.dropped);
+        // The published buffer: copied only when it is a new one (and fits what the module reserved).
+        let changed = match (&self.last_published, &frame.published) { (Some(a), Some(c)) => !Arc::ptr_eq(a, c), (None, None) => false, _ => true };
+        put(data, blk::PUBLISHED_LEN, frame.published.as_ref().map_or(u32::MAX, |p| p.len() as u32));
+        if let (true, Some(p)) = (changed, &frame.published) {
+            let (ptr, cap) = (u32_at(data, b + blk::PUBLISHED_PTR), u32_at(data, b + blk::PUBLISHED_CAP) as usize);
+            if p.len() <= cap { if let Some(r) = span(data.len(), ptr, p.len()) { data[r].copy_from_slice(p); } }
+        }
+        self.last_published.clone_from(&frame.published);
+        // The inbox: the messages that fit, length-prefixed; the rest wait for the next frame.
+        let (ptr, cap) = (u32_at(data, b + blk::INBOX_PTR) as usize, u32_at(data, b + blk::INBOX_CAP) as usize);
+        let (mut at, mut count) = (0usize, 0u32);
+        while let Some(m) = self.inbox.front() {
+            let end = at + 4 + m.len();
+            if end > cap || ptr + end > data.len() { break; }
+            data[ptr + at..ptr + at + 4].copy_from_slice(&(m.len() as u32).to_le_bytes());
+            data[ptr + at + 4..ptr + end].copy_from_slice(m);
+            (at, count) = (end, count + 1);
+            self.inbox.pop_front();
+        }
+        put(data, blk::INBOX_LEN, at as u32);
+        put(data, blk::INBOX_COUNT, count);
+        Ok(())
+    }
+    /// Reads what `on_frame` put in the block (every pointer, length and count checked: it is the module's
+    /// memory, so anything may be there) as a `FrameOut`, and the fuel the host work cost. A malformed
+    /// block is an error: the module is disabled like a trap.
+    fn read_block(&self, room: usize, frame: &Frame) -> Result<(FrameOut, u64), String> {
+        let data = self.memory.data(&self.store);
+        let b = self.block;
+        let blk_ = data.get(b..b + blk::BYTES).ok_or("Presentation module's block is outside its memory")?;
+        let u = |off: usize| u32_at(blk_, off);
+        let mut out = FrameOut::default();
+        let mut work = 0u64;
+        // Messages for the sim module.
+        let (ptr, cap, len, count) = (u(blk::OUTBOX_PTR), u(blk::OUTBOX_CAP) as usize, u(blk::OUTBOX_LEN) as usize, u(blk::OUTBOX_COUNT) as usize);
+        if len > cap || len > blk::BUFFER_MAX || count > len / 4 { return Err("Presentation module's outbox is longer than its buffer".into()); }
+        if len > 0 {
+            let buf = &data[span(data.len(), ptr, len).ok_or("Presentation module's outbox is outside its memory")?];
+            let mut at = 0;
+            for _ in 0..count {
+                if at + 4 > len { return Err("Presentation module's outbox ends inside a message".into()); }
+                let n = u32_at(buf, at) as usize;
+                at += 4;
+                if at + n > len { return Err("Presentation module's outbox ends inside a message".into()); }
+                let m = &buf[at..at + n];
+                at += n;
+                if n > ModMessage::MAX_BYTES { continue; }
+                if out.sent.len() >= room { out.dropped += 1; continue; }
+                out.sent.push(m.to_vec());
+            }
+            work += len as u64 / 8;
+        }
+        // Commands: screen text, looks, floating text, camera reset, pointer lock.
+        let (ptr, cap, len) = (u(blk::CMD_PTR), u(blk::CMD_CAP) as usize, u(blk::CMD_LEN) as usize);
+        if len > cap || len > blk::BUFFER_MAX { return Err("Presentation module's command array is longer than its buffer".into()); }
+        if len > 0 {
+            let buf = &data[span(data.len(), ptr, len).ok_or("Presentation module's command array is outside its memory")?];
+            let host = self.store.data();
+            let api = frame.game.map(|GamePtr(p)| crate::mod_refs::Api { g: unsafe { &*p }, call: &host.call });
+            let mut at = 0;
+            while at < len {
+                if at + 4 > len { return Err("Presentation module's command array ends inside a command".into()); }
+                let (op, n) = (buf[at], u16::from_le_bytes([buf[at + 2], buf[at + 3]]) as usize);
+                at += 4;
+                if at + n > len { return Err("Presentation module's command array ends inside a command".into()); }
+                let p = &buf[at..at + n];
+                at += n;
+                let rgb = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+                match op {
+                    blk::CMD_TEXT if n >= 16 => {
+                        let (x, y, size) = (f32_at(p, 0), f32_at(p, 4), f32_at(p, 12));
+                        let Ok(text) = std::str::from_utf8(&p[16..]) else { continue };
+                        if ![x, y, size].iter().all(|v| v.is_finite()) || !(4.0..=200.0).contains(&size) || text.len() > TEXT_BYTES || text.chars().any(char::is_control) || out.texts.len() >= MAX_TEXTS { continue; }
+                        out.texts.push(Text { at: [x, y], text: text.to_owned(), rgb: rgb(u32_at(p, 8)), size });
+                    }
+                    blk::CMD_SHOW if n >= 8 && n - 8 <= QUERY_BYTES => {
+                        if let (Some(api), Ok(spec)) = (&api, crate::mod_wire::spec(&p[8..])) { api.show(f64_ref(p), spec); }
+                    }
+                    blk::CMD_HIDE if n >= 8 => { if let Some(api) = &api { api.hide(f64_ref(p)); } }
+                    blk::CMD_FLOAT if n >= 12 => {
+                        if let (Some(api), Ok(text)) = (&api, std::str::from_utf8(&p[12..])) { if text.len() <= TEXT_BYTES { api.float_text(f64_ref(p), text, rgb(u32_at(p, 8))); } }
+                    }
+                    blk::CMD_CAMERA_RESET => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Reset); } }
+                    blk::CMD_POINTER_LOCK if n >= 1 => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Lock(p[0] != 0)); } }
+                    _ => return Err(format!("Presentation module wrote command {op} ({n} bytes) that this game does not know")),
+                }
+            }
+            if let Some(api) = &api { work += api.take_fuel(); }
+            work += len as u64 / 8;
+        }
+        // The camera slot and the eye (latest wins).
+        let flags = u(blk::FLAGS);
+        if flags & blk::FLAG_CAMERA != 0 {
+            use crate::mod_camera as cam;
+            let f = |i: usize| f64_at(blk_, blk::CAMERA + i * 8);
+            let (x, y, z, yaw, pitch, fov) = (f(0), f(1), f(2), f(3), f(4), f(5));
+            let opt = |v: f64| (!v.is_nan()).then_some(v as f32);
+            let r = cam::Request { eye: [x as f32, y as f32, z as f32], yaw: opt(yaw), pitch: opt(pitch), fov: fov as f32, near: cam::NEAR, far: cam::FAR,
+                player: Some(frame.nums[FRAME_SLOT] as u8), blend_ticks: 0, mode: if flags & blk::FLAG_LOOK != 0 { cam::Mode::Look } else { cam::Mode::Fixed },
+                sensitivity: cam::SENSITIVITY, pitch_min: -cam::PITCH_LIMIT, pitch_max: cam::PITCH_LIMIT };
+            if [x, y, z, fov].iter().all(|v| v.is_finite()) && r.valid() { out.camera.push(CameraCall::Set(r)); }
+        }
+        if flags & blk::FLAG_EYE != 0 {
+            let e = [f64_at(blk_, blk::EYE), f64_at(blk_, blk::EYE + 8), f64_at(blk_, blk::EYE + 16)];
+            if e.iter().all(|v| v.is_finite()) { out.eye = Some(e); }
+        }
+        // Shader data: the dirty texel ranges and the set uniforms, under one lock.
+        if let Some((decls, shared)) = &frame.shaders {
+            let owner = &self.store.data().owner;
+            let mut textures = Vec::new();
+            for i in 0..crate::mod_shaders::MAX_DATA {
+                let (ptr, lo, hi) = (u(blk::TEX_PTR + i * 4), u(blk::TEX_LO + i * 4) as usize, u(blk::TEX_HI + i * 4) as usize);
+                if lo >= hi || ptr == 0 { continue; }
+                let Some(texels) = crate::mod_shaders::texel_count(decls, owner, i) else { continue };
+                if hi > texels as usize { continue; }
+                let Some(r) = span(data.len(), ptr.wrapping_add(lo as u32 * 4), (hi - lo) * 4).filter(|_| (ptr as usize) <= u32::MAX as usize - hi * 4) else { continue };
+                work += (hi - lo) as u64 / 2;
+                textures.push((i, lo as u32, &data[r]));
+            }
+            let mask = u(blk::UNIFORM_MASK);
+            let uniforms: Vec<(usize, [f32; 4])> = (0..crate::mod_shaders::MAX_UNIFORMS).filter(|k| mask >> k & 1 != 0)
+                .map(|k| (k, std::array::from_fn(|c| f32_at(blk_, blk::UNIFORMS + k * 16 + c * 4)))).collect();
+            if !textures.is_empty() || !uniforms.is_empty() { crate::mod_shaders::apply_block(decls, shared, owner, &textures, &uniforms); }
+        }
+        Ok((out, work))
+    }
+    /// Zeroes what the host just took (the module appends to the same block again next frame).
+    fn clear_block(&mut self) {
+        let b = self.block;
+        let data = self.memory.data_mut(&mut self.store);
+        if let Some(d) = data.get_mut(b + blk::OUTBOX_LEN..b + blk::FLAGS + 4) { d.fill(0); }
+        if let Some(d) = data.get_mut(b + blk::TEX_LO..b + blk::TEX_HI + 16) { d.fill(0); }
+        if let Some(d) = data.get_mut(b + blk::UNIFORM_MASK..b + blk::UNIFORM_MASK + 4) { d.fill(0); }
     }
     /// Runs `on_frame(dt)` with `frame` and at most `fuel`, `room` messages left in the batch.
-    /// What it asked for, and the fuel it used.
+    /// What it asked for, and the fuel it used (the host's work on its block included).
     pub fn frame(&mut self, frame: Frame, room: usize, fuel: u64) -> (Result<FrameOut, String>, u64) {
         if let Err(e) = self.store.set_fuel(fuel) { return (Err(e.to_string()), 0); }
+        if let Err(e) = self.write_block(&frame) { return (Err(e), 0); }
         let dt = frame.nums[FRAME_DT];
         let h = self.store.data_mut();
-        (h.frame, h.out, h.room, h.shader_bytes) = (Some(frame), FrameOut::default(), room, 0);
+        h.frame = Some(frame);
         *h.call.borrow_mut() = crate::mod_refs::Call::new(h.owner.as_str().into(), 2);
         let run = self.on_frame.call(&mut self.store, dt);
-        let used = fuel - self.store.get_fuel().unwrap_or(0);
-        let h = self.store.data_mut();
-        h.frame = None;
-        h.out.visuals = std::mem::take(&mut h.call.borrow_mut().visuals);
-        (run.map_err(|e| e.to_string()).map(|()| std::mem::take(&mut h.out)), used)
+        let mut used = fuel - self.store.get_fuel().unwrap_or(0);
+        let frame = self.store.data_mut().frame.take().unwrap_or_default();
+        if let Err(e) = run { return (Err(e.to_string()), used); }
+        let read = self.read_block(room, &frame);
+        self.clear_block();
+        match read {
+            Err(e) => (Err(e), used),
+            Ok((mut out, work)) => {
+                used += work;
+                out.visuals = std::mem::take(&mut self.store.data().call.borrow_mut().visuals);
+                self.dropped = out.dropped;
+                (Ok(out), used)
+            }
+        }
     }
 }
+/// The entity reference at the start of a command's payload.
+fn f64_ref(p: &[u8]) -> i64 { i64::from_le_bytes(p[..8].try_into().unwrap_or([0; 8])) }
 
 // ---- Rhai presentation modules --------------------------------------------------------------
 // A script's presentation module may be Rhai source instead of Wasm: the same `on_frame(dt)`, the
@@ -605,42 +749,88 @@ pub fn keys_held() -> u128 {
 mod tests {
     use super::*;
     fn frame(dt: f64) -> Frame { let mut nums = [0.0; FRAME_FIELDS]; nums[FRAME_DT] = dt; Frame { nums, ..Frame::default() } }
+    // A presentation module in WAT: a block at `B` with every buffer registered, and `on_frame(dt)`.
+    const B: usize = 1024;
+    const INBOX_AT: usize = 2048;
+    const INBOX_CAP: usize = 2048;
+    const OUTBOX_AT: usize = 4096;
+    const OUTBOX_CAP: usize = 8192;
+    const CMD_AT: usize = 12288;
+    const CMD_CAP: usize = 4096;
+    const PUB_AT: usize = 16384;
+    const PUB_CAP: usize = 1024;
+    const TEX_AT: usize = 20480;
+    const SCRATCH: usize = 30000;
+    fn at(off: usize) -> usize { B + off }
+    fn module(imports: &str, locals: &str, body: &str, data: &str) -> Vec<u8> {
+        let reg: String = [(blk::PUBLISHED_PTR, PUB_AT), (blk::PUBLISHED_CAP, PUB_CAP), (blk::INBOX_PTR, INBOX_AT), (blk::INBOX_CAP, INBOX_CAP),
+            (blk::OUTBOX_PTR, OUTBOX_AT), (blk::OUTBOX_CAP, OUTBOX_CAP), (blk::CMD_PTR, CMD_AT), (blk::CMD_CAP, CMD_CAP), (blk::TEX_PTR, TEX_AT)]
+            .iter().map(|(o, v)| format!("(i32.store (i32.const {}) (i32.const {v}))", at(*o))).collect();
+        wat::parse_str(format!(r#"(module {imports} (memory (export "memory") 1) {data}
+            (func (export "rtd6_present") (result i32) {reg} (i32.const {B}))
+            (func (export "on_frame") (param $dt f64) {locals} {body}))"#)).unwrap()
+    }
+    /// WAT: store u32 `v` in the block field `off`.
+    fn put(off: usize, v: u32) -> String { format!("(i32.store (i32.const {}) (i32.const {}))", at(off), v as i32) }
+    /// WAT: store f64 `v` in the block (`off`, in bytes).
+    fn putf(off: usize, v: f64) -> String { format!("(f64.store (i32.const {}) (f64.const {}))", at(off), if v.is_nan() { "nan".to_owned() } else { format!("{v:?}") }) }
+    /// WAT: static bytes at `addr`.
+    fn bytes_at(addr: usize, b: &[u8]) -> String { format!("(data (i32.const {addr}) \"{}\")", b.iter().map(|x| format!("\\{x:02x}")).collect::<String>()) }
+    /// One command record.
+    fn cmd(op: u8, payload: &[u8]) -> Vec<u8> { let mut v = vec![op, 0]; v.extend((payload.len() as u16).to_le_bytes()); v.extend(payload); v }
+    fn text_cmd(x: f32, y: f32, rgb: u32, size: f32, text: &str) -> Vec<u8> {
+        let mut p = Vec::new();
+        for v in [x.to_le_bytes(), y.to_le_bytes(), rgb.to_le_bytes(), size.to_le_bytes()] { p.extend(v); }
+        p.extend(text.as_bytes());
+        cmd(blk::CMD_TEXT, &p)
+    }
+    fn word(m: &[u8], at: usize) -> u32 { u32::from_le_bytes(m[at..at + 4].try_into().unwrap()) }
+    /// A module that sends `cmds` (after `sets`), once.
+    fn commands_module(cmds: &[u8]) -> Vec<u8> { module("", "", &put(blk::CMD_LEN, cmds.len() as u32), &bytes_at(CMD_AT, cmds)) }
+
     /// Only the presentation API links: anything else is refused at load, by name.
     #[test] fn sim_imports_are_refused_at_load() {
+        // (`send`, `frame`... were imports once: they are in the block now.)
         for import in [r#"(import "rtd6" "command" (func (param i32 i32) (result i32)))"#, r#"(import "rtd6_present" "entity_set" (func))"#,
-            r#"(import "env" "abort" (func))"#, r#"(import "rtd6_present" "frame" (memory 1))"#] {
+            r#"(import "rtd6_present" "send" (func (param i32 i32) (result i32)))"#, r#"(import "rtd6_present" "frame" (func (param i32) (result f64)))"#,
+            r#"(import "env" "abort" (func))"#, r#"(import "rtd6_present" "shader_id" (memory 1))"#] {
             let wasm = wat::parse_str(format!(r#"(module {import} (func (export "on_frame") (param f64)))"#)).unwrap();
             let err = Module::new(&wasm, "m").err().unwrap_or_else(|| panic!("{import} linked"));
-            assert!(err.starts_with("Presentation module imports ") && err.contains("may import only rtd6_present.{frame"), "{err}");
+            assert!(err.starts_with("Presentation module imports ") && err.contains("may import only rtd6_present.{shader_id"), "{err}");
         }
         let none = wat::parse_str(r#"(module (func (export "on_tick")))"#).unwrap();
         assert!(Module::new(&none, "m").err().unwrap().contains("on_frame"));
+        // The block: needed, 8-aligned and inside the memory.
+        let no_block = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_frame") (param f64)))"#).unwrap();
+        assert!(Module::new(&no_block, "m").err().unwrap().contains("rtd6_present"));
+        for at in [1001, 65536 - 100] {
+            let wasm = wat::parse_str(format!(r#"(module (memory (export "memory") 1) (func (export "rtd6_present") (result i32) (i32.const {at})) (func (export "on_frame") (param f64)))"#)).unwrap();
+            assert!(Module::new(&wasm, "m").err().unwrap().contains("block"), "{at}");
+        }
         // The sim refuses the presentation imports by name too.
-        let wasm = wat::parse_str(r#"(module (import "rtd6_present" "send" (func (param i32 i32) (result i32))))"#).unwrap();
+        let wasm = wat::parse_str(r#"(module (import "rtd6_present" "field" (func (param i32 i32) (result i32))))"#).unwrap();
         assert!(crate::mod_wasm::Script::new(&wasm, 2).err().unwrap().contains("presentation module"));
     }
-    /// `send`: 256 bytes at most, and the batch's room; past it, dropped and counted.
+    /// Messages to the sim: 256 bytes at most (a longer one is refused), the batch's room, then dropped and
+    /// counted; the host zeroes the outbox, so a message is not sent twice.
     #[test] fn send_caps() {
-        let wasm = wat::parse_str(r#"(module
-            (import "rtd6_present" "send" (func $send (param i32 i32) (result i32)))
-            (import "rtd6_present" "eye" (func $eye (param f64 f64 f64) (result i32)))
-            (memory (export "memory") 1)
-            (func (export "on_frame") (param $dt f64) (local $i i32)
-                (i32.store (i32.const 1000) (call $send (i32.const 0) (i32.const 257)))
-                (drop (call $eye (local.get $dt) (f64.const 0) (f64.const 0)))
-                (loop $l
-                    (i32.store8 (i32.const 0) (local.get $i))
-                    (drop (call $send (i32.const 0) (i32.const 256)))
-                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                    (br_if $l (i32.lt_u (local.get $i) (i32.const 18))))))"#).unwrap();
+        let mut out = vec![];
+        let record = |out: &mut Vec<u8>, n: usize, first: u8| { out.extend((n as u32).to_le_bytes()); let mut m = vec![0u8; n]; m[0] = first; out.extend(m); };
+        record(&mut out, 257, 99);
+        for i in 0..18 { record(&mut out, 256, i); }
+        let body = [put(blk::OUTBOX_LEN, out.len() as u32), put(blk::OUTBOX_COUNT, 19), putf(blk::EYE, 0.5), putf(blk::EYE + 8, 0.0), putf(blk::EYE + 16, 0.0), put(blk::FLAGS, blk::FLAG_EYE)].concat();
+        let wasm = module("", "", &body, &bytes_at(OUTBOX_AT, &out));
         let mut m = Module::new(&wasm, "m").unwrap();
-        let out = m.frame(frame(0.5), ModMessage::MAX_BATCH, FRAME_FUEL).0.unwrap();
-        assert_eq!(out.eye, Some([0.5, 0.0, 0.0]));
-        assert_eq!((out.sent.len(), out.dropped), (16, 2));
-        assert!(out.sent.iter().enumerate().all(|(i, b)| b.len() == 256 && b[0] == i as u8), "in send order");
-        // With 3 left in the batch (13 queued by an earlier frame), 3 go.
-        let out = m.frame(frame(0.5), 3, FRAME_FUEL).0.unwrap();
-        assert_eq!((out.sent.len(), out.dropped), (3, 15));
+        let o = m.frame(frame(0.5), ModMessage::MAX_BATCH, FRAME_FUEL).0.unwrap();
+        assert_eq!(o.eye, Some([0.5, 0.0, 0.0]));
+        assert_eq!((o.sent.len(), o.dropped), (16, 2), "the 257-byte one is refused, not counted");
+        assert!(o.sent.iter().enumerate().all(|(i, b)| b.len() == 256 && b[0] == i as u8), "in send order");
+        let mem = m.memory();
+        assert_eq!((word(&mem, at(blk::OUTBOX_LEN)), word(&mem, at(blk::OUTBOX_COUNT)), word(&mem, at(blk::FLAGS))), (0, 0, 0), "taken: zeroed");
+        // The next frame, with 3 left in the batch, and the module told how many were dropped.
+        let o = m.frame(frame(0.5), 3, FRAME_FUEL).0.unwrap();
+        assert_eq!((o.sent.len(), o.dropped), (3, 15));
+        assert_eq!(word(&m.memory(), at(blk::DROPPED)), 2, "the last frame's drops, for the module to see");
         // The wire refuses what the host never sends.
         let msg = |n: usize| ModMessage { to: "m:s".into(), bytes: vec![0; n] };
         assert!(ModMessage::batch_valid(&vec![msg(256); 16]));
@@ -650,229 +840,229 @@ mod tests {
         assert!(serde_json::from_str::<ModMessage>(&json).is_err(), "too long on the wire");
         assert_eq!(serde_json::from_str::<ModMessage>(&serde_json::to_string(&msg(256)).unwrap()).unwrap(), msg(256));
     }
-    /// `recv`: the sim module's messages come in order, one a call; one too big for the buffer stays.
-    #[test] fn recv_reads_the_sim_messages_in_order() {
-        let wasm = wat::parse_str(r#"(module
-            (import "rtd6_present" "recv" (func $recv (param i32 i32) (result i32)))
-            (memory (export "memory") 1)
-            (func (export "on_frame") (param f64)
-                (i32.store (i32.const 100) (call $recv (i32.const 200) (i32.const 2)))
-                (i32.store (i32.const 104) (call $recv (i32.const 300) (i32.const 16)))
-                (i32.store (i32.const 108) (call $recv (i32.const 400) (i32.const 16)))
-                (i32.store (i32.const 112) (call $recv (i32.const 500) (i32.const 16)))))"#).unwrap();
-        let mut m = Module::new(&wasm, "m").unwrap();
+    /// The sim module's messages arrive in the inbox array, in order, as many as fit; the rest wait.
+    #[test] fn inbox_is_filled_in_order_and_keeps_what_does_not_fit() {
+        let mut m = Module::new(&module("", "", "", ""), "m").unwrap();
         m.deliver([vec![1, 2, 3], vec![4], vec![5, 6]]);
         m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
-        let mem = m.store.data().inbox.len();
-        assert_eq!(mem, 0, "all three taken (the first was too big for 2 bytes, then fit the 16)");
-        let memory = m.memory();
-        let word = |at: usize| i32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
-        assert_eq!((word(100), word(104), word(108), word(112)), (3, 3, 1, 2), "sizes: too big (stays), then it, then the next two");
-        assert_eq!(&memory[300..303], [1, 2, 3]);
-        assert_eq!(&memory[400..401], [4]);
+        let mem = m.memory();
+        assert_eq!((word(&mem, at(blk::INBOX_LEN)), word(&mem, at(blk::INBOX_COUNT))), (18, 3));
+        assert_eq!(&mem[INBOX_AT..INBOX_AT + 18], [3, 0, 0, 0, 1, 2, 3, 1, 0, 0, 0, 4, 2, 0, 0, 0, 5, 6]);
+        // 30 messages of 100 bytes (104 each in the array): 19 fit the 2,048 bytes, then 11.
+        m.deliver((0..30u8).map(|i| vec![i; 100]));
+        m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        let mem = m.memory();
+        assert_eq!((word(&mem, at(blk::INBOX_COUNT)), word(&mem, at(blk::INBOX_LEN))), (19, 19 * 104));
+        assert_eq!(mem[INBOX_AT + 4], 0);
+        assert_eq!(mem[INBOX_AT + 18 * 104 + 4], 18);
+        m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        let mem = m.memory();
+        assert_eq!((word(&mem, at(blk::INBOX_COUNT)), mem[INBOX_AT + 4]), (11, 19));
+        m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!((word(&m.memory(), at(blk::INBOX_COUNT)), word(&m.memory(), at(blk::INBOX_LEN))), (0, 0));
+        // (The queue keeps the newest 64.)
+        m.deliver((0..70u8).map(|i| vec![i]));
+        assert_eq!(m.inbox.len(), INBOX);
+        assert_eq!(m.inbox.front(), Some(&vec![6]));
     }
-    /// Camera calls queue in order and are capped; a NaN is refused; reads find nothing without a game.
-    #[test] fn camera_calls_and_reads() {
-        let wasm = wat::parse_str(r#"(module
-            (import "rtd6_present" "camera" (func $cam (param f64 f64 f64 f64 f64 f64 i32) (result i32)))
-            (import "rtd6_present" "camera_reset" (func $reset (result i32)))
-            (import "rtd6_present" "pointer_lock" (func $lock (param i32) (result i32)))
-            (import "rtd6_present" "entity_get" (func $get (param i64 i32) (result f64)))
-            (import "rtd6_present" "float_text" (func $text (param i64 i32 i32 i32) (result i32)))
-            (memory (export "memory") 1)
-            (data (i32.const 0) "hi")
-            (func (export "on_frame") (param f64) (local $i i32)
-                (i32.store (i32.const 100) (call $cam (f64.const 0) (f64.const 10) (f64.const 0) (f64.const nan) (f64.const -30) (f64.const 60) (i32.const 1)))
-                (i32.store (i32.const 104) (call $cam (f64.const nan) (f64.const 0) (f64.const 0) (f64.const 0) (f64.const 0) (f64.const 60) (i32.const 0)))
-                (drop (call $lock (i32.const 1)))
-                (drop (call $reset))
-                (f64.store (i32.const 120) (call $get (i64.const 1) (i32.const 12)))
-                (i32.store (i32.const 108) (call $text (i64.const 1) (i32.const 0) (i32.const 2) (i32.const 16711680)))
-                (loop $l
-                    (i32.store (i32.const 112) (call $reset))
-                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                    (br_if $l (i32.lt_u (local.get $i) (i32.const 20))))))"#).unwrap();
+    /// The camera and eye slots (latest wins, once), the camera commands, text; reads find nothing without a game.
+    #[test] fn camera_eye_and_commands() {
+        let mut cmds = cmd(blk::CMD_CAMERA_RESET, &[]);
+        cmds.extend(cmd(blk::CMD_POINTER_LOCK, &[1]));
+        cmds.extend(text_cmd(8.0, 8.5, 0xff0000, 16.0, "hi"));
+        let sets = [putf(blk::CAMERA, 0.0), putf(blk::CAMERA + 8, 10.0), putf(blk::CAMERA + 16, 0.0), putf(blk::CAMERA + 24, f64::NAN), putf(blk::CAMERA + 32, -30.0), putf(blk::CAMERA + 40, 60.0),
+            putf(blk::EYE, 1.0), putf(blk::EYE + 8, 2.0), putf(blk::EYE + 16, 3.0), put(blk::FLAGS, blk::FLAG_CAMERA | blk::FLAG_LOOK | blk::FLAG_EYE), put(blk::CMD_LEN, cmds.len() as u32)].concat();
+        let body = format!("(if (f64.eq (local.get $dt) (f64.const 0)) (then {sets})) (f64.store (i32.const {SCRATCH}) (call $get (i64.const 1) (i32.const 12)))");
+        let wasm = module(r#"(import "rtd6_present" "entity_get" (func $get (param i64 i32) (result f64)))"#, "", &body, &bytes_at(CMD_AT, &cmds));
         let mut m = Module::new(&wasm, "m").unwrap();
         let out = m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
-        assert_eq!(out.camera.len(), MAX_CAMERA_CALLS, "capped; the NaN one was refused");
-        match (&out.camera[0], &out.camera[1], &out.camera[2]) {
-            (CameraCall::Set(r), CameraCall::Lock(true), CameraCall::Reset) => {
+        assert_eq!(out.eye, Some([1.0, 2.0, 3.0]));
+        assert_eq!((out.texts.len(), out.texts[0].text.as_str(), out.texts[0].at, out.texts[0].rgb, out.texts[0].size), (1, "hi", [8.0, 8.5], [255, 0, 0], 16.0));
+        match (&out.camera[..], out.camera.len()) {
+            ([CameraCall::Reset, CameraCall::Lock(true), CameraCall::Set(r)], 3) => {
                 assert_eq!((r.eye, r.yaw, r.pitch, r.mode, r.blend_ticks), ([0.0, 10.0, 0.0], None, Some(-30.0), crate::mod_camera::Mode::Look, 0));
             }
             other => panic!("{other:?}"),
         }
-        let memory = m.memory();
-        let word = |at: usize| i32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
-        assert_eq!((word(100), word(104), word(108), word(112)), (0, 2, 1, FULL as i32), "ok, NaN refused, no game (gone), the 17th full");
-        assert!(f64::from_le_bytes(memory[120..128].try_into().unwrap()).is_nan(), "no game: nothing to read");
-        assert!(out.visuals.is_empty());
+        assert!(f64::from_le_bytes(m.memory()[SCRATCH..SCRATCH + 8].try_into().unwrap()).is_nan(), "no game: nothing found");
+        // Taken once: the next frame (the module sets nothing) has no camera, eye or text.
+        let out = m.frame(frame(1.0), 16, FRAME_FUEL).0.unwrap();
+        assert!(out.camera.is_empty() && out.eye.is_none() && out.texts.is_empty());
+        // A camera with a NaN eye is refused (as is a non-finite eye).
+        let body = [putf(blk::CAMERA, f64::NAN), putf(blk::CAMERA + 40, 60.0), putf(blk::EYE, f64::INFINITY), put(blk::FLAGS, blk::FLAG_CAMERA | blk::FLAG_EYE)].concat();
+        let out = Module::new(&module("", "", &body, ""), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert!(out.camera.is_empty() && out.eye.is_none());
     }
-    /// What the interface costs per rendered frame (research: `mod-presentation-layer.md`, "Interface
-    /// cost"). Run: `cargo test --release -p btd6-game --bin btd6-game presentation_interface_cost -- --ignored --nocapture`.
-    /// A is today's interface, one host call per item; B is the same work through memory the host fills
-    /// before the frame and reads after it (a frame block in, an out buffer back), which is how the
-    /// sim module's command buffer works. Same inputs and outputs in both; B's host side is real
-    /// (the writes, the reads, decoding the messages, copying the shader range).
+    /// Screen text is checked like the old call was; commands past what a frame may do are dropped; a block
+    /// that lies about itself disables the module (an error, like a trap).
+    #[test] fn commands_and_blocks_are_checked() {
+        // Text: size, NaN, a control character, too long, not UTF-8: skipped; 64 kept.
+        let mut cmds = text_cmd(0.0, 0.0, 0, 3.0, "small");
+        cmds.extend(text_cmd(f32::NAN, 0.0, 0, 16.0, "nan"));
+        cmds.extend(text_cmd(0.0, 0.0, 0, 16.0, "tab\t"));
+        cmds.extend(text_cmd(0.0, 0.0, 0, 16.0, &"x".repeat(TEXT_BYTES + 1)));
+        let mut bad = text_cmd(0.0, 0.0, 0, 16.0, "");
+        bad.extend([0xff, 0xfe]);
+        bad[2] += 2;
+        cmds.extend(bad);
+        for i in 0..70 { cmds.extend(text_cmd(i as f32, 0.0, 0x00ff00, 12.0, "ok")); }
+        let out = Module::new(&commands_module(&cmds), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!((out.texts.len(), out.texts[0].at, out.texts[63].at, out.texts[0].rgb), (MAX_TEXTS, [0.0, 0.0], [63.0, 0.0], [0, 255, 0]));
+        // Camera resets and locks are capped; looks and floating text without a game do nothing.
+        let mut cmds = Vec::new();
+        for _ in 0..40 { cmds.extend(cmd(blk::CMD_CAMERA_RESET, &[])); }
+        cmds.extend(cmd(blk::CMD_HIDE, &1i64.to_le_bytes()));
+        cmds.extend(cmd(blk::CMD_FLOAT, &[1, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, b'h', b'i']));
+        cmds.extend(cmd(blk::CMD_SHOW, &[1, 0, 0, 0, 0, 0, 0, 0, 0xff]));
+        let out = Module::new(&commands_module(&cmds), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!((out.camera.len(), out.visuals.len()), (MAX_CAMERA_CALLS, 0));
+        // Malformed: each disables the module with a reason.
+        let run = |wasm: Vec<u8>| Module::new(&wasm, "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.err().expect("disabled");
+        assert!(run(commands_module(&cmd(99, &[]))).contains("command 99"));
+        assert!(run(commands_module(&[1, 0, 200, 0, 0])).contains("ends inside a command"), "payload past the array");
+        assert!(run(commands_module(&[1, 0, 0])).contains("ends inside a command"), "half a header");
+        assert!(run(commands_module(&cmd(blk::CMD_TEXT, &[0; 4]))).contains("command 1"), "a text without its fields");
+        let outbox = |len: u32, count: u32, ptr: u32, cap: u32| module("", "", &[put(blk::OUTBOX_LEN, len), put(blk::OUTBOX_COUNT, count), put(blk::OUTBOX_PTR, ptr), put(blk::OUTBOX_CAP, cap)].concat(), &bytes_at(OUTBOX_AT, &[200, 0, 0, 0]));
+        assert!(run(outbox(9000, 1, OUTBOX_AT as u32, OUTBOX_CAP as u32)).contains("outbox"), "longer than its buffer");
+        assert!(run(outbox(8, 5, OUTBOX_AT as u32, 8)).contains("outbox"), "more messages than fit its length");
+        assert!(run(outbox(8, 1, 65_530, 100)).contains("outside its memory"), "past the memory");
+        assert!(run(outbox(4, 1, OUTBOX_AT as u32, 100)).contains("inside a message"), "a length (200) with no bytes after it");
+        assert!(run(module("", "", &put(blk::CMD_LEN, blk::BUFFER_MAX as u32 + 1), "")).contains("command array"));
+        assert!(run(module("", "", &[put(blk::CMD_PTR, 65_535), put(blk::CMD_CAP, 100), put(blk::CMD_LEN, 100)].concat(), "")).contains("outside its memory"));
+        // A trap in on_frame is an error too, and the fuel stops a loop.
+        assert!(run(module("", "", "unreachable", "")).contains("unreachable"));
+    }
+    /// The dirty texel range and the set uniforms are copied once (the host zeroes them), and only inside the texture.
+    #[test] fn shader_ranges_and_uniforms_are_copied_once() {
+        let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
+            "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
+        let decls = Arc::new(vec![decl]);
+        let shared = crate::mod_shaders::staging(&decls);
+        let texels: Vec<u8> = (0..32).collect();
+        let case = |lo: u32, hi: u32| [put(blk::TEX_LO, lo), put(blk::TEX_HI, hi), put(blk::UNIFORM_MASK, 0b11)].concat();
+        let uniform = format!("(f32.store (i32.const {}) (f32.const 1)) (f32.store (i32.const {}) (f32.const 0.5)) (f32.store (i32.const {}) (f32.const 1))", at(blk::UNIFORMS), at(blk::UNIFORMS + 4), at(blk::UNIFORMS + 12));
+        let body = format!("(if (f64.eq (local.get $dt) (f64.const 0)) (then {} {uniform})) (if (f64.eq (local.get $dt) (f64.const 1)) (then {}))", case(2, 5), case(6, 9));
+        let mut m = Module::new(&module("", "", &body, &bytes_at(TEX_AT, &texels)), "m").unwrap();
+        let frame_with = |dt: f64| { let mut f = frame(dt); f.shaders = Some((decls.clone(), shared.clone())); f };
+        m.frame(frame_with(0.0), 16, FRAME_FUEL).0.unwrap();
+        {
+            let s = shared.lock().unwrap();
+            let t = &s.mods["m"];
+            assert_eq!(&t.tex[0].bytes[..8], &[0; 8], "outside the range: untouched");
+            assert_eq!(&t.tex[0].bytes[8..20], &texels[8..20]);
+            assert_eq!(&t.tex[0].bytes[20..], &[0; 12]);
+            assert_eq!((t.tex[0].dirty, t.uniforms[0]), (Some((2, 4)), [1.0, 0.5, 0.0, 1.0]));
+        }
+        // Next frame the module sets nothing: the range was zeroed, so nothing is copied again.
+        shared.lock().unwrap().mods.get_mut("m").unwrap().tex[0].bytes.fill(99);
+        m.frame(frame_with(2.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(shared.lock().unwrap().mods["m"].tex[0].bytes[10], 99);
+        // A range past the texture's 8 texels (and uniform 1, which is not declared) is skipped.
+        m.frame(frame_with(1.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(shared.lock().unwrap().mods["m"].tex[0].bytes[24..], [99; 8]);
+        // With no shader data in the frame (a test, or a mod without any) the ranges are just dropped.
+        m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+    }
+    /// The published buffer is copied when it is a new one; its length is always there; too big for the buffer: not written.
+    #[test] fn published_is_copied_when_it_changes() {
+        // Each frame the module notes the first byte of the buffer and frame's length, then clears the byte.
+        let body = format!("(i32.store8 (i32.const {SCRATCH}) (i32.add (i32.load8_u (i32.const {})) (i32.load8_u (i32.const {SCRATCH})))) (i32.store8 (i32.const {PUB_AT}) (i32.const 0)) (i32.store (i32.const {}) (i32.load (i32.const {})))",
+            PUB_AT, SCRATCH + 4, at(blk::PUBLISHED_LEN));
+        let mut m = Module::new(&module("", "", &body, ""), "m").unwrap();
+        let with = |p: Option<Arc<[u8]>>| Frame { published: p, ..frame(0.0) };
+        let a: Arc<[u8]> = Arc::from(&[7u8; 4][..]);
+        let seen = |m: &Module| { let mem = m.memory(); (mem[SCRATCH], word(&mem, SCRATCH + 4)) };
+        m.frame(with(None), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(seen(&m), (0, u32::MAX), "none yet");
+        m.frame(with(Some(a.clone())), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(seen(&m), (7, 4), "a new buffer is copied in");
+        m.frame(with(Some(a.clone())), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(seen(&m), (7, 4), "the same one is not copied again (the cleared byte stays cleared)");
+        m.frame(with(Some(Arc::from(&[9u8; 4][..]))), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(seen(&m), (16, 4), "another one is (7 + 9 seen so far)");
+        let big: Arc<[u8]> = Arc::from(vec![5u8; PUB_CAP + 1]);
+        m.frame(with(Some(big)), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(seen(&m), (16, PUB_CAP as u32 + 1), "its length, nothing written");
+    }
+    /// The frame's numbers and keys are in the block.
+    #[test] fn frame_numbers_and_keys_are_in_the_block() {
+        let mut m = Module::new(&module("", "", "", ""), "m").unwrap();
+        let mut f = frame(1.0 / 60.0);
+        f.nums = [1.0 / 60.0, 12.5, 30.0, -10.0, 2.0, f64::NAN, 60.0, 800.0, 600.0];
+        f.keys = 1 << 70 | 5;
+        m.frame(f, 16, FRAME_FUEL).0.unwrap();
+        let mem = m.memory();
+        let f64_at = |at: usize| f64::from_le_bytes(mem[at..at + 8].try_into().unwrap());
+        assert_eq!((f64_at(at(blk::NUMS)), f64_at(at(blk::NUMS + 8)), f64_at(at(blk::NUMS + 32)), f64_at(at(blk::NUMS + 64))), (1.0 / 60.0, 12.5, 2.0, 600.0));
+        assert!(f64_at(at(blk::NUMS + 40)).is_nan());
+        assert_eq!((u64::from_le_bytes(mem[at(blk::KEYS)..at(blk::KEYS) + 8].try_into().unwrap()), u64::from_le_bytes(mem[at(blk::KEYS) + 8..at(blk::KEYS) + 16].try_into().unwrap())), (5, 1 << 6));
+        let n = word(&mem, at(blk::FRAME_NO));
+        m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(word(&m.memory(), at(blk::FRAME_NO)), n + 1);
+    }
+    /// What the interface costs per rendered frame, through the block with the host's real work
+    /// (`Module::frame`: write the block, run, read it back, copy the dirty texels). The same frame
+    /// the per-item interface was measured on (9 frame fields, 6 keys, the published buffer, 8 messages
+    /// of 32 bytes, 4 texts, 4 texels with their dirty range and a uniform): that took 1,230 ns
+    /// (33 host calls, 359 fuel). `cargo test --release -p btd6-game --bin btd6-game
+    /// presentation_interface_cost -- --ignored --nocapture`.
     #[test] #[ignore = "timing"] fn presentation_interface_cost() {
         let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
             "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
         let decls = Arc::new(vec![decl]);
         let shared = crate::mod_shaders::staging(&decls);
         let published: Arc<[u8]> = Arc::from(&[7u8; 96][..]);
-        let looped = |import: &str, n: u32, call: &str| format!(
-            "(local.set $i (i32.const 0)) (loop $l{import} {call} (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l{import} (i32.lt_u (local.get $i) (i32.const {n}))))");
-        // A: today. 33 host calls: 9 frame, 6 key_held, published, 8 send (32 bytes), 4 overlay_text, 2 shader_id,
-        // shader_write (16 bytes), shader_dirty, shader_uniform.
-        let a = wat::parse_str(format!(r#"(module
-            (import "rtd6_present" "frame" (func $frame (param i32) (result f64)))
-            (import "rtd6_present" "key_held" (func $key (param i32) (result i32)))
-            (import "rtd6_present" "published" (func $pub (param i32 i32) (result i32)))
-            (import "rtd6_present" "send" (func $send (param i32 i32) (result i32)))
-            (import "rtd6_present" "overlay_text" (func $text (param f64 f64 i32 i32 i32 f64) (result i32)))
-            (import "rtd6_present" "shader_id" (func $sid (param i32 i32) (result i32)))
-            (import "rtd6_present" "shader_write" (func $swrite (param i32 i32 i32 i32) (result i32)))
-            (import "rtd6_present" "shader_dirty" (func $sdirty (param i32 i32 i32) (result i32)))
-            (import "rtd6_present" "shader_uniform" (func $suni (param i32 f64 f64 f64 f64) (result i32)))
-            (memory (export "memory") 1)
-            (data (i32.const 64) "hello") (data (i32.const 160) "glow") (data (i32.const 168) "Glow")
-            (func (export "on_frame") (param f64) (local $i i32) (local $id i32)
-                {} {} (drop (call $pub (i32.const 512) (i32.const 96))) {} {}
-                (local.set $id (call $sid (i32.const 160) (i32.const 4)))
-                (drop (call $swrite (local.get $id) (i32.const 0) (i32.const 128) (i32.const 16)))
-                (drop (call $sdirty (local.get $id) (i32.const 0) (i32.const 4)))
-                (drop (call $suni (call $sid (i32.const 168) (i32.const 4)) (f64.const 1) (f64.const 0) (f64.const 0) (f64.const 1)))))"#,
-            looped("f", 9, "(drop (call $frame (local.get $i)))"), looped("k", 6, "(drop (call $key (local.get $i)))"),
-            looped("s", 8, "(drop (call $send (i32.const 0) (i32.const 32)))"),
-            looped("t", 4, "(drop (call $text (f64.const 8) (f64.const 8) (i32.const 64) (i32.const 5) (i32.const 16777215) (f64.const 16)))"))).unwrap();
-        // B: nothing imported. The host writes the frame block at 1024 (9 f64, keys u128, published len + 96 bytes) and zeroes the
-        // headers at 1216 (message count, message bytes, command bytes, shader dirty lo / hi, uniform mask); the guest reads
-        // its inputs where they are and appends outputs to its own memory: messages (u32 length + bytes) at 2056, commands
-        // (the overlay texts, 28 bytes each) at 3072, texels in place at 4096, uniforms at 4000.
-        let b = wat::parse_str(format!(r#"(module
-            (memory (export "memory") 1)
-            (data (i32.const 64) "hello")
-            (func (export "on_frame") (param f64) (local $i i32) (local $acc f64) (local $keys i64) (local $len i32) (local $at i32)
-                {} (local.set $keys (i64.load (i32.const 1096)))
-                {}
-                (local.set $acc (f64.add (local.get $acc) (f64.convert_i32_u (i32.load (i32.const 1112)))))
-                (local.set $len (i32.load (i32.const 1220)))
-                {}
-                (i32.store (i32.const 1220) (local.get $len)) (i32.store (i32.const 1216) (i32.const 8))
-                (local.set $len (i32.load (i32.const 1224)))
-                {}
-                (i32.store (i32.const 1224) (local.get $len))
-                (i32.store (i32.const 4096) (i32.const 1)) (i32.store (i32.const 4100) (i32.const 2)) (i32.store (i32.const 4104) (i32.const 3)) (i32.store (i32.const 4108) (i32.const 4))
-                (i32.store (i32.const 1228) (i32.const 0)) (i32.store (i32.const 1232) (i32.const 4))
-                (f32.store (i32.const 4000) (f32.const 1)) (f32.store (i32.const 4012) (f32.const 1)) (i32.store (i32.const 1236) (i32.const 1))
-                (f64.store (i32.const 8) (local.get $acc))))"#,
-            looped("f", 9, "(local.set $acc (f64.add (local.get $acc) (f64.load (i32.add (i32.const 1024) (i32.shl (local.get $i) (i32.const 3))))))"),
-            looped("k", 6, "(local.set $acc (f64.add (local.get $acc) (f64.convert_i64_u (i64.and (i64.shr_u (local.get $keys) (i64.extend_i32_u (local.get $i))) (i64.const 1)))))"),
-            looped("s", 8, "(i32.store (i32.add (i32.const 2056) (local.get $len)) (i32.const 32)) (memory.copy (i32.add (i32.const 2060) (local.get $len)) (i32.const 0) (i32.const 32)) (local.set $len (i32.add (local.get $len) (i32.const 36)))"),
-            looped("t", 4, "(local.set $at (i32.add (i32.const 3072) (local.get $len))) (i32.store (local.get $at) (i32.const 7)) (f32.store offset=4 (local.get $at) (f32.const 8)) (f32.store offset=8 (local.get $at) (f32.const 8)) (i32.store offset=12 (local.get $at) (i32.const 16777215)) (f32.store offset=16 (local.get $at) (f32.const 16)) (i32.store offset=20 (local.get $at) (i32.const 5)) (memory.copy (i32.add (local.get $at) (i32.const 24)) (i32.const 64) (i32.const 4)) (local.set $len (i32.add (local.get $len) (i32.const 28)))"))).unwrap();
-        const N: u32 = 20_000;
+        let looped = |name: &str, n: u32, body: &str| format!(
+            "(local.set $i (i32.const 0)) (loop $l{name} {body} (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l{name} (i32.lt_u (local.get $i) (i32.const {n}))))");
+        // The guest's side: read 9 fields and 6 keys, 8 messages of 32 bytes appended in place, 4 texts of 5 bytes, 4 texels, a uniform.
+        let body = format!(r#"(local $i i32) (local $acc f64) (local $keys i64) (local $len i32) (local $at i32)
+            {} (local.set $keys (i64.load (i32.const {})))
+            {}
+            (local.set $len (i32.const 0))
+            {}
+            {} {} {}
+            (local.set $len (i32.const 0))
+            {}
+            {} {}
+            {} {} {} {}
+            (f64.store (i32.const {SCRATCH}) (local.get $acc))"#,
+            (0..9).map(|k| format!("(local.set $acc (f64.add (local.get $acc) (f64.load (i32.const {}))))", at(blk::NUMS) + 8 * k)).collect::<String>(),
+            at(blk::KEYS),
+            (0..6).map(|k| format!("(local.set $acc (f64.add (local.get $acc) (f64.convert_i64_u (i64.and (i64.shr_u (local.get $keys) (i64.const {k})) (i64.const 1)))))")).collect::<String>(),
+            looped("s", 8, &format!("(i32.store (i32.add (i32.const {OUTBOX_AT}) (local.get $len)) (i32.const 32)) (memory.copy (i32.add (i32.const {}) (local.get $len)) (i32.const 0) (i32.const 32)) (local.set $len (i32.add (local.get $len) (i32.const 36)))", OUTBOX_AT + 4)),
+            put(blk::OUTBOX_LEN, 8 * 36), put(blk::OUTBOX_COUNT, 8), "",
+            looped("t", 4, &format!("(local.set $at (i32.add (i32.const {CMD_AT}) (local.get $len))) (i32.store (local.get $at) (i32.const {})) (f32.store offset=4 (local.get $at) (f32.const 8)) (f32.store offset=8 (local.get $at) (f32.const 8)) (i32.store offset=12 (local.get $at) (i32.const 16777215)) (f32.store offset=16 (local.get $at) (f32.const 16)) (memory.copy (i32.add (local.get $at) (i32.const 20)) (i32.const 0) (i32.const 5)) (local.set $len (i32.add (local.get $len) (i32.const 25)))", u32::from_le_bytes([blk::CMD_TEXT, 0, 21, 0]))),
+            put(blk::CMD_LEN, 4 * 25), "",
+            (0..4).map(|k| format!("(i32.store (i32.const {}) (i32.const {}))", TEX_AT + 4 * k, k + 1)).collect::<String>(),
+            put(blk::TEX_LO, 0), put(blk::TEX_HI, 4),
+            format!("(f32.store (i32.const {}) (f32.const 1)) (f32.store (i32.const {}) (f32.const 1))", at(blk::UNIFORMS), at(blk::UNIFORMS + 12)));
+        let body = format!("{body} {}", put(blk::UNIFORM_MASK, 1));
+        let mut m = Module::new(&module("", "", &body, &bytes_at(0, b"hello")), "m").unwrap();
         let frame_of = |i: u32| { let mut f = frame(1.0 / 60.0); f.nums[FRAME_TIME] = i as f64 / 60.0; f.keys = 0b101010; f.published = Some(published.clone()); f.shaders = Some((decls.clone(), shared.clone())); f };
-
-        let mut m = Module::new(&a, "m").unwrap();
+        const N: u32 = 20_000;
         for i in 0..1000 { m.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
         let t = std::time::Instant::now();
-        let mut fuel_a = 0;
-        let mut sent = 0;
-        for i in 0..N { let (out, fuel) = m.frame(frame_of(i), 16, FRAME_FUEL); sent += out.unwrap().sent.len(); fuel_a = fuel; }
-        let ns_a = t.elapsed().as_nanos() / N as u128;
-        assert_eq!(sent, 8 * N as usize);
-
-        // B's host side: what a real host does around the call.
-        let mut m = Module::new(&b, "m").unwrap();
-        let mem = m.instance.get_memory(&m.store, "memory").unwrap();
-        let mut run = |m: &mut Module, i: u32| {
-            let mut block = [0u8; 216];
-            let nums = [1.0 / 60.0, i as f64 / 60.0, 0.0, 0.0, 0.0, 0.0, 60.0, 800.0, 600.0];
-            for (k, v) in nums.iter().enumerate() { block[k * 8..k * 8 + 8].copy_from_slice(&v.to_le_bytes()); }
-            block[72..80].copy_from_slice(&0b101010u64.to_le_bytes());
-            block[88..92].copy_from_slice(&96u32.to_le_bytes());
-            block[92..188].copy_from_slice(&published);
-            mem.write(&mut m.store, 1024, &block).unwrap();
-            let (r, fuel) = m.frame(frame_of(i), 16, FRAME_FUEL);
-            r.unwrap();
-            let data = mem.data(&m.store);
-            let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
-            let (count, bytes, cmds, lo, hi, mask) = (word(1216), word(1220), word(1224), word(1228), word(1232), word(1236));
-            // the messages: u32 length + bytes
-            let mut out: Vec<Vec<u8>> = Vec::with_capacity(count);
-            let mut at = 2056;
-            while at < 2056 + bytes { let n = word(at); out.push(data[at + 4..at + 4 + n].to_vec()); at += 4 + n; }
-            let commands = data[3072..3072 + cmds].to_vec();
-            if hi > lo { if let Ok(mut s) = shared.lock() { if let Some(t) = s.mods.get_mut("m").and_then(|m| m.tex.get_mut(0)) { t.bytes[lo * 4..hi * 4].copy_from_slice(&data[4096 + lo * 4..4096 + hi * 4]); } } }
-            if mask != 0 { if let Ok(mut s) = shared.lock() { if let Some(m) = s.mods.get_mut("m") { for (k, u) in m.uniforms[0].iter_mut().enumerate() { *u = f32::from_le_bytes(data[4000 + k * 4..4004 + k * 4].try_into().unwrap()); } } } }
-            (out.len(), commands.len(), fuel)
-        };
-        for i in 0..1000 { run(&mut m, i); }
+        let (mut sent, mut texts, mut fuel) = (0, 0, 0);
+        for i in 0..N { let (out, f) = m.frame(frame_of(i), 16, FRAME_FUEL); let out = out.unwrap(); sent += out.sent.len(); texts += out.texts.len(); fuel = f; }
+        let ns = t.elapsed().as_nanos() / N as u128;
+        assert_eq!((sent, texts), (8 * N as usize, 4 * N as usize));
+        println!("the block interface, 0 host calls: {ns} ns a frame (the host's work included), {fuel} fuel; per-item calls were 1,230 ns, 359 fuel");
+        // The floor: the same frame handed to a module that does nothing (the host writes the block, calls, reads it, zeroes it).
+        let mut idle = Module::new(&module("", "", "", &bytes_at(0, b"hello")), "m").unwrap();
+        for i in 0..1000 { idle.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
         let t = std::time::Instant::now();
-        let mut last = (0, 0, 0);
-        for i in 0..N { last = run(&mut m, i); }
-        let ns_b = t.elapsed().as_nanos() / N as u128;
-        assert_eq!((last.0, last.1), (8, 112));
-        // The floor (an empty on_frame through the same `frame` call), and B's guest alone (no host reads or writes).
-        let empty = wat::parse_str(r#"(module (func (export "on_frame") (param f64)))"#).unwrap();
-        let mut e = Module::new(&empty, "m").unwrap();
+        for i in 0..N { idle.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
+        println!("the floor, an idle module: {} ns a frame", t.elapsed().as_nanos() / N as u128);
+        // The guest's work alone: the same body, but it never reports what it wrote, so the host has nothing to read back.
+        let quiet = [put(blk::OUTBOX_LEN, 8 * 36), put(blk::OUTBOX_COUNT, 8), put(blk::CMD_LEN, 4 * 25), put(blk::TEX_LO, 0), put(blk::TEX_HI, 4), put(blk::UNIFORM_MASK, 1)]
+            .iter().fold(body.clone(), |b, p| b.replace(p.as_str(), ""));
+        assert_ne!(quiet, body);
+        let mut q = Module::new(&module("", "", &quiet, &bytes_at(0, b"hello")), "m").unwrap();
+        for i in 0..1000 { q.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
         let t = std::time::Instant::now();
-        for i in 0..N { e.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
-        let ns_floor = t.elapsed().as_nanos() / N as u128;
-        let t = std::time::Instant::now();
-        for i in 0..N { mem.write(&mut m.store, 1216, &[0u8; 24]).unwrap(); m.frame(frame_of(i), 16, FRAME_FUEL).0.unwrap(); }
-        let ns_b_guest = t.elapsed().as_nanos() / N as u128;
-        println!("floor (empty on_frame, same entry): {ns_floor} ns; B's guest alone: {ns_b_guest} ns");
-        println!("A, one host call per item (33 calls): {ns_a} ns a frame, {fuel_a} fuel");
-        println!("B, frame block in, out buffer back (0 calls): {ns_b} ns a frame (host side included), {} fuel", last.2);
-    }
-    /// What each presentation import costs one call at a time, against a store of the same size done
-    /// as plain guest code (no host call): ns a call and guest fuel a call, 200 calls per frame.
-    /// `cargo test --release -p btd6-game --bin btd6-game presentation_call_cost -- --ignored --nocapture`.
-    #[test] #[ignore = "timing"] fn presentation_call_cost() {
-        let decl: crate::mod_shaders::Decl = serde_json::from_value(serde_json::json!({"owner": "m", "name": "M", "targets": {},
-            "data": [{"name": "glow", "size": [8, 1]}], "uniforms": ["Glow"]})).unwrap();
-        let decls = Arc::new(vec![decl]);
-        let shared = crate::mod_shaders::staging(&decls);
-        let published: Arc<[u8]> = Arc::from(&[7u8; 96][..]);
-        // (name, the import, the call)
-        let calls: [(&str, &str, &str); 12] = [
-            ("frame(field)", r#"(import "rtd6_present" "frame" (func $c (param i32) (result f64)))"#, "(drop (call $c (i32.const 0)))"),
-            ("key_held(code)", r#"(import "rtd6_present" "key_held" (func $c (param i32) (result i32)))"#, "(drop (call $c (i32.const 3)))"),
-            ("published(96 bytes)", r#"(import "rtd6_present" "published" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 512) (i32.const 96)))"),
-            ("send(32 bytes)", r#"(import "rtd6_present" "send" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 32)))"),
-            ("eye(x, y, z)", r#"(import "rtd6_present" "eye" (func $c (param f64 f64 f64) (result i32)))"#, "(drop (call $c (f64.const 1) (f64.const 2) (f64.const 3)))"),
-            ("camera(7 args)", r#"(import "rtd6_present" "camera" (func $c (param f64 f64 f64 f64 f64 f64 i32) (result i32)))"#, "(drop (call $c (f64.const 1) (f64.const 2) (f64.const 3) (f64.const 0) (f64.const 0) (f64.const 60) (i32.const 0)))"),
-            ("overlay_text(5 bytes)", r#"(import "rtd6_present" "overlay_text" (func $c (param f64 f64 i32 i32 i32 f64) (result i32)))"#, "(drop (call $c (f64.const 8) (f64.const 8) (i32.const 64) (i32.const 5) (i32.const 16777215) (f64.const 16)))"),
-            ("shader_id(name)", r#"(import "rtd6_present" "shader_id" (func $c (param i32 i32) (result i32)))"#, "(drop (call $c (i32.const 160) (i32.const 4)))"),
-            ("shader_write(16 bytes)", r#"(import "rtd6_present" "shader_write" (func $c (param i32 i32 i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 0) (i32.const 128) (i32.const 16)))"),
-            ("shader_dirty", r#"(import "rtd6_present" "shader_dirty" (func $c (param i32 i32 i32) (result i32)))"#, "(drop (call $c (i32.const 0) (i32.const 0) (i32.const 4)))"),
-            ("shader_uniform", r#"(import "rtd6_present" "shader_uniform" (func $c (param i32 f64 f64 f64 f64) (result i32)))"#, "(drop (call $c (i32.const 16) (f64.const 1) (f64.const 0) (f64.const 0) (f64.const 1)))"),
-            ("entity_get (no game)", r#"(import "rtd6_present" "entity_get" (func $c (param i64 i32) (result f64)))"#, "(drop (call $c (i64.const 1) (i32.const 12)))"),
-        ];
-        let frame_of = |i: u32| { let mut f = frame(1.0 / 60.0); f.nums[FRAME_TIME] = i as f64; f.published = Some(published.clone()); f.shaders = Some((decls.clone(), shared.clone())); f };
-        const N: u32 = 4000;
-        let body = |call: &str, n: u32| format!("(local.set $i (i32.const 0)) (loop $l {call} (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l (i32.lt_u (local.get $i) (i32.const {n}))))");
-        let time = |wat: String| {
-            let mut m = Module::new(&wat::parse_str(wat).unwrap(), "m").unwrap();
-            let mut f = (0, 0);
-            for i in 0..200 { m.frame(frame_of(i), 100_000, 50_000_000).0.unwrap(); }
-            let t = std::time::Instant::now();
-            for i in 0..N { f.1 = m.frame(frame_of(i), 100_000, 50_000_000).1; }
-            ((t.elapsed().as_nanos() / N as u128) as f64, f.1 as f64)
-        };
-        let module = |import: &str, call: &str| format!(r#"(module {import} (memory (export "memory") 1) (data (i32.const 64) "hello") (data (i32.const 160) "glow")
-            (func (export "on_frame") (param f64) (local $i i32) {}))"#, body(call, 200));
-        let (floor_ns, floor_fuel) = time(module("", "(nop)"));
-        println!("{:<24} {:>9} {:>10}   (per call, loop overhead removed; 0 fuel = not charged)", "import", "ns a call", "fuel a call");
-        for (name, import, call) in calls {
-            let (ns, fuel) = time(module(import, call));
-            println!("{name:<24} {:>9.1} {:>10.1}", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
-        }
-        // The same stores without a call: 4 stores = what a guest-side buffer costs for a small record.
-        let (ns, fuel) = time(module("", "(i32.store (i32.const 2048) (i32.const 1)) (i32.store (i32.const 2052) (i32.const 2)) (i32.store (i32.const 2056) (i32.const 3)) (i32.store (i32.const 2060) (i32.const 4))"));
-        println!("{:<24} {:>9.1} {:>10.1}", "4 plain i32 stores", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
-        let (ns, fuel) = time(module("", "(memory.copy (i32.const 2048) (i32.const 0) (i32.const 32))"));
-        println!("{:<24} {:>9.1} {:>10.1}", "memory.copy 32 bytes", (ns - floor_ns) / 200.0, (fuel - floor_fuel) / 200.0);
+        let mut fuel = 0;
+        for i in 0..N { fuel = q.frame(frame_of(i), 16, FRAME_FUEL).1; }
+        println!("the guest's work alone, nothing reported: {} ns a frame, {fuel} fuel", t.elapsed().as_nanos() / N as u128);
     }
     /// Research: what a Rhai presentation module would cost a frame (the same 33-item frame as
     /// `presentation_interface_cost`, as registered functions; then an arithmetic body). `cargo test
@@ -1016,14 +1206,14 @@ mod tests {
     /// A script's presentation file is Wasm if it starts with `\0asm`, else Rhai source; the layer runs it.
     #[test] fn layer_loads_either_kind() {
         assert!(matches!(Kind::load(b"fn on_frame(dt) { }", "m"), Ok(Kind::Rhai(_))));
-        let wasm = wat::parse_str(r#"(module (func (export "on_frame") (param f64)))"#).unwrap();
+        let wasm = module("", "", "", "");
         assert!(matches!(Kind::load(&wasm, "m"), Ok(Kind::Wasm(_))));
         assert!(Kind::load(&[0xff, 0xfe, 1], "m").is_err());
         assert!(Kind::load(b"fn on_frame(dt) { loop {", "m").is_err());
     }
     /// A loop is stopped by the frame's fuel (the layer then disables the module).
     #[test] fn frame_fuel_stops_a_loop() {
-        let spin = wat::parse_str(r#"(module (func (export "on_frame") (param f64) (loop $l (br $l))))"#).unwrap();
+        let spin = module("", "", "(loop $l (br $l))", "");
         let (r, used) = Module::new(&spin, "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL);
         assert!(r.is_err() && used <= FRAME_FUEL && used > FRAME_FUEL / 2, "{used}");
     }

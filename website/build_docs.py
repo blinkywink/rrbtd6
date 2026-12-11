@@ -1956,7 +1956,7 @@ game: it is not in the checksum, a rejoin snapshot or a save.</p>
 {code(PRESENT_PY, "python")}
 <ul>
   <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
-  <li>It may import <strong>only</strong> the calls below (the Wasm import module <code>rtd6_present</code>), and the sim module may
+  <li>It may import <strong>only</strong> the reads below (the Wasm import module <code>rtd6_present</code>), and the sim module may
   import none of them. The wrong import is refused when the module loads, naming it.</li>
   <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame. A trap or an exhausted budget stops only that module.</li>
   <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
@@ -1984,14 +1984,26 @@ a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The 
 <h2 id="api">What it can use</h2>
 <p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
 Everything else is the presentation module's.</p>
-{table(["Calls", "What"], [
-    ["<code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code>", "This frame, this machine's clock, live keys and look"],
-    ["<code>field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code>", "Reads of the game as this machine has it between steps (the sim's calls of those names, read only)"],
-    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<a href=\"/docs/visuals/\">Looks</a> and floating text on entities"],
-    ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>; while it is set it replaces the sim module's for this player"],
-    ["<code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code> (<code>shader::Data</code>, <code>shader::uniform</code>)", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>: written only here"],
-    ["<code>overlay_text(x, y, text, rgb, size)</code>", "Screen text this frame (64 a frame)"],
+<p>The module talks to the game through a <strong>block in its own memory</strong> (<code>rtd6_present()</code>, exported by the SDK).
+Before <code>on_frame</code> the host writes the frame, the keys, the published buffer and the sim's messages there; after it the host
+takes what the module wrote there. So nearly everything below is a few loads and stores, with <strong>no host call</strong>: a call costs the
+time of 40 to 260 instructions. Only reading the game is still a call.</p>
+{table(["Calls", "What", "Cost in the module"], [
+    ["<code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code>", "This frame, this machine's clock, live keys and look", "A load each"],
+    ["<code>frame::published_bytes()</code>, <code>published(&amp;mut buf)</code>", "The sim's last <code>publish</code>; copied in only when it changes", "A load, in place"],
+    ["<code>frame::messages()</code>, <code>recv(&amp;mut buf)</code>", "The sim's <code>to_present</code> messages since the last frame", "A load each, in place"],
+    ["<code>frame::send(bytes)</code>, <code>send_with(n, |buf| ...)</code>", "Messages for the sim (below)", "Reserve, write in place, commit: about a dozen instructions"],
+    ["<code>frame::overlay_text(x, y, text, rgb, size)</code>", "Screen text this frame (64 a frame)", "A record in the command array"],
+    ["<code>frame::show</code>, <code>hide</code>, <code>float_text</code>", "<a href=\"/docs/visuals/\">Looks</a> and floating text on entities; fire and forget", "A record"],
+    ["<code>frame::camera</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>, the last call wins; while it is set it replaces the sim module's for this player", "Its stores"],
+    ["<code>frame::camera_reset</code>, <code>pointer_lock</code>", "End the camera, grab the pointer", "A record"],
+    ["<code>shader::Data::texel / flush</code>, <code>shader::uniform</code>", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame", "A store a texel, the range in about ten stores"],
+    ["<code>frame::field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code>", "Reads of the game as this machine has it between steps (the sim's calls of those names, read only)", "A host call (10 to 30 ns): one <code>query_rows</code> beats many <code>entity_get</code>s, and the sim's <code>publish</code> beats both"],
 ])}
+<p>The buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes, 16 KiB of commands a frame
+(<code>FULL</code> past that). The host checks every pointer, length and count in the block each frame; a block that lies about itself
+(a length past its buffer, an unknown command) stops the module like a trap. <code>shader_id</code> is the one other import, for setup
+(<code>Data::flush(name)</code> calls it once).</p>
 <p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
 decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
 damage and spawns stay the sim module's.</p>

@@ -810,7 +810,7 @@ pub mod visual {
         /// The same, from a presentation module (`present::frame::show`).
         pub(crate) fn show_present(mut self, r: Ref) -> u32 {
             let Some(b) = self.0.bytes() else { return 2 };
-            unsafe { present_visual_show(r, b.as_ptr(), b.len()) }
+            crate::present::command_show(r, b)
         }
     }
     pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }
@@ -824,10 +824,12 @@ pub mod visual {
 pub mod shader {
     use super::abi::*;
     /// A data texture mirrored in a buffer of N bytes (4 per texel, row-major), with its own dirty
-    /// range: write texels, then `flush` copies the changed bytes and marks them for upload.
-    pub struct Data<const N: usize> { bytes: [u8; N], lo: usize, hi: usize }
+    /// range: write texels (in place: the host copies from this buffer's address), then `flush` marks
+    /// the changed range for the host to upload after the frame. Keep it in a `static` (or anywhere
+    /// that does not move between `flush` calls).
+    pub struct Data<const N: usize> { bytes: [u8; N], lo: usize, hi: usize, id: u32 }
     impl<const N: usize> Data<N> {
-        pub const fn new() -> Self { Data { bytes: [0; N], lo: usize::MAX, hi: 0 } }
+        pub const fn new() -> Self { Data { bytes: [0; N], lo: usize::MAX, hi: 0, id: u32::MAX - 1 } }
         /// Texel `i`'s RGBA; widens the dirty range.
         pub fn texel(&mut self, i: usize, rgba: [u8; 4]) {
             let Some(t) = self.bytes.get_mut(i * 4..i * 4 + 4) else { return };
@@ -837,23 +839,45 @@ pub mod shader {
         }
         /// The whole buffer, all of it marked dirty.
         pub fn bytes_mut(&mut self) -> &mut [u8; N] { self.lo = 0; self.hi = N; &mut self.bytes }
-        /// `shader_write` of the dirty bytes, then `shader_dirty` of the same texels; clears the
-        /// range. 0 done (or nothing to do), 2 refused.
+        /// Marks the dirty range in the block (its address and the texel range: about ten stores); the
+        /// host copies it after the frame. `name` is looked up once, on the first flush with something to
+        /// show. 0 done (or nothing to do), 2 refused (not a data texture of this mod).
         pub fn flush(&mut self, name: &str) -> u32 {
             if self.lo >= self.hi { return 0; }
-            let id = unsafe { present_shader_id(name.as_ptr(), name.len()) };
-            let (lo, hi) = (self.lo, self.hi);
+            if self.id == u32::MAX - 1 { self.id = unsafe { present_shader_id(name.as_ptr(), name.len()) }; }
+            if self.id >= 4 { return 2; }
+            let b = crate::present::block();
+            let i = self.id as usize;
+            let (lo, hi) = ((self.lo / 4) as u32, self.hi.div_ceil(4) as u32);
+            b.tex_ptr[i] = self.bytes.as_ptr() as usize as u32;
+            (b.tex_lo[i], b.tex_hi[i]) = if b.tex_hi[i] > b.tex_lo[i] { (b.tex_lo[i].min(lo), b.tex_hi[i].max(hi)) } else { (lo, hi) };
             self.lo = usize::MAX;
             self.hi = 0;
-            let w = unsafe { present_shader_write(id, lo as u32, self.bytes[lo..hi].as_ptr(), hi - lo) };
-            if w != 0 { return w; }
-            unsafe { present_shader_dirty(id, (lo / 4) as u32, ((hi - lo + 3) / 4) as u32) }
+            0
         }
     }
-    /// Sets uniform `name` (a `#define` in the hooks). 0 done, 2 refused.
+    /// Sets uniform `name` (a `#define` in the hooks): four stores and a mask bit in the block. The name is
+    /// looked up on its first use (names are remembered by their address, so pass literals). 0 done, 2 refused.
     pub fn uniform(name: &str, v: [f32; 4]) -> u32 {
-        let id = unsafe { present_shader_id(name.as_ptr(), name.len()) };
-        unsafe { present_shader_uniform(id, v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64) }
+        static mut SEEN: [(usize, usize, u32); 8] = [(0, 0, 0); 8];
+        static mut COUNT: usize = 0;
+        // SAFETY: one call at a time.
+        let (seen, count) = unsafe { (&mut *(&raw mut SEEN), &mut *(&raw mut COUNT)) };
+        let key = (name.as_ptr() as usize, name.len());
+        let id = match seen[..*count].iter().find(|e| (e.0, e.1) == key) {
+            Some(e) => e.2,
+            None => {
+                let id = unsafe { present_shader_id(name.as_ptr(), name.len()) };
+                if *count < seen.len() { seen[*count] = (key.0, key.1, id); *count += 1; }
+                id
+            }
+        };
+        let k = id.wrapping_sub(16) as usize;
+        if k >= 8 { return 2; }
+        let b = crate::present::block();
+        b.uniforms[k] = v;
+        b.uniform_mask |= 1 << k;
+        0
     }
     /// Little-endian bytes for `rtd6_u16` / `rtd6_unorm16` in the hook.
     pub fn pack_u16(v: u16) -> [u8; 2] { v.to_le_bytes() }
@@ -896,11 +920,14 @@ pub mod status {
 ///
 /// A script may have a separate presentation module (modsdk.py `wasm_script(..., present=...)`):
 /// another crate that exports `#[unsafe(no_mangle)] pub extern "C" fn on_frame(dt: f64)` and runs on
-/// each player's machine every rendered frame, outside the lockstep. It may call only the
-/// functions in `present::frame` (anything else fails when the mod loads): it reads what the
-/// sim script `publish`es and this machine's live keys and look, sets that frame's presentation,
-/// and `send`s bytes to the sim script's `on_message` (every player, the same step).
-/// Share the code both sides must agree on (movement, say) in a plain crate both depend on.
+/// each player's machine every rendered frame, outside the lockstep. It may import only the reads
+/// in `present::frame` (anything else fails when the mod loads). Everything else goes through a
+/// block in the module's own memory (`rtd6_present`, exported by this crate): the host writes the
+/// frame, the keys, the published buffer and the sim's messages there before `on_frame`, and takes
+/// what the module wrote there (messages for the sim, screen text, looks, the camera, shader texels)
+/// after it. So `frame::dt()`, `key_held`, `send`, `overlay_text`, `camera` and a shader texel are a
+/// few loads and stores each, with no host call; only reading the game (`entity_get`, `query`...)
+/// is a call. Share the code both sides must agree on (movement, say) in a plain crate both depend on.
 pub mod present {
     use super::abi::*;
     /// Sim: hand `bytes` (at most 16 KiB) to the presentation module. 0 done.
@@ -908,42 +935,159 @@ pub mod present {
     /// Sim, in `on_message`: the message into `out`: its size (Some even when it did not fit:
     /// then nothing was written); None outside `on_message`. Untrusted bytes: check everything.
     pub fn message(out: &mut [u8]) -> Option<usize> { let n = unsafe { host_message(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
-    /// Sim: queue `bytes` (at most 1 KiB, 16 a call) for the presentation module's `recv`. It reads
-    /// them on a frame after this step, never inside it. 0 done, 2 too long, 3 full.
+    /// Sim: queue `bytes` (at most 1 KiB, 16 a call) for the presentation module's inbox
+    /// (`frame::recv` / `frame::messages`). It reads them on a frame after this step, never inside it.
+    /// 0 done, 2 too long, 3 full.
     pub fn to_present(bytes: &[u8]) -> u32 { unsafe { host_to_present(bytes.as_ptr(), bytes.len()) } }
 
-    /// The presentation module's calls (only there).
+    /// Bytes of each buffer the module registers in its block (the host fills the inbox and published
+    /// buffer, takes the outbox and commands).
+    pub const PUBLISHED_BYTES: usize = 16 << 10;
+    pub const INBOX_BYTES: usize = 8 << 10;
+    /// 16 messages of 256 bytes, with their lengths.
+    pub const OUTBOX_BYTES: usize = 16 * (256 + 4);
+    pub const COMMAND_ARRAY_BYTES: usize = 16 << 10;
+    static mut BLOCK: PresentBlock = PresentBlock::new();
+    static mut PUBLISHED: [u8; PUBLISHED_BYTES] = [0; PUBLISHED_BYTES];
+    static mut INBOX: [u8; INBOX_BYTES] = [0; INBOX_BYTES];
+    static mut OUTBOX: [u8; OUTBOX_BYTES] = [0; OUTBOX_BYTES];
+    static mut COMMANDS: [u8; COMMAND_ARRAY_BYTES] = [0; COMMAND_ARRAY_BYTES];
+    /// The presentation block's address, for the host (called once at load): it registers the buffers.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rtd6_present() -> u32 {
+        // SAFETY: a Wasm module runs one call at a time; the host only reads between calls.
+        unsafe {
+            let b = &mut *(&raw mut BLOCK);
+            b.published_ptr = (&raw const PUBLISHED) as usize as u32;
+            b.published_cap = PUBLISHED_BYTES as u32;
+            b.inbox_ptr = (&raw const INBOX) as usize as u32;
+            b.inbox_cap = INBOX_BYTES as u32;
+            b.outbox_ptr = (&raw const OUTBOX) as usize as u32;
+            b.outbox_cap = OUTBOX_BYTES as u32;
+            b.cmd_ptr = (&raw const COMMANDS) as usize as u32;
+            b.cmd_cap = COMMAND_ARRAY_BYTES as u32;
+            (&raw const BLOCK) as usize as u32
+        }
+    }
+    pub(crate) fn block() -> &'static mut PresentBlock {
+        // SAFETY: as `rtd6_present`: one call at a time, and the host touches the block only between calls.
+        unsafe { &mut *(&raw mut BLOCK) }
+    }
+    /// Appends a command record (`[op, 0, payload length u16][payload]`, the payload in parts); FULL if it does not fit.
+    fn command(op: u8, parts: &[&[u8]]) -> u32 {
+        let b = block();
+        let n: usize = parts.iter().map(|p| p.len()).sum();
+        let at = b.cmd_len as usize;
+        if at + 4 + n > COMMAND_ARRAY_BYTES || n > u16::MAX as usize { return frame::FULL; }
+        // SAFETY: `at..at + 4 + n` is inside COMMANDS.
+        let out = unsafe { core::slice::from_raw_parts_mut((&raw mut COMMANDS) as *mut u8, COMMAND_ARRAY_BYTES) };
+        out[at] = op;
+        out[at + 1] = 0;
+        out[at + 2..at + 4].copy_from_slice(&(n as u16).to_le_bytes());
+        let mut at = at + 4;
+        for p in parts { out[at..at + p.len()].copy_from_slice(p); at += p.len(); }
+        b.cmd_len = at as u32;
+        frame::OK
+    }
+    pub(crate) fn command_show(r: crate::entity::Ref, spec: &[u8]) -> u32 { command(CMD_SHOW, &[&r.to_le_bytes(), spec]) }
+
+    /// The presentation module's side (only there).
     pub mod frame {
-        use crate::abi::*;
+        use super::*;
         /// Done, refused, full.
         pub const OK: u32 = 0;
         pub const INVALID: u32 = 2;
         pub const FULL: u32 = 3;
-        fn n(field: u32) -> f64 { unsafe { present_frame(field) } }
-        pub fn dt() -> f64 { n(FRAME_DT) }
-        pub fn time() -> f64 { n(FRAME_TIME) }
+        pub fn dt() -> f64 { block().nums[FRAME_DT as usize] }
+        pub fn time() -> f64 { block().nums[FRAME_TIME as usize] }
         /// The local look (degrees), None without look mode.
-        pub fn look() -> Option<(f64, f64)> { let (y, p) = (n(FRAME_YAW), n(FRAME_PITCH)); (!y.is_nan()).then_some((y, p)) }
-        pub fn slot() -> u32 { n(FRAME_SLOT) as u32 }
+        pub fn look() -> Option<(f64, f64)> { let n = &block().nums; let (y, p) = (n[FRAME_YAW as usize], n[FRAME_PITCH as usize]); (!y.is_nan()).then_some((y, p)) }
+        pub fn slot() -> u32 { block().nums[FRAME_SLOT as usize] as u32 }
         /// The step the published buffer is from, None before the first.
-        pub fn published_tick() -> Option<u64> { let t = n(FRAME_PUBLISHED_TICK); (!t.is_nan()).then_some(t as u64) }
-        pub fn steps_per_second() -> f64 { n(FRAME_STEPS_PER_SECOND) }
+        pub fn published_tick() -> Option<u64> { let t = block().nums[FRAME_PUBLISHED_TICK as usize]; (!t.is_nan()).then_some(t as u64) }
+        pub fn steps_per_second() -> f64 { block().nums[FRAME_STEPS_PER_SECOND as usize] }
         /// The window's logical size, for `overlay_text`.
-        pub fn screen() -> (f64, f64) { (n(FRAME_SCREEN_W), n(FRAME_SCREEN_H)) }
-        /// The last buffer the sim published, into `out`: its size (Some even when it did not
-        /// fit: then nothing was written), None if nothing was published yet.
-        pub fn published(out: &mut [u8]) -> Option<usize> { let n = unsafe { present_published(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
-        pub fn key_held(code: u32) -> bool { unsafe { present_key_held(code) != 0 } }
-        /// This frame's camera eye (look mode keeps the local look).
-        pub fn eye(x: f64, y: f64, z: f64) -> u32 { unsafe { present_eye(x, y, z) } }
+        pub fn screen() -> (f64, f64) { let n = &block().nums; (n[FRAME_SCREEN_W as usize], n[FRAME_SCREEN_H as usize]) }
+        pub fn key_held(code: u32) -> bool { code < 128 && block().keys[(code >> 6) as usize] >> (code & 63) & 1 != 0 }
+        /// The last buffer the sim published, in place (no copy): None if nothing was published yet, or it
+        /// is bigger than `PUBLISHED_BYTES` (then `published_len` says how big).
+        pub fn published_bytes() -> Option<&'static [u8]> {
+            let b = block();
+            let n = b.published_len as usize;
+            // SAFETY: `n` is at most the buffer's size.
+            (b.published_len != u32::MAX && n <= PUBLISHED_BYTES).then(|| unsafe { core::slice::from_raw_parts((&raw const PUBLISHED) as *const u8, n) })
+        }
+        /// Its size, None if nothing was published yet.
+        pub fn published_len() -> Option<usize> { let n = block().published_len; (n != u32::MAX).then_some(n as usize) }
+        /// The last buffer the sim published, into `out`: its size (Some even when it did not fit:
+        /// then nothing was written), None if nothing was published yet.
+        pub fn published(out: &mut [u8]) -> Option<usize> {
+            let n = published_len()?;
+            if let Some(b) = published_bytes() { if n <= out.len() { out[..n].copy_from_slice(b); } }
+            Some(n)
+        }
+        /// Messages of the sim module (`to_present`) since the last frame, in order, in place. Each frame's
+        /// messages are there once: take them in this frame (an unread message is not kept for the next).
+        pub fn messages() -> Messages {
+            let b = block();
+            // SAFETY: the host wrote `inbox_len` bytes of whole records into INBOX.
+            Messages { rest: unsafe { core::slice::from_raw_parts((&raw const INBOX) as *const u8, (b.inbox_len as usize).min(INBOX_BYTES)) } }
+        }
+        pub struct Messages { rest: &'static [u8] }
+        impl Iterator for Messages {
+            type Item = &'static [u8];
+            fn next(&mut self) -> Option<&'static [u8]> {
+                let n = u32::from_le_bytes(self.rest.get(..4)?.try_into().ok()?) as usize;
+                let m = self.rest.get(4..4 + n)?;
+                self.rest = &self.rest[4 + n..];
+                Some(m)
+            }
+        }
+        /// The next message the sim module sent with `to_present`, into `out`: its size (Some even when it
+        /// did not fit: then nothing was copied, and it is gone: read `messages()` for them in place), None if none is left.
+        pub fn recv(out: &mut [u8]) -> Option<usize> {
+            static mut SEEN: (u32, usize) = (0, 0);
+            let b = block();
+            // SAFETY: one call at a time.
+            let seen = unsafe { &mut *(&raw mut SEEN) };
+            if seen.0 != b.frame_no { *seen = (b.frame_no, 0); }
+            let mut it = Messages { rest: &messages().rest[seen.1.min(b.inbox_len as usize)..] };
+            let m = it.next()?;
+            seen.1 += 4 + m.len();
+            if m.len() <= out.len() { out[..m.len()].copy_from_slice(m); }
+            Some(m.len())
+        }
         /// `bytes` (at most 256) for the sim script's `on_message`, with this player's next input
-        /// batch. OK, INVALID (too long) or FULL (16 already wait for the batch; dropped).
-        pub fn send(bytes: &[u8]) -> u32 { unsafe { present_send(bytes.as_ptr(), bytes.len()) } }
-        /// Screen text this frame (logical pixels, 0xRRGGBB, 4-200 pixels high).
-        pub fn overlay_text(x: f64, y: f64, text: &str, rgb: u32, size: f64) -> u32 { unsafe { present_overlay_text(x, y, text.as_ptr(), text.len(), rgb, size) } }
-        /// The next message the sim module sent with `to_present`, into `out`: its size (Some even
-        /// when it did not fit: then nothing was taken off), None if none is waiting.
-        pub fn recv(out: &mut [u8]) -> Option<usize> { let n = unsafe { present_recv(out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+        /// batch. OK, INVALID (too long) or FULL (16 already wait for this frame).
+        pub fn send(bytes: &[u8]) -> u32 { send_with(bytes.len(), |m| m.copy_from_slice(bytes)) }
+        /// The same, writing the message in place: `fill` gets its `n` bytes (no second copy).
+        pub fn send_with(n: usize, fill: impl FnOnce(&mut [u8])) -> u32 {
+            let b = block();
+            let at = b.outbox_len as usize;
+            if n > 256 { return INVALID; }
+            if b.outbox_count >= 16 || at + 4 + n > OUTBOX_BYTES { return FULL; }
+            // SAFETY: `at..at + 4 + n` is inside OUTBOX.
+            let out = unsafe { core::slice::from_raw_parts_mut((&raw mut OUTBOX) as *mut u8, OUTBOX_BYTES) };
+            out[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
+            fill(&mut out[at + 4..at + 4 + n]);
+            b.outbox_len = (at + 4 + n) as u32;
+            b.outbox_count += 1;
+            OK
+        }
+        /// How many of the last frame's messages did not fit the batch (the host dropped them).
+        pub fn dropped() -> u32 { block().dropped }
+        /// This frame's camera eye (look mode keeps the local look). The last call wins.
+        pub fn eye(x: f64, y: f64, z: f64) -> u32 {
+            let b = block();
+            b.eye = [x, y, z];
+            b.flags |= FLAG_EYE;
+            OK
+        }
+        /// Screen text this frame (logical pixels, 0xRRGGBB, 4-200 pixels high, at most 128 bytes, 64 a frame).
+        pub fn overlay_text(x: f64, y: f64, text: &str, rgb: u32, size: f64) -> u32 {
+            if text.len() > 128 { return INVALID; }
+            command(CMD_TEXT, &[&(x as f32).to_le_bytes(), &(y as f32).to_le_bytes(), &rgb.to_le_bytes(), &(size as f32).to_le_bytes(), text.as_bytes()])
+        }
         /// What reads the game, from here (the sim module's calls of these names, read only: the
         /// game as this machine has it between steps; the sim never agrees on what is read here).
         pub fn field(name: &str) -> u32 { unsafe { present_field(name.as_ptr(), name.len()) } }
@@ -971,23 +1115,129 @@ pub mod present {
             let n = unsafe { present_helper(id, args.as_ptr(), args.len(), out.as_mut_ptr(), out.len()) };
             (n >= 0).then_some(n as usize)
         }
-        /// What shows something, from here: a look on `r` (0 done, 1 gone, 2 refused), floating text, hide.
+        /// What shows something, from here, in the block's command array (nothing is returned about the
+        /// entity: a look on one that is gone does nothing): a look on `r`, floating text, hide. 0 queued,
+        /// 2 refused (a look too big), 3 the array is full (16 KiB a frame).
         pub fn show(r: crate::entity::Ref, look: crate::visual::Look) -> u32 { look.show_present(r) }
-        pub fn hide(r: crate::entity::Ref) -> u32 { unsafe { present_visual_hide(r) } }
-        pub fn float_text(r: crate::entity::Ref, text: &str, rgb: u32) -> u32 { unsafe { present_float_text(r, text.as_ptr(), text.len(), rgb) } }
-        /// This machine's mod camera now (degrees). `yaw` / `pitch` None keep the current ones; `mouse_look`
-        /// makes the mouse turn them (read them back with `look()`). Supersedes the sim module's camera
-        /// until `camera_reset`.
-        pub fn camera(eye: [f64; 3], yaw: Option<f64>, pitch: Option<f64>, fov: f64, mouse_look: bool) -> u32 {
-            unsafe { present_camera(eye[0], eye[1], eye[2], yaw.unwrap_or(f64::NAN), pitch.unwrap_or(f64::NAN), fov, mouse_look as u32) }
+        pub fn hide(r: crate::entity::Ref) -> u32 { command(CMD_HIDE, &[&r.to_le_bytes()]) }
+        /// Text (at most 128 bytes) rising from `r`, colour 0xRRGGBB.
+        pub fn float_text(r: crate::entity::Ref, text: &str, rgb: u32) -> u32 {
+            if text.len() > 128 { return INVALID; }
+            command(CMD_FLOAT, &[&r.to_le_bytes(), &rgb.to_le_bytes(), text.as_bytes()])
         }
-        pub fn camera_reset() -> u32 { unsafe { present_camera_reset() } }
+        /// This machine's mod camera now (degrees), the slot the host reads after the frame: the last call wins.
+        /// `yaw` / `pitch` None keep the current ones; `mouse_look` makes the mouse turn them (read them back
+        /// with `look()`). Supersedes the sim module's camera until `camera_reset`.
+        pub fn camera(eye: [f64; 3], yaw: Option<f64>, pitch: Option<f64>, fov: f64, mouse_look: bool) -> u32 {
+            let b = block();
+            b.camera = [eye[0], eye[1], eye[2], yaw.unwrap_or(f64::NAN), pitch.unwrap_or(f64::NAN), fov];
+            b.flags = b.flags & !FLAG_LOOK | FLAG_CAMERA | if mouse_look { FLAG_LOOK } else { 0 };
+            OK
+        }
+        /// Ends this module's camera (a `camera` call earlier in the frame is dropped).
+        pub fn camera_reset() -> u32 { block().flags &= !(FLAG_CAMERA | FLAG_LOOK); command(CMD_CAMERA_RESET, &[]) }
         /// Grabs the pointer for mouse look (Escape frees it).
-        pub fn pointer_lock(on: bool) -> u32 { unsafe { present_pointer_lock(on as u32) } }
-        /// The mod's shader data (`shader::*` wraps these): written only here, never in the sim.
-        pub fn shader_id(name: &str) -> u32 { unsafe { present_shader_id(name.as_ptr(), name.len()) } }
-        pub fn shader_write(id: u32, offset: u32, bytes: &[u8]) -> u32 { unsafe { present_shader_write(id, offset, bytes.as_ptr(), bytes.len()) } }
-        pub fn shader_dirty(id: u32, first: u32, count: u32) -> u32 { unsafe { present_shader_dirty(id, first, count) } }
-        pub fn shader_uniform(id: u32, v: [f64; 4]) -> u32 { unsafe { present_shader_uniform(id, v[0], v[1], v[2], v[3]) } }
+        pub fn pointer_lock(on: bool) -> u32 { command(CMD_POINTER_LOCK, &[&[on as u8]]) }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use core::mem::{offset_of, size_of};
+        /// The block's layout is what the host reads (`mod_present::blk`, checked against these constants there).
+        #[test] fn block_layout_is_the_documented_offsets() {
+            let want = [("NUMS", offset_of!(PresentBlock, nums), PB_NUMS), ("KEYS", offset_of!(PresentBlock, keys), PB_KEYS),
+                ("PUBLISHED_LEN", offset_of!(PresentBlock, published_len), PB_PUBLISHED_LEN), ("INBOX_LEN", offset_of!(PresentBlock, inbox_len), PB_INBOX_LEN),
+                ("INBOX_COUNT", offset_of!(PresentBlock, inbox_count), PB_INBOX_COUNT), ("DROPPED", offset_of!(PresentBlock, dropped), PB_DROPPED),
+                ("PUBLISHED_PTR", offset_of!(PresentBlock, published_ptr), PB_PUBLISHED_PTR), ("PUBLISHED_CAP", offset_of!(PresentBlock, published_cap), PB_PUBLISHED_CAP),
+                ("INBOX_PTR", offset_of!(PresentBlock, inbox_ptr), PB_INBOX_PTR), ("INBOX_CAP", offset_of!(PresentBlock, inbox_cap), PB_INBOX_CAP),
+                ("OUTBOX_PTR", offset_of!(PresentBlock, outbox_ptr), PB_OUTBOX_PTR), ("OUTBOX_CAP", offset_of!(PresentBlock, outbox_cap), PB_OUTBOX_CAP),
+                ("CMD_PTR", offset_of!(PresentBlock, cmd_ptr), PB_CMD_PTR), ("CMD_CAP", offset_of!(PresentBlock, cmd_cap), PB_CMD_CAP),
+                ("OUTBOX_LEN", offset_of!(PresentBlock, outbox_len), PB_OUTBOX_LEN), ("OUTBOX_COUNT", offset_of!(PresentBlock, outbox_count), PB_OUTBOX_COUNT),
+                ("CMD_LEN", offset_of!(PresentBlock, cmd_len), PB_CMD_LEN), ("FLAGS", offset_of!(PresentBlock, flags), PB_FLAGS),
+                ("CAMERA", offset_of!(PresentBlock, camera), PB_CAMERA), ("EYE", offset_of!(PresentBlock, eye), PB_EYE),
+                ("TEX_PTR", offset_of!(PresentBlock, tex_ptr), PB_TEX_PTR), ("TEX_LO", offset_of!(PresentBlock, tex_lo), PB_TEX_LO), ("TEX_HI", offset_of!(PresentBlock, tex_hi), PB_TEX_HI),
+                ("UNIFORM_MASK", offset_of!(PresentBlock, uniform_mask), PB_UNIFORM_MASK), ("FRAME_NO", offset_of!(PresentBlock, frame_no), PB_FRAME_NO),
+                ("UNIFORMS", offset_of!(PresentBlock, uniforms), PB_UNIFORMS)];
+            for (name, got, doc) in want { assert_eq!(got, doc, "{name}"); }
+            assert_eq!(size_of::<PresentBlock>(), PB_BYTES);
+        }
+        fn commands(b: &PresentBlock) -> &'static [u8] {
+            // SAFETY: `cmd_len` bytes of COMMANDS were written by `command`.
+            unsafe { core::slice::from_raw_parts((&raw const COMMANDS) as *const u8, b.cmd_len as usize) }
+        }
+        /// The module's side of a frame, against the block as the host leaves it (one test: the block is a static).
+        #[test] fn frame_calls_read_and_write_the_block() {
+            let b = block();
+            // What the host writes.
+            b.nums[FRAME_DT as usize] = 0.5;
+            b.nums[FRAME_YAW as usize] = f64::NAN;
+            b.keys = [0, 1 << 6];
+            b.published_len = u32::MAX;
+            assert_eq!((frame::dt(), frame::look(), frame::key_held(70), frame::key_held(5), frame::key_held(200)), (0.5, None, true, false, false));
+            assert_eq!((frame::published_len(), frame::published_bytes()), (None, None));
+            b.published_len = 3;
+            // SAFETY: the test is the only user of the statics.
+            unsafe { (&mut *(&raw mut PUBLISHED))[..3].copy_from_slice(&[1, 2, 3]); }
+            let mut out = [0u8; 8];
+            assert_eq!(frame::published(&mut out), Some(3));
+            assert_eq!(&out[..3], [1, 2, 3]);
+            out = [0; 8];
+            assert_eq!(frame::published(&mut out[..2]), Some(3), "too small: its size, nothing written");
+            assert_eq!(out[0], 0);
+            // Messages to the sim: in place, length-prefixed, 256 bytes and 16 at most.
+            b.outbox_len = 0;
+            b.outbox_count = 0;
+            assert_eq!(frame::send(&[9, 8, 7]), frame::OK);
+            assert_eq!(frame::send_with(2, |m| m.copy_from_slice(&[5, 6])), frame::OK);
+            assert_eq!(frame::send(&[0; 257]), frame::INVALID);
+            assert_eq!((b.outbox_len, b.outbox_count), (4 + 3 + 4 + 2, 2));
+            // SAFETY: as above.
+            assert_eq!(unsafe { &(&*(&raw const OUTBOX))[..13] }, [3, 0, 0, 0, 9, 8, 7, 2, 0, 0, 0, 5, 6]);
+            for _ in 0..14 { assert_eq!(frame::send(&[1]), frame::OK); }
+            assert_eq!(frame::send(&[1]), frame::FULL, "the 17th");
+            // The commands: text, hide, floating text; then the camera.
+            b.cmd_len = 0;
+            assert_eq!(frame::overlay_text(8.0, 9.5, "hi", 0xff0000, 16.0), frame::OK);
+            assert_eq!(frame::overlay_text(0.0, 0.0, &"x".repeat(129), 0, 16.0), frame::INVALID);
+            assert_eq!(frame::hide(7), frame::OK);
+            assert_eq!(frame::float_text(7, "up", 0x00ff00), frame::OK);
+            assert_eq!(b.cmd_len as usize, (4 + 16 + 2) + (4 + 8) + (4 + 12 + 2));
+            let cmds = commands(b);
+            assert_eq!(&cmds[..4], [CMD_TEXT, 0, 18, 0]);
+            assert_eq!(f32::from_le_bytes(cmds[4..8].try_into().unwrap()), 8.0);
+            assert_eq!(&cmds[20..22], b"hi");
+            assert_eq!(&cmds[22..26], [CMD_HIDE, 0, 8, 0]);
+            b.flags = 0;
+            frame::camera([1.0, 2.0, 3.0], None, Some(-30.0), 60.0, true);
+            assert_eq!(b.flags, FLAG_CAMERA | FLAG_LOOK);
+            assert!(b.camera[3].is_nan() && b.camera[4] == -30.0 && b.camera[5] == 60.0);
+            frame::camera([1.0, 2.0, 3.0], None, None, 60.0, false);
+            assert_eq!(b.flags, FLAG_CAMERA, "latest wins, the look flag follows it");
+            frame::eye(1.0, 2.0, 3.0);
+            frame::camera_reset();
+            assert_eq!(b.flags, FLAG_EYE, "a reset drops the camera set before it");
+            assert_eq!(&commands(b)[commands(b).len() - 4..], [CMD_CAMERA_RESET, 0, 0, 0]);
+            frame::pointer_lock(true);
+            assert_eq!(&commands(b)[commands(b).len() - 5..], [CMD_POINTER_LOCK, 0, 1, 0, 1]);
+            // A full command array refuses more.
+            b.cmd_len = (COMMAND_ARRAY_BYTES - 3) as u32;
+            assert_eq!(frame::hide(1), frame::FULL);
+            b.cmd_len = 0;
+            // The sim's messages in the inbox: in place, and `recv` one at a time within a frame.
+            let inbox = [3u32.to_le_bytes().as_slice(), &[1, 2, 3], 1u32.to_le_bytes().as_slice(), &[4]].concat();
+            // SAFETY: as above.
+            unsafe { (&mut *(&raw mut INBOX))[..inbox.len()].copy_from_slice(&inbox); }
+            b.inbox_len = inbox.len() as u32;
+            b.frame_no += 1;
+            assert_eq!(frame::messages().count(), 2);
+            let mut it = frame::messages();
+            assert_eq!((it.next(), it.next(), it.next()), (Some(&[1u8, 2, 3][..]), Some(&[4u8][..]), None));
+            let mut small = [0u8; 2];
+            assert_eq!(frame::recv(&mut small), Some(3), "too big for 2 bytes: its size, and it is taken");
+            assert_eq!(frame::recv(&mut out), Some(1));
+            assert_eq!((out[0], frame::recv(&mut out)), (4, None));
+            b.frame_no += 1;
+            assert_eq!(frame::recv(&mut out), Some(3), "a new frame starts again");
+        }
     }
 }

@@ -322,32 +322,14 @@ unsafe extern "C" {
 }
 
 // The presentation module's imports: it may import only these (anything else, `rtd6` included,
-// is refused when it loads), and the sim module none of them. Results: 0 done, 2 refused, 3 full.
+// is refused when it loads), and the sim module none of them. They are the reads (and `shader_id`,
+// for a module's setup): everything else the module gives the host or takes from it goes through
+// `PresentBlock` below, in its own memory, with no call.
 #[link(wasm_import_module = "rtd6_present")]
 unsafe extern "C" {
-    /// Presentation. A FRAME_* number of this frame; NaN for an unknown field.
-    #[link_name = "frame"] pub(crate) fn present_frame(field: u32) -> f64;
-    /// Presentation. Key `code` (KEY_*) is held on this machine now (while mods have the input).
-    #[link_name = "key_held"] pub(crate) fn present_key_held(code: u32) -> u32;
-    /// Presentation. The last buffer the sim script published: its size (written if it fits), -1 none.
-    #[link_name = "published"] pub(crate) fn present_published(out: *mut u8, cap: usize) -> i32;
-    /// Presentation. This frame's mod-camera eye (look mode keeps the local look).
-    #[link_name = "eye"] pub(crate) fn present_eye(x: f64, y: f64, z: f64) -> u32;
-    /// Presentation. `len` bytes (at most 256) for the sim script's `on_message`, with this
-    /// player's next input batch (at most 16 messages a batch: 3 when full, counted as dropped).
-    #[link_name = "send"] pub(crate) fn present_send(ptr: *const u8, len: usize) -> u32;
-    /// Presentation. The next message the sim module sent with `to_present` (made in a step before
-    /// this frame): its size, written and taken off if it fits (else it stays); -1 none.
-    #[link_name = "recv"] pub(crate) fn present_recv(out: *mut u8, cap: usize) -> i32;
-    /// Presentation. As `shader_id` / `shader_write` / `shader_dirty` / `shader_uniform`, on the
-    /// same data. Only the presentation module writes shader data: the sim module has no such calls.
+    /// Presentation. A shader data texture's index (0-3, manifest order; its slot in the block) or
+    /// 16 + a uniform's index; u32::MAX if the mod declares no such name. For setup, not per frame.
     #[link_name = "shader_id"] pub(crate) fn present_shader_id(name: *const u8, len: usize) -> u32;
-    #[link_name = "shader_write"] pub(crate) fn present_shader_write(id: u32, offset: u32, ptr: *const u8, len: usize) -> u32;
-    #[link_name = "shader_dirty"] pub(crate) fn present_shader_dirty(id: u32, first: u32, count: u32) -> u32;
-    #[link_name = "shader_uniform"] pub(crate) fn present_shader_uniform(id: u32, x: f64, y: f64, z: f64, w: f64) -> u32;
-    /// Presentation. Screen text this frame at (x, y) logical pixels, colour 0xRRGGBB, `size`
-    /// 4-200 pixels; at most 128 bytes, 64 texts a frame.
-    #[link_name = "overlay_text"] pub(crate) fn present_overlay_text(x: f64, y: f64, ptr: *const u8, len: usize, rgb: u32, size: f64) -> u32;
     // What reads the game without changing it: the sim module's calls of these names, read only
     // (what the game is now on this machine, between steps; never what the sim must agree on).
     /// Presentation. A `num` / entity field id by name; u32::MAX for an unknown one.
@@ -362,21 +344,88 @@ unsafe extern "C" {
     #[link_name = "query_rows"] pub(crate) fn present_query_rows(spec: *const u8, len: usize, fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
     /// Presentation. Read helper `id` (`helpers`, `mods/FIELDS.md`): `n` f64 arguments; up to `cap` f64 outputs.
     #[link_name = "helper"] pub(crate) fn present_helper(id: u32, args: *const f64, n: usize, out: *mut f64, cap: usize) -> i32;
-    // What shows something without changing the game.
-    /// Presentation. A look on `r` (`visual::Look`), as the sim's `visual_show`. Returns 0 / 1 gone / 2 refused.
-    #[link_name = "visual_show"] pub(crate) fn present_visual_show(r: i64, spec: *const u8, len: usize) -> u32;
-    /// Presentation. Removes this mod's look on `r`.
-    #[link_name = "visual_hide"] pub(crate) fn present_visual_hide(r: i64) -> u32;
-    /// Presentation. Text (at most 48 characters) rising from `r`, colour `0xrrggbb`.
-    #[link_name = "float_text"] pub(crate) fn present_float_text(r: i64, text: *const u8, len: usize, rgb: u32) -> u32;
-    /// Presentation. This machine's mod camera (degrees; yaw / pitch NaN: keep the current; `look` 1:
-    /// mouse look), at once. At most 16 camera calls a frame (3 past that).
-    #[link_name = "camera"] pub(crate) fn present_camera(x: f64, y: f64, z: f64, yaw: f64, pitch: f64, fov: f64, look: u32) -> u32;
-    /// Presentation. Ends this module's camera (the sim's, if any, shows again).
-    #[link_name = "camera_reset"] pub(crate) fn present_camera_reset() -> u32;
-    /// Presentation. Grabs (1) or frees (0) the pointer for mouse look; Escape frees it.
-    #[link_name = "pointer_lock"] pub(crate) fn present_pointer_lock(on: u32) -> u32;
 }
+
+/// The block a presentation module shares with the host (`rtd6_present()` returns its address; the
+/// host: `mod_present::blk`). Only u32 and f64 fields, so it is laid out the same on wasm32 and
+/// natively (the `PB_*` offsets below are checked against the struct and the host).
+/// The host writes `nums` .. `dropped` before `on_frame`; the module registers its buffers once
+/// (`*_ptr`, `*_cap`), appends to the outbox and command array, sets the slots and marks texel
+/// ranges dirty, and the host reads and zeroes those after the frame.
+#[repr(C)]
+pub(crate) struct PresentBlock {
+    /// FRAME_* numbers of this frame.
+    pub nums: [f64; 9],
+    /// The keys held (bit = key code), low then high.
+    pub keys: [u64; 2],
+    /// The sim's published buffer: its length (u32::MAX none; past `published_cap` not written: new buffers only).
+    pub published_len: u32,
+    /// Bytes and messages in the inbox this frame (u32 length + bytes each).
+    pub inbox_len: u32,
+    pub inbox_count: u32,
+    /// Messages of the last frame the batch had no room for.
+    pub dropped: u32,
+    pub published_ptr: u32, pub published_cap: u32,
+    pub inbox_ptr: u32, pub inbox_cap: u32,
+    pub outbox_ptr: u32, pub outbox_cap: u32,
+    pub cmd_ptr: u32, pub cmd_cap: u32,
+    /// The module's: outbox bytes and messages (u32 length + bytes each), command bytes, FLAG_* slots set.
+    pub outbox_len: u32, pub outbox_count: u32, pub cmd_len: u32, pub flags: u32,
+    /// x, y, z, yaw, pitch, fov (yaw / pitch NaN: keep the current).
+    pub camera: [f64; 6],
+    pub eye: [f64; 3],
+    /// Data texture `i`: where its texels are (4 bytes each) and the dirty range `[lo, hi)` in texels.
+    pub tex_ptr: [u32; 4], pub tex_lo: [u32; 4], pub tex_hi: [u32; 4],
+    /// Uniform `k` is set (bit k), its value in `uniforms[k]`.
+    pub uniform_mask: u32,
+    /// Counts frames.
+    pub frame_no: u32,
+    pub uniforms: [[f32; 4]; 8],
+}
+impl PresentBlock {
+    pub(crate) const fn new() -> Self {
+        PresentBlock { nums: [0.0; 9], keys: [0; 2], published_len: u32::MAX, inbox_len: 0, inbox_count: 0, dropped: 0, published_ptr: 0, published_cap: 0, inbox_ptr: 0, inbox_cap: 0,
+            outbox_ptr: 0, outbox_cap: 0, cmd_ptr: 0, cmd_cap: 0, outbox_len: 0, outbox_count: 0, cmd_len: 0, flags: 0, camera: [0.0; 6], eye: [0.0; 3],
+            tex_ptr: [0; 4], tex_lo: [0; 4], tex_hi: [0; 4], uniform_mask: 0, frame_no: 0, uniforms: [[0.0; 4]; 8] }
+    }
+}
+// Byte offsets of its fields (the host's `mod_present::blk`), and the slot flags and command ops.
+pub(crate) const PB_NUMS: usize = 0;
+pub(crate) const PB_KEYS: usize = 72;
+pub(crate) const PB_PUBLISHED_LEN: usize = 88;
+pub(crate) const PB_INBOX_LEN: usize = 92;
+pub(crate) const PB_INBOX_COUNT: usize = 96;
+pub(crate) const PB_DROPPED: usize = 100;
+pub(crate) const PB_PUBLISHED_PTR: usize = 104;
+pub(crate) const PB_PUBLISHED_CAP: usize = 108;
+pub(crate) const PB_INBOX_PTR: usize = 112;
+pub(crate) const PB_INBOX_CAP: usize = 116;
+pub(crate) const PB_OUTBOX_PTR: usize = 120;
+pub(crate) const PB_OUTBOX_CAP: usize = 124;
+pub(crate) const PB_CMD_PTR: usize = 128;
+pub(crate) const PB_CMD_CAP: usize = 132;
+pub(crate) const PB_OUTBOX_LEN: usize = 136;
+pub(crate) const PB_OUTBOX_COUNT: usize = 140;
+pub(crate) const PB_CMD_LEN: usize = 144;
+pub(crate) const PB_FLAGS: usize = 148;
+pub(crate) const PB_CAMERA: usize = 152;
+pub(crate) const PB_EYE: usize = 200;
+pub(crate) const PB_TEX_PTR: usize = 224;
+pub(crate) const PB_TEX_LO: usize = 240;
+pub(crate) const PB_TEX_HI: usize = 256;
+pub(crate) const PB_UNIFORM_MASK: usize = 272;
+pub(crate) const PB_FRAME_NO: usize = 276;
+pub(crate) const PB_UNIFORMS: usize = 280;
+pub(crate) const PB_BYTES: usize = 408;
+pub(crate) const FLAG_CAMERA: u32 = 1;
+pub(crate) const FLAG_LOOK: u32 = 2;
+pub(crate) const FLAG_EYE: u32 = 4;
+pub(crate) const CMD_TEXT: u8 = 1;
+pub(crate) const CMD_SHOW: u8 = 2;
+pub(crate) const CMD_HIDE: u8 = 3;
+pub(crate) const CMD_FLOAT: u8 = 4;
+pub(crate) const CMD_CAMERA_RESET: u8 = 5;
+pub(crate) const CMD_POINTER_LOCK: u8 = 6;
 
 /// `frame` fields: the frame's seconds, this machine's clock (seconds), the look (degrees; NaN
 /// without look mode), this player's co-op slot (0 alone), the step the published buffer is

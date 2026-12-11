@@ -665,9 +665,23 @@ mod tests {
         for (name, params, ret) in &present {
             let sig = format!("(param {}) {}", params.join(" "), ret.map_or(String::new(), |r| format!("(result {r})")));
             let sig = if params.is_empty() { sig.replace("(param ) ", "") } else { sig };
-            let guest = wat::parse_str(format!("(module (import \"rtd6_present\" \"{name}\" (func {sig})) (memory (export \"memory\") 1) (func (export \"on_frame\") (param f64)))")).unwrap();
+            let guest = wat::parse_str(format!("(module (import \"rtd6_present\" \"{name}\" (func {sig})) (memory (export \"memory\") 1) (func (export \"rtd6_present\") (result i32) (i32.const 1024)) (func (export \"on_frame\") (param f64)))")).unwrap();
             assert!(crate::mod_present::Module::new(&guest, "m").is_ok(), "rtd6_present.{name}: host linker rejects abi.rs signature {sig}");
         }
+        // The block: abi.rs's PB_* offsets, slot flags and command ops are the host's `mod_present::blk`.
+        let consts: std::collections::BTreeMap<String, usize> = ABI.lines().map(str::trim).filter_map(|l| {
+            let rest = l.strip_prefix("pub(crate) const ")?;
+            let (name, rest) = rest.split_once(':')?;
+            ["PB_", "FLAG_", "CMD_"].iter().any(|p| name.starts_with(p)).then(|| ())?;
+            Some((name.to_owned(), rest.split_once('=')?.1.trim().trim_end_matches(';').parse().ok()?))
+        }).collect();
+        for (name, off) in crate::mod_present::blk::OFFSETS { assert_eq!(consts.get(&format!("PB_{name}")), Some(&off), "abi.rs PB_{name}"); }
+        let blk = crate::mod_present::blk::BYTES;
+        assert_eq!(consts.get("PB_BYTES"), Some(&blk));
+        use crate::mod_present::blk as h;
+        for (name, v) in [("FLAG_CAMERA", h::FLAG_CAMERA as usize), ("FLAG_LOOK", h::FLAG_LOOK as usize), ("FLAG_EYE", h::FLAG_EYE as usize), ("CMD_TEXT", h::CMD_TEXT as usize),
+            ("CMD_SHOW", h::CMD_SHOW as usize), ("CMD_HIDE", h::CMD_HIDE as usize), ("CMD_FLOAT", h::CMD_FLOAT as usize), ("CMD_CAMERA_RESET", h::CMD_CAMERA_RESET as usize),
+            ("CMD_POINTER_LOCK", h::CMD_POINTER_LOCK as usize)] { assert_eq!(consts.get(name), Some(&v), "abi.rs {name}"); }
     }
     /// The presentation layer: `publish` and `to_present` hand bytes out of a hook; `message` reads
     /// `on_message`'s bytes (and -1 elsewhere); the presentation imports are not the sim's.

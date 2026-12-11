@@ -368,7 +368,53 @@ SDK: the block, `frame::dt()` and friends become loads from it (same names, so m
 reader/writer and a shared `mod_wire` read for the command array. Tests: the two benchmarks above
 (A is today's interface, B the prototype) and `abi_header_matches_host_imports` for the block layout.
 About a day, and predict-walk can't be rebuilt here (no wasm32 target), so its real numbers need one
-build somewhere with the target. Not started; waiting for the owner's go-ahead.
+build somewhere with the target.
+
+### Built (2026-12-11, owner asked for it)
+
+The block interface is in: `renderer/src/mod_present.rs` (`blk` offsets, `write_block` / `read_block` /
+`clear_block`), `mod_shaders::apply_block`, the SDK (`tools/modsdk-rs`: `PresentBlock`, `present` module),
+docs and tests. Layout in the doc-comment of `mod_present::blk`; the SDK has a test that its offsets are
+the documented ones and `abi_header_matches_host_imports` compares them with the host's.
+
+**Measured** (`presentation_interface_cost`, ignored; release, wasmi, the same 33-item frame as A above;
+best of three runs, the machine is noisy: 777 to 1,641 ns):
+
+| | per-item calls (A) | block, host work included |
+|---|---|---|
+| host calls | 33 | 0 |
+| time a frame | 1,230 ns | about 780 ns |
+| of that, an idle module (write block, call, read, zero) | | about 100 ns |
+| of that, the guest's own work with nothing reported | | about 240 ns beyond the floor |
+| fuel | 359 | 545 |
+
+So it is about 35% faster, not the 2x the prototype (B, 590 ns) suggested: B did none of the host's
+checking (bounds, UTF-8, finite and range checks, a `Vec` per message, the shader lock). And the fuel is
+**higher**: the guest now composes the records itself (8 messages, 4 texts, 4 texels are straight-line
+stores and a `memory.copy` each) where the old interface charged the host's side of those at 2 to 8 fuel a
+call. Guest instructions are 0.25 to 0.7 ns each against 10 to 65 ns for a host call, so time falls while
+the instruction count rises. Reading the frame (9 fields, 6 keys, the published buffer) is now a load
+each, which is the part that got cheaper in instructions too. Not measured: a compiled module (no wasm32
+target here), so predict-walk's real numbers still need one build where the target exists.
+
+**Choices made while building**
+- Commands use a **private fixed record format** (`[op, 0, u16 len][payload]`: text, show, hide, float,
+  camera reset, pointer lock), not `mod_wire::Cmd`: the visual calls need no return values, and a record
+  is a handful of stores. Show carries the existing `mod_wire` look spec.
+- **Visuals are fire and forget** (no return codes; an invalid look is ignored). `overlay_text` still
+  answers `INVALID` / `FULL` from the SDK's own checks of size and the 16 KiB array.
+- **Camera order**: commands (reset, pointer lock) first, then the slot's `Set`; the SDK's `camera_reset`
+  clears the camera flag so a reset after a set wins.
+- Buffers are registered once, in `rtd6_present()`: published 16 KiB, inbox 8 KiB, outbox 16 messages of
+  256 bytes, commands 16 KiB. The host checks every pointer, length and count; a lying block stops the
+  module like a trap. Outbox messages over 256 bytes are skipped, past the batch room are counted and
+  reported next frame (`frame::dropped()`). The inbox delivers whole messages that fit; the rest stay
+  queued (cap 64).
+- `shader_id` stays an import, used only in setup (`Data::flush(name)` resolves it once).
+- Host work is charged to the fuel it reports (`len / 8` for buffers, texel ranges, the entity-call fuel
+  of the look commands), so a module cannot make the host work for free.
+- **Not done**: the sim side's `publish` and `to_present` are unchanged (they are sim module calls, not
+  presentation ones); turning them into commands is the same idea but a different module.
 
 ### Rhai presentation modules: feasible (research, 2026-12-11)
 

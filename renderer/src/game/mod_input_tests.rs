@@ -518,17 +518,24 @@ fn rhai_presentation_module_reads_and_shows_without_touching_the_game() {
 #[test]
 #[ignore = "requires locally extracted game data"]
 fn presentation_module_reads_and_shows_without_touching_the_game() {
-    let wasm = wat::parse_str(r#"(module
+    // FLOAT command: the reference, the colour, the text (the block's command array at 4096).
+    let mut rec = vec![crate::mod_present::blk::CMD_FLOAT, 0, 17, 0];
+    rec.extend(281474976710657i64.to_le_bytes());
+    rec.extend(0xff0000u32.to_le_bytes());
+    rec.extend(b"hello");
+    let bytes: String = rec.iter().map(|b| format!("\\{b:02x}")).collect();
+    let wasm = wat::parse_str(format!(r#"(module
         (import "rtd6_present" "entity_get" (func $get (param i64 i32) (result f64)))
-        (import "rtd6_present" "float_text" (func $text (param i64 i32 i32 i32) (result i32)))
         (import "rtd6_present" "field" (func $field (param i32 i32) (result i32)))
         (memory (export "memory") 1)
         (data (i32.const 0) "bloon.hp")
-        (data (i32.const 16) "hello")
+        (data (i32.const 4096) "{bytes}")
+        (func (export "rtd6_present") (result i32)
+            (i32.store (i32.const 1152) (i32.const 4096)) (i32.store (i32.const 1156) (i32.const 1024)) (i32.const 1024))
         (func (export "on_frame") (param f64) (local $r i64)
             (local.set $r (i64.const 281474976710657))
             (f64.store (i32.const 64) (call $get (local.get $r) (call $field (i32.const 0) (i32.const 8))))
-            (i32.store (i32.const 72) (call $text (local.get $r) (i32.const 16) (i32.const 5) (i32.const 16711680)))))"#).unwrap();
+            (i32.store (i32.const 1168) (i32.const {}))))"#, rec.len())).unwrap();
     let run = |present: bool| {
         let mut g = game_with(&[("m", json!({}))], vec![]);
         let by = g.by_name["Red"];
