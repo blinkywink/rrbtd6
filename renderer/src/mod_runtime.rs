@@ -1092,9 +1092,8 @@ impl Runtime {
 impl Game {
     pub fn mod_intercept(&mut self,event:&str,payload:Payload)->Decision{
         let mut runtime=std::mem::take(&mut self.mod_runtime);
-        let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;
-        self.mod_note_command_upgrades();
-        result
+        // (`before_` hooks send no commands, so they leave no upgrades to note.)
+        let result=runtime.intercept(self,event,payload);self.mod_runtime=runtime;result
     }
     /// `on_tower_upgraded` for the upgrades the last dispatch's commands made, in order.
     fn mod_note_command_upgrades(&mut self){
@@ -1141,10 +1140,11 @@ impl Game {
         let mut runtime=std::mem::take(&mut self.mod_runtime);
         runtime.dispatch(self,event,owner,payload);
         self.mod_runtime=runtime;
-        self.mod_note_command_upgrades();
         // (Its `spawn_projectile`s, now: nothing native has run since, so their uids are the ones
         // the calls returned.)
         if !self.mod_runtime.spawns.is_empty(){let s=std::mem::take(&mut self.mod_runtime.spawns);self.mod_apply_spawns(s);}
+        // Then the upgrades its commands made, each a dispatch of its own.
+        self.mod_note_command_upgrades();
     }
     pub fn mod_entity_commands(&mut self){
         // Take the current batch. Commands requested by query callbacks wait for the next step.
@@ -1442,7 +1442,9 @@ mod tests {
         assert_eq!((field(&g,d,131),field(&g,d,132),field(&g,d,134)),(0.0,0.0,1.0),"a dart monkey: no hero numbers");
         // xp_rate 0: hero_xp gives nothing; 2: twice.
         g.mod_runtime.writes.push(crate::mod_refs::Write::Set{r:crate::mod_refs::make(crate::mod_refs::TOWER,hid),field:134,value:0.0,layer:0});
+        g.mod_runtime.writes.push(crate::mod_refs::Write::Set{r:crate::mod_refs::make(crate::mod_refs::TOWER,hid),field:137,value:0.0,layer:0});
         g.mod_apply_writes();
+        assert!(g.towers[h].mod_crosspath.is_none(),"a hero keeps its crosspath rule");
         g.mod_event("on_tick",None);
         assert_eq!((g.towers[h].tiers[0],g.towers[h].xp),(2,1.0));
         g.towers[h].mod_xp_rate=2.0;

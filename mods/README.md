@@ -819,7 +819,8 @@ state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or 
   (the mod chose it); `on_tower_upgraded` comes after the command's batch.
 - Crosspath fields (writable, a tower's own rule over its definition's): `tower.crosspath.paths`
   (1-3), `tower.crosspath.high` (0-3), `tower.crosspath.above` (0-5). A combination also needs a
-  state, so outside a `crosspath` edit's tower they can only make the rule stricter.
+  state, so outside a `crosspath` edit's tower they can only make the rule stricter. A hero keeps
+  its rule (writes to it are ignored).
 - `camera_reset {player}`: the normal camera again (also when the script is disabled or a match
   starts). While a mod camera is active the pause menu has a **Reset camera** button (the normal
   view until the script's next `camera`).

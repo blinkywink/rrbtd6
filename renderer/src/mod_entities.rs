@@ -118,7 +118,8 @@ impl Patch {
                 }
                 if let Some(point)=f.point{if g.uses_point(i)||g.has_point_attack(i){g.towers[i].point=Some(point);}}
                 if let Some(rate)=f.xp_rate{g.towers[i].mod_xp_rate=rate;}
-                if f.crosspath_paths.is_some()||f.crosspath_high.is_some()||f.crosspath_above.is_some(){
+                // (Not a hero's: its levels are one path, and the rule would only cap them.)
+                if (f.crosspath_paths.is_some()||f.crosspath_high.is_some()||f.crosspath_above.is_some())&&g.hero_def(g.towers[i].def).is_none(){
                     let mut c=g.crosspath(i);
                     if let Some(v)=f.crosspath_paths{c.paths=v;}
                     if let Some(v)=f.crosspath_high{c.high=v;}
