@@ -227,15 +227,19 @@ and the other gets a message. Other co-op players may see something different (t
 }</code></pre>
 <div class="table"><table><thead><tr><th>Declared</th><th>Rules</th><th>In the hooks</th></tr></thead><tbody><tr><td><code>data</code></td><td>At most 4, RGBA8, each side 1–1024, 4096 texels (16 KiB) in all; <code>filter</code> <code>nearest</code> or <code>linear</code></td><td><code>glow_at(vec2 ij)</code>, <code>glow_slot(float i)</code> (row-major), <code>glow_uv(vec2 uv)</code></td></tr><tr><td><code>uniforms</code></td><td>At most 8 vec4s, zero at start</td><td>By name: <code>Glow.rgb</code></td></tr></tbody></table></div>
 <p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
-<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (Rust + Wasm, API 2). The sim module
-and Rhai have no shader calls: a texture written from a sim hook arrives a lockstep batch late in co-op. In the presentation module:</p>
-<div class="table"><table><thead><tr><th>Rust (<code>shader::</code>)</th><th>Does</th></tr></thead><tbody><tr><td><code>Data::texel(i, [r, g, b, a])</code></td><td>Writes one texel to the staging copy</td></tr><tr><td><code>Data::bytes_mut()</code></td><td>Writes bytes (all marked)</td></tr><tr><td><code>Data::flush("glow")</code></td><td>Writes what changed and marks it for upload on the next rendered frame</td></tr><tr><td><code>uniform("Glow", [x, y, z, w])</code></td><td>Sets a uniform</td></tr></tbody></table></div>
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). The sim module
+and a Rhai sim script have no shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
+<div class="table"><table><thead><tr><th>Rust (<code>shader::</code>)</th><th>Rhai presentation module</th><th>Does</th></tr></thead><tbody><tr><td><code>Data::texel(i, [r, g, b, a])</code></td><td><code>shader_texel(name, i, r, g, b, a)</code></td><td>Writes one texel to the staging copy</td></tr><tr><td><code>Data::bytes_mut()</code></td><td><code>shader_texels(name, first, blob)</code> (RGBA bytes from texel <code>first</code>)</td><td>Writes bytes (all marked)</td></tr><tr><td><code>Data::flush("glow")</code></td><td>(each Rhai write marks its own texels)</td><td>Writes what changed and marks it for upload on the next rendered frame</td></tr><tr><td><code>uniform("Glow", [x, y, z, w])</code></td><td><code>shader_uniform(name, x, y, z, w)</code></td><td>Sets a uniform</td></tr></tbody></table></div>
 <ul>
-  <li>A write only stages bytes; <code>shader_dirty</code> marks texels, and marks merge into one range uploaded once per frame.
-  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one frame).</li>
+  <li>A write only stages bytes and marks the texels; marks merge into one range uploaded once per frame.
+  In Rust, <code>Data::flush</code> and <code>shader::uniform</code> return 0 (done) or 2 (refused: not a data texture or uniform of this mod); <code>Data::texel</code> and
+  <code>bytes_mut</code> return nothing, and an unknown name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped silently.
+  The Rhai calls return 0 or 2 for the same reasons.</li>
   <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
   <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{slot: i, seconds: 0.2})</code> / <code>Look::new().slot(i)</code> puts a bloon's
-  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).</li>
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).
+  Use the presentation module's <code>frame::show</code> (as the Status Glow example does): a sim <code>show</code> lands in a lockstep batch
+  after the texels the presentation module has written, so the slot can point at stale data for a moment. Floating text (<code>float_text</code>) is at most 48 characters, from either.</li>
 </ul>
 
 <h2 id="clock">The shader clock</h2>
@@ -244,7 +248,7 @@ and Rhai have no shader calls: a texture written from a sim hook arrives a locks
 
 <h2 id="glow">Example: status glow</h2>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
-pulsing faster with more stacks. The sim module only poisons; the presentation module (Rust + Wasm, the only place shader
+pulsing faster with more stacks. The sim module only poisons; the presentation module (the only place shader
 data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
 <pre class="code" data-lang="glsl"><code>// glow texel: r = stacks / 8, g = seconds left / 5, b = pulse phase offset, a = 255 when used.
 vec4 rtd6_fragment(vec4 stock) {

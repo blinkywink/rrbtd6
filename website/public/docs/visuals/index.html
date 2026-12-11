@@ -62,12 +62,24 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 <div class="table"><table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody><tr><td><code>tint</code></td><td><code>"#rrggbb"</code>, multiplied into the bloon's or tower's colours</td></tr><tr><td><code>icon</code></td><td>One of your <a href='#icons'>icons</a>, shown above it</td></tr><tr><td><code>bar</code></td><td><code>"stacks"</code> (out of <code>max_stacks</code>) or <code>"time"</code> (left of the duration)</td></tr><tr><td><code>color</code></td><td>Colour of the bar and effect</td></tr><tr><td><code>effect</code></td><td><code>"ring"</code> (a pulsing circle) or <code>"sparkle"</code> (orbiting dots)</td></tr></tbody></table></div>
 
 <h2 id="script">From a script</h2>
+<p data-doc-lang="wasm"><strong>Wasm:</strong> prefer the <a href="/docs/presentation/">presentation module</a>:
+<code>frame::show</code>, <code>hide</code> and <code>float_text</code> run on this machine each frame, with no lockstep delay (and a shader's
+<code>slot</code> stays in step with the data the same module writes). The sim calls below still work. <strong>Rhai</strong> sim scripts, and a status's
+<code>visual</code> above, stay as they are: they have no presentation module.</p>
+<p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (A Wasm script can do it from its presentation module instead,
+with no lockstep delay.)</p>
 <div class="table"><table><thead><tr><th data-doc-lang="rhai">Rhai</th><th data-doc-lang="wasm">Rust (<code>visual::</code>)</th></tr></thead><tbody><tr><td data-doc-lang="rhai"><code>show(r, #{tint, icon, bar, color, effect, seconds})</code></td><td data-doc-lang="wasm"><code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code></td></tr><tr><td data-doc-lang="rhai"><code>hide(r)</code></td><td data-doc-lang="wasm"><code>hide(r)</code></td></tr><tr><td data-doc-lang="rhai"><code>float_text(r, "text", "#ff4040")</code></td><td data-doc-lang="wasm"><code>float_text(r, "text", 0xff4040)</code></td></tr></tbody></table></div>
 <ul>
   <li><code>show</code> replaces your mod's previous look on that entity. Here <code>bar</code> is a fill from 0 to 1. With no <code>seconds</code>, or 0, it lasts until <code>hide</code> or the entity is gone.</li>
   <li><code>float_text</code> (48 characters at most) rises from the entity for a second.</li>
   <li>With several looks at once, tints are averaged and up to 4 icons and 3 bars are drawn. The 4096 looks and 128 texts at once are shared equally by the loaded mods: past its share, a mod's new looks aren't kept and its new text replaces its oldest, never another mod's.</li>
 </ul>
+
+<h2 id="effects">Effects and props (sim commands)</h2>
+<p>Two cosmetic commands are sim commands only; the presentation module has no counterpart.</p>
+<div class="table"><table><thead><tr><th>Command</th><th>Fields</th><th>Does</th></tr></thead><tbody><tr><td><code>#{op: "spawn_effect", pos: [x, y], fx: "...", scale: 1.0}</code> (Rust <code>cmd::spawn_effect([x, y], fx).scale(s)</code>)</td><td><code>pos</code> on the map, <code>fx</code> the name of an existing native particle effect, <code>scale</code> (default 1)</td><td>Plays that effect on the map</td></tr><tr><td><code>#{op: "prop", id, asset, pos: [x, y, z], rot: 0.0, scale: 1.0, anim: "", visible: true}</code> (Rust <code>cmd::prop(id, asset, pos)</code>)</td><td><code>id</code> your name for it, <code>asset</code> a <a href="/docs/models/">custom model</a> (<code>mod:my-mod/portal</code>), <code>rot</code> and <code>scale</code>, <code>anim</code> an animation name</td><td>Places or moves a 3D prop (at most 256); the same <code>id</code> updates it</td></tr><tr><td><code>#{op: "remove_prop", id}</code> (Rust <code>cmd::remove_prop(id)</code>)</td><td><code>id</code></td><td>Removes it</td></tr></tbody></table></div>
+<p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone. Use
+<code>show</code> above for a look on an entity, which can come from the presentation module instead.</p>
 
 <h2 id="projectiles">Projectiles</h2>
 <p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
@@ -82,7 +94,7 @@ explosions, isn't tinted; tint those in <code>on_projectile_spawn</code>.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/statuses/"><span>Previous</span>Statuses</a><a class="next" href="/docs/projectiles/"><span>Next</span>Projectiles</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#status">On a status</a></li><li><a href="#script">From a script</a></li><li><a href="#projectiles">Projectiles</a></li><li><a href="#icons">Icons</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#status">On a status</a></li><li><a href="#script">From a script</a></li><li><a href="#effects">Effects and props (sim commands)</a></li><li><a href="#projectiles">Projectiles</a></li><li><a href="#icons">Icons</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

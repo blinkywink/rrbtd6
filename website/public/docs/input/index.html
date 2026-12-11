@@ -89,6 +89,15 @@ Escape, Enter, Num Enter, F1–F6, F11, the modifier keys, the left button (plac
 pause key still pauses. If two enabled mods claim the same key, the one higher in the Mods list has it, and the other's
 card says so.</p>
 
+<h2 id="held">Keys held, in the presentation module</h2>
+<p>A script's <a href="/docs/presentation/">presentation module</a> reads which keys this machine holds <em>now</em>, every rendered frame:
+Rust <code>frame::key_held(code)</code>, Rhai <code>key_held(code)</code> (codes as in <a href="#keys">Keys</a>). It needs no claim and sends nothing
+to the game or the other players, so it is for cosmetic input only (a local camera, a held-key effect); anything that must change the game still goes
+through <code>on_key</code> in the sim module. It reads the 75 keys the game lets a mod claim; the 18 reserved keys (Escape, Enter, F1–F6, F11, the
+modifiers) always read as not held. It reads nothing while a menu is open, the window is out of focus, or the game is over.</p>
+<p><strong>Reading a key does not take it from the game.</strong> An unclaimed key still triggers the game's own hotkey; only a
+<a href="#claims">claimed</a> key stops being the game's. To use a key as your own, claim it, even if you only poll it.</p>
+
 <h2 id="keys">Keys</h2>
 <p>Physical keys, named for a US layout. Rust: <code>input::KEY_A</code>, <code>KEY_0</code>, <code>KEY_F1</code>,
 <code>KEY_PAGE_UP</code>, <code>KEY_NUM5</code>, <code>KEY_LEFT_SHIFT</code>…</p>
@@ -150,7 +159,7 @@ pub extern &quot;C&quot; fn on_key() {
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/projectiles/"><span>Previous</span>Projectiles</a><a class="next" href="/docs/versus/"><span>Next</span>Players & versus</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#events">The events</a></li><li><a href="#timing">When they arrive</a></li><li><a href="#claims">Claiming keys and buttons</a></li><li><a href="#keys">Keys</a></li><li><a href="#example">Example: spike drop</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#events">The events</a></li><li><a href="#timing">When they arrive</a></li><li><a href="#claims">Claiming keys and buttons</a></li><li><a href="#held">Keys held, in the presentation module</a></li><li><a href="#keys">Keys</a></li><li><a href="#example">Example: spike drop</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

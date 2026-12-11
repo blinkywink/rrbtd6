@@ -83,7 +83,7 @@ shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
 <pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/modes/Medium/cash&quot;, &quot;value&quot;: 1500}
 {&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/towers/DartMonkey/cost&quot;, &quot;value&quot;: 100}</code></pre>
 <p>Replaces an existing field addressed by a JSON Pointer. Roots:</p>
-<div class="table"><table><thead><tr><th>Root</th><th>Contains</th></tr></thead><tbody><tr><td><code>towers</code></td><td>Tower definitions (shop cost, range, footprint…)</td></tr><tr><td><code>tower_tiers</code></td><td>Per-tier attacks, weapons, projectiles and upgrades</td></tr><tr><td><code>bloons</code></td><td>Bloon definitions</td></tr><tr><td><code>modes</code></td><td>Difficulties and modes</td></tr><tr><td><code>start</code></td><td>Starting values</td></tr><tr><td><code>rounds</code>, <code>round_sets</code></td><td>Round groups and round sets</td></tr><tr><td><code>freeplay</code></td><td>Freeplay round groups</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Root</th><th>Contains</th></tr></thead><tbody><tr><td><code>towers</code></td><td>Tower definitions (shop cost, range, footprint…)</td></tr><tr><td><code>tower_tiers</code></td><td>Per-tier attacks, weapons, projectiles and upgrades</td></tr><tr><td><code>bloons</code></td><td>Bloon definitions</td></tr><tr><td><code>modes</code></td><td>Difficulties and modes</td></tr><tr><td><code>start</code></td><td>Starting values</td></tr><tr><td><code>rounds</code>, <code>round_sets</code></td><td>Round groups and round sets</td></tr><tr><td><code>freeplay</code></td><td>Freeplay round groups</td></tr><tr><td><code>heroes</code>, <code>power_towers</code>, <code>power_projectiles</code></td><td>Hero and power-tower definitions, and power projectiles</td></tr></tbody></table></div>
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
 
 <h2 id="upgrade-patch"><code>upgrade_patch</code></h2>
@@ -123,9 +123,44 @@ array entry doesn't create a new native behaviour type.</p>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
 
+<h2 id="text"><code>text</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;text&quot;, &quot;entries&quot;: {&quot;Sharper Darts Description&quot;: &quot;Darts fly farther and hit harder.&quot;}}</code></pre>
+<p>Adds or overrides localization text keys that the game's menus and HUD look up (names, and
+<code>&lt;Name&gt; Description</code> for upgrade descriptions). Later entries replace earlier ones for the same key. At most
+512 entries; a key is up to 128 characters, a value up to 1024, neither with control characters. The SDK writes it with
+<code>mod.text({...})</code>, and <a href="/docs/upgrades/"><code>tower.upgrade(description=...)</code></a> adds the
+description key for you.</p>
+
+<h2 id="round-set"><code>round_set</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;round_set&quot;, &quot;id&quot;: &quot;quickstart.rounds&quot;, &quot;base&quot;: &quot;DefaultRoundSet&quot;}
+{&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/round_sets/quickstart.rounds/0/0/count&quot;, &quot;value&quot;: 30}
+{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.long&quot;, &quot;base&quot;: &quot;Medium&quot;, &quot;patch&quot;: {&quot;round_set&quot;: &quot;quickstart.rounds&quot;}}</code></pre>
+<p>Clones a round set under a new <code>id</code> (letters, digits and <code>._-</code>, at most 96 characters; not
+<code>DefaultRoundSet</code>, and not one that already exists). <code>base</code> is <code>DefaultRoundSet</code>, the
+plain <code>rounds</code> list, or another round set. The copy is independent: <code>set</code> edits at
+<code>/round_sets/&lt;id&gt;/...</code> change only it. A mode picks a set by name with its <code>round_set</code> field,
+and a challenge by its round sets. There is no SDK helper yet: append the op by hand with
+<code>mod.manifest["content"].append(dict(op="round_set", id=..., base=...))</code>. At most 256 round sets in all.</p>
+
+<h2 id="map"><code>map</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;map&quot;, &quot;id&quot;: &quot;my-mod-arena&quot;,
+ &quot;definition&quot;: {&quot;name&quot;: &quot;Arena&quot;, &quot;difficulty&quot;: 0, &quot;model&quot;: &quot;mod:my-mod/arena&quot;,
+   &quot;data&quot;: {&quot;path&quot;: [[-150, 0], [150, 0]],
+            &quot;areas&quot;: [{&quot;type&quot;: 2, &quot;points&quot;: [[-150, -116], [150, -116], [150, 116], [-150, 116]]}],
+            &quot;terrain&quot;: {&quot;min&quot;: [-150, -116], &quot;max&quot;: [150, 116]}}}}</code></pre>
+<p>Registers a playable map. It joins the map list of the game's map selection (under the difficulty group
+<code>difficulty</code>, 0 to 3) while the mod is enabled. Fields of <code>definition</code>:</p>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>id</code> (on the op)</td><td>Must start with your mod's id and a hyphen (<code>my-mod-arena</code>); a map with another prefix is ignored. Duplicate ids are refused</td></tr><tr><td><code>name</code></td><td>Display name, 1 to 80 characters, no control characters</td></tr><tr><td><code>difficulty</code></td><td>0 to 3, the map's group in the selection</td></tr><tr><td><code>model</code></td><td>A <a href='/docs/models/'>custom model</a> asset (<code>mod:my-mod/arena</code>) that draws the map. It must be a baked model with a <code>meta.json</code>, and a <code>preview.png</code> next to it, which is also the terrain picture; without both the map is left out (a note is printed)</td></tr><tr><td><code>data</code></td><td>The map's geometry, in the shape of the game's own map data: <code>path</code> (2 to 2048 points, at most 20,000 units long), <code>areas</code> (1 to 128 placement polygons: <code>type</code> 0 to 5 with 0 track, 1 water, 2 land, 3 unplaceable, <code>points</code> of 3 to 512 vertices, optional <code>holes</code> (up to 32), <code>height</code>, <code>blockers</code> as [x, y, radius]), <code>terrain</code> (<code>min</code> / <code>max</code>, required, inside the 300 by 232 arena: x within -150 to 150, y within -116 to 116), and optionally <code>paths</code> (up to 32 tracks, each with <code>id</code>, <code>active</code>, <code>points</code>, optional <code>points_z</code>, <code>speeds</code>, <code>entry</code> / <code>exit</code> ids, with at least one active)</td></tr></tbody></table></div>
+<p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
+mod loads, and a map that fails is refused with the reason. A bad map that slips through falls back to the normal map data.
+There is no SDK helper: append the op to <code>mod.manifest["content"]</code> by hand. The native quick caches
+(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
+game map files in the mod API, and the baked model that draws the map is yours to make (see
+<a href="/docs/models/">Custom models</a>).</p>
+
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/manifest/"><span>Previous</span>The manifest</a><a class="next" href="/docs/python-sdk/"><span>Next</span>Python SDK</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#upgrade-patch">upgrade_patch</a></li><li><a href="#ability">ability</a></li><li><a href="#crosspath">crosspath</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#upgrade-patch">upgrade_patch</a></li><li><a href="#ability">ability</a></li><li><a href="#crosspath">crosspath</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li><li><a href="#text">text</a></li><li><a href="#round-set">round_set</a></li><li><a href="#map">map</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

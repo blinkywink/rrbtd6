@@ -70,9 +70,12 @@ the game run it.</p>
   <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
   <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
   <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
+  <li><a href="/docs/shaders/">Shaders</a>: GLSL fragment hooks for sprites, particles, the map, the post pass and models, with data textures and uniforms your script fills</li>
+  <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's machine every frame, for a camera, screen text and shader data that must not wait for co-op</li>
   <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
 </ul>
-<p>All of it is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.</p>
+<p>All of it except the presentation layer and shader data is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.
+Those two belong to a Wasm script's presentation module (Rust, or Rhai source).</p>
 
 <h2 id="versions">API 1 and API 2</h2>
 <p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so

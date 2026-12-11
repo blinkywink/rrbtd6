@@ -98,6 +98,12 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
 </ul>
 
+<h2 id="presentation">A presentation module doesn't work</h2>
+<ul>
+  <li><strong>"Mod script &lt;id&gt;: presentation module not loaded: …" in the client log:</strong> the module was refused when the match loaded, and the rest of the message says why. Causes: the file is over 1 MiB (Rhai source: 32 KiB); it imports something outside the <code>rtd6_present</code> list (the message names the import: sim calls are not allowed in it); it lacks <code>on_frame</code> or the <code>rtd6_present</code> block (build it with the Rust SDK); a start function used over 1,000,000 fuel; or Rhai source has no <code>on_frame(dt)</code> or isn't UTF-8. Fix it, rebuild and reload.</li>
+  <li><strong>"Presentation frame budget exceeded":</strong> a Rhai presentation module ran over 5,000 operations in one frame. A Wasm one that runs out of its 200,000 fuel, or traps, is stopped the same way. The log says "Mod script &lt;id&gt; presentation module disabled" with the error; only that module stops for the match (its camera ends), and the game goes on. Do less a frame: read with one <code>query_rows</code> instead of many <code>entity_get</code>s, or let the sim module <code>publish</code> what it needs.</li>
+</ul>
+
 <h2 id="coop">A co-op room rejects my mod</h2>
 <p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
@@ -108,7 +114,7 @@ art must sit in a folder named after its ID, and every <code>mod:</code> model i
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/units/"><span>Previous</span>Units & coordinates</a><a class="next" href="/docs/faq/"><span>Next</span>Modder FAQ</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#missing">My mod isn't in the list</a></li><li><a href="#no-button">There's no Mods button</a></li><li><a href="#no-change">My changes don't appear</a></li><li><a href="#errors">It fails to load</a></li><li><a href="#script-stopped">My script stopped working mid-match</a></li><li><a href="#api2">API 2 or Wasm problems</a></li><li><a href="#coop">A co-op room rejects my mod</a></li><li><a href="#settings">A setting won't save</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#missing">My mod isn't in the list</a></li><li><a href="#no-button">There's no Mods button</a></li><li><a href="#no-change">My changes don't appear</a></li><li><a href="#errors">It fails to load</a></li><li><a href="#script-stopped">My script stopped working mid-match</a></li><li><a href="#api2">API 2 or Wasm problems</a></li><li><a href="#presentation">A presentation module doesn't work</a></li><li><a href="#coop">A co-op room rejects my mod</a></li><li><a href="#settings">A setting won't save</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

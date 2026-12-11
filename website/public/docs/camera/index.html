@@ -59,10 +59,39 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
     
 <p>A script can replace the game's camera with its own: a perspective view from any point, in any direction, smoothly
 moved each step or snapped. In look mode the game turns the view with the mouse every frame and hands the result back to
-your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is presentation
-only: it is never part of the game state, so each co-op player can have their own.</p>
+your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is never part of
+the game state, so each co-op player can have their own. Two things set it:</p>
+<ul>
+  <li><strong>The presentation module</strong> (Wasm sim + <a href="/docs/presentation/">presentation module</a>): <code>frame::camera</code>, <code>eye</code>,
+  <code>camera_reset</code> and <code>pointer_lock</code> set <em>this machine's</em> camera every rendered frame. No lockstep, no blend, no
+  co-op delay. While it is set it replaces the sim camera for that player. <strong>Prefer it</strong> for a camera one player drives.</li>
+  <li><strong>The sim module or a Rhai script</strong>: the <code>camera</code> command below, once per step, in lockstep. Use it for a camera
+  shared by every player (a cutscene: <code>player</code> left out), and in Rhai, whose sim scripts can't have a presentation module
+  (it needs a Wasm sim module). The mouse look it uses comes back as <code>look_yaw</code> / <code>look_pitch</code> input, for a script that
+  must stay in step in co-op.</li>
+</ul>
 
-<h2 id="command">The camera command</h2>
+<h2 id="present">From the presentation module</h2>
+<p>Local to the player: <code>frame::camera(eye, yaw, pitch, fov, mouse_look)</code> (degrees; <code>None</code> keeps the current yaw or pitch;
+<code>mouse_look</code> lets the mouse turn it, read back with <code>frame::look()</code>) sets the camera, <code>frame::eye(x, y, z)</code> moves only the eye for
+this frame, <code>camera_reset()</code> ends it, <code>pointer_lock(on)</code> grabs the mouse (Escape frees it). The last call in a frame wins.
+Eye and angles are as in the table below. Hold C for a mouse-look camera above the map's centre:</p>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>#![no_std]
+use rtd6_mod::{input, present::frame};
+
+static mut ON: bool = false;
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_frame(_dt: f64) {
+    let on = unsafe { &amp;mut *core::ptr::addr_of_mut!(ON) };
+    let held = frame::key_held(input::KEY_C);
+    if held &amp;&amp; !*on { frame::pointer_lock(true); }
+    if held { frame::camera([0.0, 40.0, 0.0], None, None, 70.0, true); }
+    else if *on { frame::camera_reset(); frame::pointer_lock(false); }
+    *on = held;
+}</code></pre>
+
+<h2 id="command">The camera command (sim)</h2>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// A camera 60 above the map&#x27;s south edge, looking up the map and 30 degrees down,
 // blended in over half a second (30 steps).
 [#{op: &quot;camera&quot;, eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]</code></pre>
@@ -117,7 +146,9 @@ relative motion (without them there is no movement while locked).</p>
 <h2 id="example">Example: orbit camera</h2>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/orbit-camera">Orbit Camera</a>: press C for an orbit around the map, again
 for a mouse look from the map's edge with the pointer locked, again for the normal view; each co-op player has their own
-(the Rust version is the example mod; the Rhai one does the same).</p>
+(the Rust version is the example mod; the Rhai one does the same). It uses the per-step <code>camera</code> command, so its view
+is a lockstep batch behind your mouse in co-op; with a presentation module the same camera would be local
+(<a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/first-person">First Person</a> does that).</p>
 <pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Press C: the stock camera -&gt; an orbit around the map -&gt; a mouse look from the map&#x27;s south
 // edge (pointer locked; Escape frees the mouse) -&gt; the stock camera. Per co-op player.
 fn on_key(ctx) {
@@ -200,7 +231,7 @@ pub extern &quot;C&quot; fn on_tick() {
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/versus/"><span>Previous</span>Players & versus</a><a class="next" href="/docs/presentation/"><span>Next</span>Presentation layer</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#command">The camera command</a></li><li><a href="#look">Mouse look</a></li><li><a href="#lock">Pointer lock</a></li><li><a href="#drawing">What changes on screen</a></li><li><a href="#example">Example: orbit camera</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#present">From the presentation module</a></li><li><a href="#command">The camera command (sim)</a></li><li><a href="#look">Mouse look</a></li><li><a href="#lock">Pointer lock</a></li><li><a href="#drawing">What changes on screen</a></li><li><a href="#example">Example: orbit camera</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">
