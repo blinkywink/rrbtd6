@@ -91,7 +91,9 @@ impl Session{
     }
     pub fn host_or_update(&mut self,root:&Path,settings:Settings){
         if self.active()&&self.host{self.send(Command::Settings(settings));return;}
-        let queued=std::mem::take(&mut self.queued_mods);
+        let mut queued=std::mem::take(&mut self.queued_mods);
+        // (Local playtesting: RRBTD6_COOP_MODS=a,b puts these installed mods in the new room.)
+        if queued.is_empty(){if let Ok(ids)=std::env::var("RRBTD6_COOP_MODS"){queued=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}}
         self.leave();self.root=Some(root.to_owned());self.host=true;self.status="Opening private room...".into();self.error=false;
         self.client=Some(Client::host(Self::options(root),settings));self.revision+=1;
         if !queued.is_empty(){self.select_mods(root,queued);}

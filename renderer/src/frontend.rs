@@ -1360,7 +1360,9 @@ impl Hud {
             if std::mem::take(&mut fe.coop_create){fe.create_coop_room();}
             if let Some(room)=&fe.net.room{if let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}}
             if !fe.net.active()&&!fe.net.error&&std::env::var_os("RRBTD6_COOP_HOST").is_some(){
-                let map=fe.list.get(fe.map).map(|(m,_)|m.id.clone()).unwrap_or_else(||"Tutorial".into());
+                // (Local playtesting: RRBTD6_COOP_MAP=<map id> opens the room on that map.)
+                let map=std::env::var("RRBTD6_COOP_MAP").ok().filter(|m|fe.list.iter().any(|(e,_)|&e.id==m))
+                    .or_else(||fe.list.get(fe.map).map(|(m,_)|m.id.clone())).unwrap_or_else(||"Tutorial".into());
                 fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,..Default::default()});
             }
             if !fe.net.active()&&!fe.net.error{if let Ok(code)=std::env::var("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}}
