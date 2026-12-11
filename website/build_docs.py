@@ -1523,6 +1523,12 @@ page("visuals", "Scripting", "Visuals",
 ])}
 
 <h2 id="script">From a script</h2>
+<p data-doc-lang="wasm"><strong>Wasm:</strong> prefer the <a href="/docs/presentation/">presentation module</a>:
+<code>frame::show</code>, <code>hide</code> and <code>float_text</code> run on this machine each frame, with no lockstep delay (and a shader's
+<code>slot</code> stays in step with the data the same module writes). The sim calls below still work. <strong>Rhai</strong> sim scripts, and a status's
+<code>visual</code> above, stay as they are: they have no presentation module.</p>
+<p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (A Wasm script can do it from its presentation module instead,
+with no lockstep delay.)</p>
 {table(["Rhai", "Rust (<code>visual::</code>)"], cols=("rhai", "wasm"), rows=[
     ["<code>show(r, #{tint, icon, bar, color, effect, seconds})</code>", "<code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code>"],
     ["<code>hide(r)</code>", "<code>hide(r)</code>"],
@@ -1533,6 +1539,16 @@ page("visuals", "Scripting", "Visuals",
   <li><code>float_text</code> (48 characters at most) rises from the entity for a second.</li>
   <li>With several looks at once, tints are averaged and up to 4 icons and 3 bars are drawn. The 4096 looks and 128 texts at once are shared equally by the loaded mods: past its share, a mod's new looks aren't kept and its new text replaces its oldest, never another mod's.</li>
 </ul>
+
+<h2 id="effects">Effects and props (sim commands)</h2>
+<p>Two cosmetic commands are sim commands only; the presentation module has no counterpart.</p>
+{table(["Command", "Fields", "Does"], [
+    ["<code>#{op: \"spawn_effect\", pos: [x, y], fx: \"...\", scale: 1.0}</code> (Rust <code>cmd::spawn_effect([x, y], fx).scale(s)</code>)", "<code>pos</code> on the map, <code>fx</code> the name of an existing native particle effect, <code>scale</code> (default 1)", "Plays that effect on the map"],
+    ["<code>#{op: \"prop\", id, asset, pos: [x, y, z], rot: 0.0, scale: 1.0, anim: \"\", visible: true}</code> (Rust <code>cmd::prop(id, asset, pos)</code>)", "<code>id</code> your name for it, <code>asset</code> a <a href=\"/docs/models/\">custom model</a> (<code>mod:my-mod/portal</code>), <code>rot</code> and <code>scale</code>, <code>anim</code> an animation name", "Places or moves a 3D prop (at most 256); the same <code>id</code> updates it"],
+    ["<code>#{op: \"remove_prop\", id}</code> (Rust <code>cmd::remove_prop(id)</code>)", "<code>id</code>", "Removes it"],
+])}
+<p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone. Use
+<code>show</code> above for a look on an entity, which can come from the presentation module instead.</p>
 
 <h2 id="projectiles">Projectiles</h2>
 <p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
@@ -1642,6 +1658,15 @@ Escape, Enter, Num Enter, F1–F6, F11, the modifier keys, the left button (plac
 pause key still pauses. If two enabled mods claim the same key, the one higher in the Mods list has it, and the other's
 card says so.</p>
 
+<h2 id="held">Keys held, in the presentation module</h2>
+<p>A script's <a href="/docs/presentation/">presentation module</a> reads which keys this machine holds <em>now</em>, every rendered frame:
+Rust <code>frame::key_held(code)</code>, Rhai <code>key_held(code)</code> (codes as in <a href="#keys">Keys</a>). It needs no claim and sends nothing
+to the game or the other players, so it is for cosmetic input only (a local camera, a held-key effect); anything that must change the game still goes
+through <code>on_key</code> in the sim module. It reads the 75 keys the game lets a mod claim; the 18 reserved keys (Escape, Enter, F1–F6, F11, the
+modifiers) always read as not held. It reads nothing while a menu is open, the window is out of focus, or the game is over.</p>
+<p><strong>Reading a key does not take it from the game.</strong> An unclaimed key still triggers the game's own hotkey; only a
+<a href="#claims">claimed</a> key stops being the game's. To use a key as your own, claim it, even if you only poll it.</p>
+
 <h2 id="keys">Keys</h2>
 <p>Physical keys, named for a US layout. Rust: <code>input::KEY_A</code>, <code>KEY_0</code>, <code>KEY_F1</code>,
 <code>KEY_PAGE_UP</code>, <code>KEY_NUM5</code>, <code>KEY_LEFT_SHIFT</code>…</p>
@@ -1678,6 +1703,23 @@ GLOW_MANIFEST = """
 """
 GLOW_GLSL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "assets", "shaders", "glow.glsl"), encoding="utf-8").read()
 GLOW_SIM = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "sim", "src", "lib.rs"), encoding="utf-8").read()
+CAMERA_PRESENT_RS = """
+#![no_std]
+use rtd6_mod::{input, present::frame};
+
+static mut ON: bool = false;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_frame(_dt: f64) {
+    let on = unsafe { &mut *core::ptr::addr_of_mut!(ON) };
+    let held = frame::key_held(input::KEY_C);
+    if held && !*on { frame::pointer_lock(true); }
+    if held { frame::camera([0.0, 40.0, 0.0], None, None, 70.0, true); }
+    else if *on { frame::camera_reset(); frame::pointer_lock(false); }
+    *on = held;
+}
+"""
+
 GLOW_PRESENT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "present", "src", "lib.rs"), encoding="utf-8").read()
 
 SHADER_SAMPLES = {t: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shader_samples", f"{t}.glsl"), encoding="utf-8").read()
@@ -1809,7 +1851,7 @@ upgrading, selling, an ability, a widget button, a map pick, starting a round, i
 ])}
 {table(["Event", "When", "ctx.event", "May return"], [
     ["<code>on_match_start</code>", "once, before the first step (in co-op the players are known by then)", "<code>player</code>, <code>players</code>", "commands"],
-    ["<code>before_player_left</code>", "a player is leaving (quit, timed out, desync)", "<code>player</code>, <code>players</code> (those left)", "<code>#{{cancel: true}}</code>"],
+    ["<code>before_player_left</code>", "a player is leaving (quit, timed out, desync)", "<code>player</code>, <code>players</code> (those left)", "<code>#{cancel: true}</code>"],
     ["<code>on_player_left</code>", "after", "<code>player</code>, <code>players</code>", "commands"],
 ])}
 <p>By default the leaver's towers are dealt out to the others and their cash split among them, as in the game.
@@ -1880,10 +1922,26 @@ page("camera", "Scripting", "Camera",
      f"""
 <p>A script can replace the game's camera with its own: a perspective view from any point, in any direction, smoothly
 moved each step or snapped. In look mode the game turns the view with the mouse every frame and hands the result back to
-your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is presentation
-only: it is never part of the game state, so each co-op player can have their own.</p>
+your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is never part of
+the game state, so each co-op player can have their own. Two things set it:</p>
+<ul>
+  <li><strong>The presentation module</strong> (Wasm sim + <a href="/docs/presentation/">presentation module</a>): <code>frame::camera</code>, <code>eye</code>,
+  <code>camera_reset</code> and <code>pointer_lock</code> set <em>this machine's</em> camera every rendered frame. No lockstep, no blend, no
+  co-op delay. While it is set it replaces the sim camera for that player. <strong>Prefer it</strong> for a camera one player drives.</li>
+  <li><strong>The sim module or a Rhai script</strong>: the <code>camera</code> command below, once per step, in lockstep. Use it for a camera
+  shared by every player (a cutscene: <code>player</code> left out), and in Rhai, whose sim scripts can't have a presentation module
+  (it needs a Wasm sim module). The mouse look it uses comes back as <code>look_yaw</code> / <code>look_pitch</code> input, for a script that
+  must stay in step in co-op.</li>
+</ul>
 
-<h2 id="command">The camera command</h2>
+<h2 id="present">From the presentation module</h2>
+<p>Local to the player: <code>frame::camera(eye, yaw, pitch, fov, mouse_look)</code> (degrees; <code>None</code> keeps the current yaw or pitch;
+<code>mouse_look</code> lets the mouse turn it, read back with <code>frame::look()</code>) sets the camera, <code>frame::eye(x, y, z)</code> moves only the eye for
+this frame, <code>camera_reset()</code> ends it, <code>pointer_lock(on)</code> grabs the mouse (Escape frees it). The last call in a frame wins.
+Eye and angles are as in the table below. Hold C for a mouse-look camera above the map's centre:</p>
+{code(CAMERA_PRESENT_RS, "rust")}
+
+<h2 id="command">The camera command (sim)</h2>
 {code(CAMERA_CMD_RHAI, "rhai")}
 {code(CAMERA_CMD_RS, "rust")}
 {table(["Field", "Default", "Meaning"], [
@@ -1939,7 +1997,9 @@ relative motion (without them there is no movement while locked).</p>
 <h2 id="example">Example: orbit camera</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/orbit-camera">Orbit Camera</a>: press C for an orbit around the map, again
 for a mouse look from the map's edge with the pointer locked, again for the normal view; each co-op player has their own
-(the Rust version is the example mod; the Rhai one does the same).</p>
+(the Rust version is the example mod; the Rhai one does the same). It uses the per-step <code>camera</code> command, so its view
+is a lockstep batch behind your mouse in co-op; with a presentation module the same camera would be local
+(<a href="{GH}/tree/main/tools/mod_examples/first-person">First Person</a> does that).</p>
 {code(CAMERA_RHAI, "rhai")}
 {code(CAMERA_RS, "rust")}
 """)
@@ -2193,20 +2253,24 @@ and the other gets a message. Other co-op players may see something different (t
     ["<code>uniforms</code>", "At most 8 vec4s, zero at start", "By name: <code>Glow.rgb</code>"],
 ])}
 <p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
-<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (Rust + Wasm, API 2). The sim module
-and Rhai have no shader calls: a texture written from a sim hook arrives a lockstep batch late in co-op. In the presentation module:</p>
-{table(["Rust (<code>shader::</code>)", "Does"], [
-    ["<code>Data::texel(i, [r, g, b, a])</code>", "Writes one texel to the staging copy"],
-    ["<code>Data::bytes_mut()</code>", "Writes bytes (all marked)"],
-    ["<code>Data::flush(\"glow\")</code>", "Writes what changed and marks it for upload on the next rendered frame"],
-    ["<code>uniform(\"Glow\", [x, y, z, w])</code>", "Sets a uniform"],
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). The sim module
+and a Rhai sim script have no shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
+{table(["Rust (<code>shader::</code>)", "Rhai presentation module", "Does"], [
+    ["<code>Data::texel(i, [r, g, b, a])</code>", "<code>shader_texel(name, i, r, g, b, a)</code>", "Writes one texel to the staging copy"],
+    ["<code>Data::bytes_mut()</code>", "<code>shader_texels(name, first, blob)</code> (RGBA bytes from texel <code>first</code>)", "Writes bytes (all marked)"],
+    ["<code>Data::flush(\"glow\")</code>", "(each Rhai write marks its own texels)", "Writes what changed and marks it for upload on the next rendered frame"],
+    ["<code>uniform(\"Glow\", [x, y, z, w])</code>", "<code>shader_uniform(name, x, y, z, w)</code>", "Sets a uniform"],
 ])}
 <ul>
-  <li>A write only stages bytes; <code>shader_dirty</code> marks texels, and marks merge into one range uploaded once per frame.
-  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one frame).</li>
+  <li>A write only stages bytes and marks the texels; marks merge into one range uploaded once per frame.
+  In Rust, <code>Data::flush</code> and <code>shader::uniform</code> return 0 (done) or 2 (refused: not a data texture or uniform of this mod); <code>Data::texel</code> and
+  <code>bytes_mut</code> return nothing, and an unknown name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped silently.
+  The Rhai calls return 0 or 2 for the same reasons.</li>
   <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
   <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{{slot: i, seconds: 0.2}})</code> / <code>Look::new().slot(i)</code> puts a bloon's
-  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).</li>
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).
+  Use the presentation module's <code>frame::show</code> (as the Status Glow example does): a sim <code>show</code> lands in a lockstep batch
+  after the texels the presentation module has written, so the slot can point at stale data for a moment. Floating text (<code>float_text</code>) is at most 48 characters, from either.</li>
 </ul>
 
 <h2 id="clock">The shader clock</h2>
@@ -2220,7 +2284,7 @@ and Rhai have no shader calls: a texture written from a sim hook arrives a locks
 
 <h2 id="glow">Example: status glow</h2>
 <p><a href="{GH}/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
-pulsing faster with more stacks. The sim module only poisons; the presentation module (Rust + Wasm, the only place shader
+pulsing faster with more stacks. The sim module only poisons; the presentation module (the only place shader
 data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
 {code(GLOW_GLSL, "glsl")}
 <div data-doc-lang="wasm">
@@ -2750,6 +2814,16 @@ def main():
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "index.html"), "w", encoding="utf-8", newline="\n") as f:
             f.write(render(i, p))
+    # The sitemap lists the home page and every docs page; the mod format reference download is mods/README.md.
+    pub = os.path.dirname(OUT)
+    urls = ["https://rusttd6.com/"] + [f"https://rusttd6.com/docs/{p['slug']}/" if p["slug"] else "https://rusttd6.com/docs/" for p in PAGES]
+    with open(os.path.join(pub, "sitemap.xml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
+    os.makedirs(os.path.join(pub, "mods"), exist_ok=True)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "README.md"), encoding="utf-8", newline="") as src, \
+            open(os.path.join(pub, "mods", "reference.md"), "w", encoding="utf-8", newline="") as dst:
+        dst.write(src.read())
     print(f"wrote {len(PAGES)} pages to {OUT}")
 
 

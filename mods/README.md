@@ -676,6 +676,10 @@ the co-op checksum and draws no random numbers.
 | `hide(r)` -> status | `hide(r)` |
 | `float_text(r, "text", "#ff4040")` -> status | `float_text(r, "text", 0xff4040)` |
 
+Wasm: prefer the presentation module's `frame::show` / `hide` / `float_text` (local, no lockstep
+delay); Rhai scripts and a status's `visual` stay as they are. `spawn_effect`, `prop` and `remove_prop`
+are cosmetic sim commands with no presentation counterpart.
+
 `show` replaces this mod's look on a bloon, tower or projectile; `bar` is a fill of 0-1,
 `seconds` 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
 characters; projectiles too) rises from where the entity is, for a second. Status 0 done, 1 gone,
@@ -770,6 +774,10 @@ player (co-op replays carry them).
   `Backslash` `Grave` 80-90, `Num0`-`Num9` 100-109, `NumEnter` 110, `LeftShift` `RightShift`
   `LeftCtrl` `RightCtrl` `LeftAlt` `RightAlt` `LeftMeta` `RightMeta` 120-127. Others aren't
   delivered; no extra mouse buttons (the window layer reports none).
+- **`key_held(code)`** (Wasm `frame::key_held`, in a presentation module): the keys this machine holds
+  now, for cosmetic input only. It reads the 75 non-reserved keys, claimed or not (the 18 reserved
+  ones read as not held), and nothing while a menu is open, the window is unfocused or the game is
+  over. It takes nothing from the game: an unclaimed key still triggers the game's own hotkey.
 - **Batches**: a player's events since their last send (co-op: at most every 0.1 s; single
   player: each rendered frame) reach the hooks at the next step boundary: key and button events in
   order, then one `move` (the last position), then one `wheel` (summed). At most 16 key and 16
@@ -792,9 +800,13 @@ player (co-op replays carry them).
 
 ### Camera (`api_version: 2`)
 
-A script can show the world from its own camera (presentation only: never part of the game
-state, so each co-op player can have their own). Commands, Rhai `#{op: ...}` or Wasm `command`
-(SDK `rtd6_mod::camera`):
+A script can show the world from its own camera (never part of the game state, so each co-op
+player can have their own). A Wasm script with a presentation module should set it there
+(`frame::camera`, `eye`, `camera_reset`, `pointer_lock`: local to the machine, no lockstep, and
+while set it replaces the sim camera for that player; see "Presentation layer"). The commands
+below, Rhai `#{op: ...}` or Wasm `command` (SDK `rtd6_mod::camera`), run once per step in lockstep:
+use them for a camera shared by every player (`player` left out), and in Rhai sim scripts (a
+presentation module needs a Wasm sim module):
 
 ```rhai
 [#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
@@ -945,20 +957,25 @@ vec4 rtd6_fragment(vec4 stock) {
   most 8 vec4s, zero at start): read by name (`Glow.rgb`). Unpack helpers `rtd6_byte`,
   `rtd6_u16(vec2)`, `rtd6_unorm16(vec2)`, `rtd6_s8`, `rtd6_hsv(vec3)`.
 - **Writing them: only the script's presentation module does** (`rtd6_present`; see "Presentation
-  layer" below). The sim module and Rhai scripts have no shader calls: a texture written from a
-  sim hook arrives a lockstep batch late in co-op, which showed as lag. Presentation only, never in
-  the checksum or saves; zeroed on every match load. Rust, in the presentation module:
+  layer" below; Wasm or Rhai source). The sim module and Rhai sim scripts have no shader calls: a
+  texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag.
+  Presentation only, never in the checksum or saves; zeroed on every match load. A Rhai
+  presentation module has `shader_texel(name, i, r, g, b, a)`, `shader_texels(name, first, blob)`
+  and `shader_uniform(name, x, y, z, w)`, which return 0 or 2. Rust, in the presentation module:
   `shader::Data::<N>` (`texel`, `bytes_mut`, `flush("glow")`) and `shader::uniform("Glow", [..])`;
   the raw imports are `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform`
   (`tools/modsdk-rs/src/abi.rs`, the `rtd6_present` block). A write only stages bytes;
   `shader_dirty` marks texels for upload, and marks merge into one range uploaded once per rendered
-  frame. Each returns 0 (done) or 2 (refused: unknown name, out of range, NaN, more than 64 KiB
-  written in one frame). A texture is one module's: the mod's own presentation module writes it, so
+  frame. In Rust, `Data::flush` and `shader::uniform` return 0 (done) or 2 (refused: not a data
+  texture or uniform of this mod); `Data::texel` and `bytes_mut` return nothing, and an unknown
+  name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped
+  silently. A texture is one module's: the mod's own presentation module writes it, so
   there is no second writer to conflict with. The sim tells the module what to draw with
   `to_present` / `publish` (its messages arrive after the step that made them).
 - **Slots** (`sprites`): `show(r, #{slot: i, seconds: 0.2})` / `Look::new().slot(i)` puts the
   bloon's texel index on its vertices: the hook reads `rtd6_slot` (-1 none) and `rtd6_kind` (1
-  bloon, 0 anything else), e.g. `glow_slot(rtd6_slot)`. Only the shader-owning mod's slots count.
+  bloon, 0 anything else), e.g. `glow_slot(rtd6_slot)`. Only the shader-owning mod's slots count. Prefer the presentation module's `frame::show` for
+  it: a sim `show` lands in a lockstep batch after the texels the presentation module writes.
 - **The clock** in every hook: `rtd6_clock` (x: tick mod 1800, y: tick div 1800, z: the fraction
   of the next tick, w: game speed, 0 while paused), `rtd6_tick()`, `rtd6_phase(period_ticks)` (0-1,
   without losing precision), `rtd6_real` (seconds since the match loaded, mod 1800, runs while

@@ -1120,7 +1120,8 @@ pub mod present {
         /// 2 refused (a look too big), 3 the array is full (16 KiB a frame).
         pub fn show(r: crate::entity::Ref, look: crate::visual::Look) -> u32 { look.show_present(r) }
         pub fn hide(r: crate::entity::Ref) -> u32 { command(CMD_HIDE, &[&r.to_le_bytes()]) }
-        /// Text (at most 128 bytes) rising from `r`, colour 0xRRGGBB.
+        /// Text rising from `r`, colour 0xRRGGBB. The block takes up to 128 bytes, but the host drops text of
+        /// more than 48 characters, or empty or with control characters, without a result.
         pub fn float_text(r: crate::entity::Ref, text: &str, rgb: u32) -> u32 {
             if text.len() > 128 { return INVALID; }
             command(CMD_FLOAT, &[&r.to_le_bytes(), &rgb.to_le_bytes(), text.as_bytes()])
