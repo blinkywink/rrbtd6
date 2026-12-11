@@ -64,7 +64,7 @@ impl HelperMessage {
             if let Some(n) = &mut self.node {
                 n.set_text(TEXT, text);
             }
-            self.clear_at = (time > 0.0).then(|| now + time as f64);
+            self.clear_at = (time > 0.0).then_some(now + time as f64);
         } else {
             self.clear_at = None;
         }

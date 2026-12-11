@@ -362,7 +362,7 @@ pub fn hero_animation_models(root: &Path, name: &str, tiers: &Path) -> HashMap<S
 /// reveal_delay: INFERRED slot order).
 fn animation_swap_change(changes: &[Value], name: &str) -> Option<String> {
     kept_slots(changes, name, 16).iter().flatten().filter(|c| c["animationSwaps"].as_array().is_some_and(|a| !a.is_empty()))
-        .last().and_then(|c| c["id"].as_str().map(str::to_owned))
+        .next_back().and_then(|c| c["id"].as_str().map(str::to_owned))
 }
 
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.
@@ -623,7 +623,7 @@ pub fn apply_pop_sounds(root: &Path, data: &mut crate::data::GameData) {
 }
 
 fn pop_sounds(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<(Vec<String>, Option<u32>, Option<u32>)> {
-    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).last()?;
+    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).next_back()?;
     let change = &change["change"];
     let clips: Vec<String> = (1..=4).filter_map(|i| change[format!("popSound{i}")]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)).cloned()).collect();
     if clips.is_empty() {

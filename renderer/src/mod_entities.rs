@@ -88,7 +88,7 @@ impl Patch {
         let has_bloon=f.hp.is_some()||f.distance.is_some()||f.path.is_some()||f.hold.is_some()||f.position.is_some()
             ||f.slow.is_some()||f.tag_add.is_some()||f.tag_remove.is_some();
         if self.id==0||self.layer.is_some()&&self.kind!=Kind::Bloons
-            ||f.hp.is_some_and(|v|v<1||v>1_000_000_000)
+            ||f.hp.is_some_and(|v|!(1..=1_000_000_000).contains(&v))
             ||f.distance.is_some_and(|v|!v.is_finite()||!(0.0..=1e6).contains(&v))
             ||f.position.is_some_and(|v|v.iter().any(|x|!x.is_finite()||x.abs()>2000.0))
             ||f.slow.as_ref().is_some_and(|s|s.id.is_empty()||s.id.len()>64||!s.mult.is_finite()||!(0.0..=10.0).contains(&s.mult)||!s.secs.is_finite()||!(0.0..=600.0).contains(&s.secs))

@@ -192,7 +192,7 @@ pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec
     let catalog = crate::modding::Catalog::scan(&dir);
     let mut out: Vec<ModEntry> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok().map(|m| ModEntry {
         id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m) })).collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     for s in crate::official_mods::skipped(&dir) {
         out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(),
             issue: Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.", s.why.join("; "))) });
@@ -747,7 +747,7 @@ impl ChallengeEditor {
         }
         if sub == Sub::Towers {
             let (inc_tiles, exc_tiles) = tiles;
-            let base = format!("{SELECT}");
+            let base = SELECT.to_string();
             if let Some(g) = n.find_mut(&format!("{base}/IncludedBg/ScrollRect/Viewport/Content/IncludedTowers")) {
                 g.children = inc_tiles;
             }

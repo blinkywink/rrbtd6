@@ -154,7 +154,7 @@ impl Lobby{
         else if which==2{POWERS.iter().map(|s|s.to_string()).collect()}
         else if which==3{KNOWLEDGE.iter().map(|s|s.to_string()).collect()}
         // (A Custom match takes no mod game mode: those are Standard's.)
-        else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().cloned().filter(|_|self.challenge.is_none())).collect()}
+        else{MODES[self.difficulty].iter().map(|s|s.to_string()).chain(self.custom_modes.iter().filter(|&_|self.challenge.is_none()).cloned()).collect()}
     }
     fn refresh(&mut self,node:&mut Node){
         // The game type banner: Standard or Custom Rules, and the mods (its list isn't
