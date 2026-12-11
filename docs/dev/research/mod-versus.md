@@ -458,4 +458,7 @@ example). Co-op VERSION 30.
   held with `before_round_start` (the mod's waves come from `on_tick`); towers fire with no round
   running. SDK: `players::end_match`, `track::count`, `track::closest`.
 - **Open:** the shared HUD lives still show the mode's lives (the mod's are on each panel); with
-  rounds held, round-based income (farms, round bonus) doesn't happen; splash still crosses lanes.
+  rounds held, round-based income (farms, round bonus) doesn't happen, and between waves (no bloons
+  out) the game counts as between rounds (`rounds_active`: abilities without
+  `canActivateBetweenRounds` wait, as between native rounds); splash still crosses lanes. A single
+  player game keeps no resumable save, so a mod-ended one can't be resumed.

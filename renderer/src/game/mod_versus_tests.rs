@@ -647,6 +647,10 @@ fn versus_lanes(script: Definition) {
     assert_eq!(panels, vec![Some(0), Some(1)], "a send panel each");
     let (mine, theirs) = (lane_spot(&ga, 0, 30.0), lane_spot(&ga, 1, 30.0));
     let place = |at| Action::Place { kind: "DartMonkey".into(), at };
+    // (Control: without the mod player 0 may build at `theirs`, so the refusal below is the mod's.)
+    let (mut gc, mut rc) = infernal(vec![]);
+    assert_eq!(rc.apply(&mut gc, &Frames::new().of(vec![(0, place(theirs))])).unwrap(), vec![true]);
+    let lives = ga.lives;
     let send = |e: &str| Action::ModEvent { owner: script.id.clone(), event: e.into() };
     assert_eq!(run(&mut ga, &mut gb, vec![(1, Action::StartRound), (0, place(theirs)), (0, place(mine))]), vec![true, false, true],
         "rounds held; player 0 places on their own side only");
@@ -656,15 +660,15 @@ fn versus_lanes(script: Definition) {
         vec![true; 5]);
     assert_eq!(wallets(&ga)[0], before[0] - 600.0);
     assert_eq!(wallets(&ga)[1], before[1] - 25.0);
-    let mut leaked_on = [false; 2];
+    let mut on_track = [false; 2];
     for _ in 0..6000 {
         run(&mut ga, &mut gb, vec![]);
-        for b in &ga.bloons { leaked_on[b.path as usize % 2] = true; }
+        for b in &ga.bloons { on_track[b.path as usize % 2] = true; }
         if ga.match_result.is_some() { break; }
     }
     assert_eq!(ga.match_result, Some(0b01), "player 1's lives ran out: {}", state(&ga, &script.id));
-    assert_eq!(ga.lives, gb.lives, "the shared lives aren't used");
-    assert!(leaked_on[0] && leaked_on[1]);
+    assert_eq!(ga.lives, lives, "the shared lives aren't used (before_leak cancels)");
+    assert!(on_track[0] && on_track[1]);
     assert!(ga.towers.iter().any(|t| t.pops > 0), "player 0's dart pops on its lane (no round running)");
     assert_eq!(ra.digest(&ga), rb.digest(&gb));
 }
