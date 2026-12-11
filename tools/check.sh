@@ -19,13 +19,13 @@ for t in tools/tests/test_*.py; do
   [ -n "$only" ] && case "$name" in *$only*) ;; *) continue ;; esac
   if $py -I "$t" > "$logs/$name.log" 2>&1; then
     pass=$((pass + 1))
-  elif grep -q "No module named '\(numpy\|soundfile\|zstandard\)'\|arguments are required\|^usage: " "$logs/$name.log"; then
-    skip="$skip $name"   # CI installs these; set RRBTD6_PYTHON to a python that has them
+  elif grep -q "No module named '\(numpy\|soundfile\|zstandard\)'\|arguments are required\|^usage: \|^SKIP: " "$logs/$name.log"; then
+    skip="$skip $name"   # CI installs these; set RRBTD6_PYTHON to a python that has them. SKIP: a local-only input is missing
   else
     fails=$((fails + 1)); echo "FAIL $name (log $logs/$name.log)"; tail -n 15 "$logs/$name.log" | sed 's/^/    /'
   fi
 done
-echo "python: $pass passed, $fails failed${skip:+, skipped (missing numpy/soundfile/zstandard or a built binary; CI runs them):$skip}"
+echo "python: $pass passed, $fails failed${skip:+, skipped (missing numpy/soundfile/zstandard, a built binary or a local-only input):$skip}"
 if [ "$rust" = 1 ]; then
   if (cd renderer && cargo test -j 2 --bin btd6-game) > "$logs/cargo.log" 2>&1; then
     grep -E "^test result" "$logs/cargo.log" | tail -1

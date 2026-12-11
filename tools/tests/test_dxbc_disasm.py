@@ -56,7 +56,7 @@ def compare():
     import dxbc_disasm
     files = sorted(CORPUS.glob("*.dxbc"))
     if not files:
-        raise SystemExit(f"no corpus in {CORPUS}: run --collect on Windows first")
+        raise SystemExit(f"SKIP: no corpus in {CORPUS}: run --collect on Windows first")
     bad = 0
     for f in files:
         want = f.with_suffix(".txt").read_text(encoding="utf-8")

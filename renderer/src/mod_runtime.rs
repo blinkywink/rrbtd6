@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rhai::{Array, AST, CallFnOptions, Dynamic, Engine, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use crate::game::{DetMath, Game};
+use crate::game::Game;
 
 thread_local! {
     static CURRENT_GAME: Cell<Option<*const Game>> = const { Cell::new(None) };

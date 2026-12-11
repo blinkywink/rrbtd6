@@ -7,7 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location('index_community_mods', Path(__file__).resolve().parents[1] / 'assets' / 'index_community_mods.py')
+INDEXER = Path(__file__).resolve().parents[1] / 'assets' / 'index_community_mods.py'
+if not INDEXER.exists():
+    # The indexer is maintainer-run and not in every checkout (tools/indexer/README.md).
+    raise SystemExit(f'SKIP: {INDEXER} is not in this checkout')
+spec = importlib.util.spec_from_file_location('index_community_mods', INDEXER)
 ix = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ix)
 

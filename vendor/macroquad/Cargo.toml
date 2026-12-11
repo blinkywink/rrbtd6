@@ -237,3 +237,7 @@ optional = true
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# RustTD6: upstream's own debug switch (src/lib.rs `cfg(one_screenshot)`), declared so the build doesn't warn.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(one_screenshot)"] }

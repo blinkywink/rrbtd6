@@ -85,7 +85,7 @@ pub fn global_pop_fx(root: &Path) -> Option<String> {
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Option<String>)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((ids, fx)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((ids, fx)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         let _ = ids;
         return fx.clone();
     }
@@ -115,7 +115,7 @@ pub fn bloon_decals(root: &Path) -> std::sync::Arc<HashMap<String, (i32, String)
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Decals)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, decals)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, decals)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return decals.clone();
     }
     let (changes, names) = enabled_changes(root);
@@ -152,7 +152,7 @@ pub fn tower_props(root: &Path) -> std::sync::Arc<HashMap<String, Vec<TowerProp>
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Props)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, props)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, props)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return props.clone();
     }
     let (changes, names) = enabled_changes(root);
@@ -213,7 +213,7 @@ fn cached_changes(root: &Path) -> std::sync::Arc<(Vec<Value>, HashMap<String, St
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Parsed)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, parsed)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, parsed)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return parsed.clone();
     }
     let parsed = std::sync::Arc::new(enabled_changes(root));
@@ -227,7 +227,7 @@ pub fn tower_pets(root: &Path) -> std::sync::Arc<HashMap<String, crate::pets::Pe
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Pets)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, pets)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, pets)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return pets.clone();
     }
     let parsed = cached_changes(root);
@@ -257,7 +257,7 @@ pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Skins)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, skins)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, skins)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return skins.clone();
     }
     let parsed = cached_changes(root);
