@@ -160,7 +160,7 @@ const FIELDS: &[(u32, &str)] = &[
     (148, "projectile.remaining"),
 ];
 pub fn field_id(name: &str) -> Option<u32> { FIELDS.iter().find(|f| f.1 == name).map(|f| f.0) }
-fn field_kind(field: u32) -> Option<u8> {
+pub(crate) fn field_kind(field: u32) -> Option<u8> {
     Some(match field { 10..=17 | 101..=112 => BLOON, 120..=129 | 191 => TOWER, 140..=148 => PROJECTILE, _ => return None })
 }
 /// `tower.target`'s numbers, and their names in api 1's `entity_patch`.
@@ -210,7 +210,7 @@ fn projectile_field(g: &Game, i: usize, field: u32) -> Option<f64> {
     })
 }
 /// Whether `value` may be written to `field` (checked when queued; the entity at apply time).
-fn settable(field: u32, v: f64) -> bool {
+pub(crate) fn settable(field: u32, v: f64) -> bool {
     let int = v.fract() == 0.0;
     v.is_finite() && match field {
         12 => int && (1.0..=1e9).contains(&v),
@@ -275,6 +275,12 @@ impl Api<'_> {
             return match field { 140 => Some(s.uid as f64), 141 => Some(s.owner as f64), 142 => Some(s.at[0] as f64), 143 => Some(s.at[1] as f64), _ => None };
         };
         match kind { BLOON => bloon_field(self.g, i, field), TOWER => tower_field(self.g, i, field), _ => projectile_field(self.g, i, field) }
+    }
+    /// SPIKE: `mod_schema::bloon_rows`, charged to the call.
+    pub fn rows(&self, fields: &[u32], cap: usize) -> Option<(usize, Vec<u8>)> {
+        let (n, out, units) = crate::mod_schema::bloon_rows(self.g, fields, cap)?;
+        self.call.borrow_mut().charge(units);
+        Some((n, out))
     }
     pub fn set(&self, r: i64, field: u32, value: f64, layer: u64) -> u32 {
         let Some((kind, id)) = split(r) else { return GONE };

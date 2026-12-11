@@ -340,7 +340,7 @@ impl Game {
     /// Camo removed (`set(bloon, "bloon.camo", 0)`), as RemoveBloonModifiers.Collide strips it:
     /// `decamo`, which children inherit, and the model without "Camo" (not a Reanimated one's),
     /// health scaled to the new model's.
-    fn mod_remove_camo(&mut self, i: usize) {
+    pub(crate) fn mod_remove_camo(&mut self, i: usize) {
         self.bloons[i].decamo = true;
         let old = self.bloons[i].kind;
         if self.defs[old].tags.iter().any(|t| t == "Reanimated") {

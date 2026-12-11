@@ -355,6 +355,15 @@ impl Script {
                 let Some(name) = text(&c, p, n) else { return Ok(0) };
                 entity(&mut c, 0, |a| a.spawn_projectile(&name, x, y, dir, owner))
             }).map_err(e)?;
+            // SPIKE: bulk read. `fields` is `n` u32 ids; writes rows of (ref, fields...) as f64,
+            // whole rows up to `cap` bytes; returns the row count, or -1 for a bad field list.
+            linker.func_wrap("rtd6", "entity_rows", |mut c: Caller<'_, Host>, fp: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
+                let Some(fb) = bytes(&c, fp, n.saturating_mul(4)) else { return Err(wasmi::Error::new("bad pointer")) };
+                let fields: Vec<u32> = fb.chunks_exact(4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+                let Some((rows, data)) = entity(&mut c, None, |a| a.rows(&fields, cap as usize))? else { return Ok(-1) };
+                write_out(&mut c, out, &data)?;
+                Ok(rows as i32)
+            }).map_err(e)?;
             // `spec` is an encoded map (see `encode`); writes up to `cap` references (i64) and
             // returns how many matched, or -1 for a malformed spec.
             linker.func_wrap("rtd6", "query", |mut c: Caller<'_, Host>, p: u32, n: u32, out: u32, cap: u32| -> Result<i32, wasmi::Error> {
