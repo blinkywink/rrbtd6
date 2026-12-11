@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Presentation layer | RustTD6 Mod Docs</title>
+<meta name="description" content="A second Wasm module per script that runs on each player&#x27;s machine every frame, for what must not lag co-op.">
+<link rel="canonical" href="https://rusttd6.com/docs/presentation/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Presentation layer | RustTD6 Mod Docs">
+<meta property="og:description" content="A second Wasm module per script that runs on each player&#x27;s machine every frame, for what must not lag co-op.">
+<meta property="og:url" content="https://rusttd6.com/docs/presentation/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-lang="wasm" data-doc-api="2"><a href="/docs/presentation/" aria-current="page">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-lang="wasm" data-doc-api="2"><a href="/docs/presentation/" aria-current="page">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content" data-page-lang="wasm" data-page-api="2">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Scripting</p>
+    <h1>Presentation layer</h1>
+    <p class="summary">A second Wasm module per script that runs on each player's machine every frame, for what must not lag co-op.</p>
+    
+<p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm that runs on each
+player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
+players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
+game: it is not in the checksum, a rejoin snapshot or a save.</p>
+<div class="callout note"><strong>Note</strong><p>Rust + Wasm and API 2 only. A Rhai script has no presentation module.</p></div>
+
+<h2 id="module">The module</h2>
+<pre class="code" data-lang="python"><code>mod = Mod(&quot;walk&quot;, &quot;Walk&quot;, description=&quot;A presentation module predicts the walk.&quot;, api_version=2)
+mod.wasm_script(&quot;walk&quot;,
+    file=&quot;target/wasm32-unknown-unknown/release/walk_sim.wasm&quot;,
+    present=&quot;target/wasm32-unknown-unknown/release/walk_present.wasm&quot;)</code></pre>
+<ul>
+  <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
+  <li>It may import <strong>only</strong> the calls below (the Wasm import module <code>rtd6_present</code>), and the sim module may
+  import none of them. The wrong import is refused when the module loads, naming it.</li>
+  <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame. A trap or an exhausted budget stops only that module.</li>
+  <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
+</ul>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{present::frame, shader};
+
+static mut GLOW: shader::Data&lt;1024&gt; = shader::Data::new();
+
+// The presentation module: runs on this machine every rendered frame, outside the lockstep.
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_frame(dt: f64) {
+    // What the sim module published (the last buffer) and what it queued for us.
+    let mut seen = [0u8; 16];
+    let _published = frame::published(&amp;mut seen);
+    let mut note = [0u8; 64];
+    while let Some(n) = frame::recv(&amp;mut note) {
+        if n &gt; note.len() { break; }               // too long for this buffer: it stays queued
+    }
+    // Camera, shader data and screen text happen here, with no lag behind the batch.
+    frame::camera([0.0, 20.0, 0.0], None, Some(-30.0), 60.0, false);
+    unsafe { let glow = &amp;mut *core::ptr::addr_of_mut!(GLOW); glow.texel(0, [255, 128, 0, 255]); glow.flush(&quot;glow&quot;); }
+    shader::uniform(&quot;Glow&quot;, [dt as f32, 0.0, 0.0, 1.0]);
+    frame::overlay_text(8.0, 24.0, &quot;hello&quot;, 0xffffff, 16.0);
+    // Ask the sim module for something: it checks, and every player&#x27;s copy agrees.
+    frame::send(&amp;1.5f64.to_le_bytes());
+}</code></pre>
+
+<h2 id="api">What it can use</h2>
+<p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
+Everything else is the presentation module's.</p>
+<div class="table"><table><thead><tr><th>Calls</th><th>What</th></tr></thead><tbody><tr><td><code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code></td><td>This frame, this machine's clock, live keys and look</td></tr><tr><td><code>field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code></td><td>Reads of the game as this machine has it between steps (the sim's calls of those names, read only)</td></tr><tr><td><code>show</code>, <code>hide</code>, <code>float_text</code></td><td><a href="/docs/visuals/">Looks</a> and floating text on entities</td></tr><tr><td><code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code></td><td>This machine's <a href="/docs/camera/">camera</a>; while it is set it replaces the sim module's for this player</td></tr><tr><td><code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code> (<code>shader::Data</code>, <code>shader::uniform</code>)</td><td>The mod's <a href="/docs/shaders/#data">shader data</a>: written only here</td></tr><tr><td><code>overlay_text(x, y, text, rgb, size)</code></td><td>Screen text this frame (64 a frame)</td></tr></tbody></table></div>
+<p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
+decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
+damage and spawns stay the sim module's.</p>
+
+<h2 id="messages">Messages between the two modules</h2>
+<p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
+<div class="table"><table><thead><tr><th>Direction</th><th>Call</th><th>Arrives</th></tr></thead><tbody><tr><td>Presentation to sim</td><td><code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)</td><td>With this player's next input batch: every player's sim module gets it in <code>on_message</code>, in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything</td></tr><tr><td>Sim to presentation</td><td><code>present::publish(bytes)</code>: the latest buffer, at most 16 KiB</td><td>Read with <code>frame::published</code> on a frame after the step</td></tr><tr><td>Sim to presentation</td><td><code>present::to_present(bytes)</code>: a queue, 1 KiB each, 16 per hook call, the last 256 kept</td><td>Read with <code>frame::recv</code> on a frame after the step that made it, never inside it</td></tr></tbody></table></div>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{input, present};
+
+// The sim module: runs in the lockstep, the same on every player. A player&#x27;s presentation module
+// sent these bytes; they are untrusted, so check them before they decide anything.
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_message() {
+    let mut bytes = [0u8; 16];
+    let Some(n) = present::message(&amp;mut bytes) else { return };
+    if n != 8 { return; }
+    let wanted = f64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if !wanted.is_finite() || input::player() &gt; 3 { return; }
+    // What the presentation modules may show, and a note for them (read after this step).
+    present::publish(&amp;bytes[..8]);
+    present::to_present(b&quot;accepted&quot;);
+}</code></pre>
+
+<h2 id="shaders">Shader data has one writer</h2>
+<p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
+calls: a texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag. The manifest's
+<code>shaders</code>, the shader hooks and a look's <code>slot</code> work as before; a Rhai mod can declare and read a texture in its
+GLSL but cannot fill it. Because only one module writes a texture, there is no ownership to hand over.</p>
+
+<h2 id="example">Example</h2>
+<p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
+agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
+the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/camera/"><span>Previous</span>Camera</a><a class="next" href="/docs/shaders/"><span>Next</span>Shaders</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#module">The module</a></li><li><a href="#api">What it can use</a></li><li><a href="#messages">Messages between the two modules</a></li><li><a href="#shaders">Shader data has one writer</a></li><li><a href="#example">Example</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+</body>
+</html>

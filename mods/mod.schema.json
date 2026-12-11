@@ -778,7 +778,7 @@
         "about": {"type": "string", "maxLength": 200, "description": "One line: what the shaders do."},
         "data": {
           "type": "array", "maxItems": 4,
-          "description": "Data textures scripts fill (RGBA8, at most 4096 texels in all): `<name>_at`, `<name>_slot`, `<name>_uv` in the hooks.",
+          "description": "Data textures the script's presentation module fills (RGBA8, at most 4096 texels in all): `<name>_at`, `<name>_slot`, `<name>_uv` in the hooks.",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["name", "size"],
             "properties": {
@@ -788,7 +788,7 @@
             }
           }
         },
-        "uniforms": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,23}$"}, "description": "vec4 uniforms scripts set (shader_uniform), read by name in the hooks."},
+        "uniforms": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,23}$"}, "description": "vec4 uniforms the script's presentation module sets (shader_uniform), read by name in the hooks."},
         "targets": {
           "type": "object",
           "additionalProperties": false,

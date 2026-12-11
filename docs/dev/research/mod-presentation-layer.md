@@ -1,5 +1,22 @@
 # Mod presentation layer (spike)
 
+**Update 2026-12-11 (merged into `spike/mod-schema`):** the layer is now part of the mod API.
+- *Anything that doesn't affect game state is the presentation module's.* Its `rtd6_present` imports
+  gained read-only entity access (`field`, `entity_get`, `status_get`, `query`, `query_rows`,
+  `helper`), looks and floating text (`visual_show`, `visual_hide`, `float_text`: queued and handed to
+  the game's look store each frame) and this machine's camera (`camera`, `camera_reset`,
+  `pointer_lock`: a local `mod_camera::Store` that replaces the sim's for the slot). Anything in the
+  checksum, a rejoin snapshot or readable by the sim stays the sim module's.
+- *Messages both ways, each waiting for a step.* Presentation to sim: `send` through the lockstep input
+  batch (as below). Sim to presentation: `to_present` (a queue in `Runtime::to_present`, 1 KiB each, 16 a
+  hook call, the last 256 kept; `Layer::pull` hands them to each module's inbox, read with `recv` on a
+  frame after the step), besides `publish`'s latest buffer.
+- *Shader data has one writer: the presentation module.* The sim module and Rhai have no
+  `shader_id/write/dirty/uniform` (a write from a sim hook reached the GPU a lockstep batch late in
+  co-op). So a texture never has two writers and no ownership handoff exists. (An earlier draft of this
+  change had a sim-driven `shader_owner` handoff; the owner decided against it.)
+- Protocol VERSION is 31 on this branch (28 on the original spike).
+
 Status: a spike on branch `spike/presentation-layer` (from wasm-mods e8eca2c7), reworked
 2026-12-10 into the owner's shape: a separate presentation module, a fixed presentation API
 checked at link time, and `send` messages through the lockstep input path. A working prototype,

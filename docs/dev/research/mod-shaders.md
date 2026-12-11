@@ -1,5 +1,9 @@
 # Mod shaders: spec (2026-12-09; owner decisions applied; first slice + stage D guards built, see As built)
 
+> **2026-12-11:** script writes to data textures and uniforms (`shader_write`, `shader_texel`, `shader_dirty`,
+> `shader_uniform`) exist only in a script's presentation module (`research/mod-presentation-layer.md`); the sim
+> module and Rhai no longer have them, so the "from any sim hook" and Rhai text below is history.
+
 Owner request: mods can change how the game's own world shaders draw, ship GLSL, and pass a small
 block of script data (Wasm and Rhai) to the shader as a data texture. This is a spec only. File and
 line references are to branch `wasm-mods` at 3d4e2e79. Style model: `mod-api-v2.md`. "As built"

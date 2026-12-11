@@ -1943,6 +1943,63 @@ for a mouse look from the map's edge with the pointer locked, again for the norm
 {code(CAMERA_RS, "rust")}
 """)
 
+page("presentation", "Scripting", "Presentation layer",
+     "A second Wasm module per script that runs on each player's machine every frame, for what must not lag co-op.",
+     f"""
+<p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm that runs on each
+player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
+players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
+game: it is not in the checksum, a rejoin snapshot or a save.</p>
+{note("Rust + Wasm and API 2 only. A Rhai script has no presentation module.", "note")}
+
+<h2 id="module">The module</h2>
+{code(PRESENT_PY, "python")}
+<ul>
+  <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
+  <li>It may import <strong>only</strong> the calls below (the Wasm import module <code>rtd6_present</code>), and the sim module may
+  import none of them. The wrong import is refused when the module loads, naming it.</li>
+  <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame. A trap or an exhausted budget stops only that module.</li>
+  <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
+</ul>
+{code(PRESENT_RS, "rust")}
+
+<h2 id="api">What it can use</h2>
+<p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
+Everything else is the presentation module's.</p>
+{table(["Calls", "What"], [
+    ["<code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code>", "This frame, this machine's clock, live keys and look"],
+    ["<code>field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code>", "Reads of the game as this machine has it between steps (the sim's calls of those names, read only)"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<a href=\"/docs/visuals/\">Looks</a> and floating text on entities"],
+    ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>; while it is set it replaces the sim module's for this player"],
+    ["<code>shader_id</code>, <code>shader_write</code>, <code>shader_dirty</code>, <code>shader_uniform</code> (<code>shader::Data</code>, <code>shader::uniform</code>)", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>: written only here"],
+    ["<code>overlay_text(x, y, text, rgb, size)</code>", "Screen text this frame (64 a frame)"],
+])}
+<p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
+decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
+damage and spawns stay the sim module's.</p>
+
+<h2 id="messages">Messages between the two modules</h2>
+<p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
+{table(["Direction", "Call", "Arrives"], [
+    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code>, in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
+    ["Sim to presentation", "<code>present::publish(bytes)</code>: the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
+    ["Sim to presentation", "<code>present::to_present(bytes)</code>: a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
+])}
+{code(PRESENT_SIM_RS, "rust")}
+
+<h2 id="shaders">Shader data has one writer</h2>
+<p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
+calls: a texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag. The manifest's
+<code>shaders</code>, the shader hooks and a look's <code>slot</code> work as before; a Rhai mod can declare and read a texture in its
+GLSL but cannot fill it. Because only one module writes a texture, there is no ownership to hand over.</p>
+
+<h2 id="example">Example</h2>
+<p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
+agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
+the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+""")
+
+
 page("shaders", "Scripting", "Shaders",
      "Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.",
      f"""
@@ -2099,16 +2156,17 @@ and the other gets a message. Other co-op players may see something different (t
     ["<code>uniforms</code>", "At most 8 vec4s, zero at start", "By name: <code>Glow.rgb</code>"],
 ])}
 <p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
-{table(["Rhai", "Rust (<code>shader::</code>)", "Does"], cols=("rhai", "wasm"), rows=[
-    ["<code>shader_texel(\"glow\", i, r, g, b, a)</code>", "<code>Data::texel(i, [r, g, b, a])</code>", "Writes one texel to the staging copy"],
-    ["<code>shader_write(\"glow\", offset, blob)</code>", "<code>Data::bytes_mut()</code>", "Writes bytes at a byte offset"],
-    ["<code>shader_dirty(\"glow\", first, count)</code>, <code>shader_dirty(\"glow\")</code>", "<code>Data::flush(\"glow\")</code> (writes and marks what changed)", "Marks texels for upload on the next rendered frame"],
-    ["<code>shader_uniform(\"Glow\", [x, y, z, w])</code>", "<code>uniform(\"Glow\", [x, y, z, w])</code>", "Sets a uniform"],
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (Rust + Wasm, API 2). The sim module
+and Rhai have no shader calls: a texture written from a sim hook arrives a lockstep batch late in co-op. In the presentation module:</p>
+{table(["Rust (<code>shader::</code>)", "Does"], [
+    ["<code>Data::texel(i, [r, g, b, a])</code>", "Writes one texel to the staging copy"],
+    ["<code>Data::bytes_mut()</code>", "Writes bytes (all marked)"],
+    ["<code>Data::flush(\"glow\")</code>", "Writes what changed and marks it for upload on the next rendered frame"],
+    ["<code>uniform(\"Glow\", [x, y, z, w])</code>", "Sets a uniform"],
 ])}
 <ul>
   <li>A write only stages bytes; <code>shader_dirty</code> marks texels, and marks merge into one range uploaded once per frame.
-  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one hook call), never depending on
-  whether this player draws the shader.</li>
+  Each call returns 0 or 2 (refused: an unknown name, out of range, NaN, or over 64 KiB written in one frame).</li>
   <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
   <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{{slot: i, seconds: 0.2}})</code> / <code>Look::new().slot(i)</code> puts a bloon's
   texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).</li>
@@ -2523,8 +2581,8 @@ def toc(body):
 
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
-PAGE_LANG = {"wasm": "wasm"}
-PAGE_API = {"entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
+PAGE_LANG = {"wasm": "wasm", "presentation": "wasm"}
+PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 

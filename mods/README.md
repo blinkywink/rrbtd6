@@ -921,7 +921,8 @@ vec4 rtd6_fragment(vec4 stock) {
 - Python: `mod.shader_hook("sprites", "shaders/tint.glsl", about="...")`. Example:
   `tools/mod_examples/sprite-tint/` (sprites) and `tools/mod_examples/world-look/` (map, models,
   particles, post), `tools/mod_examples/status-glow/` (data texture, uniform,
-  slots, clock). Spec: `docs/dev/research/mod-shaders.md`.
+  slots, clock; its Rhai script gives the bloons their slots but can't fill the texture, which only
+  a presentation module writes, so it needs porting). Spec: `docs/dev/research/mod-shaders.md`.
 
 #### Script data in shaders: data textures, uniforms, slots, the clock
 
@@ -938,16 +939,18 @@ vec4 rtd6_fragment(vec4 stock) {
   0), `glow_slot(float i)` (texel i, row-major), `glow_uv(vec2 uv)` (sampled). **Uniforms** (at
   most 8 vec4s, zero at start): read by name (`Glow.rgb`). Unpack helpers `rtd6_byte`,
   `rtd6_u16(vec2)`, `rtd6_unorm16(vec2)`, `rtd6_s8`, `rtd6_hsv(vec3)`.
-- **Writing them** (any hook; presentation only, never in the checksum or saves; zeroed on every
-  match load): Rhai `shader_write("glow", byte_offset, blob)`, `shader_texel("glow", i, r, g, b,
-  a)`, `shader_dirty("glow", first_texel, count)` / `shader_dirty("glow")` (all),
-  `shader_uniform("Glow", [x, y, z, w])`; Rust `shader::Data::<N>` (`texel`, `bytes_mut`,
-  `flush("glow")`) and `shader::uniform("Glow", [..])`; the raw imports are `shader_id`,
-  `shader_write`, `shader_dirty`, `shader_uniform` (`tools/modsdk-rs/src/abi.rs`). A write only
-  stages bytes; `shader_dirty` marks texels for upload, and marks merge into one range uploaded
-  once per rendered frame. Each returns 0 (done) or 2 (refused: unknown name, out of range, NaN,
-  more than 64 KiB written in one hook call); the result never depends on whether this player
-  draws the shader.
+- **Writing them: only the script's presentation module does** (`rtd6_present`; see "Presentation
+  layer" below). The sim module and Rhai scripts have no shader calls: a texture written from a
+  sim hook arrives a lockstep batch late in co-op, which showed as lag. Presentation only, never in
+  the checksum or saves; zeroed on every match load. Rust, in the presentation module:
+  `shader::Data::<N>` (`texel`, `bytes_mut`, `flush("glow")`) and `shader::uniform("Glow", [..])`;
+  the raw imports are `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform`
+  (`tools/modsdk-rs/src/abi.rs`, the `rtd6_present` block). A write only stages bytes;
+  `shader_dirty` marks texels for upload, and marks merge into one range uploaded once per rendered
+  frame. Each returns 0 (done) or 2 (refused: unknown name, out of range, NaN, more than 64 KiB
+  written in one frame). A texture is one module's: the mod's own presentation module writes it, so
+  there is no second writer to conflict with. The sim tells the module what to draw with
+  `to_present` / `publish` (its messages arrive after the step that made them).
 - **Slots** (`sprites`): `show(r, #{slot: i, seconds: 0.2})` / `Look::new().slot(i)` puts the
   bloon's texel index on its vertices: the hook reads `rtd6_slot` (-1 none) and `rtd6_kind` (1
   bloon, 0 anything else), e.g. `glow_slot(rtd6_slot)`. Only the shader-owning mod's slots count.
@@ -956,6 +959,61 @@ vec4 rtd6_fragment(vec4 stock) {
   without losing precision), `rtd6_real` (seconds since the match loaded, mod 1800, runs while
   paused), `rtd6_screen` (width, height, 1 / width, 1 / height in pixels). It only goes to the GPU:
   nothing reads it back.
+
+### Presentation layer (`api_version: 2`, Rust + Wasm)
+
+A script may have a second, separate Wasm module that runs on **each player's machine every
+rendered frame**, outside the lockstep: its *presentation module*. It is for what must not wait
+for co-op's batches (a first-person camera, shader data, screen text) and for nothing that
+changes the game. It is never in the checksum, a rejoin snapshot or a save, and a trap or an
+exhausted frame budget stops only that module.
+
+```python
+mod.wasm_script("walk", file="sim.wasm", present="present.wasm")   # api_version=2
+```
+
+The module exports one hook, `on_frame(dt: f64)`. It has no `init`: set up on the first frame
+(or in a Wasm start function). Build it with `rtd6_mod` like the sim module; it may import **only**
+the `rtd6_present` calls below, and the sim module may import none of them (the other module's
+imports are refused when it loads, naming the import). Limits: 1 MiB file, 8 MiB memory, 200,000
+fuel a frame.
+
+**What it can use: anything that does not change the game.** (The test: is it in the co-op
+checksum, a rejoin snapshot, or something the sim reads back? Then it is the sim module's.)
+
+| Calls | What |
+|---|---|
+| `frame::dt / time / look / slot / steps_per_second / screen / published_tick`, `key_held(code)` | this frame, this machine's clock, live keys and look |
+| `field`, `entity_get`, `status_stacks`, `status_time_left`, `query`, `query_rows`, `helper` | read the game as this machine has it between steps (the sim's calls of those names, read only) |
+| `show`, `hide`, `float_text` | looks and floating text on entities (see "Visuals") |
+| `camera`, `camera_reset`, `pointer_lock`, `eye` | this machine's camera; when set it replaces the sim module's camera for this player (see "Camera") |
+| `shader_id`, `shader_write`, `shader_dirty`, `shader_uniform` | the mod's shader data: **written only here** (see "Shaders") |
+| `overlay_text(x, y, text, rgb, size)` | screen text this frame |
+
+What it reads is not what the sim agrees on (another player's machine may be a step ahead), so
+nothing it reads may decide anything: anything the game should do goes to the sim module as a
+message. Entity writes, commands, timers, statuses, damage and spawns stay the sim module's.
+
+**Messages between the two modules.** There is no direct call: both directions wait for a step,
+and in co-op for the players' input to reconcile.
+- *Presentation to sim:* `frame::send(bytes)` (at most 256 bytes, 16 per batch; `FULL` past that,
+  counted as dropped). The bytes go out with this player's next input batch, and every player's sim
+  module gets them in order, at the same step, in `on_message` (`present::message(&mut buf)`, the
+  sender `input::player()`). They are untrusted: check everything. Sent messages are in
+  `Action::ModInput` (co-op protocol 31).
+- *Sim to presentation:* `present::publish(bytes)` (the latest buffer, at most 16 KiB; read with
+  `frame::published`) and `present::to_present(bytes)` (a queue: at most 1 KiB each, 16 per hook
+  call, the last 256 kept). The module reads the queue with `frame::recv(&mut buf)` on a frame after
+  the step that made it, never inside it.
+
+**Shader data has one writer.** Data textures and uniforms are written by the presentation module
+only; the sim module and Rhai have no `shader_*` calls (a write from a sim hook arrives a batch late
+in co-op). Shader hooks (`shaders.targets`), `shader_data` / `shader_uniform` declarations and the
+`slot` of a look work as before; a Rhai mod can still declare and read a texture in its GLSL, but
+cannot fill it.
+
+Example: `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
+for the movement both must agree on). Design notes: `docs/dev/research/mod-presentation-layer.md`.
 
 ### Players and versus (`api_version: 2`)
 

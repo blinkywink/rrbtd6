@@ -102,6 +102,26 @@ class ModSdkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "at most 10 MiB in all"):
                 mod.write(out)
 
+    def test_wasm_script_with_a_presentation_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "walk"
+            folder.mkdir()
+            (folder / "sim.wasm").write_bytes(b"\0asm\1\0\0\0")
+            (folder / "present.wasm").write_bytes(b"\0asm\1\0\0\0")
+            sdk.Mod.author_directory = folder
+            mod = sdk.Mod("walk", "Walk", api_version=2)
+            mod.wasm_script("walk", file="sim.wasm", present="present.wasm")
+            edit = mod.manifest["content"][0]
+            self.assertEqual(edit["module"], "assets/scripts/walk.wasm")
+            self.assertEqual(edit["present"]["module"], "assets/scripts/walk.present.wasm")
+            self.assertEqual(len(edit["present"]["digest"]), 64)
+            self.assertTrue((folder / "assets/scripts/walk.present.wasm").is_file())
+            with self.assertRaisesRegex(ValueError, "Not a Wasm presentation module"):
+                (folder / "bad.wasm").write_bytes(b"nope")
+                sdk.Mod("walk", "Walk", api_version=2).wasm_script("w", file="sim.wasm", present="bad.wasm")
+            with self.assertRaisesRegex(ValueError, "api_version=2"):
+                sdk.Mod("walk", "Walk").wasm_script("w", file="sim.wasm", present="present.wasm")
+
     def test_authoring_errors_do_not_overwrite_existing_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"

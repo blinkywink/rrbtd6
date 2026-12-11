@@ -246,7 +246,8 @@ class Mod:
 
     def shader_data(self, name, width, height=1, filter=None):
         """A data texture the mod's shader hooks read (`<name>_at`, `<name>_slot`, `<name>_uv`) and
-        its scripts fill (`shader_write` / `shader_texel`, then `shader_dirty`): RGBA8, each side
+        its script's presentation module fills (`wasm_script(..., present=)`; the sim module and Rhai
+        scripts have no shader calls, so a texture never lags co-op's batches): RGBA8, each side
         1-1024, at most 4 per mod and 4096 texels in all. `filter`: "nearest" (default) or "linear"."""
         shaders = self.manifest.get("shaders")
         if shaders is None: raise ValueError("Add a shader_hook first")
@@ -261,7 +262,7 @@ class Mod:
         return self
 
     def shader_uniform(self, name):
-        """A vec4 uniform the hooks read by `name` and scripts set (`shader_uniform`); at most 8."""
+        """A vec4 uniform the hooks read by `name` and the presentation module sets (`shader_uniform`); at most 8."""
         shaders = self.manifest.get("shaders")
         if shaders is None: raise ValueError("Add a shader_hook first")
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", name) or name.lower().startswith("rtd6"): raise ValueError("A uniform name is a letter first, then letters, digits and _")

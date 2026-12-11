@@ -95,6 +95,56 @@ pub fn buy(id: u64) {
 }
 '''
 
+PRESENT_PY = '''
+mod = Mod("walk", "Walk", description="A presentation module predicts the walk.", api_version=2)
+mod.wasm_script("walk",
+    file="target/wasm32-unknown-unknown/release/walk_sim.wasm",
+    present="target/wasm32-unknown-unknown/release/walk_present.wasm")
+'''
+
+PRESENT_SIM_RS = '''
+use rtd6_mod::{input, present};
+
+// The sim module: runs in the lockstep, the same on every player. A player's presentation module
+// sent these bytes; they are untrusted, so check them before they decide anything.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_message() {
+    let mut bytes = [0u8; 16];
+    let Some(n) = present::message(&mut bytes) else { return };
+    if n != 8 { return; }
+    let wanted = f64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if !wanted.is_finite() || input::player() > 3 { return; }
+    // What the presentation modules may show, and a note for them (read after this step).
+    present::publish(&bytes[..8]);
+    present::to_present(b"accepted");
+}
+'''
+
+PRESENT_RS = '''
+use rtd6_mod::{present::frame, shader};
+
+static mut GLOW: shader::Data<1024> = shader::Data::new();
+
+// The presentation module: runs on this machine every rendered frame, outside the lockstep.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_frame(dt: f64) {
+    // What the sim module published (the last buffer) and what it queued for us.
+    let mut seen = [0u8; 16];
+    let _published = frame::published(&mut seen);
+    let mut note = [0u8; 64];
+    while let Some(n) = frame::recv(&mut note) {
+        if n > note.len() { break; }               // too long for this buffer: it stays queued
+    }
+    // Camera, shader data and screen text happen here, with no lag behind the batch.
+    frame::camera([0.0, 20.0, 0.0], None, Some(-30.0), 60.0, false);
+    unsafe { let glow = &mut *core::ptr::addr_of_mut!(GLOW); glow.texel(0, [255, 128, 0, 255]); glow.flush("glow"); }
+    shader::uniform("Glow", [dt as f32, 0.0, 0.0, 1.0]);
+    frame::overlay_text(8.0, 24.0, "hello", 0xffffff, 16.0);
+    // Ask the sim module for something: it checks, and every player's copy agrees.
+    frame::send(&1.5f64.to_le_bytes());
+}
+'''
+
 INSPECT_RS = '''
 use rtd6_mod::{entity::Query, fields::id};
 
