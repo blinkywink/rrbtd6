@@ -9,7 +9,6 @@ vertical. For every exported model folder whose prefab has one, writes <folder>/
 {"parts": [{"index": part index in meta.json, "rps": ..., "start": ...}, ...]}: every renderer at
 or under a spinning object, matched to meta.json's parts in hierarchy order (the exporter's).
 """
-import glob
 import json
 import os
 import sys

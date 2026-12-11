@@ -5,7 +5,6 @@ Writes <out_dir>/<Atlas>/<SpriteName>.png, plus <out_dir>/<Atlas>/_borders.json
 {name: [left, bottom, right, top, pixelsPerUnit]} (Sprite.m_Border in pixels, m_PixelsToUnits).
 Proprietary art: local use only.
 """
-import glob
 import json
 import os
 import sys

@@ -1,7 +1,7 @@
 """BAD-coverage scenarios: every tier-5, every paragon and every level-20 hero against
 round 100's BAD (abilities on auto), so an effect the game refuses on BADs shows up in a
 recording. Writes tools/mod/scenarios/bad/<name>_bad.json."""
-import json, os, re, sys
+import json, os, re
 d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
 out = os.path.join(d, "bad"); os.makedirs(out, exist_ok=True)
 pat = re.compile(r"^([a-z]+_(500|050|005)|[a-z]+_paragon_r40|[a-z]+_l20_r80)\.json$")

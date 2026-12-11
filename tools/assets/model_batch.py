@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_animated_batch import complete

@@ -12,7 +12,6 @@ import zlib
 from pathlib import Path
 
 GAME, OUT, *SCENES = sys.argv[1:]
-import glob
 import os
 import UnityPy
 base = Path(GAME)/"BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full"
