@@ -24,7 +24,10 @@ echo "== 2/4 Rust SDK (native)"
 cargo test --manifest-path tools/modsdk-rs/Cargo.toml --quiet
 
 echo "== 3/4 Python SDK"
-python3 -I tools/tests/test_modsdk.py 2>&1 | tail -3
+# (Through a file: a pipe into tail would report tail's status and hide a failure.)
+mkdir -p "$root/target"
+python3 -I tools/tests/test_modsdk.py >"$root/target/modsdk-tests.log" 2>&1 || { tail -20 "$root/target/modsdk-tests.log"; exit 1; }
+tail -3 "$root/target/modsdk-tests.log"
 
 echo "== 4/4 host: manifest, content, entities, events, statuses, visuals, projectiles, input, camera,"
 echo "          shaders, presentation, versus, heroes, co-op agreement, and every example mod"

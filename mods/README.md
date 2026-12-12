@@ -1044,7 +1044,9 @@ vec4 rtd6_fragment(vec4 stock) {
   `rtd6_fragment`) or that the target doesn't have; `for` loops other than
   `for (int i = A; i < B; i++)` with constant bounds (at most 64 iterations, 256 for a nest, index
   not changed inside); more than 64 texture lookups (a loop body counts once per iteration).
-  `#define` and `#if` work; macros are expanded before the check.
+  `#define` and `#if` work; macros are expanded before the check. `#define` / `#undef` inside an
+  `#if` block and `#` anywhere but the start of a line (`##` pasting) are refused: the check has to
+  read the same code the driver compiles.
 - **Files:** `<folder>/<file>.glsl` under `assets/`, UTF-8; at most 16 KiB per hook, 64 KiB for
   all of a mod's shaders. They count in the mod's 10 MiB and travel
   to co-op players with the rest of `assets/`. The mod's folder is named after its id. A bad manifest

@@ -13074,8 +13074,11 @@ impl Game {
             // Mods: each level gained from xp is an upgrade on path 0 costing nothing, the owner's.
             // (While commands apply the runtime is out of the game and this notes nothing; `hero_xp`
             // notes its levels itself.)
-            let player = self.mod_tower_player(self.towers[t].id);
+            let id = self.towers[t].id;
+            let player = self.mod_tower_player(id);
             for _ in from_level..self.towers[t].tiers[0] {
+                // (A script's commands apply inside the event and can remove towers: find this one again.)
+                let Some(t) = self.towers.iter().position(|o| o.id == id) else { break };
                 self.mod_note_upgraded(t, 0, 0.0, player);
             }
         }
@@ -19854,8 +19857,19 @@ impl Game {
             let (rhai, player) = (self.mod_runtime.rhai_listens("on_ability"), self.mod_actor_player(Some(self.towers[t].id)));
             let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).t(ev::ABILITY, &a.name).t(ev::TAG, tag).n(ev::PLAYER, player as f64)
                 .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag, "player": player}));
+            // (A script's commands apply inside the event, and an upgrade can remove towers (a carrier's
+            // planes), moving this one: find it again by id, and stop if it is gone.)
+            let id = self.towers[t].id;
             self.mod_event_payload("on_ability", None, payload);
+            if self.towers.get(t).is_none_or(|o| o.id != id) {
+                let Some(now) = self.towers.iter().position(|o| o.id == id) else { return };
+                return self.use_ability_after_event(now, a);
+            }
         } }
+        self.use_ability_after_event(t, a);
+    }
+    /// `use_ability`'s part after mods heard `on_ability`.
+    fn use_ability_after_event(&mut self, t: usize, a: &crate::data::Ability) {
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {
             self.place_activate(t, a);

@@ -113,7 +113,12 @@ impl Store {
     }
     pub fn lock(&mut self, owner: &str, on: bool, player: Option<u8>) {
         self.seq += 1;
-        for s in Self::slots(player) { self.locks[s] = on.then(|| Lock { seq: self.seq, owner: owner.into() }); }
+        for s in Self::slots(player) {
+            // A lock its owner asks for again is the same lock: a new one would undo the player's
+            // Escape, and a script asking every tick could hold the pointer for good.
+            if on && self.locks[s].as_ref().is_some_and(|l| l.owner == owner) { continue; }
+            self.locks[s] = on.then(|| Lock { seq: self.seq, owner: owner.into() });
+        }
     }
     /// A disabled script's camera and lock go.
     pub fn retain(&mut self, active: impl Fn(&str) -> bool) {
@@ -439,5 +444,23 @@ mod tests {
         assert_eq!(c.render_time(6, None, 0.5), 12.0, "at most the burst ahead");
         // Reset: back to the stock camera.
         assert!(v.update(None, 21, 21.0).is_none() && v.look.is_none());
+    }
+    #[test]
+    fn a_repeated_pointer_lock_does_not_undo_escape() {
+        let (mut store, mut view) = (Store::default(), View::default());
+        store.lock("m:s", true, Some(0));
+        assert!(view.lock_wanted(store.locks[0].as_ref()));
+        view.lock_escaped = true;
+        // The script asks again every tick: still the lock the player escaped.
+        for _ in 0..3 { store.lock("m:s", true, Some(0)); }
+        assert!(!view.lock_wanted(store.locks[0].as_ref()));
+        // Off and on again is a new lock, and so is another script's.
+        store.lock("m:s", false, Some(0));
+        assert!(!view.lock_wanted(store.locks[0].as_ref()));
+        store.lock("m:s", true, Some(0));
+        assert!(view.lock_wanted(store.locks[0].as_ref()));
+        view.lock_escaped = true;
+        store.lock("other:s", true, Some(0));
+        assert!(view.lock_wanted(store.locks[0].as_ref()));
     }
 }

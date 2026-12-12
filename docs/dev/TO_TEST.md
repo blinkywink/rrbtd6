@@ -631,3 +631,7 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   and towers without rules use the normal crosspath check), alone and together with a Wasm mod.
 - [ ] Co-op with a Wasm mod on both sides stays in sync; a versus example starts and scores per player.
 - [ ] Mods browser and HUD after the merge (`mod_browser.rs`, `hud.rs`, `frontend.rs`, `menus.rs`).
+- [ ] Mod API 2 polish: a Wasm or Rhai script that fails shows a toast naming it (break a hook on
+  purpose); a pointer-lock mod (first-person) releases the mouse on Escape and stays released.
+- [ ] A modded ability whose `on_ability` upgrades another tower (a carrier to tier 5) no longer
+  crashes or acts on the wrong tower; hero level-ups with an `on_tower_upgraded` script still fire once per level.

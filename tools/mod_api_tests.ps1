@@ -14,7 +14,7 @@ if (-not (Test-Path "local_extracted\game\game.json")) {
     Write-Host "local_extracted\game\game.json is missing: run setup first (the API tests that play real games need it)"
     exit 1
 }
-$py = if ($env:RRBTD6_PYTHON) { $env:RRBTD6_PYTHON } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
+$py = if ($env:RRBTD6_PYTHON) { $env:RRBTD6_PYTHON } elseif (Get-Command py -ErrorAction SilentlyContinue) { "py" } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
 $fails = 0
 
 Write-Host "== 1/4 examples (every one built with the current SDK)"

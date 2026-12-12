@@ -14,6 +14,7 @@ pub mod tiers;
 /// The newest mod API; every one from 1 loads.
 pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
+const MAX_SCRIPTS:usize=16;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
@@ -332,6 +333,8 @@ impl Manifest {
         }
         // The 4 MiB manifest cap already bounds this; converted BTD6 mods hold thousands of edits (SVM: 11,462).
         if m.content.len()>MAX_CONTENT_EDITS{return Err(format!("A mod may contain at most {MAX_CONTENT_EDITS} content edits"));}
+        // (Each script has its own step budget and its own module instance, so their number is the limit.)
+        if m.content.iter().filter(|e|matches!(e,content::Edit::Script{..})).count()>MAX_SCRIPTS{return Err(format!("A mod may have at most {MAX_SCRIPTS} scripts"));}
         if let Some(k)=m.utility.keys().find(|k|!UTILITY_SWITCHES.iter().any(|(s,_,_)|s==k)){
             return Err(format!("Unknown utility switch {k}"));
         }
@@ -633,6 +636,15 @@ pub fn apply_new_sandbox(root:&Path,game:&mut crate::game::Game,local:bool){
 mod tests{
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_mod_has_at_most_sixteen_scripts(){
+        let with=|n:usize|{
+            let scripts:Vec<_>=(0..n).map(|i|json!({"op":"script","id":format!("s{i}"),"source":"fn on_pop(ctx) { [] }"})).collect();
+            Manifest::parse(&serde_json::to_vec(&json!({"api_version":1,"id":"many","name":"Many","version":"1.0","content":scripts})).unwrap())
+        };
+        with(16).unwrap();
+        assert!(with(17).unwrap_err().contains("at most 16 scripts"));
+    }
     fn manifest(id:&str)->serde_json::Value{json!({"api_version":1,"id":id,"name":"Practice","version":"1.0","on_new_sandbox":{"starting_cash":100000}})}
     #[test]
     fn infinite_cash_and_lives_top_up_each_step(){

@@ -202,6 +202,9 @@ fn lex(text: &str, line: u32, out: &mut Vec<Tok>) -> Result<(), String> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || ((b[i] == b'+' || b[i] == b'-') && matches!(b[i - 1], b'e' | b'E'))) { i += 1; }
         } else if !c.is_ascii() {
             return Err(format!("{line}: characters outside ASCII are only allowed in comments"));
+        } else if c == b'#' {
+            // (`##` would paste a banned word together after the check has read its halves.)
+            return Err(format!("{line}: # is only allowed at the start of a line"));
         } else {
             i += if PUNCT2.iter().any(|p| b[i..].starts_with(p.as_bytes())) { 2 } else { 1 };
         }
@@ -223,6 +226,9 @@ fn int_literal(s: &str) -> Option<i64> {
 /// The source as directives and code tokens, in order.
 fn items(code: &str) -> Result<Vec<Item>, String> {
     let mut out = Vec::new();
+    // How many #if blocks are open: the check can't tell which branch the driver compiles, so a
+    // macro may not differ between branches (it could pass here as one thing and compile as another).
+    let mut depth = 0u32;
     for (n, line) in code.lines().enumerate() {
         let n = n as u32 + 1;
         let t = line.trim_start();
@@ -237,6 +243,12 @@ fn items(code: &str) -> Result<Vec<Item>, String> {
         let (name, rest) = d.split_at(name_len);
         if name.is_empty() && rest.trim().is_empty() { continue; }
         if !DIRECTIVES.contains(&name) { return Err(format!("{n}: #{name} is not allowed")); }
+        match name {
+            "if" | "ifdef" | "ifndef" => depth += 1,
+            "endif" => depth = depth.saturating_sub(1),
+            "define" | "undef" if depth > 0 => return Err(format!("{n}: #{name} is not allowed inside #if")),
+            _ => {}
+        }
         match name {
             "define" => {
                 let rest = rest.trim_start();
@@ -291,6 +303,9 @@ fn expand(items: Vec<Item>) -> Result<Vec<Tok>, String> {
             }
             if !cur.is_empty() || !args.is_empty() { args.push(cur); }
             if args.len() != params.len() { return Err(format!("{line}: macro `{}` takes {} arguments", t.s, params.len())); }
+            // (Before building it: a long body of a long argument is far more than the cap.)
+            let grown: usize = body.iter().map(|b| params.iter().position(|p| *p == b.s).map_or(1, |k| args[k].len())).sum();
+            if grown > MAX_EXPANDED { return Err(format!("{line}: macros expand too far")); }
             body = body.into_iter().flat_map(|b| match params.iter().position(|p| *p == b.s) {
                 Some(k) => args[k].clone(),
                 None => vec![b],
@@ -390,7 +405,7 @@ fn loop_header(t: &[Tok], i: usize, consts: &HashMap<String, i64>) -> Result<(St
     while cond(x) {
         n += 1;
         if n > MAX_LOOP { return Err(format!("{line}: a loop runs at most {MAX_LOOP} times")); }
-        x += step;
+        x = x.checked_add(step).ok_or_else(bad)?;
     }
     Ok((var, n, i + k))
 }
@@ -1335,6 +1350,27 @@ mod check_tests {
         frag("#if RTD6_API >= 1\nreturn stock;\n#else\nreturn vec4(1.0);\n#endif").unwrap();
         frag("float s = 0.0;\nfor (int i = 0; i < 4; i++) { s += texture2D(Texture, rtd6_uv + float(i) * 0.01).a; }\nreturn stock * s;").unwrap();
         frag("// a comment with while and gl_Position and _x\n/* and uniform */ return stock;").unwrap();
+    }
+
+    #[test]
+    fn the_check_sees_what_the_driver_compiles() {
+        // A macro that differs between #if branches would be checked as one thing and compiled as another.
+        refused("#if 1\n#define N 100000\n#else\n#define N 1\n#endif\nfloat s = 0.0;\nfor (int i = 0; i < N; i++) { s += 1.0; }\nreturn stock * s;", "#define is not allowed inside #if");
+        refused("#define N 4\n#ifdef N\n#undef N\n#endif\nreturn stock;", "#undef is not allowed inside #if");
+        // Outside #if it still works, and so does #if around plain code.
+        frag("#define N 4\nfloat s = 0.0;\nfor (int i = 0; i < N; i++) { s += 1.0; }\n#if RTD6_API >= 1\ns *= 0.5;\n#endif\nreturn stock * s;").unwrap();
+        // Token pasting builds a word after the check has read its halves.
+        refused("#define P(a, b) a##b\nreturn stock;", "# is only allowed at the start of a line");
+        refused("return stock; #define X 1", "# is only allowed at the start of a line");
+    }
+
+    #[test]
+    fn huge_macros_and_loop_bounds_are_refused_without_the_work() {
+        // 300 x 600 tokens from one call: refused before anything that size is built.
+        let src = format!("#define A(x) {}\nfloat s = 0.0 A({});\nreturn stock;", "x ".repeat(300), "+ 1.0 ".repeat(300));
+        refused(&src, "macros expand too far");
+        // A step that overflows the counter is a bad loop, not a crash.
+        refused("float s = 0.0;\nfor (int i = 9223372036854775807; i > 0; i += 9223372036854775807) { s += 1.0; }\nreturn stock;", "t.glsl:");
     }
 
     #[test]

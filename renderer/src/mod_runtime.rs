@@ -574,6 +574,13 @@ impl Definition {
         Ok(())
     }
 }
+/// A script that fails is off for the rest of the match. Said as a toast (which also prints): a Windows
+/// build has no console, and a mod that quietly does nothing looks like a game bug.
+fn stopped(id:&str,event:Option<&str>,err:&str){
+    let place=event.map(|e|format!(" in {e}")).unwrap_or_default();
+    let short:String=err.lines().next().unwrap_or("").chars().take(120).collect();
+    crate::shader_guard::toast(format!("Mod script {id} stopped{place}: {short}"));
+}
 fn sha256(b:&[u8])->String{
     use sha2::Digest as _;
     sha2::Sha256::digest(b).iter().map(|x|format!("{x:02x}")).collect()
@@ -694,6 +701,8 @@ impl Command {
             Self::Popup{title,body,player}=>title.len()<=160&&body.len()<=4096&&valid_player(*player),
             Self::Camera{..}=>self.camera_request().is_some_and(|r|r.valid()),
             Self::CameraReset{player}|Self::PointerLock{player,..}=>player.is_none_or(|p|(p as usize)<crate::mod_camera::SLOTS),
+            // (Past this the scaled xp overflows to infinity, and infinity times a zero rate is a NaN.)
+            Self::HeroXp{amount,..}=>hero_xp_ok(*amount),
             _=>true,
         };
         if valid {Ok(())}else{Err("Invalid script command".into())}
@@ -803,7 +812,7 @@ impl Runtime {
             };
             match body{
                 Ok((body,events))=>scripts.push(Script{owner:d.id.as_str().into(),id:d.id,api:d.api,body,fuel:Fuel::default(),events,muted:BTreeSet::new(),interval:d.tick_interval,disabled:false}),
-                Err(err)=>eprintln!("Mod script {} disabled: {err}",d.id),
+                Err(err)=>stopped(&d.id,None,&err),
             }
         }
         static SESSION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
@@ -1043,7 +1052,7 @@ impl Runtime {
                 }
                 Ok(commands)
             });
-            let commands=match commands {Ok(c)=>c,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
+            let commands=match commands {Ok(c)=>c,Err(err)=>{script.disabled=true;reindex=true;stopped(&script.id,Some(event),&err);continue;}};
             Self::finish(Queued{spawns:&mut self.spawns,spawn_slots:&mut self.spawn_slots,writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             for command in commands {match command {
@@ -1141,7 +1150,7 @@ impl Runtime {
                     })
                 },
             };
-            let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;eprintln!("Mod script {} disabled in {event}: {err}",script.id);continue;}};
+            let d=match decision{Ok(d)=>d,Err(err)=>{script.disabled=true;reindex=true;stopped(&script.id,Some(event),&err);continue;}};
             Self::finish(Queued{spawns:&mut self.spawns,spawn_slots:&mut self.spawn_slots,writes:&mut self.writes,timer_due:&mut self.timer_due,status_due:&mut self.status_due,status_ended:&mut self.status_ended,visuals:&mut self.visuals},g,call);
             let script=&mut self.scripts[k];
             // Only this owner and current hook are muted, after its final decision applies.
@@ -1861,5 +1870,16 @@ mod bulk_read {
             sums.push(out);
         }
         assert!((sums[0] - sums[1]).abs() <= 1e-9 * sums[0].abs().max(1.0), "same values either way: {sums:?}");
+    }
+}
+
+fn hero_xp_ok(amount:f32)->bool{(-1e9..=1e9).contains(&amount)}
+
+#[cfg(test)]
+mod limit_tests{
+    #[test]
+    fn hero_xp_is_bounded(){
+        assert!(super::hero_xp_ok(500.0)&&super::hero_xp_ok(-500.0));
+        for bad in [f32::MAX,f32::MIN,f32::INFINITY,f32::NAN,2e9]{assert!(!super::hero_xp_ok(bad),"{bad}");}
     }
 }

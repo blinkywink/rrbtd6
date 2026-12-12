@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\mod_examples\build_all.ps1 ricochet orbit-camera
 #
 # Needs a Rust toolchain with the wasm32-unknown-unknown target
-# (`rustup target add wasm32-unknown-unknown`) and Python 3 on PATH (`python`, or set RRBTD6_PYTHON).
+# (`rustup target add wasm32-unknown-unknown`) and Python 3 on PATH (`py`, `python`, or set RRBTD6_PYTHON).
 # RTD6_WASM_TOOLCHAIN=<dir with rustup\ and cargo\ inside> points at another toolchain.
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -15,7 +15,7 @@ if ($env:RTD6_WASM_TOOLCHAIN) {
     $env:CARGO_HOME = Join-Path $env:RTD6_WASM_TOOLCHAIN "cargo"
     $env:PATH = (Join-Path $env:CARGO_HOME "bin") + ";" + $env:PATH
 }
-$py = if ($env:RRBTD6_PYTHON) { $env:RRBTD6_PYTHON } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
+$py = if ($env:RRBTD6_PYTHON) { $env:RRBTD6_PYTHON } elseif (Get-Command py -ErrorAction SilentlyContinue) { "py" } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
 if ($args.Count -gt 0) {
     $examples = @($args)
 } else {
