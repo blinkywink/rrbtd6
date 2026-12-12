@@ -718,6 +718,8 @@ pub struct Layer {
     pub dropped: u64,
     /// Frames run, seconds spent in `on_frame`, the worst frame (RRBTD6_PRESENT_STATS prints them).
     pub stats: (u64, f64, f64),
+    /// The most fuel (Rhai: operations) any one frame used (what to compare with `FRAME_FUEL`).
+    pub peak_fuel: u64,
     /// This machine's mod camera and pointer lock as presentation modules set them. When it has a
     /// camera for the player's slot it replaces the sim modules' (`View::update`).
     pub camera: crate::mod_camera::Store,
@@ -785,7 +787,8 @@ impl Layer {
             let room = ModMessage::MAX_BATCH.saturating_sub(self.outbox.len());
             let e = &mut self.scripts[k];
             let t = std::time::Instant::now();
-            let (out, _fuel) = e.module.frame(frame, room, FRAME_FUEL);
+            let (out, fuel) = e.module.frame(frame, room, FRAME_FUEL);
+            self.peak_fuel = self.peak_fuel.max(fuel);
             let secs = t.elapsed().as_secs_f64();
             self.stats = (self.stats.0 + 1, self.stats.1 + secs, self.stats.2.max(secs));
             match out {

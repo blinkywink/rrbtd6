@@ -241,7 +241,7 @@ fn hud(st: &mut State, rec: &fp::Rec, grid: &[u8], now: f64) {
     if st.mode & fp::FREE != 0 { select(st, None); centered(sh - size * 2.2, "Mouse free: E takes it back", 0xFFFFFF, size); return; }
     // The crosshair, and what it is on.
     centered(cy + size * 0.35, "+", 0xFFFFFF, size * 1.6);
-    let aim = fp::sight(grid, &st.body, st.yaw as f32 as f64, st.pitch as f32 as f64);
+    let aim = fp::sight_to(grid, &st.body, st.yaw as f32 as f64, st.pitch as f32 as f64, fp::BLOCK_REACH);
     select(st, aim.block.map(|(k, _)| k));
     let line = match aim.block {
         Some(((c, r, l), _)) => {
@@ -251,7 +251,7 @@ fn hud(st: &mut State, rec: &fp::Rec, grid: &[u8], now: f64) {
             if l == 0 { text::<96>(format_args!("{}: spikes {} of {} left. Mine: +${}", fp::NAMES[t], fp::left(grid, i), fp::VALUE[t] as u32, refund)) }
             else { text::<96>(format_args!("{}. Mine: +${}", fp::NAMES[t], refund)) }
         }
-        None if fp::place_target(grid, &st.body, st.yaw as f32 as f64, st.pitch as f32 as f64).is_some() => {
+        None if fp::place_from(&aim).is_some() => {
             let cost = fp::VALUE[picked];
             text::<96>(format_args!("Place {} (${}){}", fp::NAMES[picked], cost as u32, if (rec.cash as f64) < cost { ": not enough cash" } else { "" }))
         }

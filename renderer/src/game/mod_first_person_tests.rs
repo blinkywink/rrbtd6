@@ -482,3 +482,16 @@ fn presentation_effects_and_props(name: &str, outline: bool) {
 fn first_person_presentation_effects_and_props_are_this_machine_only() { presentation_effects_and_props("first-person", true); }
 #[test]
 fn first_person_rhai_presentation_effects_are_this_machine_only() { presentation_effects_and_props("first-person-rhai", false); }
+
+/// Peak fuel one frame of the presentation module uses, by what the player looks at (it must stay under `FRAME_FUEL`).
+#[test]
+fn first_person_fuel_per_frame_stays_in_budget() {
+    for (label, look, keys) in [("ground -40", [0.0f32, -40.0], 0u128), ("start pitch -12", [0.0, -12.0], 0), ("horizon", [0.0, 0.0], 0), ("sky", [0.0, 40.0], 0),
+        ("walking, -12", [10.0, -12.0], K_W), ("walking sprint, horizon", [10.0, 0.0], K_W | K_CTRL)] {
+        let mut rig = Rig::new("first-person");
+        for _ in 0..60 { rig.frame(keys, look, 4); }
+        eprintln!("fuel {label}: peak {} of {}", rig.layer.peak_fuel, crate::mod_present::FRAME_FUEL);
+        // (Half the budget is the margin: a frame that goes over disables the module for the match.)
+        assert!(rig.layer.peak_fuel < crate::mod_present::FRAME_FUEL * 3 / 4, "{label}");
+    }
+}

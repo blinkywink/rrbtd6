@@ -181,13 +181,16 @@ pub fn step(grid: &[u8], m: &mut Body, held: u8, yaw: f64) {
 /// What the crosshair is on: the first block within reach (its cell and the empty cell before
 /// it), and where it meets open ground (none if a block is in the way), with the distance.
 pub struct Sight { pub block: Option<((usize, usize, i32), Option<(usize, usize, i32)>)>, pub ground: Option<(f64, f64, f64)> }
-pub fn sight(grid: &[u8], feet: &Body, yaw: f64, pitch: f64) -> Sight {
+pub fn sight(grid: &[u8], feet: &Body, yaw: f64, pitch: f64) -> Sight { sight_to(grid, feet, yaw, pitch, TOWER_REACH) }
+/// `sight` that looks no farther than `reach` (a block is only ever in reach within `BLOCK_REACH`, so
+/// the HUD and `place_target` need no more than that: it costs a quarter of the full ray each frame).
+pub fn sight_to(grid: &[u8], feet: &Body, yaw: f64, pitch: f64, reach: f64) -> Sight {
     let (yaw, pitch) = (rad(yaw), rad(pitch));
     let d = (sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
     let e = (feet.x, feet.y + EYE, feet.z);
     let mut prev = cell(e.0, e.1, e.2);
     let mut t = 0.0;
-    while t < TOWER_REACH {
+    while t < reach {
         t += 0.25;
         let p = (e.0 + d.0 * t, e.1 + d.1 * t, e.2 + d.2 * t);
         if p.1 <= 0.0 { return Sight { block: None, ground: Some((p.0, p.2, t)) }; }
@@ -201,7 +204,10 @@ pub fn sight(grid: &[u8], feet: &Body, yaw: f64, pitch: f64) -> Sight {
 /// The cell a placed block would take: the empty cell before the block in sight, or the ground
 /// cell under the crosshair.
 pub fn place_target(grid: &[u8], feet: &Body, yaw: f64, pitch: f64) -> Option<(usize, usize, i32)> {
-    let l = sight(grid, feet, yaw, pitch);
+    place_from(&sight_to(grid, feet, yaw, pitch, BLOCK_REACH))
+}
+/// `place_target` of a sight already cast (one ray a frame is all the HUD needs).
+pub fn place_from(l: &Sight) -> Option<(usize, usize, i32)> {
     match l.block {
         Some((_, before)) => before,
         None => l.ground.filter(|g| g.2 <= BLOCK_REACH).and_then(|(x, z, _)| cell(x, 0.5, z)),
