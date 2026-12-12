@@ -2,8 +2,8 @@
   "api_version": 1,
   "id": "ultimate-crosspathing",
   "name": "Ultimate Crosspathing",
-  "version": "2.0.0",
-  "description": "Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath's stats combine its paths, as in doombubbles' BTD6 mod. Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.",
+  "version": "2.1.0",
+  "description": "Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath combines its paths as doombubbles' BTD6 mod does: attacks, abilities and projectiles merge part by part, and the mod's fixes apply (a 5-5-5 Spike Factory's Spike Storm throws Super Mines). Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.",
   "author": "RustTD6 (after doombubbles)",
   "accent": "purple",
   "settings": {
@@ -149,8 +149,185 @@
           "tsm_theme",
           "set"
         ],
-        "new_attacks_reach_range": true
-      }
+        "new_attacks_reach_range": true,
+        "bitwise_and": [
+          "immune",
+          "cant_hit"
+        ],
+        "prefer_true": [
+          "camo",
+          "detect_camo",
+          "ignore_blockers",
+          "shared_range"
+        ],
+        "shared_abilities": [
+          "Super Monkey Beacon",
+          "Monkey Boost Pro"
+        ],
+        "attacks_reach_tower_range": true
+      },
+      "fixes": [
+        {
+          "towers": [
+            "SpikeFactory"
+          ],
+          "when": [
+            0,
+            4,
+            0
+          ],
+          "actions": [
+            {
+              "do": "copy",
+              "from": "/attacks/0/weapons/0/projectile",
+              "to": "/abilities/0/activate/*/attacks/*/weapons/0/projectile",
+              "keep": [
+                "age_random"
+              ],
+              "remove": [
+                "age_lifespan"
+              ]
+            }
+          ]
+        },
+        {
+          "actions": [
+            {
+              "do": "set",
+              "path": "/abilities/[name=Supply Drop]/activate/*/one_shot",
+              "value": true
+            },
+            {
+              "do": "set",
+              "path": "/abilities/[name=Bomb Blitz]/activate/*/one_shot",
+              "value": true
+            }
+          ]
+        },
+        {
+          "towers": [
+            "MonkeyBuccaneer"
+          ],
+          "when": [
+            0,
+            0,
+            2
+          ],
+          "actions": [
+            {
+              "do": "set",
+              "path": "/detect_camo",
+              "value": true
+            },
+            {
+              "do": "set",
+              "path": "/attacks/*/camo",
+              "value": true
+            },
+            {
+              "do": "set",
+              "path": "/abilities/*/activate/*/attacks/*/camo",
+              "value": true
+            }
+          ]
+        },
+        {
+          "towers": [
+            "MonkeySub"
+          ],
+          "when": [
+            2,
+            0,
+            0
+          ],
+          "actions": [
+            {
+              "do": "set",
+              "path": "/attacks/*/shared_range",
+              "value": true
+            }
+          ]
+        },
+        {
+          "towers": [
+            "BananaFarm"
+          ],
+          "when": [
+            0,
+            2,
+            0
+          ],
+          "actions": [
+            {
+              "do": "set",
+              "path": "/bank/auto",
+              "value": true
+            }
+          ]
+        },
+        {
+          "towers": [
+            "SuperMonkey"
+          ],
+          "when": [
+            4,
+            0,
+            0
+          ],
+          "actions": [
+            {
+              "do": "set",
+              "path": "/attacks/*/turn_tower",
+              "value": false
+            },
+            {
+              "do": "set",
+              "path": "/attacks/*/face_middle",
+              "value": false
+            }
+          ]
+        },
+        {
+          "towers": [
+            "DartlingGunner"
+          ],
+          "when": [
+            4,
+            0,
+            0
+          ],
+          "actions": [
+            {
+              "do": "set",
+              "path": "/attacks/0/weapons/0/projectile/radius",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "actions": [
+            {
+              "do": "keep_first",
+              "path": "/attacks",
+              "where": "/weapons/*/emission/kind",
+              "equals": "Line"
+            }
+          ]
+        },
+        {
+          "towers": [
+            "IceMonkey"
+          ],
+          "actions": [
+            {
+              "do": "set_from",
+              "path": "/zones/0/radius",
+              "from": "/range",
+              "add": 5
+            }
+          ]
+        }
+      ]
     },
     {
       "op": "upgrade_rules",

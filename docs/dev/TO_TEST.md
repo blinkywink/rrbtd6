@@ -571,3 +571,15 @@ claimed from the single final capture (concurrent asset work affects timings).
 - [ ] Beast Handler still stops at two paths; Powers Pro towers stop at 9 upgrades.
 - [ ] Switch the mod off and restart: the usual 5-2-0 limit is back.
 - [ ] Co-op: the host enables it in the room; a guest is asked to allow it, then both can buy 5-5-5 and see the same states.
+
+## Ultimate Crosspathing faithful merge (Claude, 2026-12-12)
+- [ ] Spike Factory 5-5-5: Spike Storm (and Carpet of Spikes) throws Super Mines all along the track, and they explode like the tower's own mines.
+- [ ] Spike Factory 1-5-0 and 3-4-0: the storm throws that tower's own spikes (hot spikes at 3-4-0), not plain ones.
+- [ ] Dartling Gunner 4-x-5 or 5-x-4: only one beam attack fires (no doubled beam), and 4-x-x beams are thin.
+- [ ] Super Monkey 4-x-x with other paths (Sun Temple 4-2-5): the temple doesn't turn toward targets.
+- [ ] Monkey Buccaneer x-x-2+ crosspaths (e.g. 5-5-2): every attack, the planes too, hits camo.
+- [ ] Monkey Sub 2-5-5: every attack uses shared range (hits bloons another tower sees).
+- [ ] Banana Farm 5-2-5 and 2-5-5: the bank pays its money out by itself, as a 0-2-3 does.
+- [ ] Sniper Monkey x-x-4+ crosspath: Supply Drop drops once per use. Bomb Shooter x-x-5 crosspath: Bomb Blitz fires once.
+- [ ] Ice Monkey 5-5-5: the slow zone reaches just past the tower's range circle.
+- [ ] A few 5-5-5s with two-path abilities (Super Monkey, Alchemist, Engineer): both abilities show and work.

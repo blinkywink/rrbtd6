@@ -812,3 +812,16 @@ claimed from the single final capture (concurrent asset work affects timings).
   and paragons are as in the base game. The BTD6 mod's path-priority table and merge rules are
   copied as data; the original builds new states by deep-merging the game's own models, which
   this follows on RustTD6's tower data.
+- 2026-12-12: the merge now follows the BTD6 mod's DeepMerging part for part (same-part matching,
+  more-shots emissions, shallow projectile merges, bloon property AND, flags either parent turns
+  on, attack ranges), and its post-merge fixes ship as mod data (`fixes`): Spike Storm throws the
+  tower's own projectile (a 5-5-5 Spike Factory's Super Mines), Supply Drop and Bomb Blitz fire
+  once, Crow's Nest camo, Advanced Intel shared range, Banana Salvage auto-collect, Sun Temple
+  facing, Plasma Accelerator beam size and one line attack, and the Ice Monkey's slow zone at
+  range + 5. Differences that remain, because RustTD6's flattened tower data has no matching part
+  or the fix needs data checked first: Elite Sniper's support removal, homing projectiles
+  retargeting, range links, MOAB Glue overriding, Marketplace and Monkey Bank pickups, MOAB
+  Mauler cluster damage, Destroyer cannon rates, Powers Pro beacons, Mermonkey's theme,
+  Bloonscrapper and aircraft carrier fixes, the Ring of Fire emission case, display text
+  overrides, and "Create...On" behaviours matched by type. Flags flattened from a behaviour's
+  presence merge as changed values rather than being added like behaviours.
