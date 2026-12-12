@@ -310,7 +310,7 @@ impl ModEditor {
     pub fn open(&mut self, path: Option<&Path>) {
         self.draft = path.and_then(Draft::load).unwrap_or_else(|| Draft::new(&self.text("NewMod", "New Mod")));
         self.saved = path.map(Path::to_path_buf);
-        self.dirty = path.is_none();
+        self.dirty = false;
         self.open = true;
         self.view = View::Manifest;
         self.sel = None;
@@ -990,12 +990,13 @@ impl ModEditor {
         let head = Color::from_rgba(255, 220, 90, 255);
         let grey = Color::new(0.75, 0.78, 0.82, 1.0);
         let bad = Color::from_rgba(255, 176, 92, 255);
-        lines.push((self.text("Changes", "Changes"), head));
+        lines.push(("Your changes".into(), head));
+        let edit_color = Color::from_rgba(135, 222, 255, 255);
         for c in &self.draft.changes {
             let (who, _) = self.entity_face(c.target.kind, &c.target.base, &c.target.name);
             let label = self.field_label(c);
             let v = match &c.value { Amount::Num(v) => format!("{} {}", c.op.label(), (v * 10000.0).round() / 10000.0), Amount::Bool(b) => if *b { "On".into() } else { "Off".into() } };
-            lines.push((format!("{who} \u{b7} {label}: {v} ({})", self.reach_name(c.reach)), WHITE));
+            lines.push((format!("Edit {who} \u{b7} {label}: {v} ({})", self.reach_name(c.reach)), edit_color));
         }
         for s in &self.draft.seeds {
             let (who, _) = self.entity_face(s.target.kind, &s.target.base, &s.target.name);
@@ -1081,6 +1082,67 @@ impl ModEditor {
             self.rebuild = true;
         }
     }
+    /// Drafts identify upgrades by upgrade ID. Resolve the tower and tier from the catalog.
+    fn open_edited_entity(&mut self, kind: Kind, base: &str, name: &str) -> bool {
+        let kind = if kind == Kind::Upgrade { Kind::Tower } else { kind };
+        let mut tower = base.to_owned();
+        let mut tier_index = None;
+        let locate = |family: &Family| family.tiers.iter().position(|t| {
+            t.name == name || t.upgrade.as_deref() == Some(name)
+        });
+        if kind == Kind::Tower {
+            tier_index = self.family(base).as_ref().and_then(locate);
+            if tier_index.is_none() {
+                let ids: Vec<_> = self.catalog.iter().flat_map(|c| &c.towers).map(|t| t.id.clone()).collect();
+                for id in ids {
+                    if let Some(i) = self.family(&id).as_ref().and_then(locate) {
+                        tower = id;
+                        tier_index = Some(i);
+                        break;
+                    }
+                }
+            }
+            if tier_index.is_none() {
+                self.status = "This tower or upgrade is no longer in the editor catalog.".into();
+                return false;
+            }
+        }
+        let id = if kind == Kind::Tower { tower } else { name.to_owned() };
+        let previous = self.sel.take();
+        self.open_entity(&Tile { kind, id, name: String::new(), icon: None, section: String::new(), modded: true });
+        if let Some(Sel::Tower { tier, .. }) = &mut self.sel {
+            *tier = tier_index.unwrap_or(0);
+        }
+        if self.sel.is_none() {
+            self.sel = previous;
+            self.status = "This item is no longer in the editor catalog.".into();
+            return false;
+        }
+        self.status.clear();
+        true
+    }
+
+    fn open_change(&mut self, index: usize) {
+        let Some(change) = self.draft.changes.get(index).cloned() else { return };
+        if !self.open_edited_entity(change.target.kind, &change.target.base, &change.target.name) {
+            return;
+        }
+        let Some((target, fields)) = self.entity_fields() else { return };
+        let Some(field) = fields.into_iter().find(|f| {
+            f.k == change.key && self.target_for(&target, f).name == change.target.name
+        }) else {
+            self.status = "This parameter is no longer in the editor catalog.".into();
+            return;
+        };
+        if let Some(Sel::Tower { family, tier }) = &self.sel {
+            let weapons = family.tiers[*tier].weapons.len();
+            let group_index = |prefix| field.g.strip_prefix(prefix).and_then(|i| i.parse::<usize>().ok());
+            self.tab = group_index('w').or_else(|| group_index('a').map(|i| weapons + i)).unwrap_or(0);
+        }
+        self.side = false;
+        self.open_param(&field);
+    }
+
     fn set_tier(&mut self, tiers: [i64; 3], paragon: bool) {
         if let Some(Sel::Tower { family, tier }) = &mut self.sel {
             if let Some(i) = family.tiers.iter().position(|t| t.paragon == paragon && (paragon || t.tiers3() == tiers)) {
@@ -1146,6 +1208,7 @@ impl ModEditor {
             });
         }
         self.reach = p.reach;
+        self.confirm_leave = false;
         self.dirty = true;
         self.rebuild = true;
     }
@@ -1172,6 +1235,7 @@ impl ModEditor {
         let reach = if self.reach == Reach::Isolate { Reach::CascadeAll } else { self.reach };
         let reach = if target.kind == Kind::Tower { reach } else { Reach::Direct };
         self.draft.toggle_seed(&target, &segs, Self::slot_member(seed), seed, present, reach);
+        self.confirm_leave = false;
         self.dirty = true;
         self.rebuild = true;
     }
@@ -1179,26 +1243,38 @@ impl ModEditor {
         if self.draft.name.trim().is_empty() {
             self.draft.name = self.text("NewMod", "New Mod");
         }
+        let old_version = self.draft.version;
         if self.dirty && self.saved.is_some() {
-            self.draft.version = self.draft.version.max(1) + 1;
+            self.draft.version = old_version.max(1).saturating_add(1);
         }
         match self.draft.save(&self.root) {
             Ok(path) => {
                 self.saved = Some(path);
                 self.dirty = false;
+                self.confirm_leave = false;
                 self.status = "Saved. Checking what it changes...".into();
                 self.imports_at_save = Some(crate::official_mods::finished());
                 crate::official_mods::refresh_in_background(&self.root);
             }
-            Err(e) => self.status = format!("Couldn't save: {e}"),
+            Err(e) => {
+                self.draft.version = old_version;
+                self.status = format!("Couldn't save: {e}");
+            }
         }
         self.rebuild = true;
     }
-    fn delete(&mut self) {
-        if let Some(p) = self.saved.take() {
-            let _ = std::fs::remove_file(&p);
+    fn delete(&mut self) -> bool {
+        if let Some(path) = self.saved.as_ref() {
+            if let Err(e) = std::fs::remove_file(path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    self.status = format!("Couldn't delete this mod: {e}");
+                    return false;
+                }
+            }
+            self.saved = None;
             crate::official_mods::refresh_in_background(&self.root);
         }
+        true
     }
 
     // ---- input ------------------------------------------------------------------------------------
@@ -1236,6 +1312,7 @@ impl ModEditor {
         }
         let changed = *text != before;
         if changed && matches!(focus, Focus::Name | Focus::Description) {
+            self.confirm_leave = false;
             self.dirty = true;
         }
         if changed && focus == Focus::Search {
@@ -1391,7 +1468,7 @@ impl ModEditor {
 
     /// Closes the editor, unless there are unsaved changes and this is the first try.
     fn leave(&mut self) -> Option<Closed> {
-        if self.dirty && !self.confirm_leave && !(self.saved.is_none() && self.draft.changes.is_empty() && self.draft.seeds.is_empty()) {
+        if self.dirty && !self.confirm_leave {
             self.confirm_leave = true;
             self.status = "This mod has unsaved changes: Save keeps them; leave again to drop them.".into();
             return None;
@@ -1411,13 +1488,7 @@ impl ModEditor {
         if self.view == View::Manifest {
             for (index,(kind,base,name)) in self.draft.edited().into_iter().enumerate() {
                 if hit(&format!("{MP}/Content/ModContent/ModContentPreview/ContentLayout/I{index}")) {
-                    let kind = if kind == Kind::Upgrade {Kind::Tower} else {kind};
-                    self.open_entity(&Tile {kind, id:base, name:String::new(), icon:None, section:String::new(), modded:true});
-                    if let Some(Sel::Tower {family,tier}) = &mut self.sel {
-                        if let Some(i) = family.tiers.iter().position(|t|t.name==name || t.upgrade.as_deref()==Some(&name)) {
-                            *tier=i;
-                        }
-                    }
+                    self.open_edited_entity(kind, &base, &name);
                     return None;
                 }
             }
@@ -1433,8 +1504,8 @@ impl ModEditor {
                 self.save();
             } else if hit(&format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn")) {
                 if self.confirm_delete || self.saved.is_none() {
-                    self.delete();
-                    return Some(Closed::Done);
+                    self.confirm_delete = false;
+                    return self.delete().then_some(Closed::Done);
                 }
                 self.confirm_delete = true;
                 self.status = "Click Delete again to delete this mod.".into();
@@ -1463,6 +1534,7 @@ impl ModEditor {
             return None;
         }
         if hit(&format!("{TOP}/ResetButton")) {
+            let before = (self.draft.changes.len(), self.draft.seeds.len());
             match self.entity_fields() {
                 Some((t, _)) if self.view == View::Entity => {
                     self.draft.reset_entity(&t.name);
@@ -1476,7 +1548,10 @@ impl ModEditor {
                 _ => self.status = "Open something to reset its changes.".into(),
             }
             self.param = None;
-            self.dirty = true;
+            if before != (self.draft.changes.len(), self.draft.seeds.len()) {
+                self.confirm_leave = false;
+                self.dirty = true;
+            }
             self.rebuild = true;
             return None;
         }
@@ -1486,6 +1561,15 @@ impl ModEditor {
                 return None;
             }
             if hit(SIDE) {
+                let in_list = hit(&format!("{SIDE}/ScrollRect/Viewport"));
+                if in_list {
+                    for i in 0..self.draft.changes.len() {
+                        if hit(&format!("{SIDE_LIST}/R{}", i + 1)) {
+                            self.open_change(i);
+                            break;
+                        }
+                    }
+                }
                 return None;
             }
         }
@@ -1530,6 +1614,7 @@ impl ModEditor {
             } else if hit(&format!("{PT}/Bottom/OriginalStateGroup/ResetBtn")) {
                 self.draft.remove_change(&p.target.name, &p.field.k);
                 self.param = None;
+                self.confirm_leave = false;
                 self.dirty = true;
                 self.rebuild = true;
                 return true;
@@ -1557,6 +1642,7 @@ impl ModEditor {
         } else if hit(&format!("{PV}/Bottom/OriginalValueGroup/ResetBtn")) {
             self.draft.remove_change(&p.target.name, &p.field.k);
             self.param = None;
+            self.confirm_leave = false;
             self.dirty = true;
             self.rebuild = true;
             return true;
@@ -1650,6 +1736,7 @@ impl ModEditor {
                 let t = self.target_for(&target, f);
                 self.draft.remove_change(&t.name, &f.k);
             }
+            self.confirm_leave = false;
             self.dirty = true;
             self.rebuild = true;
             return;
@@ -1667,6 +1754,7 @@ impl ModEditor {
             for f in &props {
                 self.draft.remove_change(&target.name, &f.k);
             }
+            self.confirm_leave = false;
             self.dirty = true;
             self.rebuild = true;
             return;
@@ -1700,6 +1788,7 @@ impl ModEditor {
                 for f in fields.iter().filter(|f| f.g == group) {
                     self.draft.remove_change(&target.name, &f.k);
                 }
+                self.confirm_leave = false;
                 self.dirty = true;
                 self.rebuild = true;
                 return;
@@ -1708,6 +1797,7 @@ impl ModEditor {
                 if hit(&format!("{EDITS}/Tabs/MainSectionContent/Effects/SectionHeader/ResetBtn")) {
                     let proj = w.projectile.clone().unwrap_or_default();
                     self.draft.seeds.retain(|s| !(s.target.name == target.name && (s.segs == proj || s.segs == w.seg)));
+                    self.confirm_leave = false;
                     self.dirty = true;
                     self.rebuild = true;
                     return;
@@ -1817,6 +1907,35 @@ mod tests {
         assert_eq!(change_text(&json!(0.95), &json!(0.475)), "0.95 -> 0.475");
         assert_eq!(change_text(&json!({"pierce": 2.0, "a": [1], "b": 1}), &json!({"pierce": 3.0, "a": [2], "c": true})),
                    "a changed, c added, pierce 2 -> 3, b removed");
+    }
+
+    #[test]
+    fn saved_upgrade_cost_opens_the_correct_parameter() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir = pkg::catalog_dir(&root);
+        let Some(catalog) = Catalog::load(&dir) else { return };
+        let Some(family) = Family::load(&dir, "DartMonkey") else { return };
+        let tier = family.tiers.iter().find(|t| t.tiers3() == [1, 0, 0]).unwrap();
+        let name = tier.upgrade.as_ref().unwrap().clone();
+        let upgrade = family.upgrades.iter().find(|u| u.name == name).unwrap();
+        let field = upgrade.fields.iter().find(|f| f.p == "cost").unwrap();
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        editor.catalog = Some(catalog);
+        editor.draft = Draft::new("Upgrade cost test");
+        editor.draft.set_change(Change {
+            id: pkg::new_id(),
+            target: Target { kind: Kind::Upgrade, name: name.clone(), base: name.clone(),
+                guid: upgrade.guid.clone().unwrap_or_default(), tiers: [0; 3] },
+            key: field.k.clone(), field: field.p.clone(), node: field.n.clone(),
+            segs: field.s.clone(), op: Op::Set, value: Amount::Num(123.0), reach: Reach::Direct,
+        });
+        editor.side = true;
+        editor.open_change(0);
+        assert!(matches!(editor.sel, Some(Sel::Tower {ref family, tier}) if family.tiers[tier].tiers3() == [1, 0, 0]));
+        let edit = editor.param.unwrap();
+        assert_eq!(edit.target.name, name);
+        assert_eq!(edit.text, "123");
+        assert!(!editor.side);
     }
 
     #[test]
