@@ -17,6 +17,10 @@
 //!   `assets/select`), and a block the sim places or takes out (its `TO_BLOCK` message, which
 //!   every machine gets) plays a dust or crate-break effect where it was. Cosmetic: the sim's
 //!   props are the blocks themselves.
+//! - **The bodies** (props `player0`..`player3`, `assets/player_N`, this machine only): the other players',
+//!   from the world the sim published, and this player's own only in the game's own camera (F). In first
+//!   person the eye walks ahead of the sim, so a body the sim drew at the confirmed place would sit in
+//!   front of the eye when walking backward, filling the view.
 //! - **Shader**: the glass shader's `Look` uniform is this machine's own view, so gold shines right
 //!   for every player.
 #![no_std]
@@ -34,6 +38,8 @@ const FEEDBACK_SECONDS: f64 = 1.5;
 /// native particle effects of a placed and a mined block (names in the game's effects).
 const SELECT: &str = "mod:first-person/select";
 const SELECT_SCALE: f64 = 1.04;
+const BODIES: [&str; PLAYERS] = ["mod:first-person/player_0", "mod:first-person/player_1", "mod:first-person/player_2", "mod:first-person/player_3"];
+const BODY_NAMES: [&str; PLAYERS] = ["player0", "player1", "player2", "player3"];
 const PLACE_FX: &str = "DustPlacement";
 const BREAK_FX: &str = "CrateBreak";
 
@@ -63,10 +69,13 @@ struct State {
     feedback: (u8, f64),
     /// The block the selection frame is on.
     outline: Option<(usize, usize, i32)>,
+    /// Each body prop as last sent (x, y, z, yaw), and whether it is shown.
+    shown: [[f64; 4]; PLAYERS],
+    shown_on: [bool; PLAYERS],
 }
 static mut STATE: State = State { started: false, body: NONE.after, yaw: 0.0, pitch: fp::START_PITCH, next: 1, log: [NONE; PENDING], log_len: 0,
     unsent: [Segment { ticks: 0, held: 0, yaw: 0.0, pitch: 0.0 }; MAX_SEGMENTS], unsent_n: 0, unsent_ticks: 0, acc: 0.0, mode: 0, announce: false, pick: 0,
-    want: None, keys: 0, feedback: (0, 0.0), outline: None };
+    want: None, keys: 0, feedback: (0, 0.0), outline: None, shown: [[0.0; 4]; PLAYERS], shown_on: [false; PLAYERS] };
 
 const E: u16 = 1;
 const F: u16 = 2;
@@ -194,12 +203,32 @@ pub extern "C" fn on_frame(dt: f64) {
     }
     if st.unsent_ticks >= SEND_TICKS || st.announce { flush(st); }
 
+    bodies(st, world, slot);
+
     // The view: the sim module's camera, with the eye where this machine's body is.
     if st.mode & fp::STOCK != 0 { frame::camera_reset(); } else { frame::eye(st.body.x, st.body.y + EYE, st.body.z); }
     let (ly, lp) = frame::look().unwrap_or((st.yaw, st.pitch));
     shader::uniform("Look", [fp::rad(ly) as f32, fp::rad(lp) as f32, fp::TAN_HALF_FOV as f32, 0.0]);
 
     hud(st, &rec, grid, now);
+}
+
+/// The players' models, as props of this machine: the other players where the sim has them (facing where they
+/// look), and this player's own only in the game's own camera, where their predicted body is. A prop's `rot` is a
+/// map heading (degrees from +x toward +z), so yaw (from +z toward +x) is 90 - rot. Sent only when one moved.
+fn bodies(st: &mut State, world: &[u8], slot: usize) {
+    for p in 0..PLAYERS {
+        let (on, b, yaw) = if p == slot { (st.mode & fp::STOCK != 0, st.body, st.yaw) } else { let r = fp::rec(world, p); (r.active, r.body, r.yaw as f64) };
+        if !on {
+            if st.shown_on[p] { st.shown_on[p] = false; frame::remove_prop(BODY_NAMES[p]); }
+            continue;
+        }
+        let now = [b.x, b.y, b.z, yaw];
+        if st.shown_on[p] && (0..4).all(|k| (now[k] - st.shown[p][k]).abs() < 0.01) { continue; }
+        st.shown[p] = now;
+        st.shown_on[p] = true;
+        frame::prop(BODY_NAMES[p], BODIES[p], [b.x, b.y, b.z]).rot(90.0 - yaw).send();
+    }
 }
 
 /// A block placed or taken out (the sim's `TO_BLOCK`, which every machine gets): dust or a crate

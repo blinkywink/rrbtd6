@@ -136,6 +136,34 @@ fn f32_bits(v) {
     sign | ((e + 127) << 23) | ((a - 1.0) * 8388608.0).round().to_int()
 }
 
+// The players' models as props of this machine: the other players where the sim has them, and this
+// player's own only in the game's own camera (F), where their predicted body is. (In first person the eye
+// walks ahead of the sim, so a body drawn at the confirmed place would fill the view walking backward.)
+fn bodies(w, slot) {
+    if this.bshown == () { this.bshown = [[], [], [], []]; }
+    for p in 0..4 {
+        let on = false;
+        let x = 0.0; let y = 0.0; let z = 0.0; let yaw = 0.0;
+        if p == slot {
+            on = (this.mode & 2) != 0;
+            x = this.x; y = this.y; z = this.z; yaw = this.yaw;
+        } else {
+            let at = p * 56;
+            on = w[at + 51] != 0;
+            x = w.parse_le_float(at, 8); y = w.parse_le_float(at + 8, 8); z = w.parse_le_float(at + 16, 8);
+            yaw = f32_from(w.parse_le_int(at + 32, 4));
+        }
+        let old = this.bshown[p];
+        if !on {
+            if old.len() == 4 { this.bshown[p] = []; remove_prop("player" + p); }
+            continue;
+        }
+        if old.len() == 4 && (old[0] - x).abs() < 0.01 && (old[1] - y).abs() < 0.01 && (old[2] - z).abs() < 0.01 && (old[3] - yaw).abs() < 0.01 { continue; }
+        this.bshown[p] = [x, y, z, yaw];
+        prop("player" + p, "mod:first-person-rhai/player_" + p, x, y, z, 90.0 - yaw, 1.0, "", true);
+    }
+}
+
 fn center(unused, y, text, rgb, size, sw) {
     overlay_text(sw * 0.84375 * 0.5 - text.len() * size * 0.26, y, text, rgb, size);
 }
@@ -274,6 +302,8 @@ fn on_frame(dt) {
         }
     }
 
+
+    this.bodies(w, slot);
 
     // The view: the sim module's camera, with the eye where this machine's body is.
     if stock { camera_reset(); } else { eye(this.x, this.y + 13.0, this.z); }

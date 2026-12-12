@@ -1065,15 +1065,15 @@ in co-op). Shader hooks (`shaders.targets`), `shader_data` / `shader_uniform` de
 `slot` of a look work as before; a Rhai mod can still declare and read a texture in its GLSL, but
 cannot fill it.
 
-Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns blocks and bodies, the
-presentation module the eye, hotbar text, the glass shader's view, a frame on the block in sight (`prop`) and place / break effects (`spawn_effect`), both this machine only; `first-person-rhai` has a Rhai
+Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns the blocks, the
+presentation module the eye, the players' bodies (props: the other players', and yours only in the game's own camera), hotbar text, the glass shader's view, a frame on the block in sight (`prop`) and place / break effects (`spawn_effect`), both this machine only; `first-person-rhai` has a Rhai
 presentation module), `tools/mod_examples/status-glow/` (shader data from a presentation module),
 `tools/mod_examples/leak-insurance/` (screen text), and `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
 for the movement both must agree on). `status-glow-rhai`, `leak-insurance-rhai` and `predict-walk-rhai` are the same three written entirely in Rhai (sim script and presentation module, no Rust build). Design notes: `docs/dev/research/mod-presentation-layer.md`.
 
 Example: `tools/mod_examples/first-person/` (a Minecraft-style first person: a sim module, a presentation
 module and a shared crate for the grid, the physics and the wire formats; its twin `first-person-rhai`
-has a Rhai presentation module). The sim module owns the game state: the players' bodies, the blocks (props), road spikes
+has a Rhai presentation module). The sim module owns the game state: the blocks (props), road spikes
 under ground blocks, cash, and each player's camera settings. The presentation module (every frame on its
 machine) predicts the player's own walk with the sim's `step` and sets the eye (`frame::eye`), sends the walk
 as `move` messages (a few ticks of the same keys and look) and a hotbar pick or an E / F mode change, locks the

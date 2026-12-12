@@ -4,7 +4,9 @@
 //!   sends (`on_message`, untrusted: malformed, old or repeated ones are ignored, and the ticks a
 //!   player may walk are capped by a budget the sim refills each step). The same `step` the
 //!   presentation module predicts with (`first_person_shared`), so confirming never moves the eye.
-//!   One body (prop `player_N`) per co-op player who plays.
+//!   The bodies are not props of the sim: each machine's presentation module draws the other players'
+//!   (and its own only in the game's own camera), because the eye it predicts walks ahead of the sim and
+//!   would end up behind, and inside, a body the sim drew where it has confirmed the player.
 //! - **Blocks**: a grid of props (`assets/block_<name>`, made by blocks/make.py), placed with a
 //!   right click and mined with the left or middle button (the clicks are the sim's input events:
 //!   a presentation module cannot see them), against the player's cash.
@@ -34,7 +36,6 @@ macro_rules! asset { ($model:literal) => { concat!("mod:first-person-rhai/", $mo
 const ASSETS: [&str; 8] = [asset!("block_grass"), asset!("block_dirt"), asset!("block_stone"), asset!("block_planks"),
     asset!("block_log"), asset!("block_brick"), asset!("block_glass"), asset!("block_gold")];
 const CRACKS: [&str; 2] = [asset!("crack_1"), asset!("crack_2")];
-const BODIES: [&str; 4] = [asset!("player_0"), asset!("player_1"), asset!("player_2"), asset!("player_3")];
 
 #[derive(Clone, Copy)]
 struct Player {
@@ -46,15 +47,13 @@ struct Player {
     budget: f64,
     mode: u8,
     slot: u8,
-    /// Their presentation module has sent a move (the body shows, clicks count).
+    /// Their presentation module has sent a move (their body shows on the other machines, clicks count).
     active: bool,
     /// The camera next snaps to the look (the start, and back from a mode).
     snap: bool,
-    /// Where their model was last put (x, y, z, yaw).
-    shown: [f64; 4],
 }
 const PLAYER: Player = Player { body: Body { x: 0.0, y: 0.0, z: 0.0, vy: 0.0, ground: true }, yaw: 0.0, pitch: fp::START_PITCH, seq: 0, budget: 60.0, mode: 0,
-    slot: 0, active: false, snap: true, shown: [1e9; 4] };
+    slot: 0, active: false, snap: true };
 struct State {
     /// The published world: the players, then the grid (`first_person_shared`).
     world: [u8; PUBLISHED],
@@ -243,16 +242,6 @@ pub extern "C" fn on_message() {
 
 // ---- each tick --------------------------------------------------------------------------------
 
-/// Puts player `p`'s model (`assets/player_<p>`, made by player/make.py) where they stand, facing
-/// where they look, if it moved. (A prop's `rot` is a map heading: degrees from +x toward +z, so
-/// yaw (from +z toward +x) is 90 - rot.)
-fn show_body(m: &mut Player, p: usize) {
-    let now = [m.body.x, m.body.y, m.body.z, m.yaw];
-    if (0..4).all(|k| (now[k] - m.shown[k]).abs() < 0.01) { return; }
-    m.shown = now;
-    cmd::prop(text::<16>(format_args!("player{p}")).as_str(), BODIES[p], [m.body.x, m.body.y, m.body.z]).rot(90.0 - m.yaw).send();
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn on_tick() {
     let s = state();
@@ -265,7 +254,6 @@ pub extern "C" fn on_tick() {
         let m = &mut s.players[p];
         m.budget = (m.budget + 1.0).min(BANK);
         if !m.active { continue; }
-        show_body(m, p);
         // The camera (a fallback and the view's settings): in the game's own view (F) there is none.
         if m.mode & fp::STOCK == 0 {
             let mut c = Camera::new([m.body.x, m.body.y + fp::EYE, m.body.z]).fov(fp::FOV).near(fp::NEAR).player(p as u32)

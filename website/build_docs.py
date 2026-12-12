@@ -2252,11 +2252,13 @@ GLSL but cannot fill it. Because only one module writes a texture, there is no o
 agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
 the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
 <p><code>tools/mod_examples/first-person/</code> (and its twin <code>first-person-rhai</code>, whose presentation module is Rhai): a
-Minecraft-style first person. The sim module owns the game state: the players' bodies, the blocks (props), road spikes under ground
+Minecraft-style first person. The sim module owns the game state: the blocks (props), road spikes under ground
 blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
 <code>step</code> and sets the eye, sends the walk as messages, locks the pointer, draws the hotbar, crosshair and what the crosshair
-is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. It also uses <code>prop</code> (a white frame on
-the block in sight; the Rhai twin has no frame, its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
+is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. It also uses <code>prop</code> for the players' bodies (the other
+players' where the sim has them, and yours only in the game's own camera: the eye walks ahead of the sim, so a body the sim drew would fill the view when you walk
+backward) and a white frame on
+the block in sight (<code>prop</code> again; the Rhai twin has no frame, its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
 placed, a crate break where one is mined, on the sim's <code>to_present</code> message that every machine gets), both for this machine only.
 Clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.</p>
 """)
@@ -2659,7 +2661,7 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on its own map, Twin Lanes: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns blocks and bodies, the presentation module the eye, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
 <p>To build one, from the repository folder (shown for ricochet):</p>
 {code("""cargo build --release --target wasm32-unknown-unknown \\

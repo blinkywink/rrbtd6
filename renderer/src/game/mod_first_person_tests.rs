@@ -287,12 +287,7 @@ fn coop_players_are_separate(name: &str) {
     assert!((p1.x - (-8.0)).abs() < 1e-3 && (p1.z - (-90.0 + 30.0 * 0.75)).abs() < 1e-3, "{p1:?}");
     assert_eq!((p0.slot, p1.slot), (1, 5));
     for g in [ga, gb] {
-        let pos = |p: usize| g.mod_runtime.props.get(&(id(name), format!("player{p}"))).map(|b| (b.asset.clone(), b.pos)).unwrap();
-        assert_eq!(pos(0).0, asset(name, "player_0"));
-        assert_eq!(pos(1).0, asset(name, "player_1"));
-        assert_ne!(pos(0).1, pos(1).1, "two bodies");
-        assert!((pos(0).1[0] as f64 - p0.x).abs() < 1e-3 && (pos(1).1[2] as f64 - p1.z).abs() < 1e-3);
-        assert!(!g.mod_runtime.props.contains_key(&(id(name), "player2".into())), "no body for a slot nobody plays");
+        assert!(!g.mod_runtime.props.keys().any(|(o, i)| *o == id(name) && i.starts_with("player")), "the sim draws no bodies: each machine's presentation module does");
     }
     // Each places a block (slot 1 dirt $2 for player 0, slot 5 brick $50 for player 1) with their own look; each pays their own cash.
     let before = pair.ga.coop_wallets.as_ref().unwrap().balances;
@@ -305,6 +300,41 @@ fn coop_players_are_separate(name: &str) {
     assert_eq!(blocks.len(), 2, "{blocks:?}");
     assert!(blocks.contains(&asset(name, "block_dirt").as_str()) && blocks.contains(&asset(name, "block_brick").as_str()));
 }
+/// The bodies are each machine's own business (presentation props): the other players' where the sim has them, and
+/// this player's own only in the game's own camera: in first person the eye walks ahead of the sim, so a body the sim
+/// drew where it has confirmed the player would fill the view walking backward.
+fn bodies_are_each_machines_own(name: &str) {
+    let mut pair = Pair::new(name);
+    for _ in 0..3 { pair.play(vec![]); }
+    // Player 0 walks right, player 1 forward and with the game's own camera (mode 2).
+    pair.play(vec![(0, vec![], None, vec![mv(name, 1, 0, 0, &[(30, D, 0.0, -12.0)])]), (1, vec![], None, vec![mv(name, 1, 2, 0, &[(30, W, 0.0, -12.0)])])]);
+    for _ in 0..3 { pair.play(vec![]); }
+    let g = &mut pair.ga;
+    assert!(!g.mod_runtime.props.keys().any(|(o, i)| *o == id(name) && i.starts_with("player")), "the sim draws no bodies");
+    let (r0, r1) = (rec(g, name, 0), rec(g, name, 1));
+    let mut bodies = |slot: usize| {
+        let mut layer = Layer::default();
+        layer.sync(&g.mod_runtime);
+        for f in 0..3 {
+            layer.pull(&mut g.mod_runtime);
+            layer.frame(&*g, &Frame0 { slot, dt: 1.0 / 60.0, now: 1.0 + f as f64 / 60.0, look: Some([0.0, -12.0]), keys: 0, sps: 60.0, screen: [1920.0, 1080.0] });
+        }
+        layer.props.iter().filter(|((o, i), _)| *o == id(name) && i.starts_with("player")).map(|((_, i), p)| (i.clone(), p.asset.clone(), p.pos)).collect::<Vec<_>>()
+    };
+    // Player 0's machine: no body of its own (it is the eye), player 1's where the sim has it.
+    let seen = bodies(0);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!((seen[0].0.as_str(), seen[0].1.as_str()), ("player1", asset(name, "player_1").as_str()));
+    assert!((seen[0].2[0] as f64 - r1.x).abs() < 1e-3 && (seen[0].2[2] as f64 - r1.z).abs() < 1e-3, "{seen:?} {r1:?}");
+    // Player 1 is in the game's own camera: their own body is shown too, with player 0's.
+    let seen = bodies(1);
+    assert_eq!(seen.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["player0", "player1"], "{seen:?}");
+    assert!((seen[0].2[0] as f64 - r0.x).abs() < 1e-3, "{seen:?} {r0:?}");
+}
+#[test]
+fn first_person_bodies_are_each_machines_own() { bodies_are_each_machines_own("first-person"); }
+#[test]
+fn first_person_rhai_bodies_are_each_machines_own() { bodies_are_each_machines_own("first-person-rhai"); }
 #[test]
 fn first_person_coop_players_are_separate_and_peers_agree() { coop_players_are_separate("first-person"); }
 #[test]
