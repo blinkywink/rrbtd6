@@ -382,7 +382,16 @@ fn presentation_module_predicts_and_never_snaps() {
         panic!("predict-walk is not built: sh tools/mod_examples/build_all.sh predict-walk");
     };
     let present = crate::mod_runtime::Present { module: "assets/scripts/walk.present.wasm".into(), digest: String::new(), bytes: std::sync::Arc::new(present) };
-    let def = || Definition { present: present.clone(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim.clone()) };
+    predict_walk_never_snaps(|| Definition { present: present.clone(), api: 2, id: "pw:walk".into(), source: String::new(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: std::sync::Arc::new(sim.clone()) });
+}
+/// The Rhai twin (`tools/mod_examples/predict-walk-rhai`, no build needed): the same walk, a Rhai sim script and a Rhai presentation module.
+#[test]
+fn predict_walk_rhai_presentation_module_predicts_and_never_snaps() { predict_walk_never_snaps(predict_walk_rhai_def); }
+fn predict_walk_rhai_def() -> Definition {
+    super::mod_example_tests::rhai_script("pw:walk", include_str!("../../../tools/mod_examples/predict-walk-rhai/sim.rhai"),
+        include_str!("../../../tools/mod_examples/predict-walk-rhai/present.rhai"), 1)
+}
+fn predict_walk_never_snaps(def: impl Fn() -> Definition) {
     let mods = [("pw", json!({"claim_keys": ["W", "A", "S", "D"]}))];
     let (mut a, mut b) = (game_with(&mods, vec![def()]), game_with(&mods, vec![def()]));
     assert_eq!(a.mod_runtime.frame_modules.len(), 1);
@@ -459,6 +468,29 @@ fn predict_walk_refuses_bad_messages() {
     // A flood: 40 x 0.1 s in one step walks at most the budget (1 s banked).
     let z2 = send(&mut g, (6..46).map(|s| msg(s, 0.1, 1)).collect::<Vec<_>>().chunks(16).next().unwrap().to_vec());
     assert!(z2 - z1 <= 60.0 * 1.0 + 1e-9, "{}", z2 - z1);
+}
+
+/// The Rhai twin's sim script treats messages as untrusted too (its messages are 4 bytes of seq, then
+/// 17-byte segments: dt f64, yaw f64, held).
+#[test]
+fn predict_walk_rhai_refuses_bad_messages() {
+    let mut def = predict_walk_rhai_def();
+    def.present = Default::default();
+    let mut g = game_with(&[("pw", json!({}))], vec![def]);
+    g.step();
+    let z = |g: &Game| f64::from_le_bytes(g.mod_runtime.published["pw:walk"].bytes[8..16].try_into().unwrap());
+    let msg = |seq: u32, dt: f64, held: u8| { let mut b = seq.to_le_bytes().to_vec(); b.extend(dt.to_le_bytes()); b.extend(0f64.to_le_bytes()); b.push(held); rrbtd6_coop::ModMessage { to: "pw:walk".into(), bytes: b } };
+    let send = |g: &mut Game, m: Vec<rrbtd6_coop::ModMessage>| { g.mod_input(0, &[], 0, None, &m); g.step(); z(g) };
+    let z0 = z(&g);
+    let mut short = msg(1, 0.05, 1); short.bytes.pop();
+    let mut other = msg(1, 0.05, 1); other.to = "pw:other".into();
+    assert_eq!(send(&mut g, vec![short, msg(1, f64::NAN, 1), msg(1, 0.2, 1), msg(1, 0.05, 99), other]), z0, "malformed: nothing");
+    let z1 = send(&mut g, vec![msg(5, 0.05, 1)]);
+    assert!((z1 - (z0 + 3.0)).abs() < 1e-5, "{z1}");
+    assert_eq!(send(&mut g, vec![msg(5, 0.05, 1), msg(4, 0.05, 1)]), z1, "old and repeated: nothing");
+    // A flood: 16 x 0.1 s in one step walks at most the budget (1 s banked).
+    let z2 = send(&mut g, (6..22).map(|s| msg(s, 0.1, 1)).collect());
+    assert!(z2 - z1 <= 60.0 * 1.0 + 1e-9 && z2 - z1 > 10.0, "{}", z2 - z1);
 }
 
 /// Prints the digest of a game with sim-only mods (Wasm and Rhai, input-driven), to compare

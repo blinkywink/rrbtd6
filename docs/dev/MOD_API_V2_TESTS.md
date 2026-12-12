@@ -59,6 +59,8 @@ the game state, the presentation module everything a machine shows by itself.
 | leak-insurance | Wasm (`publish`es the points) | Wasm (screen text) | `mod_event_tests`, `mod_example_tests` |
 | status-glow | Wasm | Wasm (shader data, uniform, slots) | `mod_example_tests` |
 | predict-walk | Wasm | Wasm (predicted walk, messages) | `mod_input_tests` |
+| leak-insurance-rhai, status-glow-rhai | Rhai (`publish`, `on_hit`, `before_leak`) | Rhai (screen text; shader data, uniform, slots; at most 24 glowing bloons) | `mod_example_tests` |
+| predict-walk-rhai | Rhai (`on_message`, `publish`, camera commands) | Rhai (predicted walk, messages; each segment's step stored once for the 5,000-op budget) | `mod_input_tests` |
 | first-person | Wasm | Wasm | `mod_first_person_tests` |
 | first-person-rhai | Wasm | Rhai | `mod_first_person_tests` |
 | orbit-camera, spike-drop | Wasm + Rhai twin | | `mod_input_tests` |

@@ -22,6 +22,11 @@ pub(super) fn script(id: &str, sim: Vec<u8>, present: Option<Vec<u8>>, tick_inte
     let present = present.map_or_else(Present::default, |p| Present { module: format!("assets/scripts/{id}.present.wasm"), digest: String::new(), bytes: Arc::new(p) });
     Definition { present, api: 2, id: id.into(), source: String::new(), tick_interval, module: String::new(), digest: String::new(), bytes: Arc::new(sim) }
 }
+/// A Rhai sim script with a Rhai presentation module (an example's `sim.rhai` and `present.rhai`).
+pub(super) fn rhai_script(id: &str, sim: &str, present: &str, tick_interval: u32) -> Definition {
+    let present = Present { module: format!("assets/scripts/{id}.present.rhai"), digest: String::new(), bytes: Arc::new(present.as_bytes().to_vec()) };
+    Definition { present, api: 2, id: id.into(), source: sim.into(), tick_interval, module: String::new(), digest: String::new(), bytes: Default::default() }
+}
 /// A game as the app loads an example: its content, statuses and shaders declared, its scripts running.
 pub(super) fn example_game(manifest: &crate::modding::Manifest, scripts: Vec<Definition>) -> Game {
     let original = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")).expect("game.json");
@@ -46,9 +51,18 @@ fn input(frame: u32) -> crate::mod_present::Input {
 #[test]
 fn status_glow_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
     let (sim, present) = (built("status-glow", "status_glow_sim"), built("status-glow", "status_glow_present"));
-    let m = manifest("status-glow");
+    status_glow_lights_poisoned_bloons("status-glow", || script("status-glow:glow", sim.clone(), Some(present.clone()), 60));
+}
+/// The Rhai twin (`tools/mod_examples/status-glow-rhai`): the same, a Rhai sim script and a Rhai presentation module.
+#[test]
+fn status_glow_rhai_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
+    status_glow_lights_poisoned_bloons("status-glow-rhai", || rhai_script("status-glow-rhai:glow",
+        include_str!("../../../tools/mod_examples/status-glow-rhai/sim.rhai"), include_str!("../../../tools/mod_examples/status-glow-rhai/present.rhai"), 60));
+}
+fn status_glow_lights_poisoned_bloons(example: &str, def: impl Fn() -> Definition) {
+    let m = manifest(example);
     let run = |with_layer: bool| {
-        let mut g = example_game(&m, vec![script("status-glow:glow", sim.clone(), Some(present.clone()), 60)]);
+        let mut g = example_game(&m, vec![def()]);
         assert_eq!(g.mod_runtime.frame_modules.len(), 1);
         let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
         let len = g.track.length();
@@ -67,7 +81,7 @@ fn status_glow_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
                 slots += drawn.visuals.iter().filter(|op| matches!(op, crate::mod_visual::Op::Show(_, _, Some((l, _))) if l.slot.is_some())).count();
                 g.mod_runtime.visuals.apply(drawn.visuals);
                 let staging = g.mod_shader_data.lock().unwrap();
-                let data = &staging.mods["status-glow"];
+                let data = &staging.mods[example];
                 if data.tex[0].bytes.chunks(4).any(|t| t[3] == 255 && t[0] > 0) { lit += 1; }
             }
         }
@@ -86,9 +100,18 @@ fn status_glow_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
 #[test]
 fn leak_insurance_presentation_shows_the_published_points_and_changes_nothing_else() {
     let (sim, present) = (built("leak-insurance", "leak_insurance"), built("leak-insurance", "leak_insurance_present"));
-    let m = manifest("leak-insurance");
+    leak_insurance_shows_points("leak-insurance", || script("leak-insurance:insurance", sim.clone(), Some(present.clone()), 1));
+}
+/// The Rhai twin (`tools/mod_examples/leak-insurance-rhai`): the same, a Rhai sim script and a Rhai presentation module.
+#[test]
+fn leak_insurance_rhai_presentation_shows_the_published_points_and_changes_nothing_else() {
+    leak_insurance_shows_points("leak-insurance-rhai", || rhai_script("leak-insurance-rhai:insurance",
+        include_str!("../../../tools/mod_examples/leak-insurance-rhai/sim.rhai"), include_str!("../../../tools/mod_examples/leak-insurance-rhai/present.rhai"), 1));
+}
+fn leak_insurance_shows_points(example: &str, def: impl Fn() -> Definition) {
+    let m = manifest(example);
     let run = |with_layer: bool| {
-        let mut g = example_game(&m, vec![script("leak-insurance:insurance", sim.clone(), Some(present.clone()), 1)]);
+        let mut g = example_game(&m, vec![def()]);
         let len = g.track.length();
         for (name, at) in [("TackShooter", 0.3), ("DartMonkey", 0.2), ("DartMonkey", 0.4)] {
             let d = g.tower_defs.iter().position(|(n, _)| n == name).unwrap();
