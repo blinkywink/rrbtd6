@@ -141,6 +141,16 @@ class Mod:
         self.manifest["content"].append(dict(op="text", entries=dict(entries)))
         return self
 
+    def require_mod(self, identifier):
+        """Require another enabled mod to load before this one."""
+        if not isinstance(identifier, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
+            raise ValueError("Expected a lowercase mod ID")
+        required = self.manifest.setdefault("requires", [])
+        if identifier == self.id or identifier in required or len(required) >= 32:
+            raise ValueError("Expected a new requirement other than this mod's own ID, up to 32")
+        required.append(identifier)
+        return self
+
     def set(self, path, value):
         self.manifest["content"].append(dict(op="set", path=path, value=value))
         return self

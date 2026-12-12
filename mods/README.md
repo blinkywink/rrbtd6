@@ -48,7 +48,15 @@ into the Mods folder on startup when missing and never overwrites an edited copy
 
 ## Content operations
 
-Operations run in written order; enabled manifests compile in sorted ID order.
+Operations run in written order. The local Mod Manager order comes first, with
+IDs as the default. Rooms use the same deterministic ID order on each client.
+
+For an add-on that uses content from another mod, set
+`"requires": ["shared-framework"]` in its manifest or call
+`mod.require_mod("shared-framework")` in the SDK. A requirement must be
+enabled in the same local or room mod set and loads before the add-on.
+The client reports missing requirements and cycles. Players choose which mods
+to install and enable. Requirements use IDs and have no version constraints.
 
 - `tower`: `{op,id,base,patch?}` clones a non-hero tower, tiers, shop entry and shared visual
   references. `patch` changes existing base fields such as cost/range/icon. Use namespaced

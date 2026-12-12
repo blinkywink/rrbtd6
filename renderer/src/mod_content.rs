@@ -245,10 +245,10 @@ impl Edit {
 pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     let mut game:Value=serde_json::from_str(json).map_err(|e|e.to_string())?;
     let mut writes=HashSet::new();
-    for manifest in mods {
+    for manifest in super::dependency_order(mods)? {
         // (Settings the caller didn't fill in, `Manifest::with_settings`, take their defaults.)
         let filled;
-        let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{*manifest};
+        let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{manifest};
         for edit in &manifest.content {
             let key=match edit{Edit::Set{path,..}|Edit::Copy{path,..}=>Some(path.clone()),_=>None};
             if let Some(key)=key{if !writes.insert(key.clone()){return Err(format!("Conflicting content edits at {key}"));}}

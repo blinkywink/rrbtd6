@@ -10,6 +10,8 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Content Browser share codes open a mod preview before installation. Like counts are read-only and card clicks on them never start play.
 
+- Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. The SDK exposes require_mod.
+
 ## Workflow (owner rules)
 
 - Work in `C:\Users\Admin\Desktop\rrbtd6` on `master`. No worktrees, no branches, no pushing branches.

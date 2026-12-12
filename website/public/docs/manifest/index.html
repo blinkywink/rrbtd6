@@ -61,7 +61,8 @@
 <h2 id="order">Order and conflicts</h2>
 <ul>
   <li>Operations inside a mod run in written order.</li>
-  <li>Enabled mods compile in sorted ID order.</li>
+  <li>Mods follow the local Mod Manager order, or sorted ID order by default. Rooms start from sorted IDs.</li>
+  <li>An add-on can declare <code>"requires": ["shared-framework"]</code> or call <code>mod.require_mod("shared-framework")</code>. Required mods must be in the enabled set and load first. Missing requirements and cycles report an error. Players install and enable dependencies themselves.</li>
   <li>The SDK prefixes your content IDs with your mod ID, so names don't collide.</li>
   <li>Two writes to the same exact <code>set</code> path conflict.</li>
 </ul>

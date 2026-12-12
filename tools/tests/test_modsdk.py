@@ -14,6 +14,13 @@ spec.loader.exec_module(sdk)
 
 
 class ModSdkTests(unittest.TestCase):
+    def test_require_mod_records_a_valid_framework_id(self):
+        mod = sdk.Mod("my-addon", "My Addon").require_mod("shared-framework")
+        self.assertEqual(mod.manifest["requires"], ["shared-framework"])
+        for invalid in ("my-addon", "Shared", "shared-framework"):
+            with self.assertRaises(ValueError):
+                mod.require_mod(invalid)
+
     def test_quickstart_builds_with_no_third_party_dependencies(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"

@@ -38,6 +38,9 @@ pub struct Manifest {
     #[serde(default)] pub on_new_sandbox:SandboxRules,
     #[serde(default)] pub settings:SandboxSettings,
     #[serde(default)] pub content:Vec<content::Edit>,
+    /// Other enabled mod IDs whose content must be applied first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
     /// Utility switches (UTILITY_SWITCHES) this mod offers, with their defaults; each can be turned on
     /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
     /// official events.
@@ -76,10 +79,20 @@ pub fn refresh_utility(root:&Path){
     let enabled=enabled(root);
     let overrides=switch_overrides(root);
     let mut on=HashSet::new();
-    for e in Catalog::scan(&directory(root)).entries {
-        let Ok(m)=e.manifest else{continue};
-        if !enabled.contains(&m.id){continue;}
-        for (k,v) in m.switches(&overrides){if v{on.insert(k);}}
+    let catalog = Catalog::scan(&directory(root));
+    let mut active: Vec<_> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok())
+        .filter(|m| enabled.contains(&m.id)).collect();
+    // A mod's switches can apply only after the switches of all of its dependencies.
+    let mut processed = HashSet::new();
+    loop {
+        let Some(index) = active.iter().position(|m| m.requires.iter().all(|id| processed.contains(id.as_str()))) else {
+            break;
+        };
+        let m = active.swap_remove(index);
+        processed.insert(m.id.as_str());
+        for (key, value) in m.switches(&overrides) {
+            if value { on.insert(key); }
+        }
     }
     if let Ok(mut u)=UTILITY.write(){*u=Some(on);}
 }
@@ -259,8 +272,18 @@ impl Manifest {
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
         if m.api_version!=API_VERSION{return Err(format!("Requires mod API {}; this client supports {API_VERSION}",m.api_version));}
-        if m.id.is_empty()||m.id.len()>64||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
-            ||!m.id.as_bytes()[0].is_ascii_alphanumeric(){return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());}
+        if !valid_mod_id(&m.id) {
+            return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());
+        }
+        let mut required = HashSet::new();
+        if m.requires.len() > 32 {
+            return Err("A mod can require at most 32 other mods".into());
+        }
+        for id in &m.requires {
+            if !valid_mod_id(id) || id == &m.id || !required.insert(id) {
+                return Err(format!("Invalid, repeated or self-referencing mod requirement: {id}"));
+            }
+        }
         for (key,value,max) in [("Name",m.name.as_str(),80),("Version",m.version.as_str(),32),("Description",m.description.as_str(),1024)]{
             if value.len()>max||value.chars().any(char::is_control)||(key!="Description"&&value.trim().is_empty()){
                 return Err(format!("{key} is empty, too long, or contains control characters"));
@@ -377,18 +400,54 @@ impl Catalog {
         self.compile_with(enabled,&Overrides::new())
     }
     pub fn compile_with(&self,enabled:&HashSet<String>,overrides:&Overrides)->Result<SandboxRules,String>{
-        let mut rules=SandboxRules::default();let mut found=HashSet::new();
-        for m in self.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|enabled.contains(&m.id)){
-            found.insert(m.id.clone());
+        let mut rules=SandboxRules::default();
+        let mods: Vec<_> = self.entries.iter().filter_map(|e|e.manifest.as_ref().ok())
+            .filter(|m| enabled.contains(&m.id)).collect();
+        if mods.len() != enabled.len() {
+            return Err("An enabled mod is missing or invalid. Disable it or fix its manifest to apply mods.".into());
+        }
+        for m in dependency_order(&mods)? {
             let effective=m.resolved(overrides)?;
             for (name,target,value) in [("starting cash",&mut rules.starting_cash,effective.starting_cash),
                 ("starting lives",&mut rules.starting_lives,effective.starting_lives)]{
                 if let Some(value)=value{if target.replace(value).is_some(){return Err(format!("More than one enabled mod sets {name}. Disable one to apply mods."));}}
             }
         }
-        if enabled.iter().any(|id|!found.contains(id)){return Err("An enabled mod is missing or invalid. Disable it or fix its manifest to apply mods.".into());}
         Ok(rules)
     }
+}
+
+fn valid_mod_id(id: &str) -> bool {
+    id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id.len() <= 64
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+}
+
+/// Apply a dependency before its dependants. Among ready mods, preserve the caller's order.
+fn dependency_order<'a>(mods: &[&'a Manifest]) -> Result<Vec<&'a Manifest>, String> {
+    if mods.iter().all(|m| m.requires.is_empty()) {
+        return Ok(mods.to_vec());
+    }
+    let present: HashSet<_> = mods.iter().map(|m| m.id.as_str()).collect();
+    for m in mods {
+        if let Some(id) = m.requires.iter().find(|id| !present.contains(id.as_str())) {
+            return Err(format!("{} requires mod '{id}'. Install and enable it in this mod set.", m.name));
+        }
+    }
+    let mut ready = HashSet::new();
+    let mut ordered = Vec::with_capacity(mods.len());
+    while ordered.len() < mods.len() {
+        let Some(m) = mods.iter().copied().find(|m| {
+            !ready.contains(m.id.as_str()) && m.requires.iter().all(|id| ready.contains(id.as_str()))
+        }) else {
+            let blocked = mods.iter().filter(|m| !ready.contains(m.id.as_str()))
+                .map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(format!("Circular mod requirements block: {blocked}."));
+        };
+        ready.insert(m.id.as_str());
+        ordered.push(m);
+    }
+    Ok(ordered)
 }
 
 /// Compile at the game-loading boundary, never in a simulation/render frame.
@@ -403,6 +462,7 @@ pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Opt
     let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
     mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
+    let mods = dependency_order(&mods)?;
     if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
     // Each mod's own settings, as the player set them in the Mods screen.
     let overrides=overrides(root);
@@ -437,6 +497,7 @@ pub fn menu_edits(root:&Path,page:&str,node:&mut crate::uitree::Node){
     let catalog=Catalog::scan(&directory(root));
     let mut manifests:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
     manifests.sort_by(|a,b|a.id.cmp(&b.id));
+    let Ok(manifests) = dependency_order(&manifests) else { return };
     for manifest in manifests{for edit in &manifest.content{
         if let content::Edit::Menu{page:target,path,text,visible}=edit{
             if target!=page{continue;}
@@ -715,6 +776,49 @@ mod tests{
             assert!(Manifest::parse(&serde_json::to_vec(&m).unwrap()).is_err(),"{key}");
         }
     }
+    #[test]
+    fn dependencies_reorder_enabled_mods_and_reject_missing_or_cyclic_sets() {
+        let build = |id, requires: &[&str]| {
+            let mut value = manifest(id);
+            value["requires"] = json!(requires);
+            Manifest::parse(value.to_string().as_bytes()).unwrap()
+        };
+        let addon = build("addon", &["framework"]);
+        let framework = build("framework", &["common"]);
+        let common = build("common", &[]);
+        let unrelated = build("unrelated", &[]);
+        let ordered = dependency_order(&[&addon, &unrelated, &framework, &common]).unwrap();
+        assert_eq!(ordered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["unrelated", "common", "framework", "addon"]);
+        assert!(dependency_order(&[&addon]).unwrap_err().contains("requires mod 'framework'"));
+        let cycle = build("common", &["addon"]);
+        assert!(dependency_order(&[&addon, &framework, &cycle]).unwrap_err().contains("Circular"));
+
+        let package = rrbtd6_coop::ModPackage::with_assets(serde_json::to_string(&addon).unwrap(), vec![]).unwrap();
+        assert!(room_json("{}", &[package]).unwrap_err().contains("requires mod 'framework'"));
+        for bad in [json!(["addon"]), json!(["Framework"]), json!(["framework", "framework"])] {
+            let mut value = manifest("addon");
+            value["requires"] = bad;
+            assert!(Manifest::parse(value.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires locally extracted game data"]
+    fn room_dependency_runs_before_addon_content() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let original = std::fs::read_to_string(root.join("game/game.json")).unwrap();
+        let mut addon = manifest("addon");
+        addon["requires"] = json!(["framework"]);
+        addon["content"] = json!([{"op": "copy", "from": "/start/cash", "path": "/start/lives"}]);
+        let mut framework = manifest("framework");
+        framework["content"] = json!([{"op": "set", "path": "/start/cash", "value": 780.0}]);
+        let packages = [addon, framework].map(|m| rrbtd6_coop::ModPackage::with_assets(m.to_string(), vec![]).unwrap());
+        let compiled = room_json(&original, &packages).unwrap().unwrap();
+        let game: serde_json::Value = serde_json::from_str(&compiled).unwrap();
+        assert_eq!(game["start"]["lives"].as_f64(), Some(780.0));
+    }
+
     #[test]
     fn disabled_mods_do_nothing_conflicts_and_missing_ids_are_reported(){
         let make=|id:&str|Entry{folder:id.into(),manifest:Manifest::parse(&serde_json::to_vec(&manifest(id)).unwrap())};
